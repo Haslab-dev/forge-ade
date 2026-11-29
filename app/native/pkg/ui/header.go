@@ -472,6 +472,8 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		}
 	})
 
+	a.renderRemoteHeaderPill(c, tc)
+
 	if IconButton(c, tc, icons.TablerSettings, 14).Shrink(0).Tooltip("Settings (⌘,)").Clicked() {
 		if a.Mode == ModeStudio {
 			a.openSettings(settings.SettingsTabStudio)

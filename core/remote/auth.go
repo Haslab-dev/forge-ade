@@ -239,6 +239,44 @@ func (s *DeviceStore) RevokeDevice(id string) error {
 	return ErrDeviceNotFound
 }
 
+// DeleteDevice removes a device record permanently from the store.
+func (s *DeviceStore) DeleteDevice(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i := range s.devices {
+		if s.devices[i].ID == id {
+			s.devices = append(s.devices[:i], s.devices[i+1:]...)
+			return s.saveLocked()
+		}
+	}
+	return ErrDeviceNotFound
+}
+
+// ClearRevokedDevices removes all revoked device records and returns how many were removed.
+func (s *DeviceStore) ClearRevokedDevices() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	kept := s.devices[:0]
+	removed := 0
+	for _, d := range s.devices {
+		if d.Revoked {
+			removed++
+			continue
+		}
+		kept = append(kept, d)
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	s.devices = kept
+	if err := s.saveLocked(); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
 func (s *DeviceStore) load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

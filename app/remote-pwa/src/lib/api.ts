@@ -7,6 +7,7 @@ import type {
   HostInfo,
   PairingCredentials,
   RemoteDevice,
+  ThemeSummary,
 } from './types';
 
 export class ApiError extends Error {
@@ -118,4 +119,21 @@ export function revokeDevice(creds: PairingCredentials, deviceId: string): Promi
     method: 'POST',
     body: JSON.stringify({ deviceId }),
   });
+}
+
+export function fetchTheme(creds: PairingCredentials): Promise<ThemeSummary> {
+  return requestJson<ThemeSummary>(creds, '/api/theme');
+}
+
+export async function fetchBackgroundImageUrl(creds: PairingCredentials): Promise<string> {
+  const res = await fetch(`${creds.hostUrl}/api/theme/background`, {
+    headers: {
+      Authorization: `Bearer ${creds.token}`,
+    },
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, `Failed to load background image (${res.status})`);
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
 }

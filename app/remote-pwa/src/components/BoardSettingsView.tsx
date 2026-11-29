@@ -9,6 +9,7 @@ import {
   type RemoteDevice,
   type Role,
 } from '../lib/types';
+import { QrScannerModal } from './QrScannerModal';
 
 interface BoardSettingsViewProps {
   creds: PairingCredentials;
@@ -16,6 +17,7 @@ interface BoardSettingsViewProps {
   role: Role;
   hostInfo: HostInfo | null;
   protocolMismatch: boolean;
+  onPair: (creds: PairingCredentials) => void;
   onSwitchHost: () => void;
   onForgetHost: () => void;
 }
@@ -34,6 +36,7 @@ export function BoardSettingsView({
   role,
   hostInfo,
   protocolMismatch,
+  onPair,
   onSwitchHost,
   onForgetHost,
 }: BoardSettingsViewProps) {
@@ -41,6 +44,19 @@ export function BoardSettingsView({
   const [devices, setDevices] = useState<RemoteDevice[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+
+  const handleScan = useCallback(
+    (newCreds: PairingCredentials) => {
+      setScannerOpen(false);
+      onPair(newCreds);
+    },
+    [onPair]
+  );
+
+  const handleCloseScanner = useCallback(() => {
+    setScannerOpen(false);
+  }, []);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -101,11 +117,19 @@ export function BoardSettingsView({
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
-          <button class="btn btn-sm" style={{ flex: 1 }} onClick={onSwitchHost}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '12px' }}>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            style={{ flex: '1 1 100%' }}
+            onClick={() => setScannerOpen(true)}
+          >
+            Scan New Host QR
+          </button>
+          <button type="button" class="btn btn-sm" style={{ flex: 1 }} onClick={onSwitchHost}>
             Switch Host
           </button>
-          <button class="btn btn-danger btn-sm" style={{ flex: 1 }} onClick={onForgetHost}>
+          <button type="button" class="btn btn-danger btn-sm" style={{ flex: 1 }} onClick={onForgetHost}>
             Disconnect / Forget Host
           </button>
         </div>
@@ -183,6 +207,8 @@ export function BoardSettingsView({
           );
         })
       )}
+
+      {scannerOpen && <QrScannerModal onScan={handleScan} onClose={handleCloseScanner} />}
     </div>
   );
 }

@@ -128,6 +128,20 @@ type ResFrame struct {
 	Error  *RPCError `json:"error,omitempty"`
 }
 
+// ThemeSummary describes the desktop's active theme, glass, and background settings.
+type ThemeSummary struct {
+	Appearance         string            `json:"appearance"`
+	PaletteID          string            `json:"paletteId"`
+	GlassEnabled       bool              `json:"glassEnabled"`
+	GlassOpacity       float32           `json:"glassOpacity"`
+	BackgroundKind     string            `json:"backgroundKind,omitempty"`
+	BackgroundPreset   string            `json:"backgroundPreset,omitempty"`
+	BackgroundOpacity  float32           `json:"backgroundOpacity"`
+	BackgroundBlur     float32           `json:"backgroundBlur"`
+	HasBackgroundImage bool              `json:"hasBackgroundImage"`
+	Colors             map[string]string `json:"colors"`
+}
+
 // NewEpoch generates a random hex identifier for an event buffer epoch.
 func NewEpoch() string {
 	var b [8]byte

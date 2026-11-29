@@ -84,6 +84,9 @@ func (a *AppUI) renderModals(c *ui.Context) {
 	if a.ShowUsageModal {
 		a.renderUsageQuotaModal(c)
 	}
+	if a.ShowRemoteModal {
+		a.renderRemoteModal(c)
+	}
 	if a.ShowHandoffModal {
 		a.renderHandoffModal(c)
 	}

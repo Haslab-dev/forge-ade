@@ -5,15 +5,20 @@ import { ChatView } from './components/ChatView';
 import { FilesGitView } from './components/FilesGitView';
 import { PairingView } from './components/PairingView';
 import { TerminalView } from './components/TerminalView';
-import { fetchInfo } from './lib/api';
+import { fetchBackgroundImageUrl, fetchInfo, fetchTheme } from './lib/api';
 import {
   clearCredentials,
   loadAndStripHashCredentials,
   saveCredentials,
 } from './lib/auth';
+import { applyThemeToDocument, resetThemeOnDocument, withAlpha } from './lib/theme';
 import {
   EXPECTED_PROTOCOL_VERSION,
   type AgentEvent,
+  type AgentSessionSummary,
+  type AgentSummary,
+  type ModelSummary,
+  type ToolCallBadge,
   type ChatMessage,
   type ConnectionState,
   type HostInfo,
@@ -22,10 +27,58 @@ import {
   type PermissionOption,
   type PtySessionInfo,
   type Role,
+  type ThemeSummary,
 } from './lib/types';
 import { AgentWsClient, TerminalWsClient } from './lib/ws-client';
 
 type TabKey = 'chat' | 'terminal' | 'files' | 'board';
+
+function normalizeHistory(raw: Record<string, unknown>[]): ChatMessage[] {
+  return raw
+    .map((m, i): ChatMessage | null => {
+      const roleRaw = String(m.role ?? 'assistant');
+      const role: ChatMessage['role'] =
+        roleRaw === 'user' ? 'user' : roleRaw === 'system' ? 'system' : 'assistant';
+      const content = typeof m.content === 'string' ? m.content : m.content ? JSON.stringify(m.content) : '';
+      const thinking = typeof m.thinking === 'string' && m.thinking ? m.thinking : undefined;
+      const rawCalls = Array.isArray(m.toolCalls) ? (m.toolCalls as Record<string, unknown>[]) : [];
+      const toolCalls: ToolCallBadge[] = rawCalls.map((tc, j) => {
+        const st = String(tc.status ?? 'done');
+        return {
+          id: String(tc.id ?? tc.toolCallId ?? `${i}_${j}`),
+          name: String(tc.name ?? tc.tool ?? tc.title ?? 'tool'),
+          status: st === 'error' || st === 'failed' || tc.error ? 'error' : st === 'running' ? 'running' : 'done',
+          input: tc.arguments !== undefined ? JSON.stringify(tc.arguments) : undefined,
+        };
+      });
+      if (!content && !thinking && toolCalls.length === 0) return null;
+      let ts = Date.now();
+      if (typeof m.timestamp === 'number') ts = m.timestamp < 1e12 ? m.timestamp * 1000 : m.timestamp;
+      else if (typeof m.timestamp === 'string') {
+        const d = Date.parse(m.timestamp);
+        if (!Number.isNaN(d)) ts = d;
+      }
+      return {
+        id: String(m.id ?? `hist_${i}`),
+        role,
+        content,
+        thinking,
+        toolCalls: toolCalls.length ? toolCalls : undefined,
+        timestamp: ts,
+        loaded: true,
+      };
+    })
+    .filter((m): m is ChatMessage => m !== null);
+}
+
+function sessionTime(s: AgentSessionSummary): number {
+  if (typeof s.updatedAt === 'number') return s.updatedAt < 1e12 ? s.updatedAt * 1000 : s.updatedAt;
+  if (typeof s.updatedAt === 'string') {
+    const d = Date.parse(s.updatedAt);
+    return Number.isNaN(d) ? 0 : d;
+  }
+  return 0;
+}
 
 export function App() {
   const [creds, setCreds] = useState<PairingCredentials | null>(() => loadAndStripHashCredentials());
@@ -45,6 +98,18 @@ export function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [ptySessions, setPtySessions] = useState<PtySessionInfo[]>([]);
+  const [sessions, setSessions] = useState<AgentSessionSummary[]>([]);
+  const [projects, setProjects] = useState<string[]>([]);
+  const [models, setModels] = useState<ModelSummary[]>([]);
+  const [activeModel, setActiveModel] = useState('');
+  const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [activeAgent, setActiveAgent] = useState('');
+  const [activeSessionId, setActiveSessionId] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [theme, setTheme] = useState<ThemeSummary | null>(null);
+  const [bgImageUrl, setBgImageUrl] = useState<string | null>(null);
+  const activeSessionIdRef = useRef('');
+  const roleRef = useRef<Role>('view_only');
 
   const agentClientRef = useRef<AgentWsClient | null>(null);
   const termClientRef = useRef<TerminalWsClient | null>(null);
@@ -53,6 +118,10 @@ export function App() {
   const handleAgentEvent = useCallback((ev: AgentEvent) => {
     const p = ev.payload;
     const t = ev.eventType;
+    const evSession = p.sessionId ? String(p.sessionId) : '';
+    const isOtherSession = !!evSession && evSession !== activeSessionIdRef.current;
+    const isChatEvent = t !== 'AgentPermission' && t !== 'agent:permission' && t !== 'agent:ask';
+    if (isOtherSession && isChatEvent) return;
 
     switch (t) {
       case 'agent:turn_start': {
@@ -120,6 +189,14 @@ export function App() {
       case 'agent:tool_start': {
         const toolId = String(p.toolCallId ?? p.id ?? ev.seq);
         const name = String(p.name ?? p.tool ?? p.title ?? 'tool');
+        const input =
+          p.arguments !== undefined
+            ? JSON.stringify(p.arguments)
+            : p.input !== undefined
+              ? typeof p.input === 'string'
+                ? p.input
+                : JSON.stringify(p.input)
+              : undefined;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           if (!last || last.role !== 'assistant') return prev;
@@ -128,7 +205,7 @@ export function App() {
             ...prev.slice(0, -1),
             {
               ...last,
-              toolCalls: [...existing, { id: toolId, name, status: 'running' }],
+              toolCalls: [...existing, { id: toolId, name, status: 'running', input }],
             },
           ];
         });
@@ -196,8 +273,75 @@ export function App() {
     if (!creds) {
       setAgentState('unpaired');
       setTermState('unpaired');
+      setTheme(null);
+      setBgImageUrl(null);
+      resetThemeOnDocument();
       return;
     }
+
+    let cancelled = false;
+
+    const loadHistory = async (client: AgentWsClient, sessionId: string) => {
+      setHistoryLoading(true);
+      try {
+        const raw = await client.getSessionHistory(sessionId);
+        if (cancelled || activeSessionIdRef.current !== sessionId) return;
+        setMessages(normalizeHistory(raw));
+        setIsStreaming(false);
+      } catch (err) {
+        if (!cancelled) setAgentError(err instanceof Error ? err.message : 'Failed to load history');
+      } finally {
+        if (!cancelled) setHistoryLoading(false);
+      }
+    };
+
+    const bootstrap = async (client: AgentWsClient, r: Role) => {
+      try {
+        const [list, agentRes] = await Promise.all([
+          client.listSessions(),
+          client.listAgents().catch(() => ({ agents: [] as AgentSummary[], activeAgent: '' })),
+        ]);
+        if (cancelled) return;
+        setAgents(agentRes.agents);
+        setActiveAgent(agentRes.activeAgent || agentRes.agents.find((a) => a.available)?.id || 'internal');
+        setProjects(list.projects ?? []);
+        let all = [...list.sessions].sort((a, b) => sessionTime(b) - sessionTime(a));
+        let target = all.find((x) => x.id === activeSessionIdRef.current) ?? all[0];
+        if (!target && r === 'full_control') {
+          target = await client.createSession();
+          all = [target];
+        }
+        if (cancelled) return;
+        setSessions(all);
+        if (target) {
+          activeSessionIdRef.current = target.id;
+          setActiveSessionId(target.id);
+          if (target.agentId) {
+            setActiveAgent(target.agentId);
+          }
+          const [modelRes] = await Promise.all([
+            client.listModels({ sessionId: target.id, agentId: target.agentId }).catch(() => ({
+              models: [] as ModelSummary[],
+              activeModel: '',
+            })),
+            loadHistory(client, target.id),
+          ]);
+          if (cancelled) return;
+          setModels(modelRes.models);
+          setActiveModel(modelRes.activeModel || modelRes.models.find((m) => m.active)?.id || '');
+        } else {
+          const modelRes = await client.listModels().catch(() => ({
+            models: [] as ModelSummary[],
+            activeModel: '',
+          }));
+          if (cancelled) return;
+          setModels(modelRes.models);
+          setActiveModel(modelRes.activeModel || modelRes.models.find((m) => m.active)?.id || '');
+        }
+      } catch (err) {
+        if (!cancelled) setAgentError(err instanceof Error ? err.message : 'Failed to load sessions');
+      }
+    };
 
     const agentClient = new AgentWsClient(creds, {
       onStateChange: (state, detail) => {
@@ -210,7 +354,9 @@ export function App() {
       },
       onAuthOk: (info, mismatch) => {
         setRole(info.role);
+        roleRef.current = info.role;
         setProtocolMismatch(mismatch);
+        void bootstrap(agentClient, info.role);
         setHostInfo({
           protocolVersion: info.protocolVersion,
           role: info.role,
@@ -218,12 +364,23 @@ export function App() {
         void fetchInfo(creds)
           .then((meta) => setHostInfo(meta))
           .catch(() => {});
+        void fetchTheme(creds)
+          .then((t) => {
+            if (!cancelled) setTheme(t);
+          })
+          .catch(() => {});
       },
       onEvent: handleAgentEvent,
       onGap: (expectedSeq, latestSeq) => {
         setResyncNotice(`Event gap detected (${expectedSeq}..${latestSeq}); resyncing state.`);
+        void bootstrap(agentClient, roleRef.current);
         void fetchInfo(creds)
           .then((meta) => setHostInfo(meta))
+          .catch(() => {});
+        void fetchTheme(creds)
+          .then((t) => {
+            if (!cancelled) setTheme(t);
+          })
           .catch(() => {});
       },
     });
@@ -244,6 +401,7 @@ export function App() {
     termClient.connect();
 
     return () => {
+      cancelled = true;
       agentClient.disconnect();
       termClient.disconnect();
       agentClientRef.current = null;
@@ -251,42 +409,209 @@ export function App() {
     };
   }, [creds, handleAgentEvent]);
 
+  useEffect(() => {
+    if (!creds || !theme) {
+      setBgImageUrl(null);
+      if (!creds) {
+        resetThemeOnDocument();
+      }
+      return;
+    }
+
+    applyThemeToDocument(theme);
+
+    if (!theme.hasBackgroundImage || theme.backgroundKind !== 'image') {
+      setBgImageUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+
+    void fetchBackgroundImageUrl(creds)
+      .then((url) => {
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        objectUrl = url;
+        setBgImageUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setBgImageUrl(null);
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [creds, theme]);
+
   const handlePair = (newCreds: PairingCredentials) => {
     const saved = saveCredentials(newCreds);
     setCreds(saved);
     setShowPairingForm(false);
     setAgentError(null);
+    setTheme(null);
+    setBgImageUrl(null);
     setMessages([]);
     setApprovals([]);
+    setSessions([]);
+    activeSessionIdRef.current = '';
+    setActiveSessionId('');
   };
 
   const handleForgetHost = () => {
     clearCredentials();
     setCreds(null);
     setHostInfo(null);
+    setTheme(null);
+    setBgImageUrl(null);
+    resetThemeOnDocument();
     setShowPairingForm(false);
     setMessages([]);
     setApprovals([]);
+    setSessions([]);
+    activeSessionIdRef.current = '';
+    setActiveSessionId('');
     setPtySessions([]);
   };
 
+  const ensureSession = async (): Promise<string> => {
+    const client = agentClientRef.current;
+    if (!client) throw new Error('Not connected');
+    if (activeSessionIdRef.current) return activeSessionIdRef.current;
+    const created = await client.createSession();
+    activeSessionIdRef.current = created.id;
+    setActiveSessionId(created.id);
+    setSessions((prev) => [created, ...prev.filter((x) => x.id !== created.id)]);
+    setMessages([]);
+    return created.id;
+  };
+
   const handleSendPrompt = async (text: string) => {
-    if (!agentClientRef.current) throw new Error('Not connected');
+    const client = agentClientRef.current;
+    if (!client) throw new Error('Not connected');
+    const sessionId = await ensureSession();
     setMessages((prev) => [
       ...prev,
-      {
-        id: `user_${Date.now()}`,
-        role: 'user',
-        content: text,
-        timestamp: Date.now(),
-      },
+      { id: `user_${Date.now()}`, role: 'user', content: text, timestamp: Date.now() },
     ]);
-    await agentClientRef.current.request('send_prompt', { prompt: text }, true);
+    await client.request('send_prompt', { sessionId, prompt: text }, true);
+    setSessions((prev) =>
+      prev.map((x) => (x.id === sessionId ? { ...x, status: 'running', updatedAt: Date.now() } : x))
+    );
   };
 
   const handleCancelTurn = async () => {
-    if (!agentClientRef.current) return;
-    await agentClientRef.current.request('cancel', {}, true);
+    const client = agentClientRef.current;
+    if (!client || !activeSessionIdRef.current) return;
+    await client.request('cancel', { sessionId: activeSessionIdRef.current }, true);
+  };
+
+  const refreshSessions = async () => {
+    const client = agentClientRef.current;
+    if (!client) return;
+    try {
+      const list = await client.listSessions();
+      setProjects(list.projects ?? []);
+      setSessions([...list.sessions].sort((a, b) => sessionTime(b) - sessionTime(a)));
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const syncModels = async (client: AgentWsClient, params: { sessionId: string; agentId?: string }) => {
+    try {
+      const modelRes = await client.listModels(params);
+      if (activeSessionIdRef.current !== params.sessionId) return;
+      setModels(modelRes.models);
+      setActiveModel(modelRes.activeModel || modelRes.models.find((m) => m.active)?.id || '');
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleSelectSession = async (id: string) => {
+    const client = agentClientRef.current;
+    if (!client || id === activeSessionIdRef.current) return;
+    const target = sessions.find((x) => x.id === id);
+    activeSessionIdRef.current = id;
+    setActiveSessionId(id);
+    setMessages([]);
+    setIsStreaming(target?.status === 'running');
+    if (target?.agentId) {
+      setActiveAgent(target.agentId);
+    }
+    setHistoryLoading(true);
+    try {
+      const [raw] = await Promise.all([
+        client.getSessionHistory(id),
+        syncModels(client, { sessionId: id, agentId: target?.agentId }),
+      ]);
+      if (activeSessionIdRef.current === id) setMessages(normalizeHistory(raw));
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const handleNewSession = async (projectName?: string) => {
+    const client = agentClientRef.current;
+    if (!client) return;
+    const created = await client.createSession({
+      ...(activeModel ? { model: activeModel } : {}),
+      ...(activeAgent ? { agentId: activeAgent } : {}),
+      ...(projectName ? { projectName } : {}),
+    });
+    activeSessionIdRef.current = created.id;
+    setActiveSessionId(created.id);
+    setSessions((prev) => [created, ...prev.filter((x) => x.id !== created.id)]);
+    setMessages([]);
+    setIsStreaming(false);
+  };
+
+  const handleDeleteSession = async (id: string) => {
+    const client = agentClientRef.current;
+    if (!client) return;
+    await client.deleteSession(id);
+    const rest = sessions.filter((x) => x.id !== id);
+    setSessions(rest);
+    if (id === activeSessionIdRef.current) {
+      activeSessionIdRef.current = '';
+      setActiveSessionId('');
+      setMessages([]);
+      setIsStreaming(false);
+      if (rest[0]) await handleSelectSession(rest[0].id);
+    }
+  };
+
+  const handleStopSession = async (id: string) => {
+    const client = agentClientRef.current;
+    if (!client) return;
+    await client.request('cancel', { sessionId: id }, true);
+    await refreshSessions();
+  };
+
+  const handleSetModel = async (modelId: string) => {
+    const client = agentClientRef.current;
+    if (!client) return;
+    const sessionId = await ensureSession();
+    await client.setModel(sessionId, modelId);
+    setActiveModel(modelId);
+    setModels((prev) => prev.map((m) => ({ ...m, active: m.id === modelId })));
+    setSessions((prev) => prev.map((x) => (x.id === sessionId ? { ...x, model: modelId } : x)));
+  };
+
+  const handleSetAgent = async (agentId: string) => {
+    const client = agentClientRef.current;
+    if (!client) return;
+    const sessionId = await ensureSession();
+    await client.setAgent(sessionId, agentId);
+    setActiveAgent(agentId);
+    setSessions((prev) => prev.map((x) => (x.id === sessionId ? { ...x, agentId } : x)));
+    await syncModels(client, { sessionId, agentId });
   };
 
   const handleRespondApproval = async (
@@ -345,8 +670,43 @@ export function App() {
     );
   }
 
+  const hasGlassSurface = Boolean(
+    theme &&
+      (theme.glassEnabled ||
+        (theme.hasBackgroundImage && theme.backgroundKind === 'image') ||
+        theme.backgroundKind === 'preset')
+  );
+
+  const glowA = theme?.colors?.glowA || theme?.colors?.accent || '#58a6ff';
+  const glowB = theme?.colors?.glowB || theme?.colors?.accent || '#58a6ff';
+
+  const backgroundLayer =
+    theme?.hasBackgroundImage && theme.backgroundKind === 'image' && bgImageUrl ? (
+      <img
+        class="theme-bg-layer theme-bg-img"
+        src={bgImageUrl}
+        alt=""
+        aria-hidden="true"
+        style={{
+          opacity: theme.backgroundOpacity || 0.35,
+          filter: `blur(${theme.backgroundBlur || 0}px)`,
+        }}
+      />
+    ) : theme?.backgroundKind === 'preset' ? (
+      <div
+        class="theme-bg-layer theme-bg-glow"
+        aria-hidden="true"
+        style={{
+          opacity: theme.backgroundOpacity > 0 ? theme.backgroundOpacity : 0.25,
+          backgroundImage: `radial-gradient(circle at 18% 15%, ${withAlpha(glowA, 0.35)}, transparent 55%), radial-gradient(circle at 82% 80%, ${withAlpha(glowB, 0.28)}, transparent 58%)`,
+        }}
+      />
+    ) : null;
+
   return (
-    <div class="app-shell">
+    <>
+      {backgroundLayer}
+      <div class={`app-shell${hasGlassSurface ? ' theme-glass' : ''}`}>
       <header class="top-bar">
         <div class="top-title">
           <span class={`status-dot dot-${agentState}`} />
@@ -399,6 +759,21 @@ export function App() {
         {activeTab === 'chat' && (
           <ChatView
             messages={messages}
+            sessions={sessions}
+            projects={projects}
+            models={models}
+            agents={agents}
+            activeSessionId={activeSessionId}
+            activeModel={activeModel}
+            activeAgent={activeAgent}
+            historyLoading={historyLoading}
+            onSelectSession={handleSelectSession}
+            onNewSession={handleNewSession}
+            onDeleteSession={handleDeleteSession}
+            onStopSession={handleStopSession}
+            onSetModel={handleSetModel}
+            onSetAgent={handleSetAgent}
+            onOpenSessions={() => void refreshSessions()}
             role={role}
             connected={agentState === 'connected'}
             isStreaming={isStreaming}
@@ -426,6 +801,7 @@ export function App() {
             role={role}
             hostInfo={hostInfo}
             protocolMismatch={protocolMismatch}
+            onPair={handlePair}
             onSwitchHost={() => setShowPairingForm(true)}
             onForgetHost={handleForgetHost}
           />
@@ -460,5 +836,6 @@ export function App() {
         </button>
       </nav>
     </div>
+    </>
   );
 }

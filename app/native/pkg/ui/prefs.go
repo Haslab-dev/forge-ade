@@ -53,6 +53,11 @@ type uiPrefs struct {
 	AgentSplitWidth      float32                      `json:"agent_split_width,omitempty"`
 	ActiveModel          string                       `json:"active_model,omitempty"`
 	ActiveAgentID        string                       `json:"active_agent_id,omitempty"`
+	ShowPet              *bool                        `json:"show_pet,omitempty"`
+	PetID                string                       `json:"pet_id,omitempty"`
+	PetSize              *float32                     `json:"pet_size,omitempty"`
+	PetOffsetRight       *float32                     `json:"pet_offset_right,omitempty"`
+	PetOffsetBottom      *float32                     `json:"pet_offset_bottom,omitempty"`
 }
 
 func (a *AppUI) prefsPath() string {
@@ -224,6 +229,23 @@ func (a *AppUI) loadUIPrefs() {
 	if p.ActiveAgentID != "" {
 		a.pendingActiveAgentID = p.ActiveAgentID
 	}
+	if p.ShowPet != nil {
+		a.ShowPet = *p.ShowPet
+	}
+	if a.Pet != nil {
+		if p.PetID != "" && (a.Pet.Pack == nil || a.Pet.Pack.ID != p.PetID) {
+			a.Pet.SwitchPet(p.PetID)
+		}
+		if p.PetSize != nil && *p.PetSize > 0 {
+			a.Pet.DisplaySize = *p.PetSize
+		}
+		if p.PetOffsetRight != nil {
+			a.Pet.OffsetRight = *p.PetOffsetRight
+		}
+		if p.PetOffsetBottom != nil {
+			a.Pet.OffsetBottom = *p.PetOffsetBottom
+		}
+	}
 }
 
 // SaveUIPrefs snapshots the current preferences to disk (best effort).
@@ -246,6 +268,16 @@ func (a *AppUI) SaveUIPrefs() {
 		if a.Agent.ActiveAgentID != "" {
 			activeAgentID = a.Agent.ActiveAgentID
 		}
+	}
+	showPet := a.ShowPet
+	var petID string
+	var petSize, petRight, petBottom *float32
+	if a.Pet != nil {
+		if a.Pet.Pack != nil {
+			petID = a.Pet.Pack.ID
+		}
+		sz, r, b := a.Pet.DisplaySize, a.Pet.OffsetRight, a.Pet.OffsetBottom
+		petSize, petRight, petBottom = &sz, &r, &b
 	}
 	p := uiPrefs{
 		Appearance:           a.ThemeMgr.Appearance,
@@ -285,6 +317,11 @@ func (a *AppUI) SaveUIPrefs() {
 		AgentSplitWidth:      a.AgentSplitWidth,
 		ActiveModel:          activeModel,
 		ActiveAgentID:        activeAgentID,
+		ShowPet:              &showPet,
+		PetID:                petID,
+		PetSize:              petSize,
+		PetOffsetRight:       petRight,
+		PetOffsetBottom:      petBottom,
 	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -313,6 +350,14 @@ func (a *AppUI) prefsSnapshot() string {
 		return "0"
 	}
 	f32 := func(v float32) string { return fmt.Sprintf("%.0f", v) }
+	var petID string
+	var petSz, petR, petB float32
+	if a.Pet != nil {
+		if a.Pet.Pack != nil {
+			petID = a.Pet.Pack.ID
+		}
+		petSz, petR, petB = a.Pet.DisplaySize, a.Pet.OffsetRight, a.Pet.OffsetBottom
+	}
 	return prefsSnap{
 		a.ThemeMgr.Appearance, a.ThemeMgr.PaletteID, a.ThemeMgr.ChatWidth, a.ThemeMgr.DiffScheme,
 		f(a.ThemeMgr.GlassEnabled), fmt.Sprintf("%.2f", a.ThemeMgr.EffectiveGlassOpacity()),
@@ -323,11 +368,12 @@ func (a *AppUI) prefsSnapshot() string {
 		f(a.FollowAgent), a.LeftSidebarView, a.SidebarListView, a.ProjectFilter, a.TaskSortBy,
 		strings.Join(a.ProjectOrder, ","),
 		fmt.Sprintf("%d:%d", len(a.ProjectIcons), len(a.CustomProjects)),
-		fmt.Sprintf("%d:%d:%d:%s:%s:%s:%.0f:%s:%s",
+		fmt.Sprintf("%d:%d:%d:%s:%s:%s:%.0f:%s:%s:%s:%s:%.0f:%.0f:%.0f",
 			a.RightDrawerTab, len(a.DrawerTabs), a.drawerActiveIdx,
 			strings.Join(a.SideFileTabs, ","), a.ActiveSideFile,
 			strings.Join(a.AgentOpenTabs, ","), a.AgentSplitWidth,
-			a.SelectedAgentModel, a.SelectedHarnessID),
+			a.SelectedAgentModel, a.SelectedHarnessID,
+			f(a.ShowPet), petID, petSz, petR, petB),
 	}.String()
 }
 

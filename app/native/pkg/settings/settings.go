@@ -53,6 +53,7 @@ const (
 	SettingsTabAntigravityQuota = 16 // Antigravity Quota Tracker
 	SettingsTabStudio           = 17 // Studio Media & Generation APIs
 	SettingsTabUsage            = 18 // Usage & Token Stats
+	SettingsTabPets             = 19 // Coding Pet & Loader
 )
 
 // AddAccountMode constants

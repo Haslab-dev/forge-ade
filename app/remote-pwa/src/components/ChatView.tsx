@@ -1,33 +1,116 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ChatMessage, Role } from '../lib/types';
+import type { AgentSessionSummary, AgentSummary, ChatMessage, ModelSummary, Role } from '../lib/types';
+import { AgentPickerModal } from './AgentPickerModal';
+import { CpuIcon, SparkleIcon, TerminalIcon } from './ChatIcons';
+import { ModelPickerModal } from './ModelPickerModal';
+import { SessionDrawer } from './SessionDrawer';
+import { WorkedTimeline } from './WorkedTimeline';
 
 interface ChatViewProps {
   messages: ChatMessage[];
+  sessions: AgentSessionSummary[];
+  projects?: string[];
+  models: ModelSummary[];
+  agents: AgentSummary[];
+  activeSessionId: string;
+  activeModel: string;
+  activeAgent: string;
+  historyLoading: boolean;
   role: Role;
   connected: boolean;
   isStreaming: boolean;
   onSendPrompt: (text: string) => Promise<void>;
   onCancelTurn: () => Promise<void>;
+  onSelectSession: (id: string) => Promise<void>;
+  onNewSession: (projectName?: string) => Promise<void>;
+  onDeleteSession: (id: string) => Promise<void>;
+  onStopSession: (id: string) => Promise<void>;
+  onSetModel: (id: string) => Promise<void>;
+  onSetAgent: (id: string) => Promise<void>;
+  onOpenSessions: () => void;
 }
 
-export function ChatView({
-  messages,
-  role,
-  connected,
-  isStreaming,
-  onSendPrompt,
-  onCancelTurn,
-}: ChatViewProps) {
+function CodeBlock({ code, lang }: { code: string; lang: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1200);
+    });
+  };
+  return (
+    <div class="code-wrap">
+      <div class="code-head">
+        <span>{lang || 'code'}</span>
+        <button type="button" class="btn btn-sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+      </div>
+      <pre class="code-block"><code>{code}</code></pre>
+    </div>
+  );
+}
+
+function renderInline(text: string, keyPrefix: string) {
+  return text.split(/(`[^`\n]+`)/g).map((part, i) =>
+    part.length > 2 && part.startsWith('`') && part.endsWith('`') ? (
+      <code key={`${keyPrefix}${i}`} class="inline-code">{part.slice(1, -1)}</code>
+    ) : (
+      <span key={`${keyPrefix}${i}`}>{part}</span>
+    )
+  );
+}
+
+function RichText({ text }: { text: string }) {
+  const out = [];
+  const re = /```([^\n`]*)\n?([\s\S]*?)(```|$)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let n = 0;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) out.push(<div key={`t${n}`} class="txt">{renderInline(text.slice(last, m.index), `i${n}`)}</div>);
+    out.push(<CodeBlock key={`c${n}`} lang={m[1].trim()} code={m[2].replace(/\n$/, '')} />);
+    last = m.index + m[0].length;
+    n++;
+    if (m[0].length === 0) break;
+  }
+  if (last < text.length) out.push(<div key="tend" class="txt">{renderInline(text.slice(last), 'e')}</div>);
+  return <>{out}</>;
+}
+
+export function ChatView(props: ChatViewProps) {
+  const { messages, sessions, models, agents, activeSessionId, activeModel, activeAgent, historyLoading, role, connected, isStreaming } = props;
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showSessions, setShowSessions] = useState(false);
+  const [showModels, setShowModels] = useState(false);
+  const [showAgents, setShowAgents] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
+  const paneRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
+  const last = messages[messages.length - 1];
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, messages[messages.length - 1]?.content]);
+    if (atBottom) endRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages.length, last?.content, last?.thinking, last?.toolCalls?.length]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'end' });
+    setAtBottom(true);
+  }, [activeSessionId, historyLoading]);
+
+  const onScroll = () => {
+    const el = paneRef.current;
+    if (!el) return;
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+  };
 
   const isReadOnly = role === 'view_only';
+  const active = sessions.find((s) => s.id === activeSessionId);
+  const currentAgentId = active?.agentId || activeAgent || 'internal';
+  const currentAgentObj = agents.find((a) => a.id === currentAgentId);
+  const agentLabel = currentAgentObj?.name || (currentAgentId === 'internal' ? 'Built-in' : currentAgentId);
+  const isBuiltInAgent = currentAgentId === 'internal' || currentAgentObj?.kind === 'internal' || currentAgentObj?.kind === 'builtin';
+  const modelLabel = active?.model || activeModel || 'Model';
 
   const handleSend = async (e: Event) => {
     e.preventDefault();
@@ -36,7 +119,7 @@ export function ChatView({
     setSending(true);
     setError(null);
     try {
-      await onSendPrompt(text);
+      await props.onSendPrompt(text);
       setDraft('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send prompt');
@@ -45,14 +128,66 @@ export function ChatView({
     }
   };
 
+  const guard = async (fn: () => Promise<void>) => {
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Action failed');
+    }
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      <div class="scroll-pane">
-        {messages.length === 0 ? (
-          <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: '48px' }}>
-            <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '6px' }}>Agent Stream Ready</div>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
+      <div class="chat-bar">
+        <button class="chat-title" onClick={() => { props.onOpenSessions(); setShowSessions(true); }}>
+          <span class="chat-title-text">
+            <span class="chat-project">{active?.projectName || 'General'} · </span>
+            {active?.title || 'New chat'}
+          </span>
+          <span class="chev">▾</span>
+        </button>
+        {!isReadOnly && (
+          <button class="btn btn-sm" disabled={!connected} onClick={() => void guard(() => props.onNewSession())}>+ New</button>
+        )}
+      </div>
+      <div class="chat-toolbar">
+        <button
+          type="button"
+          class={`selector-pill agent-pill ${isBuiltInAgent ? 'is-builtin' : 'is-acp'}`}
+          onClick={() => setShowAgents(true)}
+          title="Switch Agent / ACP"
+        >
+          <span class="pill-icon">
+            {isBuiltInAgent ? <SparkleIcon size={12} /> : <TerminalIcon size={12} />}
+          </span>
+          <span class="pill-text">{agentLabel}</span>
+          <span class="pill-chev">▾</span>
+        </button>
+        <button
+          type="button"
+          class="selector-pill model-pill"
+          onClick={() => setShowModels(true)}
+          title="Switch Model"
+        >
+          <span class="pill-icon">
+            <CpuIcon size={12} />
+          </span>
+          <span class="pill-text">{modelLabel}</span>
+          <span class="pill-chev">▾</span>
+        </button>
+      </div>
+
+      <div class="scroll-pane" ref={paneRef} onScroll={onScroll}>
+        {historyLoading && messages.length === 0 ? (
+          <div class="muted-center">Loading history…</div>
+        ) : messages.length === 0 ? (
+          <div class="muted-center">
+            <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '6px' }}>
+              {activeSessionId ? 'No messages yet' : 'No session selected'}
+            </div>
             <div style={{ fontSize: '13px' }}>
-              Streaming responses, thinking deltas, tool calls, and approval prompts appear here.
+              {isReadOnly ? 'Pick a session to view its history.' : 'Send a prompt to start.'}
             </div>
           </div>
         ) : (
@@ -60,51 +195,45 @@ export function ChatView({
             {messages.map((m) => (
               <div
                 key={m.id}
-                class={`msg ${
-                  m.role === 'user' ? 'msg-user' : m.role === 'system' ? 'msg-system' : 'msg-assistant'
-                }`}
+                class={`msg msg-enter ${m.role === 'user' ? 'msg-user' : m.role === 'system' ? 'msg-system' : 'msg-assistant'}`}
               >
-                {m.thinking && (
-                  <div class="thinking-box">
-                    <div style={{ fontWeight: 600, marginBottom: '2px', color: 'var(--amber)' }}>Thinking</div>
-                    {m.thinking}
+                {m.role === 'assistant' && <WorkedTimeline message={m} />}
+                {m.content ? (
+                  <div class="msg-content">
+                    <RichText text={m.content} />
+                    {m.streaming && <span class="stream-cursor" aria-hidden="true" />}
                   </div>
-                )}
-
-                <div>{m.content || (m.streaming ? '…' : '')}</div>
-
-                {m.toolCalls && m.toolCalls.length > 0 && (
-                  <div class="tool-badges">
-                    {m.toolCalls.map((tc) => (
-                      <span
-                        key={tc.id}
-                        class={`badge ${
-                          tc.status === 'done'
-                            ? 'badge-green'
-                            : tc.status === 'error'
-                              ? 'badge-red'
-                              : 'badge-amber'
-                        }`}
-                      >
-                        {tc.status === 'running' ? '● ' : tc.status === 'done' ? '✓ ' : '✕ '}
-                        {tc.name}
-                      </span>
-                    ))}
+                ) : m.streaming && !m.thinking && (!m.toolCalls || m.toolCalls.length === 0) ? (
+                  <div class="working-placeholder">
+                    <span class="spinner-ring" />
+                    <span>Working</span>
+                    <span class="working-dots" aria-hidden="true">
+                      <span>.</span>
+                      <span>.</span>
+                      <span>.</span>
+                    </span>
                   </div>
-                )}
+                ) : null}
               </div>
             ))}
             <div ref={endRef} />
           </div>
+        )}
+        {!atBottom && messages.length > 0 && (
+          <button
+            class="scroll-bottom"
+            aria-label="Scroll to bottom"
+            onClick={() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+          >
+            ↓
+          </button>
         )}
       </div>
 
       {error && (
         <div class="banner banner-error">
           <span>{error}</span>
-          <button class="btn btn-sm" onClick={() => setError(null)}>
-            Dismiss
-          </button>
+          <button class="btn btn-sm" onClick={() => setError(null)}>Dismiss</button>
         </div>
       )}
 
@@ -112,13 +241,7 @@ export function ChatView({
         <textarea
           class="textarea"
           rows={1}
-          placeholder={
-            isReadOnly
-              ? 'Read-only (view_only role)'
-              : connected
-                ? 'Send a prompt to the agent…'
-                : 'Waiting for connection…'
-          }
+          placeholder={isReadOnly ? 'Read-only (view_only role)' : connected ? 'Send a prompt to the agent…' : 'Waiting for connection…'}
           value={draft}
           disabled={isReadOnly || !connected}
           onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
@@ -131,19 +254,43 @@ export function ChatView({
           style={{ resize: 'none', maxHeight: '110px' }}
         />
         {isStreaming && !isReadOnly ? (
-          <button type="button" class="btn btn-danger" onClick={() => void onCancelTurn()}>
-            Stop
-          </button>
+          <button type="button" class="btn btn-danger" onClick={() => void guard(props.onCancelTurn)}>Stop</button>
         ) : (
-          <button
-            type="submit"
-            class="btn btn-primary"
-            disabled={isReadOnly || !connected || sending || !draft.trim()}
-          >
-            Send
-          </button>
+          <button type="submit" class="btn btn-primary" disabled={isReadOnly || !connected || sending || !draft.trim()}>Send</button>
         )}
       </form>
+
+      {showSessions && (
+        <SessionDrawer
+          sessions={sessions}
+          projects={props.projects}
+          activeSessionId={activeSessionId}
+          role={role}
+          onClose={() => setShowSessions(false)}
+          onSelect={props.onSelectSession}
+          onNew={props.onNewSession}
+          onDelete={props.onDeleteSession}
+          onStop={props.onStopSession}
+        />
+      )}
+      {showModels && (
+        <ModelPickerModal
+          models={models}
+          activeModel={active?.model || activeModel}
+          role={role}
+          onClose={() => setShowModels(false)}
+          onSelect={props.onSetModel}
+        />
+      )}
+      {showAgents && (
+        <AgentPickerModal
+          agents={agents}
+          activeAgent={currentAgentId}
+          role={role}
+          onClose={() => setShowAgents(false)}
+          onSelect={props.onSetAgent}
+        />
+      )}
     </div>
   );
 }

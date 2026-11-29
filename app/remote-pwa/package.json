@@ -11,6 +11,7 @@
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
+    "jsqr": "^1.4.0",
     "preact": "^10.25.4"
   },
   "devDependencies": {

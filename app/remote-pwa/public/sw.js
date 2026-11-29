@@ -1,6 +1,6 @@
-const CACHE_NAME = 'forge-ade-remote-v1';
+const CACHE_NAME = 'forge-ade-remote-v2';
 const SHELL_URLS = ['/', '/index.html', '/manifest.json', '/icon.svg'];
-const NAV_TIMEOUT_MS = 8000;
+const NAV_TIMEOUT_MS = 5000;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -34,14 +34,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: network with 8s timeout, falling back to cached shell.
+  // Navigation requests: always try network first (bypassing HTTP cache) so updates apply immediately.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetchWithTimeout(request, NAV_TIMEOUT_MS)
+      fetchWithTimeout(new Request(request.url, { cache: 'no-cache' }), NAV_TIMEOUT_MS)
         .then((response) => {
           if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+            const copy1 = response.clone();
+            const copy2 = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put('/index.html', copy1);
+              cache.put('/', copy2);
+            });
           }
           return response;
         })
@@ -50,8 +54,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets (/assets/*, /icon.svg, /manifest.json): cache-first, then network.
-  if (url.pathname.startsWith('/assets/') || SHELL_URLS.includes(url.pathname)) {
+  // Hashed Vite assets (/assets/*): cache-first (filenames change on every build).
+  if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
@@ -63,6 +67,22 @@ self.addEventListener('fetch', (event) => {
           return response;
         });
       })
+    );
+    return;
+  }
+
+  // Unhashed shell files (/manifest.json, /icon.svg): network-first with cache fallback.
+  if (SHELL_URLS.includes(url.pathname)) {
+    event.respondWith(
+      fetchWithTimeout(new Request(request.url, { cache: 'no-cache' }), NAV_TIMEOUT_MS)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
     );
   }
 });

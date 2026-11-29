@@ -256,6 +256,81 @@ func (s *Server) handleBoardTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
 }
 
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	sessions, err := s.collectSessions(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+}
+
+func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	q := r.URL.Query()
+	models, active, err := s.collectModels(r.Context(), strings.TrimSpace(q.Get("sessionId")), strings.TrimSpace(q.Get("agentId")))
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models, "activeModel": active})
+}
+
+func (s *Server) handleTheme(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	if s.deps.GetTheme == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "theme is not configured")
+		return
+	}
+	theme, err := s.deps.GetTheme(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "theme_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, theme)
+}
+
+func (s *Server) handleThemeBackground(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	if s.deps.GetBackgroundImage == nil {
+		writeJSONError(w, http.StatusNotFound, "not_found", "no background image configured")
+		return
+	}
+	data, contentType, err := s.deps.GetBackgroundImage(r.Context())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeJSONError(w, http.StatusNotFound, "not_found", "background image not found")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "theme_error", err.Error())
+		return
+	}
+	if len(data) == 0 {
+		writeJSONError(w, http.StatusNotFound, "not_found", "no background image configured")
+		return
+	}
+	if contentType == "" {
+		contentType = http.DetectContentType(data)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")

@@ -151,6 +151,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 								navGroup("WORKSPACE & AUTOMATION", func() {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabGeneral, "General", icons.TablerSettings, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAppearance, "Appearance", icons.TablerPalette, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabPets, "Coding Pet", icons.TablerRobot, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabMemory, "Memory", icons.TablerBrain, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabBrowser, "Browser Use", icons.TablerWorld, "")
@@ -194,6 +195,8 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									a.renderSettingsTabGeneral(c, tc, sm)
 								case settings.SettingsTabAppearance:
 									a.renderSettingsTabAppearance(c, tc, sm)
+								case settings.SettingsTabPets:
+									a.renderSettingsTabPets(c, tc, sm)
 								case settings.SettingsTabShortcuts:
 									a.renderSettingsTabShortcuts(c, tc, sm)
 								case settings.SettingsTabBrowser:
@@ -246,6 +249,8 @@ func settingsSectionTitle(tab int) string {
 		return "General"
 	case settings.SettingsTabAppearance:
 		return "Appearance"
+	case settings.SettingsTabPets:
+		return "Coding Pet"
 	case settings.SettingsTabShortcuts:
 		return "Shortcuts & Keys"
 	case settings.SettingsTabBrowser:

@@ -16,6 +16,7 @@ import (
 	"github.com/Haslab-dev/RakitKode/events"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/hasdev/forge-ade/core/acp"
 	"github.com/hasdev/forge-ade/core/board"
 	"github.com/hasdev/forge-ade/core/terminal"
 )
@@ -483,5 +484,410 @@ func TestEventBufferReplayGapAndWSStreaming(t *testing.T) {
 	}
 	if ev2.Seq != 2 || ev2.EventType != string(events.AgentTurnEnd) {
 		t.Fatalf("expected replayed seq 2 AgentTurnEnd, got %+v", ev2)
+	}
+}
+
+func TestSessionAndModelRPCs(t *testing.T) {
+	var deleted, modelSet string
+	srv, err := NewServer(Config{DeviceStorePath: filepath.Join(t.TempDir(), "devices.json")}, Deps{
+		CreateSession: func(_ context.Context, title, model string) (AgentSessionSummary, error) {
+			return AgentSessionSummary{ID: "s-new", Title: title, Model: model, Status: "idle"}, nil
+		},
+		DeleteSession: func(_ context.Context, id string) error { deleted = id; return nil },
+		GetSessionHistory: func(_ context.Context, id string) ([]AgentMessageSummary, error) {
+			return []AgentMessageSummary{{ID: "m1", Role: "user", Content: "hi"}}, nil
+		},
+		ListModels: func(context.Context) ([]ModelSummary, error) {
+			return []ModelSummary{{ID: "p/a", Name: "a", Provider: "P"}, {ID: "p/b", Name: "b", Provider: "P", Active: true}}, nil
+		},
+		SetSessionModel: func(_ context.Context, id, model string) error { modelSet = id + ":" + model; return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	_, fullTok, _ := srv.Devices().CreateDevice("Full", RoleFullControl)
+	_, roTok, _ := srv.Devices().CreateDevice("RO", RoleViewOnly)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	dial := func(tok string) (*websocket.Conn, context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/agent", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = wsjson.Write(ctx, conn, AuthFrame{Type: FrameAuth, Token: tok})
+		var ok AuthOKFrame
+		_ = wsjson.Read(ctx, conn, &ok)
+		return conn, ctx, cancel
+	}
+	call := func(conn *websocket.Conn, ctx context.Context, method, params string) ResFrame {
+		_ = wsjson.Write(ctx, conn, ReqFrame{Type: FrameReq, ID: "r", Method: method, Params: json.RawMessage(params)})
+		var res ResFrame
+		if err := wsjson.Read(ctx, conn, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	conn, ctx, cancel := dial(fullTok)
+	defer cancel()
+	defer conn.CloseNow()
+
+	res := call(conn, ctx, "create_session", `{"title":"T","model":"p/a"}`)
+	if !res.OK {
+		t.Fatalf("create_session: %+v", res.Error)
+	}
+	if b, _ := json.Marshal(res.Result); !strings.Contains(string(b), `"id":"s-new"`) || !strings.Contains(string(b), `"model":"p/a"`) {
+		t.Fatalf("unexpected create result %s", b)
+	}
+	if res = call(conn, ctx, "get_session_history", `{"sessionId":"s-new"}`); !res.OK {
+		t.Fatalf("history: %+v", res.Error)
+	} else if b, _ := json.Marshal(res.Result); !strings.Contains(string(b), `"id":"m1"`) {
+		t.Fatalf("unexpected history %s", b)
+	}
+	if res = call(conn, ctx, "get_session_history", `{}`); res.OK {
+		t.Fatal("expected invalid params")
+	}
+	if res = call(conn, ctx, "list_models", `{}`); !res.OK {
+		t.Fatalf("list_models: %+v", res.Error)
+	} else if b, _ := json.Marshal(res.Result); !strings.Contains(string(b), `"activeModel":"p/b"`) {
+		t.Fatalf("unexpected models %s", b)
+	}
+	if res = call(conn, ctx, "set_model", `{"sessionId":"s1","model":"p/a"}`); !res.OK || modelSet != "s1:p/a" {
+		t.Fatalf("set_model: %+v %q", res, modelSet)
+	}
+	if res = call(conn, ctx, "delete_session", `{"sessionId":"s1"}`); !res.OK || deleted != "s1" {
+		t.Fatalf("delete_session: %+v %q", res, deleted)
+	}
+
+	// View-only: reads OK, mutations forbidden.
+	ro, roCtx, roCancel := dial(roTok)
+	defer roCancel()
+	defer ro.CloseNow()
+	if res = call(ro, roCtx, "list_models", `{}`); !res.OK {
+		t.Fatalf("view-only list_models: %+v", res.Error)
+	}
+	if res = call(ro, roCtx, "get_session_history", `{"sessionId":"s1"}`); !res.OK {
+		t.Fatalf("view-only history: %+v", res.Error)
+	}
+	for _, m := range []string{"create_session", "delete_session", "set_model"} {
+		if res = call(ro, roCtx, m, `{"sessionId":"s1","model":"x"}`); res.OK || res.Error.Code != "forbidden" {
+			t.Fatalf("view-only %s should be forbidden: %+v", m, res)
+		}
+	}
+
+	// HTTP endpoints.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/models", nil)
+	req.Header.Set("Authorization", "Bearer "+roTok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/models: %v %v", err, resp)
+	}
+	resp.Body.Close()
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/sessions", nil)
+	req.Header.Set("Authorization", "Bearer "+roTok)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/sessions: %v %v", err, resp)
+	}
+	resp.Body.Close()
+}
+
+func TestListModelsForAgentRPC(t *testing.T) {
+	var gotSess, gotAgent string
+	srv, err := NewServer(Config{DeviceStorePath: filepath.Join(t.TempDir(), "devices.json")}, Deps{
+		ListModelsForAgent: func(_ context.Context, sessionID, agentID string) ([]ModelSummary, error) {
+			gotSess = sessionID
+			gotAgent = agentID
+			if agentID == "agent-codex" {
+				return []ModelSummary{
+					{ID: "gpt-5.4", Name: "gpt-5.4", Provider: "Codex CLI", AgentID: "agent-codex", Active: true},
+				}, nil
+			}
+			return []ModelSummary{
+				{ID: "claude-sonnet-4-5", Name: "claude-sonnet-4-5", Provider: "Anthropic", AgentID: "agent-internal", Active: true},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	_, tok, _ := srv.Devices().CreateDevice("Full", RoleFullControl)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/agent", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	_ = wsjson.Write(ctx, conn, AuthFrame{Type: FrameAuth, Token: tok})
+	var ok AuthOKFrame
+	_ = wsjson.Read(ctx, conn, &ok)
+
+	_ = wsjson.Write(ctx, conn, ReqFrame{
+		Type:   FrameReq,
+		ID:     "r1",
+		Method: "list_models",
+		Params: json.RawMessage(`{"sessionId":"s-42","agentId":"agent-codex"}`),
+	})
+	var res ResFrame
+	if err := wsjson.Read(ctx, conn, &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK {
+		t.Fatalf("list_models failed: %+v", res.Error)
+	}
+	if gotSess != "s-42" || gotAgent != "agent-codex" {
+		t.Fatalf("got (%q, %q), want (s-42, agent-codex)", gotSess, gotAgent)
+	}
+	b, _ := json.Marshal(res.Result)
+	if !strings.Contains(string(b), `"agentId":"agent-codex"`) || !strings.Contains(string(b), `"activeModel":"gpt-5.4"`) {
+		t.Fatalf("unexpected result: %s", b)
+	}
+}
+
+func TestThemeEndpoints(t *testing.T) {
+	store, err := NewDeviceStore(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatalf("NewDeviceStore: %v", err)
+	}
+	_, tok, err := store.CreateDevice("Phone", RoleViewOnly)
+	if err != nil {
+		t.Fatalf("CreateDevice: %v", err)
+	}
+
+	var bgData []byte
+	var bgMIME string
+	srv, err := NewServer(Config{}, Deps{
+		DeviceStore: store,
+		GetTheme: func(ctx context.Context) (ThemeSummary, error) {
+			return ThemeSummary{
+				Appearance:         "dark",
+				PaletteID:          "obsidian",
+				GlassEnabled:       true,
+				GlassOpacity:       0.42,
+				BackgroundKind:     "preset",
+				BackgroundPreset:   "aurora",
+				BackgroundOpacity:  0.85,
+				BackgroundBlur:     12,
+				HasBackgroundImage: len(bgData) > 0,
+				Colors: map[string]string{
+					"bg":     "#090d16",
+					"accent": "#38bdf8",
+				},
+			}, nil
+		},
+		GetBackgroundImage: func(ctx context.Context) ([]byte, string, error) {
+			return bgData, bgMIME, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Unauthenticated requests must be rejected.
+	resp, err := http.Get(ts.URL + "/api/theme")
+	if err != nil {
+		t.Fatalf("GET /api/theme unauth: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth /api/theme, got %d", resp.StatusCode)
+	}
+
+	// Authenticated GET /api/theme.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/theme", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/theme: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for /api/theme, got %d", resp.StatusCode)
+	}
+	var got ThemeSummary
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode /api/theme: %v", err)
+	}
+	if got.PaletteID != "obsidian" || !got.GlassEnabled || got.Colors["accent"] != "#38bdf8" {
+		t.Fatalf("unexpected ThemeSummary: %+v", got)
+	}
+
+	// GET /api/theme/background returns 404 when no image is configured.
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/theme/background", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/theme/background empty: %v", err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 when no background image, got %d", resp2.StatusCode)
+	}
+
+	// Configure image bytes and verify streaming + headers.
+	bgData = []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}
+	bgMIME = "image/png"
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/theme/background", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp3, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/theme/background image: %v", err)
+	}
+	defer resp3.Body.Close()
+	if resp3.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for /api/theme/background, got %d", resp3.StatusCode)
+	}
+	if ct := resp3.Header.Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", ct)
+	}
+	if cc := resp3.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("Cache-Control = %q, want no-cache", cc)
+	}
+}
+
+func TestAgentSelectorAndPromptRoutingRPCs(t *testing.T) {
+	dir := t.TempDir()
+	// Pre-populate acp_sessions.json with a stale session (no live client process).
+	acpData := `[{"id":"session-stale","agentId":"agent-agy","title":"Stale ACP","status":"idle","cwd":"/tmp"}]`
+	if err := os.WriteFile(filepath.Join(dir, "acp_sessions.json"), []byte(acpData), 0o600); err != nil {
+		t.Fatalf("write acp_sessions.json: %v", err)
+	}
+	acpMgr := acp.NewManager(events.NewBus())
+	acpMgr.SetDataDir(dir)
+	if _, ok := acpMgr.GetSession("session-stale"); !ok {
+		t.Fatalf("expected stale session to be loaded in ACPMgr")
+	}
+
+	var gotPromptSess, gotCancelSess, gotPermSess, gotSetAgentSess, gotSetAgentID, gotCreateAgentID string
+	srv, err := NewServer(Config{
+		AllowedOrigins:  []string{"https://forge-remote.pages.dev"},
+		DeviceStorePath: filepath.Join(dir, "devices.json"),
+		PingInterval:    time.Hour,
+	}, Deps{
+		ACPMgr: acpMgr,
+		CreateSessionWithOpts: func(_ context.Context, opts CreateSessionOpts) (AgentSessionSummary, error) {
+			gotCreateAgentID = opts.AgentID
+			return AgentSessionSummary{ID: "session-new", AgentID: opts.AgentID, Status: "idle"}, nil
+		},
+		ListAgents: func(_ context.Context) ([]AgentSummary, string, error) {
+			return []AgentSummary{
+				{ID: "agent-internal", Name: "ForgeADE Internal", Kind: "internal", Available: true},
+				{ID: "agent-agy", Name: "Google Antigravity (AGY)", Kind: "acp", Available: true},
+			}, "agent-internal", nil
+		},
+		SetSessionAgent: func(_ context.Context, sessionID, agentID string) error {
+			gotSetAgentSess = sessionID
+			gotSetAgentID = agentID
+			return nil
+		},
+		SendPrompt: func(_ context.Context, sessionID, _ string) error {
+			gotPromptSess = sessionID
+			return nil
+		},
+		StopTurn: func(_ context.Context, sessionID string) error {
+			gotCancelSess = sessionID
+			return nil
+		},
+		RespondApproval: func(_ context.Context, sessionID, _ string, _ bool, _ string) error {
+			gotPermSess = sessionID
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+
+	viewPair, _ := srv.Devices().CreatePairing("https://forge-remote.pages.dev", "https://host.ts.net", RoleViewOnly, "Tablet")
+	fullPair, _ := srv.Devices().CreatePairing("https://forge-remote.pages.dev", "https://host.ts.net", RoleFullControl, "Phone")
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/agent"
+
+	callWS := func(conn *websocket.Conn, id, method string, params map[string]any) ResFrame {
+		raw, _ := json.Marshal(params)
+		if err := wsjson.Write(context.Background(), conn, ReqFrame{Type: FrameReq, ID: id, Method: method, Params: raw}); err != nil {
+			t.Fatalf("write %s: %v", method, err)
+		}
+		var res ResFrame
+		if err := wsjson.Read(context.Background(), conn, &res); err != nil {
+			t.Fatalf("read %s: %v", method, err)
+		}
+		return res
+	}
+
+	dial := func(tok string) *websocket.Conn {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+			HTTPHeader: http.Header{"Origin": []string{"https://forge-remote.pages.dev"}},
+		})
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		_ = wsjson.Write(ctx, conn, AuthFrame{Type: FrameAuth, Token: tok})
+		var okFrame AuthOKFrame
+		if err := wsjson.Read(ctx, conn, &okFrame); err != nil {
+			t.Fatalf("auth_ok: %v", err)
+		}
+		return conn
+	}
+
+	// View-only can list_agents but cannot set_agent.
+	vConn := dial(viewPair.Token)
+	defer vConn.CloseNow()
+	res := callWS(vConn, "1", "list_agents", nil)
+	if !res.OK {
+		t.Fatalf("list_agents failed: %+v", res.Error)
+	}
+	resMap := res.Result.(map[string]any)
+	if resMap["activeAgent"] != "agent-internal" {
+		t.Fatalf("activeAgent = %v, want agent-internal", resMap["activeAgent"])
+	}
+	agents := resMap["agents"].([]any)
+	if len(agents) != 2 {
+		t.Fatalf("agents len = %d, want 2", len(agents))
+	}
+	forb := callWS(vConn, "2", "set_agent", map[string]any{"sessionId": "session-stale", "agentId": "agent-agy"})
+	if forb.OK || forb.Error == nil || forb.Error.Code != "forbidden" {
+		t.Fatalf("expected forbidden for view_only set_agent, got %+v", forb)
+	}
+
+	// Full control: set_agent, create_session with agentId, and stale-ACP prompt/cancel/permission routing.
+	fConn := dial(fullPair.Token)
+	defer fConn.CloseNow()
+
+	resSet := callWS(fConn, "3", "set_agent", map[string]any{"sessionId": "session-stale", "agentId": "agent-agy"})
+	if !resSet.OK || gotSetAgentSess != "session-stale" || gotSetAgentID != "agent-agy" {
+		t.Fatalf("set_agent failed: %+v (%s, %s)", resSet, gotSetAgentSess, gotSetAgentID)
+	}
+	resCreate := callWS(fConn, "4", "create_session", map[string]any{"title": "ACP Chat", "agentId": "agent-agy"})
+	if !resCreate.OK || gotCreateAgentID != "agent-agy" {
+		t.Fatalf("create_session with agentId failed: %+v (got=%q)", resCreate, gotCreateAgentID)
+	}
+	resPrompt := callWS(fConn, "5", "send_prompt", map[string]any{"sessionId": "session-stale", "prompt": "hello"})
+	if !resPrompt.OK || gotPromptSess != "session-stale" {
+		t.Fatalf("send_prompt should route to SendPrompt instead of stale ACPMgr: %+v", resPrompt)
+	}
+	resCancel := callWS(fConn, "6", "cancel", map[string]any{"sessionId": "session-stale"})
+	if !resCancel.OK || gotCancelSess != "session-stale" {
+		t.Fatalf("cancel should route to StopTurn instead of stale ACPMgr: %+v", resCancel)
+	}
+	resPerm := callWS(fConn, "7", "respond_permission", map[string]any{"sessionId": "session-stale", "requestId": "req-1", "allow": true})
+	if !resPerm.OK || gotPermSess != "session-stale" {
+		t.Fatalf("respond_permission should route to RespondApproval instead of stale ACPMgr: %+v", resPerm)
 	}
 }

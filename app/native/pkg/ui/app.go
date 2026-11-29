@@ -541,6 +541,14 @@ type AppUI struct {
 	ShowUsageModal        bool
 	QuotaData             map[string]interface{}
 	QuotaFetching         bool
+	ShowRemoteModal       bool
+	RemoteLoading         bool
+	RemoteError           string
+	RemotePairingURL      string
+	RemotePairingRole     string
+	RemotePairingQRURL    string
+	RemotePairingQRImg    ui.ImageSource
+	RemoteStatusCache     engine.RemoteStatus
 	ShowRulesModal        bool
 	SelectedRulePath      string
 	RuleEditorContent     string
@@ -608,6 +616,11 @@ type AppUI struct {
 
 	// Plans & Progress Modal
 	ShowPlanModal bool
+
+	// Coding Pet (nsgo-pet integration)
+	ShowPet               bool
+	Pet                   *PetController
+	lastEditorActivitySig string
 
 	// Deck & Presentation tab
 	DeckActiveSlide  int
@@ -795,6 +808,8 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		SidebarListView:                "project",
 		DeckSlideCount:                 1,
 		Snippets:                       terminal.NewSnippetManager(engine.DataDir),
+		ShowPet:                        true,
+		Pet:                            NewPetController("nsgo-chan"),
 		closeCh:                        make(chan struct{}),
 		tickerDone:                     make(chan struct{}),
 	}
@@ -921,6 +936,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		}
 	})
 	appUI.Agent.Theme = appUI.ThemeMgr
+	appUI.installRemoteSessionHooks()
 	appUI.Agent.PromptContextDecorator = func(sessionID, prompt string) string {
 		if appUI.Mode == ModeStudio {
 			switch detectStudioIntent(prompt) {
@@ -1281,6 +1297,17 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 						appUI.lastAutoSaveAt = time.Now()
 						appUI.Editor.SaveAllDirty()
 					}
+					if appUI.ShowPet && appUI.Pet != nil && appUI.Pet.Tracker != nil {
+						agentBusy := appUI.Agent != nil && appUI.Agent.HasRunningSession()
+						inEditor := appUI.Mode == ModeEditor
+						termOpen := appUI.ShowBottomTerminal
+						appUI.Pet.Tracker.SetEnvironment(inEditor, termOpen, agentBusy, agentBusy)
+						appUI.runOnUI(func() {
+							if appUI.Pet != nil && appUI.Pet.Tick(time.Now()) {
+								appUI.invalidateUI()
+							}
+						})
+					}
 				}()
 			}
 		}
@@ -1320,6 +1347,7 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 		}},
 		{ID: "toggle-sidebar", Label: "Toggle Sidebar", Shortcut: "⌘B", Run: func() { a.ShowLeftSidebar = !a.ShowLeftSidebar }},
 		{ID: "toggle-drawer", Label: "Toggle Right Drawer", Shortcut: "⌘J", Run: func() { a.ShowRightDrawer = !a.ShowRightDrawer }},
+		{ID: "toggle-pet", Label: "Toggle Coding Pet", Detail: "Show or hide the interactive coding pet", Run: func() { a.ShowPet = !a.ShowPet }},
 		{ID: "save", Label: "Save File", Shortcut: "⌘S", Run: func() { _ = a.Editor.SaveActiveFile() }},
 		{ID: "settings", Label: "Open Settings", Shortcut: "⌘,", Run: func() { a.openSettings() }},
 		{ID: "appearance", Label: "Toggle Appearance", Detail: "Dark / light", Shortcut: "⌘/", Run: a.toggleAppearance},
@@ -1533,6 +1561,9 @@ func (a *AppUI) View(c *ui.Context) {
 	// Global Keyboard Shortcuts
 	if c.Shortcut(ui.Cmd, ui.KeyS) && a.Mode == ModeEditor {
 		if err := a.Editor.SaveActiveFile(); err == nil {
+			if a.Pet != nil && a.Pet.Tracker != nil {
+				a.Pet.Tracker.RecordEdit()
+			}
 			doc := a.Editor.ActiveDoc()
 			name := "File"
 			if doc != nil {
@@ -1785,7 +1816,23 @@ func (a *AppUI) View(c *ui.Context) {
 		a.renderMainColumn(c)
 	}
 
+	// Track editor cursor/buffer activity for the coding pet
+	if a.Mode == ModeEditor && a.Editor != nil && a.Pet != nil && a.Pet.Tracker != nil {
+		if doc := a.Editor.ActiveDoc(); doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil {
+			pos := doc.Editor.CursorPos()
+			sig := fmt.Sprintf("%s:%d:%d:%d:%v", doc.FullPath, doc.Editor.Buffer.LineCount(), pos.Line, pos.Col, doc.Editor.Buffer.Modified())
+			if a.lastEditorActivitySig != "" && sig != a.lastEditorActivitySig {
+				a.Pet.Tracker.RecordKeystroke()
+				if doc.Editor.Buffer.Modified() {
+					a.Pet.Tracker.RecordEdit()
+				}
+			}
+			a.lastEditorActivitySig = sig
+		}
+	}
+
 	// Overlays & Modals
+	a.renderPetOverlay(c)
 	a.renderModals(c)
 
 	// Cheap change detection stays on the render path; the disk write happens
@@ -1849,6 +1896,9 @@ func (a *AppUI) Close() {
 	}
 	if a.Editor != nil && a.Editor.LSP != nil {
 		a.Editor.LSP.ShutdownAll()
+	}
+	if a.Pet != nil {
+		a.Pet.Close()
 	}
 	// Close EVERY per-workspace terminal, not just the active one: switching
 	// workspaces parks previous TerminalStates in this map and their PTY

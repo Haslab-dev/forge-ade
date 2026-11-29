@@ -120,6 +120,7 @@ export interface ChatMessage {
   toolCalls?: ToolCallBadge[];
   streaming?: boolean;
   timestamp: number;
+  loaded?: boolean;
 }
 
 export interface ToolCallBadge {
@@ -127,6 +128,8 @@ export interface ToolCallBadge {
   name: string;
   status: 'running' | 'done' | 'error';
   detail?: string;
+  input?: string;
+  output?: string;
 }
 
 export interface PtySessionInfo {
@@ -139,8 +142,48 @@ export interface PtySessionInfo {
 }
 
 export interface AgentEvent {
-  epoch: number;
+  epoch: string;
   seq: number;
   eventType: string;
   payload: Record<string, unknown>;
+}
+
+export interface AgentSessionSummary {
+  id: string;
+  title: string;
+  agentId?: string;
+  status?: string;
+  cwd?: string;
+  model?: string;
+  projectName?: string;
+  source?: string;
+  updatedAt?: number | string;
+}
+
+export interface ModelSummary {
+  id: string;
+  name: string;
+  provider?: string;
+  agentId?: string;
+  active?: boolean;
+}
+
+export interface AgentSummary {
+  id: string;
+  name: string;
+  kind: string;
+  available: boolean;
+}
+
+export interface ThemeSummary {
+  appearance: 'dark' | 'light' | string;
+  paletteId: string;
+  glassEnabled: boolean;
+  glassOpacity: number;
+  backgroundKind?: string;
+  backgroundPreset?: string;
+  backgroundOpacity: number;
+  backgroundBlur: number;
+  hasBackgroundImage: boolean;
+  colors: Record<string, string>;
 }

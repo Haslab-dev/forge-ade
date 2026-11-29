@@ -1,6 +1,7 @@
-import { useState } from 'preact/hooks';
+import { useCallback, useState } from 'preact/hooks';
 import { normalizeHostUrl } from '../lib/auth';
 import type { PairingCredentials } from '../lib/types';
+import { QrScannerModal } from './QrScannerModal';
 
 interface PairingViewProps {
   initialCreds?: PairingCredentials | null;
@@ -13,6 +14,20 @@ export function PairingView({ initialCreds, error, onPair, onCancel }: PairingVi
   const [hostUrl, setHostUrl] = useState(initialCreds?.hostUrl ?? '');
   const [token, setToken] = useState(initialCreds?.token ?? '');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+
+  const handleScan = useCallback(
+    (creds: PairingCredentials) => {
+      setScannerOpen(false);
+      setLocalError(null);
+      onPair(creds);
+    },
+    [onPair]
+  );
+
+  const handleCloseScanner = useCallback(() => {
+    setScannerOpen(false);
+  }, []);
 
   const handleSubmit = (e: Event) => {
     e.preventDefault();
@@ -39,6 +54,32 @@ export function PairingView({ initialCreds, error, onPair, onCancel }: PairingVi
             <span>{localError ?? error}</span>
           </div>
         )}
+
+        <button
+          type="button"
+          class="btn btn-primary"
+          style={{ width: '100%', marginBottom: '12px' }}
+          onClick={() => setScannerOpen(true)}
+        >
+          Scan QR Code
+        </button>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            marginBottom: '12px',
+            color: 'var(--text-muted)',
+            fontSize: '11px',
+            textTransform: 'uppercase',
+            letterSpacing: '0.04em',
+          }}
+        >
+          <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+          <span>or enter manually</span>
+          <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+        </div>
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
@@ -68,7 +109,7 @@ export function PairingView({ initialCreds, error, onPair, onCancel }: PairingVi
           </label>
 
           <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
-            <button type="submit" class="btn btn-primary" style={{ flex: 1 }}>
+            <button type="submit" class="btn" style={{ flex: 1 }}>
               Connect
             </button>
             {onCancel && (
@@ -79,6 +120,8 @@ export function PairingView({ initialCreds, error, onPair, onCancel }: PairingVi
           </div>
         </form>
       </div>
+
+      {scannerOpen && <QrScannerModal onScan={handleScan} onClose={handleCloseScanner} />}
     </div>
   );
 }

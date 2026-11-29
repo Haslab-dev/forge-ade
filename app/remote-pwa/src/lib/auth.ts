@@ -11,6 +11,75 @@ export function normalizeHostUrl(raw: string): string {
   return trimmed.replace(/\/+$/, '');
 }
 
+function validateAndNormalizeHostUrl(rawHost: string): string | null {
+  const trimmed = rawHost.trim();
+  if (!trimmed) return null;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+  const normalized = normalizeHostUrl(trimmed);
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (!parsed.hostname) return null;
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parses a QR pairing payload into `{ hostUrl, token }`, or returns `null` if invalid.
+ * Supports:
+ * - Full pairing URL with hash (`https://.../#host=...&token=...`) or query params (`?host=...&token=...`)
+ * - JSON payload (`{"host":"...","token":"..."}` or `{"hostUrl":"...","token":"..."}`)
+ */
+export function parsePairingPayload(raw: string): PairingCredentials | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  let rawHost = '';
+  let rawToken = '';
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (typeof parsed.hostUrl === 'string') {
+          rawHost = parsed.hostUrl;
+        } else if (typeof parsed.host === 'string') {
+          rawHost = parsed.host;
+        }
+        if (typeof parsed.token === 'string') {
+          rawToken = parsed.token;
+        }
+      }
+    } catch {
+      return null;
+    }
+  } else {
+    try {
+      const url = new URL(trimmed);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return null;
+      }
+      const hashParams = url.hash.length > 1 ? new URLSearchParams(url.hash.slice(1)) : null;
+      rawHost = hashParams?.get('host') ?? url.searchParams.get('host') ?? '';
+      rawToken = hashParams?.get('token') ?? url.searchParams.get('token') ?? '';
+    } catch {
+      return null;
+    }
+  }
+
+  const hostUrl = validateAndNormalizeHostUrl(rawHost);
+  const token = rawToken.trim();
+  if (!hostUrl || !token) return null;
+
+  return { hostUrl, token };
+}
+
 /**
  * Parses `#host=...&token=...` from `window.location.hash` on startup,
  * immediately strips the hash via `history.replaceState` so tokens never leak,

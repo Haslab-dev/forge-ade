@@ -2,6 +2,9 @@ import { toWebSocketUrl } from './auth';
 import {
   EXPECTED_PROTOCOL_VERSION,
   type AgentEvent,
+  type AgentSessionSummary,
+  type AgentSummary,
+  type ModelSummary,
   type ConnectionState,
   type PairingCredentials,
   type PtySessionInfo,
@@ -21,7 +24,7 @@ function makeUuid(): string {
 
 export interface AgentAuthOk {
   protocolVersion: number;
-  epoch: number;
+  epoch: string;
   latestSeq: number;
   role: Role;
 }
@@ -50,7 +53,7 @@ export class AgentWsClient {
   private reqCounter = 0;
   private pending = new Map<string, PendingReq>();
 
-  private epoch = 0;
+  private epoch = '';
   private lastSeq = 0;
   private seenSeqs = new Set<number>();
 
@@ -132,11 +135,11 @@ export class AgentWsClient {
       case 'auth_ok': {
         this.reconnectAttempt = 0;
         const protocolVersion = Number(frame.protocolVersion ?? 0);
-        const epoch = Number(frame.epoch ?? 0);
+        const epoch = String(frame.epoch ?? '');
         const latestSeq = Number(frame.latestSeq ?? 0);
         const role = (frame.role === 'full_control' ? 'full_control' : 'view_only') as Role;
 
-        if (epoch !== this.epoch) {
+        if (epoch && epoch !== this.epoch) {
           this.epoch = epoch;
           this.lastSeq = 0;
           this.seenSeqs.clear();
@@ -150,12 +153,12 @@ export class AgentWsClient {
       }
 
       case 'event': {
-        const epoch = Number(frame.epoch ?? this.epoch);
+        const epoch = String(frame.epoch ?? this.epoch);
         const seq = Number(frame.seq ?? 0);
         const eventType = String(frame.eventType ?? frame.event ?? frame.name ?? '');
         const payload = (frame.payload as Record<string, unknown>) ?? {};
 
-        if (epoch !== this.epoch) {
+        if (epoch && epoch !== this.epoch) {
           this.epoch = epoch;
           this.lastSeq = 0;
           this.seenSeqs.clear();
@@ -198,7 +201,12 @@ export class AgentWsClient {
         if (frame.ok) {
           pending.resolve(frame.result);
         } else {
-          pending.reject(new Error(String(frame.error ?? 'Request failed')));
+          const errObj = frame.error as { message?: unknown; code?: unknown } | string | undefined;
+          const errMsg =
+            typeof errObj === 'string'
+              ? errObj
+              : String(errObj?.message ?? errObj?.code ?? 'Request failed');
+          pending.reject(new Error(errMsg));
         }
         break;
       }
@@ -213,7 +221,7 @@ export class AgentWsClient {
       }
 
       case 'error': {
-        const msg = String(frame.error ?? 'Server error');
+        const msg = String(frame.message ?? frame.error ?? 'Server error');
         this.cb.onStateChange('error', msg);
         break;
       }
@@ -260,6 +268,47 @@ export class AgentWsClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(obj));
     }
+  }
+
+  async listSessions(): Promise<{ sessions: AgentSessionSummary[]; projects?: string[] }> {
+    const res = await this.request<{ sessions?: AgentSessionSummary[]; projects?: string[] } | AgentSessionSummary[]>('list_sessions');
+    if (Array.isArray(res)) return { sessions: res };
+    return { sessions: res?.sessions ?? [], projects: res?.projects };
+  }
+
+  async listModels(params?: { sessionId?: string; agentId?: string }): Promise<{ models: ModelSummary[]; activeModel: string }> {
+    const res = await this.request<{ models?: ModelSummary[]; activeModel?: string }>('list_models', params ?? {});
+    return { models: res?.models ?? [], activeModel: res?.activeModel ?? '' };
+  }
+
+  async listAgents(): Promise<{ agents: AgentSummary[]; activeAgent: string }> {
+    const res = await this.request<{ agents?: AgentSummary[]; activeAgent?: string }>('list_agents');
+    return { agents: res?.agents ?? [], activeAgent: res?.activeAgent ?? '' };
+  }
+
+  async createSession(
+    params: { title?: string; model?: string; projectName?: string; agentId?: string } = {}
+  ): Promise<AgentSessionSummary> {
+    const res = await this.request<{ session?: AgentSessionSummary }>('create_session', params, true);
+    if (!res?.session) throw new Error('create_session returned no session');
+    return res.session;
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.request('delete_session', { sessionId }, true);
+  }
+
+  async getSessionHistory(sessionId: string): Promise<Record<string, unknown>[]> {
+    const res = await this.request<{ messages?: Record<string, unknown>[] }>('get_session_history', { sessionId });
+    return res?.messages ?? [];
+  }
+
+  async setModel(sessionId: string, model: string): Promise<void> {
+    await this.request('set_model', { sessionId, model }, true);
+  }
+
+  async setAgent(sessionId: string, agentId: string): Promise<void> {
+    await this.request('set_agent', { sessionId, agentId }, true);
   }
 
   private startHeartbeat(): void {

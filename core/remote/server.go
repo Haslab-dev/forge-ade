@@ -37,6 +37,53 @@ type AgentSessionSummary struct {
 	Model     string `json:"model,omitempty"`
 	Source    string `json:"source,omitempty"`
 	UpdatedAt int64  `json:"updatedAt,omitempty"`
+	// ProjectName is the desktop-sidebar group ("General" when the session
+	// has no workspace).
+	ProjectName string `json:"projectName,omitempty"`
+}
+
+// CreateSessionOpts are the create_session parameters.
+type CreateSessionOpts struct {
+	Title       string
+	Model       string
+	AgentID     string
+	ProjectName string
+	Cwd         string
+}
+
+// AgentSummary describes a selectable agent harness (internal or ACP).
+type AgentSummary struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"` // "internal" or "acp"
+	Available bool   `json:"available"`
+}
+
+// ToolCallSummary is a compact description of a tool call within a message.
+type ToolCallSummary struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Status  string `json:"status,omitempty"`
+	Summary string `json:"summary,omitempty"`
+}
+
+// AgentMessageSummary is a UI-agnostic chat message from session history.
+type AgentMessageSummary struct {
+	ID        string            `json:"id"`
+	Role      string            `json:"role"`
+	Content   string            `json:"content"`
+	Thinking  string            `json:"thinking,omitempty"`
+	ToolCalls []ToolCallSummary `json:"toolCalls,omitempty"`
+	Timestamp int64             `json:"timestamp,omitempty"`
+}
+
+// ModelSummary describes a selectable LLM model.
+type ModelSummary struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Provider string `json:"provider,omitempty"`
+	AgentID  string `json:"agentId,omitempty"`
+	Active   bool   `json:"active"`
 }
 
 // Deps supplies domain managers and engine callbacks to the remote server.
@@ -56,6 +103,23 @@ type Deps struct {
 	RespondQuestion func(ctx context.Context, sessionID string, answers map[string]any) error
 	StopTurn        func(ctx context.Context, sessionID string) error
 	ListSessions    func(ctx context.Context) ([]AgentSessionSummary, error)
+
+	CreateSession func(ctx context.Context, title, model string) (AgentSessionSummary, error)
+	// CreateSessionWithOpts, when set, takes precedence over CreateSession and
+	// receives projectName/cwd. ListProjects, when set, switches list_sessions
+	// to sidebar mode: it returns "projects" and ACPMgr sessions are not merged
+	// (the desktop sidebar is the single source of truth).
+	CreateSessionWithOpts func(ctx context.Context, opts CreateSessionOpts) (AgentSessionSummary, error)
+	ListProjects          func(ctx context.Context) []string
+	DeleteSession         func(ctx context.Context, sessionID string) error
+	GetSessionHistory     func(ctx context.Context, sessionID string) ([]AgentMessageSummary, error)
+	ListModels            func(ctx context.Context) ([]ModelSummary, error)
+	ListModelsForAgent    func(ctx context.Context, sessionID, agentID string) ([]ModelSummary, error)
+	SetSessionModel       func(ctx context.Context, sessionID, model string) error
+	ListAgents            func(ctx context.Context) ([]AgentSummary, string, error)
+	SetSessionAgent       func(ctx context.Context, sessionID, agentID string) error
+	GetTheme              func(ctx context.Context) (ThemeSummary, error)
+	GetBackgroundImage    func(ctx context.Context) ([]byte, string, error)
 }
 
 // Server exposes forge-ade over HTTP REST and WebSockets (/ws/agent, /ws/terminal).
@@ -126,9 +190,6 @@ var agentBusEventTypes = []events.EventType{
 	events.AgentTurnResumed,
 	events.AgentPlanUpdate,
 	events.AgentLoopWarning,
-	events.AgentGoalEvaluation,
-	events.AgentGoalContinue,
-	events.AgentGoalMet,
 }
 
 // NewServer constructs a configured remote Server.
@@ -190,6 +251,10 @@ func (s *Server) buildMux() http.Handler {
 	mux.HandleFunc("/api/git/status", s.withAuth(s.handleGitStatus))
 	mux.HandleFunc("/api/git/diff", s.withAuth(s.handleGitDiff))
 	mux.HandleFunc("/api/board/tasks", s.withAuth(s.handleBoardTasks))
+	mux.HandleFunc("/api/sessions", s.withAuth(s.handleSessions))
+	mux.HandleFunc("/api/models", s.withAuth(s.handleModels))
+	mux.HandleFunc("/api/theme", s.withAuth(s.handleTheme))
+	mux.HandleFunc("/api/theme/background", s.withAuth(s.handleThemeBackground))
 	mux.HandleFunc("/api/devices", s.withAuth(s.handleDevices))
 	mux.HandleFunc("/api/devices/revoke", s.withAuth(s.handleDeviceRevoke))
 	mux.HandleFunc("/ws/agent", s.handleWSAgent)
