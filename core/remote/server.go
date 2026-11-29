@@ -1,0 +1,334 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/Haslab-dev/RakitKode/events"
+	"github.com/hasdev/forge-ade/core/acp"
+	"github.com/hasdev/forge-ade/core/board"
+	"github.com/hasdev/forge-ade/core/explorer"
+	"github.com/hasdev/forge-ade/core/git"
+	"github.com/hasdev/forge-ade/core/terminal"
+)
+
+// Config configures the remote HTTP and WebSocket server.
+type Config struct {
+	ListenAddr      string
+	AllowedOrigins  []string
+	DeviceStorePath string
+	EventBufferSize int
+	IdempotencyTTL  time.Duration
+	IdempotencyMax  int
+	PingInterval    time.Duration
+}
+
+// AgentSessionSummary is a UI-agnostic summary of an active agent session.
+type AgentSessionSummary struct {
+	ID        string `json:"id"`
+	Title     string `json:"title,omitempty"`
+	AgentID   string `json:"agentId,omitempty"`
+	Status    string `json:"status"`
+	Cwd       string `json:"cwd,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Source    string `json:"source,omitempty"`
+	UpdatedAt int64  `json:"updatedAt,omitempty"`
+}
+
+// Deps supplies domain managers and engine callbacks to the remote server.
+type Deps struct {
+	Bus           *events.Bus
+	ACPMgr        *acp.Manager
+	ShellMgr      *terminal.Manager
+	BoardMgr      *board.Manager
+	GitEngine     *git.Engine
+	Explorer      *explorer.Explorer
+	DeviceStore   *DeviceStore
+	WorkspaceRoot string
+
+	// Callback hooks for internal agent actions (wired by app/native/pkg/engine).
+	SendPrompt      func(ctx context.Context, sessionID, prompt string) error
+	RespondApproval func(ctx context.Context, sessionID, requestID string, allow bool, optionID string) error
+	RespondQuestion func(ctx context.Context, sessionID string, answers map[string]any) error
+	StopTurn        func(ctx context.Context, sessionID string) error
+	ListSessions    func(ctx context.Context) ([]AgentSessionSummary, error)
+}
+
+// Server exposes forge-ade over HTTP REST and WebSockets (/ws/agent, /ws/terminal).
+type Server struct {
+	cfg    Config
+	deps   Deps
+	origin *OriginPolicy
+	store  *DeviceStore
+	events *EventBuffer
+	ledger *IdempotencyLedger
+
+	handler http.Handler
+
+	subMu       sync.RWMutex
+	subscribers map[uint64]chan EventFrame
+	nextSubID   uint64
+	unsubs      []func()
+
+	srvMu   sync.Mutex
+	httpSrv *http.Server
+	ln      net.Listener
+	closed  bool
+}
+
+var agentBusEventTypes = []events.EventType{
+	events.WorkspaceOpened,
+	events.WorkspaceClosed,
+	events.WorkspaceSaved,
+	events.WorkspaceUpdated,
+	events.FileCreated,
+	events.FileChanged,
+	events.FileDeleted,
+	events.FileRenamed,
+	events.FolderAdded,
+	events.FolderRemoved,
+	events.GitCommit,
+	events.GitBranchChange,
+	events.GitUpdated,
+	events.GitFetch,
+	events.GitPush,
+	events.GitPull,
+	events.AgentSessionUpdated,
+	events.AgentSessionDeleted,
+	events.AgentStarted,
+	events.AgentStopped,
+	events.AgentOutput,
+	events.AgentRefresh,
+	events.AgentTurnStart,
+	events.AgentTurnEnd,
+	events.AgentMessageStart,
+	events.AgentMessageDelta,
+	events.AgentMessageEnd,
+	events.AgentThinkingStart,
+	events.AgentThinkingDelta,
+	events.AgentThinkingEnd,
+	events.AgentToolStart,
+	events.AgentToolDelta,
+	events.AgentToolEnd,
+	events.AgentAsk,
+	events.AgentTaskUpdate,
+	events.AgentScheduleUpdate,
+	events.AgentUpdated,
+	events.AgentUsage,
+	events.AgentToolProgress,
+	events.AgentPermission,
+	events.AgentSubagentUpdate,
+	events.AgentCompaction,
+	events.AgentTurnResumed,
+	events.AgentPlanUpdate,
+	events.AgentLoopWarning,
+	events.AgentGoalEvaluation,
+	events.AgentGoalContinue,
+	events.AgentGoalMet,
+}
+
+// NewServer constructs a configured remote Server.
+func NewServer(cfg Config, deps Deps) (*Server, error) {
+	if cfg.ListenAddr == "" {
+		cfg.ListenAddr = "127.0.0.1:42120"
+	}
+	if cfg.EventBufferSize <= 0 {
+		cfg.EventBufferSize = 1024
+	}
+	if cfg.IdempotencyTTL <= 0 {
+		cfg.IdempotencyTTL = 10 * time.Minute
+	}
+	if cfg.IdempotencyMax <= 0 {
+		cfg.IdempotencyMax = 1024
+	}
+	if cfg.PingInterval <= 0 {
+		cfg.PingInterval = 25 * time.Second
+	}
+
+	store := deps.DeviceStore
+	if store == nil {
+		var err error
+		store, err = NewDeviceStore(cfg.DeviceStorePath)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if deps.GitEngine == nil && deps.WorkspaceRoot != "" {
+		deps.GitEngine = git.NewEngine()
+	}
+	if deps.Explorer == nil && deps.WorkspaceRoot != "" {
+		deps.Explorer = explorer.New(deps.Bus)
+		deps.Explorer.SetRoots([]string{deps.WorkspaceRoot})
+	}
+
+	s := &Server{
+		cfg:         cfg,
+		deps:        deps,
+		origin:      NewOriginPolicy(cfg.AllowedOrigins),
+		store:       store,
+		events:      NewEventBuffer(cfg.EventBufferSize),
+		ledger:      NewIdempotencyLedger(cfg.IdempotencyMax, cfg.IdempotencyTTL),
+		subscribers: make(map[uint64]chan EventFrame),
+	}
+
+	s.subscribeBus()
+	s.handler = CORSMiddleware(s.origin, s.buildMux())
+	return s, nil
+}
+
+func (s *Server) buildMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", s.handleHealth)
+	mux.HandleFunc("/api/info", s.withAuth(s.handleInfo))
+	mux.HandleFunc("/api/fs/tree", s.withAuth(s.handleFSTree))
+	mux.HandleFunc("/api/fs/read", s.withAuth(s.handleFSRead))
+	mux.HandleFunc("/api/git/status", s.withAuth(s.handleGitStatus))
+	mux.HandleFunc("/api/git/diff", s.withAuth(s.handleGitDiff))
+	mux.HandleFunc("/api/board/tasks", s.withAuth(s.handleBoardTasks))
+	mux.HandleFunc("/api/devices", s.withAuth(s.handleDevices))
+	mux.HandleFunc("/api/devices/revoke", s.withAuth(s.handleDeviceRevoke))
+	mux.HandleFunc("/ws/agent", s.handleWSAgent)
+	mux.HandleFunc("/ws/terminal", s.handleWSTerminal)
+	return mux
+}
+
+func (s *Server) subscribeBus() {
+	if s.deps.Bus == nil {
+		return
+	}
+	for _, evType := range agentBusEventTypes {
+		unsub := s.deps.Bus.Subscribe(evType, func(ev events.Event) {
+			frame := s.events.Append(string(ev.Type), ev.Data)
+			s.broadcastEvent(frame)
+		})
+		s.unsubs = append(s.unsubs, unsub)
+	}
+}
+
+func (s *Server) broadcastEvent(frame EventFrame) {
+	s.subMu.RLock()
+	defer s.subMu.RUnlock()
+
+	for id, ch := range s.subscribers {
+		select {
+		case ch <- frame:
+		default:
+			// Slow consumer: drop rather than blocking the event bus.
+			// Closing is handled by removing or letting the client hit gap on reconnect.
+			_ = id
+		}
+	}
+}
+
+func (s *Server) addSubscriber() (uint64, chan EventFrame) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+
+	id := s.nextSubID
+	s.nextSubID++
+	ch := make(chan EventFrame, 256)
+	s.subscribers[id] = ch
+	return id, ch
+}
+
+func (s *Server) removeSubscriber(id uint64) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+
+	if ch, ok := s.subscribers[id]; ok {
+		delete(s.subscribers, id)
+		close(ch)
+	}
+}
+
+// Handler returns the HTTP handler (useful for httptest or custom listeners).
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+// Devices returns the underlying DeviceStore.
+func (s *Server) Devices() *DeviceStore {
+	return s.store
+}
+
+// Epoch returns the current event buffer epoch.
+func (s *Server) Epoch() string {
+	return s.events.Epoch()
+}
+
+// Start binds ListenAddr and begins serving HTTP/WebSocket traffic in the background.
+// If ctx is canceled, the server shuts down gracefully.
+func (s *Server) Start(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
+	if err != nil {
+		return err
+	}
+
+	httpSrv := &http.Server{
+		Handler:           s.handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	s.srvMu.Lock()
+	if s.closed {
+		s.srvMu.Unlock()
+		_ = ln.Close()
+		return errors.New("server already closed")
+	}
+	s.ln = ln
+	s.httpSrv = httpSrv
+	s.srvMu.Unlock()
+
+	go func() {
+		<-ctx.Done()
+		_ = s.Close()
+	}()
+
+	go func() {
+		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			// Best-effort shutdown on unexpected serve error.
+			_ = s.Close()
+		}
+	}()
+
+	return nil
+}
+
+// Addr returns the bound listener address, or "" if not started.
+func (s *Server) Addr() string {
+	s.srvMu.Lock()
+	defer s.srvMu.Unlock()
+	if s.ln == nil {
+		return ""
+	}
+	return s.ln.Addr().String()
+}
+
+// Close stops event subscriptions and gracefully shuts down the HTTP server.
+func (s *Server) Close() error {
+	s.srvMu.Lock()
+	if s.closed {
+		s.srvMu.Unlock()
+		return nil
+	}
+	s.closed = true
+	httpSrv := s.httpSrv
+	s.srvMu.Unlock()
+
+	for _, unsub := range s.unsubs {
+		unsub()
+	}
+	s.unsubs = nil
+
+	if httpSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return httpSrv.Shutdown(ctx)
+	}
+	return nil
+}

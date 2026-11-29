@@ -1,0 +1,311 @@
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type ctxKeyDevice struct{}
+
+const maxFSReadBytes = 2 * 1024 * 1024 // 2 MiB
+
+func deviceFromContext(ctx context.Context) (DeviceRecord, bool) {
+	dev, ok := ctx.Value(ctxKeyDevice{}).(DeviceRecord)
+	return dev, ok
+}
+
+func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		authz := strings.TrimSpace(r.Header.Get("Authorization"))
+		if !strings.HasPrefix(authz, "Bearer ") {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized", "missing bearer token")
+			return
+		}
+		token := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+		dev, ok := s.store.VerifyToken(token)
+		if !ok {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized", "invalid or revoked token")
+			return
+		}
+		ctx := context.WithValue(r.Context(), ctxKeyDevice{}, dev)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"protocolVersion": ProtocolVersion,
+	})
+}
+
+func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	dev, _ := deviceFromContext(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"protocolVersion": ProtocolVersion,
+		"workspace":       s.deps.WorkspaceRoot,
+		"role":            dev.Role,
+		"deviceId":        dev.ID,
+		"deviceName":      dev.Name,
+		"epoch":           s.events.Epoch(),
+		"latestSeq":       s.events.LatestSeq(),
+	})
+}
+
+func (s *Server) handleFSTree(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	if s.deps.Explorer == nil || s.deps.WorkspaceRoot == "" {
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "workspace explorer is not configured")
+		return
+	}
+
+	reqPath := r.URL.Query().Get("path")
+	confined, err := ConfinePath(s.deps.WorkspaceRoot, reqPath)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrPathOutsideRoot) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, "invalid_path", err.Error())
+		return
+	}
+
+	depth := 2
+	if rawDepth := r.URL.Query().Get("depth"); rawDepth != "" {
+		if parsed, err := strconv.Atoi(rawDepth); err == nil && parsed > 0 && parsed <= 8 {
+			depth = parsed
+		}
+	}
+
+	tree, err := s.deps.Explorer.GetTreeForDir(confined, depth)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "fs_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tree": tree})
+}
+
+func (s *Server) handleFSRead(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	reqPath := r.URL.Query().Get("path")
+	if strings.TrimSpace(reqPath) == "" {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "path query parameter is required")
+		return
+	}
+	confined, err := ConfinePath(s.deps.WorkspaceRoot, reqPath)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrPathOutsideRoot) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, "invalid_path", err.Error())
+		return
+	}
+
+	info, err := os.Stat(confined)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeJSONError(w, http.StatusNotFound, "not_found", "file not found")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "fs_error", err.Error())
+		return
+	}
+	if info.IsDir() {
+		writeJSONError(w, http.StatusBadRequest, "is_directory", "cannot read a directory")
+		return
+	}
+
+	f, err := os.Open(confined)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "fs_error", err.Error())
+		return
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxFSReadBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "fs_error", err.Error())
+		return
+	}
+	truncated := false
+	if len(data) > maxFSReadBytes {
+		data = data[:maxFSReadBytes]
+		truncated = true
+	}
+
+	relPath := reqPath
+	if absRoot, err := filepath.Abs(s.deps.WorkspaceRoot); err == nil {
+		if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+			absRoot = resolved
+		}
+		if rel, err := filepath.Rel(absRoot, confined); err == nil {
+			relPath = filepath.ToSlash(rel)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":      relPath,
+		"size":      info.Size(),
+		"truncated": truncated,
+		"content":   string(data),
+	})
+}
+
+func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	if s.deps.GitEngine == nil || s.deps.WorkspaceRoot == "" {
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "git engine is not configured")
+		return
+	}
+	status, err := s.deps.GitEngine.GetStatus(r.Context(), s.deps.WorkspaceRoot)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "git_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	if s.deps.GitEngine == nil || s.deps.WorkspaceRoot == "" {
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "git engine is not configured")
+		return
+	}
+
+	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if reqPath == "" {
+		diff, err := s.deps.GitEngine.GetWorkingTreeDiff(r.Context(), s.deps.WorkspaceRoot)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "git_error", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"diff": diff})
+		return
+	}
+
+	confined, err := ConfinePath(s.deps.WorkspaceRoot, reqPath)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrPathOutsideRoot) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, "invalid_path", err.Error())
+		return
+	}
+	absRoot, _ := filepath.Abs(s.deps.WorkspaceRoot)
+	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = resolved
+	}
+	rel, err := filepath.Rel(absRoot, confined)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		return
+	}
+	relSlash := filepath.ToSlash(rel)
+
+	diff, err := s.deps.GitEngine.GetFileDiff(r.Context(), s.deps.WorkspaceRoot, relSlash)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "git_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": relSlash, "diff": diff})
+}
+
+func (s *Server) handleBoardTasks(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	if s.deps.BoardMgr == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "board manager is not configured")
+		return
+	}
+	tasks, err := s.deps.BoardMgr.ListTasks(s.deps.WorkspaceRoot)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "board_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
+}
+
+func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"devices": s.store.ListDevices()})
+}
+
+func (s *Server) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
+		return
+	}
+	dev, _ := deviceFromContext(r.Context())
+	if err := RequireMutation(dev.Role); err != nil {
+		writeJSONError(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	}
+
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if strings.TrimSpace(body.ID) == "" {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "id is required")
+		return
+	}
+	if err := s.store.RevokeDevice(body.ID); err != nil {
+		if errors.Is(err, ErrDeviceNotFound) {
+			writeJSONError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "store_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": body.ID})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{
+		"ok":    false,
+		"error": RPCError{Code: code, Message: message},
+	})
+}
