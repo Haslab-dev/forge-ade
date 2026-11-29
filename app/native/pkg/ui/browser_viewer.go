@@ -710,52 +710,122 @@ func clampZoom(z float64) float64 {
 }
 
 // newNativeBrowserPageFactory returns a cross-platform NativePageFactory backed
-// by MyGo's embedded OS webview (WKWebView / WebView2 / WebKitGTK), eliminating
-// Playwright and Chromium DevTools dependencies for GUI frontend testing.
+// by MyGo's embedded OS webview (WKWebView / WebView2 / WebKitGTK), sharing
+// the visible Browser Drawer or Pop-Out WebView so agent actions appear live.
 func (a *AppUI) newNativeBrowserPageFactory() browseruse.NativePageFactory {
 	return func() (browseruse.NativePage, error) {
 		if a == nil || a.Window == nil || !mygo.WebViewAvailable() {
 			return nil, fmt.Errorf("native webview is unavailable")
 		}
-		wv, err := a.Window.NewWebView(mygo.WebViewOptions{
-			Page: mygo.PageOptions{Untrusted: true},
-		})
-		if err != nil {
-			return nil, err
+		wv := a.ensureSharedBrowserWebView("")
+		if wv == nil {
+			return nil, fmt.Errorf("native webview is unavailable")
 		}
-		return &mygoNativePage{wv: wv}, nil
+		return &mygoNativePage{a: a, wv: wv}, nil
 	}
+}
+
+func (a *AppUI) ensureSharedBrowserWebView(startURL string) *mygo.WebView {
+	if a == nil || a.Window == nil || !mygo.WebViewAvailable() {
+		return nil
+	}
+	ch := make(chan *mygo.WebView, 1)
+	a.runOnUI(func() {
+		if a.isBrowserPopoutActive() && a.BrowserPopoutWebView != nil && !a.BrowserPopoutWebView.IsDestroyed() {
+			if startURL != "" {
+				a.navigateWebView(a.BrowserPopoutWebView, startURL)
+			}
+			ch <- a.BrowserPopoutWebView
+			return
+		}
+		if a.BrowserAutoFollow {
+			a.pickDrawerPaneSingleton(RightTabBrowser, "Browser")
+			a.ShowRightDrawer = true
+		}
+		if a.BrowserWebView == nil || a.BrowserWebView.IsDestroyed() {
+			a.openBrowserTab(startURL)
+		} else if startURL != "" {
+			norm := normalizeBrowserAddress(startURL)
+			if norm != "" && a.BrowserWebView.Page().URL() != norm {
+				a.navigateWebView(a.BrowserWebView, norm)
+			}
+		}
+		a.invalidateUI()
+		ch <- a.BrowserWebView
+	})
+	return <-ch
 }
 
 type mygoNativePage struct {
+	a  *AppUI
 	wv *mygo.WebView
 }
 
+func (p *mygoNativePage) activeWebView() *mygo.WebView {
+	if p.a != nil {
+		if p.a.isBrowserPopoutActive() && p.a.BrowserPopoutWebView != nil && !p.a.BrowserPopoutWebView.IsDestroyed() {
+			p.wv = p.a.BrowserPopoutWebView
+			return p.wv
+		}
+		if p.a.BrowserWebView != nil && !p.a.BrowserWebView.IsDestroyed() {
+			p.wv = p.a.BrowserWebView
+			return p.wv
+		}
+	}
+	if p.wv != nil && !p.wv.IsDestroyed() {
+		return p.wv
+	}
+	return nil
+}
+
 func (p *mygoNativePage) LoadURL(rawURL string) error {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil && p.a != nil {
+		wv = p.a.ensureSharedBrowserWebView(rawURL)
+		p.wv = wv
+		if wv == nil {
+			return fmt.Errorf("webview is closed")
+		}
+		return nil
+	}
+	if wv == nil {
 		return fmt.Errorf("webview is closed")
 	}
-	return p.wv.Page().LoadURL(rawURL)
+	err := wv.Page().LoadURL(rawURL)
+	if err == nil && p.a != nil {
+		p.a.runOnUI(func() {
+			p.a.BrowserURLCurrent = rawURL
+			p.a.BrowserURLInput = rawURL
+			if p.a.BrowserAutoFollow && !p.a.isBrowserPopoutActive() && p.a.Window != nil {
+				p.a.pickDrawerPaneSingleton(RightTabBrowser, "Browser")
+				p.a.ShowRightDrawer = true
+			}
+			p.a.invalidateUI()
+		})
+	}
+	return err
 }
 
 func (p *mygoNativePage) LoadHTML(html string) error {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return fmt.Errorf("webview is closed")
 	}
-	p.wv.Page().LoadHTML(html, "about:blank")
+	wv.Page().LoadHTML(html, "about:blank")
 	return nil
 }
 
 func (p *mygoNativePage) Eval(ctx context.Context, code string) (string, error) {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return "", fmt.Errorf("webview is closed")
 	}
 	// Wrap expression or statements so Page.EvalContext handles both cleanly.
 	wrapped := fmt.Sprintf("return (%s)", code)
-	val, err := p.wv.Page().EvalContext(ctx, wrapped)
+	val, err := wv.Page().EvalContext(ctx, wrapped)
 	if err != nil {
 		// Retry raw body in case code contains top-level statements.
-		val, err = p.wv.Page().EvalContext(ctx, code)
+		val, err = wv.Page().EvalContext(ctx, code)
 		if err != nil {
 			return "", err
 		}
@@ -774,19 +844,21 @@ func (p *mygoNativePage) Eval(ctx context.Context, code string) (string, error) 
 }
 
 func (p *mygoNativePage) URL() string {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return ""
 	}
-	return p.wv.Page().URL()
+	return wv.Page().URL()
 }
 
 func (p *mygoNativePage) Title() string {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	v, err := p.wv.Page().EvalContext(ctx, "return document.title || ''")
+	v, err := wv.Page().EvalContext(ctx, "return document.title || ''")
 	if err != nil {
 		return ""
 	}
@@ -795,55 +867,60 @@ func (p *mygoNativePage) Title() string {
 }
 
 func (p *mygoNativePage) IsLoading() bool {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return false
 	}
-	return p.wv.Page().IsLoading()
+	return wv.Page().IsLoading()
 }
 
 func (p *mygoNativePage) GoBack() error {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return fmt.Errorf("webview is closed")
 	}
-	p.wv.Page().GoBack()
+	wv.Page().GoBack()
 	return nil
 }
 
 func (p *mygoNativePage) GoForward() error {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return fmt.Errorf("webview is closed")
 	}
-	p.wv.Page().GoForward()
+	wv.Page().GoForward()
 	return nil
 }
 
 func (p *mygoNativePage) Reload() error {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return fmt.Errorf("webview is closed")
 	}
-	p.wv.Page().Reload()
+	wv.Page().Reload()
 	return nil
 }
 
 func (p *mygoNativePage) SetZoom(zoom float64) error {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return fmt.Errorf("webview is closed")
 	}
-	p.wv.Page().SetZoomFactor(zoom)
+	wv.Page().SetZoomFactor(zoom)
 	return nil
 }
 
 func (p *mygoNativePage) ScreenshotPNG(ctx context.Context) ([]byte, error) {
-	if p.wv == nil || p.wv.IsDestroyed() {
+	wv := p.activeWebView()
+	if wv == nil {
 		return nil, fmt.Errorf("webview is closed")
 	}
-	return p.wv.CapturePage()
+	return wv.CapturePage()
 }
 
 func (p *mygoNativePage) Close() {
-	if p.wv != nil && !p.wv.IsDestroyed() {
-		p.wv.Destroy()
-	}
+	// The shared BrowserWebView / BrowserPopoutWebView is owned by the UI
+	// drawer/popout window, so stopping the agent engine leaves the UI tab intact.
 }
 
 // subagentSnapshot is a render-local copy of the displayed fields of one

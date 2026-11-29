@@ -117,15 +117,18 @@ func (m *Manager) current() (engine, error) {
 
 func newPlatformEngine(dataDir string, windowFn func() unsafe.Pointer, nativeFactory NativePageFactory, emit func(event string, data map[string]any)) engine {
 	pref := os.Getenv("FORGE_ADE_BROWSER_ENGINE")
-	if pref == "webview" && nativeFactory != nil {
-		return newNativeWebViewEngine(dataDir, nativeFactory, emit)
+	if pref == "iab" && runtime.GOOS == "darwin" && windowFn != nil {
+		return newIABEngine(dataDir, windowFn, emit)
 	}
 	if pref != "cdp" {
-		if runtime.GOOS == "darwin" && windowFn != nil {
-			return newIABEngine(dataDir, windowFn, emit)
-		}
+		// Prefer the shared UI-hosted NativePage when available so agent actions
+		// render live inside the visible Browser drawer / pop-out window without
+		// spawning a second duplicate WKWebView.
 		if nativeFactory != nil {
 			return newNativeWebViewEngine(dataDir, nativeFactory, emit)
+		}
+		if runtime.GOOS == "darwin" && windowFn != nil {
+			return newIABEngine(dataDir, windowFn, emit)
 		}
 	}
 	return newCDPEngine(dataDir, emit)
