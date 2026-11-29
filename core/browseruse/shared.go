@@ -60,14 +60,17 @@ const findRefHelperJS = `const __forgeFind = (target) => {
         if (hit) return hit;
       } catch (e) {}
     } else if (isText) {
+      const skip = {SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, HEAD:1, META:1, LINK:1, TITLE:1};
       const all = root.querySelectorAll ? root.querySelectorAll('*') : [];
       for (const el of all) {
+        if (skip[el.tagName]) continue;
         if (el.children.length === 0) {
           const txt = ((el.innerText || el.textContent || el.value || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
           if (txt && txt.includes(needle)) return el;
         }
       }
       for (const el of all) {
+        if (skip[el.tagName]) continue;
         const txt = ((el.innerText || el.value || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
         if (txt && txt.includes(needle)) return el;
       }
