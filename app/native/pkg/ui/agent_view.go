@@ -256,6 +256,39 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 								bi++
 								continue
 							}
+							if isInspectableChildTool(first) {
+								var subTools []*agent.ToolExecution
+								j := bi
+								for j < len(m.Blocks) && j != finalTextIdx {
+									b := m.Blocks[j]
+									if b == nil {
+										j++
+										continue
+									}
+									if b.Kind != "tool" {
+										break
+									}
+									t := toolAt(j)
+									if t == nil {
+										j++
+										continue
+									}
+									if !isInspectableChildTool(t) {
+										break
+									}
+									subTools = append(subTools, t)
+									j++
+								}
+								if len(subTools) >= 2 {
+									a.renderSubagentGroup(c, tc, sessionID, m, subTools,
+										fmt.Sprintf("subgrp-%s-%d-%d", sessionID, m.ID, bi))
+									bi = j
+									continue
+								}
+								a.renderToolTraceRow(c, tc, sessionID, m, first)
+								bi++
+								continue
+							}
 							fam := classifyTool(first).Family
 							if fam != tfExplore && fam != tfRun && fam != tfChange {
 								a.renderToolTraceRow(c, tc, sessionID, m, first)
@@ -360,11 +393,32 @@ func isQuotaExceededMessage(m *agent.ChatMessage) bool {
 	if m == nil {
 		return false
 	}
-	low := strings.ToLower(m.Text)
-	if !strings.Contains(low, "error") && !strings.Contains(low, "⚠️") && !strings.Contains(low, "429") {
+	trimmed := strings.TrimSpace(m.Text)
+	low := strings.ToLower(trimmed)
+	hasErrorSignal := strings.HasPrefix(low, "⚠️") ||
+		strings.HasPrefix(low, "❌") ||
+		strings.HasPrefix(low, "error:") ||
+		strings.Contains(low, "api error") ||
+		strings.Contains(low, "turn failed") ||
+		strings.Contains(low, "request failed") ||
+		strings.Contains(low, "http 429") ||
+		strings.Contains(low, "status 429") ||
+		strings.Contains(low, "resource_exhausted")
+	if !hasErrorSignal {
 		return false
 	}
-	for _, kw := range []string{"quota", "429", "rate limit", "rate_limit", "resource_exhausted", "usage limit", "limit reached"} {
+	for _, kw := range []string{
+		"quota exceeded",
+		"quota_exceeded",
+		"out of quota",
+		"exhausted your capacity",
+		"429",
+		"rate limit",
+		"rate_limit",
+		"resource_exhausted",
+		"usage limit",
+		"limit reached",
+	} {
 		if strings.Contains(low, kw) {
 			return true
 		}
@@ -444,6 +498,102 @@ func hasAssistantVisibleBody(m *agent.ChatMessage) bool {
 		len(m.Tools) > 0 || len(m.Changes) > 0 ||
 		(m.PendingApproval != nil && !m.PendingApproval.Resolved) ||
 		len(m.PendingQuestions) > 0
+}
+
+func (a *AppUI) renderAgentSwitchSeparator(c *ui.Context, tc theme.ThemeColors, sessionID string, rightInset, leftInset float32, m *agent.ChatMessage, isLatest bool) {
+	if m == nil {
+		return
+	}
+	source, target := parseHandoffSourceTarget(m.Text)
+	if a.Agent != nil {
+		if sess := a.Agent.FindSession(sessionID); sess != nil {
+			if source == "" {
+				source = strings.TrimSpace(sess.HandoffFromAgent)
+			}
+			if target == "" {
+				if sess.Model != "" {
+					target = sess.Model
+				} else if sess.AgentID != "" {
+					target = sess.AgentID
+				} else if sess.AgentType != "" {
+					target = sess.AgentType
+				}
+			}
+		}
+	}
+	if source == "" {
+		source = "Previous agent"
+	}
+	if target == "" {
+		target = "Target agent"
+	}
+
+	expandKey := fmt.Sprintf("handoff-sep-%s-%d", sessionID, m.ID)
+	expanded := isLatest
+	if a.ToolGroupExpanded != nil {
+		if v, ok := a.ToolGroupExpanded[expandKey]; ok {
+			expanded = v
+		}
+	}
+
+	ui.Column(c.Key("hosep-"+fmt.Sprint(m.ID))).FillWidth().Padding(8, rightInset, 8, leftInset).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+			pill := ui.Row(c.Key("hosep-pill-"+fmt.Sprint(m.ID))).Height(26).Radius(999).Padding(0, 10).Gap(6).
+				AlignItems(ui.Center).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+			pill.Children(func() {
+				ui.Icon(c, icons.TablerGitFork).Width(12).Height(12).TextColor(tc.Accent)
+				ui.Text(c, "Handed off:").FontSize(11).TextColor(tc.TextMuted).SingleLine()
+				ui.Text(c, clampRunes(source, 28)).FontSize(11).FontWeight(600).TextColor(tc.Text).SingleLine()
+				ui.Icon(c, icons.TablerArrowRight).Width(11).Height(11).TextColor(tc.IconMuted)
+				ui.Text(c, clampRunes(target, 28)).FontSize(11).FontWeight(600).TextColor(tc.Accent).SingleLine()
+				chev := icons.TablerChevronRight
+				if expanded {
+					chev = icons.TablerChevronDown
+				}
+				ui.Icon(c, chev).Width(11).Height(11).TextColor(tc.IconMuted)
+			})
+			if pill.Hovered() {
+				pill.Background(tc.SurfaceRaised)
+			}
+			if pill.Clicked() {
+				if a.ToolGroupExpanded == nil {
+					a.ToolGroupExpanded = make(map[string]bool)
+				}
+				a.ToolGroupExpanded[expandKey] = !expanded
+			}
+			ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+		})
+
+		if expanded && strings.TrimSpace(m.Text) != "" {
+			ui.Column(c.Key("hosep-card-" + expandKey)).FillWidth().Radius(10).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Clip().Children(func() {
+				ui.Scroll(c.Key("hosep-scroll-" + expandKey)).MaxHeight(220).Children(func() {
+					ui.Box(c).Padding(10, 12).Children(func() {
+						ui.Text(c, strings.TrimSpace(m.Text)).Selectable().FontSize(11.5).LineHeight(1.45).TextColor(tc.TextMuted)
+					})
+				})
+			})
+		}
+	})
+}
+
+func parseHandoffSourceTarget(text string) (source, target string) {
+	for _, line := range strings.Split(text, "\n") {
+		l := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(l, "- **From:**"):
+			source = strings.TrimSpace(strings.TrimPrefix(l, "- **From:**"))
+			if idx := strings.Index(source, " ("); idx > 0 {
+				source = strings.TrimSpace(source[:idx])
+			}
+		case strings.HasPrefix(l, "- **To:**"):
+			target = strings.TrimSpace(strings.TrimPrefix(l, "- **To:**"))
+		case strings.HasPrefix(l, "- **Target:**"):
+			target = strings.TrimSpace(strings.TrimPrefix(l, "- **Target:**"))
+		}
+	}
+	return source, target
 }
 
 func (a *AppUI) renderModelChangeCard(c *ui.Context, tc theme.ThemeColors, rightInset, leftInset float32, m *agent.ChatMessage) {
@@ -792,9 +942,18 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 	// checkpoint belongs to: RestoreLastTurnCheckpoint always reverts the
 	// LAST turn, so only the last assistant message offers it (17b).
 	lastAssistantID := 0
+	lastHandoffID := -1
 	for j := len(msgs) - 1; j >= 0; j-- {
-		if msgs[j] != nil && msgs[j].Role == "assistant" {
+		if msgs[j] == nil {
+			continue
+		}
+		if lastAssistantID == 0 && msgs[j].Role == "assistant" {
 			lastAssistantID = msgs[j].ID
+		}
+		if lastHandoffID < 0 && msgs[j].Role == "handoff" {
+			lastHandoffID = msgs[j].ID
+		}
+		if lastAssistantID != 0 && lastHandoffID >= 0 {
 			break
 		}
 	}
@@ -835,6 +994,8 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 					m := msgs[i]
 					if m.Role == "model-change" {
 						a.renderModelChangeCard(c, tc, rightInset, listLeftInset, m)
+					} else if m.Role == "handoff" {
+						a.renderAgentSwitchSeparator(c, tc, sessionID, rightInset, listLeftInset, m, m.ID == lastHandoffID)
 					} else if m.Role == "user" {
 						ui.Column(c.Key("urow")).Padding(10, rightInset, 8, listLeftInset).Gap(4).AlignItems(ui.End).Children(func() {
 							a.renderUserMessageBubble(c, tc, sessionID, m, 620)
@@ -1255,8 +1416,24 @@ func (a *AppUI) renderFoldedToolTraces(c *ui.Context, tc theme.ThemeColors, sess
 
 		// Individual tool rows
 		if m.ShowTools || (!m.Done && len(ordinary) > 0) {
-			for _, tool := range ordinary {
+			for ti := 0; ti < len(ordinary); {
+				tool := ordinary[ti]
+				if isInspectableChildTool(tool) {
+					var subTools []*agent.ToolExecution
+					j := ti
+					for j < len(ordinary) && isInspectableChildTool(ordinary[j]) {
+						subTools = append(subTools, ordinary[j])
+						j++
+					}
+					if len(subTools) >= 2 {
+						a.renderSubagentGroup(c, tc, sessionID, m, subTools,
+							fmt.Sprintf("subgrp-%s-%d-folded-%d", sessionID, m.ID, ti))
+						ti = j
+						continue
+					}
+				}
 				a.renderToolTraceRow(c, tc, sessionID, m, tool)
+				ti++
 			}
 		}
 	})
@@ -1557,6 +1734,257 @@ func (a *AppUI) renderToolRowEx(c *ui.Context, tc theme.ThemeColors, sessionID s
 	})
 }
 
+func matchSubagentForTool(subs []subagentSnapshot, t *agent.ToolExecution, v toolVisual) *subagentSnapshot {
+	if t == nil || len(subs) == 0 {
+		return nil
+	}
+	if t.ID != "" {
+		for i := len(subs) - 1; i >= 0; i-- {
+			if subs[i].id == t.ID {
+				return &subs[i]
+			}
+		}
+	}
+	convID, addedName, _ := parseSwarmToolOutput(t.Output)
+	if convID != "" {
+		for i := len(subs) - 1; i >= 0; i-- {
+			if subs[i].convID == convID {
+				return &subs[i]
+			}
+		}
+	}
+	if addedName != "" {
+		for i := len(subs) - 1; i >= 0; i-- {
+			if strings.EqualFold(subs[i].name, addedName) {
+				return &subs[i]
+			}
+		}
+	}
+	role := strings.ToLower(v.SubRole)
+	for i := len(subs) - 1; i >= 0; i-- {
+		s := subs[i]
+		if subagentRunning(s.state) && (role == "" || strings.Contains(strings.ToLower(s.roleFilter), role) || strings.Contains(strings.ToLower(s.name), role)) {
+			return &subs[i]
+		}
+	}
+	for i := len(subs) - 1; i >= 0; i-- {
+		if subagentRunning(subs[i].state) {
+			return &subs[i]
+		}
+	}
+	for i := len(subs) - 1; i >= 0; i-- {
+		if role == "" || strings.Contains(strings.ToLower(subs[i].roleFilter), role) {
+			return &subs[i]
+		}
+	}
+	return nil
+}
+
+type subagentGroupEntry struct {
+	tool       *agent.ToolExecution
+	visual     toolVisual
+	matched    *subagentSnapshot
+	name       string
+	faceStatus string
+	activity   string
+	running    bool
+	failed     bool
+}
+
+// renderSubagentGroup groups contiguous subagent/swarm tool calls inside a turn
+// into a single collapsible Troupe-style SubagentGroup card (avatar stack,
+// "N working · M done" counter, auto-expanded while running and folded on settle).
+func (a *AppUI) renderSubagentGroup(c *ui.Context, tc theme.ThemeColors, sessionID string, m *agent.ChatMessage, tools []*agent.ToolExecution, groupKey string) {
+	var subs []subagentSnapshot
+	if a.Agent != nil {
+		subs = a.snapshotSubagents(sessionID)
+	}
+
+	entries := make([]subagentGroupEntry, 0, len(tools))
+	workingCount, doneCount, failedCount := 0, 0, 0
+	for _, t := range tools {
+		if t == nil {
+			continue
+		}
+		v := classifyTool(t)
+		matched := matchSubagentForTool(subs, t, v)
+		failed := t.Status == "failed" || strings.Contains(t.Output, "<tool_use_error>")
+		running := t.Status == "running"
+		if matched != nil {
+			if subagentRunning(matched.state) {
+				running = true
+			} else if subagentFaceState(matched.state) == "failed" {
+				failed = true
+			}
+		}
+		faceStatus := "done"
+		switch {
+		case failed:
+			faceStatus = "failed"
+			failedCount++
+		case running:
+			faceStatus = "running"
+			workingCount++
+		default:
+			if matched != nil {
+				faceStatus = subagentFaceState(matched.state)
+			}
+			doneCount++
+		}
+
+		name := v.SubRole
+		if _, addedName, _ := parseSwarmToolOutput(t.Output); addedName != "" {
+			name = addedName
+		}
+		if matched != nil && strings.TrimSpace(matched.name) != "" {
+			name = matched.name
+		}
+		if name == "" {
+			name = t.ToolName
+		}
+
+		activity := ""
+		if running && matched != nil {
+			activity = subagentLiveSummary(matched)
+		} else if v.SubPrompt != "" && v.Label == clampRunes(v.SubPrompt, 80) {
+			activity = ""
+		}
+		if activity == "" {
+			activity = clampRunes(v.SubPrompt, 56)
+		}
+
+		entries = append(entries, subagentGroupEntry{
+			tool:       t,
+			visual:     v,
+			matched:    matched,
+			name:       name,
+			faceStatus: faceStatus,
+			activity:   activity,
+			running:    running,
+			failed:     failed,
+		})
+	}
+	if len(entries) == 0 {
+		return
+	}
+
+	anyRunning := workingCount > 0
+	expanded := anyRunning
+	if a.ToolGroupExpanded != nil {
+		if v, ok := a.ToolGroupExpanded[groupKey]; ok {
+			expanded = v
+		}
+	}
+
+	sessionAgentHint := ""
+	if a.Agent != nil {
+		if ps := a.Agent.FindSession(sessionID); ps != nil {
+			sessionAgentHint = ps.AgentID + " " + ps.Model
+		}
+	}
+
+	ui.Column(c.Key("subgrp-" + groupKey)).FillWidth().Radius(10).
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Clip().Children(func() {
+		hdr := ui.Row(c.Key("subgrp-hdr-"+groupKey)).Height(40).Padding(0, 12).Gap(9).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		hdr.Children(func() {
+			// Avatar stack (up to 3 subagent faces with provider badges)
+			stackCount := len(entries)
+			if stackCount > 3 {
+				stackCount = 3
+			}
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				for idx := 0; idx < stackCount; idx++ {
+					e := entries[idx]
+					hint := sessionAgentHint
+					if e.matched != nil && e.matched.agentHint != "" {
+						hint = e.matched.agentHint
+					}
+					renderSubagentAvatar(c, tc, e.name, e.faceStatus, hint, 26)
+				}
+			})
+
+			ui.Text(c, "Subagents").FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+
+			counterText := fmt.Sprintf("%d working · %d done", workingCount, doneCount)
+			if failedCount > 0 {
+				counterText += fmt.Sprintf(" · %d failed", failedCount)
+			}
+			counterColor := tc.TextMuted
+			if anyRunning {
+				counterColor = shimmerTextColor(tc)
+			}
+			ui.Text(c, counterText).FontSize(11.5).TextColor(counterColor).SingleLine()
+			ui.Box(c).Grow(1)
+
+			if anyRunning {
+				ui.Spinner(c).Size(11, 11).Label("")
+			}
+			chev := icons.TablerChevronRight
+			if expanded {
+				chev = icons.TablerChevronDown
+			}
+			ui.Icon(c, chev).Width(12).Height(12).TextColor(tc.IconMuted)
+		})
+		if hdr.Hovered() {
+			hdr.Background(tc.SurfaceRaised)
+		}
+		if hdr.Clicked() {
+			if a.ToolGroupExpanded == nil {
+				a.ToolGroupExpanded = make(map[string]bool)
+			}
+			a.ToolGroupExpanded[groupKey] = !expanded
+		}
+
+		if expanded {
+			ui.Column(c.Key("subgrp-body-"+groupKey)).FillWidth().Padding(6, 8, 8, 8).Gap(4).
+				BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				for idx, e := range entries {
+					hint := sessionAgentHint
+					if e.matched != nil && e.matched.agentHint != "" {
+						hint = e.matched.agentHint
+					}
+					row := ui.Row(c.Key(fmt.Sprintf("subgrp-row-%s-%d", groupKey, idx))).
+						Height(44).Radius(7).Padding(0, 10).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					row.Children(func() {
+						renderSubagentAvatar(c, tc, e.name, e.faceStatus, hint, 32)
+						ui.Text(c, e.name).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
+						if e.activity != "" {
+							ui.Text(c, e.activity).FontSize(11.5).TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine()
+						} else {
+							ui.Box(c).Grow(1)
+						}
+						if e.running {
+							ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+								ui.Box(c).Size(6, 6).Radius(3).Background(tc.Accent)
+								ui.Text(c, "Working").FontSize(10.5).FontWeight(500).TextColor(shimmerTextColor(tc))
+							})
+						} else if e.failed {
+							ui.Text(c, "Failed").FontSize(10.5).FontWeight(600).TextColor(tc.Error)
+						} else {
+							ui.Text(c, "Done").FontSize(10.5).FontWeight(500).TextColor(tc.Success)
+						}
+						ui.Icon(c, icons.TablerChevronRight).Width(11).Height(11).TextColor(tc.IconMuted)
+					})
+					if row.Hovered() {
+						row.Background(tc.Text.Alpha(0.05))
+					}
+					if row.Clicked() {
+						a.RightDrawerTab = RightTabSubagent
+						a.ShowRightDrawer = true
+						if e.matched != nil && e.matched.id != "" {
+							a.SelectedSubagentID = e.matched.id
+						} else if e.tool.ID != "" {
+							a.SelectedSubagentID = e.tool.ID
+						}
+						a.invalidateUI()
+					}
+				}
+			})
+		}
+	})
+}
+
 // renderAgentToolRow is the ZCode Agent/Task block: a face-tile identity,
 // the agent role name, and the child's latest activity rolling in the
 // summary line. The whole row is a button that opens the child timeline in
@@ -1566,34 +1994,16 @@ func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionI
 	failed := thisTool.Status == "failed" || strings.Contains(thisTool.Output, "<tool_use_error>")
 	running := thisTool.Status == "running"
 
-	// Best-effort child match: same role while running, else the most
-	// recent running child, else the latest finished one with that role.
 	var matched *subagentSnapshot
 	if a.Agent != nil {
 		subs := a.snapshotSubagents(sessionID)
-		role := strings.ToLower(v.SubRole)
-		for i := len(subs) - 1; i >= 0; i-- {
-			s := subs[i]
-			if subagentRunning(s.state) && (role == "" || strings.Contains(strings.ToLower(s.roleFilter), role) || strings.Contains(strings.ToLower(s.name), role)) {
-				matched = &subs[i]
-				break
-			}
-		}
-		if matched == nil {
-			for i := len(subs) - 1; i >= 0; i-- {
-				if subagentRunning(subs[i].state) {
-					matched = &subs[i]
-					break
-				}
-			}
-		}
-		if matched == nil {
-			for i := len(subs) - 1; i >= 0; i-- {
-				if role == "" || strings.Contains(strings.ToLower(subs[i].roleFilter), role) {
-					matched = &subs[i]
-					break
-				}
-			}
+		matched = matchSubagentForTool(subs, thisTool, v)
+	}
+	if matched != nil {
+		if subagentRunning(matched.state) {
+			running = true
+		} else if subagentFaceState(matched.state) == "failed" {
+			failed = true
 		}
 	}
 
@@ -1636,13 +2046,20 @@ func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionI
 		verb = "Worker failed"
 	}
 
-	row := ui.Column(c.Key("agent-tool-"+thisTool.ID)).Radius(10).Padding(9, 12).Gap(5).
+	rowHint := ""
+	if matched != nil && matched.agentHint != "" {
+		rowHint = matched.agentHint
+	} else if a.Agent != nil {
+		if ps := a.Agent.FindSession(sessionID); ps != nil {
+			rowHint = ps.AgentID + " " + ps.Model
+		}
+	}
+
+	row := ui.Column(c.Key("agent-tool-"+thisTool.ID)).Radius(10).Padding(10, 12).Gap(6).
 		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).FillWidth().Cursor(ui.CursorPointer)
 	row.Children(func() {
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(18, 18).Children(func() {
-				agentFace(c, tc, name, faceStatus)
-			})
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			renderSubagentAvatar(c, tc, name, faceStatus, rowHint, 34)
 			ui.Text(c, verb).FontSize(12).TextColor(tc.TextMuted).SingleLine()
 			ui.Text(c, name).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
 			ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.IconMuted)
@@ -3933,7 +4350,7 @@ func parseToolArgs(raw string, toolName string) ParsedToolArgs {
 
 	if res.Path == "" {
 		nl := strings.ToLower(toolName)
-		if strings.Contains(nl, "read") || strings.Contains(nl, "view") || strings.Contains(nl, "edit") || strings.Contains(nl, "write") {
+		if nl != "read_board" && (strings.Contains(nl, "read") || strings.Contains(nl, "view") || strings.Contains(nl, "edit") || strings.Contains(nl, "write")) {
 			cand := cleanArgPath(raw)
 			if !strings.HasPrefix(cand, "{") && len(cand) < 260 {
 				res.Path = cand

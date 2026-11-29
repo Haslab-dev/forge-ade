@@ -27,6 +27,7 @@ import (
 	"github.com/hasdev/forge-ade/core/board"
 	"github.com/hasdev/forge-ade/core/browseruse"
 	"github.com/hasdev/forge-ade/core/commitmsg"
+	"github.com/hasdev/forge-ade/core/computeruse"
 	"github.com/hasdev/forge-ade/core/forgemcp"
 	"github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/quota"
@@ -49,18 +50,19 @@ type Engine struct {
 
 	// RakitKode managers shared with the webview app (search, tools, skills,
 	// plugins, memory, MCP, PTY shells, and the full agent engine).
-	SearchMgr  *search.SearchManager
-	ToolReg    *tools.Registry
-	SkillMgr   *skills.Manager
-	PluginMgr  *plugins.Manager
-	MemoryMgr  *memory.Manager
-	MCPMgr     *mcp.Manager
-	ShellMgr   *terminal.Manager
-	AgentMgr   *agent.Manager
-	AutoMgr    *automations.Manager
-	StudioMgr  *corestudio.Manager
-	BrowserUse *browseruse.Manager
-	IPCDaemon  *forgemcp.IPCDaemon
+	SearchMgr   *search.SearchManager
+	ToolReg     *tools.Registry
+	SkillMgr    *skills.Manager
+	PluginMgr   *plugins.Manager
+	MemoryMgr   *memory.Manager
+	MCPMgr      *mcp.Manager
+	ShellMgr    *terminal.Manager
+	AgentMgr    *agent.Manager
+	AutoMgr     *automations.Manager
+	StudioMgr   *corestudio.Manager
+	BrowserUse  *browseruse.Manager
+	ComputerUse *computeruse.Manager
+	IPCDaemon   *forgemcp.IPCDaemon
 
 	// AntigravityAccounts tracks multiple Antigravity accounts, tiers, and quotas.
 	AntigravityAccounts *quota.AntigravityAccountManager
@@ -142,6 +144,7 @@ func NewEngine(dataDir string) *Engine {
 		AutoMgr:             autoMgr,
 		StudioMgr:           corestudio.NewManager(dataDir),
 		BrowserUse:          browseruse.NewManager(dataDir),
+		ComputerUse:         computeruse.NewManager(),
 		AntigravityAccounts: quota.NewAccountManager(dataDir),
 	}
 
@@ -638,6 +641,9 @@ func (e *Engine) StartMCPDaemon(workspaceDir string, winFn func() unsafe.Pointer
 	}
 	srv := forgemcp.NewServer(workspaceDir)
 	srv.RegisterBrowserTools(e.BrowserUse)
+	if e.ComputerUse != nil {
+		srv.RegisterComputerTools(e.ComputerUse)
+	}
 	bm := board.NewManager(workspaceDir)
 	srv.RegisterBoardTools(bm)
 	srv.RegisterWorkspaceTools(bm)

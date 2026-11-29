@@ -12,9 +12,14 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	nativeui "github.com/hasdev/forge-ade/app/native/pkg/ui"
+	"github.com/hasdev/forge-ade/core/forgemcp"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--mcp" {
+		forgemcp.RunCLI()
+		return
+	}
 	// Tune Go runtime for interactive desktop app: maintain lean RAM footprint
 	// without starving Metal GPU / WindowServer texture allocations.
 	debug.SetGCPercent(50)

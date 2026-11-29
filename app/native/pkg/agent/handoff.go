@@ -267,8 +267,21 @@ func (as *AgentState) ExecuteHandoff(req HandoffRequest) (*AgentSession, error) 
 		title = strings.TrimSpace(title[:46]) + "…"
 	}
 
-	userMsg := &ChatMessage{
+	switchHeader := pkt.TargetAgent
+	if pkt.SourceAgent != "" {
+		switchHeader = pkt.SourceAgent + " → " + pkt.TargetAgent
+	}
+	handoffMsg := &ChatMessage{
 		ID:        1,
+		Role:      "handoff",
+		Text:      prompt,
+		Model:     pkt.TargetAgent,
+		Title:     switchHeader,
+		Done:      true,
+		Timestamp: now,
+	}
+	userMsg := &ChatMessage{
+		ID:        2,
 		Role:      "user",
 		Text:      prompt,
 		Done:      true,
@@ -295,9 +308,9 @@ func (as *AgentState) ExecuteHandoff(req HandoffRequest) (*AgentSession, error) 
 		WorkspacePath:    wsPath,
 		HandoffFromID:    req.SourceSessionID,
 		HandoffFromAgent: pkt.SourceAgent,
-		Messages:         []*ChatMessage{userMsg},
+		Messages:         []*ChatMessage{handoffMsg, userMsg},
 		Tasks:            NewTaskManager(),
-		nextMsgID:        2,
+		nextMsgID:        3,
 	}
 
 	// Link source session lineage & drop a concise handoff marker in source transcript.

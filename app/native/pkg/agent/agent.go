@@ -239,7 +239,9 @@ type ChatMessage struct {
 	SkipHarnessDumps bool         `json:"-"`
 	TotalSteps       int          // steps reported by agent:turn_end
 	Feedback         string       // "up" or "down" (user message feedback)
-	TurnStartedAt    time.Time    `json:"-"` // live elapsed while streaming
+	Model            string       `json:"model,omitempty"` // target agent/model label (e.g. for handoff)
+	Title            string       `json:"title,omitempty"` // switch header / card title (e.g. "old -> new")
+	TurnStartedAt    time.Time    `json:"-"`               // live elapsed while streaming
 	cachedSnapshot   *ChatMessage `json:"-"`
 }
 
@@ -439,6 +441,13 @@ type AgentState struct {
 	// PromptContextDecorator allows decorating the turn prompt before it is passed
 	// to the execution engine (e.g. injecting Studio Mode domain constraints).
 	PromptContextDecorator func(sessionID, prompt string) string
+
+	// wakeMailbox queues background worker completion notices for parent
+	// coordinator sessions (lazy-initialized via WakeMailbox()).
+	wakeMailbox *WakeMailbox
+	// WakeDispatchFn optionally overrides TriggerTurnForSession when a wake
+	// notice is dispatched to an idle parent session (useful in tests).
+	WakeDispatchFn func(parentSessionID, prompt string)
 }
 
 // NewAgentState initializes the native agent chat state by loading persistent sessions from disk.
@@ -1413,6 +1422,27 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 			as.attachTurnChanges(sessionID, finalizedMsgID, sessWs, startFiles)
 		})
 	}
+	if !turnStopped && nextSteer == "" && sessToSave != nil {
+		if wakePrompt := as.drainPendingWakePrompt(sessToSave.ID); wakePrompt != "" {
+			nextSteer = wakePrompt
+			as.mu.Lock()
+			sessToSave.Messages = append(sessToSave.Messages, &ChatMessage{
+				ID:        nextMessageIDLocked(sessToSave),
+				Role:      "user",
+				Text:      wakePrompt,
+				Done:      true,
+				Timestamp: time.Now(),
+			})
+			if sessToSave.ID == as.ActiveSessionID {
+				as.Messages = sessToSave.Messages
+			}
+			as.mu.Unlock()
+			as.SaveSessionToDisk(sessToSave)
+		}
+	}
+	if sessToSave != nil && sessToSave.ParentSessionID != "" {
+		as.notifyParentWorkerSettled(sessToSave.ID)
+	}
 	return nextSteer
 }
 
@@ -2147,6 +2177,8 @@ type diskMessageRaw struct {
 	ThinkingTimeSec float64           `json:"thinkingTimeSec"`
 	TotalSteps      int               `json:"totalSteps"`
 	Feedback        string            `json:"feedback"`
+	Model           string            `json:"model"`
+	Title           string            `json:"title"`
 	Changes         []FileChange      `json:"changes"`
 	ToolExecutions  []ToolExecution   `json:"toolExecutions"`
 	Blocks          []MessageBlock    `json:"blocks"`
@@ -2355,6 +2387,8 @@ func (as *AgentState) LoadSessionsFromDisk(workspacePath string) {
 				ThinkingTimeSec: thinkTime,
 				TotalSteps:      m.TotalSteps,
 				Feedback:        m.Feedback,
+				Model:           m.Model,
+				Title:           m.Title,
 				Tools:           toolsList,
 				Blocks:          blocks,
 				Changes:         changes,
@@ -2505,6 +2539,12 @@ func (as *AgentState) SaveSessionToDisk(sess *AgentSession) {
 		}
 		if cp.Feedback != "" {
 			msgMap["feedback"] = cp.Feedback
+		}
+		if cp.Model != "" {
+			msgMap["model"] = cp.Model
+		}
+		if cp.Title != "" {
+			msgMap["title"] = cp.Title
 		}
 		if len(cp.Changes) > 0 {
 			msgMap["changes"] = cp.Changes
@@ -3813,6 +3853,7 @@ func (as *AgentState) SubmitMessage() {
 		as.SaveSessionToDisk(activeSess)
 	}
 	as.AppendPromptHistory(text)
+	as.WakeMailbox().ResetStreak(targetSessID)
 
 	// Slash commands: /clear and /help are native; every other command goes
 	// to the agent, exactly as forge-ade sends them.
@@ -4273,6 +4314,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				if as.Invalidate != nil {
 					as.Invalidate()
 				}
+				as.notifyParentWorkerSettled(targetSessID)
 				return
 			}
 			// ACP agent is now executing asynchronously.
@@ -4313,6 +4355,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				if as.Invalidate != nil {
 					as.Invalidate()
 				}
+				as.notifyParentWorkerSettled(targetSessID)
 			}
 			// Success: events drive the UI from here (HandleTurnStart,
 			// HandleTokenChunk, HandleToolEvent, HandleTurnDone) exactly as
@@ -4409,6 +4452,27 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			if as.Invalidate != nil {
 				as.Invalidate()
 			}
+			if !turnCancelled && nextSteer == "" {
+				if wakePrompt := as.drainPendingWakePrompt(targetSessID); wakePrompt != "" {
+					nextSteer = wakePrompt
+					as.mu.Lock()
+					targetSess.Messages = append(targetSess.Messages, &ChatMessage{
+						ID:        nextMessageIDLocked(targetSess),
+						Role:      "user",
+						Text:      wakePrompt,
+						Done:      true,
+						Timestamp: time.Now(),
+					})
+					if targetSess.ID == as.ActiveSessionID {
+						as.Messages = targetSess.Messages
+					}
+					as.mu.Unlock()
+					as.SaveSessionToDisk(targetSess)
+				}
+			}
+			if targetSess.ParentSessionID != "" {
+				as.notifyParentWorkerSettled(targetSessID)
+			}
 
 			if nextSteer != "" {
 				as.triggerAgentTurnForSession(targetSessID, nextSteer)
@@ -4420,7 +4484,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			var llmMsgs []llm.LLMMessage
 			as.mu.Lock()
 			for _, m := range targetSess.Messages {
-				if m == assistantMsg || m == nil || m.Role == "model-change" {
+				if m == assistantMsg || m == nil || m.Role == "model-change" || m.Role == "handoff" {
 					continue
 				}
 				llmMsgs = append(llmMsgs, llm.LLMMessage{

@@ -852,7 +852,13 @@ func (a *AppUI) subagentSessionCount() int {
 	if a.Agent == nil || a.Agent.ActiveSessionID == "" {
 		return 0
 	}
-	return len(a.snapshotSubagents(a.Agent.SnapshotActiveSessionID()))
+	cnt := 0
+	for _, s := range a.snapshotSubagents(a.Agent.SnapshotActiveSessionID()) {
+		if subagentRunning(s.state) || s.state == "requires_action" {
+			cnt++
+		}
+	}
+	return cnt
 }
 
 // drawerTabTitle maps a drawer tab kind to its pill title.

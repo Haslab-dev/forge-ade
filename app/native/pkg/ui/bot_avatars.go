@@ -2,6 +2,7 @@ package ui
 
 import (
 	"embed"
+	"hash/fnv"
 	"strings"
 	"sync"
 
@@ -14,6 +15,20 @@ import (
 
 //go:embed assets/avatars/*.png
 var embeddedBotAvatars embed.FS
+
+//go:embed assets/subagent_avatars/*.png
+var embeddedSubagentAvatars embed.FS
+
+var subagentAvatarPresets = []string{
+	"01_orchestrator.png",
+	"02_researcher.png",
+	"03_coder.png",
+	"04_auditor.png",
+	"05_designer.png",
+	"06_verifier.png",
+	"07_swarm_scout.png",
+	"08_builder.png",
+}
 
 var botAvatarPresets = []string{
 	"01_grok_futuristic_bot.png",
@@ -66,6 +81,56 @@ func resolveEmbeddedBotAvatar(name string) ui.ImageSource {
 	}
 	botAvatarCacheMu.Lock()
 	botAvatarCache[name] = src
+	botAvatarCacheMu.Unlock()
+	return src
+}
+
+// resolveSubagentAvatarImage selects a generated 3D subagent/swarm avatar PNG
+// by role keyword or deterministic name hash, caching the decoded ui.ImageSource.
+func resolveSubagentAvatarImage(name string) ui.ImageSource {
+	low := strings.ToLower(strings.TrimSpace(name))
+	preset := ""
+	switch {
+	case strings.Contains(low, "orch") || strings.Contains(low, "coord") || strings.Contains(low, "lead"):
+		preset = "01_orchestrator.png"
+	case strings.Contains(low, "research") || strings.Contains(low, "explore") || strings.Contains(low, "search"):
+		preset = "02_researcher.png"
+	case strings.Contains(low, "code") || strings.Contains(low, "backend") || strings.Contains(low, "dev"):
+		preset = "03_coder.png"
+	case strings.Contains(low, "audit") || strings.Contains(low, "review") || strings.Contains(low, "sec"):
+		preset = "04_auditor.png"
+	case strings.Contains(low, "design") || strings.Contains(low, "ui") || strings.Contains(low, "ux") || strings.Contains(low, "frontend"):
+		preset = "05_designer.png"
+	case strings.Contains(low, "verif") || strings.Contains(low, "test") || strings.Contains(low, "qa"):
+		preset = "06_verifier.png"
+	case strings.Contains(low, "swarm") || strings.Contains(low, "scout") || strings.Contains(low, "monitor"):
+		preset = "07_swarm_scout.png"
+	case strings.Contains(low, "build") || strings.Contains(low, "core") || strings.Contains(low, "engine"):
+		preset = "08_builder.png"
+	default:
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(low))
+		preset = subagentAvatarPresets[int(h.Sum32())%len(subagentAvatarPresets)]
+	}
+
+	cacheKey := "subagent:" + preset
+	botAvatarCacheMu.Lock()
+	if src, ok := botAvatarCache[cacheKey]; ok {
+		botAvatarCacheMu.Unlock()
+		return src
+	}
+	botAvatarCacheMu.Unlock()
+
+	data, err := embeddedSubagentAvatars.ReadFile("assets/subagent_avatars/" + preset)
+	if err != nil {
+		return nil
+	}
+	src, err := ui.DecodeImage(data)
+	if err != nil || src == nil {
+		return nil
+	}
+	botAvatarCacheMu.Lock()
+	botAvatarCache[cacheKey] = src
 	botAvatarCacheMu.Unlock()
 	return src
 }

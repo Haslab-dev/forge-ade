@@ -9,12 +9,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
@@ -199,10 +203,15 @@ func clampZoom(z float64) float64 {
 // bounds-checked and nil-defensive.
 type subagentSnapshot struct {
 	id             string
+	convID         string
 	name           string
 	roleFilter     string
 	state          string
 	model          string
+	agentHint      string
+	workspacePath  string
+	branch         string
+	latestAt       time.Time
 	isHybridWorker bool
 	isToolTrace    bool
 	messages       []subagentMessageSnapshot
@@ -253,6 +262,7 @@ func (a *AppUI) snapshotSubagents(sessionID string) []subagentSnapshot {
 			roleFilter: string(sub.RoleFilter),
 			state:      fmt.Sprintf("%v", sub.State),
 			model:      sub.Model,
+			agentHint:  "forgeade internal",
 		}
 
 		// Messages: capture the length once and bounds-check every element;
@@ -310,6 +320,10 @@ func (a *AppUI) snapshotSubagents(sessionID string) []subagentSnapshot {
 	}
 
 	// 2. Hybrid Swarm Workers (WorkersForParent)
+	parentWs := ""
+	if parentSess := a.Agent.FindSession(sessionID); parentSess != nil {
+		parentWs = parentSess.WorkspacePath
+	}
 	seenIDs := make(map[string]bool, len(out))
 	for _, s := range out {
 		seenIDs[s.id] = true
@@ -323,12 +337,27 @@ func (a *AppUI) snapshotSubagents(sessionID string) []subagentSnapshot {
 		if wName == "" {
 			wName = w.Title
 		}
+		var wtPath, wtBranch string
+		if w.WorkspacePath != "" && parentWs != "" && w.WorkspacePath != parentWs {
+			wtPath = w.WorkspacePath
+			pBase := filepath.Base(parentWs)
+			wBase := filepath.Base(w.WorkspacePath)
+			if pBase != "" && strings.HasPrefix(wBase, pBase+"-") {
+				wtBranch = strings.TrimPrefix(wBase, pBase+"-")
+			} else {
+				wtBranch = wBase
+			}
+		}
 		snap := subagentSnapshot{
 			id:             w.ID,
 			name:           wName,
 			roleFilter:     w.AgentID,
 			state:          w.Status,
 			model:          w.Model,
+			agentHint:      w.AgentID + " " + w.Model,
+			workspacePath:  wtPath,
+			branch:         wtBranch,
+			latestAt:       w.UpdatedAt,
 			isHybridWorker: true,
 		}
 		for _, m := range w.Messages {
@@ -354,14 +383,14 @@ func (a *AppUI) snapshotSubagents(sessionID string) []subagentSnapshot {
 		out = append(out, snap)
 	}
 
-	// 3. ACP / Chat Subagent Tool Calls (invoke_subagent, subagent, agent, task)
+	// 3. ACP / Chat Subagent & Swarm Worker Tool Calls (invoke_subagent, swarm add, etc.)
 	if sess := a.Agent.FindSession(sessionID); sess != nil {
-		for _, m := range sess.Messages {
+		for mi, m := range sess.Messages {
 			if m == nil {
 				continue
 			}
 			for ti, t := range m.Tools {
-				if t == nil || !isSubagentToolName(t.ToolName) {
+				if t == nil || !isInspectableChildTool(t) {
 					continue
 				}
 				tid := t.ID
@@ -373,9 +402,17 @@ func (a *AppUI) snapshotSubagents(sessionID string) []subagentSnapshot {
 				}
 				seenIDs[tid] = true
 				role, prompt := parseSubagentToolCommand(t.Command)
-				name := role
+				convID, addedName, addedModel := parseSwarmToolOutput(t.Output)
+				name := addedName
+				if name == "" {
+					name = role
+				}
 				if name == "" {
 					name = t.ToolName
+				}
+				badge := t.ToolName
+				if addedName != "" {
+					badge = "swarm"
 				}
 				st := t.Status
 				if st == "" {
@@ -385,38 +422,264 @@ func (a *AppUI) snapshotSubagents(sessionID string) []subagentSnapshot {
 				if t.CreatedAtMs > 0 {
 					ts = time.UnixMilli(t.CreatedAtMs)
 				}
+				st = resolveAsyncChildState(sess.Messages, mi, convID, t.Output, st, ts)
 				snap := subagentSnapshot{
 					id:          tid,
+					convID:      convID,
 					name:        name,
-					roleFilter:  t.ToolName,
+					roleFilter:  badge,
 					state:       st,
+					model:       addedModel,
+					agentHint:   sess.AgentID + " " + addedModel,
+					latestAt:    ts,
 					isToolTrace: true,
 				}
-				if prompt != "" {
-					snap.messages = append(snap.messages, subagentMessageSnapshot{
-						role:      "user",
-						text:      prompt,
-						timestamp: ts,
-					})
+				if convID != "" {
+					if msgs := loadAgyTranscriptMessages(convID); len(msgs) > 0 {
+						snap.messages = msgs
+					}
 				}
-				if outText := strings.TrimSpace(t.Output); outText != "" {
-					snap.messages = append(snap.messages, subagentMessageSnapshot{
-						role:      "assistant",
-						text:      outText,
-						timestamp: ts,
-					})
+				if len(snap.messages) == 0 {
+					if prompt != "" {
+						snap.messages = append(snap.messages, subagentMessageSnapshot{
+							role:      "user",
+							text:      prompt,
+							timestamp: ts,
+						})
+					}
+					if outText := strings.TrimSpace(t.Output); outText != "" {
+						snap.messages = append(snap.messages, subagentMessageSnapshot{
+							role:      "assistant",
+							text:      outText,
+							timestamp: ts,
+						})
+					} else if prompt == "" {
+						dur := ""
+						if t.DurationMs > 0 {
+							dur = fmt.Sprintf(" (%s)", formatStepDuration(t.DurationMs))
+						}
+						snap.messages = append(snap.messages, subagentMessageSnapshot{
+							role:      "assistant",
+							text:      fmt.Sprintf("**Tool:** `%s` · **Status:** `%s`%s\n\nSubagent ran inside the external ACP CLI; internal child transcript was not streamed over ACP stdio.", t.ToolName, st, dur),
+							timestamp: ts,
+						})
+					}
 				}
 				out = append(out, snap)
 			}
 		}
 	}
 
+	for i := range out {
+		for j := len(out[i].messages) - 1; j >= 0; j-- {
+			if !out[i].messages[j].timestamp.IsZero() && out[i].messages[j].timestamp.After(out[i].latestAt) {
+				out[i].latestAt = out[i].messages[j].timestamp
+				break
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ti, tj := out[i].latestAt, out[j].latestAt
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return i > j
+	})
+
 	return out
 }
 
-func isSubagentToolName(name string) bool {
-	low := strings.ToLower(strings.TrimSpace(name))
+func isInspectableChildTool(t *agent.ToolExecution) bool {
+	if t == nil {
+		return false
+	}
+	low := strings.ToLower(strings.TrimSpace(t.ToolName))
+	if low == "manage_subagents" {
+		return false
+	}
+	if low == "swarm" {
+		return strings.Contains(t.Output, `"status":"added"`) || strings.Contains(t.Output, `"conversation_id"`)
+	}
 	return low == "subagent" || low == "invoke_subagent" || low == "agent" || low == "task" || strings.Contains(low, "subagent")
+}
+
+func parseSwarmToolOutput(raw string) (convID, name, model string) {
+	extractMap := func(m map[string]any) {
+		if v, ok := m["conversation_id"].(string); ok && v != "" {
+			convID = v
+		}
+		if v, ok := m["conversationId"].(string); ok && v != "" {
+			convID = v
+		}
+		if v, ok := m["name"].(string); ok && v != "" {
+			name = v
+		}
+		if v, ok := m["model_display_name"].(string); ok && v != "" {
+			model = v
+		} else if v, ok := m["model"].(string); ok && v != "" {
+			model = v
+		}
+	}
+	if first, last := strings.Index(raw, "{"), strings.LastIndex(raw, "}"); first >= 0 && last > first {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw[first:last+1]), &m); err == nil {
+			extractMap(m)
+		}
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			continue
+		}
+		extractMap(m)
+	}
+	return convID, name, model
+}
+
+// resolveAsyncChildState determines whether an async-spawned subagent/swarm
+// tool call (whose spawn RPC already returned "completed") is still running in
+// the background by checking parent session completion notices, manage_subagents
+// status snapshots, and recent activity in the child transcript.
+func resolveAsyncChildState(msgs []*agent.ChatMessage, msgIdx int, convID, output, currentStatus string, createdAt time.Time) string {
+	if currentStatus == "running" || currentStatus == "failed" || convID == "" {
+		return currentStatus
+	}
+	isAsyncSpawn := strings.Contains(output, "Created the following subagent") || strings.Contains(output, `"status":"added"`)
+	if !isAsyncSpawn {
+		return currentStatus
+	}
+	for j := msgIdx; j < len(msgs); j++ {
+		msg := msgs[j]
+		if msg == nil {
+			continue
+		}
+		if j > msgIdx && (strings.Contains(msg.Text, "sender="+convID) || strings.Contains(msg.Text, convID)) {
+			return "completed"
+		}
+		for _, tt := range msg.Tools {
+			if tt == nil || !strings.EqualFold(tt.ToolName, "manage_subagents") || !strings.Contains(tt.Output, convID) {
+				continue
+			}
+			if strings.Contains(tt.Output, `"state":"idle"`) || strings.Contains(tt.Output, `"state":"completed"`) {
+				return "completed"
+			}
+			if strings.Contains(tt.Output, `"state":"failed"`) || strings.Contains(tt.Output, `"state":"error"`) {
+				return "failed"
+			}
+			if strings.Contains(tt.Output, `"state":"running"`) {
+				return "running"
+			}
+		}
+	}
+	if agyTranscriptRecentlyActive(convID, createdAt) {
+		return "running"
+	}
+	return currentStatus
+}
+
+func agyTranscriptRecentlyActive(convID string, createdAt time.Time) bool {
+	if convID == "" || strings.ContainsAny(convID, `/\..`) {
+		return false
+	}
+	root := agyTranscriptRootOverride
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return false
+		}
+		root = filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+	}
+	p := filepath.Join(root, convID, ".system_generated", "logs", "transcript.jsonl")
+	info, err := os.Stat(p)
+	if err != nil {
+		return !createdAt.IsZero() && time.Since(createdAt) < 2*time.Minute
+	}
+	return time.Since(info.ModTime()) < 90*time.Second
+}
+
+var agyTranscriptRootOverride string
+
+func loadAgyTranscriptMessages(convID string) []subagentMessageSnapshot {
+	if convID == "" || strings.ContainsAny(convID, `/\..`) {
+		return nil
+	}
+	root := agyTranscriptRootOverride
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return nil
+		}
+		root = filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+	}
+	p := filepath.Join(root, convID, ".system_generated", "logs", "transcript.jsonl")
+	data, err := os.ReadFile(p)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	type agyStep struct {
+		Source    string `json:"source"`
+		Type      string `json:"type"`
+		CreatedAt string `json:"created_at"`
+		Thinking  string `json:"thinking"`
+		Content   string `json:"content"`
+	}
+	var out []subagentMessageSnapshot
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var st agyStep
+		if err := json.Unmarshal([]byte(line), &st); err != nil {
+			continue
+		}
+		ts, _ := time.Parse(time.RFC3339, st.CreatedAt)
+		content := strings.TrimSpace(st.Content)
+		thinking := strings.TrimSpace(st.Thinking)
+		if st.Type == "USER_INPUT" && content != "" {
+			out = append(out, subagentMessageSnapshot{role: "user", text: content, timestamp: ts})
+		} else if st.Type == "PLANNER_RESPONSE" && (content != "" || thinking != "") {
+			out = append(out, subagentMessageSnapshot{role: "assistant", thinking: thinking, text: content, timestamp: ts})
+		} else if st.Type == "GENERIC" && content != "" {
+			cleaned := cleanAgyToolOutput(content)
+			if cleaned != "" {
+				if len(out) > 0 && out[len(out)-1].role == "assistant" && out[len(out)-1].text == "" {
+					out[len(out)-1].toolCalls = append(out[len(out)-1].toolCalls, "step")
+					out[len(out)-1].lastToolDetail = clampRunes(cleaned, 90)
+				} else {
+					out = append(out, subagentMessageSnapshot{
+						role:           "assistant",
+						toolCalls:      []string{"tool"},
+						lastToolDetail: clampRunes(cleaned, 90),
+						timestamp:      ts,
+					})
+				}
+			}
+		}
+	}
+	if len(out) > 40 {
+		out = out[len(out)-40:]
+	}
+	return out
+}
+
+func cleanAgyToolOutput(raw string) string {
+	var lines []string
+	for _, l := range strings.Split(raw, "\n") {
+		tr := strings.TrimSpace(l)
+		if tr == "" || strings.HasPrefix(tr, "Created At:") || strings.HasPrefix(tr, "Completed At:") {
+			continue
+		}
+		lines = append(lines, tr)
+		if len(lines) >= 2 {
+			break
+		}
+	}
+	return strings.Join(lines, " · ")
 }
 
 func parseSubagentToolCommand(raw string) (role, prompt string) {
@@ -497,15 +760,15 @@ func (a *AppUI) renderSubagentPane(c *ui.Context) {
 
 	// If a specific subagent is selected, display its chat/steering view
 	if a.SelectedSubagentID != "" {
-		var activeSub *subagentSnapshot
+		activeIdx := -1
 		for i := range subs {
 			if subs[i].id == a.SelectedSubagentID {
-				activeSub = &subs[i]
+				activeIdx = i
 				break
 			}
 		}
-		if activeSub != nil {
-			a.renderSubagentChatView(c, activeSub)
+		if activeIdx >= 0 {
+			a.renderSubagentChatView(c, subs, activeIdx)
 			return
 		}
 		a.SelectedSubagentID = ""
@@ -521,31 +784,33 @@ func (a *AppUI) renderSubagentPane(c *ui.Context) {
 		}
 	})
 
-	if len(subs) == 0 {
+	var activeSubs []subagentSnapshot
+	for _, s := range subs {
+		if subagentRunning(s.state) || s.state == "requires_action" {
+			activeSubs = append(activeSubs, s)
+		}
+	}
+
+	if len(activeSubs) == 0 {
 		ui.Column(c).Grow(1).Center().Gap(8).Padding(20).Children(func() {
 			ui.Icon(c, icons.TablerBot).Width(30).Height(30).TextColor(tc.IconMuted)
-			ui.Text(c, "No child agents").FontSize(13).FontWeight(600).TextColor(tc.TextMuted)
-			ui.Text(c, "Subagents the agent spawns for delegated tasks appear here.").FontSize(12).TextColor(tc.TextMuted).MaxWidth(240)
+			ui.Text(c, "No active child agents").FontSize(13).FontWeight(600).TextColor(tc.TextMuted)
+			ui.Text(c, "Running subagents appear here. Completed subagents can still be inspected by clicking them in chat.").FontSize(11.5).TextColor(tc.TextMuted).MaxWidth(240)
 		})
 		return
 	}
 
 	scroll := ui.Scroll(c.Key("subagents-scroll")).Grow(1).FillWidth()
 	scroll.Children(func() {
-		col := ui.Column(c).FillWidth().Gap(2).Padding(8)
+		col := ui.Column(c).FillWidth().Gap(4).Padding(8)
 		col.Children(func() {
-			for i := range subs {
-				sub := subs[i]
-				// ZCode SubagentDirectory row: face tile + name + role badge,
-				// a one-line summary of the latest activity, and a relative
-				// timestamp on the trailing edge.
-				row := ui.Row(c.Key("sub-"+sub.id)).Radius(8).Padding(8, 10).Gap(9).
+			for i := range activeSubs {
+				sub := activeSubs[i]
+				row := ui.Row(c.Key("sub-"+sub.id)).Radius(8).Padding(8, 10).Gap(10).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				row.Children(func() {
 					faceStatus := subagentFaceState(sub.state)
-					ui.Box(c).Size(20, 20).Children(func() {
-						agentFace(c, tc, sub.name, faceStatus)
-					})
+					renderSubagentAvatar(c, tc, sub.name, faceStatus, sub.agentHint, 32)
 					colRow := ui.Column(c).Gap(2).Grow(1)
 					colRow.Children(func() {
 						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
@@ -610,69 +875,142 @@ func subagentRelativeTime(sub *subagentSnapshot) string {
 // renderSubagentChatView renders the detailed subagent conversation,
 // thoughts, tool calls, and steering input — entirely from the per-frame
 // snapshot; no live engine session is touched after the copy pass.
-func (a *AppUI) renderSubagentChatView(c *ui.Context, sub *subagentSnapshot) {
+func (a *AppUI) renderSubagentChatView(c *ui.Context, subs []subagentSnapshot, activeIdx int) {
+	if activeIdx < 0 || activeIdx >= len(subs) {
+		return
+	}
+	sub := &subs[activeIdx]
 	tc := a.ThemeMgr.Colors()
 
-	// Top bar: back button, name, status dot, model badge, and stop turn button
+	// Clean 2-row header: Row 1 = navigation & stop; Row 2 = identity, status & metadata
 	statusLabel, statusColor := subagentStatus(sub.state, tc)
-	ui.Row(c).Height(36).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+	ui.Column(c).Padding(8, 10).Gap(6).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-		backBtn := ui.Row(c).Height(24).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-			Background(tc.SurfaceRaised.Alpha(0.6)).Cursor(ui.CursorPointer)
-		backBtn.Children(func() {
-			ui.Icon(c, icons.TablerArrowLeft).Width(12).Height(12).TextColor(tc.TextMuted)
-			ui.Text(c, "All agents").FontSize(11).TextColor(tc.TextMuted)
-		})
-		if backBtn.Hovered() {
-			backBtn.Background(tc.SurfaceRaised)
-		}
-		if backBtn.Clicked() {
-			a.SelectedSubagentID = ""
-			if a.Window != nil {
-				a.Window.Invalidate()
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			backBtn := ui.Row(c).Height(24).Radius(5).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+				Shrink(0).Background(tc.SurfaceRaised.Alpha(0.6)).Cursor(ui.CursorPointer)
+			backBtn.Children(func() {
+				ui.Icon(c, icons.TablerArrowLeft).Width(12).Height(12).TextColor(tc.TextMuted)
+				ui.Text(c, "All agents").FontSize(11).TextColor(tc.TextMuted).SingleLine()
+			})
+			if backBtn.Hovered() {
+				backBtn.Background(tc.SurfaceRaised)
 			}
-			return
-		}
-
-		ui.Box(c).Size(20, 20).Children(func() {
-			agentFace(c, tc, sub.name, subagentFaceState(sub.state))
-		})
-		nameText := sub.name
-		if nameText == "" {
-			nameText = "Child Agent"
-		}
-		ui.Text(c, nameText).FontSize(12).FontWeight(600).SingleLine().Grow(1)
-		if sub.roleFilter != "" {
-			Badge(c, tc, sub.roleFilter, tc.Info)
-		}
-		ui.Text(c, statusLabel).FontSize(10).TextColor(statusColor)
-
-		if sub.model != "" {
-			ui.Row(c).Height(18).Radius(3).Padding(0, 5).AlignItems(ui.Center).
-				Background(tc.Border.Alpha(0.3)).Children(func() {
-				ui.Text(c, sub.model).FontSize(9).TextColor(tc.TextMuted).SingleLine()
-			})
-		}
-
-		isWorking := sub.state == "running" || sub.state == "working"
-		if isWorking && !sub.isToolTrace {
-			stopBtn := ui.Row(c).Height(22).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-				Background(tc.Error.Alpha(0.15)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.3)).Cursor(ui.CursorPointer)
-			stopBtn.Children(func() {
-				ui.Icon(c, icons.TablerPlayerStop).Width(10).Height(10).TextColor(tc.Error)
-				ui.Text(c, "Stop").FontSize(10).FontWeight(600).TextColor(tc.Error)
-			})
-			if stopBtn.Clicked() {
-				if sub.isHybridWorker && a.Agent != nil {
-					a.Agent.StopWorker(sub.id)
-				} else if a.Engine != nil && a.Engine.AgentMgr != nil {
-					a.Engine.AgentMgr.StopTurn(sub.id)
-				}
+			if backBtn.Clicked() {
+				a.SelectedSubagentID = ""
 				if a.Window != nil {
 					a.Window.Invalidate()
 				}
+				return
 			}
-		}
+
+			ui.Box(c).Grow(1)
+
+			if len(subs) > 1 {
+				canPrev := activeIdx > 0
+				canNext := activeIdx < len(subs)-1
+				ui.Row(c).Height(24).Radius(5).Padding(0, 4).Gap(3).AlignItems(ui.Center).Shrink(0).
+					Background(tc.SurfaceRaised.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+					prevBtn := ui.Row(c.Key("sub-prev")).Size(18, 18).Radius(3).AlignItems(ui.Center).Justify(ui.Center)
+					if canPrev {
+						prevBtn.Cursor(ui.CursorPointer)
+					}
+					prevColor := tc.IconMuted.Alpha(0.35)
+					if canPrev {
+						prevColor = tc.TextMuted
+					}
+					prevBtn.Children(func() {
+						ui.Icon(c, icons.TablerChevronLeft).Width(11).Height(11).TextColor(prevColor)
+					})
+					if canPrev && prevBtn.Hovered() {
+						prevBtn.Background(tc.Text.Alpha(0.08))
+					}
+					if canPrev && prevBtn.Clicked() {
+						a.SelectedSubagentID = subs[activeIdx-1].id
+						if a.Window != nil {
+							a.Window.Invalidate()
+						}
+					}
+
+					ui.Text(c, fmt.Sprintf("%d of %d", activeIdx+1, len(subs))).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+
+					nextBtn := ui.Row(c.Key("sub-next")).Size(18, 18).Radius(3).AlignItems(ui.Center).Justify(ui.Center)
+					if canNext {
+						nextBtn.Cursor(ui.CursorPointer)
+					}
+					nextColor := tc.IconMuted.Alpha(0.35)
+					if canNext {
+						nextColor = tc.TextMuted
+					}
+					nextBtn.Children(func() {
+						ui.Icon(c, icons.TablerChevronRight).Width(11).Height(11).TextColor(nextColor)
+					})
+					if canNext && nextBtn.Hovered() {
+						nextBtn.Background(tc.Text.Alpha(0.08))
+					}
+					if canNext && nextBtn.Clicked() {
+						a.SelectedSubagentID = subs[activeIdx+1].id
+						if a.Window != nil {
+							a.Window.Invalidate()
+						}
+					}
+				})
+			}
+
+			isWorking := sub.state == "running" || sub.state == "working"
+			if isWorking && !sub.isToolTrace {
+				stopBtn := ui.Row(c).Height(24).Radius(5).Padding(0, 7).Gap(4).AlignItems(ui.Center).Shrink(0).
+					Background(tc.Error.Alpha(0.15)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.3)).Cursor(ui.CursorPointer)
+				stopBtn.Children(func() {
+					ui.Icon(c, icons.TablerPlayerStop).Width(10).Height(10).TextColor(tc.Error)
+					ui.Text(c, "Stop").FontSize(10.5).FontWeight(600).TextColor(tc.Error).SingleLine()
+				})
+				if stopBtn.Clicked() {
+					if sub.isHybridWorker && a.Agent != nil {
+						a.Agent.StopWorker(sub.id)
+					} else if a.Engine != nil && a.Engine.AgentMgr != nil {
+						a.Engine.AgentMgr.StopTurn(sub.id)
+					}
+					if a.Window != nil {
+						a.Window.Invalidate()
+					}
+				}
+			}
+		})
+
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			renderSubagentAvatar(c, tc, sub.name, subagentFaceState(sub.state), sub.agentHint, 36)
+			nameText := sub.name
+			if nameText == "" {
+				nameText = "Child Agent"
+			}
+			ui.Text(c, nameText).FontSize(12.5).FontWeight(600).SingleLine()
+			Badge(c, tc, statusLabel, statusColor)
+			if sub.roleFilter != "" {
+				Badge(c, tc, sub.roleFilter, tc.Info)
+			}
+			if sub.branch != "" || sub.workspacePath != "" {
+				branchLabel := sub.branch
+				if branchLabel == "" {
+					branchLabel = filepath.Base(sub.workspacePath)
+				}
+				wtPill := ui.Row(c).Height(18).Radius(4).Padding(0, 5).Gap(3).AlignItems(ui.Center).
+					Background(tc.Accent.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.22))
+				if sub.workspacePath != "" {
+					wtPill.Tooltip("Worktree: " + sub.workspacePath)
+				}
+				wtPill.Children(func() {
+					ui.Icon(c, icons.TablerGitBranch).Width(10).Height(10).TextColor(tc.Accent)
+					ui.Text(c, clampRunes(branchLabel, 18)).FontSize(9.5).TextColor(tc.Accent).SingleLine()
+				})
+			}
+			if sub.model != "" {
+				ui.Row(c).Height(18).Radius(4).Padding(0, 5).AlignItems(ui.Center).
+					Background(tc.Border.Alpha(0.3)).Children(func() {
+					ui.Text(c, sub.model).FontSize(9.5).TextColor(tc.TextMuted).SingleLine()
+				})
+			}
+		})
 	})
 
 	ui.Column(c).Grow(1).Children(func() {
@@ -773,40 +1111,52 @@ func (a *AppUI) renderSubagentChatView(c *ui.Context, sub *subagentSnapshot) {
 			})
 		}).Grow(1)
 
-		// Steering bottom bar
-		ui.Row(c).Height(40).Padding(6, 8).Gap(6).AlignItems(ui.Center).
-			BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Background(tc.Surface).Children(func() {
-			input := ui.TextInput(c, &a.SubagentChatInput).Placeholder("Steer or message subagent...").Grow(1)
-			sendAction := func() {
-				text := strings.TrimSpace(a.SubagentChatInput)
-				if text == "" || a.Engine == nil || a.Engine.AgentMgr == nil {
-					return
-				}
-				a.SubagentChatInput = ""
-				// Working state from the frame snapshot: consistent with
-				// what the user saw when they hit Send.
-				working := sub.state == "running" || sub.state == "working"
-				go func() {
-					if working {
-						if err := a.Engine.AgentMgr.SteerMessage(sub.id, text); err != nil {
+		// Steering bottom bar (only for live internal subagents & hybrid swarm workers)
+		if !sub.isToolTrace {
+			ui.Row(c).Height(40).Padding(6, 8).Gap(6).AlignItems(ui.Center).
+				BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Background(tc.Surface).Children(func() {
+				input := ui.TextInput(c, &a.SubagentChatInput).Placeholder("Steer or message subagent...").Grow(1)
+				sendAction := func() {
+					text := strings.TrimSpace(a.SubagentChatInput)
+					if text == "" {
+						return
+					}
+					a.SubagentChatInput = ""
+					if sub.isHybridWorker && a.Agent != nil {
+						go func() {
+							_ = a.Agent.MessageWorker(sub.id, text)
+							if a.Window != nil {
+								a.Window.Invalidate()
+							}
+						}()
+						return
+					}
+					if a.Engine == nil || a.Engine.AgentMgr == nil {
+						return
+					}
+					working := sub.state == "running" || sub.state == "working"
+					go func() {
+						if working {
+							if err := a.Engine.AgentMgr.SteerMessage(sub.id, text); err != nil {
+								_ = a.Engine.AgentMgr.SendMessage(context.Background(), sub.id, text, nil)
+							}
+						} else {
 							_ = a.Engine.AgentMgr.SendMessage(context.Background(), sub.id, text, nil)
 						}
-					} else {
-						_ = a.Engine.AgentMgr.SendMessage(context.Background(), sub.id, text, nil)
-					}
-					if a.Window != nil {
-						a.Window.Invalidate()
-					}
-				}()
-			}
-			if input.Submitted() {
-				sendAction()
-			}
-			sendBtn := ContrastCTA(c, tc, "Send")
-			if sendBtn.Clicked() {
-				sendAction()
-			}
-		})
+						if a.Window != nil {
+							a.Window.Invalidate()
+						}
+					}()
+				}
+				if input.Submitted() {
+					sendAction()
+				}
+				sendBtn := ContrastCTA(c, tc, "Send")
+				if sendBtn.Clicked() {
+					sendAction()
+				}
+			})
+		}
 	})
 }
 

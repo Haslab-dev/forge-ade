@@ -46,6 +46,15 @@ static void cu_post_mouse(int kind, double x, double y, int button, int clicks) 
 	CFRelease(e);
 }
 
+static void cu_cursor_pos(double* x, double* y) {
+	CGEventRef e = CGEventCreate(NULL);
+	if (!e) { *x = 0; *y = 0; return; }
+	CGPoint p = CGEventGetLocation(e);
+	*x = p.x;
+	*y = p.y;
+	CFRelease(e);
+}
+
 // cu_post_key posts a raw virtual-key press or release with modifier flags.
 static void cu_post_key(int down, unsigned short vk, unsigned long flags) {
 	CGEventRef e = CGEventCreateKeyboardEvent(NULL, vk, down ? true : false);
@@ -142,6 +151,8 @@ static int cu_window_list(CUWindowInfo* out, int max) {
 import "C"
 
 import (
+	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -168,6 +179,9 @@ func (m *Manager) ScreenSize() (w, h int) {
 }
 
 func (m *Manager) requireAX() error {
+	if !m.IsEnabled() {
+		return ErrDisabled
+	}
 	if !m.AXTrusted() {
 		return ErrAccessibilityDenied
 	}
@@ -177,6 +191,9 @@ func (m *Manager) requireAX() error {
 // Click posts a mouse click at (x, y).
 func (m *Manager) Click(spec ClickSpec) error {
 	if err := m.requireAX(); err != nil {
+		return err
+	}
+	if err := m.guardSelfTarget([2]float64{float64(spec.X), float64(spec.Y)}); err != nil {
 		return err
 	}
 	p := C.double(spec.X)
@@ -193,10 +210,59 @@ func (m *Manager) Click(spec ClickSpec) error {
 	return nil
 }
 
+// MoveCursor moves the mouse pointer to (x, y).
+func (m *Manager) MoveCursor(x, y float64) error {
+	if err := ValidatePoint(x, y); err != nil {
+		return err
+	}
+	if err := m.requireAX(); err != nil {
+		return err
+	}
+	C.cu_post_mouse(5, C.double(x), C.double(y), 0, 1) // kCGEventMouseMoved
+	return nil
+}
+
+// Drag presses the left mouse button at (x1, y1), drags to (x2, y2), and releases.
+func (m *Manager) Drag(x1, y1, x2, y2 float64) error {
+	if err := ValidateDrag(x1, y1, x2, y2); err != nil {
+		return err
+	}
+	if err := m.requireAX(); err != nil {
+		return err
+	}
+	if err := m.guardSelfTarget([2]float64{x1, y1}, [2]float64{x2, y2}); err != nil {
+		return err
+	}
+	C.cu_post_mouse(5, C.double(x1), C.double(y1), 0, 1)
+	C.cu_post_mouse(1, C.double(x1), C.double(y1), 0, 1) // kCGEventLeftMouseDown
+	const steps = 10
+	for i := 1; i <= steps; i++ {
+		t := float64(i) / float64(steps)
+		cx := x1 + (x2-x1)*t
+		cy := y1 + (y2-y1)*t
+		C.cu_post_mouse(6, C.double(cx), C.double(cy), 0, 1) // kCGEventLeftMouseDragged
+		time.Sleep(10 * time.Millisecond)
+	}
+	C.cu_post_mouse(2, C.double(x2), C.double(y2), 0, 1) // kCGEventLeftMouseUp
+	return nil
+}
+
+// CursorPosition returns the current global mouse pointer coordinates.
+func (m *Manager) CursorPosition() (float64, float64, error) {
+	var cx, cy C.double
+	C.cu_cursor_pos(&cx, &cy)
+	return float64(cx), float64(cy), nil
+}
+
 // TypeText types text into the focused control.
 func (m *Manager) TypeText(text string) error {
 	if err := m.requireAX(); err != nil {
 		return err
+	}
+	if x, y, err := m.CursorPosition(); err == nil {
+		if err := m.guardSelfTarget([2]float64{x, y}); err != nil {
+			return err
+		}
 	}
 	if text == "" {
 		return nil
@@ -260,6 +326,9 @@ func (m *Manager) Scroll(spec ScrollSpec) error {
 	if err := m.requireAX(); err != nil {
 		return err
 	}
+	if err := m.guardSelfTarget([2]float64{float64(spec.X), float64(spec.Y)}); err != nil {
+		return err
+	}
 	var linesV, linesH C.int
 	switch spec.Direction {
 	case "up":
@@ -302,6 +371,9 @@ func (m *Manager) WindowList() ([]WindowInfo, error) {
 // Screenshot captures the main display (or the given region) to the project
 // sandbox tmp/ and returns path, width, height.
 func (m *Manager) Screenshot(projectPath string, region Region) (path string, w, h int, err error) {
+	if !m.IsEnabled() {
+		return "", 0, 0, ErrDisabled
+	}
 	if !m.ScreenCaptureTrusted() {
 		if m.RequestScreenCapture() {
 			return "", 0, 0, ErrScreenCaptureDenied // consent flow started; retry next turn
@@ -327,6 +399,26 @@ func (m *Manager) Screenshot(projectPath string, region Region) (path string, w,
 		return "", 0, 0, err
 	}
 	return path, w, h, nil
+}
+
+// ScreenshotBase64 captures a full-screen screenshot and returns both the saved
+// PNG path and its base64-encoded PNG bytes.
+func (m *Manager) ScreenshotBase64(ctx context.Context) (path string, base64PNG string, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	if !m.IsEnabled() {
+		return "", "", ErrDisabled
+	}
+	path, _, _, err = m.Screenshot(os.TempDir(), Region{})
+	if err != nil {
+		return "", "", err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", fmt.Errorf("read screenshot %s: %w", path, err)
+	}
+	return path, base64.StdEncoding.EncodeToString(raw), nil
 }
 
 // screencaptureBin locates the macOS screencapture CLI (moved to /usr/sbin

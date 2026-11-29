@@ -6,6 +6,7 @@ package ui
 
 import (
 	"fmt"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -1290,55 +1291,103 @@ func (a *AppUI) renderSettingsTabBrowser(c *ui.Context, tc theme.ThemeColors, sm
 // ── Computer Use ───────────────────────────────────────────────────────────
 
 func (a *AppUI) renderSettingsTabComputer(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
-	settingsSectionHeader(c, tc, "Computer Use", "Direct desktop GUI control, mouse clicks, keyboard automation, and safety constraints.")
+	settingsSectionHeader(c, tc, "Computer Use", "Built-in macOS desktop GUI automation for agent screenshots, mouse clicks, and keyboard input.")
 
-	if sm.ComputerPermissionMode == "" {
-		sm.ComputerPermissionMode = "Supervised"
+	hasEngine := a.Engine != nil && a.Engine.ComputerUse != nil
+	var enabled, supported, axOK, scOK bool
+	var screenW, screenH int
+	if hasEngine {
+		info := a.Engine.ComputerUse.Settings()
+		enabled = info.Enabled
+		supported = info.Supported
+		axOK = info.Permission.Accessibility
+		scOK = info.Permission.ScreenCapture
+		screenW = info.ScreenW
+		screenH = info.ScreenH
 	}
 
-	// Honesty: no desktop automation reads these preferences yet.
-	settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "Preview Only — Not Wired Up Yet",
-		"Desktop GUI control settings are currently read-only until computer use automation is enabled.", tc.Warning)
+	switch {
+	case !hasEngine:
+		settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "Computer Use Engine Unavailable",
+			"The Computer Use manager is not initialized in the current engine.", tc.Warning)
+	case !supported:
+		settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "macOS Required",
+			"Native desktop GUI automation is only supported on macOS.", tc.Warning)
+	case !enabled:
+		settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "Computer Use Disabled",
+			"Toggle Enable Computer Use below to allow forge_computer_* MCP tools.", tc.Warning)
+	case axOK && scOK:
+		settingsNoticeBanner(c, tc, icons.TablerCircleCheck, "Computer Use Ready",
+			fmt.Sprintf("Main display %dx%d · Accessibility & Screen Recording granted. Self-window protection is active.", screenW, screenH), tc.Success)
+	default:
+		settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "macOS Permissions Required",
+			"Grant Accessibility and Screen Recording permissions in System Settings → Privacy & Security.", tc.Warning)
+	}
 
 	settingsCard(c, tc, func() {
 		ui.Column(c).Gap(12).Children(func() {
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, "Desktop Autonomy Level").FontSize(12).FontWeight(600)
-				ui.Text(c, "Controls confirmation prompts required before desktop keyboard or mouse actions.").FontSize(11).TextColor(tc.TextMuted)
-
-				modes := []struct {
-					name string
-					desc string
-				}{
-					{"Supervised", "Ask approval before sending any mouse clicks or keystrokes"},
-					{"Autonomous Edits", "Allow in-editor typing and clicking automatically, ask for system OS controls"},
-					{"Full Access (YOLO)", "Execute all desktop actions autonomously without pause"},
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "Enable Computer Use").FontSize(12).FontWeight(600)
+					ui.Text(c, "Allow agents to inspect windows, capture screenshots, and send mouse/keyboard input via forge_computer_* tools.").FontSize(11).TextColor(tc.TextMuted)
+				})
+				sw := ui.Switch(c, &enabled)
+				if !hasEngine {
+					sw.Disabled(true).DimDisabled(true)
+				} else if sw.Clicked() {
+					a.Engine.ComputerUse.SetEnabled(enabled)
 				}
+			})
 
-				for _, m := range modes {
-					mode := m
-					isSel := sm.ComputerPermissionMode == mode.name
-					// Selection display only — control disabled until computer
-					// use is actually wired up.
-					card := ui.Row(c.Key("comp-mode-"+mode.name)).Radius(8).Padding(9, 12).Gap(10).
-						BorderWidth(1).AlignItems(ui.Center)
-					if isSel {
-						card.Background(tc.Accent.Alpha(0.1)).BorderColor(tc.Accent)
+			settingsDivider(c, tc)
+
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "Accessibility Permission").FontSize(12).FontWeight(600)
+					ui.Text(c, "Required for mouse clicks, cursor movement, dragging, scrolling, and keyboard input.").FontSize(11).TextColor(tc.TextMuted)
+				})
+				if axOK {
+					Badge(c, tc, "Granted", tc.Success)
+				} else {
+					Badge(c, tc, "Not Granted", tc.Warning)
+				}
+			})
+
+			settingsDivider(c, tc)
+
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "Screen Recording Permission").FontSize(12).FontWeight(600)
+					ui.Text(c, "Required for desktop screenshots and reading window titles.").FontSize(11).TextColor(tc.TextMuted)
+				})
+				if scOK {
+					Badge(c, tc, "Granted", tc.Success)
+				} else {
+					Badge(c, tc, "Not Granted", tc.Warning)
+				}
+			})
+
+			settingsDivider(c, tc)
+
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				axBtn := settingsActionPill(c, tc, "cu-req-ax", "Request Accessibility", icons.TablerHand, !axOK)
+				if axBtn.Clicked() {
+					_ = exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Start()
+					c.AddToast(ui.Toast{Title: "Accessibility Settings Opened", Description: "Enable ForgeADE in System Settings → Privacy & Security → Accessibility, then click Refresh Permissions.", Type: "info"})
+					c.Invalidate()
+				}
+				reqBtn := settingsActionPill(c, tc, "cu-req-screen", "Request Screen Recording", icons.TablerEye, !scOK)
+				if reqBtn.Clicked() && hasEngine {
+					granted := a.Engine.ComputerUse.RequestScreenCapture()
+					if granted {
+						c.AddToast(ui.Toast{Title: "Screen Recording Granted", Type: "success"})
 					} else {
-						card.Background(tc.Canvas).BorderColor(tc.Border.Alpha(0.6))
+						c.AddToast(ui.Toast{Title: "Screen Recording Prompted", Description: "Enable ForgeADE in System Settings → Privacy & Security → Screen Recording, then click Refresh Permissions.", Type: "info"})
 					}
-					card.Children(func() {
-						dot := ui.Box(c).Size(8, 8).Radius(4)
-						if isSel {
-							dot.Background(tc.Accent)
-						} else {
-							dot.Background(tc.Border)
-						}
-						ui.Column(c).Grow(1).Gap(1).Children(func() {
-							ui.Text(c, mode.name).FontSize(12).FontWeight(600)
-							ui.Text(c, mode.desc).FontSize(10.5).TextColor(tc.TextMuted)
-						})
-					})
+					c.Invalidate()
+				}
+				if settingsActionPill(c, tc, "cu-refresh-perms", "Refresh Permissions", icons.TablerRefresh, false).Clicked() {
+					c.Invalidate()
 				}
 			})
 
@@ -1346,21 +1395,42 @@ func (a *AppUI) renderSettingsTabComputer(c *ui.Context, tc theme.ThemeColors, s
 
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "Display Resolution & Scaling").FontSize(12).FontWeight(600)
-					ui.Text(c, "Display coordinate bridge for desktop automation — reported once computer use is wired up.").FontSize(11).TextColor(tc.TextMuted)
+					ui.Text(c, "Display & Self-Window Protection").FontSize(12).FontWeight(600)
+					ui.Text(c, "Coordinates inside ForgeADE's own windows are automatically blocked to prevent self-clicking loops.").FontSize(11).TextColor(tc.TextMuted)
 				})
-				Badge(c, tc, "Unavailable", tc.TextMuted)
+				if screenW > 0 && screenH > 0 {
+					Badge(c, tc, fmt.Sprintf("%dx%d", screenW, screenH), tc.Accent)
+				} else {
+					Badge(c, tc, "Unavailable", tc.TextMuted)
+				}
 			})
+		})
+	})
 
-			settingsDivider(c, tc)
-
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "System Safety Sandbox").FontSize(12).FontWeight(600)
-					ui.Text(c, "Prevent automation actions on system keychain, password dialogues, and /System directories — enforced once computer use is wired up.").FontSize(11).TextColor(tc.TextMuted)
+	settingsCard(c, tc, func() {
+		ui.Column(c).Gap(8).Children(func() {
+			ui.Text(c, "Available forge_computer_* MCP Tools").FontSize(12).FontWeight(600)
+			ui.Text(c, "Exposed automatically via forge-mcp with self-window protection enforced on all pointer actions.").FontSize(11).TextColor(tc.TextMuted)
+			tools := []struct {
+				name string
+				desc string
+			}{
+				{"forge_computer_status", "Live permissions, enabled state, and main-display resolution"},
+				{"forge_computer_windows", "List visible on-screen windows with bounds and PID"},
+				{"forge_computer_screenshot", "Capture full screen or region as base64 PNG"},
+				{"forge_computer_click", "Click or double-click at screen coordinates"},
+				{"forge_computer_move", "Move mouse cursor to screen coordinates"},
+				{"forge_computer_drag", "Drag mouse between start and end coordinates"},
+				{"forge_computer_scroll", "Scroll up, down, left, or right at coordinates"},
+				{"forge_computer_type", "Type Unicode text into the focused application"},
+				{"forge_computer_key", "Press a key or modifier chord (e.g. cmd+shift+t)"},
+			}
+			for _, t := range tools {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, t.name).FontSize(11).FontWeight(600).TextColor(tc.Accent)
+					ui.Text(c, "— "+t.desc).FontSize(11).TextColor(tc.TextMuted)
 				})
-				Badge(c, tc, "Unavailable", tc.TextMuted)
-			})
+			}
 		})
 	})
 }

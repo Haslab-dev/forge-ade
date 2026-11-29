@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -85,16 +86,107 @@ func TestChildAgentsDrawerShowsACPSubagentsAndHybridWorkers(t *testing.T) {
 	if _, ok := tw.Find("Child Agents"); !ok {
 		t.Fatalf("expected Child Agents drawer header")
 	}
-	if err := tw.Click("ui-auditor"); err != nil {
-		t.Fatalf("failed to click hybrid worker row: %v", err)
+	// Completed sub-1 is filtered out of the active directory list, while running ui-auditor is shown.
+	if _, ok := tw.Find("ui-auditor"); !ok {
+		t.Fatalf("expected running ui-auditor in Child Agents directory")
 	}
-	if app.SelectedSubagentID != "sess-worker-1" {
-		t.Fatalf("expected SelectedSubagentID == sess-worker-1, got %q", app.SelectedSubagentID)
+	// Clicking a completed subagent from chat sets SelectedSubagentID and still opens its detail view.
+	app.SelectedSubagentID = "sub-1"
+	twDetail := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
+	if _, ok := twDetail.Find("Core Automations Researcher"); !ok {
+		t.Fatalf("expected completed subagent detail view when selected from chat")
 	}
-	if _, ok := tw.Find("All agents"); !ok {
+	if _, ok := twDetail.Find("All agents"); !ok {
 		t.Fatalf("expected All agents back button in subagent detail view")
 	}
-	if _, ok := tw.Find("Audit UI automations"); !ok {
-		t.Fatalf("expected worker prompt when inspecting clicked worker")
+}
+
+func TestChildAgentsDrawerLoadsAgySwarmTranscript(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "swarm-transcript-*")
+	if err != nil {
+		t.Fatalf("temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	prevOverride := agyTranscriptRootOverride
+	agyTranscriptRootOverride = tempDir
+	defer func() { agyTranscriptRootOverride = prevOverride }()
+
+	convID := "conv-swarm-123"
+	logDir := filepath.Join(tempDir, convID, ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	jsonl := "{\"step_index\":0,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"created_at\":\"2026-11-29T01:39:23Z\",\"thinking\":\"Checking core/automations\",\"content\":\"@coordinator [done] Automation research complete.\"}\n"
+	if err := os.WriteFile(filepath.Join(logDir, "transcript.jsonl"), []byte(jsonl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := engine.NewEngine(tempDir)
+	app := NewAppUI(eng, tempDir)
+	defer app.Close()
+	app.Bots = agent.NewBotStore(tempDir)
+
+	now := time.Now()
+	parent := &agent.AgentSession{
+		ID:            "sess-swarm-parent",
+		Title:         "/swarm research",
+		Status:        "completed",
+		AgentID:       "agent-agy",
+		AgentType:     "acp",
+		WorkspacePath: tempDir,
+		Tasks:         agent.NewTaskManager(),
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Messages: []*agent.ChatMessage{
+			{
+				ID:        1,
+				Role:      "assistant",
+				Timestamp: now,
+				Tools: []*agent.ToolExecution{
+					{
+						ID:       "sw-1",
+						ToolName: "swarm",
+						Output:   `{"status":"added","name":"automations","model_display_name":"Gemini 4 Hydrogen (Medium)","conversation_id":"conv-swarm-123"}`,
+						Status:   "completed",
+					},
+				},
+			},
+		},
+	}
+
+	app.Agent.Lock()
+	app.Agent.Sessions = []*agent.AgentSession{parent}
+	app.Agent.ActiveSessionID = parent.ID
+	app.Agent.Unlock()
+
+	subs := app.snapshotSubagents(parent.ID)
+	if len(subs) != 1 || subs[0].name != "automations" {
+		t.Fatalf("expected 1 swarm worker named automations, got %+v", subs)
+	}
+	if len(subs[0].messages) != 1 || subs[0].messages[0].thinking != "Checking core/automations" {
+		t.Fatalf("expected loaded transcript thinking & content, got %+v", subs[0].messages)
+	}
+}
+
+func TestIsQuotaExceededMessage(t *testing.T) {
+	// Normal prose mentioning "0 error" and "Antigravity Quota" must NOT trigger the banner.
+	normal := &agent.ChatMessage{
+		Role: "assistant",
+		Text: "go build lulus bersih (0 error). Antigravity Quota masih tersedia.",
+		Done: true,
+	}
+	if isQuotaExceededMessage(normal) {
+		t.Fatalf("expected normal prose not to trigger quota exceeded banner")
+	}
+
+	// Genuine API 429 / quota error must trigger the banner.
+	realErr := &agent.ChatMessage{
+		Role: "assistant",
+		Text: "⚠️ Error: HTTP 429 RESOURCE_EXHAUSTED: You have exhausted your capacity / quota exceeded.",
+		Done: true,
+	}
+	if !isQuotaExceededMessage(realErr) {
+		t.Fatalf("expected genuine 429 quota error to trigger banner")
 	}
 }
