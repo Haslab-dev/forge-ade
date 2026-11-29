@@ -2,10 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApprovalBannerAndModal } from './components/ApprovalModal';
 import { BoardSettingsView } from './components/BoardSettingsView';
 import { ChatView } from './components/ChatView';
+import { DesktopShell } from './components/DesktopShell';
 import { FilesGitView } from './components/FilesGitView';
 import { PairingView } from './components/PairingView';
+import { PetWidget } from './components/PetWidget';
 import { TerminalView } from './components/TerminalView';
-import { fetchBackgroundImageUrl, fetchInfo, fetchTheme } from './lib/api';
+import {
+  fetchBackgroundImageUrl,
+  fetchBots,
+  fetchInfo,
+  fetchModelsForAgent,
+  fetchPetConfig,
+  fetchTheme,
+} from './lib/api';
 import {
   clearCredentials,
   loadAndStripHashCredentials,
@@ -17,6 +26,7 @@ import {
   type AgentEvent,
   type AgentSessionSummary,
   type AgentSummary,
+  type BotSummary,
   type ModelSummary,
   type ToolCallBadge,
   type ChatMessage,
@@ -25,6 +35,7 @@ import {
   type PairingCredentials,
   type PendingApproval,
   type PermissionOption,
+  type PetConfig,
   type PtySessionInfo,
   type Role,
   type ThemeSummary,
@@ -108,6 +119,21 @@ export function App() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [theme, setTheme] = useState<ThemeSummary | null>(null);
   const [bgImageUrl, setBgImageUrl] = useState<string | null>(null);
+  const [pet, setPet] = useState<PetConfig | null>(null);
+  const [bots, setBots] = useState<BotSummary[]>([]);
+  const [layoutMode, setLayoutMode] = useState<'auto' | 'desktop' | 'mobile'>('auto');
+  const [isWideViewport, setIsWideViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsWideViewport(window.innerWidth >= 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const useDesktopShell =
+    layoutMode === 'desktop' || (layoutMode === 'auto' && isWideViewport);
   const activeSessionIdRef = useRef('');
   const roleRef = useRef<Role>('view_only');
 
@@ -120,22 +146,56 @@ export function App() {
     const t = ev.eventType;
     const evSession = p.sessionId ? String(p.sessionId) : '';
     const isOtherSession = !!evSession && evSession !== activeSessionIdRef.current;
+
+    if (t === 'agent:session_updated' && evSession) {
+      const nextStatus = p.status ? String(p.status) : undefined;
+      if (nextStatus) {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === evSession ? { ...s, status: nextStatus, updatedAt: Date.now() } : s))
+        );
+      }
+      return;
+    }
+
+    if ((t === 'agent:turn_start' || t === 'agent:turn_end' || t === 'agent:stopped') && evSession) {
+      const nextStatus = t === 'agent:turn_start' ? 'running' : String(p.status ?? 'idle');
+      setSessions((prev) =>
+        prev.map((s) => (s.id === evSession ? { ...s, status: nextStatus, updatedAt: Date.now() } : s))
+      );
+    }
+
     const isChatEvent = t !== 'AgentPermission' && t !== 'agent:permission' && t !== 'agent:ask';
     if (isOtherSession && isChatEvent) return;
 
     switch (t) {
       case 'agent:turn_start': {
+        const promptText = typeof p.prompt === 'string' ? p.prompt.trim() : '';
         setIsStreaming(true);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `asst_${Date.now()}_${ev.seq}`,
-            role: 'assistant',
-            content: '',
-            streaming: true,
-            timestamp: Date.now(),
-          },
-        ]);
+        setMessages((prev) => {
+          const next = [...prev];
+          if (promptText) {
+            const last = next[next.length - 1];
+            if (!last || last.role !== 'user' || last.content.trim() !== promptText) {
+              next.push({
+                id: `user_${Date.now()}_${ev.seq}`,
+                role: 'user',
+                content: promptText,
+                timestamp: Date.now(),
+              });
+            }
+          }
+          const lastAfter = next[next.length - 1];
+          if (!lastAfter || lastAfter.role !== 'assistant' || !lastAfter.streaming) {
+            next.push({
+              id: `asst_${Date.now()}_${ev.seq}`,
+              role: 'assistant',
+              content: '',
+              streaming: true,
+              timestamp: Date.now(),
+            });
+          }
+          return next;
+        });
         break;
       }
 
@@ -369,17 +429,41 @@ export function App() {
             if (!cancelled) setTheme(t);
           })
           .catch(() => {});
+        void fetchPetConfig(creds)
+          .then((p) => {
+            if (!cancelled) setPet(p);
+          })
+          .catch(() => {});
+        void fetchBots(creds)
+          .then((b) => {
+            if (!cancelled) setBots(b);
+          })
+          .catch(() => {});
       },
       onEvent: handleAgentEvent,
       onGap: (expectedSeq, latestSeq) => {
-        setResyncNotice(`Event gap detected (${expectedSeq}..${latestSeq}); resyncing state.`);
-        void bootstrap(agentClient, roleRef.current);
+        if (latestSeq > 0 && expectedSeq <= latestSeq) {
+          setResyncNotice(`Syncing missed events (${expectedSeq}..${latestSeq})…`);
+        }
+        void bootstrap(agentClient, roleRef.current).finally(() => {
+          setResyncNotice(null);
+        });
         void fetchInfo(creds)
           .then((meta) => setHostInfo(meta))
           .catch(() => {});
         void fetchTheme(creds)
           .then((t) => {
             if (!cancelled) setTheme(t);
+          })
+          .catch(() => {});
+        void fetchPetConfig(creds)
+          .then((p) => {
+            if (!cancelled) setPet(p);
+          })
+          .catch(() => {});
+        void fetchBots(creds)
+          .then((b) => {
+            if (!cancelled) setBots(b);
           })
           .catch(() => {});
       },
@@ -703,9 +787,73 @@ export function App() {
       />
     ) : null;
 
+  if (useDesktopShell) {
+    return (
+      <>
+        {backgroundLayer}
+        <DesktopShell
+          creds={creds}
+          agentState={agentState}
+          agentError={agentError}
+          termState={termState}
+          role={role}
+          hostInfo={hostInfo}
+          protocolMismatch={protocolMismatch}
+          resyncNotice={resyncNotice}
+          onDismissResync={() => setResyncNotice(null)}
+          messages={messages}
+          isStreaming={isStreaming}
+          approvals={approvals}
+          ptySessions={ptySessions}
+          sessions={sessions}
+          projects={projects}
+          models={models}
+          activeModel={activeModel}
+          agents={agents}
+          activeAgent={activeAgent}
+          activeSessionId={activeSessionId}
+          historyLoading={historyLoading}
+          termClient={termClientRef.current}
+          onRegisterTermOutput={registerTermOutput}
+          onSelectSession={handleSelectSession}
+          onNewSession={handleNewSession}
+          onDeleteSession={handleDeleteSession}
+          onStopSession={handleStopSession}
+          onRefreshSessions={() => void refreshSessions()}
+          onSetModel={handleSetModel}
+          onSetAgent={handleSetAgent}
+          onSendPrompt={handleSendPrompt}
+          onCancelTurn={handleCancelTurn}
+          onRespondApproval={handleRespondApproval}
+          onPair={handlePair}
+          onSwitchHost={() => setShowPairingForm(true)}
+          onForgetHost={handleForgetHost}
+          onSwitchToMobile={() => setLayoutMode('mobile')}
+          hasGlassTheme={hasGlassSurface}
+        />
+        <PetWidget
+          creds={creds}
+          pet={pet}
+          role={role}
+          mobile={false}
+          isStreaming={isStreaming}
+          onUpdatePet={setPet}
+        />
+      </>
+    );
+  }
+
   return (
     <>
       {backgroundLayer}
+      <PetWidget
+        creds={creds}
+        pet={pet}
+        role={role}
+        mobile={true}
+        isStreaming={isStreaming}
+        onUpdatePet={setPet}
+      />
       <div class={`app-shell${hasGlassSurface ? ' theme-glass' : ''}`}>
       <header class="top-bar">
         <div class="top-title">
@@ -715,6 +863,16 @@ export function App() {
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {isWideViewport && (
+            <button
+              class="btn btn-sm"
+              style={{ padding: '2px 7px', fontSize: '11px' }}
+              onClick={() => setLayoutMode('desktop')}
+              title="Switch to 1:1 Desktop View"
+            >
+              Desktop
+            </button>
+          )}
           <span class={`badge ${role === 'full_control' ? 'badge-green' : 'badge-amber'}`}>
             {role}
           </span>
@@ -758,6 +916,8 @@ export function App() {
       <main class="main-content">
         {activeTab === 'chat' && (
           <ChatView
+            creds={creds}
+            bots={bots}
             messages={messages}
             sessions={sessions}
             projects={projects}
@@ -773,7 +933,13 @@ export function App() {
             onStopSession={handleStopSession}
             onSetModel={handleSetModel}
             onSetAgent={handleSetAgent}
-            onOpenSessions={() => void refreshSessions()}
+            onOpenSessions={() => {
+              void refreshSessions();
+              void fetchBots(creds).then(setBots).catch(() => {});
+            }}
+            onFetchModelsForAgent={(agentId) =>
+              fetchModelsForAgent(creds, activeSessionId, agentId)
+            }
             role={role}
             connected={agentState === 'connected'}
             isStreaming={isStreaming}
@@ -792,7 +958,7 @@ export function App() {
           />
         )}
 
-        {activeTab === 'files' && <FilesGitView creds={creds} />}
+        {activeTab === 'files' && <FilesGitView creds={creds} role={role} />}
 
         {activeTab === 'board' && (
           <BoardSettingsView
@@ -804,6 +970,11 @@ export function App() {
             onPair={handlePair}
             onSwitchHost={() => setShowPairingForm(true)}
             onForgetHost={handleForgetHost}
+            onSelectSession={(sid) => {
+              void handleSelectSession(sid);
+              setActiveTab('chat');
+            }}
+            onPetUpdated={setPet}
           />
         )}
       </main>

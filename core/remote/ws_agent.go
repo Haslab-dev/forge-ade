@@ -19,7 +19,7 @@ func (s *Server) acceptWS(w http.ResponseWriter, r *http.Request) (*websocket.Co
 		return nil, errors.New("origin not allowed")
 	}
 	return websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: s.origin.HostPatterns(),
+		OriginPatterns: s.origin.PatternsForRequest(r),
 	})
 }
 

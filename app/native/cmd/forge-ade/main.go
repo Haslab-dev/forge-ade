@@ -28,6 +28,10 @@ func main() {
 		forgemcp.RunCLI()
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "daemon" {
+		runDaemonCLI(os.Args[2:])
+		return
+	}
 
 	remoteEnabled := flag.Bool("remote", false, "start the remote HTTP/WebSocket server")
 	headless := flag.Bool("headless", false, "run engine and remote server without launching the GUI window")
@@ -37,6 +41,7 @@ func main() {
 	remoteRole := flag.String("remote-role", string(remote.RoleFullControl), "device role for pairing (view_only or full_control)")
 	remoteHostURL := flag.String("remote-host-url", "", "optional public/Tailscale URL used in pairing URL (defaults to Tailscale HTTPS or http://<listen>)")
 	remoteTailscale := flag.Bool("remote-tailscale", true, "automatically configure tailscale serve for HTTPS when --remote-host-url is empty")
+	remoteServeUI := flag.Bool("remote-serve-ui", true, "serve the embedded Web Desktop/Mobile UI on / when remote server is enabled")
 	flag.Parse()
 
 	role := remote.Role(strings.TrimSpace(*remoteRole))
@@ -71,6 +76,9 @@ func main() {
 	// Initialize native CGO-free domain engine (RakitKode + Git + DBViewer)
 	eng := engine.NewEngine("")
 	eng.WorkspaceRoot = targetDir
+	if *headless {
+		installHeadlessAgentHooks(eng, targetDir)
+	}
 
 	if *remoteEnabled || *headless {
 		const defaultRemoteOrigin = "https://forge-ade-remote.pages.dev"
@@ -87,6 +95,7 @@ func main() {
 		if err := eng.StartRemote(remote.Config{
 			ListenAddr:     *remoteListen,
 			AllowedOrigins: origins,
+			WebUI:          mustWebUI(*remoteServeUI),
 		}); err != nil {
 			eng.Close()
 			log.Fatalf("failed to start remote server: %v", err)

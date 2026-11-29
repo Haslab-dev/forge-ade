@@ -1422,7 +1422,7 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 			if s == nil {
 				continue
 			}
-			if tab == "active" && searchQuery == "" && s.BotID != "" {
+			if tab == "active" && searchQuery == "" && (s.BotID != "" || (a.Bots != nil && a.Bots.FindByHomeSessionID(s.ID) != nil)) {
 				continue
 			}
 			if tab == "active" && searchQuery == "" && s.ParentSessionID != "" {

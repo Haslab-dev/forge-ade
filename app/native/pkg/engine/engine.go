@@ -51,21 +51,26 @@ type Engine struct {
 
 	// RakitKode managers shared with the webview app (search, tools, skills,
 	// plugins, memory, MCP, PTY shells, and the full agent engine).
-	SearchMgr     *search.SearchManager
-	ToolReg       *tools.Registry
-	SkillMgr      *skills.Manager
-	PluginMgr     *plugins.Manager
-	MemoryMgr     *memory.Manager
-	MCPMgr        *mcp.Manager
-	ShellMgr      *terminal.Manager
-	AgentMgr      *agent.Manager
-	AutoMgr       *automations.Manager
-	StudioMgr     *corestudio.Manager
-	BrowserUse    *browseruse.Manager
-	ComputerUse   *computeruse.Manager
-	IPCDaemon     *forgemcp.IPCDaemon
-	WorkspaceRoot string
-	RemoteServer  *remote.Server
+	SearchMgr              *search.SearchManager
+	ToolReg                *tools.Registry
+	SkillMgr               *skills.Manager
+	PluginMgr              *plugins.Manager
+	MemoryMgr              *memory.Manager
+	MCPMgr                 *mcp.Manager
+	ShellMgr               *terminal.Manager
+	AgentMgr               *agent.Manager
+	AutoMgr                *automations.Manager
+	StudioMgr              *corestudio.Manager
+	BrowserUse             *browseruse.Manager
+	ComputerUse            *computeruse.Manager
+	IPCDaemon              *forgemcp.IPCDaemon
+	WorkspaceRoot          string
+	RemoteServer           *remote.Server
+	HeadlessDiscoverAgents func() []remote.AgentSummary
+	HeadlessDiscoverModels func(agentID string) []remote.ModelSummary
+	HeadlessSendACP        func(sessionID, agentID, model, cwd, prompt string) error
+	headlessAgents         map[string]string
+	headlessBotSessions    map[string]string
 
 	// AntigravityAccounts tracks multiple Antigravity accounts, tiers, and quotas.
 	AntigravityAccounts *quota.AntigravityAccountManager

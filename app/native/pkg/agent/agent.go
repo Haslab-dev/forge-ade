@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Haslab-dev/RakitKode/events"
 	"github.com/Haslab-dev/RakitKode/llm"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -418,6 +419,7 @@ type AgentState struct {
 	ACPMgr             *ACPManager
 	Messages           []*ChatMessage // alias for active session messages
 	Invalidate         func()
+	OnRemoteEvent      func(evType events.EventType, data map[string]any)
 	lastInvalidate     time.Time
 	invalidatePending  bool
 	invalidateMu       sync.Mutex
@@ -993,6 +995,12 @@ func lateAfterTurnEndLocked(s *AgentSession) bool {
 	return last.Role == "assistant" && last.Done
 }
 
+func (as *AgentState) emitRemoteEvent(evType events.EventType, data map[string]any) {
+	if as != nil && as.OnRemoteEvent != nil {
+		as.OnRemoteEvent(evType, data)
+	}
+}
+
 // HandleTokenChunk applies an agent:message_delta payload.
 func (as *AgentState) HandleTokenChunk(sessionID, text string) {
 	if text == "" {
@@ -1035,6 +1043,10 @@ func (as *AgentState) HandleTokenChunk(sessionID, text string) {
 		break
 	}
 	as.mu.Unlock()
+	as.emitRemoteEvent(events.AgentMessageDelta, map[string]any{
+		"sessionId": sessionID,
+		"delta":     text,
+	})
 	as.throttledInvalidate()
 }
 
@@ -1108,6 +1120,10 @@ func (as *AgentState) HandleThoughtChunk(sessionID, text string) {
 		break
 	}
 	as.mu.Unlock()
+	as.emitRemoteEvent(events.AgentThinkingDelta, map[string]any{
+		"sessionId": sessionID,
+		"delta":     text,
+	})
 	as.throttledInvalidate()
 }
 
@@ -1214,6 +1230,21 @@ func (as *AgentState) HandleToolEvent(ev ToolEvent) {
 		break
 	}
 	as.mu.Unlock()
+	if ev.Status == "running" {
+		as.emitRemoteEvent(events.AgentToolStart, map[string]any{
+			"sessionId":  ev.SessionID,
+			"toolCallId": ev.ToolCallID,
+			"name":       ev.Name,
+			"input":      ev.Args,
+		})
+	} else {
+		as.emitRemoteEvent(events.AgentToolEnd, map[string]any{
+			"sessionId":  ev.SessionID,
+			"toolCallId": ev.ToolCallID,
+			"name":       ev.Name,
+			"error":      ev.Status == "error" || ev.Status == "failed",
+		})
+	}
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
@@ -1241,6 +1272,14 @@ func (as *AgentState) HandleTurnStart(sessionID, prompt string) {
 		break
 	}
 	as.mu.Unlock()
+	as.emitRemoteEvent(events.AgentTurnStart, map[string]any{
+		"sessionId": sessionID,
+		"prompt":    prompt,
+	})
+	as.emitRemoteEvent(events.AgentSessionUpdated, map[string]any{
+		"sessionId": sessionID,
+		"status":    "running",
+	})
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
@@ -1414,6 +1453,26 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
+	endStatus := "idle"
+	if sessToSave != nil && sessToSave.Status != "" {
+		endStatus = sessToSave.Status
+	}
+	if info.Status == "stopped" {
+		as.emitRemoteEvent(events.AgentStopped, map[string]any{
+			"sessionId": sessionID,
+			"status":    endStatus,
+		})
+	} else {
+		as.emitRemoteEvent(events.AgentTurnEnd, map[string]any{
+			"sessionId": sessionID,
+			"status":    endStatus,
+			"error":     info.Error,
+		})
+	}
+	as.emitRemoteEvent(events.AgentSessionUpdated, map[string]any{
+		"sessionId": sessionID,
+		"status":    endStatus,
+	})
 
 	// Turn changes: git status + per-file diffs run OFF the event consumer
 	// and are attached to the finalized message under as.mu afterwards.

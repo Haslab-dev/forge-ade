@@ -3,8 +3,11 @@ package remote
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"net/http"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +28,7 @@ type Config struct {
 	IdempotencyTTL  time.Duration
 	IdempotencyMax  int
 	PingInterval    time.Duration
+	WebUI           fs.FS
 }
 
 // AgentSessionSummary is a UI-agnostic summary of an active agent session.
@@ -40,6 +44,8 @@ type AgentSessionSummary struct {
 	// ProjectName is the desktop-sidebar group ("General" when the session
 	// has no workspace).
 	ProjectName string `json:"projectName,omitempty"`
+	BotID       string `json:"botId,omitempty"`
+	BotName     string `json:"botName,omitempty"`
 }
 
 // CreateSessionOpts are the create_session parameters.
@@ -120,6 +126,16 @@ type Deps struct {
 	SetSessionAgent       func(ctx context.Context, sessionID, agentID string) error
 	GetTheme              func(ctx context.Context) (ThemeSummary, error)
 	GetBackgroundImage    func(ctx context.Context) ([]byte, string, error)
+	ListBots              func(ctx context.Context) ([]BotSummary, error)
+	CreateBot             func(ctx context.Context, req BotCreateReq) (BotSummary, error)
+	UpdateBot             func(ctx context.Context, req BotUpdateReq) (BotSummary, error)
+	DeleteBot             func(ctx context.Context, id string) error
+	ListBotTasks          func(ctx context.Context, botID string) ([]BotTaskView, error)
+	ListBotAvatars        func(ctx context.Context) []string
+	GetBotAvatar          func(ctx context.Context, name string) ([]byte, string, error)
+	GetPet                func(ctx context.Context) (PetConfigResponse, error)
+	UpdatePet             func(ctx context.Context, req PetUpdateReq) (PetConfigResponse, error)
+	GetPetSprite          func(ctx context.Context, petID string) ([]byte, string, error)
 }
 
 // Server exposes forge-ade over HTTP REST and WebSockets (/ws/agent, /ws/terminal).
@@ -227,10 +243,15 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		deps.Explorer.SetRoots([]string{deps.WorkspaceRoot})
 	}
 
+	originPolicy := NewOriginPolicy(cfg.AllowedOrigins)
+	if cfg.WebUI != nil {
+		originPolicy.SetAllowSameHost(true)
+	}
+
 	s := &Server{
 		cfg:         cfg,
 		deps:        deps,
-		origin:      NewOriginPolicy(cfg.AllowedOrigins),
+		origin:      originPolicy,
 		store:       store,
 		events:      NewEventBuffer(cfg.EventBufferSize),
 		ledger:      NewIdempotencyLedger(cfg.IdempotencyMax, cfg.IdempotencyTTL),
@@ -248,18 +269,70 @@ func (s *Server) buildMux() http.Handler {
 	mux.HandleFunc("/api/info", s.withAuth(s.handleInfo))
 	mux.HandleFunc("/api/fs/tree", s.withAuth(s.handleFSTree))
 	mux.HandleFunc("/api/fs/read", s.withAuth(s.handleFSRead))
+	mux.HandleFunc("/api/fs/write", s.withAuth(s.handleFSWrite))
 	mux.HandleFunc("/api/git/status", s.withAuth(s.handleGitStatus))
 	mux.HandleFunc("/api/git/diff", s.withAuth(s.handleGitDiff))
+	mux.HandleFunc("/api/git/stage", s.withAuth(s.handleGitStage))
+	mux.HandleFunc("/api/git/unstage", s.withAuth(s.handleGitUnstage))
+	mux.HandleFunc("/api/git/commit", s.withAuth(s.handleGitCommit))
 	mux.HandleFunc("/api/board/tasks", s.withAuth(s.handleBoardTasks))
 	mux.HandleFunc("/api/sessions", s.withAuth(s.handleSessions))
 	mux.HandleFunc("/api/models", s.withAuth(s.handleModels))
 	mux.HandleFunc("/api/theme", s.withAuth(s.handleTheme))
 	mux.HandleFunc("/api/theme/background", s.withAuth(s.handleThemeBackground))
+	mux.HandleFunc("/api/bots", s.withAuth(s.handleBotsList))
+	mux.HandleFunc("/api/bots/create", s.withAuth(s.handleBotsCreate))
+	mux.HandleFunc("/api/bots/update", s.withAuth(s.handleBotsUpdate))
+	mux.HandleFunc("/api/bots/delete", s.withAuth(s.handleBotsDelete))
+	mux.HandleFunc("/api/bots/tasks", s.withAuth(s.handleBotsTasks))
+	mux.HandleFunc("/api/bots/avatars", s.withAuth(s.handleBotsAvatars))
+	mux.HandleFunc("/api/bots/avatar", s.withAuth(s.handleBotsAvatarImage))
+	mux.HandleFunc("/api/pet", s.withAuth(s.handlePetGet))
+	mux.HandleFunc("/api/pet/update", s.withAuth(s.handlePetUpdate))
+	mux.HandleFunc("/api/pet/sprite", s.withAuth(s.handlePetSprite))
 	mux.HandleFunc("/api/devices", s.withAuth(s.handleDevices))
 	mux.HandleFunc("/api/devices/revoke", s.withAuth(s.handleDeviceRevoke))
 	mux.HandleFunc("/ws/agent", s.handleWSAgent)
 	mux.HandleFunc("/ws/terminal", s.handleWSTerminal)
+	if s.cfg.WebUI != nil {
+		mux.Handle("/", s.handleWebUI())
+	}
 	return mux
+}
+
+func (s *Server) handleWebUI() http.Handler {
+	fileServer := http.FileServer(http.FS(s.cfg.WebUI))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if clean == "" || clean == "." {
+			clean = "index.html"
+		}
+		if f, err := s.cfg.WebUI.Open(clean); err == nil {
+			info, statErr := f.Stat()
+			_ = f.Close()
+			if statErr == nil && !info.IsDir() {
+				if clean == "index.html" || clean == "sw.js" || clean == "manifest.json" {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+		// SPA fallback to index.html
+		data, err := fs.ReadFile(s.cfg.WebUI, "index.html")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	})
 }
 
 func (s *Server) subscribeBus() {

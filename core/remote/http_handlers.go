@@ -173,6 +173,52 @@ func (s *Server) handleFSRead(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleFSWrite(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
+		return
+	}
+	dev, _ := deviceFromContext(r.Context())
+	if err := RequireMutation(dev.Role); err != nil {
+		writeJSONError(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	}
+	var body struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxFSReadBytes+64*1024)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if strings.TrimSpace(body.Path) == "" {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "path is required")
+		return
+	}
+	if len(body.Content) > maxFSReadBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "too_large", "file content exceeds 2 MiB limit")
+		return
+	}
+	confined, err := ConfinePath(s.deps.WorkspaceRoot, body.Path)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrPathOutsideRoot) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, "invalid_path", err.Error())
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(confined), 0o755); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "fs_error", err.Error())
+		return
+	}
+	if err := os.WriteFile(confined, []byte(body.Content), 0o644); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "fs_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": body.Path, "size": len(body.Content)})
+}
+
 func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
@@ -237,6 +283,104 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"path": relSlash, "diff": diff})
+}
+
+func (s *Server) handleGitStage(w http.ResponseWriter, r *http.Request) {
+	s.handleGitStageToggle(w, r, true)
+}
+
+func (s *Server) handleGitUnstage(w http.ResponseWriter, r *http.Request) {
+	s.handleGitStageToggle(w, r, false)
+}
+
+func (s *Server) handleGitStageToggle(w http.ResponseWriter, r *http.Request, stage bool) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
+		return
+	}
+	dev, _ := deviceFromContext(r.Context())
+	if err := RequireMutation(dev.Role); err != nil {
+		writeJSONError(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	}
+	if s.deps.GitEngine == nil || s.deps.WorkspaceRoot == "" {
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "git engine is not configured")
+		return
+	}
+	var body struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	var relPaths []string
+	absRoot, _ := filepath.Abs(s.deps.WorkspaceRoot)
+	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = resolved
+	}
+	for _, p := range body.Paths {
+		confined, err := ConfinePath(s.deps.WorkspaceRoot, p)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, ErrPathOutsideRoot) {
+				status = http.StatusForbidden
+			}
+			writeJSONError(w, status, "invalid_path", err.Error())
+			return
+		}
+		if rel, err := filepath.Rel(absRoot, confined); err == nil {
+			relPaths = append(relPaths, filepath.ToSlash(rel))
+		}
+	}
+	if len(relPaths) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "paths is required")
+		return
+	}
+	var err error
+	if stage {
+		err = s.deps.GitEngine.Stage(r.Context(), s.deps.WorkspaceRoot, relPaths)
+	} else {
+		err = s.deps.GitEngine.Unstage(r.Context(), s.deps.WorkspaceRoot, relPaths)
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "git_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleGitCommit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
+		return
+	}
+	dev, _ := deviceFromContext(r.Context())
+	if err := RequireMutation(dev.Role); err != nil {
+		writeJSONError(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	}
+	if s.deps.GitEngine == nil || s.deps.WorkspaceRoot == "" {
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "git engine is not configured")
+		return
+	}
+	var body struct {
+		Message string `json:"message"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	msg := strings.TrimSpace(body.Message)
+	if msg == "" {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "message is required")
+		return
+	}
+	if err := s.deps.GitEngine.Commit(r.Context(), s.deps.WorkspaceRoot, msg); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "git_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleBoardTasks(w http.ResponseWriter, r *http.Request) {

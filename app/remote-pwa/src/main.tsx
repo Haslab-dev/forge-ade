@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import { App } from './App';
 import './styles/app.css';
+import './styles/desktop.css';
 
 if ('serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);

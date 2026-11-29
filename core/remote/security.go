@@ -18,8 +18,9 @@ var (
 // OriginPolicy enforces strict exact-match Origin validation for CORS and WebSockets.
 // Wildcard entries such as "*" or "*.pages.dev" are never permitted.
 type OriginPolicy struct {
-	allowed      map[string]struct{}
-	hostPatterns []string
+	allowed       map[string]struct{}
+	hostPatterns  []string
+	allowSameHost bool
 }
 
 // NewOriginPolicy builds an OriginPolicy from explicit origin strings
@@ -41,6 +42,14 @@ func NewOriginPolicy(origins []string) *OriginPolicy {
 		}
 	}
 	return p
+}
+
+// SetAllowSameHost enables allowing requests whose Origin host matches the request Host
+// (or X-Forwarded-Host), used when the server itself serves the Web UI.
+func (p *OriginPolicy) SetAllowSameHost(allow bool) {
+	if p != nil {
+		p.allowSameHost = allow
+	}
 }
 
 func normalizeExactOrigin(raw string) (origin string, host string, ok bool) {
@@ -71,14 +80,51 @@ func (p *OriginPolicy) IsAllowed(origin string) bool {
 	return ok
 }
 
-// CheckRequest returns true if the request has no Origin header (non-browser client)
-// or if its Origin header exactly matches an allowed origin.
+// CheckRequest returns true if the request has no Origin header (non-browser client),
+// if its Origin header exactly matches an allowed origin, or (when allowSameHost is set)
+// if its Origin host matches the request Host / X-Forwarded-Host.
 func (p *OriginPolicy) CheckRequest(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return true
 	}
-	return p.IsAllowed(origin)
+	if p != nil && p.IsAllowed(origin) {
+		return true
+	}
+	if p != nil && p.allowSameHost && isSameHostOrigin(r, origin) {
+		return true
+	}
+	return false
+}
+
+// PatternsForRequest returns host patterns safe to pass to websocket.AcceptOptions.OriginPatterns.
+func (p *OriginPolicy) PatternsForRequest(r *http.Request) []string {
+	patterns := p.HostPatterns()
+	if p != nil && p.allowSameHost {
+		origin := r.Header.Get("Origin")
+		if origin != "" && isSameHostOrigin(r, origin) {
+			if _, host, ok := normalizeExactOrigin(origin); ok {
+				patterns = append(patterns, host)
+			}
+		}
+	}
+	return patterns
+}
+
+func isSameHostOrigin(r *http.Request, origin string) bool {
+	_, originHost, ok := normalizeExactOrigin(origin)
+	if !ok {
+		return false
+	}
+	if r.Host != "" && strings.EqualFold(originHost, r.Host) {
+		return true
+	}
+	if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); fwd != "" {
+		if strings.EqualFold(originHost, fwd) {
+			return true
+		}
+	}
+	return false
 }
 
 // HostPatterns returns exact host patterns safe to pass to websocket.AcceptOptions.OriginPatterns.
@@ -97,7 +143,7 @@ func CORSMiddleware(policy *OriginPolicy, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if origin != "" {
-			if policy == nil || !policy.IsAllowed(origin) {
+			if policy == nil || !policy.CheckRequest(r) {
 				http.Error(w, "origin not allowed", http.StatusForbidden)
 				return
 			}

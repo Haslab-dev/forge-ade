@@ -94,6 +94,64 @@ export interface RemoteDevice {
   revoked: boolean;
 }
 
+export interface BotSummary {
+  id: string;
+  name: string;
+  role: string;
+  systemPrompt?: string;
+  limitations?: string;
+  agentId?: string;
+  agentType?: string;
+  model?: string;
+  workspacePath?: string;
+  homeSessionId?: string;
+  avatar?: string;
+  paused: boolean;
+  createdAt?: number;
+  runningTasks: number;
+  totalTasks: number;
+  lastActivity?: number;
+}
+
+export interface BotTaskView {
+  sessionId: string;
+  botId: string;
+  title: string;
+  status: string;
+  harness?: string;
+  currentStep?: string;
+  summary?: string;
+  stepCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PetFrameRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  row: number;
+}
+
+export interface PetOption {
+  id: string;
+  displayName: string;
+}
+
+export interface PetConfig {
+  showPet: boolean;
+  petId: string;
+  displayName: string;
+  size: number;
+  offsetRight: number;
+  offsetBottom: number;
+  fps: number;
+  hasSprite: boolean;
+  frames?: PetFrameRect[];
+  availablePets?: PetOption[];
+}
+
 export interface PermissionOption {
   optionId: string;
   name?: string;
@@ -156,6 +214,8 @@ export interface AgentSessionSummary {
   cwd?: string;
   model?: string;
   projectName?: string;
+  botId?: string;
+  botName?: string;
   source?: string;
   updatedAt?: number | string;
 }

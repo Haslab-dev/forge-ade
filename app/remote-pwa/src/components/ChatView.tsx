@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { AgentSessionSummary, AgentSummary, ChatMessage, ModelSummary, Role } from '../lib/types';
+import type {
+  AgentSessionSummary,
+  AgentSummary,
+  BotSummary,
+  ChatMessage,
+  ModelSummary,
+  PairingCredentials,
+  Role,
+} from '../lib/types';
 import { AgentPickerModal } from './AgentPickerModal';
 import { CpuIcon, SparkleIcon, TerminalIcon } from './ChatIcons';
 import { ModelPickerModal } from './ModelPickerModal';
@@ -7,6 +15,8 @@ import { SessionDrawer } from './SessionDrawer';
 import { WorkedTimeline } from './WorkedTimeline';
 
 interface ChatViewProps {
+  creds?: PairingCredentials;
+  bots?: BotSummary[];
   messages: ChatMessage[];
   sessions: AgentSessionSummary[];
   projects?: string[];
@@ -28,6 +38,9 @@ interface ChatViewProps {
   onSetModel: (id: string) => Promise<void>;
   onSetAgent: (id: string) => Promise<void>;
   onOpenSessions: () => void;
+  onFetchModelsForAgent?: (agentId: string) => Promise<ModelSummary[]>;
+  onOpenProviders?: () => void;
+  desktopMode?: boolean;
 }
 
 function CodeBlock({ code, lang }: { code: string; lang: string }) {
@@ -49,12 +62,24 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
   );
 }
 
+function renderBoldItalic(text: string, keyPrefix: string) {
+  return text.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g).map((seg, j) => {
+    if (seg.length > 4 && seg.startsWith('**') && seg.endsWith('**')) {
+      return <strong key={`${keyPrefix}b${j}`}>{seg.slice(2, -2)}</strong>;
+    }
+    if (seg.length > 2 && seg.startsWith('*') && seg.endsWith('*')) {
+      return <em key={`${keyPrefix}i${j}`}>{seg.slice(1, -1)}</em>;
+    }
+    return <span key={`${keyPrefix}s${j}`}>{seg}</span>;
+  });
+}
+
 function renderInline(text: string, keyPrefix: string) {
   return text.split(/(`[^`\n]+`)/g).map((part, i) =>
     part.length > 2 && part.startsWith('`') && part.endsWith('`') ? (
       <code key={`${keyPrefix}${i}`} class="inline-code">{part.slice(1, -1)}</code>
     ) : (
-      <span key={`${keyPrefix}${i}`}>{part}</span>
+      <span key={`${keyPrefix}${i}`}>{renderBoldItalic(part, `${keyPrefix}${i}_`)}</span>
     )
   );
 }
@@ -110,7 +135,12 @@ export function ChatView(props: ChatViewProps) {
   const currentAgentObj = agents.find((a) => a.id === currentAgentId);
   const agentLabel = currentAgentObj?.name || (currentAgentId === 'internal' ? 'Built-in' : currentAgentId);
   const isBuiltInAgent = currentAgentId === 'internal' || currentAgentObj?.kind === 'internal' || currentAgentObj?.kind === 'builtin';
-  const modelLabel = active?.model || activeModel || 'Model';
+  const rawModelId = active?.model || activeModel || '';
+  const activeModelObj = models.find((m) => m.id === rawModelId || m.active);
+  const rawModelLabel = activeModelObj?.name || rawModelId || 'Model';
+  const modelLabel = rawModelLabel.includes('/')
+    ? rawModelLabel.split('/').pop() || rawModelLabel
+    : rawModelLabel;
 
   const handleSend = async (e: Event) => {
     e.preventDefault();
@@ -137,46 +167,54 @@ export function ChatView(props: ChatViewProps) {
     }
   };
 
+  const selectorPills = (
+    <>
+      <button
+        type="button"
+        class={`selector-pill agent-pill ${isBuiltInAgent ? 'is-builtin' : 'is-acp'}`}
+        onClick={() => setShowAgents(true)}
+        title="Switch Agent / ACP"
+      >
+        <span class="pill-icon">
+          {isBuiltInAgent ? <SparkleIcon size={12} /> : <TerminalIcon size={12} />}
+        </span>
+        <span class="pill-text">{agentLabel}</span>
+        <span class="pill-chev">▾</span>
+      </button>
+      <button
+        type="button"
+        class="selector-pill model-pill"
+        onClick={() => setShowModels(true)}
+        title="Switch Model"
+      >
+        <span class="pill-icon">
+          <CpuIcon size={12} />
+        </span>
+        <span class="pill-text">{modelLabel}</span>
+        <span class="pill-chev">▾</span>
+      </button>
+    </>
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}>
-      <div class="chat-bar">
-        <button class="chat-title" onClick={() => { props.onOpenSessions(); setShowSessions(true); }}>
-          <span class="chat-title-text">
-            <span class="chat-project">{active?.projectName || 'General'} · </span>
-            {active?.title || 'New chat'}
-          </span>
-          <span class="chev">▾</span>
-        </button>
-        {!isReadOnly && (
-          <button class="btn btn-sm" disabled={!connected} onClick={() => void guard(() => props.onNewSession())}>+ New</button>
-        )}
-      </div>
-      <div class="chat-toolbar">
-        <button
-          type="button"
-          class={`selector-pill agent-pill ${isBuiltInAgent ? 'is-builtin' : 'is-acp'}`}
-          onClick={() => setShowAgents(true)}
-          title="Switch Agent / ACP"
-        >
-          <span class="pill-icon">
-            {isBuiltInAgent ? <SparkleIcon size={12} /> : <TerminalIcon size={12} />}
-          </span>
-          <span class="pill-text">{agentLabel}</span>
-          <span class="pill-chev">▾</span>
-        </button>
-        <button
-          type="button"
-          class="selector-pill model-pill"
-          onClick={() => setShowModels(true)}
-          title="Switch Model"
-        >
-          <span class="pill-icon">
-            <CpuIcon size={12} />
-          </span>
-          <span class="pill-text">{modelLabel}</span>
-          <span class="pill-chev">▾</span>
-        </button>
-      </div>
+      {!props.desktopMode && (
+        <>
+          <div class="chat-bar">
+            <button class="chat-title" onClick={() => { props.onOpenSessions(); setShowSessions(true); }}>
+              <span class="chat-title-text">
+                <span class="chat-project">{active?.projectName || 'General'} · </span>
+                {active?.title || 'New chat'}
+              </span>
+              <span class="chev">▾</span>
+            </button>
+            {!isReadOnly && (
+              <button class="btn btn-sm" disabled={!connected} onClick={() => void guard(() => props.onNewSession())}>+ New</button>
+            )}
+          </div>
+          <div class="chat-toolbar">{selectorPills}</div>
+        </>
+      )}
 
       <div class="scroll-pane" ref={paneRef} onScroll={onScroll}>
         {historyLoading && messages.length === 0 ? (
@@ -237,33 +275,119 @@ export function ChatView(props: ChatViewProps) {
         </div>
       )}
 
-      <form class="composer" onSubmit={handleSend}>
-        <textarea
-          class="textarea"
-          rows={1}
-          placeholder={isReadOnly ? 'Read-only (view_only role)' : connected ? 'Send a prompt to the agent…' : 'Waiting for connection…'}
-          value={draft}
-          disabled={isReadOnly || !connected}
-          onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              void handleSend(e);
-            }
-          }}
-          style={{ resize: 'none', maxHeight: '110px' }}
-        />
-        {isStreaming && !isReadOnly ? (
-          <button type="button" class="btn btn-danger" onClick={() => void guard(props.onCancelTurn)}>Stop</button>
-        ) : (
-          <button type="submit" class="btn btn-primary" disabled={isReadOnly || !connected || sending || !draft.trim()}>Send</button>
-        )}
-      </form>
+      {props.desktopMode ? (
+        <div class="dt-composer-wrap">
+          <form class="dt-composer-card" onSubmit={handleSend}>
+            <textarea
+              class="textarea"
+              rows={2}
+              placeholder={
+                isReadOnly
+                  ? 'Read-only (view_only role)'
+                  : connected
+                  ? 'Ask anything, @ threads or files, $ skills, or / commands'
+                  : 'Waiting for connection…'
+              }
+              value={draft}
+              disabled={isReadOnly || !connected}
+              onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend(e);
+                }
+              }}
+              style={{ resize: 'none', maxHeight: '140px' }}
+            />
+            <div class="dt-composer-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  class="dt-ghost-pill"
+                  style={{ width: '24px', padding: 0, justifyContent: 'center' }}
+                  title="New chat"
+                  onClick={() => void guard(() => props.onNewSession())}
+                >
+                  +
+                </button>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    color: role === 'full_control' ? 'var(--amber)' : 'var(--text-muted)',
+                    fontWeight: 500,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  {role === 'full_control' ? 'Full access' : 'View only'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  class="dt-ghost-pill"
+                  onClick={() => setShowModels(true)}
+                  title="Switch Model or Harness"
+                >
+                  <span style={{ color: 'var(--accent)', fontSize: '12px' }}>✦</span>
+                  <span style={{ color: 'var(--text)' }}>{modelLabel}</span>
+                  <span style={{ opacity: 0.6 }}>▾</span>
+                </button>
+                {isStreaming && !isReadOnly ? (
+                  <button
+                    type="button"
+                    class="dt-send-circle stop"
+                    title="Stop"
+                    onClick={() => void guard(props.onCancelTurn)}
+                  >
+                    ■
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    class="dt-send-circle"
+                    title="Send (Enter)"
+                    disabled={isReadOnly || !connected || sending || !draft.trim()}
+                  >
+                    ↑
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        </div>
+      ) : (
+        <form class="composer" onSubmit={handleSend}>
+          <textarea
+            class="textarea"
+            rows={1}
+            placeholder={isReadOnly ? 'Read-only (view_only role)' : connected ? 'Send a prompt to the agent…' : 'Waiting for connection…'}
+            value={draft}
+            disabled={isReadOnly || !connected}
+            onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void handleSend(e);
+              }
+            }}
+            style={{ resize: 'none', maxHeight: '110px' }}
+          />
+          {isStreaming && !isReadOnly ? (
+            <button type="button" class="btn btn-danger" onClick={() => void guard(props.onCancelTurn)}>Stop</button>
+          ) : (
+            <button type="submit" class="btn btn-primary" disabled={isReadOnly || !connected || sending || !draft.trim()}>Send</button>
+          )}
+        </form>
+      )}
 
       {showSessions && (
         <SessionDrawer
+          creds={props.creds}
           sessions={sessions}
           projects={props.projects}
+          bots={props.bots}
           activeSessionId={activeSessionId}
           role={role}
           onClose={() => setShowSessions(false)}
@@ -276,10 +400,16 @@ export function ChatView(props: ChatViewProps) {
       {showModels && (
         <ModelPickerModal
           models={models}
+          agents={agents}
           activeModel={active?.model || activeModel}
+          activeAgent={currentAgentId}
           role={role}
+          desktopMode={props.desktopMode}
           onClose={() => setShowModels(false)}
           onSelect={props.onSetModel}
+          onSelectAgent={props.onSetAgent}
+          onFetchModelsForAgent={props.onFetchModelsForAgent}
+          onOpenProviders={props.onOpenProviders}
         />
       )}
       {showAgents && (

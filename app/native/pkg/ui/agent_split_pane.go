@@ -316,8 +316,13 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 						}
 						tabTitle := sess.Title
 						var tabBot *agent.BotProfile
-						if sess.BotID != "" && a.Bots != nil {
-							tabBot = a.Bots.Get(sess.BotID)
+						if a.Bots != nil {
+							if sess.BotID != "" {
+								tabBot = a.Bots.Get(sess.BotID)
+							}
+							if tabBot == nil {
+								tabBot = a.Bots.FindByHomeSessionID(sess.ID)
+							}
 						}
 						if tabBot != nil {
 							a.renderBotAvatar(c, tc, tabBot, 16, 4)

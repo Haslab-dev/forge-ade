@@ -98,7 +98,27 @@ func remoteSessionTitle(s *agent.AgentSession) string {
 	return "Chat " + id
 }
 
+func (a *AppUI) resolveRemoteBotSession(id string) *agent.AgentSession {
+	if a.Agent == nil {
+		return nil
+	}
+	if strings.HasPrefix(id, "bot:") && a.Bots != nil {
+		botID := strings.TrimPrefix(id, "bot:")
+		for _, b := range a.Bots.List() {
+			if b != nil && b.ID == botID {
+				return a.Agent.OpenBotHomeSession(a.Bots, b)
+			}
+		}
+		return nil
+	}
+	return a.Agent.FindSession(id)
+}
+
 func remoteSummary(s *agent.AgentSession) remote.AgentSessionSummary {
+	proj := remoteProjectOf(s.WorkspacePath)
+	if s.BotID != "" {
+		proj = "Bots"
+	}
 	return remote.AgentSessionSummary{
 		ID:          s.ID,
 		Title:       remoteSessionTitle(s),
@@ -108,18 +128,69 @@ func remoteSummary(s *agent.AgentSession) remote.AgentSessionSummary {
 		Model:       s.Model,
 		Source:      "internal",
 		UpdatedAt:   s.UpdatedAt.UnixMilli(),
-		ProjectName: remoteProjectOf(s.WorkspacePath),
+		ProjectName: proj,
+		BotID:       s.BotID,
 	}
 }
 
 func (a *AppUI) remoteListSessions(ctx context.Context) ([]remote.AgentSessionSummary, error) {
 	out := []remote.AgentSessionSummary{}
 	err := a.onUIWait(ctx, func() error {
+		seenBots := make(map[string]bool)
+		botNames := make(map[string]string)
+		botByHome := make(map[string]*agent.BotProfile)
+		if a.Bots != nil {
+			for _, b := range a.Bots.List() {
+				if b != nil {
+					botNames[b.ID] = b.Name
+					if b.HomeSessionID != "" {
+						botByHome[b.HomeSessionID] = b
+					}
+				}
+			}
+		}
 		for _, s := range a.Agent.AllSessions() {
 			if s == nil || s.Archived {
 				continue
 			}
-			out = append(out, remoteSummary(s))
+			sum := remoteSummary(s)
+			if sum.BotID == "" {
+				if b := botByHome[s.ID]; b != nil {
+					sum.BotID = b.ID
+					sum.ProjectName = "Bots"
+				}
+			}
+			if sum.BotID != "" {
+				seenBots[sum.BotID] = true
+				sum.BotName = botNames[sum.BotID]
+			}
+			out = append(out, sum)
+		}
+		if a.Bots != nil {
+			for _, b := range a.Bots.List() {
+				if b == nil || seenBots[b.ID] {
+					continue
+				}
+				status := "idle"
+				if b.Paused {
+					status = "paused"
+				}
+				title := b.Name
+				if b.Role != "" {
+					title = b.Name + " · " + b.Role
+				}
+				out = append(out, remote.AgentSessionSummary{
+					ID:          "bot:" + b.ID,
+					Title:       title,
+					AgentID:     b.AgentID,
+					Status:      status,
+					Model:       b.Model,
+					Source:      "bot",
+					ProjectName: "Bots",
+					BotID:       b.ID,
+					BotName:     b.Name,
+				})
+			}
 		}
 		return nil
 	})
@@ -134,6 +205,9 @@ func (a *AppUI) remoteListProjects(ctx context.Context) []string {
 	names := []string{"General"}
 	_ = a.onUIWait(ctx, func() error {
 		names = a.sidebarProjectNames("")
+		if a.Bots != nil && len(a.Bots.List()) > 0 {
+			names = append([]string{"Bots"}, names...)
+		}
 		return nil
 	})
 	return names
@@ -174,7 +248,7 @@ func remoteMessages(s *agent.AgentSession) []remote.AgentMessageSummary {
 func (a *AppUI) remoteSessionHistory(ctx context.Context, id string) ([]remote.AgentMessageSummary, error) {
 	var out []remote.AgentMessageSummary
 	err := a.onUIWait(ctx, func() error {
-		s := a.Agent.FindSession(id)
+		s := a.resolveRemoteBotSession(id)
 		if s == nil {
 			return engine.ErrRemoteSessionNotFound
 		}
@@ -290,7 +364,7 @@ func (a *AppUI) remoteSendPrompt(ctx context.Context, id, prompt string) error {
 		return fmt.Errorf("prompt is empty")
 	}
 	return a.onUIWait(ctx, func() error {
-		s := a.Agent.FindSession(id)
+		s := a.resolveRemoteBotSession(id)
 		if s == nil {
 			return engine.ErrRemoteSessionNotFound
 		}
@@ -305,12 +379,12 @@ func (a *AppUI) remoteSendPrompt(ctx context.Context, id, prompt string) error {
 
 func (a *AppUI) remoteStopTurn(ctx context.Context, id string) error {
 	return a.onUIWait(ctx, func() error {
-		s := a.Agent.FindSession(id)
+		s := a.resolveRemoteBotSession(id)
 		if s == nil {
 			return engine.ErrRemoteSessionNotFound
 		}
-		if a.Agent.IsInternalSession(id) {
-			a.Agent.StopInternalTurn(id)
+		if a.Agent.IsInternalSession(s.ID) {
+			a.Agent.StopInternalTurn(s.ID)
 			return nil
 		}
 		a.selectAgentSession(s)
@@ -321,23 +395,25 @@ func (a *AppUI) remoteStopTurn(ctx context.Context, id string) error {
 
 func (a *AppUI) remoteRespondApproval(ctx context.Context, id, requestID string, allow bool, optionID string) error {
 	return a.onUIWait(ctx, func() error {
-		if a.Agent.FindSession(id) == nil {
+		s := a.resolveRemoteBotSession(id)
+		if s == nil {
 			return engine.ErrRemoteSessionNotFound
 		}
-		if !a.Agent.IsInternalSession(id) && optionID != "" && a.ACPMgr != nil {
-			return a.ACPMgr.RespondPermissionOption(id, requestID, optionID)
+		if !a.Agent.IsInternalSession(s.ID) && optionID != "" && a.ACPMgr != nil {
+			return a.ACPMgr.RespondPermissionOption(s.ID, requestID, optionID)
 		}
 		always := allow && (optionID == "allow_always" || optionID == "always")
-		return a.respondApproval(id, requestID, allow, always)
+		return a.respondApproval(s.ID, requestID, allow, always)
 	})
 }
 
 func (a *AppUI) remoteRespondQuestion(ctx context.Context, id string, answers map[string]any) error {
 	return a.onUIWait(ctx, func() error {
-		if a.Agent.FindSession(id) == nil {
+		s := a.resolveRemoteBotSession(id)
+		if s == nil {
 			return engine.ErrRemoteSessionNotFound
 		}
-		return a.Agent.RespondInternalAsk(id, answers)
+		return a.Agent.RespondInternalAsk(s.ID, answers)
 	})
 }
 

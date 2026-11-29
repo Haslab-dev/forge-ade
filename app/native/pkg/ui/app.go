@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/Haslab-dev/RakitKode/brain"
+	"github.com/Haslab-dev/RakitKode/events"
 	"github.com/Haslab-dev/RakitKode/search"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -817,6 +818,15 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	appUI.Editor.WorkspaceDir = rootDir
 	if appUI.Agent != nil {
 		appUI.Agent.Bots = appUI.Bots
+		appUI.Agent.ReconcileBotSessions(appUI.Bots)
+		if appUI.Engine != nil && appUI.Engine.Bus != nil {
+			appUI.Agent.OnRemoteEvent = func(evType events.EventType, data map[string]any) {
+				appUI.Engine.Bus.Publish(events.Event{
+					Type: evType,
+					Data: data,
+				})
+			}
+		}
 	}
 	if appUI.Studio != nil {
 		appUI.Studio.SetOnChanged(func() {

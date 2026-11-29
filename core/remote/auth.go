@@ -185,18 +185,28 @@ func (s *DeviceStore) VerifyToken(token string) (DeviceRecord, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var matchedIdx = -1
-	for i := range s.devices {
-		rec := &s.devices[i]
-		if rec.Revoked {
-			continue
+	findMatch := func() int {
+		idx := -1
+		for i := range s.devices {
+			rec := &s.devices[i]
+			if rec.Revoked {
+				continue
+			}
+			storedBytes, err := hex.DecodeString(rec.TokenHash)
+			if err != nil || len(storedBytes) != len(candidateSum) {
+				continue
+			}
+			if subtle.ConstantTimeCompare(candidateSum[:], storedBytes) == 1 {
+				idx = i
+			}
 		}
-		storedBytes, err := hex.DecodeString(rec.TokenHash)
-		if err != nil || len(storedBytes) != len(candidateSum) {
-			continue
-		}
-		if subtle.ConstantTimeCompare(candidateSum[:], storedBytes) == 1 {
-			matchedIdx = i
+		return idx
+	}
+
+	matchedIdx := findMatch()
+	if matchedIdx < 0 && s.path != "" {
+		if err := s.loadLocked(); err == nil {
+			matchedIdx = findMatch()
 		}
 	}
 
@@ -280,6 +290,10 @@ func (s *DeviceStore) ClearRevokedDevices() (int, error) {
 func (s *DeviceStore) load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.loadLocked()
+}
+
+func (s *DeviceStore) loadLocked() error {
 
 	data, err := os.ReadFile(s.path)
 	if err != nil {

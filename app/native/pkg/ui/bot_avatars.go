@@ -60,6 +60,21 @@ var (
 
 const defaultBotAvatarPreset = "01_grok_futuristic_bot.png"
 
+// BotAvatarPresets returns the list of built-in bot avatar PNG filenames.
+func BotAvatarPresets() []string {
+	out := make([]string, len(botAvatarPresets))
+	copy(out, botAvatarPresets)
+	return out
+}
+
+// ReadBotAvatarPNG reads an embedded bot avatar PNG by preset filename.
+func ReadBotAvatarPNG(name string) ([]byte, error) {
+	if name == "" {
+		name = defaultBotAvatarPreset
+	}
+	return embeddedBotAvatars.ReadFile("assets/avatars/" + name)
+}
+
 func resolveEmbeddedBotAvatar(name string) ui.ImageSource {
 	if name == "" {
 		name = defaultBotAvatarPreset

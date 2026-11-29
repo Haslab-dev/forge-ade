@@ -161,6 +161,57 @@ func (st *BotStore) Create(b BotProfile) *BotProfile {
 	return &cp
 }
 
+// FindByHomeSessionID returns a copy of the bot whose HomeSessionID matches sessionID, or nil.
+func (st *BotStore) FindByHomeSessionID(sessionID string) *BotProfile {
+	if st == nil || sessionID == "" {
+		return nil
+	}
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	for _, b := range st.bots {
+		if b != nil && b.HomeSessionID == sessionID {
+			cp := *b
+			return &cp
+		}
+	}
+	return nil
+}
+
+// ReconcileBotSessions backfills BotID on any loaded session that matches a bot's HomeSessionID.
+func (as *AgentState) ReconcileBotSessions(store *BotStore) {
+	if as == nil || store == nil {
+		return
+	}
+	bots := store.List()
+	if len(bots) == 0 {
+		return
+	}
+	byHome := make(map[string]*BotProfile, len(bots))
+	for _, b := range bots {
+		if b != nil && b.HomeSessionID != "" {
+			byHome[b.HomeSessionID] = b
+		}
+	}
+	if len(byHome) == 0 {
+		return
+	}
+	var updated []*AgentSession
+	as.mu.Lock()
+	for _, s := range as.Sessions {
+		if s == nil {
+			continue
+		}
+		if b := byHome[s.ID]; b != nil && s.BotID != b.ID {
+			s.BotID = b.ID
+			updated = append(updated, s)
+		}
+	}
+	as.mu.Unlock()
+	for _, s := range updated {
+		as.SaveSessionToDisk(s)
+	}
+}
+
 // UpdateHomeSession links a bot to its Home Chat session ID and persists.
 func (st *BotStore) UpdateHomeSession(botID, sessionID string) {
 	if st == nil || botID == "" {
