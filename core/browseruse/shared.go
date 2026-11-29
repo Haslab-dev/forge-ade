@@ -60,16 +60,13 @@ const findRefHelperJS = `const __forgeFind = (target) => {
         if (hit) return hit;
       } catch (e) {}
     } else if (isText) {
-      const walker = (root.ownerDocument || document).createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-      let cur = walker.currentNode;
-      while (cur) {
-        if (cur.nodeType === 1) {
-          const txt = ((cur.innerText || cur.textContent || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
-          if (txt && txt.includes(needle) && cur.children.length === 0) return cur;
-        }
-        cur = walker.nextNode();
-      }
       const all = root.querySelectorAll ? root.querySelectorAll('*') : [];
+      for (const el of all) {
+        if (el.children.length === 0) {
+          const txt = ((el.innerText || el.textContent || el.value || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
+          if (txt && txt.includes(needle)) return el;
+        }
+      }
       for (const el of all) {
         const txt = ((el.innerText || el.value || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
         if (txt && txt.includes(needle)) return el;
@@ -479,11 +476,12 @@ const pickElementScript = `(() => {
   return 'armed';
 })()`
 
-// buildEvalScript wraps user JS (expression or statement body) into an async
-// IIFE returning a JSON string `{ok:true, value:...}` or `{ok:false, error:...}`.
+// buildEvalScript wraps user JS (expression or statement body) into a synchronous
+// IIFE returning a JSON string `{ok:true, value:...}` or `{ok:false, error:...}`
+// so WKWebView.evaluateJavaScript (which rejects Promises) works everywhere.
 func buildEvalScript(userCode string) string {
 	trimmed := strings.TrimSpace(userCode)
-	return fmt.Sprintf(`(async () => {
+	return fmt.Sprintf(`(() => {
   try {
     let __fn;
     const __src = %q;
@@ -492,7 +490,10 @@ func buildEvalScript(userCode string) string {
     } catch (_) {
       __fn = new Function(__src);
     }
-    const __res = await __fn();
+    const __res = __fn();
+    if (__res && typeof __res.then === 'function') {
+      return JSON.stringify({ok: false, error: 'async Promises are not supported by synchronous page eval'});
+    }
     return JSON.stringify({ok: true, value: __res === undefined ? null : __res});
   } catch (e) {
     return JSON.stringify({ok: false, error: (e && (e.stack || e.message)) ? String(e.stack || e.message) : String(e)});

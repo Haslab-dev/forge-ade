@@ -185,24 +185,26 @@ static void iab_set_frame(void *wk, double x, double y, double w, double h, int 
 			return;
 		}
 	}
+	if (w > 0 && h > 0) {
+		content.wantsLayer = YES;
+		wv.wantsLayer = YES;
+		if (wv.layer) {
+			wv.layer.zPosition = 1000.0;
+		}
+		double ch = content.bounds.size.height;
+		double cocoaY = content.isFlipped ? y : (ch - y - h);
+		wv.frame = NSMakeRect(x, cocoaY, w, h);
+	}
 	if (w <= 0 || h <= 0 || !visible) {
 		wv.hidden = YES;
 		iab_log([NSString stringWithFormat:@"iab_set_frame HIDING: w=%.1f h=%.1f visible=%d", w, h, visible]);
 		return;
 	}
-	content.wantsLayer = YES;
-	wv.wantsLayer = YES;
-	if (wv.layer) {
-		wv.layer.zPosition = 1000.0;
-	}
-	double ch = content.bounds.size.height;
-	double cocoaY = content.isFlipped ? y : (ch - y - h);
-	wv.frame = NSMakeRect(x, cocoaY, w, h);
 	[content addSubview:wv positioned:NSWindowAbove relativeTo:nil];
 	wv.hidden = NO;
 	[wv setNeedsDisplay:YES];
-	iab_log([NSString stringWithFormat:@"iab_set_frame SHOWING: frame=(%.1f, %.1f, %.1f, %.1f) cocoaY=%.1f ch=%.1f isFlipped=%d hidden=%d zPos=%.1f superview=%p",
-		x, cocoaY, w, h, cocoaY, ch, (int)content.isFlipped, (int)wv.hidden, wv.layer ? wv.layer.zPosition : 0.0, content]);
+	iab_log([NSString stringWithFormat:@"iab_set_frame SHOWING: frame=(%.1f, %.1f, %.1f, %.1f) isFlipped=%d hidden=%d zPos=%.1f superview=%p",
+		wv.frame.origin.x, wv.frame.origin.y, wv.frame.size.width, wv.frame.size.height, (int)content.isFlipped, (int)wv.hidden, wv.layer ? wv.layer.zPosition : 0.0, content]);
 }
 
 static void iab_load_inner(void *wk, NSString *u) {
