@@ -1,0 +1,146 @@
+export const EXPECTED_PROTOCOL_VERSION = 1;
+
+export type Role = 'view_only' | 'full_control';
+
+export type ConnectionState =
+  | 'unpaired'
+  | 'connecting'
+  | 'authenticating'
+  | 'connected'
+  | 'reconnecting'
+  | 'error';
+
+export interface PairingCredentials {
+  hostUrl: string;
+  token: string;
+}
+
+export interface HostInfo {
+  protocolVersion: number;
+  workspace?: string;
+  role: Role;
+  deviceId?: string;
+  deviceName?: string;
+}
+
+export interface FileInfo {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  mode?: string;
+  modTime?: string;
+  hidden?: boolean;
+  gitIgnored?: boolean;
+  gitStatus?: string;
+  children?: FileInfo[];
+}
+
+export interface FileReadResult {
+  path: string;
+  content: string;
+  binary?: boolean;
+  size?: number;
+}
+
+export interface GitFileStatus {
+  path: string;
+  dir?: string;
+  staging: 'staged' | 'unstaged' | 'untracked' | string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface GitStatusResult {
+  branch: string;
+  staged: GitFileStatus[];
+  unstaged: GitFileStatus[];
+  untracked: GitFileStatus[];
+  conflicts?: GitFileStatus[];
+}
+
+export interface DiffHunk {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  header: string;
+  body: string[];
+}
+
+export interface BoardTask {
+  id: string;
+  key: string;
+  title: string;
+  description?: string;
+  status: 'todo' | 'in_progress' | 'in_review' | 'in_testing' | 'done' | string;
+  priority: 'low' | 'medium' | 'high' | 'urgent' | string;
+  assignee?: string;
+  labels?: string[];
+  sessionId?: string;
+  branch?: string;
+  filesTouched?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RemoteDevice {
+  id: string;
+  name: string;
+  role: Role;
+  createdAt: string;
+  lastUsedAt?: string;
+  revoked: boolean;
+}
+
+export interface PermissionOption {
+  optionId: string;
+  name?: string;
+  kind?: string;
+}
+
+export interface PendingApproval {
+  id: string;
+  kind: 'permission' | 'question';
+  sessionId?: string;
+  title: string;
+  description?: string;
+  tool?: string;
+  arguments?: Record<string, unknown>;
+  options?: PermissionOption[];
+  timestamp: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  thinking?: string;
+  toolCalls?: ToolCallBadge[];
+  streaming?: boolean;
+  timestamp: number;
+}
+
+export interface ToolCallBadge {
+  id: string;
+  name: string;
+  status: 'running' | 'done' | 'error';
+  detail?: string;
+}
+
+export interface PtySessionInfo {
+  id: string;
+  title?: string;
+  cwd?: string;
+  cols?: number;
+  rows?: number;
+  alive?: boolean;
+}
+
+export interface AgentEvent {
+  epoch: number;
+  seq: number;
+  eventType: string;
+  payload: Record<string, unknown>;
+}
