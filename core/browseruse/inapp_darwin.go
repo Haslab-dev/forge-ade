@@ -39,7 +39,9 @@ static void iab_log(NSString *msg) {
 
 static void iab_log_str(const char *msg) {
 	if (!msg) return;
-	iab_log([NSString stringWithUTF8String:msg]);
+	@autoreleasepool {
+		iab_log([NSString stringWithUTF8String:msg]);
+	}
 }
 
 static void iab_nav_did_start(id self, SEL _cmd, WKWebView *wv, WKNavigation *nav) {
@@ -125,12 +127,14 @@ static void *iab_create_impl(void *nswindow) {
 
 static void iab_set_load_script(const char *js) {
 	if (!js) return;
-	NSString *s = [NSString stringWithUTF8String:js];
-	if (![NSThread isMainThread]) {
-		dispatch_sync(dispatch_get_main_queue(), ^{ iabLoadScript = s; });
-		return;
+	@autoreleasepool {
+		NSString *s = [NSString stringWithUTF8String:js];
+		if (![NSThread isMainThread]) {
+			dispatch_sync(dispatch_get_main_queue(), ^{ iabLoadScript = s; });
+			return;
+		}
+		iabLoadScript = s;
 	}
-	iabLoadScript = s;
 }
 
 // WebContent process death (jetsam, renderer crash) leaves WKWebView showing
@@ -165,16 +169,8 @@ static void *iab_create(void *nswindow) {
 	return out;
 }
 
-static void iab_set_frame(void *wk, double x, double y, double w, double h, int visible) {
-	if (!wk) {
-		iab_log(@"iab_set_frame: wk is NULL");
-		return;
-	}
-	WKWebView *wv = (__bridge WKWebView *)wk;
-	if (![NSThread isMainThread]) {
-		dispatch_async(dispatch_get_main_queue(), ^{ iab_set_frame(wk, x, y, w, h, visible); });
-		return;
-	}
+static void iab_set_frame_wv(WKWebView *wv, double x, double y, double w, double h, int visible) {
+	if (!wv) return;
 	NSView *content = wv.superview;
 	if (!content) {
 		if (wv.window && wv.window.contentView) {
@@ -207,8 +203,23 @@ static void iab_set_frame(void *wk, double x, double y, double w, double h, int 
 		wv.frame.origin.x, wv.frame.origin.y, wv.frame.size.width, wv.frame.size.height, (int)content.isFlipped, (int)wv.hidden, wv.layer ? wv.layer.zPosition : 0.0, content]);
 }
 
-static void iab_load_inner(void *wk, NSString *u) {
-	WKWebView *wv = (__bridge WKWebView *)wk;
+static void iab_set_frame(void *wk, double x, double y, double w, double h, int visible) {
+	@autoreleasepool {
+		if (!wk) {
+			iab_log(@"iab_set_frame: wk is NULL");
+			return;
+		}
+		WKWebView *wv = (__bridge WKWebView *)wk;
+		if (![NSThread isMainThread]) {
+			dispatch_async(dispatch_get_main_queue(), ^{ iab_set_frame_wv(wv, x, y, w, h, visible); });
+			return;
+		}
+		iab_set_frame_wv(wv, x, y, w, h, visible);
+	}
+}
+
+static void iab_load_inner(WKWebView *wv, NSString *u) {
+	if (!wv) return;
 	iab_log([NSString stringWithFormat:@"iab_load_inner: wv=%p url=%@", wv, u]);
 	NSURL *ns = [NSURL URLWithString:u];
 	if (!ns) {
@@ -221,90 +232,113 @@ static void iab_load_inner(void *wk, NSString *u) {
 	[wv loadRequest:[NSURLRequest requestWithURL:ns]];
 }
 
-static void iab_load_html_inner(void *wk, NSString *html) {
-	WKWebView *wv = (__bridge WKWebView *)wk;
+static void iab_load_html_inner(WKWebView *wv, NSString *html) {
+	if (!wv) return;
 	[wv loadHTMLString:html baseURL:nil];
 }
 
 static void iab_load(void *wk, const char *url) {
-	iab_log([NSString stringWithFormat:@"iab_load CALLED: wk=%p url=%s mainThread=%d", wk, url ? url : "(null)", (int)[NSThread isMainThread]]);
-	if (!wk) return;
-	NSString *u = url ? [NSString stringWithUTF8String:url] : @"about:blank";
-	if (![NSThread isMainThread]) {
-		dispatch_async(dispatch_get_main_queue(), ^{ iab_load_inner(wk, u); });
-		return;
+	@autoreleasepool {
+		iab_log([NSString stringWithFormat:@"iab_load CALLED: wk=%p url=%s mainThread=%d", wk, url ? url : "(null)", (int)[NSThread isMainThread]]);
+		if (!wk) return;
+		WKWebView *wv = (__bridge WKWebView *)wk;
+		NSString *u = url ? [NSString stringWithUTF8String:url] : @"about:blank";
+		if (![NSThread isMainThread]) {
+			dispatch_async(dispatch_get_main_queue(), ^{ iab_load_inner(wv, u); });
+			return;
+		}
+		iab_load_inner(wv, u);
 	}
-	iab_load_inner(wk, u);
 }
 
 static void iab_load_html(void *wk, const char *html) {
 	if (!wk) return;
-	NSString *h = [NSString stringWithUTF8String:html ? html : ""];
-	if (![NSThread isMainThread]) {
-		dispatch_async(dispatch_get_main_queue(), ^{ iab_load_html_inner(wk, h); });
-		return;
+	@autoreleasepool {
+		WKWebView *wv = (__bridge WKWebView *)wk;
+		NSString *h = [NSString stringWithUTF8String:html ? html : ""];
+		if (![NSThread isMainThread]) {
+			dispatch_async(dispatch_get_main_queue(), ^{ iab_load_html_inner(wv, h); });
+			return;
+		}
+		iab_load_html_inner(wv, h);
 	}
-	iab_load_html_inner(wk, h);
 }
 
 static void iab_nav(void *wk, int action) {
 	if (!wk) return;
-	if (![NSThread isMainThread]) {
-		dispatch_async(dispatch_get_main_queue(), ^{ iab_nav(wk, action); });
-		return;
-	}
-	WKWebView *wv = (__bridge WKWebView *)wk;
-	switch (action) {
-		case 0: [wv goBack]; break;
-		case 1: [wv goForward]; break;
-		case 2: [wv reload]; break;
+	@autoreleasepool {
+		WKWebView *wv = (__bridge WKWebView *)wk;
+		void (^act)(void) = ^{
+			switch (action) {
+				case 0: [wv goBack]; break;
+				case 1: [wv goForward]; break;
+				case 2: [wv reload]; break;
+			}
+		};
+		if (![NSThread isMainThread]) {
+			dispatch_async(dispatch_get_main_queue(), act);
+			return;
+		}
+		act();
 	}
 }
 
 static void iab_set_zoom(void *wk, double zoom) {
 	if (!wk) return;
-	if (![NSThread isMainThread]) {
-		dispatch_async(dispatch_get_main_queue(), ^{ iab_set_zoom(wk, zoom); });
-		return;
-	}
-	WKWebView *wv = (__bridge WKWebView *)wk;
-	if ([wv respondsToSelector:@selector(setPageZoom:)]) {
-		wv.pageZoom = zoom;
+	@autoreleasepool {
+		WKWebView *wv = (__bridge WKWebView *)wk;
+		void (^act)(void) = ^{
+			if ([wv respondsToSelector:@selector(setPageZoom:)]) {
+				wv.pageZoom = zoom;
+			}
+		};
+		if (![NSThread isMainThread]) {
+			dispatch_async(dispatch_get_main_queue(), act);
+			return;
+		}
+		act();
 	}
 }
 
 static char *iab_get_url(void *wk) {
 	if (!wk) return NULL;
 	__block char *res = NULL;
-	void (^block)(void) = ^{
+	@autoreleasepool {
 		WKWebView *wv = (__bridge WKWebView *)wk;
-		NSString *u = wv.URL.absoluteString;
-		if (u && u.length > 0) {
-			res = strdup(u.UTF8String);
-		}
-	};
-	if ([NSThread isMainThread]) block();
-	else dispatch_sync(dispatch_get_main_queue(), block);
+		void (^block)(void) = ^{
+			NSString *u = wv.URL.absoluteString;
+			if (u && u.length > 0) {
+				res = strdup(u.UTF8String);
+			}
+		};
+		if ([NSThread isMainThread]) block();
+		else dispatch_sync(dispatch_get_main_queue(), block);
+	}
 	return res;
 }
 
 static char *iab_get_title(void *wk) {
 	if (!wk) return NULL;
 	__block char *res = NULL;
-	void (^block)(void) = ^{
+	@autoreleasepool {
 		WKWebView *wv = (__bridge WKWebView *)wk;
-		NSString *t = wv.title;
-		if (t && t.length > 0) {
-			res = strdup(t.UTF8String);
-		}
-	};
-	if ([NSThread isMainThread]) block();
-	else dispatch_sync(dispatch_get_main_queue(), block);
+		void (^block)(void) = ^{
+			NSString *t = wv.title;
+			if (t && t.length > 0) {
+				res = strdup(t.UTF8String);
+			}
+		};
+		if ([NSThread isMainThread]) block();
+		else dispatch_sync(dispatch_get_main_queue(), block);
+	}
 	return res;
 }
 
-static void iab_eval_js_inner(void *wk, int64_t reqID, NSString *js) {
-	WKWebView *wv = (__bridge WKWebView *)wk;
+static void iab_eval_js_inner(WKWebView *wv, int64_t reqID, NSString *js) {
+	if (!wv) {
+		forgeIABEvalDone(reqID, NULL, "webview not available");
+		return;
+	}
 	[wv evaluateJavaScript:js completionHandler:^(id result, NSError *error) {
 		NSString *res = nil;
 		NSString *err = error.localizedDescription;
@@ -336,46 +370,63 @@ static void iab_eval_js_inner(void *wk, int64_t reqID, NSString *js) {
 
 static void iab_eval_js(void *wk, int64_t reqID, const char *code) {
 	if (!wk) return;
-	NSString *js = [NSString stringWithUTF8String:code ? code : ""];
-	if (![NSThread isMainThread]) {
-		dispatch_async(dispatch_get_main_queue(), ^{ iab_eval_js_inner(wk, reqID, js); });
+	@autoreleasepool {
+		WKWebView *wv = (__bridge WKWebView *)wk;
+		NSString *js = [NSString stringWithUTF8String:code ? code : ""];
+		if (![NSThread isMainThread]) {
+			dispatch_async(dispatch_get_main_queue(), ^{ iab_eval_js_inner(wv, reqID, js); });
+			return;
+		}
+		iab_eval_js_inner(wv, reqID, js);
+	}
+}
+
+static void iab_take_shot_wv(WKWebView *wv, int64_t reqID) {
+	if (!wv) {
+		forgeIABShotDone(reqID, NULL, 0, "webview not available");
 		return;
 	}
-	iab_eval_js_inner(wk, reqID, js);
+	WKSnapshotConfiguration *cfg = [[WKSnapshotConfiguration alloc] init];
+	[wv takeSnapshotWithConfiguration:cfg completionHandler:^(NSImage *img, NSError *error) {
+		@autoreleasepool {
+			if (!img) {
+				NSString *msg = error.localizedDescription ?: @"snapshot failed";
+				forgeIABShotDone(reqID, NULL, 0, (char *)msg.UTF8String);
+				return;
+			}
+			NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:[img TIFFRepresentation]];
+			NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+			forgeIABShotDone(reqID, (unsigned char *)png.bytes, (long)png.length, NULL);
+		}
+	}];
 }
 
 static void iab_take_shot(void *wk, int64_t reqID) {
 	if (!wk) return;
-	if (![NSThread isMainThread]) {
-		dispatch_async(dispatch_get_main_queue(), ^{ iab_take_shot(wk, reqID); });
-		return;
-	}
-	WKWebView *wv = (__bridge WKWebView *)wk;
-	WKSnapshotConfiguration *cfg = [[WKSnapshotConfiguration alloc] init];
-	[wv takeSnapshotWithConfiguration:cfg completionHandler:^(NSImage *img, NSError *error) {
-		if (!img) {
-			NSString *msg = error.localizedDescription ?: @"snapshot failed";
-			forgeIABShotDone(reqID, NULL, 0, (char *)msg.UTF8String);
+	@autoreleasepool {
+		WKWebView *wv = (__bridge WKWebView *)wk;
+		if (![NSThread isMainThread]) {
+			dispatch_async(dispatch_get_main_queue(), ^{ iab_take_shot_wv(wv, reqID); });
 			return;
 		}
-		NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:[img TIFFRepresentation]];
-		NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-		forgeIABShotDone(reqID, (unsigned char *)png.bytes, (long)png.length, NULL);
-	}];
+		iab_take_shot_wv(wv, reqID);
+	}
 }
 
 static void iab_destroy(void *wk) {
 	if (!wk) return;
-	WKWebView *wv = (__bridge_transfer WKWebView *)wk;
-	void (^teardown)(void) = ^{
-		objc_setAssociatedObject(wv, &kForgeIABTag, nil, OBJC_ASSOCIATION_ASSIGN);
-		[wv removeFromSuperview];
-	};
-	if (![NSThread isMainThread]) {
-		dispatch_async(dispatch_get_main_queue(), teardown);
-		return;
+	@autoreleasepool {
+		WKWebView *wv = (__bridge_transfer WKWebView *)wk;
+		void (^teardown)(void) = ^{
+			objc_setAssociatedObject(wv, &kForgeIABTag, nil, OBJC_ASSOCIATION_ASSIGN);
+			[wv removeFromSuperview];
+		};
+		if (![NSThread isMainThread]) {
+			dispatch_async(dispatch_get_main_queue(), teardown);
+			return;
+		}
+		teardown();
 	}
-	teardown();
 }
 */
 import "C"
@@ -628,7 +679,7 @@ func (e *iabEngine) emitStatus(state, message string) {
 // is closed — otherwise nothing tells the frontend to open the panel when
 // the agent navigates.
 func (e *iabEngine) pollStatusLoop() {
-	ticker := time.NewTicker(800 * time.Millisecond)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

@@ -115,7 +115,10 @@ func (a *AppUI) openBrowserTab(startURL string) {
 		a.RightDrawerTab = RightTabBrowser
 		a.ShowRightDrawer = true
 		if startURL != "" {
-			a.navigateBrowser(startURL)
+			norm := normalizeBrowserAddress(startURL)
+			if norm != "" && a.BrowserWebView.Page().URL() != norm {
+				a.navigateBrowser(norm)
+			}
 		}
 		return
 	}
