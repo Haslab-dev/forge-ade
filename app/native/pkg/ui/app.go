@@ -37,6 +37,7 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
 	"github.com/hasdev/forge-ade/core/agentsession"
 	"github.com/hasdev/forge-ade/core/forgemcp"
+	internalgit "github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/lsp"
 	"github.com/hasdev/forge-ade/core/remotefs"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
@@ -1329,10 +1330,18 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 						appUI.Editor.SaveAllDirty()
 					}
 					if appUI.ShowPet && appUI.Pet != nil && appUI.Pet.Tracker != nil {
-						agentBusy := appUI.Agent != nil && appUI.Agent.HasRunningSession()
+						runningSessions := 0
+						activeSubs := 0
+						agentBusy := false
+						if appUI.Agent != nil {
+							runningSessions = appUI.Agent.RunningSessionCount()
+							agentBusy = runningSessions > 0 || appUI.Agent.HasRunningSession()
+							activeSubs = len(appUI.activeSubagents(appUI.Agent.SnapshotActiveSessionID()))
+						}
 						inEditor := appUI.Mode == ModeEditor
 						termOpen := appUI.ShowBottomTerminal
-						appUI.Pet.Tracker.SetEnvironment(inEditor, termOpen, agentBusy, agentBusy)
+						openTabs := len(appUI.AgentOpenTabs)
+						appUI.Pet.Tracker.SetWorkload(inEditor, termOpen, agentBusy, agentBusy, runningSessions, activeSubs, openTabs)
 						appUI.runOnUI(func() {
 							if appUI.Pet != nil && appUI.Pet.Tick(time.Now()) {
 								appUI.invalidateUI()
@@ -2516,6 +2525,9 @@ func (a *AppUI) recordRecentWorkspace(dir string) {
 	norm := dir
 	if !strings.HasPrefix(norm, "ssh://") {
 		norm = agentsession.NormalizeWorkspacePath(dir)
+		if norm != "" {
+			norm = internalgit.ResolveMainRepoPath(norm)
+		}
 	}
 	if norm == "" || norm == "/" || agentsession.IsTempTestPath(norm) {
 		return
@@ -2545,6 +2557,9 @@ func (a *AppUI) recordOpenWorkspace(dir string) {
 	norm := dir
 	if !strings.HasPrefix(norm, "ssh://") {
 		norm = agentsession.NormalizeWorkspacePath(dir)
+		if norm != "" {
+			norm = internalgit.ResolveMainRepoPath(norm)
+		}
 	}
 	for _, ws := range a.OpenWorkspaces {
 		if sameWorkspacePath(ws, norm) {
@@ -3310,6 +3325,9 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 			}
 			a.Agent.SetWorkspacePath(rawDir)
 		}
+		if a.Engine != nil && a.Engine.IPCDaemon != nil && a.Engine.IPCDaemon.Server() != nil {
+			a.Engine.IPCDaemon.Server().SetWorkspace(rawDir)
+		}
 	}
 
 	// 5. Restore or initialize mode-specific terminal state for new workspace
@@ -3551,20 +3569,36 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 
 		if splitSess != nil {
 			half := float32(480)
+			var avail float32
 			if winW, _ := c.Size(); winW > 0 {
-				avail := winW
+				avail = winW
 				if a.ShowLeftSidebar {
 					avail -= a.LeftSidebarWidth
 				}
 				if a.ShowRightDrawer {
 					avail -= a.RightDrawerWidth
 				}
-				if avail > 640 {
+				if avail > 0 {
 					half = avail / 2
+					if half < 280 {
+						half = 280
+					}
 				}
 			}
 			if a.AgentSplitWidth <= 0 {
 				a.AgentSplitWidth = half
+			} else if avail >= 680 {
+				// Ensure the right split pane keeps enough room for its tab header and controls.
+				maxLeft := avail - 360
+				if maxLeft < 280 {
+					maxLeft = avail / 2
+				}
+				if a.AgentSplitWidth > maxLeft {
+					a.AgentSplitWidth = maxLeft
+				}
+				if a.AgentSplitWidth < 280 {
+					a.AgentSplitWidth = 280
+				}
 			}
 			ui.Split(c, &a.AgentSplitWidth, func() {
 				renderPrimaryPane()

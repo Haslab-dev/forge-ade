@@ -44,6 +44,50 @@ func (s *Server) GetWorkspace() string {
 	return s.workspace
 }
 
+type sessionCtxKey string
+
+const (
+	ctxSessionIDKey sessionCtxKey = "forgemcp.sessionID"
+	ctxWorkspaceKey sessionCtxKey = "forgemcp.workspace"
+)
+
+// WithSessionContext attaches the calling session ID and workspace path to ctx
+// so shared IPC daemon handlers isolate tool calls per session.
+func WithSessionContext(ctx context.Context, sessionID, workspace string) context.Context {
+	if sessionID != "" {
+		ctx = context.WithValue(ctx, ctxSessionIDKey, sessionID)
+	}
+	if workspace != "" {
+		ctx = context.WithValue(ctx, ctxWorkspaceKey, workspace)
+	}
+	return ctx
+}
+
+// SessionIDFromContext returns the session ID attached by WithSessionContext, if any.
+func SessionIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(ctxSessionIDKey).(string)
+	return v
+}
+
+// WorkspaceFromContext returns the workspace path attached by WithSessionContext, if any.
+func WorkspaceFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(ctxWorkspaceKey).(string)
+	return v
+}
+
+func (s *Server) resolveWorkspaceCtx(ctx context.Context) string {
+	if ws := WorkspaceFromContext(ctx); ws != "" {
+		return ws
+	}
+	return s.resolveWorkspace()
+}
+
 // RegisterTool registers an available tool with its handler.
 func (s *Server) RegisterTool(t Tool, h ToolHandler) {
 	s.mu.Lock()

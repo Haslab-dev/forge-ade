@@ -77,6 +77,12 @@ func ListWorktrees(ctx context.Context, repoPath string) ([]GitWorktreeInfo, err
 
 // CreateWorktree creates a new linked worktree at targetPath.
 func CreateWorktree(ctx context.Context, repoPath string, targetPath string, branch string, createBranch bool) error {
+	return CreateWorktreeFrom(ctx, repoPath, targetPath, branch, "", createBranch)
+}
+
+// CreateWorktreeFrom creates a new linked worktree at targetPath, optionally
+// branching from baseBranch when createBranch is true.
+func CreateWorktreeFrom(ctx context.Context, repoPath string, targetPath string, branch string, baseBranch string, createBranch bool) error {
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
 		return fmt.Errorf("create worktree parent dir: %w", err)
 	}
@@ -84,6 +90,9 @@ func CreateWorktree(ctx context.Context, repoPath string, targetPath string, bra
 	args := []string{"worktree", "add"}
 	if createBranch && branch != "" {
 		args = append(args, "-b", branch, targetPath)
+		if strings.TrimSpace(baseBranch) != "" {
+			args = append(args, strings.TrimSpace(baseBranch))
+		}
 	} else if branch != "" {
 		args = append(args, targetPath, branch)
 	} else {
@@ -95,6 +104,66 @@ func CreateWorktree(ctx context.Context, repoPath string, targetPath string, bra
 		return fmt.Errorf("git worktree add failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
+}
+
+// ResolveMainRepoPath resolves a linked git worktree path (or a subdirectory
+// inside one) back to its canonical main repository root without spawning a
+// git subprocess. If path is not inside a linked worktree (or is remote), it
+// returns path unchanged.
+func ResolveMainRepoPath(path string) string {
+	clean := strings.TrimSpace(path)
+	if clean == "" || strings.HasPrefix(clean, "ssh://") {
+		return path
+	}
+	cur := filepath.Clean(clean)
+	for {
+		dotGit := filepath.Join(cur, ".git")
+		info, err := os.Stat(dotGit)
+		if err == nil {
+			if info.IsDir() {
+				// Already in the main repository root.
+				return path
+			}
+			// Linked worktrees have a .git file containing "gitdir: <path>".
+			data, rerr := os.ReadFile(dotGit)
+			if rerr != nil {
+				return path
+			}
+			line := strings.TrimSpace(string(data))
+			if !strings.HasPrefix(line, "gitdir:") {
+				return path
+			}
+			gitDir := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+			if !filepath.IsAbs(gitDir) {
+				gitDir = filepath.Join(cur, gitDir)
+			}
+			gitDir = filepath.Clean(gitDir)
+			if commonBytes, cerr := os.ReadFile(filepath.Join(gitDir, "commondir")); cerr == nil {
+				commonRel := strings.TrimSpace(string(commonBytes))
+				if commonRel != "" {
+					commonDir := commonRel
+					if !filepath.IsAbs(commonDir) {
+						commonDir = filepath.Join(gitDir, commonDir)
+					}
+					commonDir = filepath.Clean(commonDir)
+					if filepath.Base(commonDir) == ".git" {
+						return filepath.Dir(commonDir)
+					}
+				}
+			}
+			marker := string(filepath.Separator) + ".git" + string(filepath.Separator) + "worktrees" + string(filepath.Separator)
+			if idx := strings.Index(gitDir, marker); idx > 0 {
+				return gitDir[:idx]
+			}
+			return path
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return path
 }
 
 // RemoveWorktree deletes a linked worktree.

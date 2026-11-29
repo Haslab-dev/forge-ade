@@ -33,6 +33,9 @@ type PetController struct {
 	dragging       bool
 	dragMoved      bool
 	wasCoding      bool
+	wasDizzy       bool
+	wasExhausted   bool
+	wasBusy        bool
 	bubbleUntil    time.Time
 	bubbleOverride string
 
@@ -167,10 +170,38 @@ func (pc *PetController) Tick(now time.Time) bool {
 	}
 
 	ctx := pc.Tracker.Context(now)
+	snap := pc.Tracker.Snapshot(now)
+
+	// React immediately to workload spikes (dizzy / exhausted) or completion.
+	if ctx.Dizzy && !pc.wasDizzy {
+		pc.wasDizzy = true
+		pc.playAny([]string{"dizzy", "bonk"}, false)
+		pc.ShowBubble(snap.BubbleText, 4*time.Second)
+		return true
+	}
+	if !ctx.Dizzy {
+		if pc.wasDizzy && !snap.AgentBusy {
+			pc.wasDizzy = false
+			pc.playAny([]string{"high-five", "peek"}, false)
+			pc.ShowBubble("All caught up! Nice work ✨", 3500*time.Millisecond)
+			return true
+		}
+		pc.wasDizzy = false
+	}
+
+	if ctx.Exhausted && !pc.wasExhausted {
+		pc.wasExhausted = true
+		pc.playAny([]string{"exhausted", "sulk", "idle-sleep"}, false)
+		pc.ShowBubble(snap.BubbleText, 4500*time.Millisecond)
+		return true
+	}
+	if !ctx.Exhausted {
+		pc.wasExhausted = false
+	}
+
 	if ctx.Coding && !pc.wasCoding {
 		pc.wasCoding = true
-		// React promptly when the user starts coding while idle.
-		if pc.currentRule.Pool == "Idle" {
+		if pc.currentRule.Pool == "Idle" && !ctx.Dizzy && !ctx.Exhausted {
 			if r, ok := pc.Pack.Policy.Pick("Event", ctx, pc.rnd); ok && r.WorkKind == "Coding" {
 				pc.playRule(r, false)
 				return true
@@ -179,12 +210,25 @@ func (pc *PetController) Tick(now time.Time) bool {
 	} else if !ctx.Coding {
 		pc.wasCoding = false
 	}
+	pc.wasBusy = snap.AgentBusy
 
 	if !pc.clipEndsAt.IsZero() && now.After(pc.clipEndsAt) {
 		pc.pickNext(now)
 		return true
 	}
 	return false
+}
+
+func (pc *PetController) playAny(ids []string, loop bool) {
+	if pc == nil || pc.Pack == nil || pc.Pack.Policy == nil {
+		return
+	}
+	for _, id := range ids {
+		if r := pc.Pack.Policy.Find(id); r.ID != "" {
+			pc.playRule(r, loop)
+			return
+		}
+	}
 }
 
 func (pc *PetController) pickNext(now time.Time) {
@@ -347,7 +391,11 @@ func (a *AppUI) renderPetOverlay(c *ui.Context) {
 			pc.pickNext(now)
 		}
 
-		if petBox.Clicked() && !pc.dragMoved {
+		if petBox.DoubleClicked() && !pc.dragMoved {
+			pc.Tracker.GiveRest(10 * time.Minute)
+			pc.playAny([]string{"high-five", "snack"}, false)
+			pc.ShowBubble("Headpat! Energy restored ✨", 3500*time.Millisecond)
+		} else if petBox.Clicked() && !pc.dragMoved {
 			ctx := pc.Tracker.Context(now)
 			if r, ok := pc.Pack.Policy.Pick("Click", ctx, pc.rnd); ok {
 				pc.playRule(r, false)
@@ -358,25 +406,26 @@ func (a *AppUI) renderPetOverlay(c *ui.Context) {
 		petBox.ContextMenu(func(m *ui.Menu) {
 			m.Item(fmt.Sprintf("%s • %s", pc.Pack.Name, snap.BubbleText)).Disabled(true)
 			m.Separator()
+			if m.Item("Give Snack / Coffee ☕").Chosen() {
+				pc.Tracker.GiveRest(15 * time.Minute)
+				pc.playAny([]string{"snack", "high-five"}, false)
+				pc.ShowBubble("Refreshed! +100% Energy ✨", 3500*time.Millisecond)
+			}
+			if m.Item("Headpat / High Five").Chosen() {
+				pc.Tracker.GiveRest(10 * time.Minute)
+				pc.playAny([]string{"high-five"}, false)
+				pc.ShowBubble("High five! Keep going!", 3500*time.Millisecond)
+			}
 			if m.Item("Code Together").Chosen() {
-				if r := pc.Pack.Policy.Find("coding"); r.ID != "" {
-					pc.playRule(r, false)
-				}
+				pc.playAny([]string{"coding"}, false)
 			}
-			if m.Item("High Five").Chosen() {
-				if r := pc.Pack.Policy.Find("high-five"); r.ID != "" {
-					pc.playRule(r, false)
-				}
+			if m.Item("Dizzy Mode 😵").Chosen() {
+				pc.playAny([]string{"dizzy", "bonk"}, false)
+				pc.ShowBubble("So many sessions! 😵", 3500*time.Millisecond)
 			}
-			if m.Item("Peek").Chosen() {
-				if r := pc.Pack.Policy.Find("peek"); r.ID != "" {
-					pc.playRule(r, false)
-				}
-			}
-			if m.Item("Snack Time").Chosen() {
-				if r := pc.Pack.Policy.Find("snack"); r.ID != "" {
-					pc.playRule(r, false)
-				}
+			if m.Item("Exhausted Mode 😮‍💨").Chosen() {
+				pc.playAny([]string{"exhausted", "sulk", "idle-sleep"}, false)
+				pc.ShowBubble("Need a coffee break... 😮‍💨", 3500*time.Millisecond)
 			}
 			m.Separator()
 			if m.Item("Show Coding Stats").Chosen() {
@@ -401,29 +450,66 @@ func (a *AppUI) renderPetOverlay(c *ui.Context) {
 			if pc.player != nil {
 				ui.Video(c, pc.player).Fill().Fit(ui.Contain)
 			}
+			if snap.Dizzy || snap.Exhausted {
+				badge := "😮‍💨"
+				badgeBg := tc.Warning.Alpha(0.92)
+				if snap.Dizzy {
+					badge = "💫"
+					badgeBg = tc.Error.Alpha(0.92)
+				}
+				ui.Row(c.Key("pet-mood-badge")).
+					Absolute().Top(2).Right(2).
+					Padding(2, 5).Radius(999).
+					Background(badgeBg).
+					Children(func() {
+						ui.Text(c, badge).FontSize(10)
+					})
+			}
 		})
 
-		// Subtle activity pill on hover or while actively coding
-		if petBox.Hovered() || snap.Coding {
+		// Subtle activity pill on hover, coding, or overload/exhaustion
+		if petBox.Hovered() || snap.Coding || snap.Dizzy || snap.Exhausted || snap.AgentBusy {
 			dotColor := tc.TextMuted
-			if snap.Coding {
+			switch {
+			case snap.Dizzy:
+				dotColor = tc.Error
+			case snap.Exhausted:
+				dotColor = tc.Warning
+			case snap.Coding:
 				dotColor = tc.Success
-			} else if snap.AgentBusy {
+			case snap.AgentBusy:
 				dotColor = tc.Accent
 			}
-			ui.Row(c.Key("pet-status-pill")).
-				Height(18).
-				Padding(0, 7).
-				Radius(999).
-				Gap(5).
-				AlignItems(ui.Center).
-				Background(tc.SurfaceOverlay.Alpha(0.92)).
-				BorderWidth(1).
-				BorderColor(tc.Border).
-				Children(func() {
-					ui.Box(c).Size(5, 5).Radius(2.5).Background(dotColor)
-					ui.Text(c, snap.StatusLabel).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
-				})
+			ui.Row(c.Key("pet-status-row")).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("pet-status-pill")).
+					Height(18).
+					Padding(0, 7).
+					Radius(999).
+					Gap(5).
+					AlignItems(ui.Center).
+					Background(tc.SurfaceOverlay.Alpha(0.92)).
+					BorderWidth(1).
+					BorderColor(tc.Border).
+					Children(func() {
+						ui.Box(c).Size(5, 5).Radius(2.5).Background(dotColor)
+						ui.Text(c, snap.StatusLabel).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+					})
+				if snap.Exhausted || snap.Dizzy {
+					restPill := ui.Row(c.Key("pet-rest-pill")).
+						Height(18).Padding(0, 6).Radius(999).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).
+						Background(tc.Accent.Alpha(0.16)).
+						BorderWidth(1).BorderColor(tc.Accent.Alpha(0.45))
+					restPill.Children(func() {
+						ui.Text(c, "☕ Rest").FontSize(10).FontWeight(600).TextColor(tc.Accent).SingleLine()
+					})
+					if restPill.Clicked() {
+						pc.Tracker.GiveRest(15 * time.Minute)
+						pc.playAny([]string{"snack", "high-five"}, false)
+						pc.ShowBubble("Refreshed! +100% Energy ✨", 3500*time.Millisecond)
+					}
+				}
+			})
 		}
 	})
 }

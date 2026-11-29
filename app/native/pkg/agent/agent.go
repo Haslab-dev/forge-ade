@@ -355,6 +355,7 @@ type AgentSession struct {
 	PersonaID            string `json:"personaId,omitempty"`
 	appliedPersonaKey    string `json:"-"`
 	WorkspacePath        string
+	WorktreeBranch       string `json:"worktreeBranch,omitempty"` // isolated git worktree branch for workers
 	Pinned               bool
 	Archived             bool
 	Snoozed              bool            `json:"snoozed,omitempty"`
@@ -2819,6 +2820,25 @@ func (as *AgentState) ReplaceSessions(sessions []*AgentSession) {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	as.Sessions = sessions
+}
+
+// RunningSessionCount returns the number of currently running/streaming sessions.
+func (as *AgentState) RunningSessionCount() int {
+	if as == nil {
+		return 0
+	}
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	count := 0
+	for _, s := range as.Sessions {
+		if s.Status == "running" || s.Status == "streaming" {
+			count++
+		}
+	}
+	if count == 0 && as.IsStreaming {
+		return 1
+	}
+	return count
 }
 
 // HasRunningSession reports whether the active session or any background session is streaming.

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,7 +87,12 @@ func StartIPCDaemon(server *Server, preferredPort int) (*IPCDaemon, error) {
 			http.Error(w, "Bad Request: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		resp := server.HandleRequest(r.Context(), &req)
+		ctx := WithSessionContext(
+			r.Context(),
+			strings.TrimSpace(r.Header.Get("X-Forge-Session-ID")),
+			strings.TrimSpace(r.Header.Get("X-Forge-Workspace")),
+		)
+		resp := server.HandleRequest(ctx, &req)
 		w.Header().Set("Content-Type", "application/json")
 		if resp != nil {
 			_ = json.NewEncoder(w).Encode(resp)
@@ -171,13 +177,31 @@ func CheckLiveDaemon() (int, bool) {
 
 // ForwardToLiveDaemon sends a JSON-RPC message to the running ForgeADE app.
 func ForwardToLiveDaemon(port int, req *JSONRPCMessage) (*JSONRPCMessage, error) {
+	return ForwardToLiveDaemonWithMeta(port, req, "", "")
+}
+
+// ForwardToLiveDaemonWithMeta sends a JSON-RPC message to the running ForgeADE
+// app along with per-session isolation headers (X-Forge-Session-ID, X-Forge-Workspace).
+func ForwardToLiveDaemonWithMeta(port int, req *JSONRPCMessage, sessionID, workspace string) (*JSONRPCMessage, error) {
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
 
+	httpReq, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", port, IPCRPCPath), bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if sessionID != "" {
+		httpReq.Header.Set("X-Forge-Session-ID", sessionID)
+	}
+	if workspace != "" {
+		httpReq.Header.Set("X-Forge-Workspace", workspace)
+	}
+
 	client := &http.Client{Timeout: 45 * time.Second}
-	resp, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d%s", port, IPCRPCPath), "application/json", bytes.NewReader(payload))
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
@@ -199,26 +223,57 @@ func ForwardToLiveDaemon(port int, req *JSONRPCMessage) (*JSONRPCMessage, error)
 	return &rpcResp, nil
 }
 
+func parseCLISessionMeta(args []string, fallbackWorkspace string) (sessionID, workspace string) {
+	sessionID = strings.TrimSpace(os.Getenv("FORGE_SESSION_ID"))
+	workspace = strings.TrimSpace(os.Getenv("FORGE_WORKSPACE_PATH"))
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--session-id":
+			if i+1 < len(args) {
+				sessionID = strings.TrimSpace(args[i+1])
+				i++
+			}
+		case "--workspace":
+			if i+1 < len(args) {
+				workspace = strings.TrimSpace(args[i+1])
+				i++
+			}
+		default:
+			if strings.HasPrefix(args[i], "--session-id=") {
+				sessionID = strings.TrimSpace(strings.TrimPrefix(args[i], "--session-id="))
+			} else if strings.HasPrefix(args[i], "--workspace=") {
+				workspace = strings.TrimSpace(strings.TrimPrefix(args[i], "--workspace="))
+			}
+		}
+	}
+	if workspace == "" {
+		workspace = fallbackWorkspace
+	}
+	return sessionID, workspace
+}
+
 // RunCLI is the main entry point for the CLI / stdio execution mode.
 func RunCLI() {
 	ctx := context.Background()
 	cwd, _ := os.Getwd()
+	sessionID, workspace := parseCLISessionMeta(os.Args[1:], cwd)
 
 	// 1. Check if live ForgeADE desktop app is currently running
 	if port, live := CheckLiveDaemon(); live {
 		// Run in Relay mode to the live GUI
-		runRelay(ctx, port)
+		runRelay(ctx, port, sessionID, workspace)
 		return
 	}
 
 	// 2. Fallback: Run in standalone headless mode
-	server := NewServer(cwd)
-	bm := board.NewManager(cwd)
+	server := NewServer(workspace)
+	bm := board.NewManager(workspace)
 	server.RegisterBoardTools(bm)
 	server.RegisterWorkspaceTools(bm)
+	server.RegisterGitTools(nil)
 
 	// Note: Browser tools in standalone mode can be enabled if CDP is available
-	bu := browseruse.NewManager(cwd)
+	bu := browseruse.NewManager(workspace)
 	server.RegisterBrowserTools(bu)
 
 	if err := server.ServeStdio(ctx, os.Stdin, os.Stdout); err != nil && err != io.EOF {
@@ -226,7 +281,7 @@ func RunCLI() {
 	}
 }
 
-func runRelay(ctx context.Context, port int) {
+func runRelay(ctx context.Context, port int, sessionID, workspace string) {
 	scanner := bufioNewScanner(os.Stdin)
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -247,7 +302,7 @@ func runRelay(ctx context.Context, port int) {
 			continue
 		}
 
-		resp, err := ForwardToLiveDaemon(port, &req)
+		resp, err := ForwardToLiveDaemonWithMeta(port, &req, sessionID, workspace)
 		if err != nil {
 			resp = &JSONRPCMessage{
 				JSONRPC: JSONRPCVersion,

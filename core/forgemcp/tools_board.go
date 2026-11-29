@@ -30,7 +30,7 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 			},
 		},
 	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
-		ws := s.resolveWorkspace()
+		ws := s.resolveWorkspaceCtx(ctx)
 		mgr := s.getBoardMgr(bm, ws)
 		tasks, err := mgr.ListTasks(ws)
 		if err != nil {
@@ -74,7 +74,7 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 		if idOrKey == "" {
 			return nil, fmt.Errorf("task_id_or_key is required")
 		}
-		ws := s.resolveWorkspace()
+		ws := s.resolveWorkspaceCtx(ctx)
 		mgr := s.getBoardMgr(bm, ws)
 		task, err := mgr.GetTask(ws, idOrKey)
 		if err != nil {
@@ -112,6 +112,18 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 					"items":       map[string]interface{}{"type": "string"},
 					"description": "Optional tags/labels for categorization",
 				},
+				"branch": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional git branch associated with this task (e.g. feat/task-a)",
+				},
+				"assignee": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional worker or agent name assigned to this task (e.g. coder-a)",
+				},
+				"session_id": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional worker session ID linked to this task",
+				},
 			},
 			"required": []string{"title"},
 		},
@@ -120,7 +132,7 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 		if title == "" {
 			return nil, fmt.Errorf("title is required")
 		}
-		ws := s.resolveWorkspace()
+		ws := s.resolveWorkspaceCtx(ctx)
 		mgr := s.getBoardMgr(bm, ws)
 
 		status := getString(args, "status")
@@ -140,6 +152,9 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 			Status:        status,
 			Priority:      priority,
 			Labels:        labels,
+			Branch:        getString(args, "branch"),
+			Assignee:      getString(args, "assignee"),
+			SessionID:     getString(args, "session_id"),
 			WorkspacePath: ws,
 		}
 
@@ -179,6 +194,18 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 					"type":        "string",
 					"description": "Optional updated priority: low | medium | high | urgent",
 				},
+				"branch": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional git branch associated with this task",
+				},
+				"assignee": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional worker/agent name assigned to this task",
+				},
+				"session_id": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional worker session ID linked to this task",
+				},
 			},
 			"required": []string{"task_id_or_key"},
 		},
@@ -187,7 +214,7 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 		if idOrKey == "" {
 			return nil, fmt.Errorf("task_id_or_key is required")
 		}
-		ws := s.resolveWorkspace()
+		ws := s.resolveWorkspaceCtx(ctx)
 		mgr := s.getBoardMgr(bm, ws)
 
 		existing, err := mgr.GetTask(ws, idOrKey)
@@ -206,6 +233,15 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 		}
 		if newPriority := getString(args, "priority"); newPriority != "" {
 			existing.Priority = newPriority
+		}
+		if newBranch := getString(args, "branch"); newBranch != "" {
+			existing.Branch = newBranch
+		}
+		if newAssignee := getString(args, "assignee"); newAssignee != "" {
+			existing.Assignee = newAssignee
+		}
+		if newSessionID := getString(args, "session_id"); newSessionID != "" {
+			existing.SessionID = newSessionID
 		}
 
 		saved, err := mgr.SaveTask(ws, existing)
@@ -235,7 +271,7 @@ func (s *Server) RegisterBoardTools(bm *board.Manager) {
 		if idOrKey == "" {
 			return nil, fmt.Errorf("task_id_or_key is required")
 		}
-		ws := s.resolveWorkspace()
+		ws := s.resolveWorkspaceCtx(ctx)
 		mgr := s.getBoardMgr(bm, ws)
 		if err := mgr.DeleteTask(ws, idOrKey); err != nil {
 			return nil, err

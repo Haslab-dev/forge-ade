@@ -67,6 +67,7 @@ func (as *AgentState) SnapshotSubagentRecords(parentSessionID string) []Subagent
 			Model:           w.Model,
 			Activity:        activity,
 			WorkspacePath:   w.WorkspacePath,
+			Branch:          w.WorktreeBranch,
 			StartedAt:       w.CreatedAt,
 			UpdatedAt:       w.UpdatedAt,
 		})
@@ -288,6 +289,8 @@ func (as *AgentState) notifyParentWorkerSettled(workerSessionID string) {
 	if workerName == "" {
 		workerName = workerSess.Title
 	}
+	workerWs := workerSess.WorkspacePath
+	workerBranch := workerSess.WorktreeBranch
 	status := workerSess.Status
 	if status == "" {
 		status = "idle"
@@ -340,6 +343,9 @@ func (as *AgentState) notifyParentWorkerSettled(workerSessionID string) {
 	}
 	if !mb.Enqueue(notice) {
 		return
+	}
+	if workerBranch != "" && status != "failed" && status != "error" && status != "stopped" {
+		syncBoardTaskForWorker(workerWs, workerSessionID, workerName, workerBranch, "in_review", len(changedFiles))
 	}
 
 	// If parent is currently busy ("running"), leave the notice in WakeMailbox;

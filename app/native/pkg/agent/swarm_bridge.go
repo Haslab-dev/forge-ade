@@ -113,6 +113,7 @@ func (b *agentSwarmBridge) SpawnWorker(req forgemcp.SwarmSpawnRequest) (*forgemc
 		Task:            req.Task,
 		WorkspaceMode:   req.WorkspaceMode,
 		WorktreeBranch:  req.WorktreeBranch,
+		BaseBranch:      req.BaseBranch,
 		AutoStart:       true,
 	})
 	if err != nil {
@@ -152,6 +153,7 @@ func (b *agentSwarmBridge) ListWorkers(parentSessionID string) []forgemcp.SwarmW
 			AgentType:     s.AgentType,
 			Model:         s.Model,
 			WorkspacePath: s.WorkspacePath,
+			Branch:        s.WorktreeBranch,
 			Status:        s.Status,
 		})
 	}

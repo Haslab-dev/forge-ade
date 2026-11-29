@@ -178,3 +178,26 @@ func TestSpriteSheetAndZipImport(t *testing.T) {
 		t.Fatalf("expected 0 pets after remove, got %d", len(got))
 	}
 }
+
+func TestDizzyAndExhaustedStates(t *testing.T) {
+	tr := NewActivityTracker()
+	now := time.Now()
+	// 2 running sessions + 1 subagent -> Dizzy
+	tr.SetWorkload(false, false, true, true, 2, 1, 3)
+	snap := tr.Snapshot(now)
+	if !snap.Dizzy || snap.TotalLoad != 3 {
+		t.Fatalf("expected Dizzy with TotalLoad=3, got %+v", snap)
+	}
+	// 4+ load -> Exhausted as well
+	tr.SetWorkload(false, false, true, true, 3, 1, 4)
+	snap = tr.Snapshot(now)
+	if !snap.Dizzy || !snap.Exhausted {
+		t.Fatalf("expected Dizzy and Exhausted at load=4, got %+v", snap)
+	}
+	// GiveRest clears fatigue and suppresses Exhausted
+	tr.GiveRest(10 * time.Minute)
+	snap = tr.Snapshot(now)
+	if snap.Exhausted || snap.EnergyPct != 100 {
+		t.Fatalf("expected GiveRest to restore energy and clear Exhausted, got %+v", snap)
+	}
+}

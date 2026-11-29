@@ -218,11 +218,13 @@ func buildSpriteSheetPolicy(numRows int) *Policy {
 		{ID: "working", File: rowRef(2), Pool: "Event", Weight: 150, WorkKind: "Working", WorkWeight: 800},
 		{ID: "click-1", File: rowRef(3), Pool: "Click", Weight: 100},
 		{ID: "click-2", File: rowRef(4), Pool: "Click", Weight: 100},
+		{ID: "dizzy", File: rowRef(4), Pool: "Event", Weight: 40, WorkKind: "Dizzy", WorkWeight: 1200},
 		{ID: "high-five", File: rowRef(5), Pool: "Event", Weight: 250},
 		{ID: "peek", File: rowRef(6), Pool: "Event", Weight: 200},
 		{ID: "drag", File: rowRef(7), Pool: "Drag", Weight: 100},
+		{ID: "exhausted", File: rowRef(8), Pool: "Idle", Weight: 40, WorkKind: "Exhausted", WorkWeight: 1200},
 		{ID: "idle-sleep", File: rowRef(8), Pool: "Idle", Weight: 600, NightOnly: true},
-		{ID: "snack", File: rowRef(8), Pool: "Event", Weight: 150, Meal: "Any", MealBoost: 500},
+		{ID: "snack", File: rowRef(5), Pool: "Event", Weight: 150, Meal: "Any", MealBoost: 500},
 	}
 	byID := make(map[string]Rule, len(rules))
 	for _, r := range rules {

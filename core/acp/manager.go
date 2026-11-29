@@ -21,7 +21,7 @@ import (
 // defaultForgeMCPServers returns the built-in forge-mcp stdio server entry
 // for ACP session/new when the ForgeADE IPC daemon is active, exposing
 // forge_computer_*, forge_browser_*, forge_board_*, and forge_swarm_* tools.
-func defaultForgeMCPServers() []interface{} {
+func defaultForgeMCPServers(sessionID, cwd string) []interface{} {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return []interface{}{}
@@ -30,12 +30,22 @@ func defaultForgeMCPServers() []interface{} {
 	if _, err := os.Stat(portPath); err != nil {
 		return []interface{}{}
 	}
+	sessionArgs := func(prefix ...string) []string {
+		args := append([]string{}, prefix...)
+		if sessionID != "" {
+			args = append(args, "--session-id", sessionID)
+		}
+		if cwd != "" {
+			args = append(args, "--workspace", cwd)
+		}
+		return args
+	}
 	if mcpBin, err := exec.LookPath("forge-mcp"); err == nil && mcpBin != "" {
 		return []interface{}{
 			map[string]interface{}{
 				"name":    "forge-mcp",
 				"command": mcpBin,
-				"args":    []string{},
+				"args":    sessionArgs(),
 				"env":     []interface{}{},
 			},
 		}
@@ -48,7 +58,7 @@ func defaultForgeMCPServers() []interface{} {
 				map[string]interface{}{
 					"name":    "forge-mcp",
 					"command": siblingMCP,
-					"args":    []string{},
+					"args":    sessionArgs(),
 					"env":     []interface{}{},
 				},
 			}
@@ -58,7 +68,7 @@ func defaultForgeMCPServers() []interface{} {
 				map[string]interface{}{
 					"name":    "forge-mcp",
 					"command": exe,
-					"args":    []string{"--mcp"},
+					"args":    sessionArgs("--mcp"),
 					"env":     []interface{}{},
 				},
 			}
@@ -742,7 +752,7 @@ func (m *Manager) StartSession(opts SessionOpts) (*Session, error) {
 
 			newParams := SessionNewParams{
 				Cwd:        opts.Cwd,
-				McpServers: defaultForgeMCPServers(),
+				McpServers: defaultForgeMCPServers(sessionID, opts.Cwd),
 			}
 
 			var newResult SessionNewResult

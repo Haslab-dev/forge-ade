@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hasdev/forge-ade/core/board"
 	internalgit "github.com/hasdev/forge-ade/core/git"
 )
 
@@ -25,6 +26,7 @@ type WorkerSpec struct {
 	Task            string
 	WorkspaceMode   string // "shared", "worktree", or "" (auto by persona)
 	WorktreeBranch  string
+	BaseBranch      string
 	AutoStart       bool
 }
 
@@ -396,13 +398,14 @@ func (as *AgentState) SpawnWorker(spec WorkerSpec) (*WorkerRecord, error) {
 
 	branch := ""
 	if strings.EqualFold(wsMode, "worktree") && wsPath != "" && !strings.HasPrefix(wsPath, "ssh://") {
+		mainRepo := internalgit.ResolveMainRepoPath(wsPath)
 		branch = sanitizeWorktreeBranch(spec.WorktreeBranch)
 		if branch == "" {
 			branch = fmt.Sprintf("worker/%s-%d", sanitizeWorktreeBranch(name), time.Now().Unix()%10000)
 		}
-		wtDir := filepath.Join(filepath.Dir(wsPath), filepath.Base(wsPath)+"-"+strings.ReplaceAll(branch, "/", "-"))
+		wtDir := filepath.Join(filepath.Dir(mainRepo), filepath.Base(mainRepo)+"-"+strings.ReplaceAll(branch, "/", "-"))
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		err := internalgit.CreateWorktree(ctx, wsPath, wtDir, branch, true)
+		err := internalgit.CreateWorktreeFrom(ctx, mainRepo, wtDir, branch, spec.BaseBranch, true)
 		cancel()
 		if err != nil {
 			return nil, fmt.Errorf("create worker worktree: %w", err)
@@ -451,6 +454,7 @@ func (as *AgentState) SpawnWorker(spec WorkerSpec) (*WorkerRecord, error) {
 		AgentID:         agentID,
 		AgentType:       agentType,
 		WorkspacePath:   wsPath,
+		WorktreeBranch:  branch,
 		ParentSessionID: spec.ParentSessionID,
 		WorkerName:      name,
 		Messages:        []*ChatMessage{userMsg},
@@ -485,6 +489,9 @@ func (as *AgentState) SpawnWorker(spec WorkerSpec) (*WorkerRecord, error) {
 	as.SaveSessionToDisk(workerSess)
 	if parentSess != nil {
 		as.SaveSessionToDisk(parentSess)
+	}
+	if branch != "" {
+		syncBoardTaskForWorker(wsPath, id, name, branch, "in_progress", 0)
 	}
 	if spec.AutoStart {
 		as.TriggerTurnForSession(id, workerPrompt)
@@ -649,4 +656,76 @@ func (as *AgentState) WorkersForParent(parentSessionID string) []*AgentSession {
 		}
 	}
 	return out
+}
+
+// CleanupWorkerWorktree removes the isolated git worktree belonging to
+// workerSessionID if it is a linked worktree distinct from the main repo.
+func (as *AgentState) CleanupWorkerWorktree(workerSessionID string, force bool) error {
+	if as == nil || workerSessionID == "" {
+		return nil
+	}
+	as.mu.Lock()
+	var wsPath string
+	for _, s := range as.Sessions {
+		if s != nil && s.ID == workerSessionID {
+			wsPath = s.WorkspacePath
+			break
+		}
+	}
+	as.mu.Unlock()
+
+	if wsPath == "" || strings.HasPrefix(wsPath, "ssh://") {
+		return nil
+	}
+	mainRepo := internalgit.ResolveMainRepoPath(wsPath)
+	if mainRepo == "" || mainRepo == wsPath {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return internalgit.RemoveWorktree(ctx, mainRepo, wsPath, force)
+}
+
+// syncBoardTaskForWorker keeps .forge/board_tasks.json in sync with worktree
+// worker lifecycle transitions (todo -> in_progress on spawn, in_progress ->
+// in_review on completion) by matching Branch, SessionID, or title mention.
+func syncBoardTaskForWorker(wsPath, workerSessionID, workerName, branch, nextStatus string, filesTouched int) {
+	if wsPath == "" || (branch == "" && workerSessionID == "") {
+		return
+	}
+	mgr := board.NewManager(wsPath)
+	tasks, err := mgr.ListTasks(wsPath)
+	if err != nil || len(tasks) == 0 {
+		return
+	}
+	lowBranch := strings.ToLower(strings.TrimSpace(branch))
+	for _, t := range tasks {
+		matched := (workerSessionID != "" && t.SessionID == workerSessionID) ||
+			(lowBranch != "" && strings.EqualFold(strings.TrimSpace(t.Branch), lowBranch)) ||
+			(lowBranch != "" && t.Branch == "" && t.SessionID == "" && t.Status == "todo" &&
+				(strings.Contains(strings.ToLower(t.Title), lowBranch) || strings.Contains(strings.ToLower(t.Description), lowBranch)))
+		if !matched {
+			continue
+		}
+		if nextStatus == "in_progress" && t.Status != "todo" && t.Status != "in_progress" {
+			continue
+		}
+		if nextStatus == "in_review" && t.Status != "todo" && t.Status != "in_progress" {
+			continue
+		}
+		t.Status = nextStatus
+		if workerSessionID != "" {
+			t.SessionID = workerSessionID
+		}
+		if workerName != "" {
+			t.Assignee = workerName
+		}
+		if branch != "" && t.Branch == "" {
+			t.Branch = branch
+		}
+		if filesTouched > 0 {
+			t.FilesTouched = filesTouched
+		}
+		_, _ = mgr.SaveTask(wsPath, t)
+	}
 }

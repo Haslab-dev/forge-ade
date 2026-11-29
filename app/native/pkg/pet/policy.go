@@ -35,9 +35,11 @@ type Rule struct {
 // Context is what clip weights depend on besides the rules: local time and
 // what the user is currently doing in ForgeADE.
 type Context struct {
-	Now     time.Time
-	Coding  bool
-	Working bool
+	Now       time.Time
+	Coding    bool
+	Working   bool
+	Dizzy     bool
+	Exhausted bool
 }
 
 // Policy chooses a pet's clips by pool and weight.
@@ -115,7 +117,7 @@ func (p *Policy) Weight(r Rule, c Context) float64 {
 		t = time.Now()
 	}
 	season := Season(t)
-	if r.Pool == "Disabled" || (r.NightOnly && t.Hour() >= 8 && t.Hour() < 23) ||
+	if r.Pool == "Disabled" || (r.NightOnly && !c.Exhausted && t.Hour() >= 8 && t.Hour() < 23) ||
 		(r.SeasonOnly != "" && r.SeasonOnly != season) {
 		return 0
 	}
@@ -141,6 +143,22 @@ func (p *Policy) Weight(r Rule, c Context) float64 {
 		if c.Working {
 			w += r.WorkWeight
 		}
+	case "Dizzy":
+		if c.Dizzy {
+			w += r.WorkWeight
+		}
+	case "Exhausted":
+		if c.Exhausted {
+			w += r.WorkWeight
+		}
+	}
+	// Built-in fallback boosts for existing nsgo-pet packs (e.g. nsgo-chan)
+	// that use bonk/sulk/hmph/idle-sleep IDs.
+	if c.Dizzy && (r.ID == "bonk" || r.ID == "dizzy") {
+		w += 1200
+	}
+	if c.Exhausted && (r.ID == "sulk" || r.ID == "hmph" || r.ID == "idle-sleep" || r.ID == "exhausted") {
+		w += 1000
 	}
 	return math.Max(0, w)
 }

@@ -665,6 +665,7 @@ func (e *Engine) StartMCPDaemon(workspaceDir string, winFn func() unsafe.Pointer
 	bm := board.NewManager(workspaceDir)
 	srv.RegisterBoardTools(bm)
 	srv.RegisterWorkspaceTools(bm)
+	srv.RegisterGitTools(e.GitEngine)
 	if daemon, err := forgemcp.StartIPCDaemon(srv, 0); err == nil {
 		e.IPCDaemon = daemon
 	} else {

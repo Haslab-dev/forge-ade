@@ -717,29 +717,29 @@ func (a *AppUI) renderUserMessageBubble(c *ui.Context, tc theme.ThemeColors, ses
 			hdr := ui.Row(c.Key("ho-hdr-"+expandKey)).Height(36).Padding(0, 12).Gap(7).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			hdr.Children(func() {
-				ui.Icon(c, icons.TablerGitFork).Width(13).Height(13).TextColor(tc.Accent)
-				ui.Text(c, titlePrefix).FontSize(12).TextColor(tc.TextMuted).SingleLine()
+				ui.Icon(c, icons.TablerGitFork).Width(13).Height(13).TextColor(tc.Accent).Shrink(0)
+				ui.Text(c, titlePrefix).FontSize(12).TextColor(tc.TextMuted).Shrink(0).SingleLine()
 				if detailLabel != "" {
 					ui.Text(c, detailLabel).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).MinWidth(0).SingleLine()
 				} else {
 					ui.Box(c).Grow(1)
 				}
 				if fileCount > 0 {
-					ui.Row(c).Height(18).Radius(4).Padding(0, 6).AlignItems(ui.Center).
+					ui.Row(c).Height(18).Radius(4).Padding(0, 6).Shrink(0).AlignItems(ui.Center).
 						Background(tc.ToolbarControl).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d files", fileCount)).FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
+						ui.Text(c, fmt.Sprintf("%d files", fileCount)).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
 					})
 				} else {
-					ui.Row(c).Height(18).Radius(4).Padding(0, 6).AlignItems(ui.Center).
+					ui.Row(c).Height(18).Radius(4).Padding(0, 6).Shrink(0).AlignItems(ui.Center).
 						Background(tc.ToolbarControl).Children(func() {
-						ui.Text(c, "Context loaded").FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
+						ui.Text(c, "Context loaded").FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
 					})
 				}
 				chev := icons.TablerChevronRight
 				if expanded {
 					chev = icons.TablerChevronDown
 				}
-				ui.Icon(c, chev).Width(12).Height(12).TextColor(tc.IconMuted)
+				ui.Icon(c, chev).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 			})
 			if hdr.Hovered() {
 				hdr.Background(tc.SurfaceRaised)
@@ -769,7 +769,11 @@ func (a *AppUI) renderUserMessageBubble(c *ui.Context, tc theme.ThemeColors, ses
 			MaxWidth(maxWidth)
 		bubble.Children(func() {
 			const maxUserPromptBytes = 16 * 1024
+			atts := userMessageAttachments(m.Text)
 			displayPrompt := m.Text
+			if len(atts) > 0 {
+				displayPrompt = stripUserMessageAttachments(displayPrompt)
+			}
 			truncatedPrompt := false
 			expandKey := fmt.Sprintf("fulluser-%s-%d", sessionID, m.ID)
 			if len(displayPrompt) > maxUserPromptBytes && (a.ToolGroupExpanded == nil || !a.ToolGroupExpanded[expandKey]) {
@@ -780,7 +784,9 @@ func (a *AppUI) renderUserMessageBubble(c *ui.Context, tc theme.ThemeColors, ses
 				displayPrompt = displayPrompt[:end] + "\n…"
 				truncatedPrompt = true
 			}
-			ui.Text(c, displayPrompt).Selectable().FontSize(13).LineHeight(1.45).TextColor(tc.MessageForeground)
+			if displayPrompt != "" {
+				ui.Text(c, displayPrompt).Selectable().FontSize(13).LineHeight(1.45).TextColor(tc.MessageForeground)
+			}
 			if truncatedPrompt {
 				moreBtn := ui.Row(c.Key("btn-"+expandKey)).Padding(4, 0, 0, 0).Cursor(ui.CursorPointer)
 				moreBtn.Children(func() {
@@ -793,17 +799,21 @@ func (a *AppUI) renderUserMessageBubble(c *ui.Context, tc theme.ThemeColors, ses
 					a.ToolGroupExpanded[expandKey] = true
 				}
 			}
-			atts := userMessageAttachments(m.Text)
 			if len(atts) > 0 {
-				chipRow := ui.Row(c).Gap(5).Wrap().Padding(6, 0, 0, 0)
+				topPad := float32(6)
+				if displayPrompt == "" {
+					topPad = 0
+				}
+				chipRow := ui.Row(c).Gap(5).Wrap().Padding(topPad, 0, 0, 0)
 				chipRow.Children(func() {
 					for _, att := range atts {
 						att := att
-						chip := ui.Row(c.Key("uatt-"+att)).Height(24).Radius(6).Padding(0, 8).Gap(5).AlignItems(ui.Center).
+						chip := ui.Row(c.Key("uatt-"+att)).Height(24).Radius(6).Padding(0, 8).Gap(5).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).
 							Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
 						chip.Children(func() {
 							icons.RenderFileIcon(c, att, 12, tc.Accent)
-							ui.Text(c, filepath.Base(att)).FontSize(11).FontWeight(500)
+							ui.Text(c, filepath.Base(att)).FontSize(11).FontWeight(500).TextColor(tc.MessageForeground).SingleLine()
 						})
 						if chip.Clicked() {
 							a.openSidePreviewFile(c, att)
@@ -1001,6 +1011,8 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 							a.renderUserMessageBubble(c, tc, sessionID, m, 620)
 							renderUserPromptCopyRow(c, tc, "ucopy-"+fmt.Sprint(m.ID), m)
 						})
+					} else if strings.HasPrefix(strings.TrimSpace(m.Text), "> **Started worker**") && len(m.Tools) == 0 {
+						a.renderWorktreeWorkerStartedCard(c, tc, sessionID, rightInset, listLeftInset, m)
 					} else {
 						// Agent message: response card with work traces -> markdown ->
 						// changes card, followed by bottom-left action icons + timestamp.
@@ -2095,6 +2107,124 @@ func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionI
 		}
 		a.invalidateUI()
 	}
+}
+
+// renderWorktreeWorkerStartedCard renders a rich inline card for hybrid
+// worktree workers spawned by the coordinator (replacing the plain blockquote).
+func (a *AppUI) renderWorktreeWorkerStartedCard(c *ui.Context, tc theme.ThemeColors, sessionID string, rightInset, listLeftInset float32, m *agent.ChatMessage) {
+	raw := strings.TrimSpace(m.Text)
+	workerName := "worker"
+	agentLabel := ""
+	if start := strings.Index(raw, "`"); start >= 0 {
+		rest := raw[start+1:]
+		if end := strings.Index(rest, "`"); end > 0 {
+			workerName = strings.TrimSpace(rest[:end])
+			after := strings.TrimSpace(rest[end+1:])
+			if strings.HasPrefix(after, "(") && strings.HasSuffix(after, ")") {
+				agentLabel = strings.TrimSpace(after[1 : len(after)-1])
+			}
+		}
+	}
+
+	var matched *agent.AgentSession
+	if a.Agent != nil {
+		for _, w := range a.Agent.WorkersForParent(sessionID) {
+			if w != nil && (strings.EqualFold(w.WorkerName, workerName) || strings.EqualFold(w.Title, workerName)) {
+				matched = w
+				break
+			}
+		}
+	}
+
+	faceStatus := "done"
+	verb := "Worker completed"
+	branchLbl := ""
+	agentHint := agentLabel
+	isRunning := false
+	isFailed := false
+	needsApproval := false
+	if matched != nil {
+		if matched.AgentID != "" || matched.Model != "" {
+			agentHint = matched.AgentID + " " + matched.Model
+		}
+		branchLbl = strings.TrimSpace(matched.WorktreeBranch)
+		if branchLbl == "" && matched.WorkspacePath != "" {
+			if ps := a.Agent.FindSession(sessionID); ps != nil && ps.WorkspacePath != "" && matched.WorkspacePath != ps.WorkspacePath {
+				branchLbl = filepath.Base(matched.WorkspacePath)
+			}
+		}
+		needsApproval = a.sessionNeedsApproval(matched)
+		isRunning = matched.Status == "running" || matched.Status == "working"
+		isFailed = matched.Status == "failed" || matched.Status == "error"
+		if needsApproval || isRunning {
+			faceStatus = "running"
+			verb = "Started worker"
+		} else if isFailed {
+			faceStatus = "failed"
+			verb = "Worker failed"
+		} else if matched.Status == "idle" || matched.Status == "stopped" {
+			faceStatus = "idle"
+		}
+	} else {
+		faceStatus = "idle"
+		verb = "Started worker"
+	}
+
+	borderCol := tc.Border
+	if isRunning {
+		borderCol = tc.Accent.Alpha(0.42)
+	}
+
+	ui.Column(c.Key("wt-card-wrap-"+fmt.Sprint(m.ID))).Padding(4, rightInset, 6, listLeftInset).Children(func() {
+		card := ui.Row(c.Key("wt-card-"+fmt.Sprint(m.ID))).FillWidth().Radius(10).Padding(10, 12).Gap(10).
+			Background(tc.Surface).BorderWidth(1).BorderColor(borderCol).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		card.Children(func() {
+			renderSubagentAvatar(c, tc, workerName, faceStatus, agentHint, 34)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, verb).FontSize(12).TextColor(tc.TextMuted).SingleLine()
+					ui.Text(c, workerName).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+					if matched != nil {
+						ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.IconMuted)
+					}
+				})
+				if branchLbl != "" || agentLabel != "" {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						if branchLbl != "" {
+							ui.Row(c).Height(18).Radius(5).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+								Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.28)).
+								Children(func() {
+									ui.Icon(c, icons.TablerGitBranch).Width(10).Height(10).TextColor(tc.Accent)
+									ui.Text(c, branchLbl).FontSize(10.5).FontWeight(500).TextColor(tc.Accent).SingleLine()
+								})
+						}
+						if agentLabel != "" {
+							ui.Text(c, agentLabel).FontSize(11).TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine()
+						}
+					})
+				}
+			})
+			if needsApproval {
+				ui.Text(c, "Needs you").FontSize(11).FontWeight(600).TextColor(tc.Warning).SingleLine()
+			} else if isRunning {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					ui.Spinner(c).Size(10, 10).Label("")
+					ui.Text(c, "Working").FontSize(11).FontWeight(500).TextColor(shimmerTextColor(tc)).SingleLine()
+				})
+			} else if isFailed {
+				ui.Text(c, "Failed").FontSize(11).FontWeight(600).TextColor(tc.Error).SingleLine()
+			} else {
+				ui.Text(c, "Done").FontSize(11).FontWeight(500).TextColor(tc.Success).SingleLine()
+			}
+			ui.Icon(c, icons.TablerChevronRight).Width(12).Height(12).TextColor(tc.IconMuted)
+		})
+		if card.Hovered() {
+			card.Background(tc.SurfaceRaised)
+		}
+		if card.Clicked() && matched != nil {
+			a.openSessionInSplit(matched.ID)
+		}
+	})
 }
 
 // subagentFaceState maps an engine subagent state onto a face status.
@@ -4679,6 +4809,62 @@ func userMessageAttachments(text string) []string {
 		}
 	}
 	return atts
+}
+
+// stripUserMessageAttachments removes the leading/inline "Attached files:\n@..."
+// block from a user message so the chat bubble renders only the prompt text
+// alongside the dedicated file/image chips.
+func stripUserMessageAttachments(text string) string {
+	idx := strings.Index(text, "Attached files:")
+	if idx < 0 {
+		return text
+	}
+	lineStart := strings.LastIndexByte(text[:idx], '\n')
+	if lineStart >= 0 {
+		idx = lineStart + 1
+	} else {
+		idx = 0
+	}
+	before := strings.TrimRight(text[:idx], "\r\n")
+	rest := text[idx:]
+	inBlock := false
+	for len(rest) > 0 {
+		var line string
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			line = rest[:nl]
+			rest = rest[nl+1:]
+		} else {
+			line = rest
+			rest = ""
+		}
+		trimmed := strings.TrimSpace(line)
+		if !inBlock {
+			if strings.HasPrefix(trimmed, "Attached files:") {
+				inBlock = true
+			}
+			continue
+		}
+		if trimmed == "" {
+			break
+		}
+		if !strings.HasPrefix(trimmed, "@") {
+			// Non-@ line ends the attachment block; keep it in `rest`.
+			if rest != "" {
+				rest = line + "\n" + rest
+			} else {
+				rest = line
+			}
+			break
+		}
+	}
+	after := strings.TrimLeft(rest, "\r\n")
+	if before != "" && after != "" {
+		return before + "\n\n" + after
+	}
+	if before != "" {
+		return before
+	}
+	return after
 }
 
 // extractDiffFromToolOutput extracts a unified diff from either raw unified

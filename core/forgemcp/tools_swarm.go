@@ -36,6 +36,7 @@ type SwarmSpawnRequest struct {
 	Model           string `json:"model,omitempty"`
 	WorkspaceMode   string `json:"workspaceMode,omitempty"` // "shared", "worktree", or "" (auto by persona)
 	WorktreeBranch  string `json:"worktreeBranch,omitempty"`
+	BaseBranch      string `json:"baseBranch,omitempty"`
 	SystemPrompt    string `json:"systemPrompt,omitempty"`
 	Limitations     string `json:"limitations,omitempty"`
 }
@@ -119,6 +120,7 @@ func (s *Server) RegisterSwarmTools(bridge SwarmBridge) {
 				"model":             map[string]interface{}{"type": "string", "description": "Optional model override"},
 				"workspace_mode":    map[string]interface{}{"type": "string", "description": "shared or worktree (omit for auto: shared for research/plan/review, worktree for coding)", "enum": []string{"shared", "worktree"}},
 				"worktree_branch":   map[string]interface{}{"type": "string", "description": "Optional branch name when workspace_mode is worktree"},
+				"base_branch":       map[string]interface{}{"type": "string", "description": "Optional base branch/ref to branch from when workspace_mode is worktree"},
 				"parent_session_id": map[string]interface{}{"type": "string", "description": "Optional coordinator session ID (defaults to active session)"},
 				"system_prompt":     map[string]interface{}{"type": "string", "description": "Optional extra persona instructions"},
 				"limitations":       map[string]interface{}{"type": "string", "description": "Optional guardrails/limitations for the worker"},
@@ -126,8 +128,12 @@ func (s *Server) RegisterSwarmTools(bridge SwarmBridge) {
 			"required": []string{"name", "task"},
 		},
 	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
+		parentID := stringArg(args, "parent_session_id")
+		if parentID == "" {
+			parentID = SessionIDFromContext(ctx)
+		}
 		req := SwarmSpawnRequest{
-			ParentSessionID: stringArg(args, "parent_session_id"),
+			ParentSessionID: parentID,
 			Name:            stringArg(args, "name"),
 			Task:            stringArg(args, "task"),
 			Persona:         stringArg(args, "persona"),
@@ -135,6 +141,7 @@ func (s *Server) RegisterSwarmTools(bridge SwarmBridge) {
 			Model:           stringArg(args, "model"),
 			WorkspaceMode:   stringArg(args, "workspace_mode"),
 			WorktreeBranch:  stringArg(args, "worktree_branch"),
+			BaseBranch:      stringArg(args, "base_branch"),
 			SystemPrompt:    stringArg(args, "system_prompt"),
 			Limitations:     stringArg(args, "limitations"),
 		}
@@ -155,7 +162,11 @@ func (s *Server) RegisterSwarmTools(bridge SwarmBridge) {
 			},
 		},
 	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
-		workers := bridge.ListWorkers(stringArg(args, "parent_session_id"))
+		pid := stringArg(args, "parent_session_id")
+		if pid == "" {
+			pid = SessionIDFromContext(ctx)
+		}
+		workers := bridge.ListWorkers(pid)
 		return jsonTextResult(map[string]interface{}{"workers": workers})
 	})
 
@@ -215,8 +226,12 @@ func (s *Server) RegisterSwarmTools(bridge SwarmBridge) {
 	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
 		bg, _ := args["background"].(bool)
 		wt, _ := args["create_worktree"].(bool)
+		srcID := stringArg(args, "source_session_id")
+		if srcID == "" {
+			srcID = SessionIDFromContext(ctx)
+		}
 		req := SwarmHandoffRequest{
-			SourceSessionID: stringArg(args, "source_session_id"),
+			SourceSessionID: srcID,
 			TargetAgentID:   stringArg(args, "target_agent_id"),
 			TargetModel:     stringArg(args, "target_model"),
 			Goal:            stringArg(args, "goal"),
