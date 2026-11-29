@@ -1093,11 +1093,7 @@ func (e *iabEngine) Scroll(ctx context.Context, direction string, amount int) (m
 	if amount <= 0 {
 		amount = 5
 	}
-	delta := amount * 100
-	if direction == "up" {
-		delta = -delta
-	}
-	if _, err := e.evalString(ctx, "window.scrollBy(0, "+strconv.Itoa(delta)+"); 'ok'"); err != nil {
+	if _, err := e.evalString(ctx, fmt.Sprintf(scrollPageScript, direction, amount)); err != nil {
 		return nil, fmt.Errorf("scroll: %w", err)
 	}
 	time.Sleep(300 * time.Millisecond)

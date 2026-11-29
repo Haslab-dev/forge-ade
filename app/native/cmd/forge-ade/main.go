@@ -24,7 +24,7 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "--mcp" {
+	if len(os.Args) > 1 && (os.Args[1] == "--mcp" || os.Args[1] == "mcp") {
 		forgemcp.RunCLI()
 		return
 	}

@@ -18,6 +18,7 @@ type AgentMCPInstallStatus struct {
 	ConfigPath string `json:"configPath"` // resolved target configuration file path
 	Found      bool   `json:"found"`      // whether CLI binary or config directory is found
 	Installed  bool   `json:"installed"`  // whether Forge MCP is configured in this agent
+	IsACP      bool   `json:"isAcp"`      // whether this agent integrates via ACP in ForgeADE
 	ServerName string `json:"serverName"` // "forge"
 }
 
@@ -35,6 +36,7 @@ type agentSpec struct {
 	name       string
 	executable string
 	kind       string // "mcpServers" | "opencode" | "codex" | "claude"
+	isACP      bool
 	resolve    func(home string) (configPath string, found bool)
 }
 
@@ -58,6 +60,7 @@ func getAgentSpecs() []agentSpec {
 			name:       "Claude Code",
 			executable: "claude",
 			kind:       "claude",
+			isACP:      true,
 			resolve: func(home string) (string, bool) {
 				p1 := filepath.Join(home, ".claude.json")
 				p2 := filepath.Join(home, ".claude", "mcp.json")
@@ -81,6 +84,7 @@ func getAgentSpecs() []agentSpec {
 			name:       "Google Antigravity",
 			executable: "agy",
 			kind:       "mcpServers",
+			isACP:      true,
 			resolve: func(home string) (string, bool) {
 				candidates := []string{
 					filepath.Join(home, ".gemini", "antigravity-cli", "mcp_config.json"),
@@ -112,6 +116,7 @@ func getAgentSpecs() []agentSpec {
 			name:       "OpenCode",
 			executable: "opencode",
 			kind:       "opencode",
+			isACP:      true,
 			resolve: func(home string) (string, bool) {
 				configDir := os.Getenv("XDG_CONFIG_HOME")
 				if configDir == "" {
@@ -142,6 +147,7 @@ func getAgentSpecs() []agentSpec {
 			name:       "OpenAI Codex",
 			executable: "codex",
 			kind:       "codex",
+			isACP:      true,
 			resolve: func(home string) (string, bool) {
 				p := filepath.Join(home, ".codex", "config.toml")
 				cDir := filepath.Join(home, ".codex")
@@ -160,6 +166,7 @@ func getAgentSpecs() []agentSpec {
 			name:       "Oh My Pi (OMP)",
 			executable: "omp",
 			kind:       "mcpServers",
+			isACP:      true,
 			resolve: func(home string) (string, bool) {
 				p1 := filepath.Join(home, ".omp", "agent", "mcp.json")
 				p2 := filepath.Join(home, ".omp", "mcp.json")
@@ -181,6 +188,7 @@ func getAgentSpecs() []agentSpec {
 			name:       "Pi",
 			executable: "pi",
 			kind:       "mcpServers",
+			isACP:      true,
 			resolve: func(home string) (string, bool) {
 				p := filepath.Join(home, ".pi", "agent", "mcp.json")
 				hasExec := isExecutableOnPath("pi") || isExecutableOnPath("pi-acp")
@@ -232,6 +240,7 @@ func getAgentSpecs() []agentSpec {
 			name:       "Gemini CLI",
 			executable: "gemini",
 			kind:       "mcpServers",
+			isACP:      true,
 			resolve: func(home string) (string, bool) {
 				p := filepath.Join(home, ".gemini", "settings.json")
 				hasExec := isExecutableOnPath("gemini")
@@ -249,6 +258,7 @@ func getAgentSpecs() []agentSpec {
 			name:       "Command Code",
 			executable: "cmd",
 			kind:       "mcpServers",
+			isACP:      true,
 			resolve: func(home string) (string, bool) {
 				p := filepath.Join(home, ".commandcode", "mcp.json")
 				hasExec := isExecutableOnPath("cmd")
@@ -314,6 +324,7 @@ func GetAgentMCPInstallStatuses() []AgentMCPInstallStatus {
 			ConfigPath: cfgPath,
 			Found:      found,
 			Installed:  installed,
+			IsACP:      s.isACP,
 			ServerName: "forge",
 		})
 	}
@@ -436,6 +447,24 @@ func InstallForgeMCPToAllAgents() ([]AgentMCPInstallResult, error) {
 
 	for _, st := range statuses {
 		if st.Found && !st.Installed {
+			res, _ := InstallForgeMCPToAgent(st.AgentID)
+			if res != nil {
+				results = append(results, *res)
+			}
+		}
+	}
+	return results, nil
+}
+
+// SyncForgeMCPToAllAgents installs or refreshes Forge MCP configuration across
+// every detected external and ACP agent so command paths and tool wiring stay
+// up to date.
+func SyncForgeMCPToAllAgents() ([]AgentMCPInstallResult, error) {
+	statuses := GetAgentMCPInstallStatuses()
+	var results []AgentMCPInstallResult
+
+	for _, st := range statuses {
+		if st.Found {
 			res, _ := InstallForgeMCPToAgent(st.AgentID)
 			if res != nil {
 				results = append(results, *res)

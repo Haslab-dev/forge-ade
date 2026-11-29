@@ -55,3 +55,6 @@ func (e *iabEngine) Status() map[string]any {
 	return map[string]any{"running": false, "engine": "unavailable"}
 }
 func (e *iabEngine) Close() {}
+func (e *iabEngine) evalString(ctx context.Context, code string) (string, error) {
+	return "", fmt.Errorf("the in-app browser requires macOS")
+}

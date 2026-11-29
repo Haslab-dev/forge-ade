@@ -1,9 +1,10 @@
 package ui
 
-// browser_viewer.go ports the right-drawer BrowserViewer tab: a native
-// WKWebView-backed browser pane with URL bar, back/forward/reload and zoom —
-// BrowserViewer.tsx parity, using MyGo's ui.WebView widget. Also hosts the
-// Child Agents (subagent) pane reading agent.Manager.GetSubagents.
+// browser_viewer.go provides the dual-mode Browser Automation & Viewer UI:
+//   - Docked in the right drawer (RightTabBrowser) by default for side-by-side testing
+//   - Popped out into a dedicated mygo.Window for full-size desktop/responsive testing
+// Both views share the same toolbar, viewport presets, diagnostics panel,
+// element picker, and live BrowserUse event synchronization.
 
 import (
 	"context"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,11 +23,94 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/browseruse"
 )
 
-// openBrowserTab creates the native web view (singleton, as the webview's
-// browser tab) and activates the Browser drawer tab.
+type browserDiagItem struct {
+	Kind   string `json:"kind"`
+	Detail string `json:"detail"`
+}
+
+// normalizeBrowserAddress normalizes user-entered URLs including local dev servers
+// (localhost:3000, 127.0.0.1:5173, bare domains, or search queries).
+func normalizeBrowserAddress(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") || strings.HasPrefix(raw, "about:") || strings.HasPrefix(raw, "data:") || strings.HasPrefix(raw, "file:") {
+		return raw
+	}
+	if strings.HasPrefix(raw, "localhost") || strings.HasPrefix(raw, "127.0.0.1") || strings.HasPrefix(raw, "[::1]") || strings.HasPrefix(raw, "0.0.0.0") {
+		return "http://" + raw
+	}
+	if i := strings.Index(raw, ":"); i > 0 && !strings.Contains(raw[:i], "/") {
+		if _, err := strconv.Atoi(strings.TrimSuffix(raw[i+1:], "/")); err == nil {
+			return "http://" + raw
+		}
+	}
+	if strings.Contains(raw, " ") || !strings.Contains(raw, ".") {
+		return "https://duckduckgo.com/?q=" + strings.ReplaceAll(raw, " ", "+")
+	}
+	return "https://" + raw
+}
+
+func (a *AppUI) isBrowserPopoutActive() bool {
+	return a != nil && a.BrowserPopoutWin != nil && !a.BrowserPopoutWin.IsDestroyed()
+}
+
+func (a *AppUI) activeBrowserWebView() *mygo.WebView {
+	if a.isBrowserPopoutActive() && a.BrowserPopoutWebView != nil && !a.BrowserPopoutWebView.IsDestroyed() {
+		return a.BrowserPopoutWebView
+	}
+	if a.BrowserWebView != nil && !a.BrowserWebView.IsDestroyed() {
+		return a.BrowserWebView
+	}
+	return nil
+}
+
+// handleBrowserEvent syncs Engine.BrowserUse automation events to the live UI
+// viewer (either popped-out window or right drawer when BrowserAutoFollow is enabled).
+func (a *AppUI) handleBrowserEvent(event string, data map[string]any) {
+	if a == nil || event != "browser:status" || data == nil {
+		return
+	}
+	state, _ := data["state"].(string)
+	url, _ := data["url"].(string)
+	a.runOnUI(func() {
+		a.BrowserStatusState = state
+		a.BrowserAgentActive = state == "running" || state == "navigated"
+		if url != "" && !strings.HasPrefix(url, "data:") {
+			a.BrowserURLCurrent = url
+			a.BrowserURLInput = url
+			if a.BrowserAutoFollow {
+				if a.isBrowserPopoutActive() {
+					if a.BrowserPopoutWebView != nil && !a.BrowserPopoutWebView.IsDestroyed() && a.BrowserPopoutWebView.Page().URL() != url {
+						_ = a.BrowserPopoutWebView.Page().LoadURL(url)
+					}
+				} else if a.Window != nil {
+					a.pickDrawerPaneSingleton(RightTabBrowser, "Browser")
+					a.openBrowserTab(url)
+				}
+			}
+		}
+		if a.BrowserPopoutWin != nil && !a.BrowserPopoutWin.IsDestroyed() {
+			a.BrowserPopoutWin.Invalidate()
+		}
+		a.invalidateUI()
+	})
+}
+
+// openBrowserTab creates the native web view (singleton) and activates the Browser drawer tab.
 func (a *AppUI) openBrowserTab(startURL string) {
+	if a.isBrowserPopoutActive() {
+		if startURL != "" {
+			a.navigateWebView(a.BrowserPopoutWebView, startURL)
+		}
+		a.BrowserPopoutWin.Show()
+		a.BrowserPopoutWin.Focus()
+		return
+	}
 	if a.BrowserWebView != nil && !a.BrowserWebView.IsDestroyed() {
 		a.RightDrawerTab = RightTabBrowser
 		a.ShowRightDrawer = true
@@ -40,14 +125,19 @@ func (a *AppUI) openBrowserTab(startURL string) {
 		}
 		return
 	}
-	wv, err := a.Window.NewWebView(mygo.WebViewOptions{URL: startURL})
+	target := normalizeBrowserAddress(startURL)
+	wv, err := a.Window.NewWebView(mygo.WebViewOptions{URL: target})
 	if err != nil {
 		return
 	}
 	a.BrowserWebView = wv
-	a.BrowserURLCurrent = startURL
-	a.BrowserURLInput = startURL
-	a.BrowserZoom = 1.0
+	if target != "" {
+		a.BrowserURLCurrent = target
+		a.BrowserURLInput = target
+	}
+	if a.BrowserZoom <= 0 {
+		a.BrowserZoom = 1.0
+	}
 	a.RightDrawerTab = RightTabBrowser
 	a.ShowRightDrawer = true
 	if a.Window != nil {
@@ -55,7 +145,7 @@ func (a *AppUI) openBrowserTab(startURL string) {
 	}
 }
 
-// closeBrowserTab destroys the web view and leaves the tab.
+// closeBrowserTab destroys the docked web view and leaves the tab.
 func (a *AppUI) closeBrowserTab() {
 	if a.BrowserWebView != nil && !a.BrowserWebView.IsDestroyed() {
 		a.BrowserWebView.Destroy()
@@ -69,51 +159,358 @@ func (a *AppUI) closeBrowserTab() {
 	}
 }
 
-// navigateBrowser loads a URL, defaulting the scheme like a browser bar does.
-func (a *AppUI) navigateBrowser(raw string) {
-	if a.BrowserWebView == nil || a.BrowserWebView.IsDestroyed() {
+// openBrowserPopout detaches/opens the browser viewer into a dedicated testing window.
+func (a *AppUI) openBrowserPopout(startURL string) {
+	target := normalizeBrowserAddress(startURL)
+	if target == "" {
+		target = normalizeBrowserAddress(a.BrowserURLCurrent)
+	}
+	if target == "" {
+		target = normalizeBrowserAddress(a.BrowserURLInput)
+	}
+
+	if a.isBrowserPopoutActive() {
+		if target != "" && a.BrowserPopoutWebView != nil && !a.BrowserPopoutWebView.IsDestroyed() {
+			a.navigateWebView(a.BrowserPopoutWebView, target)
+		}
+		a.BrowserPopoutWin.Show()
+		a.BrowserPopoutWin.Focus()
 		return
 	}
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+
+	if !mygo.WebViewAvailable() {
+		a.queueToast(ui.Toast{Title: "WebView Unavailable", Description: "Native WebView is not available on this runtime.", Type: "error"})
 		return
 	}
-	if !strings.Contains(raw, "://") && !strings.HasPrefix(raw, "about:") {
-		if strings.Contains(raw, " ") || !strings.Contains(raw, ".") {
-			raw = "https://duckduckgo.com/?q=" + strings.ReplaceAll(raw, " ", "+")
-		} else {
-			raw = "https://" + raw
+
+	w, h := 1280, 820
+	if a.BrowserViewportMode == "mobile" {
+		w, h = 430, 880
+	}
+
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:     "ForgeADE Browser Automation",
+		Width:     w,
+		Height:    h,
+		MinWidth:  380,
+		MinHeight: 480,
+		Content:   ui.View(a.renderBrowserPopoutWindow),
+	})
+
+	wv, err := win.NewWebView(mygo.WebViewOptions{URL: target})
+	if err != nil {
+		win.Close()
+		a.queueToast(ui.Toast{Title: "Pop-out Failed", Description: err.Error(), Type: "error"})
+		return
+	}
+
+	// Tear down the docked webview so only one live webview owns the drawer slot.
+	if a.BrowserWebView != nil && !a.BrowserWebView.IsDestroyed() {
+		a.BrowserWebView.Destroy()
+		a.BrowserWebView = nil
+	}
+
+	a.BrowserPopoutWin = win
+	a.BrowserPopoutWebView = wv
+	if target != "" {
+		a.BrowserURLCurrent = target
+		a.BrowserURLInput = target
+	}
+	if a.BrowserZoom <= 0 {
+		a.BrowserZoom = 1.0
+	}
+
+	win.OnClosed(func() {
+		a.runOnUI(func() {
+			if a.BrowserPopoutWebView != nil && !a.BrowserPopoutWebView.IsDestroyed() {
+				if cur := a.BrowserPopoutWebView.Page().URL(); cur != "" {
+					a.BrowserURLCurrent = cur
+					a.BrowserURLInput = cur
+				}
+			}
+			a.BrowserPopoutWebView = nil
+			a.BrowserPopoutWin = nil
+			a.invalidateUI()
+		})
+	})
+
+	a.invalidateUI()
+}
+
+// dockBrowserFromPopout closes the dedicated pop-out window and restores the
+// browser back into the right drawer at the latest URL.
+func (a *AppUI) dockBrowserFromPopout() {
+	url := a.BrowserURLCurrent
+	if a.BrowserPopoutWebView != nil && !a.BrowserPopoutWebView.IsDestroyed() {
+		if cur := a.BrowserPopoutWebView.Page().URL(); cur != "" {
+			url = cur
 		}
 	}
-	if err := a.BrowserWebView.Page().LoadURL(raw); err == nil {
-		a.BrowserURLCurrent = raw
-		a.BrowserURLInput = raw
+	a.closeBrowserPopout()
+	a.pickDrawerPaneSingleton(RightTabBrowser, "Browser")
+	a.openBrowserTab(url)
+}
+
+func (a *AppUI) closeBrowserPopout() {
+	if a == nil {
+		return
+	}
+	if a.BrowserPopoutWebView != nil && !a.BrowserPopoutWebView.IsDestroyed() {
+		a.BrowserPopoutWebView.Destroy()
+	}
+	a.BrowserPopoutWebView = nil
+	if a.BrowserPopoutWin != nil && !a.BrowserPopoutWin.IsDestroyed() {
+		a.BrowserPopoutWin.Close()
+	}
+	a.BrowserPopoutWin = nil
+}
+
+func (a *AppUI) navigateWebView(wv *mygo.WebView, raw string) {
+	if wv == nil || wv.IsDestroyed() {
+		return
+	}
+	norm := normalizeBrowserAddress(raw)
+	if norm == "" {
+		return
+	}
+	if err := wv.Page().LoadURL(norm); err == nil {
+		a.BrowserURLCurrent = norm
+		a.BrowserURLInput = norm
 	}
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}
+	if a.BrowserPopoutWin != nil && !a.BrowserPopoutWin.IsDestroyed() {
+		a.BrowserPopoutWin.Invalidate()
+	}
 }
 
-// renderBrowserPane draws the browser tab: toolbar + native web view.
+// navigateBrowser loads a URL in whichever browser view is currently active.
+func (a *AppUI) navigateBrowser(raw string) {
+	a.navigateWebView(a.activeBrowserWebView(), raw)
+}
+
+func (a *AppUI) cycleBrowserViewportMode() {
+	switch a.BrowserViewportMode {
+	case "", "auto":
+		a.BrowserViewportMode = "desktop"
+	case "desktop":
+		a.BrowserViewportMode = "mobile"
+	default:
+		a.BrowserViewportMode = "auto"
+	}
+	if a.isBrowserPopoutActive() {
+		switch a.BrowserViewportMode {
+		case "mobile":
+			a.BrowserPopoutWin.SetSize(430, 880)
+		case "desktop", "auto":
+			a.BrowserPopoutWin.SetSize(1280, 820)
+		}
+	}
+}
+
+func (a *AppUI) browserViewportLabel() string {
+	switch a.BrowserViewportMode {
+	case "desktop":
+		return "1280×800"
+	case "mobile":
+		return "390×844"
+	default:
+		return "Auto"
+	}
+}
+
+func (a *AppUI) refreshBrowserDiagnostics(wv *mygo.WebView, clear bool) {
+	if a.BrowserDiagBusy {
+		return
+	}
+	a.BrowserDiagBusy = true
+	go func() {
+		var rawDiag map[string]any
+		if a.Engine != nil && a.Engine.BrowserUse != nil {
+			st := a.Engine.BrowserUse.Status()
+			if running, _ := st["running"].(bool); running {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				rawDiag, _ = a.Engine.BrowserUse.Diagnostics(ctx, clear)
+				cancel()
+			}
+		}
+		if rawDiag == nil && wv != nil && !wv.IsDestroyed() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			val, err := wv.Page().EvalContext(ctx, fmt.Sprintf(`
+				const d = window.__forgeDiagnostics || {consoleErrors:[],consoleWarnings:[],pageErrors:[],networkErrors:[]};
+				const out = {consoleErrors:d.consoleErrors.slice(),pageErrors:d.pageErrors.slice(),networkErrors:d.networkErrors.slice()};
+				if (%t && window.__forgeDiagnostics) { d.consoleErrors.length=0; d.pageErrors.length=0; d.networkErrors.length=0; }
+				return out;
+			`, clear))
+			cancel()
+			if err == nil {
+				if m, ok := val.(map[string]any); ok {
+					rawDiag = m
+				}
+			}
+		}
+
+		var items []browserDiagItem
+		collect := func(kind string, key string) {
+			if rawDiag == nil {
+				return
+			}
+			arr, _ := rawDiag[key].([]any)
+			for _, entry := range arr {
+				m, _ := entry.(map[string]any)
+				if m == nil {
+					continue
+				}
+				detail, _ := m["msg"].(string)
+				if detail == "" {
+					method, _ := m["method"].(string)
+					u, _ := m["url"].(string)
+					if st, ok := m["status"].(float64); ok && st > 0 {
+						detail = fmt.Sprintf("%s %s (HTTP %.0f)", method, u, st)
+					} else if errMsg, _ := m["error"].(string); errMsg != "" {
+						detail = fmt.Sprintf("%s %s (%s)", method, u, errMsg)
+					}
+				}
+				if detail != "" {
+					items = append(items, browserDiagItem{Kind: kind, Detail: detail})
+				}
+			}
+		}
+		collect("console", "consoleErrors")
+		collect("page", "pageErrors")
+		collect("network", "networkErrors")
+
+		a.runOnUI(func() {
+			a.BrowserDiagBusy = false
+			a.BrowserDiagItems = items
+			a.BrowserDiagErrorCount = len(items)
+			if a.BrowserPopoutWin != nil && !a.BrowserPopoutWin.IsDestroyed() {
+				a.BrowserPopoutWin.Invalidate()
+			}
+			a.invalidateUI()
+		})
+	}()
+}
+
+func (a *AppUI) triggerBrowserElementPick() {
+	if a.BrowserPickBusy {
+		return
+	}
+	if a.Engine == nil || a.Engine.BrowserUse == nil {
+		a.queueToast(ui.Toast{Title: "Picker Unavailable", Description: "Browser engine is not initialized.", Type: "warning"})
+		return
+	}
+	a.BrowserPickBusy = true
+	a.queueToast(ui.Toast{Title: "Pick Element", Description: "Click any element in the active agent browser view...", Type: "info"})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		res, err := a.Engine.BrowserUse.PickElement(ctx)
+		cancel()
+		a.runOnUI(func() {
+			a.BrowserPickBusy = false
+			if err != nil {
+				a.queueToast(ui.Toast{Title: "Element Pick Cancelled", Description: err.Error(), Type: "warning"})
+				a.invalidateUI()
+				return
+			}
+			var picked struct {
+				Selector  string `json:"selector"`
+				Tag       string `json:"tag"`
+				Text      string `json:"text"`
+				Cancelled bool   `json:"cancelled"`
+			}
+			if raw, ok := res["picked"].(json.RawMessage); ok {
+				_ = json.Unmarshal(raw, &picked)
+			}
+			if picked.Cancelled || picked.Selector == "" {
+				a.invalidateUI()
+				return
+			}
+			snippet := fmt.Sprintf("[Browser Element: `%s`", picked.Selector)
+			if picked.Text != "" {
+				snippet += fmt.Sprintf(" %q", picked.Text)
+			}
+			snippet += "]"
+			if a.Agent != nil {
+				if strings.TrimSpace(a.Agent.InputText) == "" {
+					a.Agent.InputText = snippet + " "
+				} else {
+					a.Agent.InputText += "\n" + snippet + " "
+				}
+			}
+			a.queueToast(ui.Toast{Title: "Element Picked", Description: picked.Selector, Type: "success"})
+			a.invalidateUI()
+		})
+	}()
+}
+
+func (a *AppUI) renderBrowserPopoutWindow(c *ui.Context) {
+	tc := a.ThemeMgr.Colors()
+	c.SetTheme(a.ThemeMgr.ActiveTheme())
+	c.Root().Background(tc.Canvas)
+	ui.Column(c).Fill().Background(tc.Canvas).Children(func() {
+		if a.BrowserPopoutWebView == nil || a.BrowserPopoutWebView.IsDestroyed() {
+			ui.Column(c).Grow(1).Center().Gap(10).Padding(20).Children(func() {
+				ui.Icon(c, icons.TablerWorld).Width(32).Height(32).TextColor(tc.IconMuted)
+				ui.Text(c, "Browser window unavailable").FontSize(13).FontWeight(600).TextColor(tc.TextMuted)
+				if ContrastCTA(c, tc, "Dock Back to Drawer").Clicked() {
+					a.dockBrowserFromPopout()
+				}
+			})
+			return
+		}
+		a.renderBrowserAutomationView(c, tc, a.BrowserPopoutWebView, true)
+	})
+}
+
+// renderBrowserPane draws the right-drawer browser tab (docked mode or pop-out status).
 func (a *AppUI) renderBrowserPane(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
-	if a.BrowserWebView == nil || a.BrowserWebView.IsDestroyed() {
-		ui.Column(c).Grow(1).Center().Gap(10).Padding(20).Children(func() {
-			ui.Icon(c, icons.TablerWorld).Width(32).Height(32).TextColor(tc.IconMuted)
-			ui.Text(c, "Browser viewer").FontSize(13).FontWeight(600).TextColor(tc.TextMuted)
-			ui.Text(c, "Native web view for pages and previews the agent opens.").FontSize(12).TextColor(tc.TextMuted).MaxWidth(240)
-			if ContrastCTA(c, tc, "Open browser").Clicked() {
-				a.openBrowserTab("")
+	if a.isBrowserPopoutActive() {
+		ui.Column(c).Grow(1).Center().Gap(12).Padding(20).Children(func() {
+			ui.Icon(c, icons.TablerExternalLink).Width(32).Height(32).TextColor(tc.Accent)
+			ui.Text(c, "Browser open in separate window").FontSize(13).FontWeight(600).TextColor(tc.Text)
+			if a.BrowserURLCurrent != "" {
+				ui.Text(c, a.BrowserURLCurrent).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine().MaxWidth(280)
 			}
+			ui.Text(c, "Full-width frontend testing window is active. Dock back anytime to view side-by-side.").FontSize(11.5).TextColor(tc.TextMuted).MaxWidth(260)
+			ui.Row(c).Gap(8).Children(func() {
+				if ContrastCTA(c, tc, "Dock Back Here").Clicked() {
+					a.dockBrowserFromPopout()
+				}
+				if ui.Button(c, "Focus Window").Clicked() {
+					a.BrowserPopoutWin.Show()
+					a.BrowserPopoutWin.Focus()
+				}
+			})
 		})
 		return
 	}
 
-	page := a.BrowserWebView.Page()
+	if a.BrowserWebView == nil || a.BrowserWebView.IsDestroyed() {
+		ui.Column(c).Grow(1).Center().Gap(10).Padding(20).Children(func() {
+			ui.Icon(c, icons.TablerWorld).Width(32).Height(32).TextColor(tc.IconMuted)
+			ui.Text(c, "Browser automation & preview").FontSize(13).FontWeight(600).TextColor(tc.TextMuted)
+			ui.Text(c, "Inspect frontend apps side-by-side in this drawer or pop out to a full testing window.").FontSize(12).TextColor(tc.TextMuted).MaxWidth(250)
+			ui.Row(c).Gap(8).Children(func() {
+				if ContrastCTA(c, tc, "Open in Drawer").Clicked() {
+					a.openBrowserTab("")
+				}
+				if ui.Button(c, "Open in Window").Clicked() {
+					a.openBrowserPopout("")
+				}
+			})
+		})
+		return
+	}
 
-	// The web engine exposes no navigation-changed callback, but it does
-	// expose the current URL and history state: sync the address bar (links,
-	// redirects) and gate back/forward on real history every frame.
+	a.renderBrowserAutomationView(c, tc, a.BrowserWebView, false)
+}
+
+func (a *AppUI) renderBrowserAutomationView(c *ui.Context, tc theme.ThemeColors, wv *mygo.WebView, isPopout bool) {
+	page := wv.Page()
+
 	if cur := page.URL(); cur != "" && cur != a.BrowserURLCurrent {
 		a.BrowserURLCurrent = cur
 		if a.BrowserURLInput != cur {
@@ -123,7 +520,7 @@ func (a *AppUI) renderBrowserPane(c *ui.Context) {
 	canGoBack := page.CanGoBack()
 	canGoForward := page.CanGoForward()
 
-	// Toolbar: back / forward / reload, URL bar, zoom controls.
+	// Row 1: Navigation + URL bar + Zoom + Close
 	ui.Row(c).Height(36).Padding(0, 8).Gap(5).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 		backBtn := IconButton(c, tc, icons.TablerArrowLeft, 13)
@@ -142,39 +539,161 @@ func (a *AppUI) renderBrowserPane(c *ui.Context) {
 		} else {
 			fwdBtn.Tooltip("No next page")
 		}
-		if IconButton(c, tc, icons.TablerRefresh, 13).Clicked() {
+		if IconButton(c, tc, icons.TablerRefresh, 13).Tooltip("Reload").Clicked() {
 			page.Reload()
 		}
 		urlBox := ui.Row(c).Height(26).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Grow(1)
 		urlBox.Children(func() {
 			ui.Icon(c, icons.TablerLock).Width(11).Height(11).TextColor(tc.IconMuted)
-			urlIn := ui.TextInput(c, &a.BrowserURLInput).Placeholder("Search or enter address").Grow(1)
+			urlIn := ui.TextInput(c, &a.BrowserURLInput).Placeholder("localhost:3000 or https://...").Grow(1)
 			if urlIn.Submitted() {
-				a.navigateBrowser(a.BrowserURLInput)
+				a.navigateWebView(wv, a.BrowserURLInput)
 			}
 		})
-		if IconButton(c, tc, icons.TablerZoomOut, 13).Clicked() {
+		if IconButton(c, tc, icons.TablerZoomOut, 13).Tooltip("Zoom out").Clicked() {
 			a.BrowserZoom = clampZoom(a.BrowserZoom - 0.1)
-			a.BrowserWebView.Page().SetZoomFactor(a.BrowserZoom)
+			page.SetZoomFactor(a.BrowserZoom)
 		}
-		if IconButton(c, tc, icons.TablerZoomIn, 13).Clicked() {
+		if IconButton(c, tc, icons.TablerZoomIn, 13).Tooltip("Zoom in").Clicked() {
 			a.BrowserZoom = clampZoom(a.BrowserZoom + 0.1)
-			a.BrowserWebView.Page().SetZoomFactor(a.BrowserZoom)
+			page.SetZoomFactor(a.BrowserZoom)
 		}
-		close := IconButton(c, tc, icons.TablerX, 13)
-		close.ContextMenu(func(m *ui.Menu) {
-			if m.Item("Close browser tab").Chosen() {
+		if !isPopout {
+			close := IconButton(c, tc, icons.TablerX, 13)
+			close.ContextMenu(func(m *ui.Menu) {
+				if m.Item("Close browser tab").Chosen() {
+					a.closeBrowserTab()
+				}
+			})
+			if close.Clicked() {
 				a.closeBrowserTab()
 			}
-		})
-		if close.Clicked() {
-			a.closeBrowserTab()
 		}
 	})
 
-	// The native web view fills the pane.
-	ui.WebView(c, a.BrowserWebView).Fill()
+	// Row 2: Browser Automation Toolbar (Agent sync, Viewport, Diagnostics, Picker, Pop-out/Dock)
+	ui.Row(c).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+		Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+		if a.BrowserAgentActive {
+			Badge(c, tc, "AGENT", tc.Accent)
+		} else {
+			Badge(c, tc, "READY", tc.TextMuted)
+		}
+
+		followPill := a.browserMiniPill(c, tc, "br-follow", icons.TablerEye, "Follow", a.BrowserAutoFollow)
+		followPill.Tooltip("Automatically sync when the agent opens or navigates pages")
+		if followPill.Clicked() {
+			a.BrowserAutoFollow = !a.BrowserAutoFollow
+		}
+
+		vpPill := a.browserMiniPill(c, tc, "br-vp", icons.TablerColumns, a.browserViewportLabel(), a.BrowserViewportMode == "mobile")
+		vpPill.Tooltip("Switch viewport preset (Auto / Desktop 1280×800 / Mobile 390×844)")
+		if vpPill.Clicked() {
+			a.cycleBrowserViewportMode()
+		}
+
+		diagLabel := fmt.Sprintf("%d err", a.BrowserDiagErrorCount)
+		diagPill := a.browserMiniPill(c, tc, "br-diag", icons.TablerBug, diagLabel, a.BrowserDiagOpen || a.BrowserDiagErrorCount > 0)
+		diagPill.Tooltip("Toggle console & network diagnostics")
+		if diagPill.Clicked() {
+			a.BrowserDiagOpen = !a.BrowserDiagOpen
+			if a.BrowserDiagOpen {
+				a.refreshBrowserDiagnostics(wv, false)
+			}
+		}
+
+		pickLabel := "Pick"
+		if a.BrowserPickBusy {
+			pickLabel = "Picking..."
+		}
+		pickPill := a.browserMiniPill(c, tc, "br-pick", icons.TablerHand, pickLabel, a.BrowserPickBusy)
+		pickPill.Tooltip("Pick an element from the active agent browser and insert into chat")
+		if pickPill.Clicked() {
+			a.triggerBrowserElementPick()
+		}
+
+		ui.Box(c).Grow(1)
+
+		if isPopout {
+			dockPill := a.browserMiniPill(c, tc, "br-dock", icons.TablerArrowsMinimize, "Dock", true)
+			dockPill.Tooltip("Dock browser back into the right drawer")
+			if dockPill.Clicked() {
+				a.dockBrowserFromPopout()
+			}
+		} else {
+			popPill := a.browserMiniPill(c, tc, "br-pop", icons.TablerExternalLink, "Window", false)
+			popPill.Tooltip("Pop out browser into a dedicated testing window")
+			if popPill.Clicked() {
+				a.openBrowserPopout("")
+			}
+		}
+	})
+
+	if a.BrowserDiagOpen {
+		a.renderBrowserDiagnosticsPanel(c, tc, wv)
+	}
+
+	// Viewport container
+	if a.BrowserViewportMode == "mobile" {
+		ui.Row(c).Grow(1).FillWidth().Justify(ui.Center).Background(tc.Canvas).Children(func() {
+			ui.Column(c).Width(390).FillHeight().BorderWidth(0, 1, 0, 1).BorderColor(tc.Border).Children(func() {
+				ui.WebView(c, wv).Fill()
+			})
+		})
+	} else {
+		ui.WebView(c, wv).Fill()
+	}
+}
+
+func (a *AppUI) browserMiniPill(c *ui.Context, tc theme.ThemeColors, key string, icon *ui.SVG, label string, active bool) ui.Element {
+	bg := tc.Canvas
+	bdr := tc.Border.Alpha(0.7)
+	fg := tc.TextMuted
+	if active {
+		bg = tc.Accent.Alpha(0.14)
+		bdr = tc.Accent.Alpha(0.4)
+		fg = tc.Accent
+	}
+	pill := ui.Row(c.Key(key)).Height(20).Radius(5).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+		Background(bg).BorderWidth(1).BorderColor(bdr).Cursor(ui.CursorPointer)
+	pill.Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).Width(11).Height(11).TextColor(fg)
+		}
+		ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(fg)
+	})
+	return pill
+}
+
+func (a *AppUI) renderBrowserDiagnosticsPanel(c *ui.Context, tc theme.ThemeColors, wv *mygo.WebView) {
+	ui.Column(c).FillWidth().MaxHeight(150).Padding(8, 10).Gap(6).
+		Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, fmt.Sprintf("Runtime Diagnostics (%d)", len(a.BrowserDiagItems))).FontSize(11).FontWeight(600).TextColor(tc.Text)
+			ui.Box(c).Grow(1)
+			if a.browserMiniPill(c, tc, "br-diag-refresh", icons.TablerRefresh, "Check", false).Clicked() {
+				a.refreshBrowserDiagnostics(wv, false)
+			}
+			if a.browserMiniPill(c, tc, "br-diag-clear", icons.TablerTrash, "Clear", false).Clicked() {
+				a.refreshBrowserDiagnostics(wv, true)
+			}
+		})
+		if len(a.BrowserDiagItems) == 0 {
+			ui.Text(c, "No console, page, or network errors recorded.").FontSize(11).TextColor(tc.TextMuted)
+			return
+		}
+		ui.Scroll(c).MaxHeight(105).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
+				for i, item := range a.BrowserDiagItems {
+					ui.Row(c.Key(fmt.Sprintf("bdiag-%d", i))).Gap(6).AlignItems(ui.Center).Children(func() {
+						Badge(c, tc, strings.ToUpper(item.Kind), tc.Error)
+						ui.Text(c, item.Detail).FontSize(10.5).Font("monospace").TextColor(tc.Text).SingleLine()
+					})
+				}
+			})
+		})
+	})
 }
 
 func clampZoom(z float64) float64 {
@@ -185,6 +704,143 @@ func clampZoom(z float64) float64 {
 		return 3.0
 	}
 	return z
+}
+
+// newNativeBrowserPageFactory returns a cross-platform NativePageFactory backed
+// by MyGo's embedded OS webview (WKWebView / WebView2 / WebKitGTK), eliminating
+// Playwright and Chromium DevTools dependencies for GUI frontend testing.
+func (a *AppUI) newNativeBrowserPageFactory() browseruse.NativePageFactory {
+	return func() (browseruse.NativePage, error) {
+		if a == nil || a.Window == nil || !mygo.WebViewAvailable() {
+			return nil, fmt.Errorf("native webview is unavailable")
+		}
+		wv, err := a.Window.NewWebView(mygo.WebViewOptions{
+			Page: mygo.PageOptions{Untrusted: true},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &mygoNativePage{wv: wv}, nil
+	}
+}
+
+type mygoNativePage struct {
+	wv *mygo.WebView
+}
+
+func (p *mygoNativePage) LoadURL(rawURL string) error {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return fmt.Errorf("webview is closed")
+	}
+	return p.wv.Page().LoadURL(rawURL)
+}
+
+func (p *mygoNativePage) LoadHTML(html string) error {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return fmt.Errorf("webview is closed")
+	}
+	p.wv.Page().LoadHTML(html, "about:blank")
+	return nil
+}
+
+func (p *mygoNativePage) Eval(ctx context.Context, code string) (string, error) {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return "", fmt.Errorf("webview is closed")
+	}
+	// Wrap expression or statements so Page.EvalContext handles both cleanly.
+	wrapped := fmt.Sprintf("return (%s)", code)
+	val, err := p.wv.Page().EvalContext(ctx, wrapped)
+	if err != nil {
+		// Retry raw body in case code contains top-level statements.
+		val, err = p.wv.Page().EvalContext(ctx, code)
+		if err != nil {
+			return "", err
+		}
+	}
+	if val == nil {
+		return "", nil
+	}
+	if s, ok := val.(string); ok {
+		return s, nil
+	}
+	b, err := json.Marshal(val)
+	if err != nil {
+		return fmt.Sprintf("%v", val), nil
+	}
+	return string(b), nil
+}
+
+func (p *mygoNativePage) URL() string {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return ""
+	}
+	return p.wv.Page().URL()
+}
+
+func (p *mygoNativePage) Title() string {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	v, err := p.wv.Page().EvalContext(ctx, "return document.title || ''")
+	if err != nil {
+		return ""
+	}
+	s, _ := v.(string)
+	return s
+}
+
+func (p *mygoNativePage) IsLoading() bool {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return false
+	}
+	return p.wv.Page().IsLoading()
+}
+
+func (p *mygoNativePage) GoBack() error {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return fmt.Errorf("webview is closed")
+	}
+	p.wv.Page().GoBack()
+	return nil
+}
+
+func (p *mygoNativePage) GoForward() error {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return fmt.Errorf("webview is closed")
+	}
+	p.wv.Page().GoForward()
+	return nil
+}
+
+func (p *mygoNativePage) Reload() error {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return fmt.Errorf("webview is closed")
+	}
+	p.wv.Page().Reload()
+	return nil
+}
+
+func (p *mygoNativePage) SetZoom(zoom float64) error {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return fmt.Errorf("webview is closed")
+	}
+	p.wv.Page().SetZoomFactor(zoom)
+	return nil
+}
+
+func (p *mygoNativePage) ScreenshotPNG(ctx context.Context) ([]byte, error) {
+	if p.wv == nil || p.wv.IsDestroyed() {
+		return nil, fmt.Errorf("webview is closed")
+	}
+	return p.wv.CapturePage()
+}
+
+func (p *mygoNativePage) Close() {
+	if p.wv != nil && !p.wv.IsDestroyed() {
+		p.wv.Destroy()
+	}
 }
 
 // subagentSnapshot is a render-local copy of the displayed fields of one

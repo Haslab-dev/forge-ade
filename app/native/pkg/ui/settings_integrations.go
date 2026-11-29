@@ -20,12 +20,240 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/core/automations"
+	"github.com/hasdev/forge-ade/core/forgemcp"
 )
 
 // ── MCP Servers (real CRUD) ────────────────────────────────────────────────
 
+func (a *AppUI) refreshForgeMCPAgentStatuses() {
+	if a.forgeMCPSyncBusy {
+		return
+	}
+	a.forgeMCPSyncBusy = true
+	go func() {
+		statuses := forgemcp.GetAgentMCPInstallStatuses()
+		a.runOnUI(func() {
+			a.forgeMCPStatuses = statuses
+			a.forgeMCPStatusesLoaded = true
+			a.forgeMCPSyncBusy = false
+			a.invalidateUI()
+		})
+	}()
+}
+
+func (a *AppUI) syncForgeMCPToAllAgents() {
+	if a.forgeMCPSyncBusy {
+		return
+	}
+	a.forgeMCPSyncBusy = true
+	a.forgeMCPSyncSummary = "Syncing forge-mcp across internal, ACP, and CLI agents..."
+	go func() {
+		internalCount := 0
+		if a.Engine != nil {
+			internalCount = a.Engine.RegisterInternalBrowserTools()
+		}
+		if a.ACPMgr != nil {
+			a.ACPMgr.RefreshAvailability()
+		}
+		results, err := forgemcp.SyncForgeMCPToAllAgents()
+		statuses := forgemcp.GetAgentMCPInstallStatuses()
+		synced := 0
+		failed := 0
+		for _, r := range results {
+			if r.Success {
+				synced++
+			} else {
+				failed++
+			}
+		}
+		a.runOnUI(func() {
+			a.forgeMCPStatuses = statuses
+			a.forgeMCPStatusesLoaded = true
+			a.forgeMCPSyncBusy = false
+			if err != nil {
+				a.forgeMCPSyncSummary = "Sync error: " + err.Error()
+				a.queueToast(ui.Toast{Title: "Forge-MCP Sync Failed", Description: err.Error(), Type: "error"})
+			} else {
+				summary := fmt.Sprintf("Synced %d external/ACP agents (%d internal browser tools active)", synced, internalCount)
+				if failed > 0 {
+					summary += fmt.Sprintf(" · %d failed", failed)
+				}
+				a.forgeMCPSyncSummary = summary
+				toastType := "success"
+				if failed > 0 {
+					toastType = "warning"
+				}
+				a.queueToast(ui.Toast{Title: "Forge-MCP Synced", Description: summary, Type: toastType})
+			}
+			a.invalidateUI()
+		})
+	}()
+}
+
+func (a *AppUI) runForgeMCPAgentAction(agentID string, install bool) {
+	if a.forgeMCPSyncBusy {
+		return
+	}
+	a.forgeMCPSyncBusy = true
+	go func() {
+		var res *forgemcp.AgentMCPInstallResult
+		var err error
+		if install {
+			res, err = forgemcp.InstallForgeMCPToAgent(agentID)
+		} else {
+			res, err = forgemcp.UninstallForgeMCPFromAgent(agentID)
+		}
+		statuses := forgemcp.GetAgentMCPInstallStatuses()
+		a.runOnUI(func() {
+			a.forgeMCPStatuses = statuses
+			a.forgeMCPSyncBusy = false
+			if err != nil {
+				title := "Sync Failed"
+				if !install {
+					title = "Remove Failed"
+				}
+				a.queueToast(ui.Toast{Title: title, Description: err.Error(), Type: "error"})
+			} else if res != nil {
+				if install {
+					a.queueToast(ui.Toast{Title: "Agent Synced", Description: res.Message, Type: "success"})
+				} else {
+					a.queueToast(ui.Toast{Title: "Removed", Description: res.Message, Type: "info"})
+				}
+			}
+			a.invalidateUI()
+		})
+	}()
+}
+
+func (a *AppUI) renderSettingsForgeMCPSyncCard(c *ui.Context, tc theme.ThemeColors) {
+	if !a.forgeMCPStatusesLoaded && !a.forgeMCPSyncBusy {
+		a.refreshForgeMCPAgentStatuses()
+	}
+
+	ipcActive := false
+	ipcPort := 0
+	exposedCount := 0
+	if a.Engine != nil && a.Engine.IPCDaemon != nil {
+		ipcActive = true
+		ipcPort = a.Engine.IPCDaemon.Port()
+		if srv := a.Engine.IPCDaemon.Server(); srv != nil {
+			exposedCount = len(srv.ListTools())
+		}
+	}
+
+	foundCount := 0
+	syncedCount := 0
+	acpSyncedCount := 0
+	acpFoundCount := 0
+	for _, st := range a.forgeMCPStatuses {
+		if st.Found {
+			foundCount++
+			if st.Installed {
+				syncedCount++
+			}
+		}
+		if st.IsACP && st.Found {
+			acpFoundCount++
+			if st.Installed {
+				acpSyncedCount++
+			}
+		}
+	}
+
+	settingsCard(c, tc, func() {
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icons.TablerPlug).Width(18).Height(18).TextColor(tc.Accent)
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Text(c, "Built-in forge-mcp & Agent Sync").FontSize(13).FontWeight(600)
+						if ipcActive {
+							Badge(c, tc, fmt.Sprintf("LIVE :%d (%d tools)", ipcPort, exposedCount), tc.Success)
+						} else {
+							Badge(c, tc, "DAEMON IDLE", tc.Warning)
+						}
+						Badge(c, tc, "INTERNAL TOOLS ACTIVE", tc.Accent)
+					})
+					ui.Text(c, "Exposes internal browser testing (forge_browser_*), computer use, board, workspace, and swarm tools to ForgeADE Internal & all ACP/CLI agents.").FontSize(11).TextColor(tc.TextMuted)
+				})
+			})
+
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				syncLabel := "Sync Forge-MCP to All Agents (incl. ACP)"
+				if a.forgeMCPSyncBusy {
+					syncLabel = "Syncing..."
+				}
+				if settingsActionPill(c, tc, "mcp-sync-forge-all", syncLabel, icons.TablerRefresh, true).Clicked() && !a.forgeMCPSyncBusy {
+					a.syncForgeMCPToAllAgents()
+				}
+				if settingsActionPill(c, tc, "mcp-rescan-forge-agents", "Rescan Agents", icons.TablerRotate, false).Clicked() && !a.forgeMCPSyncBusy {
+					a.refreshForgeMCPAgentStatuses()
+				}
+				ui.Box(c).Grow(1)
+				ui.Text(c, fmt.Sprintf("%d/%d detected synced · %d/%d ACP", syncedCount, foundCount, acpSyncedCount, acpFoundCount)).FontSize(11).TextColor(tc.TextMuted)
+			})
+
+			if a.forgeMCPSyncSummary != "" {
+				ui.Text(c, a.forgeMCPSyncSummary).FontSize(11).TextColor(tc.Accent)
+			}
+
+			settingsDivider(c, tc)
+
+			// Built-in Internal Agent row (RakitKode ToolReg)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(1).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "ForgeADE Internal Agent").FontSize(12).FontWeight(600)
+						Badge(c, tc, "INTERNAL", tc.Accent)
+						Badge(c, tc, "SYNCED", tc.Success)
+					})
+					ui.Text(c, "Direct ToolReg bindings (zero-IPC native WebView testing)").FontSize(10.5).Font("monospace").TextColor(tc.TextMuted)
+				})
+			})
+
+			// Detected & known external / ACP agent rows
+			for _, st := range a.forgeMCPStatuses {
+				thisSt := st
+				settingsDivider(c, tc)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Gap(1).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, thisSt.AgentName).FontSize(12).FontWeight(600)
+							if thisSt.IsACP {
+								Badge(c, tc, "ACP", tc.Info)
+							}
+							switch {
+							case thisSt.Installed:
+								Badge(c, tc, "SYNCED", tc.Success)
+							case thisSt.Found:
+								Badge(c, tc, "DETECTED", tc.Warning)
+							default:
+								Badge(c, tc, "NOT FOUND", tc.TextMuted)
+							}
+						})
+						ui.Text(c, thisSt.ConfigPath).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+					})
+
+					if thisSt.Installed {
+						if settingsActionPill(c, tc, "mcp-resync-"+thisSt.AgentID, "Resync", icons.TablerRotate, false).Clicked() {
+							a.runForgeMCPAgentAction(thisSt.AgentID, true)
+						}
+						if settingsActionPill(c, tc, "mcp-uninst-"+thisSt.AgentID, "Remove", icons.TablerTrash, false).Clicked() {
+							a.runForgeMCPAgentAction(thisSt.AgentID, false)
+						}
+					} else if settingsActionPill(c, tc, "mcp-inst-"+thisSt.AgentID, "Sync", icons.TablerPlug, thisSt.Found).Clicked() {
+						a.runForgeMCPAgentAction(thisSt.AgentID, true)
+					}
+				})
+			}
+		})
+	})
+}
+
 func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
-	settingsSectionHeader(c, tc, "Model Context Protocol (MCP) Servers", "Extend agent capabilities with tool and resource servers.")
+	settingsSectionHeader(c, tc, "Model Context Protocol (MCP) Servers", "Extend agent capabilities with tool and resource servers, and sync built-in forge-mcp across all agents.")
+
+	a.renderSettingsForgeMCPSyncCard(c, tc)
 
 	mgr := a.MCPMgr()
 	if mgr == nil {
@@ -1189,16 +1417,16 @@ func (a *AppUI) renderSettingsTabCommands(c *ui.Context, tc theme.ThemeColors, s
 // ── Browser Use ────────────────────────────────────────────────────────────
 
 func (a *AppUI) renderSettingsTabBrowser(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
-	settingsSectionHeader(c, tc, "Browser Use", "Built-in browser engine for agent web inspection, DOM snapshots, and screenshots.")
+	settingsSectionHeader(c, tc, "Browser Use", "Built-in internal browser engine for frontend testing, DOM snapshots, console/network diagnostics, and screenshots.")
 
-	activeEngine := "Chromium CDP (Standalone)"
+	activeEngine := "Chromium CDP (Standalone Fallback)"
 	if a.Engine != nil && a.Engine.BrowserUse != nil {
 		if a.Engine.BrowserUse.EngineName() == "in-app" {
-			activeEngine = "macOS Native WKWebView (Zero-Chrome)"
+			activeEngine = "Native In-App WebView (Zero Playwright / Zero CDP)"
 		}
 	}
 	settingsNoticeBanner(c, tc, icons.TablerCircleCheck, "Active Engine: "+activeEngine,
-		"Agent browser tools (forge_browser_open, snapshot, screenshot) run through this engine automatically via forge-mcp.", tc.Success)
+		"Internal frontend testing tools (forge_browser_open, snapshot, click, type, key, scroll, eval, wait, diagnostics, run, screenshot, status) are wired directly into Internal Agent & forge-mcp.", tc.Success)
 
 	if sm.BrowserEngine == "" {
 		sm.BrowserEngine = "DuckDuckGo"

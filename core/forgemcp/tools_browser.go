@@ -61,7 +61,7 @@ func (s *Server) RegisterBrowserTools(bm *browseruse.Manager) {
 
 	s.RegisterTool(Tool{
 		Name:        "forge_browser_screenshot",
-		Description: "Capture a full visual screenshot of the current browser page. Returns visual image data for multimodal vision models.",
+		Description: "Capture a full visual screenshot of the current browser page. Returns visual image data for multimodal vision models plus the saved PNG path.",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
 			"properties": map[string]interface{}{},
@@ -76,7 +76,12 @@ func (s *Server) RegisterBrowserTools(bm *browseruse.Manager) {
 			return nil, fmt.Errorf("failed to read browser screenshot %s: %w", shotPath, readErr)
 		}
 		b64 := base64.StdEncoding.EncodeToString(raw)
-		return ImageResult(b64, "image/png"), nil
+		res := ImageResult(b64, "image/png")
+		res.Content = append(res.Content, ContentItem{
+			Type: "text",
+			Text: shotPath,
+		})
+		return res, nil
 	})
 
 	s.RegisterTool(Tool{
@@ -172,6 +177,203 @@ func (s *Server) RegisterBrowserTools(bm *browseruse.Manager) {
 	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
 		status := bm.Status()
 		data, _ := json.MarshalIndent(status, "", "  ")
+		return TextResult(string(data)), nil
+	})
+
+	s.RegisterTool(Tool{
+		Name:        "forge_browser_key",
+		Description: "Press a keyboard key in the active browser page (e.g. 'enter', 'tab', 'escape', 'arrowdown', 'backspace').",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"key": map[string]interface{}{
+					"type":        "string",
+					"description": "Key name to press (enter, tab, escape, backspace, delete, space, arrowup, arrowdown, arrowleft, arrowright, home, end, pageup, pagedown)",
+				},
+			},
+			"required": []string{"key"},
+		},
+	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
+		key := getString(args, "key")
+		if key == "" {
+			return nil, fmt.Errorf("key is required")
+		}
+		res, err := bm.Key(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		data, _ := json.MarshalIndent(res, "", "  ")
+		return TextResult(string(data)), nil
+	})
+
+	s.RegisterTool(Tool{
+		Name:        "forge_browser_scroll",
+		Description: "Scroll the active browser page in a direction (up, down, left, right, top, bottom).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"direction": map[string]interface{}{
+					"type":        "string",
+					"description": "Scroll direction: up, down, left, right, top, or bottom",
+				},
+				"amount": map[string]interface{}{
+					"type":        "number",
+					"description": "Scroll steps (~100px each, default 5)",
+				},
+			},
+		},
+	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
+		dir := getString(args, "direction")
+		if dir == "" {
+			dir = "down"
+		}
+		amount := 5
+		if a, ok := getFloat(args, "amount"); ok && a > 0 {
+			amount = int(a)
+		}
+		res, err := bm.Scroll(ctx, dir, amount)
+		if err != nil {
+			return nil, err
+		}
+		data, _ := json.MarshalIndent(res, "", "  ")
+		return TextResult(string(data)), nil
+	})
+
+	s.RegisterTool(Tool{
+		Name:        "forge_browser_eval",
+		Description: "Evaluate JavaScript inside the active browser page to inspect DOM/state, computed styles, or run frontend assertions.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"script": map[string]interface{}{
+					"type":        "string",
+					"description": "JavaScript expression or async function body to execute in the page",
+				},
+			},
+			"required": []string{"script"},
+		},
+	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
+		script := getString(args, "script")
+		if script == "" {
+			return nil, fmt.Errorf("script is required")
+		}
+		val, err := bm.Eval(ctx, script)
+		if err != nil {
+			return nil, err
+		}
+		data, _ := json.MarshalIndent(map[string]interface{}{"result": val}, "", "  ")
+		return TextResult(string(data)), nil
+	})
+
+	s.RegisterTool(Tool{
+		Name:        "forge_browser_wait",
+		Description: "Wait until a CSS selector, text ('text:...'), or snapshot ref appears and is visible on the page.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"target": map[string]interface{}{
+					"type":        "string",
+					"description": "Target selector ('css:.btn', 'text:Welcome', '@e1', or bare selector/text)",
+				},
+				"timeout_ms": map[string]interface{}{
+					"type":        "number",
+					"description": "Maximum wait duration in milliseconds (default 5000)",
+				},
+			},
+			"required": []string{"target"},
+		},
+	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
+		target := getString(args, "target")
+		if target == "" {
+			return nil, fmt.Errorf("target is required")
+		}
+		timeoutMs := 5000
+		if t, ok := getFloat(args, "timeout_ms"); ok && t > 0 {
+			timeoutMs = int(t)
+		}
+		res, err := bm.WaitFor(ctx, target, timeoutMs)
+		if err != nil {
+			return nil, err
+		}
+		data, _ := json.MarshalIndent(res, "", "  ")
+		return TextResult(string(data)), nil
+	})
+
+	s.RegisterTool(Tool{
+		Name:        "forge_browser_diagnostics",
+		Description: "Inspect frontend runtime diagnostics captured from the page: console.error, console.warn, uncaught exceptions, unhandled rejections, and failed fetch/XHR requests.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"clear": map[string]interface{}{
+					"type":        "boolean",
+					"description": "Clear captured diagnostics after reading (defaults to false)",
+				},
+			},
+		},
+	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
+		clear, _ := args["clear"].(bool)
+		res, err := bm.Diagnostics(ctx, clear)
+		if err != nil {
+			return nil, err
+		}
+		data, _ := json.MarshalIndent(res, "", "  ")
+		return TextResult(string(data)), nil
+	})
+
+	s.RegisterTool(Tool{
+		Name: "forge_browser_run",
+		Description: "Execute a multi-step frontend test/automation sequence in a single call. " +
+			"Supported actions: navigate, wait, click, type, key, scroll, eval, assert_text, assert_selector, assert_no_errors, diagnostics, snapshot, screenshot.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"steps": map[string]interface{}{
+					"type":        "array",
+					"description": "Ordered list of browser actions/assertions to execute",
+					"items": map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"action":     map[string]interface{}{"type": "string"},
+							"url":        map[string]interface{}{"type": "string"},
+							"ref":        map[string]interface{}{"type": "string"},
+							"target":     map[string]interface{}{"type": "string"},
+							"text":       map[string]interface{}{"type": "string"},
+							"submit":     map[string]interface{}{"type": "boolean"},
+							"key":        map[string]interface{}{"type": "string"},
+							"direction":  map[string]interface{}{"type": "string"},
+							"amount":     map[string]interface{}{"type": "number"},
+							"script":     map[string]interface{}{"type": "string"},
+							"timeout_ms": map[string]interface{}{"type": "number"},
+							"clear":      map[string]interface{}{"type": "boolean"},
+						},
+						"required": []string{"action"},
+					},
+				},
+			},
+			"required": []string{"steps"},
+		},
+	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
+		rawSteps, ok := args["steps"]
+		if !ok || rawSteps == nil {
+			return nil, fmt.Errorf("steps array is required")
+		}
+		encoded, err := json.Marshal(rawSteps)
+		if err != nil {
+			return nil, fmt.Errorf("invalid steps: %w", err)
+		}
+		var steps []browseruse.ActionStep
+		if err := json.Unmarshal(encoded, &steps); err != nil {
+			return nil, fmt.Errorf("invalid steps schema: %w", err)
+		}
+		res, runErr := bm.RunSteps(ctx, steps)
+		data, _ := json.MarshalIndent(res, "", "  ")
+		if runErr != nil {
+			return &ToolCallResult{
+				Content: []ContentItem{{Type: "text", Text: string(data)}},
+				IsError: true,
+			}, nil
+		}
 		return TextResult(string(data)), nil
 	})
 }

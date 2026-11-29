@@ -45,14 +45,15 @@ type engine interface {
 
 // Manager is the shared front door for the agent tools and the viewer API.
 type Manager struct {
-	mu       sync.Mutex
-	dataDir  string
-	windowFn func() unsafe.Pointer
-	engine   engine
-	emit     func(event string, data map[string]any)
-	rect     [4]float64
-	hasRect  bool
-	visible  bool
+	mu            sync.Mutex
+	dataDir       string
+	windowFn      func() unsafe.Pointer
+	nativeFactory NativePageFactory
+	engine        engine
+	emit          func(event string, data map[string]any)
+	rect          [4]float64
+	hasRect       bool
+	visible       bool
 }
 
 // NewManager creates a browser-use manager. dataDir holds screenshots; the
@@ -82,9 +83,17 @@ func (m *Manager) SetWindowProvider(fn func() unsafe.Pointer) {
 	m.windowFn = fn
 }
 
+// SetNativePageFactory installs a cross-platform native WebView factory
+// (e.g. MyGo WebView for Windows/Linux/macOS without Playwright or CDP).
+func (m *Manager) SetNativePageFactory(factory NativePageFactory) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nativeFactory = factory
+}
+
 // current returns the active engine, building the platform default on first
 // use: in-app WKWebView on macOS (when a window provider is registered),
-// headless CDP otherwise.
+// cross-platform NativePage when a factory is registered, or headless CDP otherwise.
 func (m *Manager) current() (engine, error) {
 	m.mu.Lock()
 	if m.engine != nil {
@@ -92,7 +101,7 @@ func (m *Manager) current() (engine, error) {
 		m.mu.Unlock()
 		return eng, nil
 	}
-	eng := newPlatformEngine(m.dataDir, m.windowFn, m.emit)
+	eng := newPlatformEngine(m.dataDir, m.windowFn, m.nativeFactory, m.emit)
 	eng.setEmitter(m.emit)
 	hasRect := m.hasRect
 	rect := m.rect
@@ -106,10 +115,18 @@ func (m *Manager) current() (engine, error) {
 	return eng, nil
 }
 
-func newPlatformEngine(dataDir string, windowFn func() unsafe.Pointer, emit func(event string, data map[string]any)) engine {
-	if os.Getenv("FORGE_ADE_BROWSER_ENGINE") != "cdp" &&
-		runtime.GOOS == "darwin" && windowFn != nil {
-		return newIABEngine(dataDir, windowFn, emit)
+func newPlatformEngine(dataDir string, windowFn func() unsafe.Pointer, nativeFactory NativePageFactory, emit func(event string, data map[string]any)) engine {
+	pref := os.Getenv("FORGE_ADE_BROWSER_ENGINE")
+	if pref == "webview" && nativeFactory != nil {
+		return newNativeWebViewEngine(dataDir, nativeFactory, emit)
+	}
+	if pref != "cdp" {
+		if runtime.GOOS == "darwin" && windowFn != nil {
+			return newIABEngine(dataDir, windowFn, emit)
+		}
+		if nativeFactory != nil {
+			return newNativeWebViewEngine(dataDir, nativeFactory, emit)
+		}
 	}
 	return newCDPEngine(dataDir, emit)
 }
@@ -119,13 +136,19 @@ func (m *Manager) EngineName() string {
 	m.mu.Lock()
 	eng := m.engine
 	windowFn := m.windowFn
+	nativeFactory := m.nativeFactory
 	m.mu.Unlock()
 	if eng != nil {
 		return eng.EngineName()
 	}
-	if os.Getenv("FORGE_ADE_BROWSER_ENGINE") != "cdp" &&
-		runtime.GOOS == "darwin" && windowFn != nil {
+	pref := os.Getenv("FORGE_ADE_BROWSER_ENGINE")
+	if pref == "webview" && nativeFactory != nil {
 		return "in-app"
+	}
+	if pref != "cdp" {
+		if (runtime.GOOS == "darwin" && windowFn != nil) || nativeFactory != nil {
+			return "in-app"
+		}
 	}
 	return "cdp"
 }
@@ -323,4 +346,45 @@ func (m *Manager) WheelAt(ctx context.Context, deltaY float64) (map[string]any, 
 		return nil, fmt.Errorf("canvas wheel is not needed for the %s engine (scroll the page directly)", eng.EngineName())
 	}
 	return cdp.WheelAt(ctx, deltaY)
+}
+
+// Eval evaluates JavaScript in the active page and returns the JSON-decoded value.
+func (m *Manager) Eval(ctx context.Context, script string) (any, error) {
+	eng, err := m.current()
+	if err != nil {
+		return nil, err
+	}
+	ev, ok := eng.(evalCapable)
+	if !ok {
+		return nil, fmt.Errorf("eval is not supported by the %s engine", eng.EngineName())
+	}
+	return evalPageJS(ctx, ev, script)
+}
+
+// WaitFor waits until target (ref, css:<sel>, text:<substr>, or bare selector/text)
+// appears and is visible on the active page.
+func (m *Manager) WaitFor(ctx context.Context, target string, timeoutMs int) (map[string]any, error) {
+	eng, err := m.current()
+	if err != nil {
+		return nil, err
+	}
+	ev, ok := eng.(evalCapable)
+	if !ok {
+		return nil, fmt.Errorf("wait is not supported by the %s engine", eng.EngineName())
+	}
+	return waitForPageTarget(ctx, ev, target, timeoutMs)
+}
+
+// Diagnostics returns frontend console errors, warnings, uncaught page errors,
+// and failed fetch/XHR requests collected since page load (or last clear).
+func (m *Manager) Diagnostics(ctx context.Context, clear bool) (map[string]any, error) {
+	eng, err := m.current()
+	if err != nil {
+		return nil, err
+	}
+	ev, ok := eng.(evalCapable)
+	if !ok {
+		return nil, fmt.Errorf("diagnostics are not supported by the %s engine", eng.EngineName())
+	}
+	return readPageDiagnostics(ctx, ev, clear)
 }

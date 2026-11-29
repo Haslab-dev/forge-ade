@@ -162,6 +162,10 @@ func NewEngine(dataDir string) *Engine {
 		AntigravityAccounts: quota.NewAccountManager(dataDir),
 	}
 
+	// Register internal browser testing tools directly on ToolReg so internal
+	// agents work out-of-the-box without external Playwright/MCP setup.
+	e.RegisterInternalBrowserTools()
+
 	if useDefaultDataDir && len(e.AntigravityAccounts.Accounts()) == 0 {
 		go func() {
 			_, _ = e.AntigravityAccounts.ImportLocalAccount()

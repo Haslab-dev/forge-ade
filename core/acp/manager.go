@@ -42,6 +42,17 @@ func defaultForgeMCPServers() []interface{} {
 	}
 	if exe, err := os.Executable(); err == nil && exe != "" {
 		base := strings.ToLower(filepath.Base(exe))
+		siblingMCP := filepath.Join(filepath.Dir(exe), "forge-mcp")
+		if info, serr := os.Stat(siblingMCP); serr == nil && !info.IsDir() {
+			return []interface{}{
+				map[string]interface{}{
+					"name":    "forge-mcp",
+					"command": siblingMCP,
+					"args":    []string{},
+					"env":     []interface{}{},
+				},
+			}
+		}
 		if strings.HasPrefix(base, "forge-ade") && !strings.HasSuffix(base, ".test") {
 			return []interface{}{
 				map[string]interface{}{

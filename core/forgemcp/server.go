@@ -52,6 +52,13 @@ func (s *Server) RegisterTool(t Tool, h ToolHandler) {
 	s.handlers[t.Name] = h
 }
 
+// RegisteredTool pairs an MCP tool definition with its handler so hosts
+// (like the internal RakitKode agent) can mirror tools directly in-process.
+type RegisteredTool struct {
+	Tool    Tool
+	Handler ToolHandler
+}
+
 // ListTools returns all registered tools.
 func (s *Server) ListTools() []Tool {
 	s.mu.RLock()
@@ -61,6 +68,20 @@ func (s *Server) ListTools() []Tool {
 		list = append(list, t)
 	}
 	return list
+}
+
+// ExportTools returns all registered tools together with their handlers.
+func (s *Server) ExportTools() []RegisteredTool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]RegisteredTool, 0, len(s.tools))
+	for name, t := range s.tools {
+		out = append(out, RegisteredTool{
+			Tool:    t,
+			Handler: s.handlers[name],
+		})
+	}
+	return out
 }
 
 // HandleRequest processes an incoming JSON-RPC 2.0 message.

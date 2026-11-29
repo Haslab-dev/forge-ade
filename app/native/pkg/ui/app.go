@@ -36,6 +36,7 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/usage"
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
 	"github.com/hasdev/forge-ade/core/agentsession"
+	"github.com/hasdev/forge-ade/core/forgemcp"
 	"github.com/hasdev/forge-ade/core/lsp"
 	"github.com/hasdev/forge-ade/core/remotefs"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
@@ -403,11 +404,28 @@ type AppUI struct {
 	studioMediaCache  []corestudio.MediaAsset
 	mdOptsThemeKey    string
 
-	// Right-drawer browser viewer tab (native web view) + subagent pane.
-	BrowserWebView    *mygo.WebView
-	BrowserURLInput   string
-	BrowserURLCurrent string
-	BrowserZoom       float64
+	// Right-drawer browser viewer tab (native web view) + pop-out window + subagent pane.
+	BrowserWebView        *mygo.WebView
+	BrowserPopoutWin      *mygo.Window
+	BrowserPopoutWebView  *mygo.WebView
+	BrowserURLInput       string
+	BrowserURLCurrent     string
+	BrowserZoom           float64
+	BrowserViewportMode   string // "auto", "desktop", "mobile"
+	BrowserAutoFollow     bool
+	BrowserAgentActive    bool
+	BrowserStatusState    string
+	BrowserDiagOpen       bool
+	BrowserDiagBusy       bool
+	BrowserDiagErrorCount int
+	BrowserDiagItems      []browserDiagItem
+	BrowserPickBusy       bool
+
+	// Forge-MCP agent sync cache (Settings -> MCP Servers).
+	forgeMCPStatuses       []forgemcp.AgentMCPInstallStatus
+	forgeMCPStatusesLoaded bool
+	forgeMCPSyncBusy       bool
+	forgeMCPSyncSummary    string
 
 	// Right-drawer / Editor PDF viewer
 	PDFWebView      *mygo.WebView
@@ -768,6 +786,9 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		ShowAgentBottomTerminal:        false,
 		ShowRightDrawer:                false,
 		RightDrawerTab:                 RightTabLauncher,
+		BrowserViewportMode:            "auto",
+		BrowserAutoFollow:              true,
+		BrowserZoom:                    1.0,
 		agentDrawerState:               ModeDrawerState{Tab: RightTabLauncher, LeftSidebar: true},
 		editorDrawerState:              ModeDrawerState{Tab: RightTabLauncher, LeftSidebar: true},
 		studioDrawerState:              ModeDrawerState{Tab: RightTabArtifacts, LeftSidebar: false},
@@ -1519,6 +1540,10 @@ func (a *AppUI) SetWindow(w *mygo.Window) {
 			if a.Workspace != nil {
 				wsDir = a.Workspace.RootDir
 			}
+			if a.Engine.BrowserUse != nil {
+				a.Engine.BrowserUse.SetNativePageFactory(a.newNativeBrowserPageFactory())
+				a.Engine.BrowserUse.SetEmitter(a.handleBrowserEvent)
+			}
 			a.Engine.StartMCPDaemon(wsDir, func() unsafe.Pointer {
 				if a.Window == nil {
 					return nil
@@ -1910,6 +1935,7 @@ func (a *AppUI) Close() {
 	if a.Pet != nil {
 		a.Pet.Close()
 	}
+	a.closeBrowserPopout()
 	// Close EVERY per-workspace terminal, not just the active one: switching
 	// workspaces parks previous TerminalStates in this map and their PTY
 	// children used to outlive the app (P1-4). a.Terminal is one of the map
