@@ -207,3 +207,62 @@ func TestGenericMCPServersInstall(t *testing.T) {
 		t.Fatal("expected forge uninstalled from generic mcpServers")
 	}
 }
+
+func TestSyncForgeMCPToAllAgentsIncludesACP(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmpHome, ".config"))
+
+	// Seed config directories for a mix of ACP agents and IDE agents.
+	for _, dir := range []string{
+		filepath.Join(tmpHome, ".claude"),
+		filepath.Join(tmpHome, ".codex"),
+		filepath.Join(tmpHome, ".config", "opencode"),
+		filepath.Join(tmpHome, ".gemini"),
+		filepath.Join(tmpHome, ".cursor"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	results, err := SyncForgeMCPToAllAgents()
+	if err != nil {
+		t.Fatalf("SyncForgeMCPToAllAgents failed: %v", err)
+	}
+	if len(results) < 5 {
+		t.Fatalf("expected at least 5 synced agents, got %d (%+v)", len(results), results)
+	}
+	for _, r := range results {
+		if !r.Success {
+			t.Fatalf("expected sync success for %s, got error: %s", r.AgentID, r.Message)
+		}
+	}
+
+	// Re-running SyncForgeMCPToAllAgents must re-sync already-installed agents too.
+	results2, err := SyncForgeMCPToAllAgents()
+	if err != nil {
+		t.Fatalf("second SyncForgeMCPToAllAgents failed: %v", err)
+	}
+	if len(results2) != len(results) {
+		t.Fatalf("expected second sync count %d == first %d", len(results2), len(results))
+	}
+
+	statuses := GetAgentMCPInstallStatuses()
+	byID := make(map[string]AgentMCPInstallStatus, len(statuses))
+	for _, st := range statuses {
+		byID[st.AgentID] = st
+	}
+	for _, acpID := range []string{"claude", "codex", "opencode", "gemini", "antigravity"} {
+		st, ok := byID[acpID]
+		if !ok {
+			t.Fatalf("missing ACP agent status %q", acpID)
+		}
+		if !st.IsACP {
+			t.Errorf("expected %q IsACP=true", acpID)
+		}
+		if !st.Installed {
+			t.Errorf("expected %q Installed=true after sync", acpID)
+		}
+	}
+}

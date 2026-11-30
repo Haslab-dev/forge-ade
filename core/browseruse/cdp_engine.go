@@ -517,7 +517,7 @@ func (e *cdpEngine) evalString(ctx context.Context, expression string) (string, 
 	if json.Unmarshal(raw, &s) == nil {
 		return s, nil
 	}
-	return "", nil
+	return string(raw), nil
 }
 
 func (e *cdpEngine) pageInfo(ctx context.Context) (string, string) {

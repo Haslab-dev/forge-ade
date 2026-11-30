@@ -44,12 +44,63 @@ func (s *Server) GetWorkspace() string {
 	return s.workspace
 }
 
+type sessionCtxKey string
+
+const (
+	ctxSessionIDKey sessionCtxKey = "forgemcp.sessionID"
+	ctxWorkspaceKey sessionCtxKey = "forgemcp.workspace"
+)
+
+// WithSessionContext attaches the calling session ID and workspace path to ctx
+// so shared IPC daemon handlers isolate tool calls per session.
+func WithSessionContext(ctx context.Context, sessionID, workspace string) context.Context {
+	if sessionID != "" {
+		ctx = context.WithValue(ctx, ctxSessionIDKey, sessionID)
+	}
+	if workspace != "" {
+		ctx = context.WithValue(ctx, ctxWorkspaceKey, workspace)
+	}
+	return ctx
+}
+
+// SessionIDFromContext returns the session ID attached by WithSessionContext, if any.
+func SessionIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(ctxSessionIDKey).(string)
+	return v
+}
+
+// WorkspaceFromContext returns the workspace path attached by WithSessionContext, if any.
+func WorkspaceFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(ctxWorkspaceKey).(string)
+	return v
+}
+
+func (s *Server) resolveWorkspaceCtx(ctx context.Context) string {
+	if ws := WorkspaceFromContext(ctx); ws != "" {
+		return ws
+	}
+	return s.resolveWorkspace()
+}
+
 // RegisterTool registers an available tool with its handler.
 func (s *Server) RegisterTool(t Tool, h ToolHandler) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tools[t.Name] = t
 	s.handlers[t.Name] = h
+}
+
+// RegisteredTool pairs an MCP tool definition with its handler so hosts
+// (like the internal RakitKode agent) can mirror tools directly in-process.
+type RegisteredTool struct {
+	Tool    Tool
+	Handler ToolHandler
 }
 
 // ListTools returns all registered tools.
@@ -61,6 +112,20 @@ func (s *Server) ListTools() []Tool {
 		list = append(list, t)
 	}
 	return list
+}
+
+// ExportTools returns all registered tools together with their handlers.
+func (s *Server) ExportTools() []RegisteredTool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]RegisteredTool, 0, len(s.tools))
+	for name, t := range s.tools {
+		out = append(out, RegisteredTool{
+			Tool:    t,
+			Handler: s.handlers[name],
+		})
+	}
+	return out
 }
 
 // HandleRequest processes an incoming JSON-RPC 2.0 message.

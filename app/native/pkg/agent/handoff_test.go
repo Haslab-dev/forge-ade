@@ -71,6 +71,13 @@ func TestBuildAndExecuteHandoff(t *testing.T) {
 	if target.HandoffFromID != "sess-src" {
 		t.Fatalf("expected HandoffFromID=sess-src, got %q", target.HandoffFromID)
 	}
+	if len(target.Messages) < 2 || target.Messages[0].Role != "handoff" {
+		t.Fatalf("expected target session to start with Role=handoff message, got %+v", target.Messages)
+	}
+	hMsg := target.Messages[0]
+	if !strings.Contains(hMsg.Text, "## Session Handoff") || !strings.Contains(hMsg.Model, "Codex") || !strings.Contains(hMsg.Title, "→") {
+		t.Fatalf("unexpected handoff message metadata: role=%q model=%q title=%q", hMsg.Role, hMsg.Model, hMsg.Title)
+	}
 	if as.ActiveSessionID != target.ID {
 		t.Fatalf("expected ActiveSessionID to switch to %s, got %s", target.ID, as.ActiveSessionID)
 	}

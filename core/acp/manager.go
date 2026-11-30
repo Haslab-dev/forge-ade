@@ -18,6 +18,65 @@ import (
 	"github.com/google/uuid"
 )
 
+// defaultForgeMCPServers returns the built-in forge-mcp stdio server entry
+// for ACP session/new when the ForgeADE IPC daemon is active, exposing
+// forge_computer_*, forge_browser_*, forge_board_*, and forge_swarm_* tools.
+func defaultForgeMCPServers(sessionID, cwd string) []interface{} {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return []interface{}{}
+	}
+	portPath := filepath.Join(home, ".forge-ade", "ipc.port")
+	if _, err := os.Stat(portPath); err != nil {
+		return []interface{}{}
+	}
+	sessionArgs := func(prefix ...string) []string {
+		args := append([]string{}, prefix...)
+		if sessionID != "" {
+			args = append(args, "--session-id", sessionID)
+		}
+		if cwd != "" {
+			args = append(args, "--workspace", cwd)
+		}
+		return args
+	}
+	if mcpBin, err := exec.LookPath("forge-mcp"); err == nil && mcpBin != "" {
+		return []interface{}{
+			map[string]interface{}{
+				"name":    "forge-mcp",
+				"command": mcpBin,
+				"args":    sessionArgs(),
+				"env":     []interface{}{},
+			},
+		}
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		base := strings.ToLower(filepath.Base(exe))
+		siblingMCP := filepath.Join(filepath.Dir(exe), "forge-mcp")
+		if info, serr := os.Stat(siblingMCP); serr == nil && !info.IsDir() {
+			return []interface{}{
+				map[string]interface{}{
+					"name":    "forge-mcp",
+					"command": siblingMCP,
+					"args":    sessionArgs(),
+					"env":     []interface{}{},
+				},
+			}
+		}
+		if strings.HasPrefix(base, "forge-ade") && !strings.HasSuffix(base, ".test") {
+			return []interface{}{
+				map[string]interface{}{
+					"name":    "forge-mcp",
+					"command": exe,
+					"args":    sessionArgs("--mcp"),
+					"env":     []interface{}{},
+				},
+			}
+		}
+	}
+	return []interface{}{}
+}
+
 type activeToolInfo struct {
 	name  string
 	title string
@@ -693,7 +752,7 @@ func (m *Manager) StartSession(opts SessionOpts) (*Session, error) {
 
 			newParams := SessionNewParams{
 				Cwd:        opts.Cwd,
-				McpServers: []interface{}{},
+				McpServers: defaultForgeMCPServers(sessionID, opts.Cwd),
 			}
 
 			var newResult SessionNewResult

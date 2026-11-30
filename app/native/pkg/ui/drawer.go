@@ -852,7 +852,13 @@ func (a *AppUI) subagentSessionCount() int {
 	if a.Agent == nil || a.Agent.ActiveSessionID == "" {
 		return 0
 	}
-	return len(a.Agent.Subagents(a.Agent.ActiveSessionID))
+	cnt := 0
+	for _, s := range a.snapshotSubagents(a.Agent.SnapshotActiveSessionID()) {
+		if subagentRunning(s.state) || s.state == "requires_action" {
+			cnt++
+		}
+	}
+	return cnt
 }
 
 // drawerTabTitle maps a drawer tab kind to its pill title.
@@ -1374,8 +1380,8 @@ func (a *AppUI) renderChangesPane(c *ui.Context) {
 				}
 				if openBtn.Clicked() {
 					fullPath := filepath.Join(a.Workspace.RootDir, diffTitle)
+					a.setMode(ModeEditor)
 					_, _ = a.Editor.OpenFile(fullPath, diffTitle)
-					a.Mode = ModeEditor
 				}
 			})
 
@@ -2300,8 +2306,9 @@ func (a *AppUI) renderSideFilePane(c *ui.Context) {
 				a.SideFileDiffMode[a.ActiveSideFile] = !diffMode
 			}
 			if ui.Text(c, "Open in Editor").FontSize(10).TextColor(tc.Accent).Padding(0, 0, 0, 10).Cursor(ui.CursorPointer).Clicked() {
-				_, _ = a.Editor.OpenFile(full, a.ActiveSideFile)
-				a.Mode = ModeEditor
+				rel := a.ActiveSideFile
+				a.setMode(ModeEditor)
+				_, _ = a.Editor.OpenFile(full, rel)
 			}
 		})
 	})

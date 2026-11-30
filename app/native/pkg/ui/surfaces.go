@@ -77,13 +77,39 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 			tile.Children(func() {
 				ui.Icon(c, icons.TablerLayoutKanban).Width(20).Height(20).TextColor(tc.Accent)
 			})
-			ui.Column(c).Gap(1).Children(func() {
+			ui.Column(c).Gap(1).Grow(1).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "Agent Workflow Board").FontSize(16).FontWeight(700)
 					Badge(c, tc, "Kanban", tc.TextMuted)
 				})
-				ui.Text(c, "Automated task pipeline orchestrated with Pandu-Micro & Agent Harness").FontSize(11).TextColor(tc.TextMuted)
+				ui.Text(c, "Multi-branch agent workflow synced with .forge/board_tasks.json").FontSize(11).TextColor(tc.TextMuted)
 			})
+			if a.Board != nil && a.Board.Data != nil {
+				totalCount, activeCount, reviewCount, doneCount := 0, 0, 0, 0
+				for _, col := range a.Board.Data.Columns {
+					totalCount += len(col.Tasks)
+					switch col.Status {
+					case "in_progress":
+						activeCount += len(col.Tasks)
+					case "in_review", "in_testing":
+						reviewCount += len(col.Tasks)
+					case "done":
+						doneCount += len(col.Tasks)
+					}
+				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					Badge(c, tc, fmt.Sprintf("%d tasks", totalCount), tc.TextMuted)
+					if activeCount > 0 {
+						Badge(c, tc, fmt.Sprintf("%d active", activeCount), tc.Warning)
+					}
+					if reviewCount > 0 {
+						Badge(c, tc, fmt.Sprintf("%d review", reviewCount), tc.Accent)
+					}
+					if doneCount > 0 {
+						Badge(c, tc, fmt.Sprintf("%d done", doneCount), tc.Success)
+					}
+				})
+			}
 		})
 
 		// Toolbar: search, Board/List toggle, refresh, + New Task
@@ -194,48 +220,75 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 
 }
 
+func boardPriorityColor(tc theme.ThemeColors, priority string) ui.Color {
+	switch strings.ToLower(strings.TrimSpace(priority)) {
+	case "urgent":
+		return tc.Error
+	case "high":
+		return tc.Warning
+	case "low":
+		return tc.TextMuted
+	default:
+		return tc.Accent
+	}
+}
+
+func boardTaskMatchesQuery(t *board.Task, query string) bool {
+	if query == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(t.Title), query) ||
+		strings.Contains(strings.ToLower(t.Key), query) ||
+		strings.Contains(strings.ToLower(t.Branch), query) ||
+		strings.Contains(strings.ToLower(t.Assignee), query)
+}
+
 // renderBoardColumns draws the five-lane kanban with per-column create.
 func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 	query := strings.ToLower(strings.TrimSpace(a.BoardSearchQuery))
 
-	ui.ScrollHorizontal(c).Grow(1).Padding(16, 24).Gap(14).AlignItems(ui.Stretch).Children(func() {
+	ui.ScrollHorizontal(c).Grow(1).Padding(16, 20).Gap(12).AlignItems(ui.Stretch).Children(func() {
 		for ci, col := range a.Board.Data.Columns {
 			ci := ci
 			tasks := col.Tasks
 			if query != "" {
 				filtered := make([]*board.Task, 0, len(tasks))
 				for _, t := range tasks {
-					if strings.Contains(strings.ToLower(t.Title), query) {
+					if boardTaskMatchesQuery(t, query) {
 						filtered = append(filtered, t)
 					}
 				}
 				tasks = filtered
 			}
 
-			ui.Column(c).Width(300).Radius(12).Background(tc.Surface.Alpha(0.5)).
-				BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Gap(0).Clip().Children(func() {
-				// Column header: name + count + create
-				ui.Row(c).Height(44).Padding(0, 12).Gap(6).AlignItems(ui.Center).
+			colIcon := icons.TablerCircle
+			colColor := tc.TextMuted
+			switch ci {
+			case 1:
+				colIcon, colColor = icons.TablerClock, tc.Warning
+			case 2:
+				colIcon, colColor = icons.TablerEye, tc.Accent
+			case 3:
+				colIcon, colColor = icons.TablerFlask, tc.Error
+			case 4:
+				colIcon, colColor = icons.TablerCircleCheck, tc.Success
+			}
+
+			ui.Column(c).Width(256).Radius(12).Background(tc.Surface.Alpha(0.76)).
+				BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Gap(0).Clip().Children(func() {
+				// Top stage accent strip
+				ui.Box(c).FillWidth().Height(2.5).Background(colColor.Alpha(0.8))
+
+				// Column header: icon + name + count pill + create
+				ui.Row(c).Height(42).Padding(0, 12).Gap(7).AlignItems(ui.Center).
 					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
-					colIcon := icons.TablerCircle
-					colColor := tc.TextMuted
-					switch ci {
-					case 1:
-						colIcon, colColor = icons.TablerClock, tc.Warning
-					case 2:
-						colIcon, colColor = icons.TablerEye, tc.Accent
-					case 3:
-						colIcon, colColor = icons.TablerFlask, tc.Error
-					case 4:
-						colIcon, colColor = icons.TablerCircleCheck, tc.Success
-					}
 					ui.Icon(c, colIcon).Width(14).Height(14).TextColor(colColor)
-					ui.Text(c, col.Name).FontSize(12).FontWeight(600).Grow(1)
-					ui.Box(c).Size(20, 16).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-						Background(tc.Text.Alpha(0.08)).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d", len(tasks))).FontSize(10).TextColor(tc.TextMuted)
+					ui.Text(c, col.Name).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+					ui.Row(c).Height(18).Radius(9).Padding(0, 6).AlignItems(ui.Center).Justify(ui.Center).
+						Background(colColor.Alpha(0.14)).Children(func() {
+						ui.Text(c, fmt.Sprintf("%d", len(tasks))).FontSize(10).FontWeight(600).TextColor(colColor)
 					})
-					addBtn := ui.Row(c).Size(20, 20).Radius(4).AlignItems(ui.Center).Justify(ui.Center)
+					addBtn := ui.Row(c).Size(22, 22).Radius(5).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 					addBtn.Children(func() {
 						ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.IconMuted)
 					})
@@ -255,14 +308,18 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 				ui.Scroll(c).Grow(1).Children(func() {
 					ui.Column(c).Padding(8).Gap(8).Children(func() {
 						if len(tasks) == 0 {
-							empty := ui.Column(c).Grow(1).Center().Gap(4).Padding(16).
-								Radius(8).BorderWidth(1).BorderColor(tc.Border.Alpha(0.4))
+							empty := ui.Column(c).Grow(1).Center().Gap(5).Padding(20).
+								Radius(8).BorderWidth(1).BorderColor(tc.Border.Alpha(0.35))
 							empty.Children(func() {
 								ui.Text(c, "No tasks").FontSize(11).TextColor(tc.TextMuted)
-								create := ui.Row(c).Gap(2).AlignItems(ui.Center)
+								create := ui.Row(c).Padding(3, 8).Radius(5).Gap(3).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 								create.Children(func() {
-									ui.Text(c, "+ Create").FontSize(11).FontWeight(500).TextColor(tc.Accent)
+									ui.Icon(c, icons.TablerPlus).Width(11).Height(11).TextColor(tc.Accent)
+									ui.Text(c, "Create").FontSize(11).FontWeight(500).TextColor(tc.Accent)
 								})
+								if create.Hovered() {
+									create.Background(tc.Accent.Alpha(0.10))
+								}
 								if create.Clicked() {
 									a.NewBoardTaskTitle = ""
 									a.NewBoardTaskDesc = ""
@@ -276,48 +333,126 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 						}
 						for _, task := range tasks {
 							t := task
-							card := ui.Column(c.Key("bcard-"+t.ID)).Radius(8).Padding(10, 12).Gap(6).
-								Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
+							moveTask := func(targetStatus string) {
+								go func() {
+									_ = a.Board.MoveTaskStatus(t.ID, targetStatus)
+									a.RefreshBoard()
+									if a.Window != nil {
+										a.Window.Invalidate()
+									}
+								}()
+							}
+
+							card := ui.Column(c.Key("bcard-"+t.ID)).Radius(9).Padding(10, 11).Gap(7).
+								Background(tc.SurfaceRaised.Alpha(0.85)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.85))
+							if card.Hovered() {
+								card.BorderColor(tc.Accent.Alpha(0.45))
+							}
 							card.Children(func() {
-								ui.Text(c, t.Title).FontSize(12).Grow(1)
-								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								// Top metadata row: Key + Priority + Quick Move
+								ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 									if t.Key != "" {
-										ui.Text(c, t.Key).FontSize(10).FontWeight(600).TextColor(tc.Accent)
-									}
-									if t.Priority != "" {
-										Badge(c, tc, t.Priority, tc.Warning)
-									}
-									ui.Box(c).Grow(1)
-									if t.Branch != "" {
-										ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-											ui.Icon(c, icons.TablerGitBranch).Width(10).Height(10).TextColor(tc.IconMuted)
-											ui.Text(c, t.Branch).FontSize(10).TextColor(tc.TextMuted).MaxWidth(90).SingleLine()
+										ui.Row(c).Height(17).Radius(4).Padding(0, 5).AlignItems(ui.Center).
+											Background(tc.Accent.Alpha(0.12)).Children(func() {
+											ui.Text(c, t.Key).FontSize(9.5).FontWeight(700).TextColor(tc.Accent).SingleLine()
 										})
 									}
+									if t.Priority != "" {
+										pCol := boardPriorityColor(tc, t.Priority)
+										Badge(c, tc, t.Priority, pCol)
+									}
+									ui.Box(c).Grow(1)
+									if ci > 0 {
+										prevBtn := ui.Row(c.Key("bprev-"+t.ID)).Size(18, 18).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+										prevBtn.Tooltip("Move to " + a.Board.Data.Columns[ci-1].Name)
+										prevBtn.Children(func() {
+											ui.Icon(c, icons.TablerChevronLeft).Width(11).Height(11).TextColor(tc.IconMuted)
+										})
+										if prevBtn.Hovered() {
+											prevBtn.Background(tc.Text.Alpha(0.08))
+										}
+										if prevBtn.Clicked() {
+											moveTask(a.Board.Data.Columns[ci-1].Status)
+										}
+									}
+									if ci < len(a.Board.Data.Columns)-1 {
+										nextBtn := ui.Row(c.Key("bnext-"+t.ID)).Size(18, 18).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+										nextBtn.Tooltip("Move to " + a.Board.Data.Columns[ci+1].Name)
+										nextBtn.Children(func() {
+											ui.Icon(c, icons.TablerChevronRight).Width(11).Height(11).TextColor(tc.IconMuted)
+										})
+										if nextBtn.Hovered() {
+											nextBtn.Background(tc.Text.Alpha(0.08))
+										}
+										if nextBtn.Clicked() {
+											moveTask(a.Board.Data.Columns[ci+1].Status)
+										}
+									}
 								})
+
+								// Title
+								ui.Text(c, t.Title).FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+
+								// Optional description preview
+								if desc := strings.TrimSpace(t.Description); desc != "" {
+									if len(desc) > 96 {
+										desc = strings.TrimSpace(desc[:96]) + "…"
+									}
+									ui.Text(c, desc).FontSize(11).TextColor(tc.TextMuted)
+								}
+
+								// Footer: Worker avatar + Branch pill + Files touched
+								hasFooter := t.Branch != "" || t.Assignee != "" || t.SessionID != "" || t.FilesTouched > 0
+								if hasFooter {
+									ui.Row(c).Gap(6).Padding(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+										if t.Assignee != "" || t.SessionID != "" {
+											workerLabel := t.Assignee
+											if workerLabel == "" {
+												workerLabel = "agent"
+											}
+											faceStatus := "idle"
+											switch col.Status {
+											case "in_progress":
+												faceStatus = "running"
+											case "in_review", "in_testing", "done":
+												faceStatus = "done"
+											}
+											wBtn := ui.Row(c.Key("bw-" + t.ID)).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+											wBtn.Children(func() {
+												renderSubagentAvatar(c, tc, workerLabel, faceStatus, "", 18)
+												ui.Text(c, workerLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(76).SingleLine()
+											})
+											if wBtn.Clicked() && t.SessionID != "" && a.Agent != nil {
+												if sess := a.Agent.FindSession(t.SessionID); sess != nil {
+													a.selectAgentSession(sess)
+												}
+											}
+										}
+										ui.Box(c).Grow(1)
+										if t.FilesTouched > 0 {
+											ui.Text(c, fmt.Sprintf("%df", t.FilesTouched)).FontSize(9.5).TextColor(tc.TextMuted).SingleLine()
+										}
+										if t.Branch != "" {
+											ui.Row(c).Height(18).Radius(4).Padding(0, 5).Gap(3).AlignItems(ui.Center).
+												Background(tc.Accent.Alpha(0.10)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.22)).
+												Children(func() {
+													ui.Icon(c, icons.TablerGitBranch).Width(9.5).Height(9.5).TextColor(tc.Accent)
+													ui.Text(c, t.Branch).FontSize(9.5).FontWeight(500).TextColor(tc.Accent).MaxWidth(95).SingleLine()
+												})
+										}
+									})
+								}
 							})
 							// Move + delete actions
 							card.ContextMenu(func(m *ui.Menu) {
 								if ci > 0 {
 									if m.Item(fmt.Sprintf("Move to %s", a.Board.Data.Columns[ci-1].Name)).Chosen() {
-										go func() {
-											_ = a.Board.MoveTaskStatus(t.ID, a.Board.Data.Columns[ci-1].Status)
-											a.RefreshBoard()
-											if a.Window != nil {
-												a.Window.Invalidate()
-											}
-										}()
+										moveTask(a.Board.Data.Columns[ci-1].Status)
 									}
 								}
 								if ci < len(a.Board.Data.Columns)-1 {
 									if m.Item(fmt.Sprintf("Move to %s", a.Board.Data.Columns[ci+1].Name)).Chosen() {
-										go func() {
-											_ = a.Board.MoveTaskStatus(t.ID, a.Board.Data.Columns[ci+1].Status)
-											a.RefreshBoard()
-											if a.Window != nil {
-												a.Window.Invalidate()
-											}
-										}()
+										moveTask(a.Board.Data.Columns[ci+1].Status)
 									}
 								}
 								m.Separator()
@@ -341,28 +476,58 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 
 // renderBoardList draws the list view of all tasks.
 func (a *AppUI) renderBoardList(c *ui.Context, tc theme.ThemeColors) {
+	query := strings.ToLower(strings.TrimSpace(a.BoardSearchQuery))
 	ui.Scroll(c).Grow(1).Padding(12, 24).Children(func() {
-		ui.Column(c).Gap(4).Children(func() {
-			for _, col := range a.Board.Data.Columns {
+		ui.Column(c).Gap(6).Children(func() {
+			for ci, col := range a.Board.Data.Columns {
+				ci := ci
 				for _, t := range col.Tasks {
-					if a.BoardSearchQuery != "" && !strings.Contains(strings.ToLower(t.Title), strings.ToLower(a.BoardSearchQuery)) {
+					if !boardTaskMatchesQuery(t, query) {
 						continue
 					}
 					t := t
-					row := ui.Row(c.Key("blist-"+t.ID)).Height(36).Radius(6).Padding(0, 10).Gap(8).AlignItems(ui.Center).
-						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+					row := ui.Row(c.Key("blist-"+t.ID)).Height(40).Radius(8).Padding(0, 12).Gap(10).AlignItems(ui.Center).
+						Background(tc.Surface.Alpha(0.85)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65))
 					row.Children(func() {
-						ui.Text(c, col.Name).FontSize(10).FontWeight(600).TextColor(tc.TextMuted).Width(90)
+						ui.Text(c, col.Name).FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted).Width(86).SingleLine()
 						if t.Key != "" {
-							ui.Text(c, t.Key).FontSize(10).FontWeight(600).TextColor(tc.Accent)
+							ui.Text(c, t.Key).FontSize(10.5).FontWeight(700).TextColor(tc.Accent).SingleLine()
 						}
-						ui.Text(c, t.Title).FontSize(12).Grow(1).SingleLine()
+						ui.Text(c, t.Title).FontSize(12).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
+						if t.Assignee != "" {
+							renderSubagentAvatar(c, tc, t.Assignee, "done", "", 18)
+							ui.Text(c, t.Assignee).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+						}
+						if t.Branch != "" {
+							ui.Row(c).Height(18).Radius(4).Padding(0, 5).Gap(3).AlignItems(ui.Center).
+								Background(tc.Accent.Alpha(0.10)).Children(func() {
+								ui.Icon(c, icons.TablerGitBranch).Width(9.5).Height(9.5).TextColor(tc.Accent)
+								ui.Text(c, t.Branch).FontSize(9.5).FontWeight(500).TextColor(tc.Accent).MaxWidth(110).SingleLine()
+							})
+						}
 						if t.Priority != "" {
-							Badge(c, tc, t.Priority, tc.Warning)
+							Badge(c, tc, t.Priority, boardPriorityColor(tc, t.Priority))
+						}
+						if ci < len(a.Board.Data.Columns)-1 {
+							nextBtn := ui.Row(c.Key("blnext-"+t.ID)).Size(20, 20).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+							nextBtn.Tooltip("Move to " + a.Board.Data.Columns[ci+1].Name)
+							nextBtn.Children(func() {
+								ui.Icon(c, icons.TablerChevronRight).Width(12).Height(12).TextColor(tc.IconMuted)
+							})
+							if nextBtn.Clicked() {
+								targetStatus := a.Board.Data.Columns[ci+1].Status
+								go func() {
+									_ = a.Board.MoveTaskStatus(t.ID, targetStatus)
+									a.RefreshBoard()
+									if a.Window != nil {
+										a.Window.Invalidate()
+									}
+								}()
+							}
 						}
 					})
 					if row.Hovered() {
-						row.Background(tc.Text.Alpha(0.04))
+						row.Background(tc.SurfaceRaised)
 					}
 				}
 			}
@@ -796,9 +961,9 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 				}
 				if openBtn.Clicked() {
 					fullPath := filepath.Join(a.Workspace.RootDir, diffTitle)
-					_, _ = a.Editor.OpenFile(fullPath, diffTitle)
+					a.setMode(ModeEditor)
 					a.IsGitClientOpen = false
-					a.Mode = ModeEditor
+					_, _ = a.Editor.OpenFile(fullPath, diffTitle)
 				}
 			})
 

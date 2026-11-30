@@ -16,9 +16,11 @@ import (
 	"unsafe"
 
 	"github.com/Haslab-dev/RakitKode/brain"
+	"github.com/Haslab-dev/RakitKode/events"
 	"github.com/Haslab-dev/RakitKode/search"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	mygoeditor "github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/board"
@@ -34,6 +36,9 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/usage"
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
 	"github.com/hasdev/forge-ade/core/agentsession"
+	"github.com/hasdev/forge-ade/core/forgemcp"
+	internalgit "github.com/hasdev/forge-ade/core/git"
+	"github.com/hasdev/forge-ade/core/lsp"
 	"github.com/hasdev/forge-ade/core/remotefs"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
 )
@@ -94,13 +99,16 @@ type SideChatSession struct {
 	Streaming bool
 }
 
-// ModeDrawerState stores mode-isolated right drawer visibility and tabs so
-// Agent Mode and Editor Mode never share or overwrite each other's drawer panes.
+// ModeDrawerState stores mode-isolated right drawer, left sidebar, and git client
+// visibility so Agent Mode, Editor Mode, and Studio Mode never share or overwrite
+// each other's layout panes.
 type ModeDrawerState struct {
-	Show   bool
-	Tab    int
-	Tabs   []DrawerTabInstance
-	Active int
+	Show        bool
+	Tab         int
+	Tabs        []DrawerTabInstance
+	Active      int
+	LeftSidebar bool
+	GitClient   bool
 }
 
 // AppUI is the top-level native UI application state coordinating the modular domain engines.
@@ -337,6 +345,14 @@ type AppUI struct {
 	HandoffTargetAgentID   string
 	HandoffTargetAgentType string
 	HandoffTargetModel     string
+	HandoffPersonaID       string
+	HandoffPersonaName     string
+	HandoffPersonaPrompt   string
+	HandoffConfigOpen      bool
+	HandoffEditAgentID     string
+	HandoffEditAgentType   string
+	HandoffEditModel       string
+	HandoffEditPrompt      string
 	HandoffGoal            string
 	HandoffNextSteps       string
 	HandoffCreateWorktree  bool
@@ -389,11 +405,28 @@ type AppUI struct {
 	studioMediaCache  []corestudio.MediaAsset
 	mdOptsThemeKey    string
 
-	// Right-drawer browser viewer tab (native web view) + subagent pane.
-	BrowserWebView    *mygo.WebView
-	BrowserURLInput   string
-	BrowserURLCurrent string
-	BrowserZoom       float64
+	// Right-drawer browser viewer tab (native web view) + pop-out window + subagent pane.
+	BrowserWebView        *mygo.WebView
+	BrowserPopoutWin      *mygo.Window
+	BrowserPopoutWebView  *mygo.WebView
+	BrowserURLInput       string
+	BrowserURLCurrent     string
+	BrowserZoom           float64
+	BrowserViewportMode   string // "auto", "desktop", "mobile"
+	BrowserAutoFollow     bool
+	BrowserAgentActive    bool
+	BrowserStatusState    string
+	BrowserDiagOpen       bool
+	BrowserDiagBusy       bool
+	BrowserDiagErrorCount int
+	BrowserDiagItems      []browserDiagItem
+	BrowserPickBusy       bool
+
+	// Forge-MCP agent sync cache (Settings -> MCP Servers).
+	forgeMCPStatuses       []forgemcp.AgentMCPInstallStatus
+	forgeMCPStatusesLoaded bool
+	forgeMCPSyncBusy       bool
+	forgeMCPSyncSummary    string
 
 	// Right-drawer / Editor PDF viewer
 	PDFWebView      *mygo.WebView
@@ -528,6 +561,14 @@ type AppUI struct {
 	ShowUsageModal        bool
 	QuotaData             map[string]interface{}
 	QuotaFetching         bool
+	ShowRemoteModal       bool
+	RemoteLoading         bool
+	RemoteError           string
+	RemotePairingURL      string
+	RemotePairingRole     string
+	RemotePairingQRURL    string
+	RemotePairingQRImg    ui.ImageSource
+	RemoteStatusCache     engine.RemoteStatus
 	ShowRulesModal        bool
 	SelectedRulePath      string
 	RuleEditorContent     string
@@ -595,6 +636,11 @@ type AppUI struct {
 
 	// Plans & Progress Modal
 	ShowPlanModal bool
+
+	// Coding Pet (nsgo-pet integration)
+	ShowPet               bool
+	Pet                   *PetController
+	lastEditorActivitySig string
 
 	// Deck & Presentation tab
 	DeckActiveSlide  int
@@ -741,7 +787,12 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		ShowAgentBottomTerminal:        false,
 		ShowRightDrawer:                false,
 		RightDrawerTab:                 RightTabLauncher,
-		editorDrawerState:              ModeDrawerState{Tab: RightTabLauncher},
+		BrowserViewportMode:            "auto",
+		BrowserAutoFollow:              true,
+		BrowserZoom:                    1.0,
+		agentDrawerState:               ModeDrawerState{Tab: RightTabLauncher, LeftSidebar: true},
+		editorDrawerState:              ModeDrawerState{Tab: RightTabLauncher, LeftSidebar: true},
+		studioDrawerState:              ModeDrawerState{Tab: RightTabArtifacts, LeftSidebar: false},
 		ExternalOpenTarget:             "terminal",
 		EditorShellPaneWidth:           380,
 		EditorActivity:                 ActivityExplorer,
@@ -780,11 +831,25 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		SidebarListView:                "project",
 		DeckSlideCount:                 1,
 		Snippets:                       terminal.NewSnippetManager(engine.DataDir),
+		ShowPet:                        true,
+		Pet:                            NewPetController("nsgo-chan"),
 		closeCh:                        make(chan struct{}),
 		tickerDone:                     make(chan struct{}),
 	}
 
 	appUI.Editor.WorkspaceDir = rootDir
+	if appUI.Agent != nil {
+		appUI.Agent.Bots = appUI.Bots
+		appUI.Agent.ReconcileBotSessions(appUI.Bots)
+		if appUI.Engine != nil && appUI.Engine.Bus != nil {
+			appUI.Agent.OnRemoteEvent = func(evType events.EventType, data map[string]any) {
+				appUI.Engine.Bus.Publish(events.Event{
+					Type: evType,
+					Data: data,
+				})
+			}
+		}
+	}
 	if appUI.Studio != nil {
 		appUI.Studio.SetOnChanged(func() {
 			if appUI.Window != nil {
@@ -797,12 +862,56 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	appUI.EditorBottomWorkspaceTerminals[normInitial] = appUI.EditorBottomTerminal
 	appUI.AgentWorkspaceTerminals[normInitial] = appUI.AgentTerminal
 	appUI.Editor.OnDefinitionRequested = func(symbol string, matches []editor.PeekMatch) {
-		appUI.ShowPeekModal = true
-		appUI.PeekSymbol = symbol
-		appUI.PeekResults = matches
-		if appUI.Window != nil {
-			appUI.Window.Invalidate()
+		appUI.runOnUI(func() {
+			appUI.applyPeekMatches("Go to Definition", "No definition found for ", symbol, matches)
+			appUI.invalidateUI()
+		})
+	}
+	appUI.Editor.OnRunUI = appUI.runOnUI
+	if appUI.Editor.LSP != nil {
+		appUI.Editor.LSP.OnDiagnostics = func(path string, diags []lsp.Diagnostic) {
+			appUI.runOnUI(func() {
+				doc := appUI.Editor.GetDoc(path)
+				if doc == nil || doc.Editor == nil || doc.Editor.Buffer == nil {
+					return
+				}
+				buf := doc.Editor.Buffer
+				out := make([]mygoeditor.Diagnostic, 0, len(diags))
+				for _, d := range diags {
+					start := buf.Offset(mygoeditor.Pos{Line: max(0, d.Range.Start.Line), Col: max(0, d.Range.Start.Character)})
+					end := buf.Offset(mygoeditor.Pos{Line: max(0, d.Range.End.Line), Col: max(0, d.Range.End.Character)})
+					if end <= start && start < buf.Len() {
+						end = start + 1
+					}
+					sev := mygoeditor.SeverityError
+					switch d.Severity {
+					case lsp.SeverityWarning:
+						sev = mygoeditor.SeverityWarning
+					case lsp.SeverityInformation:
+						sev = mygoeditor.SeverityInfo
+					case lsp.SeverityHint:
+						sev = mygoeditor.SeverityHint
+					}
+					out = append(out, mygoeditor.Diagnostic{
+						Start:    start,
+						End:      end,
+						Severity: sev,
+						Message:  d.Message,
+						Source:   d.Source,
+					})
+				}
+				doc.Editor.SetDiagnostics(buf.Version(), out)
+				appUI.invalidateUI()
+			})
 		}
+	}
+	appUI.Editor.OnDiagnosticsReady = func(path string, version uint64, diags []mygoeditor.Diagnostic) {
+		appUI.runOnUI(func() {
+			if doc := appUI.Editor.GetDoc(path); doc != nil && doc.Editor != nil {
+				doc.Editor.SetDiagnostics(version, diags)
+				appUI.invalidateUI()
+			}
+		})
 	}
 
 	// Data-loss contracts: never discard a dirty buffer, clobber a file that
@@ -859,6 +968,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		}
 	})
 	appUI.Agent.Theme = appUI.ThemeMgr
+	appUI.installRemoteSessionHooks()
 	appUI.Agent.PromptContextDecorator = func(sessionID, prompt string) string {
 		if appUI.Mode == ModeStudio {
 			switch detectStudioIntent(prompt) {
@@ -1085,11 +1195,26 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	}
 
 	appUI.Palette = palette.NewPaletteManager(appUI.Workspace, func(path string) {
-		fullPath := appUI.Workspace.ResolveFullPath(path)
-		_, _ = appUI.Editor.OpenFile(fullPath, path)
-		appUI.SelectedFile = path
-		appUI.Mode = ModeEditor
+		fullPath := ""
+		if appUI.Workspace != nil {
+			fullPath = appUI.Workspace.ResolveFullPath(path)
+		}
+		appUI.setMode(ModeEditor)
+		if fullPath != "" && appUI.Editor != nil {
+			_, _ = appUI.Editor.OpenFile(fullPath, path)
+			appUI.SelectedFile = path
+		}
 	})
+	appUI.Palette.OnLineJump = func(line, col int) {
+		if appUI.Editor == nil {
+			return
+		}
+		if doc := appUI.Editor.ActiveDoc(); doc != nil && doc.Editor != nil {
+			l := max(0, line-1)
+			c := max(0, col-1)
+			doc.Editor.GoTo(mygoeditor.Pos{Line: l, Col: c})
+		}
+	}
 	appUI.Palette.SetCommands(appUI.paletteCommands())
 	// Workspace symbol backend for the "@" go-to-symbol palette mode.
 	appUI.Palette.SetSymbolSearch(func(query string, limit int) ([]palette.SymbolHit, error) {
@@ -1204,6 +1329,25 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 						appUI.lastAutoSaveAt = time.Now()
 						appUI.Editor.SaveAllDirty()
 					}
+					if appUI.ShowPet && appUI.Pet != nil && appUI.Pet.Tracker != nil {
+						runningSessions := 0
+						activeSubs := 0
+						agentBusy := false
+						if appUI.Agent != nil {
+							runningSessions = appUI.Agent.RunningSessionCount()
+							agentBusy = runningSessions > 0 || appUI.Agent.HasRunningSession()
+							activeSubs = len(appUI.activeSubagents(appUI.Agent.SnapshotActiveSessionID()))
+						}
+						inEditor := appUI.Mode == ModeEditor
+						termOpen := appUI.ShowBottomTerminal
+						openTabs := len(appUI.AgentOpenTabs)
+						appUI.Pet.Tracker.SetWorkload(inEditor, termOpen, agentBusy, agentBusy, runningSessions, activeSubs, openTabs)
+						appUI.runOnUI(func() {
+							if appUI.Pet != nil && appUI.Pet.Tick(time.Now()) {
+								appUI.invalidateUI()
+							}
+						})
+					}
 				}()
 			}
 		}
@@ -1243,6 +1387,7 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 		}},
 		{ID: "toggle-sidebar", Label: "Toggle Sidebar", Shortcut: "⌘B", Run: func() { a.ShowLeftSidebar = !a.ShowLeftSidebar }},
 		{ID: "toggle-drawer", Label: "Toggle Right Drawer", Shortcut: "⌘J", Run: func() { a.ShowRightDrawer = !a.ShowRightDrawer }},
+		{ID: "toggle-pet", Label: "Toggle Coding Pet", Detail: "Show or hide the interactive coding pet", Run: func() { a.ShowPet = !a.ShowPet }},
 		{ID: "save", Label: "Save File", Shortcut: "⌘S", Run: func() { _ = a.Editor.SaveActiveFile() }},
 		{ID: "settings", Label: "Open Settings", Shortcut: "⌘,", Run: func() { a.openSettings() }},
 		{ID: "appearance", Label: "Toggle Appearance", Detail: "Dark / light", Shortcut: "⌘/", Run: a.toggleAppearance},
@@ -1262,7 +1407,7 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 			a.OpenProjectSwitcherModal()
 		}},
 		{ID: "board", Label: "Show Workflow Board", Run: func() {
-			a.Mode = ModeAgent
+			a.setMode(ModeAgent)
 			a.AgentViewMode = AgentViewBoard
 			a.RefreshBoard()
 		}},
@@ -1404,6 +1549,10 @@ func (a *AppUI) SetWindow(w *mygo.Window) {
 			if a.Workspace != nil {
 				wsDir = a.Workspace.RootDir
 			}
+			if a.Engine.BrowserUse != nil {
+				a.Engine.BrowserUse.SetNativePageFactory(a.newNativeBrowserPageFactory())
+				a.Engine.BrowserUse.SetEmitter(a.handleBrowserEvent)
+			}
 			a.Engine.StartMCPDaemon(wsDir, func() unsafe.Pointer {
 				if a.Window == nil {
 					return nil
@@ -1411,15 +1560,15 @@ func (a *AppUI) SetWindow(w *mygo.Window) {
 				h := a.Window.NativeHandle()
 				return *(*unsafe.Pointer)(unsafe.Pointer(&h))
 			})
+			if a.Engine.IPCDaemon != nil && a.Engine.IPCDaemon.Server() != nil && a.Agent != nil {
+				a.Engine.IPCDaemon.Server().RegisterSwarmTools(a.Agent.NewSwarmBridge(a.Bots))
+			}
 		}
 		w.OnFileDrop(func(e *mygo.FileDropEvent) {
 			if len(e.Paths) == 0 {
 				return
 			}
-			a.Agent.AttachFiles(e.Paths)
-			if a.Window != nil {
-				a.Window.Invalidate()
-			}
+			a.attachPathsWithToast(a.Agent, e.Paths)
 		})
 	}
 }
@@ -1454,8 +1603,11 @@ func (a *AppUI) View(c *ui.Context) {
 	a.drainToasts(c)
 
 	// Global Keyboard Shortcuts
-	if c.Shortcut(ui.Cmd, ui.KeyS) {
+	if c.Shortcut(ui.Cmd, ui.KeyS) && a.Mode == ModeEditor {
 		if err := a.Editor.SaveActiveFile(); err == nil {
+			if a.Pet != nil && a.Pet.Tracker != nil {
+				a.Pet.Tracker.RecordEdit()
+			}
 			doc := a.Editor.ActiveDoc()
 			name := "File"
 			if doc != nil {
@@ -1500,32 +1652,48 @@ func (a *AppUI) View(c *ui.Context) {
 		// Edit with AI over the selection (CodeEditorPane's Mod-i).
 		a.openInlineAI()
 	}
+	if cmdOrCtrl(ui.KeyPeriod) && a.Mode == ModeEditor {
+		a.openInlineAI()
+	}
 	if c.Shortcut(ui.Shift|ui.Alt, ui.KeyF) && a.Mode == ModeEditor {
 		// Format Document (Shift-Alt-F).
 		a.formatActiveDocument(c)
 	}
-	if c.Shortcut(0, ui.KeyF12) && a.Mode == ModeEditor {
-		// Peek definition runs the workspace symbol scan off the render path —
-		// FindDefinitions can take seconds on large codebases.
-		doc := a.Editor.ActiveDoc()
-		if doc != nil {
-			sym := a.symbolUnderCursor(doc)
-			if sym != "" {
-				wsDir := a.Workspace.RootDir
-				go func() {
-					matches := a.Editor.FindDefinitions(sym, wsDir)
-					a.runOnUI(func() {
-						if len(matches) == 1 {
-							a.openSearchResult(matches[0].Path, matches[0].Line, "")
-						} else if len(matches) > 1 {
-							a.ShowPeekModal = true
-							a.PeekSymbol = sym
-							a.PeekResults = matches
-						}
-						a.invalidateUI()
-					})
-				}()
+	if a.Mode == ModeEditor {
+		runSymbolScan := func(action, notFound, lspKind string, scan func(sym, wsDir string) []editor.PeekMatch) {
+			doc := a.Editor.ActiveDoc()
+			if doc == nil {
+				return
 			}
+			sym := a.symbolUnderCursor(doc)
+			if sym == "" || a.Workspace == nil {
+				return
+			}
+			wsDir := a.Workspace.RootDir
+			fullPath := doc.FullPath
+			pos := doc.Editor.CursorPos()
+			go func() {
+				matches, ok := a.Editor.LSPFindLocations(lspKind, fullPath, pos.Line, pos.Col)
+				if !ok || len(matches) == 0 {
+					matches = scan(sym, wsDir)
+				}
+				a.runOnUI(func() {
+					a.applyPeekMatches(action, notFound, sym, matches)
+					a.invalidateUI()
+				})
+			}()
+		}
+		if c.Shortcut(0, ui.KeyF12) {
+			runSymbolScan("Go to Definition", "No definition found for ", "definition", a.Editor.FindDefinitions)
+		}
+		if c.Shortcut(ui.Shift, ui.KeyF12) {
+			runSymbolScan("Go to Type Definition", "No type definition found for ", "typeDefinition", a.Editor.FindTypeDefinitions)
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyF12) {
+			runSymbolScan("Go to Implementation", "No implementation found for ", "implementation", a.Editor.FindImplementations)
+		}
+		if c.Shortcut(ui.Alt|ui.Shift, ui.KeyF12) {
+			runSymbolScan("Find All References", "No references found for ", "references", a.Editor.FindReferences)
 		}
 	}
 	if c.Shortcut(0, ui.KeyF2) && a.Mode == ModeEditor {
@@ -1551,12 +1719,12 @@ func (a *AppUI) View(c *ui.Context) {
 		if a.Mode == ModeStudio {
 			a.studioExportActive()
 		} else {
-			a.Mode = ModeEditor
+			a.setMode(ModeEditor)
 			a.ShowLeftSidebar = true
 			a.EditorActivity = ActivityExplorer
 		}
 	}
-	if cmdOrCtrlShift(ui.KeyO) {
+	if cmdOrCtrlShift(ui.KeyO) && a.Mode == ModeEditor {
 		// Go to symbol (⌘⇧O) — the "@" palette mode.
 		a.Palette.OpenSymbols()
 		a.Palette.Query = "@"
@@ -1595,7 +1763,11 @@ func (a *AppUI) View(c *ui.Context) {
 		a.ShowLeftSidebar = !a.ShowLeftSidebar
 	}
 	if cmdOrCtrl(ui.KeyN) {
-		a.handleNewTask()
+		if a.Mode == ModeEditor && a.Editor != nil {
+			a.Editor.NewUntitledFile()
+		} else {
+			a.handleNewTask()
+		}
 	}
 	if cmdOrCtrlShift(ui.KeyN) {
 		a.OpenNewTaskModal()
@@ -1648,10 +1820,10 @@ func (a *AppUI) View(c *ui.Context) {
 	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyT) || c.Shortcut(ui.Ctrl|ui.Alt, ui.KeyT) || cmdOrCtrlShift(ui.KeyC) {
 		a.openExternalTerminal("")
 	}
-	if c.Shortcut(ui.Ctrl, ui.KeyTab) {
+	if c.Shortcut(ui.Ctrl, ui.KeyTab) && a.Mode == ModeEditor {
 		a.Editor.CycleTab(1)
 	}
-	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) {
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) && a.Mode == ModeEditor {
 		a.Editor.CycleTab(-1)
 	}
 	if cmdOrCtrl(ui.KeyW) {
@@ -1688,7 +1860,23 @@ func (a *AppUI) View(c *ui.Context) {
 		a.renderMainColumn(c)
 	}
 
+	// Track editor cursor/buffer activity for the coding pet
+	if a.Mode == ModeEditor && a.Editor != nil && a.Pet != nil && a.Pet.Tracker != nil {
+		if doc := a.Editor.ActiveDoc(); doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil {
+			pos := doc.Editor.CursorPos()
+			sig := fmt.Sprintf("%s:%d:%d:%d:%v", doc.FullPath, doc.Editor.Buffer.LineCount(), pos.Line, pos.Col, doc.Editor.Buffer.Modified())
+			if a.lastEditorActivitySig != "" && sig != a.lastEditorActivitySig {
+				a.Pet.Tracker.RecordKeystroke()
+				if doc.Editor.Buffer.Modified() {
+					a.Pet.Tracker.RecordEdit()
+				}
+			}
+			a.lastEditorActivitySig = sig
+		}
+	}
+
 	// Overlays & Modals
+	a.renderPetOverlay(c)
 	a.renderModals(c)
 
 	// Cheap change detection stays on the render path; the disk write happens
@@ -1750,6 +1938,13 @@ func (a *AppUI) Close() {
 	if a.Engine != nil && a.Engine.ShellMgr != nil {
 		a.Engine.ShellMgr.StopAll()
 	}
+	if a.Editor != nil && a.Editor.LSP != nil {
+		a.Editor.LSP.ShutdownAll()
+	}
+	if a.Pet != nil {
+		a.Pet.Close()
+	}
+	a.closeBrowserPopout()
 	// Close EVERY per-workspace terminal, not just the active one: switching
 	// workspaces parks previous TerminalStates in this map and their PTY
 	// children used to outlive the app (P1-4). a.Terminal is one of the map
@@ -2330,6 +2525,9 @@ func (a *AppUI) recordRecentWorkspace(dir string) {
 	norm := dir
 	if !strings.HasPrefix(norm, "ssh://") {
 		norm = agentsession.NormalizeWorkspacePath(dir)
+		if norm != "" {
+			norm = internalgit.ResolveMainRepoPath(norm)
+		}
 	}
 	if norm == "" || norm == "/" || agentsession.IsTempTestPath(norm) {
 		return
@@ -2359,6 +2557,9 @@ func (a *AppUI) recordOpenWorkspace(dir string) {
 	norm := dir
 	if !strings.HasPrefix(norm, "ssh://") {
 		norm = agentsession.NormalizeWorkspacePath(dir)
+		if norm != "" {
+			norm = internalgit.ResolveMainRepoPath(norm)
+		}
 	}
 	for _, ws := range a.OpenWorkspaces {
 		if sameWorkspacePath(ws, norm) {
@@ -2873,10 +3074,12 @@ func (a *AppUI) syncModeDrawerState(targetMode int) {
 		return
 	}
 	cur := ModeDrawerState{
-		Show:   a.ShowRightDrawer,
-		Tab:    a.RightDrawerTab,
-		Tabs:   a.DrawerTabs,
-		Active: a.drawerActiveIdx,
+		Show:        a.ShowRightDrawer,
+		Tab:         a.RightDrawerTab,
+		Tabs:        a.DrawerTabs,
+		Active:      a.drawerActiveIdx,
+		LeftSidebar: a.ShowLeftSidebar,
+		GitClient:   a.IsGitClientOpen,
 	}
 	if a.activeDrawerMode == ModeEditor {
 		a.editorDrawerState = cur
@@ -2901,6 +3104,8 @@ func (a *AppUI) syncModeDrawerState(targetMode int) {
 	a.RightDrawerTab = next.Tab
 	a.DrawerTabs = next.Tabs
 	a.drawerActiveIdx = next.Active
+	a.ShowLeftSidebar = next.LeftSidebar
+	a.IsGitClientOpen = next.GitClient
 	a.activeDrawerMode = targetMode
 }
 
@@ -2982,7 +3187,6 @@ func (a *AppUI) setMode(mode int) {
 		if a.Studio != nil && a.Workspace != nil {
 			a.Studio.SetWorkspace(a.Workspace.RootDir)
 		}
-		a.ShowLeftSidebar = false
 	}
 	if a.Window != nil {
 		a.Window.Invalidate()
@@ -3050,6 +3254,9 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 
 	// 2. Set up incoming workspace
 	a.Workspace = workspace.NewWorkspaceState(rawDir)
+	if a.Palette != nil {
+		a.Palette.Workspace = a.Workspace
+	}
 	a.recordRecentWorkspace(rawDir)
 	if rawDir != "" && rawDir != "/" {
 		a.recordOpenWorkspace(rawDir)
@@ -3117,6 +3324,9 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 				}
 			}
 			a.Agent.SetWorkspacePath(rawDir)
+		}
+		if a.Engine != nil && a.Engine.IPCDaemon != nil && a.Engine.IPCDaemon.Server() != nil {
+			a.Engine.IPCDaemon.Server().SetWorkspace(rawDir)
 		}
 	}
 
@@ -3359,20 +3569,36 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 
 		if splitSess != nil {
 			half := float32(480)
+			var avail float32
 			if winW, _ := c.Size(); winW > 0 {
-				avail := winW
+				avail = winW
 				if a.ShowLeftSidebar {
 					avail -= a.LeftSidebarWidth
 				}
 				if a.ShowRightDrawer {
 					avail -= a.RightDrawerWidth
 				}
-				if avail > 640 {
+				if avail > 0 {
 					half = avail / 2
+					if half < 280 {
+						half = 280
+					}
 				}
 			}
 			if a.AgentSplitWidth <= 0 {
 				a.AgentSplitWidth = half
+			} else if avail >= 680 {
+				// Ensure the right split pane keeps enough room for its tab header and controls.
+				maxLeft := avail - 360
+				if maxLeft < 280 {
+					maxLeft = avail / 2
+				}
+				if a.AgentSplitWidth > maxLeft {
+					a.AgentSplitWidth = maxLeft
+				}
+				if a.AgentSplitWidth < 280 {
+					a.AgentSplitWidth = 280
+				}
 			}
 			ui.Split(c, &a.AgentSplitWidth, func() {
 				renderPrimaryPane()

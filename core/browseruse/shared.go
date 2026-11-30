@@ -2,6 +2,7 @@ package browseruse
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -40,10 +41,68 @@ var cdpKeyMap = map[string]struct {
 	"pagedown":   {"PageDown", "PageDown", 34, 34},
 }
 
+// findRefHelperJS locates an element by data-fref (stripping optional '@'
+// prefix), css:<selector>, or text:<substring>, traversing open shadow roots
+// and same-origin iframes.
+const findRefHelperJS = `const __forgeFind = (target) => {
+  if (!target) return null;
+  const raw = String(target).trim();
+  const isCSS = raw.startsWith('css:');
+  const isText = raw.startsWith('text:');
+  const cleanRef = raw.startsWith('@') ? raw.slice(1) : raw;
+  const needle = isText ? raw.slice(5).trim().toLowerCase() : '';
+  const cssSel = isCSS ? raw.slice(4).trim() : '';
+  const searchRoot = (root) => {
+    if (!root) return null;
+    if (isCSS) {
+      try {
+        const hit = root.querySelector(cssSel);
+        if (hit) return hit;
+      } catch (e) {}
+    } else if (isText) {
+      const skip = {SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, HEAD:1, META:1, LINK:1, TITLE:1};
+      const all = root.querySelectorAll ? root.querySelectorAll('*') : [];
+      for (const el of all) {
+        if (skip[el.tagName]) continue;
+        if (el.children.length === 0) {
+          const txt = ((el.innerText || el.textContent || el.value || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
+          if (txt && txt.includes(needle)) return el;
+        }
+      }
+      for (const el of all) {
+        if (skip[el.tagName]) continue;
+        const txt = ((el.innerText || el.value || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (txt && txt.includes(needle)) return el;
+      }
+    } else {
+      const hit = root.querySelector('[data-fref="' + cleanRef + '"]');
+      if (hit) return hit;
+    }
+    const hosts = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (const h of hosts) {
+      if (h.shadowRoot) {
+        const sub = searchRoot(h.shadowRoot);
+        if (sub) return sub;
+      }
+      if (h.tagName === 'IFRAME') {
+        try {
+          if (h.contentDocument) {
+            const sub = searchRoot(h.contentDocument);
+            if (sub) return sub;
+          }
+        } catch (e) {}
+      }
+    }
+    return null;
+  };
+  return searchRoot(document);
+};`
+
 // resolveRefScript (fmt.Sprintf %q for the ref) scrolls a snapshot ref into
 // view and returns its viewport rect.
 const resolveRefScript = `((ref) => {
-  const el = document.querySelector('[data-fref="' + ref + '"]');
+  ` + findRefHelperJS + `
+  const el = __forgeFind(ref);
   if (!el) return JSON.stringify({found: false});
   el.scrollIntoView({block: 'center', inline: 'center'});
   const r = el.getBoundingClientRect();
@@ -109,33 +168,112 @@ func parseLoadCount(raw json.RawMessage) int {
 	return 1
 }
 
-// loadCounterScript is the document-start counter injection. The in-app
-// engine's ObjC copy (iab_create_impl) must stay byte-identical. It also
-// wraps location.reload to leave a stack trace of JS-initiated reloads in
-// sessionStorage (__forgeReloadTrace) — the storm diagnostic.
+// loadCounterScript is the document-start counter + frontend diagnostics
+// injection. The in-app engine's ObjC copy (iab_create_impl) uses it at
+// document start, and ensureDiagnosticsScript installs it idempotently on pages
+// whose engine evaluates JS after navigation. It captures:
+//   - per-tab load count (__forgeLoads) + reload stack trace (__forgeReloadTrace)
+//   - console.error / console.warn, uncaught window errors, unhandled rejections
+//   - failed fetch() and XMLHttpRequest responses (status >= 400 or network error)
 const loadCounterScript = `try{
-var n=parseInt(sessionStorage.getItem('__forgeLoads')||'0')+1;
-sessionStorage.setItem('__forgeLoads',String(n));
-window.__forgeLoads=n;
-if(!window.__forgeReloadHooked){
-  window.__forgeReloadHooked=true;
-  var origReload=location.reload.bind(location);
-  location.reload=function(){
-    try{
-      var t=JSON.parse(sessionStorage.getItem('__forgeReloadTrace')||'[]');
-      t.push({t:Date.now(),href:String(location.href),stack:String(new Error().stack||'').split('\n').slice(1,6).join(' | ')});
-      sessionStorage.setItem('__forgeReloadTrace',JSON.stringify(t.slice(-8)));
-    }catch(e){}
-    return origReload();
-  };
+if(!window.__forgeBootstrapped){
+  window.__forgeBootstrapped=true;
+  var n=parseInt(sessionStorage.getItem('__forgeLoads')||'0')+1;
+  sessionStorage.setItem('__forgeLoads',String(n));
+  window.__forgeLoads=n;
+  if(!window.__forgeReloadHooked){
+    window.__forgeReloadHooked=true;
+    var origReload=location.reload.bind(location);
+    location.reload=function(){
+      try{
+        var t=JSON.parse(sessionStorage.getItem('__forgeReloadTrace')||'[]');
+        t.push({t:Date.now(),href:String(location.href),stack:String(new Error().stack||'').split('\n').slice(1,6).join(' | ')});
+        sessionStorage.setItem('__forgeReloadTrace',JSON.stringify(t.slice(-8)));
+      }catch(e){}
+      return origReload();
+    };
+  }
+  if(!window.__forgeDiagnostics){
+    var diag={consoleErrors:[],consoleWarnings:[],pageErrors:[],networkErrors:[]};
+    var push=function(arr,item){
+      arr.push(item);
+      if(arr.length>100)arr.shift();
+    };
+    var fmtArgs=function(args){
+      try{
+        return Array.prototype.slice.call(args).map(function(a){
+          if(typeof a==='string')return a;
+          if(a instanceof Error)return a.stack||a.message||String(a);
+          try{return JSON.stringify(a);}catch(_){return String(a);}
+        }).join(' ').slice(0,500);
+      }catch(e){return '';}
+    };
+    var origErr=console.error?console.error.bind(console):null;
+    if(origErr){
+      console.error=function(){
+        push(diag.consoleErrors,{t:Date.now(),msg:fmtArgs(arguments)});
+        return origErr.apply(console,arguments);
+      };
+    }
+    var origWarn=console.warn?console.warn.bind(console):null;
+    if(origWarn){
+      console.warn=function(){
+        push(diag.consoleWarnings,{t:Date.now(),msg:fmtArgs(arguments)});
+        return origWarn.apply(console,arguments);
+      };
+    }
+    window.addEventListener('error',function(ev){
+      push(diag.pageErrors,{t:Date.now(),msg:String(ev.message||'error'),src:String(ev.filename||''),line:ev.lineno||0});
+    });
+    window.addEventListener('unhandledrejection',function(ev){
+      var r=ev.reason;
+      push(diag.pageErrors,{t:Date.now(),msg:'UnhandledRejection: '+(r&&r.message?r.message:String(r)).slice(0,400)});
+    });
+    if(typeof window.fetch==='function'){
+      var origFetch=window.fetch.bind(window);
+      window.fetch=function(input,init){
+        var reqUrl=(typeof input==='string')?input:(input&&input.url?input.url:String(input));
+        var method=(init&&init.method)||(input&&input.method)||'GET';
+        return origFetch(input,init).then(function(resp){
+          if(!resp.ok){
+            push(diag.networkErrors,{t:Date.now(),kind:'fetch',method:method,url:String(reqUrl).slice(0,300),status:resp.status});
+          }
+          return resp;
+        },function(err){
+          push(diag.networkErrors,{t:Date.now(),kind:'fetch',method:method,url:String(reqUrl).slice(0,300),error:String(err&&err.message?err.message:err).slice(0,200)});
+          throw err;
+        });
+      };
+    }
+    if(typeof XMLHttpRequest==='function'){
+      var origOpen=XMLHttpRequest.prototype.open;
+      var origSend=XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open=function(m,u){
+        this.__forgeMethod=m||'GET';
+        this.__forgeUrl=String(u||'').slice(0,300);
+        return origOpen.apply(this,arguments);
+      };
+      XMLHttpRequest.prototype.send=function(){
+        var xhr=this;
+        xhr.addEventListener('loadend',function(){
+          if(xhr.status===0||xhr.status>=400){
+            push(diag.networkErrors,{t:Date.now(),kind:'xhr',method:xhr.__forgeMethod||'GET',url:xhr.__forgeUrl||'',status:xhr.status});
+          }
+        });
+        return origSend.apply(this,arguments);
+      };
+    }
+    window.__forgeDiagnostics=diag;
+  }
 }
-}catch(e){window.__forgeLoads=1;}`
+}catch(e){window.__forgeLoads=window.__forgeLoads||1;}`
 
 // clickScript (fmt.Sprintf %q for the ref) synthesizes a full pointer + click
 // event sequence on the element — works for React/Vue/etc. handlers. Returns
 // the element's label afterwards so the model immediately sees the effect.
 const clickScript = `((ref) => {
-  const el = document.querySelector('[data-fref="' + ref + '"]');
+  ` + findRefHelperJS + `
+  const el = __forgeFind(ref);
   if (!el) return JSON.stringify({found: false});
   el.scrollIntoView({block: 'center', inline: 'center'});
   const r = el.getBoundingClientRect();
@@ -153,7 +291,8 @@ const clickScript = `((ref) => {
 // typeScript (refs + %q for text) focuses the element and sets its value with
 // framework-compatible input/change events.
 const typeScript = `((ref, text) => {
-  const el = document.querySelector('[data-fref="' + ref + '"]');
+  ` + findRefHelperJS + `
+  const el = __forgeFind(ref);
   if (!el) return JSON.stringify({found: false});
   el.focus();
   if (el.isContentEditable) {
@@ -161,9 +300,14 @@ const typeScript = `((ref, text) => {
     el.dispatchEvent(new InputEvent('input', {bubbles: true, data: text}));
     return JSON.stringify({found: true});
   }
-  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-  setter.call(el, text);
+  const win = el.ownerDocument && el.ownerDocument.defaultView ? el.ownerDocument.defaultView : window;
+  const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+  const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+  if (desc && desc.set) {
+    desc.set.call(el, text);
+  } else {
+    el.value = text;
+  }
   el.dispatchEvent(new Event('input', {bubbles: true}));
   el.dispatchEvent(new Event('change', {bubbles: true}));
   return JSON.stringify({found: true});
@@ -229,10 +373,20 @@ const snapshotScript = `(() => {
     return st.visibility !== 'hidden' && st.display !== 'none';
   };
   const walk = (node, depth) => {
-    if (!node || out.length > 400) return;
-    for (const el of node.children) {
+    if (!node || out.length > 450) return;
+    const children = node.children || [];
+    for (const el of children) {
       const tag = el.tagName.toLowerCase();
-      if (['script','style','noscript','svg','path','template','iframe'].includes(tag)) continue;
+      if (['script','style','noscript','svg','path','template'].includes(tag)) continue;
+      if (tag === 'iframe') {
+        try {
+          if (el.contentDocument && el.contentDocument.body && visible(el)) {
+            out.push('--- iframe ---');
+            walk(el.contentDocument.body, depth + 1);
+          }
+        } catch (e) {}
+        continue;
+      }
       if (!visible(el)) continue;
       const isInteractive = el.matches(INTERACTIVE);
       const isHeading = /^h[1-6]$/.test(tag);
@@ -263,6 +417,7 @@ const snapshotScript = `(() => {
       } else if (ownText && ownText.trim().length > 2 && el.children.length === 0) {
         out.push(clean(ownText, 160));
       }
+      if (el.shadowRoot && depth < 40) walk(el.shadowRoot, depth + 1);
       if (tag !== 'select' && depth < 40) walk(el, depth + 1);
     }
   };
@@ -323,3 +478,88 @@ const pickElementScript = `(() => {
   }, 30000);
   return 'armed';
 })()`
+
+// buildEvalScript wraps user JS (expression or statement body) into a synchronous
+// IIFE returning a JSON string `{ok:true, value:...}` or `{ok:false, error:...}`
+// so WKWebView.evaluateJavaScript (which rejects Promises) works everywhere.
+func buildEvalScript(userCode string) string {
+	trimmed := strings.TrimSpace(userCode)
+	return fmt.Sprintf(`(() => {
+  try {
+    let __fn;
+    const __src = %q;
+    try {
+      __fn = new Function('return (' + __src + ')');
+    } catch (_) {
+      __fn = new Function(__src);
+    }
+    const __res = __fn();
+    if (__res && typeof __res.then === 'function') {
+      return JSON.stringify({ok: false, error: 'async Promises are not supported by synchronous page eval'});
+    }
+    return JSON.stringify({ok: true, value: __res === undefined ? null : __res});
+  } catch (e) {
+    return JSON.stringify({ok: false, error: (e && (e.stack || e.message)) ? String(e.stack || e.message) : String(e)});
+  }
+})()`, trimmed)
+}
+
+// waitForTargetScript (fmt.Sprintf %q for target) checks if a ref, css:selector,
+// or text:substring is present and visible on the page. Bare targets without a
+// prefix are matched as CSS selector first, then case-insensitive page text.
+const waitForTargetScript = `((target) => {
+  ` + findRefHelperJS + `
+  const raw = String(target || '').trim();
+  if (!raw) return JSON.stringify({found: false});
+  let el = null;
+  if (raw.startsWith('css:') || raw.startsWith('text:') || raw.startsWith('@') || /^e\d+$/.test(raw)) {
+    el = __forgeFind(raw);
+  } else {
+    el = __forgeFind('css:' + raw);
+    if (!el) el = __forgeFind('text:' + raw);
+  }
+  if (!el) return JSON.stringify({found: false});
+  const r = el.getBoundingClientRect();
+  const st = getComputedStyle(el);
+  const vis = (r.width >= 1 || r.height >= 1) && st.visibility !== 'hidden' && st.display !== 'none';
+  if (!vis) return JSON.stringify({found: false, visible: false});
+  const txt = ((el.innerText || el.value || '') + '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return JSON.stringify({found: true, visible: true, tag: el.tagName.toLowerCase(), text: txt});
+})(%q)`
+
+// diagnosticsScript (fmt.Sprintf %t for clear) reads frontend console errors,
+// warnings, uncaught page errors, and failed fetch/XHR requests.
+const diagnosticsScript = `((clear) => {
+  const d = window.__forgeDiagnostics || {consoleErrors:[],consoleWarnings:[],pageErrors:[],networkErrors:[]};
+  const out = {
+    url: location.href,
+    title: document.title,
+    readyState: document.readyState,
+    loads: window.__forgeLoads || 1,
+    consoleErrors: d.consoleErrors.slice(),
+    consoleWarnings: d.consoleWarnings.slice(),
+    pageErrors: d.pageErrors.slice(),
+    networkErrors: d.networkErrors.slice()
+  };
+  if (clear && window.__forgeDiagnostics) {
+    d.consoleErrors.length = 0;
+    d.consoleWarnings.length = 0;
+    d.pageErrors.length = 0;
+    d.networkErrors.length = 0;
+  }
+  return JSON.stringify(out);
+})(%t)`
+
+// scrollPageScript scrolls in any direction (up/down/left/right/top/bottom).
+const scrollPageScript = `((dir, amount) => {
+  const px = (amount > 0 ? amount : 5) * 100;
+  switch (String(dir || 'down').toLowerCase()) {
+    case 'up': window.scrollBy(0, -px); break;
+    case 'left': window.scrollBy(-px, 0); break;
+    case 'right': window.scrollBy(px, 0); break;
+    case 'top': window.scrollTo(0, 0); break;
+    case 'bottom': window.scrollTo(0, document.documentElement.scrollHeight || document.body.scrollHeight || 0); break;
+    default: window.scrollBy(0, px); break;
+  }
+  return JSON.stringify({scrollX: window.scrollX, scrollY: window.scrollY});
+})(%q, %d)`

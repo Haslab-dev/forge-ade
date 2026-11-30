@@ -256,6 +256,39 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 								bi++
 								continue
 							}
+							if isInspectableChildTool(first) {
+								var subTools []*agent.ToolExecution
+								j := bi
+								for j < len(m.Blocks) && j != finalTextIdx {
+									b := m.Blocks[j]
+									if b == nil {
+										j++
+										continue
+									}
+									if b.Kind != "tool" {
+										break
+									}
+									t := toolAt(j)
+									if t == nil {
+										j++
+										continue
+									}
+									if !isInspectableChildTool(t) {
+										break
+									}
+									subTools = append(subTools, t)
+									j++
+								}
+								if len(subTools) >= 2 {
+									a.renderSubagentGroup(c, tc, sessionID, m, subTools,
+										fmt.Sprintf("subgrp-%s-%d-%d", sessionID, m.ID, bi))
+									bi = j
+									continue
+								}
+								a.renderToolTraceRow(c, tc, sessionID, m, first)
+								bi++
+								continue
+							}
 							fam := classifyTool(first).Family
 							if fam != tfExplore && fam != tfRun && fam != tfChange {
 								a.renderToolTraceRow(c, tc, sessionID, m, first)
@@ -360,11 +393,32 @@ func isQuotaExceededMessage(m *agent.ChatMessage) bool {
 	if m == nil {
 		return false
 	}
-	low := strings.ToLower(m.Text)
-	if !strings.Contains(low, "error") && !strings.Contains(low, "⚠️") && !strings.Contains(low, "429") {
+	trimmed := strings.TrimSpace(m.Text)
+	low := strings.ToLower(trimmed)
+	hasErrorSignal := strings.HasPrefix(low, "⚠️") ||
+		strings.HasPrefix(low, "❌") ||
+		strings.HasPrefix(low, "error:") ||
+		strings.Contains(low, "api error") ||
+		strings.Contains(low, "turn failed") ||
+		strings.Contains(low, "request failed") ||
+		strings.Contains(low, "http 429") ||
+		strings.Contains(low, "status 429") ||
+		strings.Contains(low, "resource_exhausted")
+	if !hasErrorSignal {
 		return false
 	}
-	for _, kw := range []string{"quota", "429", "rate limit", "rate_limit", "resource_exhausted", "usage limit", "limit reached"} {
+	for _, kw := range []string{
+		"quota exceeded",
+		"quota_exceeded",
+		"out of quota",
+		"exhausted your capacity",
+		"429",
+		"rate limit",
+		"rate_limit",
+		"resource_exhausted",
+		"usage limit",
+		"limit reached",
+	} {
 		if strings.Contains(low, kw) {
 			return true
 		}
@@ -444,6 +498,102 @@ func hasAssistantVisibleBody(m *agent.ChatMessage) bool {
 		len(m.Tools) > 0 || len(m.Changes) > 0 ||
 		(m.PendingApproval != nil && !m.PendingApproval.Resolved) ||
 		len(m.PendingQuestions) > 0
+}
+
+func (a *AppUI) renderAgentSwitchSeparator(c *ui.Context, tc theme.ThemeColors, sessionID string, rightInset, leftInset float32, m *agent.ChatMessage, isLatest bool) {
+	if m == nil {
+		return
+	}
+	source, target := parseHandoffSourceTarget(m.Text)
+	if a.Agent != nil {
+		if sess := a.Agent.FindSession(sessionID); sess != nil {
+			if source == "" {
+				source = strings.TrimSpace(sess.HandoffFromAgent)
+			}
+			if target == "" {
+				if sess.Model != "" {
+					target = sess.Model
+				} else if sess.AgentID != "" {
+					target = sess.AgentID
+				} else if sess.AgentType != "" {
+					target = sess.AgentType
+				}
+			}
+		}
+	}
+	if source == "" {
+		source = "Previous agent"
+	}
+	if target == "" {
+		target = "Target agent"
+	}
+
+	expandKey := fmt.Sprintf("handoff-sep-%s-%d", sessionID, m.ID)
+	expanded := isLatest
+	if a.ToolGroupExpanded != nil {
+		if v, ok := a.ToolGroupExpanded[expandKey]; ok {
+			expanded = v
+		}
+	}
+
+	ui.Column(c.Key("hosep-"+fmt.Sprint(m.ID))).FillWidth().Padding(8, rightInset, 8, leftInset).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+			pill := ui.Row(c.Key("hosep-pill-"+fmt.Sprint(m.ID))).Height(26).Radius(999).Padding(0, 10).Gap(6).
+				AlignItems(ui.Center).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+			pill.Children(func() {
+				ui.Icon(c, icons.TablerGitFork).Width(12).Height(12).TextColor(tc.Accent)
+				ui.Text(c, "Handed off:").FontSize(11).TextColor(tc.TextMuted).SingleLine()
+				ui.Text(c, clampRunes(source, 28)).FontSize(11).FontWeight(600).TextColor(tc.Text).SingleLine()
+				ui.Icon(c, icons.TablerArrowRight).Width(11).Height(11).TextColor(tc.IconMuted)
+				ui.Text(c, clampRunes(target, 28)).FontSize(11).FontWeight(600).TextColor(tc.Accent).SingleLine()
+				chev := icons.TablerChevronRight
+				if expanded {
+					chev = icons.TablerChevronDown
+				}
+				ui.Icon(c, chev).Width(11).Height(11).TextColor(tc.IconMuted)
+			})
+			if pill.Hovered() {
+				pill.Background(tc.SurfaceRaised)
+			}
+			if pill.Clicked() {
+				if a.ToolGroupExpanded == nil {
+					a.ToolGroupExpanded = make(map[string]bool)
+				}
+				a.ToolGroupExpanded[expandKey] = !expanded
+			}
+			ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+		})
+
+		if expanded && strings.TrimSpace(m.Text) != "" {
+			ui.Column(c.Key("hosep-card-" + expandKey)).FillWidth().Radius(10).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Clip().Children(func() {
+				ui.Scroll(c.Key("hosep-scroll-" + expandKey)).MaxHeight(220).Children(func() {
+					ui.Box(c).Padding(10, 12).Children(func() {
+						ui.Text(c, strings.TrimSpace(m.Text)).Selectable().FontSize(11.5).LineHeight(1.45).TextColor(tc.TextMuted)
+					})
+				})
+			})
+		}
+	})
+}
+
+func parseHandoffSourceTarget(text string) (source, target string) {
+	for _, line := range strings.Split(text, "\n") {
+		l := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(l, "- **From:**"):
+			source = strings.TrimSpace(strings.TrimPrefix(l, "- **From:**"))
+			if idx := strings.Index(source, " ("); idx > 0 {
+				source = strings.TrimSpace(source[:idx])
+			}
+		case strings.HasPrefix(l, "- **To:**"):
+			target = strings.TrimSpace(strings.TrimPrefix(l, "- **To:**"))
+		case strings.HasPrefix(l, "- **Target:**"):
+			target = strings.TrimSpace(strings.TrimPrefix(l, "- **Target:**"))
+		}
+	}
+	return source, target
 }
 
 func (a *AppUI) renderModelChangeCard(c *ui.Context, tc theme.ThemeColors, rightInset, leftInset float32, m *agent.ChatMessage) {
@@ -567,29 +717,29 @@ func (a *AppUI) renderUserMessageBubble(c *ui.Context, tc theme.ThemeColors, ses
 			hdr := ui.Row(c.Key("ho-hdr-"+expandKey)).Height(36).Padding(0, 12).Gap(7).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			hdr.Children(func() {
-				ui.Icon(c, icons.TablerGitFork).Width(13).Height(13).TextColor(tc.Accent)
-				ui.Text(c, titlePrefix).FontSize(12).TextColor(tc.TextMuted).SingleLine()
+				ui.Icon(c, icons.TablerGitFork).Width(13).Height(13).TextColor(tc.Accent).Shrink(0)
+				ui.Text(c, titlePrefix).FontSize(12).TextColor(tc.TextMuted).Shrink(0).SingleLine()
 				if detailLabel != "" {
 					ui.Text(c, detailLabel).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).MinWidth(0).SingleLine()
 				} else {
 					ui.Box(c).Grow(1)
 				}
 				if fileCount > 0 {
-					ui.Row(c).Height(18).Radius(4).Padding(0, 6).AlignItems(ui.Center).
+					ui.Row(c).Height(18).Radius(4).Padding(0, 6).Shrink(0).AlignItems(ui.Center).
 						Background(tc.ToolbarControl).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d files", fileCount)).FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
+						ui.Text(c, fmt.Sprintf("%d files", fileCount)).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
 					})
 				} else {
-					ui.Row(c).Height(18).Radius(4).Padding(0, 6).AlignItems(ui.Center).
+					ui.Row(c).Height(18).Radius(4).Padding(0, 6).Shrink(0).AlignItems(ui.Center).
 						Background(tc.ToolbarControl).Children(func() {
-						ui.Text(c, "Context loaded").FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
+						ui.Text(c, "Context loaded").FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
 					})
 				}
 				chev := icons.TablerChevronRight
 				if expanded {
 					chev = icons.TablerChevronDown
 				}
-				ui.Icon(c, chev).Width(12).Height(12).TextColor(tc.IconMuted)
+				ui.Icon(c, chev).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 			})
 			if hdr.Hovered() {
 				hdr.Background(tc.SurfaceRaised)
@@ -619,7 +769,11 @@ func (a *AppUI) renderUserMessageBubble(c *ui.Context, tc theme.ThemeColors, ses
 			MaxWidth(maxWidth)
 		bubble.Children(func() {
 			const maxUserPromptBytes = 16 * 1024
+			atts := userMessageAttachments(m.Text)
 			displayPrompt := m.Text
+			if len(atts) > 0 {
+				displayPrompt = stripUserMessageAttachments(displayPrompt)
+			}
 			truncatedPrompt := false
 			expandKey := fmt.Sprintf("fulluser-%s-%d", sessionID, m.ID)
 			if len(displayPrompt) > maxUserPromptBytes && (a.ToolGroupExpanded == nil || !a.ToolGroupExpanded[expandKey]) {
@@ -630,7 +784,9 @@ func (a *AppUI) renderUserMessageBubble(c *ui.Context, tc theme.ThemeColors, ses
 				displayPrompt = displayPrompt[:end] + "\n…"
 				truncatedPrompt = true
 			}
-			ui.Text(c, displayPrompt).Selectable().FontSize(13).LineHeight(1.45).TextColor(tc.MessageForeground)
+			if displayPrompt != "" {
+				ui.Text(c, displayPrompt).Selectable().FontSize(13).LineHeight(1.45).TextColor(tc.MessageForeground)
+			}
 			if truncatedPrompt {
 				moreBtn := ui.Row(c.Key("btn-"+expandKey)).Padding(4, 0, 0, 0).Cursor(ui.CursorPointer)
 				moreBtn.Children(func() {
@@ -643,17 +799,21 @@ func (a *AppUI) renderUserMessageBubble(c *ui.Context, tc theme.ThemeColors, ses
 					a.ToolGroupExpanded[expandKey] = true
 				}
 			}
-			atts := userMessageAttachments(m.Text)
 			if len(atts) > 0 {
-				chipRow := ui.Row(c).Gap(5).Wrap().Padding(6, 0, 0, 0)
+				topPad := float32(6)
+				if displayPrompt == "" {
+					topPad = 0
+				}
+				chipRow := ui.Row(c).Gap(5).Wrap().Padding(topPad, 0, 0, 0)
 				chipRow.Children(func() {
 					for _, att := range atts {
 						att := att
-						chip := ui.Row(c.Key("uatt-"+att)).Height(24).Radius(6).Padding(0, 8).Gap(5).AlignItems(ui.Center).
+						chip := ui.Row(c.Key("uatt-"+att)).Height(24).Radius(6).Padding(0, 8).Gap(5).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).
 							Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
 						chip.Children(func() {
 							icons.RenderFileIcon(c, att, 12, tc.Accent)
-							ui.Text(c, filepath.Base(att)).FontSize(11).FontWeight(500)
+							ui.Text(c, filepath.Base(att)).FontSize(11).FontWeight(500).TextColor(tc.MessageForeground).SingleLine()
 						})
 						if chip.Clicked() {
 							a.openSidePreviewFile(c, att)
@@ -743,9 +903,9 @@ func (a *AppUI) openFileInEditor(path string) {
 	} else if root != "" {
 		fullPath = filepath.Join(root, path)
 	}
-	_, _ = a.Editor.OpenFile(fullPath, relPath)
-	a.Mode = ModeEditor
+	a.setMode(ModeEditor)
 	a.IsGitClientOpen = false
+	_, _ = a.Editor.OpenFile(fullPath, relPath)
 }
 
 func (a *AppUI) showFloatingInspector(c *ui.Context) bool {
@@ -792,17 +952,36 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 	// checkpoint belongs to: RestoreLastTurnCheckpoint always reverts the
 	// LAST turn, so only the last assistant message offers it (17b).
 	lastAssistantID := 0
+	lastHandoffID := -1
 	for j := len(msgs) - 1; j >= 0; j-- {
-		if msgs[j] != nil && msgs[j].Role == "assistant" {
+		if msgs[j] == nil {
+			continue
+		}
+		if lastAssistantID == 0 && msgs[j].Role == "assistant" {
 			lastAssistantID = msgs[j].ID
+		}
+		if lastHandoffID < 0 && msgs[j].Role == "handoff" {
+			lastHandoffID = msgs[j].ID
+		}
+		if lastAssistantID != 0 && lastHandoffID >= 0 {
 			break
 		}
 	}
 
-	leftInset, _ := a.chatLaneInset(c)
-	rightInset := leftInset
+	leftInset, rightInset := a.chatLaneInset(c)
 	if a.showFloatingInspector(c) {
-		rightInset = 324
+		rightInset = maxF(rightInset, 324)
+	}
+	hasUserTurns := false
+	for _, m := range msgs {
+		if m != nil && m.Role == "user" {
+			hasUserTurns = true
+			break
+		}
+	}
+	listLeftInset := leftInset
+	if hasUserTurns && listLeftInset > 16 {
+		listLeftInset -= 16
 	}
 
 	// The chat fills a box so the ZCode floating inspector card can overlay it
@@ -824,16 +1003,20 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 					}
 					m := msgs[i]
 					if m.Role == "model-change" {
-						a.renderModelChangeCard(c, tc, rightInset, leftInset, m)
+						a.renderModelChangeCard(c, tc, rightInset, listLeftInset, m)
+					} else if m.Role == "handoff" {
+						a.renderAgentSwitchSeparator(c, tc, sessionID, rightInset, listLeftInset, m, m.ID == lastHandoffID)
 					} else if m.Role == "user" {
-						ui.Column(c.Key("urow")).Padding(10, rightInset, 8, leftInset).Gap(4).AlignItems(ui.End).Children(func() {
+						ui.Column(c.Key("urow")).Padding(10, rightInset, 8, listLeftInset).Gap(4).AlignItems(ui.End).Children(func() {
 							a.renderUserMessageBubble(c, tc, sessionID, m, 620)
 							renderUserPromptCopyRow(c, tc, "ucopy-"+fmt.Sprint(m.ID), m)
 						})
+					} else if strings.HasPrefix(strings.TrimSpace(m.Text), "> **Started worker**") && len(m.Tools) == 0 {
+						a.renderWorktreeWorkerStartedCard(c, tc, sessionID, rightInset, listLeftInset, m)
 					} else {
 						// Agent message: response card with work traces -> markdown ->
 						// changes card, followed by bottom-left action icons + timestamp.
-						ui.Column(c.Key("arow")).Padding(8, rightInset, 10, leftInset).Gap(6).Children(func() {
+						ui.Column(c.Key("arow")).Padding(8, rightInset, 10, listLeftInset).Gap(6).Children(func() {
 							a.renderAssistantResponseCard(c, tc, sessionID, lastAssistantID, m)
 
 							// 5. ZCode Bottom-Left Action Icons + Timestamp
@@ -1245,8 +1428,24 @@ func (a *AppUI) renderFoldedToolTraces(c *ui.Context, tc theme.ThemeColors, sess
 
 		// Individual tool rows
 		if m.ShowTools || (!m.Done && len(ordinary) > 0) {
-			for _, tool := range ordinary {
+			for ti := 0; ti < len(ordinary); {
+				tool := ordinary[ti]
+				if isInspectableChildTool(tool) {
+					var subTools []*agent.ToolExecution
+					j := ti
+					for j < len(ordinary) && isInspectableChildTool(ordinary[j]) {
+						subTools = append(subTools, ordinary[j])
+						j++
+					}
+					if len(subTools) >= 2 {
+						a.renderSubagentGroup(c, tc, sessionID, m, subTools,
+							fmt.Sprintf("subgrp-%s-%d-folded-%d", sessionID, m.ID, ti))
+						ti = j
+						continue
+					}
+				}
 				a.renderToolTraceRow(c, tc, sessionID, m, tool)
+				ti++
 			}
 		}
 	})
@@ -1547,6 +1746,257 @@ func (a *AppUI) renderToolRowEx(c *ui.Context, tc theme.ThemeColors, sessionID s
 	})
 }
 
+func matchSubagentForTool(subs []subagentSnapshot, t *agent.ToolExecution, v toolVisual) *subagentSnapshot {
+	if t == nil || len(subs) == 0 {
+		return nil
+	}
+	if t.ID != "" {
+		for i := len(subs) - 1; i >= 0; i-- {
+			if subs[i].id == t.ID {
+				return &subs[i]
+			}
+		}
+	}
+	convID, addedName, _ := parseSwarmToolOutput(t.Output)
+	if convID != "" {
+		for i := len(subs) - 1; i >= 0; i-- {
+			if subs[i].convID == convID {
+				return &subs[i]
+			}
+		}
+	}
+	if addedName != "" {
+		for i := len(subs) - 1; i >= 0; i-- {
+			if strings.EqualFold(subs[i].name, addedName) {
+				return &subs[i]
+			}
+		}
+	}
+	role := strings.ToLower(v.SubRole)
+	for i := len(subs) - 1; i >= 0; i-- {
+		s := subs[i]
+		if subagentRunning(s.state) && (role == "" || strings.Contains(strings.ToLower(s.roleFilter), role) || strings.Contains(strings.ToLower(s.name), role)) {
+			return &subs[i]
+		}
+	}
+	for i := len(subs) - 1; i >= 0; i-- {
+		if subagentRunning(subs[i].state) {
+			return &subs[i]
+		}
+	}
+	for i := len(subs) - 1; i >= 0; i-- {
+		if role == "" || strings.Contains(strings.ToLower(subs[i].roleFilter), role) {
+			return &subs[i]
+		}
+	}
+	return nil
+}
+
+type subagentGroupEntry struct {
+	tool       *agent.ToolExecution
+	visual     toolVisual
+	matched    *subagentSnapshot
+	name       string
+	faceStatus string
+	activity   string
+	running    bool
+	failed     bool
+}
+
+// renderSubagentGroup groups contiguous subagent/swarm tool calls inside a turn
+// into a single collapsible Troupe-style SubagentGroup card (avatar stack,
+// "N working · M done" counter, auto-expanded while running and folded on settle).
+func (a *AppUI) renderSubagentGroup(c *ui.Context, tc theme.ThemeColors, sessionID string, m *agent.ChatMessage, tools []*agent.ToolExecution, groupKey string) {
+	var subs []subagentSnapshot
+	if a.Agent != nil {
+		subs = a.snapshotSubagents(sessionID)
+	}
+
+	entries := make([]subagentGroupEntry, 0, len(tools))
+	workingCount, doneCount, failedCount := 0, 0, 0
+	for _, t := range tools {
+		if t == nil {
+			continue
+		}
+		v := classifyTool(t)
+		matched := matchSubagentForTool(subs, t, v)
+		failed := t.Status == "failed" || strings.Contains(t.Output, "<tool_use_error>")
+		running := t.Status == "running"
+		if matched != nil {
+			if subagentRunning(matched.state) {
+				running = true
+			} else if subagentFaceState(matched.state) == "failed" {
+				failed = true
+			}
+		}
+		faceStatus := "done"
+		switch {
+		case failed:
+			faceStatus = "failed"
+			failedCount++
+		case running:
+			faceStatus = "running"
+			workingCount++
+		default:
+			if matched != nil {
+				faceStatus = subagentFaceState(matched.state)
+			}
+			doneCount++
+		}
+
+		name := v.SubRole
+		if _, addedName, _ := parseSwarmToolOutput(t.Output); addedName != "" {
+			name = addedName
+		}
+		if matched != nil && strings.TrimSpace(matched.name) != "" {
+			name = matched.name
+		}
+		if name == "" {
+			name = t.ToolName
+		}
+
+		activity := ""
+		if running && matched != nil {
+			activity = subagentLiveSummary(matched)
+		} else if v.SubPrompt != "" && v.Label == clampRunes(v.SubPrompt, 80) {
+			activity = ""
+		}
+		if activity == "" {
+			activity = clampRunes(v.SubPrompt, 56)
+		}
+
+		entries = append(entries, subagentGroupEntry{
+			tool:       t,
+			visual:     v,
+			matched:    matched,
+			name:       name,
+			faceStatus: faceStatus,
+			activity:   activity,
+			running:    running,
+			failed:     failed,
+		})
+	}
+	if len(entries) == 0 {
+		return
+	}
+
+	anyRunning := workingCount > 0
+	expanded := anyRunning
+	if a.ToolGroupExpanded != nil {
+		if v, ok := a.ToolGroupExpanded[groupKey]; ok {
+			expanded = v
+		}
+	}
+
+	sessionAgentHint := ""
+	if a.Agent != nil {
+		if ps := a.Agent.FindSession(sessionID); ps != nil {
+			sessionAgentHint = ps.AgentID + " " + ps.Model
+		}
+	}
+
+	ui.Column(c.Key("subgrp-" + groupKey)).FillWidth().Radius(10).
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Clip().Children(func() {
+		hdr := ui.Row(c.Key("subgrp-hdr-"+groupKey)).Height(40).Padding(0, 12).Gap(9).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		hdr.Children(func() {
+			// Avatar stack (up to 3 subagent faces with provider badges)
+			stackCount := len(entries)
+			if stackCount > 3 {
+				stackCount = 3
+			}
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				for idx := 0; idx < stackCount; idx++ {
+					e := entries[idx]
+					hint := sessionAgentHint
+					if e.matched != nil && e.matched.agentHint != "" {
+						hint = e.matched.agentHint
+					}
+					renderSubagentAvatar(c, tc, e.name, e.faceStatus, hint, 26)
+				}
+			})
+
+			ui.Text(c, "Subagents").FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+
+			counterText := fmt.Sprintf("%d working · %d done", workingCount, doneCount)
+			if failedCount > 0 {
+				counterText += fmt.Sprintf(" · %d failed", failedCount)
+			}
+			counterColor := tc.TextMuted
+			if anyRunning {
+				counterColor = shimmerTextColor(tc)
+			}
+			ui.Text(c, counterText).FontSize(11.5).TextColor(counterColor).SingleLine()
+			ui.Box(c).Grow(1)
+
+			if anyRunning {
+				ui.Spinner(c).Size(11, 11).Label("")
+			}
+			chev := icons.TablerChevronRight
+			if expanded {
+				chev = icons.TablerChevronDown
+			}
+			ui.Icon(c, chev).Width(12).Height(12).TextColor(tc.IconMuted)
+		})
+		if hdr.Hovered() {
+			hdr.Background(tc.SurfaceRaised)
+		}
+		if hdr.Clicked() {
+			if a.ToolGroupExpanded == nil {
+				a.ToolGroupExpanded = make(map[string]bool)
+			}
+			a.ToolGroupExpanded[groupKey] = !expanded
+		}
+
+		if expanded {
+			ui.Column(c.Key("subgrp-body-"+groupKey)).FillWidth().Padding(6, 8, 8, 8).Gap(4).
+				BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				for idx, e := range entries {
+					hint := sessionAgentHint
+					if e.matched != nil && e.matched.agentHint != "" {
+						hint = e.matched.agentHint
+					}
+					row := ui.Row(c.Key(fmt.Sprintf("subgrp-row-%s-%d", groupKey, idx))).
+						Height(44).Radius(7).Padding(0, 10).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					row.Children(func() {
+						renderSubagentAvatar(c, tc, e.name, e.faceStatus, hint, 32)
+						ui.Text(c, e.name).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
+						if e.activity != "" {
+							ui.Text(c, e.activity).FontSize(11.5).TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine()
+						} else {
+							ui.Box(c).Grow(1)
+						}
+						if e.running {
+							ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+								ui.Box(c).Size(6, 6).Radius(3).Background(tc.Accent)
+								ui.Text(c, "Working").FontSize(10.5).FontWeight(500).TextColor(shimmerTextColor(tc))
+							})
+						} else if e.failed {
+							ui.Text(c, "Failed").FontSize(10.5).FontWeight(600).TextColor(tc.Error)
+						} else {
+							ui.Text(c, "Done").FontSize(10.5).FontWeight(500).TextColor(tc.Success)
+						}
+						ui.Icon(c, icons.TablerChevronRight).Width(11).Height(11).TextColor(tc.IconMuted)
+					})
+					if row.Hovered() {
+						row.Background(tc.Text.Alpha(0.05))
+					}
+					if row.Clicked() {
+						a.RightDrawerTab = RightTabSubagent
+						a.ShowRightDrawer = true
+						if e.matched != nil && e.matched.id != "" {
+							a.SelectedSubagentID = e.matched.id
+						} else if e.tool.ID != "" {
+							a.SelectedSubagentID = e.tool.ID
+						}
+						a.invalidateUI()
+					}
+				}
+			})
+		}
+	})
+}
+
 // renderAgentToolRow is the ZCode Agent/Task block: a face-tile identity,
 // the agent role name, and the child's latest activity rolling in the
 // summary line. The whole row is a button that opens the child timeline in
@@ -1556,34 +2006,16 @@ func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionI
 	failed := thisTool.Status == "failed" || strings.Contains(thisTool.Output, "<tool_use_error>")
 	running := thisTool.Status == "running"
 
-	// Best-effort child match: same role while running, else the most
-	// recent running child, else the latest finished one with that role.
 	var matched *subagentSnapshot
 	if a.Agent != nil {
 		subs := a.snapshotSubagents(sessionID)
-		role := strings.ToLower(v.SubRole)
-		for i := len(subs) - 1; i >= 0; i-- {
-			s := subs[i]
-			if subagentRunning(s.state) && (role == "" || strings.Contains(strings.ToLower(s.roleFilter), role) || strings.Contains(strings.ToLower(s.name), role)) {
-				matched = &subs[i]
-				break
-			}
-		}
-		if matched == nil {
-			for i := len(subs) - 1; i >= 0; i-- {
-				if subagentRunning(subs[i].state) {
-					matched = &subs[i]
-					break
-				}
-			}
-		}
-		if matched == nil {
-			for i := len(subs) - 1; i >= 0; i-- {
-				if role == "" || strings.Contains(strings.ToLower(subs[i].roleFilter), role) {
-					matched = &subs[i]
-					break
-				}
-			}
+		matched = matchSubagentForTool(subs, thisTool, v)
+	}
+	if matched != nil {
+		if subagentRunning(matched.state) {
+			running = true
+		} else if subagentFaceState(matched.state) == "failed" {
+			failed = true
 		}
 	}
 
@@ -1626,13 +2058,20 @@ func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionI
 		verb = "Worker failed"
 	}
 
-	row := ui.Column(c.Key("agent-tool-"+thisTool.ID)).Radius(10).Padding(9, 12).Gap(5).
+	rowHint := ""
+	if matched != nil && matched.agentHint != "" {
+		rowHint = matched.agentHint
+	} else if a.Agent != nil {
+		if ps := a.Agent.FindSession(sessionID); ps != nil {
+			rowHint = ps.AgentID + " " + ps.Model
+		}
+	}
+
+	row := ui.Column(c.Key("agent-tool-"+thisTool.ID)).Radius(10).Padding(10, 12).Gap(6).
 		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).FillWidth().Cursor(ui.CursorPointer)
 	row.Children(func() {
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(18, 18).Children(func() {
-				agentFace(c, tc, name, faceStatus)
-			})
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			renderSubagentAvatar(c, tc, name, faceStatus, rowHint, 34)
 			ui.Text(c, verb).FontSize(12).TextColor(tc.TextMuted).SingleLine()
 			ui.Text(c, name).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
 			ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.IconMuted)
@@ -1668,6 +2107,124 @@ func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionI
 		}
 		a.invalidateUI()
 	}
+}
+
+// renderWorktreeWorkerStartedCard renders a rich inline card for hybrid
+// worktree workers spawned by the coordinator (replacing the plain blockquote).
+func (a *AppUI) renderWorktreeWorkerStartedCard(c *ui.Context, tc theme.ThemeColors, sessionID string, rightInset, listLeftInset float32, m *agent.ChatMessage) {
+	raw := strings.TrimSpace(m.Text)
+	workerName := "worker"
+	agentLabel := ""
+	if start := strings.Index(raw, "`"); start >= 0 {
+		rest := raw[start+1:]
+		if end := strings.Index(rest, "`"); end > 0 {
+			workerName = strings.TrimSpace(rest[:end])
+			after := strings.TrimSpace(rest[end+1:])
+			if strings.HasPrefix(after, "(") && strings.HasSuffix(after, ")") {
+				agentLabel = strings.TrimSpace(after[1 : len(after)-1])
+			}
+		}
+	}
+
+	var matched *agent.AgentSession
+	if a.Agent != nil {
+		for _, w := range a.Agent.WorkersForParent(sessionID) {
+			if w != nil && (strings.EqualFold(w.WorkerName, workerName) || strings.EqualFold(w.Title, workerName)) {
+				matched = w
+				break
+			}
+		}
+	}
+
+	faceStatus := "done"
+	verb := "Worker completed"
+	branchLbl := ""
+	agentHint := agentLabel
+	isRunning := false
+	isFailed := false
+	needsApproval := false
+	if matched != nil {
+		if matched.AgentID != "" || matched.Model != "" {
+			agentHint = matched.AgentID + " " + matched.Model
+		}
+		branchLbl = strings.TrimSpace(matched.WorktreeBranch)
+		if branchLbl == "" && matched.WorkspacePath != "" {
+			if ps := a.Agent.FindSession(sessionID); ps != nil && ps.WorkspacePath != "" && matched.WorkspacePath != ps.WorkspacePath {
+				branchLbl = filepath.Base(matched.WorkspacePath)
+			}
+		}
+		needsApproval = a.sessionNeedsApproval(matched)
+		isRunning = matched.Status == "running" || matched.Status == "working"
+		isFailed = matched.Status == "failed" || matched.Status == "error"
+		if needsApproval || isRunning {
+			faceStatus = "running"
+			verb = "Started worker"
+		} else if isFailed {
+			faceStatus = "failed"
+			verb = "Worker failed"
+		} else if matched.Status == "idle" || matched.Status == "stopped" {
+			faceStatus = "idle"
+		}
+	} else {
+		faceStatus = "idle"
+		verb = "Started worker"
+	}
+
+	borderCol := tc.Border
+	if isRunning {
+		borderCol = tc.Accent.Alpha(0.42)
+	}
+
+	ui.Column(c.Key("wt-card-wrap-"+fmt.Sprint(m.ID))).Padding(4, rightInset, 6, listLeftInset).Children(func() {
+		card := ui.Row(c.Key("wt-card-"+fmt.Sprint(m.ID))).FillWidth().Radius(10).Padding(10, 12).Gap(10).
+			Background(tc.Surface).BorderWidth(1).BorderColor(borderCol).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		card.Children(func() {
+			renderSubagentAvatar(c, tc, workerName, faceStatus, agentHint, 34)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, verb).FontSize(12).TextColor(tc.TextMuted).SingleLine()
+					ui.Text(c, workerName).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+					if matched != nil {
+						ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.IconMuted)
+					}
+				})
+				if branchLbl != "" || agentLabel != "" {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						if branchLbl != "" {
+							ui.Row(c).Height(18).Radius(5).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+								Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.28)).
+								Children(func() {
+									ui.Icon(c, icons.TablerGitBranch).Width(10).Height(10).TextColor(tc.Accent)
+									ui.Text(c, branchLbl).FontSize(10.5).FontWeight(500).TextColor(tc.Accent).SingleLine()
+								})
+						}
+						if agentLabel != "" {
+							ui.Text(c, agentLabel).FontSize(11).TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine()
+						}
+					})
+				}
+			})
+			if needsApproval {
+				ui.Text(c, "Needs you").FontSize(11).FontWeight(600).TextColor(tc.Warning).SingleLine()
+			} else if isRunning {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					ui.Spinner(c).Size(10, 10).Label("")
+					ui.Text(c, "Working").FontSize(11).FontWeight(500).TextColor(shimmerTextColor(tc)).SingleLine()
+				})
+			} else if isFailed {
+				ui.Text(c, "Failed").FontSize(11).FontWeight(600).TextColor(tc.Error).SingleLine()
+			} else {
+				ui.Text(c, "Done").FontSize(11).FontWeight(500).TextColor(tc.Success).SingleLine()
+			}
+			ui.Icon(c, icons.TablerChevronRight).Width(12).Height(12).TextColor(tc.IconMuted)
+		})
+		if card.Hovered() {
+			card.Background(tc.SurfaceRaised)
+		}
+		if card.Clicked() && matched != nil {
+			a.openSessionInSplit(matched.ID)
+		}
+	})
 }
 
 // subagentFaceState maps an engine subagent state onto a face status.
@@ -2469,7 +3026,7 @@ func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.
 	leftPad, rightPad := a.composerHorizontalInsets(c, sess)
 
 	// Composer area: animated wait/progress strip + live Bot/process status above the composer.
-	ui.Column(c).Padding(0, rightPad, 12, leftPad).Gap(6).Children(func() {
+	ui.Column(c).MaxWidth(a.chatColumnWidth(c)).Padding(0, rightPad, 12, leftPad).Gap(6).Children(func() {
 		a.renderStreamingLoaderStrip(c, tc, sess)
 		a.renderChatProcessBar(c, tc, sess)
 		a.renderComposerCard(c, tc, false)
@@ -2715,38 +3272,34 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 		}
 
 		ui.Row(c).Gap(6).Padding(4, 12, 12, 12).AlignItems(ui.Center).Children(func() {
-			// [+] Add Context Button: attach picker, active file, or workspace file
-			addBtn := ui.Row(c).Size(28, 28).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+			// [+] Add Context Button: attach files/images, active file, or workspace file
+			addBtn := ui.Row(c.Key("composer-attach-btn")).Size(28, 28).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+				Cursor(ui.CursorPointer).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+			addBtn.Tooltip("Attach files, images, or context")
 			addBtn.Children(func() {
 				ui.Icon(c, icons.TablerPlus).Width(13).Height(13).TextColor(tc.TextMuted)
 			})
 			if addBtn.Hovered() {
 				addBtn.Background(tc.Text.Alpha(0.06))
 			}
-			addBtn.ContextMenu(func(m *ui.Menu) {
+			addBtn.Menu(func(m *ui.Menu) {
 				if m.Item("Attach Files...").Chosen() {
-					if a.Window != nil {
-						win := a.Window
-						go func() {
-							paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-								Parent:   win,
-								Title:    "Attach Files",
-								Multiple: true,
-							})
-							if err != nil || len(paths) == 0 {
-								return
-							}
-							as.AttachFiles(paths)
-							if a.Window != nil {
-								a.Window.Invalidate()
-							}
-						}()
-					}
+					a.openAttachDialog(as, "Attach Files", nil)
+				}
+				if m.Item("Attach Images...").Chosen() {
+					a.openAttachDialog(as, "Attach Images", []mygo.FileFilter{
+						{
+							Name:       "Images",
+							Extensions: []string{"png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff", "tif", "avif", "svg"},
+							MIMETypes:  []string{"image/*"},
+						},
+					})
 				}
 				if doc := a.Editor.ActiveDoc(); doc != nil {
 					if m.Item("Attach Active File").Subtitle(doc.RelativePath).Chosen() {
-						as.AttachFile(doc.RelativePath)
+						if err := as.AttachFileValidated(doc.RelativePath); err != nil {
+							c.AddToast(ui.Toast{Title: "Attachment Rejected", Description: err.Error(), Type: "warning"})
+						}
 					}
 				}
 				if m.Item("Attach Workspace File...").Chosen() {
@@ -2898,115 +3451,6 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			a.renderBgShellPill(c, tc, bgSessionID)
 
 			// ACP / Lead Persona Selector (Responsive: slim mode with model & acp selector)
-			isInternalHarness := as.ActiveAgentID == "" || as.ActiveAgentID == "agent-internal" || as.ActiveAgentType == "internal"
-			activeSess := as.ActiveSession()
-			var personaID, personaName, shortPersona string
-			var acpIcon *ui.SVG
-			var acpColor, acpIconColor ui.Color
-
-			if isInternalHarness {
-				if a.Engine != nil && a.Engine.AgentMgr != nil {
-					personaID, personaName = as.EffectivePersona(activeSess)
-				}
-				if personaName == "" {
-					personaName = "Orchestrator"
-				}
-				shortPersona = strings.TrimSpace(strings.TrimSuffix(personaName, "Agent"))
-				if shortPersona == "" {
-					shortPersona = personaName
-				}
-				acpIcon = icons.TablerBot
-				acpColor = tc.Text
-				acpIconColor = tc.IconMuted
-				if personaID == "orchestrator" || personaID == "" {
-					acpColor = tc.Accent
-					acpIconColor = tc.Accent
-				}
-			} else {
-				// ACP External Harness
-				acpIcon = icons.TablerPlug
-				acpColor = tc.Accent
-				acpIconColor = tc.Accent
-				personaName = as.ActiveAgentID
-				if a.ACPMgr != nil {
-					for _, ag := range a.ACPMgr.Agents {
-						if ag.ID == as.ActiveAgentID {
-							personaName = ag.Name
-							break
-						}
-					}
-				}
-				shortPersona = shortHarnessLabel(personaName)
-			}
-
-			displayPersona := shortHarnessLabel(personaName)
-			if isSlim {
-				if isInternalHarness {
-					if personaID == "orchestrator" || personaID == "" {
-						displayPersona = "Orch"
-					} else if len(shortPersona) > 8 {
-						displayPersona = string([]rune(shortPersona)[:7]) + "…"
-					} else {
-						displayPersona = shortPersona
-					}
-				} else {
-					displayPersona = shortPersona
-				}
-			}
-
-			personaBtn := ui.Row(c.Key("composer-harness")).Height(26).Radius(6).Padding(0, 7).Gap(4).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			personaBtn.Tooltip(fmt.Sprintf("Agent / Harness: %s", personaName))
-			personaBtn.Children(func() {
-				ui.Icon(c, acpIcon).Width(12).Height(12).TextColor(acpIconColor)
-				ui.Text(c, displayPersona).FontSize(11.5).FontWeight(500).TextColor(acpColor).SingleLine()
-				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.IconMuted)
-			})
-			if personaBtn.Hovered() {
-				personaBtn.Background(tc.Text.Alpha(0.06))
-			}
-			personaBtn.Menu(func(m *ui.Menu) {
-				m.Item("── Internal (Forge Engine) ──").Disabled(true)
-				if m.Item(menuChecked(isInternalHarness && (activeSess == nil || activeSess.PersonaID == ""), "Auto (Orchestrator)")).Chosen() {
-					a.switchToInternalHarness("")
-				}
-				if a.Engine != nil && a.Engine.AgentMgr != nil {
-					for _, def := range a.Engine.AgentMgr.ListAgentDefinitions() {
-						d := def
-						isThisPersona := isInternalHarness && activeSess != nil && activeSess.PersonaID == d.ID
-						it := m.Item(menuChecked(isThisPersona, d.Name))
-						if d.Role != "" {
-							it = it.Subtitle(string(d.Role))
-						}
-						if it.Chosen() {
-							a.switchToInternalHarness(d.ID)
-						}
-					}
-				}
-				if a.ACPMgr != nil && len(a.ACPMgr.Agents) > 0 {
-					m.Separator()
-					m.Item("── ACP Agents (External) ──").Disabled(true)
-					for _, ag := range a.ACPMgr.Agents {
-						if ag.ID == "agent-internal" {
-							continue
-						}
-						agentDef := ag
-						isThisACP := !isInternalHarness && as.ActiveAgentID == agentDef.ID
-						it := m.Item(menuChecked(isThisACP, agentDef.Name))
-						if agentDef.Type != "" {
-							it = it.Subtitle(agentDef.Type)
-						}
-						if it.Chosen() {
-							a.switchToACPHarness(agentDef.ID)
-						}
-					}
-				}
-				m.Separator()
-				if m.Item("Orchestration & Personas Settings...").Chosen() {
-					a.openSettings(settings.SettingsTabSubagents)
-				}
-			})
-
 			// Prompt stash chip: appears when entries exist; popover lists
 			// stashed prompts (click restores into the composer).
 			if len(as.StashedPrompts) > 0 {
@@ -4048,7 +4492,7 @@ func parseToolArgs(raw string, toolName string) ParsedToolArgs {
 
 	if res.Path == "" {
 		nl := strings.ToLower(toolName)
-		if strings.Contains(nl, "read") || strings.Contains(nl, "view") || strings.Contains(nl, "edit") || strings.Contains(nl, "write") {
+		if nl != "read_board" && (strings.Contains(nl, "read") || strings.Contains(nl, "view") || strings.Contains(nl, "edit") || strings.Contains(nl, "write")) {
 			cand := cleanArgPath(raw)
 			if !strings.HasPrefix(cand, "{") && len(cand) < 260 {
 				res.Path = cand
@@ -4379,6 +4823,62 @@ func userMessageAttachments(text string) []string {
 	return atts
 }
 
+// stripUserMessageAttachments removes the leading/inline "Attached files:\n@..."
+// block from a user message so the chat bubble renders only the prompt text
+// alongside the dedicated file/image chips.
+func stripUserMessageAttachments(text string) string {
+	idx := strings.Index(text, "Attached files:")
+	if idx < 0 {
+		return text
+	}
+	lineStart := strings.LastIndexByte(text[:idx], '\n')
+	if lineStart >= 0 {
+		idx = lineStart + 1
+	} else {
+		idx = 0
+	}
+	before := strings.TrimRight(text[:idx], "\r\n")
+	rest := text[idx:]
+	inBlock := false
+	for len(rest) > 0 {
+		var line string
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			line = rest[:nl]
+			rest = rest[nl+1:]
+		} else {
+			line = rest
+			rest = ""
+		}
+		trimmed := strings.TrimSpace(line)
+		if !inBlock {
+			if strings.HasPrefix(trimmed, "Attached files:") {
+				inBlock = true
+			}
+			continue
+		}
+		if trimmed == "" {
+			break
+		}
+		if !strings.HasPrefix(trimmed, "@") {
+			// Non-@ line ends the attachment block; keep it in `rest`.
+			if rest != "" {
+				rest = line + "\n" + rest
+			} else {
+				rest = line
+			}
+			break
+		}
+	}
+	after := strings.TrimLeft(rest, "\r\n")
+	if before != "" && after != "" {
+		return before + "\n\n" + after
+	}
+	if before != "" {
+		return before
+	}
+	return after
+}
+
 // extractDiffFromToolOutput extracts a unified diff from either raw unified
 // diff text or a JSON tool output payload like {"additions":45,"diff":"@@ ..."}
 // (including truncated JSON payloads ending in "... [truncated]").
@@ -4560,4 +5060,46 @@ func messagePlainText(m *agent.ChatMessage) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func (a *AppUI) openAttachDialog(as *agent.AgentState, title string, filters []mygo.FileFilter) {
+	if a.Window == nil || as == nil {
+		return
+	}
+	win := a.Window
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:   win,
+			Title:    title,
+			Multiple: true,
+			Filters:  filters,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.runOnUI(func() {
+			a.attachPathsWithToast(as, paths)
+		})
+	}()
+}
+
+func (a *AppUI) attachPathsWithToast(as *agent.AgentState, paths []string) {
+	if as == nil || len(paths) == 0 {
+		return
+	}
+	added, errs := as.AttachFilesValidated(paths)
+	if len(errs) > 0 {
+		msg := errs[0]
+		if len(errs) > 1 {
+			msg = fmt.Sprintf("%s (+%d more)", errs[0], len(errs)-1)
+		}
+		title := "Attachment Rejected"
+		if added > 0 {
+			title = fmt.Sprintf("Attached %d file(s); some skipped", added)
+		}
+		a.queueToast(ui.Toast{Title: title, Description: msg, Type: "warning"})
+	}
+	if a.Window != nil {
+		a.Window.Invalidate()
+	}
 }

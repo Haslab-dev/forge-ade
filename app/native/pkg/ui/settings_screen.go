@@ -133,7 +133,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabModels, "Providers & Models", icons.TablerPackage, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabStudio, "Studio & Generative APIs", icons.TablerSparkles, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSubagents, "Orchestration & Roles", icons.TablerUser, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSubagents, "Agent Personas", icons.TablerUser, "")
 								})
 
 								navGroup("ANALYTICS & QUOTA", func() {
@@ -151,11 +151,11 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 								navGroup("WORKSPACE & AUTOMATION", func() {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabGeneral, "General", icons.TablerSettings, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAppearance, "Appearance", icons.TablerPalette, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabPets, "Coding Pet", icons.TablerRobot, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabMemory, "Memory", icons.TablerBrain, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabBrowser, "Browser Use", icons.TablerWorld, "")
-									// Computer Use disabled until desktop GUI automation is wired.
-									// a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabComputer, "Computer Use", icons.TablerCpu, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabComputer, "Computer Use", icons.TablerCpu, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabIndexing, "Codebase Indexing", icons.TablerDatabase, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAutos, "Automations", icons.TablerClock, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabHooks, "Lifecycle Hooks", icons.TablerGitFork, "")
@@ -170,9 +170,6 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 					ui.Scroll(c.Key("settings-content-scroll")).Grow(1).Children(func() {
 						ui.Column(c).FillWidth().Padding(22, 32, 36, 32).AlignItems(ui.Center).Children(func() {
 							ui.Column(c).FillWidth().MaxWidth(920).Gap(18).Children(func() {
-								if sm.ActiveTab == settings.SettingsTabComputer {
-									sm.ActiveTab = settings.SettingsTabGeneral
-								}
 								switch sm.ActiveTab {
 								case settings.SettingsTabModels:
 									a.renderSettingsTabModels(c, tc, sm)
@@ -198,12 +195,14 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									a.renderSettingsTabGeneral(c, tc, sm)
 								case settings.SettingsTabAppearance:
 									a.renderSettingsTabAppearance(c, tc, sm)
+								case settings.SettingsTabPets:
+									a.renderSettingsTabPets(c, tc, sm)
 								case settings.SettingsTabShortcuts:
 									a.renderSettingsTabShortcuts(c, tc, sm)
 								case settings.SettingsTabBrowser:
 									a.renderSettingsTabBrowser(c, tc, sm)
-								// case settings.SettingsTabComputer:
-								// 	a.renderSettingsTabComputer(c, tc, sm)
+								case settings.SettingsTabComputer:
+									a.renderSettingsTabComputer(c, tc, sm)
 								case settings.SettingsTabIndexing:
 									a.renderSettingsTabIndexing(c, tc, sm)
 								case settings.SettingsTabHooks:
@@ -243,13 +242,15 @@ func settingsSectionTitle(tab int) string {
 	case settings.SettingsTabAutos:
 		return "Automations"
 	case settings.SettingsTabSubagents:
-		return "Orchestration & Sub-Agent Personas"
+		return "Agent Personas"
 	case settings.SettingsTabCommands:
 		return "Slash Commands"
 	case settings.SettingsTabGeneral:
 		return "General"
 	case settings.SettingsTabAppearance:
 		return "Appearance"
+	case settings.SettingsTabPets:
+		return "Coding Pet"
 	case settings.SettingsTabShortcuts:
 		return "Shortcuts & Keys"
 	case settings.SettingsTabBrowser:

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Haslab-dev/RakitKode/events"
 	"github.com/Haslab-dev/RakitKode/llm"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -239,7 +240,9 @@ type ChatMessage struct {
 	SkipHarnessDumps bool         `json:"-"`
 	TotalSteps       int          // steps reported by agent:turn_end
 	Feedback         string       // "up" or "down" (user message feedback)
-	TurnStartedAt    time.Time    `json:"-"` // live elapsed while streaming
+	Model            string       `json:"model,omitempty"` // target agent/model label (e.g. for handoff)
+	Title            string       `json:"title,omitempty"` // switch header / card title (e.g. "old -> new")
+	TurnStartedAt    time.Time    `json:"-"`               // live elapsed while streaming
 	cachedSnapshot   *ChatMessage `json:"-"`
 }
 
@@ -352,6 +355,7 @@ type AgentSession struct {
 	PersonaID            string `json:"personaId,omitempty"`
 	appliedPersonaKey    string `json:"-"`
 	WorkspacePath        string
+	WorktreeBranch       string `json:"worktreeBranch,omitempty"` // isolated git worktree branch for workers
 	Pinned               bool
 	Archived             bool
 	Snoozed              bool            `json:"snoozed,omitempty"`
@@ -381,6 +385,7 @@ type AgentState struct {
 	mu              sync.Mutex
 	deletedIDs      map[string]bool
 	engine          *engine.Engine
+	Bots            *BotStore
 	workspacePath   string
 	Sessions        []*AgentSession
 	ActiveSessionID string
@@ -415,6 +420,7 @@ type AgentState struct {
 	ACPMgr             *ACPManager
 	Messages           []*ChatMessage // alias for active session messages
 	Invalidate         func()
+	OnRemoteEvent      func(evType events.EventType, data map[string]any)
 	lastInvalidate     time.Time
 	invalidatePending  bool
 	invalidateMu       sync.Mutex
@@ -438,6 +444,13 @@ type AgentState struct {
 	// PromptContextDecorator allows decorating the turn prompt before it is passed
 	// to the execution engine (e.g. injecting Studio Mode domain constraints).
 	PromptContextDecorator func(sessionID, prompt string) string
+
+	// wakeMailbox queues background worker completion notices for parent
+	// coordinator sessions (lazy-initialized via WakeMailbox()).
+	wakeMailbox *WakeMailbox
+	// WakeDispatchFn optionally overrides TriggerTurnForSession when a wake
+	// notice is dispatched to an idle parent session (useful in tests).
+	WakeDispatchFn func(parentSessionID, prompt string)
 }
 
 // NewAgentState initializes the native agent chat state by loading persistent sessions from disk.
@@ -989,6 +1002,12 @@ func lateAfterTurnEndLocked(s *AgentSession) bool {
 	return last.Role == "assistant" && last.Done
 }
 
+func (as *AgentState) emitRemoteEvent(evType events.EventType, data map[string]any) {
+	if as != nil && as.OnRemoteEvent != nil {
+		as.OnRemoteEvent(evType, data)
+	}
+}
+
 // HandleTokenChunk applies an agent:message_delta payload.
 func (as *AgentState) HandleTokenChunk(sessionID, text string) {
 	if text == "" {
@@ -1031,6 +1050,10 @@ func (as *AgentState) HandleTokenChunk(sessionID, text string) {
 		break
 	}
 	as.mu.Unlock()
+	as.emitRemoteEvent(events.AgentMessageDelta, map[string]any{
+		"sessionId": sessionID,
+		"delta":     text,
+	})
 	as.throttledInvalidate()
 }
 
@@ -1104,6 +1127,10 @@ func (as *AgentState) HandleThoughtChunk(sessionID, text string) {
 		break
 	}
 	as.mu.Unlock()
+	as.emitRemoteEvent(events.AgentThinkingDelta, map[string]any{
+		"sessionId": sessionID,
+		"delta":     text,
+	})
 	as.throttledInvalidate()
 }
 
@@ -1210,6 +1237,21 @@ func (as *AgentState) HandleToolEvent(ev ToolEvent) {
 		break
 	}
 	as.mu.Unlock()
+	if ev.Status == "running" {
+		as.emitRemoteEvent(events.AgentToolStart, map[string]any{
+			"sessionId":  ev.SessionID,
+			"toolCallId": ev.ToolCallID,
+			"name":       ev.Name,
+			"input":      ev.Args,
+		})
+	} else {
+		as.emitRemoteEvent(events.AgentToolEnd, map[string]any{
+			"sessionId":  ev.SessionID,
+			"toolCallId": ev.ToolCallID,
+			"name":       ev.Name,
+			"error":      ev.Status == "error" || ev.Status == "failed",
+		})
+	}
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
@@ -1237,6 +1279,14 @@ func (as *AgentState) HandleTurnStart(sessionID, prompt string) {
 		break
 	}
 	as.mu.Unlock()
+	as.emitRemoteEvent(events.AgentTurnStart, map[string]any{
+		"sessionId": sessionID,
+		"prompt":    prompt,
+	})
+	as.emitRemoteEvent(events.AgentSessionUpdated, map[string]any{
+		"sessionId": sessionID,
+		"status":    "running",
+	})
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
@@ -1410,6 +1460,26 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
+	endStatus := "idle"
+	if sessToSave != nil && sessToSave.Status != "" {
+		endStatus = sessToSave.Status
+	}
+	if info.Status == "stopped" {
+		as.emitRemoteEvent(events.AgentStopped, map[string]any{
+			"sessionId": sessionID,
+			"status":    endStatus,
+		})
+	} else {
+		as.emitRemoteEvent(events.AgentTurnEnd, map[string]any{
+			"sessionId": sessionID,
+			"status":    endStatus,
+			"error":     info.Error,
+		})
+	}
+	as.emitRemoteEvent(events.AgentSessionUpdated, map[string]any{
+		"sessionId": sessionID,
+		"status":    endStatus,
+	})
 
 	// Turn changes: git status + per-file diffs run OFF the event consumer
 	// and are attached to the finalized message under as.mu afterwards.
@@ -1417,6 +1487,27 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 		goSave("attachTurnChanges", func() {
 			as.attachTurnChanges(sessionID, finalizedMsgID, sessWs, startFiles)
 		})
+	}
+	if !turnStopped && nextSteer == "" && sessToSave != nil {
+		if wakePrompt := as.drainPendingWakePrompt(sessToSave.ID); wakePrompt != "" {
+			nextSteer = wakePrompt
+			as.mu.Lock()
+			sessToSave.Messages = append(sessToSave.Messages, &ChatMessage{
+				ID:        nextMessageIDLocked(sessToSave),
+				Role:      "user",
+				Text:      wakePrompt,
+				Done:      true,
+				Timestamp: time.Now(),
+			})
+			if sessToSave.ID == as.ActiveSessionID {
+				as.Messages = sessToSave.Messages
+			}
+			as.mu.Unlock()
+			as.SaveSessionToDisk(sessToSave)
+		}
+	}
+	if sessToSave != nil && sessToSave.ParentSessionID != "" {
+		as.notifyParentWorkerSettled(sessToSave.ID)
 	}
 	return nextSteer
 }
@@ -1685,18 +1776,45 @@ func (as *AgentState) CycleReasoningEffort() {
 	}
 }
 
+const (
+	// MaxAttachedFiles caps how many files/images can be attached to one message.
+	MaxAttachedFiles = 10
+	// MaxAttachmentSizeBytes caps a single attached file/image at 20 MB.
+	MaxAttachmentSizeBytes int64 = 20 * 1024 * 1024
+	// MaxTotalAttachmentSizeBytes caps combined attachments per message at 50 MB.
+	MaxTotalAttachmentSizeBytes int64 = 50 * 1024 * 1024
+)
+
 // AttachFiles adds several files, resolving workspace-relative paths to
-// absolute ones so the ACP manager's image extraction finds them.
+// absolute ones and enforcing max-count and max-size validation.
 func (as *AgentState) AttachFiles(paths []string) {
-	for _, p := range paths {
+	_, _ = as.AttachFilesValidated(paths)
+}
+
+// AttachFilesValidated attaches files with validation (existence, non-directory,
+// max file count, max per-file size, and max total size) and returns the count
+// of newly attached files plus any human-readable validation errors.
+func (as *AgentState) AttachFilesValidated(paths []string) (int, []string) {
+	if as == nil {
+		return 0, nil
+	}
+	var errs []string
+	added := 0
+	for _, raw := range paths {
+		p := strings.TrimSpace(raw)
 		if p == "" {
 			continue
 		}
-		if !filepath.IsAbs(p) {
+		if !filepath.IsAbs(p) && as.workspacePath != "" {
 			p = filepath.Join(as.workspacePath, p)
 		}
-		as.AttachFile(p)
+		if err := as.AttachFileValidated(p); err != nil {
+			errs = append(errs, err.Error())
+		} else {
+			added++
+		}
 	}
+	return added, errs
 }
 
 var (
@@ -1817,13 +1935,52 @@ func braceEnd(text string, start int) int {
 func CleanRawToolTags(text string) string { return cleanRawToolTags(text) }
 
 // AttachFile adds a file path to the pending composer attachments.
+// AttachFile adds a path if it passes validation (ignoring errors for legacy callers).
 func (as *AgentState) AttachFile(path string) {
+	_ = as.AttachFileValidated(path)
+}
+
+// AttachFileValidated validates and attaches a single file path.
+func (as *AgentState) AttachFileValidated(path string) error {
+	if as == nil {
+		return fmt.Errorf("agent state unavailable")
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return fmt.Errorf("empty file path")
+	}
+	if !filepath.IsAbs(path) && as.workspacePath != "" {
+		path = filepath.Join(as.workspacePath, path)
+	}
 	for _, p := range as.AttachedFiles {
 		if p == path {
-			return
+			return nil
 		}
 	}
+	if len(as.AttachedFiles) >= MaxAttachedFiles {
+		return fmt.Errorf("maximum %d attachments reached per message", MaxAttachedFiles)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %w", filepath.Base(path), err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory (only files/images supported)", filepath.Base(path))
+	}
+	if info.Size() > MaxAttachmentSizeBytes {
+		return fmt.Errorf("%s exceeds %d MB limit (%.1f MB)", filepath.Base(path), MaxAttachmentSizeBytes/(1024*1024), float64(info.Size())/(1024*1024))
+	}
+	var total int64
+	for _, existing := range as.AttachedFiles {
+		if st, err := os.Stat(existing); err == nil {
+			total += st.Size()
+		}
+	}
+	if total+info.Size() > MaxTotalAttachmentSizeBytes {
+		return fmt.Errorf("total attachments exceed %d MB limit", MaxTotalAttachmentSizeBytes/(1024*1024))
+	}
 	as.AttachedFiles = append(as.AttachedFiles, path)
+	return nil
 }
 
 // SavePastedImage writes a clipboard PNG into the workspace's attachments
@@ -1831,6 +1988,12 @@ func (as *AgentState) AttachFile(path string) {
 func (as *AgentState) SavePastedImage(png []byte) (string, error) {
 	if len(png) == 0 {
 		return "", fmt.Errorf("empty image")
+	}
+	if int64(len(png)) > MaxAttachmentSizeBytes {
+		return "", fmt.Errorf("pasted image exceeds %d MB limit", MaxAttachmentSizeBytes/(1024*1024))
+	}
+	if len(as.AttachedFiles) >= MaxAttachedFiles {
+		return "", fmt.Errorf("maximum %d attachments reached per message", MaxAttachedFiles)
 	}
 	dir := filepath.Join(as.workspacePath, ".forge", "attachments")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -2080,6 +2243,8 @@ type diskMessageRaw struct {
 	ThinkingTimeSec float64           `json:"thinkingTimeSec"`
 	TotalSteps      int               `json:"totalSteps"`
 	Feedback        string            `json:"feedback"`
+	Model           string            `json:"model"`
+	Title           string            `json:"title"`
 	Changes         []FileChange      `json:"changes"`
 	ToolExecutions  []ToolExecution   `json:"toolExecutions"`
 	Blocks          []MessageBlock    `json:"blocks"`
@@ -2288,6 +2453,8 @@ func (as *AgentState) LoadSessionsFromDisk(workspacePath string) {
 				ThinkingTimeSec: thinkTime,
 				TotalSteps:      m.TotalSteps,
 				Feedback:        m.Feedback,
+				Model:           m.Model,
+				Title:           m.Title,
 				Tools:           toolsList,
 				Blocks:          blocks,
 				Changes:         changes,
@@ -2438,6 +2605,12 @@ func (as *AgentState) SaveSessionToDisk(sess *AgentSession) {
 		}
 		if cp.Feedback != "" {
 			msgMap["feedback"] = cp.Feedback
+		}
+		if cp.Model != "" {
+			msgMap["model"] = cp.Model
+		}
+		if cp.Title != "" {
+			msgMap["title"] = cp.Title
 		}
 		if len(cp.Changes) > 0 {
 			msgMap["changes"] = cp.Changes
@@ -2653,6 +2826,25 @@ func (as *AgentState) ReplaceSessions(sessions []*AgentSession) {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 	as.Sessions = sessions
+}
+
+// RunningSessionCount returns the number of currently running/streaming sessions.
+func (as *AgentState) RunningSessionCount() int {
+	if as == nil {
+		return 0
+	}
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	count := 0
+	for _, s := range as.Sessions {
+		if s.Status == "running" || s.Status == "streaming" {
+			count++
+		}
+	}
+	if count == 0 && as.IsStreaming {
+		return 1
+	}
+	return count
 }
 
 // HasRunningSession reports whether the active session or any background session is streaming.
@@ -3746,6 +3938,7 @@ func (as *AgentState) SubmitMessage() {
 		as.SaveSessionToDisk(activeSess)
 	}
 	as.AppendPromptHistory(text)
+	as.WakeMailbox().ResetStreak(targetSessID)
 
 	// Slash commands: /clear and /help are native; every other command goes
 	// to the agent, exactly as forge-ade sends them.
@@ -4216,6 +4409,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				if as.Invalidate != nil {
 					as.Invalidate()
 				}
+				as.notifyParentWorkerSettled(targetSessID)
 				return
 			}
 			// ACP agent is now executing asynchronously.
@@ -4256,6 +4450,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				if as.Invalidate != nil {
 					as.Invalidate()
 				}
+				as.notifyParentWorkerSettled(targetSessID)
 			}
 			// Success: events drive the UI from here (HandleTurnStart,
 			// HandleTokenChunk, HandleToolEvent, HandleTurnDone) exactly as
@@ -4352,6 +4547,27 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			if as.Invalidate != nil {
 				as.Invalidate()
 			}
+			if !turnCancelled && nextSteer == "" {
+				if wakePrompt := as.drainPendingWakePrompt(targetSessID); wakePrompt != "" {
+					nextSteer = wakePrompt
+					as.mu.Lock()
+					targetSess.Messages = append(targetSess.Messages, &ChatMessage{
+						ID:        nextMessageIDLocked(targetSess),
+						Role:      "user",
+						Text:      wakePrompt,
+						Done:      true,
+						Timestamp: time.Now(),
+					})
+					if targetSess.ID == as.ActiveSessionID {
+						as.Messages = targetSess.Messages
+					}
+					as.mu.Unlock()
+					as.SaveSessionToDisk(targetSess)
+				}
+			}
+			if targetSess.ParentSessionID != "" {
+				as.notifyParentWorkerSettled(targetSessID)
+			}
 
 			if nextSteer != "" {
 				as.triggerAgentTurnForSession(targetSessID, nextSteer)
@@ -4363,7 +4579,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			var llmMsgs []llm.LLMMessage
 			as.mu.Lock()
 			for _, m := range targetSess.Messages {
-				if m == assistantMsg || m == nil || m.Role == "model-change" {
+				if m == assistantMsg || m == nil || m.Role == "model-change" || m.Role == "handoff" {
 					continue
 				}
 				llmMsgs = append(llmMsgs, llm.LLMMessage{

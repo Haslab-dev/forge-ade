@@ -72,12 +72,19 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 
 			// Active subagents / workers count
 			if a.Agent != nil {
-				if subs := a.activeSubagents(a.Agent.SnapshotActiveSessionID()); len(subs) > 0 {
+				activeSessID := a.Agent.SnapshotActiveSessionID()
+				workingCount := len(a.activeSubagents(activeSessID))
+				for _, w := range a.Agent.WorkersForParent(activeSessID) {
+					if w != nil && (w.Status == "running" || w.Status == "working") {
+						workingCount++
+					}
+				}
+				if workingCount > 0 {
 					wBtn := ui.Row(c.Key("bot-workers")).Height(18).Radius(5).Padding(0, 6).Gap(4).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					wBtn.Children(func() {
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(tc.Accent)
-						ui.Text(c, fmt.Sprintf("%d working", len(subs))).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+						ui.Text(c, fmt.Sprintf("%d working", workingCount)).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
 					})
 					if wBtn.Hovered() {
 						wBtn.Background(tc.Text.Alpha(0.06))

@@ -123,3 +123,41 @@ func TestBoardManager_LegacyMigration(t *testing.T) {
 		t.Errorf("expected board_tasks.json to exist: %v", err)
 	}
 }
+
+func TestBoardManager_WorktreeSharesMainBoard(t *testing.T) {
+	tmpDir := t.TempDir()
+	mainRepo := filepath.Join(tmpDir, "my-repo")
+	wtDir := filepath.Join(tmpDir, "my-repo-feat-a")
+	wtGitMeta := filepath.Join(mainRepo, ".git", "worktrees", "my-repo-feat-a")
+
+	if err := os.MkdirAll(wtGitMeta, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wtDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtGitMeta, "commondir"), []byte("../..\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: "+wtGitMeta+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(mainRepo)
+	saved, err := mgr.SaveTask(wtDir, Task{
+		Title:  "Shared across worktrees",
+		Branch: "feat/a",
+	})
+	if err != nil {
+		t.Fatalf("SaveTask from worktree failed: %v", err)
+	}
+
+	// Reading from mainRepo should see the exact task created from wtDir.
+	tasks, err := mgr.ListTasks(mainRepo)
+	if err != nil {
+		t.Fatalf("ListTasks from mainRepo failed: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].ID != saved.ID || tasks[0].Branch != "feat/a" {
+		t.Fatalf("expected shared task in mainRepo, got %+v", tasks)
+	}
+}

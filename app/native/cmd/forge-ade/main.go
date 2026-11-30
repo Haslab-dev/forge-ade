@@ -1,20 +1,54 @@
 package main
 
 import (
+	"context"
+	"flag"
+	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
+	"syscall"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	nativeui "github.com/hasdev/forge-ade/app/native/pkg/ui"
+	"github.com/hasdev/forge-ade/core/forgemcp"
+	"github.com/hasdev/forge-ade/core/remote"
 )
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--mcp" || os.Args[1] == "mcp") {
+		forgemcp.RunCLI()
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "daemon" {
+		runDaemonCLI(os.Args[2:])
+		return
+	}
+
+	remoteEnabled := flag.Bool("remote", false, "start the remote HTTP/WebSocket server")
+	headless := flag.Bool("headless", false, "run engine and remote server without launching the GUI window")
+	remoteListen := flag.String("remote-listen", "127.0.0.1:42115", "listen address for the remote server")
+	remoteOrigin := flag.String("remote-origin", "", "comma-separated allowed origins for remote CORS/WebSocket (defaults to https://forge-ade-remote.pages.dev)")
+	remotePair := flag.Bool("remote-pair", false, "generate a device pairing URL on startup and print it to stdout")
+	remoteRole := flag.String("remote-role", string(remote.RoleFullControl), "device role for pairing (view_only or full_control)")
+	remoteHostURL := flag.String("remote-host-url", "", "optional public/Tailscale URL used in pairing URL (defaults to Tailscale HTTPS or http://<listen>)")
+	remoteTailscale := flag.Bool("remote-tailscale", true, "automatically configure tailscale serve for HTTPS when --remote-host-url is empty")
+	remoteServeUI := flag.Bool("remote-serve-ui", true, "serve the embedded Web Desktop/Mobile UI on / when remote server is enabled")
+	flag.Parse()
+
+	role := remote.Role(strings.TrimSpace(*remoteRole))
+	if !role.IsValid() {
+		log.Fatalf("invalid --remote-role %q: must be %q or %q", *remoteRole, remote.RoleViewOnly, remote.RoleFullControl)
+	}
+
 	// Tune Go runtime for interactive desktop app: maintain lean RAM footprint
 	// without starving Metal GPU / WindowServer texture allocations.
 	debug.SetGCPercent(50)
@@ -31,8 +65,8 @@ func main() {
 	if err != nil || targetDir == "/" {
 		targetDir = ""
 	}
-	if len(os.Args) > 1 && os.Args[1] != "" {
-		if abs, err := filepath.Abs(os.Args[1]); err == nil {
+	if flag.NArg() > 0 && flag.Arg(0) != "" {
+		if abs, err := filepath.Abs(flag.Arg(0)); err == nil {
 			targetDir = abs
 		}
 	}
@@ -41,6 +75,91 @@ func main() {
 
 	// Initialize native CGO-free domain engine (RakitKode + Git + DBViewer)
 	eng := engine.NewEngine("")
+	eng.WorkspaceRoot = targetDir
+	if *headless {
+		installHeadlessAgentHooks(eng, targetDir)
+	}
+
+	if *remoteEnabled || *headless {
+		const defaultRemoteOrigin = "https://forge-ade-remote.pages.dev"
+		var origins []string
+		for _, raw := range strings.Split(*remoteOrigin, ",") {
+			if trimmed := strings.TrimSpace(raw); trimmed != "" {
+				origins = append(origins, trimmed)
+			}
+		}
+		if len(origins) == 0 {
+			origins = []string{defaultRemoteOrigin}
+		}
+
+		if err := eng.StartRemote(remote.Config{
+			ListenAddr:     *remoteListen,
+			AllowedOrigins: origins,
+			WebUI:          mustWebUI(*remoteServeUI),
+		}); err != nil {
+			eng.Close()
+			log.Fatalf("failed to start remote server: %v", err)
+		}
+
+		srv := eng.Remote()
+		addr := srv.Addr()
+		if addr == "" {
+			addr = *remoteListen
+		}
+		log.Printf("Remote server listening on %s", addr)
+
+		hostURL := strings.TrimSpace(*remoteHostURL)
+		if hostURL == "" {
+			if *remoteTailscale {
+				tsCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				tsURL, tsErr := remote.SetupTailscaleServe(tsCtx, addr)
+				cancel()
+				if tsErr != nil {
+					log.Printf("Warning: Tailscale serve unavailable (%v); falling back to http://%s", tsErr, addr)
+					hostURL = "http://" + addr
+				} else {
+					hostURL = tsURL
+					log.Printf("Tailscale HTTPS serve active at %s", hostURL)
+				}
+			} else {
+				hostURL = "http://" + addr
+			}
+		}
+
+		hasActiveDevice := false
+		for _, d := range srv.Devices().ListDevices() {
+			if !d.Revoked {
+				hasActiveDevice = true
+				break
+			}
+		}
+
+		if *remotePair || !hasActiveDevice {
+			primaryOrigin := defaultRemoteOrigin
+			if len(origins) > 0 && origins[0] != "*" {
+				primaryOrigin = origins[0]
+			}
+			pairing, err := srv.Devices().CreatePairing(primaryOrigin, hostURL, role, "mobile")
+			if err != nil {
+				eng.Close()
+				log.Fatalf("failed to create pairing URL: %v", err)
+			}
+			fmt.Printf("\nRemote pairing URL (%s): %s\n\n", pairing.Device.Role, pairing.URL)
+			if qr := remote.FormatQRHalfBlocks(pairing.URL); qr != "" {
+				fmt.Println(qr)
+			}
+		}
+	}
+
+	if *headless {
+		sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		log.Printf("Running in headless mode (press Ctrl+C to stop)")
+		<-sigCtx.Done()
+		log.Printf("Shutting down headless ForgeADE...")
+		eng.Close()
+		return
+	}
 
 	// Launch MyGo GPU Application
 	mygo.App.WhenReady(func() {
@@ -85,12 +204,13 @@ func main() {
 
 		win.OnClosed(func() {
 			// Full teardown: AppUI.Close stops the UI ticker, the workspace
-			// watcher and flushes pending UI prefs; ShellMgr.StopAll kills the
+			// watcher and flushes pending UI prefs; Engine.Close stops the
+			// remote server, watcher, MCP daemon, automation scheduler, and
 			// engine-owned PTY shells; the terminal state closes last so its
 			// Ghostty processes never outlive the window.
 			appUI.Close()
-			if appUI.Engine != nil && appUI.Engine.ShellMgr != nil {
-				appUI.Engine.ShellMgr.StopAll()
+			if appUI.Engine != nil {
+				appUI.Engine.Close()
 			}
 			if appUI.Terminal != nil {
 				appUI.Terminal.Close()

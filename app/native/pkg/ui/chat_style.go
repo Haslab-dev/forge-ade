@@ -155,39 +155,96 @@ func agentEyeColor(fill ui.Color) ui.Color {
 // agentFace renders the 20×20 identity tile. status: "running", "done",
 // "failed" or "idle" (idle = closed eyes, used for ended agents).
 func agentFace(c *ui.Context, tc theme.ThemeColors, name, status string) {
-	fill := agentFaceColor(tc, name)
-	tile := ui.Box(c).Size(20, 20).Radius(7).Background(fill.Alpha(0.9)).
-		AlignItems(ui.Center).Justify(ui.Center)
-	tile.Children(func() {
-		eye := agentEyeColor(fill)
-		if status == "idle" {
-			// Closed eyes: two short dashes.
-			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(4, 1.5).Radius(1).Background(eye)
-				ui.Box(c).Size(4, 1.5).Radius(1).Background(eye)
-			})
-			return
-		}
-		ui.Row(c).Gap(3).AlignItems(ui.Center).Padding(0, 0, 3, 0).Children(func() {
-			ui.Box(c).Size(3, 3.5).Radius(1.5).Background(eye)
-			ui.Box(c).Size(3, 3.5).Radius(1.5).Background(eye)
-		})
-	})
-	// Status badge overlays the tile's bottom-left corner, ZCode-style.
-	switch status {
-	case "done":
-		ui.Box(c).Absolute().Bottom(0).Left(0).Size(11, 11).Radius(6).
-			Background(tc.Success).AlignItems(ui.Center).Justify(ui.Center).
-			BorderWidth(1.5).BorderColor(tc.Canvas).Children(func() {
-			ui.Icon(c, icons.TablerCheck).Width(7).Height(7).TextColor(tc.Canvas)
-		})
-	case "failed":
-		ui.Box(c).Absolute().Bottom(0).Left(0).Size(11, 11).Radius(6).
-			Background(tc.Error).AlignItems(ui.Center).Justify(ui.Center).
-			BorderWidth(1.5).BorderColor(tc.Canvas).Children(func() {
-			ui.Icon(c, icons.TablerX).Width(7).Height(7).TextColor(tc.Canvas)
-		})
+	renderSubagentAvatar(c, tc, name, status, "", 20)
+}
+
+// renderSubagentAvatar renders a crisp, modern subagent/swarm avatar of the
+// given size with a tinted squircle, vector bot emblem, top-right status mark,
+// and an optional provider/harness icon badge in the bottom-right corner.
+func renderSubagentAvatar(c *ui.Context, tc theme.ThemeColors, name, status, agentHint string, size float32) {
+	if size <= 0 {
+		size = 28
 	}
+	fill := agentFaceColor(tc, name)
+	rad := size * 0.30
+	botSz := maxF(13, size*0.60)
+
+	bgCol := fill.Alpha(0.16)
+	borderCol := fill.Alpha(0.42)
+	botCol := fill
+	switch status {
+	case "running":
+		bgCol = tc.Accent.Alpha(0.14)
+		borderCol = tc.Accent.Alpha(0.75)
+	case "failed":
+		bgCol = tc.Error.Alpha(0.14)
+		borderCol = tc.Error.Alpha(0.68)
+	case "done":
+		borderCol = tc.Success.Alpha(0.55)
+	case "idle":
+		bgCol = tc.SurfaceRaised.Alpha(0.9)
+		borderCol = tc.Border
+		botCol = fill.Alpha(0.68)
+	}
+
+	ui.Box(c).Size(size, size).Children(func() {
+		if src := resolveSubagentAvatarImage(name); src != nil {
+			ui.Box(c).Size(size, size).Radius(rad).
+				BorderWidth(1.5).BorderColor(borderCol).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Image(c, src).Size(size, size).Radius(rad).Fit(ui.Cover).Shrink(0)
+				if status == "idle" {
+					ui.Box(c).Absolute().Fill().Radius(rad).Background(tc.Canvas.Alpha(0.35))
+				}
+			})
+		} else {
+			ui.Box(c).Size(size, size).Radius(rad).Background(bgCol).
+				BorderWidth(1.25).BorderColor(borderCol).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				svg := icons.SubagentBotSVG
+				if status == "idle" {
+					svg = icons.SubagentBotIdleSVG
+				}
+				ui.Icon(c, svg).Width(botSz).Height(botSz).TextColor(botCol)
+			})
+		}
+
+		badgeSz := maxF(10, size*0.36)
+		iconSz := maxF(6, badgeSz*0.64)
+		switch status {
+		case "done":
+			ui.Box(c).Absolute().Top(-2).Right(-2).Size(badgeSz, badgeSz).Radius(badgeSz / 2).
+				Background(tc.Success).AlignItems(ui.Center).Justify(ui.Center).
+				BorderWidth(1.5).BorderColor(tc.Canvas).Children(func() {
+				ui.Icon(c, icons.TablerCheck).Width(iconSz).Height(iconSz).TextColor(tc.Canvas)
+			})
+		case "failed":
+			ui.Box(c).Absolute().Top(-2).Right(-2).Size(badgeSz, badgeSz).Radius(badgeSz / 2).
+				Background(tc.Error).AlignItems(ui.Center).Justify(ui.Center).
+				BorderWidth(1.5).BorderColor(tc.Canvas).Children(func() {
+				ui.Icon(c, icons.TablerX).Width(iconSz).Height(iconSz).TextColor(tc.Canvas)
+			})
+		case "running":
+			dotSz := maxF(7, size*0.26)
+			ui.Box(c).Absolute().Top(-1.5).Right(-1.5).Size(dotSz, dotSz).Radius(dotSz / 2).
+				Background(tc.Accent).BorderWidth(1.5).BorderColor(tc.Canvas)
+		}
+
+		if strings.TrimSpace(agentHint) != "" {
+			provSz := maxF(13, size*0.46)
+			provIconSz := maxF(9, provSz*0.66)
+			ui.Box(c).Absolute().Bottom(-2).Right(-2).Size(provSz, provSz).Radius(provSz / 2).
+				Background(tc.SurfaceRaised).BorderWidth(1.25).BorderColor(tc.Canvas).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				low := strings.ToLower(agentHint)
+				if strings.Contains(low, "internal") || strings.Contains(low, "forgeade") || strings.Contains(low, "rakitkode") {
+					ui.Icon(c, icons.ProviderForgeADE).Width(provIconSz).Height(provIconSz)
+				} else {
+					icons.RenderProviderIcon(c, agentHint, provIconSz)
+				}
+			})
+		}
+	})
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -239,14 +296,54 @@ func classifyTool(t *agent.ToolExecution) toolVisual {
 	isMCPTool := strings.HasPrefix(nl, "mcp__") || strings.HasPrefix(nl, "mcp_") || strings.Contains(nl, "mcp_tool") || strings.Contains(nl, "mcptool") || nl == "list_resources" || nl == "read_resource"
 	isDesignTool := strings.Contains(nl, "deck") || strings.Contains(nl, "motion") || strings.Contains(nl, "opendesign") || strings.Contains(nl, "open-design") || strings.Contains(nl, "forge-design") || strings.Contains(nl, "hyperframe") || isDeckOrMotionFile(args.Path)
 	isBash := strings.Contains(nl, "bash") || strings.Contains(nl, "shell") || strings.Contains(nl, "exec") || strings.Contains(nl, "terminal") || strings.Contains(nl, "run_command")
-	isRead := strings.Contains(nl, "read") || strings.Contains(nl, "view") || strings.Contains(nl, "cat")
+	isSwarmBoard := nl == "read_board" || nl == "post_message" || nl == "swarm_wait" || nl == "swarm"
+	isRead := !isSwarmBoard && (strings.Contains(nl, "read") || strings.Contains(nl, "view") || strings.Contains(nl, "cat"))
 	isEdit := strings.Contains(nl, "edit") || strings.Contains(nl, "write") || strings.Contains(nl, "patch") || strings.Contains(nl, "create") || strings.Contains(nl, "delete") || strings.Contains(nl, "remove")
 	isSearch := strings.Contains(nl, "search") || strings.Contains(nl, "grep") || strings.Contains(nl, "find") || strings.Contains(nl, "glob") || strings.Contains(nl, "list") || strings.Contains(nl, "fetch") || strings.Contains(nl, "web")
-	isSubagent := strings.Contains(nl, "invoke_subagent") || strings.Contains(nl, "subagent") || nl == "task" || strings.Contains(nl, "spawn_subagent")
+	isSubagent := nl != "manage_subagents" && (strings.Contains(nl, "invoke_subagent") || strings.Contains(nl, "subagent") || nl == "task" || strings.Contains(nl, "spawn_subagent"))
 	// Task-list / plan-checklist tools (update_steps, manage_task, update_task, todo_write…)
 	isTaskTool := !isSubagent && (strings.Contains(nl, "task") || strings.Contains(nl, "todo") || nl == "update_steps")
 
 	switch {
+	case isSwarmBoard:
+		v.Family = tfOther
+		v.Icon = icons.TablerBot
+		var rawArgs map[string]interface{}
+		_ = json.Unmarshal([]byte(t.Command), &rawArgs)
+		switch nl {
+		case "read_board":
+			v.KindLabel = "Board"
+			v.Icon = icons.TablerMessage
+			v.Label = "Read messages"
+			if since, ok := rawArgs["since"].(float64); ok {
+				v.Label = fmt.Sprintf("Read since #%d", int(since))
+			}
+		case "post_message":
+			v.KindLabel = "Board"
+			v.Icon = icons.TablerMessage
+			v.Label = "Posted update"
+			if txt, ok := rawArgs["text"].(string); ok && strings.TrimSpace(txt) != "" {
+				v.Label = clampRunes(strings.ReplaceAll(strings.TrimSpace(txt), "\n", " "), 52)
+			}
+		case "swarm_wait":
+			v.KindLabel = "Swarm"
+			v.Icon = icons.TablerClock
+			v.Label = "Waiting for updates"
+			if since, ok := rawArgs["since"].(float64); ok {
+				v.Label = fmt.Sprintf("Waiting after #%d", int(since))
+			}
+		default:
+			v.KindLabel = "Swarm"
+			v.Label = "Swarm"
+			if act, ok := rawArgs["action"].(string); ok && act != "" {
+				v.Label = act
+				if name, ok := rawArgs["name"].(string); ok && name != "" {
+					v.Label = act + " · " + name
+				} else if title, ok := rawArgs["title"].(string); ok && title != "" {
+					v.Label = act + " · " + clampRunes(title, 40)
+				}
+			}
+		}
 	case isSkill:
 		v.Family = tfSkill
 		v.Icon = icons.TablerSparkles

@@ -161,6 +161,57 @@ func (st *BotStore) Create(b BotProfile) *BotProfile {
 	return &cp
 }
 
+// FindByHomeSessionID returns a copy of the bot whose HomeSessionID matches sessionID, or nil.
+func (st *BotStore) FindByHomeSessionID(sessionID string) *BotProfile {
+	if st == nil || sessionID == "" {
+		return nil
+	}
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	for _, b := range st.bots {
+		if b != nil && b.HomeSessionID == sessionID {
+			cp := *b
+			return &cp
+		}
+	}
+	return nil
+}
+
+// ReconcileBotSessions backfills BotID on any loaded session that matches a bot's HomeSessionID.
+func (as *AgentState) ReconcileBotSessions(store *BotStore) {
+	if as == nil || store == nil {
+		return
+	}
+	bots := store.List()
+	if len(bots) == 0 {
+		return
+	}
+	byHome := make(map[string]*BotProfile, len(bots))
+	for _, b := range bots {
+		if b != nil && b.HomeSessionID != "" {
+			byHome[b.HomeSessionID] = b
+		}
+	}
+	if len(byHome) == 0 {
+		return
+	}
+	var updated []*AgentSession
+	as.mu.Lock()
+	for _, s := range as.Sessions {
+		if s == nil {
+			continue
+		}
+		if b := byHome[s.ID]; b != nil && s.BotID != b.ID {
+			s.BotID = b.ID
+			updated = append(updated, s)
+		}
+	}
+	as.mu.Unlock()
+	for _, s := range updated {
+		as.SaveSessionToDisk(s)
+	}
+}
+
 // UpdateHomeSession links a bot to its Home Chat session ID and persists.
 func (st *BotStore) UpdateHomeSession(botID, sessionID string) {
 	if st == nil || botID == "" {
@@ -496,16 +547,40 @@ type BotTaskStep struct {
 	DurationMs int64  `json:"durationMs,omitempty"`
 }
 
+func summarizeToolCommand(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "{") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err == nil {
+			keys := []string{
+				"file_path", "path", "TargetFile", "AbsolutePath", "DirectoryPath",
+				"command", "CommandLine", "cmd",
+				"query", "Query", "pattern", "Pattern",
+				"url", "Url", "title", "Title", "description", "Description", "prompt", "Prompt",
+			}
+			for _, k := range keys {
+				if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+					raw = strings.TrimSpace(v)
+					break
+				}
+			}
+		}
+	}
+	if len(raw) > 120 {
+		return raw[:120] + "…"
+	}
+	return raw
+}
+
 func buildBotTaskStep(t *ToolExecution) BotTaskStep {
 	fullDetail := strings.TrimSpace(t.Command)
-	detail := fullDetail
-	if len(detail) > 120 {
-		detail = detail[:120] + "…"
-	}
 	return BotTaskStep{
 		ID:         t.ID,
 		Label:      t.ToolName,
-		Detail:     detail,
+		Detail:     summarizeToolCommand(fullDetail),
 		FullDetail: fullDetail,
 		Output:     strings.TrimSpace(t.Output),
 		Status:     t.Status,

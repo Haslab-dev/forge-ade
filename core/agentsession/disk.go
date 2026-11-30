@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	internalgit "github.com/hasdev/forge-ade/core/git"
 )
 
 // ProjectSessionInfo is the metadata record (info.json) kept alongside a
@@ -113,11 +115,16 @@ func NormalizeWorkspacePath(folderPath string) string {
 
 // resolveProjectDir maps a workspace path to the per-project session
 // directory under ~/.forge-ade/sessions/[project-name].
+// Linked git worktrees resolve to their canonical main repository root so
+// sessions across parallel branches share one project bucket.
 func resolveProjectDir(workspacePath, sessWorkspacePath string) (projectDir string, projectName string, targetWs string, homeDir string) {
 	homeDir, _ = os.UserHomeDir()
 	targetWs = NormalizeWorkspacePath(sessWorkspacePath)
 	if targetWs == "" {
 		targetWs = NormalizeWorkspacePath(workspacePath)
+	}
+	if targetWs != "" {
+		targetWs = internalgit.ResolveMainRepoPath(targetWs)
 	}
 	projectName = "General"
 	if targetWs != "" {

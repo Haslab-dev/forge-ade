@@ -17,6 +17,7 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
 	"github.com/hasdev/forge-ade/core/agentsession"
+	internalgit "github.com/hasdev/forge-ade/core/git"
 )
 
 // renderAgentSidebar renders the full-height task sessions sidebar with filter tabs and profile row.
@@ -488,8 +489,8 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 					}
 				}
 
-				ui.Scroll(c).Grow(1).Children(func() {
-					ui.Column(c).Padding(2, 6).Gap(4).Children(func() {
+				ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+					ui.Column(c).Padding(2, 6, 8, 6).Gap(4).Children(func() {
 						// Flat Chronological Timeline mode (1:1 with webview AgentSidebar timeline mode)
 						if a.SidebarListView == "timeline" {
 							type timelineEntry struct {
@@ -1128,7 +1129,7 @@ func (a *AppUI) renderSessionNestedChildren(c *ui.Context, tc theme.ThemeColors,
 	if len(subs) == 0 && len(hybridWorkers) == 0 && len(handoffs) == 0 {
 		return
 	}
-	ui.Column(c.Key("sb-subs-"+s.ID)).Padding(2, 0, 2, 12).Gap(1).
+	ui.Column(c.Key("sb-subs-"+s.ID)).Padding(3, 0, 3, 12).Gap(3).
 		BorderWidth(0, 0, 0, 1).BorderColor(tc.SidebarBorder).Children(func() {
 		for _, sub := range subs {
 			if sub == nil {
@@ -1165,32 +1166,75 @@ func (a *AppUI) renderSessionNestedChildren(c *ui.Context, tc theme.ThemeColors,
 				wName = worker.Title
 			}
 			wActive := a.ActiveTaskKind == "agent" && (worker.ID == a.Agent.ActiveSessionID || worker.ID == a.AgentSplitSessionID)
-			dotColor := tc.Success
-			if a.sessionNeedsApproval(worker) {
-				dotColor = tc.Warning
-			} else if worker.Status == "running" {
-				dotColor = tc.Accent
-			} else if worker.Status == "failed" {
-				dotColor = tc.Error
+			isRunning := worker.Status == "running" || worker.Status == "working"
+			needsApproval := a.sessionNeedsApproval(worker)
+			faceStatus := "done"
+			if needsApproval {
+				faceStatus = "running"
+			} else if isRunning {
+				faceStatus = "running"
+			} else if worker.Status == "failed" || worker.Status == "error" {
+				faceStatus = "failed"
+			} else if worker.Status == "idle" || worker.Status == "stopped" {
+				faceStatus = "idle"
 			}
-			wRow := ui.Row(c.Key("sb-hw-"+worker.ID)).Height(24).Radius(6).Padding(0, 7).Gap(6).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+
+			branchLbl := strings.TrimSpace(worker.WorktreeBranch)
+			if branchLbl == "" && worker.WorkspacePath != "" && s.WorkspacePath != "" && worker.WorkspacePath != s.WorkspacePath {
+				branchLbl = filepath.Base(worker.WorkspacePath)
+			}
+			rowH := float32(36)
+			if branchLbl != "" {
+				rowH = 42
+			}
+			wRow := ui.Row(c.Key("sb-hw-"+worker.ID)).Height(rowH).Radius(7).Padding(0, 8).Gap(8).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
 			if wActive {
-				wRow.Background(tc.SidebarRowActive)
-			} else if wRow.Hovered() {
+				wRow.Background(tc.SidebarRowActive).BorderColor(tc.Accent.Alpha(0.45))
+			} else if isRunning {
+				wRow.Background(tc.Accent.Alpha(0.08)).BorderColor(tc.Accent.Alpha(0.30))
+			} else {
+				wRow.Background(tc.Surface.Alpha(0.40)).BorderColor(tc.SidebarBorder.Alpha(0.45))
+			}
+			if !wActive && wRow.Hovered() {
 				wRow.Background(tc.SidebarRowHover)
 			}
 			wRow.Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
-				if worker.AgentType == "internal" {
-					ui.Icon(c, icons.ProviderForgeADE).Width(11).Height(11)
-				} else {
-					icons.RenderProviderIcon(c, worker.AgentID+" "+worker.Model, 11)
-				}
-				ui.Text(c, wName).FontSize(11.5).FontWeight(500).TextColor(tc.SidebarForeground).Grow(1).MinWidth(0).SingleLine()
-				if mLbl := shortSidebarModel(worker.Model); mLbl != "" {
-					ui.Text(c, mLbl).FontSize(9.5).TextColor(tc.SidebarMutedForeground).SingleLine()
-				}
+				renderSubagentAvatar(c, tc, wName, faceStatus, worker.AgentID+" "+worker.Model, 26)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, wName).FontSize(11.5).FontWeight(600).TextColor(tc.SidebarForeground).Grow(1).MinWidth(0).SingleLine()
+						if needsApproval {
+							ui.Row(c).Height(15).Radius(4).Padding(0, 5).AlignItems(ui.Center).
+								Background(tc.Warning.Alpha(0.18)).Children(func() {
+								ui.Text(c, "needs you").FontSize(9).FontWeight(600).TextColor(tc.Warning).SingleLine()
+							})
+						} else if isRunning {
+							ui.Row(c).Height(15).Radius(4).Padding(0, 5).Gap(3).AlignItems(ui.Center).
+								Background(tc.Accent.Alpha(0.18)).Children(func() {
+								ui.Spinner(c).Size(8.5, 8.5).Label("")
+								ui.Text(c, "active").FontSize(9).FontWeight(600).TextColor(tc.Accent).SingleLine()
+							})
+						} else if worker.Status == "failed" || worker.Status == "error" {
+							ui.Text(c, "failed").FontSize(9.5).FontWeight(600).TextColor(tc.Error).SingleLine()
+						} else if mLbl := shortSidebarModel(worker.Model); mLbl != "" && branchLbl == "" {
+							ui.Text(c, mLbl).FontSize(9.5).TextColor(tc.SidebarMutedForeground).SingleLine()
+						}
+					})
+					if branchLbl != "" {
+						branchColor := tc.SidebarMutedForeground
+						if isRunning {
+							branchColor = tc.Accent
+						}
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, icons.TablerGitBranch).Width(9.5).Height(9.5).TextColor(branchColor).Shrink(0)
+							ui.Text(c, branchLbl).FontSize(9.5).FontWeight(500).TextColor(branchColor).Grow(1).MinWidth(0).SingleLine()
+							if mLbl := shortSidebarModel(worker.Model); mLbl != "" {
+								ui.Text(c, mLbl).FontSize(9).TextColor(tc.SidebarMutedForeground.Alpha(0.75)).Shrink(0).SingleLine()
+							}
+						})
+					}
+				})
 			})
 			if wRow.Clicked() {
 				if a.Agent != nil && a.Agent.ActiveSessionID == s.ID {
@@ -1371,7 +1415,43 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 		return g
 	}
 
-	// Always seed General, custom projects, and the active workspace.
+	tab := "active"
+	searchQuery := ""
+	if a.Agent != nil {
+		if a.Agent.ActiveFilterTab != "" {
+			tab = a.Agent.ActiveFilterTab
+		}
+		searchQuery = strings.TrimSpace(a.Agent.SearchQuery)
+	}
+
+	// Collect child worker worktree paths so they are not seeded as separate
+	// empty project groups in the sidebar when their parent session owns them.
+	workerWorktreePaths := make(map[string]bool)
+	if a.Agent != nil && tab == "active" && searchQuery == "" {
+		for _, s := range a.Agent.Sessions {
+			if s == nil || s.ParentSessionID == "" || !a.Agent.HasSessionID(s.ParentSessionID) {
+				continue
+			}
+			ws := s.WorkspacePath
+			if ws == "" {
+				continue
+			}
+			if !strings.HasPrefix(ws, "ssh://") {
+				ws = agentsession.NormalizeWorkspacePath(ws)
+			}
+			if parent := a.Agent.FindSession(s.ParentSessionID); parent != nil {
+				pws := parent.WorkspacePath
+				if !strings.HasPrefix(pws, "ssh://") {
+					pws = agentsession.NormalizeWorkspacePath(pws)
+				}
+				if ws != "" && !sameWorkspacePath(ws, pws) {
+					workerWorktreePaths[ws] = true
+				}
+			}
+		}
+	}
+
+	// Always seed General, custom projects, and the active workspace (unless it is a child worker worktree).
 	getOrCreateGroup("General", "")
 	for _, cp := range a.CustomProjects {
 		if strings.TrimSpace(cp.Name) == "" {
@@ -1385,15 +1465,8 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 		g.IsCustom = true
 		g.Folders = append([]string(nil), cp.Folders...)
 	}
-	getOrCreateGroup(activeProjectName, activeWsPath)
-
-	tab := "active"
-	searchQuery := ""
-	if a.Agent != nil {
-		if a.Agent.ActiveFilterTab != "" {
-			tab = a.Agent.ActiveFilterTab
-		}
-		searchQuery = strings.TrimSpace(a.Agent.SearchQuery)
+	if !workerWorktreePaths[activeWsPath] {
+		getOrCreateGroup(activeProjectName, activeWsPath)
 	}
 
 	// On the Active tab without search, seed valid existing non-temp opened folders.
@@ -1402,8 +1475,11 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 			normRP := rp
 			if !strings.HasPrefix(normRP, "ssh://") {
 				normRP = agentsession.NormalizeWorkspacePath(normRP)
+				if normRP != "" {
+					normRP = internalgit.ResolveMainRepoPath(normRP)
+				}
 			}
-			if normRP == "" || agentsession.IsTempTestPath(normRP) {
+			if normRP == "" || agentsession.IsTempTestPath(normRP) || workerWorktreePaths[normRP] {
 				continue
 			}
 			if !strings.HasPrefix(normRP, "ssh://") {
@@ -1422,10 +1498,10 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 			if s == nil {
 				continue
 			}
-			if tab == "active" && searchQuery == "" && s.BotID != "" {
+			if tab == "active" && searchQuery == "" && (s.BotID != "" || (a.Bots != nil && a.Bots.FindByHomeSessionID(s.ID) != nil)) {
 				continue
 			}
-			if tab == "active" && searchQuery == "" && s.ParentSessionID != "" {
+			if tab == "active" && searchQuery == "" && s.ParentSessionID != "" && a.Agent.HasSessionID(s.ParentSessionID) {
 				continue
 			}
 			if tab == "active" && searchQuery == "" && s.HandoffFromID != "" && a.Agent.HasSessionID(s.HandoffFromID) {
@@ -1677,6 +1753,7 @@ func resolveProjectName(folderPath string) string {
 	if norm == "" {
 		return "General"
 	}
+	norm = internalgit.ResolveMainRepoPath(norm)
 	base := filepath.Base(filepath.Clean(norm))
 	if base == "." || base == "/" || base == "" {
 		return "General"

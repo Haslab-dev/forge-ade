@@ -21,7 +21,7 @@ func (s *Server) RegisterWorkspaceTools(bm *board.Manager) {
 			"properties": map[string]interface{}{},
 		},
 	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
-		ws := s.resolveWorkspace()
+		ws := s.resolveWorkspaceCtx(ctx)
 		absWs, _ := filepath.Abs(ws)
 
 		mgr := s.getBoardMgr(bm, ws)

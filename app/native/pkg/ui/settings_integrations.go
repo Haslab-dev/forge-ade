@@ -6,6 +6,7 @@ package ui
 
 import (
 	"fmt"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -19,12 +20,240 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/core/automations"
+	"github.com/hasdev/forge-ade/core/forgemcp"
 )
 
 // ── MCP Servers (real CRUD) ────────────────────────────────────────────────
 
+func (a *AppUI) refreshForgeMCPAgentStatuses() {
+	if a.forgeMCPSyncBusy {
+		return
+	}
+	a.forgeMCPSyncBusy = true
+	go func() {
+		statuses := forgemcp.GetAgentMCPInstallStatuses()
+		a.runOnUI(func() {
+			a.forgeMCPStatuses = statuses
+			a.forgeMCPStatusesLoaded = true
+			a.forgeMCPSyncBusy = false
+			a.invalidateUI()
+		})
+	}()
+}
+
+func (a *AppUI) syncForgeMCPToAllAgents() {
+	if a.forgeMCPSyncBusy {
+		return
+	}
+	a.forgeMCPSyncBusy = true
+	a.forgeMCPSyncSummary = "Syncing forge-mcp across internal, ACP, and CLI agents..."
+	go func() {
+		internalCount := 0
+		if a.Engine != nil {
+			internalCount = a.Engine.RegisterInternalBrowserTools()
+		}
+		if a.ACPMgr != nil {
+			a.ACPMgr.RefreshAvailability()
+		}
+		results, err := forgemcp.SyncForgeMCPToAllAgents()
+		statuses := forgemcp.GetAgentMCPInstallStatuses()
+		synced := 0
+		failed := 0
+		for _, r := range results {
+			if r.Success {
+				synced++
+			} else {
+				failed++
+			}
+		}
+		a.runOnUI(func() {
+			a.forgeMCPStatuses = statuses
+			a.forgeMCPStatusesLoaded = true
+			a.forgeMCPSyncBusy = false
+			if err != nil {
+				a.forgeMCPSyncSummary = "Sync error: " + err.Error()
+				a.queueToast(ui.Toast{Title: "Forge-MCP Sync Failed", Description: err.Error(), Type: "error"})
+			} else {
+				summary := fmt.Sprintf("Synced %d external/ACP agents (%d internal browser tools active)", synced, internalCount)
+				if failed > 0 {
+					summary += fmt.Sprintf(" · %d failed", failed)
+				}
+				a.forgeMCPSyncSummary = summary
+				toastType := "success"
+				if failed > 0 {
+					toastType = "warning"
+				}
+				a.queueToast(ui.Toast{Title: "Forge-MCP Synced", Description: summary, Type: toastType})
+			}
+			a.invalidateUI()
+		})
+	}()
+}
+
+func (a *AppUI) runForgeMCPAgentAction(agentID string, install bool) {
+	if a.forgeMCPSyncBusy {
+		return
+	}
+	a.forgeMCPSyncBusy = true
+	go func() {
+		var res *forgemcp.AgentMCPInstallResult
+		var err error
+		if install {
+			res, err = forgemcp.InstallForgeMCPToAgent(agentID)
+		} else {
+			res, err = forgemcp.UninstallForgeMCPFromAgent(agentID)
+		}
+		statuses := forgemcp.GetAgentMCPInstallStatuses()
+		a.runOnUI(func() {
+			a.forgeMCPStatuses = statuses
+			a.forgeMCPSyncBusy = false
+			if err != nil {
+				title := "Sync Failed"
+				if !install {
+					title = "Remove Failed"
+				}
+				a.queueToast(ui.Toast{Title: title, Description: err.Error(), Type: "error"})
+			} else if res != nil {
+				if install {
+					a.queueToast(ui.Toast{Title: "Agent Synced", Description: res.Message, Type: "success"})
+				} else {
+					a.queueToast(ui.Toast{Title: "Removed", Description: res.Message, Type: "info"})
+				}
+			}
+			a.invalidateUI()
+		})
+	}()
+}
+
+func (a *AppUI) renderSettingsForgeMCPSyncCard(c *ui.Context, tc theme.ThemeColors) {
+	if !a.forgeMCPStatusesLoaded && !a.forgeMCPSyncBusy {
+		a.refreshForgeMCPAgentStatuses()
+	}
+
+	ipcActive := false
+	ipcPort := 0
+	exposedCount := 0
+	if a.Engine != nil && a.Engine.IPCDaemon != nil {
+		ipcActive = true
+		ipcPort = a.Engine.IPCDaemon.Port()
+		if srv := a.Engine.IPCDaemon.Server(); srv != nil {
+			exposedCount = len(srv.ListTools())
+		}
+	}
+
+	foundCount := 0
+	syncedCount := 0
+	acpSyncedCount := 0
+	acpFoundCount := 0
+	for _, st := range a.forgeMCPStatuses {
+		if st.Found {
+			foundCount++
+			if st.Installed {
+				syncedCount++
+			}
+		}
+		if st.IsACP && st.Found {
+			acpFoundCount++
+			if st.Installed {
+				acpSyncedCount++
+			}
+		}
+	}
+
+	settingsCard(c, tc, func() {
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icons.TablerPlug).Width(18).Height(18).TextColor(tc.Accent)
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Text(c, "Built-in forge-mcp & Agent Sync").FontSize(13).FontWeight(600)
+						if ipcActive {
+							Badge(c, tc, fmt.Sprintf("LIVE :%d (%d tools)", ipcPort, exposedCount), tc.Success)
+						} else {
+							Badge(c, tc, "DAEMON IDLE", tc.Warning)
+						}
+						Badge(c, tc, "INTERNAL TOOLS ACTIVE", tc.Accent)
+					})
+					ui.Text(c, "Exposes internal browser testing (forge_browser_*), computer use, board, workspace, and swarm tools to ForgeADE Internal & all ACP/CLI agents.").FontSize(11).TextColor(tc.TextMuted)
+				})
+			})
+
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				syncLabel := "Sync Forge-MCP to All Agents (incl. ACP)"
+				if a.forgeMCPSyncBusy {
+					syncLabel = "Syncing..."
+				}
+				if settingsActionPill(c, tc, "mcp-sync-forge-all", syncLabel, icons.TablerRefresh, true).Clicked() && !a.forgeMCPSyncBusy {
+					a.syncForgeMCPToAllAgents()
+				}
+				if settingsActionPill(c, tc, "mcp-rescan-forge-agents", "Rescan Agents", icons.TablerRotate, false).Clicked() && !a.forgeMCPSyncBusy {
+					a.refreshForgeMCPAgentStatuses()
+				}
+				ui.Box(c).Grow(1)
+				ui.Text(c, fmt.Sprintf("%d/%d detected synced · %d/%d ACP", syncedCount, foundCount, acpSyncedCount, acpFoundCount)).FontSize(11).TextColor(tc.TextMuted)
+			})
+
+			if a.forgeMCPSyncSummary != "" {
+				ui.Text(c, a.forgeMCPSyncSummary).FontSize(11).TextColor(tc.Accent)
+			}
+
+			settingsDivider(c, tc)
+
+			// Built-in Internal Agent row (RakitKode ToolReg)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(1).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "ForgeADE Internal Agent").FontSize(12).FontWeight(600)
+						Badge(c, tc, "INTERNAL", tc.Accent)
+						Badge(c, tc, "SYNCED", tc.Success)
+					})
+					ui.Text(c, "Direct ToolReg bindings (zero-IPC native WebView testing)").FontSize(10.5).Font("monospace").TextColor(tc.TextMuted)
+				})
+			})
+
+			// Detected & known external / ACP agent rows
+			for _, st := range a.forgeMCPStatuses {
+				thisSt := st
+				settingsDivider(c, tc)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Gap(1).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, thisSt.AgentName).FontSize(12).FontWeight(600)
+							if thisSt.IsACP {
+								Badge(c, tc, "ACP", tc.Info)
+							}
+							switch {
+							case thisSt.Installed:
+								Badge(c, tc, "SYNCED", tc.Success)
+							case thisSt.Found:
+								Badge(c, tc, "DETECTED", tc.Warning)
+							default:
+								Badge(c, tc, "NOT FOUND", tc.TextMuted)
+							}
+						})
+						ui.Text(c, thisSt.ConfigPath).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+					})
+
+					if thisSt.Installed {
+						if settingsActionPill(c, tc, "mcp-resync-"+thisSt.AgentID, "Resync", icons.TablerRotate, false).Clicked() {
+							a.runForgeMCPAgentAction(thisSt.AgentID, true)
+						}
+						if settingsActionPill(c, tc, "mcp-uninst-"+thisSt.AgentID, "Remove", icons.TablerTrash, false).Clicked() {
+							a.runForgeMCPAgentAction(thisSt.AgentID, false)
+						}
+					} else if settingsActionPill(c, tc, "mcp-inst-"+thisSt.AgentID, "Sync", icons.TablerPlug, thisSt.Found).Clicked() {
+						a.runForgeMCPAgentAction(thisSt.AgentID, true)
+					}
+				})
+			}
+		})
+	})
+}
+
 func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
-	settingsSectionHeader(c, tc, "Model Context Protocol (MCP) Servers", "Extend agent capabilities with tool and resource servers.")
+	settingsSectionHeader(c, tc, "Model Context Protocol (MCP) Servers", "Extend agent capabilities with tool and resource servers, and sync built-in forge-mcp across all agents.")
+
+	a.renderSettingsForgeMCPSyncCard(c, tc)
 
 	mgr := a.MCPMgr()
 	if mgr == nil {
@@ -612,10 +841,12 @@ func clearRoleForm(sm *settings.SettingsManager) {
 	sm.RoleRules = ""
 	sm.RoleReadOnly = false
 	sm.RoleAllowBash = false
+	sm.RoleAgentID = ""
+	sm.RoleAgentType = ""
 }
 
 func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
-	settingsSectionHeader(c, tc, "Orchestration & Sub-Agent Personas", "Configure the primary lead orchestrator, model tiering, concurrency, and specialist personas.")
+	settingsSectionHeader(c, tc, "Agent Personas", "Configure the lead orchestrator, model tiering, concurrency, and specialist personas.")
 
 	if a.Engine == nil || a.Engine.AgentMgr == nil {
 		ui.Text(c, "Agent engine unavailable").FontSize(12).TextColor(tc.TextMuted)
@@ -807,27 +1038,79 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 					}
 				})
 
-				ui.Row(c).Gap(6).Children(func() {
-					ui.TextInput(c, &sm.RoleName).Placeholder("Persona name (e.g. Security Auditor)").Grow(1)
-					ui.TextInput(c, &sm.RoleFilter).Placeholder("Role (orchestrator/planning/research/coding/reviewer/testing/custom)").Width(240)
+				ui.Row(c).Gap(8).Children(func() {
+					ui.Column(c).Gap(3).Grow(1).Children(func() {
+						ui.Text(c, "Persona Name").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+						ui.TextInput(c, &sm.RoleName).Placeholder("e.g. Security Auditor").FillWidth()
+					})
+					ui.Column(c).Gap(3).Width(200).Children(func() {
+						ui.Text(c, "Role").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+						ui.TextInput(c, &sm.RoleFilter).Placeholder("orchestrator/planning/coding/reviewer").FillWidth()
+					})
 				})
-				ui.TextInput(c, &sm.RoleDesc).Placeholder("Short description").Grow(1)
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c, &sm.RoleModel).Placeholder("Model override or tier (blank=inherit, auto, weak, strong, or model ID)").Grow(1)
-					for _, tier := range []string{"inherit", "auto", "weak", "strong"} {
-						t := tier
-						active := strings.EqualFold(strings.TrimSpace(sm.RoleModel), t) || (t == "inherit" && strings.TrimSpace(sm.RoleModel) == "")
-						if renderOrchOptionPill(c, tc, "form-tier-"+t, t, active).Clicked() {
-							if t == "inherit" {
-								sm.RoleModel = ""
-							} else {
+				ui.Column(c).Gap(3).Children(func() {
+					ui.Text(c, "Description").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+					ui.TextInput(c, &sm.RoleDesc).Placeholder("Short description of what this persona specializes in").FillWidth()
+				})
+				ui.Column(c).Gap(4).Children(func() {
+					ui.Text(c, "Default Harness").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
+						type harnessOpt struct {
+							id, label, typ string
+						}
+						hOpts := []harnessOpt{
+							{"", "Auto (Inherit)", ""},
+							{"agent-internal", "Internal", "internal"},
+						}
+						if a.ACPMgr != nil {
+							for _, ag := range a.ACPMgr.Agents {
+								if ag.ID == "agent-internal" || !ag.Available {
+									continue
+								}
+								hOpts = append(hOpts, harnessOpt{ag.ID, shortHarnessLabel(ag.Name), "acp"})
+							}
+						}
+						for _, ho := range hOpts {
+							opt := ho
+							if renderOrchOptionPill(c, tc, "form-harness-"+opt.id, opt.label, sm.RoleAgentID == opt.id).Clicked() {
+								sm.RoleAgentID = opt.id
+								sm.RoleAgentType = opt.typ
+							}
+						}
+					})
+				})
+				ui.Column(c).Gap(4).Children(func() {
+					ui.Text(c, "Default Model (auto-loaded from selected harness)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
+						tiers := []string{"", "auto", "weak", "strong"}
+						for _, tier := range tiers {
+							t := tier
+							label := t
+							if label == "" {
+								label = "Inherit"
+							}
+							active := strings.EqualFold(strings.TrimSpace(sm.RoleModel), t)
+							if renderOrchOptionPill(c, tc, "form-tier-"+label, label, active).Clicked() {
 								sm.RoleModel = t
 							}
 						}
-					}
+						for _, mID := range a.modelsForHarness(sm.RoleAgentID) {
+							m := mID
+							active := strings.TrimSpace(sm.RoleModel) == m
+							if renderOrchOptionPill(c, tc, "form-model-"+m, m, active).Clicked() {
+								sm.RoleModel = m
+							}
+						}
+					})
 				})
-				ui.TextInput(c, &sm.RolePrompt).Placeholder("System instructions / Persona prompt").Grow(1)
-				ui.TextInput(c, &sm.RoleRules).Placeholder("Additional rules / constraints (optional)").Grow(1)
+				ui.Column(c).Gap(3).Children(func() {
+					ui.Text(c, "System Instructions").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+					ui.TextAreaBase(c, &sm.RolePrompt).Lines(2, 4).Placeholder("System instructions / Persona prompt").FillWidth()
+				})
+				ui.Column(c).Gap(3).Children(func() {
+					ui.Text(c, "Rules & Guardrails (optional)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+					ui.TextInput(c, &sm.RoleRules).Placeholder("Additional rules / constraints").FillWidth()
+				})
 
 				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Checkbox(c, &sm.RoleReadOnly, "Read-Only (no filesystem writes)").FontSize(11)
@@ -878,6 +1161,7 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 						}
 						_, err := a.Engine.AgentMgr.SaveAgentDefinition(newDef)
 						if err == nil {
+							sm.SetPersonaHarness(newDef.ID, sm.RoleAgentID, sm.RoleAgentType)
 							toastTitle := "Persona Created"
 							if sm.RoleEditingID != "" {
 								toastTitle = "Persona Updated"
@@ -931,6 +1215,9 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 							if thisD.Model != "" {
 								Badge(c, tc, thisD.Model, tc.Accent)
 							}
+							if hb := sm.GetPersonaHarness(thisD.ID); hb.AgentID != "" {
+								Badge(c, tc, shortHarnessLabel(hb.AgentID), tc.Info)
+							}
 						})
 						if thisD.Description != "" {
 							ui.Text(c, thisD.Description).FontSize(11).TextColor(tc.TextMuted)
@@ -960,6 +1247,9 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 						sm.RoleRules = thisD.Rules
 						sm.RoleReadOnly = thisD.ReadOnly
 						sm.RoleAllowBash = thisD.AllowBash
+						hb := sm.GetPersonaHarness(thisD.ID)
+						sm.RoleAgentID = hb.AgentID
+						sm.RoleAgentType = hb.AgentType
 						sm.RoleFormOpen = true
 					}
 
@@ -1127,16 +1417,16 @@ func (a *AppUI) renderSettingsTabCommands(c *ui.Context, tc theme.ThemeColors, s
 // ── Browser Use ────────────────────────────────────────────────────────────
 
 func (a *AppUI) renderSettingsTabBrowser(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
-	settingsSectionHeader(c, tc, "Browser Use", "Built-in browser engine for agent web inspection, DOM snapshots, and screenshots.")
+	settingsSectionHeader(c, tc, "Browser Use", "Built-in internal browser engine for frontend testing, DOM snapshots, console/network diagnostics, and screenshots.")
 
-	activeEngine := "Chromium CDP (Standalone)"
+	activeEngine := "Chromium CDP (Standalone Fallback)"
 	if a.Engine != nil && a.Engine.BrowserUse != nil {
 		if a.Engine.BrowserUse.EngineName() == "in-app" {
-			activeEngine = "macOS Native WKWebView (Zero-Chrome)"
+			activeEngine = "Native In-App WebView (Zero Playwright / Zero CDP)"
 		}
 	}
 	settingsNoticeBanner(c, tc, icons.TablerCircleCheck, "Active Engine: "+activeEngine,
-		"Agent browser tools (forge_browser_open, snapshot, screenshot) run through this engine automatically via forge-mcp.", tc.Success)
+		"Internal frontend testing tools (forge_browser_open, snapshot, click, type, key, scroll, eval, wait, diagnostics, run, screenshot, status) are wired directly into Internal Agent & forge-mcp.", tc.Success)
 
 	if sm.BrowserEngine == "" {
 		sm.BrowserEngine = "DuckDuckGo"
@@ -1229,55 +1519,103 @@ func (a *AppUI) renderSettingsTabBrowser(c *ui.Context, tc theme.ThemeColors, sm
 // ── Computer Use ───────────────────────────────────────────────────────────
 
 func (a *AppUI) renderSettingsTabComputer(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
-	settingsSectionHeader(c, tc, "Computer Use", "Direct desktop GUI control, mouse clicks, keyboard automation, and safety constraints.")
+	settingsSectionHeader(c, tc, "Computer Use", "Built-in macOS desktop GUI automation for agent screenshots, mouse clicks, and keyboard input.")
 
-	if sm.ComputerPermissionMode == "" {
-		sm.ComputerPermissionMode = "Supervised"
+	hasEngine := a.Engine != nil && a.Engine.ComputerUse != nil
+	var enabled, supported, axOK, scOK bool
+	var screenW, screenH int
+	if hasEngine {
+		info := a.Engine.ComputerUse.Settings()
+		enabled = info.Enabled
+		supported = info.Supported
+		axOK = info.Permission.Accessibility
+		scOK = info.Permission.ScreenCapture
+		screenW = info.ScreenW
+		screenH = info.ScreenH
 	}
 
-	// Honesty: no desktop automation reads these preferences yet.
-	settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "Preview Only — Not Wired Up Yet",
-		"Desktop GUI control settings are currently read-only until computer use automation is enabled.", tc.Warning)
+	switch {
+	case !hasEngine:
+		settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "Computer Use Engine Unavailable",
+			"The Computer Use manager is not initialized in the current engine.", tc.Warning)
+	case !supported:
+		settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "macOS Required",
+			"Native desktop GUI automation is only supported on macOS.", tc.Warning)
+	case !enabled:
+		settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "Computer Use Disabled",
+			"Toggle Enable Computer Use below to allow forge_computer_* MCP tools.", tc.Warning)
+	case axOK && scOK:
+		settingsNoticeBanner(c, tc, icons.TablerCircleCheck, "Computer Use Ready",
+			fmt.Sprintf("Main display %dx%d · Accessibility & Screen Recording granted. Self-window protection is active.", screenW, screenH), tc.Success)
+	default:
+		settingsNoticeBanner(c, tc, icons.TablerAlertTriangle, "macOS Permissions Required",
+			"Grant Accessibility and Screen Recording permissions in System Settings → Privacy & Security.", tc.Warning)
+	}
 
 	settingsCard(c, tc, func() {
 		ui.Column(c).Gap(12).Children(func() {
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, "Desktop Autonomy Level").FontSize(12).FontWeight(600)
-				ui.Text(c, "Controls confirmation prompts required before desktop keyboard or mouse actions.").FontSize(11).TextColor(tc.TextMuted)
-
-				modes := []struct {
-					name string
-					desc string
-				}{
-					{"Supervised", "Ask approval before sending any mouse clicks or keystrokes"},
-					{"Autonomous Edits", "Allow in-editor typing and clicking automatically, ask for system OS controls"},
-					{"Full Access (YOLO)", "Execute all desktop actions autonomously without pause"},
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "Enable Computer Use").FontSize(12).FontWeight(600)
+					ui.Text(c, "Allow agents to inspect windows, capture screenshots, and send mouse/keyboard input via forge_computer_* tools.").FontSize(11).TextColor(tc.TextMuted)
+				})
+				sw := ui.Switch(c, &enabled)
+				if !hasEngine {
+					sw.Disabled(true).DimDisabled(true)
+				} else if sw.Clicked() {
+					a.Engine.ComputerUse.SetEnabled(enabled)
 				}
+			})
 
-				for _, m := range modes {
-					mode := m
-					isSel := sm.ComputerPermissionMode == mode.name
-					// Selection display only — control disabled until computer
-					// use is actually wired up.
-					card := ui.Row(c.Key("comp-mode-"+mode.name)).Radius(8).Padding(9, 12).Gap(10).
-						BorderWidth(1).AlignItems(ui.Center)
-					if isSel {
-						card.Background(tc.Accent.Alpha(0.1)).BorderColor(tc.Accent)
+			settingsDivider(c, tc)
+
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "Accessibility Permission").FontSize(12).FontWeight(600)
+					ui.Text(c, "Required for mouse clicks, cursor movement, dragging, scrolling, and keyboard input.").FontSize(11).TextColor(tc.TextMuted)
+				})
+				if axOK {
+					Badge(c, tc, "Granted", tc.Success)
+				} else {
+					Badge(c, tc, "Not Granted", tc.Warning)
+				}
+			})
+
+			settingsDivider(c, tc)
+
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "Screen Recording Permission").FontSize(12).FontWeight(600)
+					ui.Text(c, "Required for desktop screenshots and reading window titles.").FontSize(11).TextColor(tc.TextMuted)
+				})
+				if scOK {
+					Badge(c, tc, "Granted", tc.Success)
+				} else {
+					Badge(c, tc, "Not Granted", tc.Warning)
+				}
+			})
+
+			settingsDivider(c, tc)
+
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				axBtn := settingsActionPill(c, tc, "cu-req-ax", "Request Accessibility", icons.TablerHand, !axOK)
+				if axBtn.Clicked() {
+					_ = exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Start()
+					c.AddToast(ui.Toast{Title: "Accessibility Settings Opened", Description: "Enable ForgeADE in System Settings → Privacy & Security → Accessibility, then click Refresh Permissions.", Type: "info"})
+					c.Invalidate()
+				}
+				reqBtn := settingsActionPill(c, tc, "cu-req-screen", "Request Screen Recording", icons.TablerEye, !scOK)
+				if reqBtn.Clicked() && hasEngine {
+					granted := a.Engine.ComputerUse.RequestScreenCapture()
+					if granted {
+						c.AddToast(ui.Toast{Title: "Screen Recording Granted", Type: "success"})
 					} else {
-						card.Background(tc.Canvas).BorderColor(tc.Border.Alpha(0.6))
+						c.AddToast(ui.Toast{Title: "Screen Recording Prompted", Description: "Enable ForgeADE in System Settings → Privacy & Security → Screen Recording, then click Refresh Permissions.", Type: "info"})
 					}
-					card.Children(func() {
-						dot := ui.Box(c).Size(8, 8).Radius(4)
-						if isSel {
-							dot.Background(tc.Accent)
-						} else {
-							dot.Background(tc.Border)
-						}
-						ui.Column(c).Grow(1).Gap(1).Children(func() {
-							ui.Text(c, mode.name).FontSize(12).FontWeight(600)
-							ui.Text(c, mode.desc).FontSize(10.5).TextColor(tc.TextMuted)
-						})
-					})
+					c.Invalidate()
+				}
+				if settingsActionPill(c, tc, "cu-refresh-perms", "Refresh Permissions", icons.TablerRefresh, false).Clicked() {
+					c.Invalidate()
 				}
 			})
 
@@ -1285,21 +1623,42 @@ func (a *AppUI) renderSettingsTabComputer(c *ui.Context, tc theme.ThemeColors, s
 
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "Display Resolution & Scaling").FontSize(12).FontWeight(600)
-					ui.Text(c, "Display coordinate bridge for desktop automation — reported once computer use is wired up.").FontSize(11).TextColor(tc.TextMuted)
+					ui.Text(c, "Display & Self-Window Protection").FontSize(12).FontWeight(600)
+					ui.Text(c, "Coordinates inside ForgeADE's own windows are automatically blocked to prevent self-clicking loops.").FontSize(11).TextColor(tc.TextMuted)
 				})
-				Badge(c, tc, "Unavailable", tc.TextMuted)
+				if screenW > 0 && screenH > 0 {
+					Badge(c, tc, fmt.Sprintf("%dx%d", screenW, screenH), tc.Accent)
+				} else {
+					Badge(c, tc, "Unavailable", tc.TextMuted)
+				}
 			})
+		})
+	})
 
-			settingsDivider(c, tc)
-
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "System Safety Sandbox").FontSize(12).FontWeight(600)
-					ui.Text(c, "Prevent automation actions on system keychain, password dialogues, and /System directories — enforced once computer use is wired up.").FontSize(11).TextColor(tc.TextMuted)
+	settingsCard(c, tc, func() {
+		ui.Column(c).Gap(8).Children(func() {
+			ui.Text(c, "Available forge_computer_* MCP Tools").FontSize(12).FontWeight(600)
+			ui.Text(c, "Exposed automatically via forge-mcp with self-window protection enforced on all pointer actions.").FontSize(11).TextColor(tc.TextMuted)
+			tools := []struct {
+				name string
+				desc string
+			}{
+				{"forge_computer_status", "Live permissions, enabled state, and main-display resolution"},
+				{"forge_computer_windows", "List visible on-screen windows with bounds and PID"},
+				{"forge_computer_screenshot", "Capture full screen or region as base64 PNG"},
+				{"forge_computer_click", "Click or double-click at screen coordinates"},
+				{"forge_computer_move", "Move mouse cursor to screen coordinates"},
+				{"forge_computer_drag", "Drag mouse between start and end coordinates"},
+				{"forge_computer_scroll", "Scroll up, down, left, or right at coordinates"},
+				{"forge_computer_type", "Type Unicode text into the focused application"},
+				{"forge_computer_key", "Press a key or modifier chord (e.g. cmd+shift+t)"},
+			}
+			for _, t := range tools {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, t.name).FontSize(11).FontWeight(600).TextColor(tc.Accent)
+					ui.Text(c, "— "+t.desc).FontSize(11).TextColor(tc.TextMuted)
 				})
-				Badge(c, tc, "Unavailable", tc.TextMuted)
-			})
+			}
 		})
 	})
 }

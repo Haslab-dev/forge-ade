@@ -83,7 +83,7 @@ func (as *AgentState) resolvePersonaKey(personaID string, planMode bool) (string
 		}
 		return string(defRole), defRole
 	}
-	return string(agent.RoleCoding), agent.RoleCoding
+	return string(agent.RoleOrchestrator), agent.RoleOrchestrator
 }
 
 // SetSessionPersona sets the persona ID for a session and clears applied state so
@@ -243,12 +243,14 @@ func (as *AgentState) syncInternalSessionState(mgrID string, snap *internalTurnS
 	if activeModel == "" && snap.activeModel != "" {
 		activeModel = snap.activeModel
 	}
+	var prov string
 	if as.engine.LLMClient != nil {
 		cfg := as.engine.LLMClient.GetConfig()
 		if activeModel == "" {
 			activeModel = cfg.Model
+			prov = cfg.ProviderID
 		} else {
-			prov := snap.sessProvider
+			prov = snap.sessProvider
 			if prov == "" {
 				prov = snap.activeProvider
 			}
@@ -263,7 +265,11 @@ func (as *AgentState) syncInternalSessionState(mgrID string, snap *internalTurnS
 		}
 	}
 	if activeModel != "" {
-		_ = as.engine.AgentMgr.SetSessionModel(mgrID, activeModel)
+		mgrModel := activeModel
+		if prov != "" && !strings.Contains(activeModel, "/") {
+			mgrModel = prov + "/" + activeModel
+		}
+		_ = as.engine.AgentMgr.SetSessionModel(mgrID, mgrModel)
 	}
 	// Always use native function calling by default for standard OpenAI/Claude/DeepSeek compatibility.
 	_ = as.engine.AgentMgr.SetDialect(mgrID, "")

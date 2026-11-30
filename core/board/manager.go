@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	internalgit "github.com/hasdev/forge-ade/core/git"
 )
 
 // NormalizeTasks standardizes a slice of tasks, ensuring valid keys, IDs,
@@ -138,6 +140,8 @@ func (m *Manager) SetOnUpdated(cb UpdateCallback) {
 }
 
 // ResolveBoardDir returns the directory where board_tasks.json lives.
+// Linked git worktrees resolve to the canonical main repository root so all
+// branch workers share a single board_tasks.json.
 func (m *Manager) ResolveBoardDir(wsFolder string) string {
 	if wsFolder == "" {
 		if m.defaultDir != "" {
@@ -147,6 +151,7 @@ func (m *Manager) ResolveBoardDir(wsFolder string) string {
 			return filepath.Join(home, ".forge-ade", "board")
 		}
 	}
+	wsFolder = internalgit.ResolveMainRepoPath(wsFolder)
 	return filepath.Join(wsFolder, ".forge")
 }
 

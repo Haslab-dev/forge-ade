@@ -14,22 +14,48 @@ import (
 	"image"
 	"os"
 	"strings"
+	"sync"
 )
 
-// Errors returned when macOS permissions are missing.
+// Errors returned when macOS permissions are missing or computer use is blocked.
 var (
 	ErrAccessibilityDenied = errors.New("computer use: Accessibility permission not granted — enable ForgeADE under System Settings → Privacy & Security → Accessibility")
 	ErrScreenCaptureDenied = errors.New("computer use: Screen Recording permission not granted — enable ForgeADE under System Settings → Privacy & Security → Screen Recording")
 	ErrUnsupportedOS       = errors.New("computer use: only supported on macOS")
+	ErrDisabled            = errors.New("computer use: disabled in settings")
+	ErrSelfTargetBlocked   = errors.New("computer use: target coordinates fall inside ForgeADE's own window")
 )
 
 // Manager provides the desktop-control operations exposed as agent tools.
-// It is stateless; permission checks run per call so a user granting the
-// TCC prompt takes effect immediately.
-type Manager struct{}
+// Permission checks run per call so a user granting the TCC prompt takes
+// effect immediately.
+type Manager struct {
+	mu      sync.RWMutex
+	Enabled bool
+}
 
-// NewManager returns a computer-use manager.
-func NewManager() *Manager { return &Manager{} }
+// NewManager returns a computer-use manager (enabled by default).
+func NewManager() *Manager { return &Manager{Enabled: true} }
+
+// IsEnabled reports whether computer-use actions are currently enabled.
+func (m *Manager) IsEnabled() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.Enabled
+}
+
+// SetEnabled toggles whether computer-use actions are allowed.
+func (m *Manager) SetEnabled(enabled bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Enabled = enabled
+}
 
 // PermissionStatus is the live macOS TCC state for the two permissions the
 // computer-use tools need.
@@ -41,6 +67,7 @@ type PermissionStatus struct {
 // SettingsInfo is everything the Settings card and the agent need to know.
 type SettingsInfo struct {
 	Supported  bool             `json:"supported"`
+	Enabled    bool             `json:"enabled"`
 	ScreenW    int              `json:"screenW"`
 	ScreenH    int              `json:"screenH"`
 	Permission PermissionStatus `json:"permission"`
@@ -59,7 +86,9 @@ type WindowInfo struct {
 
 // Settings returns the live permission state and main-display size.
 func (m *Manager) Settings() SettingsInfo {
-	info := SettingsInfo{}
+	info := SettingsInfo{
+		Enabled: m.IsEnabled(),
+	}
 	info.ScreenW, info.ScreenH = m.ScreenSize()
 	info.Permission.Accessibility = m.AXTrusted()
 	info.Permission.ScreenCapture = m.ScreenCaptureTrusted()
@@ -67,6 +96,41 @@ func (m *Manager) Settings() SettingsInfo {
 		info.Supported = true
 	}
 	return info
+}
+
+// IsPointInSelfWindow reports whether (x, y) falls inside any window owned by
+// selfPID.
+func IsPointInSelfWindow(x, y float64, selfPID int, windows []WindowInfo) bool {
+	if selfPID <= 0 {
+		return false
+	}
+	for _, w := range windows {
+		if w.PID != selfPID {
+			continue
+		}
+		if x >= float64(w.X) && x <= float64(w.X+w.Width) &&
+			y >= float64(w.Y) && y <= float64(w.Y+w.Height) {
+			return true
+		}
+	}
+	return false
+}
+
+// guardSelfTarget returns ErrSelfTargetBlocked if any of coords fall inside a
+// window owned by the current process (os.Getpid()). If WindowList is
+// unavailable (e.g. Screen Recording not granted), it allows the call.
+func (m *Manager) guardSelfTarget(coords ...[2]float64) error {
+	windows, err := m.WindowList()
+	if err != nil {
+		return nil
+	}
+	pid := os.Getpid()
+	for _, pt := range coords {
+		if IsPointInSelfWindow(pt[0], pt[1], pid, windows) {
+			return ErrSelfTargetBlocked
+		}
+	}
+	return nil
 }
 
 // pngSize decodes a PNG's pixel dimensions without loading the full image.
@@ -154,6 +218,22 @@ func ValidateRegion(x, y, w, h int) (Region, error) {
 		return Region{}, fmt.Errorf("invalid region x=%d y=%d w=%d h=%d", x, y, w, h)
 	}
 	return Region{X: x, Y: y, W: w, H: h}, nil
+}
+
+// ValidatePoint verifies that (x, y) are non-negative coordinates.
+func ValidatePoint(x, y float64) error {
+	if x < 0 || y < 0 {
+		return fmt.Errorf("coordinates must be non-negative (got %.0f,%.0f)", x, y)
+	}
+	return nil
+}
+
+// ValidateDrag verifies that both start and end coordinates are non-negative.
+func ValidateDrag(x1, y1, x2, y2 float64) error {
+	if x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0 {
+		return fmt.Errorf("drag coordinates must be non-negative (got %.0f,%.0f -> %.0f,%.0f)", x1, y1, x2, y2)
+	}
+	return nil
 }
 
 // ParseKeyChord splits "cmd+shift+t" into normalized modifier flags and the

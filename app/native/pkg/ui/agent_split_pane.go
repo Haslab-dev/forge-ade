@@ -315,9 +315,17 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 							ui.Box(c).Size(6, 6).Radius(3).Background(statusColor).Shrink(0)
 						}
 						tabTitle := sess.Title
+						if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorkerName) != "" {
+							tabTitle = strings.TrimSpace(sess.WorkerName)
+						}
 						var tabBot *agent.BotProfile
-						if sess.BotID != "" && a.Bots != nil {
-							tabBot = a.Bots.Get(sess.BotID)
+						if a.Bots != nil {
+							if sess.BotID != "" {
+								tabBot = a.Bots.Get(sess.BotID)
+							}
+							if tabBot == nil {
+								tabBot = a.Bots.FindByHomeSessionID(sess.ID)
+							}
 						}
 						if tabBot != nil {
 							a.renderBotAvatar(c, tc, tabBot, 16, 4)
@@ -325,24 +333,31 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 								tabTitle = tabBot.Name
 							}
 						} else if sess.AgentType == "internal" || strings.Contains(strings.ToLower(sess.AgentID), "internal") {
-							ui.Icon(c, icons.ProviderForgeADE).Width(12).Height(12)
+							ui.Icon(c, icons.ProviderForgeADE).Width(12).Height(12).Shrink(0)
 						} else {
 							lookup := strings.TrimSpace(sess.AgentID + " " + sess.Model)
 							if lookup != "" {
 								icons.RenderProviderIcon(c, lookup, 12)
 							}
 						}
-						txt := ui.Text(c, tabTitle).FontSize(12).MaxWidth(175).SingleLine()
+						if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorktreeBranch) != "" {
+							branchCol := tc.IconMuted
+							if isActive {
+								branchCol = tc.Accent
+							}
+							ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(branchCol).Shrink(0)
+						}
+						txt := ui.Text(c, tabTitle).FontSize(12).MaxWidth(175).MinWidth(0).SingleLine()
 						if isActive {
 							txt.FontWeight(500).TextColor(tc.Text)
 						} else {
 							txt.FontWeight(400).TextColor(tc.TextMuted)
 						}
 						if isRunning && !needsApproval {
-							ui.Spinner(c).Size(11, 11).Label("")
+							ui.Spinner(c).Size(11, 11).Label("").Shrink(0)
 						}
 
-						xBtn := ui.Row(c.Key("hdr-tab-x-"+id)).Size(16, 16).Radius(4).
+						xBtn := ui.Row(c.Key("hdr-tab-x-"+id)).Size(16, 16).Radius(4).Shrink(0).
 							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 						xBtn.Children(func() {
 							xColor := tc.IconMuted.Alpha(0.55)
@@ -440,7 +455,12 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 		ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 8, 0, 0).Gap(4).AlignItems(ui.Center).
 			Background(tc.Chrome).BorderWidth(0, 0, 1, 0).BorderColor(tc.ToolbarBorder).Children(func() {
 			// Active split tab (with right-click pane actions)
+			spTabTitle := sess.Title
+			if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorkerName) != "" {
+				spTabTitle = strings.TrimSpace(sess.WorkerName)
+			}
 			spTab := ui.Row(c.Key("split-tab-"+sess.ID)).Height(WorkspaceTopBarHeight).Padding(0, 10).Gap(6).
+				MinWidth(90).MaxWidth(210).Shrink(1).
 				AlignItems(ui.Center).Background(tc.Canvas).
 				BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder)
 			spTab.Children(func() {
@@ -448,16 +468,19 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 					ui.Box(c).Size(6, 6).Radius(3).Background(statusColor).Shrink(0)
 				}
 				if sess.AgentType == "internal" || strings.Contains(strings.ToLower(sess.AgentID), "internal") {
-					ui.Icon(c, icons.ProviderForgeADE).Width(12).Height(12)
+					ui.Icon(c, icons.ProviderForgeADE).Width(12).Height(12).Shrink(0)
 				} else {
 					lookup := strings.TrimSpace(sess.AgentID + " " + sess.Model)
 					if lookup != "" {
 						icons.RenderProviderIcon(c, lookup, 12)
 					}
 				}
-				ui.Text(c, sess.Title).FontSize(12).FontWeight(500).TextColor(tc.Text).MaxWidth(200).SingleLine()
+				if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorktreeBranch) != "" {
+					ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.Accent).Shrink(0)
+				}
+				ui.Text(c, spTabTitle).FontSize(12).FontWeight(500).TextColor(tc.Text).MinWidth(0).SingleLine()
 				if isRunning && !a.sessionNeedsApproval(sess) {
-					ui.Spinner(c).Size(11, 11).Label("")
+					ui.Spinner(c).Size(11, 11).Label("").Shrink(0)
 				}
 			})
 			spTab.ContextMenu(func(m *ui.Menu) {
@@ -481,7 +504,7 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 			})
 
 			// "+" session picker to switch which session is displayed in this split pane
-			pickBtn := ui.Row(c.Key("split-pick")).Size(26, 26).Radius(6).
+			pickBtn := ui.Row(c.Key("split-pick")).Size(24, 24).Radius(6).Shrink(0).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 			pickBtn.Tooltip("Switch split session")
 			pickBtn.Children(func() {
@@ -527,7 +550,7 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 					a.closeAllAgentTabs()
 				}
 			})
-			if IconButton(c, tc, icons.TablerX, 13).Tooltip("Close split pane").Clicked() {
+			if IconButton(c, tc, icons.TablerX, 13).Shrink(0).Tooltip("Close split pane").Clicked() {
 				a.closeAgentSplit()
 			}
 			ui.Box(c).Size(1, 14).Background(tc.ToolbarBorder).Shrink(0)
@@ -552,10 +575,10 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 						linkCard := ui.Row(c.Key("split-parent-"+parent.ID)).Radius(8).Padding(7, 10).Gap(6).
 							AlignItems(ui.Center).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 						linkCard.Children(func() {
-							ui.Icon(c, icons.TablerGitFork).Width(12).Height(12).TextColor(tc.Accent)
-							ui.Text(c, "Task from coordinator").FontSize(11.5).TextColor(tc.TextMuted)
-							ui.Text(c, parent.Title).FontSize(11.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
-							ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.IconMuted)
+							ui.Icon(c, icons.TablerGitFork).Width(12).Height(12).TextColor(tc.Accent).Shrink(0)
+							ui.Text(c, "Coordinator").FontSize(11.5).TextColor(tc.TextMuted).Shrink(0).SingleLine()
+							ui.Text(c, parent.Title).FontSize(11.5).FontWeight(600).TextColor(tc.Text).Grow(1).MinWidth(0).SingleLine()
+							ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.IconMuted).Shrink(0)
 						})
 						if linkCard.Clicked() {
 							a.selectAgentSession(parent)
@@ -649,9 +672,9 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 							modeLabel = "Ask"
 						}
 					}
-					permRow := ui.Row(c.Key("sp-perm")).Height(24).Radius(6).Padding(0, 7).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					permRow := ui.Row(c.Key("sp-perm")).Height(24).Radius(6).Padding(0, 7).Gap(5).Shrink(0).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					permRow.Children(func() {
-						ui.Icon(c, icons.TablerShieldCheck).Width(13).Height(13).TextColor(modeColor)
+						ui.Icon(c, icons.TablerShieldCheck).Width(13).Height(13).TextColor(modeColor).Shrink(0)
 						ui.Text(c, modeLabel).FontSize(11.5).FontWeight(500).TextColor(modeColor).SingleLine()
 					})
 					if permRow.Hovered() {
@@ -673,9 +696,9 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 					ui.Box(c).Grow(1)
 
 					// Provider icon + model label
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(5).MinWidth(0).Shrink(1).AlignItems(ui.Center).Children(func() {
 						if sess.AgentType == "internal" || strings.Contains(strings.ToLower(sess.AgentID), "internal") {
-							ui.Icon(c, icons.ProviderForgeADE).Width(12).Height(12)
+							ui.Icon(c, icons.ProviderForgeADE).Width(12).Height(12).Shrink(0)
 						} else {
 							lookup := strings.TrimSpace(sess.AgentID + " " + sess.Model)
 							if lookup != "" {
@@ -683,12 +706,12 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 							}
 						}
 						if mLbl := shortModelLabel(sess.Model); mLbl != "" {
-							ui.Text(c, mLbl).FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(150).SingleLine()
+							ui.Text(c, mLbl).FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(150).MinWidth(0).SingleLine()
 						}
 					})
 
 					if isRunning {
-						stopBtn := ui.Row(c.Key("sp-stop")).Size(28, 28).Radius(14).
+						stopBtn := ui.Row(c.Key("sp-stop")).Size(28, 28).Radius(14).Shrink(0).
 							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 							Background(tc.Error.Alpha(0.18)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.4))
 						stopBtn.Children(func() {
@@ -698,7 +721,7 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 							a.Agent.StopWorker(sess.ID)
 						}
 					} else {
-						sendBtn := ui.Row(c.Key("sp-send")).Size(28, 28).Radius(14).
+						sendBtn := ui.Row(c.Key("sp-send")).Size(28, 28).Radius(14).Shrink(0).
 							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 							Background(tc.MessageAction)
 						sendBtn.Children(func() {

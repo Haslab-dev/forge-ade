@@ -1,0 +1,22 @@
+{
+  "name": "NSGo 酱",
+  "width": 200,
+  "height": 200,
+  "body": {
+    "left": 26,
+    "top": 15,
+    "width": 49,
+    "height": 83
+  },
+  "eventSeconds": 40,
+  "clips": {
+    "greeting": "greeting",
+    "exit": "exit",
+    "drag": "drag",
+    "idle": "idle",
+    "daily": "daily-night",
+    "dailyHour": 22
+  },
+  "source": "https://github.com/nsgo-dev/nsgo-pet",
+  "license": "CC BY-NC 4.0 (non-commercial), Copyright (c) 2026 nsgo-dev; see NOTICE.md"
+}
