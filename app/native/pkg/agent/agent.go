@@ -788,7 +788,13 @@ func (as *AgentState) StreamingSnapshot() bool {
 	}
 	for _, s := range as.Sessions {
 		if s != nil && s.ID == as.ActiveSessionID {
-			return s.Status == "running" || s.Status == "streaming"
+			if s.Status != "running" && s.Status != "streaming" {
+				return false
+			}
+			if n := len(s.Messages); n > 0 && s.Messages[n-1] != nil && s.Messages[n-1].Role == "assistant" && s.Messages[n-1].Done {
+				return false
+			}
+			return true
 		}
 	}
 	return false
@@ -4156,6 +4162,16 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				startErr = err
 				if startErr == nil {
 					startErr = as.ACPMgr.Prompt(sessID, execPrompt)
+					// If the cached/previous ACP process exited right after Stop/Cancel,
+					// respawn a fresh session once instead of failing with "session not found".
+					if startErr != nil && strings.Contains(startErr.Error(), "session not found") {
+						acpSess, err = as.ACPMgr.StartSessionWithID(sessID, agentID, runWs, model, permissionMode, remoteID)
+						if err == nil {
+							startErr = as.ACPMgr.Prompt(sessID, execPrompt)
+						} else {
+							startErr = err
+						}
+					}
 				}
 			} else if as.engine != nil && as.engine.ACPMgr != nil {
 				var err error

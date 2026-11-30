@@ -2347,6 +2347,25 @@ func (a *AppUI) renderApprovalBar(c *ui.Context, tc theme.ThemeColors, m *agent.
 	})
 }
 
+func (a *AppUI) composerHorizontalInsets(c *ui.Context, sess *agent.AgentSession) (leftPad, rightPad float32) {
+	leftInset, _ := a.chatLaneInset(c)
+	rightPad = leftInset
+	if a.showFloatingInspector(c) {
+		rightPad = maxF(leftInset, 324)
+	}
+	leftPad = leftInset
+	if sess != nil {
+		for _, m := range sess.Messages {
+			if m != nil && m.Role == "user" {
+				// Match renderTurnScrubber's 16px rail on the left of the transcript.
+				leftPad += 16
+				break
+			}
+		}
+	}
+	return leftPad, rightPad
+}
+
 func (a *AppUI) renderSteerQueueTray(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	as := a.Agent
@@ -2360,16 +2379,12 @@ func (a *AppUI) renderSteerQueueTray(c *ui.Context) {
 	queue := as.SteerQueueSnapshot()
 	streaming := as.StreamingSnapshot()
 
-	inset, rightInset := a.chatLaneInset(c)
-	rightPad := inset
-	if a.showFloatingInspector(c) {
-		rightPad = maxF(inset, 324)
-	}
+	leftPad, rightPad := a.composerHorizontalInsets(c, as.ActiveSession())
 
 	// ZCode queued-prompt tray: compact rows — grip, text, then per-row
 	// Steer (first row only, dashed into the running turn), edit and delete.
 	// Match the chat composer's horizontal inset so widths align cleanly.
-	ui.Column(c).Padding(0, rightPad, 6, rightInset).Children(func() {
+	ui.Column(c).Padding(0, rightPad, 6, leftPad).Children(func() {
 		tray := ui.Column(c).Padding(6).Radius(12).Background(tc.SurfaceRaised).
 			BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Gap(2)
 		tray.Children(func() {
@@ -2451,14 +2466,10 @@ func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.
 	if as == nil {
 		return
 	}
-	inset, rightInset := a.chatLaneInset(c)
-	rightPad := inset
-	if a.showFloatingInspector(c) {
-		rightPad = maxF(inset, 324)
-	}
+	leftPad, rightPad := a.composerHorizontalInsets(c, sess)
 
 	// Composer area: animated wait/progress strip + live Bot/process status above the composer.
-	ui.Column(c).Padding(0, rightPad, 12, rightInset).Gap(6).Children(func() {
+	ui.Column(c).Padding(0, rightPad, 12, leftPad).Gap(6).Children(func() {
 		a.renderStreamingLoaderStrip(c, tc, sess)
 		a.renderChatProcessBar(c, tc, sess)
 		a.renderComposerCard(c, tc, false)
