@@ -353,7 +353,7 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 		cardBorder = tc.Accent.Alpha(0.6)
 	}
 
-	ui.Column(c).Padding(16, 18).Radius(12).Background(tc.Surface.Alpha(0.6)).
+	ui.Column(c.Key("quota-card-"+acc.ID)).Padding(16, 18).Radius(12).Background(tc.Surface.Alpha(0.6)).
 		BorderWidth(1).BorderColor(cardBorder).Gap(14).Children(func() {
 
 		// Header Row: Avatar, Email, Tier, Status, and Action Buttons (Refresh Icon, Switch, Delete)
@@ -419,7 +419,7 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				// Refresh Icon Button (only for the currently active account via `agy` CLI)
 				if acc.IsActive {
-					refBtn := ui.Row(c).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
+					refBtn := ui.Row(c.Key("quota-ref-"+acc.ID)).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
 						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 					refBtn.Children(func() {
 						ui.Icon(c, icons.TablerRefresh).Width(13).Height(13).TextColor(tc.IconMuted)
@@ -435,22 +435,22 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 
 				// Switch / Set Active Button
 				if !acc.IsActive {
-					switchBtn := ui.Row(c).Height(28).Radius(6).Padding(0, 10).Gap(4).AlignItems(ui.Center).
+					switchBtn := ui.Row(c.Key("quota-switch-"+acc.ID)).Height(28).Radius(6).Padding(0, 10).Gap(4).AlignItems(ui.Center).
 						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 					switchBtn.Children(func() {
 						ui.Icon(c, icons.TablerCheck).Width(12).Height(12).TextColor(tc.IconMuted)
 						ui.Text(c, "Set Active").FontSize(11).FontWeight(500).TextColor(tc.Text)
 					})
-					if switchBtn.Hovered() {
+					if !sm.IsRefreshingQuota && switchBtn.Hovered() {
 						switchBtn.Background(tc.Text.Alpha(0.08))
 					}
-					if switchBtn.Clicked() {
+					if !sm.IsRefreshingQuota && switchBtn.Clicked() {
 						a.switchAntigravityAccountAsync(acc.ID)
 					}
 				}
 
 				// Delete Account Button
-				delBtn := ui.Row(c).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
+				delBtn := ui.Row(c.Key("quota-del-"+acc.ID)).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
 					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 				delBtn.Children(func() {
 					ui.Icon(c, icons.TablerTrash).Width(13).Height(13).TextColor(tc.IconMuted)
@@ -703,12 +703,16 @@ func (a *AppUI) switchAntigravityAccountAsync(accountID string) {
 	sm.IsRefreshingQuota = true
 	a.invalidateUI()
 
+	if a.Agent != nil {
+		a.Agent.CancelStreaming()
+	}
+
 	go func() {
 		_ = mgr.SetActive(accountID)
+		a.restartAllAntigravitySessionsSync("")
 		_, _ = mgr.RefreshAccount(accountID)
 		a.runOnUI(func() {
 			a.syncAntigravityModelsToACP()
-			a.restartActiveAntigravitySession()
 			a.refreshQuotaAsync()
 			sm.IsRefreshingQuota = false
 			a.invalidateUI()
@@ -736,10 +740,8 @@ func (a *AppUI) safeSwitchAntigravityAccountFromChat(accountID, sessionID string
 
 	go func() {
 		_ = mgr.SetActive(accountID)
+		a.restartAllAntigravitySessionsSync(sessionID)
 		_, _ = mgr.RefreshAccount(accountID)
-		if a.Agent != nil && sessionID != "" {
-			_ = a.Agent.RestartACPSession(sessionID)
-		}
 		a.runOnUI(func() {
 			a.syncAntigravityModelsToACP()
 			a.refreshQuotaAsync()
@@ -777,28 +779,40 @@ func (a *AppUI) syncAntigravityModelsToACP() {
 	}
 }
 
-func (a *AppUI) restartActiveAntigravitySession() {
-	// 1. Restart CLI agent if running Antigravity (agy)
-	if a.ActiveTaskKind == "cli" && a.CLIMgr != nil {
-		if sess := a.CLIMgr.ActiveSession(); sess != nil {
-			id := strings.ToLower(sess.AgentID)
+func isAntigravityAgentID(agentID string) bool {
+	id := strings.ToLower(strings.TrimSpace(agentID))
+	return id == "agent-agy" || id == "agy" || strings.Contains(id, "agy") || strings.Contains(id, "antigravity")
+}
+
+// restartAllAntigravitySessionsSync restarts every running Antigravity (agy) ACP
+// and CLI session so no background process retains the previous account's OAuth
+// credentials in memory or writes them back to Keychain / ~/.gemini on refresh.
+func (a *AppUI) restartAllAntigravitySessionsSync(prioritySessionID string) {
+	if a.CLIMgr != nil {
+		for _, sess := range a.CLIMgr.SortedSessions() {
+			if sess == nil {
+				continue
+			}
 			cmd := strings.ToLower(sess.Command)
-			if strings.Contains(id, "agy") || strings.Contains(id, "antigravity") || strings.Contains(cmd, "agy") {
-				sessID := sess.ID
-				go a.CLIMgr.RestartSession(sessID)
+			if isAntigravityAgentID(sess.AgentID) || strings.Contains(cmd, "agy") {
+				a.CLIMgr.RestartSession(sess.ID)
 			}
 		}
 	}
 
-	// 2. Restart ACP agent session if running Antigravity (agent-agy / agy / antigravity)
 	if a.Agent != nil {
-		if sess := a.Agent.ActiveSession(); sess != nil {
-			id := strings.ToLower(sess.AgentID)
-			if id == "agent-agy" || id == "agy" || strings.Contains(id, "agy") || strings.Contains(id, "antigravity") || sess.AgentType == "acp" {
-				sessID := sess.ID
-				go func() {
-					_ = a.Agent.RestartACPSession(sessID)
-				}()
+		restarted := make(map[string]bool)
+		if prioritySessionID != "" {
+			_ = a.Agent.RestartACPSession(prioritySessionID)
+			restarted[prioritySessionID] = true
+		}
+		for _, sess := range a.Agent.AllSessions() {
+			if sess == nil || restarted[sess.ID] {
+				continue
+			}
+			if isAntigravityAgentID(sess.AgentID) {
+				_ = a.Agent.RestartACPSession(sess.ID)
+				restarted[sess.ID] = true
 			}
 		}
 	}

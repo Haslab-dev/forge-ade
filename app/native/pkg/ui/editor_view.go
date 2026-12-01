@@ -1564,7 +1564,7 @@ func (a *AppUI) renderEditorMainTerminal(c *ui.Context, tc theme.ThemeColors, ta
 		a.selectTerminalSessionByID(a.Terminal, sessionID)
 	}
 
-	if a.Terminal.Term() == nil && a.Terminal.IsExited() && a.Terminal.TabCount() <= 1 {
+	if a.Terminal.Term() == nil && a.Terminal.IsExited() {
 		_ = a.Terminal.Restart()
 	}
 

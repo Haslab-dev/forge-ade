@@ -2,6 +2,8 @@ package quota
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -259,5 +261,40 @@ func TestSupportsArgonAndModelSorting(t *testing.T) {
 	sortAntigravityModels(models)
 	if models[0] != "gemini-4-argon-high" || models[1] != "gemini-4-argon-medium" {
 		t.Errorf("expected Argon models at the top, got %v", models)
+	}
+}
+
+func TestAddAccountSingleActiveInvariant(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	geminiDir := filepath.Join(homeDir, ".gemini")
+	if err := os.MkdirAll(geminiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(geminiDir, "google_accounts.json"), []byte(`{"active":"second@example.com"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewAccountManager(t.TempDir())
+	if _, err := mgr.AddAccount(`{"refresh_token":"1//first","access_token":"ya29.first"}`, "first@example.com"); err != nil {
+		t.Fatalf("AddAccount first failed: %v", err)
+	}
+	if err := mgr.SetActive("first@example.com"); err != nil {
+		t.Fatalf("SetActive first failed: %v", err)
+	}
+
+	// Re-writing google_accounts.json to second@example.com before AddAccount should
+	// clear IsActive on first@example.com so only one account is active.
+	if err := os.WriteFile(filepath.Join(geminiDir, "google_accounts.json"), []byte(`{"active":"second@example.com"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.AddAccount(`{"refresh_token":"1//second","access_token":"ya29.second"}`, "second@example.com"); err != nil {
+		t.Fatalf("AddAccount second failed: %v", err)
+	}
+
+	a1, _ := mgr.GetAccount("first@example.com")
+	a2, _ := mgr.GetAccount("second@example.com")
+	if a1.IsActive || !a2.IsActive {
+		t.Fatalf("expected only second@example.com active, got first=%v second=%v", a1.IsActive, a2.IsActive)
 	}
 }

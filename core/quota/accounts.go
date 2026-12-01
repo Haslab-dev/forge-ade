@@ -440,6 +440,7 @@ func (m *AntigravityAccountManager) AddAccount(input string, label string) (*Ant
 	acc.ID = acc.Email
 
 	// Active check against ~/.gemini/google_accounts.json
+	activeFromDisk := false
 	home, _ := os.UserHomeDir()
 	if accPath := filepath.Join(home, ".gemini", "google_accounts.json"); home != "" {
 		if data, err := os.ReadFile(accPath); err == nil {
@@ -448,6 +449,7 @@ func (m *AntigravityAccountManager) AddAccount(input string, label string) (*Ant
 			}
 			if json.Unmarshal(data, &gAcc) == nil && gAcc.Active != "" {
 				acc.IsActive = strings.EqualFold(acc.Email, gAcc.Active)
+				activeFromDisk = true
 			}
 		}
 	}
@@ -467,6 +469,9 @@ func (m *AntigravityAccountManager) AddAccount(input string, label string) (*Ant
 			if existing.Quota != nil {
 				acc.Quota = existing.Quota
 			}
+			if !activeFromDisk {
+				acc.IsActive = existing.IsActive
+			}
 			acc.ID = existing.ID
 			m.accounts[i] = acc
 			found = true
@@ -475,6 +480,13 @@ func (m *AntigravityAccountManager) AddAccount(input string, label string) (*Ant
 	}
 	if !found {
 		m.accounts = append(m.accounts, acc)
+	}
+	if acc.IsActive {
+		for _, existing := range m.accounts {
+			if existing != acc {
+				existing.IsActive = false
+			}
+		}
 	}
 
 	_ = m.saveLocked()
@@ -620,7 +632,12 @@ func syncMacKeychain(acc *AntigravityAccount) {
 	}
 	b64Val := "go-keyring-base64:" + base64.StdEncoding.EncodeToString(raw)
 
-	_ = exec.Command("security", "delete-generic-password", "-s", "gemini", "-a", "antigravity").Run()
+	// Clear any duplicate keychain entries before writing the active account.
+	for i := 0; i < 5; i++ {
+		if exec.Command("security", "delete-generic-password", "-s", "gemini", "-a", "antigravity").Run() != nil {
+			break
+		}
+	}
 	_ = exec.Command("security", "add-generic-password", "-s", "gemini", "-a", "antigravity", "-w", b64Val, "-A").Run()
 }
 
