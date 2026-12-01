@@ -488,15 +488,23 @@ func FetchAntigravityQuota() (map[string]interface{}, error) {
 
 	_, accountEmail, _ := getAntigravityCredentials()
 
-	weeklyRemaining := 100.0
-	weeklyReset := "Quota available"
-	fiveHourRemaining := 100.0
-	fiveHourReset := "Quota available"
+	weeklyRemaining := 0.0
+	weeklyReset := ""
+	hasGeminiWeekly := false
+	fiveHourRemaining := 0.0
+	fiveHourReset := ""
+	hasGemini5h := false
 
-	claudeWeeklyRemaining := 100.0
-	claudeWeeklyReset := "Quota available"
-	claude5hRemaining := 100.0
-	claude5hReset := "Quota available"
+	claudeWeeklyRemaining := 0.0
+	claudeWeeklyReset := ""
+	hasClaudeWeekly := false
+	claude5hRemaining := 0.0
+	claude5hReset := ""
+	hasClaude5h := false
+	hasClaudeGroup := false
+
+	var geminiModels []string
+	var claudeModels []string
 
 	type quotaSummaryBucket struct {
 		BucketID          string  `json:"bucketId"`
@@ -520,27 +528,59 @@ func FetchAntigravityQuota() (map[string]interface{}, error) {
 		} `json:"response"`
 	}
 
+	parseGroupModels := func(desc string) []string {
+		const prefix = "models within this group:"
+		low := strings.ToLower(desc)
+		idx := strings.Index(low, prefix)
+		if idx < 0 {
+			return nil
+		}
+		rest := strings.TrimSpace(desc[idx+len(prefix):])
+		if rest == "" {
+			return nil
+		}
+		parts := strings.Split(rest, ",")
+		var out []string
+		for _, p := range parts {
+			if m := strings.TrimSpace(p); m != "" {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+
 	applyGroups := func(groups []quotaSummaryGroup) {
 		for _, g := range groups {
 			gName := strings.ToLower(g.DisplayName)
 			if strings.Contains(gName, "gemini") {
+				if parsed := parseGroupModels(g.Description); len(parsed) > 0 {
+					geminiModels = parsed
+				}
 				for _, b := range g.Buckets {
 					if b.Window == "weekly" || strings.Contains(b.BucketID, "weekly") {
 						weeklyRemaining = math.Round(b.RemainingFraction*10000) / 100
 						weeklyReset = FormatAntigravityResetDuration(b.RemainingFraction, b.ResetTime)
+						hasGeminiWeekly = true
 					} else if b.Window == "5h" || strings.Contains(b.BucketID, "5h") {
 						fiveHourRemaining = math.Round(b.RemainingFraction*10000) / 100
 						fiveHourReset = FormatAntigravityResetDuration(b.RemainingFraction, b.ResetTime)
+						hasGemini5h = true
 					}
 				}
 			} else if strings.Contains(gName, "claude") || strings.Contains(gName, "gpt") || strings.Contains(gName, "3p") {
+				hasClaudeGroup = true
+				if parsed := parseGroupModels(g.Description); len(parsed) > 0 {
+					claudeModels = parsed
+				}
 				for _, b := range g.Buckets {
 					if b.Window == "weekly" || strings.Contains(b.BucketID, "weekly") {
 						claudeWeeklyRemaining = math.Round(b.RemainingFraction*10000) / 100
 						claudeWeeklyReset = FormatAntigravityResetDuration(b.RemainingFraction, b.ResetTime)
+						hasClaudeWeekly = true
 					} else if b.Window == "5h" || strings.Contains(b.BucketID, "5h") {
 						claude5hRemaining = math.Round(b.RemainingFraction*10000) / 100
 						claude5hReset = FormatAntigravityResetDuration(b.RemainingFraction, b.ResetTime)
+						hasClaude5h = true
 					}
 				}
 			}
@@ -561,8 +601,9 @@ func FetchAntigravityQuota() (map[string]interface{}, error) {
 					Name string `json:"name"`
 					Data struct {
 						Groups []struct {
-							Name    string `json:"name"`
-							Buckets []struct {
+							Name        string `json:"name"`
+							Description string `json:"description"`
+							Buckets     []struct {
 								ID                string  `json:"id"`
 								Name              string  `json:"name"`
 								Window            string  `json:"window"`
@@ -576,7 +617,10 @@ func FetchAntigravityQuota() (map[string]interface{}, error) {
 			if json.Unmarshal(out, &parsed) == nil && len(parsed.Command.Data.Groups) > 0 {
 				var groups []quotaSummaryGroup
 				for _, g := range parsed.Command.Data.Groups {
-					qg := quotaSummaryGroup{DisplayName: g.Name}
+					qg := quotaSummaryGroup{
+						DisplayName: g.Name,
+						Description: g.Description,
+					}
 					for _, b := range g.Buckets {
 						qg.Buckets = append(qg.Buckets, quotaSummaryBucket{
 							BucketID:          b.ID,
@@ -631,17 +675,23 @@ func FetchAntigravityQuota() (map[string]interface{}, error) {
 	}
 
 	// Ensure any 100% states reflect "Quota available"
-	if weeklyRemaining >= 100.0 {
+	if hasGeminiWeekly && weeklyRemaining >= 100.0 {
 		weeklyReset = "Quota available"
 	}
-	if fiveHourRemaining >= 100.0 {
+	if hasGemini5h && fiveHourRemaining >= 100.0 {
 		fiveHourReset = "Quota available"
 	}
-	if claudeWeeklyRemaining >= 100.0 {
+	if hasClaudeWeekly && claudeWeeklyRemaining >= 100.0 {
 		claudeWeeklyReset = "Quota available"
 	}
-	if claude5hRemaining >= 100.0 {
+	if hasClaude5h && claude5hRemaining >= 100.0 {
 		claude5hReset = "Quota available"
+	}
+	if len(geminiModels) == 0 {
+		geminiModels = []string{"Gemini Flash", "Gemini Pro"}
+	}
+	if len(claudeModels) == 0 {
+		claudeModels = []string{"Claude Opus", "Claude Sonnet", "GPT-OSS"}
 	}
 
 	// quotaKnown is the honesty contract with the host UI: false means none
@@ -654,29 +704,38 @@ func FetchAntigravityQuota() (map[string]interface{}, error) {
 		"account":    accountEmail,
 		"quotaKnown": gotQuota,
 		"modelGroup": "GEMINI MODELS",
-		"models":     []string{"Gemini Flash", "Gemini Pro"},
-		"weekly": map[string]interface{}{
+		"models":     geminiModels,
+	}
+	if hasGeminiWeekly {
+		result["weekly"] = map[string]interface{}{
 			"remainingPercent": weeklyRemaining,
 			"refreshesIn":      weeklyReset,
-		},
-		"fiveHour": map[string]interface{}{
+		}
+	}
+	if hasGemini5h {
+		result["fiveHour"] = map[string]interface{}{
 			"remainingPercent": fiveHourRemaining,
 			"refreshesIn":      fiveHourReset,
-		},
-		"extraGroups": []map[string]interface{}{
-			{
-				"modelGroup": "CLAUDE AND GPT MODELS",
-				"models":     []string{"Claude Opus", "Claude Sonnet", "GPT-OSS"},
-				"weekly": map[string]interface{}{
-					"remainingPercent": claudeWeeklyRemaining,
-					"refreshesIn":      claudeWeeklyReset,
-				},
-				"fiveHour": map[string]interface{}{
-					"remainingPercent": claude5hRemaining,
-					"refreshesIn":      claude5hReset,
-				},
-			},
-		},
+		}
+	}
+	if hasClaudeGroup {
+		cg := map[string]interface{}{
+			"modelGroup": "CLAUDE AND GPT MODELS",
+			"models":     claudeModels,
+		}
+		if hasClaudeWeekly {
+			cg["weekly"] = map[string]interface{}{
+				"remainingPercent": claudeWeeklyRemaining,
+				"refreshesIn":      claudeWeeklyReset,
+			}
+		}
+		if hasClaude5h {
+			cg["fiveHour"] = map[string]interface{}{
+				"remainingPercent": claude5hRemaining,
+				"refreshesIn":      claude5hReset,
+			}
+		}
+		result["extraGroups"] = []map[string]interface{}{cg}
 	}
 
 	agyQuotaCacheMu.Lock()

@@ -652,16 +652,17 @@ type AppUI struct {
 	DeckFiles        []string
 	DeckFilesScanned bool
 
-	closeCh        chan struct{}
-	closeOnce      sync.Once
-	tickerDone     chan struct{}
-	lastGitPollAt  time.Time // ticker goroutine only: streaming git numstat poll
-	lastPrefsAt    time.Time
-	lastPrefsSnap  string
-	prefsDirty     atomic.Bool // render detected a pref change; ticker persists it
-	prefsSaving    atomic.Bool // a SaveUIPrefs write is in flight
-	lastAutoSaveAt time.Time
-	shellWarned    atomic.Bool // DefaultShell LookPath failure toasted once (ticker goroutine writes, View may read)
+	closeCh           chan struct{}
+	closeOnce         sync.Once
+	tickerDone        chan struct{}
+	lastGitPollAt     time.Time // ticker goroutine only: streaming git numstat poll
+	lastPrefsAt       time.Time
+	lastPrefsSnap     string
+	prefsDirty        atomic.Bool // render detected a pref change; ticker persists it
+	prefsSaving       atomic.Bool // a SaveUIPrefs write is in flight
+	lastAutoSaveAt    time.Time
+	lastQuotaPollUnix atomic.Int64 // unix seconds of last quota fetch (startup + 5m gentle poll)
+	shellWarned       atomic.Bool  // DefaultShell LookPath failure toasted once (ticker goroutine writes, View may read)
 
 	localLLMOnlineFlag bool      // last probe result for Ollama / LM Studio
 	localLLMCheckedAt  time.Time // when localLLMOnlineFlag was last refreshed
@@ -1282,6 +1283,9 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	// constructed manager fields (Settings/Terminal/Editor are all set above).
 	go func() {
 		defer close(appUI.tickerDone)
+		startedAt := time.Now()
+		const quotaStartupDelay = 2 * time.Second
+		const quotaPollInterval = 5 * time.Minute
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		// Shimmer ticker: the ZCode-style running labels ("Working for 12s",
@@ -1328,6 +1332,16 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 					if appUI.Settings != nil && appUI.Settings.AutoSave && time.Since(appUI.lastAutoSaveAt) >= 30*time.Second {
 						appUI.lastAutoSaveAt = time.Now()
 						appUI.Editor.SaveAllDirty()
+					}
+					if appUI.Window != nil && appUI.Engine != nil {
+						lastPoll := appUI.lastQuotaPollUnix.Load()
+						shouldPoll := (lastPoll == 0 && time.Since(startedAt) >= quotaStartupDelay) ||
+							(lastPoll > 0 && time.Since(time.Unix(lastPoll, 0)) >= quotaPollInterval)
+						if shouldPoll {
+							appUI.runOnUI(func() {
+								appUI.refreshQuotaAsync()
+							})
+						}
 					}
 					if appUI.ShowPet && appUI.Pet != nil && appUI.Pet.Tracker != nil {
 						runningSessions := 0
@@ -1486,6 +1500,7 @@ func (a *AppUI) refreshQuotaAsync() {
 		return
 	}
 	a.QuotaFetching = true
+	a.lastQuotaPollUnix.Store(time.Now().Unix())
 	go func() {
 		data := a.Engine.GetAgentQuota("agent-agy")
 		a.runOnUI(func() {

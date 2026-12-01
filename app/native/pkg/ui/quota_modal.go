@@ -198,9 +198,22 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 					Weekly: mapOf(quotaData["weekly"]),
 					Five:   mapOf(quotaData["fiveHour"]),
 				}}
-				if extras, ok := quotaData["extraGroups"].([]interface{}); ok {
+				switch extras := quotaData["extraGroups"].(type) {
+				case []interface{}:
 					for _, eg := range extras {
 						em, _ := eg.(map[string]interface{})
+						if em == nil {
+							continue
+						}
+						groups = append(groups, quotaGroup{
+							Label:  str_(em["modelGroup"]),
+							Models: str_(em["models"]),
+							Weekly: mapOf(em["weekly"]),
+							Five:   mapOf(em["fiveHour"]),
+						})
+					}
+				case []map[string]interface{}:
+					for _, em := range extras {
 						if em == nil {
 							continue
 						}
@@ -251,8 +264,12 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 						if g.Models != "" {
 							ui.Text(c, "Models within group: "+g.Models).FontSize(11).TextColor(tc.TextMuted)
 						}
-						quotaBar("Weekly Limit Remaining", pctOf(g.Weekly, 100), strOf(g.Weekly, "refreshesIn"), pctKnown(g.Weekly))
-						quotaBar("Five Hour Limit Remaining", pctOf(g.Five, 100), strOf(g.Five, "refreshesIn"), pctKnown(g.Five))
+						if !quotaKnown || g.Weekly != nil {
+							quotaBar("Weekly Limit Remaining", pctOf(g.Weekly, 100), strOf(g.Weekly, "refreshesIn"), pctKnown(g.Weekly))
+						}
+						if !quotaKnown || g.Five != nil {
+							quotaBar("Five Hour Limit Remaining", pctOf(g.Five, 100), strOf(g.Five, "refreshesIn"), pctKnown(g.Five))
+						}
 					})
 				}
 				for _, g := range groups {

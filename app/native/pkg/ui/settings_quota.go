@@ -491,33 +491,41 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 					geminiWeeklyReset = q.GeminiWeeklyReset
 				}
 
-				renderQuotaProgressBar(c, tc, "5-Hour Window", gemini5h, gemini5hReset, hasQuota)
+				if !hasQuota || q.Gemini5hReset != "" {
+					renderQuotaProgressBar(c, tc, "5-Hour Window", gemini5h, gemini5hReset, hasQuota)
+				}
 				renderQuotaProgressBar(c, tc, "Weekly Limit", geminiWeekly, geminiWeeklyReset, hasQuota)
 			})
 
-			// Box 2: Claude and GPT Models
-			ui.Column(c).Grow(1).Padding(12, 14).Radius(8).Background(tc.Canvas).
-				BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Gap(10).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, "CLAUDE AND GPT MODELS").FontSize(10).FontWeight(700).LetterSpacing(0.5).
-						TextColor(tc.SidebarMutedForeground)
-					ui.Text(c, "Claude Sonnet, Opus & GPT").FontSize(10).TextColor(tc.TextMuted)
+			// Box 2: Claude and GPT Models (only shown when the account's tier includes it or quota is not yet fetched)
+			if !hasQuota || q.Claude5hReset != "" || q.ClaudeWeeklyReset != "" {
+				ui.Column(c).Grow(1).Padding(12, 14).Radius(8).Background(tc.Canvas).
+					BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Gap(10).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, "CLAUDE AND GPT MODELS").FontSize(10).FontWeight(700).LetterSpacing(0.5).
+							TextColor(tc.SidebarMutedForeground)
+						ui.Text(c, "Claude Sonnet, Opus & GPT").FontSize(10).TextColor(tc.TextMuted)
+					})
+
+					claude5h := 100.0
+					claude5hReset := "Quota available"
+					claudeWeekly := 100.0
+					claudeWeeklyReset := "Quota available"
+					if hasQuota {
+						claude5h = q.Claude5hPercent
+						claude5hReset = q.Claude5hReset
+						claudeWeekly = q.ClaudeWeeklyPercent
+						claudeWeeklyReset = q.ClaudeWeeklyReset
+					}
+
+					if !hasQuota || q.Claude5hReset != "" {
+						renderQuotaProgressBar(c, tc, "5-Hour Window", claude5h, claude5hReset, hasQuota)
+					}
+					if !hasQuota || q.ClaudeWeeklyReset != "" {
+						renderQuotaProgressBar(c, tc, "Weekly Limit", claudeWeekly, claudeWeeklyReset, hasQuota)
+					}
 				})
-
-				claude5h := 100.0
-				claude5hReset := "Quota available"
-				claudeWeekly := 100.0
-				claudeWeeklyReset := "Quota available"
-				if hasQuota {
-					claude5h = q.Claude5hPercent
-					claude5hReset = q.Claude5hReset
-					claudeWeekly = q.ClaudeWeeklyPercent
-					claudeWeeklyReset = q.ClaudeWeeklyReset
-				}
-
-				renderQuotaProgressBar(c, tc, "5-Hour Window", claude5h, claude5hReset, hasQuota)
-				renderQuotaProgressBar(c, tc, "Weekly Limit", claudeWeekly, claudeWeeklyReset, hasQuota)
-			})
+			}
 
 			// Box 3: Gemini 4 Argon Models (if authorized for account)
 			if hasQuota && (q.ArgonWeeklyPercent > 0 || q.ArgonWeeklyReset != "") {
