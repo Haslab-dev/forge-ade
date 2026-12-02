@@ -362,7 +362,7 @@ func (a *AppUI) renderTerminal(c *ui.Context, ts *terminal.TerminalState) {
 	t := c.Theme()
 
 	term := ts.Term()
-	if term == nil && ts.IsExited() && ts.TabCount() <= 1 {
+	if term == nil && ts.IsExited() {
 		_ = ts.Restart()
 		term = ts.Term()
 	}

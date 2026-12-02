@@ -187,8 +187,11 @@ func (a *AppUI) openBrowserPopout(startURL string) {
 	}
 
 	w, h := 1280, 820
-	if a.BrowserViewportMode == "mobile" {
+	switch a.BrowserViewportMode {
+	case "mobile":
 		w, h = 430, 880
+	case "mobile-landscape":
+		w, h = 884, 490
 	}
 
 	win := mygo.NewWindow(mygo.WindowOptions{
@@ -196,7 +199,7 @@ func (a *AppUI) openBrowserPopout(startURL string) {
 		Width:     w,
 		Height:    h,
 		MinWidth:  380,
-		MinHeight: 480,
+		MinHeight: 420,
 		Content:   ui.View(a.renderBrowserPopoutWindow),
 	})
 
@@ -293,23 +296,41 @@ func (a *AppUI) navigateBrowser(raw string) {
 	a.navigateWebView(a.activeBrowserWebView(), raw)
 }
 
+func (a *AppUI) syncBrowserPopoutViewportSize() {
+	if !a.isBrowserPopoutActive() {
+		return
+	}
+	switch a.BrowserViewportMode {
+	case "mobile":
+		a.BrowserPopoutWin.SetSize(430, 880)
+	case "mobile-landscape":
+		a.BrowserPopoutWin.SetSize(884, 490)
+	case "desktop", "auto":
+		a.BrowserPopoutWin.SetSize(1280, 820)
+	}
+}
+
 func (a *AppUI) cycleBrowserViewportMode() {
 	switch a.BrowserViewportMode {
 	case "", "auto":
 		a.BrowserViewportMode = "desktop"
 	case "desktop":
 		a.BrowserViewportMode = "mobile"
+	case "mobile":
+		a.BrowserViewportMode = "mobile-landscape"
 	default:
 		a.BrowserViewportMode = "auto"
 	}
-	if a.isBrowserPopoutActive() {
-		switch a.BrowserViewportMode {
-		case "mobile":
-			a.BrowserPopoutWin.SetSize(430, 880)
-		case "desktop", "auto":
-			a.BrowserPopoutWin.SetSize(1280, 820)
-		}
+	a.syncBrowserPopoutViewportSize()
+}
+
+func (a *AppUI) rotateBrowserViewport() {
+	if a.BrowserViewportMode == "mobile-landscape" {
+		a.BrowserViewportMode = "mobile"
+	} else {
+		a.BrowserViewportMode = "mobile-landscape"
 	}
+	a.syncBrowserPopoutViewportSize()
 }
 
 func (a *AppUI) browserViewportLabel() string {
@@ -318,6 +339,8 @@ func (a *AppUI) browserViewportLabel() string {
 		return "1280×800"
 	case "mobile":
 		return "390×844"
+	case "mobile-landscape":
+		return "844×390"
 	default:
 		return "Auto"
 	}
@@ -590,10 +613,17 @@ func (a *AppUI) renderBrowserAutomationView(c *ui.Context, tc theme.ThemeColors,
 			a.BrowserAutoFollow = !a.BrowserAutoFollow
 		}
 
-		vpPill := a.browserMiniPill(c, tc, "br-vp", icons.TablerColumns, a.browserViewportLabel(), a.BrowserViewportMode == "mobile")
-		vpPill.Tooltip("Switch viewport preset (Auto / Desktop 1280×800 / Mobile 390×844)")
+		isMobileVP := a.BrowserViewportMode == "mobile" || a.BrowserViewportMode == "mobile-landscape"
+		vpPill := a.browserMiniPill(c, tc, "br-vp", icons.TablerColumns, a.browserViewportLabel(), isMobileVP)
+		vpPill.Tooltip("Switch viewport preset (Auto / Desktop 1280×800 / Mobile 390×844 / Landscape 844×390)")
 		if vpPill.Clicked() {
 			a.cycleBrowserViewportMode()
+		}
+
+		rotPill := a.browserMiniPill(c, tc, "br-rotate", icons.TablerRotate, "Rotate", a.BrowserViewportMode == "mobile-landscape")
+		rotPill.Tooltip("Rotate viewport between Portrait (390×844) and Landscape (844×390)")
+		if rotPill.Clicked() {
+			a.rotateBrowserViewport()
 		}
 
 		diagLabel := fmt.Sprintf("%d err", a.BrowserDiagErrorCount)
@@ -638,13 +668,22 @@ func (a *AppUI) renderBrowserAutomationView(c *ui.Context, tc theme.ThemeColors,
 	}
 
 	// Viewport container
-	if a.BrowserViewportMode == "mobile" {
+	switch a.BrowserViewportMode {
+	case "mobile":
 		ui.Row(c).Grow(1).FillWidth().Justify(ui.Center).Background(tc.Canvas).Children(func() {
 			ui.Column(c).Width(390).FillHeight().BorderWidth(0, 1, 0, 1).BorderColor(tc.Border).Children(func() {
 				ui.WebView(c, wv).Fill()
 			})
 		})
-	} else {
+	case "mobile-landscape":
+		ui.ScrollHorizontal(c).Grow(1).Fill().Background(tc.Canvas).Children(func() {
+			ui.Row(c).Fill().Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(844).Height(390).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.WebView(c, wv).Fill()
+				})
+			})
+		})
+	default:
 		ui.WebView(c, wv).Fill()
 	}
 }

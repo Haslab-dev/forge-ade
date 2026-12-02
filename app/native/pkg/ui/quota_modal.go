@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 )
 
 // renderUsageQuotaModal renders the ForgeADE Usage & Quota Modal.
@@ -198,9 +199,22 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 					Weekly: mapOf(quotaData["weekly"]),
 					Five:   mapOf(quotaData["fiveHour"]),
 				}}
-				if extras, ok := quotaData["extraGroups"].([]interface{}); ok {
+				switch extras := quotaData["extraGroups"].(type) {
+				case []interface{}:
 					for _, eg := range extras {
 						em, _ := eg.(map[string]interface{})
+						if em == nil {
+							continue
+						}
+						groups = append(groups, quotaGroup{
+							Label:  str_(em["modelGroup"]),
+							Models: str_(em["models"]),
+							Weekly: mapOf(em["weekly"]),
+							Five:   mapOf(em["fiveHour"]),
+						})
+					}
+				case []map[string]interface{}:
+					for _, em := range extras {
 						if em == nil {
 							continue
 						}
@@ -237,7 +251,76 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 									accountLabel = "Account: signed in (email unavailable)"
 									accountColor = tc.Text
 								}
-								ui.Text(c, accountLabel).FontSize(11).FontWeight(600).TextColor(accountColor)
+								type quotaAccountEntry struct {
+									id       string
+									email    string
+									label    string
+									tier     string
+									isActive bool
+								}
+								var acctList []quotaAccountEntry
+								if a.Settings != nil {
+									if mgr := a.Settings.AntigravityAccountMgr(); mgr != nil {
+										for _, acc := range mgr.Accounts() {
+											if acc != nil {
+												acctList = append(acctList, quotaAccountEntry{
+													id:       acc.ID,
+													email:    acc.Email,
+													label:    acc.Label,
+													tier:     strings.ToUpper(strings.TrimSpace(acc.Tier)),
+													isActive: acc.IsActive,
+												})
+											}
+										}
+									}
+								}
+								if len(acctList) > 0 {
+									swBtn := ui.Row(c.Key("usage-account-switcher")).Height(24).Radius(6).Padding(0, 8).Gap(6).
+										AlignItems(ui.Center).Cursor(ui.CursorPointer).
+										Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+									swBtn.Tooltip("Switch Antigravity account")
+									swBtn.Children(func() {
+										ui.Icon(c, icons.TablerUser).Width(12).Height(12).TextColor(accountColor)
+										ui.Text(c, accountLabel).FontSize(11).FontWeight(600).TextColor(accountColor).SingleLine()
+										ui.Icon(c, icons.TablerChevronDown).Width(11).Height(11).TextColor(tc.IconMuted)
+									})
+									if swBtn.Hovered() {
+										swBtn.Background(tc.SurfaceRaised)
+									}
+									swBtn.Menu(func(m *ui.Menu) {
+										switching := a.Settings != nil && a.Settings.IsRefreshingQuota
+										for _, acc := range acctList {
+											target := acc
+											itemLabel := target.email
+											if target.label != "" && !strings.EqualFold(target.label, target.email) {
+												itemLabel = fmt.Sprintf("%s (%s)", target.email, target.label)
+											}
+											if target.tier != "" {
+												itemLabel = fmt.Sprintf("%s · %s", itemLabel, target.tier)
+											}
+											if m.Item(menuChecked(target.isActive, itemLabel)).Disabled(switching).Chosen() {
+												if !target.isActive && !switching {
+													a.switchAntigravityAccountAsync(target.id)
+													c.AddToast(ui.Toast{
+														Title:       "Switching Account",
+														Description: fmt.Sprintf("Switching to %s…", target.email),
+														Type:        "info",
+													})
+												}
+											}
+										}
+										m.Separator()
+										if m.Item("Manage Accounts...").Chosen() {
+											a.ShowUsageModal = false
+											if a.Settings != nil {
+												a.Settings.ActiveTab = settings.SettingsTabAntigravityQuota
+											}
+											a.setMode(ModeSettings)
+										}
+									})
+								} else {
+									ui.Text(c, accountLabel).FontSize(11).FontWeight(600).TextColor(accountColor)
+								}
 							})
 							ui.Box(c).Grow(1)
 							if g.Label != "" {
@@ -251,8 +334,12 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 						if g.Models != "" {
 							ui.Text(c, "Models within group: "+g.Models).FontSize(11).TextColor(tc.TextMuted)
 						}
-						quotaBar("Weekly Limit Remaining", pctOf(g.Weekly, 100), strOf(g.Weekly, "refreshesIn"), pctKnown(g.Weekly))
-						quotaBar("Five Hour Limit Remaining", pctOf(g.Five, 100), strOf(g.Five, "refreshesIn"), pctKnown(g.Five))
+						if !quotaKnown || g.Weekly != nil {
+							quotaBar("Weekly Limit Remaining", pctOf(g.Weekly, 100), strOf(g.Weekly, "refreshesIn"), pctKnown(g.Weekly))
+						}
+						if !quotaKnown || g.Five != nil {
+							quotaBar("Five Hour Limit Remaining", pctOf(g.Five, 100), strOf(g.Five, "refreshesIn"), pctKnown(g.Five))
+						}
 					})
 				}
 				for _, g := range groups {
