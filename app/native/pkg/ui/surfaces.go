@@ -539,8 +539,25 @@ func (a *AppUI) renderBoardList(c *ui.Context, tc theme.ThemeColors) {
 // Git Client
 // ---------------------------------------------------------------------------
 
-// renderGitClientSurface renders forge-ade's full GitClientView: toolbar with
-// branch + remote ops, and Changes / History / Branches panes.
+func (a *AppUI) gitCenterPaneWidth(c *ui.Context) float32 {
+	w, _ := c.Size()
+	if w <= 0 {
+		return 960
+	}
+	if a.ShowLeftSidebar {
+		w -= a.LeftSidebarWidth
+	}
+	if a.ShowRightDrawer {
+		w -= a.RightDrawerWidth + 4
+	}
+	if w < 320 {
+		w = 320
+	}
+	return w
+}
+
+// renderGitClientSurface renders forge-ade's full GitClientView: responsive
+// toolbar with branch + remote ops, and Changes / History / Branches / PRs / Worktrees panes.
 func (a *AppUI) renderGitClientSurface(c *ui.Context) {
 	gm := a.Git
 	if gm == nil {
@@ -550,111 +567,64 @@ func (a *AppUI) renderGitClientSurface(c *ui.Context) {
 	// Render from a point-in-time snapshot: Refresh/Fetch/Pull/Push goroutines
 	// write the manager's exported fields under its lock.
 	snap := gm.Snapshot()
+	availW := a.gitCenterPaneWidth(c)
+	compact := availW < 920
+	twoRow := availW < 760
 
-	ui.Column(c).Fill().Background(tc.Canvas).Children(func() {
-		// Toolbar
-		ui.Row(c).Height(52).Padding(0, 16).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-			if snap.Branch != "" {
-				branchPill := ui.Row(c).Height(30).Radius(8).Padding(0, 10).Gap(6).AlignItems(ui.Center).
-					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip("Switch Git Branch")
-				branchPill.Children(func() {
-					ui.Icon(c, icons.TablerGitBranch).Width(13).Height(13).TextColor(tc.Accent)
-					ui.Text(c, snap.Branch).FontSize(12).FontWeight(600)
-					ui.Icon(c, icons.TablerChevronDown).Width(11).Height(11).TextColor(tc.IconMuted)
-				})
-				if branchPill.Hovered() {
-					branchPill.Background(tc.SurfaceRaised)
-				}
-				if branchPill.Clicked() {
-					a.ShowBranchModal = true
-				}
-			}
+	prLabel := "Pull Requests"
+	if src, err := gm.RemoteSource(); err == nil && src != nil && src.IsGitLab {
+		prLabel = "Merge Requests"
+		if compact {
+			prLabel = "MRs"
+		}
+	} else if compact {
+		prLabel = "PRs"
+	}
 
-			prLabel := "Pull Requests"
-			if src, err := gm.RemoteSource(); err == nil && src != nil && src.IsGitLab {
-				prLabel = "Merge Requests"
-			}
-			tabs := []struct {
-				Tab  int
-				Name string
-			}{
-				{git.GitTabChanges, fmt.Sprintf("Changes (%d)", len(snap.Staged)+len(snap.Unstaged)+len(snap.Untracked))},
-				{git.GitTabHistory, "History"},
-				{git.GitTabBranches, "Branches"},
-				{git.GitTabPRs, prLabel},
-				{git.GitTabWorktrees, "Worktrees"},
-			}
-			for _, tab := range tabs {
-				t := tab
-				active := gm.ActiveTab == t.Tab
-				b := ui.Row(c.Key(fmt.Sprintf("gctab-%d", t.Tab))).Height(30).Radius(8).Padding(0, 12).
-					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-				b.Children(func() {
-					txt := ui.Text(c, t.Name).FontSize(12)
-					if active {
-						txt.FontWeight(600).TextColor(tc.Accent)
-					} else {
-						txt.FontWeight(500).TextColor(tc.Text)
-					}
-				})
-				if active {
-					b.Background(tc.Accent.Alpha(0.15)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
-				} else if b.Hovered() {
-					b.Background(tc.Text.Alpha(0.05))
-				}
-				if b.Clicked() {
-					gm.ActiveTab = t.Tab
-				}
-			}
+	remoteHost := ""
+	if a.GitRemoteURL != "" {
+		host := a.GitRemoteURL
+		if i := strings.Index(host, "://"); i != -1 {
+			host = host[i+3:]
+		}
+		if i := strings.IndexAny(host, "/:"); i != -1 {
+			host = host[:i]
+		}
+		remoteHost = host
+	}
 
-			ui.Box(c).Grow(1)
-
-			// Remote badge
-			if a.GitRemoteURL != "" {
-				host := a.GitRemoteURL
-				if i := strings.Index(host, "://"); i != -1 {
-					host = host[i+3:]
-				}
-				if i := strings.IndexAny(host, "/:"); i != -1 {
-					host = host[:i]
-				}
-				ui.Row(c).Height(26).Radius(999).Padding(0, 10).Gap(5).AlignItems(ui.Center).
-					Background(tc.Success.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Success.Alpha(0.3)).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(tc.Success)
-					ui.Text(c, host).FontSize(11).TextColor(tc.Success)
-				})
+	renderRemoteBtn := func(icon *ui.SVG, label, tooltip string, busy bool, run func() error) {
+		padX := float32(10)
+		if compact {
+			padX = 8
+		}
+		b := ui.Row(c).Height(28).Radius(7).Padding(0, padX).Gap(5).AlignItems(ui.Center).Shrink(0).
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip(tooltip)
+		b.Children(func() {
+			if busy {
+				ui.Spinner(c).Size(12, 12).Label("")
+			} else {
+				ui.Icon(c, icon).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
 			}
-
-			remoteBtn := func(icon *ui.SVG, label string, busy bool, run func() error) {
-				b := ui.Row(c).Height(30).Radius(8).Padding(0, 12).Gap(5).AlignItems(ui.Center).
-					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
-				b.Children(func() {
-					if busy {
-						ui.Spinner(c).Size(12, 12).Label(label)
-					} else {
-						ui.Icon(c, icon).Width(13).Height(13).TextColor(tc.IconMuted)
-					}
-					ui.Text(c, label).FontSize(12).FontWeight(500)
-				})
-				if b.Hovered() {
-					b.Background(tc.SurfaceRaised)
+			ui.Text(c, label).FontSize(11.5).FontWeight(500).SingleLine()
+		})
+		if b.Hovered() {
+			b.Background(tc.SurfaceRaised)
+		}
+		if b.Clicked() && !busy {
+			go func() {
+				if err := run(); err != nil {
+					a.queueToast(ui.Toast{Title: tooltip + " Failed", Description: err.Error(), Type: "error"})
+				} else {
+					a.queueToast(ui.Toast{Title: tooltip + " Completed", Type: "success"})
 				}
-				if b.Clicked() && !busy {
-					go func() {
-						if err := run(); err != nil {
-							a.queueToast(ui.Toast{Title: label + " Failed", Description: err.Error(), Type: "error"})
-						} else {
-							a.queueToast(ui.Toast{Title: label + " Completed", Type: "success"})
-						}
-					}()
-				}
-			}
-			remoteBtn(icons.TablerArrowDown, "Fetch Origin", snap.IsFetching, func() error { return gm.Fetch() })
-			remoteBtn(icons.TablerArrowDown, "Pull", snap.IsPulling, func() error { return gm.Pull() })
-			remoteBtn(icons.TablerArrowUp, "Push", snap.IsPushing, func() error { return gm.Push() })
+			}()
+		}
+	}
 
-			refreshBtn := ui.Row(c).Size(30, 30).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+	renderRefreshAndClose := func(includeRefresh, includeClose bool) {
+		if includeRefresh {
+			refreshBtn := ui.Row(c).Size(28, 28).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
 				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip("Refresh Git Status")
 			refreshBtn.Children(func() {
 				ui.Icon(c, icons.TablerRefresh).Width(13).Height(13).TextColor(tc.IconMuted)
@@ -666,8 +636,9 @@ func (a *AppUI) renderGitClientSurface(c *ui.Context) {
 				gm.RefreshAsync()
 				a.loadGitRemoteURL()
 			}
-
-			closeBtn := ui.Row(c).Size(30, 30).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+		}
+		if includeClose {
+			closeBtn := ui.Row(c).Size(28, 28).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
 				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip("Close Git Client")
 			closeBtn.Children(func() {
 				ui.Icon(c, icons.TablerX).Width(13).Height(13).TextColor(tc.IconMuted)
@@ -682,7 +653,111 @@ func (a *AppUI) renderGitClientSurface(c *ui.Context) {
 					a.AgentViewMode = AgentViewChat
 				}
 			}
+		}
+	}
+
+	renderRemoteBadge := func() {
+		if remoteHost == "" {
+			return
+		}
+		ui.Row(c).Height(24).Radius(999).Padding(0, 9).Gap(5).AlignItems(ui.Center).Shrink(0).
+			Background(tc.Success.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Success.Alpha(0.3)).Children(func() {
+			ui.Box(c).Size(6, 6).Radius(3).Background(tc.Success).Shrink(0)
+			ui.Text(c, remoteHost).FontSize(11).TextColor(tc.Success).MaxWidth(150).SingleLine()
 		})
+	}
+
+	ui.Column(c).Fill().Background(tc.Canvas).Children(func() {
+		// Row 1: Branch switcher + scrollable section tabs (+ remote ops when wide)
+		ui.Row(c).Height(46).Padding(0, 12).Gap(8).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+			if snap.Branch != "" {
+				branchPill := ui.Row(c).Height(28).Radius(7).Padding(0, 9).Gap(5).AlignItems(ui.Center).Shrink(0).
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip("Switch Git Branch: " + snap.Branch)
+				branchPill.Children(func() {
+					ui.Icon(c, icons.TablerGitBranch).Width(13).Height(13).TextColor(tc.Accent).Shrink(0)
+					ui.Text(c, snap.Branch).FontSize(11.5).FontWeight(600).MaxWidth(120).SingleLine()
+					ui.Icon(c, icons.TablerChevronDown).Width(11).Height(11).TextColor(tc.IconMuted).Shrink(0)
+				})
+				if branchPill.Hovered() {
+					branchPill.Background(tc.SurfaceRaised)
+				}
+				if branchPill.Clicked() {
+					a.ShowBranchModal = true
+				}
+			}
+
+			tabs := []struct {
+				Tab  int
+				Name string
+			}{
+				{git.GitTabChanges, fmt.Sprintf("Changes (%d)", len(snap.Staged)+len(snap.Unstaged)+len(snap.Untracked))},
+				{git.GitTabHistory, "History"},
+				{git.GitTabBranches, "Branches"},
+				{git.GitTabPRs, prLabel},
+				{git.GitTabWorktrees, "Worktrees"},
+			}
+			ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Scrollbars(false).Children(func() {
+				ui.Row(c).Height(46).Gap(4).AlignItems(ui.Center).Children(func() {
+					tabPadX := float32(10)
+					if compact {
+						tabPadX = 8
+					}
+					for _, tab := range tabs {
+						t := tab
+						active := gm.ActiveTab == t.Tab
+						b := ui.Row(c.Key(fmt.Sprintf("gctab-%d", t.Tab))).Height(28).Radius(7).Padding(0, tabPadX).
+							AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
+						b.Children(func() {
+							txt := ui.Text(c, t.Name).FontSize(11.5).SingleLine()
+							if active {
+								txt.FontWeight(600).TextColor(tc.Accent)
+							} else {
+								txt.FontWeight(500).TextColor(tc.Text)
+							}
+						})
+						if active {
+							b.Background(tc.Accent.Alpha(0.15)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
+						} else if b.Hovered() {
+							b.Background(tc.Text.Alpha(0.05))
+						}
+						if b.Clicked() {
+							gm.ActiveTab = t.Tab
+						}
+					}
+				})
+			})
+
+			if !twoRow {
+				if availW >= 1040 {
+					renderRemoteBadge()
+				}
+				fetchLbl := "Fetch Origin"
+				if compact {
+					fetchLbl = "Fetch"
+				}
+				renderRemoteBtn(icons.TablerArrowDown, fetchLbl, "Fetch Origin", snap.IsFetching, func() error { return gm.Fetch() })
+				renderRemoteBtn(icons.TablerArrowDown, "Pull", "Pull", snap.IsPulling, func() error { return gm.Pull() })
+				renderRemoteBtn(icons.TablerArrowUp, "Push", "Push", snap.IsPushing, func() error { return gm.Push() })
+				renderRefreshAndClose(true, true)
+			} else {
+				renderRefreshAndClose(false, true)
+			}
+		})
+
+		// Row 2 (narrow/sidebars-open mode): dedicated remote actions bar so nothing is clipped
+		if twoRow {
+			ui.Row(c).Height(38).Padding(0, 12).Gap(6).AlignItems(ui.Center).
+				Background(tc.Surface.Alpha(0.6)).
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+				renderRemoteBadge()
+				ui.Box(c).Grow(1)
+				renderRemoteBtn(icons.TablerArrowDown, "Fetch", "Fetch Origin", snap.IsFetching, func() error { return gm.Fetch() })
+				renderRemoteBtn(icons.TablerArrowDown, "Pull", "Pull", snap.IsPulling, func() error { return gm.Pull() })
+				renderRemoteBtn(icons.TablerArrowUp, "Push", "Push", snap.IsPushing, func() error { return gm.Push() })
+				renderRefreshAndClose(true, false)
+			})
+		}
 
 		// Body per tab
 		switch gm.ActiveTab {
@@ -739,9 +814,18 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 		}
 	}
 
+	availW := a.gitCenterPaneWidth(c)
+	leftW := availW * 0.32
+	if leftW < 220 {
+		leftW = 220
+	} else if leftW > 320 {
+		leftW = 320
+	}
+	diffW := availW - leftW
+
 	ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Stretch).Children(func() {
-		// Left Column (340px): Staged/Unstaged file list + Commit Form
-		ui.Column(c).Width(340).Shrink(0).FillHeight().Background(tc.Sidebar).
+		// Left Column (responsive 220–320px): Staged/Unstaged file list + Commit Form
+		ui.Column(c).Width(leftW).Shrink(0).FillHeight().Background(tc.Sidebar).
 			BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
 			ui.Row(c).Height(36).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.SidebarBorder).Children(func() {
@@ -862,11 +946,15 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 				ui.TextInput(c, &gm.CommitSummary).Placeholder("Commit summary (required)").Grow(1)
 				ui.TextInput(c, &gm.CommitDesc).Placeholder("Description (optional)").Grow(1)
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					aiBtn := ui.Row(c.Key("gc-ai-msg")).Height(28).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).
-						Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+					aiLabel := "AI Message"
+					if leftW < 260 {
+						aiLabel = "AI Msg"
+					}
+					aiBtn := ui.Row(c.Key("gc-ai-msg")).Height(28).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).
+						Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip("Generate Commit Message with AI")
 					aiBtn.Children(func() {
-						ui.Icon(c, icons.TablerSparkles).Width(12).Height(12).TextColor(tc.Accent)
-						ui.Text(c, "AI Message").FontSize(11).FontWeight(500).TextColor(tc.Text)
+						ui.Icon(c, icons.TablerSparkles).Width(12).Height(12).TextColor(tc.Accent).Shrink(0)
+						ui.Text(c, aiLabel).FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine()
 					})
 					if aiBtn.Hovered() {
 						aiBtn.Background(tc.SurfaceRaised)
@@ -874,7 +962,7 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 					if aiBtn.Clicked() {
 						go gm.GenerateAICommit("")
 					}
-					ui.Box(c).Grow(1)
+					ui.Box(c).Grow(1).MinWidth(0)
 					busy := gitOpsBusy.Load()
 					canCommit := strings.TrimSpace(snap.CommitSummary) != "" && totalFiles > 0
 					branchName := snap.Branch
@@ -882,15 +970,18 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 						branchName = "main"
 					}
 					btnText := fmt.Sprintf("Commit (%s)", branchName)
-					cBtn := ui.Row(c.Key("gc-commit")).Height(28).Radius(6).Padding(0, 12).Gap(5).AlignItems(ui.Center).Justify(ui.Center)
+					if leftW < 260 {
+						btnText = "Commit"
+					}
+					cBtn := ui.Row(c.Key("gc-commit")).Height(28).Radius(6).Padding(0, 10).Gap(5).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Tooltip(fmt.Sprintf("Commit to %s", branchName))
 					if busy {
 						cBtn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 						cBtn.Children(func() { ui.Spinner(c).Size(11, 11).Label("Committing…") })
 					} else if canCommit {
 						cBtn.Background(tc.Accent).Cursor(ui.CursorPointer)
 						cBtn.Children(func() {
-							ui.Icon(c, icons.TablerCheck).Width(11).Height(11).TextColor(tc.AccentForeground)
-							ui.Text(c, btnText).FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+							ui.Icon(c, icons.TablerCheck).Width(11).Height(11).TextColor(tc.AccentForeground).Shrink(0)
+							ui.Text(c, btnText).FontSize(11).FontWeight(600).TextColor(tc.AccentForeground).MaxWidth(130).SingleLine()
 						})
 						if cBtn.Clicked() && gitOpsBusy.CompareAndSwap(false, true) {
 							summary, desc := snap.CommitSummary, snap.CommitDesc
@@ -925,24 +1016,29 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 		})
 
 		// Right Column (Grow 1): Wide Diff Viewer with Split/Unified toggle + Hunk Revert
-		ui.Column(c).Grow(1).FillHeight().Clip().Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Clip().Children(func() {
 			diffTitle := a.SelectedDiffPath
-			ui.Row(c).Height(36).Padding(0, 14).Gap(8).AlignItems(ui.Center).
+			narrowDiff := diffW < 520
+			ui.Row(c).Height(36).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Background(tc.Surface).Children(func() {
-				ui.Icon(c, icons.TablerGitCompare).Width(13).Height(13).TextColor(tc.Accent)
-				ui.Text(c, diffTitle).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+				ui.Icon(c, icons.TablerGitCompare).Width(13).Height(13).TextColor(tc.Accent).Shrink(0)
+				ui.Text(c, diffTitle).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).MinWidth(0).SingleLine()
 				if a.Editor != nil {
 					layoutLbl := "Unified"
-					if a.Editor.DiffLayout == int(mygoeditor.DiffSplit) {
+					layoutTip := "Toggle Unified / Split Diff"
+					if narrowDiff {
+						layoutLbl = "Unified (Auto)"
+						layoutTip = "Unified diff auto-selected in narrow pane"
+					} else if a.Editor.DiffLayout == int(mygoeditor.DiffSplit) {
 						layoutLbl = "Split"
 					}
-					lBtn := ui.Row(c.Key("gc-diff-layout")).Height(24).Radius(6).Padding(0, 8).AlignItems(ui.Center).
-						Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip("Toggle Unified / Split Diff")
-					lBtn.Children(func() { ui.Text(c, layoutLbl).FontSize(11).FontWeight(500).TextColor(tc.Text) })
+					lBtn := ui.Row(c.Key("gc-diff-layout")).Height(24).Radius(6).Padding(0, 8).AlignItems(ui.Center).Shrink(0).
+						Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip(layoutTip)
+					lBtn.Children(func() { ui.Text(c, layoutLbl).FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine() })
 					if lBtn.Hovered() {
 						lBtn.Background(tc.SurfaceRaised)
 					}
-					if lBtn.Clicked() {
+					if lBtn.Clicked() && !narrowDiff {
 						if a.Editor.DiffLayout == int(mygoeditor.DiffSplit) {
 							a.Editor.DiffLayout = int(mygoeditor.DiffUnified)
 						} else {
@@ -950,11 +1046,15 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 						}
 					}
 				}
-				openBtn := ui.Row(c.Key("gc-open-ed")).Height(24).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).
-					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+				openLbl := "Open in Editor"
+				if diffW < 420 {
+					openLbl = "Editor"
+				}
+				openBtn := ui.Row(c.Key("gc-open-ed")).Height(24).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).
+					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip("Open in Editor")
 				openBtn.Children(func() {
-					ui.Icon(c, icons.TablerCode).Width(11).Height(11).TextColor(tc.IconMuted)
-					ui.Text(c, "Open in Editor").FontSize(11).TextColor(tc.Text)
+					ui.Icon(c, icons.TablerCode).Width(11).Height(11).TextColor(tc.IconMuted).Shrink(0)
+					ui.Text(c, openLbl).FontSize(11).TextColor(tc.Text).SingleLine()
 				})
 				if openBtn.Hovered() {
 					openBtn.Background(tc.SurfaceRaised)
@@ -979,7 +1079,11 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 			} else {
 				a.renderHunkRevertStrip(c, tc, gm, diffTitle, patch)
 				if d := a.Editor.OpenPatchDiff(diffTitle, patch, a.ThemeMgr); d != nil {
-					d.Layout = mygoeditor.DiffLayout(a.Editor.DiffLayout)
+					if narrowDiff {
+						d.Layout = mygoeditor.DiffUnified
+					} else {
+						d.Layout = mygoeditor.DiffLayout(a.Editor.DiffLayout)
+					}
 					mygoeditor.DiffView(c, d).Grow(1).FillWidth()
 				}
 			}
@@ -994,8 +1098,8 @@ func (a *AppUI) renderGitBranchesSurface(c *ui.Context, tc theme.ThemeColors, gm
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			// Safe to bind: NewBranchName is only ever written from the
 			// render thread (this binding and the create-branch handler).
-			ui.TextInput(c, &gm.NewBranchName).Placeholder("New branch name…").Width(260)
-			createBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).Gap(5).AlignItems(ui.Center).
+			ui.TextInput(c, &gm.NewBranchName).Placeholder("New branch name…").Grow(1).MaxWidth(280)
+			createBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).Gap(5).AlignItems(ui.Center).Shrink(0).
 				Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3)).Cursor(ui.CursorPointer)
 			createBtn.Children(func() {
 				ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.Accent)
@@ -1049,12 +1153,20 @@ func (a *AppUI) renderGitHistorySurface(c *ui.Context, tc theme.ThemeColors, gm 
 	if a.GitHistoryWidth == 0 {
 		a.GitHistoryWidth = 420
 	}
+	availW := a.gitCenterPaneWidth(c)
+	histW := a.GitHistoryWidth
+	if maxHist := availW * 0.48; histW > maxHist {
+		histW = maxHist
+	}
+	if histW < 220 {
+		histW = 220
+	}
 	// Render from a point-in-time snapshot; SelectCommit's goroutine publishes
 	// SelectedCommit* fields under the manager's lock.
 	snap := gm.Snapshot()
 	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 		// Left: search + commit list (drag-resizable, GitClientView parity)
-		ui.Column(c).Width(a.GitHistoryWidth).BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Children(func() {
+		ui.Column(c).Width(histW).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Children(func() {
 			ui.Row(c).Padding(10, 12).Children(func() {
 				ui.Row(c).Height(30).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Grow(1).Children(func() {

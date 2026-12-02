@@ -155,6 +155,61 @@ func resolveGitCLI(name string) (string, error) {
 	return "", fmt.Errorf("%s is not installed or not found in PATH", name)
 }
 
+// isConfiguredGlabHost checks whether host is configured under `hosts:` in
+// glab's config.yml, so self-hosted GitLab instances whose domains do not
+// contain "gitlab" (e.g. git.company.com) are recognized as GitLab.
+func isConfiguredGlabHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	var candidates []string
+	if dir := strings.TrimSpace(os.Getenv("GLAB_CONFIG_DIR")); dir != "" {
+		candidates = append(candidates, filepath.Join(dir, "config.yml"))
+	}
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		candidates = append(candidates, filepath.Join(cfgDir, "glab-cli", "config.yml"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".config", "glab-cli", "config.yml"))
+	}
+
+	for _, path := range candidates {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		inHosts := false
+		hostIndent := -1
+		for _, rawLine := range strings.Split(string(data), "\n") {
+			trimmed := strings.TrimSpace(rawLine)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			indent := len(rawLine) - len(strings.TrimLeft(rawLine, " \t"))
+			if !inHosts {
+				if indent == 0 && trimmed == "hosts:" {
+					inHosts = true
+				}
+				continue
+			}
+			if indent == 0 {
+				break
+			}
+			if hostIndent == -1 {
+				hostIndent = indent
+			}
+			if indent == hostIndent && strings.HasSuffix(trimmed, ":") {
+				key := strings.TrimSuffix(trimmed, ":")
+				key = strings.Trim(key, `"'`)
+				if strings.EqualFold(key, host) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // ParseGitRemote parses git remote URL formats (HTTPS, SSH, SCP-like) into
 // structured metadata.
 func ParseGitRemote(remoteName, remoteURL string) *GitRemoteSource {
@@ -205,7 +260,8 @@ func ParseGitRemote(remoteName, remoteURL string) *GitRemoteSource {
 
 	lowerHost := strings.ToLower(host)
 	isGitHub := strings.Contains(lowerHost, "github.com")
-	isGitLab := strings.Contains(lowerHost, "gitlab")
+	isGitLab := strings.Contains(lowerHost, "gitlab") ||
+		(lowerHost != "" && (strings.EqualFold(strings.TrimSpace(os.Getenv("GITLAB_HOST")), lowerHost) || isConfiguredGlabHost(lowerHost)))
 
 	provider := "generic"
 	if isGitHub {
@@ -357,6 +413,20 @@ func gitlabStateFromText(text string) string {
 	return "UNKNOWN"
 }
 
+func glabMRListArgs(state string) []string {
+	args := []string{"mr", "list", "--output", "json", "--per-page", "50"}
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "all":
+		args = append(args, "--all")
+	case "closed":
+		args = append(args, "--closed")
+	case "merged":
+		args = append(args, "--merged")
+		// "open" / "opened" is the default in `glab mr list`.
+	}
+	return args
+}
+
 // GetPullRequests lists pull requests or GitLab merge requests for the repository.
 func (e *Engine) GetPullRequests(ctx context.Context, repoPath string, state string) ([]PullRequestItem, error) {
 	state = strings.ToLower(strings.TrimSpace(state))
@@ -366,14 +436,7 @@ func (e *Engine) GetPullRequests(ctx context.Context, repoPath string, state str
 
 	source, _ := e.GetRemoteSource(ctx, repoPath)
 	if source != nil && source.IsGitLab {
-		glabState := state
-		if glabState == "open" {
-			glabState = "opened"
-		}
-		args := []string{"mr", "list", "--output", "json", "--per-page", "50"}
-		if glabState != "all" {
-			args = append(args, "--state", glabState)
-		}
+		args := glabMRListArgs(state)
 		out, err := runGlabCommand(ctx, repoPath, source.Host, args...)
 		if err != nil {
 			return nil, err

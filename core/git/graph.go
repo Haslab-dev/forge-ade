@@ -102,6 +102,8 @@ func EnrichedPath() string {
 		extra := []string{
 			"/opt/homebrew/bin",
 			"/opt/homebrew/sbin",
+			filepath.Join(home, "homebrew", "bin"),
+			filepath.Join(home, "homebrew", "sbin"),
 			"/usr/local/bin",
 			"/usr/local/sbin",
 			"/home/linuxbrew/.linuxbrew/bin",

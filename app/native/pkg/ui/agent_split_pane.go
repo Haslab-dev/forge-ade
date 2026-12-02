@@ -283,6 +283,17 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					ui.Text(c, "New task").FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
 				})
 			} else {
+				tabCount := len(a.AgentOpenTabs)
+				tabMaxW := float32(168)
+				if tabCount >= 8 {
+					tabMaxW = 128
+				} else if tabCount >= 5 {
+					tabMaxW = 146
+				}
+				titleMaxW := tabMaxW - 58
+				if titleMaxW < 56 {
+					titleMaxW = 56
+				}
 				for tabIdx, tabID := range a.AgentOpenTabs {
 					ti := tabIdx
 					id := tabID
@@ -300,9 +311,26 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 						statusColor = tc.Accent
 					}
 
+					tabTitle := sess.Title
+					if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorkerName) != "" {
+						tabTitle = strings.TrimSpace(sess.WorkerName)
+					}
+					var tabBot *agent.BotProfile
+					if a.Bots != nil {
+						if sess.BotID != "" {
+							tabBot = a.Bots.Get(sess.BotID)
+						}
+						if tabBot == nil {
+							tabBot = a.Bots.FindByHomeSessionID(sess.ID)
+						}
+					}
+					if tabBot != nil && (sess.ID == tabBot.HomeSessionID || strings.HasSuffix(tabTitle, " · Home")) {
+						tabTitle = tabBot.Name
+					}
+
 					closeClicked := false
-					tab := ui.Row(c.Key("hdr-tab-"+id)).Height(WorkspaceTopBarHeight).Padding(0, 8, 0, 10).Gap(6).
-						AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
+					tab := ui.Row(c.Key("hdr-tab-"+id)).Height(WorkspaceTopBarHeight).MaxWidth(tabMaxW).Padding(0, 8, 0, 10).Gap(6).
+						AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(tabTitle).
 						BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder)
 					if isActive {
 						tab.Background(tc.Canvas)
@@ -314,24 +342,8 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 						if !isRunning {
 							ui.Box(c).Size(6, 6).Radius(3).Background(statusColor).Shrink(0)
 						}
-						tabTitle := sess.Title
-						if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorkerName) != "" {
-							tabTitle = strings.TrimSpace(sess.WorkerName)
-						}
-						var tabBot *agent.BotProfile
-						if a.Bots != nil {
-							if sess.BotID != "" {
-								tabBot = a.Bots.Get(sess.BotID)
-							}
-							if tabBot == nil {
-								tabBot = a.Bots.FindByHomeSessionID(sess.ID)
-							}
-						}
 						if tabBot != nil {
 							a.renderBotAvatar(c, tc, tabBot, 16, 4)
-							if sess.ID == tabBot.HomeSessionID || strings.HasSuffix(tabTitle, " · Home") {
-								tabTitle = tabBot.Name
-							}
 						} else if sess.AgentType == "internal" || strings.Contains(strings.ToLower(sess.AgentID), "internal") {
 							ui.Icon(c, icons.ProviderForgeADE).Width(12).Height(12).Shrink(0)
 						} else {
@@ -347,7 +359,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 							}
 							ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(branchCol).Shrink(0)
 						}
-						txt := ui.Text(c, tabTitle).FontSize(12).MaxWidth(175).MinWidth(0).SingleLine()
+						txt := ui.Text(c, tabTitle).FontSize(12).MaxWidth(titleMaxW).MinWidth(0).SingleLine()
 						if isActive {
 							txt.FontWeight(500).TextColor(tc.Text)
 						} else {

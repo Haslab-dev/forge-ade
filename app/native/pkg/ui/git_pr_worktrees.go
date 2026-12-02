@@ -352,7 +352,14 @@ func (a *AppUI) renderGitPRsSurface(c *ui.Context, tc theme.ThemeColors, gm *git
 	// FillHeight cross-size, or their Scroll grows to content height.
 	ui.Row(c).Grow(1).Children(func() {
 		// List column
-		listCol := ui.Column(c).Width(380).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(tc.Border)
+		availW := a.gitCenterPaneWidth(c)
+		prListW := availW * 0.36
+		if prListW < 220 {
+			prListW = 220
+		} else if prListW > 360 {
+			prListW = 360
+		}
+		listCol := ui.Column(c).Width(prListW).Shrink(0).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(tc.Border)
 		listCol.Children(func() {
 			scroll := ui.Scroll(c)
 			scroll.Children(func() {
