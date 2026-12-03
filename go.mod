@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/Haslab-dev/RakitKode v0.7.1-0.20261203065224-6a2ef9007bad
+	github.com/Haslab-dev/RakitKode v0.7.1-0.20261203104957-8b761052603a
 	github.com/coder/websocket v1.8.14
 	github.com/creack/pty v1.1.24
 	github.com/egoist/mygo v0.8.3
