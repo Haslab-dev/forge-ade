@@ -7,7 +7,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/quota"
 )
 
 // AgentBottomBarHeight is the slim Orca-inspired status & quota strip height.
@@ -250,6 +252,49 @@ func (a *AppUI) renderBottomQuotaStrip(c *ui.Context, tc theme.ThemeColors) {
 			if renderMeter("7d", "7d", weekly) {
 				renderedAny = true
 			}
+		}
+	}
+
+	// Also show Zhipu / Z.AI Coding Plan quota next to agy when available.
+	if a.Settings != nil {
+		for _, prof := range settings.CopyProfiles(a.Settings.GetProfiles()) {
+			if !quota.IsGLMProvider(prof.ID, prof.Name, prof.BaseURL) || strings.TrimSpace(prof.APIKey) == "" {
+				continue
+			}
+			var qRes *quota.GLMQuotaResult
+			if a.Settings.GLMQuotas != nil {
+				qRes = a.Settings.GLMQuotas[prof.ID]
+			}
+			if qRes == nil || !qRes.UpstreamOK || len(qRes.Limits) == 0 {
+				continue
+			}
+			for idx, lim := range qRes.Limits {
+				if lim.Type != "TOKENS_LIMIT" && lim.Type != "CREDIT_LIMIT" {
+					continue
+				}
+				shortLbl := ""
+				if lim.Unit == 3 {
+					shortLbl = "Z.AI 5h"
+				} else if lim.Unit == 6 {
+					shortLbl = "Z.AI 7d"
+				} else {
+					continue
+				}
+				remPct := 100.0 - lim.Percentage
+				if remPct < 0 {
+					remPct = 0
+				}
+				if remPct > 100 {
+					remPct = 100
+				}
+				m := map[string]interface{}{
+					"remainingPercent": remPct,
+				}
+				if renderMeter(fmt.Sprintf("zai-%s-%d", prof.ID, idx), shortLbl, m) {
+					renderedAny = true
+				}
+			}
+			break // Keep footer compact: show primary Z.AI / GLM account meters; full list in modal
 		}
 	}
 

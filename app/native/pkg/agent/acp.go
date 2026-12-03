@@ -789,6 +789,14 @@ func (mgr *ACPManager) RestartSession(sessionID string) (*acp.Session, error) {
 	return nil, fmt.Errorf("acp manager not initialized")
 }
 
+// CloseSession closes and removes an active ACP session so the next turn starts fresh.
+func (mgr *ACPManager) CloseSession(sessionID string) error {
+	if mgr.manager == nil || sessionID == "" {
+		return nil
+	}
+	return mgr.manager.CloseSession(sessionID)
+}
+
 // Prompt sends a user turn to an active ACP session.
 func (mgr *ACPManager) Prompt(sessionID, text string) error {
 	if mgr.manager != nil {

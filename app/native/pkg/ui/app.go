@@ -38,6 +38,7 @@ import (
 	"github.com/hasdev/forge-ade/core/agentsession"
 	"github.com/hasdev/forge-ade/core/forgemcp"
 	internalgit "github.com/hasdev/forge-ade/core/git"
+	"github.com/hasdev/forge-ade/core/quota"
 	"github.com/hasdev/forge-ade/core/lsp"
 	"github.com/hasdev/forge-ade/core/remotefs"
 	"github.com/hasdev/forge-ade/core/snapshots"
@@ -1634,6 +1635,7 @@ func (a *AppUI) openUsageModal() {
 // publish back through runOnUI so the shared map pointer is never written
 // concurrently with a render reading it.
 func (a *AppUI) refreshQuotaAsync() {
+	a.refreshAllGLMQuotasAsync()
 	if a.QuotaFetching || a.Engine == nil {
 		return
 	}
@@ -1650,6 +1652,21 @@ func (a *AppUI) refreshQuotaAsync() {
 			a.invalidateUI()
 		})
 	}()
+}
+
+// refreshAllGLMQuotasAsync refreshes live quota data for all configured Zhipu / Z.AI providers.
+func (a *AppUI) refreshAllGLMQuotasAsync() {
+	sm := a.Settings
+	if sm == nil {
+		return
+	}
+	for _, prof := range settings.CopyProfiles(sm.GetProfiles()) {
+		if quota.IsGLMProvider(prof.ID, prof.Name, prof.BaseURL) && strings.TrimSpace(prof.APIKey) != "" {
+			if sm.GLMQuotaRefreshingID != prof.ID {
+				a.refreshGLMQuotaAsync(prof)
+			}
+		}
+	}
 }
 
 // loadGitRemoteURL reads the origin remote URL for the Git Client badge asynchronously.

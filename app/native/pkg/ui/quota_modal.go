@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/settings"
+	"github.com/hasdev/forge-ade/core/quota"
 )
 
 // renderUsageQuotaModal renders the ForgeADE Usage & Quota Modal.
@@ -346,6 +347,15 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 					renderQuotaCard(g)
 				}
 
+				// Zhipu / Z.AI Coding Plan Quotas (if configured)
+				if a.Settings != nil {
+					for _, prof := range settings.CopyProfiles(a.Settings.GetProfiles()) {
+						if quota.IsGLMProvider(prof.ID, prof.Name, prof.BaseURL) {
+							a.renderGLMQuotaCard(c, tc, a.Settings, prof)
+						}
+					}
+				}
+
 				// Card 2: Session Context Window Gauge
 				usedTokens := 0
 				pctUsed := 0
@@ -378,6 +388,43 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 						ui.Text(c, fmt.Sprintf("%s budget", formatTokens(maxTokens))).FontSize(10).TextColor(tc.TextMuted)
 					})
 
+					// Context Window Budget Selector (Auto / 200k / 500k / 1M)
+					if as != nil {
+						override := as.ContextBudgetOverride()
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "Context Window:").FontSize(10.5).TextColor(tc.TextMuted)
+							for _, opt := range []struct {
+								val   int
+								label string
+							}{
+								{0, "Auto"},
+								{200_000, "200k"},
+								{500_000, "500k"},
+								{1_000_000, "1M"},
+							} {
+								active := override == opt.val
+								pill := ui.Row(c.Key(fmt.Sprintf("ctx-budget-%d", opt.val))).Height(20).Padding(0, 8).Radius(5).
+									AlignItems(ui.Center).Cursor(ui.CursorPointer)
+								if active {
+									pill.Background(tc.Accent.Alpha(0.16)).BorderWidth(1).BorderColor(tc.Accent)
+								} else {
+									pill.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
+								}
+								pill.Children(func() {
+									col := tc.TextMuted
+									if active {
+										col = tc.Accent
+									}
+									ui.Text(c, opt.label).FontSize(10).FontWeight(600).TextColor(col)
+								})
+								if pill.Clicked() {
+									as.SetContextBudgetTokens(opt.val)
+									a.invalidateUI()
+								}
+							}
+						})
+					}
+
 					// Progress bar
 					fillWidthPct := float32(pctUsed)
 					if fillWidthPct < 2 && usedTokens > 0 {
@@ -404,13 +451,17 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 					}
 					if compactBtn.Clicked() {
 						activeSess := as.ActiveSession()
-						if as != nil && activeSess != nil && len(activeSess.Messages) > 4 {
+						if as != nil && activeSess != nil && (len(activeSess.Messages) > 4 || activeSess.LastUsage != nil || activeSess.RemoteSessionID != "") {
 							msgCount := len(activeSess.Messages)
-							kept := 4 // first + last 3 survive
-							deleted := msgCount - kept
+							desc := "This resets the active agent context and clears the current token window so the next message starts compact."
+							if msgCount > 4 {
+								kept := 4 // first + last 3 survive
+								deleted := msgCount - kept
+								desc = fmt.Sprintf("This permanently deletes %d of %d message(s) and resets the backing agent session context. The compacted thread is saved to disk and cannot be restored.", deleted, msgCount)
+							}
 							a.confirmDialogLabeled(
 								"Compact Conversation Context?",
-								fmt.Sprintf("This permanently deletes %d of %d message(s) from the active conversation — only the first message and the last 3 remain. The compacted thread is saved to disk and cannot be restored.", deleted, msgCount),
+								desc,
 								"Compact & Delete", func() {
 									removed, err := as.CompactActiveSession()
 									if err != nil {

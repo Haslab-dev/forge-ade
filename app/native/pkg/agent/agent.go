@@ -316,21 +316,42 @@ func (as *AgentState) CompactActiveSession() (int, error) {
 		as.mu.Unlock()
 		return 0, fmt.Errorf("no active session")
 	}
-	if len(sess.Messages) <= 4 {
+	if len(sess.Messages) <= 4 && sess.LastUsage == nil && sess.RemoteSessionID == "" {
 		as.mu.Unlock()
 		return 0, fmt.Errorf("conversation is already within compact bounds")
 	}
-	removed := len(sess.Messages) - 4
-	compacted := make([]*ChatMessage, 0, 4)
-	compacted = append(compacted, sess.Messages[0])
-	compacted = append(compacted, sess.Messages[len(sess.Messages)-3:]...)
-	sess.Messages = compacted
+	removed := 0
+	if len(sess.Messages) > 4 {
+		removed = len(sess.Messages) - 4
+		compacted := make([]*ChatMessage, 0, 4)
+		compacted = append(compacted, sess.Messages[0])
+		compacted = append(compacted, sess.Messages[len(sess.Messages)-3:]...)
+		sess.Messages = compacted
+	}
 	sess.LastUsage = nil
+	isInternal := sess.AgentType == "internal"
+	oldRemoteID := sess.RemoteSessionID
+	sessID := sess.ID
+	if !isInternal {
+		sess.RemoteSessionID = ""
+		sess.PendingCompactionContext = buildCompactedContextSummary(sess.Messages)
+	}
 	if as.ActiveSessionID == sess.ID {
 		as.Messages = sess.Messages
 	}
 	sess.UpdatedAt = time.Now()
 	as.mu.Unlock()
+
+	if isInternal && oldRemoteID != "" && as.engine != nil && as.engine.AgentMgr != nil {
+		_, _ = as.engine.AgentMgr.CompactSession(oldRemoteID)
+	} else if !isInternal {
+		if as.ACPMgr != nil {
+			_ = as.ACPMgr.CloseSession(sessID)
+		}
+		if as.engine != nil && as.engine.ACPMgr != nil {
+			_ = as.engine.ACPMgr.CloseSession(sessID)
+		}
+	}
 
 	goSave("SaveSessionToDisk", func() { as.SaveSessionToDisk(sess) })
 	if as.Invalidate != nil {
@@ -339,40 +360,62 @@ func (as *AgentState) CompactActiveSession() (int, error) {
 	return removed, nil
 }
 
+func buildCompactedContextSummary(msgs []*ChatMessage) string {
+	if len(msgs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<compacted_context>\nThe previous conversation was compacted. Here is the retained context:\n")
+	for _, m := range msgs {
+		if m == nil || strings.TrimSpace(m.Text) == "" {
+			continue
+		}
+		txt := strings.TrimSpace(m.Text)
+		if len(txt) > 600 {
+			txt = txt[:600] + "..."
+		}
+		b.WriteString(fmt.Sprintf("- [%s]: %s\n", m.Role, txt))
+	}
+	b.WriteString("</compacted_context>")
+	return b.String()
+}
+
 // AgentSession represents a single task session in the ForgeADE agent workspace.
 type AgentSession struct {
-	ID                   string
-	Title                string
-	Status               string // "running", "idle", "completed"
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	Messages             []*ChatMessage
-	Tasks                *TaskManager
-	Model                string
-	Provider             string
-	AgentID              string
-	AgentType            string
-	PersonaID            string `json:"personaId,omitempty"`
-	appliedPersonaKey    string `json:"-"`
-	WorkspacePath        string
-	WorktreeBranch       string `json:"worktreeBranch,omitempty"` // isolated git worktree branch for workers
-	Pinned               bool
-	Archived             bool
-	Snoozed              bool            `json:"snoozed,omitempty"`
-	RemoteSessionID      string          `json:"remoteSessionId,omitempty"`      // agent conversation id
-	ParentSessionID      string          `json:"parentSessionId,omitempty"`      // coordinator session for hybrid workers
-	WorkerName           string          `json:"workerName,omitempty"`           // short label for hybrid worker rows
-	HandoffFromID        string          `json:"handoffFromId,omitempty"`        // source session when created via handoff
-	HandoffFromAgent     string          `json:"handoffFromAgent,omitempty"`     // source agent label for handoff banner
-	HandoffToIDs         []string        `json:"handoffToIds,omitempty"`         // downstream sessions handed off from this one
-	BotID                string          `json:"botId,omitempty"`                // owning Local Bot ID (if any)
-	LastCheckpointTurnID string          `json:"lastCheckpointTurnId,omitempty"` // pre-turn snapshot id
-	AvailableCommands    []string        `json:"availableCommands,omitempty"`
-	LastUsage            *UsageInfo      `json:"lastUsage,omitempty"`
-	Notes                []ThreadNote    `json:"notes,omitempty"`
-	SteerQueue           []string        `json:"-"`
-	turnStartFiles       map[string]bool // git snapshot at turn start
-	nextMsgID            int             // per-session monotonic message ID; /clear does NOT reset it (P2f)
+	ID                       string
+	Title                    string
+	Status                   string // "running", "idle", "completed"
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
+	Messages                 []*ChatMessage
+	Tasks                    *TaskManager
+	Model                    string
+	Provider                 string
+	AgentID                  string
+	AgentType                string
+	PersonaID                string `json:"personaId,omitempty"`
+	appliedPersonaKey        string `json:"-"`
+	WorkspacePath            string
+	WorktreeBranch           string `json:"worktreeBranch,omitempty"` // isolated git worktree branch for workers
+	Pinned                   bool
+	Archived                 bool
+	Snoozed                  bool            `json:"snoozed,omitempty"`
+	RemoteSessionID          string          `json:"remoteSessionId,omitempty"`      // agent conversation id
+	ParentSessionID          string          `json:"parentSessionId,omitempty"`      // coordinator session for hybrid workers
+	WorkerName               string          `json:"workerName,omitempty"`           // short label for hybrid worker rows
+	HandoffFromID            string          `json:"handoffFromId,omitempty"`        // source session when created via handoff
+	HandoffFromAgent         string          `json:"handoffFromAgent,omitempty"`     // source agent label for handoff banner
+	HandoffToIDs             []string        `json:"handoffToIds,omitempty"`         // downstream sessions handed off from this one
+	BotID                    string          `json:"botId,omitempty"`                // owning Local Bot ID (if any)
+	LastCheckpointTurnID     string          `json:"lastCheckpointTurnId,omitempty"` // pre-turn snapshot id
+	ContextBudgetTokens      int             `json:"contextBudgetTokens,omitempty"`  // user override for context window (0 = auto)
+	PendingCompactionContext string          `json:"pendingCompactionContext,omitempty"`
+	AvailableCommands        []string        `json:"availableCommands,omitempty"`
+	LastUsage                *UsageInfo      `json:"lastUsage,omitempty"`
+	Notes                    []ThreadNote    `json:"notes,omitempty"`
+	SteerQueue               []string        `json:"-"`
+	turnStartFiles           map[string]bool // git snapshot at turn start
+	nextMsgID                int             // per-session monotonic message ID; /clear does NOT reset it (P2f)
 
 	// PendingApprovals queues unanswered permission requests so a second
 	// agent:ask never hides the first one. The streaming message's
@@ -2254,6 +2297,7 @@ type diskSessionRaw struct {
 	HandoffToIDs         []string         `json:"handoffToIds"`
 	BotID                string           `json:"botId"`
 	LastCheckpointTurnID string           `json:"lastCheckpointTurnId"`
+	ContextBudgetTokens  int              `json:"contextBudgetTokens,omitempty"`
 	LastUsage            *UsageInfo       `json:"lastUsage"`
 	Messages             []diskMessageRaw `json:"messages"`
 	Tasks                []TaskItem       `json:"tasks"`
@@ -2537,6 +2581,7 @@ func (as *AgentState) LoadSessionsFromDisk(workspacePath string) {
 			HandoffToIDs:         append([]string(nil), diskSess.HandoffToIDs...),
 			BotID:                diskSess.BotID,
 			LastCheckpointTurnID: diskSess.LastCheckpointTurnID,
+			ContextBudgetTokens:  diskSess.ContextBudgetTokens,
 			LastUsage:            diskSess.LastUsage,
 			Messages:             msgs,
 			Tasks:                tm,
@@ -3711,20 +3756,41 @@ func (as *AgentState) TabCounts() (active, pinned, snoozed, archived int) {
 func (as *AgentState) ContextWindowTokens() int {
 	as.mu.Lock()
 	defer as.mu.Unlock()
+	return as.contextWindowLocked()
+}
+
+// ContextBudgetOverride returns the explicit user-configured context budget
+// for the active session (0 means auto-detect).
+func (as *AgentState) ContextBudgetOverride() int {
+	as.mu.Lock()
+	defer as.mu.Unlock()
 	for _, s := range as.Sessions {
-		if s.ID != as.ActiveSessionID {
-			continue
+		if s.ID == as.ActiveSessionID {
+			return s.ContextBudgetTokens
 		}
-		id := strings.ToLower(s.AgentID + " " + s.AgentType)
-		switch {
-		case strings.Contains(id, "agy") || strings.Contains(id, "antigravity"):
-			return 1_000_000
-		case strings.Contains(id, "codex"):
-			return 272_000
-		}
-		return 200_000
 	}
-	return 200_000
+	return 0
+}
+
+// SetContextBudgetTokens sets or clears (0 = auto) the context window budget
+// for the active session and persists it to disk.
+func (as *AgentState) SetContextBudgetTokens(tokens int) {
+	if tokens < 0 {
+		tokens = 0
+	}
+	as.mu.Lock()
+	var target *AgentSession
+	for _, s := range as.Sessions {
+		if s.ID == as.ActiveSessionID {
+			s.ContextBudgetTokens = tokens
+			target = s
+			break
+		}
+	}
+	as.mu.Unlock()
+	if target != nil {
+		as.SaveSessionToDisk(target)
+	}
 }
 
 func (as *AgentState) ContextUsage() (tokens int, pct int) {
@@ -3735,13 +3801,19 @@ func (as *AgentState) ContextUsage() (tokens int, pct int) {
 
 	// Prefer the usage report the agent streams (agent:usage / turn_end).
 	for _, s := range as.Sessions {
-		if s.ID == as.ActiveSessionID && s.LastUsage != nil && s.LastUsage.TotalTokens > 0 {
-			tokens = s.LastUsage.TotalTokens
-			pct = (tokens * 100) / maxContext
-			if pct == 0 {
-				pct = 1
+		if s.ID == as.ActiveSessionID && s.LastUsage != nil {
+			if s.LastUsage.StepInputTokens > 0 {
+				tokens = s.LastUsage.StepInputTokens
+			} else if s.LastUsage.TotalTokens > 0 {
+				tokens = s.LastUsage.TotalTokens
 			}
-			return
+			if tokens > 0 {
+				pct = (tokens * 100) / maxContext
+				if pct == 0 {
+					pct = 1
+				}
+				return
+			}
 		}
 	}
 
@@ -3771,9 +3843,21 @@ func (as *AgentState) contextWindowLocked() int {
 		if s.ID != as.ActiveSessionID {
 			continue
 		}
-		id := strings.ToLower(s.AgentID + " " + s.AgentType)
+		if s.ContextBudgetTokens > 0 {
+			return s.ContextBudgetTokens
+		}
+		id := strings.ToLower(s.AgentID + " " + s.AgentType + " " + s.Model)
 		switch {
-		case strings.Contains(id, "agy") || strings.Contains(id, "antigravity"):
+		case strings.Contains(id, "agy") ||
+			strings.Contains(id, "antigravity") ||
+			strings.Contains(id, "gemini") ||
+			strings.Contains(id, "inadigital") ||
+			strings.Contains(id, "flash") ||
+			strings.Contains(id, "glm-5") ||
+			strings.Contains(id, "gpt-6") ||
+			strings.Contains(id, "gpt-5-6") ||
+			strings.Contains(id, "deepseek-v4") ||
+			strings.Contains(id, "1m"):
 			return 1_000_000
 		case strings.Contains(id, "codex"):
 			return 272_000
@@ -4373,6 +4457,8 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			agentID := targetSess.AgentID
 			model := targetSess.Model
 			remoteID := targetSess.RemoteSessionID
+			pendingCompact := targetSess.PendingCompactionContext
+			targetSess.PendingCompactionContext = ""
 			as.mu.Unlock()
 
 			if as.engine != nil && as.engine.GitEngine != nil && runWs != "" {
@@ -4385,6 +4471,9 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			var acpSess *acp.Session
 			var effModel, effRemote string
 			execPrompt := prompt
+			if pendingCompact != "" {
+				execPrompt = pendingCompact + "\n\n" + execPrompt
+			}
 			if as.PromptContextDecorator != nil {
 				execPrompt = as.PromptContextDecorator(sessID, prompt)
 			}
