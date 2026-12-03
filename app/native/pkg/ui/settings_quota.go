@@ -17,6 +17,35 @@ import (
 // renderSettingsTabAntigravityQuota renders local Antigravity profile switching
 // and active-account quota checking via the official `agy` CLI.
 func (a *AppUI) renderSettingsTabAntigravityQuota(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
+	// Zhipu / Z.AI GLM Coding Plan Quota Monitor section (shown for any configured GLM/Z.AI provider)
+	allProfs := settings.CopyProfiles(sm.GetProfiles())
+	var glmProfs []int
+	for i, p := range allProfs {
+		if quota.IsGLMProvider(p.ID, p.Name, p.BaseURL) {
+			glmProfs = append(glmProfs, i)
+		}
+	}
+	if len(glmProfs) > 0 {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			settingsSectionHeader(c, tc, "Zhipu / Z.AI Coding Plan Quota",
+				"Live 5-hour rolling window, weekly token pool, and MCP/tool quota monitoring.")
+			refAllBtn := ui.Row(c.Key("glm-refresh-all")).Height(30).Radius(6).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+			refAllBtn.Children(func() {
+				ui.Icon(c, icons.TablerRefresh).Width(13).Height(13).TextColor(tc.Accent)
+				ui.Text(c, "Refresh GLM Quota").FontSize(12).FontWeight(500).TextColor(tc.Text).NoWrap()
+			})
+			if refAllBtn.Clicked() {
+				for _, idx := range glmProfs {
+					a.refreshGLMQuotaAsync(allProfs[idx])
+				}
+			}
+		})
+		for _, idx := range glmProfs {
+			a.renderGLMQuotaCard(c, tc, sm, allProfs[idx])
+		}
+	}
+
 	mgr := sm.AntigravityAccountMgr()
 	accounts := mgr.Accounts()
 

@@ -77,11 +77,17 @@ type TurnEndInfo struct {
 
 // UsageInfo carries the token usage of one turn (agent:usage / turn_end).
 type UsageInfo struct {
-	InputTokens  int
-	OutputTokens int
-	CachedTokens int
-	TotalTokens  int
-	CostUSD      float64
+	InputTokens      int
+	OutputTokens     int
+	CachedTokens     int
+	TotalTokens      int
+	StepInputTokens  int
+	StepOutputTokens int
+	StepCachedTokens int
+	StepTotalTokens  int
+	Model            string
+	Provider         string
+	CostUSD          float64
 }
 
 // ACPManager integrates ForgeADE's internal ACP JSON-RPC manager with the native UI.
@@ -900,8 +906,25 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 	}
 	num := func(data map[string]interface{}, keys ...string) int {
 		for _, k := range keys {
-			if v, ok := data[k].(float64); ok {
+			switch v := data[k].(type) {
+			case float64:
 				return int(v)
+			case float32:
+				return int(v)
+			case int:
+				return v
+			case int64:
+				return int(v)
+			case int32:
+				return int(v)
+			case uint:
+				return int(v)
+			case uint64:
+				return int(v)
+			case json.Number:
+				if iv, err := v.Int64(); err == nil {
+					return int(iv)
+				}
 			}
 		}
 		return 0
@@ -1168,17 +1191,28 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 		}
 	})
 
-	// Usage: {usage: {inputTokens, outputTokens, ...}}
+	// Usage: {usage: {inputTokens, outputTokens, ...}, step_usage?: {...}, model?, provider?}
 	mgr.bus.Subscribe("agent:usage", func(e events.Event) {
 		if e.Data == nil {
 			return
 		}
 		sessionID := sessionKey(e.Data)
-		if u, ok := e.Data["usage"].(map[string]interface{}); ok && sessionID != "" {
-			mgr.postEvent(func() {
-				mgr.deliverUsage(sessionID, u, num, stringify)
-			})
+		if sessionID == "" {
+			return
 		}
+		u, hasUsage := e.Data["usage"].(map[string]interface{})
+		stepU, hasStep := e.Data["step_usage"].(map[string]interface{})
+		if !hasUsage && !hasStep {
+			return
+		}
+		if u == nil {
+			u = stepU
+		}
+		modelStr := str(e.Data, "model")
+		provStr := str(e.Data, "provider")
+		mgr.postEvent(func() {
+			mgr.deliverUsageWithStep(sessionID, u, stepU, modelStr, provStr, num, stringify)
+		})
 	})
 }
 
@@ -1189,17 +1223,32 @@ func boolOf(v interface{}) bool {
 
 // deliverUsage parses a usage map into UsageInfo and dispatches it.
 func (mgr *ACPManager) deliverUsage(sessionID string, u map[string]interface{}, num func(map[string]interface{}, ...string) int, stringify func(interface{}) string) {
+	mgr.deliverUsageWithStep(sessionID, u, nil, "", "", num, stringify)
+}
+
+func (mgr *ACPManager) deliverUsageWithStep(sessionID string, u, stepU map[string]interface{}, model, provider string, num func(map[string]interface{}, ...string) int, stringify func(interface{}) string) {
 	usage := UsageInfo{
 		InputTokens:  num(u, "inputTokens", "input_tokens", "prompt_tokens", "promptTokens"),
 		OutputTokens: num(u, "outputTokens", "output_tokens", "completion_tokens", "completionTokens"),
 		CachedTokens: num(u, "cachedTokens", "cached_read_input_tokens", "cache_read_input_tokens", "cached_input_tokens", "prompt_cache_hit_tokens", "cached_tokens"),
 		TotalTokens:  num(u, "totalTokens", "total_tokens"),
+		Model:        model,
+		Provider:     provider,
 	}
 	if cost := stringify(u["costUsd"]); cost != "" {
 		fmt.Sscanf(cost, "%f", &usage.CostUSD)
 	}
 	if usage.TotalTokens == 0 {
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+	}
+	if stepU != nil {
+		usage.StepInputTokens = num(stepU, "inputTokens", "input_tokens", "prompt_tokens", "promptTokens")
+		usage.StepOutputTokens = num(stepU, "outputTokens", "output_tokens", "completion_tokens", "completionTokens")
+		usage.StepCachedTokens = num(stepU, "cachedTokens", "cached_read_input_tokens", "cache_read_input_tokens", "cached_input_tokens", "prompt_cache_hit_tokens", "cached_tokens")
+		usage.StepTotalTokens = num(stepU, "totalTokens", "total_tokens")
+		if usage.StepTotalTokens == 0 {
+			usage.StepTotalTokens = usage.StepInputTokens + usage.StepOutputTokens
+		}
 	}
 	if mgr.OnUsage != nil {
 		mgr.OnUsage(sessionID, usage)

@@ -136,9 +136,7 @@ func (d *UIDriver) Dispatch(req AutomationRequest) AutomationResponse {
 			d.app.OpenSnapshotsModal()
 		case "notes":
 			d.app.OpenThreadNotesModal()
-		case "model_popover":
-			d.app.ShowModelPopover = true
-		case "model_palette":
+		case "model_popover", "model_palette":
 			d.app.ShowModelPalette = true
 		case "handoff":
 			d.app.OpenHandoffModal()

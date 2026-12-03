@@ -409,6 +409,8 @@ type AgentState struct {
 	ContextSnippets      []ContextSnippet
 	draftAttachedFiles   map[string][]string
 	draftContextSnippets map[string][]ContextSnippet
+	globalNotes          []ThreadNote
+	globalNotesLoaded    bool
 	StashedPrompts       []string
 
 	// Prompt history (up/down at the composer), persisted like forge-ade's
@@ -3865,8 +3867,9 @@ func (as *AgentState) SubmitMessage() {
 			break
 		}
 	}
-	if activeSess != nil && len(activeSess.Notes) > 0 {
-		text = ExpandNoteMentions(text, activeSess.Notes)
+	as.loadGlobalNotesLocked()
+	if len(as.globalNotes) > 0 {
+		text = ExpandNoteMentions(text, as.globalNotes)
 	}
 	isActiveStreaming := activeSess != nil && (activeSess.Status == "running" || activeSess.Status == "streaming" || as.IsStreaming)
 	as.mu.Unlock()

@@ -428,9 +428,9 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 	}
 
 	a.modal(c, &a.ShowModelPalette, func() {
-		// 580px popup card matching ForgeADE ModelProviderPaletteModal metrics
+		// 580px unified popup card (solid Surface background, zero bleed-through)
 		ui.Column(c).Width(580).Height(480).Radius(16).
-			Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
 			Shadow(0, 24, 64, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
 
 			// 1. Search Bar Header

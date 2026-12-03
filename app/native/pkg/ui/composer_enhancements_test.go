@@ -37,6 +37,59 @@ func TestThreadNotesAndMentionExpansion(t *testing.T) {
 	}
 }
 
+func TestKeepNotesPinColorUpdateAndModal(t *testing.T) {
+	tmp := t.TempDir()
+	eng := engine.NewEngine(tmp)
+	defer eng.Close()
+	app := NewAppUI(eng, tmp)
+	defer app.Close()
+
+	n1, ok1 := app.Agent.AddSessionNoteWithOptions("Regular Note", "Body 1", "", false)
+	n2, ok2 := app.Agent.AddSessionNoteWithOptions("Pinned Note", "Body 2", "warning", true)
+	if !ok1 || !ok2 {
+		t.Fatalf("expected both notes to be added")
+	}
+	notes := app.Agent.SessionNotes()
+	if len(notes) != 2 || notes[0].ID != n2.ID {
+		t.Fatalf("expected pinned note %s first, got %+v", n2.ID, notes)
+	}
+
+	if !app.Agent.UpdateSessionNote(n1.ID, "Updated Regular", "Updated body", "info", true) {
+		t.Fatalf("expected UpdateSessionNote to succeed")
+	}
+	if !app.Agent.SetSessionNoteColor(n2.ID, "success") {
+		t.Fatalf("expected SetSessionNoteColor to succeed")
+	}
+	if !app.Agent.TogglePinSessionNote(n2.ID) {
+		t.Fatalf("expected TogglePinSessionNote to succeed")
+	}
+	notes = app.Agent.SessionNotes()
+	if notes[0].ID != n1.ID || !notes[0].Pinned || notes[0].Color != "info" {
+		t.Fatalf("expected n1 pinned with info color first, got %+v", notes[0])
+	}
+
+	app.OpenThreadNotesModal()
+	tw := ui.NewTesterWith(func(c *ui.Context) {
+		app.renderThreadNotesModal(c)
+	}, 1000, 720, ui.TesterOptions{Dark: true})
+	tw.Frame()
+	if err := tw.Click("Take a note..."); err != nil {
+		t.Fatalf("expected Take a note... pill clickable: %v", err)
+	}
+	if !app.NoteComposerOpen {
+		t.Fatalf("expected clicking Take a note... to open composer")
+	}
+
+	app.openExpandedNote(notes[0])
+	tw.Frame()
+	if err := tw.Click("Back"); err != nil {
+		t.Fatalf("expected Back button in expanded note view: %v", err)
+	}
+	if app.NoteExpandedID != "" {
+		t.Fatalf("expected Back button to close expanded note view")
+	}
+}
+
 func TestArmedAgentSwitchAndUIDriver(t *testing.T) {
 	tmp := t.TempDir()
 	eng := engine.NewEngine(tmp)

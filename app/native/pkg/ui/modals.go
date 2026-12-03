@@ -69,9 +69,6 @@ func (a *AppUI) renderModals(c *ui.Context) {
 	if a.ShowModelPalette {
 		a.renderModelProviderPaletteModal(c)
 	}
-	if a.ShowModelPopover {
-		a.renderModelPopover(c)
-	}
 	if a.ShowSnapshotsModal {
 		a.renderSnapshotsModal(c)
 	}

@@ -374,3 +374,53 @@ func TestSubmitFromNewTaskStartsParallelSessionWhileBackgroundRuns(t *testing.T)
 	// Give the goroutine (which exits immediately because ACP manager is nil) a moment to settle cleanly.
 	time.Sleep(30 * time.Millisecond)
 }
+
+func TestInternalAgentUsageIntParsing(t *testing.T) {
+	tempDir := t.TempDir()
+	eng := engine.NewEngine(tempDir)
+	acpMgr := NewACPManager(eng, func() {})
+	bus := eng.Bus
+
+	got := make(chan UsageInfo, 1)
+	acpMgr.OnUsage = func(sessionID string, u UsageInfo) {
+		got <- u
+	}
+
+	// Publish event with Go int values (as RakitKode's internal agent does).
+	bus.Publish(events.Event{
+		Type: "agent:usage",
+		Data: map[string]interface{}{
+			"session_id": "sess-internal-1",
+			"model":      "deepseek-chat",
+			"provider":   "deepseek",
+			"usage": map[string]interface{}{
+				"prompt_tokens":     1500,
+				"completion_tokens": 350,
+				"cached_tokens":     800,
+				"total_tokens":      1850,
+				"costUsd":           "0.0025",
+			},
+			"step_usage": map[string]interface{}{
+				"prompt_tokens":     500,
+				"completion_tokens": 120,
+				"cached_tokens":     200,
+				"total_tokens":      620,
+			},
+		},
+	})
+
+	select {
+	case u := <-got:
+		if u.InputTokens != 1500 || u.OutputTokens != 350 || u.CachedTokens != 800 || u.TotalTokens != 1850 {
+			t.Fatalf("expected cumulative int tokens parsed, got %+v", u)
+		}
+		if u.StepInputTokens != 500 || u.StepOutputTokens != 120 || u.StepCachedTokens != 200 || u.StepTotalTokens != 620 {
+			t.Fatalf("expected step int tokens parsed, got %+v", u)
+		}
+		if u.Model != "deepseek-chat" || u.Provider != "deepseek" {
+			t.Fatalf("expected model/provider preserved, got %q / %q", u.Model, u.Provider)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for OnUsage callback")
+	}
+}

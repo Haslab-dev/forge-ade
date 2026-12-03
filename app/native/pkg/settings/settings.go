@@ -95,15 +95,20 @@ type SettingsManager struct {
 	DefaultShell string
 
 	// Integration form state (MCP / Memory / Automations sections).
-	MCPFormOpen  bool
-	MCPName      string
-	MCPCommand   string
-	MCPType      string
-	MemoryNew    string
-	AutoFormOpen bool
-	AutoName     string
-	AutoCron     string
-	AutoPrompt   string
+	MCPFormOpen    bool
+	MCPEditingName string
+	MCPName        string
+	MCPCommand     string
+	MCPArgs        string
+	MCPURL         string
+	MCPEnv         string
+	MCPEnabled     bool
+	MCPType        string
+	MemoryNew      string
+	AutoFormOpen   bool
+	AutoName       string
+	AutoCron       string
+	AutoPrompt     string
 
 	// Skills form state
 	SkillFormOpen    bool
@@ -183,6 +188,9 @@ type SettingsManager struct {
 
 	// Custom provider profiles state
 	SelectedProviderID      string
+	ProviderViewMode        string // "" (directory), "detail", "add"
+	ProviderSearchQuery     string
+	ProviderFilterMode      string // "all", "connected", "presets"
 	EditingProfileID        string
 	EditProfileName         string
 	EditBaseURL             string
@@ -197,6 +205,13 @@ type SettingsManager struct {
 	NewModelName            string
 	ModelSearchQuery        string
 	IsFetchingModels        bool
+	IsTestingProvider       bool
+	ProviderTestStatus      string // "", "ok", "error"
+	ProviderTestMessage     string
+
+	// GLM / Z.AI Coding Plan Quota Tracker state
+	GLMQuotas            map[string]*quota.GLMQuotaResult
+	GLMQuotaRefreshingID string
 
 	// Antigravity Quota Tracker state
 	accountMgr           *quota.AntigravityAccountManager

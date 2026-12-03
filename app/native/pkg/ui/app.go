@@ -516,6 +516,16 @@ type AppUI struct {
 	ShowThreadNotesModal     bool
 	NoteDraftTitle           string
 	NoteDraftBody            string
+	NoteDraftColor           string
+	NoteDraftPinned          bool
+	NoteSearchQuery          string
+	NoteComposerOpen         bool
+	NoteExpandedID           string
+	NoteEditTitle            string
+	NoteEditBody             string
+	NoteEditColor            string
+	NoteEditPinned           bool
+	NoteCopiedID             string
 	ShowCustomCommandsModal  bool
 	CustomCmdDraftName       string
 	CustomCmdDraftDesc       string
@@ -1129,14 +1139,22 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		appUI.Agent.HandleUsage(nativeID, u)
 		if appUI.UsageMgr != nil {
 			title := ""
-			model := ""
-			prov := ""
+			model := u.Model
+			prov := u.Provider
 			if sess := appUI.Agent.FindSession(nativeID); sess != nil {
 				title = sess.Title
-				model = sess.Model
-				prov = sess.Provider
+				if strings.TrimSpace(sess.Model) != "" {
+					model = sess.Model
+				}
+				if strings.TrimSpace(sess.Provider) != "" {
+					prov = sess.Provider
+				}
 			}
-			appUI.UsageMgr.RecordTurn(nativeID, title, model, prov, u.InputTokens, u.OutputTokens, u.CachedTokens, u.TotalTokens, u.CostUSD)
+			inTok, outTok, cacheTok, totTok := u.InputTokens, u.OutputTokens, u.CachedTokens, u.TotalTokens
+			if u.StepInputTokens > 0 || u.StepOutputTokens > 0 || u.StepTotalTokens > 0 {
+				inTok, outTok, cacheTok, totTok = u.StepInputTokens, u.StepOutputTokens, u.StepCachedTokens, u.StepTotalTokens
+			}
+			appUI.UsageMgr.RecordTurn(nativeID, title, model, prov, inTok, outTok, cacheTok, totTok, u.CostUSD)
 		}
 	}
 	appUI.ACPMgr.OnCommands = func(sessionID string, commands []string) {
@@ -1546,7 +1564,7 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 		{ID: "snapshots", Label: "Workspace Snapshots", Detail: "Create, list, or restore workspace checkpoints", Run: func() {
 			a.OpenSnapshotsModal()
 		}},
-		{ID: "thread-notes", Label: "Thread Notes", Detail: "Manage persistent notes for this thread (@note)", Run: func() {
+		{ID: "thread-notes", Label: "Notes", Detail: "Manage global notes (@note)", Run: func() {
 			a.OpenThreadNotesModal()
 		}},
 		{ID: "custom-commands", Label: "Custom Slash Commands Editor", Detail: "Create or edit reusable prompt templates", Run: func() {

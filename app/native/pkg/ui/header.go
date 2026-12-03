@@ -513,7 +513,7 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		if m.Item("Workspace Snapshots…").Chosen() {
 			a.OpenSnapshotsModal()
 		}
-		if m.Item("Thread Notes…").Chosen() {
+		if m.Item("Notes…").Chosen() {
 			a.OpenThreadNotesModal()
 		}
 		if m.Item("Remote Access…").Chosen() {

@@ -3216,7 +3216,6 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			Radius(12).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorText)
 		restBar.Children(func() {
 			ui.Text(c, "Ask anything, @ files or @note, or / commands...").FontSize(13).TextColor(tc.TextMuted).Grow(1).SingleLine()
-			a.renderComposerAgentChip(c, tc, as, true)
 			ui.Row(c).Size(26, 26).Radius(999).AlignItems(ui.Center).Justify(ui.Center).
 				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
 				ui.Icon(c, icons.TablerArrowUp).Width(13).Height(13).TextColor(tc.IconMuted)
@@ -3683,35 +3682,69 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				a.openUsageModal()
 			}
 
-			// Compare Mode Chip (when enabled) + Agent Switch Chip (in-chat armed hand-off)
+			// Compare Mode Chip (when enabled)
 			a.renderCompareChip(c, tc, as)
-			a.renderComposerAgentChip(c, tc, as, isSlim)
 
-			// Model + Effort Selector Button (Triggers anchored ModelPopover)
+			// Unified Harness + Model + Effort Pill (Left-click: Model & Harness Palette; Right-click: Quick Switch / Handoff)
+			_, agentLabel, agentIcon := a.activeAgentLabelAndIcon()
+			armed := a.currentArmedSwitch()
 			disp := shortModelLabel(as.ActiveModel)
 			if isSlim {
-				if runes := []rune(disp); len(runes) > 15 {
-					disp = string(runes[:14]) + "…"
+				if runes := []rune(disp); len(runes) > 16 {
+					disp = string(runes[:15]) + "…"
 				}
 			}
-			modelBtn := ui.Row(c.Key("composer-model")).Height(26).MaxWidth(175).Radius(6).Padding(0, 7).Gap(5).
+			modelBtn := ui.Row(c.Key("composer-model")).Height(26).MaxWidth(260).Radius(6).Padding(0, 8).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1)
-			modelBtn.Tooltip(fmt.Sprintf("Model: %s", as.ActiveModel))
+			modelBtn.Tooltip(fmt.Sprintf("%s · %s (Click: Models & Harnesses · Right-click: Switch/Handoff)", agentLabel, as.ActiveModel))
+			if armed != nil {
+				modelBtn.Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.45))
+			}
 			modelBtn.Children(func() {
-				icons.RenderProviderIcon(c, as.ActiveModel, 12)
-				ui.Text(c, disp).FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine().MinWidth(0)
-				if !isSlim && as.ReasoningEffort != agent.EffortOff && !modelEncodesEffort(as.ActiveAgentID, as.ActiveModel) {
+				icons.RenderProviderIcon(c, agentIcon, 12)
+				if armed != nil {
+					ui.Text(c, agentLabel).FontSize(11.5).FontWeight(600).TextColor(tc.Accent).SingleLine().MinWidth(0)
+				} else {
+					ui.Text(c, disp).FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine().MinWidth(0)
+				}
+				if !isSlim && armed == nil && as.ReasoningEffort != agent.EffortOff && !modelEncodesEffort(as.ActiveAgentID, as.ActiveModel) {
 					ui.Text(c, as.ReasoningEffortLabel()).FontSize(11).FontWeight(400).TextColor(tc.TextMuted).Shrink(0)
 				}
 				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.IconMuted).Shrink(0)
 			})
-			if modelBtn.Hovered() {
+			if modelBtn.Hovered() && armed == nil {
 				modelBtn.Background(tc.Text.Alpha(0.06))
 			}
 			if modelBtn.Clicked() {
-				a.ShowModelPopover = !a.ShowModelPopover
+				a.ShowModelPalette = true
 				a.ModelSearchQuery = ""
 			}
+			modelBtn.ContextMenu(func(m *ui.Menu) {
+				curID, _, _ := a.activeAgentLabelAndIcon()
+				if m.Item(menuChecked(curID == "agent-internal" && armed == nil, "ForgeADE Internal")).Chosen() {
+					a.handleAgentSwitchPick("agent-internal", "ForgeADE", "forge-ade", "", as)
+				}
+				if a.ACPMgr != nil {
+					for _, ag := range a.ACPMgr.Agents {
+						if ag.ID == "agent-internal" {
+							continue
+						}
+						agCopy := ag
+						if m.Item(menuChecked(agCopy.ID == curID && armed == nil, agCopy.Name)).Chosen() {
+							a.handleAgentSwitchPick(agCopy.ID, agCopy.Name, agCopy.Type, agCopy.Model, as)
+						}
+					}
+				}
+				m.Separator()
+				if armed != nil {
+					if m.Item("Cancel Armed Switch").Chosen() {
+						a.clearArmedAgentSwitch()
+					}
+				}
+				if m.Item("Full Persona Handoff...").Chosen() {
+					a.OpenHandoffModal()
+				}
+			})
 
 			// Send / Steer / Queue / Stop controls
 			if as.StreamingSnapshot() {
@@ -5216,21 +5249,13 @@ func (a *AppUI) chatColumnWidth(c *ui.Context) float32 {
 	return w
 }
 
-// messagePlainText flattens a message for the clipboard: text + thinking
-// label + per-tool lines, as forge-ade's copy-message action does.
+// messagePlainText returns the assistant's response text for clipboard copy
+// without appending tool calls or terminal outputs.
 func messagePlainText(m *agent.ChatMessage) string {
-	var b strings.Builder
-	b.WriteString(m.Text)
-	for _, t := range m.Tools {
-		b.WriteString("\n[" + t.ToolName + "]")
-		if cmd := strings.TrimSpace(t.Command); cmd != "" {
-			b.WriteString(" " + strings.ReplaceAll(cmd, "\n", " ⏎ "))
-		}
-		if out := strings.TrimSpace(t.Output); out != "" {
-			b.WriteString("\n" + out)
-		}
+	if m == nil {
+		return ""
 	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(m.Text)
 }
 
 func (a *AppUI) openAttachDialog(as *agent.AgentState, title string, filters []mygo.FileFilter) {

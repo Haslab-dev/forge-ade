@@ -20,10 +20,29 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	nativeui "github.com/hasdev/forge-ade/app/native/pkg/ui"
 	"github.com/hasdev/forge-ade/core/forgemcp"
+	internalgit "github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/remote"
 )
 
+func initProcessEnv() {
+	enriched := internalgit.EnrichedPath()
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		var extra []string
+		if matches, _ := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin")); len(matches) > 0 {
+			extra = append(extra, matches...)
+		}
+		extra = append(extra, filepath.Join(home, ".volta", "bin"), filepath.Join(home, ".deno", "bin"))
+		for _, p := range extra {
+			if p != "" && !strings.Contains(enriched, p) {
+				enriched = p + string(os.PathListSeparator) + enriched
+			}
+		}
+	}
+	_ = os.Setenv("PATH", enriched)
+}
+
 func main() {
+	initProcessEnv()
 	if len(os.Args) > 1 && (os.Args[1] == "--mcp" || os.Args[1] == "mcp") {
 		forgemcp.RunCLI()
 		return

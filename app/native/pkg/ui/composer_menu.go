@@ -375,7 +375,7 @@ func (a *AppUI) applyComposerSuggestion(item composerSuggestion) {
 		}
 		return
 	case "/model":
-		a.ShowModelPopover = true
+		a.ShowModelPalette = true
 		a.ModelSearchQuery = ""
 		a.Agent.InputText = ""
 		return
