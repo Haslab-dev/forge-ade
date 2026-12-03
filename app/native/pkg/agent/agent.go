@@ -294,6 +294,16 @@ func findToolByID(msg *ChatMessage, id string) *ToolExecution {
 	return nil
 }
 
+// isCancelError reports whether a turn error is just the result of the
+// user stopping the turn (Esc) — context cancellation — rather than a
+// real failure. These should end the turn quietly.
+func isCancelError(err string) bool {
+	low := strings.ToLower(strings.TrimSpace(err))
+	return strings.Contains(low, "context canceled") ||
+		strings.Contains(low, "context cancelled") ||
+		low == "canceled" || low == "cancelled"
+}
+
 // setAssistantTextLocked replaces a message's text wholesale (error
 // suffixes, stop markers) and rebuilds its timeline to match.
 func setAssistantTextLocked(msg *ChatMessage, text string) {
@@ -1429,6 +1439,10 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 
 		// Status vocabulary of the original app.
 		switch {
+		case info.Error != "" && isCancelError(info.Error):
+			// User-initiated stop (Esc): keep the partial response already
+			// streamed and end quietly — no error bubble.
+			s.Status = "idle"
 		case info.Error != "":
 			s.Status = "error"
 			if strings.TrimSpace(msg.Text) == "" {
@@ -1440,10 +1454,8 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 		case info.Status == "completed":
 			s.Status = "completed"
 		case info.Status == "stopped":
+			// Quiet stop: keep whatever was already streamed, no marker.
 			s.Status = "idle"
-			if strings.TrimSpace(msg.Text) == "" {
-				setAssistantTextLocked(msg, "*(stopped by user)*")
-			}
 		default:
 			s.Status = "idle"
 		}
