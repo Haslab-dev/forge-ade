@@ -203,10 +203,12 @@ func (e *Engine) SyncMCP(ctx context.Context) error {
 	if e.MCPMgr == nil || e.ToolReg == nil {
 		return nil
 	}
+	// IMPORTANT: RakitKode's mcp.Manager passes ctx to exec.CommandContext for
+	// stdio subprocesses, so ctx controls the lifetime of every MCP server!
+	// Never pass a short-lived WithTimeout + defer cancel() context here, or
+	// every stdio MCP server will be SIGKILLed as soon as SyncMCP returns.
 	if ctx == nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
+		ctx = context.Background()
 	}
 	// Reload mcp_servers.json from disk so external edits or CLI updates take
 	// effect immediately on Refresh All / Reconnect without restarting.
