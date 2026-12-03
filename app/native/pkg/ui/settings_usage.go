@@ -298,17 +298,17 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 
 // renderUsageKpiCard renders a single metric summary card.
 func renderUsageKpiCard(c *ui.Context, tc theme.ThemeColors, title, value, subtitle string, icon *ui.SVG, valColor ui.Color) {
-	ui.Column(c).Grow(1).Padding(14, 16).Radius(12).Background(tc.Surface).
-		BorderWidth(1).BorderColor(tc.Border).Gap(4).Children(func() {
+	ui.Column(c).Grow(1).Padding(18, 20).Radius(12).Background(tc.Surface).
+		BorderWidth(1).BorderColor(tc.Border).Gap(6).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, strings.ToUpper(title)).FontSize(10).FontWeight(700).LetterSpacing(0.5).
+			ui.Text(c, strings.ToUpper(title)).FontSize(11).FontWeight(700).LetterSpacing(0.4).
 				TextColor(tc.TextMuted)
 			if icon != nil {
-				ui.Icon(c, icon).Width(14).Height(14).TextColor(tc.IconMuted)
+				ui.Icon(c, icon).Width(16).Height(16).TextColor(tc.IconMuted)
 			}
 		})
-		ui.Text(c, value).FontSize(20).FontWeight(700).TextColor(valColor)
-		ui.Text(c, subtitle).FontSize(11).TextColor(tc.TextMuted)
+		ui.Text(c, value).FontSize(28).FontWeight(700).TextColor(valColor)
+		ui.Text(c, subtitle).FontSize(12).TextColor(tc.TextMuted)
 	})
 }
 
@@ -332,17 +332,16 @@ func renderUsageByModelTable(c *ui.Context, tc theme.ThemeColors, summary usage.
 			}
 
 			// Table Header
-			ui.Row(c).Height(28).Padding(0, 10).AlignItems(ui.Center).Background(tc.Canvas).
+			ui.Row(c).Height(34).Padding(0, 12).AlignItems(ui.Center).Background(tc.Canvas).
 				Radius(4).Children(func() {
-				ui.Text(c, "MODEL").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Grow(2)
-				ui.Text(c, "PROVIDER").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(150)
-				ui.Text(c, "INPUT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "OUTPUT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "TPS").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(80)
-				ui.Text(c, "CACHE READ").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "CACHE HIT %").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "TOTAL").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "SHARE %").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(80)
+				ui.Text(c, "MODEL").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Grow(2)
+				ui.Text(c, "PROVIDER").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(120)
+				ui.Text(c, "INPUT").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(90).TextAlign(ui.End)
+				ui.Text(c, "OUTPUT").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(90).TextAlign(ui.End)
+				ui.Text(c, "TPS").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(80).TextAlign(ui.End)
+				ui.Text(c, "CACHE").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(110).TextAlign(ui.End)
+				ui.Text(c, "TOTAL").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(100).TextAlign(ui.End)
+				ui.Text(c, "SHARE").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(70).TextAlign(ui.End)
 			})
 
 			// Table Rows
@@ -353,63 +352,61 @@ func renderUsageByModelTable(c *ui.Context, tc theme.ThemeColors, summary usage.
 					bg = tc.SurfaceRaised.Alpha(0.4)
 				}
 
-				row := ui.Row(c.Key("model-row-"+thisMu.Model)).Height(34).Padding(0, 10).
+				row := ui.Row(c.Key("model-row-"+thisMu.Model)).Height(44).Padding(0, 12).
 					AlignItems(ui.Center).Background(bg).Radius(4)
 				row.Children(func() {
-					// Model Name
-					ui.Row(c).Grow(2).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icons.TablerBot).Width(13).Height(13).TextColor(tc.Accent)
-						ui.Text(c, thisMu.Model).FontSize(12).FontWeight(600).TextColor(tc.Text)
+					// Model Name (bold, primary identity of the row)
+					ui.Row(c).Grow(2).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, icons.TablerBot).Width(15).Height(15).TextColor(tc.Accent)
+						ui.Text(c, thisMu.Model).FontSize(14).FontWeight(600).TextColor(tc.Text)
 					})
 
 					// Provider Badge
-					ui.Row(c).Width(150).Children(func() {
-						ui.Row(c).Padding(2, 6).Radius(4).Background(tc.Border).Children(func() {
-							ui.Text(c, thisMu.Provider).FontSize(11).TextColor(tc.Text)
+					ui.Row(c).Width(120).Children(func() {
+						ui.Row(c).Padding(2, 7).Radius(4).Background(tc.Border).Children(func() {
+							ui.Text(c, thisMu.Provider).FontSize(12).TextColor(tc.TextMuted)
 						})
 					})
 
 					// Input Tokens
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatExactTokens(thisMu.InputTokens)).FontSize(12).TextColor(tc.Text)
+					ui.Row(c).Width(90).Justify(ui.End).Children(func() {
+						ui.Text(c, formatExactTokens(thisMu.InputTokens)).FontSize(13).TextColor(tc.Text)
 					})
 
 					// Output Tokens
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatExactTokens(thisMu.OutputTokens)).FontSize(12).TextColor(tc.Accent)
+					ui.Row(c).Width(90).Justify(ui.End).Children(func() {
+						ui.Text(c, formatExactTokens(thisMu.OutputTokens)).FontSize(13).FontWeight(600).TextColor(tc.Accent)
 					})
 
 					// Output TPS
-					ui.Row(c).Width(80).Children(func() {
-						ui.Text(c, formatTPS(thisMu.TPS)).FontSize(12).TextColor(tc.Text)
-					})
-
-					// Cache Read Tokens
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatExactTokens(thisMu.CachedTokens)).FontSize(12).TextColor(tc.TextMuted)
-					})
-
-					// Cache Hit %
-					ui.Row(c).Width(100).Children(func() {
-						rateStr := fmt.Sprintf("%.1f%%", thisMu.CacheHitRate)
-						rateColor := tc.TextMuted
-						if thisMu.CacheHitRate >= 50.0 {
-							rateColor = tc.Success
-						} else if thisMu.CacheHitRate > 0.0 {
-							rateColor = tc.Accent
+					ui.Row(c).Width(80).Justify(ui.End).Children(func() {
+						tpsColor := tc.Text
+						if thisMu.TPS <= 0 {
+							tpsColor = tc.TextMuted
 						}
-						ui.Text(c, rateStr).FontSize(12).FontWeight(600).TextColor(rateColor)
+						ui.Text(c, formatTPS(thisMu.TPS)).FontSize(13).FontWeight(600).TextColor(tpsColor)
+					})
+
+					// Cache read + hit rate in one cell: "12.3k · 68%"
+					ui.Row(c).Width(110).Justify(ui.End).Gap(4).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, formatTokensCompact(thisMu.CachedTokens)).FontSize(12).TextColor(tc.TextMuted)
+						if thisMu.CacheHitRate > 0 {
+							rateColor := tc.TextMuted
+							if thisMu.CacheHitRate >= 50.0 {
+								rateColor = tc.Success
+							}
+							ui.Text(c, fmt.Sprintf("· %.0f%%", thisMu.CacheHitRate)).FontSize(12).FontWeight(600).TextColor(rateColor)
+						}
 					})
 
 					// Total Tokens
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatExactTokens(thisMu.TotalTokens)).FontSize(12).FontWeight(700).TextColor(tc.Text)
+					ui.Row(c).Width(100).Justify(ui.End).Children(func() {
+						ui.Text(c, formatExactTokens(thisMu.TotalTokens)).FontSize(13).FontWeight(700).TextColor(tc.Text)
 					})
 
 					// Share %
-					ui.Row(c).Width(80).Gap(6).AlignItems(ui.Center).Children(func() {
-						shareStr := fmt.Sprintf("%.1f%%", thisMu.PercentShare)
-						ui.Text(c, shareStr).FontSize(11).TextColor(tc.TextMuted)
+					ui.Row(c).Width(70).Justify(ui.End).Children(func() {
+						ui.Text(c, fmt.Sprintf("%.1f%%", thisMu.PercentShare)).FontSize(12).TextColor(tc.TextMuted)
 					})
 				})
 			}
@@ -437,17 +434,16 @@ func renderUsageByProviderTable(c *ui.Context, tc theme.ThemeColors, summary usa
 			}
 
 			// Table Header
-			ui.Row(c).Height(28).Padding(0, 10).AlignItems(ui.Center).Background(tc.Canvas).
+			ui.Row(c).Height(34).Padding(0, 12).AlignItems(ui.Center).Background(tc.Canvas).
 				Radius(4).Children(func() {
-				ui.Text(c, "PROVIDER").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Grow(2)
-				ui.Text(c, "MODELS COUNT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(130)
-				ui.Text(c, "INPUT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "OUTPUT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "TPS").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(80)
-				ui.Text(c, "CACHE READ").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "CACHE HIT %").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "TOTAL").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
-				ui.Text(c, "SHARE %").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(80)
+				ui.Text(c, "PROVIDER").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Grow(2)
+				ui.Text(c, "MODELS").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(80).TextAlign(ui.End)
+				ui.Text(c, "INPUT").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(90).TextAlign(ui.End)
+				ui.Text(c, "OUTPUT").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(90).TextAlign(ui.End)
+				ui.Text(c, "TPS").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(80).TextAlign(ui.End)
+				ui.Text(c, "CACHE").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(110).TextAlign(ui.End)
+				ui.Text(c, "TOTAL").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(100).TextAlign(ui.End)
+				ui.Text(c, "SHARE").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(70).TextAlign(ui.End)
 			})
 
 			// Table Rows
@@ -458,48 +454,48 @@ func renderUsageByProviderTable(c *ui.Context, tc theme.ThemeColors, summary usa
 					bg = tc.SurfaceRaised.Alpha(0.4)
 				}
 
-				row := ui.Row(c.Key("prov-row-"+thisPu.Provider)).Height(34).Padding(0, 10).
+				row := ui.Row(c.Key("prov-row-"+thisPu.Provider)).Height(46).Padding(0, 14).
 					AlignItems(ui.Center).Background(bg).Radius(4)
 				row.Children(func() {
 					// Provider Name
-					ui.Row(c).Grow(2).Gap(6).AlignItems(ui.Center).Children(func() {
-						icons.RenderProviderIcon(c, thisPu.Provider, 15)
-						ui.Text(c, thisPu.Provider).FontSize(12).FontWeight(600).TextColor(tc.Text)
+					ui.Row(c).Grow(2).Gap(8).AlignItems(ui.Center).Children(func() {
+						icons.RenderProviderIcon(c, thisPu.Provider, 16)
+						ui.Text(c, thisPu.Provider).FontSize(14).FontWeight(600).TextColor(tc.Text)
 					})
 
 					// Models Count & badge
-					ui.Row(c).Width(130).Children(func() {
+					ui.Row(c).Width(150).Children(func() {
 						lbl := fmt.Sprintf("%d model", thisPu.ModelCount)
 						if thisPu.ModelCount != 1 {
 							lbl += "s"
 						}
-						ui.Row(c).Padding(2, 6).Radius(4).Background(tc.Border).Children(func() {
-							ui.Text(c, lbl).FontSize(11).TextColor(tc.Text)
+						ui.Row(c).Padding(3, 8).Radius(4).Background(tc.Border).Children(func() {
+							ui.Text(c, lbl).FontSize(13).TextColor(tc.Text)
 						})
 					})
 
 					// Input Tokens
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatExactTokens(thisPu.InputTokens)).FontSize(12).TextColor(tc.Text)
+					ui.Row(c).Width(120).Children(func() {
+						ui.Text(c, formatExactTokens(thisPu.InputTokens)).FontSize(14).TextColor(tc.Text)
 					})
 
 					// Output Tokens
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatExactTokens(thisPu.OutputTokens)).FontSize(12).TextColor(tc.Accent)
+					ui.Row(c).Width(120).Children(func() {
+						ui.Text(c, formatExactTokens(thisPu.OutputTokens)).FontSize(14).TextColor(tc.Accent)
 					})
 
 					// Output TPS
-					ui.Row(c).Width(80).Children(func() {
-						ui.Text(c, formatTPS(thisPu.TPS)).FontSize(12).TextColor(tc.Text)
+					ui.Row(c).Width(100).Children(func() {
+						ui.Text(c, formatTPS(thisPu.TPS)).FontSize(13).FontWeight(600).TextColor(tc.Text)
 					})
 
 					// Cache Read Tokens
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatExactTokens(thisPu.CachedTokens)).FontSize(12).TextColor(tc.TextMuted)
+					ui.Row(c).Width(120).Children(func() {
+						ui.Text(c, formatExactTokens(thisPu.CachedTokens)).FontSize(14).TextColor(tc.TextMuted)
 					})
 
 					// Cache Hit %
-					ui.Row(c).Width(100).Children(func() {
+					ui.Row(c).Width(120).Children(func() {
 						rateStr := fmt.Sprintf("%.1f%%", thisPu.CacheHitRate)
 						rateColor := tc.TextMuted
 						if thisPu.CacheHitRate >= 50.0 {
@@ -507,18 +503,18 @@ func renderUsageByProviderTable(c *ui.Context, tc theme.ThemeColors, summary usa
 						} else if thisPu.CacheHitRate > 0.0 {
 							rateColor = tc.Accent
 						}
-						ui.Text(c, rateStr).FontSize(12).FontWeight(600).TextColor(rateColor)
+						ui.Text(c, rateStr).FontSize(14).FontWeight(600).TextColor(rateColor)
 					})
 
 					// Total Tokens
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatExactTokens(thisPu.TotalTokens)).FontSize(12).FontWeight(700).TextColor(tc.Text)
+					ui.Row(c).Width(120).Children(func() {
+						ui.Text(c, formatExactTokens(thisPu.TotalTokens)).FontSize(14).FontWeight(700).TextColor(tc.Text)
 					})
 
 					// Share %
-					ui.Row(c).Width(80).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Width(100).Gap(8).AlignItems(ui.Center).Children(func() {
 						shareStr := fmt.Sprintf("%.1f%%", thisPu.PercentShare)
-						ui.Text(c, shareStr).FontSize(11).TextColor(tc.TextMuted)
+						ui.Text(c, shareStr).FontSize(13).TextColor(tc.TextMuted)
 					})
 				})
 			}

@@ -137,8 +137,12 @@ type AppUI struct {
 	UsageMgr                       *usage.UsageManager
 	// turnStarts records per-session turn start times so usage records can
 	// carry turn duration (for TPS stats).
-	turnStartMu                    sync.Mutex
-	turnStarts                     map[string]time.Time
+	turnStartMu sync.Mutex
+	turnStarts  map[string]time.Time
+	// lastUsageAt marks the previous usage event per session. The agent emits
+	// one usage event per reasoning step, so a step's duration is the delta
+	// between consecutive events, not a turn-wide average.
+	lastUsageAt                    map[string]time.Time
 	ACPMgr                         *agent.ACPManager
 	CLIMgr                         *agent.AgentCLIManager
 	Board                          *board.BoardManager
@@ -839,6 +843,38 @@ func (a *AppUI) trackTurnStart(nativeID string) {
 		a.turnStarts = make(map[string]time.Time)
 	}
 	a.turnStarts[nativeID] = time.Now()
+	// A new turn starts a new step timeline: drop the previous mark so the
+	// first step is measured from this turn start, not from the last step of
+	// the previous turn (which could be long ago and would fake a slow TPS).
+	delete(a.lastUsageAt, nativeID)
+}
+
+// consumeUsageStep returns how long the reasoning step that just finished took,
+// and advances the per-session step mark. The agent emits one usage event per
+// step, so TPS is output tokens over the interval between two events; the first
+// step of a turn measures from the recorded turn start.
+func (a *AppUI) consumeUsageStep(nativeID, internalID string) int64 {
+	a.turnStartMu.Lock()
+	defer a.turnStartMu.Unlock()
+	if a.lastUsageAt == nil {
+		a.lastUsageAt = make(map[string]time.Time)
+	}
+	key := nativeID
+	if key == "" {
+		key = internalID
+	}
+	if key == "" {
+		return 0
+	}
+	now := time.Now()
+	var durMs int64
+	if prev, ok := a.lastUsageAt[key]; ok {
+		durMs = int64(now.Sub(prev) / time.Millisecond)
+	} else if start, ok := a.turnStarts[key]; ok {
+		durMs = int64(now.Sub(start) / time.Millisecond)
+	}
+	a.lastUsageAt[key] = now
+	return durMs
 }
 
 // turnStartTime returns the tracked start time of a session's current turn.
@@ -1139,6 +1175,9 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	}
 	appUI.ACPMgr.OnTurnStart = func(sessionID, prompt string) {
 		nativeID := appUI.Agent.MapInternalSession(sessionID)
+		// Record under both ids: usage payloads are not guaranteed to carry
+		// the same identifier that turn_start used.
+		appUI.trackTurnStart(sessionID)
 		if nativeID != "" {
 			appUI.trackTurnStart(nativeID)
 		}
@@ -1182,10 +1221,11 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 			if u.StepInputTokens > 0 || u.StepOutputTokens > 0 || u.StepTotalTokens > 0 {
 				inTok, outTok, cacheTok, totTok = u.StepInputTokens, u.StepOutputTokens, u.StepCachedTokens, u.StepTotalTokens
 			}
-			var durMs int64
-			if start, ok := appUI.turnStartTime(nativeID); ok {
-				durMs = int64(time.Since(start) / time.Millisecond)
-			}
+			// One usage event is emitted per reasoning step, not per turn, so the
+			// duration must be the interval between consecutive step events.
+			// Measuring from the turn start made every entry inherit a growing
+			// turn-wide average, which is why TPS never read as expected.
+			durMs := appUI.consumeUsageStep(nativeID, sessionID)
 			appUI.UsageMgr.RecordTurn(nativeID, title, model, prov, inTok, outTok, cacheTok, totTok, u.CostUSD, durMs)
 		}
 	}
