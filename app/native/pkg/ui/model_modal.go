@@ -779,14 +779,23 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 				} else {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "Reasoning").FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
-						efforts := []struct {
+						// Dynamic: only the levels the active model supports.
+						// A model that cannot disable thinking shows no "Off"; one
+						// with xhigh/max/ultra exposes them.
+						supported := a.Agent.SupportedEfforts()
+						if len(supported) == 0 {
+							supported = []agent.ReasoningEffort{agent.EffortLow, agent.EffortMedium, agent.EffortHigh}
+						}
+						a.Agent.ClampReasoningEffort()
+						efforts := make([]struct {
 							ID    agent.ReasoningEffort
 							Label string
-						}{
-							{agent.EffortOff, "Off"},
-							{agent.EffortLow, "Low"},
-							{agent.EffortMedium, "Med"},
-							{agent.EffortHigh, "High"},
+						}, 0, len(supported))
+						for _, ef := range supported {
+							efforts = append(efforts, struct {
+								ID    agent.ReasoningEffort
+								Label string
+							}{ef, effortShortLabel(ef)})
 						}
 						seg := ui.Row(c).Height(24).Radius(6).Padding(2).Gap(2).Background(tc.Surface).
 							BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center)
@@ -842,4 +851,31 @@ func (a *AppUI) ensureAgyModelsFetchedAsync() {
 			}
 		})
 	}()
+}
+
+// effortShortLabel is the compact label used inside the segmented control.
+func effortShortLabel(e agent.ReasoningEffort) string {
+	switch e {
+	case agent.EffortOff:
+		return "Off"
+	case agent.EffortNone:
+		return "None"
+	case agent.EffortMinimal:
+		return "Min"
+	case agent.EffortLow:
+		return "Low"
+	case agent.EffortMedium:
+		return "Med"
+	case agent.EffortHigh:
+		return "High"
+	case agent.EffortXHigh:
+		return "XHigh"
+	case agent.EffortMax:
+		return "Max"
+	case agent.EffortUltra:
+		return "Ultra"
+	case agent.EffortOn:
+		return "On"
+	}
+	return string(e)
 }

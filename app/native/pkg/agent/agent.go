@@ -175,11 +175,16 @@ func isACPAgentID(agentID, agentType string) bool {
 type ReasoningEffort string
 
 const (
-	EffortOff    ReasoningEffort = "off"
-	EffortLow    ReasoningEffort = "low"
-	EffortMedium ReasoningEffort = "medium"
-	EffortHigh   ReasoningEffort = "high"
-	EffortMax    ReasoningEffort = "max"
+	EffortOff     ReasoningEffort = "off"
+	EffortNone    ReasoningEffort = "none"
+	EffortMinimal ReasoningEffort = "minimal"
+	EffortLow     ReasoningEffort = "low"
+	EffortMedium  ReasoningEffort = "medium"
+	EffortHigh    ReasoningEffort = "high"
+	EffortXHigh   ReasoningEffort = "xhigh"
+	EffortMax     ReasoningEffort = "max"
+	EffortUltra   ReasoningEffort = "ultra"
+	EffortOn      ReasoningEffort = "on"
 )
 
 // MessageBlock is one element of an assistant turn's ordered timeline: a
@@ -1802,28 +1807,76 @@ func (as *AgentState) ReasoningEffortLabel() string {
 		return "Low"
 	case EffortHigh:
 		return "High"
+	case EffortXHigh:
+		return "XHigh"
 	case EffortMax:
 		return "Max"
+	case EffortUltra:
+		return "Ultra"
+	case EffortMinimal:
+		return "Min"
+	case EffortOn:
+		return "On"
 	default:
 		return "Medium"
 	}
 }
 
-// CycleReasoningEffort advances to the next thinking budget level.
-func (as *AgentState) CycleReasoningEffort() {
-	switch as.ReasoningEffort {
-	case EffortOff:
-		as.ReasoningEffort = EffortLow
-	case EffortLow:
-		as.ReasoningEffort = EffortMedium
-	case EffortMedium:
-		as.ReasoningEffort = EffortHigh
-	case EffortHigh:
-		as.ReasoningEffort = EffortMax
-	default:
-		as.ReasoningEffort = EffortOff
+// SupportedEfforts returns the reasoning levels the active model accepts, in
+// display order. A nil slice means the model has no effort control. The
+// result is derived from the RakitKode capability registry so the selector
+// never offers a level the provider would ignore or reject.
+func (as *AgentState) SupportedEfforts() []ReasoningEffort {
+	if as.engine == nil || as.engine.LLMClient == nil {
+		return []ReasoningEffort{EffortOff, EffortLow, EffortMedium, EffortHigh}
+	}
+	capb := as.engine.LLMClient.ReasoningCapabilityForActive()
+	if !capb.SupportsEffort {
+		return nil
+	}
+	out := make([]ReasoningEffort, 0, len(capb.Levels)+1)
+	if capb.CanDisable {
+		out = append(out, EffortOff)
+	}
+	for _, l := range capb.Levels {
+		out = append(out, ReasoningEffort(l))
+	}
+	return out
+}
+
+// ClampReasoningEffort snaps the stored effort to one the active model
+// supports (a stored "max" on a model topping out at "high" becomes "high";
+// "off" on an always-thinking model becomes its lowest level).
+func (as *AgentState) ClampReasoningEffort() {
+	if as.engine == nil || as.engine.LLMClient == nil {
+		return
+	}
+	capb := as.engine.LLMClient.ReasoningCapabilityForActive()
+	if !capb.SupportsEffort {
+		return
+	}
+	resolved := llm.NearestEffortLevel(capb, string(as.ReasoningEffort))
+	if resolved != "" && resolved != string(as.ReasoningEffort) {
+		as.ReasoningEffort = ReasoningEffort(resolved)
 	}
 }
+
+// CycleReasoningEffort advances through the levels the active model supports.
+func (as *AgentState) CycleReasoningEffort() {
+	levels := as.SupportedEfforts()
+	if len(levels) == 0 {
+		return
+	}
+	for i, l := range levels {
+		if l == as.ReasoningEffort {
+			as.ReasoningEffort = levels[(i+1)%len(levels)]
+			return
+		}
+	}
+	as.ReasoningEffort = levels[0]
+}
+
+// CycleReasoningEffort advances to the next thinking budget level.
 
 const (
 	// MaxAttachedFiles caps how many files/images can be attached to one message.

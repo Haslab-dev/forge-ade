@@ -209,6 +209,7 @@ type internalTurnSnapshot struct {
 	sessProvider      string
 	activeModel       string
 	activeProvider    string
+	reasoningEffort   string
 	permissionMode    string
 	autoApprove       bool
 	mentions          []string
@@ -274,6 +275,12 @@ func (as *AgentState) syncInternalSessionState(mgrID string, snap *internalTurnS
 	// Always use native function calling by default for standard OpenAI/Claude/DeepSeek compatibility.
 	_ = as.engine.AgentMgr.SetDialect(mgrID, "")
 	if snap.permissionMode != "" {
+		// Push the reasoning hint into the LLM client. Before this the UI stored
+		// and displayed the effort but nothing ever forwarded it to the engine,
+		// so the client's effort was always empty and no thinking field was sent.
+		if as.engine.LLMClient != nil && snap.reasoningEffort != "" {
+			as.engine.LLMClient.ResolveReasoningEffort(snap.reasoningEffort)
+		}
 		_ = as.engine.AgentMgr.SetPermissionMode(mgrID, snap.permissionMode)
 	}
 	_ = as.engine.AgentMgr.SetAutoApprove(mgrID, snap.autoApprove)
@@ -302,6 +309,7 @@ func (as *AgentState) TriggerInternalTurn(sess *AgentSession, prompt string, att
 		sessProvider:      sess.Provider,
 		activeModel:       as.ActiveModel,
 		activeProvider:    as.ActiveProvider,
+		reasoningEffort:   string(as.ReasoningEffort),
 		permissionMode:    as.ExecutionMode.InternalPermissionMode(),
 		autoApprove:       as.ExecutionMode == ModeBypass,
 		wsPath:            sess.WorkspacePath,

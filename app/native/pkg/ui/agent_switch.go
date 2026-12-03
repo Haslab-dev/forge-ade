@@ -165,7 +165,7 @@ func (a *AppUI) activeAgentLabelAndIcon() (id, name, iconType string) {
 // renderComposerAgentChip renders the compact agent/harness chip in the composer bar
 // supporting per-session armed soft hand-off and a busy-turn gate (Wait vs Stop & Switch).
 func (a *AppUI) renderComposerAgentChip(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState, isSlim bool) {
-	curID, curName, curType := a.activeAgentLabelAndIcon()
+	curID, curName, _ := a.activeAgentLabelAndIcon()
 	armed := a.currentArmedSwitch() != nil
 
 	chipBg := tc.Surface
@@ -183,7 +183,8 @@ func (a *AppUI) renderComposerAgentChip(c *ui.Context, tc theme.ThemeColors, as 
 			Background(chipBg).BorderWidth(1).BorderColor(chipBorder)
 		chip.Tooltip("Switch agent or hand off in-chat")
 		chip.Children(func() {
-			icons.RenderProviderIcon(c, curType, 12)
+			// No leading bot/agent glyph in the composer bar: the label and
+			// chevron carry the chip on their own.
 			if !isSlim || armed {
 				ui.Text(c, curName).FontSize(11.5).FontWeight(500).TextColor(textColor).SingleLine().MinWidth(0)
 			}
