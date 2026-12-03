@@ -104,20 +104,13 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 			if provName == "" {
 				provName = prof.ID
 			}
-			// Load both selected models and available models from this profile
-			for _, mName := range prof.SelectedModels {
-				addInternalModel(ModelMetadata{
-					ID:            mName,
-					DisplayName:   mName,
-					Provider:      provName,
-					ProviderID:    prof.ID,
-					ProviderKey:   proto,
-					HarnessID:     "agent-internal",
-					HarnessName:   "ForgeADE Internal",
-					ContextWindow: provName,
-				})
+			// Load selected models from this profile (respecting user's selection)
+			// Only fall back to AvailableModels if SelectedModels is empty
+			modelsToAdd := prof.SelectedModels
+			if len(modelsToAdd) == 0 {
+				modelsToAdd = prof.AvailableModels
 			}
-			for _, mName := range prof.AvailableModels {
+			for _, mName := range modelsToAdd {
 				addInternalModel(ModelMetadata{
 					ID:            mName,
 					DisplayName:   mName,
