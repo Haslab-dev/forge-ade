@@ -1002,6 +1002,9 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 						return
 					}
 					m := msgs[i]
+					if a.renderSwitchDivider(c, tc, m) {
+						return
+					}
 					if m.Role == "model-change" {
 						a.renderModelChangeCard(c, tc, rightInset, listLeftInset, m)
 					} else if m.Role == "handoff" {
@@ -1033,6 +1036,37 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 										mygo.Clipboard.WriteText(messagePlainText(m))
 										c.AddToast(ui.Toast{Title: "Copied", Type: "success"})
 									}
+
+									quoteBtn := ui.Row(c.Key("aquote-"+fmt.Sprint(m.ID))).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+									quoteBtn.Tooltip("Add message to composer context")
+									quoteBtn.Children(func() {
+										ui.Icon(c, icons.TablerBookmark).Width(12).Height(12).TextColor(tc.IconMuted)
+									})
+									if quoteBtn.Hovered() {
+										quoteBtn.Background(tc.Text.Alpha(0.06))
+									}
+									if quoteBtn.Clicked() {
+										as.AddContextSnippet("Assistant", messagePlainText(m))
+										a.setComposerExpanded(true)
+										c.AddToast(ui.Toast{Title: "Added to Context", Description: "Attached as [Context] chip in composer", Type: "info"})
+									}
+
+									forkBtn := ui.Row(c.Key("afork-"+fmt.Sprint(m.ID))).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+									forkBtn.Tooltip("Fork new session from this turn")
+									forkBtn.Children(func() {
+										ui.Icon(c, icons.TablerGitFork).Width(12).Height(12).TextColor(tc.IconMuted)
+									})
+									if forkBtn.Hovered() {
+										forkBtn.Background(tc.Text.Alpha(0.06))
+									}
+									if forkBtn.Clicked() {
+										if forked := as.ForkSessionFromMessage(sessionID, m.ID); forked != nil {
+											c.AddToast(ui.Toast{Title: "Session Forked", Description: forked.Title, Type: "success"})
+										}
+									}
+
+									a.renderTurnActivityBadge(c, tc, sessionID, m)
+									a.renderTurnCostPill(c, tc, as.ActiveSession(), m)
 
 									upBtn := ui.Row(c.Key("thumb-up-"+fmt.Sprint(m.ID))).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 									upColor := tc.IconMuted
@@ -1116,6 +1150,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 
 			// Composer
 			a.renderComposer(c, tc, nil)
+			a.renderFloatingStatusRail(c, tc, as.ActiveSession())
 		})
 
 		// Jump to latest: shown when the user scrolled the transcript up,
@@ -2943,8 +2978,39 @@ func (a *AppUI) renderSteerQueueTray(c *ui.Context) {
 	// Match the chat composer's horizontal inset so widths align cleanly.
 	ui.Column(c).Padding(0, rightPad, 6, leftPad).Children(func() {
 		tray := ui.Column(c).Padding(6).Radius(12).Background(tc.SurfaceRaised).
-			BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Gap(2)
+			BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Gap(4)
 		tray.Children(func() {
+			// Collapsible header with count and Clear action
+			ui.Row(c.Key("steer-queue-header")).Padding(2, 6).Gap(6).AlignItems(ui.Center).Children(func() {
+				toggleBtn := ui.Row(c.Key("steer-queue-toggle")).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).Grow(1)
+				toggleBtn.Children(func() {
+					chev := icons.TablerChevronDown
+					if a.isSteerQueueCollapsed() {
+						chev = icons.TablerChevronRight
+					}
+					ui.Icon(c, chev).Width(12).Height(12).TextColor(tc.TextMuted)
+					ui.Text(c, fmt.Sprintf("Queued Prompts (%d)", len(queue))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+				})
+				if toggleBtn.Clicked() {
+					a.setSteerQueueCollapsed(!a.isSteerQueueCollapsed())
+				}
+				clearBtn := ui.Row(c.Key("steer-queue-clear")).Height(20).Padding(0, 6).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				clearBtn.Children(func() {
+					ui.Text(c, "Clear").FontSize(10.5).TextColor(tc.TextMuted)
+				})
+				if clearBtn.Hovered() {
+					clearBtn.Background(tc.Error.Alpha(0.1))
+				}
+				if clearBtn.Clicked() {
+					as.Lock()
+					as.SteerQueue = nil
+					as.Unlock()
+					as.SaveSteerQueues()
+				}
+			})
+			if a.isSteerQueueCollapsed() {
+				return
+			}
 			for idx, item := range queue {
 				thisItem := item
 				// The snapshot index only keys the row for this frame; removals
@@ -3018,6 +3084,15 @@ func (a *AppUI) renderSteerQueueTray(c *ui.Context) {
 	})
 }
 
+func isImageAttachmentExt(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".avif", ".svg":
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.AgentSession) {
 	as := a.Agent
 	if as == nil {
@@ -3025,12 +3100,44 @@ func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.
 	}
 	leftPad, rightPad := a.composerHorizontalInsets(c, sess)
 
-	// Composer area: animated wait/progress strip + live Bot/process status above the composer.
+	// Composer area: single-priority notice slot, animated wait/progress strip,
+	// live Bot/process status, composer card (or in-place elicitation form), and context foot strip.
 	ui.Column(c).MaxWidth(a.chatColumnWidth(c)).Padding(0, rightPad, 12, leftPad).Gap(6).Children(func() {
+		a.renderMultiFileReviewBar(c, tc)
+		a.renderComposerNoticeSlot(c, tc, as, sess)
 		a.renderStreamingLoaderStrip(c, tc, sess)
 		a.renderChatProcessBar(c, tc, sess)
-		a.renderComposerCard(c, tc, false)
+		if !a.renderInPlaceElicitationForm(c, tc, as, sess) {
+			a.renderComposerCard(c, tc, false)
+			a.renderComposerFootStrip(c, tc, false)
+		}
 	})
+}
+
+// renderComposerNoticeSlot shows at most one highest-priority notice above the composer:
+// BusySwitchGate > Pending Approval > Armed Switch Hint.
+func (a *AppUI) renderComposerNoticeSlot(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState, sess *agent.AgentSession) {
+	if a.currentBusySwitch() != nil {
+		a.renderBusySwitchGate(c, tc, as)
+		return
+	}
+	if sess != nil && len(sess.PendingApprovals) > 0 {
+		ui.Row(c.Key("composer-notice-approval")).Padding(6, 12).Gap(8).AlignItems(ui.Center).
+			Radius(8).Background(tc.Warning.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Warning.Alpha(0.4)).Children(func() {
+			ui.Icon(c, icons.TablerShieldCheck).Width(13).Height(13).TextColor(tc.Warning)
+			ui.Text(c, fmt.Sprintf("%d pending tool approval waiting in thread", len(sess.PendingApprovals))).
+				FontSize(11.5).FontWeight(500).TextColor(tc.Text).Grow(1)
+		})
+		return
+	}
+	if armed := a.currentArmedSwitch(); armed != nil && armed.AgentID != "" {
+		ui.Row(c.Key("composer-notice-armed")).Padding(5, 12).Gap(8).AlignItems(ui.Center).
+			Radius(8).Background(tc.Accent.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.35)).Children(func() {
+			ui.Icon(c, icons.TablerArrowsExchange).Width(13).Height(13).TextColor(tc.Accent)
+			ui.Text(c, fmt.Sprintf("Next message will hand off to %s", armed.AgentName)).
+				FontSize(11.5).FontWeight(500).TextColor(tc.Text).Grow(1)
+		})
+	}
 }
 
 // renderStreamingLoaderStrip renders a compact Claude Code / ZCode-style animated
@@ -3102,8 +3209,33 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 		return
 	}
 
+	// Auto-fold in active chat when resting (unexpanded, empty draft, no attachments).
+	isStreaming := as.StreamingSnapshot()
+	if !isHome && !a.isComposerExpanded() && !isStreaming && strings.TrimSpace(as.InputText) == "" && len(as.AttachedFiles) == 0 && a.currentArmedSwitch() == nil {
+		restBar := ui.Row(c.Key("composer-rest-bar")).Height(42).Padding(0, 14).Gap(10).AlignItems(ui.Center).
+			Radius(12).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorText)
+		restBar.Children(func() {
+			ui.Text(c, "Ask anything, @ files or @note, or / commands...").FontSize(13).TextColor(tc.TextMuted).Grow(1).SingleLine()
+			a.renderComposerAgentChip(c, tc, as, true)
+			ui.Row(c).Size(26, 26).Radius(999).AlignItems(ui.Center).Justify(ui.Center).
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				ui.Icon(c, icons.TablerArrowUp).Width(13).Height(13).TextColor(tc.IconMuted)
+			})
+		})
+		if restBar.Clicked() {
+			a.setComposerExpanded(true)
+		}
+		return
+	}
+
+	borderColor := tc.Border
+	var borderW float32 = 1
+	if isStreaming {
+		borderColor = tc.Accent.Alpha(0.75)
+		borderW = 1.5
+	}
 	card := ui.Column(c).Radius(12).Background(tc.Surface).
-		BorderWidth(1).BorderColor(tc.Border).Clip()
+		BorderWidth(borderW).BorderColor(borderColor).Clip()
 	if isHome {
 		// Landing card: the tray above owns the top corners; this card owns
 		// the bottom ones — one continuous silhouette, width of the unit.
@@ -3130,15 +3262,36 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			a.renderComposerMenu(c, tc, mentionItems, a.MentionSelected, "mention")
 		}
 
-		// 1. Attached Files Strip (if any files attached)
-		if len(as.AttachedFiles) > 0 {
+		// 1. Attached Files & Quoted Context Snippets Strip
+		snippets := as.ContextSnippetsSnapshot()
+		if len(as.AttachedFiles) > 0 || len(snippets) > 0 {
 			ui.Row(c).Padding(10, 14, 2, 14).Gap(6).Wrap().Children(func() {
+				for i, snip := range snippets {
+					sIdx := i
+					sChip := ui.Row(c.Key("ctx-snip-"+snip.ID)).Height(26).Radius(6).Padding(0, 8).Gap(5).AlignItems(ui.Center).
+						Background(tc.Info.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Info.Alpha(0.35))
+					sChip.Tooltip(snip.Text)
+					sChip.Children(func() {
+						ui.Icon(c, icons.TablerBookmark).Width(11).Height(11).TextColor(tc.Info)
+						ui.Text(c, snip.Label).FontSize(11).FontWeight(500).TextColor(tc.Text)
+						delBtn := ui.Row(c.Key("ctx-del-"+snip.ID)).Size(14, 14).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+						delBtn.Children(func() {
+							ui.Icon(c, icons.TablerX).Width(9).Height(9).TextColor(tc.IconMuted)
+						})
+						if delBtn.Clicked() {
+							as.RemoveContextSnippet(sIdx)
+						}
+					})
+				}
 				for i, file := range as.AttachedFiles {
 					idx := i
 					filePath := file
 					fileName := filepath.Base(filePath)
 					chip := ui.Row(c.Key("att-"+filePath)).Height(26).Radius(6).Padding(0, 8).Gap(5).AlignItems(ui.Center).
 						Background(tc.Accent.Alpha(0.15)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
+					if isImageAttachmentExt(filePath) {
+						chip.Tooltip("Image attachment: " + filePath)
+					}
 					chip.Children(func() {
 						icons.RenderFileIcon(c, filePath, 12, tc.Accent)
 						ui.Text(c, fileName).FontSize(11).FontWeight(500)
@@ -3150,6 +3303,13 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 							as.RemoveAttachedFile(idx)
 						}
 					})
+					if chip.Hovered() && isImageAttachmentExt(filePath) {
+						ui.Row(c.Key("att-prev-"+filePath)).Padding(4, 8).Gap(6).Radius(6).AlignItems(ui.Center).
+							Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+							icons.RenderFileIcon(c, filePath, 16, tc.Accent)
+							ui.Text(c, fileName+" (image)").FontSize(10.5).TextColor(tc.TextMuted)
+						})
+					}
 				}
 			})
 		}
@@ -3242,7 +3402,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 						return true
 					}
 					as.ListState.FollowEnd = true
-					as.SubmitMessage()
+					a.submitComposerWithHooks(c, as)
 					k.SetText("")
 					return true
 				}
@@ -3333,6 +3493,12 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				m.Separator()
 				if m.Item("Stash Current Prompt").Shortcut(ui.Alt, ui.KeyS).Chosen() {
 					as.StashPrompt()
+				}
+				if m.Item("Paste Clipboard as Context Chip").Chosen() {
+					if clip := mygo.Clipboard.ReadText(); strings.TrimSpace(clip) != "" {
+						as.AddContextSnippet("Clipboard", clip)
+						a.setComposerExpanded(true)
+					}
 				}
 			})
 
@@ -3517,29 +3683,33 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				a.openUsageModal()
 			}
 
-			// Model + Effort Selector Button (Triggers ModelProviderPaletteModal)
+			// Compare Mode Chip (when enabled) + Agent Switch Chip (in-chat armed hand-off)
+			a.renderCompareChip(c, tc, as)
+			a.renderComposerAgentChip(c, tc, as, isSlim)
+
+			// Model + Effort Selector Button (Triggers anchored ModelPopover)
 			disp := shortModelLabel(as.ActiveModel)
 			if isSlim {
 				if runes := []rune(disp); len(runes) > 15 {
 					disp = string(runes[:14]) + "…"
 				}
 			}
-			modelBtn := ui.Row(c.Key("composer-model")).Height(26).Radius(6).Padding(0, 7).Gap(5).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			modelBtn := ui.Row(c.Key("composer-model")).Height(26).MaxWidth(175).Radius(6).Padding(0, 7).Gap(5).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1)
 			modelBtn.Tooltip(fmt.Sprintf("Model: %s", as.ActiveModel))
 			modelBtn.Children(func() {
 				icons.RenderProviderIcon(c, as.ActiveModel, 12)
-				ui.Text(c, disp).FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine()
+				ui.Text(c, disp).FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine().MinWidth(0)
 				if !isSlim && as.ReasoningEffort != agent.EffortOff && !modelEncodesEffort(as.ActiveAgentID, as.ActiveModel) {
-					ui.Text(c, as.ReasoningEffortLabel()).FontSize(11).FontWeight(400).TextColor(tc.TextMuted)
+					ui.Text(c, as.ReasoningEffortLabel()).FontSize(11).FontWeight(400).TextColor(tc.TextMuted).Shrink(0)
 				}
-				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.IconMuted)
+				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.IconMuted).Shrink(0)
 			})
 			if modelBtn.Hovered() {
 				modelBtn.Background(tc.Text.Alpha(0.06))
 			}
 			if modelBtn.Clicked() {
-				a.ShowModelPalette = true
+				a.ShowModelPopover = !a.ShowModelPopover
 				a.ModelSearchQuery = ""
 			}
 
@@ -3584,7 +3754,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				}
 			} else {
 				hasInput := strings.TrimSpace(as.InputText) != "" || len(as.AttachedFiles) > 0
-				sendBtn := ui.Row(c).Size(28, 28).Radius(999).AlignItems(ui.Center).Justify(ui.Center)
+				sendBtn := ui.Row(c).Size(28, 28).Radius(999).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
 				if hasInput {
 					sendBtn.Background(tc.Text).
 						Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.2))
@@ -3595,7 +3765,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 						trimmed := strings.TrimSpace(as.InputText)
 						if !a.tryHandleSlashCommand(trimmed) {
 							as.ListState.FollowEnd = true
-							as.SubmitMessage()
+							a.submitComposerWithHooks(c, as)
 						}
 					}
 				} else {
@@ -3894,6 +4064,7 @@ func (a *AppUI) renderAgentHome(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(0).Children(func() {
 				a.renderLandingTray(c, tc, projectName)
 				a.renderComposerCard(c, tc, true)
+				a.renderComposerFootStrip(c, tc, true)
 			})
 		})
 

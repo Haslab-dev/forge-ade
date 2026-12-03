@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	mygoeditor "github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -45,6 +46,8 @@ type prPaneState struct {
 	CreateDraft      bool
 	Creating         bool
 	ReviewBody       string
+	CommentBody      string
+	DetailTab        string // "conversation" | "checks" | "files"
 	MergeMethod      string // "merge" | "squash" | "rebase"
 	SearchQuery      string
 	Error            string
@@ -66,7 +69,7 @@ type worktreePaneState struct {
 // prPane lazily creates the PR pane state on the AppUI.
 func (a *AppUI) prPane() *prPaneState {
 	if a.PRPane == nil {
-		a.PRPane = &prPaneState{State: "open", Selected: -1, MergeMethod: "merge"}
+		a.PRPane = &prPaneState{State: "open", Selected: -1, MergeMethod: "merge", DetailTab: "conversation"}
 	}
 	return a.PRPane
 }
@@ -443,73 +446,41 @@ func (a *AppUI) renderGitPRsSurface(c *ui.Context, tc theme.ThemeColors, gm *git
 	})
 }
 
-// renderPRDetail draws the selected PR: header, actions, body, files, diff,
-// comments, reviews.
+// renderPRDetail draws the selected PR/MR in a GitHub/GitLab-style interface:
+// header, Conversation / Checks & Status / Files Changed tabs, mergeability box,
+// comments, reviews, and diff.
 func (a *AppUI) renderPRDetail(c *ui.Context, tc theme.ThemeColors, gm *git.GitManager, pr internalgit.PullRequestItem) {
-	d := a.prPane().Detail
+	pp := a.prPane()
+	d := pp.Detail
+	if pp.DetailTab == "" {
+		pp.DetailTab = "conversation"
+	}
 
-	header := ui.Column(c).Padding(10, 14).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border)
+	// 1. GitHub/GitLab PR/MR Header
+	header := ui.Column(c).Padding(12, 16, 0, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border)
 	header.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			stateIcon, stateColor := prStateGlyph(pr.State, pr.IsDraft, tc)
-			ui.Icon(c, stateIcon).Width(16).Height(16).TextColor(stateColor)
-			ui.Text(c, fmt.Sprintf("#%d %s", pr.Number, pr.Title)).FontSize(13).FontWeight(600).Grow(1)
-			ui.Text(c, pr.State).FontSize(10).FontWeight(600).TextColor(stateColor)
-		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "@"+pr.Author.Login).FontSize(11).TextColor(tc.TextMuted)
-			if d.HeadRefName != "" {
-				ui.Text(c, d.HeadRefName+" → "+d.BaseRefName).FontSize(11).Font("monospace").TextColor(tc.SecondaryLabel)
+			stateText := strings.ToUpper(pr.State)
+			if pr.IsDraft && pr.State == "OPEN" {
+				stateText = "DRAFT"
 			}
-			ui.Box(c).Grow(1)
-			// Review + lifecycle actions
-			methods := a.prPane()
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				mergeBtn := ui.Row(c.Key("pr-merge-btn")).Height(26).Radius(6).Padding(0, 8).AlignItems(ui.Center).
-					Background(tc.Success.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Success.Alpha(0.35)).Cursor(ui.CursorPointer)
-				mergeBtn.Children(func() {
-					ui.Text(c, "Merge ("+methods.MergeMethod+")").FontSize(11).FontWeight(600).TextColor(tc.Success)
-				})
-				if mergeBtn.Hovered() {
-					mergeBtn.Background(tc.Success.Alpha(0.22))
-				}
-				if mergeBtn.Clicked() {
-					num := pr.Number
-					method := methods.MergeMethod
-					a.prAction("Merge", func(ctx context.Context) error {
-						_, err := gm.Engine().GitEngine.MergePullRequest(ctx, gm.RootDir, num, method)
-						return err
-					})
-				}
-				mergeMenuBtn := ui.Row(c.Key("pr-merge-method")).Height(26).Radius(6).Padding(0, 6).AlignItems(ui.Center).
-					Background(tc.Success.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Success.Alpha(0.35)).Cursor(ui.CursorPointer)
-				mergeMenuBtn.Children(func() {
-					ui.Icon(c, icons.TablerChevronDown).Width(11).Height(11).TextColor(tc.Success)
-				})
-				if mergeMenuBtn.Hovered() {
-					mergeMenuBtn.Background(tc.Success.Alpha(0.22))
-				}
-				mergeMenuBtn.Menu(func(m *ui.Menu) {
-					for _, mm := range []string{"merge", "squash", "rebase"} {
-						if m.Item(mm).Chosen() {
-							methods.MergeMethod = mm
-						}
-					}
-				})
+			ui.Row(c).Height(22).Padding(0, 8).Gap(5).Radius(999).AlignItems(ui.Center).
+				Background(stateColor.Alpha(0.14)).BorderWidth(1).BorderColor(stateColor.Alpha(0.35)).Children(func() {
+				ui.Icon(c, stateIcon).Width(12).Height(12).TextColor(stateColor)
+				ui.Text(c, stateText).FontSize(10).FontWeight(700).TextColor(stateColor)
 			})
-			if uiButton(c, tc, "Approve", tc.Success).Clicked() {
-				num := pr.Number
-				body := a.prPane().ReviewBody
-				a.prAction("Approve", func(ctx context.Context) error {
-					return gm.Engine().GitEngine.ReviewPullRequest(ctx, gm.RootDir, num, "approve", body)
+			ui.Text(c, fmt.Sprintf("#%d %s", pr.Number, pr.Title)).FontSize(14).FontWeight(600).TextColor(tc.Text).Grow(1)
+			if d.URL != "" {
+				openBtn := ui.Row(c.Key("pr-open-web")).Height(24).Padding(0, 8).Gap(4).Radius(6).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border)
+				openBtn.Children(func() {
+					ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.TextMuted)
+					ui.Text(c, "Open").FontSize(11).TextColor(tc.TextMuted)
 				})
-			}
-			if uiButton(c, tc, "Request Changes", tc.Warning).Clicked() {
-				num := pr.Number
-				body := a.prPane().ReviewBody
-				a.prAction("Request Changes", func(ctx context.Context) error {
-					return gm.Engine().GitEngine.ReviewPullRequest(ctx, gm.RootDir, num, "request-changes", body)
-				})
+				if openBtn.Clicked() {
+					_ = mygo.Shell.OpenPath(d.URL)
+				}
 			}
 			if uiButton(c, tc, "Checkout", tc.Accent).Clicked() {
 				num := pr.Number
@@ -534,115 +505,320 @@ func (a *AppUI) renderPRDetail(c *ui.Context, tc theme.ThemeColors, gm *git.GitM
 				}
 			}
 		})
-		// Review comment box
+
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.TextInput(c, &a.prPane().ReviewBody).Placeholder("Review comment (optional)").Grow(1)
+			ui.Text(c, "@"+pr.Author.Login+" wants to merge").FontSize(11.5).TextColor(tc.TextMuted)
+			if d.HeadRefName != "" {
+				ui.Row(c).Padding(2, 6).Radius(4).Background(tc.Accent.Alpha(0.1)).Children(func() {
+					ui.Text(c, d.HeadRefName).FontSize(10.5).Font("monospace").TextColor(tc.Accent)
+				})
+				ui.Text(c, "→").FontSize(11).TextColor(tc.TextMuted)
+				ui.Row(c).Padding(2, 6).Radius(4).Background(tc.SurfaceRaised).Children(func() {
+					ui.Text(c, d.BaseRefName).FontSize(10.5).Font("monospace").TextColor(tc.Text)
+				})
+			}
+			ui.Box(c).Grow(1)
+			if d.Additions > 0 || d.Deletions > 0 {
+				DiffStatText(c, tc, d.Additions, d.Deletions)
+			}
+		})
+
+		// 2. Sub-navigation tabs: Conversation | Checks & Status | Files Changed
+		ui.Row(c).Gap(12).Padding(4, 0, 0, 0).Children(func() {
+			prTab := func(id, label string, count int) {
+				active := pp.DetailTab == id
+				fg := tc.TextMuted
+				var bBottom float32 = 0
+				bc := tc.Border
+				if active {
+					fg = tc.Text
+					bBottom = 2
+					bc = tc.Accent
+				}
+				tbtn := ui.Row(c.Key("pr-tab-"+id)).Height(30).Padding(0, 4).Gap(5).AlignItems(ui.Center).
+					Cursor(ui.CursorPointer).BorderWidth(0, 0, bBottom, 0).BorderColor(bc)
+				tbtn.Children(func() {
+					ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(fg)
+					if count > 0 {
+						ui.Row(c).Padding(1, 6).Radius(999).Background(tc.Text.Alpha(0.08)).Children(func() {
+							ui.Text(c, fmt.Sprintf("%d", count)).FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
+						})
+					}
+				})
+				if tbtn.Clicked() {
+					pp.DetailTab = id
+				}
+			}
+			prTab("conversation", "Conversation", len(d.Comments)+len(d.Reviews))
+			prTab("checks", "Checks & Status", 0)
+			prTab("files", "Files Changed", len(d.Files))
 		})
 	})
 
 	scroll := ui.Scroll(c)
 	scroll.Children(func() {
-		col := ui.Column(c).Gap(10).Padding(12)
+		col := ui.Column(c).Gap(12).Padding(14, 16)
 		col.Children(func() {
-			if d.Body != "" {
-				markdown.View(c, d.Body, &a.Agent.MdOpts)
-			}
-			// Files + diff
-			if len(d.Files) > 0 {
-				ui.Text(c, fmt.Sprintf("Files changed (%d)", len(d.Files))).FontSize(12).FontWeight(600)
-				for _, f := range d.Files {
-					f := f
-					ui.Row(c.Key("prf-"+f.Path)).Gap(6).AlignItems(ui.Center).Padding(2, 0).Children(func() {
-						icons.RenderFileIcon(c, f.Path, 13, tc.IconMuted)
-						ui.Text(c, f.Path).FontSize(11).Font("monospace").Grow(1)
-						DiffStatText(c, tc, f.Additions, f.Deletions)
-					})
-				}
-			}
-			pp := a.prPane()
-			if pp.DiffError != "" && pp.DetailDiff == "" {
-				// Diff fetch failed — surface the error with a retry rather
-				// than silently rendering without the diff.
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0).
-					Background(tc.Error.Alpha(0.08)).Radius(6).Children(func() {
-					ui.Icon(c, icons.TablerAlertTriangle).Width(13).Height(13).TextColor(tc.Error)
-					ui.Text(c, "Diff failed to load: "+pp.DiffError).FontSize(11).TextColor(tc.Error).Grow(1)
-					retry := ui.Text(c, "Retry").FontSize(11).FontWeight(600).TextColor(tc.Accent)
-					if retry.Clicked() {
-						a.selectPR(pp.Selected)
-					}
-				})
-			}
-			if pp.DetailDiff != "" {
-				ui.Text(c, "Diff").FontSize(12).FontWeight(600)
-				if pp.DetailDiffParsed != pp.DetailDiff {
-					files, err := mygoeditor.ParsePatch(pp.DetailDiff)
-					if err == nil {
-						pp.DetailFiles = files
-					} else {
-						pp.DetailFiles = nil
-					}
-					pp.DetailDiffParsed = pp.DetailDiff
-				}
-				files := pp.DetailFiles
-				if len(files) > 0 {
-					for idx, fp := range files {
-						fp := fp
-						fileName := fp.NewName
-						if fileName == "" {
-							fileName = fp.OldName
-						}
-						key := fmt.Sprintf("pr-%d-f-%d-%s", d.Number, idx, fileName)
-						diffState := a.Editor.GetOrCreatePatchDiff(key, fp, a.ThemeMgr)
-						ui.Column(c.Key("prdiff-"+key)).Radius(6).BorderWidth(1).BorderColor(tc.Border).Clip().Margin(0, 0, 8, 0).Children(func() {
-							ui.Row(c).Padding(6, 10).Background(tc.SurfaceRaised).AlignItems(ui.Center).Children(func() {
-								icons.RenderFileIcon(c, fileName, 13, tc.IconMuted)
-								ui.Text(c, fileName).FontSize(11).Font("monospace").FontWeight(600).Margin(0, 0, 0, 6)
-							})
-							mygoeditor.DiffView(c, diffState).FillWidth()
-						})
-					}
-				} else {
-					renderToolOutputBox(c, tc, pp.DetailDiff, false)
-				}
-			}
-			// Comments
-			if len(d.Comments) > 0 {
-				ui.Text(c, fmt.Sprintf("Comments (%d)", len(d.Comments))).FontSize(12).FontWeight(600)
-				for _, cm := range d.Comments {
-					cm := cm
-					cbox := ui.Column(c.Key("prc-"+cm.ID)).Padding(8, 10).Radius(8).Gap(3).
-						Background(tc.SurfaceRaised.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
-					cbox.Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "@"+cm.Author.Login).FontSize(11).FontWeight(600)
-							ui.Text(c, relativeTime(parseRFC3339(cm.CreatedAt))).FontSize(10).TextColor(tc.TextMuted)
-						})
-						markdown.View(c, cm.Body, &a.Agent.MdOpts)
-					})
-				}
-			}
-			// Reviews
-			if len(d.Reviews) > 0 {
-				ui.Text(c, fmt.Sprintf("Reviews (%d)", len(d.Reviews))).FontSize(12).FontWeight(600)
-				for _, rv := range d.Reviews {
-					rv := rv
-					color := tc.TextMuted
-					switch rv.State {
-					case "APPROVED":
-						color = tc.Success
-					case "CHANGES_REQUESTED":
-						color = tc.Warning
-					}
-					ui.Row(c.Key("prr-"+rv.ID)).Gap(6).AlignItems(ui.Center).Padding(2, 0).Children(func() {
-						ui.Box(c).Size(7, 7).Radius(4).Background(color)
-						ui.Text(c, "@"+rv.Author.Login).FontSize(11).FontWeight(500)
-						ui.Text(c, rv.State).FontSize(10).FontWeight(600).TextColor(color)
-					})
-				}
+			switch pp.DetailTab {
+			case "checks":
+				a.renderPRChecksTab(c, tc, d)
+			case "files":
+				a.renderPRFilesTab(c, tc, pp, d)
+			default:
+				a.renderPRConversationTab(c, tc, gm, pp, pr, d)
 			}
 		})
 	}).Grow(1)
+}
+
+func (a *AppUI) renderPRConversationTab(c *ui.Context, tc theme.ThemeColors, gm *git.GitManager, pp *prPaneState, pr internalgit.PullRequestItem, d *internalgit.PullRequestDetail) {
+	// Description Card
+	descCard := ui.Column(c.Key("pr-desc-card")).Radius(10).Background(tc.Surface).
+		BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Clip()
+	descCard.Children(func() {
+		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(tc.SurfaceRaised.Alpha(0.6)).
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			ui.Text(c, "@"+pr.Author.Login).FontSize(11.5).FontWeight(600).TextColor(tc.Text)
+			ui.Text(c, "opened "+relativeTime(parseRFC3339(d.CreatedAt))).FontSize(11).TextColor(tc.TextMuted)
+		})
+		ui.Column(c).Padding(10, 12).Children(func() {
+			if strings.TrimSpace(d.Body) != "" {
+				markdown.View(c, d.Body, &a.Agent.MdOpts)
+			} else {
+				ui.Text(c, "No description provided.").FontSize(11.5).TextColor(tc.TextMuted)
+			}
+		})
+	})
+
+	// Reviews Timeline
+	for _, rv := range d.Reviews {
+		rv := rv
+		color := tc.TextMuted
+		badge := rv.State
+		switch rv.State {
+		case "APPROVED":
+			color = tc.Success
+			badge = "Approved"
+		case "CHANGES_REQUESTED":
+			color = tc.Warning
+			badge = "Requested changes"
+		case "COMMENTED":
+			badge = "Reviewed"
+		}
+		ui.Row(c.Key("prr-"+rv.ID)).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(8).
+			Background(tc.Surface.Alpha(0.7)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			ui.Box(c).Size(8, 8).Radius(4).Background(color)
+			ui.Text(c, "@"+rv.Author.Login).FontSize(11.5).FontWeight(600).TextColor(tc.Text)
+			ui.Text(c, badge).FontSize(11).FontWeight(600).TextColor(color)
+		})
+	}
+
+	// Comments Timeline
+	for _, cm := range d.Comments {
+		cm := cm
+		cbox := ui.Column(c.Key("prc-" + cm.ID)).Radius(10).Background(tc.Surface).
+			BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).Clip()
+		cbox.Children(func() {
+			ui.Row(c).Padding(7, 12).Gap(6).AlignItems(ui.Center).Background(tc.SurfaceRaised.Alpha(0.5)).
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
+				ui.Text(c, "@"+cm.Author.Login).FontSize(11.5).FontWeight(600).TextColor(tc.Text)
+				ui.Text(c, relativeTime(parseRFC3339(cm.CreatedAt))).FontSize(10.5).TextColor(tc.TextMuted)
+			})
+			ui.Column(c).Padding(10, 12).Children(func() {
+				markdown.View(c, cm.Body, &a.Agent.MdOpts)
+			})
+		})
+	}
+
+	// Mergeability & Merge Box (GitHub-style)
+	if pr.State == "OPEN" {
+		mergeColor := tc.Success
+		mergeTitle := "This branch has no conflicts with the base branch"
+		if strings.EqualFold(d.Mergeable, "CONFLICTING") {
+			mergeColor = tc.Error
+			mergeTitle = "This branch has conflicts that must be resolved"
+		} else if d.IsDraft {
+			mergeColor = tc.Warning
+			mergeTitle = "This pull request is still a draft"
+		}
+		mbox := ui.Column(c.Key("pr-merge-box")).Padding(12).Gap(8).Radius(10).
+			Background(tc.Surface).BorderWidth(1).BorderColor(mergeColor.Alpha(0.45))
+		mbox.Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(9, 9).Radius(5).Background(mergeColor)
+				ui.Text(c, mergeTitle).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1)
+				mergeBtn := ui.Row(c.Key("pr-merge-btn")).Height(28).Radius(7).Padding(0, 12).AlignItems(ui.Center).
+					Background(mergeColor).Cursor(ui.CursorPointer)
+				mergeBtn.Children(func() {
+					ui.Text(c, "Merge ("+pp.MergeMethod+")").FontSize(11.5).FontWeight(600).TextColor(tc.Surface)
+				})
+				if mergeBtn.Clicked() {
+					num := pr.Number
+					method := pp.MergeMethod
+					a.prAction("Merge", func(ctx context.Context) error {
+						_, err := gm.Engine().GitEngine.MergePullRequest(ctx, gm.RootDir, num, method)
+						return err
+					})
+				}
+				mergeMenuBtn := ui.Row(c.Key("pr-merge-method")).Height(28).Radius(7).Padding(0, 7).AlignItems(ui.Center).
+					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+				mergeMenuBtn.Children(func() {
+					ui.Icon(c, icons.TablerChevronDown).Width(11).Height(11).TextColor(tc.TextMuted)
+				})
+				mergeMenuBtn.Menu(func(m *ui.Menu) {
+					for _, mm := range []string{"merge", "squash", "rebase"} {
+						if m.Item(mm).Chosen() {
+							pp.MergeMethod = mm
+						}
+					}
+				})
+			})
+		})
+	}
+
+	// Comment & Review Composer
+	compBox := ui.Column(c.Key("pr-comment-box")).Padding(12).Gap(8).Radius(10).
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75))
+	compBox.Children(func() {
+		ui.TextAreaBase(c.Key("pr-comment-input"), &pp.CommentBody).Lines(2, 4).
+			Placeholder("Leave a comment or review feedback...").Padding(8, 10).
+			Radius(8).Background(tc.Canvas.Alpha(0.35)).BorderWidth(1).BorderColor(tc.Border).FontSize(12)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if uiButton(c, tc, "Approve", tc.Success).Clicked() {
+				num := pr.Number
+				body := strings.TrimSpace(pp.CommentBody)
+				a.prAction("Approve", func(ctx context.Context) error {
+					return gm.Engine().GitEngine.ReviewPullRequest(ctx, gm.RootDir, num, "approve", body)
+				})
+				pp.CommentBody = ""
+			}
+			if uiButton(c, tc, "Request Changes", tc.Warning).Clicked() {
+				num := pr.Number
+				body := strings.TrimSpace(pp.CommentBody)
+				a.prAction("Request Changes", func(ctx context.Context) error {
+					return gm.Engine().GitEngine.ReviewPullRequest(ctx, gm.RootDir, num, "request-changes", body)
+				})
+				pp.CommentBody = ""
+			}
+			commentBtn := ui.Row(c.Key("pr-comment-submit")).Height(28).Padding(0, 12).Radius(7).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Accent)
+			commentBtn.Children(func() {
+				ui.Text(c, "Comment").FontSize(11.5).FontWeight(600).TextColor(tc.Surface)
+			})
+			if commentBtn.Clicked() && strings.TrimSpace(pp.CommentBody) != "" {
+				num := pr.Number
+				body := strings.TrimSpace(pp.CommentBody)
+				a.prAction("Comment", func(ctx context.Context) error {
+					return gm.Engine().GitEngine.CreatePullRequestComment(ctx, gm.RootDir, num, body)
+				})
+				pp.CommentBody = ""
+			}
+		})
+	})
+}
+
+func (a *AppUI) renderPRChecksTab(c *ui.Context, tc theme.ThemeColors, d *internalgit.PullRequestDetail) {
+	statusCard := func(key, title, detail string, col ui.Color) {
+		ui.Row(c.Key("pr-chk-"+key)).Padding(10, 12).Gap(10).AlignItems(ui.Center).Radius(8).
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+			ui.Box(c).Size(9, 9).Radius(5).Background(col)
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+				ui.Text(c, detail).FontSize(11).TextColor(tc.TextMuted)
+			})
+		})
+	}
+	mergeCol := tc.Success
+	mergeDesc := "Clean mergeable state"
+	if d.Mergeable != "" {
+		mergeDesc = "Status: " + d.Mergeable
+		if strings.EqualFold(d.Mergeable, "CONFLICTING") {
+			mergeCol = tc.Error
+		}
+	}
+	statusCard("merge", "Mergeability Check", mergeDesc, mergeCol)
+
+	draftCol := tc.Success
+	draftDesc := "Ready for review"
+	if d.IsDraft {
+		draftCol = tc.Warning
+		draftDesc = "Marked as Draft"
+	}
+	statusCard("draft", "Draft Status", draftDesc, draftCol)
+
+	approvals := 0
+	changesReq := 0
+	for _, r := range d.Reviews {
+		if r.State == "APPROVED" {
+			approvals++
+		} else if r.State == "CHANGES_REQUESTED" {
+			changesReq++
+		}
+	}
+	revCol := tc.TextMuted
+	if changesReq > 0 {
+		revCol = tc.Warning
+	} else if approvals > 0 {
+		revCol = tc.Success
+	}
+	statusCard("reviews", "Review Status", fmt.Sprintf("%d approvals · %d changes requested", approvals, changesReq), revCol)
+}
+
+func (a *AppUI) renderPRFilesTab(c *ui.Context, tc theme.ThemeColors, pp *prPaneState, d *internalgit.PullRequestDetail) {
+	if len(d.Files) > 0 {
+		ui.Text(c, fmt.Sprintf("Files changed (%d)", len(d.Files))).FontSize(12).FontWeight(600)
+		for _, f := range d.Files {
+			f := f
+			ui.Row(c.Key("prf-"+f.Path)).Gap(6).AlignItems(ui.Center).Padding(2, 0).Children(func() {
+				icons.RenderFileIcon(c, f.Path, 13, tc.IconMuted)
+				ui.Text(c, f.Path).FontSize(11).Font("monospace").Grow(1)
+				DiffStatText(c, tc, f.Additions, f.Deletions)
+			})
+		}
+	}
+	if pp.DiffError != "" && pp.DetailDiff == "" {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0).
+			Background(tc.Error.Alpha(0.08)).Radius(6).Children(func() {
+			ui.Icon(c, icons.TablerAlertTriangle).Width(13).Height(13).TextColor(tc.Error)
+			ui.Text(c, "Diff failed to load: "+pp.DiffError).FontSize(11).TextColor(tc.Error).Grow(1)
+			retry := ui.Text(c, "Retry").FontSize(11).FontWeight(600).TextColor(tc.Accent)
+			if retry.Clicked() {
+				a.selectPR(pp.Selected)
+			}
+		})
+	}
+	if pp.DetailDiff != "" {
+		if pp.DetailDiffParsed != pp.DetailDiff {
+			files, err := mygoeditor.ParsePatch(pp.DetailDiff)
+			if err == nil {
+				pp.DetailFiles = files
+			} else {
+				pp.DetailFiles = nil
+			}
+			pp.DetailDiffParsed = pp.DetailDiff
+		}
+		files := pp.DetailFiles
+		if len(files) > 0 {
+			for idx, fp := range files {
+				fp := fp
+				fileName := fp.NewName
+				if fileName == "" {
+					fileName = fp.OldName
+				}
+				key := fmt.Sprintf("pr-%d-f-%d-%s", d.Number, idx, fileName)
+				diffState := a.Editor.GetOrCreatePatchDiff(key, fp, a.ThemeMgr)
+				ui.Column(c.Key("prdiff-"+key)).Radius(6).BorderWidth(1).BorderColor(tc.Border).Clip().Margin(0, 0, 8, 0).Children(func() {
+					ui.Row(c).Padding(6, 10).Background(tc.SurfaceRaised).AlignItems(ui.Center).Children(func() {
+						icons.RenderFileIcon(c, fileName, 13, tc.IconMuted)
+						ui.Text(c, fileName).FontSize(11).Font("monospace").FontWeight(600).Margin(0, 0, 0, 6)
+					})
+					mygoeditor.DiffView(c, diffState).FillWidth()
+				})
+			}
+		} else {
+			renderToolOutputBox(c, tc, pp.DetailDiff, false)
+		}
+	}
 }
 
 // renderGitWorktreesSurface is the Worktrees management tab. Worktree execs

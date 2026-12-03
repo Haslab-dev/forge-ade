@@ -255,6 +255,12 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 
 	a.renderSettingsForgeMCPSyncCard(c, tc)
 
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		if settingsActionPill(c, tc, "mcp-play-open", "Open MCP Playground", icons.TablerPlayerPlay, false).Clicked() {
+			a.OpenMCPPlaygroundModal()
+		}
+	})
+
 	mgr := a.MCPMgr()
 	if mgr == nil {
 		ui.Text(c, "MCP manager unavailable").FontSize(12).TextColor(tc.TextMuted)
@@ -594,6 +600,10 @@ func (a *AppUI) renderSettingsTabPlugins(c *ui.Context, tc theme.ThemeColors, sm
 func (a *AppUI) renderSettingsTabMemory(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
 	settingsSectionHeader(c, tc, "Memory", "Persistent notes and rules the agent recalls across sessions.")
 
+	settingsCard(c, tc, func() {
+		a.renderProjectMemoryInspector(c, tc)
+	})
+
 	if a.Engine == nil || a.Engine.MemoryMgr == nil {
 		ui.Text(c, "Memory manager unavailable").FontSize(12).TextColor(tc.TextMuted)
 		return
@@ -700,9 +710,13 @@ func (a *AppUI) renderSettingsTabAutomations(c *ui.Context, tc theme.ThemeColors
 				ui.Text(c, "New Automation").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
 				ui.TextInput(c, &sm.AutoName).Placeholder("Automation name (e.g. Daily PR Digest)").Grow(1)
 				ui.Row(c).Gap(8).Children(func() {
-					ui.TextInput(c, &sm.AutoCron).Placeholder("Cron (e.g. 0 9 * * 1-5, empty = manual)").Grow(1)
+					ui.TextInput(c, &sm.AutoCron).Placeholder("Cron or phrase (e.g. 'every weekday 9am' or '0 9 * * 1-5')").Grow(1)
+					if parsed, ok := parseNaturalCron(sm.AutoCron); ok {
+						sm.AutoCron = parsed
+					}
 					ui.TextInput(c, &sm.AutoPrompt).Placeholder("Prompt to run").Grow(2)
 				})
+				renderAutomationStepFlow(c, tc, "auto-draft", sm.AutoCron, sm.AutoPrompt, "")
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Text(c, "Presets:").FontSize(11).TextColor(tc.TextMuted)
 					cronPresets := []struct {
@@ -764,6 +778,7 @@ func (a *AppUI) renderSettingsTabAutomations(c *ui.Context, tc theme.ThemeColors
 							}
 						})
 						ui.Text(c, thisAu.Prompt).FontSize(11).TextColor(tc.TextMuted).SingleLine()
+						renderAutomationStepFlow(c, tc, "auto-"+thisAu.ID, thisAu.CronExpr, thisAu.Prompt, "")
 					})
 
 					runBtn := ui.Row(c).Height(24).Radius(4).Padding(0, 8).Gap(4).AlignItems(ui.Center).

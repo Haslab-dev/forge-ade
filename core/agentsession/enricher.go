@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Haslab-dev/RakitKode/agentclirc"
+	"github.com/hasdev/forge-ade/core/agentclirc"
 	"gopkg.in/yaml.v3"
 )
 

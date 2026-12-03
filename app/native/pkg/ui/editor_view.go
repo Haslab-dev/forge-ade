@@ -572,6 +572,7 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 	// Multi-pane layout: N weighted panes with draggable dividers.
 	// Checked before single-pane viewers so splitting keeps all panes intact.
 	em.EnsurePanes()
+	a.renderEditorStickyScope(c, tc, em.ActiveDoc())
 	if panes := em.PaneDocs(); len(panes) > 1 {
 		winW, _ := c.Size()
 		resizeScale := maxF(360, winW)

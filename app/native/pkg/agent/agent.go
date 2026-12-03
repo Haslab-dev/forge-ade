@@ -369,6 +369,7 @@ type AgentSession struct {
 	LastCheckpointTurnID string          `json:"lastCheckpointTurnId,omitempty"` // pre-turn snapshot id
 	AvailableCommands    []string        `json:"availableCommands,omitempty"`
 	LastUsage            *UsageInfo      `json:"lastUsage,omitempty"`
+	Notes                []ThreadNote    `json:"notes,omitempty"`
 	SteerQueue           []string        `json:"-"`
 	turnStartFiles       map[string]bool // git snapshot at turn start
 	nextMsgID            int             // per-session monotonic message ID; /clear does NOT reset it (P2f)
@@ -401,11 +402,14 @@ type AgentState struct {
 	ActivePersonaID string
 	ExecutionMode   ExecutionMode
 	// FetchingModels guards the live /models fetch for the model picker.
-	FetchingModels  bool
-	ReasoningEffort ReasoningEffort
-	SteerQueue      []string
-	AttachedFiles   []string
-	StashedPrompts  []string
+	FetchingModels       bool
+	ReasoningEffort      ReasoningEffort
+	SteerQueue           []string
+	AttachedFiles        []string
+	ContextSnippets      []ContextSnippet
+	draftAttachedFiles   map[string][]string
+	draftContextSnippets map[string][]ContextSnippet
+	StashedPrompts       []string
 
 	// Prompt history (up/down at the composer), persisted like forge-ade's
 	// promptHistoryStore (last 100 prompts).
@@ -2100,6 +2104,28 @@ func (as *AgentState) SwapComposerDraft(fromSessionID, toSessionID string) {
 	}
 	as.InputText = m[toSessionID]
 	writeStringMap(path, m)
+
+	as.mu.Lock()
+	if as.draftAttachedFiles == nil {
+		as.draftAttachedFiles = make(map[string][]string)
+	}
+	if len(as.AttachedFiles) > 0 {
+		as.draftAttachedFiles[fromSessionID] = append([]string(nil), as.AttachedFiles...)
+	} else {
+		delete(as.draftAttachedFiles, fromSessionID)
+	}
+	as.AttachedFiles = append([]string(nil), as.draftAttachedFiles[toSessionID]...)
+
+	if as.draftContextSnippets == nil {
+		as.draftContextSnippets = make(map[string][]ContextSnippet)
+	}
+	if len(as.ContextSnippets) > 0 {
+		as.draftContextSnippets[fromSessionID] = append([]ContextSnippet(nil), as.ContextSnippets...)
+	} else {
+		delete(as.draftContextSnippets, fromSessionID)
+	}
+	as.ContextSnippets = append([]ContextSnippet(nil), as.draftContextSnippets[toSessionID]...)
+	as.mu.Unlock()
 }
 
 func (as *AgentState) saveSteerQueuesSlice(q []string) {
@@ -3800,8 +3826,15 @@ func (as *AgentState) FilteredSessions() []*AgentSession {
 // SubmitMessage handles user prompt submission, slash command routing, and trigger execution.
 func (as *AgentState) SubmitMessage() {
 	text := strings.TrimSpace(as.InputText)
-	if text == "" && len(as.AttachedFiles) == 0 {
+	snippets := as.ContextSnippetsSnapshot()
+	if text == "" && len(as.AttachedFiles) == 0 && len(snippets) == 0 {
 		return
+	}
+	if len(snippets) > 0 {
+		text = ExpandContextSnippets(text, snippets)
+		as.mu.Lock()
+		as.ContextSnippets = nil
+		as.mu.Unlock()
 	}
 
 	// Snapshot attached files before clearing so triggers still pass mentions.
@@ -3831,6 +3864,9 @@ func (as *AgentState) SubmitMessage() {
 			activeSess = s
 			break
 		}
+	}
+	if activeSess != nil && len(activeSess.Notes) > 0 {
+		text = ExpandNoteMentions(text, activeSess.Notes)
 	}
 	isActiveStreaming := activeSess != nil && (activeSess.Status == "running" || activeSess.Status == "streaming" || as.IsStreaming)
 	as.mu.Unlock()

@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Haslab-dev/RakitKode/agentclirc"
 	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
+	"github.com/hasdev/forge-ade/core/agentclirc"
 	"github.com/hasdev/forge-ade/core/agentsession"
 )
 

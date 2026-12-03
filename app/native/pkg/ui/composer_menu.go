@@ -66,6 +66,8 @@ var internalSlashCommands = []composerSuggestion{
 	{Name: "/setup", Description: "Configure API keys and providers", Category: "custom"},
 	{Name: "/usage", Description: "View token usage, quota and stats", Category: "custom"},
 	{Name: "/clear", Description: "Clear active conversation history", Category: "custom"},
+	{Name: "/snapshots", Description: "Manage workspace snapshots", Category: "custom"},
+	{Name: "/notes", Description: "Open thread notes for this session", Category: "custom"},
 }
 
 // slashCatalog merges the internal commands with the active session's ACP
@@ -327,6 +329,36 @@ func (a *AppUI) composerMentionState(as *agent.AgentState) ([]composerSuggestion
 		return nil, "", false
 	}
 	items := a.mentionMatches(query)
+	if notes := as.SessionNotes(); len(notes) > 0 {
+		qLower := strings.ToLower(query)
+		var noteItems []composerSuggestion
+		if qLower == "" || strings.HasPrefix("note", qLower) {
+			noteItems = append(noteItems, composerSuggestion{
+				Name:        "note",
+				Description: fmt.Sprintf("Include all %d thread notes", len(notes)),
+				Category:    "goal",
+				Insert:      "@note ",
+			})
+		}
+		for _, n := range notes {
+			slug := agent.NoteSlug(n.Title)
+			if slug == "" {
+				continue
+			}
+			token := "note:" + slug
+			if qLower == "" || strings.Contains(strings.ToLower(token), qLower) || strings.Contains(strings.ToLower(n.Title), qLower) {
+				noteItems = append(noteItems, composerSuggestion{
+					Name:        token,
+					Description: n.Title,
+					Category:    "goal",
+					Insert:      "@" + token + " ",
+				})
+			}
+		}
+		if len(noteItems) > 0 {
+			items = append(noteItems, items...)
+		}
+	}
 	return items, query, len(items) > 0
 }
 
@@ -343,14 +375,17 @@ func (a *AppUI) applyComposerSuggestion(item composerSuggestion) {
 		}
 		return
 	case "/model":
-		a.ShowModelPalette = true
+		a.ShowModelPopover = true
 		a.ModelSearchQuery = ""
 		a.Agent.InputText = ""
-		a.SlashDismissedAt = ""
-		a.MentionDismissedAt = ""
-		if a.Window != nil {
-			a.Window.Invalidate()
-		}
+		return
+	case "/snapshots":
+		a.OpenSnapshotsModal()
+		a.Agent.InputText = ""
+		return
+	case "/notes":
+		a.OpenThreadNotesModal()
+		a.Agent.InputText = ""
 		return
 	case "/usage":
 		a.openUsageModal()

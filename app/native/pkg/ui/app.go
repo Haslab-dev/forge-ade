@@ -40,6 +40,7 @@ import (
 	internalgit "github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/lsp"
 	"github.com/hasdev/forge-ade/core/remotefs"
+	"github.com/hasdev/forge-ade/core/snapshots"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
 )
 
@@ -75,6 +76,8 @@ const (
 	RightTabLauncher  = 12
 	RightTabArtifacts = 13
 	RightTabBot       = 14
+	RightTabOutline   = 15
+	RightTabTimeline  = 16
 )
 
 // Layout metrics of ForgeADE's CSS
@@ -452,39 +455,113 @@ type AppUI struct {
 	ThinkingScrollStates  map[string]*ui.ScrollState
 	InspectorCollapsed    bool
 
-	ShowNewFileModal            bool
-	NewFileName                 string
-	ShowNewFolderModal          bool
-	NewFolderName               string
-	ShowNewTaskModal            bool
-	NewTaskTitle                string
-	NewTaskWorkspacePath        string // preselected folder for group-level "+ New task"
-	NewTaskAgentType            string // "acp" or "cli"
-	NewTaskSearchQuery          string
-	NewTaskFilterTab            string // "all", "acp", "cli"
-	NewTaskSelectedKind         string // "acp", "cli"
-	NewTaskSelectedAgentID      string
-	NewTaskSelectedName         string
-	NewTaskSelectedExec         string
-	NewTaskSelectedArgs         []string
-	NewTaskUninstalledOpen      bool
-	NewTaskStep                 string // "agent" or "workspace"
-	SelectedAgentID             string
-	SelectedAgentModel          string
-	ShowTaskMenuModal           bool
-	ShowRenameModal             bool
-	RenameSessionTitle          string
-	RenameSessionID             string
-	RenameSessionIsCLI          bool
-	ShowRenameFileModal         bool
-	RenameFileOldPath           string
-	RenameFilePath              string
-	ShowBranchModal             bool
-	BranchSearchQuery           string
-	ShowModelPalette            bool
-	ModelSearchQuery            string
-	SelectedHarnessID           string
-	SelectedProviderTab         string
+	ShowNewFileModal       bool
+	NewFileName            string
+	ShowNewFolderModal     bool
+	NewFolderName          string
+	ShowNewTaskModal       bool
+	NewTaskTitle           string
+	NewTaskWorkspacePath   string // preselected folder for group-level "+ New task"
+	NewTaskAgentType       string // "acp" or "cli"
+	NewTaskSearchQuery     string
+	NewTaskFilterTab       string // "all", "acp", "cli"
+	NewTaskSelectedKind    string // "acp", "cli"
+	NewTaskSelectedAgentID string
+	NewTaskSelectedName    string
+	NewTaskSelectedExec    string
+	NewTaskSelectedArgs    []string
+	NewTaskUninstalledOpen bool
+	NewTaskStep            string // "agent" or "workspace"
+	SelectedAgentID        string
+	SelectedAgentModel     string
+	ShowTaskMenuModal      bool
+	ShowRenameModal        bool
+	RenameSessionTitle     string
+	RenameSessionID        string
+	RenameSessionIsCLI     bool
+	ShowRenameFileModal    bool
+	RenameFileOldPath      string
+	RenameFilePath         string
+	ShowBranchModal        bool
+	BranchSearchQuery      string
+	ShowModelPalette       bool
+	ShowModelPopover       bool
+	ModelSearchQuery       string
+	SelectedHarnessID      string
+	SelectedProviderTab    string
+
+	// Per-session composer & agent switch UX state (isolated by session ID)
+	SessionComposerExpanded map[string]bool
+	SessionQueueCollapsed   map[string]bool
+	SessionArmedSwitch      map[string]*armedSwitchState
+	SessionBusySwitch       map[string]*armedSwitchState
+
+	// Worktree-first launcher strip state
+	LauncherWorktreeMode      LauncherWorktreeMode
+	LauncherWorktrees         []internalgit.GitWorktreeInfo
+	LauncherSelectedWorktree  string
+	LauncherBranches          []string
+	LauncherBaseBranch        string
+	LauncherWorktreeRoot      string
+	LauncherWorktreeFetchedAt time.Time
+
+	// Workspace snapshots & thread notes modals
+	ShowSnapshotsModal       bool
+	WorkspaceSnapshots       []snapshots.Snapshot
+	SnapshotDraftName        string
+	SnapshotDraftDesc        string
+	SnapshotConfirmDeleteID  string
+	SnapshotConfirmRestoreID string
+	SnapshotError            string
+	ShowThreadNotesModal     bool
+	NoteDraftTitle           string
+	NoteDraftBody            string
+	ShowCustomCommandsModal  bool
+	CustomCmdDraftName       string
+	CustomCmdDraftDesc       string
+	CustomCmdDraftPrompt     string
+	CustomCmdEditIdx         int
+
+	// Composer context, compare mode, diff chip, zoom & background notify
+	CompareModeEnabled    bool
+	CompareModelB         string
+	ExpandedCostMsgID     int
+	ChatDiffCache         chatDiffStatCache
+	UIScale               float32
+	WindowFocused         bool
+	LastAttentionNotifyAt time.Time
+
+	// Left sidebar, Right drawer & Workspace enhancements
+	ProjectColors            map[string]string
+	ArchivedProjects         map[string]bool
+	ProjectProfiles          map[string]string
+	PinnedDrawerTabs         map[int]bool
+	TimelineFilter           string
+	ShowShortcutsModal       bool
+	ShortcutsSearchQuery     string
+	ShowWorktreeManagerModal bool
+	WorktreeManagerError     string
+	ChangesSeenFileCount     int
+	ElicitationAnswers       map[string]string
+	SettingsSearchQuery      string
+	ReviewFileIdx            int
+	ShowQuickFixModal        bool
+	ProjectMemories          []ProjectMemoryItem
+	ProjectMemoryLoaded      bool
+	ProjectMemoryRoot        string
+	ProjectMemoryDraft       string
+	ShowMCPPlaygroundModal   bool
+	MCPPlaygroundServer      string
+	MCPPlaygroundTool        string
+	MCPPlaygroundArgs        string
+	MCPPlaygroundOutput      string
+	KeybindingOverrides      map[string]string
+	KeybindingEditingAction  string
+	KeybindingDraftKeys      string
+	KeybindingConflictMsg    string
+
+	// Opt-in live UI automation driver
+	Driver                      *UIDriver
 	isFetchingAntigravityModels bool
 	agyModelsFetched            bool
 	CollapsedProjectGroups      map[string]bool
@@ -1153,6 +1230,8 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	go appUI.UsageMgr.BackfillHistoricalSessions()
 
 	appUI.Database = database.NewDatabaseManager(appUI.Workspace)
+	appUI.Driver = NewUIDriver(appUI)
+	_ = appUI.Driver.StartFromEnv()
 	appUI.Database.OnNeedRedraw = func() {
 		if appUI.Window != nil {
 			appUI.Window.Invalidate()
@@ -1464,6 +1543,47 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 		{ID: "ssh-upload", Label: "SSH: Upload Files to Remote Host (SFTP)", Detail: "Upload local files or folders to active remote workspace", Run: func() {
 			a.OpenRemoteFileUploader("")
 		}},
+		{ID: "snapshots", Label: "Workspace Snapshots", Detail: "Create, list, or restore workspace checkpoints", Run: func() {
+			a.OpenSnapshotsModal()
+		}},
+		{ID: "thread-notes", Label: "Thread Notes", Detail: "Manage persistent notes for this thread (@note)", Run: func() {
+			a.OpenThreadNotesModal()
+		}},
+		{ID: "custom-commands", Label: "Custom Slash Commands Editor", Detail: "Create or edit reusable prompt templates", Run: func() {
+			a.OpenCustomCommandsModal()
+		}},
+		{ID: "compare-mode", Label: "Toggle 2-Model Compare Mode", Detail: "Send prompt to 2 models side-by-side", Run: func() {
+			a.toggleCompareMode()
+		}},
+		{ID: "zoom-in", Label: "Zoom In UI", Shortcut: "⌘+", Run: func() { a.ZoomIn() }},
+		{ID: "zoom-out", Label: "Zoom Out UI", Shortcut: "⌘-", Run: func() { a.ZoomOut() }},
+		{ID: "zoom-reset", Label: "Reset UI Zoom", Shortcut: "⌘0", Run: func() { a.ResetZoom() }},
+		{ID: "outline-pane", Label: "Right Drawer: Code & Doc Outline", Run: func() {
+			a.ShowRightDrawer = true
+			a.RightDrawerTab = RightTabOutline
+		}},
+		{ID: "timeline-pane", Label: "Right Drawer: Tool Timeline", Run: func() {
+			a.ShowRightDrawer = true
+			a.RightDrawerTab = RightTabTimeline
+		}},
+		{ID: "worktree-manager", Label: "Git Worktrees: Switch & Cleanup", Run: func() {
+			a.OpenWorktreeManagerModal()
+		}},
+		{ID: "shortcuts-modal", Label: "Keyboard Shortcuts Cheat-Sheet", Shortcut: "⌘/", Run: func() {
+			a.OpenShortcutsModal()
+		}},
+		{ID: "export-session-md", Label: "Export Active Session as Markdown", Run: func() {
+			a.exportActiveSessionMarkdown(nil)
+		}},
+		{ID: "split-session", Label: "Split Active Session Right", Run: func() {
+			a.toggleAgentSplit()
+		}},
+		{ID: "mcp-playground", Label: "MCP Tool Playground", Detail: "Test MCP tool arguments and payloads", Run: func() {
+			a.OpenMCPPlaygroundModal()
+		}},
+		{ID: "quick-fix", Label: "Editor Quick Actions & Diagnostics", Shortcut: "⌘.", Run: func() {
+			a.OpenQuickFixModal()
+		}},
 	}
 
 	// User-defined custom slash commands (Settings → Slash Commands) are
@@ -1667,8 +1787,20 @@ func (a *AppUI) View(c *ui.Context) {
 		// Edit with AI over the selection (CodeEditorPane's Mod-i).
 		a.openInlineAI()
 	}
+	if cmdOrCtrl(ui.KeyEqual) {
+		a.ZoomIn()
+	}
+	if cmdOrCtrl(ui.KeyMinus) {
+		a.ZoomOut()
+	}
+	if cmdOrCtrl(ui.Key0) {
+		a.ResetZoom()
+	}
+	if cmdOrCtrl(ui.KeySlash) {
+		a.OpenShortcutsModal()
+	}
 	if cmdOrCtrl(ui.KeyPeriod) && a.Mode == ModeEditor {
-		a.openInlineAI()
+		a.OpenQuickFixModal()
 	}
 	if c.Shortcut(ui.Shift|ui.Alt, ui.KeyF) && a.Mode == ModeEditor {
 		// Format Document (Shift-Alt-F).
@@ -1958,6 +2090,9 @@ func (a *AppUI) Close() {
 	}
 	if a.Pet != nil {
 		a.Pet.Close()
+	}
+	if a.Driver != nil {
+		a.Driver.Close()
 	}
 	a.closeBrowserPopout()
 	// Close EVERY per-workspace terminal, not just the active one: switching

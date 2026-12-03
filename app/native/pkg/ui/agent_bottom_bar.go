@@ -150,6 +150,26 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 			if hBtn.Clicked() {
 				a.OpenProjectSwitcherModal()
 			}
+
+			// Bottom Terminal drawer toggle
+			termActive := a.isBottomTerminalVisible()
+			tBtn := ui.Row(c.Key("bot-term")).Height(18).Radius(5).Padding(0, 6).Gap(4).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			tBtn.Tooltip("Toggle Bottom Terminal (⌘`)")
+			tBtnFg := tc.IconMuted
+			if termActive {
+				tBtn.Background(tc.Accent.Alpha(0.14))
+				tBtnFg = tc.Accent
+			} else if tBtn.Hovered() {
+				tBtn.Background(tc.Text.Alpha(0.06))
+			}
+			tBtn.Children(func() {
+				ui.Icon(c, icons.TablerTerminal).Width(11).Height(11).TextColor(tBtnFg)
+				ui.Text(c, "Terminal").FontSize(10.5).FontWeight(500).TextColor(tBtnFg).SingleLine()
+			})
+			if tBtn.Clicked() {
+				a.toggleBottomTerminal()
+			}
 		})
 }
 

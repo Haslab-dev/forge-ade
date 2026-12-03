@@ -292,6 +292,8 @@ func (s *Server) buildMux() http.Handler {
 	mux.HandleFunc("/api/pet/sprite", s.withAuth(s.handlePetSprite))
 	mux.HandleFunc("/api/devices", s.withAuth(s.handleDevices))
 	mux.HandleFunc("/api/devices/revoke", s.withAuth(s.handleDeviceRevoke))
+	mux.HandleFunc("/api/snapshots", s.withAuth(s.handleSnapshots))
+	mux.HandleFunc("/api/memory", s.withAuth(s.handleProjectMemory))
 	mux.HandleFunc("/ws/agent", s.handleWSAgent)
 	mux.HandleFunc("/ws/terminal", s.handleWSTerminal)
 	if s.cfg.WebUI != nil {

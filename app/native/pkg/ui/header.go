@@ -423,83 +423,125 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 	})
 }
 
-// renderGlobalHeaderTrailingControls renders the window's far-right controls
-// (Mode switcher, Settings when sidebar hidden, Bottom Terminal, Right Drawer).
+// renderGlobalHeaderTrailingControls renders a quiet, Termul-inspired trailing
+// tool strip while keeping the 3-mode segmented switcher (Agent | Editor | Studio).
 func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.ThemeColors) {
-	// Mode switcher dropdown: icon only for Agent, Editor, Studio
-	modeIcon := icons.TablerBot
-	switch a.Mode {
-	case ModeEditor:
-		modeIcon = icons.TablerCode
-	case ModeStudio:
-		modeIcon = icons.TablerSparkles
-	default:
-		modeIcon = icons.TablerBot
-	}
-
-	modeBtn := ui.Row(c.Key("hdr-mode-dropdown")).Height(24).Radius(6).Padding(0, 6).Gap(3).Shrink(0).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	modeBtn.Children(func() {
-		ui.Icon(c, modeIcon).Width(13).Height(13).TextColor(tc.IconMuted)
-		ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
-	})
-	if modeBtn.Hovered() {
-		modeBtn.Background(tc.ToolbarControlHover)
-	}
-	modeBtn.Menu(func(m *ui.Menu) {
-		if m.Item(menuChecked(a.Mode == ModeAgent, "Agent Chat Mode")).Shortcut(ui.Cmd, ui.Key1).Icon(menuIconAgent).Chosen() {
+	// Compact Segmented Mode Switcher: Agent | Editor | Studio
+	ui.Row(c.Key("hdr-mode-segmented")).Height(26).Padding(2).Gap(2).Radius(8).Shrink(0).
+		Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
+		AlignItems(ui.Center).Children(func() {
+		headerSurfaceButton(c, tc, icons.TablerBot, "Agent", 0, tc.Accent, a.Mode == ModeAgent, func() {
 			a.setMode(ModeAgent)
 			a.IsGitClientOpen = false
 			a.AgentViewMode = AgentViewChat
 			a.ActiveTaskKind = "agent"
-		}
-		if m.Item(menuChecked(a.Mode == ModeEditor, "Editor Mode")).Shortcut(ui.Cmd, ui.Key2).Icon(menuIconEditor).Chosen() {
+		})
+		headerSurfaceButton(c, tc, icons.TablerCode, "Editor", 0, tc.Accent, a.Mode == ModeEditor, func() {
 			a.setMode(ModeEditor)
 			a.IsGitClientOpen = false
-		}
-		if m.Item(menuChecked(a.Mode == ModeStudio, "Studio Mode")).Shortcut(ui.Cmd, ui.Key3).Icon(menuIconStudio).Chosen() {
+		})
+		headerSurfaceButton(c, tc, icons.TablerSparkles, "Studio", 0, tc.Accent, a.Mode == ModeStudio, func() {
 			a.setMode(ModeStudio)
 			a.IsGitClientOpen = false
-		}
-		m.Separator()
-		if m.Item("Finder").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Icon(menuIconFinder).Chosen() {
-			a.ExternalOpenTarget = "finder"
-			a.openInFinder("")
-		}
-		if m.Item("Terminal (External)").Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Icon(menuIconTerminal).Chosen() {
-			a.ExternalOpenTarget = "terminal"
-			a.openExternalTerminal("")
-		}
+		})
 	})
 
-	a.renderRemoteHeaderPill(c, tc)
+	// Show Remote pill only when active/running or loading so idle headers stay quiet.
+	if a.isRemoteRunning() || a.RemoteLoading {
+		a.renderRemoteHeaderPill(c, tc)
+	}
 
-	if IconButton(c, tc, icons.TablerSettings, 14).Shrink(0).Tooltip("Settings (⌘,)").Clicked() {
+	if zLbl := a.UIScaleLabel(); zLbl != "" {
+		zBtn := ui.Row(c.Key("hdr-zoom-pill")).Height(24).Padding(0, 7).Radius(7).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).
+			Background(tc.Text.Alpha(0.06))
+		zBtn.Tooltip("Reset UI Zoom (⌘0)")
+		zBtn.Children(func() {
+			ui.Text(c, zLbl).FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+		})
+		if zBtn.Clicked() {
+			a.ResetZoom()
+		}
+	}
+
+	// Uniform quiet tool-strip buttons (only core toggles + overflow menu)
+	stripBtn := func(key string, ic *ui.SVG, tip string, active bool, onClick func()) ui.Element {
+		btn := ui.Row(c.Key("hdr-strip-"+key)).Size(28, 28).Radius(7).Shrink(0).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+		fg := tc.IconMuted
+		if active {
+			btn.Background(tc.Text.Alpha(0.10))
+			fg = tc.Text
+		} else if btn.Hovered() {
+			btn.Background(tc.Text.Alpha(0.06))
+			fg = tc.Text
+		}
+		btn.Children(func() {
+			ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
+		})
+		if btn.Clicked() {
+			onClick()
+		}
+		return btn
+	}
+
+	stripBtn("term", icons.TablerTerminal, "Open External Terminal (⌘⌥T)", false, func() {
+		a.openExternalTerminal("")
+	})
+	if !a.ShowRightDrawer && a.Mode != ModeEditor {
+		stripBtn("drawer", icons.TablerPanelRight, "Toggle Right Drawer (⌘J)", a.ShowRightDrawer, func() {
+			a.ShowRightDrawer = !a.ShowRightDrawer
+		})
+	}
+	stripBtn("settings", icons.TablerSettings, "Settings (⌘,)", false, func() {
 		if a.Mode == ModeStudio {
 			a.openSettings(settings.SettingsTabStudio)
 		} else {
 			a.openSettings(settings.SettingsTabGeneral)
 		}
+	})
+
+	moreBtn := ui.Row(c.Key("hdr-strip-more")).Size(28, 28).Radius(7).Shrink(0).
+		AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("More Tools & Actions")
+	if moreBtn.Hovered() {
+		moreBtn.Background(tc.Text.Alpha(0.06))
 	}
-	if ts := a.displayedTerminal(); ts != nil {
-		if urls := a.termVisibleURLsCached(ts); len(urls) > 0 {
-			if IconButton(c, tc, icons.TablerExternalLink, 14).Shrink(0).Tooltip("Open Terminal URLs (⇧⌘L)").Clicked() {
-				fresh := ts.VisibleURLs()
-				if len(fresh) == 0 {
-					fresh = urls
+	moreBtn.Children(func() {
+		ui.Icon(c, icons.TablerDots).Width(14).Height(14).TextColor(tc.IconMuted)
+	})
+	moreBtn.Menu(func(m *ui.Menu) {
+		if m.Item("Workspace Snapshots…").Chosen() {
+			a.OpenSnapshotsModal()
+		}
+		if m.Item("Thread Notes…").Chosen() {
+			a.OpenThreadNotesModal()
+		}
+		if m.Item("Remote Access…").Chosen() {
+			a.openRemoteModal()
+		}
+		if m.Item("Keyboard Shortcuts…").Shortcut(ui.Cmd, ui.KeySlash).Chosen() {
+			a.OpenShortcutsModal()
+		}
+		if ts := a.displayedTerminal(); ts != nil {
+			if urls := a.termVisibleURLsCached(ts); len(urls) > 0 {
+				m.Separator()
+				if m.Item("Open Terminal URLs…").Shortcut(ui.Cmd|ui.Shift, ui.KeyL).Chosen() {
+					fresh := ts.VisibleURLs()
+					if len(fresh) == 0 {
+						fresh = urls
+					}
+					a.OpenTerminalURLModal(fresh)
 				}
-				a.OpenTerminalURLModal(fresh)
 			}
 		}
-	}
-	if ToggleIconButton(c, tc, icons.TablerTerminal, 14, a.isBottomTerminalVisible()).Shrink(0).Tooltip("Toggle Bottom Terminal (⌘`)").Clicked() {
-		a.toggleBottomTerminal()
-	}
-	if !a.ShowRightDrawer && a.Mode != ModeEditor {
-		if ToggleIconButton(c, tc, icons.TablerPanelRight, 14, a.ShowRightDrawer).Shrink(0).Tooltip("Toggle Right Drawer (⌘J)").Clicked() {
-			a.ShowRightDrawer = !a.ShowRightDrawer
+		m.Separator()
+		if m.Item("Reveal in Finder").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Icon(menuIconFinder).Chosen() {
+			a.openInFinder("")
 		}
-	}
+		if m.Item("Open External Terminal").Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Icon(menuIconTerminal).Chosen() {
+			a.openExternalTerminal("")
+		}
+	})
 }
 
 // headerSurfaceButton is one segment of the Agent Surface Quick-Switcher:

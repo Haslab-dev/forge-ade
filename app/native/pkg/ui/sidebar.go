@@ -404,6 +404,14 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 						if m.Item(menuChecked(curTab == "active", "Active")).Chosen() {
 							a.Agent.ActiveFilterTab = "active"
 						}
+						attCnt := attentionSessionCount(a.Agent)
+						attLabel := "Attention"
+						if attCnt > 0 {
+							attLabel = fmt.Sprintf("Attention (%d)", attCnt)
+						}
+						if m.Item(menuChecked(curTab == "attention", attLabel)).Chosen() {
+							a.Agent.ActiveFilterTab = "attention"
+						}
 						pinLabel := "Pinned"
 						if pinnedCount > 0 {
 							pinLabel = fmt.Sprintf("Pinned (%d)", pinnedCount)
@@ -462,6 +470,9 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 				})
 
 				// Scrollable Task Sessions List grouped deterministically by Project/Folder.
+				ui.Column(c).Padding(4, 10, 2, 10).Children(func() {
+					a.renderAttentionBannerPill(c, tc)
+				})
 				groups := a.sidebarProjectGroups()
 				tab := "active"
 				if a.Agent != nil && a.Agent.ActiveFilterTab != "" {
@@ -1498,6 +1509,9 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 			if s == nil {
 				continue
 			}
+			if tab == "attention" && !sessionNeedsAttention(s) {
+				continue
+			}
 			if tab == "active" && searchQuery == "" && (s.BotID != "" || (a.Bots != nil && a.Bots.FindByHomeSessionID(s.ID) != nil)) {
 				continue
 			}
@@ -2098,6 +2112,8 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 			}
 			activeProj := resolveProjectName(activeWs)
 			groups := a.sidebarProjectGroups()
+
+			a.renderCollapsedRailQuickNav(c, tc)
 
 			ui.Scroll(c.Key("rail-projects")).Grow(1).FillWidth().Scrollbars(false).Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(2, 0).Children(func() {

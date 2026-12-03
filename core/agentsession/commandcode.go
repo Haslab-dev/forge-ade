@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Haslab-dev/RakitKode/agentclirc"
+	"github.com/hasdev/forge-ade/core/agentclirc"
 )
 
 // CommandCodeRuntimeConfig reads and synthesizes the live runtime config of Command Code.

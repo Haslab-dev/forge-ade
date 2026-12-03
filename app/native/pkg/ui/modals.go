@@ -69,6 +69,30 @@ func (a *AppUI) renderModals(c *ui.Context) {
 	if a.ShowModelPalette {
 		a.renderModelProviderPaletteModal(c)
 	}
+	if a.ShowModelPopover {
+		a.renderModelPopover(c)
+	}
+	if a.ShowSnapshotsModal {
+		a.renderSnapshotsModal(c)
+	}
+	if a.ShowThreadNotesModal {
+		a.renderThreadNotesModal(c)
+	}
+	if a.ShowCustomCommandsModal {
+		a.renderCustomCommandsModal(c)
+	}
+	if a.ShowShortcutsModal {
+		a.renderShortcutsModal(c)
+	}
+	if a.ShowWorktreeManagerModal {
+		a.renderWorktreeManagerModal(c)
+	}
+	if a.ShowQuickFixModal {
+		a.renderQuickFixModal(c)
+	}
+	if a.ShowMCPPlaygroundModal {
+		a.renderMCPPlaygroundModal(c)
+	}
 	if a.ShowSSHModal {
 		a.renderSSHConnectModal(c)
 	}

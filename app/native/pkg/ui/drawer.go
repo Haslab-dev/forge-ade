@@ -200,6 +200,15 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 					})
 				})
 
+				pinned := a.isDrawerTabPinned(a.RightDrawerTab)
+				pinTip := "Pin tab across sessions"
+				if pinned {
+					pinTip = "Unpin tab"
+				}
+				if ToggleIconButton(c, tc, icons.TablerPin, 13, pinned).Shrink(0).Tooltip(pinTip).Clicked() {
+					a.toggleDrawerTabPin(a.RightDrawerTab)
+				}
+
 				expandIcon := icons.TablerMaximize2
 				expandTip := "Expand drawer"
 				if a.RightDrawerWidth > 420 {
@@ -241,6 +250,7 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 						break
 					}
 					if ts := a.activeTerminal(); ts != nil {
+						a.renderDetectedPortsBar(c, tc)
 						// Pane actions row. Terminal SESSIONS are the header
 						// tabs themselves (1 pane = 1 session = 1 tab); use the
 						// launcher or "+" to add another session.
@@ -311,6 +321,10 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 					a.renderBotRightPane(c, tc)
 				case RightTabDeck:
 					a.renderDeckPane(c)
+				case RightTabOutline:
+					a.renderOutlinePane(c)
+				case RightTabTimeline:
+					a.renderTimelinePane(c)
 				default:
 					a.renderRightDrawerLauncher(c, tc)
 				}
@@ -946,6 +960,9 @@ func (a *AppUI) renderRightDrawerLauncher(c *ui.Context, tc theme.ThemeColors) {
 				launcherCard("files", "Files", "Browse and preview workspace files, images, and PDFs.", icons.TablerFolder, tc.Accent, false, func() {
 					a.pickDrawerPaneSingleton(RightTabFiles, "Files")
 				})
+				launcherCard("outline", "Code & Doc Outline", "Jump to functions, types, and Markdown headings.", icons.TablerList, tc.Accent, true, func() {
+					a.pickDrawerPaneSingleton(RightTabOutline, "Outline")
+				})
 				launcherCard("terminal", "Terminal", "Run shell commands and inspect output.", icons.TablerTerminal, tc.Accent, false, func() {
 					a.pickDrawerPaneTerminal()
 				})
@@ -964,6 +981,9 @@ func (a *AppUI) renderRightDrawerLauncher(c *ui.Context, tc theme.ThemeColors) {
 				})
 				launcherCard("subagents", "Child Agents", "Inspect and steer spawned sub-agents.", icons.TablerBot, tc.Warning, true, func() {
 					a.pickDrawerPaneSingleton(RightTabSubagent, "Child Agents")
+				})
+				launcherCard("timeline", "Tool Timeline", "Inspect file edits, commands, and errors chronologically.", icons.TablerHistory, tc.Info, true, func() {
+					a.pickDrawerPaneSingleton(RightTabTimeline, "Timeline")
 				})
 				if a.Mode == ModeStudio {
 					launcherCard("artifacts", "Artifacts", "Browse generated slides, scenes, and media.", icons.TablerFolderOpen, tc.Accent, true, func() {

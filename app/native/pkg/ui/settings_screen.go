@@ -118,7 +118,54 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 					ui.Column(c).Fill().Background(tc.Sidebar).
 						BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
 						ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).Children(func() {
-							ui.Column(c).Padding(14, 10, 20, 10).Gap(14).Children(func() {
+							ui.Column(c).Padding(12, 10, 20, 10).Gap(12).Children(func() {
+								// Search-to-Jump bar in Settings rail
+								ui.Row(c.Key("settings-rail-search")).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+									Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+									ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.TextMuted)
+									ui.TextInput(c.Key("settings-rail-search-in"), &a.SettingsSearchQuery).
+										Placeholder("Filter settings…").Grow(1).FontSize(12)
+								})
+
+								sq := strings.ToLower(strings.TrimSpace(a.SettingsSearchQuery))
+								if sq != "" {
+									type navMatch struct {
+										tab   int
+										label string
+										icon  *ui.SVG
+									}
+									allNav := []navMatch{
+										{settings.SettingsTabModels, "Providers & Models", icons.TablerPackage},
+										{settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot},
+										{settings.SettingsTabStudio, "Studio & Generative APIs", icons.TablerSparkles},
+										{settings.SettingsTabSubagents, "Agent Personas", icons.TablerUser},
+										{settings.SettingsTabUsage, "Usage Stats", icons.TablerChartBar},
+										{settings.SettingsTabAntigravityQuota, "Antigravity Quota", icons.TablerActivity},
+										{settings.SettingsTabMCP, "MCP Servers", icons.TablerPlug},
+										{settings.SettingsTabSkills, "Skills", icons.TablerWand},
+										{settings.SettingsTabPlugins, "Plugins", icons.TablerPuzzle},
+										{settings.SettingsTabCommands, "Slash Commands", icons.TablerCode},
+										{settings.SettingsTabGeneral, "General", icons.TablerSettings},
+										{settings.SettingsTabAppearance, "Appearance", icons.TablerPalette},
+										{settings.SettingsTabPets, "Coding Pet", icons.TablerRobot},
+										{settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard},
+										{settings.SettingsTabMemory, "Memory", icons.TablerBrain},
+										{settings.SettingsTabBrowser, "Browser Use", icons.TablerWorld},
+										{settings.SettingsTabComputer, "Computer Use", icons.TablerCpu},
+										{settings.SettingsTabIndexing, "Codebase Indexing", icons.TablerDatabase},
+										{settings.SettingsTabAutos, "Automations", icons.TablerClock},
+										{settings.SettingsTabHooks, "Lifecycle Hooks", icons.TablerGitFork},
+									}
+									ui.Column(c).Gap(2).Children(func() {
+										for _, nm := range allNav {
+											if strings.Contains(strings.ToLower(nm.label), sq) {
+												a.renderSettingsNavItem(c, tc, sm, nm.tab, nm.label, nm.icon, "")
+											}
+										}
+									})
+									return
+								}
+
 								navGroup := func(title string, items func()) {
 									ui.Column(c).Gap(2).Children(func() {
 										ui.Row(c).Padding(2, 8, 4, 8).Children(func() {
@@ -169,7 +216,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 				ui.Column(c).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
 					ui.Scroll(c.Key("settings-content-scroll")).Grow(1).Children(func() {
 						ui.Column(c).FillWidth().Padding(22, 32, 36, 32).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).FillWidth().MaxWidth(920).Gap(18).Children(func() {
+							ui.Column(c).FillWidth().MaxWidth(720).Gap(18).Children(func() {
 								switch sm.ActiveTab {
 								case settings.SettingsTabModels:
 									a.renderSettingsTabModels(c, tc, sm)
@@ -1563,6 +1610,10 @@ func (a *AppUI) renderSettingsTabShortcuts(c *ui.Context, tc theme.ThemeColors, 
 			})
 			ui.Select(c, &sm.DefaultShell, []string{"/bin/zsh", "/bin/bash", "/bin/sh"})
 		})
+	})
+
+	settingsCard(c, tc, func() {
+		a.renderKeybindingRemapper(c, tc)
 	})
 
 	type scItem struct{ Key, Desc string }
