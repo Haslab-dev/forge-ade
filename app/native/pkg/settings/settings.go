@@ -55,6 +55,7 @@ const (
 	SettingsTabStudio           = 17 // Studio Media & Generation APIs
 	SettingsTabUsage            = 18 // Usage & Token Stats
 	SettingsTabPets             = 19 // Coding Pet & Loader
+	SettingsTabSearch           = 20 // Web Search Providers
 )
 
 // AddAccountMode constants
@@ -156,6 +157,20 @@ type SettingsManager struct {
 	JevAPIKeyDraft string
 	// JevDraftInit guards one-time seeding of the draft from the persisted key.
 	JevDraftInit bool
+
+	// Web search provider config (persisted). Providers are tried in
+	// priority order: parallel -> exa -> firecrawl -> duckduckgo. When all
+	// are disabled the agent falls back to the manual DuckDuckGo search.
+	SearchParallelEnabled   bool
+	SearchExaEnabled        bool
+	SearchExaAPIKey         string
+	SearchExaKeyDraft       string
+	SearchFirecrawlEnabled  bool
+	SearchFirecrawlAPIKey   string
+	SearchFirecrawlKeyDraft string
+	SearchDDGEnabled        bool
+	// SearchDraftInit guards one-time seeding of key drafts.
+	SearchDraftInit bool
 
 	// Browser Use state
 	BrowserHeadless bool
@@ -446,6 +461,7 @@ func NewSettingsManager(engine *engine.Engine, onSaved func(provider, model stri
 	sm.Load()
 	sm.loadIntegrationLists()
 	sm.ApplyJevConfig()
+	sm.ApplySearchConfig()
 	if sm.SelectedProviderID == "" {
 		profiles := sm.GetProfiles()
 		if len(profiles) > 0 {
@@ -464,6 +480,13 @@ type integrationLists struct {
 	LastSettingsTab  int                              `json:"last_settings_tab"`
 	JevAPIKey        string                           `json:"jev_api_key,omitempty"`
 	JevEnabled       bool                             `json:"jev_enabled"`
+
+	SearchParallelEnabled  bool   `json:"search_parallel_enabled"`
+	SearchExaEnabled       bool   `json:"search_exa_enabled"`
+	SearchExaAPIKey        string `json:"search_exa_api_key,omitempty"`
+	SearchFirecrawlEnabled bool   `json:"search_firecrawl_enabled"`
+	SearchFirecrawlAPIKey  string `json:"search_firecrawl_api_key,omitempty"`
+	SearchDDGEnabled       bool   `json:"search_ddg_enabled"`
 }
 
 func (sm *SettingsManager) integrationPath() string {
@@ -499,6 +522,12 @@ func (sm *SettingsManager) loadIntegrationLists() {
 	sm.ActiveTab = lists.LastSettingsTab
 	sm.JevAPIKey = lists.JevAPIKey
 	sm.JevEnabled = lists.JevEnabled
+	sm.SearchParallelEnabled = lists.SearchParallelEnabled
+	sm.SearchExaEnabled = lists.SearchExaEnabled
+	sm.SearchExaAPIKey = lists.SearchExaAPIKey
+	sm.SearchFirecrawlEnabled = lists.SearchFirecrawlEnabled
+	sm.SearchFirecrawlAPIKey = lists.SearchFirecrawlAPIKey
+	sm.SearchDDGEnabled = lists.SearchDDGEnabled
 }
 
 // persistIntegrationListsLocked writes the current lists (caller holds mu).
@@ -514,6 +543,13 @@ func (sm *SettingsManager) persistIntegrationListsLocked() {
 		LastSettingsTab:  sm.ActiveTab,
 		JevAPIKey:        sm.JevAPIKey,
 		JevEnabled:       sm.JevEnabled,
+
+		SearchParallelEnabled:  sm.SearchParallelEnabled,
+		SearchExaEnabled:       sm.SearchExaEnabled,
+		SearchExaAPIKey:        sm.SearchExaAPIKey,
+		SearchFirecrawlEnabled: sm.SearchFirecrawlEnabled,
+		SearchFirecrawlAPIKey:  sm.SearchFirecrawlAPIKey,
+		SearchDDGEnabled:       sm.SearchDDGEnabled,
 	}
 	if data, err := json.MarshalIndent(payload, "", "  "); err == nil {
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -559,6 +595,71 @@ func (sm *SettingsManager) ApplyJevConfig() {
 	router := decisions.NewRouter(key, sm.engine.DataDir)
 	router.SetEnabled(enabled)
 	sm.engine.AgentMgr.SetJevRouter(router)
+}
+
+// SetSearchConfig persists the web search provider configuration and
+// applies it to the engine environment.
+func (sm *SettingsManager) SetSearchConfig(parallel, exa bool, exaKey string, firecrawl bool, fcKey string, ddg bool) {
+	sm.mu.Lock()
+	sm.SearchParallelEnabled = parallel
+	sm.SearchExaEnabled = exa
+	sm.SearchExaAPIKey = strings.TrimSpace(exaKey)
+	sm.SearchFirecrawlEnabled = firecrawl
+	sm.SearchFirecrawlAPIKey = strings.TrimSpace(fcKey)
+	sm.SearchDDGEnabled = ddg
+	sm.persistIntegrationListsLocked()
+	backends, exaKey, fcKey := sm.searchEnvLocked()
+	sm.mu.Unlock()
+	applySearchEnv(backends, exaKey, fcKey)
+}
+
+// searchEnvLocked computes the env overrides for the search backends
+// (caller holds mu).
+func (sm *SettingsManager) searchEnvLocked() (backends, exaKey, fcKey string) {
+	var enabled []string
+	if sm.SearchParallelEnabled {
+		enabled = append(enabled, "parallel")
+	}
+	if sm.SearchExaEnabled {
+		enabled = append(enabled, "exa")
+	}
+	if sm.SearchFirecrawlEnabled {
+		enabled = append(enabled, "firecrawl")
+	}
+	if sm.SearchDDGEnabled {
+		enabled = append(enabled, "ddg")
+	}
+	return strings.Join(enabled, ","), sm.SearchExaAPIKey, sm.SearchFirecrawlAPIKey
+}
+
+// ApplySearchConfig wires the persisted search provider config into the
+// process environment so RakitKode's native web search engine picks it
+// up. An empty backend list leaves the default (manual DuckDuckGo).
+func (sm *SettingsManager) ApplySearchConfig() {
+	sm.mu.RLock()
+	backends, exaKey, fcKey := sm.searchEnvLocked()
+	sm.mu.RUnlock()
+	applySearchEnv(backends, exaKey, fcKey)
+}
+
+// applySearchEnv sets or clears the search-related env vars. Backends not
+// configured are unset so the engine's built-in defaults apply.
+func applySearchEnv(backends, exaKey, fcKey string) {
+	if backends != "" {
+		_ = os.Setenv("RAKIT_SEARCH_BACKENDS", backends)
+	} else {
+		_ = os.Unsetenv("RAKIT_SEARCH_BACKENDS")
+	}
+	if exaKey != "" {
+		_ = os.Setenv("EXA_API_KEY", exaKey)
+	} else {
+		_ = os.Unsetenv("EXA_API_KEY")
+	}
+	if fcKey != "" {
+		_ = os.Setenv("FIRECRAWL_API_KEY", fcKey)
+	} else {
+		_ = os.Unsetenv("FIRECRAWL_API_KEY")
+	}
 }
 
 // GetPersonaHarness returns the configured harness binding for a persona ID, if any.

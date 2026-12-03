@@ -149,6 +149,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 										{settings.SettingsTabPets, "Coding Pet", icons.TablerRobot},
 										{settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard},
 										{settings.SettingsTabMemory, "Memory", icons.TablerBrain},
+										{settings.SettingsTabSearch, "Web Search", icons.TablerSearch},
 										{settings.SettingsTabBrowser, "Browser Use", icons.TablerWorld},
 										{settings.SettingsTabComputer, "Computer Use", icons.TablerCpu},
 										{settings.SettingsTabIndexing, "Codebase Indexing", icons.TablerDatabase},
@@ -200,6 +201,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabPets, "Coding Pet", icons.TablerRobot, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabMemory, "Memory", icons.TablerBrain, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSearch, "Web Search", icons.TablerSearch, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabBrowser, "Browser Use", icons.TablerWorld, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabComputer, "Computer Use", icons.TablerCpu, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabIndexing, "Codebase Indexing", icons.TablerDatabase, "")
@@ -251,6 +253,8 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									a.renderSettingsTabPets(c, tc, sm)
 								case settings.SettingsTabShortcuts:
 									a.renderSettingsTabShortcuts(c, tc, sm)
+								case settings.SettingsTabSearch:
+									a.renderSettingsTabSearch(c, tc, sm)
 								case settings.SettingsTabBrowser:
 									a.renderSettingsTabBrowser(c, tc, sm)
 								case settings.SettingsTabComputer:
@@ -305,6 +309,8 @@ func settingsSectionTitle(tab int) string {
 		return "Coding Pet"
 	case settings.SettingsTabShortcuts:
 		return "Shortcuts & Keys"
+	case settings.SettingsTabSearch:
+		return "Web Search Providers"
 	case settings.SettingsTabBrowser:
 		return "Browser Use"
 	case settings.SettingsTabComputer:
