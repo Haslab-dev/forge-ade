@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -204,8 +205,31 @@ func (e *Engine) SyncMCP(ctx context.Context) error {
 	}
 	if ctx == nil {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), 25*time.Second)
+		ctx, cancel = context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
+	}
+	// Reload mcp_servers.json from disk so external edits or CLI updates take
+	// effect immediately on Refresh All / Reconnect without restarting.
+	if e.DataDir != "" {
+		cfgPath := filepath.Join(e.DataDir, "mcp_servers.json")
+		if raw, err := os.ReadFile(cfgPath); err == nil {
+			var diskServers []mcp.ServerConfig
+			if json.Unmarshal(raw, &diskServers) == nil {
+				diskNames := make(map[string]bool, len(diskServers))
+				for _, s := range diskServers {
+					if s.Name != "" {
+						diskNames[s.Name] = true
+						_, _ = e.MCPMgr.SaveServer(s)
+					}
+				}
+				for _, existing := range e.MCPMgr.ListServers() {
+					if !diskNames[existing.Name] {
+						_ = e.MCPMgr.DeleteServer(existing.Name)
+						e.ToolReg.UnregisterMCPTools(existing.Name)
+					}
+				}
+			}
+		}
 	}
 	if err := e.MCPMgr.ConnectAll(ctx); err != nil {
 		log.Printf("engine: MCP ConnectAll: %v", err)
