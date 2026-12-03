@@ -92,6 +92,12 @@ type Engine struct {
 	remoteHostURL string
 	remoteWarning string
 	remoteHooks   RemoteSessionHooks
+
+	// mcpSyncOnce gates the deferred MCP connect: MCP server processes
+	// (each a Node/Python child process) are no longer spawned at app
+	// startup; they start on first use (agent session start, settings
+	// page, or explicit SyncMCP) to keep idle RAM/CPU low.
+	mcpSyncOnce sync.Once
 }
 
 // automationFireEvent is published on the engine bus when a scheduled
@@ -180,21 +186,39 @@ func NewEngine(dataDir string) *Engine {
 	e.autoCancel = cancel
 	autoMgr.StartScheduler(ctx, e.dispatchAutomationFire)
 
-	// Connect MCP servers and register aliases in background so engine startup is non-blocking.
+	// MCP servers are connected lazily (see EnsureMCPSync) so the app does
+	// not spawn a dozen Node/Python child processes at startup. Set
+	// FORGE_ADE_MCP_EAGER=1 to restore the old eager connect behavior.
 	if e.MCPMgr != nil && len(e.MCPMgr.ListServers()) > 0 {
+		if v := strings.ToLower(strings.TrimSpace(os.Getenv("FORGE_ADE_MCP_EAGER"))); v == "1" || v == "true" || v == "yes" {
+			e.EnsureMCPSync()
+		}
+	}
+
+	return e
+}
+
+// EnsureMCPSync connects to all enabled MCP servers exactly once, on first
+// use, instead of at engine startup. Each stdio MCP server is a full
+// Node/Python child process; deferring the connect keeps the idle footprint
+// low (previously ~12 child processes lived for the whole app lifetime).
+// Safe to call from multiple goroutines; only the first call does work.
+func (e *Engine) EnsureMCPSync() {
+	if e.MCPMgr == nil {
+		return
+	}
+	e.mcpSyncOnce.Do(func() {
 		go func() {
 			// A panic in background MCP discovery must not kill the app
-			// (P1-6); startup simply continues without MCP tools.
+			// (P1-6); the app simply continues without MCP tools.
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("[engine] MCP background sync panicked: %v\n%s", r, debug.Stack())
+					log.Printf("[engine] MCP sync panicked: %v\n%s", r, debug.Stack())
 				}
 			}()
 			_ = e.SyncMCP(nil)
 		}()
-	}
-
-	return e
+	})
 }
 
 // SyncMCP connects to all enabled MCP servers, discovers their tools, registers canonical

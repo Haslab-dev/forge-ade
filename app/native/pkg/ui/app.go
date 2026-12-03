@@ -1389,8 +1389,10 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		// Shimmer ticker: the ZCode-style running labels ("Working for 12s",
 		// tool kind labels) pulse between muted and accent on a ~1.1s sine,
 		// which only reads as motion if frames land faster than the 1s tick.
-		// Invalidate at 150ms while a session streams; zero cost when idle.
-		shimmer := time.NewTicker(150 * time.Millisecond)
+		// Invalidate at 250ms while a session streams; zero cost when idle.
+		// (250ms ≈ 4 frames per 1.1s sine pulse — still reads as smooth
+		// motion but cuts streaming redraws ~40% vs the old 150ms tick.)
+		shimmer := time.NewTicker(250 * time.Millisecond)
 		defer shimmer.Stop()
 		for {
 			select {

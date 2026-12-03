@@ -4477,6 +4477,12 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			if as.PromptContextDecorator != nil {
 				execPrompt = as.PromptContextDecorator(sessID, prompt)
 			}
+			if as.engine != nil && as.engine.MCPMgr != nil {
+				// First agent turn is a lazy-MCP trigger: connect MCP
+				// servers on demand instead of at app startup (async,
+				// once; tools register as soon as discovery completes).
+				as.engine.EnsureMCPSync()
+			}
 			if as.ACPMgr != nil {
 				var err error
 				acpSess, err = as.ACPMgr.StartSessionWithID(sessID, agentID, runWs, model, permissionMode, remoteID)

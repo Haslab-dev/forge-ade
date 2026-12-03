@@ -38,6 +38,12 @@ type CommitGraphResult struct {
 type Engine struct {
 	statusMu    sync.Mutex
 	statusCache map[string]*statusEntry
+
+	// Commit-count cache: `git rev-list --count --all` walks the entire
+	// history and was spawned on every graph refresh; a short-TTL cache
+	// keeps the graph panel cheap on large repos.
+	countMu    sync.Mutex
+	countCache map[string]graphCountEntry
 }
 
 // statusTTL caps how often git status is re-run per repo. Repeated reads
@@ -69,6 +75,8 @@ func (e *Engine) invalidate(repoPath string) {
 	e.statusMu.Lock()
 	delete(e.statusCache, repoPath)
 	e.statusMu.Unlock()
+	// Committing/staging changes history totals; drop cached graph counts too.
+	e.invalidateCommitGraphCount(repoPath)
 }
 
 // Invalidate drops the cached status for a repo, forcing the next GetStatus
@@ -91,6 +99,49 @@ var (
 	enrichedPathOnce sync.Once
 	cachedPath       string
 )
+
+// graphCountTTL caps how long a `git rev-list --count` result stays cached.
+const graphCountTTL = 60 * time.Second
+
+type graphCountEntry struct {
+	total    int
+	cachedAt time.Time
+}
+
+func (e *Engine) cachedGraphCount(repoPath, revRange string) (int, bool) {
+	e.countMu.Lock()
+	defer e.countMu.Unlock()
+	if e.countCache == nil {
+		return 0, false
+	}
+	ent, ok := e.countCache[repoPath+"\x00"+revRange]
+	if !ok || time.Since(ent.cachedAt) > graphCountTTL {
+		return 0, false
+	}
+	return ent.total, true
+}
+
+func (e *Engine) storeGraphCount(repoPath, revRange string, total int) {
+	e.countMu.Lock()
+	defer e.countMu.Unlock()
+	if e.countCache == nil {
+		e.countCache = make(map[string]graphCountEntry)
+	}
+	e.countCache[repoPath+"\x00"+revRange] = graphCountEntry{total: total, cachedAt: time.Now()}
+}
+
+// invalidateCommitGraphCount drops cached commit counts for a repo so the
+// next graph refresh recomputes totals after history-changing mutations.
+func (e *Engine) invalidateCommitGraphCount(repoPath string) {
+	prefix := repoPath + "\x00"
+	e.countMu.Lock()
+	for k := range e.countCache {
+		if strings.HasPrefix(k, prefix) {
+			delete(e.countCache, k)
+		}
+	}
+	e.countMu.Unlock()
+}
 
 // EnrichedPath returns a PATH string that includes common installation directories
 // (Homebrew, Linuxbrew, Cargo, Go, Bun, ~/.local/bin, Nix, etc.) so that desktop apps
@@ -177,12 +228,21 @@ func (e *Engine) GetCommitGraph(ctx context.Context, repoPath string, offset int
 		revRange = branch
 	}
 
-	// 1. Get total commit count (fast)
-	countCmd := gitCmd(ctx, repoPath, "rev-list", "--count", revRange)
-	countOut, err := countCmd.Output()
+	// 1. Get total commit count. `rev-list --count --all` walks the entire
+	// history; serve it from a short-TTL cache (invalidated by repo
+	// mutations) so frequent graph refreshes stay cheap on large repos.
 	totalCount := 0
-	if err == nil {
-		totalCount, _ = strconv.Atoi(strings.TrimSpace(string(countOut)))
+	if cnt, ok := e.cachedGraphCount(repoPath, revRange); ok {
+		totalCount = cnt
+	} else {
+		countCmd := gitCmd(ctx, repoPath, "rev-list", "--count", revRange)
+		countOut, cerr := countCmd.Output()
+		if cerr == nil {
+			totalCount, _ = strconv.Atoi(strings.TrimSpace(string(countOut)))
+			if totalCount > 0 {
+				e.storeGraphCount(repoPath, revRange, totalCount)
+			}
+		}
 	}
 
 	// 2. Fetch paginated graph commits using format string. NUL separators

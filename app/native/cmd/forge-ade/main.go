@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -62,6 +64,22 @@ func main() {
 	remoteTailscale := flag.Bool("remote-tailscale", true, "automatically configure tailscale serve for HTTPS when --remote-host-url is empty")
 	remoteServeUI := flag.Bool("remote-serve-ui", true, "serve the embedded Web Desktop/Mobile UI on / when remote server is enabled")
 	flag.Parse()
+
+	// Optional runtime profiling endpoint for performance diagnosis:
+	// FORGE_ADE_PPROF=127.0.0.1:6060 ./forge-ade, then
+	// go tool pprof http://127.0.0.1:6060/debug/pprof/profile?seconds=30
+	// Disabled unless the env var is set, so normal launches stay quiet.
+	if addr := strings.TrimSpace(os.Getenv("FORGE_ADE_PPROF")); addr != "" {
+		if addr == "1" || strings.EqualFold(addr, "true") {
+			addr = "127.0.0.1:6060"
+		}
+		go func() {
+			log.Printf("[pprof] serving on http://%s/debug/pprof", addr)
+			if err := http.ListenAndServe(addr, nil); err != nil {
+				log.Printf("[pprof] server exited: %v", err)
+			}
+		}()
+	}
 
 	role := remote.Role(strings.TrimSpace(*remoteRole))
 	if !role.IsValid() {
