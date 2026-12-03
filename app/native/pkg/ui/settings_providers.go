@@ -261,6 +261,53 @@ func (a *AppUI) renderSettingsTabModels(c *ui.Context, tc theme.ThemeColors, sm 
 				FontSize(11).TextColor(tc.TextMuted)
 		})
 	})
+
+	// Jev Tool Router Card (API key + enable/disable)
+	settingsCard(c, tc, func() {
+		ui.Column(c).Gap(8).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, icons.TablerSparkles).Width(14).Height(14).TextColor(tc.Accent)
+				ui.Text(c, "Jev Tool Router").FontSize(12).FontWeight(600)
+				ui.Box(c).Grow(1)
+				if sm.JevEnabled && strings.TrimSpace(sm.JevAPIKey) != "" {
+					Badge(c, tc, "ENABLED", tc.Success)
+				} else {
+					Badge(c, tc, "DISABLED", tc.TextMuted)
+				}
+			})
+			ui.Text(c, "Classifies intent per turn and routes only the relevant tool subset to the model — fewer hallucinated tools, less schema overhead. Falls back to the local neural router when the endpoint is unreachable.").
+				FontSize(11).TextColor(tc.TextMuted)
+
+			if !sm.JevDraftInit {
+				sm.JevAPIKeyDraft = sm.JevAPIKey
+				sm.JevDraftInit = true
+			}
+
+			ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+				ui.Text(c, "API Key").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+				keyInput := ui.TextInput(c, &sm.JevAPIKeyDraft).Placeholder("Paste Jev API key...").Grow(1)
+				_ = keyInput
+				saveBtn := ui.PrimaryButton(c, "Save Key")
+				if saveBtn.Clicked() {
+					sm.SetJevConfig(sm.JevAPIKeyDraft, sm.JevEnabled)
+				}
+			})
+
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				toggleBtn := ui.PrimaryButton(c, map[bool]string{true: "Disable", false: "Enable"}[sm.JevEnabled])
+				if toggleBtn.Clicked() {
+					sm.SetJevConfig(sm.JevAPIKey, !sm.JevEnabled)
+				}
+				status := "Routing off — full tool list is sent every turn."
+				if sm.JevEnabled && strings.TrimSpace(sm.JevAPIKey) != "" {
+					status = "Routing active — tool subset selected per turn."
+				} else if sm.JevEnabled {
+					status = "Enabled, but no API key set — paste a key first."
+				}
+				ui.Text(c, status).FontSize(11).TextColor(tc.TextMuted)
+			})
+		})
+	})
 }
 
 func (a *AppUI) renderProviderDirectoryCard(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager, profiles []llm.ProviderProfile, prof llm.ProviderProfile, idx int) {

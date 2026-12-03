@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Haslab-dev/RakitKode/decisions"
 	"github.com/Haslab-dev/RakitKode/llm"
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
@@ -147,6 +148,14 @@ type SettingsManager struct {
 
 	// Persona harness bindings (personaID -> harness)
 	PersonaHarnesses map[string]PersonaHarnessBinding
+
+	// Jev tool-router config (API key + enable toggle), persisted.
+	JevAPIKey  string
+	JevEnabled bool
+	// JevAPIKeyDraft holds unsaved text-input state for the settings card.
+	JevAPIKeyDraft string
+	// JevDraftInit guards one-time seeding of the draft from the persisted key.
+	JevDraftInit bool
 
 	// Browser Use state
 	BrowserHeadless bool
@@ -436,6 +445,7 @@ func NewSettingsManager(engine *engine.Engine, onSaved func(provider, model stri
 	}
 	sm.Load()
 	sm.loadIntegrationLists()
+	sm.ApplyJevConfig()
 	if sm.SelectedProviderID == "" {
 		profiles := sm.GetProfiles()
 		if len(profiles) > 0 {
@@ -452,6 +462,8 @@ type integrationLists struct {
 	Hooks            []HookEntry                      `json:"hooks"`
 	PersonaHarnesses map[string]PersonaHarnessBinding `json:"persona_harnesses,omitempty"`
 	LastSettingsTab  int                              `json:"last_settings_tab"`
+	JevAPIKey        string                           `json:"jev_api_key,omitempty"`
+	JevEnabled       bool                             `json:"jev_enabled"`
 }
 
 func (sm *SettingsManager) integrationPath() string {
@@ -485,6 +497,8 @@ func (sm *SettingsManager) loadIntegrationLists() {
 	sm.HooksList = lists.Hooks
 	sm.PersonaHarnesses = lists.PersonaHarnesses
 	sm.ActiveTab = lists.LastSettingsTab
+	sm.JevAPIKey = lists.JevAPIKey
+	sm.JevEnabled = lists.JevEnabled
 }
 
 // persistIntegrationListsLocked writes the current lists (caller holds mu).
@@ -497,6 +511,9 @@ func (sm *SettingsManager) persistIntegrationListsLocked() {
 		CustomCommands:   sm.CustomCommands,
 		Hooks:            sm.HooksList,
 		PersonaHarnesses: sm.PersonaHarnesses,
+		LastSettingsTab:  sm.ActiveTab,
+		JevAPIKey:        sm.JevAPIKey,
+		JevEnabled:       sm.JevEnabled,
 	}
 	if data, err := json.MarshalIndent(payload, "", "  "); err == nil {
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -511,6 +528,37 @@ func (sm *SettingsManager) PersistSettingsTab(tab int) {
 	sm.ActiveTab = tab
 	sm.persistIntegrationListsLocked()
 	sm.mu.Unlock()
+}
+
+// SetJevConfig persists and applies the Jev tool-router config
+// (API key + enable toggle).
+func (sm *SettingsManager) SetJevConfig(apiKey string, enabled bool) {
+	sm.mu.Lock()
+	sm.JevAPIKey = strings.TrimSpace(apiKey)
+	sm.JevEnabled = enabled
+	sm.persistIntegrationListsLocked()
+	sm.mu.Unlock()
+	sm.ApplyJevConfig()
+}
+
+// ApplyJevConfig wires the Jev router into the engine agent manager from
+// the persisted settings. Called at startup and on config changes. An
+// empty API key clears the router (tools are always sent in full).
+func (sm *SettingsManager) ApplyJevConfig() {
+	if sm.engine == nil || sm.engine.AgentMgr == nil {
+		return
+	}
+	sm.mu.RLock()
+	key := strings.TrimSpace(sm.JevAPIKey)
+	enabled := sm.JevEnabled
+	sm.mu.RUnlock()
+	if key == "" {
+		sm.engine.AgentMgr.SetJevRouter(nil)
+		return
+	}
+	router := decisions.NewRouter(key, sm.engine.DataDir)
+	router.SetEnabled(enabled)
+	sm.engine.AgentMgr.SetJevRouter(router)
 }
 
 // GetPersonaHarness returns the configured harness binding for a persona ID, if any.
