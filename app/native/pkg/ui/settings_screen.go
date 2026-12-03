@@ -215,7 +215,13 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 				ui.Column(c).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
 					ui.Scroll(c.Key("settings-content-scroll")).Grow(1).Children(func() {
 						ui.Column(c).FillWidth().Padding(22, 32, 36, 32).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).FillWidth().MaxWidth(720).Gap(18).Children(func() {
+							// Forms read best in a narrow editorial lane; dashboards
+							// with metric tables need the wider one.
+							laneWidth := float32(720)
+							if sm.ActiveTab == settings.SettingsTabUsage {
+								laneWidth = 1040
+							}
+							ui.Column(c).FillWidth().MaxWidth(laneWidth).Gap(18).Children(func() {
 								switch sm.ActiveTab {
 								case settings.SettingsTabModels:
 									a.renderSettingsTabModels(c, tc, sm)

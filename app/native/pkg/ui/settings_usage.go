@@ -13,6 +13,27 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/usage"
 )
 
+// Fixed widths (DIPs) of the right-aligned metric columns shared by the
+// usage breakdown tables. Header and body cells both use them so the
+// columns never drift apart, and none of them shrinks when the row gets
+// tight: only the leading name column gives way.
+const (
+	usageColInput  = 80.0
+	usageColOutput = 80.0
+	usageColTPS    = 56.0
+	usageColCache  = 104.0
+	usageColTotal  = 84.0
+	usageColShare  = 118.0
+	usageColGap    = 12.0
+	usagePadX      = 12.0
+	usageHeadH     = 32.0
+	usageRowH      = 50.0
+	// usageTableMinW is the width at which the table starts scrolling
+	// sideways instead of squeezing its columns: row padding, the six
+	// metric columns, their gaps, and the shortest readable name column.
+	usageTableMinW = 810.0
+)
+
 // renderSettingsTabUsage renders the comprehensive Usage Stats dashboard in Settings.
 func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
 	if a.UsageMgr == nil {
@@ -57,15 +78,15 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 	summary := a.UsageMgr.Query(qOpts)
 
 	// 1. Top Section Header with Title, Description, and Refresh Action
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(16).Children(func() {
 		settingsSectionHeader(c, tc, "Usage & Token Stats",
 			"Monitor token consumption, prompt inputs, completions, cache reads, and cache hit efficiency across models and providers.")
 
-		refreshBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+		refreshBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).Gap(6).AlignItems(ui.Center).Shrink(0).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 		refreshBtn.Children(func() {
 			ui.Icon(c, icons.TablerRefresh).Width(13).Height(13).TextColor(tc.IconMuted)
-			ui.Text(c, "Refresh Stats").FontSize(12).FontWeight(500).TextColor(tc.Text)
+			ui.Text(c, "Refresh Stats").FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
 		})
 		if refreshBtn.Hovered() {
 			refreshBtn.Background(tc.SurfaceRaised)
@@ -80,8 +101,8 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 	settingsCard(c, tc, func() {
 		ui.Column(c).Gap(14).Children(func() {
 			// Row 1: Time Range Presets
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Icon(c, icons.TablerClock).Width(14).Height(14).TextColor(tc.IconMuted)
 					ui.Text(c, "Time Range:").FontSize(12).FontWeight(600).TextColor(tc.Text)
 				})
@@ -100,7 +121,7 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 				for _, p := range presets {
 					thisP := p
 					isSelected := (sm.UsageTimeRange == thisP.ID)
-					btn := ui.Row(c.Key("range-btn-"+thisP.ID)).Height(28).Radius(6).Padding(0, 12).
+					btn := ui.Row(c.Key("range-btn-"+thisP.ID)).Height(28).Radius(6).Padding(0, 12).Shrink(0).
 						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 					if isSelected {
 						btn.Background(tc.Accent).BorderWidth(1).BorderColor(tc.Accent)
@@ -108,7 +129,7 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 						btn.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 					}
 					btn.Children(func() {
-						txt := ui.Text(c, thisP.Label).FontSize(12).FontWeight(500)
+						txt := ui.Text(c, thisP.Label).FontSize(12).FontWeight(500).SingleLine()
 						if isSelected {
 							txt.TextColor(tc.AccentForeground).FontWeight(600)
 						} else {
@@ -149,7 +170,7 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 			}
 
 			// Row 3: Provider & Model Filters + Grouping Mode
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(12).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(12).Children(func() {
 				// Provider & Model dropdown filter controls
 				ui.Row(c).Gap(16).AlignItems(ui.Center).Wrap().Children(func() {
 					// Provider filter
@@ -186,11 +207,11 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 
 					// Reset filters button if any filter is active
 					if sm.UsageFilterProv != "" || sm.UsageFilterModel != "" {
-						clearBtn := ui.Row(c).Height(26).Radius(4).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+						clearBtn := ui.Row(c).Height(26).Radius(4).Padding(0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).
 							Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 						clearBtn.Children(func() {
 							ui.Icon(c, icons.TablerX).Width(12).Height(12).TextColor(tc.IconMuted)
-							ui.Text(c, "Clear Filters").FontSize(11).TextColor(tc.TextMuted)
+							ui.Text(c, "Clear Filters").FontSize(11).TextColor(tc.TextMuted).SingleLine()
 						})
 						if clearBtn.Clicked() {
 							sm.UsageFilterProv = ""
@@ -200,57 +221,48 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 				})
 
 				// Grouping Mode Switcher
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Text(c, "Group By:").FontSize(12).FontWeight(600).TextColor(tc.TextMuted)
 
-					isModelGrp := sm.UsageGroupBy == "model"
-					modelGrpBtn := ui.Row(c.Key("usage-grp-model")).Height(26).Radius(6).Padding(0, 10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if isModelGrp {
-						modelGrpBtn.Background(tc.Accent)
-					} else {
-						modelGrpBtn.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
-					}
-					modelGrpBtn.Children(func() {
-						if isModelGrp {
-							ui.Text(c, "Model").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+					for _, grp := range []struct {
+						Key, Label string
+					}{
+						{"model", "Model"},
+						{"provider", "Provider"},
+					} {
+						thisGrp := grp
+						isSelected := sm.UsageGroupBy == thisGrp.Key
+						btn := ui.Row(c.Key("usage-grp-"+thisGrp.Key)).Height(26).Radius(6).Padding(0, 10).Shrink(0).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
+						if isSelected {
+							btn.Background(tc.Accent).BorderColor(tc.Accent)
 						} else {
-							ui.Text(c, "Model").FontSize(11).FontWeight(500).TextColor(tc.Text)
+							btn.Background(tc.Surface).BorderColor(tc.Border)
 						}
-					})
-					if !isModelGrp && modelGrpBtn.Hovered() {
-						modelGrpBtn.Background(tc.SurfaceRaised)
-					}
-					if modelGrpBtn.Clicked() {
-						sm.UsageGroupBy = "model"
-					}
-
-					isProvGrp := sm.UsageGroupBy == "provider"
-					provGrpBtn := ui.Row(c.Key("usage-grp-provider")).Height(26).Radius(6).Padding(0, 10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if isProvGrp {
-						provGrpBtn.Background(tc.Accent)
-					} else {
-						provGrpBtn.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
-					}
-					provGrpBtn.Children(func() {
-						if isProvGrp {
-							ui.Text(c, "Provider").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
-						} else {
-							ui.Text(c, "Provider").FontSize(11).FontWeight(500).TextColor(tc.Text)
+						btn.Children(func() {
+							txt := ui.Text(c, thisGrp.Label).FontSize(11).FontWeight(600).SingleLine()
+							if isSelected {
+								txt.TextColor(tc.AccentForeground)
+							} else {
+								txt.TextColor(tc.Text)
+							}
+						})
+						if !isSelected && btn.Hovered() {
+							btn.Background(tc.SurfaceRaised)
 						}
-					})
-					if !isProvGrp && provGrpBtn.Hovered() {
-						provGrpBtn.Background(tc.SurfaceRaised)
-					}
-					if provGrpBtn.Clicked() {
-						sm.UsageGroupBy = "provider"
+						if btn.Clicked() {
+							sm.UsageGroupBy = thisGrp.Key
+						}
 					}
 				})
 			})
 		})
 	})
 
-	// 3. KPI Metric Cards Row (Input, Output, Cache, Cache Hit Rate %, Total Tokens)
-	ui.Row(c).Gap(12).Children(func() {
+	// 3. KPI Metric Cards. The row wraps, so the cards form a balanced grid
+	// (3 × 2 at the default lane width) instead of being squeezed into a
+	// single line on narrower windows.
+	ui.Row(c).FillWidth().Gap(12).Wrap().Children(func() {
 		// Card 1: Input Tokens
 		renderUsageKpiCard(c, tc, "Input Tokens", formatTokensCompact(summary.TotalInputTokens),
 			formatExactTokens(summary.TotalInputTokens)+" prompt tokens", icons.TablerArrowDownLeft, tc.Text)
@@ -280,12 +292,12 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 			totalSub, icons.TablerChartBar, tc.Text)
 
 		// Card 6: Average output TPS (tokens per second) across timed turns
-		tpsVal, tpsSub := "—", "turn duration not recorded yet"
+		tpsVal, tpsSub := "—", "no timed turns in window"
 		if summary.AvgTPS > 0 {
 			tpsVal = fmt.Sprintf("%.1f tok/s", summary.AvgTPS)
 			tpsSub = "avg output speed in window"
 		}
-		renderUsageKpiCard(c, tc, "Output TPS", tpsVal, tpsSub, icons.TablerActivity, tc.Accent)
+		renderUsageKpiCard(c, tc, "Output TPS", tpsVal, tpsSub, icons.TablerBolt, tc.Accent)
 	})
 
 	// 4. Grouping Table (Group by Model OR Group by Provider)
@@ -296,120 +308,161 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 	}
 }
 
-// renderUsageKpiCard renders a single metric summary card.
+// renderUsageKpiCard renders a single metric summary card. Cards start from
+// a fixed basis and share the leftover space of their line, so every line
+// of the wrapping row is an even grid.
 func renderUsageKpiCard(c *ui.Context, tc theme.ThemeColors, title, value, subtitle string, icon *ui.SVG, valColor ui.Color) {
-	ui.Column(c).Grow(1).Padding(18, 20).Radius(12).Background(tc.Surface).
+	ui.Column(c).Basis(290).Grow(1).Shrink(1).MinWidth(0).Padding(16, 18).Radius(12).Background(tc.Surface).
 		BorderWidth(1).BorderColor(tc.Border).Gap(6).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, strings.ToUpper(title)).FontSize(11).FontWeight(700).LetterSpacing(0.4).
-				TextColor(tc.TextMuted)
+				TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			if icon != nil {
-				ui.Icon(c, icon).Width(16).Height(16).TextColor(tc.IconMuted)
+				ui.Icon(c, icon).Width(16).Height(16).TextColor(tc.IconMuted).Shrink(0)
 			}
 		})
-		ui.Text(c, value).FontSize(28).FontWeight(700).TextColor(valColor)
+		ui.Text(c, value).FontSize(26).FontWeight(700).TextColor(valColor).MinWidth(0).SingleLine()
 		ui.Text(c, subtitle).FontSize(12).TextColor(tc.TextMuted)
 	})
+}
+
+// usageTableTitle renders the icon + title row above a breakdown table.
+func usageTableTitle(c *ui.Context, tc theme.ThemeColors, icon *ui.SVG, title, meta string) {
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon).Width(15).Height(15).TextColor(tc.Accent)
+			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(tc.Text)
+		})
+		ui.Text(c, meta).FontSize(11).TextColor(tc.TextMuted).SingleLine()
+	})
+}
+
+// usageTableHead renders one right-aligned column header of a fixed width.
+func usageTableHead(c *ui.Context, tc theme.ThemeColors, label string, w float32) {
+	ui.Text(c, label).FontSize(10.5).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).
+		Width(w).Shrink(0).TextAlign(ui.End).SingleLine()
+}
+
+// usageTableNum renders one right-aligned numeric cell of the same fixed
+// width as its header, so values line up under their labels.
+func usageTableNum(c *ui.Context, text string, w float32, size, weight float32, color ui.Color) {
+	ui.Text(c, text).FontSize(size).FontWeight(int(weight)).TextColor(color).
+		Width(w).Shrink(0).TextAlign(ui.End).SingleLine()
+}
+
+// usageCacheCell renders the cache column: tokens read followed by the hit
+// rate ("52.0k · 38%").
+func usageCacheCell(c *ui.Context, tc theme.ThemeColors, tokens int, hitRate float64) {
+	ui.Row(c).Width(usageColCache).Shrink(0).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+		ui.Text(c, formatTokensCompact(tokens)).FontSize(12).TextColor(tc.TextMuted).SingleLine()
+		if hitRate > 0 {
+			rateColor := tc.TextMuted
+			if hitRate >= 50.0 {
+				rateColor = tc.Success
+			}
+			ui.Text(c, fmt.Sprintf("· %.0f%%", hitRate)).FontSize(12).FontWeight(600).TextColor(rateColor).SingleLine()
+		}
+	})
+}
+
+// usageShareCell renders the share column: a proportional bar followed by
+// the percentage.
+func usageShareCell(c *ui.Context, tc theme.ThemeColors, share float64) {
+	const trackW, labelW = 64.0, 46.0
+	fillW := float32(trackW * share / 100.0)
+	if share > 0 && fillW < 2 {
+		fillW = 2
+	}
+	ui.Row(c).Width(usageColShare).Shrink(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+		ui.Row(c).Width(trackW).Height(4).Radius(2).Background(tc.Border).Clip().Children(func() {
+			ui.Box(c).Width(fillW).Height(4).Radius(2).Background(tc.Accent)
+		})
+		ui.Text(c, fmt.Sprintf("%.1f%%", share)).FontSize(12).FontWeight(600).TextColor(tc.Text).
+			Width(labelW).Shrink(0).TextAlign(ui.End).SingleLine()
+	})
+}
+
+// usageNameCell renders the leading, flexible column of a table row: an
+// icon, a single-line name that truncates instead of wrapping, and a muted
+// sub-label underneath (provider, or model count).
+func usageNameCell(c *ui.Context, tc theme.ThemeColors, name, sub string, icon func()) {
+	ui.Row(c).Grow(1).MinWidth(190).Gap(10).AlignItems(ui.Center).Children(func() {
+		icon()
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(tc.Text).FillWidth().SingleLine().Tooltip(name)
+			ui.Text(c, sub).FontSize(11).TextColor(tc.TextMuted).FillWidth().SingleLine()
+		})
+	})
+}
+
+// usageTableEmpty renders the empty state of a breakdown table.
+func usageTableEmpty(c *ui.Context, tc theme.ThemeColors) {
+	ui.Row(c).Padding(28, 0).Justify(ui.Center).Children(func() {
+		ui.Text(c, "No token usage recorded for the selected time range and filters.").FontSize(12).TextColor(tc.TextMuted)
+	})
+}
+
+// usageRowBackground returns the zebra stripe background for row idx.
+func usageRowBackground(tc theme.ThemeColors, idx int) ui.Color {
+	if idx%2 == 1 {
+		return tc.SurfaceRaised.Alpha(0.4)
+	}
+	return tc.Surface
 }
 
 // renderUsageByModelTable renders the table breakdown grouped per Model.
 func renderUsageByModelTable(c *ui.Context, tc theme.ThemeColors, summary usage.UsageSummary) {
 	settingsCard(c, tc, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icons.TablerCpu).Width(15).Height(15).TextColor(tc.Accent)
-					ui.Text(c, "Token Breakdown by Model").FontSize(13).FontWeight(600).TextColor(tc.Text)
-				})
-				ui.Text(c, fmt.Sprintf("%d models active in window", len(summary.ByModel))).FontSize(11).TextColor(tc.TextMuted)
-			})
+		ui.Column(c).Gap(12).Children(func() {
+			usageTableTitle(c, tc, icons.TablerCpu, "Token Breakdown by Model",
+				fmt.Sprintf("%d models active in window", len(summary.ByModel)))
 
 			if len(summary.ByModel) == 0 {
-				ui.Row(c).Padding(24, 0).Justify(ui.Center).Children(func() {
-					ui.Text(c, "No token usage recorded for the selected time range and filters.").FontSize(12).TextColor(tc.TextMuted)
-				})
+				usageTableEmpty(c, tc)
 				return
 			}
 
-			// Table Header
-			ui.Row(c).Height(34).Padding(0, 12).AlignItems(ui.Center).Background(tc.Canvas).
-				Radius(4).Children(func() {
-				ui.Text(c, "MODEL").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Grow(2)
-				ui.Text(c, "PROVIDER").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(120)
-				ui.Text(c, "INPUT").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(90).TextAlign(ui.End)
-				ui.Text(c, "OUTPUT").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(90).TextAlign(ui.End)
-				ui.Text(c, "TPS").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(80).TextAlign(ui.End)
-				ui.Text(c, "CACHE").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(110).TextAlign(ui.End)
-				ui.Text(c, "TOTAL").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(100).TextAlign(ui.End)
-				ui.Text(c, "SHARE").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(70).TextAlign(ui.End)
-			})
-
-			// Table Rows
-			for idx, mu := range summary.ByModel {
-				thisMu := mu
-				bg := tc.Surface
-				if idx%2 == 1 {
-					bg = tc.SurfaceRaised.Alpha(0.4)
-				}
-
-				row := ui.Row(c.Key("model-row-"+thisMu.Model)).Height(44).Padding(0, 12).
-					AlignItems(ui.Center).Background(bg).Radius(4)
-				row.Children(func() {
-					// Model Name (bold, primary identity of the row)
-					ui.Row(c).Grow(2).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icons.TablerBot).Width(15).Height(15).TextColor(tc.Accent)
-						ui.Text(c, thisMu.Model).FontSize(14).FontWeight(600).TextColor(tc.Text)
+			ui.ScrollHorizontal(c).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().MinWidth(usageTableMinW).Gap(4).Children(func() {
+					// Table Header
+					ui.Row(c).Height(usageHeadH).Padding(0, usagePadX).Gap(usageColGap).AlignItems(ui.Center).
+						Background(tc.Canvas).Radius(6).Children(func() {
+						ui.Text(c, "MODEL").FontSize(10.5).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).
+							Grow(1).MinWidth(0).SingleLine()
+						usageTableHead(c, tc, "INPUT", usageColInput)
+						usageTableHead(c, tc, "OUTPUT", usageColOutput)
+						usageTableHead(c, tc, "TPS", usageColTPS)
+						usageTableHead(c, tc, "CACHE", usageColCache)
+						usageTableHead(c, tc, "TOTAL", usageColTotal)
+						usageTableHead(c, tc, "SHARE", usageColShare)
 					})
 
-					// Provider Badge
-					ui.Row(c).Width(120).Children(func() {
-						ui.Row(c).Padding(2, 7).Radius(4).Background(tc.Border).Children(func() {
-							ui.Text(c, thisMu.Provider).FontSize(12).TextColor(tc.TextMuted)
-						})
-					})
+					// Table Rows
+					for idx, mu := range summary.ByModel {
+						thisMu := mu
+						row := ui.Row(c.Key("model-row-"+thisMu.Model)).Height(usageRowH).Padding(0, usagePadX).Gap(usageColGap).
+							AlignItems(ui.Center).Background(usageRowBackground(tc, idx)).Radius(6)
+						row.Children(func() {
+							usageNameCell(c, tc, thisMu.Model, thisMu.Provider, func() {
+								ui.Icon(c, icons.TablerBot).Width(15).Height(15).TextColor(tc.Accent).Shrink(0)
+							})
 
-					// Input Tokens
-					ui.Row(c).Width(90).Justify(ui.End).Children(func() {
-						ui.Text(c, formatExactTokens(thisMu.InputTokens)).FontSize(13).TextColor(tc.Text)
-					})
+							usageTableNum(c, formatExactTokens(thisMu.InputTokens), usageColInput, 13, 400, tc.Text)
+							usageTableNum(c, formatExactTokens(thisMu.OutputTokens), usageColOutput, 13, 600, tc.Accent)
 
-					// Output Tokens
-					ui.Row(c).Width(90).Justify(ui.End).Children(func() {
-						ui.Text(c, formatExactTokens(thisMu.OutputTokens)).FontSize(13).FontWeight(600).TextColor(tc.Accent)
-					})
-
-					// Output TPS
-					ui.Row(c).Width(80).Justify(ui.End).Children(func() {
-						tpsColor := tc.Text
-						if thisMu.TPS <= 0 {
-							tpsColor = tc.TextMuted
-						}
-						ui.Text(c, formatTPS(thisMu.TPS)).FontSize(13).FontWeight(600).TextColor(tpsColor)
-					})
-
-					// Cache read + hit rate in one cell: "12.3k · 68%"
-					ui.Row(c).Width(110).Justify(ui.End).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, formatTokensCompact(thisMu.CachedTokens)).FontSize(12).TextColor(tc.TextMuted)
-						if thisMu.CacheHitRate > 0 {
-							rateColor := tc.TextMuted
-							if thisMu.CacheHitRate >= 50.0 {
-								rateColor = tc.Success
+							tpsColor := tc.Text
+							if thisMu.TPS <= 0 {
+								tpsColor = tc.TextMuted
 							}
-							ui.Text(c, fmt.Sprintf("· %.0f%%", thisMu.CacheHitRate)).FontSize(12).FontWeight(600).TextColor(rateColor)
-						}
-					})
+							usageTableNum(c, formatTPS(thisMu.TPS), usageColTPS, 13, 600, tpsColor)
 
-					// Total Tokens
-					ui.Row(c).Width(100).Justify(ui.End).Children(func() {
-						ui.Text(c, formatExactTokens(thisMu.TotalTokens)).FontSize(13).FontWeight(700).TextColor(tc.Text)
-					})
-
-					// Share %
-					ui.Row(c).Width(70).Justify(ui.End).Children(func() {
-						ui.Text(c, fmt.Sprintf("%.1f%%", thisMu.PercentShare)).FontSize(12).TextColor(tc.TextMuted)
-					})
+							usageCacheCell(c, tc, thisMu.CachedTokens, thisMu.CacheHitRate)
+							usageTableNum(c, formatExactTokens(thisMu.TotalTokens), usageColTotal, 13, 700, tc.Text)
+							usageShareCell(c, tc, thisMu.PercentShare)
+						})
+					}
 				})
-			}
+			})
 		})
 	})
 }
@@ -417,107 +470,55 @@ func renderUsageByModelTable(c *ui.Context, tc theme.ThemeColors, summary usage.
 // renderUsageByProviderTable renders the table breakdown grouped per Provider.
 func renderUsageByProviderTable(c *ui.Context, tc theme.ThemeColors, summary usage.UsageSummary) {
 	settingsCard(c, tc, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icons.TablerPackage).Width(15).Height(15).TextColor(tc.Accent)
-					ui.Text(c, "Token Breakdown by Provider").FontSize(13).FontWeight(600).TextColor(tc.Text)
-				})
-				ui.Text(c, fmt.Sprintf("%d providers active in window", len(summary.ByProvider))).FontSize(11).TextColor(tc.TextMuted)
-			})
+		ui.Column(c).Gap(12).Children(func() {
+			usageTableTitle(c, tc, icons.TablerPackage, "Token Breakdown by Provider",
+				fmt.Sprintf("%d providers active in window", len(summary.ByProvider)))
 
 			if len(summary.ByProvider) == 0 {
-				ui.Row(c).Padding(24, 0).Justify(ui.Center).Children(func() {
-					ui.Text(c, "No token usage recorded for the selected time range and filters.").FontSize(12).TextColor(tc.TextMuted)
-				})
+				usageTableEmpty(c, tc)
 				return
 			}
 
-			// Table Header
-			ui.Row(c).Height(34).Padding(0, 12).AlignItems(ui.Center).Background(tc.Canvas).
-				Radius(4).Children(func() {
-				ui.Text(c, "PROVIDER").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Grow(2)
-				ui.Text(c, "MODELS").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(80).TextAlign(ui.End)
-				ui.Text(c, "INPUT").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(90).TextAlign(ui.End)
-				ui.Text(c, "OUTPUT").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(90).TextAlign(ui.End)
-				ui.Text(c, "TPS").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(80).TextAlign(ui.End)
-				ui.Text(c, "CACHE").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(110).TextAlign(ui.End)
-				ui.Text(c, "TOTAL").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(100).TextAlign(ui.End)
-				ui.Text(c, "SHARE").FontSize(11).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted).Width(70).TextAlign(ui.End)
-			})
-
-			// Table Rows
-			for idx, pu := range summary.ByProvider {
-				thisPu := pu
-				bg := tc.Surface
-				if idx%2 == 1 {
-					bg = tc.SurfaceRaised.Alpha(0.4)
-				}
-
-				row := ui.Row(c.Key("prov-row-"+thisPu.Provider)).Height(46).Padding(0, 14).
-					AlignItems(ui.Center).Background(bg).Radius(4)
-				row.Children(func() {
-					// Provider Name
-					ui.Row(c).Grow(2).Gap(8).AlignItems(ui.Center).Children(func() {
-						icons.RenderProviderIcon(c, thisPu.Provider, 16)
-						ui.Text(c, thisPu.Provider).FontSize(14).FontWeight(600).TextColor(tc.Text)
+			ui.ScrollHorizontal(c).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().MinWidth(usageTableMinW).Gap(4).Children(func() {
+					// Table Header
+					ui.Row(c).Height(usageHeadH).Padding(0, usagePadX).Gap(usageColGap).AlignItems(ui.Center).
+						Background(tc.Canvas).Radius(6).Children(func() {
+						ui.Text(c, "PROVIDER").FontSize(10.5).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).
+							Grow(1).MinWidth(0).SingleLine()
+						usageTableHead(c, tc, "INPUT", usageColInput)
+						usageTableHead(c, tc, "OUTPUT", usageColOutput)
+						usageTableHead(c, tc, "TPS", usageColTPS)
+						usageTableHead(c, tc, "CACHE", usageColCache)
+						usageTableHead(c, tc, "TOTAL", usageColTotal)
+						usageTableHead(c, tc, "SHARE", usageColShare)
 					})
 
-					// Models Count & badge
-					ui.Row(c).Width(150).Children(func() {
-						lbl := fmt.Sprintf("%d model", thisPu.ModelCount)
+					// Table Rows
+					for idx, pu := range summary.ByProvider {
+						thisPu := pu
+						modelsLabel := fmt.Sprintf("%d model", thisPu.ModelCount)
 						if thisPu.ModelCount != 1 {
-							lbl += "s"
+							modelsLabel += "s"
 						}
-						ui.Row(c).Padding(3, 8).Radius(4).Background(tc.Border).Children(func() {
-							ui.Text(c, lbl).FontSize(13).TextColor(tc.Text)
+						row := ui.Row(c.Key("prov-row-"+thisPu.Provider)).Height(usageRowH).Padding(0, usagePadX).Gap(usageColGap).
+							AlignItems(ui.Center).Background(usageRowBackground(tc, idx)).Radius(6)
+						row.Children(func() {
+							provider := thisPu.Provider
+							usageNameCell(c, tc, provider, modelsLabel, func() {
+								icons.RenderProviderIcon(c, provider, 16)
+							})
+
+							usageTableNum(c, formatExactTokens(thisPu.InputTokens), usageColInput, 13, 400, tc.Text)
+							usageTableNum(c, formatExactTokens(thisPu.OutputTokens), usageColOutput, 13, 600, tc.Accent)
+							usageTableNum(c, formatTPS(thisPu.TPS), usageColTPS, 13, 600, tc.Text)
+							usageCacheCell(c, tc, thisPu.CachedTokens, thisPu.CacheHitRate)
+							usageTableNum(c, formatExactTokens(thisPu.TotalTokens), usageColTotal, 13, 700, tc.Text)
+							usageShareCell(c, tc, thisPu.PercentShare)
 						})
-					})
-
-					// Input Tokens
-					ui.Row(c).Width(120).Children(func() {
-						ui.Text(c, formatExactTokens(thisPu.InputTokens)).FontSize(14).TextColor(tc.Text)
-					})
-
-					// Output Tokens
-					ui.Row(c).Width(120).Children(func() {
-						ui.Text(c, formatExactTokens(thisPu.OutputTokens)).FontSize(14).TextColor(tc.Accent)
-					})
-
-					// Output TPS
-					ui.Row(c).Width(100).Children(func() {
-						ui.Text(c, formatTPS(thisPu.TPS)).FontSize(13).FontWeight(600).TextColor(tc.Text)
-					})
-
-					// Cache Read Tokens
-					ui.Row(c).Width(120).Children(func() {
-						ui.Text(c, formatExactTokens(thisPu.CachedTokens)).FontSize(14).TextColor(tc.TextMuted)
-					})
-
-					// Cache Hit %
-					ui.Row(c).Width(120).Children(func() {
-						rateStr := fmt.Sprintf("%.1f%%", thisPu.CacheHitRate)
-						rateColor := tc.TextMuted
-						if thisPu.CacheHitRate >= 50.0 {
-							rateColor = tc.Success
-						} else if thisPu.CacheHitRate > 0.0 {
-							rateColor = tc.Accent
-						}
-						ui.Text(c, rateStr).FontSize(14).FontWeight(600).TextColor(rateColor)
-					})
-
-					// Total Tokens
-					ui.Row(c).Width(120).Children(func() {
-						ui.Text(c, formatExactTokens(thisPu.TotalTokens)).FontSize(14).FontWeight(700).TextColor(tc.Text)
-					})
-
-					// Share %
-					ui.Row(c).Width(100).Gap(8).AlignItems(ui.Center).Children(func() {
-						shareStr := fmt.Sprintf("%.1f%%", thisPu.PercentShare)
-						ui.Text(c, shareStr).FontSize(13).TextColor(tc.TextMuted)
-					})
+					}
 				})
-			}
+			})
 		})
 	})
 }
