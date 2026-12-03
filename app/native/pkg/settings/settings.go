@@ -451,6 +451,7 @@ type integrationLists struct {
 	CustomCommands   []CustomSlashCommand             `json:"custom_commands"`
 	Hooks            []HookEntry                      `json:"hooks"`
 	PersonaHarnesses map[string]PersonaHarnessBinding `json:"persona_harnesses,omitempty"`
+	LastSettingsTab  int                              `json:"last_settings_tab"`
 }
 
 func (sm *SettingsManager) integrationPath() string {
@@ -483,6 +484,7 @@ func (sm *SettingsManager) loadIntegrationLists() {
 	sm.CustomCommands = lists.CustomCommands
 	sm.HooksList = lists.Hooks
 	sm.PersonaHarnesses = lists.PersonaHarnesses
+	sm.ActiveTab = lists.LastSettingsTab
 }
 
 // persistIntegrationListsLocked writes the current lists (caller holds mu).
@@ -500,6 +502,15 @@ func (sm *SettingsManager) persistIntegrationListsLocked() {
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
 		_ = os.WriteFile(path, data, 0o644)
 	}
+}
+
+// PersistSettingsTab stores the last open settings tab so the settings
+// page reopens on it after close/reopen.
+func (sm *SettingsManager) PersistSettingsTab(tab int) {
+	sm.mu.Lock()
+	sm.ActiveTab = tab
+	sm.persistIntegrationListsLocked()
+	sm.mu.Unlock()
 }
 
 // GetPersonaHarness returns the configured harness binding for a persona ID, if any.

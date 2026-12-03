@@ -3746,6 +3746,8 @@ func (a *AppUI) openSettings(tab ...int) {
 func (a *AppUI) closeSettings() {
 	if a.Settings != nil {
 		a.Settings.IsOpen = false
+		// Remember the last open tab so the next open lands on it.
+		a.Settings.PersistSettingsTab(a.Settings.ActiveTab)
 	}
 	target := a.PrevMode
 	if target == ModeSettings {
