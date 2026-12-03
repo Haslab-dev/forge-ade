@@ -142,3 +142,25 @@ func TestWakeMailboxMaxStreakCap(t *testing.T) {
 		t.Fatalf("expected Enqueue to succeed after ResetStreak")
 	}
 }
+
+func TestForkSessionDoesNotNotifyParent(t *testing.T) {
+	as := NewAgentState(nil, t.TempDir(), func() {})
+	parent := as.NewSession("halo")
+	parent.Messages = []*ChatMessage{
+		{ID: 1, Role: "user", Text: "hello"},
+		{ID: 2, Role: "assistant", Text: "hi there", Done: true},
+	}
+
+	forked := as.ForkSessionFromMessage(parent.ID, 2)
+	if forked == nil {
+		t.Fatalf("expected forked session")
+	}
+	if forked.ParentSessionID != parent.ID {
+		t.Fatalf("expected ParentSessionID=%s for sidebar nesting, got %s", parent.ID, forked.ParentSessionID)
+	}
+
+	as.notifyParentWorkerSettled(forked.ID)
+	if cnt := as.WakeMailbox().PendingCount(parent.ID); cnt != 0 {
+		t.Fatalf("expected 0 wake notices on parent from user fork, got %d", cnt)
+	}
+}

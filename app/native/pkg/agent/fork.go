@@ -61,6 +61,11 @@ func (as *AgentState) ForkSessionFromMessage(sessionID string, targetMsgID int) 
 	}
 	as.Sessions = append([]*AgentSession{forked}, as.Sessions...)
 	as.ActiveSessionID = forked.ID
+	as.Messages = forked.Messages
+	as.ActiveModel = forked.Model
+	as.ActiveProvider = forked.Provider
+	as.ActiveAgentID = forked.AgentID
+	as.ActiveAgentType = forked.AgentType
 	as.mu.Unlock()
 
 	as.SaveSessionToDisk(forked)

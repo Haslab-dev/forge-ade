@@ -269,7 +269,11 @@ func (as *AgentState) notifyParentWorkerSettled(workerSessionID string) {
 			workerSess = s
 		}
 	}
-	if workerSess == nil || workerSess.ParentSessionID == "" {
+	// Interactive user-created forks (fork-*) and non-worker sessions must
+	// never wake or send "## Background Worker Update" to their parent session.
+	if workerSess == nil || workerSess.ParentSessionID == "" ||
+		strings.HasPrefix(workerSess.ID, "fork-") ||
+		(strings.TrimSpace(workerSess.WorkerName) == "" && strings.TrimSpace(workerSess.BotID) == "") {
 		as.mu.Unlock()
 		return
 	}
