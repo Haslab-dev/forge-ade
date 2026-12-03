@@ -409,7 +409,8 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 				}
 			}
 		}
-		a.ShowModelPalette = false
+		// Keep the modal open so the user can still adjust reasoning effort
+		// in the footer; closing is done via Esc / outside click.
 		c.AddToast(ui.Toast{
 			Title:       "Model Selected",
 			Description: fmt.Sprintf("%s · %s (%s)", m.HarnessName, m.DisplayName, m.Provider),
