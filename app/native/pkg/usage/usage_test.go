@@ -135,7 +135,7 @@ func TestUsageLedgerPersistence(t *testing.T) {
 	tmpDir := t.TempDir()
 	um1 := NewUsageManager(tmpDir, nil)
 
-	um1.RecordTurn("sess-1", "Coding task", "deepseek-v4-1-flash", "DeepSeek", 500, 100, 200, 600, 0.002)
+	um1.RecordTurn("sess-1", "Coding task", "deepseek-v4-1-flash", "DeepSeek", 500, 100, 200, 600, 0.002, 0)
 
 	// Force save directly
 	um1.mu.Lock()

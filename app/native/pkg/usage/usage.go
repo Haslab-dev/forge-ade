@@ -35,7 +35,11 @@ type UsageEntry struct {
 	OutputTokens int       `json:"outputTokens"`
 	CachedTokens int       `json:"cachedTokens"`
 	TotalTokens  int       `json:"totalTokens"`
-	CostUSD      float64   `json:"costUsd,omitempty"`
+	// DurationMs is the wall-clock duration of the turn; 0 = unknown
+	// (entries recorded before duration tracking existed). Enables
+	// TPS = OutputTokens / seconds in stats queries.
+	DurationMs int64   `json:"durationMs,omitempty"`
+	CostUSD    float64 `json:"costUsd,omitempty"`
 }
 
 // QueryOptions filters token usage summaries across dimensions.
@@ -55,6 +59,7 @@ type ModelUsage struct {
 	OutputTokens int     `json:"outputTokens"`
 	CachedTokens int     `json:"cachedTokens"`
 	TotalTokens  int     `json:"totalTokens"`
+	TPS          float64 `json:"tps"`          // output tokens per second over recorded turns
 	CacheHitRate float64 `json:"cacheHitRate"` // 0.0 - 100.0%
 	PercentShare float64 `json:"percentShare"` // 0.0 - 100.0% of total filtered tokens
 	CostUSD      float64 `json:"costUsd"`
@@ -71,6 +76,7 @@ type ProviderUsage struct {
 	OutputTokens int      `json:"outputTokens"`
 	CachedTokens int      `json:"cachedTokens"`
 	TotalTokens  int      `json:"totalTokens"`
+	TPS          float64  `json:"tps"`          // output tokens per second over recorded turns
 	CacheHitRate float64  `json:"cacheHitRate"` // 0.0 - 100.0%
 	PercentShare float64  `json:"percentShare"` // 0.0 - 100.0% of total filtered tokens
 	CostUSD      float64  `json:"costUsd"`
@@ -85,6 +91,7 @@ type UsageSummary struct {
 	TotalCachedTokens  int             `json:"totalCachedTokens"`
 	TotalTokens        int             `json:"totalTokens"`
 	CacheHitRate       float64         `json:"cacheHitRate"` // 0.0 - 100.0%
+	AvgTPS             float64         `json:"avgTps"`       // avg output tokens/sec across timed turns
 	TotalCostUSD       float64         `json:"totalCostUsd"`
 	TotalTurns         int             `json:"totalTurns"`
 	TotalSessions      int             `json:"totalSessions"`
@@ -186,7 +193,7 @@ func (um *UsageManager) scheduleSave() {
 }
 
 // RecordTurn records a discrete turn usage entry.
-func (um *UsageManager) RecordTurn(sessionID, title, model, provider string, inputTokens, outputTokens, cachedTokens, totalTokens int, costUSD float64) {
+func (um *UsageManager) RecordTurn(sessionID, title, model, provider string, inputTokens, outputTokens, cachedTokens, totalTokens int, costUSD float64, durationMs int64) {
 	if inputTokens <= 0 && outputTokens <= 0 && totalTokens <= 0 {
 		return
 	}
@@ -213,6 +220,7 @@ func (um *UsageManager) RecordTurn(sessionID, title, model, provider string, inp
 		CachedTokens: cachedTokens,
 		TotalTokens:  totalTokens,
 		CostUSD:      costUSD,
+		DurationMs:   durationMs,
 	}
 
 	um.mu.Lock()
@@ -518,6 +526,9 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 	var totalInput, totalOutput, totalCached, totalTokens int
 	var totalCost float64
 	var totalTurns int
+	var totalDurMs int64
+	modelDurMs := make(map[string]int64)
+	provDurMs := make(map[string]int64)
 	sessionsSeen := make(map[string]bool)
 
 	for _, e := range um.entries {
@@ -553,6 +564,7 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		totalTokens += e.TotalTokens
 		totalCost += e.CostUSD
 		totalTurns++
+		totalDurMs += e.DurationMs
 		if e.SessionID != "" {
 			sessionsSeen[e.SessionID] = true
 		}
@@ -576,6 +588,9 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		mu.TotalTokens += e.TotalTokens
 		mu.CostUSD += e.CostUSD
 		mu.Turns++
+		if e.DurationMs > 0 {
+			modelDurMs[mKey] += e.DurationMs
+		}
 		if e.SessionID != "" {
 			mu.Sessions++
 		}
@@ -599,6 +614,9 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		pu.TotalTokens += e.TotalTokens
 		pu.CostUSD += e.CostUSD
 		pu.Turns++
+		if e.DurationMs > 0 {
+			provDurMs[pKey] += e.DurationMs
+		}
 		if e.SessionID != "" {
 			pu.Sessions++
 		}
@@ -607,26 +625,42 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		}
 	}
 
-	// Calculate overall cache hit rate %
+	// Calculate overall cache hit rate % and average output TPS
 	overallHitRate := computeHitRatePct(totalInput, totalCached)
+	var avgTPS float64
+	if totalDurMs > 0 {
+		avgTPS = float64(totalOutput) / (float64(totalDurMs) / 1000.0)
+	}
 
 	// Format ByModel slice
 	byModel := make([]ModelUsage, 0, len(modelsMap))
 	for _, mu := range modelsMap {
 		mu.CacheHitRate = computeHitRatePct(mu.InputTokens, mu.CachedTokens)
+		if d := modelDurMs[mu.Model]; d > 0 {
+			mu.TPS = float64(mu.OutputTokens) / (float64(d) / 1000.0)
+		}
 		if totalTokens > 0 {
 			mu.PercentShare = (float64(mu.TotalTokens) / float64(totalTokens)) * 100.0
 		}
 		byModel = append(byModel, *mu)
 	}
+	// Deterministic ordering: token count desc, then name asc. Sorting on
+	// totals alone left map-order ties, which showed as rows randomly
+	// shuffling between frames (stats table flicker).
 	sort.Slice(byModel, func(i, j int) bool {
-		return byModel[i].TotalTokens > byModel[j].TotalTokens
+		if byModel[i].TotalTokens != byModel[j].TotalTokens {
+			return byModel[i].TotalTokens > byModel[j].TotalTokens
+		}
+		return byModel[i].Model < byModel[j].Model
 	})
 
 	// Format ByProvider slice
 	byProvider := make([]ProviderUsage, 0, len(providersMap))
 	for pKey, pu := range providersMap {
 		pu.CacheHitRate = computeHitRatePct(pu.InputTokens, pu.CachedTokens)
+		if d := provDurMs[pKey]; d > 0 {
+			pu.TPS = float64(pu.OutputTokens) / (float64(d) / 1000.0)
+		}
 		if totalTokens > 0 {
 			pu.PercentShare = (float64(pu.TotalTokens) / float64(totalTokens)) * 100.0
 		}
@@ -638,7 +672,10 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		byProvider = append(byProvider, *pu)
 	}
 	sort.Slice(byProvider, func(i, j int) bool {
-		return byProvider[i].TotalTokens > byProvider[j].TotalTokens
+		if byProvider[i].TotalTokens != byProvider[j].TotalTokens {
+			return byProvider[i].TotalTokens > byProvider[j].TotalTokens
+		}
+		return byProvider[i].Provider < byProvider[j].Provider
 	})
 
 	availModels := make([]string, 0, len(availModelsMap))
@@ -661,6 +698,7 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		CacheHitRate:       overallHitRate,
 		TotalCostUSD:       totalCost,
 		TotalTurns:         totalTurns,
+		AvgTPS:             avgTPS,
 		TotalSessions:      len(sessionsSeen),
 		ByModel:            byModel,
 		ByProvider:         byProvider,

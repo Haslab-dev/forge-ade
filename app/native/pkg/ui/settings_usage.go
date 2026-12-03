@@ -278,6 +278,14 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 		totalSub := fmt.Sprintf("%d turns · %d sessions", summary.TotalTurns, summary.TotalSessions)
 		renderUsageKpiCard(c, tc, "Total Usage", formatTokensCompact(summary.TotalTokens),
 			totalSub, icons.TablerChartBar, tc.Text)
+
+		// Card 6: Average output TPS (tokens per second) across timed turns
+		tpsVal, tpsSub := "—", "turn duration not recorded yet"
+		if summary.AvgTPS > 0 {
+			tpsVal = fmt.Sprintf("%.1f tok/s", summary.AvgTPS)
+			tpsSub = "avg output speed in window"
+		}
+		renderUsageKpiCard(c, tc, "Output TPS", tpsVal, tpsSub, icons.TablerActivity, tc.Accent)
 	})
 
 	// 4. Grouping Table (Group by Model OR Group by Provider)
@@ -330,6 +338,7 @@ func renderUsageByModelTable(c *ui.Context, tc theme.ThemeColors, summary usage.
 				ui.Text(c, "PROVIDER").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(150)
 				ui.Text(c, "INPUT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
 				ui.Text(c, "OUTPUT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
+				ui.Text(c, "TPS").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(80)
 				ui.Text(c, "CACHE READ").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
 				ui.Text(c, "CACHE HIT %").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
 				ui.Text(c, "TOTAL").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
@@ -368,6 +377,11 @@ func renderUsageByModelTable(c *ui.Context, tc theme.ThemeColors, summary usage.
 					// Output Tokens
 					ui.Row(c).Width(100).Children(func() {
 						ui.Text(c, formatExactTokens(thisMu.OutputTokens)).FontSize(12).TextColor(tc.Accent)
+					})
+
+					// Output TPS
+					ui.Row(c).Width(80).Children(func() {
+						ui.Text(c, formatTPS(thisMu.TPS)).FontSize(12).TextColor(tc.Text)
 					})
 
 					// Cache Read Tokens
@@ -429,6 +443,7 @@ func renderUsageByProviderTable(c *ui.Context, tc theme.ThemeColors, summary usa
 				ui.Text(c, "MODELS COUNT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(130)
 				ui.Text(c, "INPUT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
 				ui.Text(c, "OUTPUT").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
+				ui.Text(c, "TPS").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(80)
 				ui.Text(c, "CACHE READ").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
 				ui.Text(c, "CACHE HIT %").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
 				ui.Text(c, "TOTAL").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Width(100)
@@ -473,6 +488,11 @@ func renderUsageByProviderTable(c *ui.Context, tc theme.ThemeColors, summary usa
 						ui.Text(c, formatExactTokens(thisPu.OutputTokens)).FontSize(12).TextColor(tc.Accent)
 					})
 
+					// Output TPS
+					ui.Row(c).Width(80).Children(func() {
+						ui.Text(c, formatTPS(thisPu.TPS)).FontSize(12).TextColor(tc.Text)
+					})
+
 					// Cache Read Tokens
 					ui.Row(c).Width(100).Children(func() {
 						ui.Text(c, formatExactTokens(thisPu.CachedTokens)).FontSize(12).TextColor(tc.TextMuted)
@@ -504,6 +524,15 @@ func renderUsageByProviderTable(c *ui.Context, tc theme.ThemeColors, summary usa
 			}
 		})
 	})
+}
+
+// formatTPS renders output tokens-per-second for stats tables; entries
+// recorded before turn-duration tracking show an em dash.
+func formatTPS(tps float64) string {
+	if tps <= 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%.1f", tps)
 }
 
 // formatExactTokens formats integer numbers with thousands comma separators (e.g. 1,234,567).

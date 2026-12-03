@@ -20,8 +20,8 @@ func TestRenderSettingsTabUsage(t *testing.T) {
 	appUI.UsageMgr = usage.NewUsageManager(tmpDir, nil)
 
 	// Record some sample turns
-	appUI.UsageMgr.RecordTurn("s1", "Task 1", "deepseek-v4-1-flash", "DeepSeek", 1200, 300, 600, 1500, 0.003)
-	appUI.UsageMgr.RecordTurn("s2", "Task 2", "gemini-2.5-pro", "Google Gemini", 2500, 500, 1250, 3000, 0.007)
+	appUI.UsageMgr.RecordTurn("s1", "Task 1", "deepseek-v4-1-flash", "DeepSeek", 1200, 300, 600, 1500, 0.003, 0)
+	appUI.UsageMgr.RecordTurn("s2", "Task 2", "gemini-2.5-pro", "Google Gemini", 2500, 500, 1250, 3000, 0.007, 0)
 
 	tc := appUI.ThemeMgr.Colors()
 

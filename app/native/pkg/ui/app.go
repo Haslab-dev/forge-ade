@@ -38,8 +38,8 @@ import (
 	"github.com/hasdev/forge-ade/core/agentsession"
 	"github.com/hasdev/forge-ade/core/forgemcp"
 	internalgit "github.com/hasdev/forge-ade/core/git"
-	"github.com/hasdev/forge-ade/core/quota"
 	"github.com/hasdev/forge-ade/core/lsp"
+	"github.com/hasdev/forge-ade/core/quota"
 	"github.com/hasdev/forge-ade/core/remotefs"
 	"github.com/hasdev/forge-ade/core/snapshots"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
@@ -135,6 +135,10 @@ type AppUI struct {
 	Settings                       *settings.SettingsManager
 	ThemeMgr                       *theme.ThemeManager
 	UsageMgr                       *usage.UsageManager
+	// turnStarts records per-session turn start times so usage records can
+	// carry turn duration (for TPS stats).
+	turnStartMu                    sync.Mutex
+	turnStarts                     map[string]time.Time
 	ACPMgr                         *agent.ACPManager
 	CLIMgr                         *agent.AgentCLIManager
 	Board                          *board.BoardManager
@@ -826,6 +830,25 @@ func (a *AppUI) invalidateUI() {
 }
 
 // NewAppUI constructs the complete AppUI state tree.
+// trackTurnStart remembers when a session's current turn began so usage
+// records can carry turn duration (TPS stats).
+func (a *AppUI) trackTurnStart(nativeID string) {
+	a.turnStartMu.Lock()
+	defer a.turnStartMu.Unlock()
+	if a.turnStarts == nil {
+		a.turnStarts = make(map[string]time.Time)
+	}
+	a.turnStarts[nativeID] = time.Now()
+}
+
+// turnStartTime returns the tracked start time of a session's current turn.
+func (a *AppUI) turnStartTime(nativeID string) (time.Time, bool) {
+	a.turnStartMu.Lock()
+	defer a.turnStartMu.Unlock()
+	t, ok := a.turnStarts[nativeID]
+	return t, ok
+}
+
 func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	// Always launch in Agent Mode on the New Task view; if opened with no
 	// workspace folder, the terminal defaults to the user's home directory.
@@ -1115,7 +1138,11 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		}
 	}
 	appUI.ACPMgr.OnTurnStart = func(sessionID, prompt string) {
-		appUI.Agent.HandleTurnStart(appUI.Agent.MapInternalSession(sessionID), prompt)
+		nativeID := appUI.Agent.MapInternalSession(sessionID)
+		if nativeID != "" {
+			appUI.trackTurnStart(nativeID)
+		}
+		appUI.Agent.HandleTurnStart(nativeID, prompt)
 	}
 	appUI.ACPMgr.OnAsk = func(req *agent.PermissionRequest) {
 		req.SessionID = appUI.Agent.MapInternalSession(req.SessionID)
@@ -1155,7 +1182,11 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 			if u.StepInputTokens > 0 || u.StepOutputTokens > 0 || u.StepTotalTokens > 0 {
 				inTok, outTok, cacheTok, totTok = u.StepInputTokens, u.StepOutputTokens, u.StepCachedTokens, u.StepTotalTokens
 			}
-			appUI.UsageMgr.RecordTurn(nativeID, title, model, prov, inTok, outTok, cacheTok, totTok, u.CostUSD)
+			var durMs int64
+			if start, ok := appUI.turnStartTime(nativeID); ok {
+				durMs = int64(time.Since(start) / time.Millisecond)
+			}
+			appUI.UsageMgr.RecordTurn(nativeID, title, model, prov, inTok, outTok, cacheTok, totTok, u.CostUSD, durMs)
 		}
 	}
 	appUI.ACPMgr.OnCommands = func(sessionID string, commands []string) {
