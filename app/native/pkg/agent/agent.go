@@ -1166,10 +1166,10 @@ func (as *AgentState) HandleThoughtChunk(sessionID, text string) {
 		msg.Thinking += text
 		appendThinkingBlockDeltaLocked(msg, text)
 		msg.IsThinking = true
-		if !msg.ShowThinking && len(msg.Tools) == 0 {
-			// The thinking row opens by default until tools arrive.
-			msg.ShowThinking = true
-		}
+		// The thinking row stays collapsed by default; the header shimmers
+		// "Thinking" with a one-line preview, and the user expands it when
+		// they want the full trace. Auto-expanding buried the assistant
+		// answer under a wall of reasoning text.
 		if s.ID == as.ActiveSessionID {
 			as.Messages = s.Messages
 		}
