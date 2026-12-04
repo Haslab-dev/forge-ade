@@ -242,14 +242,19 @@ func TestStudioHeaderLabelsInsideWideWindow(t *testing.T) {
 		t.Fatal("expected 'Send to Editor' to be removed from header")
 	}
 
-	// Surface tabs: unified Canvas, Image, and Video tabs should be rendered cleanly without overflow
-	for _, tab := range []string{"Canvas", "Image", "Video"} {
-		rect, ok := tw.Find(tab)
+	// Studio surface & global mode dropdowns should be rendered cleanly without overflow
+	for _, label := range []string{"Canvas", "Studio"} {
+		rect, ok := tw.Find(label)
 		if !ok {
-			t.Fatalf("expected %q surface tab at 1024px width", tab)
+			t.Fatalf("expected %q dropdown at 1024px width", label)
 		}
 		if rect.X+rect.W > winW {
-			t.Fatalf("%q tab clipped: ends at %.0f > window %.0f", tab, rect.X+rect.W, winW)
+			t.Fatalf("%q dropdown clipped: ends at %.0f > window %.0f", label, rect.X+rect.W, winW)
+		}
+	}
+	for _, hidden := range []string{"Image", "Video", "Agent", "Editor"} {
+		if _, ok := tw.Find(hidden); ok {
+			t.Fatalf("expected %q to live inside dropdown menu rather than inline in top bar", hidden)
 		}
 	}
 	if _, ok := tw.Find("Slides"); ok {

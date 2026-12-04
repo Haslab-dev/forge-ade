@@ -1015,14 +1015,6 @@ func (e *iabEngine) resolveRefWithRetry(ctx context.Context, ref string) error {
 	return err
 }
 
-// clickResult is the JSON the page-side clickScript returns.
-type clickResult struct {
-	Found        bool   `json:"found"`
-	ClickedLabel string `json:"clicked_label"`
-	Href         string `json:"href"`
-	Loads        int    `json:"loads"`
-}
-
 func (e *iabEngine) Click(ctx context.Context, ref string) (map[string]any, error) {
 	if err := e.Start(); err != nil {
 		return nil, err

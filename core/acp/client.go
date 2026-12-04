@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -39,7 +38,7 @@ type Client struct {
 
 func SpawnClient(command string, args []string, env []string, cwd string) (*Client, error) {
 	cmd := exec.Command(command, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcGroup(cmd)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -389,7 +388,7 @@ func (c *Client) Interrupt() error {
 	if c.cmd != nil && c.cmd.Process != nil {
 		pid := c.cmd.Process.Pid
 		// Attempt SIGINT first on the process group
-		_ = syscall.Kill(-pid, syscall.SIGINT)
+		interruptProcGroup(pid)
 		_ = c.cmd.Process.Signal(os.Interrupt)
 
 		done := make(chan struct{})
@@ -401,7 +400,7 @@ func (c *Client) Interrupt() error {
 		select {
 		case <-done:
 		case <-time.After(350 * time.Millisecond):
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			killProcGroup(pid)
 			_ = c.cmd.Process.Kill()
 		}
 	}
@@ -438,7 +437,7 @@ func (c *Client) Close() error {
 
 	if c.cmd != nil && c.cmd.Process != nil {
 		pid := c.cmd.Process.Pid
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
+		terminateProcGroup(pid)
 		_ = c.cmd.Process.Signal(os.Interrupt)
 
 		done := make(chan error, 1)
@@ -449,7 +448,7 @@ func (c *Client) Close() error {
 		select {
 		case <-done:
 		case <-time.After(500 * time.Millisecond):
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			killProcGroup(pid)
 			_ = c.cmd.Process.Kill()
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -746,19 +747,63 @@ func (ws *WorkspaceState) SearchFilesWithOptions(ctx context.Context, opts FileS
 		needle = strings.ToLower(rawQuery)
 	}
 
-	// Snapshot & pre-filter the file list under RLock so excluded/dependency
-	// folders never touch disk IO.
+	// Walk local workspace root directly so search works even when ws.Files is
+	// lazy/empty (NewWorkspaceStateLazy) or exceeds the 1200-file explorer cap.
 	ws.mu.RLock()
-	candidates := make([]WorkspaceFile, 0, len(ws.Files))
-	for _, f := range ws.Files {
-		if f.IsDir {
-			continue
-		}
-		if MatchesSearchFilters(f.RelativePath, opts.Include, opts.Exclude, opts.UseDefaultExcludes) {
-			candidates = append(candidates, f)
-		}
+	root := ws.RootDir
+	var tracked []WorkspaceFile
+	if root == "" || strings.HasPrefix(root, "ssh://") {
+		tracked = make([]WorkspaceFile, len(ws.Files))
+		copy(tracked, ws.Files)
 	}
 	ws.mu.RUnlock()
+
+	var candidates []WorkspaceFile
+	if root != "" && !strings.HasPrefix(root, "ssh://") {
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return filepath.SkipAll
+			}
+			if d.IsDir() {
+				if p == root {
+					return nil
+				}
+				name := d.Name()
+				if name == ".git" || (opts.UseDefaultExcludes && DefaultSearchExcludeDirs[strings.ToLower(name)]) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := d.Name()
+			if binarySuffix(name) {
+				return nil
+			}
+			rel, relErr := filepath.Rel(root, p)
+			if relErr != nil {
+				return nil
+			}
+			if MatchesSearchFilters(rel, opts.Include, opts.Exclude, opts.UseDefaultExcludes) {
+				candidates = append(candidates, WorkspaceFile{
+					RelativePath: rel,
+					FullPath:     p,
+				})
+			}
+			return nil
+		})
+	} else {
+		candidates = make([]WorkspaceFile, 0, len(tracked))
+		for _, f := range tracked {
+			if f.IsDir {
+				continue
+			}
+			if MatchesSearchFilters(f.RelativePath, opts.Include, opts.Exclude, opts.UseDefaultExcludes) {
+				candidates = append(candidates, f)
+			}
+		}
+	}
 
 	if len(candidates) == 0 {
 		return nil

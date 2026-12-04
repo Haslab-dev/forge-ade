@@ -165,3 +165,20 @@ func TestSearchFilesIncludeExcludeAndDefaults(t *testing.T) {
 		t.Fatalf("expected 2 hits (src/app.ts and docs/readme.md), got %d: %+v", len(hits), hits)
 	}
 }
+
+func TestSearchFilesWithOptionsLazyWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	full := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(full, []byte("# forge-ade\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := NewWorkspaceStateLazy(dir)
+	hits := ws.SearchFilesWithOptions(context.Background(), FileSearchOptions{
+		Query:              "forge",
+		UseDefaultExcludes: true,
+	})
+	if len(hits) != 1 || hits[0].Path != "AGENTS.md" {
+		t.Fatalf("expected 1 hit in AGENTS.md on lazy workspace, got %+v", hits)
+	}
+}

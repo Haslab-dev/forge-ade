@@ -20,6 +20,7 @@ import (
 // editor selection (≤100 chars) as forge-ade's Mod-Shift-f does.
 func (a *AppUI) openProjectSearch() {
 	a.ShowProjectSearch = true
+	a.FileSearchMode = "content"
 	if a.FileSearchQuery == "" {
 		if doc := a.Editor.ActiveDoc(); doc != nil {
 			sel := doc.Editor.Selection()
@@ -36,7 +37,6 @@ func (a *AppUI) openProjectSearch() {
 		}
 	}
 	if a.FileSearchQuery != "" {
-		a.FileSearchMode = "content"
 		a.ContentHitsAt = "" // force a fresh search
 		a.runEditorSearch()
 	}
@@ -76,9 +76,11 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 					ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted)
 					in := ui.TextInput(c, &a.FileSearchQuery).Placeholder("Search content… (⏎)").Grow(1)
 					if in.Changed() {
+						a.FileSearchMode = "content"
 						a.scheduleEditorSearch()
 					}
 					if in.Submitted() {
+						a.FileSearchMode = "content"
 						a.runEditorSearch()
 					}
 				})

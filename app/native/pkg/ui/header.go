@@ -287,27 +287,47 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 				a.renderAgentHeaderTabStrip(c, tc)
 			}
 
-			// Studio Surface Quick-Switcher in ModeStudio: [Canvas | Image | Video]
+			// Studio Surface Dropdown in ModeStudio: Canvas / Image / Video
 			if a.Mode == ModeStudio {
 				var project *corestudio.StudioProject
 				if a.Studio != nil {
 					project = a.Studio.ActiveProject()
 				}
-				ui.Row(c.Key("hdr-studio-surfaces")).Height(26).Gap(2).Padding(2).Radius(7).Shrink(0).
+				canvasActive := project == nil || (project.Type != corestudio.ArtifactTypeImage && project.Type != corestudio.ArtifactTypeVideo)
+				imageActive := project != nil && project.Type == corestudio.ArtifactTypeImage
+				videoActive := project != nil && project.Type == corestudio.ArtifactTypeVideo
+
+				surfLabel := "Canvas"
+				surfIcon := icons.TablerPresentation
+				if imageActive {
+					surfLabel = "Image"
+					surfIcon = icons.TablerPhoto
+				} else if videoActive {
+					surfLabel = "Video"
+					surfIcon = icons.TablerSparkles
+				}
+
+				surfDrop := ui.Row(c.Key("hdr-studio-surface-dropdown")).Height(26).Padding(0, 9).Gap(5).Radius(7).Shrink(0).
 					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
-					AlignItems(ui.Center).Children(func() {
-					canvasActive := project == nil || (project.Type != corestudio.ArtifactTypeImage && project.Type != corestudio.ArtifactTypeVideo)
-					headerSurfaceButton(c, tc, icons.TablerPresentation, "Canvas", 0, tc.Accent, canvasActive, func() {
+					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				surfDrop.Children(func() {
+					ui.Icon(c, surfIcon).Width(13).Height(13).TextColor(tc.Accent)
+					ui.Text(c, surfLabel).FontSize(11.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+					ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
+				})
+				if surfDrop.Hovered() {
+					surfDrop.Background(tc.ToolbarControlHover)
+				}
+				surfDrop.Menu(func(m *ui.Menu) {
+					if m.Item(menuChecked(canvasActive, "Canvas")).Chosen() {
 						a.studioEnsureCanvasProject()
-					})
-					imageActive := project != nil && project.Type == corestudio.ArtifactTypeImage
-					headerSurfaceButton(c, tc, icons.TablerPhoto, "Image", 0, tc.Accent, imageActive, func() {
+					}
+					if m.Item(menuChecked(imageActive, "Image")).Chosen() {
 						a.studioEnsureProjectForType(corestudio.ArtifactTypeImage)
-					})
-					videoActive := project != nil && project.Type == corestudio.ArtifactTypeVideo
-					headerSurfaceButton(c, tc, icons.TablerSparkles, "Video", 0, tc.Accent, videoActive, func() {
+					}
+					if m.Item(menuChecked(videoActive, "Video")).Chosen() {
 						a.studioEnsureProjectForType(corestudio.ArtifactTypeVideo)
-					})
+					}
 				})
 			}
 		})
@@ -426,24 +446,44 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 // renderGlobalHeaderTrailingControls renders a quiet, Termul-inspired trailing
 // tool strip while keeping the 3-mode segmented switcher (Agent | Editor | Studio).
 func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.ThemeColors) {
-	// Compact Segmented Mode Switcher: Agent | Editor | Studio
-	ui.Row(c.Key("hdr-mode-segmented")).Height(26).Padding(2).Gap(2).Radius(8).Shrink(0).
+	// Compact Mode Dropdown: Agent / Editor / Studio
+	modeLabel := "Agent"
+	modeIcon := icons.TablerBot
+	switch a.Mode {
+	case ModeEditor:
+		modeLabel = "Editor"
+		modeIcon = icons.TablerCode
+	case ModeStudio:
+		modeLabel = "Studio"
+		modeIcon = icons.TablerSparkles
+	}
+
+	modeDrop := ui.Row(c.Key("hdr-mode-dropdown")).Height(26).Padding(0, 9).Gap(5).Radius(7).Shrink(0).
 		Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
-		AlignItems(ui.Center).Children(func() {
-		headerSurfaceButton(c, tc, icons.TablerBot, "Agent", 0, tc.Accent, a.Mode == ModeAgent, func() {
+		AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	modeDrop.Children(func() {
+		ui.Icon(c, modeIcon).Width(13).Height(13).TextColor(tc.Accent)
+		ui.Text(c, modeLabel).FontSize(11.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+		ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
+	})
+	if modeDrop.Hovered() {
+		modeDrop.Background(tc.ToolbarControlHover)
+	}
+	modeDrop.Menu(func(m *ui.Menu) {
+		if m.Item(menuChecked(a.Mode == ModeAgent, "Agent")).Shortcut(ui.Cmd, ui.Key1).Chosen() {
 			a.setMode(ModeAgent)
 			a.IsGitClientOpen = false
 			a.AgentViewMode = AgentViewChat
 			a.ActiveTaskKind = "agent"
-		})
-		headerSurfaceButton(c, tc, icons.TablerCode, "Editor", 0, tc.Accent, a.Mode == ModeEditor, func() {
+		}
+		if m.Item(menuChecked(a.Mode == ModeEditor, "Editor")).Shortcut(ui.Cmd, ui.Key2).Chosen() {
 			a.setMode(ModeEditor)
 			a.IsGitClientOpen = false
-		})
-		headerSurfaceButton(c, tc, icons.TablerSparkles, "Studio", 0, tc.Accent, a.Mode == ModeStudio, func() {
+		}
+		if m.Item(menuChecked(a.Mode == ModeStudio, "Studio")).Shortcut(ui.Cmd, ui.Key3).Chosen() {
 			a.setMode(ModeStudio)
 			a.IsGitClientOpen = false
-		})
+		}
 	})
 
 	// Show Remote pill only when active/running or loading so idle headers stay quiet.

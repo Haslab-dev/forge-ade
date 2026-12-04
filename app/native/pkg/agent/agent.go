@@ -1403,6 +1403,11 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 		msg.IsThinking = false
 		msg.ShowThinking = false
 		msg.ShowTools = false
+		for _, t := range msg.Tools {
+			if t != nil && t.Status == "running" {
+				t.Status = "done"
+			}
+		}
 		// Invalidate the transcript snapshot cache: Done/ShowTools are
 		// UI-state mutations, and without this bump the cached frame keeps
 		// rendering "Working for Xs" with tools open after the turn ends.

@@ -251,7 +251,7 @@ func (a *AppUI) studioChatBounds(c *ui.Context) (float32, float32) {
 // width so the native fallback stage never overflows its pane.
 func (a *AppUI) studioStageSize(c *ui.Context) (float32, float32) {
 	winW, _ := c.Size()
-	used := float32(72) // stage viewport horizontal padding (32 each side) + card border/shadow slack
+	used := float32(96) // stage viewport horizontal padding (32 each side) + outer canvas card padding (22) + border slack
 	if a.ShowLeftSidebar {
 		used += a.LeftSidebarWidth
 	}
@@ -387,11 +387,15 @@ func (a *AppUI) renderStudioSplitAgentViewer(c *ui.Context, tc theme.ThemeColors
 		}
 
 		// -------------------------------------------------------------
-		// RIGHT PANE: Main Pane for Viewer (Slides, Motion, 3D Sandbox)
+		// RIGHT PANE: Main Pane for Viewer (Gemini Canvas style sheet)
 		// -------------------------------------------------------------
-		ui.Column(c.Key("studio-main-viewer-pane")).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
+		ui.Column(c.Key("studio-main-viewer-pane")).Grow(1).FillHeight().Background(tc.Canvas).
+			Padding(10, 12, 12, 10).Children(func() {
 			if project == nil {
-				renderStudioEmptyState(c, tc, a)
+				ui.Column(c.Key("studio-canvas-empty-card")).Grow(1).FillHeight().Radius(12).
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Clip().Children(func() {
+					renderStudioEmptyState(c, tc, a)
+				})
 				return
 			}
 
@@ -637,7 +641,9 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 		}
 	}
 
-	if assetPath != "" && mygo.WebViewAvailable() {
+	isCodeMode := a.StudioViewMode == "code" && assetPath != "" && !isPreview
+
+	if !isCodeMode && assetPath != "" && mygo.WebViewAvailable() {
 		bg := colorToCSS(tc.Canvas)
 		if flavor == "3d" {
 			bg = "#0a0c14"
@@ -671,20 +677,21 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 		}
 	}
 
-	ui.Column(c).Grow(1).FillHeight().Children(func() {
-		// Unified Viewer Toolbar
-		ui.Row(c.Key("studio-unified-toolbar")).Height(36).Padding(0, 14).Gap(8).AlignItems(ui.Center).
-			Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+	ui.Column(c.Key("studio-canvas-card")).Grow(1).FillHeight().Radius(12).
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Clip().Children(func() {
+		// Unified Viewer Toolbar (Gemini Canvas style: clean title, Code/Preview toggle, quiet actions)
+		ui.Row(c.Key("studio-unified-toolbar")).Height(42).Padding(0, 14).Gap(8).AlignItems(ui.Center).
+			Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
 
 			if isPreview {
 				ui.Icon(c, icons.TablerBrowser).Width(14).Height(14).TextColor(tc.Accent)
-				ui.Text(c, filepath.Base(assetPath)).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine().Tooltip(assetPath)
-				ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Warning.Alpha(0.15)).Children(func() {
-					ui.Text(c, "VIEW ONLY").FontSize(9).FontWeight(700).TextColor(tc.Warning)
+				ui.Text(c, filepath.Base(assetPath)).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine().Tooltip(assetPath)
+				ui.Row(c).Padding(1, 6).Radius(4).Background(tc.Warning.Alpha(0.15)).Children(func() {
+					ui.Text(c, "VIEW ONLY").FontSize(9.5).FontWeight(700).TextColor(tc.Warning)
 				})
 				ui.Box(c).Grow(1)
 
-				closePrevBtn := ui.Row(c.Key("studio-close-preview")).Height(24).Padding(0, 8).Gap(4).Radius(5).
+				closePrevBtn := ui.Row(c.Key("studio-close-preview")).Height(26).Padding(0, 9).Gap(4).Radius(6).
 					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				closePrevBtn.Children(func() {
@@ -703,54 +710,29 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 					ui.Icon(c, icons.TablerMovie).Width(14).Height(14).TextColor(tc.Accent)
 					title := "Motion Composition"
 					if data.EntryHTML != "" {
-						title = "Motion — " + filepath.Base(data.EntryHTML)
+						title = filepath.Base(data.EntryHTML)
+					} else if project != nil && project.Name != "" {
+						title = project.Name
 					}
-					ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
-
-					fps := data.FPS
-					if fps <= 0 {
-						fps = 60
-					}
-					spec := fmt.Sprintf("1080P • %d FPS", fps)
-					if data.DurationSec > 0 {
-						spec = fmt.Sprintf("%s • %.0fs", spec, data.DurationSec)
-					}
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Warning.Alpha(0.15)).Children(func() {
-						ui.Text(c, spec).FontSize(9).FontWeight(700).TextColor(tc.Warning)
-					})
-
+					ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
 					ui.Box(c).Grow(1)
-					voice := data.VoiceID
-					if voice == "" {
-						voice = "Default TTS Voice"
-					}
-					ui.Text(c, "Voice: "+voice).FontSize(11).TextColor(tc.TextMuted).SingleLine()
 
 				case "3d":
-					ui.Icon(c, icons.TablerRotate).Width(14).Height(14).TextColor(tc.Success)
-					title := "3D WebGL Sandbox"
+					ui.Icon(c, icons.TablerRotate).Width(14).Height(14).TextColor(tc.Accent)
+					title := "3D Scene"
 					if data.EntryHTML != "" {
-						title = "3D Scene — " + filepath.Base(data.EntryHTML)
+						title = filepath.Base(data.EntryHTML)
+					} else if project != nil && project.Name != "" {
+						title = project.Name
 					}
-					ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Success.Alpha(0.15)).Children(func() {
-						ui.Text(c, "60 FPS").FontSize(9).FontWeight(700).TextColor(tc.Success)
-					})
+					ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+					if errCount := len(data.LastErrors); errCount > 0 {
+						ui.Row(c).Padding(2, 6).Radius(4).Background(tc.Error.Alpha(0.15)).Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, icons.TablerAlertTriangle).Width(11).Height(11).TextColor(tc.Error)
+							ui.Text(c, fmt.Sprintf("%d Error(s)", errCount)).FontSize(10).FontWeight(600).TextColor(tc.Error)
+						})
+					}
 					ui.Box(c).Grow(1)
-
-					if a.StudioWebView != nil && !a.StudioWebView.IsDestroyed() {
-						if errCount := len(data.LastErrors); errCount > 0 {
-							ui.Row(c).Padding(2, 6).Radius(4).Background(tc.Error.Alpha(0.15)).Gap(4).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, icons.TablerAlertTriangle).Width(11).Height(11).TextColor(tc.Error)
-								ui.Text(c, fmt.Sprintf("%d Error(s)", errCount)).FontSize(10).FontWeight(600).TextColor(tc.Error)
-							})
-						} else {
-							ui.Row(c).Padding(2, 6).Radius(4).Background(tc.Success.Alpha(0.15)).Gap(4).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, icons.TablerCircleCheck).Width(11).Height(11).TextColor(tc.Success)
-								ui.Text(c, "WebGL Ready").FontSize(10).FontWeight(600).TextColor(tc.Success)
-							})
-						}
-					}
 
 				case "pdf":
 					ui.Icon(c, icons.TablerFileText).Width(14).Height(14).TextColor(tc.Error)
@@ -758,10 +740,7 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 					if data.EntryHTML != "" {
 						title = filepath.Base(data.EntryHTML)
 					}
-					ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Error.Alpha(0.15)).Children(func() {
-						ui.Text(c, "PDF").FontSize(9).FontWeight(700).TextColor(tc.Error)
-					})
+					ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
 					ui.Box(c).Grow(1)
 
 				case "pptx":
@@ -770,37 +749,26 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 					if data.EntryHTML != "" {
 						title = filepath.Base(data.EntryHTML)
 					}
-					ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Warning.Alpha(0.15)).Children(func() {
-						ui.Text(c, "PPTX").FontSize(9).FontWeight(700).TextColor(tc.Warning)
-					})
+					ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
 					ui.Box(c).Grow(1)
 
 				case "html":
 					ui.Icon(c, icons.TablerBrowser).Width(14).Height(14).TextColor(tc.Accent)
-					title := "HTML / Web Preview"
+					title := "Canvas"
 					if data.EntryHTML != "" {
 						title = filepath.Base(data.EntryHTML)
+					} else if project != nil && project.Name != "" {
+						title = project.Name
 					}
-					ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Accent.Alpha(0.15)).Children(func() {
-						ui.Text(c, "HTML / WEB").FontSize(9).FontWeight(700).TextColor(tc.Accent)
-					})
+					ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
 					ui.Box(c).Grow(1)
 
 				default: // slides
 					ui.Icon(c, icons.TablerPresentation).Width(14).Height(14).TextColor(tc.Accent)
 					if data.EntryHTML != "" {
-						ui.Text(c, "Deck — "+filepath.Base(data.EntryHTML)).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
+						ui.Text(c, filepath.Base(data.EntryHTML)).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
 					} else {
-						ui.Text(c, fmt.Sprintf("Slide %02d of %02d", currIdx+1, len(slides))).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
-						layoutStr := currentSlide.Layout
-						if layoutStr == "" {
-							layoutStr = "hero"
-						}
-						ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Accent.Alpha(0.15)).Children(func() {
-							ui.Text(c, strings.ToUpper(layoutStr)).FontSize(9).FontWeight(700).TextColor(tc.Accent)
-						})
+						ui.Text(c, fmt.Sprintf("Slide %02d of %02d", currIdx+1, len(slides))).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
 					}
 					ui.Box(c).Grow(1)
 
@@ -821,14 +789,46 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 				}
 			}
 
+			// Gemini Canvas style [Code | Preview] segmented pill
+			if assetPath != "" && !isPreview {
+				ui.Row(c.Key("studio-view-seg")).Height(26).Padding(2).Gap(2).Radius(7).
+					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
+					AlignItems(ui.Center).Children(func() {
+					segBtn := func(key, label string, ic *ui.SVG, active bool, onClick func()) {
+						b := ui.Row(c.Key(key)).Height(22).Padding(0, 9).Gap(5).Radius(5).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						fg := tc.TextMuted
+						if active {
+							b.Background(tc.Surface)
+							fg = tc.Accent
+						} else if b.Hovered() {
+							b.Background(tc.ToolbarControlHover)
+							fg = tc.Text
+						}
+						b.Children(func() {
+							ui.Icon(c, ic).Width(12).Height(12).TextColor(fg)
+							ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(fg).SingleLine()
+						})
+						if b.Clicked() {
+							onClick()
+						}
+					}
+					segBtn("studio-seg-code", "Code", icons.TablerCode, isCodeMode, func() {
+						a.StudioViewMode = "code"
+					})
+					segBtn("studio-seg-preview", "Preview", icons.TablerEye, !isCodeMode, func() {
+						a.StudioViewMode = "canvas"
+					})
+				})
+			}
+
 			// Download / Export Menu (PDF, PPTX for slides, MP4 for motion, HTML)
 			if assetPath != "" && !isPreview {
-				dlBtn := ui.Row(c.Key("studio-canvas-download")).Height(26).Padding(0, 8).Gap(5).Radius(6).
+				dlBtn := ui.Row(c.Key("studio-canvas-download")).Height(26).Padding(0, 8).Gap(4).Radius(6).
 					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Download / Export")
 				dlBtn.Children(func() {
 					ui.Icon(c, icons.TablerDownload).Width(12).Height(12).TextColor(tc.Accent)
-					ui.Text(c, "Download").FontSize(11).FontWeight(600).TextColor(tc.Text)
 					ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
 				})
 				if dlBtn.Hovered() {
@@ -858,15 +858,8 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 				})
 			}
 
-			// Open local HTML / Web file in viewer-only preview mode (never added to artifacts)
-			openHTMLBtn := IconButton(c, tc, icons.TablerFileCode, 12)
-			openHTMLBtn.Tooltip("Preview local HTML/file in Viewer (view only)")
-			if openHTMLBtn.Clicked() {
-				go a.studioOpenLocalHTMLFile()
-			}
-
 			// Reload button
-			reloadBtn := IconButton(c, tc, icons.TablerRefresh, 12)
+			reloadBtn := IconButton(c, tc, icons.TablerRefresh, 13)
 			reloadBtn.Tooltip("Reload viewer")
 			if reloadBtn.Clicked() {
 				a.closeStudioWebView()
@@ -874,31 +867,47 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 				a.studioWebviewSynced = false
 			}
 
-			// Agent artifact explorer in Right Sidebar
-			artActive := a.ShowRightDrawer && a.RightDrawerTab == RightTabArtifacts
-			artBtn := ToggleIconButton(c, tc, icons.TablerFolderOpen, 12, artActive)
-			artBtn.Tooltip("Artifacts & Explorer (Right sidebar)")
-			if artBtn.Clicked() {
-				if a.ShowRightDrawer && a.RightDrawerTab == RightTabArtifacts {
-					a.ShowRightDrawer = false
-				} else {
-					a.ShowRightDrawer = true
-					a.pickDrawerPaneSingleton(RightTabArtifacts, "Artifacts")
+			// Quiet overflow menu for secondary canvas actions
+			moreBtn := IconButton(c, tc, icons.TablerDots, 13)
+			moreBtn.Tooltip("Canvas Actions")
+			moreBtn.Menu(func(m *ui.Menu) {
+				if assetPath != "" {
+					if m.Item("Copy Source").Chosen() {
+						if raw, err := os.ReadFile(assetPath); err == nil {
+							mygo.Clipboard.WriteText(string(raw))
+							a.queueToast(ui.Toast{Title: "Copied source to clipboard", Type: "success"})
+						}
+					}
+					if m.Item("Open in Editor").Chosen() {
+						a.setMode(ModeEditor)
+						if a.Editor != nil {
+							_, _ = a.Editor.OpenFile(assetPath, filepath.Base(assetPath))
+						}
+					}
+					if m.Item("Open in External Viewer").Chosen() {
+						a.openBrowserTab("file://" + assetPath)
+					}
+					m.Separator()
 				}
-			}
-
-			// Open in external browser / viewer
-			if assetPath != "" {
-				extBtn := IconButton(c, tc, icons.TablerExternalLink, 12)
-				extBtn.Tooltip("Open in External Viewer")
-				if extBtn.Clicked() {
-					a.openBrowserTab("file://" + assetPath)
+				if m.Item("Preview Local HTML/File…").Chosen() {
+					go a.studioOpenLocalHTMLFile()
 				}
-			}
+				artActive := a.ShowRightDrawer && a.RightDrawerTab == RightTabArtifacts
+				if m.Item(menuChecked(artActive, "Artifacts & Explorer")).Chosen() {
+					if artActive {
+						a.ShowRightDrawer = false
+					} else {
+						a.ShowRightDrawer = true
+						a.pickDrawerPaneSingleton(RightTabArtifacts, "Artifacts")
+					}
+				}
+			})
 		})
 
-		// Main Viewport (WebView interactive runtime with pure-Go GPU fallback)
-		if a.StudioWebView != nil && !a.StudioWebView.IsDestroyed() {
+		// Main Viewport (Code View or Interactive WebView / Pure-Go GPU Stage)
+		if isCodeMode {
+			a.renderStudioCodeView(c, tc, assetPath)
+		} else if a.StudioWebView != nil && !a.StudioWebView.IsDestroyed() {
 			ui.WebView(c, a.StudioWebView).Grow(1).FillWidth()
 		} else {
 			ui.Column(c.Key("studio-stage-viewport")).Grow(1).Padding(24, 32).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -3058,4 +3067,50 @@ func (a *AppUI) decorateStudioPrompt(sessionID, prompt string) string {
 	b.WriteString("USER PROMPT:\n")
 	b.WriteString(prompt)
 	return b.String()
+}
+
+// renderStudioCodeView renders the Gemini Canvas-style Code view for the active
+// studio artifact file, with bounded read, Copy button, and Open in Editor.
+func (a *AppUI) renderStudioCodeView(c *ui.Context, tc theme.ThemeColors, assetPath string) {
+	const maxCodeBytes = 256 * 1024
+	raw, err := os.ReadFile(assetPath)
+	code := ""
+	truncated := false
+	if err != nil {
+		code = fmt.Sprintf("Unable to read %s: %v", assetPath, err)
+	} else {
+		if len(raw) > maxCodeBytes {
+			raw = raw[:maxCodeBytes]
+			truncated = true
+		}
+		code = string(raw)
+	}
+
+	ui.Column(c.Key("studio-code-view")).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
+		ui.Row(c).Height(34).Padding(0, 14).Gap(8).AlignItems(ui.Center).
+			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			ui.Text(c, assetPath).FontSize(11).TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine()
+			if truncated {
+				ui.Text(c, "Truncated at 256 KB").FontSize(10.5).TextColor(tc.Warning).SingleLine()
+			}
+			copyBtn := ui.Row(c.Key("studio-code-copy")).Height(24).Padding(0, 8).Gap(4).Radius(5).
+				Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			copyBtn.Children(func() {
+				ui.Icon(c, icons.TablerCopy).Width(11).Height(11).TextColor(tc.IconMuted)
+				ui.Text(c, "Copy").FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine()
+			})
+			if copyBtn.Hovered() {
+				copyBtn.Background(tc.ToolbarControlHover)
+			}
+			if copyBtn.Clicked() && err == nil {
+				mygo.Clipboard.WriteText(code)
+				a.queueToast(ui.Toast{Title: "Copied source to clipboard", Type: "success"})
+			}
+		})
+
+		ui.Scroll(c.Key("studio-code-scroll")).Grow(1).FillWidth().Padding(14, 16).Children(func() {
+			ui.Text(c, code).FontSize(12).TextColor(tc.Text)
+		})
+	})
 }

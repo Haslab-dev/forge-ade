@@ -1848,15 +1848,17 @@ func matchSubagentForTool(subs []subagentSnapshot, t *agent.ToolExecution, v too
 		}
 	}
 	role := strings.ToLower(v.SubRole)
-	for i := len(subs) - 1; i >= 0; i-- {
-		s := subs[i]
-		if subagentRunning(s.state) && (role == "" || strings.Contains(strings.ToLower(s.roleFilter), role) || strings.Contains(strings.ToLower(s.name), role)) {
-			return &subs[i]
+	if t.Status == "running" {
+		for i := len(subs) - 1; i >= 0; i-- {
+			s := subs[i]
+			if subagentRunning(s.state) && (role == "" || strings.Contains(strings.ToLower(s.roleFilter), role) || strings.Contains(strings.ToLower(s.name), role)) {
+				return &subs[i]
+			}
 		}
-	}
-	for i := len(subs) - 1; i >= 0; i-- {
-		if subagentRunning(subs[i].state) {
-			return &subs[i]
+		for i := len(subs) - 1; i >= 0; i-- {
+			if subagentRunning(subs[i].state) {
+				return &subs[i]
+			}
 		}
 	}
 	for i := len(subs) - 1; i >= 0; i-- {
@@ -1895,10 +1897,11 @@ func (a *AppUI) renderSubagentGroup(c *ui.Context, tc theme.ThemeColors, session
 		}
 		v := classifyTool(t)
 		matched := matchSubagentForTool(subs, t, v)
+		turnDone := m != nil && m.Done
 		failed := t.Status == "failed" || strings.Contains(t.Output, "<tool_use_error>")
-		running := t.Status == "running"
+		running := !turnDone && t.Status == "running"
 		if matched != nil {
-			if subagentRunning(matched.state) {
+			if !turnDone && subagentRunning(matched.state) && (t.Status == "running" || strings.EqualFold(strings.TrimSpace(t.ToolName), "swarm")) {
 				running = true
 			} else if subagentFaceState(matched.state) == "failed" {
 				failed = true
@@ -1914,7 +1917,9 @@ func (a *AppUI) renderSubagentGroup(c *ui.Context, tc theme.ThemeColors, session
 			workingCount++
 		default:
 			if matched != nil {
-				faceStatus = subagentFaceState(matched.state)
+				if fs := subagentFaceState(matched.state); fs != "running" {
+					faceStatus = fs
+				}
 			}
 			doneCount++
 		}
@@ -2078,8 +2083,9 @@ func (a *AppUI) renderSubagentGroup(c *ui.Context, tc theme.ThemeColors, session
 // the right drawer — matching ZCode's "full child timeline lives in the
 // side pane" contract (no inline expand).
 func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionID string, m *agent.ChatMessage, thisTool *agent.ToolExecution, v toolVisual) {
+	turnDone := m != nil && m.Done
 	failed := thisTool.Status == "failed" || strings.Contains(thisTool.Output, "<tool_use_error>")
-	running := thisTool.Status == "running"
+	running := !turnDone && thisTool.Status == "running"
 
 	var matched *subagentSnapshot
 	if a.Agent != nil {
@@ -2087,7 +2093,7 @@ func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionI
 		matched = matchSubagentForTool(subs, thisTool, v)
 	}
 	if matched != nil {
-		if subagentRunning(matched.state) {
+		if !turnDone && subagentRunning(matched.state) && (thisTool.Status == "running" || strings.EqualFold(strings.TrimSpace(thisTool.ToolName), "swarm")) {
 			running = true
 		} else if subagentFaceState(matched.state) == "failed" {
 			failed = true
@@ -2098,12 +2104,14 @@ func (a *AppUI) renderAgentToolRow(c *ui.Context, tc theme.ThemeColors, sessionI
 	switch {
 	case failed:
 		faceStatus = "failed"
-	case running && matched != nil && !subagentRunning(matched.state):
-		faceStatus = "running"
 	case running:
 		faceStatus = "running"
 	case matched != nil:
-		faceStatus = subagentFaceState(matched.state)
+		if fs := subagentFaceState(matched.state); fs != "running" {
+			faceStatus = fs
+		} else {
+			faceStatus = "done"
+		}
 	default:
 		faceStatus = "done"
 	}
@@ -2408,7 +2416,7 @@ func (a *AppUI) renderConsecutiveSummaryGroup(c *ui.Context, tc theme.ThemeColor
 		default:
 			nouns.search++
 		}
-		if ch.tool.Status == "running" {
+		if (m == nil || !m.Done) && ch.tool.Status == "running" {
 			anyRunning = true
 			active = ch.tool
 			activeVisual = v
@@ -3583,44 +3591,33 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				isBotComposer = true
 			}
 
-			// Spawned sub-agent / background shell indicator pill.
-			// Default is hidden (0); only rendered when spawned subagents or extra background shells > 0.
-			subCount := 0
-			if as != nil && as.ActiveSession() != nil {
-				subCount = len(as.Subagents(as.ActiveSession().ID))
-			}
-			spawnedShells := 0
-			if a.AgentTerminal != nil {
-				tabCount := a.AgentTerminal.TabCount()
-				if tabCount > 1 {
-					spawnedShells = tabCount - 1
+			// Running sub-agent indicator pill.
+			// Default is hidden (0); only rendered when subagents are actively running.
+			// Running background shells are rendered separately by renderBgShellPill below.
+			runningSubCount := 0
+			if as != nil {
+				if act := as.ActiveSession(); act != nil {
+					runningSubCount = len(a.activeSubagents(act.ID))
 				}
 			}
-			spawnedCount := subCount + spawnedShells
 
-			if spawnedCount > 0 && !isBotComposer {
+			if runningSubCount > 0 && !isBotComposer {
 				termChip := ui.Row(c.Key("composer-spawned-pill")).Height(28).Radius(8).Padding(0, 8).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				termColor := tc.Accent
-				pillIcon := icons.TablerBot
-				if subCount == 0 {
-					pillIcon = icons.TablerTerminal
-				}
 				termChip.Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.35))
 				if termChip.Hovered() {
 					termChip.Background(tc.Accent.Alpha(0.18)).BorderColor(tc.Accent.Alpha(0.5))
 				}
 				termChip.Children(func() {
-					ui.Icon(c, pillIcon).Width(13).Height(13).TextColor(termColor)
-					ui.Text(c, fmt.Sprintf("%d", spawnedCount)).FontSize(12).FontWeight(600).TextColor(termColor)
+					ui.Icon(c, icons.TablerBot).Width(13).Height(13).TextColor(termColor)
+					ui.Text(c, fmt.Sprintf("%d", runningSubCount)).FontSize(12).FontWeight(600).TextColor(termColor)
 				})
 				termChip.ContextMenu(func(m *ui.Menu) {
-					if subCount > 0 {
-						if m.Item("View Subagents in Drawer").Chosen() {
-							a.RightDrawerTab = RightTabSubagent
-							a.ShowRightDrawer = true
-						}
-						m.Separator()
+					if m.Item("View Subagents in Drawer").Chosen() {
+						a.RightDrawerTab = RightTabSubagent
+						a.ShowRightDrawer = true
 					}
+					m.Separator()
 					if m.Item("Terminal Snippets...").Shortcut(ui.Alt, ui.KeyS).Chosen() {
 						sessID := ""
 						if a.AgentTerminal != nil {
@@ -3646,12 +3643,8 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 					}
 				})
 				if termChip.Clicked() {
-					if subCount > 0 {
-						a.RightDrawerTab = RightTabSubagent
-						a.ShowRightDrawer = !a.ShowRightDrawer
-					} else {
-						a.ShowAgentBottomTerminal = !a.ShowAgentBottomTerminal
-					}
+					a.RightDrawerTab = RightTabSubagent
+					a.ShowRightDrawer = !a.ShowRightDrawer
 				}
 			}
 

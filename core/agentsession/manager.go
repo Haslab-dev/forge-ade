@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -644,7 +643,7 @@ func (m *Manager) Stop(id string) error {
 	}
 
 	if pid > 0 {
-		_ = syscall.Kill(pid, syscall.SIGTERM)
+		terminateProcess(pid)
 		go func() {
 			time.Sleep(stopGrace)
 			h.mu.Lock()
@@ -654,8 +653,7 @@ func (m *Manager) Stop(id string) error {
 			if stillKilling {
 				// Still alive after the grace period — hard kill (negative pid
 				// targets the whole process group; the PTY child is its leader).
-				_ = syscall.Kill(-pid, syscall.SIGKILL)
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				forceKillProcessGroup(pid)
 			}
 		}()
 	}

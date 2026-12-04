@@ -266,6 +266,14 @@ func (e *nativeWebViewEngine) resolveRefWithRetry(ctx context.Context, ref strin
 	return check()
 }
 
+// clickResult is the JSON the page-side clickScript returns.
+type clickResult struct {
+	Found        bool   `json:"found"`
+	ClickedLabel string `json:"clicked_label"`
+	Href         string `json:"href"`
+	Loads        int    `json:"loads"`
+}
+
 func (e *nativeWebViewEngine) Click(ctx context.Context, ref string) (map[string]any, error) {
 	if err := e.resolveRefWithRetry(ctx, ref); err != nil {
 		return nil, err

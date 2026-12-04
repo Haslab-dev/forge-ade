@@ -7,7 +7,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unsafe"
 )
 
 // ============================================================================
@@ -71,91 +70,6 @@ func isTTY() bool {
 		return false
 	}
 	return fi.Mode()&os.ModeCharDevice != 0
-}
-
-// size returns the terminal size via TIOCGWINSZ, falling back to 80x24.
-func size() (cols, rows int) {
-	cols, rows = 80, 24
-	type winsize struct {
-		Row, Col, X, Y uint16
-	}
-	ws := &winsize{}
-	_, _, errno := syscall.Syscall(
-		syscall.SYS_IOCTL,
-		os.Stdout.Fd(),
-		uintptr(syscall.TIOCGWINSZ),
-		uintptr(unsafe.Pointer(ws)),
-	)
-	if errno == 0 && ws.Col > 0 && ws.Row > 0 {
-		cols, rows = int(ws.Col), int(ws.Row)
-	}
-	return
-}
-
-// termios struct + raw-mode helpers. The menu must read keys one at a time
-// (arrow keys, Enter, q) WITHOUT the terminal echoing them or buffering until
-// Enter — that requires putting stdin into raw mode via tcsetattr(TCSANOW).
-
-type termios struct {
-	Iflag  uint64
-	Oflag  uint64
-	Cflag  uint64
-	Lflag  uint64
-	Cc     [20]byte
-	Ispeed uint64
-	Ospeed uint64
-}
-
-const (
-	tcgets = 0x40487413 // TIOCGETA on darwin
-	tcsets = 0x80487414 // TIOCSETA on darwin
-	icanon = 0x00000100 // ICANON (canonical mode)
-	echo   = 0x00000008 // ECHO
-	isig   = 0x00000080 // ISIG
-	icrnl  = 0x00000100 // ICRNL
-	ixon   = 0x00000200 // IXON
-	opost  = 0x00000001 // OPOST
-	vmin   = 16         // VMIN index in Cc[]
-	vtime  = 17         // VTIME index in Cc[]
-)
-
-func getTermios() (*termios, error) {
-	t := &termios{}
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL,
-		os.Stdin.Fd(), uintptr(tcgets), uintptr(unsafe.Pointer(t)))
-	if errno != 0 {
-		return nil, errno
-	}
-	return t, nil
-}
-
-func setTermios(t *termios) error {
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL,
-		os.Stdin.Fd(), uintptr(tcsets), uintptr(unsafe.Pointer(t)))
-	if errno != 0 {
-		return errno
-	}
-	return nil
-}
-
-// rawMode turns off canonical mode, echo, ISIG, ICRNL, IXON, OPOST so each
-// keystroke arrives immediately without echo or Enter-buffering. Returns a
-// restore function.
-func rawMode() (func(), error) {
-	orig, err := getTermios()
-	if err != nil {
-		return nil, err
-	}
-	raw := *orig
-	raw.Lflag &^= uint64(icanon | echo | isig)
-	raw.Iflag &^= uint64(icrnl | ixon)
-	raw.Oflag &^= uint64(opost)
-	raw.Cc[vmin] = 1
-	raw.Cc[vtime] = 0
-	if err := setTermios(&raw); err != nil {
-		return nil, err
-	}
-	return func() { _ = setTermios(orig) }, nil
 }
 
 // sceneFunc renders one animation scene for the given duration.

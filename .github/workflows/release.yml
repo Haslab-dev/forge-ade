@@ -1,17 +1,200 @@
-name: Release
+name: Cross-Platform Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version increment (from latest v* tag)"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - none
+      version_override:
+        description: "Optional exact tag override (e.g. v1.4.0)"
+        required: false
+        default: ""
+        type: string
+      draft:
+        description: "Create GitHub Release as draft"
+        required: true
+        default: true
+        type: boolean
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  native:
-    name: Native bundle (macOS)
-    runs-on: macos-14
+  prepare:
+    name: Compute tag & changelog
+    runs-on: ubuntu-latest
+    outputs:
+      prev_tag: ${{ steps.version.outputs.prev_tag }}
+      next_tag: ${{ steps.version.outputs.next_tag }}
+      create_tag: ${{ steps.version.outputs.create_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next semver tag
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          prev_tag="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)"
+          if [[ -z "$prev_tag" ]]; then
+            prev_tag="v0.0.0"
+          fi
+
+          override="${{ inputs.version_override }}"
+          bump="${{ inputs.bump }}"
+
+          if [[ -n "$override" ]]; then
+            next_tag="$override"
+            if [[ "$next_tag" != v* ]]; then
+              next_tag="v${next_tag}"
+            fi
+            create_tag="true"
+          elif [[ "$bump" == "none" ]]; then
+            next_tag="$prev_tag"
+            create_tag="false"
+          else
+            ver="${prev_tag#v}"
+            IFS='.' read -r major minor patch <<< "$ver"
+            major="${major:-0}"
+            minor="${minor:-0}"
+            patch="${patch:-0}"
+            case "$bump" in
+              major)
+                major=$((major + 1))
+                minor=0
+                patch=0
+                ;;
+              minor)
+                minor=$((minor + 1))
+                patch=0
+                ;;
+              patch)
+                patch=$((patch + 1))
+                ;;
+            esac
+            next_tag="v${major}.${minor}.${patch}"
+            create_tag="true"
+          fi
+
+          if [[ "$create_tag" == "true" ]] && git rev-parse "$next_tag" >/dev/null 2>&1; then
+            echo "Error: tag $next_tag already exists" >&2
+            exit 1
+          fi
+
+          echo "prev_tag=$prev_tag" >> "$GITHUB_OUTPUT"
+          echo "next_tag=$next_tag" >> "$GITHUB_OUTPUT"
+          echo "create_tag=$create_tag" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: $prev_tag -> $next_tag (create_tag=$create_tag)"
+
+      - name: Generate changelog
+        shell: bash
+        run: |
+          set -euo pipefail
+          prev_tag="${{ steps.version.outputs.prev_tag }}"
+          next_tag="${{ steps.version.outputs.next_tag }}"
+
+          if git rev-parse "$prev_tag" >/dev/null 2>&1; then
+            range="${prev_tag}..HEAD"
+          else
+            range="HEAD"
+          fi
+
+          {
+            echo "## ForgeADE ${next_tag}"
+            echo ""
+            if [[ "$range" != "HEAD" ]]; then
+              echo "**Changes since \`${prev_tag}\`**"
+              echo ""
+            fi
+
+            feats="$(git log "$range" --pretty=format:'- %s (%h)' --grep='^feat' || true)"
+            fixes="$(git log "$range" --pretty=format:'- %s (%h)' --grep='^fix' || true)"
+            perfs="$(git log "$range" --pretty=format:'- %s (%h)' --grep='^perf' || true)"
+            others="$(git log "$range" --pretty=format:'- %s (%h)' --invert-grep --grep='^feat' --grep='^fix' --grep='^perf' || true)"
+
+            if [[ -n "$feats" ]]; then
+              echo "### Features"
+              echo "$feats"
+              echo ""
+            fi
+            if [[ -n "$fixes" ]]; then
+              echo "### Bug Fixes"
+              echo "$fixes"
+              echo ""
+            fi
+            if [[ -n "$perfs" ]]; then
+              echo "### Performance"
+              echo "$perfs"
+              echo ""
+            fi
+            if [[ -n "$others" ]]; then
+              echo "### Other Changes"
+              echo "$others"
+              echo ""
+            fi
+
+            echo "### Artifacts"
+            echo "- \`ForgeADE-${next_tag}-darwin-arm64.zip\` (macOS Apple Silicon \`.app\` + CLIs)"
+            echo "- \`ForgeADE-${next_tag}-darwin-amd64.zip\` (macOS Intel \`.app\` + CLIs)"
+            echo "- \`ForgeADE-${next_tag}-linux-amd64.tar.gz\` (Linux x86_64)"
+            echo "- \`ForgeADE-${next_tag}-linux-arm64.tar.gz\` (Linux ARM64)"
+            echo "- \`ForgeADE-${next_tag}-windows-amd64.zip\` (Windows x86_64)"
+            echo "- \`ForgeADE-${next_tag}-windows-arm64.zip\` (Windows ARM64)"
+            echo "- \`SHA256SUMS.txt\`"
+          } > changelog.md
+
+          cat changelog.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-changelog
+          path: changelog.md
+
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: [prepare]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+            runner: macos-14
+          - goos: darwin
+            goarch: amd64
+            runner: macos-14
+          - goos: linux
+            goarch: amd64
+            runner: ubuntu-latest
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-latest
+          - goos: windows
+            goarch: amd64
+            runner: windows-latest
+          - goos: windows
+            goarch: arm64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
@@ -20,30 +203,98 @@ jobs:
           go-version: "1.27"
           cache: true
 
-      - name: Build .app bundle
-        run: make native-app
+      - name: Build binaries (${{ matrix.goos }}/${{ matrix.goarch }})
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          TAG: ${{ needs.prepare.outputs.next_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist stage
 
-      - name: Zip bundle
-        run: ditto -c -k --keepParent build/ForgeADE.app ForgeADE-${{ github.ref_name }}.zip
+          ext=""
+          gui_ldflags="-s -w"
+          if [[ "$GOOS" == "windows" ]]; then
+            ext=".exe"
+            gui_ldflags="-s -w -H=windowsgui"
+          fi
+
+          go build -trimpath -ldflags="$gui_ldflags" -o "stage/forge-ade${ext}" ./app/native/cmd/forge-ade
+          go build -trimpath -ldflags="-s -w" -o "stage/forge-agent${ext}" ./app/cli/forge-agent
+          go build -trimpath -ldflags="-s -w" -o "stage/forge-mcp${ext}" ./app/cli/forge-mcp
+
+          if [[ "$GOOS" == "darwin" ]]; then
+            app_dir="stage/ForgeADE.app"
+            mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
+            cp "stage/forge-ade" "$app_dir/Contents/MacOS/forge-ade"
+            cp app/native/packaging/Info.plist "$app_dir/Contents/Info.plist"
+            cp app/native/packaging/AppIcon.icns "$app_dir/Contents/Resources/AppIcon.icns"
+            xattr -cr "$app_dir" 2>/dev/null || true
+            codesign --force --deep -s - "$app_dir"
+            ditto -c -k --keepParent "$app_dir" "dist/ForgeADE-${TAG}-darwin-${GOARCH}.zip"
+            rm -rf "$app_dir"
+            zip -j "dist/ForgeADE-${TAG}-darwin-${GOARCH}.zip" "stage/forge-agent" "stage/forge-mcp"
+          elif [[ "$GOOS" == "windows" ]]; then
+            archive="dist/ForgeADE-${TAG}-windows-${GOARCH}.zip"
+            if command -v zip >/dev/null 2>&1; then
+              zip -j "$archive" stage/*
+            else
+              powershell -NoProfile -Command "Compress-Archive -Path 'stage\*' -DestinationPath '$archive' -Force"
+            fi
+          else
+            tar -czf "dist/ForgeADE-${TAG}-${GOOS}-${GOARCH}.tar.gz" -C stage .
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: forge-ade
-          path: ForgeADE-${{ github.ref_name }}.zip
-
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
 
   release:
-    name: Draft GitHub release
+    name: Tag & Publish GitHub Release
+    needs: [prepare, build]
     runs-on: ubuntu-latest
-    needs: [native]
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
+          pattern: dist-*
           merge-multiple: true
-          path: build
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-changelog
+          path: .
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create and push tag
+        if: needs.prepare.outputs.create_tag == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ needs.prepare.outputs.next_tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "Release $tag"
+          git push origin "$tag"
 
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
-          generate_release_notes: true
-          files: build/*
+          tag_name: ${{ needs.prepare.outputs.next_tag }}
+          name: ForgeADE ${{ needs.prepare.outputs.next_tag }}
+          body_path: changelog.md
+          draft: ${{ inputs.draft }}
+          prerelease: ${{ inputs.prerelease }}
+          files: dist/*
