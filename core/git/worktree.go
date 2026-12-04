@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 // GitWorktreeInfo represents a linked or main git worktree.
@@ -103,18 +105,59 @@ func CreateWorktreeFrom(ctx context.Context, repoPath string, targetPath string,
 	if err != nil {
 		return fmt.Errorf("git worktree add failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
+	invalidateMainRepoPathCache()
 	return nil
+}
+
+const mainRepoCacheTTL = 30 * time.Second
+
+type mainRepoCacheEntry struct {
+	resolved string
+	cachedAt time.Time
+}
+
+var (
+	mainRepoCacheMu sync.RWMutex
+	mainRepoCache   = make(map[string]mainRepoCacheEntry)
+)
+
+func invalidateMainRepoPathCache() {
+	mainRepoCacheMu.Lock()
+	clear(mainRepoCache)
+	mainRepoCacheMu.Unlock()
 }
 
 // ResolveMainRepoPath resolves a linked git worktree path (or a subdirectory
 // inside one) back to its canonical main repository root without spawning a
 // git subprocess. If path is not inside a linked worktree (or is remote), it
 // returns path unchanged.
+//
+// Results are cached with a short TTL because UI render loops resolve project
+// names for every recent workspace and session on each frame.
 func ResolveMainRepoPath(path string) string {
 	clean := strings.TrimSpace(path)
 	if clean == "" || strings.HasPrefix(clean, "ssh://") {
 		return path
 	}
+	now := time.Now()
+	mainRepoCacheMu.RLock()
+	if ent, ok := mainRepoCache[path]; ok && now.Sub(ent.cachedAt) < mainRepoCacheTTL {
+		mainRepoCacheMu.RUnlock()
+		return ent.resolved
+	}
+	mainRepoCacheMu.RUnlock()
+
+	resolved := resolveMainRepoPathUncached(path, clean)
+	mainRepoCacheMu.Lock()
+	if len(mainRepoCache) >= 1024 {
+		clear(mainRepoCache)
+	}
+	mainRepoCache[path] = mainRepoCacheEntry{resolved: resolved, cachedAt: now}
+	mainRepoCacheMu.Unlock()
+	return resolved
+}
+
+func resolveMainRepoPathUncached(path, clean string) string {
 	cur := filepath.Clean(clean)
 	for {
 		dotGit := filepath.Join(cur, ".git")
@@ -178,6 +221,7 @@ func RemoveWorktree(ctx context.Context, repoPath string, targetPath string, for
 	if err != nil {
 		return fmt.Errorf("git worktree remove failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
+	invalidateMainRepoPathCache()
 	return nil
 }
 
@@ -187,5 +231,6 @@ func PruneWorktrees(ctx context.Context, repoPath string) error {
 	if err != nil {
 		return fmt.Errorf("git worktree prune failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
+	invalidateMainRepoPathCache()
 	return nil
 }

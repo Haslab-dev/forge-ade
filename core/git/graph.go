@@ -77,6 +77,7 @@ func (e *Engine) invalidate(repoPath string) {
 	e.statusMu.Unlock()
 	// Committing/staging changes history totals; drop cached graph counts too.
 	e.invalidateCommitGraphCount(repoPath)
+	invalidateMainRepoPathCache()
 }
 
 // Invalidate drops the cached status for a repo, forcing the next GetStatus
@@ -93,6 +94,7 @@ func (e *Engine) InvalidateAll() {
 	e.statusMu.Lock()
 	e.statusCache = make(map[string]*statusEntry)
 	e.statusMu.Unlock()
+	invalidateMainRepoPathCache()
 }
 
 var (
