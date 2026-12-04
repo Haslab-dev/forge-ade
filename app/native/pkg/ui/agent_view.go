@@ -3576,6 +3576,13 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				as.CycleExecutionMode()
 			}
 
+			// Bots are general-purpose chat agents: no sub-agent spawning and
+			// no shell dock, so capability pills must not surface for them.
+			isBotComposer := false
+			if act := as.ActiveSession(); act != nil && act.BotID != "" {
+				isBotComposer = true
+			}
+
 			// Spawned sub-agent / background shell indicator pill.
 			// Default is hidden (0); only rendered when spawned subagents or extra background shells > 0.
 			subCount := 0
@@ -3591,7 +3598,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			}
 			spawnedCount := subCount + spawnedShells
 
-			if spawnedCount > 0 {
+			if spawnedCount > 0 && !isBotComposer {
 				termChip := ui.Row(c.Key("composer-spawned-pill")).Height(28).Radius(8).Padding(0, 8).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				termColor := tc.Accent
 				pillIcon := icons.TablerBot
@@ -3649,11 +3656,14 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			}
 
 			// Active agent-spawned background shell indicator pill + popover trigger
+			// (agents only — bots have no shell capability).
 			bgSessionID := ""
 			if as != nil {
 				bgSessionID = as.ActiveSessionID
 			}
-			a.renderBgShellPill(c, tc, bgSessionID)
+			if !isBotComposer {
+				a.renderBgShellPill(c, tc, bgSessionID)
+			}
 
 			// ACP / Lead Persona Selector (Responsive: slim mode with model & acp selector)
 			// Prompt stash chip: appears when entries exist; popover lists

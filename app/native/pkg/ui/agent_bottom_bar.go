@@ -43,6 +43,15 @@ func (a *AppUI) attentionSummary() (int, *agent.AgentSession) {
 func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 
+	// Bots act as general-purpose chat agents: they have no git surface and
+	// no sub-agent workers, so branch/changes/worker chips stay hidden.
+	isBotSession := false
+	if a.Agent != nil {
+		if sess := a.Agent.ActiveSession(); sess != nil && sess.BotID != "" {
+			isBotSession = true
+		}
+	}
+
 	ui.Row(c.Key("agent-bottom-bar")).Height(AgentBottomBarHeight).Shrink(0).
 		Padding(0, 12).Gap(10).AlignItems(ui.Center).
 		Background(tc.Chrome).
@@ -72,8 +81,8 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 				}
 			}
 
-			// Active subagents / workers count
-			if a.Agent != nil {
+			// Active subagents / workers count (agents only)
+			if a.Agent != nil && !isBotSession {
 				activeSessID := a.Agent.SnapshotActiveSessionID()
 				workingCount := len(a.activeSubagents(activeSessID))
 				for _, w := range a.Agent.WorkersForParent(activeSessID) {
@@ -99,32 +108,35 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 			}
 
 			// Git branch & dirty count (click opens Git Client surface)
-			gitLabel := "Git"
-			dirty := 0
-			if a.Git != nil && a.Workspace != nil && a.Workspace.RootDir != "" {
-				snap := a.Git.Snapshot()
-				if snap.Branch != "" {
-					gitLabel = snap.Branch
+			// Hidden for bot sessions, which are general-purpose and workspace-free.
+			if !isBotSession {
+				gitLabel := "Git"
+				dirty := 0
+				if a.Git != nil && a.Workspace != nil && a.Workspace.RootDir != "" {
+					snap := a.Git.Snapshot()
+					if snap.Branch != "" {
+						gitLabel = snap.Branch
+					}
+					dirty, _, _ = a.gitDirtySummary()
 				}
-				dirty, _, _ = a.gitDirtySummary()
-			}
-			gBtn := ui.Row(c.Key("bot-git")).Height(18).Radius(5).Padding(0, 6).Gap(4).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			gBtn.Tooltip("Open Git Client")
-			gBtn.Children(func() {
-				ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.IconMuted)
-				ui.Text(c, gitLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(140).SingleLine()
-				if dirty > 0 {
-					ui.Text(c, fmt.Sprintf("• %d", dirty)).FontSize(10).FontWeight(600).TextColor(tc.Warning)
+				gBtn := ui.Row(c.Key("bot-git")).Height(18).Radius(5).Padding(0, 6).Gap(4).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				gBtn.Tooltip("Open Git Client")
+				gBtn.Children(func() {
+					ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.IconMuted)
+					ui.Text(c, gitLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(140).SingleLine()
+					if dirty > 0 {
+						ui.Text(c, fmt.Sprintf("• %d", dirty)).FontSize(10).FontWeight(600).TextColor(tc.Warning)
+					}
+				})
+				if gBtn.Hovered() {
+					gBtn.Background(tc.Text.Alpha(0.06))
 				}
-			})
-			if gBtn.Hovered() {
-				gBtn.Background(tc.Text.Alpha(0.06))
-			}
-			if gBtn.Clicked() {
-				a.IsGitClientOpen = false
-				a.ActiveTaskKind = "agent"
-				a.openGitClientSurface()
+				if gBtn.Clicked() {
+					a.IsGitClientOpen = false
+					a.ActiveTaskKind = "agent"
+					a.openGitClientSurface()
+				}
 			}
 
 			// Execution host badge (Local vs SSH remote)
