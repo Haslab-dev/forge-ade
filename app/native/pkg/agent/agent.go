@@ -432,6 +432,12 @@ type AgentSession struct {
 	turnStartFiles           map[string]bool // git snapshot at turn start
 	nextMsgID                int             // per-session monotonic message ID; /clear does NOT reset it (P2f)
 
+	// Cached diff totals for sidebar task rows (avoid rescanning all messages every frame).
+	cachedDiffAdded   int
+	cachedDiffRemoved int
+	cachedDiffMsgLen  int
+	cachedDiffAt      time.Time
+
 	// PendingApprovals queues unanswered permission requests so a second
 	// agent:ask never hides the first one. The streaming message's
 	// PendingApproval always points at the earliest unresolved entry;
@@ -485,6 +491,10 @@ type AgentState struct {
 	Messages           []*ChatMessage // alias for active session messages
 	Invalidate         func()
 	OnRemoteEvent      func(evType events.EventType, data map[string]any)
+	uiVersion          int // bumped on UI-state mutations (ShowTools etc.) so render snapshot caches invalidate
+	cachedSidebarValid bool
+	cachedSidebarSig   uint64
+	cachedSidebarSnap  SidebarStateSnapshot
 	lastInvalidate     time.Time
 	invalidatePending  bool
 	invalidateMu       sync.Mutex
@@ -742,7 +752,7 @@ func (as *AgentState) ActiveTranscriptSnapshot() (msgs []*ChatMessage, sessionID
 func (as *AgentState) TranscriptVersion() int {
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	v := len(as.Messages)
+	v := len(as.Messages) + as.uiVersion
 	for _, m := range as.Messages {
 		if m == nil {
 			continue
@@ -906,6 +916,7 @@ func (as *AgentState) MutateMessage(sessionID string, messageID int, fn func(m *
 			if m.ID == messageID {
 				m.cachedSnapshot = nil
 				fn(m)
+				as.uiVersion++
 				return
 			}
 		}
@@ -1667,6 +1678,18 @@ func (as *AgentState) HandleAsk(req *PermissionRequest) {
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
+}
+
+// HasUnresolvedApproval reports whether the session still has at least one
+// unanswered permission request queued. Used by the sidebar to flag sessions
+// that are blocked waiting on the user.
+func (s *AgentSession) HasUnresolvedApproval() bool {
+	for _, r := range s.PendingApprovals {
+		if r != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveSessionApproval pops the answered request (matched by request ID)
@@ -3113,9 +3136,23 @@ func (as *AgentState) SelectACPAgent(agentID string) string {
 // Callers hold as.mu. Any RK LLMClient call is deferred to applyPendingLLMModel
 // which the caller invokes AFTER releasing as.mu (P0-1 layer 3: never call
 // into the RakitKode engine while holding as.mu).
+func (as *AgentState) clearInactiveMessageSnapshotCachesLocked(keepSessionID string) {
+	for _, s := range as.Sessions {
+		if s == nil || s.ID == keepSessionID {
+			continue
+		}
+		for _, m := range s.Messages {
+			if m != nil {
+				m.cachedSnapshot = nil
+			}
+		}
+	}
+}
+
 func (as *AgentState) syncActiveSession() {
 	as.PromptHistoryIdx = -1
 	as.PromptHistoryDraft = ""
+	as.clearInactiveMessageSnapshotCachesLocked(as.ActiveSessionID)
 	if as.ActiveSessionID == "" {
 		as.Messages = nil
 		as.IsStreaming = false
@@ -3203,6 +3240,7 @@ func (as *AgentState) ClearActiveSession() {
 	as.ActiveSessionID = ""
 	as.Messages = nil
 	as.IsStreaming = false
+	as.clearInactiveMessageSnapshotCachesLocked("")
 	as.InputText = ""
 	as.SteerQueue = nil
 	as.TaskManager = NewTaskManager()
@@ -3320,6 +3358,124 @@ func (as *AgentState) ForkSessionByID(sessionID string) {
 	}
 }
 
+func sessionDiffStatsLocked(s *AgentSession) (added, removed int) {
+	if s == nil {
+		return 0, 0
+	}
+	running := s.Status == "running" || s.Status == "streaming" || s.Status == "working"
+	if !running && s.cachedDiffMsgLen == len(s.Messages) && s.cachedDiffAt.Equal(s.UpdatedAt) {
+		return s.cachedDiffAdded, s.cachedDiffRemoved
+	}
+	for _, m := range s.Messages {
+		if m == nil {
+			continue
+		}
+		for _, ch := range m.Changes {
+			if ch == nil {
+				continue
+			}
+			if ch.Additions > 0 {
+				added += ch.Additions
+			}
+			if ch.Deletions > 0 {
+				removed += ch.Deletions
+			}
+		}
+	}
+	if !running {
+		s.cachedDiffAdded = added
+		s.cachedDiffRemoved = removed
+		s.cachedDiffMsgLen = len(s.Messages)
+		s.cachedDiffAt = s.UpdatedAt
+	}
+	return added, removed
+}
+
+// SidebarStateSnapshot bundles all session metadata and parent/child indices
+// needed by one sidebar render pass under a single lock acquisition.
+type SidebarStateSnapshot struct {
+	AllSessions      []*AgentSession
+	ByID             map[string]*AgentSession
+	HasNonArchived   map[string]bool
+	WorkersByParent  map[string][]*AgentSession
+	HandoffsByParent map[string][]*AgentSession
+}
+
+// SidebarSnapshot returns a single-lock O(N) snapshot for renderAgentSidebar,
+// cached across frames when session membership/archive/parent flags are unchanged.
+func (as *AgentState) SidebarSnapshot() SidebarStateSnapshot {
+	if as == nil {
+		return SidebarStateSnapshot{
+			ByID:             make(map[string]*AgentSession),
+			HasNonArchived:   make(map[string]bool),
+			WorkersByParent:  make(map[string][]*AgentSession),
+			HandoffsByParent: make(map[string][]*AgentSession),
+		}
+	}
+	as.mu.Lock()
+	defer as.mu.Unlock()
+
+	sig := uint64(len(as.Sessions))*1099511628211 ^ uint64(as.uiVersion)
+	for i, s := range as.Sessions {
+		if s == nil {
+			continue
+		}
+		var flags uint64 = 1
+		if s.Archived {
+			flags |= 2
+		}
+		if s.ParentSessionID != "" {
+			flags |= 4
+		}
+		if s.HandoffFromID != "" {
+			flags |= 8
+		}
+		sig = (sig ^ (uint64(len(s.ID))<<16 | flags | uint64(i+1)<<32)) * 1099511628211
+	}
+	if as.cachedSidebarValid && as.cachedSidebarSig == sig && len(as.cachedSidebarSnap.AllSessions) == len(as.Sessions) {
+		same := true
+		for i, s := range as.Sessions {
+			if as.cachedSidebarSnap.AllSessions[i] != s {
+				same = false
+				break
+			}
+		}
+		if same {
+			return as.cachedSidebarSnap
+		}
+	}
+
+	n := len(as.Sessions)
+	snap := SidebarStateSnapshot{
+		AllSessions:      make([]*AgentSession, n),
+		ByID:             make(map[string]*AgentSession, n),
+		HasNonArchived:   make(map[string]bool, n),
+		WorkersByParent:  make(map[string][]*AgentSession, 8),
+		HandoffsByParent: make(map[string][]*AgentSession, 8),
+	}
+	copy(snap.AllSessions, as.Sessions)
+	for i := n - 1; i >= 0; i-- {
+		s := as.Sessions[i]
+		if s == nil {
+			continue
+		}
+		snap.ByID[s.ID] = s
+		if !s.Archived {
+			snap.HasNonArchived[s.ID] = true
+			if s.ParentSessionID != "" {
+				snap.WorkersByParent[s.ParentSessionID] = append(snap.WorkersByParent[s.ParentSessionID], s)
+			}
+			if s.HandoffFromID != "" {
+				snap.HandoffsByParent[s.HandoffFromID] = append(snap.HandoffsByParent[s.HandoffFromID], s)
+			}
+		}
+	}
+	as.cachedSidebarValid = true
+	as.cachedSidebarSig = sig
+	as.cachedSidebarSnap = snap
+	return snap
+}
+
 // SessionDiffStats sums every turn's file-change counts, powering the +n/−n
 // badge the sidebar TaskRow shows, as forge-ade's diff-stats chip does.
 func (as *AgentState) SessionDiffStats(sessionID string) (added, removed int) {
@@ -3329,19 +3485,9 @@ func (as *AgentState) SessionDiffStats(sessionID string) (added, removed int) {
 		if s.ID != sessionID {
 			continue
 		}
-		for _, m := range s.Messages {
-			for _, ch := range m.Changes {
-				if ch.Additions > 0 {
-					added += ch.Additions
-				}
-				if ch.Deletions > 0 {
-					removed += ch.Deletions
-				}
-			}
-		}
-		break
+		return sessionDiffStatsLocked(s)
 	}
-	return added, removed
+	return 0, 0
 }
 
 // RecordModelChange appends a centered inline model-change marker to the

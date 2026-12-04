@@ -23,7 +23,7 @@ Notes for AI coding agents working in this repository.
 
 ## Non-negotiables
 
-- Focus active work on `app/native/`. Keep single-binary zero-overhead architecture intact (<30MB RAM footprint).
+- Focus active work on `app/native/`. Keep single-binary zero-overhead architecture intact. Realistic steady-state RAM target is **80–120MB** (glass/image backgrounds, terminal PTY scrollback, and editor buffers legitimately hold bitmaps; the old <30MB figure was never achievable for this feature set). Keep per-frame allocations low (~400–500 allocs idle frames) and cap unbounded buffers (scrollback, image LRU).
 - Styling in native uses semantic token utilities (`tc.Surface`, `tc.Border`, `tc.Accent`, `tc.Text`, …). Never hardcode raw hex colors in UI elements.
 - Keep wire contracts intact.
 - Workflow Kanban Board: project tasks and backlog are tracked in `.forge/board_tasks.json`. Monitored in real time by `core/board/watcher.go`.

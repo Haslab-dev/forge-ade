@@ -271,7 +271,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 		activeID = a.Agent.ActiveSessionID
 	}
 
-	ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Scrollbars(false).Children(func() {
+	ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Scrollbars(false).Children(func() {
 		ui.Row(c).Height(WorkspaceTopBarHeight).AlignItems(ui.Center).Children(func() {
 			if len(a.AgentOpenTabs) == 0 {
 				// Clean "New task" placeholder tab when no session is open yet.
@@ -439,10 +439,12 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 				a.handleNewTask()
 			}
 
-			// Remaining empty strip drags the window cleanly without swallowing tab right-clicks.
-			ui.Box(c).Grow(1).FillHeight().DragWindow()
 		})
 	})
+
+	// Remaining empty strip outside ScrollHorizontal grows to fill the header
+	// and drags/double-click-maximizes the window without swallowing tab right-clicks.
+	ui.Box(c).Grow(1).FillHeight().DragWindow()
 }
 
 // renderSplitSessionPane renders the Orca-style secondary Agent session pane

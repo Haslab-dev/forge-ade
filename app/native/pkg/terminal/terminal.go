@@ -256,6 +256,9 @@ func (ts *TerminalState) spawnTabLocked(tab *TerminalTab) (*termplugin.Terminal,
 	opts := termplugin.Options{
 		Dir:         sanitizeCwd(tab.Cwd),
 		Transparent: true,
+		// Cap scrollback per tab (default mygo keeps 10MB/tab, which lets
+		// long-running shells balloon RAM); 2MB is plenty of context.
+		Scrollback: 2 * 1024 * 1024,
 		OpenLink: func(link string) bool {
 			trimmed := strings.TrimSpace(link)
 			lower := strings.ToLower(trimmed)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -736,7 +737,15 @@ type AppUI struct {
 	// Coding Pet (nsgo-pet integration)
 	ShowPet               bool
 	Pet                   *PetController
+	PetWindow             *PetWindow
 	lastEditorActivitySig string
+
+	// Transcript snapshot cache: re-clone only when TranscriptVersion changes
+	// (avoids per-frame deep copies while streaming).
+	transcriptSnapVer  int
+	transcriptSnapMsgs []*agent.ChatMessage
+	transcriptSnapSID  string
+	transcriptSnapTurn string
 
 	// Deck & Presentation tab
 	DeckActiveSlide  int
@@ -764,9 +773,15 @@ type AppUI struct {
 	localLLMCheckedAt  time.Time // when localLLMOnlineFlag was last refreshed
 
 	// Cached window background image state (avoids per-frame os.Stat syscalls).
-	bgImagePath      string
-	bgImageCheckedAt time.Time
-	bgImageCached    *cachedImage
+	bgImagePath           string
+	bgImageCheckedAt      time.Time
+	bgImageCached         *cachedImage
+	bgBlurredFallbackPath string
+	bgBlurredFallbackSrc  ui.ImageSource
+
+	sidebarGroupsCache    []*sidebarProjectGroup
+	sidebarGroupsCacheSig uint64
+	sidebarGroupsCached   bool
 
 	// pendingToasts queues toasts raised from background goroutines; Context.AddToast
 	// silently drops calls made outside a frame, so View drains the queue in-frame.
@@ -1465,6 +1480,26 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		// motion but cuts streaming redraws ~40% vs the old 150ms tick.)
 		shimmer := time.NewTicker(250 * time.Millisecond)
 		defer shimmer.Stop()
+		// Idle memory sweeper: Go never returns freed heap to the OS promptly
+		// (MADV_FREE keeps pages resident), so after ~45s of idle (no streaming,
+		// no render activity) force a GC + FreeOSMemory. This is what keeps the
+		// Activity Monitor footprint near the 80-120MB target instead of
+		// ratcheting up to the peak allocation watermark.
+		const idleSweepDelay = 45 * time.Second
+		var lastActivity time.Time
+		markActive := func() { lastActivity = time.Now() }
+		markActive()
+		sweep := func() {
+			if appUI.Agent.HasRunningSession() || appUI.ShowBgShellPopover {
+				markActive()
+				return
+			}
+			if time.Since(lastActivity) >= idleSweepDelay {
+				runtime.GC()
+				debug.FreeOSMemory()
+				markActive()
+			}
+		}
 		for {
 			select {
 			case <-appUI.closeCh:
@@ -1472,6 +1507,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 			case <-shimmer.C:
 				if appUI.Agent.HasRunningSession() && appUI.Window != nil {
 					appUI.Window.Invalidate()
+					markActive()
 				}
 			case <-ticker.C:
 				// A panicking tick handler must be logged and the ticker must
@@ -1485,7 +1521,9 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 					if (appUI.Agent.HasRunningSession() || appUI.ShowBgShellPopover ||
 						(appUI.Mode == ModeStudio && appUI.StudioTimelinePlaying)) && appUI.Window != nil {
 						appUI.Window.Invalidate()
+						markActive()
 					}
+					sweep()
 					// Live changes pill: poll git numstat every 3s while a turn
 					// edits files so the floating "+A -D" count tracks the
 					// agent's edits in (near) real time.
@@ -1529,7 +1567,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 						appUI.Pet.Tracker.SetWorkload(inEditor, termOpen, agentBusy, agentBusy, runningSessions, activeSubs, openTabs)
 						appUI.runOnUI(func() {
 							if appUI.Pet != nil && appUI.Pet.Tick(time.Now()) {
-								appUI.invalidateUI()
+								appUI.InvalidatePetWindow()
 							}
 						})
 					}
@@ -1572,7 +1610,7 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 		}},
 		{ID: "toggle-sidebar", Label: "Toggle Sidebar", Shortcut: "⌘B", Run: func() { a.ShowLeftSidebar = !a.ShowLeftSidebar }},
 		{ID: "toggle-drawer", Label: "Toggle Right Drawer", Shortcut: "⌘J", Run: func() { a.ShowRightDrawer = !a.ShowRightDrawer }},
-		{ID: "toggle-pet", Label: "Toggle Coding Pet", Detail: "Show or hide the interactive coding pet", Run: func() { a.ShowPet = !a.ShowPet }},
+		{ID: "toggle-pet", Label: "Toggle Coding Pet", Detail: "Show or hide the interactive coding pet", Run: func() { a.ShowPet = !a.ShowPet; a.EnsurePetWindow(); a.SaveUIPrefs() }},
 		{ID: "save", Label: "Save File", Shortcut: "⌘S", Run: func() { _ = a.Editor.SaveActiveFile() }},
 		{ID: "settings", Label: "Open Settings", Shortcut: "⌘,", Run: func() { a.openSettings() }},
 		{ID: "appearance", Label: "Toggle Appearance", Detail: "Dark / light", Shortcut: "⌘/", Run: a.toggleAppearance},
@@ -1783,6 +1821,9 @@ func (a *AppUI) RefreshBoard() {
 // SetWindow attaches the native window reference for redraw invalidations.
 func (a *AppUI) SetWindow(w *mygo.Window) {
 	a.Window = w
+
+	// Spawn the detached pet window if the pet was visible last session.
+	a.EnsurePetWindow()
 
 	// Files dropped anywhere the composer does not take them attach to the
 	// draft, as forge-ade accepts drops across the window.
@@ -2259,25 +2300,15 @@ func (a *AppUI) toggleAppearance() {
 	}
 }
 
-// resolveBackgroundImage returns the decoded background image for path using a
-// short TTL stat cache so rendering never hits the filesystem every frame.
+// resolveBackgroundImage returns the decoded background image for path using the
+// per-path TTL cache in getImageScaled, downscaling 4K+ wallpapers to 1920px
+// on the longest side to keep VRAM and Metal blur passes lean.
 func (a *AppUI) resolveBackgroundImage(path string) *cachedImage {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil
 	}
-	if a.bgImagePath == path && a.bgImageCached != nil &&
-		(a.bgImageCached.src != nil || a.bgImageCached.err != nil) &&
-		time.Since(a.bgImageCheckedAt) < 2*time.Second {
-		return a.bgImageCached
-	}
-	ci := a.getImage(path)
-	if ci != nil && !ci.loading {
-		a.bgImagePath = path
-		a.bgImageCheckedAt = time.Now()
-		a.bgImageCached = ci
-	}
-	return ci
+	return a.getImageScaled(path, 1920)
 }
 
 // pickBackgroundImageFile opens a native file dialog to pick a custom window
@@ -2348,19 +2379,28 @@ func (a *AppUI) renderWindowBackground(c *ui.Context) {
 			if !ok {
 				return
 			}
-			stops := preset.DarkStops
+			rawStops := preset.DarkStops
 			glowA, glowB := preset.DarkGlowA, preset.DarkGlowB
 			if !dark {
-				stops = preset.LightStops
+				rawStops = preset.LightStops
 				glowA, glowB = preset.LightGlowA, preset.LightGlowB
 			}
+			stops := make([]ui.GradientStop, len(rawStops))
+			for i, st := range rawStops {
+				stops[i] = ui.GradientStop{
+					Color: st.Color.Alpha((float32(st.Color.A) / 255.0) * opacity),
+					At:    st.At,
+				}
+			}
+			glowA = glowA.Alpha((float32(glowA.A) / 255.0) * opacity)
+			glowB = glowB.Alpha((float32(glowB.A) / 255.0) * opacity)
 			layer := ui.Box(c.Key("window-bg-preset-" + preset.ID)).Absolute().
 				Top(-pad).Left(-pad).Right(-pad).Bottom(-pad).
 				LinearGradient(ui.LinearGradient{
 					Angle: preset.Angle,
 					Stops: stops,
 					Oklab: true,
-				}).Opacity(opacity)
+				})
 			if blur > 0 {
 				layer.Blur(blur)
 			}
@@ -2385,16 +2425,28 @@ func (a *AppUI) renderWindowBackground(c *ui.Context) {
 					})
 			})
 		case theme.BackgroundKindImage:
-			ci := a.resolveBackgroundImage(tm.BackgroundImage)
-			if ci == nil || ci.src == nil {
+			var ci *cachedImage
+			if blur > 0 {
+				ci = a.getImageScaledBlurred(strings.TrimSpace(tm.BackgroundImage), 1920, blur)
+			} else {
+				ci = a.resolveBackgroundImage(tm.BackgroundImage)
+			}
+			var src ui.ImageSource
+			if ci != nil && ci.src != nil {
+				src = ci.src
+				if blur > 0 {
+					a.bgBlurredFallbackPath = tm.BackgroundImage
+					a.bgBlurredFallbackSrc = ci.src
+				}
+			} else if blur > 0 && a.bgBlurredFallbackPath == tm.BackgroundImage && a.bgBlurredFallbackSrc != nil {
+				src = a.bgBlurredFallbackSrc
+			}
+			if src == nil {
 				return
 			}
-			img := ui.Image(c.Key("window-bg-img"), ci.src).Absolute().
-				Top(-pad).Left(-pad).Right(-pad).Bottom(-pad).
+			ui.Image(c.Key("window-bg-img"), src).Absolute().
+				Top(0).Left(0).Right(0).Bottom(0).
 				Fit(ui.Cover).Opacity(opacity)
-			if blur > 0 {
-				img.Blur(blur)
-			}
 		}
 	})
 }

@@ -106,13 +106,22 @@ func (a *AppUI) renderBoundedMarkdown(c *ui.Context, tc theme.ThemeColors, as *a
 	}
 
 	if streaming {
-		// During streaming, render only the tail window at a clean newline/UTF-8 boundary.
-		start := len(text) - maxMarkdownRenderBytes
+		// During streaming, advance the tail window in coarse 16KB steps on a
+		// newline/UTF-8 boundary so markdown.Stream preserves strings.HasPrefix
+		// incremental parsing across streaming frames instead of resetting.
+		const streamStep = 16 * 1024
+		offset := ((len(text) - maxMarkdownRenderBytes) / streamStep) * streamStep
+		if offset < 0 {
+			offset = 0
+		}
+		start := offset
 		for start < len(text) && (text[start]&0xC0) == 0x80 {
 			start++
 		}
-		if nl := strings.IndexByte(text[start:], '\n'); nl >= 0 && nl < 1024 {
-			start += nl + 1
+		if start > 0 {
+			if nl := strings.IndexByte(text[start:], '\n'); nl >= 0 && nl < 1024 {
+				start += nl + 1
+			}
 		}
 		tail := "… *(streaming large output — earlier text will appear when complete)*\n\n" + text[start:]
 		markdown.Stream(c, tail, &as.MdOpts)
@@ -150,6 +159,28 @@ func (a *AppUI) renderBoundedMarkdown(c *ui.Context, tc theme.ThemeColors, as *a
 	}
 }
 
+type mdBlockKey struct {
+	msgID  int
+	blkIdx int
+}
+
+type rowActionKey struct {
+	kind string
+	id   int
+}
+
+func isValidJSONCached(trimmed string) bool {
+	if len(trimmed) > 64*1024 {
+		return false
+	}
+	if !((strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) ||
+		(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]"))) {
+		return false
+	}
+	_, ok := cachedJSONBlockMeta(trimmed)
+	return ok
+}
+
 func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, sessionID string, lastAssistantID int, m *agent.ChatMessage) {
 	as := a.Agent
 	if as == nil || m == nil {
@@ -184,26 +215,25 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 				}
 			}
 		}
-		renderTextBlock := func(blk *agent.MessageBlock, streaming bool) {
+		renderTextBlock := func(blkIdx int, blk *agent.MessageBlock, streaming bool) {
 			trimmed := strings.TrimSpace(blk.Text)
 			if trimmed == "" {
 				return
 			}
-			isPureJSON := len(trimmed) <= 64*1024 &&
-				((strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) ||
-					(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")))
-			if isPureJSON && json.Valid([]byte(trimmed)) {
+			if isValidJSONCached(trimmed) {
 				a.renderJSONResponseCard(c, tc, m, trimmed)
 				return
 			}
-			a.renderBoundedMarkdown(c, tc, as, sessionID, m.ID, blk.Text, streaming)
+			ui.Box(c.Key(mdBlockKey{msgID: m.ID, blkIdx: blkIdx})).FillWidth().Children(func() {
+				a.renderBoundedMarkdown(c, tc, as, sessionID, m.ID, blk.Text, streaming)
+			})
 		}
 		if isBotSession {
 			for bi, blk := range m.Blocks {
 				if blk == nil || blk.Kind != "text" {
 					continue
 				}
-				renderTextBlock(blk, !m.Done && bi == finalTextIdx)
+				renderTextBlock(bi, blk, !m.Done && bi == finalTextIdx)
 			}
 		} else {
 			if open {
@@ -257,7 +287,8 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 								continue
 							}
 							if isInspectableChildTool(first) {
-								var subTools []*agent.ToolExecution
+								var subBuf [4]*agent.ToolExecution
+								subTools := subBuf[:0]
 								j := bi
 								for j < len(m.Blocks) && j != finalTextIdx {
 									b := m.Blocks[j]
@@ -295,7 +326,8 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 								bi++
 								continue
 							}
-							children := []groupChild{}
+							var childrenBuf [8]groupChild
+							children := childrenBuf[:0]
 							j := bi
 							for j < len(m.Blocks) && j != finalTextIdx {
 								b := m.Blocks[j]
@@ -328,7 +360,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 							bi++
 							continue
 						}
-						renderTextBlock(blk, false)
+						renderTextBlock(bi, blk, false)
 						bi++
 					}
 					if hasThinkingBlocks && m.IsThinking && !m.Done {
@@ -340,7 +372,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 				})
 			}
 			if finalTextIdx >= 0 {
-				renderTextBlock(m.Blocks[finalTextIdx], !m.Done)
+				renderTextBlock(finalTextIdx, m.Blocks[finalTextIdx], !m.Done)
 			}
 		}
 	} else {
@@ -364,10 +396,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 
 		if m.Text != "" {
 			trimmed := strings.TrimSpace(m.Text)
-			isPureJSON := len(trimmed) <= 64*1024 &&
-				((strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) ||
-					(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")))
-			if isPureJSON && json.Valid([]byte(trimmed)) {
+			if isValidJSONCached(trimmed) {
 				a.renderJSONResponseCard(c, tc, m, trimmed)
 			} else {
 				a.renderBoundedMarkdown(c, tc, as, sessionID, m.ID, m.Text, !m.Done)
@@ -923,7 +952,18 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 	// bus goroutines mutate ChatMessage fields in place while streaming, so
 	// the render must never read the live message pointers (or session
 	// scalar fields) directly.
-	msgs, sessionID, checkpointTurnID := as.ActiveTranscriptSnapshot()
+	// Cache the transcript snapshot: re-clone under the state lock only when
+	// TranscriptVersion changed (streaming deltas bump it per batch), so idle
+	// frames do zero allocations instead of a full transcript deep copy.
+	ver := as.TranscriptVersion()
+	if ver != a.transcriptSnapVer || a.transcriptSnapMsgs == nil {
+		msgs, sid, turn := as.ActiveTranscriptSnapshot()
+		a.transcriptSnapVer = ver
+		a.transcriptSnapMsgs = msgs
+		a.transcriptSnapSID = sid
+		a.transcriptSnapTurn = turn
+	}
+	msgs, sessionID, checkpointTurnID := a.transcriptSnapMsgs, a.transcriptSnapSID, a.transcriptSnapTurn
 
 	if sessionID == "" || len(msgs) == 0 {
 		if a.Mode == ModeStudio {
@@ -1025,7 +1065,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 							// 5. ZCode Bottom-Left Action Icons + Timestamp
 							if m.Done && (m.Text != "" || len(m.Tools) > 0) {
 								ui.Row(c).Gap(6).Padding(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-									acopy := ui.Row(c.Key("acopy-"+fmt.Sprint(m.ID))).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+									acopy := ui.Row(c.Key(rowActionKey{kind: "acopy", id: m.ID})).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 									acopy.Children(func() {
 										ui.Icon(c, icons.TablerCopy).Width(13).Height(13).TextColor(tc.IconMuted)
 									})
@@ -1037,7 +1077,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 										c.AddToast(ui.Toast{Title: "Copied", Type: "success"})
 									}
 
-									quoteBtn := ui.Row(c.Key("aquote-"+fmt.Sprint(m.ID))).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+									quoteBtn := ui.Row(c.Key(rowActionKey{kind: "aquote", id: m.ID})).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 									quoteBtn.Tooltip("Add message to composer context")
 									quoteBtn.Children(func() {
 										ui.Icon(c, icons.TablerBookmark).Width(12).Height(12).TextColor(tc.IconMuted)
@@ -1051,7 +1091,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 										c.AddToast(ui.Toast{Title: "Added to Context", Description: "Attached as [Context] chip in composer", Type: "info"})
 									}
 
-									forkBtn := ui.Row(c.Key("afork-"+fmt.Sprint(m.ID))).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+									forkBtn := ui.Row(c.Key(rowActionKey{kind: "afork", id: m.ID})).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 									forkBtn.Tooltip("Fork new session from this turn")
 									forkBtn.Children(func() {
 										ui.Icon(c, icons.TablerGitFork).Width(12).Height(12).TextColor(tc.IconMuted)
@@ -4590,12 +4630,46 @@ type ParsedToolArgs struct {
 	Edits     []EditPair
 }
 
+type toolArgsCacheKey struct {
+	toolName string
+	command  string
+}
+
+var (
+	parsedToolArgsMu    sync.RWMutex
+	parsedToolArgsCache = make(map[toolArgsCacheKey]ParsedToolArgs, 256)
+)
+
+const maxParsedToolArgsEntries = 2048
+
 func parseToolArgsCached(t *agent.ToolExecution) ParsedToolArgs {
 	if t == nil {
 		return ParsedToolArgs{}
 	}
 	if p, ok := t.ParsedArgs.(ParsedToolArgs); ok {
 		return p
+	}
+	// ActiveTranscriptSnapshot clones streaming ToolExecution structs each frame
+	// before UI reads them, so cache by (ToolName, Command) as well to avoid
+	// re-unmarshaling unchanged tool JSON across frames.
+	if len(t.Command) <= 16*1024 {
+		key := toolArgsCacheKey{toolName: t.ToolName, command: t.Command}
+		parsedToolArgsMu.RLock()
+		cached, ok := parsedToolArgsCache[key]
+		parsedToolArgsMu.RUnlock()
+		if ok {
+			t.ParsedArgs = cached
+			return cached
+		}
+		parsed := parseToolArgs(t.Command, t.ToolName)
+		parsedToolArgsMu.Lock()
+		if len(parsedToolArgsCache) >= maxParsedToolArgsEntries {
+			clear(parsedToolArgsCache)
+		}
+		parsedToolArgsCache[key] = parsed
+		parsedToolArgsMu.Unlock()
+		t.ParsedArgs = parsed
+		return parsed
 	}
 	parsed := parseToolArgs(t.Command, t.ToolName)
 	t.ParsedArgs = parsed
