@@ -1351,47 +1351,55 @@ func (a *AppUI) renderMinimap(c *ui.Context, tc theme.ThemeColors, doc *editor.O
 	}
 	first, last := doc.Editor.VisibleLines()
 
-	rail := ui.Column(c.Key("minimap")).Width(minimapWidth).FillHeight().
+	rail := ui.Box(c.Key("minimap")).Width(minimapWidth).FillHeight().
 		Background(tc.SurfaceRaised.Alpha(0.35)).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).
-		Padding(2, 2).Gap(0).Clip()
-	rail.Children(func() {
+		Clip().Cursor(ui.CursorPointer)
+	rail.Draw(func(p *ui.Painter, box ui.Rect) {
 		n := len(buckets)
+		if n == 0 || box.H <= 4 {
+			return
+		}
+		dimCol := tc.Text.Alpha(0.18)
+		viewCol := tc.Text.Alpha(0.45)
+		contentW := minimapWidth - 4
 		for i, b := range buckets {
-			i := i
-			startLine := (i * totalLines) / n
-			endLine := ((i + 1) * totalLines) / n
-			inView := endLine >= first && startLine <= last
-
-			indent := (minimapWidth - 4) * b.IndentRatio * 0.4
-			w := (minimapWidth - 4) * b.LengthRatio
+			y := box.Y + 2 + float32(i)*linePitch
+			if y >= box.Y+box.H-1 {
+				break
+			}
+			indent := contentW * b.IndentRatio * 0.4
+			w := contentW * b.LengthRatio
 			if w < 1 && b.LengthRatio > 0 {
 				w = 1
 			}
-			if indent+w > minimapWidth-4 {
-				w = minimapWidth - 4 - indent
-				if w < 0 {
-					w = 0
-				}
+			if indent+w > contentW {
+				w = contentW - indent
 			}
-
-			bar := ui.Row(c.Key(fmt.Sprintf("mm-%d", i))).Height(linePitch).AlignItems(ui.Center)
-			bar.Children(func() {
-				if indent > 0 {
-					ui.Box(c).Width(indent).Height(1)
-				}
-				if w > 0 {
-					color := tc.Text.Alpha(0.18)
-					if inView {
-						color = tc.Text.Alpha(0.45)
-					}
-					ui.Box(c).Width(w).Height(1).Background(color)
-				}
-			})
-			if bar.Clicked() {
-				doc.Editor.GoTo(editorPosAtLine(doc, startLine))
+			if w <= 0 {
+				continue
 			}
+			startLine := (i * totalLines) / n
+			endLine := ((i + 1) * totalLines) / n
+			col := dimCol
+			if endLine >= first && startLine <= last {
+				col = viewCol
+			}
+			p.Fill(ui.Rect{X: box.X + 2 + indent, Y: y, W: w, H: 1}, col, 0)
 		}
 	})
+	if rail.Clicked() && len(buckets) > 0 {
+		_, py, over := rail.PointerPosition()
+		if over {
+			idx := int((py - 2) / linePitch)
+			if idx < 0 {
+				idx = 0
+			} else if idx >= len(buckets) {
+				idx = len(buckets) - 1
+			}
+			startLine := (idx * totalLines) / len(buckets)
+			doc.Editor.GoTo(editorPosAtLine(doc, startLine))
+		}
+	}
 }
 
 // editorPosAtLine builds a mygoeditor Pos for a 0-based line.

@@ -103,11 +103,14 @@ type UsageSummary struct {
 	EndTime            time.Time       `json:"endTime"`
 }
 
+var totalTokensUsageRegex = regexp.MustCompile(`total_tokens:\s*(\d+)`)
+
 // UsageManager tracks and aggregates token usage records in memory and on disk.
 type UsageManager struct {
 	mu           sync.RWMutex
 	dataDir      string
 	filePath     string
+	scannedPath  string
 	entries      []UsageEntry
 	knownIDs     map[string]bool
 	scannedFiles map[string]int64
@@ -127,6 +130,7 @@ func NewUsageManager(dataDir string, provResolver func(model, provID string) str
 	um := &UsageManager{
 		dataDir:      dataDir,
 		filePath:     filepath.Join(dataDir, "usage_ledger.json"),
+		scannedPath:  filepath.Join(dataDir, "usage_scanned.json"),
 		knownIDs:     make(map[string]bool),
 		scannedFiles: make(map[string]int64),
 		provResolver: provResolver,
@@ -156,6 +160,14 @@ func (um *UsageManager) loadLedger() {
 			if e.ID != "" && !um.knownIDs[e.ID] {
 				um.knownIDs[e.ID] = true
 				um.entries = append(um.entries, e)
+			}
+		}
+	}
+	if um.scannedPath != "" {
+		if sdata, serr := os.ReadFile(um.scannedPath); serr == nil && len(sdata) > 0 {
+			var scanned map[string]int64
+			if json.Unmarshal(sdata, &scanned) == nil && len(scanned) > 0 {
+				um.scannedFiles = scanned
 			}
 		}
 	}
@@ -284,16 +296,17 @@ func DefaultProviderName(model, provID string) string {
 }
 
 // BackfillHistoricalSessions scans saved session files under provided directories
-// (or ~/.forge-ade/sessions/ if none given) and registers past usage if not already tracked in the ledger.
+// (or <dataDir>/sessions/ if none given) and registers past usage if not already tracked in the ledger.
 func (um *UsageManager) BackfillHistoricalSessions(customDirs ...string) {
 	var searchDirs []string
 	if len(customDirs) > 0 {
 		searchDirs = customDirs
 	} else {
+		searchDirs = []string{filepath.Join(um.dataDir, "sessions")}
 		home, _ := os.UserHomeDir()
-		searchDirs = []string{
-			filepath.Join(home, ".forge-ade", "sessions"),
-			filepath.Join(um.dataDir, "sessions"),
+		defaultDir := filepath.Join(home, ".forge-ade")
+		if filepath.Clean(um.dataDir) == filepath.Clean(defaultDir) {
+			searchDirs = append(searchDirs, filepath.Join(home, ".forge", "sessions"))
 		}
 	}
 
@@ -329,9 +342,8 @@ func (um *UsageManager) BackfillHistoricalSessions(customDirs ...string) {
 		Messages  []diskMsgRaw  `json:"messages"`
 	}
 
-	usageRegex := regexp.MustCompile(`total_tokens:\s*(\d+)`)
-
 	var imported int
+	var scannedDirty bool
 	for _, sDir := range searchDirs {
 		if _, err := os.Stat(sDir); os.IsNotExist(err) {
 			continue
@@ -343,7 +355,7 @@ func (um *UsageManager) BackfillHistoricalSessions(customDirs ...string) {
 
 			// Fast-path skip BEFORE reading/unmarshaling JSON from disk:
 			// 1. Session files are named "<sessionID>.json" -> check knownIDs by filename stem.
-			// 2. Skip unchanged files already scanned in this process.
+			// 2. Skip unchanged files already scanned across restarts.
 			stem := strings.TrimSuffix(info.Name(), ".json")
 			modNano := info.ModTime().UnixNano()
 			um.mu.RLock()
@@ -364,6 +376,7 @@ func (um *UsageManager) BackfillHistoricalSessions(customDirs ...string) {
 				um.scannedFiles = make(map[string]int64)
 			}
 			um.scannedFiles[path] = modNano
+			scannedDirty = true
 			um.mu.Unlock()
 
 			var s diskSessRaw
@@ -428,7 +441,7 @@ func (um *UsageManager) BackfillHistoricalSessions(customDirs ...string) {
 					}
 					for _, t := range m.Tools {
 						chars += len(t.Output)
-						if m := usageRegex.FindStringSubmatch(t.Output); len(m) > 1 {
+						if m := totalTokensUsageRegex.FindStringSubmatch(t.Output); len(m) > 1 {
 							if n, _ := strconv.Atoi(m[1]); n > totalTokens {
 								totalTokens = n
 							}
@@ -475,6 +488,17 @@ func (um *UsageManager) BackfillHistoricalSessions(customDirs ...string) {
 		})
 		um.mu.Unlock()
 		um.scheduleSave()
+	}
+	if scannedDirty && um.scannedPath != "" {
+		um.mu.RLock()
+		raw, rerr := json.Marshal(um.scannedFiles)
+		um.mu.RUnlock()
+		if rerr == nil {
+			tmp := um.scannedPath + ".tmp"
+			if os.WriteFile(tmp, raw, 0644) == nil {
+				_ = os.Rename(tmp, um.scannedPath)
+			}
+		}
 	}
 }
 

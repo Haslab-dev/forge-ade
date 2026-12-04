@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -114,7 +115,7 @@ func (a *AppUI) renderMarkdownCodeBlock(c *ui.Context, tc theme.ThemeColors, b *
 
 			// Action: Run in Terminal (for shell scripts / commands)
 			if isShell {
-				runBtn := ui.Row(c.Key("cb-run-"+fmt.Sprint(b.Index))).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+				runBtn := ui.Row(c.Key(codeBlockBtnKey{kind: "cb-run", index: b.Index})).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
 					Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3)).Cursor(ui.CursorPointer)
 				runBtn.Children(func() {
 					ui.Icon(c, icons.TablerTerminal).Width(11).Height(11).TextColor(tc.Accent)
@@ -132,7 +133,7 @@ func (a *AppUI) renderMarkdownCodeBlock(c *ui.Context, tc theme.ThemeColors, b *
 			}
 
 			// Action: Copy Code
-			copyBtn := ui.Row(c.Key("cb-copy-"+fmt.Sprint(b.Index))).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+			copyBtn := ui.Row(c.Key(codeBlockBtnKey{kind: "cb-copy", index: b.Index})).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
 				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Cursor(ui.CursorPointer)
 			copyBtn.Children(func() {
 				ui.Icon(c, icons.TablerCopy).Width(11).Height(11).TextColor(tc.IconMuted)
@@ -149,15 +150,32 @@ func (a *AppUI) renderMarkdownCodeBlock(c *ui.Context, tc theme.ThemeColors, b *
 	})
 }
 
-// renderMarkdownJSONBlock renders formatted JSON blocks with key count,
-// copy action, and syntax highlighting.
-func (a *AppUI) renderMarkdownJSONBlock(c *ui.Context, tc theme.ThemeColors, b *markdown.CodeBlockView) {
-	code := b.Code()
-	lineCount := strings.Count(code, "\n") + 1
+type codeBlockBtnKey struct {
+	kind  string
+	index int
+}
 
-	keyCount := 0
+type jsonBlockMeta struct {
+	valid    bool
+	keyCount int
+}
+
+var (
+	jsonBlockMetaMu    sync.RWMutex
+	jsonBlockMetaCache = make(map[string]jsonBlockMeta, 64)
+)
+
+func cachedJSONBlockMeta(code string) (keyCount int, isValid bool) {
+	if len(code) <= 64*1024 {
+		jsonBlockMetaMu.RLock()
+		meta, ok := jsonBlockMetaCache[code]
+		jsonBlockMetaMu.RUnlock()
+		if ok {
+			return meta.keyCount, meta.valid
+		}
+	}
 	var parsed interface{}
-	isValid := json.Unmarshal([]byte(strings.TrimSpace(code)), &parsed) == nil
+	isValid = json.Unmarshal([]byte(strings.TrimSpace(code)), &parsed) == nil
 	if isValid {
 		switch val := parsed.(type) {
 		case map[string]interface{}:
@@ -166,6 +184,23 @@ func (a *AppUI) renderMarkdownJSONBlock(c *ui.Context, tc theme.ThemeColors, b *
 			keyCount = len(val)
 		}
 	}
+	if len(code) <= 64*1024 {
+		jsonBlockMetaMu.Lock()
+		if len(jsonBlockMetaCache) > 512 {
+			clear(jsonBlockMetaCache)
+		}
+		jsonBlockMetaCache[code] = jsonBlockMeta{valid: isValid, keyCount: keyCount}
+		jsonBlockMetaMu.Unlock()
+	}
+	return keyCount, isValid
+}
+
+// renderMarkdownJSONBlock renders formatted JSON blocks with key count,
+// copy action, and syntax highlighting.
+func (a *AppUI) renderMarkdownJSONBlock(c *ui.Context, tc theme.ThemeColors, b *markdown.CodeBlockView) {
+	code := b.Code()
+	lineCount := strings.Count(code, "\n") + 1
+	keyCount, _ := cachedJSONBlockMeta(code)
 
 	box := ui.Column(c).Radius(8).Background(tc.Canvas).
 		BorderWidth(1).BorderColor(tc.Warning.Alpha(0.35)).Clip().AlignSelf(ui.Stretch)
@@ -191,7 +226,7 @@ func (a *AppUI) renderMarkdownJSONBlock(c *ui.Context, tc theme.ThemeColors, b *
 			ui.Spacer(c)
 
 			// Inspect in Modal action
-			modalBtn := ui.Row(c.Key("json-modal-btn-"+fmt.Sprint(b.Index))).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+			modalBtn := ui.Row(c.Key(codeBlockBtnKey{kind: "json-modal-btn", index: b.Index})).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
 				Background(tc.Warning.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Warning.Alpha(0.3)).Cursor(ui.CursorPointer)
 			modalBtn.Children(func() {
 				ui.Icon(c, icons.TablerExternalLink).Width(10).Height(10).TextColor(tc.Warning)

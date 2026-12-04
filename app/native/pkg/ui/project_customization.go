@@ -127,7 +127,7 @@ func (a *AppUI) renderProjectGroupIcon(c *ui.Context, tc theme.ThemeColors, grou
 	if group != nil && a.ProjectIcons != nil {
 		if cfg, ok := a.ProjectIcons[group.ProjectName]; ok {
 			if cfg.Kind == "image" && cfg.ImagePath != "" {
-				if ci := a.resolveBackgroundImage(cfg.ImagePath); ci != nil && ci.src != nil {
+				if ci := a.getImageScaled(cfg.ImagePath, 128); ci != nil && ci.src != nil {
 					ui.Image(c, ci.src).Size(20, 20).Radius(5).Fit(ui.Cover).Shrink(0)
 					return
 				}

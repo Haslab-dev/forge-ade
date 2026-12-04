@@ -3,6 +3,8 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/editor"
@@ -10,19 +12,78 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
+type cachedOutline struct {
+	rel     string
+	bufVer  uint64
+	hasBuf  bool
+	diskLen int
+	items   []OutlineItem
+}
+
+var (
+	stickyOutlineMu    sync.Mutex
+	stickyOutlineCache = make(map[*editor.OpenDocument]cachedOutline, 16)
+)
+
+// cachedOutlineItemsForDoc returns cached OutlineItems keyed by document buffer
+// version so idle/scroll/cursor-move frames avoid copying Buffer.String().
+func cachedOutlineItemsForDoc(doc *editor.OpenDocument, rel string) []OutlineItem {
+	if doc == nil {
+		return nil
+	}
+	var ver uint64
+	hasBuf := doc.Editor != nil && doc.Editor.Buffer != nil
+	if hasBuf {
+		ver = doc.Editor.Buffer.Version()
+	}
+	diskLen := len(doc.DiskContent)
+
+	stickyOutlineMu.Lock()
+	if entry, ok := stickyOutlineCache[doc]; ok && entry.rel == rel && entry.hasBuf == hasBuf && entry.bufVer == ver && entry.diskLen == diskLen {
+		stickyOutlineMu.Unlock()
+		return entry.items
+	}
+	stickyOutlineMu.Unlock()
+
+	content := doc.DiskContent
+	if hasBuf {
+		content = doc.Editor.Buffer.String()
+	}
+	items := extractOutlineItems(rel, content)
+
+	stickyOutlineMu.Lock()
+	if len(stickyOutlineCache) > 64 {
+		clear(stickyOutlineCache)
+	}
+	stickyOutlineCache[doc] = cachedOutline{
+		rel:     rel,
+		bufVer:  ver,
+		hasBuf:  hasBuf,
+		diskLen: diskLen,
+		items:   items,
+	}
+	stickyOutlineMu.Unlock()
+	return items
+}
+
+// enclosingScopeFromItems binary-searches sorted OutlineItems for the nearest item at or above line1Based.
+func enclosingScopeFromItems(items []OutlineItem, line1Based int) *OutlineItem {
+	if len(items) == 0 {
+		return nil
+	}
+	idx := sort.Search(len(items), func(i int) bool {
+		return items[i].Line > line1Based
+	})
+	if idx == 0 {
+		return nil
+	}
+	cp := items[idx-1]
+	return &cp
+}
+
 // enclosingScopeForLine returns the nearest OutlineItem at or above the 1-based cursor line.
 func enclosingScopeForLine(filename, content string, line1Based int) *OutlineItem {
-	items := extractOutlineItems(filename, content)
-	var best *OutlineItem
-	for i := range items {
-		if items[i].Line <= line1Based {
-			cp := items[i]
-			best = &cp
-		} else {
-			break
-		}
-	}
-	return best
+	return enclosingScopeFromItems(extractOutlineItems(filename, content), line1Based)
 }
 
 // renderEditorStickyScope renders a compact sticky breadcrumb bar above the editor
@@ -35,12 +96,9 @@ func (a *AppUI) renderEditorStickyScope(c *ui.Context, tc theme.ThemeColors, doc
 	if rel == "" {
 		rel = filepath.Base(doc.FullPath)
 	}
-	content := doc.DiskContent
-	if doc.Editor.Buffer != nil {
-		content = doc.Editor.Buffer.String()
-	}
 	cursorLine := doc.Editor.CursorPos().Line + 1
-	scope := enclosingScopeForLine(rel, content, cursorLine)
+	items := cachedOutlineItemsForDoc(doc, rel)
+	scope := enclosingScopeFromItems(items, cursorLine)
 
 	ui.Row(c.Key("ed-sticky-scope")).Height(24).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 		Background(tc.Surface.Alpha(0.7)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.55)).Children(func() {

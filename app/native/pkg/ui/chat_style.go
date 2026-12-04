@@ -284,7 +284,43 @@ type toolVisual struct {
 
 // classifyTool ports the renderToolTraceRow detection heuristics so rows and
 // groups agree on iconography and labels.
+type toolVisualKey struct {
+	toolName string
+	command  string
+}
+
+var (
+	toolVisualMu    sync.RWMutex
+	toolVisualCache = make(map[toolVisualKey]toolVisual, 256)
+)
+
+const maxToolVisualCacheEntries = 2048
+
 func classifyTool(t *agent.ToolExecution) toolVisual {
+	if t == nil {
+		return toolVisual{Family: tfOther, Icon: icons.TablerTerminal}
+	}
+	if len(t.Command) <= 8192 {
+		key := toolVisualKey{toolName: t.ToolName, command: t.Command}
+		toolVisualMu.RLock()
+		cached, ok := toolVisualCache[key]
+		toolVisualMu.RUnlock()
+		if ok {
+			return cached
+		}
+		v := classifyToolUncached(t)
+		toolVisualMu.Lock()
+		if len(toolVisualCache) >= maxToolVisualCacheEntries {
+			clear(toolVisualCache)
+		}
+		toolVisualCache[key] = v
+		toolVisualMu.Unlock()
+		return v
+	}
+	return classifyToolUncached(t)
+}
+
+func classifyToolUncached(t *agent.ToolExecution) toolVisual {
 	v := toolVisual{Family: tfOther, Icon: icons.TablerTerminal, Label: t.ToolName}
 	if t == nil {
 		return v

@@ -324,6 +324,10 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 				// Orca-inspired single-row Projects Section Header (replaces separate
 				// project-dropdown + Active/Pinned/Archived pill rows for cleaner density).
 				activeProject := resolveProjectName(activeWsPath)
+				var sbSnap agent.SidebarStateSnapshot
+				if a.Agent != nil {
+					sbSnap = a.Agent.SidebarSnapshot()
+				}
 				_, pinnedCount, snoozedCount, archivedCount := a.Agent.TabCounts()
 				curTab := a.Agent.ActiveFilterTab
 				if curTab == "" {
@@ -473,7 +477,7 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 				ui.Column(c).Padding(4, 10, 2, 10).Children(func() {
 					a.renderAttentionBannerPill(c, tc)
 				})
-				groups := a.sidebarProjectGroups()
+				groups := a.sidebarProjectGroupsWithSnap(sbSnap)
 				tab := "active"
 				if a.Agent != nil && a.Agent.ActiveFilterTab != "" {
 					tab = a.Agent.ActiveFilterTab
@@ -602,7 +606,7 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 												a.selectAgentSession(s)
 											},
 										})
-										a.renderSessionNestedChildren(c, tc, s)
+										a.renderSessionNestedChildrenWithSnap(c, tc, s, sbSnap)
 									} else {
 										cs := entry.CLISession
 										isActive := (a.ActiveTaskKind == "cli" && a.CLIMgr.ActiveID == cs.ID)
@@ -962,7 +966,7 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 													a.selectAgentSession(s)
 												},
 											})
-											a.renderSessionNestedChildren(c, tc, s)
+											a.renderSessionNestedChildrenWithSnap(c, tc, s, sbSnap)
 										}
 										if !a.ExpandedProjectGroups[expandKey] && len(group.Sessions) > 6 {
 											showMore := ui.Row(c.Key("showmore-"+group.ProjectName)).Height(26).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center)
@@ -1026,12 +1030,12 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 												hasActiveOrRunning = true
 											}
 											// Also check nested workers & handoffs under this session
-											for _, child := range a.Agent.WorkersForParent(s.ID) {
+											for _, child := range sbSnap.WorkersByParent[s.ID] {
 												if child.ID == a.Agent.ActiveSessionID || child.ID == a.AgentSplitSessionID || child.Status == "running" {
 													hasActiveOrRunning = true
 												}
 											}
-											for _, ho := range a.Agent.HandoffsFromParent(s.ID) {
+											for _, ho := range sbSnap.HandoffsByParent[s.ID] {
 												if ho.ID == a.Agent.ActiveSessionID || ho.ID == a.AgentSplitSessionID || ho.Status == "running" {
 													hasActiveOrRunning = true
 												}
@@ -1134,9 +1138,16 @@ func (a *AppUI) renderSessionNestedChildren(c *ui.Context, tc theme.ThemeColors,
 	if s == nil || a.Agent == nil {
 		return
 	}
+	a.renderSessionNestedChildrenWithSnap(c, tc, s, a.Agent.SidebarSnapshot())
+}
+
+func (a *AppUI) renderSessionNestedChildrenWithSnap(c *ui.Context, tc theme.ThemeColors, s *agent.AgentSession, sbSnap agent.SidebarStateSnapshot) {
+	if s == nil || a.Agent == nil {
+		return
+	}
 	subs := a.activeSubagents(s.ID)
-	hybridWorkers := a.Agent.WorkersForParent(s.ID)
-	handoffs := a.Agent.HandoffsFromParent(s.ID)
+	hybridWorkers := sbSnap.WorkersByParent[s.ID]
+	handoffs := sbSnap.HandoffsByParent[s.ID]
 	if len(subs) == 0 && len(hybridWorkers) == 0 && len(handoffs) == 0 {
 		return
 	}
@@ -1374,12 +1385,123 @@ type sidebarProjectGroup struct {
 // case-insensitively alphabetically. Within each group, sessions are sorted
 // deterministically so selection, streaming, or reloads never shuffle rows.
 func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
-	activeWsPath := ""
+	var sbSnap agent.SidebarStateSnapshot
+	if a.Agent != nil {
+		sbSnap = a.Agent.SidebarSnapshot()
+	}
+	return a.sidebarProjectGroupsWithSnap(sbSnap)
+}
+
+func fnvMixStr(h uint64, s string) uint64 {
+	const prime = 1099511628211
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime
+	}
+	h ^= 0xff
+	h *= prime
+	return h
+}
+
+func fnvMixInt64(h uint64, v int64) uint64 {
+	const prime = 1099511628211
+	u := uint64(v)
+	for i := 0; i < 8; i++ {
+		h ^= u & 0xff
+		h *= prime
+		u >>= 8
+	}
+	return h
+}
+
+func (a *AppUI) sidebarProjectGroupsWithSnap(sbSnap agent.SidebarStateSnapshot) []*sidebarProjectGroup {
+	activeWsRaw := ""
 	if a.Workspace != nil {
-		activeWsPath = a.Workspace.RootDir
-		if !strings.HasPrefix(activeWsPath, "ssh://") {
-			activeWsPath = agentsession.NormalizeWorkspacePath(activeWsPath)
+		activeWsRaw = a.Workspace.RootDir
+	}
+	tab := "active"
+	searchQuery := ""
+	if a.Agent != nil {
+		if a.Agent.ActiveFilterTab != "" {
+			tab = a.Agent.ActiveFilterTab
 		}
+		searchQuery = strings.TrimSpace(a.Agent.SearchQuery)
+	}
+
+	var sig uint64 = 14695981039346656037
+	sig = fnvMixStr(sig, activeWsRaw)
+	sig = fnvMixStr(sig, tab)
+	sig = fnvMixStr(sig, searchQuery)
+	sig = fnvMixStr(sig, a.TaskSortBy)
+	sig = fnvMixInt64(sig, int64(len(a.CustomProjects)))
+	for _, cp := range a.CustomProjects {
+		sig = fnvMixStr(sig, cp.Name)
+		sig = fnvMixInt64(sig, int64(len(cp.Folders)))
+		for _, f := range cp.Folders {
+			sig = fnvMixStr(sig, f)
+		}
+	}
+	sig = fnvMixInt64(sig, int64(len(a.RecentWorkspaces)))
+	for _, rp := range a.RecentWorkspaces {
+		sig = fnvMixStr(sig, rp)
+	}
+	sig = fnvMixInt64(sig, int64(len(a.ProjectOrder)))
+	for _, po := range a.ProjectOrder {
+		sig = fnvMixStr(sig, po)
+	}
+	sig = fnvMixInt64(sig, int64(len(sbSnap.AllSessions)))
+	for _, s := range sbSnap.AllSessions {
+		if s == nil {
+			continue
+		}
+		sig = fnvMixStr(sig, s.ID)
+		sig = fnvMixStr(sig, s.Title)
+		sig = fnvMixStr(sig, s.Model)
+		sig = fnvMixStr(sig, s.WorkspacePath)
+		sig = fnvMixStr(sig, s.Status)
+		sig = fnvMixStr(sig, s.BotID)
+		sig = fnvMixStr(sig, s.ParentSessionID)
+		sig = fnvMixStr(sig, s.HandoffFromID)
+		var flags int64
+		if s.Archived {
+			flags |= 1
+		}
+		if s.Pinned {
+			flags |= 2
+		}
+		if s.Snoozed {
+			flags |= 4
+		}
+		if s.HasUnresolvedApproval() {
+			flags |= 8
+		}
+		sig = fnvMixInt64(sig, flags)
+		sig = fnvMixInt64(sig, s.UpdatedAt.UnixNano())
+		sig = fnvMixInt64(sig, s.CreatedAt.UnixNano())
+	}
+	var cliSessions []*agent.AgentCLISession
+	if a.CLIMgr != nil && tab == "active" {
+		cliSessions = a.CLIMgr.SortedSessions()
+		sig = fnvMixInt64(sig, int64(len(cliSessions)))
+		for _, cs := range cliSessions {
+			if cs == nil {
+				continue
+			}
+			sig = fnvMixStr(sig, cs.ID)
+			sig = fnvMixStr(sig, cs.Title)
+			sig = fnvMixStr(sig, cs.AgentName)
+			sig = fnvMixStr(sig, cs.Command)
+			sig = fnvMixStr(sig, cs.Cwd)
+		}
+	}
+
+	if a.sidebarGroupsCached && a.sidebarGroupsCacheSig == sig {
+		return a.sidebarGroupsCache
+	}
+
+	activeWsPath := activeWsRaw
+	if activeWsPath != "" && !strings.HasPrefix(activeWsPath, "ssh://") {
+		activeWsPath = agentsession.NormalizeWorkspacePath(activeWsPath)
 	}
 
 	folderToCustom := make(map[string]string)
@@ -1426,21 +1548,12 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 		return g
 	}
 
-	tab := "active"
-	searchQuery := ""
-	if a.Agent != nil {
-		if a.Agent.ActiveFilterTab != "" {
-			tab = a.Agent.ActiveFilterTab
-		}
-		searchQuery = strings.TrimSpace(a.Agent.SearchQuery)
-	}
-
 	// Collect child worker worktree paths so they are not seeded as separate
 	// empty project groups in the sidebar when their parent session owns them.
 	workerWorktreePaths := make(map[string]bool)
 	if a.Agent != nil && tab == "active" && searchQuery == "" {
-		for _, s := range a.Agent.Sessions {
-			if s == nil || s.ParentSessionID == "" || !a.Agent.HasSessionID(s.ParentSessionID) {
+		for _, s := range sbSnap.AllSessions {
+			if s == nil || s.ParentSessionID == "" || !sbSnap.HasNonArchived[s.ParentSessionID] {
 				continue
 			}
 			ws := s.WorkspacePath
@@ -1450,7 +1563,7 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 			if !strings.HasPrefix(ws, "ssh://") {
 				ws = agentsession.NormalizeWorkspacePath(ws)
 			}
-			if parent := a.Agent.FindSession(s.ParentSessionID); parent != nil {
+			if parent := sbSnap.ByID[s.ParentSessionID]; parent != nil {
 				pws := parent.WorkspacePath
 				if !strings.HasPrefix(pws, "ssh://") {
 					pws = agentsession.NormalizeWorkspacePath(pws)
@@ -1515,10 +1628,10 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 			if tab == "active" && searchQuery == "" && (s.BotID != "" || (a.Bots != nil && a.Bots.FindByHomeSessionID(s.ID) != nil)) {
 				continue
 			}
-			if tab == "active" && searchQuery == "" && s.ParentSessionID != "" && a.Agent.HasSessionID(s.ParentSessionID) {
+			if tab == "active" && searchQuery == "" && s.ParentSessionID != "" && sbSnap.HasNonArchived[s.ParentSessionID] {
 				continue
 			}
-			if tab == "active" && searchQuery == "" && s.HandoffFromID != "" && a.Agent.HasSessionID(s.HandoffFromID) {
+			if tab == "active" && searchQuery == "" && s.HandoffFromID != "" && sbSnap.HasNonArchived[s.HandoffFromID] {
 				continue
 			}
 			wsPath := s.WorkspacePath
@@ -1532,9 +1645,9 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 	}
 
 	// 2. Group CLI Sessions deterministically on the Active tab.
-	if a.CLIMgr != nil && tab == "active" {
+	if len(cliSessions) > 0 && tab == "active" {
 		sq := strings.ToLower(searchQuery)
-		for _, cs := range a.CLIMgr.SortedSessions() {
+		for _, cs := range cliSessions {
 			if cs == nil {
 				continue
 			}
@@ -1624,6 +1737,9 @@ func (a *AppUI) sidebarProjectGroups() []*sidebarProjectGroup {
 		})
 		groups = append(groups, g)
 	}
+	a.sidebarGroupsCache = groups
+	a.sidebarGroupsCacheSig = sig
+	a.sidebarGroupsCached = true
 	return groups
 }
 
@@ -1858,6 +1974,9 @@ func (a *AppUI) expandAllProjects() {
 // otherProjectsCollapsed reports whether any non-active project group is
 // currently collapsed, driving the Minimize2/Maximize2 toggle icon.
 func (a *AppUI) otherProjectsCollapsed(activeProject string) bool {
+	if len(a.CollapsedProjectGroups) == 0 {
+		return false
+	}
 	for _, name := range a.sidebarProjectNames(activeProject) {
 		if name != activeProject && a.CollapsedProjectGroups[name] {
 			return true

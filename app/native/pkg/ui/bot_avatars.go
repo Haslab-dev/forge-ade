@@ -160,7 +160,7 @@ func (a *AppUI) resolveBotAvatarSource(avatar string) ui.ImageSource {
 			return src
 		}
 	}
-	if ci := a.getImage(avatar); ci != nil && ci.src != nil {
+	if ci := a.getImageScaled(avatar, 128); ci != nil && ci.src != nil {
 		return ci.src
 	}
 	return resolveEmbeddedBotAvatar(defaultBotAvatarPreset)

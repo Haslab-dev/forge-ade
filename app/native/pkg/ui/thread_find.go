@@ -135,11 +135,15 @@ func leftInsetOf(a *AppUI, c *ui.Context) float32 {
 	return inset
 }
 
+type scrubberTickKey struct {
+	idx int
+}
+
 // renderTurnScrubber draws the left micro-minimap: one tick per user turn,
 // active tick highlighted, hover preview, click scrolls to the turn — shown
 // only when the thread has ≥2 turns, as forge-ade's scrubber does.
 func (a *AppUI) renderTurnScrubber(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState, msgs []*agent.ChatMessage) {
-	var turns []int // message indices of user turns
+	turns := make([]int, 0, min(len(msgs), 32)) // message indices of user turns
 	for i, m := range msgs {
 		if m != nil && m.Role == "user" {
 			turns = append(turns, i)
@@ -165,22 +169,26 @@ func (a *AppUI) renderTurnScrubber(c *ui.Context, tc theme.ThemeColors, as *agen
 					w = 11
 					bg = tc.Text
 				}
-				tick := ui.Box(c.Key(fmt.Sprintf("tick-%d", ti))).Size(w, 2).Radius(1).Background(bg).Cursor(ui.CursorPointer)
-				preview := ""
-				if m := msgs[msgIdx]; m != nil {
-					preview = m.Text
-					// Bound rune scan to 60 runes without allocating []rune over huge prompts.
-					count := 0
-					for idx := range preview {
-						if count == 60 {
-							preview = preview[:idx] + "…"
-							break
+				tick := ui.Box(c.Key(scrubberTickKey{idx: ti})).Size(w, 2).Radius(1).Background(bg).Cursor(ui.CursorPointer)
+				// Only format the tooltip preview when hovered; building it for
+				// every turn on every frame allocates heavily in long threads.
+				if tick.Hovered() {
+					preview := ""
+					if m := msgs[msgIdx]; m != nil {
+						preview = m.Text
+						// Bound rune scan to 60 runes without allocating []rune over huge prompts.
+						count := 0
+						for idx := range preview {
+							if count == 60 {
+								preview = preview[:idx] + "…"
+								break
+							}
+							count++
 						}
-						count++
+						preview = strings.ReplaceAll(preview, "\n", " ")
 					}
-					preview = strings.ReplaceAll(preview, "\n", " ")
+					tick.Tooltip(fmt.Sprintf("Turn %d — %s", ti+1, preview))
 				}
-				tick.Tooltip(fmt.Sprintf("Turn %d — %s", ti+1, preview))
 				if tick.Clicked() {
 					as.ListState.ScrollIntoView(msgIdx)
 					as.ListState.FollowEnd = false

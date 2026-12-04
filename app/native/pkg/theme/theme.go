@@ -186,9 +186,21 @@ type ThemeManager struct {
 	// material (mygo window Vibrancy).
 	SupportsVibrancy bool
 
-	cacheKey      string
-	cachedEdTheme *editor.Theme
-	cachedMdTheme *markdown.Theme
+	cacheKey       string
+	cachedEdTheme  *editor.Theme
+	cachedMdTheme  *markdown.Theme
+	colorsCached   bool
+	colorsCacheKey themeColorsCacheKey
+	cachedColors   ThemeColors
+}
+
+type themeColorsCacheKey struct {
+	paletteID        string
+	dark             bool
+	glass            bool
+	supportsVibrancy bool
+	hasBackground    bool
+	glassOpacity     float32
 }
 
 // DefaultFontSize is ForgeADE's default interface font size
@@ -282,17 +294,33 @@ func (tm *ThemeManager) EffectiveBackgroundBlur() float32 {
 
 // Colors returns the full ForgeADE role set for the active appearance.
 func (tm *ThemeManager) Colors() ThemeColors {
-	base := BasePaletteColors(tm.PaletteID, tm.IsDark())
-	if tm.IsGlassActive() {
-		if !tm.SupportsVibrancy && !tm.HasBackground() {
-			// No OS material behind the window (e.g. Linux) and no custom
-			// background layer: translucent chrome would expose the raw desktop
-			// unblurred — fall back to opaque base colors instead.
-			return base
-		}
-		return GlassChrome(base, tm.IsDark(), tm.EffectiveGlassOpacity())
+	dark := tm.IsDark()
+	glass := tm.IsGlassActive()
+	hasBg := tm.HasBackground()
+	var glassOp float32
+	if glass {
+		glassOp = tm.EffectiveGlassOpacity()
 	}
-	return base
+	key := themeColorsCacheKey{
+		paletteID:        tm.PaletteID,
+		dark:             dark,
+		glass:            glass,
+		supportsVibrancy: tm.SupportsVibrancy,
+		hasBackground:    hasBg,
+		glassOpacity:     glassOp,
+	}
+	if tm.colorsCached && tm.colorsCacheKey == key {
+		return tm.cachedColors
+	}
+	base := BasePaletteColors(tm.PaletteID, dark)
+	out := base
+	if glass && (tm.SupportsVibrancy || hasBg) {
+		out = GlassChrome(base, dark, glassOp)
+	}
+	tm.colorsCacheKey = key
+	tm.cachedColors = out
+	tm.colorsCached = true
+	return out
 }
 
 // AvailablePalettes returns all built-in ForgeADE color palettes.
