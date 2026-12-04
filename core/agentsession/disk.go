@@ -285,6 +285,55 @@ func SaveSessionDisk(sessionJSON string, workspacePath string) error {
 
 // LoadSessionsDisk retrieves all agent sessions from global ~/.forge-ade/sessions/[project-name]/,
 // workspace, and auto-migrates legacy ~/.forge/sessions/
+// ReadSessionFileDisk locates and returns the raw JSON of a persisted
+// session by ID. It scans every layout LoadSessionsDisk discovers — global
+// flat files, per-project directories (including "here" subdirs), legacy
+// stores, and workspace-local copies — because a session's project name is
+// not always derivable from the current workspace path. ok is false when
+// the file is absent or unreadable.
+func ReadSessionFileDisk(sessionID, workspacePath string) (raw string, ok bool) {
+	if sessionID == "" || strings.Contains(sessionID, "/") || strings.Contains(sessionID, "..") {
+		return "", false
+	}
+	name := sessionID + ".json"
+
+	var dirs []string
+	if workspacePath != "" {
+		dirs = append(dirs,
+			filepath.Join(workspacePath, ".forge", "sessions"),
+			filepath.Join(workspacePath, ".forge-ade", "sessions"),
+		)
+	}
+	if homeDir, _ := os.UserHomeDir(); homeDir != "" {
+		root := filepath.Join(homeDir, ".forge-ade", "sessions")
+		dirs = append(dirs, root)
+		if entries, err := os.ReadDir(root); err == nil {
+			for _, e := range entries {
+				if e.IsDir() {
+					dirs = append(dirs, filepath.Join(root, e.Name()), filepath.Join(root, e.Name(), "here"))
+				}
+			}
+		}
+		// Legacy global store (already migrated, but read defensively).
+		legacy := filepath.Join(homeDir, ".forge", "sessions")
+		dirs = append(dirs, legacy)
+		if entries, err := os.ReadDir(legacy); err == nil {
+			for _, e := range entries {
+				if e.IsDir() {
+					dirs = append(dirs, filepath.Join(legacy, e.Name()))
+				}
+			}
+		}
+	}
+	for _, dir := range dirs {
+		path := filepath.Join(dir, name)
+		if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
+			return string(b), true
+		}
+	}
+	return "", false
+}
+
 func LoadSessionsDisk(workspacePath string) ([]string, error) {
 	seen := make(map[string]bool)
 	var result []string

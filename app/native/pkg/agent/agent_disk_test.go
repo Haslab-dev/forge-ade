@@ -50,8 +50,10 @@ func TestDiskSessionPersistence(t *testing.T) {
 			if s.Title != "Real Persistent Feature Session" {
 				t.Fatalf("expected title 'Real Persistent Feature Session', got '%s'", s.Title)
 			}
-			if len(s.Messages) < 2 {
-				t.Fatalf("expected at least 2 messages loaded from disk, got %d", len(s.Messages))
+			// Sessions load header-only; the transcript hydrates on first
+			// selection.
+			if len(s.Messages) != 0 {
+				t.Fatalf("expected lazy header-only load (0 messages), got %d", len(s.Messages))
 			}
 			if s.Tasks == nil || s.Tasks.Goal != "Implement Feature X" {
 				t.Fatalf("expected goal 'Implement Feature X', got %v", s.Tasks)
@@ -61,6 +63,22 @@ func TestDiskSessionPersistence(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected session %s to be reloaded from disk", sess.ID)
+	}
+
+	// Selecting the session must hydrate its messages from disk.
+	as2.SelectSession(sess.ID)
+	var hydrated *AgentSession
+	for _, s := range as2.Sessions {
+		if s.ID == sess.ID {
+			hydrated = s
+			break
+		}
+	}
+	if hydrated == nil {
+		t.Fatalf("session %s disappeared after SelectSession", sess.ID)
+	}
+	if len(hydrated.Messages) < 2 {
+		t.Fatalf("expected at least 2 messages hydrated from disk, got %d", len(hydrated.Messages))
 	}
 }
 

@@ -443,6 +443,8 @@ type AgentSession struct {
 	// PendingApproval always points at the earliest unresolved entry;
 	// ResolveSessionApproval pops entries as they are answered.
 	PendingApprovals []*PermissionRequest `json:"-"`
+
+	lazyUnloaded bool // header-only disk load; Messages hydrate on first select
 }
 
 // AgentState tracks sessions, conversation history, streaming responses, and prompt composer.
@@ -1401,6 +1403,11 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 		msg.IsThinking = false
 		msg.ShowThinking = false
 		msg.ShowTools = false
+		// Invalidate the transcript snapshot cache: Done/ShowTools are
+		// UI-state mutations, and without this bump the cached frame keeps
+		// rendering "Working for Xs" with tools open after the turn ends.
+		msg.cachedSnapshot = nil
+		as.uiVersion++
 		// Close any still-open timeline block so per-block "Thought Ns" labels
 		// freeze at the turn boundary.
 		if n := len(msg.Blocks); n > 0 && msg.Blocks[n-1] != nil && msg.Blocks[n-1].EndedAtMs == 0 {
@@ -2494,6 +2501,106 @@ func extractMessageText(m diskMessageRaw) string {
 }
 
 // LoadSessionsFromDisk reads persistent sessions from ~/.forge/sessions/ and ~/.forge-ade/sessions/.
+// convertDiskMessages maps persisted message rows into UI chat messages.
+// Returns the messages and the next free per-session message ID.
+func convertDiskMessages(diskMsgs []diskMessageRaw) ([]*ChatMessage, int) {
+	var msgs []*ChatMessage
+	msgID := 1
+	for _, m := range diskMsgs {
+		role := m.Role
+		if role == "agent" {
+			role = "assistant"
+		}
+		// Clean raw tool tags and echoed task JSON, as forge-ade does
+		// for loaded sessions.
+		txt := cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(extractMessageText(m))))
+		if txt == "" && len(m.ToolExecutions) == 0 && len(m.Thoughts) == 0 {
+			continue
+		}
+
+		var toolsList []*ToolExecution
+		for _, t := range m.ToolExecutions {
+			tCopy := t
+			toolsList = append(toolsList, &tCopy)
+		}
+
+		var blocks []*MessageBlock
+		if len(m.Blocks) > 0 {
+			for _, b := range m.Blocks {
+				bCopy := b
+				if bCopy.Kind == "text" {
+					bCopy.Text = cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(bCopy.Text)))
+				}
+				blocks = append(blocks, &bCopy)
+			}
+		}
+
+		var thinkingStr string
+		if len(m.Thoughts) > 0 {
+			thinkingStr = strings.Join(m.Thoughts, "\n\n")
+		}
+
+		var changes []*FileChange
+		if len(m.Changes) > 0 {
+			for _, ch := range m.Changes {
+				chCopy := ch
+				changes = append(changes, &chCopy)
+			}
+		} else {
+			changes = extractChangesFromTools(toolsList)
+		}
+
+		thinkTime := m.ThinkingTimeSec
+		if thinkTime <= 0 && len(thinkingStr) > 0 {
+			thinkTime = float64(len(thinkingStr)) / 100.0
+		}
+
+		msgs = append(msgs, &ChatMessage{
+			ID:              msgID,
+			Role:            role,
+			Text:            txt,
+			Done:            true,
+			Timestamp:       parseTimeRaw(m.Timestamp),
+			Thinking:        thinkingStr,
+			IsThinking:      m.IsThinking,
+			ThinkingTimeSec: thinkTime,
+			TotalSteps:      m.TotalSteps,
+			Feedback:        m.Feedback,
+			Model:           m.Model,
+			Title:           m.Title,
+			Tools:           toolsList,
+			Blocks:          blocks,
+			Changes:         changes,
+		})
+		msgID++
+	}
+	return msgs, msgID
+}
+
+// hydrateLazySessionLocked fills in messages for a header-only session by
+// reading its file from disk. Callers hold as.mu. A missing or corrupt
+// file leaves the transcript empty; the lazy flag is cleared either way so
+// the session is never re-scanned.
+func (as *AgentState) hydrateLazySessionLocked(sess *AgentSession) {
+	if sess == nil || !sess.lazyUnloaded {
+		return
+	}
+	sess.lazyUnloaded = false
+	ws := sess.WorkspacePath
+	if ws == "" {
+		ws = as.workspacePath
+	}
+	raw, ok := agentsession.ReadSessionFileDisk(sess.ID, ws)
+	if !ok {
+		return
+	}
+	var diskSess diskSessionRaw
+	if err := json.Unmarshal([]byte(raw), &diskSess); err != nil {
+		return
+	}
+	sess.Messages, sess.nextMsgID = convertDiskMessages(diskSess.Messages)
+}
+
 func (as *AgentState) LoadSessionsFromDisk(workspacePath string) {
 	rawSessions, err := agentsession.LoadSessionsDisk(workspacePath)
 	if err != nil || len(rawSessions) == 0 {
@@ -2551,76 +2658,11 @@ func (as *AgentState) LoadSessionsFromDisk(workspacePath string) {
 			updatedTime = createdTime
 		}
 
+		// Lazy hydration: message bodies stay on disk until the session is
+		// first selected; startup parses headers only (was ~40MB of JSON
+		// transcripts resident in the heap before any session was opened).
 		var msgs []*ChatMessage
 		msgID := 1
-		for _, m := range diskSess.Messages {
-			role := m.Role
-			if role == "agent" {
-				role = "assistant"
-			}
-			// Clean raw tool tags and echoed task JSON, as forge-ade does
-			// for loaded sessions.
-			txt := cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(extractMessageText(m))))
-			if txt == "" && len(m.ToolExecutions) == 0 && len(m.Thoughts) == 0 {
-				continue
-			}
-
-			var toolsList []*ToolExecution
-			for _, t := range m.ToolExecutions {
-				tCopy := t
-				toolsList = append(toolsList, &tCopy)
-			}
-
-			var blocks []*MessageBlock
-			if len(m.Blocks) > 0 {
-				for _, b := range m.Blocks {
-					bCopy := b
-					if bCopy.Kind == "text" {
-						bCopy.Text = cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(bCopy.Text)))
-					}
-					blocks = append(blocks, &bCopy)
-				}
-			}
-
-			var thinkingStr string
-			if len(m.Thoughts) > 0 {
-				thinkingStr = strings.Join(m.Thoughts, "\n\n")
-			}
-
-			var changes []*FileChange
-			if len(m.Changes) > 0 {
-				for _, ch := range m.Changes {
-					chCopy := ch
-					changes = append(changes, &chCopy)
-				}
-			} else {
-				changes = extractChangesFromTools(toolsList)
-			}
-
-			thinkTime := m.ThinkingTimeSec
-			if thinkTime <= 0 && len(thinkingStr) > 0 {
-				thinkTime = float64(len(thinkingStr)) / 100.0
-			}
-
-			msgs = append(msgs, &ChatMessage{
-				ID:              msgID,
-				Role:            role,
-				Text:            txt,
-				Done:            true,
-				Timestamp:       parseTimeRaw(m.Timestamp),
-				Thinking:        thinkingStr,
-				IsThinking:      m.IsThinking,
-				ThinkingTimeSec: thinkTime,
-				TotalSteps:      m.TotalSteps,
-				Feedback:        m.Feedback,
-				Model:           m.Model,
-				Title:           m.Title,
-				Tools:           toolsList,
-				Blocks:          blocks,
-				Changes:         changes,
-			})
-			msgID++
-		}
 
 		tm := NewTaskManager()
 		if len(diskSess.Tasks) > 0 {
@@ -2673,7 +2715,8 @@ func (as *AgentState) LoadSessionsFromDisk(workspacePath string) {
 			LastUsage:            diskSess.LastUsage,
 			Messages:             msgs,
 			Tasks:                tm,
-			nextMsgID:            msgID, // msgs consumed IDs 1..msgID-1; continue above them
+			nextMsgID:            msgID,
+			lazyUnloaded:         true,
 		})
 	}
 
@@ -2735,6 +2778,12 @@ func (as *AgentState) SaveSessionToDisk(sess *AgentSession) {
 		}
 	}
 	if !live {
+		as.mu.Unlock()
+		return
+	}
+	// Header-only (lazy) sessions hold an empty in-memory transcript; saving
+	// them would clobber the persisted history with an empty messages array.
+	if sess.lazyUnloaded {
 		as.mu.Unlock()
 		return
 	}
@@ -3166,6 +3215,7 @@ func (as *AgentState) syncActiveSession() {
 		}
 	}
 	if active != nil {
+		as.hydrateLazySessionLocked(active)
 		as.Messages = active.Messages
 		as.workspacePath = active.WorkspacePath
 		as.IsStreaming = active.Status == "running" || active.Status == "streaming"
