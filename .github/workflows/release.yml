@@ -153,8 +153,6 @@ jobs:
             fi
 
             echo "### Artifacts"
-            echo "- \`ForgeADE-${next_tag}-darwin-arm64.zip\` (macOS Apple Silicon \`.app\` + CLIs)"
-            echo "- \`ForgeADE-${next_tag}-darwin-amd64.zip\` (macOS Intel \`.app\` + CLIs)"
             echo "- \`ForgeADE-${next_tag}-linux-amd64.tar.gz\` (Linux x86_64)"
             echo "- \`ForgeADE-${next_tag}-linux-arm64.tar.gz\` (Linux ARM64)"
             echo "- \`ForgeADE-${next_tag}-windows-amd64.zip\` (Windows x86_64)"
@@ -164,10 +162,25 @@ jobs:
 
           cat changelog.md
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build remote-pwa assets (for go:embed)
+        working-directory: app/remote-pwa
+        run: |
+          npm install
+          npm run build
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-changelog
           path: changelog.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-pwa-dist
+          path: app/remote-pwa/dist
 
   build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
@@ -176,12 +189,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - goos: darwin
-            goarch: arm64
-            runner: macos-14
-          - goos: darwin
-            goarch: amd64
-            runner: macos-14
           - goos: linux
             goarch: amd64
             runner: ubuntu-latest
@@ -197,6 +204,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-pwa-dist
+          path: app/remote-pwa/dist
 
       - uses: actions/setup-go@v5
         with:
@@ -224,18 +236,7 @@ jobs:
           go build -trimpath -ldflags="-s -w" -o "stage/forge-agent${ext}" ./app/cli/forge-agent
           go build -trimpath -ldflags="-s -w" -o "stage/forge-mcp${ext}" ./app/cli/forge-mcp
 
-          if [[ "$GOOS" == "darwin" ]]; then
-            app_dir="stage/ForgeADE.app"
-            mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
-            cp "stage/forge-ade" "$app_dir/Contents/MacOS/forge-ade"
-            cp app/native/packaging/Info.plist "$app_dir/Contents/Info.plist"
-            cp app/native/packaging/AppIcon.icns "$app_dir/Contents/Resources/AppIcon.icns"
-            xattr -cr "$app_dir" 2>/dev/null || true
-            codesign --force --deep -s - "$app_dir"
-            ditto -c -k --keepParent "$app_dir" "dist/ForgeADE-${TAG}-darwin-${GOARCH}.zip"
-            rm -rf "$app_dir"
-            zip -j "dist/ForgeADE-${TAG}-darwin-${GOARCH}.zip" "stage/forge-agent" "stage/forge-mcp"
-          elif [[ "$GOOS" == "windows" ]]; then
+          if [[ "$GOOS" == "windows" ]]; then
             archive="dist/ForgeADE-${TAG}-windows-${GOARCH}.zip"
             if command -v zip >/dev/null 2>&1; then
               zip -j "$archive" stage/*
