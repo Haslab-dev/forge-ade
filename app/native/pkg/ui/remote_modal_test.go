@@ -31,12 +31,11 @@ func TestRemoteHeaderPillAndModalFlow(t *testing.T) {
 
 	tw := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
 
-	// Click Remote: Off pill in header to open the modal.
-	if err := tw.Click("Remote: Off"); err != nil {
-		t.Fatalf("click Remote: Off pill: %v", err)
-	}
+	// Open the Remote modal directly: the header pill is now hidden while
+	// idle (quiet headers), so there is no "Remote: Off" element to click.
+	app.openRemoteModal()
 	if !app.ShowRemoteModal {
-		t.Fatal("expected ShowRemoteModal to be true after clicking Remote pill")
+		t.Fatal("expected ShowRemoteModal to be true after openRemoteModal")
 	}
 
 	// Start remote server directly on 127.0.0.1:0 to avoid port conflicts in tests.
@@ -47,8 +46,9 @@ func TestRemoteHeaderPillAndModalFlow(t *testing.T) {
 		t.Fatalf("StartRemote: %v", err)
 	}
 	// Trigger a frame render so the running state's controls appear.
-	if err := tw.Click("Remote Access"); err != nil {
-		t.Fatalf("re-render modal: %v", err)
+	tw.Frame()
+	if !tw.HasText("Remote Access") {
+		t.Fatal("expected modal to render 'Remote Access' after frame")
 	}
 
 	// Switch role to View Only and generate a pairing QR.

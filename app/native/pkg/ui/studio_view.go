@@ -251,7 +251,7 @@ func (a *AppUI) studioChatBounds(c *ui.Context) (float32, float32) {
 // width so the native fallback stage never overflows its pane.
 func (a *AppUI) studioStageSize(c *ui.Context) (float32, float32) {
 	winW, _ := c.Size()
-	used := float32(64) // stage viewport horizontal padding (32 each side)
+	used := float32(72) // stage viewport horizontal padding (32 each side) + card border/shadow slack
 	if a.ShowLeftSidebar {
 		used += a.LeftSidebarWidth
 	}

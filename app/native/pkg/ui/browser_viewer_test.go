@@ -60,8 +60,12 @@ func TestBrowserViewerDualModeAndControls(t *testing.T) {
 		t.Fatalf("expected 390×844 after second cycle, got %q", appUI.browserViewportLabel())
 	}
 	appUI.cycleBrowserViewportMode()
+	if appUI.browserViewportLabel() != "844×390" {
+		t.Fatalf("expected 844×390 after third cycle, got %q", appUI.browserViewportLabel())
+	}
+	appUI.cycleBrowserViewportMode()
 	if appUI.browserViewportLabel() != "Auto" {
-		t.Fatalf("expected Auto after third cycle, got %q", appUI.browserViewportLabel())
+		t.Fatalf("expected Auto after fourth cycle, got %q", appUI.browserViewportLabel())
 	}
 
 	// Live event sync updates URL & active status
