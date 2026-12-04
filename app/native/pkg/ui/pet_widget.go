@@ -3,6 +3,8 @@ package ui
 import (
 	"embed"
 	"fmt"
+	"image"
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -24,7 +26,13 @@ type PetController struct {
 	Tracker *pet.ActivityTracker
 
 	rnd         *rand.Rand
-	player      *ui.VideoPlayer
+	dec         ui.VideoDecoder
+	bitmap      *ui.Bitmap
+	frameBuf    *image.RGBA
+	frameDur    time.Duration
+	nextFrameAt time.Time
+	loopClip    bool
+	clipEnded   bool
 	currentRule pet.Rule
 	clipEndsAt  time.Time
 	nextEventAt time.Time
@@ -104,10 +112,13 @@ func (pc *PetController) SwitchPet(petID string) {
 	if pack == nil {
 		return
 	}
-	if pc.player != nil {
-		pc.player.Close()
-		pc.player = nil
+	if closer, ok := pc.dec.(io.Closer); ok {
+		_ = closer.Close()
 	}
+	pc.dec = nil
+	pc.bitmap = nil
+	pc.frameBuf = nil
+	pc.clipEnded = true
 	now := time.Now()
 	pc.Pack = pack
 	pc.currentRule = pet.Rule{}
@@ -136,15 +147,18 @@ func AvailablePets() []pet.PetInfo {
 	return out
 }
 
-// Close releases the active video player.
+// Close releases the active decoder resources.
 func (pc *PetController) Close() {
 	if pc == nil {
 		return
 	}
-	if pc.player != nil {
-		pc.player.Close()
-		pc.player = nil
+	if closer, ok := pc.dec.(io.Closer); ok {
+		_ = closer.Close()
 	}
+	pc.dec = nil
+	pc.bitmap = nil
+	pc.frameBuf = nil
+	pc.clipEnded = true
 }
 
 // ShowBubble displays a temporary speech bubble above the pet.
@@ -274,16 +288,23 @@ func (pc *PetController) playRule(r pet.Rule, loop bool) {
 	if err != nil {
 		return
 	}
-	vp, err := ui.NewVideoPlayer(dec)
-	if err != nil {
+	first, ferr := dec.Next()
+	if ferr != nil || first.Image == nil {
 		return
 	}
-	vp.SetLoop(loop)
 
-	if pc.player != nil {
-		pc.player.Close()
+	if closer, ok := pc.dec.(io.Closer); ok {
+		_ = closer.Close()
 	}
-	pc.player = vp
+	pc.dec = dec
+	pc.loopClip = loop
+	pc.clipEnded = false
+	pc.frameDur = first.Duration
+	if pc.frameDur < 33*time.Millisecond {
+		pc.frameDur = 83 * time.Millisecond
+	}
+	pc.copyFrameToBitmap(first.Image)
+	pc.nextFrameAt = time.Now().Add(pc.frameDur)
 	pc.currentRule = r
 
 	if loop {
@@ -296,10 +317,93 @@ func (pc *PetController) playRule(r pet.Rule, loop bool) {
 	}
 }
 
+func (pc *PetController) copyFrameToBitmap(img image.Image) {
+	if img == nil {
+		return
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return
+	}
+	if pc.frameBuf == nil || pc.frameBuf.Bounds().Dx() != w || pc.frameBuf.Bounds().Dy() != h {
+		pc.frameBuf = image.NewRGBA(image.Rect(0, 0, w, h))
+		pc.bitmap = nil
+	}
+	if rgba, ok := img.(*image.RGBA); ok && rgba.Stride == pc.frameBuf.Stride && len(rgba.Pix) == len(pc.frameBuf.Pix) {
+		copy(pc.frameBuf.Pix, rgba.Pix)
+	} else {
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				pc.frameBuf.Set(x, y, img.At(b.Min.X+x, b.Min.Y+y))
+			}
+		}
+	}
+	if pc.bitmap == nil {
+		pc.bitmap = ui.NewBitmap(pc.frameBuf)
+	} else {
+		pc.bitmap.Update(pc.frameBuf)
+	}
+}
+
+// drawFrame renders the current pet frame directly on Painter and schedules the
+// next repaint via Painter.After so pet animation never triggers a full
+// AppUI.View rebuild.
+func (pc *PetController) drawFrame(p *ui.Painter, r ui.Rect) {
+	if pc == nil || pc.bitmap == nil {
+		return
+	}
+	now := p.Now()
+	if !pc.nextFrameAt.IsZero() && pc.nextFrameAt.Sub(now) > 5*time.Second {
+		pc.nextFrameAt = now.Add(pc.frameDur)
+	}
+	if !pc.clipEnded && pc.dec != nil && !pc.nextFrameAt.IsZero() && !now.Before(pc.nextFrameAt) {
+		var latest image.Image
+		for step := 0; step < 3 && !now.Before(pc.nextFrameAt); step++ {
+			f, err := pc.dec.Next()
+			if err == io.EOF {
+				if pc.loopClip && pc.dec.Rewind() == nil {
+					f, err = pc.dec.Next()
+				} else {
+					pc.clipEnded = true
+					break
+				}
+			}
+			if err != nil || f.Image == nil {
+				pc.clipEnded = true
+				break
+			}
+			latest = f.Image
+			dur := f.Duration
+			if dur < 33*time.Millisecond {
+				dur = pc.frameDur
+			}
+			if dur < 33*time.Millisecond {
+				dur = 83 * time.Millisecond
+			}
+			pc.nextFrameAt = pc.nextFrameAt.Add(dur)
+		}
+		if pc.nextFrameAt.Before(now) {
+			pc.nextFrameAt = now.Add(pc.frameDur)
+		}
+		if latest != nil {
+			pc.copyFrameToBitmap(latest)
+		}
+	}
+	p.Image(pc.bitmap, r, ui.Contain)
+	if !pc.clipEnded && !pc.nextFrameAt.IsZero() {
+		wait := pc.nextFrameAt.Sub(now)
+		if wait < 16*time.Millisecond {
+			wait = 16 * time.Millisecond
+		}
+		p.After(wait)
+	}
+}
+
 // renderPetOverlay draws the floating interactive coding pet in the bottom-right
 // corner (draggable anywhere within the window).
 func (a *AppUI) renderPetOverlay(c *ui.Context) {
-	if !a.ShowPet || a.Pet == nil || a.Pet.Pack == nil {
+	if !petEnabled || !a.ShowPet || a.Pet == nil || a.Pet.Pack == nil {
 		return
 	}
 	pc := a.Pet
@@ -443,12 +547,16 @@ func (a *AppUI) renderPetOverlay(c *ui.Context) {
 			}
 			if m.Item("Hide Pet").Chosen() {
 				a.ShowPet = false
+				a.EnsurePetWindow()
+				a.SaveUIPrefs()
 			}
 		})
 
 		petBox.Children(func() {
-			if pc.player != nil {
-				ui.Video(c, pc.player).Fill().Fit(ui.Contain)
+			if pc.bitmap != nil {
+				ui.Box(c.Key("pet-canvas")).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+					pc.drawFrame(p, r)
+				})
 			}
 			if snap.Dizzy || snap.Exhausted {
 				badge := "😮‍💨"

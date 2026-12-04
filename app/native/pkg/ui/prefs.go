@@ -231,6 +231,7 @@ func (a *AppUI) loadUIPrefs() {
 	}
 	if p.ShowPet != nil {
 		a.ShowPet = *p.ShowPet
+		a.EnsurePetWindow()
 	}
 	if a.Pet != nil {
 		if p.PetID != "" && (a.Pet.Pack == nil || a.Pet.Pack.ID != p.PetID) {

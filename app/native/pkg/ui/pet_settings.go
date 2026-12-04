@@ -128,6 +128,7 @@ func (a *AppUI) renderSettingsTabPets(c *ui.Context, tc theme.ThemeColors, _ *se
 						if a.Pet != nil {
 							a.Pet.SwitchPet(thisPet.ID)
 							a.ShowPet = true
+							a.EnsurePetWindow()
 							a.SaveUIPrefs()
 						}
 					}
@@ -186,6 +187,7 @@ func (a *AppUI) pickAndImportPetZip() {
 				a.Pet = NewPetController(info.ID)
 			}
 			a.ShowPet = true
+			a.EnsurePetWindow()
 			a.SaveUIPrefs()
 			a.queueToast(ui.Toast{
 				Title:       "Pet loaded",
