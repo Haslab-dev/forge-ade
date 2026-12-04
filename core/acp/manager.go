@@ -330,7 +330,14 @@ func enrichedEnv(extra []string) []string {
 	return res
 }
 
+// StartSession starts or resumes an agent session. If a resume attempt fails
+// because the remote conversation no longer exists, it transparently retries
+// with a fresh conversation instead of surfacing a fatal error.
 func (m *Manager) StartSession(opts SessionOpts) (*Session, error) {
+	return m.startSession(opts, true)
+}
+
+func (m *Manager) startSession(opts SessionOpts, allowResumeFallback bool) (*Session, error) {
 	cmdName := opts.Command
 	args := opts.Args
 
@@ -569,20 +576,54 @@ func (m *Manager) StartSession(opts SessionOpts) (*Session, error) {
 	}
 
 	if protocol == "agy-stream" {
-		// Google Antigravity agy emits {"event":"init", ...} on startup
+		// Google Antigravity agy emits {"event":"init", ...} on startup.
 		initCh := make(chan struct{}, 1)
+		// failCh carries the agent's own failure reason when it reports an
+		// error (e.g. `conversation "..." not found`) instead of an init.
+		// Without it we would block the full init timeout and then blame a
+		// missing CLI on PATH, which is misleading.
+		failCh := make(chan string, 1)
 
 		client.OnStreamEvent = func(event string, raw []byte) {
-			m.handleStreamEvent(sessionID, event, raw, initCh)
+			m.handleStreamEvent(sessionID, event, raw, initCh, failCh)
 		}
 		client.StartReading()
 
-		select {
-		case <-initCh:
-			// Handshake complete
-		case <-time.After(12 * time.Second):
+		var failureReason string
+		handshake := false
+		// Poll for silent process death: if the agent exits without ever
+		// emitting init or a result event, fail fast instead of hanging.
+		deadline := time.After(12 * time.Second)
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
+	waitInit:
+		for {
+			select {
+			case <-initCh:
+				handshake = true
+				break waitInit
+			case reason := <-failCh:
+				failureReason = reason
+				break waitInit
+			case <-ticker.C:
+				if client.IsClosed() {
+					failureReason = "agent exited before emitting init"
+					break waitInit
+				}
+			case <-deadline:
+				failureReason = ""
+				break waitInit
+			}
+		}
+
+		if !handshake {
 			stderrLines := client.LastStderr()
-			errMsg := fmt.Sprintf("stream-json agent '%s' failed to emit init within 12s", cmdName)
+			errMsg := fmt.Sprintf("stream-json agent '%s' failed to emit init", cmdName)
+			if failureReason != "" {
+				errMsg += ": " + failureReason
+			} else {
+				errMsg += " within 12s"
+			}
 			if len(stderrLines) > 0 {
 				errMsg += "\nStderr output:\n" + strings.Join(stderrLines, "\n")
 			}
@@ -591,12 +632,25 @@ func (m *Manager) StartSession(opts SessionOpts) (*Session, error) {
 			delete(m.sessions, sessionID)
 			delete(m.clients, sessionID)
 			m.mu.Unlock()
+
+			// A stale/invalid resume target is recoverable: agy reports
+			// `conversation "..." not found` and exits. Retry once with a
+			// fresh conversation so resume never dead-ends the user.
+			if allowResumeFallback && resumeID != "" && isResumeFailure(failureReason) {
+				log.Printf("[acp] resume of %s failed (%s); starting a fresh conversation", resumeID, failureReason)
+				retryOpts := opts
+				retryOpts.ResumeSessionID = ""
+				return m.startSession(retryOpts, false)
+			}
+			if resumeID != "" {
+				errMsg += fmt.Sprintf("\nThe saved conversation '%s' could not be resumed.", resumeID)
+			}
 			return nil, fmt.Errorf("%s", errMsg)
 		}
 	} else if protocol == "claude-stream" {
 		// Claude stream-json connects and waits for user turns on stdin
 		client.OnStreamEvent = func(event string, raw []byte) {
-			m.handleStreamEvent(sessionID, event, raw, nil)
+			m.handleStreamEvent(sessionID, event, raw, nil, nil)
 		}
 		client.StartReading()
 	} else if protocol == "codex-appserver" {
@@ -1494,7 +1548,19 @@ func (m *Manager) GetAvailableCommands(sessionID string) []AvailableCommand {
 	return nil
 }
 
-func (m *Manager) handleStreamEvent(sessionID string, event string, raw []byte, initCh chan struct{}) {
+// isResumeFailure reports whether an agent error means the resume target is
+// gone (safe to retry with a fresh session) rather than a real fault.
+func isResumeFailure(reason string) bool {
+	lower := strings.ToLower(reason)
+	if lower == "" {
+		return false
+	}
+	return strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "no such conversation") ||
+		strings.Contains(lower, "unknown conversation")
+}
+
+func (m *Manager) handleStreamEvent(sessionID string, event string, raw []byte, initCh chan struct{}, failCh chan string) {
 	if event != "init" && event != "system" && !m.isSessionRunning(sessionID) {
 		return
 	}
@@ -1877,10 +1943,32 @@ func (m *Manager) handleStreamEvent(sessionID string, event string, raw []byte, 
 				ConversationID string        `json:"conversation_id"`
 				UUID           string        `json:"uuid"`
 				Status         string        `json:"status"`
+				Error          string        `json:"error"`
 				Usage          *ContextUsage `json:"usage"`
 			} `json:"result"`
+			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(raw, &resPayload)
+
+		// Surface an agent-side failure to a caller still waiting for init
+		// (e.g. agy rejecting a stale resume id and exiting immediately).
+		if failCh != nil {
+			reason := resPayload.Result.Error
+			if reason == "" {
+				reason = resPayload.Error
+			}
+			status := strings.ToUpper(strings.TrimSpace(resPayload.Result.Status))
+			failed := reason != "" || status == "ERROR" || status == "FAILED"
+			if failed {
+				if reason == "" {
+					reason = "agent reported status " + status + " before init"
+				}
+				select {
+				case failCh <- reason:
+				default:
+				}
+			}
+		}
 
 		remoteID := resPayload.ConversationID
 		if remoteID == "" {

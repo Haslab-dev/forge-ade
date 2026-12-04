@@ -645,7 +645,7 @@ func TestManagerCancelStopsProcessAndSuppressesEvents(t *testing.T) {
 
 	// Verify subsequent stream events are suppressed when session is idle
 	stepRaw := []byte(`{"event":"step_update","step_update":{"step_index":1,"step_type":"text","text_delta":"leaked text"}}`)
-	mgr.handleStreamEvent(sessionID, "step_update", stepRaw, nil)
+	mgr.handleStreamEvent(sessionID, "step_update", stepRaw, nil, nil)
 
 	if deltaEmitted {
 		t.Errorf("expected stream event delta to be suppressed after cancellation")
@@ -685,7 +685,7 @@ func TestStreamResultExtractsNestedConversationID(t *testing.T) {
 		}
 	}`)
 
-	mgr.handleStreamEvent(sessionID, "result", rawResult, nil)
+	mgr.handleStreamEvent(sessionID, "result", rawResult, nil, nil)
 
 	mgr.mu.RLock()
 	sess := mgr.sessions[sessionID]
@@ -810,10 +810,10 @@ func TestTurnStepsPerTaskNotCumulative(t *testing.T) {
 
 	// === Turn 1: steps 1, 2, 3 ===
 	_ = mgr.Prompt(sessionID, "Task 1")
-	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE"}}`), nil)
-	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":1,"state":"DONE"}}`), nil)
-	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":2,"state":"DONE"}}`), nil)
-	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":3,"state":"DONE"}}`), nil)
+	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE"}}`), nil, nil)
+	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":1,"state":"DONE"}}`), nil, nil)
+	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":2,"state":"DONE"}}`), nil, nil)
+	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":3,"state":"DONE"}}`), nil, nil)
 
 	mgr.mu.RLock()
 	if sess.StepCount != 3 {
@@ -821,16 +821,16 @@ func TestTurnStepsPerTaskNotCumulative(t *testing.T) {
 	}
 	mgr.mu.RUnlock()
 
-	mgr.handleStreamEvent(sessionID, "result", []byte(`{"event":"result","result":{"status":"SUCCESS"}}`), nil)
+	mgr.handleStreamEvent(sessionID, "result", []byte(`{"event":"result","result":{"status":"SUCCESS"}}`), nil, nil)
 	if turnEndTotalSteps != 3 {
 		t.Errorf("expected Turn 1 turn_end total_steps 3, got %d", turnEndTotalSteps)
 	}
 
 	// === Turn 2: steps 4, 5 (cumulative index continues from agy) ===
 	_ = mgr.Prompt(sessionID, "Task 2")
-	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":4,"state":"ACTIVE"}}`), nil)
-	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":4,"state":"DONE"}}`), nil)
-	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":5,"state":"DONE"}}`), nil)
+	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":4,"state":"ACTIVE"}}`), nil, nil)
+	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":4,"state":"DONE"}}`), nil, nil)
+	mgr.handleStreamEvent(sessionID, "step_update", []byte(`{"event":"step_update","step_update":{"step_index":5,"state":"DONE"}}`), nil, nil)
 
 	mgr.mu.RLock()
 	// Turn 2 MUST only have 2 steps, NOT 5 (cumulative sum) and NOT 0
@@ -839,7 +839,7 @@ func TestTurnStepsPerTaskNotCumulative(t *testing.T) {
 	}
 	mgr.mu.RUnlock()
 
-	mgr.handleStreamEvent(sessionID, "result", []byte(`{"event":"result","result":{"status":"SUCCESS"}}`), nil)
+	mgr.handleStreamEvent(sessionID, "result", []byte(`{"event":"result","result":{"status":"SUCCESS"}}`), nil, nil)
 	if turnEndTotalSteps != 2 {
 		t.Errorf("expected Turn 2 turn_end total_steps 2, got %d", turnEndTotalSteps)
 	}
@@ -892,5 +892,94 @@ func TestTurnStepsForAllAgents(t *testing.T) {
 
 	if turnEndTotalSteps != 2 {
 		t.Errorf("expected turn_end total_steps 2 for Codex agent, got %d", turnEndTotalSteps)
+	}
+}
+
+func TestIsResumeFailure(t *testing.T) {
+	cases := []struct {
+		reason string
+		want   bool
+	}{
+		{`conversation "deff787e-0000" not found`, true},
+		{"no such conversation", true},
+		{"unknown conversation id", true},
+		{"CONVERSATION \"X\" NOT FOUND", true},
+		{"", false},
+		{"rate limited", false},
+		{"context deadline exceeded", false},
+	}
+	for _, tc := range cases {
+		if got := isResumeFailure(tc.reason); got != tc.want {
+			t.Errorf("isResumeFailure(%q) = %v, want %v", tc.reason, got, tc.want)
+		}
+	}
+}
+
+// A stale resume id makes agy exit immediately with a result event carrying
+// an error and no init. The failure must reach failCh so StartSession can stop
+// waiting for init and report the real reason (or retry fresh).
+func TestStreamResultErrorReachesFailCh(t *testing.T) {
+	bus := events.NewBus()
+	mgr := NewManager(bus)
+
+	sessionID := "test-agy-resume-fail"
+	mgr.mu.Lock()
+	mgr.sessions[sessionID] = &Session{
+		ID:       sessionID,
+		AgentID:  "agent-agy",
+		Protocol: "agy-stream",
+		Status:   "running",
+	}
+	mgr.mu.Unlock()
+
+	failCh := make(chan string, 1)
+	raw := []byte(`{
+		"event": "result",
+		"result": {
+			"conversation_id": "deff787e-0000-0000-0000-000000000000",
+			"status": "ERROR",
+			"response": "",
+			"error": "conversation \"deff787e-0000-0000-0000-000000000000\" not found"
+		}
+	}`)
+
+	mgr.handleStreamEvent(sessionID, "result", raw, nil, failCh)
+
+	select {
+	case reason := <-failCh:
+		if !strings.Contains(reason, "not found") {
+			t.Errorf("expected 'not found' reason, got %q", reason)
+		}
+		if !isResumeFailure(reason) {
+			t.Errorf("expected reason to classify as resume failure: %q", reason)
+		}
+	default:
+		t.Fatal("expected failure reason on failCh, got none")
+	}
+}
+
+// A successful result must never be mistaken for a handshake failure.
+func TestStreamResultSuccessDoesNotFillFailCh(t *testing.T) {
+	bus := events.NewBus()
+	mgr := NewManager(bus)
+
+	sessionID := "test-agy-result-ok"
+	mgr.mu.Lock()
+	mgr.sessions[sessionID] = &Session{
+		ID:       sessionID,
+		AgentID:  "agent-agy",
+		Protocol: "agy-stream",
+		Status:   "running",
+	}
+	mgr.mu.Unlock()
+
+	failCh := make(chan string, 1)
+	raw := []byte(`{"event":"result","result":{"conversation_id":"conv-ok","status":"SUCCESS","response":"hi"}}`)
+	mgr.handleStreamEvent(sessionID, "result", raw, nil, failCh)
+
+	select {
+	case reason := <-failCh:
+		t.Fatalf("unexpected failure reason for successful result: %q", reason)
+	default:
 	}
 }
