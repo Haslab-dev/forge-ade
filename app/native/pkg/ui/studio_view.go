@@ -658,7 +658,6 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 	}
 
 	slides := data.Slides
-	agentPage := isPreview || data.EntryHTML != ""
 	currIdx := a.StudioSelectedSlideIdx
 	var currentSlide corestudio.SlideItem
 	if !isPreview {
@@ -992,46 +991,6 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 			})
 		}
 
-		// Bottom Dock:
-		// If slides: outline thumbnails strip
-		if flavor == "slides" && len(slides) > 0 && !agentPage {
-			ui.Row(c.Key("slides-thumbnails-strip")).Height(65).Padding(8, 16).Gap(8).AlignItems(ui.Center).
-				Background(tc.Surface).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
-				ui.ScrollHorizontal(c.Key("slides-thumbnails-scroll")).Grow(1).MinWidth(0).Scrollbars(false).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-						for i, slideItem := range slides {
-							idx := i
-							s := slideItem
-							isSelected := idx == currIdx
-
-							thumb := ui.Row(c.Key(fmt.Sprintf("thumb-strip-%d", idx))).Height(46).Width(120).Radius(6).
-								Padding(4, 8).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-
-							if isSelected {
-								thumb.Background(tc.Accent.Alpha(0.15)).BorderWidth(1).BorderColor(tc.Accent)
-							} else {
-								thumb.Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border)
-								if thumb.Hovered() {
-									thumb.BorderColor(tc.Border.Alpha(0.8))
-								}
-							}
-
-							thumb.Children(func() {
-								ui.Text(c, fmt.Sprintf("%02d", idx+1)).FontSize(10).FontWeight(700).TextColor(tc.Accent)
-								ui.Column(c).Grow(1).Children(func() {
-									ui.Text(c, s.Title).FontSize(10).FontWeight(600).SingleLine()
-								})
-							})
-
-							if thumb.Clicked() {
-								a.StudioSelectedSlideIdx = idx
-								a.studioWebViewRun(fmt.Sprintf("if (typeof showSlide === 'function') { showSlide(%d); }", idx))
-							}
-						}
-					})
-				})
-			})
-		}
 	})
 }
 
@@ -1731,11 +1690,13 @@ func (a *AppUI) handleNodeWebViewMessage(action, payloadRaw string) {
 }
 
 func (a *AppUI) studioOutputsDir() string {
+	if root := studioForgeRoot(); root != "" {
+		return filepath.Join(root, "artifacts", "outputs")
+	}
 	if a.Workspace != nil && a.Workspace.RootDir != "" {
 		return filepath.Join(a.Workspace.RootDir, ".forge", "studio", "outputs")
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".forge-ade", "studio_outputs")
+	return "artifacts"
 }
 
 func (a *AppUI) studioDownloadMediaFile(srcPath, suggestedName string) {
@@ -2400,19 +2361,21 @@ type studioArtifactFile struct {
 	ModTime time.Time
 }
 
-// studioArtifactDirs lists the roots the explorer scans, strictly scoped to ~/.forge-ade.
+// studioArtifactDirs lists the roots the explorer scans, strictly scoped to
+// ~/.forge-ade/artifacts (plus legacy studio/slides/motion/3d/scenes folders),
+// never ~/.forge-ade root itself so session/memory/board .md files never leak.
 func (a *AppUI) studioArtifactDirs(_ string) []string {
 	root := studioForgeRoot()
 	if root == "" {
 		return nil
 	}
 	candidates := []string{
+		filepath.Join(root, "artifacts"),
 		filepath.Join(root, "studio"),
 		filepath.Join(root, "slides"),
 		filepath.Join(root, "motion"),
 		filepath.Join(root, "3d"),
 		filepath.Join(root, "scenes"),
-		root,
 	}
 	seen := map[string]bool{}
 	var roots []string
@@ -2426,6 +2389,24 @@ func (a *AppUI) studioArtifactDirs(_ string) []string {
 		}
 	}
 	return roots
+}
+
+// isSessionOrInternalMarkdown filters out UUID session dumps and internal
+// instruction markdown files so only genuine creative artifacts appear.
+func isSessionOrInternalMarkdown(name string) bool {
+	lower := strings.ToLower(name)
+	if !strings.HasSuffix(lower, ".md") {
+		return false
+	}
+	if lower == "board_instructions.md" || lower == "readme.md" {
+		return true
+	}
+	stem := strings.TrimSuffix(lower, ".md")
+	// UUID v4 pattern: 8-4-4-4-12 hex chars (36 chars with 4 dashes).
+	if len(stem) == 36 && stem[8] == '-' && stem[13] == '-' && stem[18] == '-' && stem[23] == '-' {
+		return true
+	}
+	return false
 }
 
 // studioScanArtifactFiles browses ~/.forge-ade for creative artifacts (html/md/js/pdf/pptx),
@@ -2457,11 +2438,11 @@ func (a *AppUI) studioScanArtifactFiles(sessionID string) []studioArtifactFile {
 				}
 				continue
 			}
-			if seenFile[p] {
+			if seenFile[p] || isSessionOrInternalMarkdown(e.Name()) {
 				continue
 			}
 			switch strings.ToLower(filepath.Ext(e.Name())) {
-			case ".html", ".htm", ".md", ".js", ".jsx", ".tsx", ".pdf", ".pptx":
+			case ".html", ".htm", ".md", ".js", ".jsx", ".tsx", ".pdf", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".mp4", ".webm", ".mov":
 			default:
 				continue
 			}
@@ -2555,7 +2536,7 @@ func (a *AppUI) renderStudioArtifactsPane(c *ui.Context, tc theme.ThemeColors) {
 
 		// Filter Query Input
 		ui.Row(c).Padding(6, 10).Children(func() {
-			ui.TextInput(c, &a.StudioArtifactFilterQuery).Placeholder("Filter ~/.forge-ade artifacts...").Grow(1)
+			ui.TextInput(c, &a.StudioArtifactFilterQuery).Placeholder("Filter ~/.forge-ade/artifacts...").Grow(1)
 		})
 
 		// Filter files by query if set
@@ -2573,7 +2554,7 @@ func (a *AppUI) renderStudioArtifactsPane(c *ui.Context, tc theme.ThemeColors) {
 		if len(filtered) == 0 {
 			ui.Column(c).Grow(1).Padding(24, 16).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
 				ui.Icon(c, icons.TablerSparkles).Width(24).Height(24).TextColor(tc.IconMuted)
-				ui.Text(c, "No artifacts in ~/.forge-ade").FontSize(12).FontWeight(600).TextColor(tc.Text)
+				ui.Text(c, "No artifacts in ~/.forge-ade/artifacts").FontSize(12).FontWeight(600).TextColor(tc.Text)
 				ui.Text(c, "Ask Studio Agent to generate slides, motion, or 3D scenes — outputs are saved to ~/.forge-ade.").
 					FontSize(11).TextColor(tc.TextMuted).Center()
 			})
@@ -2806,7 +2787,7 @@ func studioPromptRequestsNewFile(prompt string) bool {
 	return false
 }
 
-// studioTargetDir resolves the domain-specific directory under ~/.forge-ade/studio
+// studioTargetDir resolves the domain-specific directory under ~/.forge-ade/artifacts
 // where Studio artifacts are written.
 func (a *AppUI) studioTargetDir(_ string, targetType corestudio.ArtifactType) string {
 	sub := "slides"
@@ -2815,13 +2796,19 @@ func (a *AppUI) studioTargetDir(_ string, targetType corestudio.ArtifactType) st
 		sub = "motion"
 	case corestudio.ArtifactTypeCodeJS:
 		sub = "3d"
+	case corestudio.ArtifactTypeImage:
+		sub = "images"
+	case corestudio.ArtifactTypeVideo:
+		sub = "videos"
 	case corestudio.ArtifactTypeSlides:
 		sub = "slides"
 	}
 	if root := studioForgeRoot(); root != "" {
-		return filepath.Join(root, "studio", sub)
+		dir := filepath.Join(root, "artifacts", sub)
+		_ = os.MkdirAll(dir, 0o755)
+		return dir
 	}
-	return sub
+	return filepath.Join("artifacts", sub)
 }
 
 // studioSlugifyPrompt converts a user prompt into a concise lowercase kebab-case
@@ -3006,12 +2993,12 @@ func (a *AppUI) decorateStudioPrompt(sessionID, prompt string) string {
 	}
 	b.WriteString("You are executing in Forge ADE Studio Mode — an autonomous design and creative engineering environment.\n")
 	b.WriteString("Official Reference: Open Design (https://open-design.ai/skills/), Claude Design, Visual Node Workflows, and Creative Agent Workflows.\n\n")
-	b.WriteString("STUDIO CORE CAPABILITIES & ENGINE STACKS:\n")
-	b.WriteString("1. Generate Image: Flux / Imagen / Visual Node API | Source: Prompt + Seed + ControlNet JSON | Formats: PNG, WebP, SVG\n")
-	b.WriteString("2. Generate Video: Veo / Kling / Runway / Wan API | Source: Storyboard + Keyframe Spec | Formats: MP4, WebM\n")
-	b.WriteString("3. Make Slides (PPT): HTML/CSS + PptxGenJS or Slidev | Source: Structured Slide JSON / Markdown | Formats: .pptx, PDF, Web (create a uniquely named file under slides/, e.g. slides-<topic>.html rather than overwriting an existing slides.html)\n")
-	b.WriteString("4. Make Motion Video + TTS: Remotion (React) + ElevenLabs | Source: React TSX + Audio Timestamp JSON, or deterministic 60fps HTML5 canvas seekable per-frame | Formats: MP4 via headless render (create a uniquely named file under motion/, e.g. motion-<topic>.html rather than overwriting an existing motion.html)\n")
-	b.WriteString("5. 2D & 3D in JS: Three.js / R3F, PixiJS, P5.js | Source: Live JS/TSX Sandbox with OrbitControls | Formats: Interactive Web, .glb, MP4 (create a uniquely named file under 3d/, e.g. scene3d-<topic>.html rather than overwriting an existing scene3d.html)\n\n")
+	b.WriteString("STUDIO CORE CAPABILITIES & ENGINE STACKS (ALWAYS SAVE TO ~/.forge-ade/artifacts/):\n")
+	b.WriteString("1. Generate Image: Flux / Imagen / Visual Node API | Save under ~/.forge-ade/artifacts/images/ | Formats: PNG, WebP, SVG\n")
+	b.WriteString("2. Generate Video: Veo / Kling / Runway / Wan API | Save under ~/.forge-ade/artifacts/videos/ | Formats: MP4, WebM\n")
+	b.WriteString("3. Make Slides (PPT): HTML/CSS + PptxGenJS or Slidev | Save under ~/.forge-ade/artifacts/slides/ (e.g. slides-<topic>.html) | Formats: .pptx, PDF, Web\n")
+	b.WriteString("4. Make Motion Video + TTS: Remotion (React) + ElevenLabs or 60fps HTML5 canvas | Save under ~/.forge-ade/artifacts/motion/ (e.g. motion-<topic>.html) | Formats: HTML5, MP4\n")
+	b.WriteString("5. 2D & 3D in JS: Three.js / R3F, PixiJS, P5.js | Save under ~/.forge-ade/artifacts/3d/ (e.g. scene3d-<topic>.html) | Formats: Interactive Web, .glb, MP4\n\n")
 
 	if isCanvasDomain {
 		if createNew {

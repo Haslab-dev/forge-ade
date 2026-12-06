@@ -537,6 +537,9 @@ func TestStudioScanArtifactFiles(t *testing.T) {
 	if err := os.WriteFile(deck, []byte("<html/>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(home, ".forge-ade", "2712029e-90e2-4bc8-ba15-098dd3b092e4.md"), []byte("# leak"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(forgeSlides, "projects.json"), []byte("[]"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -559,6 +562,9 @@ func TestStudioScanArtifactFiles(t *testing.T) {
 		}
 		if filepath.Ext(f.Path) == ".json" {
 			t.Fatalf("json metadata file leaked into artifacts: %s", f.Path)
+		}
+		if strings.HasSuffix(f.Path, "2712029e-90e2-4bc8-ba15-098dd3b092e4.md") {
+			t.Fatalf("session UUID markdown leaked into artifacts: %s", f.Path)
 		}
 	}
 	if !foundDeck {
@@ -654,8 +660,8 @@ func TestStudioDecoratePromptUniqueFilesAndFollowUp(t *testing.T) {
 	app := NewAppUI(eng, dir)
 	app.setMode(ModeStudio)
 
-	// Pre-populate an existing 3D file under ~/.forge-ade/studio/3d so suggestions must never collide with it.
-	threeDDir := filepath.Join(home, ".forge-ade", "studio", "3d")
+	// Pre-populate an existing 3D file under ~/.forge-ade/artifacts/3d so suggestions must never collide with it.
+	threeDDir := filepath.Join(home, ".forge-ade", "artifacts", "3d")
 	if err := os.MkdirAll(threeDDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

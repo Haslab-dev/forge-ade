@@ -164,7 +164,7 @@ func (a *AppUI) mentionMatches(query string) []composerSuggestion {
 	}
 	ver := a.Workspace.SnapshotVersion()
 	root := a.Workspace.RootDir
-	if a.mentionMatchCached != nil && a.mentionQueryCached == query && a.mentionMatchVersion == ver && a.mentionMatchRoot == root {
+	if a.Mode != ModeStudio && a.mentionMatchCached != nil && a.mentionQueryCached == query && a.mentionMatchVersion == ver && a.mentionMatchRoot == root {
 		return a.mentionMatchCached
 	}
 	files := a.Workspace.SnapshotFiles()
@@ -175,7 +175,14 @@ func (a *AppUI) mentionMatches(query string) []composerSuggestion {
 	}
 	var matches []scored
 	seenDirs := make(map[string]bool)
+	seenFiles := make(map[string]bool)
 	addCandidate := func(relPath string, isDir bool) {
+		if !isDir {
+			if seenFiles[relPath] {
+				return
+			}
+			seenFiles[relPath] = true
+		}
 		matchTarget := relPath
 		if isDir && strings.HasSuffix(query, "/") {
 			matchTarget = strings.TrimSuffix(relPath, "/") + "/"
@@ -184,6 +191,11 @@ func (a *AppUI) mentionMatches(query string) []composerSuggestion {
 			matches = append(matches, scored{path: relPath, isDir: isDir, score: 0})
 		} else if m := fuzzy.ScoreFilePath(query, matchTarget); m != nil {
 			matches = append(matches, scored{path: relPath, isDir: isDir, score: m.Score})
+		}
+	}
+	if a.Mode == ModeStudio {
+		for _, af := range a.studioScanArtifactFiles("") {
+			addCandidate(af.Path, false)
 		}
 	}
 	for _, f := range files {
