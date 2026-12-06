@@ -1431,6 +1431,7 @@ func (a *AppUI) sidebarProjectGroupsWithSnap(sbSnap agent.SidebarStateSnapshot) 
 	}
 
 	var sig uint64 = 14695981039346656037
+	sig = fnvMixInt64(sig, int64(a.Mode))
 	sig = fnvMixStr(sig, activeWsRaw)
 	sig = fnvMixStr(sig, tab)
 	sig = fnvMixStr(sig, searchQuery)
@@ -1518,7 +1519,15 @@ func (a *AppUI) sidebarProjectGroupsWithSnap(sbSnap agent.SidebarStateSnapshot) 
 			}
 		}
 	}
+	studioDir := studioForgeRoot()
+	normStudioDir := ""
+	if studioDir != "" {
+		normStudioDir = agentsession.NormalizeWorkspacePath(studioDir)
+	}
 	resolveGroupName := func(wsPath string) string {
+		if normStudioDir != "" && sameWorkspacePath(wsPath, normStudioDir) {
+			return "Studio"
+		}
 		if cpName, ok := folderToCustom[wsPath]; ok {
 			return cpName
 		}
@@ -1531,6 +1540,9 @@ func (a *AppUI) sidebarProjectGroupsWithSnap(sbSnap agent.SidebarStateSnapshot) 
 		if strings.EqualFold(name, "General") || name == "" {
 			name = "General"
 			path = ""
+		} else if strings.EqualFold(name, "Studio") && normStudioDir != "" {
+			name = "Studio"
+			path = normStudioDir
 		}
 		normPath := path
 		if normPath != "" && !strings.HasPrefix(normPath, "ssh://") {
@@ -1577,8 +1589,11 @@ func (a *AppUI) sidebarProjectGroupsWithSnap(sbSnap agent.SidebarStateSnapshot) 
 		}
 	}
 
-	// Always seed General, custom projects, and the active workspace (unless it is a child worker worktree).
+	// Always seed General, and seed Studio (~/.forge-ade) when in Studio mode.
 	getOrCreateGroup("General", "")
+	if a.Mode == ModeStudio && normStudioDir != "" {
+		getOrCreateGroup("Studio", normStudioDir)
+	}
 	for _, cp := range a.CustomProjects {
 		if strings.TrimSpace(cp.Name) == "" {
 			continue
@@ -1689,6 +1704,12 @@ func (a *AppUI) sidebarProjectGroupsWithSnap(sbSnap agent.SidebarStateSnapshot) 
 			return true
 		}
 		if names[j] == "General" {
+			return false
+		}
+		if names[i] == "Studio" {
+			return true
+		}
+		if names[j] == "Studio" {
 			return false
 		}
 		oi, oki := orderIdx[names[i]]

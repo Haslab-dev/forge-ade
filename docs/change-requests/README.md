@@ -12,3 +12,4 @@ Index of engineering Change Requests (CRs) for the pure-Go `app/native/` desktop
 | [CR-06](CR-06-search-explorer-jump-to-latest.md) | Project & Explorer Search + Non-Blocking Jump to Latest | Applied | `app/native/pkg/ui/` |
 | [CR-07](CR-07-pane-snapshot-and-acp-tool-preview.md) | Pane Snapshot Persistence & Lazy ACP Tool Preview | Applied | `app/native/pkg/ui/` |
 | [CR-08](CR-08-studio-artifacts-and-canvas.md) | Studio Artifacts Isolation, Footer Nav & `@` Mentions | Applied | `app/native/pkg/ui/` |
+| [CR-09](CR-09-studio-workspace-isolation.md) | Studio Mode Project & Session Isolation (`~/.forge-ade`) | Applied | `app/native/pkg/ui/` |

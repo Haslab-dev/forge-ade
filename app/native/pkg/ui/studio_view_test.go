@@ -17,8 +17,10 @@ import (
 
 func TestStudioModeSwitching(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 
 	if app.Mode != ModeAgent {
 		t.Fatalf("expected initial mode ModeAgent, got %d", app.Mode)
@@ -53,8 +55,10 @@ func TestStudioModeSwitching(t *testing.T) {
 
 func TestStudioElementPinning(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 
 	if app.Studio.IsPinning() {
@@ -85,8 +89,10 @@ func TestStudioElementPinning(t *testing.T) {
 
 func TestStudioCrossModeExport(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 
 	// Export active project to Editor (⌘⇧E)
@@ -118,8 +124,10 @@ func TestStudioCrossModeExport(t *testing.T) {
 
 func TestStudioViewModes(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 
 	if app.StudioViewMode != "canvas" {
@@ -139,8 +147,10 @@ func TestStudioViewModes(t *testing.T) {
 
 func TestStudioProjectsManagement(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 
 	// Create 3D Scene
@@ -161,8 +171,10 @@ func TestStudioProjectsManagement(t *testing.T) {
 
 func TestStudioNodeWorkflowQueuePrompt(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 
 	// Create Image project
@@ -199,8 +211,10 @@ func TestStudioNodeWorkflowQueuePrompt(t *testing.T) {
 
 func TestStudioSplitAgentViewerChatWidth(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 	app.StudioLeftChatWidth = 450
 
@@ -220,8 +234,10 @@ func TestStudioSplitAgentViewerChatWidth(t *testing.T) {
 func newStudioSlidesApp(t *testing.T) *AppUI {
 	t.Helper()
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	t.Cleanup(func() { app.Close() })
 	app.setMode(ModeStudio)
 	p := app.Studio.CreateProject("Deck", "layout test deck", corestudio.ArtifactTypeSlides)
 	if p == nil {
@@ -370,12 +386,14 @@ func TestStudioChatPaneCollapse(t *testing.T) {
 // files without the version marker are regenerated; current files are kept.
 func TestStudioAssetRegenerationCacheBusting(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 	p := app.Studio.CreateProject("Deck", "regen test", corestudio.ArtifactTypeSlides)
 
-	stalePath := filepath.Join(dir, ".forge", "studio", "slides.html")
+	stalePath := filepath.Join(app.StudioWorkspacePath, ".forge", "studio", "slides.html")
 	if err := os.MkdirAll(filepath.Dir(stalePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -406,8 +424,10 @@ func TestStudioAssetRegenerationCacheBusting(t *testing.T) {
 // the project's active version instead of being cached forever.
 func TestStudioAssetRegeneratedOnNewVersion(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 	p := app.Studio.CreateProject("Deck", "version test", corestudio.ArtifactTypeSlides)
 
@@ -445,8 +465,10 @@ func TestStudioAssetRegeneratedOnNewVersion(t *testing.T) {
 // generated template.
 func TestStudioEntryHTMLAsset(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 	p := app.Studio.CreateProject("Deck", "entry test", corestudio.ArtifactTypeSlides)
 
@@ -813,5 +835,70 @@ func TestStudioSessionHistoryAndAgentBadges(t *testing.T) {
 	// 3. Sidebar rows use icon-only agent indicators (no redundant 'Forge' text pill)
 	if _, ok := tw.Find("Forge"); ok {
 		t.Fatal("expected 'Forge' text pill to be removed from sidebar session row (icon-only)")
+	}
+}
+
+func TestStudioModeIsolatesWorkspaceAndSessions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	codeDir := t.TempDir()
+	eng := engine.NewEngine(codeDir)
+	app := NewAppUI(eng, codeDir)
+
+	studioDir := filepath.Join(home, ".forge-ade")
+	if !sameWorkspacePath(app.StudioWorkspacePath, studioDir) {
+		t.Fatalf("expected StudioWorkspacePath=%q, got %q", studioDir, app.StudioWorkspacePath)
+	}
+
+	// Active coding session in Agent Mode
+	codeSess := &agent.AgentSession{
+		ID:            "sess-code-1",
+		Title:         "Coding Task",
+		Status:        "idle",
+		WorkspacePath: codeDir,
+		UpdatedAt:     time.Now(),
+	}
+	app.Agent.ReplaceSessions([]*agent.AgentSession{codeSess})
+	app.Agent.SelectSession(codeSess.ID)
+
+	// Switch to Studio Mode: must isolate workspace to ~/.forge-ade and NOT show codeSess
+	app.setMode(ModeStudio)
+	if !sameWorkspacePath(app.Workspace.RootDir, studioDir) {
+		t.Fatalf("expected Studio workspace %q, got %q", studioDir, app.Workspace.RootDir)
+	}
+	if app.Agent.ActiveSessionID == codeSess.ID {
+		t.Fatalf("Studio Mode leaked Agent coding session %q", codeSess.ID)
+	}
+
+	// Sidebar groups in Studio Mode must include default "Studio" project at ~/.forge-ade
+	groups := app.sidebarProjectGroupsWithSnap(app.Agent.SidebarSnapshot())
+	foundStudio := false
+	for _, g := range groups {
+		if g.ProjectName == "Studio" && sameWorkspacePath(g.FolderPath, studioDir) {
+			foundStudio = true
+		}
+	}
+	if !foundStudio {
+		t.Fatalf("expected default Studio project group at %q, got %+v", studioDir, groups)
+	}
+
+	// Create a Studio session and switch back to Agent Mode -> must restore codeSess and codeDir
+	studioSess := &agent.AgentSession{
+		ID:            "sess-studio-1",
+		Title:         "Canvas Deck",
+		Status:        "idle",
+		WorkspacePath: studioDir,
+		UpdatedAt:     time.Now(),
+	}
+	app.Agent.ReplaceSessions([]*agent.AgentSession{codeSess, studioSess})
+	app.selectAgentSession(studioSess)
+
+	app.setMode(ModeAgent)
+	if !sameWorkspacePath(app.Workspace.RootDir, codeDir) {
+		t.Fatalf("expected Agent workspace %q restored, got %q", codeDir, app.Workspace.RootDir)
+	}
+	if app.Agent.ActiveSessionID != codeSess.ID {
+		t.Fatalf("expected Agent session %q restored, got %q", codeSess.ID, app.Agent.ActiveSessionID)
 	}
 }

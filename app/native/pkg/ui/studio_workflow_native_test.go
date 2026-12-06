@@ -12,8 +12,10 @@ import (
 
 func TestStudioFullNativeWorkflowWithoutWebView(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
 	app := NewAppUI(eng, dir)
+	defer app.Close()
 	app.setMode(ModeStudio)
 
 	// Switch to Image Studio

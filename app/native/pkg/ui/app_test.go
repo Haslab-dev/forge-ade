@@ -1427,6 +1427,7 @@ func TestDisplayedTerminalTargetsEditorTerminalTab(t *testing.T) {
 
 func TestEditorModeIsolationSidebarGitAndPalette(t *testing.T) {
 	dataDir := t.TempDir()
+	t.Setenv("HOME", dataDir)
 	wsA := t.TempDir()
 	wsB := t.TempDir()
 

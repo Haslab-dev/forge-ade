@@ -152,7 +152,9 @@ type AppUI struct {
 	PrevMode                       int                       // Mode to restore when closing Settings
 	AgentWorkspacePath             string                    // Independent active workspace for Agent Mode
 	EditorWorkspacePath            string                    // Independent active workspace for Editor Mode
-	StudioWorkspacePath            string                    // Independent active workspace for Studio Mode
+	StudioWorkspacePath            string                    // Independent active workspace for Studio Mode (~/.forge-ade)
+	AgentActiveSessionID           string                    // Active session ID preserved for Agent Mode
+	StudioActiveSessionID          string                    // Active session ID preserved for Studio Mode
 	ExplorerWorkspace              *workspace.WorkspaceState // Independent workspace for Right Sidebar Explorer + Editor pane
 	ExplorerPinnedWorkspace        bool                      // True when Explorer workspace is detached from active Agent workspace
 	EditorPaneOpen                 bool                      // Show Editor as a center mix-pane alongside Agent Chat
@@ -925,6 +927,10 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		terminalDir = home
 	}
 
+	studioRoot := studioForgeRoot()
+	if studioRoot == "" {
+		studioRoot = rootDir
+	}
 	appUI := &AppUI{
 		Engine:                         engine,
 		Workspace:                      workspace.NewWorkspaceStateLazy(rootDir),
@@ -937,8 +943,8 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		AgentWorkspaceTerminals:        make(map[string]*terminal.TerminalState),
 		WorkspaceEditorSnapshots:       make(map[string]*editor.WorkspaceEditorSnapshot),
 		ThemeMgr:                       theme.NewThemeManager(),
-		Studio:                         studio.NewStudioManager(rootDir),
-		StudioWorkspacePath:            rootDir,
+		Studio:                         studio.NewStudioManager(studioRoot),
+		StudioWorkspacePath:            studioRoot,
 		StudioViewMode:                 "canvas",
 		StudioActiveTab:                "assets",
 		StudioLeftChatWidth:            420,
@@ -2650,6 +2656,11 @@ func (a *AppUI) NewAgentTaskInProject(projectName, folderPath string) {
 	if strings.EqualFold(projectName, "General") {
 		targetWs = ""
 	}
+	if studioDir := studioForgeRoot(); strings.EqualFold(projectName, "Studio") || (studioDir != "" && sameWorkspacePath(targetWs, studioDir)) {
+		a.setMode(ModeStudio)
+		a.handleNewStudioTask()
+		return
+	}
 	curWs := ""
 	if a.Workspace != nil {
 		curWs = a.Workspace.RootDir
@@ -2747,6 +2758,14 @@ func (a *AppUI) handleNewTask() {
 // handleNewStudioTask clears the active chat session while staying in Studio Mode
 // so the user can author a brand-new slide deck, motion composition, or 3D scene.
 func (a *AppUI) handleNewStudioTask() {
+	studioDir := studioForgeRoot()
+	if studioDir != "" {
+		a.StudioWorkspacePath = studioDir
+		if a.Workspace == nil || !sameWorkspacePath(a.Workspace.RootDir, studioDir) {
+			a.switchWorkspaceInternal(studioDir, false)
+		}
+	}
+	a.StudioActiveSessionID = ""
 	if a.Agent != nil {
 		a.Agent.ClearActiveSession()
 		if a.Agent.ActiveAgentID != "" && a.Agent.ActiveAgentID != "agent-internal" {
@@ -2756,6 +2775,7 @@ func (a *AppUI) handleNewStudioTask() {
 	}
 	a.ActiveTaskKind = "agent"
 	a.Mode = ModeStudio
+	a.syncModeDrawerState(ModeStudio)
 	a.AgentViewMode = AgentViewChat
 	a.ShowNewTaskModal = false
 	if a.Window != nil {
@@ -3265,6 +3285,19 @@ func (a *AppUI) selectAgentSession(s *agent.AgentSession) {
 	if !a.navigatingHistory {
 		a.recordSessionHistory(s.ID)
 	}
+	studioDir := studioForgeRoot()
+	isStudioSess := studioDir != "" && sameWorkspacePath(s.WorkspacePath, studioDir)
+	if a.Mode == ModeStudio && !isStudioSess {
+		// Clicking a coding session while in Studio Mode exits Studio cleanly
+		// without losing Studio's own active session.
+		a.Mode = ModeAgent
+		a.syncModeDrawerState(ModeAgent)
+	}
+	if a.Mode == ModeStudio {
+		a.StudioActiveSessionID = s.ID
+	} else {
+		a.AgentActiveSessionID = s.ID
+	}
 	a.ActiveTaskKind = "agent"
 	a.AgentViewMode = AgentViewChat
 	a.ensureAgentTab(s.ID)
@@ -3560,10 +3593,20 @@ func (a *AppUI) setMode(mode int) {
 	}
 	if prevMode == ModeAgent {
 		a.AgentWorkspacePath = curWs
+		if a.Agent != nil {
+			a.AgentActiveSessionID = a.Agent.SnapshotActiveSessionID()
+		}
 	} else if prevMode == ModeEditor {
 		a.EditorWorkspacePath = curWs
 	} else if prevMode == ModeStudio {
-		a.StudioWorkspacePath = curWs
+		if studioDir := studioForgeRoot(); studioDir != "" {
+			a.StudioWorkspacePath = studioDir
+		} else {
+			a.StudioWorkspacePath = curWs
+		}
+		if a.Agent != nil {
+			a.StudioActiveSessionID = a.Agent.SnapshotActiveSessionID()
+		}
 	}
 
 	// Clean up active webviews from previous mode to guarantee zero idle background processes
@@ -3580,13 +3623,47 @@ func (a *AppUI) setMode(mode int) {
 		if normalizeWorkspaceKey(a.AgentWorkspacePath) != normalizeWorkspaceKey(curWs) {
 			a.switchWorkspaceForMode(a.AgentWorkspacePath, true, prevMode)
 		}
+		if a.Agent != nil {
+			if a.AgentActiveSessionID != "" && a.Agent.FindSession(a.AgentActiveSessionID) != nil {
+				a.Agent.SelectSession(a.AgentActiveSessionID)
+			} else if studioDir := studioForgeRoot(); studioDir != "" {
+				if cur := a.Agent.ActiveSession(); cur != nil && sameWorkspacePath(cur.WorkspacePath, studioDir) {
+					a.Agent.ClearActiveSession()
+				}
+			}
+		}
 	} else if mode == ModeEditor {
 		if normalizeWorkspaceKey(a.EditorWorkspacePath) != normalizeWorkspaceKey(curWs) {
 			a.switchWorkspaceForMode(a.EditorWorkspacePath, true, prevMode)
 		}
 	} else if mode == ModeStudio {
+		studioDir := studioForgeRoot()
+		if studioDir != "" {
+			a.StudioWorkspacePath = studioDir
+		}
 		if normalizeWorkspaceKey(a.StudioWorkspacePath) != normalizeWorkspaceKey(curWs) {
 			a.switchWorkspaceForMode(a.StudioWorkspacePath, true, prevMode)
+		}
+		if a.Agent != nil {
+			if a.StudioActiveSessionID != "" && a.Agent.FindSession(a.StudioActiveSessionID) != nil {
+				a.Agent.SelectSession(a.StudioActiveSessionID)
+			} else {
+				// Pick most recent session belonging to Studio (~/.forge-ade), or start fresh.
+				var studioSess *agent.AgentSession
+				for _, s := range a.Agent.AllSessions() {
+					if s != nil && !s.Archived && s.ParentSessionID == "" && studioDir != "" && sameWorkspacePath(s.WorkspacePath, studioDir) {
+						if studioSess == nil || s.UpdatedAt.After(studioSess.UpdatedAt) {
+							studioSess = s
+						}
+					}
+				}
+				if studioSess != nil {
+					a.StudioActiveSessionID = studioSess.ID
+					a.Agent.SelectSession(studioSess.ID)
+				} else {
+					a.Agent.ClearActiveSession()
+				}
+			}
 		}
 		if a.Studio != nil && a.Workspace != nil {
 			a.Studio.SetWorkspace(a.Workspace.RootDir)
