@@ -296,8 +296,9 @@ func (a *AppUI) renderGitPRsSurface(c *ui.Context, tc theme.ThemeColors, gm *git
 		createForm.Children(func() {
 			ui.Text(c, "New "+singularPR(headerLabel)).FontSize(12).FontWeight(600)
 			ui.TextInput(c, &pp.CreateTitle).Placeholder("Title").Grow(1)
-			bodyArea := ui.TextAreaBase(c, &pp.CreateBody).Lines(2, 4).Placeholder("Description")
-			_ = bodyArea
+			ui.TextAreaBase(c.Key("pr-create-body"), &pp.CreateBody).Lines(2, 4).
+				Placeholder("Description").Padding(8, 10).
+				Radius(8).Background(tc.Canvas.Alpha(0.35)).BorderWidth(1).BorderColor(tc.Border).FontSize(12)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.TextInput(c, &pp.CreateBase).Placeholder("base branch").Grow(1)
 				ui.Text(c, "←").FontSize(11).TextColor(tc.TextMuted)
@@ -650,7 +651,7 @@ func (a *AppUI) renderPRConversationTab(c *ui.Context, tc theme.ThemeColors, gm 
 				mergeBtn := ui.Row(c.Key("pr-merge-btn")).Height(28).Radius(7).Padding(0, 12).AlignItems(ui.Center).
 					Background(mergeColor).Cursor(ui.CursorPointer)
 				mergeBtn.Children(func() {
-					ui.Text(c, "Merge ("+pp.MergeMethod+")").FontSize(11.5).FontWeight(600).TextColor(tc.Surface)
+					ui.Text(c, "Merge ("+pp.MergeMethod+")").FontSize(11.5).FontWeight(600).TextColor(tc.AccentForeground)
 				})
 				if mergeBtn.Clicked() {
 					num := pr.Number
@@ -703,7 +704,7 @@ func (a *AppUI) renderPRConversationTab(c *ui.Context, tc theme.ThemeColors, gm 
 			commentBtn := ui.Row(c.Key("pr-comment-submit")).Height(28).Padding(0, 12).Radius(7).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Accent)
 			commentBtn.Children(func() {
-				ui.Text(c, "Comment").FontSize(11.5).FontWeight(600).TextColor(tc.Surface)
+				ui.Text(c, "Comment").FontSize(11.5).FontWeight(600).TextColor(tc.AccentForeground)
 			})
 			if commentBtn.Clicked() && strings.TrimSpace(pp.CommentBody) != "" {
 				num := pr.Number

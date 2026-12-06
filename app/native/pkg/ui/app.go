@@ -290,11 +290,12 @@ type AppUI struct {
 	// Progress / Agents), toggled from the composer status strip and the
 	// working pill. subagentFirstSeen timestamps each subagent ID the first
 	// time the card sees it, to render "Running for Xm Ys".
-	ShowTurnStatusCard bool
-	ActiveStatusPill   string // "", "progress", "agents" — ZCode-style above-input pill popover
-	ShowBgShellPopover bool
-	subagentFirstSeenMu sync.Mutex
-	subagentFirstSeen   map[string]time.Time
+	ShowTurnStatusCard   bool
+	ActiveStatusPill     string // "", "progress", "agents" — ZCode-style above-input pill popover
+	ShowBgShellPopover   bool
+	composerFocusPending bool
+	subagentFirstSeenMu  sync.Mutex
+	subagentFirstSeen    map[string]time.Time
 
 	// ToolGroupExpanded tracks the open/closed state of consecutive tool
 	// step groups ("Explored 3 files · Ran 2 commands"), keyed

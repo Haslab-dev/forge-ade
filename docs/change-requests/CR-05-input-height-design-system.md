@@ -1,6 +1,6 @@
 # CR-05: Composer Input Height & Design System Consistency
 
-- **Status**: Planned
+- **Status**: Applied
 - **Date**: 2026-12-06
 - **Scope**: `app/native/pkg/ui/`, `app/native/pkg/theme/`
 

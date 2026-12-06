@@ -171,7 +171,7 @@ func (a *AppUI) renderProjectSwitcherModal(c *ui.Context) {
 							if entry.IsSSH {
 								typeIcon = icons.TablerServer
 								if entry.IsConnected {
-									iconColor = ui.RGBA(16, 185, 129, 1.0)
+									iconColor = tc.Success
 								} else {
 									iconColor = tc.Accent
 								}
@@ -195,8 +195,8 @@ func (a *AppUI) renderProjectSwitcherModal(c *ui.Context) {
 								badgeFg := tc.Accent
 								if entry.IsConnected {
 									badgeText = "Connected"
-									badgeBg = ui.RGBA(16, 185, 129, 0.15)
-									badgeFg = ui.RGBA(16, 185, 129, 1.0)
+									badgeBg = tc.Success.Alpha(0.15)
+									badgeFg = tc.Success
 								}
 								ui.Row(c).Height(18).Padding(0, 6).Radius(4).Background(badgeBg).AlignItems(ui.Center).Children(func() {
 									ui.Text(c, badgeText).FontSize(9).FontWeight(600).TextColor(badgeFg)

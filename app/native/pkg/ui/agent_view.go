@@ -3269,8 +3269,26 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 		})
 		if restBar.Clicked() {
 			a.setComposerExpanded(true)
+			a.composerFocusPending = true
 		}
 		return
+	}
+
+	// Autocomplete panels float above the card so card.Clip() never shrinks
+	// the multiline input when "/" or "@" menus open.
+	slashItems, slashActive := a.composerSlashState(as)
+	if slashActive {
+		if a.SlashSelected >= len(slashItems) {
+			a.SlashSelected = 0
+		}
+		a.renderComposerMenu(c, tc, slashItems, a.SlashSelected, "slash")
+	}
+	mentionItems, _, mentionActive := a.composerMentionState(as)
+	if mentionActive {
+		if a.MentionSelected >= len(mentionItems) {
+			a.MentionSelected = 0
+		}
+		a.renderComposerMenu(c, tc, mentionItems, a.MentionSelected, "mention")
 	}
 
 	borderColor := tc.Border
@@ -3288,24 +3306,6 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 	}
 
 	card.Children(func() {
-
-		// Autocomplete panels float above the input: "/" opens the slash
-		// catalog, a trailing "@token" opens the file mention menu —
-		// AgentTaskInputBar.tsx parity.
-		slashItems, slashActive := a.composerSlashState(as)
-		if slashActive {
-			if a.SlashSelected >= len(slashItems) {
-				a.SlashSelected = 0
-			}
-			a.renderComposerMenu(c, tc, slashItems, a.SlashSelected, "slash")
-		}
-		mentionItems, _, mentionActive := a.composerMentionState(as)
-		if mentionActive {
-			if a.MentionSelected >= len(mentionItems) {
-				a.MentionSelected = 0
-			}
-			a.renderComposerMenu(c, tc, mentionItems, a.MentionSelected, "mention")
-		}
 
 		// 1. Attached Files & Quoted Context Snippets Strip
 		snippets := as.ContextSnippetsSnapshot()
@@ -3361,14 +3361,17 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 
 		// 2. Growing multiline prompt: one line at rest, up to eight as the
 		// message wraps or a long text is pasted, as forge-ade's composer does.
-		ui.Row(c).Padding(12, 16, 6, 16).Children(func() {
+		// Keyed explicitly so conditional siblings (attachments, snippets) never
+		// shift sibling indices and reset wrapped-height / caret / focus state.
+		ui.Row(c.Key("composer-input-row")).Padding(12, 16, 6, 16).Children(func() {
 			placeholder := "Ask anything, @ threads or files, $ skills, or / commands"
 			if as.StreamingSnapshot() {
 				placeholder = "Keep typing to queue follow-up changes..."
 			}
-			in := ui.TextAreaBase(c, &as.InputText).Lines(1, 8).Placeholder(placeholder).Grow(1)
-			if isHome {
+			in := ui.TextAreaBase(c.Key("composer-textarea"), &as.InputText).Lines(1, 8).Placeholder(placeholder).Grow(1)
+			if isHome || a.composerFocusPending {
 				in.AutoFocus()
+				a.composerFocusPending = false
 			}
 			in.OnTextKey(func(k ui.TextKey) bool {
 				// Autocomplete navigation consumes Up/Down/Enter/Esc while a

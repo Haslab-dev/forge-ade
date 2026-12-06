@@ -1548,11 +1548,12 @@ func (a *AppUI) renderSideChatPane(c *ui.Context) {
 
 	ui.Row(c).Padding(8, 10).Gap(6).AlignItems(ui.Center).
 		BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
-		side := ui.TextAreaBase(c, &sess.Input).Lines(1, 5).Placeholder("Ask side chat...").Grow(1)
+		side := ui.TextAreaBase(c.Key("side-chat-input"), &sess.Input).Lines(1, 5).Placeholder("Ask side chat...").Grow(1)
 		side.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key == ui.KeyEnter && k.Mods == 0 {
-				if strings.TrimSpace(sess.Input) != "" {
-					text := strings.TrimSpace(sess.Input)
+				text := strings.TrimSpace(k.Text())
+				if text != "" {
+					k.SetText("")
 					sess.Input = ""
 					a.SideChatInput = ""
 					a.sendSideChat(text)
