@@ -377,8 +377,9 @@ func (a *AppUI) runEditorSearchWithDelay(delay time.Duration) {
 			if symFn != nil {
 				hits, _ = symFn(query, 40)
 			}
+			wasCancelled := ctx.Err() != nil
 			a.runOnUI(func() {
-				if a.searchSeq == seq && ctx.Err() == nil {
+				if a.searchSeq == seq && !wasCancelled {
 					a.SymbolSearchHits = hits
 					a.FileSearchBusy = false
 				}
@@ -484,8 +485,9 @@ func (a *AppUI) runEditorSearchWithDelay(delay time.Duration) {
 				Content: h.Text,
 			})
 		}
+		wasCancelled := ctx.Err() != nil
 		a.runOnUI(func() {
-			if a.searchSeq == seq && ctx.Err() == nil {
+			if a.searchSeq == seq && !wasCancelled {
 				a.ContentHits = ranked
 				a.FileSearchBusy = false
 			}

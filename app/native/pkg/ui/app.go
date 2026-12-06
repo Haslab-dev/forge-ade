@@ -1430,7 +1430,11 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		if engine.SearchMgr == nil {
 			return nil, fmt.Errorf("search manager unavailable")
 		}
-		engine.SearchMgr.SetDirectories([]string{appUI.Workspace.RootDir})
+		if ws := appUI.activeExplorerWorkspace(); ws != nil && ws.RootDir != "" {
+			engine.SearchMgr.SetDirectories([]string{ws.RootDir})
+		} else if appUI.Workspace != nil && appUI.Workspace.RootDir != "" {
+			engine.SearchMgr.SetDirectories([]string{appUI.Workspace.RootDir})
+		}
 		hits, err := engine.SearchMgr.SearchSymbols(query, limit)
 		if err != nil {
 			return nil, err
