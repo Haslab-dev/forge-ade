@@ -458,7 +458,7 @@ func (em *EditorManager) OpenFile(fullPath, relPath string) (*OpenDocument, erro
 	origBuf := mygoeditor.NewBuffer(content)
 	editBuf := mygoeditor.NewBuffer(content)
 
-	lang := mygoeditor.LanguageFor(filepath.Base(fullPath))
+	lang := LanguageForFile(filepath.Base(fullPath))
 	origBuf.SetLanguage(lang)
 	editBuf.SetLanguage(lang)
 	lineEnding := "\n"
@@ -777,7 +777,7 @@ func (em *EditorManager) GetOrCreateBufferDiffWithLang(key, filePath, oldStr, ne
 	oldBuf := mygoeditor.NewBuffer(oldStr)
 	newBuf := mygoeditor.NewBuffer(newStr)
 	if filePath != "" {
-		if lang := mygoeditor.LanguageFor(filepath.Base(filePath)); lang != nil {
+		if lang := LanguageForFile(filepath.Base(filePath)); lang != nil {
 			oldBuf.SetLanguage(lang)
 			newBuf.SetLanguage(lang)
 		}
@@ -842,7 +842,7 @@ func (em *EditorManager) GetOrCreateReadOnlyEditor(key, path, content string, tm
 		return st
 	}
 	buf := mygoeditor.NewBuffer(content)
-	buf.SetLanguage(mygoeditor.LanguageFor(filepath.Base(path)))
+	buf.SetLanguage(LanguageForFile(filepath.Base(path)))
 	st := &mygoeditor.State{
 		Buffer:     buf,
 		ReadOnly:   true,
@@ -1146,7 +1146,7 @@ func (em *EditorManager) RenameOpenTab(oldFull, newFull, newRel string) {
 		delete(em.docs, oldFull)
 		doc.FullPath = newFull
 		doc.RelativePath = newRel
-		lang := mygoeditor.LanguageFor(filepath.Base(newFull))
+		lang := LanguageForFile(filepath.Base(newFull))
 		if doc.Original != nil {
 			doc.Original.SetLanguage(lang)
 		}
@@ -1618,7 +1618,7 @@ func (em *EditorManager) saveDocLocked(doc *OpenDocument, newText string) error 
 	doc.Editor.Buffer.MarkSaved()
 
 	newOrig := mygoeditor.NewBuffer(newText)
-	lang := mygoeditor.LanguageFor(filepath.Base(doc.FullPath))
+	lang := LanguageForFile(filepath.Base(doc.FullPath))
 	newOrig.SetLanguage(lang)
 	lineEnding := "\n"
 	if doc.HasCRLF {
@@ -1685,7 +1685,7 @@ func (em *EditorManager) ReloadIfChangedOnDisk(fullPath string) bool {
 	doc.HasCRLF = isCRLF
 	doc.DiskContent = newText
 	newOrig := mygoeditor.NewBuffer(newText)
-	lang := mygoeditor.LanguageFor(filepath.Base(doc.FullPath))
+	lang := LanguageForFile(filepath.Base(doc.FullPath))
 	newOrig.SetLanguage(lang)
 	lineEnding := "\n"
 	if isCRLF {
