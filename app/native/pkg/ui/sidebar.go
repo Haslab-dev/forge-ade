@@ -926,12 +926,22 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 								// and branch subtitle.
 								if !isCollapsed && totalCount > 0 {
 									renderProjectBody := func() {
-										// 1. Agent ACP Sessions — progressive reveal with
-										// "Show more", as forge-ade's groups do.
+										// 1. Agent ACP Sessions — windowed pagination (CR-PERF-01) so
+										// projects with 500+ sessions never render all rows at once.
+										const initialSessionCap = 6
+										const pageSize = 24
 										visible := group.Sessions
 										expandKey := "showmore-" + group.ProjectName
-										if !a.ExpandedProjectGroups[expandKey] && len(visible) > 6 {
-											visible = visible[:6]
+										limit := initialSessionCap
+										if a.ExpandedProjectGroups[expandKey] {
+											if a.SidebarGroupVisibleLimit != nil && a.SidebarGroupVisibleLimit[expandKey] > initialSessionCap {
+												limit = a.SidebarGroupVisibleLimit[expandKey]
+											} else {
+												limit = initialSessionCap + pageSize
+											}
+										}
+										if len(visible) > limit {
+											visible = visible[:limit]
 										}
 										for _, sess := range visible {
 											s := sess
@@ -970,16 +980,25 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 											})
 											a.renderSessionNestedChildrenWithSnap(c, tc, s, sbSnap)
 										}
-										if !a.ExpandedProjectGroups[expandKey] && len(group.Sessions) > 6 {
+										if len(group.Sessions) > len(visible) {
+											rem := len(group.Sessions) - len(visible)
+											showCount := rem
+											if showCount > pageSize {
+												showCount = pageSize
+											}
 											showMore := ui.Row(c.Key("showmore-"+group.ProjectName)).Height(26).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center)
 											showMore.Children(func() {
-												ui.Text(c, fmt.Sprintf("Show more (%d)", len(group.Sessions)-6)).FontSize(11).TextColor(tc.Accent)
+												ui.Text(c, fmt.Sprintf("Show %d more (%d remaining)", showCount, rem)).FontSize(11).TextColor(tc.Accent)
 											})
 											if showMore.Hovered() {
 												showMore.Background(tc.SidebarRowHover)
 											}
 											if showMore.Clicked() {
 												a.ExpandedProjectGroups[expandKey] = true
+												if a.SidebarGroupVisibleLimit == nil {
+													a.SidebarGroupVisibleLimit = make(map[string]int)
+												}
+												a.SidebarGroupVisibleLimit[expandKey] = len(visible) + pageSize
 											}
 										}
 
@@ -2331,12 +2350,23 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 						}
 					}
 
+					const maxRailProjects = 8
+					var visibleGroups []*sidebarProjectGroup
+					var overflowCount int
 					for _, g := range groups {
-						group := g
-						if group == nil || (group.ProjectName == "General" && len(group.Sessions) == 0 && len(group.CLISessions) == 0) {
+						if g == nil || (g.ProjectName == "General" && len(g.Sessions) == 0 && len(g.CLISessions) == 0) {
 							continue
 						}
-						hasRunning := false
+						if len(visibleGroups) < maxRailProjects {
+							visibleGroups = append(visibleGroups, g)
+						} else {
+							overflowCount++
+						}
+					}
+
+					for _, g := range visibleGroups {
+						group := g
+						runningCount := 0
 						var runningSess *agent.AgentSession
 						for _, s := range group.Sessions {
 							if s == nil {
@@ -2344,25 +2374,28 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 							}
 							isActiveStream := a.Agent != nil && a.Agent.ActiveSessionID == s.ID && a.Agent.IsStreaming
 							if isActiveStream || s.Status == "running" || s.Status == "working" {
-								hasRunning = true
+								runningCount++
 								if runningSess == nil {
 									runningSess = s
 								}
 							}
 						}
-						if !hasRunning {
-							for _, cs := range group.CLISessions {
-								if cs != nil && cs.Status == "running" && cs.Terminal != nil && !cs.Terminal.IsExited() {
-									hasRunning = true
-									break
-								}
+						for _, cs := range group.CLISessions {
+							if cs != nil && cs.Status == "running" && cs.Terminal != nil && !cs.Terminal.IsExited() {
+								runningCount++
 							}
 						}
+						hasRunning := runningCount > 0
 
 						isActiveProj := group.ProjectName == activeProj
 						tip := group.ProjectName
-						if hasRunning {
-							tip += " · Agent running"
+						if isActiveProj && a.Git != nil {
+							if br := strings.TrimSpace(a.Git.Snapshot().Branch); br != "" {
+								tip += " · " + br
+							}
+						}
+						if runningCount > 0 {
+							tip += fmt.Sprintf(" · %d running", runningCount)
 						}
 						tile := ui.Box(c.Key("rail-proj-"+group.ProjectName)).Size(34, 34).Radius(8).
 							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
@@ -2396,6 +2429,22 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 							} else if group.FolderPath != "" {
 								a.switchWorkspace(group.FolderPath)
 							}
+						}
+					}
+
+					if overflowCount > 0 {
+						moreBtn := ui.Box(c.Key("rail-proj-more")).Size(34, 28).Radius(8).
+							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+							Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
+							Tooltip(fmt.Sprintf("%d more projects — Open Project Switcher", overflowCount))
+						moreBtn.Children(func() {
+							ui.Text(c, fmt.Sprintf("+%d", overflowCount)).FontSize(10).FontWeight(700).TextColor(tc.TextMuted)
+						})
+						if moreBtn.Hovered() {
+							moreBtn.Background(tc.SidebarRowHover)
+						}
+						if moreBtn.Clicked() {
+							a.OpenProjectSwitcherModal()
 						}
 					}
 				})

@@ -1125,7 +1125,86 @@ func (a *AppUI) renderStudioWorkflowRightPane(c *ui.Context, tc theme.ThemeColor
 						ui.Box(c).Size(1, 10)
 						ui.Text(c, "Ready to render").FontSize(15).FontWeight(600).TextColor(tc.Text)
 						ui.Box(c).Size(1, 4)
-						ui.Text(c, "Customize your stages on the left and press Generate.").FontSize(12.5).TextColor(tc.TextMuted)
+						ui.Text(c, "Pick a starter preset below or customize your stages on the left, then press Generate.").FontSize(12.5).TextColor(tc.TextMuted)
+
+						// CR-UX-02: Endpoint readiness indicator
+						epLabel := strings.TrimSpace(a.StudioModel)
+						if epLabel == "" {
+							epLabel = "Native Pipeline"
+						}
+						epColor := tc.Success
+						epStatus := "Endpoint Ready"
+						if a.StudioWorkflowError != "" {
+							epColor = tc.Warning
+							epStatus = "Check Endpoint"
+						}
+						ui.Box(c).Size(1, 8)
+						ui.Row(c.Key("studio-ep-status")).Height(22).Padding(0, 10).Gap(6).Radius(999).
+							AlignItems(ui.Center).Background(epColor.Alpha(0.12)).BorderWidth(1).BorderColor(epColor.Alpha(0.35)).Children(func() {
+							ui.Box(c).Size(6, 6).Radius(3).Background(epColor)
+							ui.Text(c, fmt.Sprintf("%s · %s", epLabel, epStatus)).FontSize(11).FontWeight(600).TextColor(epColor)
+						})
+
+						// CR-UX-02: 3 Quick Starter Presets for 1-click onboarding
+						type studioStarterPreset struct {
+							Title  string
+							Prompt string
+							Ratio  string
+							Steps  int
+						}
+						presets := []studioStarterPreset{
+							{
+								Title:  "Cinematic Product Shot",
+								Prompt: "Studio product photography of a sleek matte-black wireless headphone on dark slate stone, dramatic rim lighting, soft volumetric mist, 85mm f/1.4, ultra-detailed 8k",
+								Ratio:  "16:9",
+								Steps:  25,
+							},
+							{
+								Title:  "UI Mockup Concept",
+								Prompt: "Clean futuristic desktop analytics dashboard UI mockup floating in dark obsidian glass space, crisp neon cyan accents, minimal bento grid cards, high contrast",
+								Ratio:  "16:9",
+								Steps:  20,
+							},
+							{
+								Title:  "Short Motion Loop",
+								Prompt: "Smooth seamless 3D motion loop of glowing liquid chrome ribbons orbiting a translucent prism, dark studio backdrop, 60fps cinematic lighting",
+								Ratio:  "16:9",
+								Steps:  24,
+							},
+						}
+						ui.Box(c).Size(1, 14)
+						ui.Row(c.Key("studio-starter-presets")).Gap(8).Wrap().Justify(ui.Center).Children(func() {
+							for i, pr := range presets {
+								preset := pr
+								pBtn := ui.Row(c.Key(fmt.Sprintf("studio-preset-%d", i))).Height(28).Padding(0, 11).Gap(6).
+									Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+									Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
+								if pBtn.Hovered() {
+									pBtn.Background(tc.Accent.Alpha(0.14)).BorderColor(tc.Accent.Alpha(0.5))
+								}
+								pBtn.Children(func() {
+									ui.Icon(c, icons.TablerSparkles).Width(12).Height(12).TextColor(tc.Accent)
+									ui.Text(c, preset.Title).FontSize(11.5).FontWeight(600).TextColor(tc.Text)
+								})
+								if pBtn.Clicked() {
+									a.StudioPositivePrompt = preset.Prompt
+									a.StudioAspectRatio = preset.Ratio
+									a.StudioSteps = preset.Steps
+									if wf := a.activeStudioWorkflow(project); wf != nil {
+										for si := range wf.Steps {
+											if wf.Steps[si].Type == corestudio.StepTypePrompt {
+												wf.Steps[si].SetParam("positive", preset.Prompt)
+											}
+										}
+									}
+									a.queueToast(ui.Toast{
+										Title:       "Starter Preset Loaded",
+										Description: preset.Title + " — click Generate to render.",
+										Type:        "info",
+									})
+								}
+							}
+						})
 					}
 				})
 

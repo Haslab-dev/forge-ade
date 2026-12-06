@@ -495,16 +495,17 @@ func (m *Manager) startSession(opts SessionOpts, allowResumeFallback bool) (*Ses
 	}
 
 	session := &Session{
-		ID:             sessionID,
-		Title:          opts.Title,
-		AgentID:        opts.AgentID,
-		Cwd:            opts.Cwd,
-		Model:          opts.Model,
-		Protocol:       protocol,
-		PermissionMode: permMode,
-		Status:         "idle",
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		ID:              sessionID,
+		Title:           opts.Title,
+		AgentID:         opts.AgentID,
+		Cwd:             opts.Cwd,
+		Model:           opts.Model,
+		Protocol:        protocol,
+		PermissionMode:  permMode,
+		SafetyWhitelist: append([]string(nil), opts.SafetyWhitelist...),
+		Status:          "idle",
+		CreatedAt:       now,
+		UpdatedAt:       now,
 	}
 
 	m.mu.Lock()
@@ -2589,19 +2590,32 @@ func (m *Manager) handleRequest(sessionID string, id interface{}, method string,
 		}
 	}
 
-	// Permission auto-approval logic based on mode
-	if session.PermissionMode == "full" || session.PermissionMode == "auto" {
+	// CR-SEC-01: Safety Policy Layer intercepts destructive commands or
+	// out-of-workspace writes even when PermissionMode is "full" or "auto".
+	destructive, safetyReason := CheckDestructiveAction(session.Cwd, toolName, toolArgs, session.SafetyWhitelist)
+
+	// Permission auto-approval logic based on mode (bypassed when guardrail triggers)
+	if !destructive && (session.PermissionMode == "full" || session.PermissionMode == "auto") {
 		_ = client.SendResponse(id, makeAllowResponse(), nil)
 		return
 	}
 
 	toolLower := strings.ToLower(toolName)
-	if session.PermissionMode == "auto_edits" && (toolLower == "write_to_file" || toolLower == "replace_file_content" || toolLower == "edit" || strings.Contains(toolLower, "edit") || strings.Contains(toolLower, "write")) {
+	if !destructive && session.PermissionMode == "auto_edits" && (toolLower == "write_to_file" || toolLower == "replace_file_content" || toolLower == "edit" || strings.Contains(toolLower, "edit") || strings.Contains(toolLower, "write")) {
 		_ = client.SendResponse(id, makeAllowResponse(), nil)
 		return
 	}
 
-	// Supervised mode: record pending permission, update state, and wait for user approval
+	permDesc := permParams.Description
+	if destructive && safetyReason != "" {
+		if permDesc != "" {
+			permDesc = safetyReason + "\n\n" + permDesc
+		} else {
+			permDesc = safetyReason
+		}
+	}
+
+	// Supervised mode (or Safety Guardrail): record pending permission, update state, and wait for user approval
 	decisionCh := make(chan string, 1)
 	m.mu.Lock()
 	m.pendingDecisions[reqID] = decisionCh
@@ -2609,7 +2623,7 @@ func (m *Manager) handleRequest(sessionID string, id interface{}, method string,
 	session.PendingPerms = append(session.PendingPerms, &PendingPerm{
 		RequestID:   reqID,
 		Title:       title,
-		Description: permParams.Description,
+		Description: permDesc,
 		Tool:        toolName,
 		Arguments:   toolArgs,
 		CreatedAt:   time.Now().UnixMilli(),
@@ -2621,7 +2635,7 @@ func (m *Manager) handleRequest(sessionID string, id interface{}, method string,
 		"session_id": sessionID,
 		"requestId":  reqID,
 		"title":      title,
-		"desc":       permParams.Description,
+		"desc":       permDesc,
 		"tool":       toolName,
 		"arguments":  toolArgs,
 		"options":    permParams.Options,

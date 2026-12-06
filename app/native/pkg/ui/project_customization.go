@@ -104,12 +104,46 @@ func projectBadgePalette(tc theme.ThemeColors) []ui.Color {
 }
 
 func projectInitial(name string) string {
-	for _, r := range strings.TrimSpace(name) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return string(unicode.ToUpper(r))
-		}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "PR"
 	}
-	return "P"
+	// Split on separators (-, _, space, /, .) or camelCase boundaries to form 2-letter initials.
+	var words []string
+	var cur []rune
+	var prev rune
+	for _, r := range trimmed {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			if len(cur) > 0 {
+				words = append(words, string(cur))
+				cur = cur[:0]
+			}
+			prev = 0
+			continue
+		}
+		if len(cur) > 0 && unicode.IsUpper(r) && unicode.IsLower(prev) {
+			words = append(words, string(cur))
+			cur = cur[:0]
+		}
+		cur = append(cur, r)
+		prev = r
+	}
+	if len(cur) > 0 {
+		words = append(words, string(cur))
+	}
+	if len(words) >= 2 {
+		r1 := []rune(words[0])[0]
+		r2 := []rune(words[1])[0]
+		return string([]rune{unicode.ToUpper(r1), unicode.ToUpper(r2)})
+	}
+	if len(words) == 1 {
+		rs := []rune(words[0])
+		if len(rs) >= 2 {
+			return string([]rune{unicode.ToUpper(rs[0]), unicode.ToUpper(rs[1])})
+		}
+		return string(unicode.ToUpper(rs[0]))
+	}
+	return "PR"
 }
 
 func hashProjectName(name string) int {
@@ -152,10 +186,10 @@ func (a *AppUI) renderProjectGroupIcon(c *ui.Context, tc theme.ThemeColors, grou
 	}
 	palette := projectBadgePalette(tc)
 	col := palette[colorIdx%len(palette)]
-	ui.Box(c).Size(20, 20).Radius(5).Shrink(0).
+	ui.Box(c).Size(22, 20).Radius(5).Shrink(0).
 		Background(col.Alpha(0.22)).BorderWidth(1).BorderColor(col.Alpha(0.55)).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, projectInitial(name)).FontSize(11).FontWeight(700).TextColor(col)
+		ui.Text(c, projectInitial(name)).FontSize(9.5).FontWeight(700).LetterSpacing(-0.2).TextColor(col)
 	})
 }
 

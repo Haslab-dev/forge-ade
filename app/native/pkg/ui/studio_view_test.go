@@ -902,3 +902,24 @@ func TestStudioModeIsolatesWorkspaceAndSessions(t *testing.T) {
 		t.Fatalf("expected Agent session %q restored, got %q", codeSess.ID, app.Agent.ActiveSessionID)
 	}
 }
+
+func TestCRUI01AndUX01ProjectInitialsAndStudioStatusBar(t *testing.T) {
+	if got := projectInitial("forge-ade"); got != "FA" {
+		t.Fatalf("projectInitial(forge-ade) = %q, want FA", got)
+	}
+	if got := projectInitial("ForgeADE"); got != "FA" {
+		t.Fatalf("projectInitial(ForgeADE) = %q, want FA", got)
+	}
+	if got := projectInitial("Studio"); got != "ST" {
+		t.Fatalf("projectInitial(Studio) = %q, want ST", got)
+	}
+
+	app := newStudioSlidesApp(t)
+	tw := ui.NewTesterWith(func(c *ui.Context) { app.renderAgentBottomBar(c) }, 1280, 40, ui.TesterOptions{Dark: true})
+	if _, ok := tw.Find("Studio · Slides · flux-1-schnell · Ready"); !ok {
+		t.Fatal("expected Studio contextual status chip in Studio Mode bottom bar")
+	}
+	if _, ok := tw.Find("Local"); ok {
+		t.Fatal("did not expect Local host chip in Studio Mode bottom bar")
+	}
+}

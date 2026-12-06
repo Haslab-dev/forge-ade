@@ -1374,48 +1374,21 @@ func (a *AppUI) renderStudioNodeFallbackStage(c *ui.Context, tc theme.ThemeColor
 	})
 }
 
-var (
-	studioCachedImgPath string
-	studioCachedImgSrc  ui.ImageSource
-	studioCachedImgW    int
-	studioCachedImgH    int
-	studioCachedImgFmt  string
-)
-
+// getStudioPreviewImage loads the active Studio asset through AppUI's bounded
+// LRU imageCache (CR-PERF-02) so textures/bitmaps are evicted automatically.
 func (a *AppUI) getStudioPreviewImage() (ui.ImageSource, int, int, string) {
 	if a.StudioGeneratedImagePath == "" {
 		return nil, 0, 0, ""
 	}
-	if a.StudioGeneratedImagePath == studioCachedImgPath && studioCachedImgSrc != nil {
-		return studioCachedImgSrc, studioCachedImgW, studioCachedImgH, studioCachedImgFmt
-	}
-	data, err := os.ReadFile(a.StudioGeneratedImagePath)
-	if err != nil {
+	ci := a.getImageScaled(a.StudioGeneratedImagePath, 0)
+	if ci == nil || ci.src == nil {
 		return nil, 0, 0, ""
 	}
+	fmtLabel := "PNG"
 	if strings.HasSuffix(strings.ToLower(a.StudioGeneratedImagePath), ".svg") {
-		svg, err := ui.ParseSVG(data)
-		if err == nil && svg != nil {
-			sw, sh := svg.Size()
-			studioCachedImgPath = a.StudioGeneratedImagePath
-			studioCachedImgSrc = svg
-			studioCachedImgW = int(sw)
-			studioCachedImgH = int(sh)
-			studioCachedImgFmt = "SVG"
-			return svg, int(sw), int(sh), "SVG"
-		}
+		fmtLabel = "SVG"
 	}
-	bmp, err := ui.DecodeBitmap(data)
-	if err == nil && bmp != nil {
-		bw, bh := bmp.Size()
-		studioCachedImgPath = a.StudioGeneratedImagePath
-		studioCachedImgSrc = bmp
-		studioCachedImgW = bw
-		studioCachedImgH = bh
-		studioCachedImgFmt = "PNG"
-		return bmp, bw, bh, "PNG"
-	}
-	return nil, 0, 0, ""
+	return ci.src, ci.width, ci.height, fmtLabel
 }
 
 // studioQueuePrompt executes the active Native Studio Workflow (Pipeline Builder

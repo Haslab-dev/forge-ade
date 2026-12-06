@@ -467,6 +467,9 @@ type AgentState struct {
 	ActiveAgentType string
 	ActivePersonaID string
 	ExecutionMode   ExecutionMode
+	// SafetyWhitelistForWorkspace returns per-project command/path whitelist
+	// entries for Full-Access Safety Guardrails (CR-SEC-01).
+	SafetyWhitelistForWorkspace func(ws string) []string
 	// FetchingModels guards the live /models fetch for the model picker.
 	FetchingModels       bool
 	ReasoningEffort      ReasoningEffort
@@ -4793,6 +4796,10 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				}
 			} else if as.engine != nil && as.engine.ACPMgr != nil {
 				var err error
+				var safetyWL []string
+				if as.SafetyWhitelistForWorkspace != nil {
+					safetyWL = as.SafetyWhitelistForWorkspace(runWs)
+				}
 				acpSess, err = as.engine.ACPMgr.StartSession(acp.SessionOpts{
 					SessionID:       sessID,
 					AgentID:         agentID,
@@ -4800,6 +4807,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 					Model:           model,
 					PermissionMode:  permissionMode,
 					ResumeSessionID: remoteID,
+					SafetyWhitelist: safetyWL,
 				})
 				startErr = err
 				if startErr == nil {

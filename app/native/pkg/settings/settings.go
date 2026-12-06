@@ -181,6 +181,10 @@ type SettingsManager struct {
 	// Computer Use state
 	ComputerPermissionMode string
 
+	// Per-project Full-Access Safety Whitelist (CR-SEC-01)
+	SafetyWhitelist      map[string][]string
+	SafetyWhitelistDraft string
+
 	// Usage Stats filter & UI state
 	UsageTimeRange   string
 	UsageCustomStart string
@@ -765,4 +769,105 @@ func (sm *SettingsManager) Toggle() {
 	if sm.IsOpen {
 		sm.StatusMsg = ""
 	}
+}
+
+func (sm *SettingsManager) safetyWhitelistPath() string {
+	if sm == nil || sm.engine == nil || sm.engine.DataDir == "" {
+		return ""
+	}
+	return filepath.Join(sm.engine.DataDir, "safety-whitelist.json")
+}
+
+// GetSafetyWhitelist returns a copy of the per-project Full-Access safety
+// whitelist patterns for workspaceDir (CR-SEC-01).
+func (sm *SettingsManager) GetSafetyWhitelist(workspaceDir string) []string {
+	if sm == nil || workspaceDir == "" {
+		return nil
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.loadSafetyWhitelistLocked()
+	list := sm.SafetyWhitelist[filepath.Clean(workspaceDir)]
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]string, len(list))
+	copy(out, list)
+	return out
+}
+
+// AddSafetyWhitelist adds a pattern to workspaceDir's safety whitelist.
+func (sm *SettingsManager) AddSafetyWhitelist(workspaceDir, pattern string) {
+	p := strings.TrimSpace(pattern)
+	if sm == nil || workspaceDir == "" || p == "" {
+		return
+	}
+	key := filepath.Clean(workspaceDir)
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.loadSafetyWhitelistLocked()
+	if sm.SafetyWhitelist == nil {
+		sm.SafetyWhitelist = make(map[string][]string)
+	}
+	for _, existing := range sm.SafetyWhitelist[key] {
+		if existing == p {
+			return
+		}
+	}
+	sm.SafetyWhitelist[key] = append(sm.SafetyWhitelist[key], p)
+	sm.saveSafetyWhitelistLocked()
+}
+
+// RemoveSafetyWhitelist removes a pattern from workspaceDir's safety whitelist.
+func (sm *SettingsManager) RemoveSafetyWhitelist(workspaceDir, pattern string) {
+	if sm == nil || workspaceDir == "" {
+		return
+	}
+	key := filepath.Clean(workspaceDir)
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.loadSafetyWhitelistLocked()
+	list := sm.SafetyWhitelist[key]
+	if len(list) == 0 {
+		return
+	}
+	filtered := list[:0]
+	for _, item := range list {
+		if item != pattern {
+			filtered = append(filtered, item)
+		}
+	}
+	sm.SafetyWhitelist[key] = filtered
+	sm.saveSafetyWhitelistLocked()
+}
+
+func (sm *SettingsManager) loadSafetyWhitelistLocked() {
+	if sm.SafetyWhitelist != nil {
+		return
+	}
+	sm.SafetyWhitelist = make(map[string][]string)
+	p := sm.safetyWhitelistPath()
+	if p == "" {
+		return
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var parsed map[string][]string
+	if json.Unmarshal(data, &parsed) == nil && parsed != nil {
+		sm.SafetyWhitelist = parsed
+	}
+}
+
+func (sm *SettingsManager) saveSafetyWhitelistLocked() {
+	p := sm.safetyWhitelistPath()
+	if p == "" {
+		return
+	}
+	data, err := json.MarshalIndent(sm.SafetyWhitelist, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(p, data, 0o644)
 }

@@ -240,6 +240,7 @@ type SessionOpts struct {
 	Env             map[string]string `json:"env,omitempty"`             // Extra environment variables
 	Model           string            `json:"model,omitempty"`
 	PermissionMode  string            `json:"permissionMode"` // "supervised", "auto", "auto_edits", "full"
+	SafetyWhitelist []string          `json:"safetyWhitelist,omitempty"`
 }
 
 // Session State Model
@@ -263,6 +264,7 @@ type Session struct {
 	ThreadID          string             `json:"threadId,omitempty"`
 	RemoteSessionID   string             `json:"remoteSessionId,omitempty"`
 	PermissionMode    string             `json:"permissionMode"`
+	SafetyWhitelist   []string           `json:"safetyWhitelist,omitempty"`
 	Status            string             `json:"status"` // "idle", "running", "waiting_permission", "error", "closed"
 	CreatedAt         int64              `json:"createdAt"`
 	UpdatedAt         int64              `json:"updatedAt"`

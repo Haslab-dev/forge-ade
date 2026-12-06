@@ -604,6 +604,7 @@ type AppUI struct {
 	agyModelsFetched            bool
 	CollapsedProjectGroups      map[string]bool
 	ExpandedProjectGroups       map[string]bool
+	SidebarGroupVisibleLimit    map[string]int
 	ExpandedFileTreeFolders     map[string]bool
 	explorerTreeRoot            string
 	explorerTreeVersion         uint64
@@ -660,51 +661,52 @@ type AppUI struct {
 	SSHHostSearch string
 
 	// Follow Agent: auto-jump the editor to files the agent edits.
-	FollowAgent           bool
-	GitHistoryWidth       float32
-	SidebarSearchOpen     bool
-	ShowProjectSearch     bool
-	SSHKeyPassphrase      string
-	SSHPassword           string
-	SSHRemotePath         string
-	SSHIsConnecting       bool
-	SSHErrorMsg           string
-	SSHSavedConfigs       []remotefs.SSHConfig
-	SSHSelectedConfigID   string
-	SSHIsChangingDir      bool
-	SSHNewDirPath         string
-	ShowUsageModal        bool
-	QuotaData             map[string]interface{}
-	QuotaFetching         bool
-	ShowRemoteModal       bool
-	RemoteLoading         bool
-	RemoteError           string
-	RemotePairingURL      string
-	RemotePairingRole     string
-	RemotePairingQRURL    string
-	RemotePairingQRImg    ui.ImageSource
-	RemoteStatusCache     engine.RemoteStatus
-	ShowRulesModal        bool
-	SelectedRulePath      string
-	RuleEditorContent     string
-	ruleLoadedContent     string // disk baseline for the selected rule (dirty checks)
-	RuleFilesRoot         string
-	RuleFilesCache        map[string]StandardRuleFile
-	BoardSearchQuery      string
-	BoardViewMode         string // "" = board, "list"
-	ShowBoardTaskModal    bool
-	BoardTaskStatus       string
-	BoardTaskTitle        string
-	AgentViewMode         string // AgentViewChat / AgentViewBoard / AgentViewGit
-	IsGitClientOpen       bool   // Full Git Client surface in Editor Mode
-	GitRemoteURL          string
-	gitRemoteRoot         string
-	gitRemoteLoading      bool
-	ShowNewBoardTaskModal bool
-	NewBoardTaskTitle     string
-	NewBoardTaskDesc      string
-	NewBoardTaskPriority  string
-	NewBoardTaskStatus    string
+	FollowAgent                  bool
+	GitHistoryWidth              float32
+	SidebarSearchOpen            bool
+	ShowProjectSearch            bool
+	SSHKeyPassphrase             string
+	SSHPassword                  string
+	SSHRemotePath                string
+	SSHIsConnecting              bool
+	SSHErrorMsg                  string
+	SSHSavedConfigs              []remotefs.SSHConfig
+	SSHSelectedConfigID          string
+	SSHIsChangingDir             bool
+	SSHNewDirPath                string
+	ShowUsageModal               bool
+	settingsSearchFocusRequested bool
+	QuotaData                    map[string]interface{}
+	QuotaFetching                bool
+	ShowRemoteModal              bool
+	RemoteLoading                bool
+	RemoteError                  string
+	RemotePairingURL             string
+	RemotePairingRole            string
+	RemotePairingQRURL           string
+	RemotePairingQRImg           ui.ImageSource
+	RemoteStatusCache            engine.RemoteStatus
+	ShowRulesModal               bool
+	SelectedRulePath             string
+	RuleEditorContent            string
+	ruleLoadedContent            string // disk baseline for the selected rule (dirty checks)
+	RuleFilesRoot                string
+	RuleFilesCache               map[string]StandardRuleFile
+	BoardSearchQuery             string
+	BoardViewMode                string // "" = board, "list"
+	ShowBoardTaskModal           bool
+	BoardTaskStatus              string
+	BoardTaskTitle               string
+	AgentViewMode                string // AgentViewChat / AgentViewBoard / AgentViewGit
+	IsGitClientOpen              bool   // Full Git Client surface in Editor Mode
+	GitRemoteURL                 string
+	gitRemoteRoot                string
+	gitRemoteLoading             bool
+	ShowNewBoardTaskModal        bool
+	NewBoardTaskTitle            string
+	NewBoardTaskDesc             string
+	NewBoardTaskPriority         string
+	NewBoardTaskStatus           string
 
 	// Terminal Snippets & Command History
 	Snippets                     *terminal.SnippetManager
@@ -775,17 +777,19 @@ type AppUI struct {
 	DeckFiles        []string
 	DeckFilesScanned bool
 
-	closeCh           chan struct{}
-	closeOnce         sync.Once
-	tickerDone        chan struct{}
-	lastGitPollAt     time.Time // ticker goroutine only: streaming git numstat poll
-	lastPrefsAt       time.Time
-	lastPrefsSnap     string
-	prefsDirty        atomic.Bool // render detected a pref change; ticker persists it
-	prefsSaving       atomic.Bool // a SaveUIPrefs write is in flight
-	lastAutoSaveAt    time.Time
-	lastQuotaPollUnix atomic.Int64 // unix seconds of last quota fetch (startup + 5m gentle poll)
-	shellWarned       atomic.Bool  // DefaultShell LookPath failure toasted once (ticker goroutine writes, View may read)
+	closeCh                chan struct{}
+	closeOnce              sync.Once
+	tickerDone             chan struct{}
+	lastGitPollAt          time.Time // ticker goroutine only: streaming git numstat poll
+	lastPrefsAt            time.Time
+	lastPrefsSnap          string
+	prefsDirty             atomic.Bool // render detected a pref change; ticker persists it
+	prefsSaving            atomic.Bool // a SaveUIPrefs write is in flight
+	lastAutoSaveAt         time.Time
+	lastQuotaPollUnix      atomic.Int64 // unix seconds of last quota fetch (startup + 5m gentle poll)
+	lastStreamInvalidateNs atomic.Int64 // CR-PERF-01: 60 FPS throttle for streaming invalidations
+	streamTrailingQueued   atomic.Bool
+	shellWarned            atomic.Bool // DefaultShell LookPath failure toasted once (ticker goroutine writes, View may read)
 
 	localLLMOnlineFlag bool      // last probe result for Ollama / LM Studio
 	localLLMCheckedAt  time.Time // when localLLMOnlineFlag was last refreshed
@@ -863,6 +867,30 @@ func recoverFrame(where string) {
 func (a *AppUI) invalidateUI() {
 	if a != nil && a.Window != nil {
 		a.Window.Invalidate()
+	}
+}
+
+// invalidateStreamingUI throttles high-frequency streaming repaints to ~60 FPS
+// (16ms) with a trailing flush so the final chunk is never delayed (CR-PERF-01).
+func (a *AppUI) invalidateStreamingUI() {
+	if a == nil || a.Window == nil {
+		return
+	}
+	const minIntervalNs = int64(16 * time.Millisecond)
+	now := time.Now().UnixNano()
+	prev := a.lastStreamInvalidateNs.Load()
+	if now-prev >= minIntervalNs && a.lastStreamInvalidateNs.CompareAndSwap(prev, now) {
+		a.Window.Invalidate()
+		return
+	}
+	if a.streamTrailingQueued.CompareAndSwap(false, true) {
+		time.AfterFunc(16*time.Millisecond, func() {
+			a.streamTrailingQueued.Store(false)
+			a.lastStreamInvalidateNs.Store(time.Now().UnixNano())
+			if a.Window != nil {
+				a.Window.Invalidate()
+			}
+		})
 	}
 }
 
@@ -990,6 +1018,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		SelectedProviderTab:            "all",
 		CollapsedProjectGroups:         make(map[string]bool),
 		ExpandedProjectGroups:          make(map[string]bool),
+		SidebarGroupVisibleLimit:       make(map[string]int),
 		ProjectFilter:                  "all",
 		TaskSortBy:                     "updated",
 		ExpandedFileTreeFolders:        make(map[string]bool),
@@ -1026,6 +1055,12 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	appUI.Editor.WorkspaceDir = rootDir
 	if appUI.Agent != nil {
 		appUI.Agent.Bots = appUI.Bots
+		appUI.Agent.SafetyWhitelistForWorkspace = func(ws string) []string {
+			if appUI.Settings == nil {
+				return nil
+			}
+			return appUI.Settings.GetSafetyWhitelist(ws)
+		}
 		appUI.Agent.ReconcileBotSessions(appUI.Bots)
 		if appUI.Engine != nil && appUI.Engine.Bus != nil {
 			appUI.Agent.OnRemoteEvent = func(evType events.EventType, data map[string]any) {
@@ -1149,9 +1184,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	appUI.loadUIPrefs()
 
 	appUI.Agent = agent.NewAgentStateLazy(engine, rootDir, func() {
-		if appUI.Window != nil {
-			appUI.Window.Invalidate()
-		}
+		appUI.invalidateStreamingUI()
 	})
 	appUI.Agent.Theme = appUI.ThemeMgr
 	appUI.installRemoteSessionHooks()
@@ -1182,9 +1215,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	}
 
 	appUI.ACPMgr = agent.NewACPManagerLazy(engine, func() {
-		if appUI.Window != nil {
-			appUI.Window.Invalidate()
-		}
+		appUI.invalidateStreamingUI()
 	})
 	appUI.Agent.ACPMgr = appUI.ACPMgr
 

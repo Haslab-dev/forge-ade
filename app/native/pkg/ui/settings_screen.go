@@ -29,6 +29,9 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 		a.closeSettings()
 		return
 	}
+	if c.Shortcut(0, ui.KeySlash) {
+		a.settingsSearchFocusRequested = true
+	}
 
 	// ForgeADE's settings is a full-screen surface with its own nav.
 	// Leave the outer container transparent so Sidebar + Canvas do not double-tint
@@ -77,22 +80,6 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 
 				ui.Box(c).Grow(1)
 
-				// Search input
-				ui.Row(c).Width(230).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
-					Background(tc.Input).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-					ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
-					ui.TextInputBase(c.Key("settings-top-search"), &sm.SearchQuery).Placeholder("Filter settings...").TextColor(tc.Text).FontSize(12).Grow(1)
-					if sm.SearchQuery != "" {
-						clr := ui.Row(c.Key("settings-search-clear")).Size(16, 16).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-						clr.Children(func() {
-							ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
-						})
-						if clr.Clicked() {
-							sm.SearchQuery = ""
-						}
-					}
-				})
-
 				closeBtn := ui.Row(c.Key("settings-close-btn")).Size(26, 26).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				if closeBtn.Hovered() {
 					closeBtn.Background(tc.ToolbarControlHover)
@@ -118,15 +105,29 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 						BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
 						ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).Children(func() {
 							ui.Column(c).Padding(12, 10, 20, 10).Gap(12).Children(func() {
-								// Search-to-Jump bar in Settings rail
+								// Single unified Search-to-Jump bar in Settings rail (CR-UI-02)
 								ui.Row(c.Key("settings-rail-search")).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 									Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
 									ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.TextMuted)
-									ui.TextInputBase(c.Key("settings-rail-search-in"), &a.SettingsSearchQuery).
-										Placeholder("Filter settings…").TextColor(tc.Text).Grow(1).FontSize(12)
+									railIn := ui.TextInputBase(c.Key("settings-rail-search-in"), &sm.SearchQuery).
+										Placeholder("Filter settings… (/)").TextColor(tc.Text).Grow(1).FontSize(12)
+									if a.settingsSearchFocusRequested {
+										railIn.AutoFocus()
+										a.settingsSearchFocusRequested = false
+									}
+									if sm.SearchQuery != "" {
+										clr := ui.Row(c.Key("settings-search-clear")).Size(16, 16).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+										clr.Children(func() {
+											ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+										})
+										if clr.Clicked() {
+											sm.SearchQuery = ""
+										}
+									}
 								})
 
-								sq := strings.ToLower(strings.TrimSpace(a.SettingsSearchQuery))
+								a.SettingsSearchQuery = sm.SearchQuery
+								sq := strings.ToLower(strings.TrimSpace(sm.SearchQuery))
 								if sq != "" {
 									type navMatch struct {
 										tab   int
@@ -502,6 +503,53 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 				ui.Text(c, "Automatically persist modified buffers to disk every 30 seconds.").FontSize(11.5).TextColor(tc.TextMuted)
 			})
 			ui.Switch(c, &sm.AutoSave)
+		})
+	})
+
+	// CR-SEC-01: Per-project Full-Access Safety Whitelist
+	wsDir := ""
+	if a.Workspace != nil {
+		wsDir = a.Workspace.RootDir
+	}
+	settingsCard(c, tc, func() {
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Text(c, "Full-Access Safety Whitelist").FontSize(13).FontWeight(600)
+				ui.Text(c, "High-risk commands (rm -rf, git push --force, DROP TABLE) and out-of-workspace writes require approval even in Full access mode unless whitelisted for the active project.").FontSize(11.5).TextColor(tc.TextMuted)
+			})
+			if wsDir == "" {
+				ui.Text(c, "Open a project workspace to configure per-project safety whitelist patterns.").FontSize(11.5).TextColor(tc.TextMuted)
+			} else {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.TextInput(c.Key("safety-wl-input"), &sm.SafetyWhitelistDraft).
+						Placeholder("e.g. rm -rf ./dist or /tmp/shared/").Grow(1)
+					addBtn := ui.Button(c.Key("safety-wl-add"), "Add")
+					if addBtn.Clicked() && strings.TrimSpace(sm.SafetyWhitelistDraft) != "" {
+						sm.AddSafetyWhitelist(wsDir, sm.SafetyWhitelistDraft)
+						sm.SafetyWhitelistDraft = ""
+					}
+				})
+				entries := sm.GetSafetyWhitelist(wsDir)
+				if len(entries) > 0 {
+					ui.Row(c).Gap(6).Wrap().Children(func() {
+						for i, pat := range entries {
+							p := pat
+							chip := ui.Row(c.Key(fmt.Sprintf("safety-wl-%d", i))).Height(24).Padding(0, 8).Gap(6).
+								Radius(6).AlignItems(ui.Center).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
+							chip.Children(func() {
+								ui.Text(c, p).FontSize(11).TextColor(tc.Text)
+								rm := ui.Row(c.Key(fmt.Sprintf("safety-wl-rm-%d", i))).Size(14, 14).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+								rm.Children(func() {
+									ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+								})
+								if rm.Clicked() {
+									sm.RemoveSafetyWhitelist(wsDir, p)
+								}
+							})
+						}
+					})
+				}
+			}
 		})
 	})
 }

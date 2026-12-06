@@ -107,82 +107,109 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 				}
 			}
 
-			// Git branch & dirty count (click opens Git Client surface)
-			// Hidden for bot sessions, which are general-purpose and workspace-free.
-			if !isBotSession {
-				gitLabel := "Git"
-				dirty := 0
-				if a.Git != nil && a.Workspace != nil && a.Workspace.RootDir != "" {
-					snap := a.Git.Snapshot()
-					if snap.Branch != "" {
-						gitLabel = snap.Branch
+			// CR-UX-01: Studio Mode isolates creative workflow from Git/Engineering
+			// status chips (branch, checkout, Local host, Terminal).
+			if a.Mode == ModeStudio {
+				surfaceLbl := "Canvas"
+				if a.Studio != nil {
+					if ap := a.Studio.ActiveProject(); ap != nil && ap.Type != "" {
+						surfaceLbl = strings.ToUpper(string(ap.Type[:1])) + string(ap.Type[1:])
 					}
-					dirty, _, _ = a.gitDirtySummary()
 				}
-				gBtn := ui.Row(c.Key("bot-git")).Height(18).Radius(5).Padding(0, 6).Gap(4).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				gBtn.Tooltip("Open Git Client")
-				gBtn.Children(func() {
-					ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.IconMuted)
-					ui.Text(c, gitLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(140).SingleLine()
-					if dirty > 0 {
-						ui.Text(c, fmt.Sprintf("• %d", dirty)).FontSize(10).FontWeight(600).TextColor(tc.Warning)
-					}
+				endpointLbl := a.StudioModel
+				if strings.TrimSpace(endpointLbl) == "" {
+					endpointLbl = "Native"
+				}
+				queueLbl := "Ready"
+				queueCol := tc.Success
+				if a.StudioIsGenerating {
+					queueLbl = "Generating…"
+					queueCol = tc.Accent
+				}
+				ui.Row(c.Key("bot-studio-status")).Height(18).Radius(5).Padding(0, 7).Gap(6).
+					AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(queueCol)
+					ui.Text(c, fmt.Sprintf("Studio · %s · %s · %s", surfaceLbl, endpointLbl, queueLbl)).
+						FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
 				})
-				if gBtn.Hovered() {
-					gBtn.Background(tc.Text.Alpha(0.06))
+			} else {
+				// Git branch & dirty count (click opens Git Client surface)
+				// Hidden for bot sessions, which are general-purpose and workspace-free.
+				if !isBotSession {
+					gitLabel := "Git"
+					dirty := 0
+					if a.Git != nil && a.Workspace != nil && a.Workspace.RootDir != "" {
+						snap := a.Git.Snapshot()
+						if snap.Branch != "" {
+							gitLabel = snap.Branch
+						}
+						dirty, _, _ = a.gitDirtySummary()
+					}
+					gBtn := ui.Row(c.Key("bot-git")).Height(18).Radius(5).Padding(0, 6).Gap(4).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					gBtn.Tooltip("Open Git Client")
+					gBtn.Children(func() {
+						ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.IconMuted)
+						ui.Text(c, gitLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(140).SingleLine()
+						if dirty > 0 {
+							ui.Text(c, fmt.Sprintf("• %d", dirty)).FontSize(10).FontWeight(600).TextColor(tc.Warning)
+						}
+					})
+					if gBtn.Hovered() {
+						gBtn.Background(tc.Text.Alpha(0.06))
+					}
+					if gBtn.Clicked() {
+						a.IsGitClientOpen = false
+						a.ActiveTaskKind = "agent"
+						a.openGitClientSurface()
+					}
 				}
-				if gBtn.Clicked() {
-					a.IsGitClientOpen = false
-					a.ActiveTaskKind = "agent"
-					a.openGitClientSurface()
-				}
-			}
 
-			// Execution host badge (Local vs SSH remote)
-			hostLabel := "Local"
-			hostIcon := icons.TablerCpu
-			if a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
-				rest := strings.TrimPrefix(a.Workspace.RootDir, "ssh://")
-				if slash := strings.IndexByte(rest, '/'); slash > 0 {
-					hostLabel = rest[:slash]
-				} else if rest != "" {
-					hostLabel = rest
+				// Execution host badge (Local vs SSH remote)
+				hostLabel := "Local"
+				hostIcon := icons.TablerCpu
+				if a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
+					rest := strings.TrimPrefix(a.Workspace.RootDir, "ssh://")
+					if slash := strings.IndexByte(rest, '/'); slash > 0 {
+						hostLabel = rest[:slash]
+					} else if rest != "" {
+						hostLabel = rest
+					}
+					hostIcon = icons.TablerServer
 				}
-				hostIcon = icons.TablerServer
-			}
-			hBtn := ui.Row(c.Key("bot-host")).Height(18).Radius(5).Padding(0, 6).Gap(4).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			hBtn.Tooltip("Switch workspace or SSH host")
-			hBtn.Children(func() {
-				ui.Icon(c, hostIcon).Width(11).Height(11).TextColor(tc.IconMuted)
-				ui.Text(c, hostLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(120).SingleLine()
-			})
-			if hBtn.Hovered() {
-				hBtn.Background(tc.Text.Alpha(0.06))
-			}
-			if hBtn.Clicked() {
-				a.OpenProjectSwitcherModal()
-			}
+				hBtn := ui.Row(c.Key("bot-host")).Height(18).Radius(5).Padding(0, 6).Gap(4).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				hBtn.Tooltip("Switch workspace or SSH host")
+				hBtn.Children(func() {
+					ui.Icon(c, hostIcon).Width(11).Height(11).TextColor(tc.IconMuted)
+					ui.Text(c, hostLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(120).SingleLine()
+				})
+				if hBtn.Hovered() {
+					hBtn.Background(tc.Text.Alpha(0.06))
+				}
+				if hBtn.Clicked() {
+					a.OpenProjectSwitcherModal()
+				}
 
-			// Bottom Terminal drawer toggle
-			termActive := a.isBottomTerminalVisible()
-			tBtn := ui.Row(c.Key("bot-term")).Height(18).Radius(5).Padding(0, 6).Gap(4).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			tBtn.Tooltip("Toggle Bottom Terminal (⌘`)")
-			tBtnFg := tc.IconMuted
-			if termActive {
-				tBtn.Background(tc.Accent.Alpha(0.14))
-				tBtnFg = tc.Accent
-			} else if tBtn.Hovered() {
-				tBtn.Background(tc.Text.Alpha(0.06))
-			}
-			tBtn.Children(func() {
-				ui.Icon(c, icons.TablerTerminal).Width(11).Height(11).TextColor(tBtnFg)
-				ui.Text(c, "Terminal").FontSize(10.5).FontWeight(500).TextColor(tBtnFg).SingleLine()
-			})
-			if tBtn.Clicked() {
-				a.toggleBottomTerminal()
+				// Bottom Terminal drawer toggle
+				termActive := a.isBottomTerminalVisible()
+				tBtn := ui.Row(c.Key("bot-term")).Height(18).Radius(5).Padding(0, 6).Gap(4).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				tBtn.Tooltip("Toggle Bottom Terminal (⌘`)")
+				tBtnFg := tc.IconMuted
+				if termActive {
+					tBtn.Background(tc.Accent.Alpha(0.14))
+					tBtnFg = tc.Accent
+				} else if tBtn.Hovered() {
+					tBtn.Background(tc.Text.Alpha(0.06))
+				}
+				tBtn.Children(func() {
+					ui.Icon(c, icons.TablerTerminal).Width(11).Height(11).TextColor(tBtnFg)
+					ui.Text(c, "Terminal").FontSize(10.5).FontWeight(500).TextColor(tBtnFg).SingleLine()
+				})
+				if tBtn.Clicked() {
+					a.toggleBottomTerminal()
+				}
 			}
 
 			// Mode Selector (Agent / Studio) moved from header for a cleaner top bar
@@ -195,6 +222,9 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 			mBtn := ui.Row(c.Key("bot-mode-dropdown")).Height(18).Radius(5).Padding(0, 6).Gap(4).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+			if a.Mode == ModeStudio {
+				mBtn.Background(tc.Accent.Alpha(0.14)).BorderColor(tc.Accent.Alpha(0.45))
+			}
 			mBtn.Tooltip("Switch Mode (⌘1 Agent / ⌘2 Studio)")
 			mBtn.Children(func() {
 				ui.Icon(c, modeIcon).Width(11).Height(11).TextColor(tc.Accent)
@@ -250,14 +280,28 @@ func (a *AppUI) renderBottomQuotaStrip(c *ui.Context, tc theme.ThemeColors) {
 		}
 	}
 
-	pctColor := func(p float64) ui.Color {
-		if p > 30 {
-			return tc.TextMuted
+	// CR-UI-03: Adaptive color thresholds based on quota usage:
+	// normal <=80% used (blue/accent), >80% used (yellow/warning), >95% used (red/error).
+	pctColor := func(remPct float64) ui.Color {
+		used := 100.0 - remPct
+		if used > 95 {
+			return tc.Error
 		}
-		if p > 15 {
+		if used > 80 {
 			return tc.Warning
 		}
-		return tc.Error
+		return tc.TextMuted
+	}
+
+	barColor := func(remPct float64) ui.Color {
+		used := 100.0 - remPct
+		if used > 95 {
+			return tc.Error
+		}
+		if used > 80 {
+			return tc.Warning
+		}
+		return tc.Accent
 	}
 
 	renderMeter := func(key, label string, m map[string]interface{}) bool {
@@ -273,26 +317,26 @@ func (a *AppUI) renderBottomQuotaStrip(c *ui.Context, tc theme.ThemeColors) {
 		}
 		resetsIn, _ := m["resetsIn"].(string)
 		color := pctColor(pct)
+		fill := barColor(pct)
+		tip := fmt.Sprintf("%s: %.0f%% remaining (%.0f%% used)", label, pct, 100.0-pct)
+		if resetsIn != "" {
+			tip += fmt.Sprintf(" · Reset: %s", resetsIn)
+		}
+		tip += " — Click for full Usage & Quota"
 
-		item := ui.Row(c.Key("qmeter-"+key)).Height(18).Radius(4).Padding(0, 5).Gap(5).
+		item := ui.Row(c.Key("qmeter-"+key)).Height(18).Radius(4).Padding(0, 6).Gap(6).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		item.Tooltip("Click for detailed Usage & Quota")
+		item.Tooltip(tip)
 		item.Children(func() {
-			ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
-			ui.Box(c).Width(34).Height(4).Radius(2).Background(tc.Border).Clip().Children(func() {
-				fill := tc.Accent
-				if pct <= 15 {
-					fill = tc.Error
-				} else if pct <= 30 {
-					fill = tc.Warning
-				}
-				ui.Box(c).WidthPercent(float32(pct)).Height(4).Radius(2).Background(fill)
+			ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+			ui.Box(c).Width(40).Height(5).Radius(2.5).Background(tc.Border).Clip().Children(func() {
+				ui.Box(c).WidthPercent(float32(pct)).Height(5).Radius(2.5).Background(fill)
 			})
 			val := fmt.Sprintf("%.0f%%", pct)
 			if resetsIn != "" && !strings.HasPrefix(resetsIn, "Quota") {
 				val += " " + resetsIn
 			}
-			ui.Text(c, val).FontSize(10).FontWeight(500).TextColor(color).SingleLine()
+			ui.Text(c, val).FontSize(10.5).FontWeight(500).TextColor(color).SingleLine()
 		})
 		if item.Hovered() {
 			item.Background(tc.Text.Alpha(0.06))
@@ -304,61 +348,63 @@ func (a *AppUI) renderBottomQuotaStrip(c *ui.Context, tc theme.ThemeColors) {
 	}
 
 	renderedAny := false
-	if quotaKnown && quotaData != nil {
-		if five, ok := quotaData["fiveHour"].(map[string]interface{}); ok {
-			if renderMeter("5h", "5h", five) {
-				renderedAny = true
-			}
-		}
-		if weekly, ok := quotaData["weekly"].(map[string]interface{}); ok {
-			if renderMeter("7d", "7d", weekly) {
-				renderedAny = true
-			}
-		}
-	}
-
-	// Also show Zhipu / Z.AI Coding Plan quota next to agy when available.
-	if a.Settings != nil {
-		for _, prof := range settings.CopyProfiles(a.Settings.GetProfiles()) {
-			if !quota.IsGLMProvider(prof.ID, prof.Name, prof.BaseURL) || strings.TrimSpace(prof.APIKey) == "" {
-				continue
-			}
-			var qRes *quota.GLMQuotaResult
-			if a.Settings.GLMQuotas != nil {
-				qRes = a.Settings.GLMQuotas[prof.ID]
-			}
-			if qRes == nil || !qRes.UpstreamOK || len(qRes.Limits) == 0 {
-				continue
-			}
-			for idx, lim := range qRes.Limits {
-				if lim.Type != "TOKENS_LIMIT" && lim.Type != "CREDIT_LIMIT" {
-					continue
-				}
-				shortLbl := ""
-				if lim.Unit == 3 {
-					shortLbl = "Z.AI 5h"
-				} else if lim.Unit == 6 {
-					shortLbl = "Z.AI 7d"
-				} else {
-					continue
-				}
-				remPct := 100.0 - lim.Percentage
-				if remPct < 0 {
-					remPct = 0
-				}
-				if remPct > 100 {
-					remPct = 100
-				}
-				m := map[string]interface{}{
-					"remainingPercent": remPct,
-				}
-				if renderMeter(fmt.Sprintf("zai-%s-%d", prof.ID, idx), shortLbl, m) {
+	ui.Row(c.Key("bot-quota-meters")).Gap(12).AlignItems(ui.Center).Children(func() {
+		if quotaKnown && quotaData != nil {
+			if five, ok := quotaData["fiveHour"].(map[string]interface{}); ok {
+				if renderMeter("5h", "5h", five) {
 					renderedAny = true
 				}
 			}
-			break // Keep footer compact: show primary Z.AI / GLM account meters; full list in modal
+			if weekly, ok := quotaData["weekly"].(map[string]interface{}); ok {
+				if renderMeter("7d", "7d", weekly) {
+					renderedAny = true
+				}
+			}
 		}
-	}
+
+		// Also show Zhipu / Z.AI Coding Plan quota next to agy when available.
+		if a.Settings != nil {
+			for _, prof := range settings.CopyProfiles(a.Settings.GetProfiles()) {
+				if !quota.IsGLMProvider(prof.ID, prof.Name, prof.BaseURL) || strings.TrimSpace(prof.APIKey) == "" {
+					continue
+				}
+				var qRes *quota.GLMQuotaResult
+				if a.Settings.GLMQuotas != nil {
+					qRes = a.Settings.GLMQuotas[prof.ID]
+				}
+				if qRes == nil || !qRes.UpstreamOK || len(qRes.Limits) == 0 {
+					continue
+				}
+				for idx, lim := range qRes.Limits {
+					if lim.Type != "TOKENS_LIMIT" && lim.Type != "CREDIT_LIMIT" {
+						continue
+					}
+					shortLbl := ""
+					if lim.Unit == 3 {
+						shortLbl = "Z.AI 5h"
+					} else if lim.Unit == 6 {
+						shortLbl = "Z.AI 7d"
+					} else {
+						continue
+					}
+					remPct := 100.0 - lim.Percentage
+					if remPct < 0 {
+						remPct = 0
+					}
+					if remPct > 100 {
+						remPct = 100
+					}
+					m := map[string]interface{}{
+						"remainingPercent": remPct,
+					}
+					if renderMeter(fmt.Sprintf("zai-%s-%d", prof.ID, idx), shortLbl, m) {
+						renderedAny = true
+					}
+				}
+				break // Keep footer compact: show primary Z.AI / GLM account meters; full list in modal
+			}
+		}
+	})
 
 	if !renderedAny {
 		qBtn := ui.Row(c.Key("bot-quota-open")).Height(18).Radius(4).Padding(0, 5).Gap(4).
