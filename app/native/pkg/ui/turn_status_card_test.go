@@ -51,21 +51,28 @@ func TestTurnStatusCardRenders(t *testing.T) {
 	as.TaskManager = tm
 	as.Unlock()
 
-	// Panel expanded: Changes and Progress sections must lay out.
-	app.ShowTurnStatusCard = true
-	tw := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
-	if _, ok := tw.Find("Progress"); !ok {
-		t.Fatalf("Progress header not found in open status panel")
+	// Pill collapsed: "In progress" and "1/3" render above the input, but the
+	// expanded task rows do not.
+	app.ActiveStatusPill = ""
+	twCollapsed := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
+	if _, ok := twCollapsed.Find("In progress"); !ok {
+		t.Fatalf("In progress pill not found above composer")
 	}
-	if _, ok := tw.Find("Changes"); !ok {
-		t.Fatalf("Changes header not found in open status panel")
+	if _, ok := twCollapsed.Find("1/3"); !ok {
+		t.Fatalf("1/3 count not found in progress pill")
+	}
+	if _, ok := twCollapsed.Find("First task"); ok {
+		t.Fatalf("collapsed progress pill must not render task popover rows")
 	}
 
-	// Collapsed capsule: sections must not render.
-	app.ShowTurnStatusCard = false
-	tw2 := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
-	if _, ok := tw2.Find("Progress"); ok {
-		t.Fatalf("collapsed capsule must not render Progress")
+	// Progress pill expanded: checklist items must lay out in the popover.
+	app.ActiveStatusPill = "progress"
+	twOpen := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
+	if _, ok := twOpen.Find("First task"); !ok {
+		t.Fatalf("First task not found in open progress popover")
+	}
+	if _, ok := twOpen.Find("Running the second task"); !ok {
+		t.Fatalf("in-progress task activeForm not found in open progress popover")
 	}
 }
 

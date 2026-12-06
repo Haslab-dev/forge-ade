@@ -291,6 +291,7 @@ type AppUI struct {
 	// working pill. subagentFirstSeen timestamps each subagent ID the first
 	// time the card sees it, to render "Running for Xm Ys".
 	ShowTurnStatusCard bool
+	ActiveStatusPill   string // "", "progress", "agents" — ZCode-style above-input pill popover
 	ShowBgShellPopover bool
 	subagentFirstSeen  map[string]time.Time
 

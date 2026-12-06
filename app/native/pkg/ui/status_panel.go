@@ -1,12 +1,8 @@
 package ui
 
-// status_panel.go is the ZCode ConversationStatusPanel port: one floating
-// status surface for the chat's top-right corner. Collapsed it is a capsule
-// pill whose line follows a priority chain (Changes → Progress → Agents);
-// expanded it is a 320pt rounded panel with collapsible Changes / Progress /
-// Agents sections. It replaces the old live-changes pill, the task-tracker
-// pill/card, and the turn-status card — those fed the same data through
-// three separate surfaces.
+// status_panel.go renders the ZCode-style centered status pills directly above
+// the chat composer ("In progress X/Y" and "Active N"), each opening a floating
+// popover card above the pill on click.
 
 import (
 	"fmt"
@@ -19,34 +15,12 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
-// statusPanelWidth matches ZCode's w-80 (320px) expanded panel.
-const statusPanelWidth float32 = 320
+const statusPopoverWidth float32 = 340
 
-// renderStatusPanel draws the capsule or the expanded panel depending on
-// a.ShowTurnStatusCard ("panel expanded"). Hidden entirely when there is
-// nothing to show — ZCode hides the panel when the model has no content.
-func (a *AppUI) renderStatusPanel(c *ui.Context, tc theme.ThemeColors, msgs []*agent.ChatMessage) {
-	sessionID := ""
-	if a.Agent != nil {
-		sessionID = a.Agent.SnapshotActiveSessionID()
-	}
-	st := a.collectStatusData(sessionID, msgs)
-	if st.isEmpty() {
-		return
-	}
-	if a.ShowTurnStatusCard {
-		a.renderStatusPanelExpanded(c, tc, sessionID, st)
-	} else {
-		a.renderStatusCapsule(c, tc, st)
-	}
-}
-
-// statusData snapshots everything the panel shows, gathered in one pass.
+// statusData snapshots tasks and running subagents for the above-input pills.
 type statusData struct {
-	add, del, files int
-	hasChanges      bool
-	tasks           []agent.TaskItem
-	runningSubs     []*agentSubRow
+	tasks       []agent.TaskItem
+	runningSubs []*agentSubRow
 }
 
 // agentSubRow is a display row for one running subagent.
@@ -58,17 +32,12 @@ type agentSubRow struct {
 }
 
 func (st *statusData) isEmpty() bool {
-	return !st.hasChanges && len(st.tasks) == 0 && len(st.runningSubs) == 0
+	return len(st.tasks) == 0 && len(st.runningSubs) == 0
 }
 
-// collectStatusData gathers changes (live working tree while running, else
-// the last turn's Changes), the task checklist and running subagents.
-func (a *AppUI) collectStatusData(sessionID string, msgs []*agent.ChatMessage) statusData {
+// collectStatusData gathers the active session's task checklist and running subagents.
+func (a *AppUI) collectStatusData(sessionID string) statusData {
 	var st statusData
-	add, del, files, ok := a.liveChangesStats(msgs)
-	if ok {
-		st.add, st.del, st.files, st.hasChanges = add, del, files, true
-	}
 	st.tasks = a.agentProgressTasks()
 	for _, s := range a.activeSubagents(sessionID) {
 		if s == nil {
@@ -88,266 +57,262 @@ func (a *AppUI) collectStatusData(sessionID string, msgs []*agent.ChatMessage) s
 	return st
 }
 
-// statusSectionOpen returns the per-section collapse state (default open).
-func (a *AppUI) statusSectionOpen(key string) bool {
-	if a.StatusSectionOpen == nil {
-		return true
+// renderComposerStatusPills draws the centered ZCode-style pills ("In progress X/Y"
+// and "Active N") above the composer, along with whichever pill's popover is open.
+func (a *AppUI) renderComposerStatusPills(c *ui.Context, tc theme.ThemeColors, sess *agent.AgentSession) {
+	sessionID := ""
+	if sess != nil {
+		sessionID = sess.ID
+	} else if a.Agent != nil {
+		sessionID = a.Agent.SnapshotActiveSessionID()
 	}
-	return a.StatusSectionOpen[key]
-}
-
-func (a *AppUI) toggleStatusSection(key string) {
-	if a.StatusSectionOpen == nil {
-		a.StatusSectionOpen = make(map[string]bool)
+	st := a.collectStatusData(sessionID)
+	if st.isEmpty() {
+		a.ActiveStatusPill = ""
+		return
 	}
-	a.StatusSectionOpen[key] = !a.statusSectionOpen(key)
-}
+	if a.ActiveStatusPill == "progress" && len(st.tasks) == 0 {
+		a.ActiveStatusPill = ""
+	}
+	if a.ActiveStatusPill == "agents" && len(st.runningSubs) == 0 {
+		a.ActiveStatusPill = ""
+	}
 
-// ── Capsule ──────────────────────────────────────────────────────────────
-
-// renderStatusCapsule draws the collapsed pill. Its single line follows the
-// ZCode priority chain: Git changes → current todo progress → agents.
-func (a *AppUI) renderStatusCapsule(c *ui.Context, tc theme.ThemeColors, st statusData) {
-	pill := ui.Row(c.Key("status-capsule")).Absolute().Top(12).Right(16).Height(30).Radius(999).
-		Padding(0, 12).Gap(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-		Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.18))
-	pill.Children(func() {
-		ui.Text(c, "Status").FontSize(11.5).FontWeight(600).TextColor(tc.Text)
-		ui.Box(c).Size(1, 12).Background(tc.Border.Alpha(0.6))
-		switch {
-		case st.hasChanges:
-			ui.Icon(c, icons.TablerFileDiff).Width(13).Height(13).TextColor(tc.TextMuted)
-			ui.Text(c, fmt.Sprintf("+%d", st.add)).FontSize(11).FontWeight(600).TextColor(tc.DiffAdditionForeground)
-			ui.Text(c, fmt.Sprintf("-%d", st.del)).FontSize(11).FontWeight(600).TextColor(tc.DiffDeletionForeground)
-		case len(st.tasks) > 0:
-			done := countDoneTasks(st.tasks)
-			ui.Icon(c, icons.TablerChecklist).Width(13).Height(13).TextColor(tc.TextMuted)
-			ui.Text(c, fmt.Sprintf("%d/%d", done, len(st.tasks))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
-		case len(st.runningSubs) > 0:
-			faceName := "agents"
-			agentFace(c, tc, faceName, "running")
-			ui.Text(c, fmt.Sprintf("%d running", len(st.runningSubs))).FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
+	leftPad, rightPad := a.composerHorizontalInsets(c, sess)
+	wrap := ui.Box(c.Key("composer-status-pills-wrap")).
+		MaxWidth(a.chatColumnWidth(c)).
+		Padding(0, rightPad, 4, leftPad)
+	wrap.Children(func() {
+		// Floating popover anchored above the pills row.
+		if a.ActiveStatusPill == "progress" && len(st.tasks) > 0 {
+			ui.Row(c.Key("status-popover-anchor")).Absolute().Bottom(38).Left(0).Right(0).Justify(ui.Center).Children(func() {
+				a.renderProgressPillPopover(c, tc, st.tasks)
+			})
+		} else if a.ActiveStatusPill == "agents" && len(st.runningSubs) > 0 {
+			ui.Row(c.Key("status-popover-anchor")).Absolute().Bottom(38).Left(0).Right(0).Justify(ui.Center).Children(func() {
+				a.renderAgentsPillPopover(c, tc, sessionID, st.runningSubs)
+			})
 		}
-		ui.Icon(c, icons.TablerMaximize2).Width(12).Height(12).TextColor(tc.IconMuted.Alpha(0.7))
+
+		// Centered horizontal pill row.
+		ui.Row(c.Key("composer-status-pills")).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
+			if len(st.tasks) > 0 {
+				a.renderProgressPill(c, tc, st.tasks)
+			}
+			if len(st.runningSubs) > 0 {
+				a.renderAgentsPill(c, tc, st.runningSubs)
+			}
+		})
 	})
-	if pill.Hovered() {
+}
+
+func (a *AppUI) renderProgressPill(c *ui.Context, tc theme.ThemeColors, tasks []agent.TaskItem) {
+	done := countDoneTasks(tasks)
+	label := taskProgressLabel(tasks, done)
+	isOpen := a.ActiveStatusPill == "progress"
+
+	bg := tc.SurfaceOverlay
+	border := tc.Border
+	if isOpen {
+		bg = tc.SurfaceRaised
+		border = tc.Accent.Alpha(0.55)
+	}
+
+	pill := ui.Row(c.Key("status-pill-progress")).Height(28).Radius(999).
+		Padding(0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		Background(bg).BorderWidth(1).BorderColor(border).
+		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.16))
+	pill.Children(func() {
+		ui.Icon(c, icons.TablerChecklist).Width(13).Height(13).TextColor(tc.TextMuted)
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tc.Text)
+		ui.Text(c, fmt.Sprintf("%d/%d", done, len(tasks))).FontSize(12).FontWeight(500).TextColor(tc.TextMuted)
+	})
+	if pill.Hovered() && !isOpen {
 		pill.Background(tc.SurfaceRaised)
 	}
-	// Hover swaps the trailing glyph to the expand affordance — ZCode's
-	// hover-to-Maximize2 behavior. Layout is stable because the icon slot
-	// is fixed size.
 	if pill.Clicked() {
-		a.ShowTurnStatusCard = true
+		if isOpen {
+			a.ActiveStatusPill = ""
+		} else {
+			a.ActiveStatusPill = "progress"
+		}
 		a.invalidateUI()
 	}
 }
 
-// ── Expanded panel ───────────────────────────────────────────────────────
+func (a *AppUI) renderAgentsPill(c *ui.Context, tc theme.ThemeColors, subs []*agentSubRow) {
+	isOpen := a.ActiveStatusPill == "agents"
 
-func (a *AppUI) renderStatusPanelExpanded(c *ui.Context, tc theme.ThemeColors, sessionID string, st statusData) {
-	panel := ui.Column(c.Key("status-panel")).Absolute().Top(12).Right(16).
-		Width(statusPanelWidth).MaxHeight(520).Radius(16).
+	bg := tc.SurfaceOverlay
+	border := tc.Border
+	if isOpen {
+		bg = tc.SurfaceRaised
+		border = tc.Accent.Alpha(0.55)
+	}
+
+	pill := ui.Row(c.Key("status-pill-agents")).Height(28).Radius(999).
+		Padding(0, 11, 0, 8).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		Background(bg).BorderWidth(1).BorderColor(border).
+		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.16))
+	pill.Children(func() {
+		// Overlapping blue agent face circles (up to 3), matching ZCode's Active pill.
+		n := len(subs)
+		if n > 3 {
+			n = 3
+		}
+		const faceSz float32 = 18
+		const step float32 = 11
+		stackW := faceSz + step*float32(n-1)
+		ui.Box(c.Key("status-pill-agents-faces")).Size(stackW, faceSz).Children(func() {
+			for i := 0; i < n; i++ {
+				idx := i
+				ui.Box(c.Key(fmt.Sprintf("pill-face-%d", idx))).Absolute().
+					Left(float32(idx) * step).Top(0).Children(func() {
+					renderStatusPillFaceCircle(c, tc, faceSz, bg)
+				})
+			}
+		})
+		ui.Text(c, "Active").FontSize(12).FontWeight(500).TextColor(tc.Text)
+		ui.Text(c, fmt.Sprintf("%d", len(subs))).FontSize(12).FontWeight(500).TextColor(tc.TextMuted)
+	})
+	if pill.Hovered() && !isOpen {
+		pill.Background(tc.SurfaceRaised)
+	}
+	if pill.Clicked() {
+		if isOpen {
+			a.ActiveStatusPill = ""
+		} else {
+			a.ActiveStatusPill = "agents"
+		}
+		a.invalidateUI()
+	}
+}
+
+// renderStatusPillFaceCircle draws a compact blue circular agent face with two
+// white eye dots, matching ZCode's Active agent avatar style.
+func renderStatusPillFaceCircle(c *ui.Context, tc theme.ThemeColors, size float32, ringColor ui.Color) {
+	eyeW := maxF(2, size*0.13)
+	eyeH := maxF(3, size*0.20)
+	eyeGap := maxF(2, size*0.14)
+	ui.Row(c).Size(size, size).Radius(size / 2).
+		Background(tc.Accent).BorderWidth(1.5).BorderColor(ringColor).
+		AlignItems(ui.Center).Justify(ui.Center).Gap(eyeGap).Children(func() {
+		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(ui.RGBA(1, 1, 1, 0.92))
+		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(ui.RGBA(1, 1, 1, 0.92))
+	})
+}
+
+func (a *AppUI) renderProgressPillPopover(c *ui.Context, tc theme.ThemeColors, tasks []agent.TaskItem) {
+	card := ui.Column(c.Key("status-popover-progress")).
+		Width(statusPopoverWidth).MaxHeight(380).Radius(14).
 		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-		Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.5)).Clip()
-	panel.Children(func() {
-		// Header: title + collapse-to-capsule button.
-		header := ui.Row(c).Height(40).Padding(0, 14).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5))
-		header.Children(func() {
-			ui.Text(c, "Status").FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1)
-			closeBtn := ui.Row(c.Key("status-panel-collapse")).Size(22, 22).Radius(6).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-			closeBtn.Children(func() {
-				ui.Icon(c, icons.TablerMinimize).Width(13).Height(13).TextColor(tc.TextMuted)
-			})
-			if closeBtn.Hovered() {
-				closeBtn.Background(tc.ToolbarControlHover)
-			}
-			if closeBtn.Clicked() {
-				a.ShowTurnStatusCard = false
-				a.invalidateUI()
-			}
-		})
-
-		ui.Scroll(c).MaxHeight(480).Children(func() {
-			body := ui.Column(c).Padding(6, 6, 10, 6).Gap(2)
-			body.Children(func() {
-				if st.hasChanges {
-					a.statusChangesSection(c, tc, st)
-				}
-				if len(st.tasks) > 0 {
-					a.statusProgressSection(c, tc, st.tasks)
-				}
-				if len(st.runningSubs) > 0 {
-					a.statusAgentsSection(c, tc, sessionID, st)
+		Shadow(0, 16, 44, -12, ui.RGBA(0, 0, 0, 0.52)).Clip()
+	card.Children(func() {
+		ui.Scroll(c.Key("status-popover-progress-scroll")).MaxHeight(360).Children(func() {
+			ui.Column(c).Padding(10, 14).Gap(6).Children(func() {
+				for i, t := range tasks {
+					task := t
+					row := ui.Row(c.Key(fmt.Sprintf("pill-task-%s-%d", task.ID, i))).
+						Padding(4, 2).Gap(10).AlignItems(ui.Start)
+					row.Children(func() {
+						ui.Box(c).Padding(2, 0, 0, 0).Children(func() {
+							switch task.Status {
+							case agent.TaskCompleted:
+								ui.Icon(c, icons.TablerCircleCheck).Width(15).Height(15).TextColor(tc.Success)
+							case agent.TaskInProgress:
+								ui.Icon(c, icons.TablerArrowRight).Width(15).Height(15).TextColor(tc.Text)
+							default:
+								ui.Icon(c, icons.TablerCircle).Width(15).Height(15).TextColor(tc.TextMuted.Alpha(0.65))
+							}
+						})
+						label := task.Title
+						if task.Status == agent.TaskInProgress && task.ActiveForm != "" {
+							label = task.ActiveForm
+						}
+						txt := ui.Text(c, label).FontSize(12.5).Grow(1)
+						switch task.Status {
+						case agent.TaskCompleted:
+							txt.TextColor(tc.TextMuted.Alpha(0.75))
+						case agent.TaskInProgress:
+							txt.TextColor(tc.Text)
+						default:
+							txt.TextColor(tc.Text.Alpha(0.88))
+						}
+					})
 				}
 			})
 		})
 	})
 }
 
-// statusSectionHeader draws one collapsible section header row.
-func (a *AppUI) statusSectionHeader(c *ui.Context, tc theme.ThemeColors, key, title string, trailing func()) {
-	head := ui.Row(c.Key("status-sec-"+key)).Height(30).Radius(8).Padding(0, 8).Gap(7).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	head.Children(func() {
-		chev := icons.TablerChevronRight
-		if a.statusSectionOpen(key) {
-			chev = icons.TablerChevronDown
-		}
-		ui.Icon(c, chev).Width(12).Height(12).TextColor(tc.IconMuted)
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text)
-		ui.Box(c).Grow(1)
-		if trailing != nil {
-			trailing()
-		}
-	})
-	if head.Hovered() {
-		head.Background(tc.Text.Alpha(0.04))
-	}
-	if head.Clicked() {
-		a.toggleStatusSection(key)
-	}
-}
-
-// statusChangesSection: the "Diff" entry — diffstat row that opens the
-// right drawer's Changes view.
-func (a *AppUI) statusChangesSection(c *ui.Context, tc theme.ThemeColors, st statusData) {
-	a.statusSectionHeader(c, tc, "changes", "Changes", func() {
-		ui.Text(c, fmt.Sprintf("%d file%s", st.files, pluralS(st.files))).FontSize(11).TextColor(tc.TextMuted)
-		ui.Text(c, fmt.Sprintf("+%d", st.add)).FontSize(11).FontWeight(600).TextColor(tc.DiffAdditionForeground)
-		ui.Text(c, fmt.Sprintf("-%d", st.del)).FontSize(11).FontWeight(600).TextColor(tc.DiffDeletionForeground)
-	})
-	if !a.statusSectionOpen("changes") {
-		return
-	}
-	row := ui.Row(c.Key("status-changes-row")).Height(30).Radius(8).Padding(0, 8).Gap(8).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	row.Children(func() {
-		ui.Icon(c, icons.TablerFileDiff).Width(14).Height(14).TextColor(tc.TextMuted)
-		ui.Text(c, "Working tree changes").FontSize(12).TextColor(tc.Text).Grow(1).SingleLine()
-		ui.Icon(c, icons.TablerChevronRight).Width(12).Height(12).TextColor(tc.IconMuted.Alpha(0.6))
-	})
-	if row.Hovered() {
-		row.Background(tc.Text.Alpha(0.04))
-	}
-	if row.Clicked() {
-		if a.Git != nil {
-			a.Git.RefreshAsync()
-		}
-		a.RightDrawerTab = RightTabChanges
-		a.ShowRightDrawer = true
-		a.invalidateUI()
-	}
-}
-
-// statusProgressSection: the task-todo checklist, ZCode PlanStatusSection
-// style — check / arrow / circle glyphs, completed = struck-through muted.
-func (a *AppUI) statusProgressSection(c *ui.Context, tc theme.ThemeColors, tasks []agent.TaskItem) {
-	done := countDoneTasks(tasks)
-	a.statusSectionHeader(c, tc, "progress", "Progress", func() {
-		color := tc.TextMuted
-		if done == len(tasks) && len(tasks) > 0 {
-			color = tc.Success
-		}
-		ui.Text(c, fmt.Sprintf("%d/%d", done, len(tasks))).FontSize(11).FontWeight(600).TextColor(color)
-	})
-	if !a.statusSectionOpen("progress") {
-		return
-	}
-	for i, t := range tasks {
-		task := t
-		row := ui.Row(c.Key(fmt.Sprintf("status-task-%s-%d", task.ID, i))).Padding(5, 8).Gap(8).
-			AlignItems(ui.Start)
-		row.Children(func() {
-			switch task.Status {
-			case agent.TaskCompleted:
-				ui.Box(c).Size(15, 15).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-					Background(tc.Success.Alpha(0.15)).Children(func() {
-					ui.Icon(c, icons.TablerCheck).Width(10).Height(10).TextColor(tc.Success)
-				})
-			case agent.TaskInProgress:
-				ui.Icon(c, icons.TablerArrowRight).Width(15).Height(15).TextColor(tc.Accent)
-			default:
-				ui.Box(c).Size(14, 14).Radius(7).BorderWidth(1.5).BorderColor(tc.TextMuted.Alpha(0.5))
-			}
-			label := task.Title
-			if task.Status == agent.TaskInProgress && task.ActiveForm != "" {
-				label = task.ActiveForm
-			}
-			txt := ui.Text(c, label).FontSize(12).Grow(1)
-			switch task.Status {
-			case agent.TaskCompleted:
-				txt.TextColor(tc.TextMuted)
-			case agent.TaskInProgress:
-				txt.TextColor(tc.Text)
-			default:
-				txt.TextColor(tc.TextMuted.Alpha(0.85))
-			}
-		})
-	}
-}
-
-// statusAgentsSection: running subagent rows with face tiles, elapsed and
-// Stop; row click opens the child in the right drawer.
-func (a *AppUI) statusAgentsSection(c *ui.Context, tc theme.ThemeColors, sessionID string, st statusData) {
-	longest := time.Duration(0)
-	for _, s := range st.runningSubs {
-		if s.elapsed > longest {
-			longest = s.elapsed
-		}
-	}
-	a.statusSectionHeader(c, tc, "agents", "Agents", func() {
-		if longest > 0 {
-			ui.Text(c, formatWorkDuration(longest)).FontSize(11).TextColor(tc.TextMuted)
-		}
-		ui.Text(c, fmt.Sprintf("%d running", len(st.runningSubs))).FontSize(11).FontWeight(500).TextColor(tc.Accent)
-	})
-	if !a.statusSectionOpen("agents") {
-		return
-	}
-	for _, sub := range st.runningSubs {
-		s := sub
-		row := ui.Column(c.Key("status-agent-"+s.id)).Padding(5, 8).Gap(2)
-		row.Children(func() {
-			line := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth()
-			line.Children(func() {
-				ui.Box(c).Size(20, 20).Children(func() {
-					agentFace(c, tc, s.name, "running")
-				})
-				ui.Text(c, s.name).FontSize(12).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
-				stopBtn := ui.Row(c.Key("status-agent-stop-"+s.id)).Height(22).Radius(6).Padding(0, 8).Gap(4).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Surface)
-				stopBtn.Children(func() {
-					ui.Box(c).Size(8, 8).Radius(2).Background(tc.Error)
-					ui.Text(c, "Stop").FontSize(10).FontWeight(600).TextColor(tc.Error)
-				})
-				if stopBtn.Hovered() {
-					stopBtn.Background(tc.Error.Alpha(0.12))
-				}
-				if stopBtn.Clicked() {
-					a.Agent.StopSubagent(sessionID, s.id)
-					a.queueToast(ui.Toast{Title: "Subagent Stopped", Description: s.name, Type: "info"})
-					a.invalidateUI()
+func (a *AppUI) renderAgentsPillPopover(c *ui.Context, tc theme.ThemeColors, sessionID string, subs []*agentSubRow) {
+	card := ui.Column(c.Key("status-popover-agents")).
+		Width(statusPopoverWidth).MaxHeight(380).Radius(14).
+		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+		Shadow(0, 16, 44, -12, ui.RGBA(0, 0, 0, 0.52)).Clip()
+	card.Children(func() {
+		ui.Scroll(c.Key("status-popover-agents-scroll")).MaxHeight(360).Children(func() {
+			ui.Column(c).Padding(8, 10).Gap(4).Children(func() {
+				for _, sub := range subs {
+					s := sub
+					row := ui.Column(c.Key("pill-agent-"+s.id)).
+						Padding(8, 10).Radius(10).Gap(4).Cursor(ui.CursorPointer)
+					row.Children(func() {
+						top := ui.Row(c).Gap(10).AlignItems(ui.Start).FillWidth()
+						top.Children(func() {
+							ui.Box(c).Padding(1, 0, 0, 0).Children(func() {
+								renderStatusPillFaceCircle(c, tc, 20, tc.SurfaceOverlay)
+							})
+							ui.Text(c, s.name).FontSize(12.5).FontWeight(500).TextColor(tc.Text).Grow(1)
+						})
+						bottom := ui.Row(c).Padding(0, 0, 0, 30).Gap(8).AlignItems(ui.Center).FillWidth()
+						bottom.Children(func() {
+							ui.Text(c, fmt.Sprintf("Running for %s", formatWorkDuration(s.elapsed))).
+								FontSize(11.5).TextColor(tc.TextMuted).Grow(1).SingleLine()
+							stopBtn := ui.Row(c.Key("pill-agent-stop-"+s.id)).Height(22).Radius(6).Padding(0, 7).Gap(4).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							stopBtn.Children(func() {
+								ui.Icon(c, icons.TablerCircleDot).Width(12).Height(12).TextColor(tc.TextMuted)
+								ui.Text(c, "Stop").FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted)
+							})
+							if stopBtn.Hovered() {
+								stopBtn.Background(tc.Error.Alpha(0.14))
+							}
+							if stopBtn.Clicked() {
+								if a.Agent != nil {
+									a.Agent.StopSubagent(sessionID, s.id)
+								}
+								a.queueToast(ui.Toast{Title: "Subagent Stopped", Description: s.name, Type: "info"})
+								a.invalidateUI()
+							}
+						})
+					})
+					if row.Hovered() {
+						row.Background(tc.Text.Alpha(0.04))
+					}
+					if row.Clicked() {
+						a.ActiveStatusPill = ""
+						a.RightDrawerTab = RightTabSubagent
+						a.ShowRightDrawer = true
+						a.SelectedSubagentID = s.id
+						a.invalidateUI()
+					}
 				}
 			})
-			second := ui.Row(c).Padding(0, 0, 0, 28).Gap(6).AlignItems(ui.Center)
-			second.Children(func() {
-				if s.role != "" {
-					ui.Text(c, s.role).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
-				}
-				ui.Text(c, fmt.Sprintf("for %s", formatWorkDuration(s.elapsed))).FontSize(10.5).TextColor(tc.TextMuted)
-			})
 		})
-		// Whole-row open behavior, minus the Stop button's own clicks.
-		if row.Clicked() {
-			a.RightDrawerTab = RightTabSubagent
-			a.ShowRightDrawer = true
-			a.SelectedSubagentID = s.id
-			a.invalidateUI()
+	})
+}
+
+func taskProgressLabel(tasks []agent.TaskItem, done int) string {
+	if len(tasks) > 0 && done == len(tasks) {
+		return "Completed"
+	}
+	for _, t := range tasks {
+		if t.Status == agent.TaskInProgress {
+			return "In progress"
 		}
 	}
+	return "Pending"
 }
 
 // countDoneTasks counts checklist items in the completed state.

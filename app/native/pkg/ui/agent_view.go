@@ -1183,6 +1183,9 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 				}).Grow(1).FillHeight().Padding(16, 0, 16, 0).Gap(14).Justify(ui.End).Clip()
 			})
 
+			// ZCode-style centered status pills above the input (Progress / Active agents)
+			a.renderComposerStatusPills(c, tc, as.ActiveSession())
+
 			// Mid-turn Steering Queue Tray
 			if len(as.SteerQueueSnapshot()) > 0 {
 				a.renderSteerQueueTray(c)
@@ -1210,11 +1213,6 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 			})
 		}
 
-		// Hide floating status capsule during Split Pane so it never overlaps
-		// narrow split transcripts (diff stats remain visible in the bottom bar).
-		if a.AgentSplitSessionID == "" {
-			a.renderStatusPanel(c, tc, msgs)
-		}
 	})
 }
 
