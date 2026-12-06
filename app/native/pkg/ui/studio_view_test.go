@@ -901,6 +901,15 @@ func TestStudioModeIsolatesWorkspaceAndSessions(t *testing.T) {
 	if app.Agent.ActiveSessionID != codeSess.ID {
 		t.Fatalf("expected Agent session %q restored, got %q", codeSess.ID, app.Agent.ActiveSessionID)
 	}
+	if got := resolveProjectName(studioDir); got != "Studio" {
+		t.Fatalf("resolveProjectName(%q) = %q, want Studio", studioDir, got)
+	}
+	app.setMode(ModeStudio)
+	app.handleNewStudioTask()
+	created := app.Agent.CreateSessionWithInitialPrompt("hello studio", "agent-internal")
+	if created == nil || !sameWorkspacePath(created.WorkspacePath, studioDir) {
+		t.Fatalf("expected new Studio session workspace %q, got %+v", studioDir, created)
+	}
 }
 
 func TestCRUI01AndUX01ProjectInitialsAndStudioStatusBar(t *testing.T) {

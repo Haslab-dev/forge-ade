@@ -1925,6 +1925,9 @@ func resolveProjectName(folderPath string) string {
 	if norm == "" {
 		return "General"
 	}
+	if studioDir := studioForgeRoot(); studioDir != "" && sameWorkspacePath(norm, studioDir) {
+		return "Studio"
+	}
 	norm = internalgit.ResolveMainRepoPath(norm)
 	base := filepath.Base(filepath.Clean(norm))
 	if base == "." || base == "/" || base == "" {

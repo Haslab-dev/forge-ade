@@ -3655,9 +3655,18 @@ func (a *AppUI) setMode(mode int) {
 			a.switchWorkspaceForMode(a.AgentWorkspacePath, true, prevMode)
 		}
 		if a.Agent != nil {
-			if a.AgentActiveSessionID != "" && a.Agent.FindSession(a.AgentActiveSessionID) != nil {
-				a.Agent.SelectSession(a.AgentActiveSessionID)
-			} else if studioDir := studioForgeRoot(); studioDir != "" {
+			if a.AgentWorkspacePath != "" {
+				a.Agent.SetWorkspacePath(a.AgentWorkspacePath)
+			}
+			studioDir := studioForgeRoot()
+			if a.AgentActiveSessionID != "" {
+				if agSess := a.Agent.FindSession(a.AgentActiveSessionID); agSess != nil && (studioDir == "" || !sameWorkspacePath(agSess.WorkspacePath, studioDir)) {
+					a.Agent.SelectSession(a.AgentActiveSessionID)
+				} else {
+					a.AgentActiveSessionID = ""
+				}
+			}
+			if a.AgentActiveSessionID == "" && studioDir != "" {
 				if cur := a.Agent.ActiveSession(); cur != nil && sameWorkspacePath(cur.WorkspacePath, studioDir) {
 					a.Agent.ClearActiveSession()
 				}
@@ -3676,9 +3685,19 @@ func (a *AppUI) setMode(mode int) {
 			a.switchWorkspaceForMode(a.StudioWorkspacePath, true, prevMode)
 		}
 		if a.Agent != nil {
-			if a.StudioActiveSessionID != "" && a.Agent.FindSession(a.StudioActiveSessionID) != nil {
-				a.Agent.SelectSession(a.StudioActiveSessionID)
-			} else {
+			if a.StudioWorkspacePath != "" {
+				a.Agent.SetWorkspacePath(a.StudioWorkspacePath)
+			}
+			selected := false
+			if a.StudioActiveSessionID != "" {
+				if stSess := a.Agent.FindSession(a.StudioActiveSessionID); stSess != nil && (studioDir == "" || sameWorkspacePath(stSess.WorkspacePath, studioDir)) {
+					a.Agent.SelectSession(a.StudioActiveSessionID)
+					selected = true
+				} else {
+					a.StudioActiveSessionID = ""
+				}
+			}
+			if !selected {
 				// Pick most recent session belonging to Studio (~/.forge-ade), or start fresh.
 				var studioSess *agent.AgentSession
 				for _, s := range a.Agent.AllSessions() {
@@ -3832,6 +3851,9 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 		a.StudioWorkspacePath = rawDir
 		if a.Studio != nil {
 			a.Studio.SetWorkspace(rawDir)
+		}
+		if a.Agent != nil {
+			a.Agent.SetWorkspacePath(rawDir)
 		}
 	} else {
 		a.AgentWorkspacePath = rawDir
