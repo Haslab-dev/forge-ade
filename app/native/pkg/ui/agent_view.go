@@ -2738,7 +2738,11 @@ func (a *AppUI) openTranscriptFileInSidePaneOpts(path string, diff bool) {
 		}
 		r, err := filepath.Rel(root, clean)
 		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-			return // absolute path outside the workspace
+			// Allow absolute paths for viewable media/documents (e.g., Desktop/temp screenshots).
+			if isImageOrSVG(clean) || strings.HasSuffix(strings.ToLower(clean), ".pdf") {
+				a.openSidePreviewFile(nil, clean)
+			}
+			return
 		}
 		clean = r
 	} else if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
@@ -2776,36 +2780,37 @@ func (a *AppUI) renderToolReadBlock(c *ui.Context, tc theme.ThemeColors, path, o
 				ui.Text(c, fileName).FontSize(13).FontWeight(600).TextColor(tc.Text).SingleLine()
 				ui.Text(c, subLabel).FontSize(11).TextColor(tc.TextMuted).SingleLine()
 			})
+			isImg := isImageOrSVG(path)
 			openPill := ui.Row(c.Key("read-open-"+path)).Height(26).Radius(6).Padding(0, 10).Gap(5).
 				AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 			openPill.Children(func() {
 				ui.Text(c, "Open").FontSize(12).FontWeight(500).TextColor(tc.Text)
-				ui.Icon(c, icons.TablerChevronDown).Width(11).Height(11).TextColor(tc.IconMuted)
 			})
 			if openPill.Hovered() {
 				openPill.Background(tc.Text.Alpha(0.06))
 			}
-			openPill.Menu(func(m *ui.Menu) {
-				if m.Item("Open in Side Viewer").Chosen() && a.Workspace != nil {
-					rel, err := filepath.Rel(a.Workspace.RootDir, path)
-					if err != nil || strings.HasPrefix(rel, "..") {
-						rel = path
-					}
-					a.openSideFile(rel)
+			if openPill.Clicked() {
+				a.openTranscriptFileInSidePane(path)
+			}
+			if !isImg && output != "" {
+				copyPill := ui.Row(c.Key("read-copy-"+path)).Size(26, 26).Radius(6).
+					AlignItems(ui.Center).Justify(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).
+					Tooltip("Copy Contents")
+				copyPill.Children(func() {
+					ui.Icon(c, icons.TablerCopy).Width(12).Height(12).TextColor(tc.IconMuted)
+				})
+				if copyPill.Hovered() {
+					copyPill.Background(tc.Text.Alpha(0.06))
 				}
-				if m.Item("Open in Editor").Chosen() {
-					a.openFileInEditor(path)
-				}
-				m.Separator()
-				if m.Item("Copy Contents").Chosen() {
+				if copyPill.Clicked() {
 					mygo.Clipboard.WriteText(output)
 					c.AddToast(ui.Toast{Title: "Copied", Description: fileName, Type: "success"})
 				}
-			})
+			}
 		})
 
-		// Internal MyGo Editor component (Read-only, syntax highlighted)
-		if a.Editor != nil && output != "" {
+		// Internal MyGo Editor component (Read-only, syntax highlighted) — skip binary image bytes.
+		if a.Editor != nil && output != "" && !isImageOrSVG(path) {
 			edState := a.Editor.GetOrCreateReadOnlyEditor("read-"+path, path, output, a.ThemeMgr)
 			if edState != nil {
 				ui.Box(c).Padding(4, 6).Children(func() {
