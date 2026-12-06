@@ -2162,6 +2162,7 @@ func (a *AppUI) renderSideFilePane(c *ui.Context) {
 			thisPath := p
 			active := a.ActiveSideFile == thisPath
 			tab := ui.Row(c.Key("sidefile-"+thisPath)).Height(24).Radius(6).Padding(0, 8).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			closedSideThis := false
 			tab.Children(func() {
 				icons.RenderFileIcon(c, thisPath, 13, tc.IconMuted)
 				txt := ui.Text(c, filepath.Base(thisPath)).FontSize(11).SingleLine()
@@ -2207,6 +2208,7 @@ func (a *AppUI) renderSideFilePane(c *ui.Context) {
 					closeBtn.Background(tc.Text.Alpha(0.08))
 				}
 				if closeBtn.Clicked() {
+					closedSideThis = true
 					a.closeSideFile(thisPath)
 				}
 			})
@@ -2215,7 +2217,7 @@ func (a *AppUI) renderSideFilePane(c *ui.Context) {
 			} else if tab.Hovered() {
 				tab.Background(tc.Text.Alpha(0.05))
 			}
-			if tab.Clicked() {
+			if !closedSideThis && tab.Clicked() {
 				a.ActiveSideFile = thisPath
 			}
 		}

@@ -221,13 +221,13 @@ func (ws *WorkspaceState) Refresh() {
 			}
 			name := e.Name()
 			if e.IsDir() {
-				if IgnoredDirectoryNames[name] || (strings.HasPrefix(name, ".") && name != ".") {
+				if IgnoredDirectoryNames[name] || name == ".git" {
 					continue
 				}
 				queue = append(queue, dirEntry{path: filepath.Join(cur.path, name), depth: cur.depth + 1})
 				continue
 			}
-			if strings.HasPrefix(name, ".") || binarySuffix(name) {
+			if name == ".DS_Store" || binarySuffix(name) {
 				continue
 			}
 			rel, err := filepath.Rel(root, filepath.Join(cur.path, name))
@@ -257,7 +257,11 @@ func (ws *WorkspaceState) Refresh() {
 	ws.mu.Lock()
 	if ws.RootDir == root {
 		ws.Files = files
-		ws.loadedDirs = map[string]bool{"": true}
+		if ws.loadedDirs == nil {
+			ws.loadedDirs = map[string]bool{"": true}
+		} else {
+			ws.loadedDirs[""] = true
+		}
 		ws.Version++
 		if ws.SelectedPath == "" && len(files) > 0 {
 			ws.SelectedPath = files[0].RelativePath
@@ -266,13 +270,27 @@ func (ws *WorkspaceState) Refresh() {
 	ws.mu.Unlock()
 }
 
-// binarySuffix reports whether a filename looks like a binary asset the
-// explorer should skip.
+// SnapshotFiles returns a thread-safe copy of the indexed workspace files.
+func (ws *WorkspaceState) SnapshotFiles() []WorkspaceFile {
+	if ws == nil {
+		return nil
+	}
+	ws.mu.RLock()
+	defer ws.mu.RUnlock()
+	out := make([]WorkspaceFile, len(ws.Files))
+	copy(out, ws.Files)
+	return out
+}
+
+// binarySuffix reports whether a filename looks like a non-viewable binary
+// asset the explorer should skip. Images, PDFs, and videos are kept because
+// forge-ade provides built-in viewers for them.
 func binarySuffix(name string) bool {
-	for _, suf := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
+	lower := strings.ToLower(name)
+	for _, suf := range []string{
 		".exe", ".so", ".dylib", ".dll", ".bin", ".tar.gz", ".zip", ".icns",
-		".woff", ".woff2", ".ttf", ".otf", ".mp4", ".mov", ".mp3", ".pdf"} {
-		if strings.HasSuffix(name, suf) {
+		".woff", ".woff2", ".ttf", ".otf", ".mp3"} {
+		if strings.HasSuffix(lower, suf) {
 			return true
 		}
 	}

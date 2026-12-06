@@ -2032,7 +2032,7 @@ func buildFileTree(files []workspace.WorkspaceFile, rootDir string) []*FileTreeN
 			curNode = &FileTreeNode{
 				Name:         parts[0],
 				RelativePath: currentRel,
-				FullPath:     filepath.Join(rootDir, currentRel),
+				FullPath:     joinWorkspaceFullPath(rootDir, currentRel),
 				IsDir:        true,
 				Children:     make([]*FileTreeNode, 0),
 			}
@@ -2054,7 +2054,7 @@ func buildFileTree(files []workspace.WorkspaceFile, rootDir string) []*FileTreeN
 				nextNode = &FileTreeNode{
 					Name:         part,
 					RelativePath: currentRel,
-					FullPath:     filepath.Join(rootDir, currentRel),
+					FullPath:     joinWorkspaceFullPath(rootDir, currentRel),
 					IsDir:        true,
 					Children:     make([]*FileTreeNode, 0),
 				}
@@ -2105,8 +2105,19 @@ func buildFileTree(files []workspace.WorkspaceFile, rootDir string) []*FileTreeN
 	return rootNodes
 }
 
+func joinWorkspaceFullPath(rootDir, rel string) string {
+	if strings.HasPrefix(rootDir, "ssh://") {
+		r := strings.TrimLeft(filepath.ToSlash(rel), "/")
+		if r == "" {
+			return strings.TrimRight(rootDir, "/")
+		}
+		return strings.TrimRight(rootDir, "/") + "/" + r
+	}
+	return filepath.Join(rootDir, rel)
+}
+
 func (a *AppUI) isFolderExpanded(relPath string, depth int) bool {
-	if a.Workspace.FilterQuery != "" {
+	if ws := a.activeExplorerWorkspace(); ws != nil && ws.FilterQuery != "" {
 		return true // Auto-expand all matching folders during search
 	}
 	if expanded, exists := a.ExpandedFileTreeFolders[relPath]; exists {

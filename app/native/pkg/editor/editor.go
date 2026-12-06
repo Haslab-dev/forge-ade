@@ -391,31 +391,26 @@ func (em *EditorManager) ApplyDiffTheme(d *mygoeditor.DiffState) {
 	}
 }
 
+func (em *EditorManager) addTabPathLocked(fullPath string) {
+	if !em.containsPath(fullPath) {
+		em.OpenTabPaths = append(em.OpenTabPaths, fullPath)
+	}
+}
+
 // OpenFile loads a file into an editor buffer if not already open, or activates it.
 func (em *EditorManager) OpenFile(fullPath, relPath string) (*OpenDocument, error) {
 	em.mu.Lock()
 	defer em.mu.Unlock()
 
-	found := false
-	for _, p := range em.OpenTabPaths {
-		if p == fullPath {
-			found = true
-			break
-		}
-	}
-	if !found {
-		em.OpenTabPaths = append(em.OpenTabPaths, fullPath)
-	}
-
-	em.ActivePath = fullPath
-	if len(em.Panes) > 1 {
-		if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
-			em.ActivePane = 0
-		}
-		em.Panes[em.ActivePane] = fullPath
-	}
-
 	if doc, exists := em.docs[fullPath]; exists {
+		em.addTabPathLocked(fullPath)
+		em.ActivePath = fullPath
+		if len(em.Panes) > 1 {
+			if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
+				em.ActivePane = 0
+			}
+			em.Panes[em.ActivePane] = fullPath
+		}
 		em.applyReadOnlyLocked(doc)
 		return doc, nil
 	}
@@ -439,6 +434,15 @@ func (em *EditorManager) OpenFile(fullPath, relPath string) (*OpenDocument, erro
 	if err != nil {
 		em.StatusMsg = fmt.Sprintf("Error reading %s: %v", relPath, err)
 		return nil, err
+	}
+
+	em.addTabPathLocked(fullPath)
+	em.ActivePath = fullPath
+	if len(em.Panes) > 1 {
+		if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
+			em.ActivePane = 0
+		}
+		em.Panes[em.ActivePane] = fullPath
 	}
 
 	// Preserve the file's own conventions: a leading UTF-8 BOM and the
@@ -1198,9 +1202,16 @@ func (em *EditorManager) CloseAll() {
 		em.PaneWeights = nil
 		em.IsSplit = false
 		em.ActivePane = 0
+	} else {
+		em.prunePanesLocked()
 	}
+	lsp := em.LSP
+	wsDir := em.WorkspaceDir
 	em.mu.Unlock()
 	for _, p := range removed {
+		if lsp != nil && !strings.HasPrefix(p, "terminal://") {
+			lsp.DidClose(wsDir, p)
+		}
 		em.fireTabClosed(p)
 	}
 }
@@ -1238,9 +1249,16 @@ func (em *EditorManager) CloseAllForWorkspace(rootDir string) {
 		em.PaneWeights = nil
 		em.IsSplit = false
 		em.ActivePane = 0
+	} else {
+		em.prunePanesLocked()
 	}
+	lsp := em.LSP
+	wsDir := em.WorkspaceDir
 	em.mu.Unlock()
 	for _, p := range removed {
+		if lsp != nil && !strings.HasPrefix(p, "terminal://") {
+			lsp.DidClose(wsDir, p)
+		}
 		em.fireTabClosed(p)
 	}
 }
@@ -1290,8 +1308,14 @@ func (em *EditorManager) CloseOthers(keepPath string) {
 	if !em.containsPath(em.ActivePath) {
 		em.ActivePath = keepPath
 	}
+	em.prunePanesLocked()
+	lsp := em.LSP
+	wsDir := em.WorkspaceDir
 	em.mu.Unlock()
 	for _, p := range removed {
+		if lsp != nil && !strings.HasPrefix(p, "terminal://") {
+			lsp.DidClose(wsDir, p)
+		}
 		em.fireTabClosed(p)
 	}
 }
@@ -1328,9 +1352,47 @@ func (em *EditorManager) CloseToRight(basePath string) {
 	if !em.containsPath(em.ActivePath) {
 		em.ActivePath = basePath
 	}
+	em.prunePanesLocked()
+	lsp := em.LSP
+	wsDir := em.WorkspaceDir
 	em.mu.Unlock()
 	for _, p := range removed {
+		if lsp != nil && !strings.HasPrefix(p, "terminal://") {
+			lsp.DidClose(wsDir, p)
+		}
 		em.fireTabClosed(p)
+	}
+}
+
+func (em *EditorManager) prunePanesLocked() {
+	if len(em.Panes) <= 1 {
+		return
+	}
+	kept := make([]string, 0, len(em.Panes))
+	keptW := make([]float32, 0, len(em.Panes))
+	for i, p := range em.Panes {
+		if em.containsPath(p) {
+			kept = append(kept, p)
+			if i < len(em.PaneWeights) {
+				keptW = append(keptW, em.PaneWeights[i])
+			}
+		}
+	}
+	if len(kept) <= 1 {
+		em.Panes = nil
+		em.PaneWeights = nil
+		em.IsSplit = false
+		em.ActivePane = 0
+		return
+	}
+	em.Panes = kept
+	if len(keptW) == len(kept) {
+		em.PaneWeights = keptW
+	} else {
+		em.PaneWeights = nil
+	}
+	if em.ActivePane >= len(em.Panes) {
+		em.ActivePane = len(em.Panes) - 1
 	}
 }
 
@@ -1602,7 +1664,15 @@ func (em *EditorManager) ReloadIfChangedOnDisk(fullPath string) bool {
 	if err != nil {
 		return false
 	}
+	hasBOM := bytes.HasPrefix(raw, []byte(utf8BOM))
+	if hasBOM {
+		raw = raw[len(utf8BOM):]
+	}
 	newText := string(raw)
+	isCRLF := strings.Contains(newText, "\r\n")
+	if isCRLF {
+		newText = strings.ReplaceAll(newText, "\r\n", "\n")
+	}
 
 	em.mu.Lock()
 	defer em.mu.Unlock()
@@ -1611,7 +1681,23 @@ func (em *EditorManager) ReloadIfChangedOnDisk(fullPath string) bool {
 		return false
 	}
 	doc.ModTime = info.ModTime()
+	doc.HasBOM = hasBOM
+	doc.HasCRLF = isCRLF
 	doc.DiskContent = newText
+	newOrig := mygoeditor.NewBuffer(newText)
+	lang := mygoeditor.LanguageFor(filepath.Base(doc.FullPath))
+	newOrig.SetLanguage(lang)
+	lineEnding := "\n"
+	if isCRLF {
+		lineEnding = "\r\n"
+	}
+	newOrig.SetLineEnding(lineEnding)
+	doc.Original = newOrig
+	doc.Editor.DiffBase = newOrig
+	if doc.Diff != nil {
+		doc.Diff.Old = newOrig
+	}
+	doc.Editor.Buffer.SetLineEnding(lineEnding)
 	doc.Editor.Buffer.Set(newText)
 	doc.Editor.Buffer.MarkSaved()
 	return true

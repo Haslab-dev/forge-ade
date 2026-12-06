@@ -282,6 +282,9 @@ func (a *AppUI) renderEditorConfirmModal(c *ui.Context) {
 			})
 		})
 	})
+	if !a.EditorConfirmModalOpen && (discard || overwrite || replace) {
+		onCancel()
+	}
 }
 
 func (a *AppUI) renderPaletteModal(c *ui.Context) {
@@ -940,18 +943,22 @@ func (a *AppUI) renderNewFileModal(c *ui.Context) {
 					if name == "" {
 						return
 					}
-					if err := a.Workspace.CreateFile(name); err != nil {
+					ws := a.activeExplorerWorkspace()
+					if ws == nil {
+						return
+					}
+					if err := ws.CreateFile(name); err != nil {
 						c.AddToast(ui.Toast{Title: "Create File Failed", Description: err.Error(), Type: "error"})
 						return
 					}
 					a.ShowNewFileModal = false
-					full := a.Workspace.ResolveFullPath(name)
+					full := ws.ResolveFullPath(name)
 					if _, err := a.Editor.OpenFile(full, name); err != nil {
 						c.AddToast(ui.Toast{Title: "Open File Failed", Description: err.Error(), Type: "error"})
 						return
 					}
 					a.SelectedFile = name
-					a.Mode = ModeEditor
+					a.setMode(ModeEditor)
 				}
 				if in.Submitted() {
 					create()
@@ -982,7 +989,11 @@ func (a *AppUI) renderNewFolderModal(c *ui.Context) {
 					if name == "" {
 						return
 					}
-					if err := a.Workspace.CreateFolder(name); err != nil {
+					ws := a.activeExplorerWorkspace()
+					if ws == nil {
+						return
+					}
+					if err := ws.CreateFolder(name); err != nil {
 						c.AddToast(ui.Toast{Title: "Create Folder Failed", Description: err.Error(), Type: "error"})
 						return
 					}

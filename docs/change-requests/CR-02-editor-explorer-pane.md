@@ -1,6 +1,6 @@
 # CR-02: Editor, File Explorer & Pane Open Fixes
 
-- **Status**: Planned
+- **Status**: Applied
 - **Date**: 2026-12-06
 - **Scope**: `app/native/pkg/editor/`, `app/native/pkg/workspace/`, `app/native/pkg/ui/`
 

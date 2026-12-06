@@ -528,6 +528,7 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 					}
 					active := a.Editor.ActivePath == path
 					row := ui.Row(c.Key("drawer-open-"+path)).Height(26).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center)
+					closedThis := false
 					row.Children(func() {
 						icons.RenderFileIcon(c, doc.RelativePath, 12, tc.IconMuted)
 						ui.Text(c, filepath.Base(doc.RelativePath)).FontSize(11).Grow(1).SingleLine()
@@ -542,6 +543,7 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 							closeBtn.Background(tc.Text.Alpha(0.06))
 						}
 						if closeBtn.Clicked() {
+							closedThis = true
 							a.closeEditorTab(path)
 						}
 					})
@@ -550,8 +552,9 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 					} else if row.Hovered() {
 						row.Background(tc.Text.Alpha(0.04))
 					}
-					if row.Clicked() {
+					if !closedThis && row.Clicked() {
 						a.Editor.ActivePath = path
+						a.Editor.SyncActivePanePath(path)
 						a.SelectedFile = doc.RelativePath
 						a.EditorPaneOpen = true
 					}

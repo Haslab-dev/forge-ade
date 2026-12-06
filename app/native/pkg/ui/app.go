@@ -2171,8 +2171,9 @@ func (a *AppUI) View(c *ui.Context) {
 	}
 	if cmdOrCtrl(ui.KeyW) {
 		if a.isEditorActive() && a.Editor != nil && a.Editor.ActivePath != "" {
-			// RequestClose asks before discarding unsaved changes.
-			a.Editor.RequestClose(a.Editor.ActivePath)
+			// closeEditorTab cleans up terminal PTYs, asks before discarding
+			// dirty buffers, and collapses EditorPaneOpen when the last tab closes.
+			a.closeEditorTab(a.Editor.ActivePath)
 		}
 	}
 

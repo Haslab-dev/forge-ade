@@ -526,6 +526,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					})
 					if edTab.Clicked() && !edCloseClicked {
 						a.Editor.ActivePath = path
+						a.Editor.SyncActivePanePath(path)
 						a.EditorPaneOpen = true
 					}
 					edTab.ContextMenu(func(m *ui.Menu) {
@@ -562,7 +563,9 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 						}
 						if m.Item("Close All").Chosen() {
 							a.Editor.RequestCloseAll()
-							a.EditorPaneOpen = false
+							if len(a.Editor.OpenTabPaths) == 0 {
+								a.EditorPaneOpen = false
+							}
 						}
 						if !isTerm {
 							m.Separator()

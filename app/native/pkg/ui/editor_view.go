@@ -317,6 +317,7 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 						}
 						if !closedThisTab && tab.Clicked() {
 							em.ActivePath = path
+							em.SyncActivePanePath(path)
 						}
 						// Drag-to-reorder: while dragging horizontally, shift the tab in
 						// the strip, as the webview's onMoveTab does.
@@ -634,7 +635,7 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 						handle.Background(tc.Border)
 					}
 				}
-				isActivePane := panePath == em.ActivePath
+				isActivePane := paneIdx == em.ActivePane
 				paneCol := ui.Column(c.Key(fmt.Sprintf("pane-col-%d", paneIdx))).Grow(em.PaneWeight(paneIdx)).FillHeight().Clip()
 				paneCol.Children(func() {
 					if strings.HasPrefix(panePath, "terminal://") {
@@ -643,6 +644,17 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 					}
 					paneDoc := em.GetDoc(panePath)
 					if paneDoc == nil {
+						switch {
+						case strings.HasSuffix(strings.ToLower(panePath), ".pdf"):
+							a.renderPdfViewerPane(c, tc, panePath, filepath.Base(panePath))
+							return
+						case isDeckOrMotionFile(panePath) && a.shouldShowHTMLPlayer(panePath):
+							a.renderDeckPane(c)
+							return
+						case isImageOrSVG(panePath) && a.SVGViewMode[panePath] != "code":
+							a.renderImageViewer(c, tc, panePath, filepath.Base(panePath), nil, false)
+							return
+						}
 						ui.Column(c).Grow(1).Center().Children(func() {
 							ui.Text(c, "No file").FontSize(12).TextColor(tc.TextMuted)
 						})
@@ -680,7 +692,7 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 					switch {
 					case strings.HasSuffix(strings.ToLower(panePath), ".pdf"):
 						a.renderPdfViewerPane(c, tc, paneDoc.FullPath, filepath.Base(panePath))
-					case isDeckOrMotionFile(panePath):
+					case isDeckOrMotionFile(panePath) && a.shouldShowHTMLPlayer(panePath):
 						a.renderDeckPane(c)
 					case isImageOrSVG(paneDoc.RelativePath) && a.SVGViewMode[paneDoc.FullPath] != "code":
 						a.renderImageViewer(c, tc, paneDoc.FullPath, paneDoc.RelativePath, paneDoc, false)
@@ -1105,7 +1117,7 @@ func (a *AppUI) renderBreadcrumbs(c *ui.Context, doc *editor.OpenDocument) {
 		if a.EditorPaneOpen && a.Editor != nil {
 			em := a.Editor
 			ui.Box(c).Width(1).Height(12).Background(tc.Border.Alpha(0.7)).Margin(0, 2)
-			askChip := ui.Row(c.Key("bc-ask-agent")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+			askChip := ui.Row(c.Key("bc-ask-agent-"+doc.FullPath)).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Background(tc.Accent.Alpha(0.12)).Tooltip("Attach file & ask Agent")
 			askChip.Children(func() {
 				ui.Icon(c, icons.TablerSparkles).Width(11).Height(11).TextColor(tc.Accent)
@@ -1121,7 +1133,7 @@ func (a *AppUI) renderBreadcrumbs(c *ui.Context, doc *editor.OpenDocument) {
 				a.EditorPaneOpen = false
 			}
 			bcBtn := func(key string, ic *ui.SVG, tip string, active bool, onClick func()) {
-				btn := ui.Row(c.Key("bc-act-"+key)).Size(22, 20).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+				btn := ui.Row(c.Key("bc-act-"+key+"-"+doc.FullPath)).Size(22, 20).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
 				btn.Children(func() {
 					col := tc.IconMuted
 					if active {
@@ -1547,7 +1559,7 @@ func (a *AppUI) renderMinimap(c *ui.Context, tc theme.ThemeColors, doc *editor.O
 	}
 	first, last := doc.Editor.VisibleLines()
 
-	rail := ui.Box(c.Key("minimap")).Width(minimapWidth).FillHeight().
+	rail := ui.Box(c.Key("minimap-"+doc.FullPath)).Width(minimapWidth).FillHeight().
 		Background(tc.SurfaceRaised.Alpha(0.35)).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).
 		Clip().Cursor(ui.CursorPointer)
 	rail.Draw(func(p *ui.Painter, box ui.Rect) {

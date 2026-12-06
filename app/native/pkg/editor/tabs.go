@@ -208,7 +208,23 @@ func (em *EditorManager) MoveTabToPane(path string, targetPane int) {
 		return
 	}
 	em.Panes[targetPane] = path
+	em.ActivePane = targetPane
 	em.ActivePath = path
+}
+
+// SyncActivePanePath updates the active split pane's displayed path when split.
+func (em *EditorManager) SyncActivePanePath(path string) {
+	if em == nil || path == "" {
+		return
+	}
+	em.mu.Lock()
+	defer em.mu.Unlock()
+	if len(em.Panes) > 1 {
+		if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
+			em.ActivePane = 0
+		}
+		em.Panes[em.ActivePane] = path
+	}
 }
 
 // EnsurePanes seeds single-pane layout from the legacy IsSplit flag.
