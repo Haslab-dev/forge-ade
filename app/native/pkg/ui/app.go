@@ -1936,14 +1936,11 @@ func (a *AppUI) View(c *ui.Context) {
 			})
 		}
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyK) {
-		a.Palette.Toggle()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyP) {
-		a.Palette.Toggle()
-	}
 	cmdOrCtrl := func(key ui.Key) bool {
 		return c.Shortcut(ui.Cmd, key) || c.Shortcut(ui.Ctrl, key)
+	}
+	if cmdOrCtrl(ui.KeyK) || cmdOrCtrl(ui.KeyP) {
+		a.Palette.Toggle()
 	}
 	cmdOrCtrlShift := func(key ui.Key) bool {
 		return c.Shortcut(ui.Cmd|ui.Shift, key) || c.Shortcut(ui.Ctrl|ui.Shift, key)
@@ -2987,22 +2984,29 @@ func (a *AppUI) openSearchResult(relPath string, line int, query string) {
 	if relPath == "" {
 		return
 	}
-	full := a.Workspace.ResolveFullPath(relPath)
+	ws := a.activeExplorerWorkspace()
+	if ws == nil {
+		ws = a.Workspace
+	}
+	full := ws.ResolveFullPath(relPath)
 	doc, _ := a.Editor.OpenFile(full, relPath)
 	if doc != nil && line > 0 {
 		a.jumpDocumentToLine(doc, line, 0)
 	}
 	a.SelectedFile = relPath
 
-	if a.Mode == ModeAgent {
-		// Agent mode: keep agent chat in main pane, open file in right sidebar!
+	if a.Mode == ModeAgent && !a.EditorPaneOpen {
+		// Agent mode (chat-only): keep agent chat in main pane, open file in right sidebar.
 		a.openSideFile(relPath)
 		if doc != nil && line > 0 && doc.Editor != nil {
 			a.jumpDocumentToLine(doc, line, 0)
 		}
 	} else {
-		// Editor mode: open in main pane
-		a.Mode = ModeEditor
+		// Editor mix-pane or Editor mode: open in main editor pane.
+		a.EditorPaneOpen = true
+		if a.Mode != ModeAgent {
+			a.setMode(ModeEditor)
+		}
 		a.IsGitClientOpen = false
 	}
 	if a.Window != nil {

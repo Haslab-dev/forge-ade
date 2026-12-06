@@ -22,6 +22,7 @@ import (
 	"github.com/Haslab-dev/RakitKode/search"
 	"github.com/egoist/mygo/ui"
 	mygoeditor "github.com/egoist/mygo/ui/editor"
+	"github.com/hasdev/forge-ade/app/native/pkg/fuzzy"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
@@ -338,7 +339,7 @@ func (a *AppUI) runEditorSearch() {
 	includeGlob := strings.TrimSpace(a.FileSearchGlob)
 	excludeGlob := strings.TrimSpace(a.FileSearchExclude)
 
-	if len(query) < 2 || a.Workspace == nil {
+	if len(query) < 1 {
 		a.FileSearchHits = nil
 		a.ContentHits = nil
 		a.ContentHitsAt = ""
@@ -346,31 +347,50 @@ func (a *AppUI) runEditorSearch() {
 		return
 	}
 
-	ws := a.Workspace
+	ws := a.activeExplorerWorkspace()
+	if ws == nil {
+		a.FileSearchHits = nil
+		a.ContentHits = nil
+		a.ContentHitsAt = ""
+		a.FileSearchBusy = false
+		return
+	}
 	if a.FileSearchMode != "content" {
-		signature := fmt.Sprintf("files|%s|%s|%s|%s|%v", ws.RootDir, query, includeGlob, excludeGlob, useDefExcl)
+		signature := fmt.Sprintf("files|%s|%d|%s|%s|%s", ws.RootDir, ws.SnapshotVersion(), query, includeGlob, excludeGlob)
 		if signature == a.ContentHitsAt {
 			return
 		}
 		a.ContentHitsAt = signature
-		a.FileSearchBusy = true
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		a.searchCancel = cancel
-		go func() {
-			defer cancel()
-			hits := ws.SearchFilesWithOptions(ctx, workspaceSearchOpts(query, includeGlob, excludeGlob, useDefExcl, false, false, false))
-			a.runOnUI(func() {
-				if a.ContentHitsAt == signature && ctx.Err() == nil {
-					a.FileSearchHits = hits
-				}
-				if a.ContentHitsAt == signature {
-					a.FileSearchBusy = false
-				}
-				if a.Window != nil {
-					a.Window.Invalidate()
-				}
-			})
-		}()
+		files := ws.SnapshotFiles()
+		type scoredFile struct {
+			hit   workspace.FileSearchHit
+			score float64
+		}
+		var scored []scoredFile
+		for _, f := range files {
+			if f.IsDir {
+				continue
+			}
+			if m := fuzzy.ScoreFilePath(query, f.RelativePath); m != nil {
+				scored = append(scored, scoredFile{
+					hit: workspace.FileSearchHit{
+						Path: f.RelativePath,
+						Text: f.RelativePath,
+					},
+					score: m.Score,
+				})
+			}
+		}
+		sort.Slice(scored, func(i, j int) bool { return scored[i].score > scored[j].score })
+		if len(scored) > 100 {
+			scored = scored[:100]
+		}
+		hits := make([]workspace.FileSearchHit, len(scored))
+		for i, s := range scored {
+			hits[i] = s.hit
+		}
+		a.FileSearchHits = hits
+		a.FileSearchBusy = false
 		return
 	}
 
@@ -441,6 +461,9 @@ func (a *AppUI) runEditorReplaceAll() {
 		}
 
 		// Count matching lines first so the confirmation can quote a number.
+		if ws := a.activeExplorerWorkspace(); ws != nil && ws.RootDir != "" {
+			a.Engine.SearchMgr.SetDirectories([]string{ws.RootDir})
+		}
 		countOpts := opts.SearchOptions
 		countOpts.Limit = 100000
 		hits, err := a.Engine.SearchMgr.SearchContentWithOptions(countOpts)
@@ -781,7 +804,9 @@ func (a *AppUI) openSearchHitAtLine(relPath string, line int, query string) {
 	lineOffset := buf.Offset(mygoeditor.Pos{Line: lineIdx, Col: 0})
 	if colEnd > colStart && lineOffset+colEnd <= buf.Len() {
 		doc.Editor.Select(lineOffset+colStart, lineOffset+colEnd)
+	} else {
+		doc.Editor.GoTo(mygoeditor.Pos{Line: lineIdx, Col: colStart})
 	}
-	doc.Editor.GoTo(mygoeditor.Pos{Line: lineIdx, Col: colStart})
 	a.SelectedFile = relPath
+	a.EditorPaneOpen = true
 }

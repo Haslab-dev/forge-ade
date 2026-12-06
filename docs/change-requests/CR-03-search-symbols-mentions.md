@@ -1,6 +1,6 @@
 # CR-03: Search, Symbols, Files, Folders & `@` Mentions
 
-- **Status**: Planned
+- **Status**: Applied
 - **Date**: 2026-12-06
 - **Scope**: `app/native/pkg/palette/`, `app/native/pkg/ui/`
 

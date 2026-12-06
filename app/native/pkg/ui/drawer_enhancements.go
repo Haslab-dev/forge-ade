@@ -104,7 +104,15 @@ func (a *AppUI) renderOutlinePane(c *ui.Context) {
 			return
 		}
 
-		items := extractOutlineItems(fileName, content)
+		var items []OutlineItem
+		if a.Editor != nil {
+			if doc := a.Editor.ActiveDoc(); doc != nil {
+				items = cachedOutlineItemsForDoc(doc, fileName)
+			}
+		}
+		if items == nil {
+			items = extractOutlineItems(fileName, content)
+		}
 		if len(items) == 0 {
 			ui.Text(c, "No symbols or headings found").FontSize(11.5).TextColor(tc.TextMuted)
 			return

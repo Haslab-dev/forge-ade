@@ -170,7 +170,7 @@ func (pm *PaletteManager) FilteredFiles() []FileMatch {
 		return nil
 	}
 
-	all := pm.Workspace.Files
+	all := pm.Workspace.SnapshotFiles()
 	q := pm.Query
 	if strings.TrimSpace(q) == "" {
 		out := make([]FileMatch, 0, len(all))

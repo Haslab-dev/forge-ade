@@ -301,10 +301,18 @@ func (a *AppUI) renderPaletteModal(c *ui.Context) {
 		pm.MoveSelection(-1)
 	}
 
-	matches := pm.FilteredFiles()
-	commands := pm.FilteredCommands()
-	symbols := pm.FilteredSymbols()
 	mode := pm.EffectiveMode()
+	var matches []palette.FileMatch
+	var commands []palette.PaletteCommand
+	var symbols []palette.SymbolHit
+	switch mode {
+	case palette.PaletteFiles:
+		matches = pm.FilteredFiles()
+	case palette.PaletteSymbols:
+		symbols = pm.FilteredSymbols()
+	case palette.PaletteCommands:
+		commands = pm.FilteredCommands()
+	}
 
 	activate := func() {
 		switch mode {
@@ -361,6 +369,9 @@ func (a *AppUI) renderPaletteModal(c *ui.Context) {
 					placeholder = "Go to line :42 or :42:7"
 				}
 				in := ui.TextInput(c, &pm.Query).Placeholder(placeholder).Grow(1).AutoFocus()
+				if in.Changed() {
+					pm.SelectedIndex = 0
+				}
 				if in.Submitted() {
 					activate()
 				}
@@ -1942,8 +1953,11 @@ func (a *AppUI) jumpDocumentToLine(doc *editor.OpenDocument, line, col int) {
 	if offset > n {
 		offset = n
 	}
-	doc.Editor.Select(offset, offset+length)
-	doc.Editor.GoTo(doc.Editor.CursorPos())
+	if length > 0 {
+		doc.Editor.Select(offset, offset+length)
+	} else {
+		doc.Editor.GoTo(mygoeditor.Pos{Line: max(0, line-1), Col: max(0, col-1)})
+	}
 }
 
 // jumpActiveDocumentToLine jumps the active editor to line:col.

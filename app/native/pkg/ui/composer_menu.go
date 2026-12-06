@@ -143,6 +143,12 @@ func activeMentionToken(text string) (query string, ok bool) {
 	if at < 0 {
 		return "", false
 	}
+	if at > 0 {
+		prev := text[at-1]
+		if prev != ' ' && prev != '\n' && prev != '\t' && prev != '(' && prev != '[' {
+			return "", false
+		}
+	}
 	token := text[at+1:]
 	if strings.ContainsAny(token, " \n\t") {
 		return "", false
@@ -161,7 +167,7 @@ func (a *AppUI) mentionMatches(query string) []composerSuggestion {
 	if a.mentionMatchCached != nil && a.mentionQueryCached == query && a.mentionMatchVersion == ver && a.mentionMatchRoot == root {
 		return a.mentionMatchCached
 	}
-	files := a.Workspace.FilteredFiles()
+	files := a.Workspace.SnapshotFiles()
 	type scored struct {
 		path  string
 		isDir bool
