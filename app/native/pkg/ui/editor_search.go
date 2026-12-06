@@ -24,6 +24,7 @@ import (
 	mygoeditor "github.com/egoist/mygo/ui/editor"
 	"github.com/hasdev/forge-ade/app/native/pkg/fuzzy"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/palette"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
 )
@@ -300,31 +301,18 @@ func (a *AppUI) renderSearchToggle(c *ui.Context, tc theme.ThemeColors, label, t
 	}
 }
 
-// scheduleEditorSearch debounces typing (120ms) and cancels any in-flight scan
-// so rapid keystrokes never spawn overlapping workspace searches.
+// scheduleEditorSearch debounces typing (80ms) and cancels any in-flight scan
+// immediately so rapid keystrokes never stall waiting for UI-thread timer dispatch.
 func (a *AppUI) scheduleEditorSearch() {
-	if a.searchCancel != nil {
-		a.searchCancel()
-		a.searchCancel = nil
-	}
-	if a.searchDebounce != nil {
-		a.searchDebounce.Stop()
-	}
-	a.searchSeq++
-	seq := a.searchSeq
-	a.searchDebounce = time.AfterFunc(120*time.Millisecond, func() {
-		a.runOnUI(func() {
-			if a.searchSeq == seq {
-				a.runEditorSearch()
-			}
-		})
-	})
+	a.runEditorSearchWithDelay(80 * time.Millisecond)
 }
 
-// runEditorSearch executes the active mode's search off the render path,
-// cancelling any previous search and applying include/exclude + default
-// dependency-folder exclusions.
+// runEditorSearch executes the active mode's search immediately off the render path.
 func (a *AppUI) runEditorSearch() {
+	a.runEditorSearchWithDelay(0)
+}
+
+func (a *AppUI) runEditorSearchWithDelay(delay time.Duration) {
 	if a.searchDebounce != nil {
 		a.searchDebounce.Stop()
 		a.searchDebounce = nil
@@ -333,6 +321,8 @@ func (a *AppUI) runEditorSearch() {
 		a.searchCancel()
 		a.searchCancel = nil
 	}
+	a.searchSeq++
+	seq := a.searchSeq
 
 	query := strings.TrimSpace(a.FileSearchQuery)
 	useDefExcl := !a.FileSearchNoDefaultExcludes
@@ -342,7 +332,9 @@ func (a *AppUI) runEditorSearch() {
 	if len(query) < 1 {
 		a.FileSearchHits = nil
 		a.ContentHits = nil
+		a.SymbolSearchHits = nil
 		a.ContentHitsAt = ""
+		a.SymbolSearchAt = ""
 		a.FileSearchBusy = false
 		return
 	}
@@ -351,13 +343,57 @@ func (a *AppUI) runEditorSearch() {
 	if ws == nil {
 		a.FileSearchHits = nil
 		a.ContentHits = nil
+		a.SymbolSearchHits = nil
 		a.ContentHitsAt = ""
+		a.SymbolSearchAt = ""
 		a.FileSearchBusy = false
 		return
 	}
-	if a.FileSearchMode != "content" {
+
+	if a.FileSearchMode == "symbols" {
+		signature := fmt.Sprintf("symbols|%s|%s", ws.RootDir, query)
+		if signature == a.SymbolSearchAt {
+			a.FileSearchBusy = false
+			return
+		}
+		a.SymbolSearchAt = signature
+		a.FileSearchBusy = true
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		a.searchCancel = cancel
+		var symFn func(string, int) ([]palette.SymbolHit, error)
+		if a.Palette != nil {
+			symFn = a.Palette.SearchSymbols
+		}
+		go func() {
+			defer cancel()
+			if delay > 0 {
+				select {
+				case <-time.After(delay):
+				case <-ctx.Done():
+					return
+				}
+			}
+			var hits []palette.SymbolHit
+			if symFn != nil {
+				hits, _ = symFn(query, 40)
+			}
+			a.runOnUI(func() {
+				if a.searchSeq == seq && ctx.Err() == nil {
+					a.SymbolSearchHits = hits
+					a.FileSearchBusy = false
+				}
+				if a.Window != nil {
+					a.Window.Invalidate()
+				}
+			})
+		}()
+		return
+	}
+
+	if a.FileSearchMode == "files" {
 		signature := fmt.Sprintf("files|%s|%d|%s|%s|%s", ws.RootDir, ws.SnapshotVersion(), query, includeGlob, excludeGlob)
 		if signature == a.ContentHitsAt {
+			a.FileSearchBusy = false
 			return
 		}
 		a.ContentHitsAt = signature
@@ -367,11 +403,34 @@ func (a *AppUI) runEditorSearch() {
 			score float64
 		}
 		var scored []scoredFile
+		seenDirs := make(map[string]bool)
 		for _, f := range files {
+			rel := filepath.ToSlash(f.RelativePath)
+			// Also include matching parent folders so folders are searchable.
+			dir := filepath.ToSlash(filepath.Dir(rel))
+			for dir != "" && dir != "." {
+				if !seenDirs[dir] {
+					seenDirs[dir] = true
+					if m := fuzzy.ScoreFilePath(query, dir); m != nil {
+						scored = append(scored, scoredFile{
+							hit: workspace.FileSearchHit{
+								Path: dir + "/",
+								Text: dir + "/",
+							},
+							score: m.Score + 0.5,
+						})
+					}
+				}
+				parent := filepath.ToSlash(filepath.Dir(dir))
+				if parent == dir {
+					break
+				}
+				dir = parent
+			}
 			if f.IsDir {
 				continue
 			}
-			if m := fuzzy.ScoreFilePath(query, f.RelativePath); m != nil {
+			if m := fuzzy.ScoreFilePath(query, rel); m != nil {
 				scored = append(scored, scoredFile{
 					hit: workspace.FileSearchHit{
 						Path: f.RelativePath,
@@ -396,6 +455,7 @@ func (a *AppUI) runEditorSearch() {
 
 	signature := fmt.Sprintf("content|%s|%s|%v|%v|%v|%s|%s|%v", ws.RootDir, query, a.FileSearchCase, a.FileSearchRegex, a.FileSearchWholeWord, includeGlob, excludeGlob, useDefExcl)
 	if signature == a.ContentHitsAt {
+		a.FileSearchBusy = false
 		return
 	}
 	a.ContentHitsAt = signature
@@ -408,6 +468,13 @@ func (a *AppUI) runEditorSearch() {
 	opts := workspaceSearchOpts(query, includeGlob, excludeGlob, useDefExcl, a.FileSearchCase, a.FileSearchRegex, a.FileSearchWholeWord)
 	go func() {
 		defer cancel()
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+				return
+			}
+		}
 		rawHits := ws.SearchFilesWithOptions(ctx, opts)
 		ranked := make([]search.RankedResult, 0, len(rawHits))
 		for _, h := range rawHits {
@@ -418,10 +485,8 @@ func (a *AppUI) runEditorSearch() {
 			})
 		}
 		a.runOnUI(func() {
-			if a.ContentHitsAt == signature && ctx.Err() == nil {
+			if a.searchSeq == seq && ctx.Err() == nil {
 				a.ContentHits = ranked
-			}
-			if a.ContentHitsAt == signature {
 				a.FileSearchBusy = false
 			}
 			if a.Window != nil {

@@ -1196,21 +1196,39 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 			a.renderFloatingStatusRail(c, tc, as.ActiveSession())
 		})
 
-		// Jump to latest: shown when the user scrolled the transcript up,
-		// as forge-ade's "Jump to latest" pill does.
+		// Jump to latest: non-blocking circular down-arrow button in the
+		// bottom-right corner with a smooth running conic-gradient border.
 		if !as.ListState.AtEnd() {
-			ui.Row(c).Absolute().Bottom(120).Left(0).Right(0).Justify(ui.Center).Children(func() {
-				inner := ui.Row(c).Height(30).Radius(999).Padding(0, 14).Gap(6).AlignItems(ui.Center).
-					Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-					Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.2))
-				inner.Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(tc.Accent)
-					ui.Text(c, "Jump to latest").FontSize(12).FontWeight(500)
-				})
-				if inner.Clicked() {
-					as.ListState.ScrollToEnd()
+			const jumpSz float32 = 36
+			jumpBtn := ui.Box(c.Key("jump-to-latest")).Absolute().Bottom(140).Right(24).
+				Size(jumpSz, jumpSz).Radius(jumpSz/2).Cursor(ui.CursorPointer).
+				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.35)).
+				Tooltip("Jump to latest")
+			jumpBtn.Draw(func(p *ui.Painter, box ui.Rect) {
+				p.AnimationFrameRate(30)
+				angle := float32(p.Now().UnixNano()/1e6%1600) / 1600.0 * 360.0
+				grad := ui.ConicGradient{
+					Angle: angle,
+					Oklab: true,
+					Stops: []ui.GradientStop{
+						{Color: tc.Accent, At: 0},
+						{Color: tc.Accent.Alpha(0.18), At: 0.45},
+						{Color: tc.Border.Alpha(0.45), At: 0.75},
+						{Color: tc.Accent, At: 1},
+					},
 				}
+				p.FillConicGradient(box, grad, box.W/2)
+				innerR := ui.Rect{X: box.X + 2, Y: box.Y + 2, W: box.W - 4, H: box.H - 4}
+				p.Fill(innerR, tc.SurfaceOverlay, innerR.W/2)
 			})
+			jumpBtn.Children(func() {
+				ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					ui.Icon(c, icons.TablerArrowDown).Width(16).Height(16).TextColor(tc.Text)
+				})
+			})
+			if jumpBtn.Clicked() {
+				as.ListState.ScrollToEnd()
+			}
 		}
 
 	})

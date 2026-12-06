@@ -247,6 +247,9 @@ type AppUI struct {
 	SearchStatusMsg             string
 	ContentHits                 []search.RankedResult
 	ContentHitsAt               string
+	ExplorerSearchMode          string // "" | "files" | "content" | "symbols"
+	SymbolSearchHits            []palette.SymbolHit
+	SymbolSearchAt              string
 	searchCancel                context.CancelFunc
 	searchDebounce              *time.Timer
 	searchSeq                   uint64
