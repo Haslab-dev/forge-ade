@@ -452,11 +452,18 @@ func (e *Engine) GitCheckout(repoPath, branch string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "checkout", branch)
 	cmd.Dir = repoPath
-	err := cmd.Run()
-	if err == nil && e.GitEngine != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
+		return err
+	}
+	if e.GitEngine != nil {
 		e.GitEngine.Invalidate(repoPath)
 	}
-	return err
+	return nil
 }
 
 // GitCreateBranch creates and checks out a new branch.
@@ -468,11 +475,18 @@ func (e *Engine) GitCreateBranch(repoPath, branch string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "checkout", "-b", branch)
 	cmd.Dir = repoPath
-	err := cmd.Run()
-	if err == nil && e.GitEngine != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
+		return err
+	}
+	if e.GitEngine != nil {
 		e.GitEngine.Invalidate(repoPath)
 	}
-	return err
+	return nil
 }
 
 // GetGitDiff returns the unified diff for a single file against HEAD.
@@ -507,11 +521,18 @@ func (e *Engine) GitPull(repoPath string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "pull")
 	cmd.Dir = repoPath
-	err := cmd.Run()
-	if err == nil && e.GitEngine != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
+		return err
+	}
+	if e.GitEngine != nil {
 		e.GitEngine.Invalidate(repoPath)
 	}
-	return err
+	return nil
 }
 
 // GetCommitDiff returns the diff of a specific commit hash.

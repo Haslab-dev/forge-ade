@@ -155,6 +155,20 @@ func wfFieldLabel(c *ui.Context, tc theme.ThemeColors, text string) {
 	ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(tc.TextMuted)
 }
 
+// nextWorkflowStepIndex returns a monotonically increasing step index so
+// deleting an earlier step never collides with future step IDs.
+func nextWorkflowStepIndex(wf *corestudio.WorkflowPipeline) int {
+	maxIdx := len(wf.Steps)
+	for _, s := range wf.Steps {
+		if idx := strings.LastIndex(s.ID, "-"); idx >= 0 {
+			if n, err := strconv.Atoi(s.ID[idx+1:]); err == nil && n > maxIdx {
+				maxIdx = n
+			}
+		}
+	}
+	return maxIdx + 1
+}
+
 func wfInputWrap(c *ui.Context, tc theme.ThemeColors, content func()) {
 	wrap := ui.Row(c).Height(36).Radius(9).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 		Background(tc.Input).BorderWidth(1).BorderColor(tc.Border)
@@ -462,7 +476,7 @@ func (a *AppUI) renderStudioWorkflowLeftPane(c *ui.Context, tc theme.ThemeColors
 								}
 							})
 							if row.Clicked() {
-								wf.AddStep(corestudio.NewDefaultStep(st, len(wf.Steps)+1))
+								wf.AddStep(corestudio.NewDefaultStep(st, nextWorkflowStepIndex(wf)))
 							}
 						}
 
@@ -768,7 +782,7 @@ func (a *AppUI) renderStudioPipelineStepCard(c *ui.Context, tc theme.ThemeColors
 					ui.Row(c).Width(170).Height(32).Padding(0, 8).Gap(6).Radius(8).
 						Background(tc.Input).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Children(func() {
 						seedStr := strconv.Itoa(step.GetInt("seed", 4928172))
-						ui.TextInput(c.Key("seed-in-"+step.ID), &seedStr).Placeholder("Seed").Grow(1)
+						ui.TextInputBase(c.Key("seed-in-"+step.ID), &seedStr).Placeholder("Seed").TextColor(tc.Text).Grow(1)
 						if parsed, err := strconv.Atoi(strings.TrimSpace(seedStr)); err == nil {
 							step.SetParam("seed", parsed)
 							a.StudioSeed = int64(parsed)
@@ -1045,6 +1059,7 @@ func (a *AppUI) renderStudioWorkflowRightPane(c *ui.Context, tc theme.ThemeColor
 						} else if row.Hovered() {
 							row.Background(tc.ToolbarControlHover)
 						}
+						actedGallery := false
 						row.Children(func() {
 							ic := icons.TablerPhoto
 							if asset.Type == "video" {
@@ -1059,11 +1074,12 @@ func (a *AppUI) renderStudioWorkflowRightPane(c *ui.Context, tc theme.ThemeColor
 								Badge(c, tc, "Active", tc.Accent)
 							}
 							if wfSecondaryBtn(c, tc, "wf-gal-ref-"+asset.ID, nil, "Use as Ref").Clicked() && asset.FilePath != "" {
+								actedGallery = true
 								a.studioInjectReferencePath(wf, asset.FilePath)
 								c.AddToast(ui.Toast{Title: "Reference Applied", Description: filepath.Base(asset.FilePath), Type: "success"})
 							}
 						})
-						if row.Clicked() && asset.FilePath != "" {
+						if !actedGallery && row.Clicked() && asset.FilePath != "" {
 							a.StudioGeneratedImagePath = asset.FilePath
 							a.StudioWorkflowIsVideoOutput = asset.Type == "video"
 							a.StudioWorkflowRightTab = "preview"

@@ -1,6 +1,6 @@
 # CR-04: Git Client & Studio Mode Polish & Performance
 
-- **Status**: Planned
+- **Status**: Applied
 - **Date**: 2026-12-06
 - **Scope**: `app/native/pkg/git/`, `app/native/pkg/engine/`, `app/native/pkg/ui/`, `core/git/`
 

@@ -107,17 +107,11 @@ func (a *AppUI) renderWorktreeManagerModal(c *ui.Context) {
 								switchBtn := ui.Row(c.Key("wt-sw-"+item.Path)).Height(26).Padding(0, 10).Radius(6).
 									AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Accent)
 								switchBtn.Children(func() {
-									ui.Text(c, "Switch").FontSize(11).FontWeight(600).TextColor(tc.Surface)
+									ui.Text(c, "Switch").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 								})
 								if switchBtn.Clicked() {
-									if a.Engine != nil {
-										a.Engine.WorkspaceRoot = item.Path
-									}
-									if a.Workspace != nil {
-										a.Workspace.RootDir = item.Path
-										a.Workspace.Refresh()
-									}
 									a.ShowWorktreeManagerModal = false
+									a.switchWorkspace(item.Path)
 									c.AddToast(ui.Toast{Title: "Switched Worktree", Description: filepath.Base(item.Path), Type: "success"})
 								}
 

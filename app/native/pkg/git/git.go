@@ -454,19 +454,18 @@ func (gm *GitManager) Discard(path string) {
 }
 
 func (gm *GitManager) UnstageAll() {
-	if gm.engine == nil {
+	gm.mu.RLock()
+	eng, root := gm.engine, gm.RootDir
+	if eng == nil {
+		gm.mu.RUnlock()
 		return
 	}
-	gm.mu.RLock()
 	stagedPaths := make([]string, 0, len(gm.Staged))
 	for _, f := range gm.Staged {
 		stagedPaths = append(stagedPaths, f.Path)
 	}
 	gm.mu.RUnlock()
 	if len(stagedPaths) > 0 {
-		gm.mu.RLock()
-		eng, root := gm.engine, gm.RootDir
-		gm.mu.RUnlock()
 		_ = eng.GitUnstage(root, stagedPaths)
 	}
 	gm.Refresh()

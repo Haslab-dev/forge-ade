@@ -129,6 +129,7 @@ func (a *AppUI) renderStudioHeader(c *ui.Context, tc theme.ThemeColors, project 
 						tab.Tooltip(label)
 					}
 					if tab.Clicked() {
+						a.StudioPreviewPath = ""
 						a.studioEnsureProjectForType(artType)
 					}
 				}
@@ -1501,48 +1502,52 @@ func (a *AppUI) studioQueuePrompt() {
 			Config:    cfg,
 			OutputDir: outDir,
 			OnProgress: func(stepIdx, total int, status string, progress float32) {
-				a.StudioGenerationProgress = progress
-				a.StudioGenerationStatus = status
-				a.syncNodeWorkflowProgress(true, status, progress, "")
+				a.runOnUI(func() {
+					a.StudioGenerationProgress = progress
+					a.StudioGenerationStatus = status
+					a.syncNodeWorkflowProgress(true, status, progress, "")
+				})
 				if a.Window != nil {
 					a.Window.Invalidate()
 				}
 			},
 		})
 
-		a.StudioIsGenerating = false
-		if err == nil && res != nil {
-			a.StudioGenerationProgress = 1.0
-			a.StudioGeneratedImagePath = res.FilePath
-			a.StudioGeneratedFormat = res.Format
-			a.StudioGeneratedWidth = res.Width
-			a.StudioGeneratedHeight = res.Height
-			a.StudioWorkflowIsVideoOutput = res.IsVideo
-			a.StudioWorkflowLogs = res.StepLogs
-			a.StudioWorkflowLastInjectedJSON = res.InjectedJSON
-			a.StudioGenerationStatus = fmt.Sprintf("Workflow Complete: %s (%dx%d)", filepath.Base(res.FilePath), res.Width, res.Height)
-			a.studioMediaScanAt = time.Time{} // refresh gallery cache
-			a.syncNodeWorkflowProgress(false, a.StudioGenerationStatus, 1.0, res.FilePath)
+		a.runOnUI(func() {
+			a.StudioIsGenerating = false
+			if err == nil && res != nil {
+				a.StudioGenerationProgress = 1.0
+				a.StudioGeneratedImagePath = res.FilePath
+				a.StudioGeneratedFormat = res.Format
+				a.StudioGeneratedWidth = res.Width
+				a.StudioGeneratedHeight = res.Height
+				a.StudioWorkflowIsVideoOutput = res.IsVideo
+				a.StudioWorkflowLogs = res.StepLogs
+				a.StudioWorkflowLastInjectedJSON = res.InjectedJSON
+				a.StudioGenerationStatus = fmt.Sprintf("Workflow Complete: %s (%dx%d)", filepath.Base(res.FilePath), res.Width, res.Height)
+				a.studioMediaScanAt = time.Time{} // refresh gallery cache
+				a.syncNodeWorkflowProgress(false, a.StudioGenerationStatus, 1.0, res.FilePath)
 
-			if a.Studio != nil {
-				activeProj := a.Studio.ActiveProject()
-				if activeProj != nil {
-					activeProj.AddVersion(a.StudioPositivePrompt, fmt.Sprintf("Workflow Run: %s", filepath.Base(res.FilePath)), corestudio.ArtifactData{
-						OutputAsset: filepath.Base(res.FilePath),
-						AspectRatio: a.StudioAspectRatio,
-					}, nil)
+				if a.Studio != nil {
+					activeProj := a.Studio.ActiveProject()
+					if activeProj != nil {
+						activeProj.AddVersion(a.StudioPositivePrompt, fmt.Sprintf("Workflow Run: %s", filepath.Base(res.FilePath)), corestudio.ArtifactData{
+							OutputAsset: filepath.Base(res.FilePath),
+							AspectRatio: a.StudioAspectRatio,
+						}, nil)
+					}
 				}
+			} else {
+				a.StudioGenerationProgress = 0
+				msg := "Workflow execution failed"
+				if err != nil {
+					msg = err.Error()
+				}
+				a.StudioGenerationStatus = msg
+				a.StudioWorkflowError = msg
+				a.syncNodeWorkflowProgress(false, msg, 0, "")
 			}
-		} else {
-			a.StudioGenerationProgress = 0
-			msg := "Workflow execution failed"
-			if err != nil {
-				msg = err.Error()
-			}
-			a.StudioGenerationStatus = msg
-			a.StudioWorkflowError = msg
-			a.syncNodeWorkflowProgress(false, msg, 0, "")
-		}
+		})
 
 		if a.Window != nil {
 			a.Window.Invalidate()

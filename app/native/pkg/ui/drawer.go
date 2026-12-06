@@ -2095,38 +2095,57 @@ func (a *AppUI) checkoutBranch(branch string) {
 		return
 	}
 	go func() {
-		if err := gm.SwitchBranch(branch); err == nil {
-			// Publish state mutations on the UI thread; the workspace rescan
-			// (potentially slow over remote file systems) stays off-thread.
-			a.runOnUI(func() {
-				a.Workspace.GitBranch = branch
-			})
-			a.Workspace.Refresh()
+		if err := gm.SwitchBranch(branch); err != nil {
+			a.queueToast(ui.Toast{Title: "Checkout Failed", Description: err.Error(), Type: "error"})
 			if a.Window != nil {
 				a.Window.Invalidate()
 			}
+			return
+		}
+		// Publish state mutations on the UI thread; the workspace rescan
+		// (potentially slow over remote file systems) stays off-thread.
+		a.runOnUI(func() {
+			if a.Workspace != nil {
+				a.Workspace.GitBranch = branch
+			}
+			a.ShowBranchModal = false
+		})
+		if a.Workspace != nil {
+			a.Workspace.Refresh()
+		}
+		if a.Window != nil {
+			a.Window.Invalidate()
 		}
 	}()
-	a.ShowBranchModal = false
 }
 
 func (a *AppUI) createBranch(branch string) {
 	gm := a.Git
-	if gm == nil || strings.TrimSpace(branch) == "" {
+	name := strings.TrimSpace(branch)
+	if gm == nil || name == "" {
 		return
 	}
 	go func() {
-		if err := gm.CreateBranch(strings.TrimSpace(branch)); err == nil {
-			a.runOnUI(func() {
-				a.Workspace.GitBranch = branch
-			})
-			a.Workspace.Refresh()
+		if err := gm.CreateBranch(name); err != nil {
+			a.queueToast(ui.Toast{Title: "Create Branch Failed", Description: err.Error(), Type: "error"})
 			if a.Window != nil {
 				a.Window.Invalidate()
 			}
+			return
+		}
+		a.runOnUI(func() {
+			if a.Workspace != nil {
+				a.Workspace.GitBranch = name
+			}
+			a.ShowBranchModal = false
+		})
+		if a.Workspace != nil {
+			a.Workspace.Refresh()
+		}
+		if a.Window != nil {
+			a.Window.Invalidate()
 		}
 	}()
-	a.ShowBranchModal = false
 }
 
 func minF(a, b float32) float32 {

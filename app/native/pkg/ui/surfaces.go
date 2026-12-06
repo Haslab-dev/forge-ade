@@ -804,6 +804,34 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 		return
 	}
 
+	if a.SelectedDiffPath != "" {
+		stillExists := false
+		for _, f := range conflicts {
+			if f.Path == a.SelectedDiffPath {
+				stillExists = true
+				break
+			}
+		}
+		if !stillExists {
+			for _, f := range staged {
+				if f.Path == a.SelectedDiffPath {
+					stillExists = true
+					break
+				}
+			}
+		}
+		if !stillExists {
+			for _, f := range unstaged {
+				if f.Path == a.SelectedDiffPath {
+					stillExists = true
+					break
+				}
+			}
+		}
+		if !stillExists {
+			a.SelectedDiffPath = ""
+		}
+	}
 	if a.SelectedDiffPath == "" {
 		if len(conflicts) > 0 {
 			a.SelectedDiffPath = conflicts[0].Path
@@ -836,6 +864,53 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 
 			ui.Scroll(c).Grow(1).Children(func() {
 				ui.Column(c).Padding(6, 8).Gap(4).Children(func() {
+					if len(conflicts) > 0 {
+						ui.Row(c).Padding(2, 4).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, fmt.Sprintf("MERGE CONFLICTS (%d)", len(conflicts))).FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.Error)
+						})
+						for _, f := range conflicts {
+							f := f
+							isSel := a.SelectedDiffPath == f.Path
+							acted := false
+							row := ui.Row(c.Key("gc-conflict-"+f.Path)).Height(28).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							row.Children(func() {
+								ui.Icon(c, icons.TablerAlertTriangle).Width(12).Height(12).TextColor(tc.Error)
+								ui.Text(c, filepath.Base(f.Path)).FontSize(11.5).Grow(1).SingleLine()
+								oursBtn := ui.Row(c.Key("gc-ours-"+f.Path)).Height(18).Radius(4).Padding(0, 5).AlignItems(ui.Center).
+									Background(tc.Accent.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.35))
+								oursBtn.Children(func() {
+									ui.Text(c, "Ours").FontSize(9).FontWeight(600).TextColor(tc.Accent)
+								})
+								if oursBtn.Clicked() && gitOpsBusy.CompareAndSwap(false, true) {
+									acted = true
+									go func(p string) {
+										_ = gm.ResolveConflict(p, "ours")
+										a.runOnUI(func() { gitOpsBusy.Store(false) })
+									}(f.Path)
+								}
+								theirsBtn := ui.Row(c.Key("gc-theirs-"+f.Path)).Height(18).Radius(4).Padding(0, 5).AlignItems(ui.Center).
+									Background(tc.Warning.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Warning.Alpha(0.35))
+								theirsBtn.Children(func() {
+									ui.Text(c, "Theirs").FontSize(9).FontWeight(600).TextColor(tc.Warning)
+								})
+								if theirsBtn.Clicked() && gitOpsBusy.CompareAndSwap(false, true) {
+									acted = true
+									go func(p string) {
+										_ = gm.ResolveConflict(p, "theirs")
+										a.runOnUI(func() { gitOpsBusy.Store(false) })
+									}(f.Path)
+								}
+							})
+							if isSel {
+								row.Background(tc.Error.Alpha(0.14))
+							} else if row.Hovered() {
+								row.Background(tc.SidebarRowHover)
+							}
+							if !acted && row.Clicked() {
+								a.SelectedDiffPath = f.Path
+							}
+						}
+					}
 					if len(staged) > 0 {
 						ui.Row(c).Padding(2, 4).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, fmt.Sprintf("STAGED (%d)", len(staged))).FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted)
@@ -869,9 +944,12 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 								if uBtn.Hovered() {
 									uBtn.Background(tc.ToolbarControlHover)
 								}
-								if uBtn.Clicked() {
+								if uBtn.Clicked() && gitOpsBusy.CompareAndSwap(false, true) {
 									acted = true
-									go gm.Unstage(f.Path)
+									go func(p string) {
+										gm.Unstage(p)
+										a.runOnUI(func() { gitOpsBusy.Store(false) })
+									}(f.Path)
 								}
 							})
 							if isSel {
@@ -917,14 +995,29 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 									stLbl = "M"
 								}
 								Badge(c, tc, stLbl, tc.Accent)
+								dBtn := ui.Row(c.Key("gc-d-"+f.Path)).Size(18, 18).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Discard changes")
+								dBtn.Children(func() { ui.Icon(c, icons.TablerRotate).Width(10).Height(10).TextColor(tc.Error.Alpha(0.8)) })
+								if dBtn.Hovered() {
+									dBtn.Background(tc.Error.Alpha(0.14))
+								}
+								if dBtn.Clicked() && gitOpsBusy.CompareAndSwap(false, true) {
+									acted = true
+									go func(p string) {
+										gm.Discard(p)
+										a.runOnUI(func() { gitOpsBusy.Store(false) })
+									}(f.Path)
+								}
 								sBtn := ui.Row(c.Key("gc-s-"+f.Path)).Size(18, 18).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Stage")
 								sBtn.Children(func() { ui.Icon(c, icons.TablerPlus).Width(10).Height(10).TextColor(tc.IconMuted) })
 								if sBtn.Hovered() {
 									sBtn.Background(tc.ToolbarControlHover)
 								}
-								if sBtn.Clicked() {
+								if sBtn.Clicked() && gitOpsBusy.CompareAndSwap(false, true) {
 									acted = true
-									go gm.Stage(f.Path)
+									go func(p string) {
+										gm.Stage(p)
+										a.runOnUI(func() { gitOpsBusy.Store(false) })
+									}(f.Path)
 								}
 							})
 							if isSel {
@@ -943,8 +1036,13 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 			// Commit Form docked at bottom of left column
 			ui.Column(c).Padding(10, 12).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(tc.SidebarBorder).
 				Background(tc.Surface).Children(func() {
-				ui.TextInput(c, &gm.CommitSummary).Placeholder("Commit summary (required)").Grow(1)
-				ui.TextInput(c, &gm.CommitDesc).Placeholder("Description (optional)").Grow(1)
+				ui.TextInput(c.Key("gc-commit-summary"), &gm.CommitSummary).Placeholder("Commit summary (required)").FillWidth()
+				ui.Box(c.Key("gc-commit-desc-wrap")).FillWidth().Radius(8).Padding(6, 10).
+					Background(tc.Input).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.TextAreaBase(c.Key("gc-commit-desc"), &gm.CommitDesc).
+						Placeholder("Description (optional)").
+						FontSize(12).TextColor(tc.Text).Lines(2, 4).FillWidth()
+				})
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					aiLabel := "AI Message"
 					if leftW < 260 {
@@ -964,7 +1062,7 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 					}
 					ui.Box(c).Grow(1).MinWidth(0)
 					busy := gitOpsBusy.Load()
-					canCommit := strings.TrimSpace(snap.CommitSummary) != "" && totalFiles > 0
+					canCommit := strings.TrimSpace(gm.CommitSummary) != "" && totalFiles > 0
 					branchName := snap.Branch
 					if branchName == "" {
 						branchName = "main"
@@ -984,7 +1082,7 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 							ui.Text(c, btnText).FontSize(11).FontWeight(600).TextColor(tc.AccentForeground).MaxWidth(130).SingleLine()
 						})
 						if cBtn.Clicked() && gitOpsBusy.CompareAndSwap(false, true) {
-							summary, desc := snap.CommitSummary, snap.CommitDesc
+							summary, desc := gm.CommitSummary, gm.CommitDesc
 							stageFirst := len(staged) == 0 && len(unstaged) > 0
 							go func() {
 								if stageFirst {
