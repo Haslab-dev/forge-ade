@@ -1115,12 +1115,16 @@ func (a *AppUI) snapshotSubagents(sessionID string) []subagentSnapshot {
 		var wtPath, wtBranch string
 		if w.WorkspacePath != "" && parentWs != "" && w.WorkspacePath != parentWs {
 			wtPath = w.WorkspacePath
-			pBase := filepath.Base(parentWs)
-			wBase := filepath.Base(w.WorkspacePath)
-			if pBase != "" && strings.HasPrefix(wBase, pBase+"-") {
-				wtBranch = strings.TrimPrefix(wBase, pBase+"-")
+			if w.WorktreeBranch != "" {
+				wtBranch = w.WorktreeBranch
 			} else {
-				wtBranch = wBase
+				pBase := filepath.Base(parentWs)
+				wBase := filepath.Base(w.WorkspacePath)
+				if pBase != "" && strings.HasPrefix(wBase, pBase+"-") {
+					wtBranch = strings.TrimPrefix(wBase, pBase+"-")
+				} else {
+					wtBranch = wBase
+				}
 			}
 		}
 		snap := subagentSnapshot{
@@ -1357,7 +1361,7 @@ func resolveAsyncChildState(msgs []*agent.ChatMessage, msgIdx int, convID, outpu
 }
 
 func agyTranscriptRecentlyActive(convID string, createdAt time.Time) bool {
-	if convID == "" || strings.ContainsAny(convID, `/\..`) {
+	if convID == "" || strings.ContainsAny(convID, `/\`) || strings.Contains(convID, "..") {
 		return false
 	}
 	root := agyTranscriptRootOverride
@@ -1379,7 +1383,7 @@ func agyTranscriptRecentlyActive(convID string, createdAt time.Time) bool {
 var agyTranscriptRootOverride string
 
 func loadAgyTranscriptMessages(convID string) []subagentMessageSnapshot {
-	if convID == "" || strings.ContainsAny(convID, `/\..`) {
+	if convID == "" || strings.ContainsAny(convID, `/\`) || strings.Contains(convID, "..") {
 		return nil
 	}
 	root := agyTranscriptRootOverride
@@ -1938,11 +1942,15 @@ func (a *AppUI) renderSubagentChatView(c *ui.Context, subs []subagentSnapshot, a
 // subagentStatus maps the engine's session state (already stringified into
 // the snapshot) to a label + color.
 func subagentStatus(state string, tc theme.ThemeColors) (string, ui.Color) {
-	switch state {
-	case "running", "working":
+	switch strings.ToLower(state) {
+	case "running", "working", "thinking", "executing":
 		return "Running", tc.Accent
-	case "error":
+	case "awaiting-approval", "requires_action", "waiting_permission":
+		return "Needs Input", tc.Warning
+	case "error", "failed":
 		return "Error", tc.Error
+	case "stopped":
+		return "Stopped", tc.Warning
 	case "completed", "done":
 		return "Completed", tc.Success
 	default:

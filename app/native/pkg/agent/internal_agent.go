@@ -301,9 +301,13 @@ func (as *AgentState) TriggerInternalTurn(sess *AgentSession, prompt string, att
 	// layer 3: TriggerInternalTurn runs on a turn goroutine while the
 	// streaming callback publishes events whose handlers need as.mu).
 	as.mu.Lock()
+	effPersona := sess.PersonaID
+	if effPersona == "" {
+		effPersona = as.ActivePersonaID
+	}
 	snap := &internalTurnSnapshot{
 		appliedPersonaKey: sess.appliedPersonaKey,
-		personaID:         sess.PersonaID,
+		personaID:         effPersona,
 		planMode:          as.ExecutionMode == ModePlan,
 		sessModel:         sess.Model,
 		sessProvider:      sess.Provider,

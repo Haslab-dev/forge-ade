@@ -35,24 +35,44 @@ func (st *statusData) isEmpty() bool {
 	return len(st.tasks) == 0 && len(st.runningSubs) == 0
 }
 
-// collectStatusData gathers the active session's task checklist and running subagents.
+// collectStatusData gathers the active session's task checklist and running subagents
+// (both RakitKode internal subagents and running hybrid workers).
 func (a *AppUI) collectStatusData(sessionID string) statusData {
 	var st statusData
 	st.tasks = a.agentProgressTasks()
+	seen := make(map[string]bool)
 	for _, s := range a.activeSubagents(sessionID) {
-		if s == nil {
+		if s == nil || seen[s.ID] {
 			continue
 		}
-		elapsed := time.Duration(0)
-		if seen, seenOK := a.subagentFirstSeen[s.ID]; seenOK {
-			elapsed = time.Since(seen).Truncate(time.Second)
-		}
+		seen[s.ID] = true
 		st.runningSubs = append(st.runningSubs, &agentSubRow{
 			id:      s.ID,
 			name:    subDisplayName(s),
 			role:    strings.TrimSpace(string(s.RoleFilter)),
-			elapsed: elapsed,
+			elapsed: a.subagentSeenDuration(s.ID),
 		})
+	}
+	if a.Agent != nil && sessionID != "" {
+		for _, w := range a.Agent.WorkersForParent(sessionID) {
+			if w == nil || seen[w.ID] || !subagentRunning(w.Status) {
+				continue
+			}
+			seen[w.ID] = true
+			wName := strings.TrimSpace(w.WorkerName)
+			if wName == "" {
+				wName = strings.TrimSpace(w.Title)
+			}
+			if wName == "" {
+				wName = w.ID
+			}
+			st.runningSubs = append(st.runningSubs, &agentSubRow{
+				id:      w.ID,
+				name:    wName,
+				role:    strings.TrimSpace(w.AgentID),
+				elapsed: a.subagentSeenDuration(w.ID),
+			})
+		}
 	}
 	return st
 }
@@ -197,8 +217,8 @@ func renderStatusPillFaceCircle(c *ui.Context, tc theme.ThemeColors, size float3
 	ui.Row(c).Size(size, size).Radius(size / 2).
 		Background(tc.Accent).BorderWidth(1.5).BorderColor(ringColor).
 		AlignItems(ui.Center).Justify(ui.Center).Gap(eyeGap).Children(func() {
-		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(ui.RGBA(1, 1, 1, 0.92))
-		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(ui.RGBA(1, 1, 1, 0.92))
+		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(ui.RGBA(255, 255, 255, 0.92))
+		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(ui.RGBA(255, 255, 255, 0.92))
 	})
 }
 

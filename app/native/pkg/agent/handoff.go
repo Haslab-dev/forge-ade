@@ -36,6 +36,7 @@ type HandoffRequest struct {
 	TargetAgentID       string // e.g. "agent-internal", "agent-claude", "agent-codex", "agent-agy"
 	TargetAgentType     string // "internal" or "acp"
 	TargetModel         string // optional override
+	PersonaID           string // optional persona ID (e.g. "reviewer", "planning")
 	PersonaName         string // optional role/persona name (e.g. "Reviewer", "Planner")
 	PersonaInstructions string // optional persona system instructions
 	Goal                string
@@ -305,6 +306,7 @@ func (as *AgentState) ExecuteHandoff(req HandoffRequest) (*AgentSession, error) 
 		Provider:         prov,
 		AgentID:          targetAgentID,
 		AgentType:        targetAgentType,
+		PersonaID:        req.PersonaID,
 		WorkspacePath:    wsPath,
 		HandoffFromID:    req.SourceSessionID,
 		HandoffFromAgent: pkt.SourceAgent,

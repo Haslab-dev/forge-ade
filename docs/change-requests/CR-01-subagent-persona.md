@@ -1,6 +1,6 @@
 # CR-01: Sub-agent Behaviour & Agent Persona Reliability
 
-- **Status**: Planned
+- **Status**: Applied
 - **Date**: 2026-12-06
 - **Scope**: `app/native/pkg/agent/`, `app/native/pkg/ui/`
 

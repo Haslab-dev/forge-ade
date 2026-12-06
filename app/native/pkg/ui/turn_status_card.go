@@ -67,6 +67,10 @@ func (a *AppUI) activeSubagents(sessionID string) []*rakitagent.Session {
 	}
 	var running []*rakitagent.Session
 	now := time.Now()
+	a.subagentFirstSeenMu.Lock()
+	if a.subagentFirstSeen == nil {
+		a.subagentFirstSeen = make(map[string]time.Time)
+	}
 	for _, s := range subs {
 		if s == nil {
 			continue
@@ -74,14 +78,37 @@ func (a *AppUI) activeSubagents(sessionID string) []*rakitagent.Session {
 		if subagentRunning(string(s.State)) {
 			running = append(running, s)
 		}
-		if a.subagentFirstSeen == nil {
-			a.subagentFirstSeen = make(map[string]time.Time)
-		}
 		if _, ok := a.subagentFirstSeen[s.ID]; !ok {
 			a.subagentFirstSeen[s.ID] = now
 		}
 	}
+	// Prune stale entries older than 6 hours to prevent unbounded growth.
+	for id, seen := range a.subagentFirstSeen {
+		if now.Sub(seen) > 6*time.Hour {
+			delete(a.subagentFirstSeen, id)
+		}
+	}
+	a.subagentFirstSeenMu.Unlock()
 	return running
+}
+
+// subagentSeenDuration returns how long a subagent/worker has been observed running.
+func (a *AppUI) subagentSeenDuration(id string) time.Duration {
+	if id == "" {
+		return 0
+	}
+	now := time.Now()
+	a.subagentFirstSeenMu.Lock()
+	defer a.subagentFirstSeenMu.Unlock()
+	if a.subagentFirstSeen == nil {
+		a.subagentFirstSeen = make(map[string]time.Time)
+	}
+	seen, ok := a.subagentFirstSeen[id]
+	if !ok {
+		a.subagentFirstSeen[id] = now
+		return 0
+	}
+	return now.Sub(seen).Truncate(time.Second)
 }
 
 // renderTurnStatusSections draws the Changes / Branch / Goal / Progress /

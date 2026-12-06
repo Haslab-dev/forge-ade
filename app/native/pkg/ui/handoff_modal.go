@@ -541,6 +541,7 @@ func (a *AppUI) renderHandoffModal(c *ui.Context) {
 						TargetAgentID:       a.HandoffTargetAgentID,
 						TargetAgentType:     a.HandoffTargetAgentType,
 						TargetModel:         strings.TrimSpace(a.HandoffTargetModel),
+						PersonaID:           a.HandoffPersonaID,
 						PersonaName:         a.HandoffPersonaName,
 						PersonaInstructions: a.HandoffPersonaPrompt,
 						Goal:                strings.TrimSpace(a.HandoffGoal),

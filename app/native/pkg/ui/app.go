@@ -293,7 +293,8 @@ type AppUI struct {
 	ShowTurnStatusCard bool
 	ActiveStatusPill   string // "", "progress", "agents" — ZCode-style above-input pill popover
 	ShowBgShellPopover bool
-	subagentFirstSeen  map[string]time.Time
+	subagentFirstSeenMu sync.Mutex
+	subagentFirstSeen   map[string]time.Time
 
 	// ToolGroupExpanded tracks the open/closed state of consecutive tool
 	// step groups ("Explored 3 files · Ran 2 commands"), keyed
@@ -1156,6 +1157,13 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 				appUI.studioEnsureProjectForType(corestudio.ArtifactTypeVideo)
 			}
 			return appUI.decorateStudioPrompt(sessionID, prompt)
+		}
+		if sess := appUI.Agent.FindSession(sessionID); sess != nil && sess.BotID != "" && sess.ParentSessionID == "" && appUI.Agent.Bots != nil {
+			if bot := appUI.Agent.Bots.Get(sess.BotID); bot != nil {
+				if instr := strings.TrimSpace(bot.FormatPersonaInstructions()); instr != "" && !strings.HasPrefix(prompt, instr) {
+					return instr + "\n\n---\n\n" + prompt
+				}
+			}
 		}
 		return prompt
 	}

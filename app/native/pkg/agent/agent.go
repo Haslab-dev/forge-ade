@@ -1461,11 +1461,16 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 		}
 
 		// Status vocabulary of the original app.
+		wasStopped := s.Status == "stopped"
 		switch {
 		case info.Error != "" && isCancelError(info.Error):
-			// User-initiated stop (Esc): keep the partial response already
-			// streamed and end quietly — no error bubble.
-			s.Status = "idle"
+			// User-initiated stop (Esc) or StopWorker: preserve "stopped" if
+			// already stopped, otherwise end quietly as "idle".
+			if wasStopped {
+				s.Status = "stopped"
+			} else {
+				s.Status = "idle"
+			}
 		case info.Error != "":
 			s.Status = "error"
 			if strings.TrimSpace(msg.Text) == "" {
@@ -1477,10 +1482,15 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 		case info.Status == "completed":
 			s.Status = "completed"
 		case info.Status == "stopped":
-			// Quiet stop: keep whatever was already streamed, no marker.
-			s.Status = "idle"
+			// Preserve explicit "stopped" status so StopWorker is not clobbered
+			// and does not falsely wake the parent coordinator.
+			s.Status = "stopped"
 		default:
-			s.Status = "idle"
+			if wasStopped {
+				s.Status = "stopped"
+			} else {
+				s.Status = "idle"
+			}
 		}
 		s.UpdatedAt = time.Now()
 		if s.ID == as.ActiveSessionID {
@@ -1595,7 +1605,8 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 			as.SaveSessionToDisk(sessToSave)
 		}
 	}
-	if sessToSave != nil && sessToSave.ParentSessionID != "" {
+	if sessToSave != nil && sessToSave.ParentSessionID != "" &&
+		sessToSave.Status != "stopped" && info.Status != "stopped" && !isCancelError(info.Error) {
 		as.notifyParentWorkerSettled(sessToSave.ID)
 	}
 	return nextSteer
@@ -2396,6 +2407,7 @@ type diskSessionRaw struct {
 	HandoffFromAgent     string           `json:"handoffFromAgent"`
 	HandoffToIDs         []string         `json:"handoffToIds"`
 	BotID                string           `json:"botId"`
+	PersonaID            string           `json:"personaId,omitempty"`
 	LastCheckpointTurnID string           `json:"lastCheckpointTurnId"`
 	ContextBudgetTokens  int              `json:"contextBudgetTokens,omitempty"`
 	LastUsage            *UsageInfo       `json:"lastUsage"`
@@ -2715,6 +2727,7 @@ func (as *AgentState) LoadSessionsFromDisk(workspacePath string) {
 			HandoffFromAgent:     diskSess.HandoffFromAgent,
 			HandoffToIDs:         append([]string(nil), diskSess.HandoffToIDs...),
 			BotID:                diskSess.BotID,
+			PersonaID:            diskSess.PersonaID,
 			LastCheckpointTurnID: diskSess.LastCheckpointTurnID,
 			ContextBudgetTokens:  diskSess.ContextBudgetTokens,
 			LastUsage:            diskSess.LastUsage,
@@ -2895,6 +2908,7 @@ func (as *AgentState) SaveSessionToDisk(sess *AgentSession) {
 	handoffFromAgent := sess.HandoffFromAgent
 	handoffToIDs := append([]string(nil), sess.HandoffToIDs...)
 	botID := sess.BotID
+	personaID := sess.PersonaID
 	as.mu.Unlock()
 
 	if remoteID != "" {
@@ -2917,6 +2931,9 @@ func (as *AgentState) SaveSessionToDisk(sess *AgentSession) {
 	}
 	if botID != "" {
 		data["botId"] = botID
+	}
+	if personaID != "" {
+		data["personaId"] = personaID
 	}
 	if checkpointID != "" {
 		data["lastCheckpointTurnId"] = checkpointID
@@ -3251,6 +3268,9 @@ func (as *AgentState) syncActiveSession() {
 		}
 		if active.AgentType != "" {
 			as.ActiveAgentType = active.AgentType
+		}
+		if active.PersonaID != "" {
+			as.ActivePersonaID = active.PersonaID
 		}
 	} else {
 		as.Messages = nil
@@ -4965,7 +4985,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 					as.SaveSessionToDisk(targetSess)
 				}
 			}
-			if targetSess.ParentSessionID != "" {
+			if targetSess.ParentSessionID != "" && !turnCancelled {
 				as.notifyParentWorkerSettled(targetSessID)
 			}
 
