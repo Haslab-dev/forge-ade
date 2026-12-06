@@ -1634,7 +1634,7 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 				a.AgentChatCollapsed = !a.AgentChatCollapsed
 			}
 		}},
-		{ID: "studio-mode", Label: "Switch to Studio Mode", Detail: "Generative media & visual design environment", Shortcut: "⌘3", Run: func() { a.setMode(ModeStudio) }},
+		{ID: "studio-mode", Label: "Switch to Studio Mode", Detail: "Generative media & visual design environment", Shortcut: "⌘2", Run: func() { a.setMode(ModeStudio) }},
 		{ID: "studio-export", Label: "Studio: Send to Editor", Detail: "Export active studio asset to editor workspace", Shortcut: "⌘⇧E", Run: func() { a.studioExportActive() }},
 		{ID: "studio-pin", Label: "Studio: Toggle Element Pinning", Detail: "Direct manipulation element selection", Shortcut: "V", Run: func() { a.studioTogglePinning() }},
 		{ID: "toggle-terminal", Label: "Toggle Terminal", Detail: "Bottom terminal drawer", Shortcut: "⌘`", Run: func() {
@@ -2116,13 +2116,7 @@ func (a *AppUI) View(c *ui.Context) {
 		a.setMode(ModeAgent)
 	}
 	if cmdOrCtrl(ui.Key2) {
-		a.setMode(ModeAgent)
-		if a.EditorPaneOpen {
-			a.EditorPaneOpen = false
-			a.AgentChatCollapsed = false
-		} else {
-			a.openEditorMixPane()
-		}
+		a.setMode(ModeStudio)
 	}
 	if cmdOrCtrl(ui.KeyBackslash) && a.Mode == ModeAgent {
 		if !a.EditorPaneOpen {
@@ -2131,9 +2125,6 @@ func (a *AppUI) View(c *ui.Context) {
 		} else {
 			a.AgentChatCollapsed = !a.AgentChatCollapsed
 		}
-	}
-	if cmdOrCtrl(ui.Key3) {
-		a.setMode(ModeStudio)
 	}
 	if a.Mode == ModeStudio && c.Shortcut(0, ui.KeyV) {
 		a.studioTogglePinning()

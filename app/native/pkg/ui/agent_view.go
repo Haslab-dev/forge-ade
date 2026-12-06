@@ -3436,7 +3436,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 		borderColor = tc.Accent.Alpha(0.75)
 		borderW = 1.5
 	}
-	card := ui.Column(c).Radius(12).Background(tc.Surface).
+	card := ui.Column(c.Key("composer-card")).Radius(12).Background(tc.Surface).
 		BorderWidth(borderW).BorderColor(borderColor).Clip()
 	if isHome {
 		// Landing card: the tray above owns the top corners; this card owns

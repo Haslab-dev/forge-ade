@@ -621,7 +621,7 @@ func (a *AppUI) renderStudioPipelineStepCard(c *ui.Context, tc theme.ThemeColors
 						ui.Row(c).Grow(1).Height(36).Radius(9).Padding(0, 12).AlignItems(ui.Center).
 							Background(tc.Input).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 							a.bindStepString(step, "path", "", func(v *string) {
-								ui.TextInput(c, v).Placeholder("Choose an image file...").Grow(1)
+								ui.TextInputBase(c.Key("wf-ref-in-"+step.ID), v).Placeholder("Choose an image file...").TextColor(tc.Text).Grow(1)
 							})
 						})
 						if wfSecondaryBtn(c, tc, "browse-ref-"+step.ID, icons.TablerFolderOpen, "Browse").Clicked() {
@@ -665,7 +665,7 @@ func (a *AppUI) renderStudioPipelineStepCard(c *ui.Context, tc theme.ThemeColors
 					wfFieldLabel(c, tc, "Negative Prompt")
 					wfInputWrap(c, tc, func() {
 						a.bindStepString(step, "negative", a.StudioNegativePrompt, func(v *string) {
-							ui.TextInput(c, v).Placeholder("What to avoid (blurry, watermark, artifacts...)").Grow(1)
+							ui.TextInputBase(c.Key("wf-neg-in-"+step.ID), v).Placeholder("What to avoid (blurry, watermark, artifacts...)").TextColor(tc.Text).Grow(1)
 						})
 					})
 				})
@@ -725,7 +725,7 @@ func (a *AppUI) renderStudioPipelineStepCard(c *ui.Context, tc theme.ThemeColors
 					wfFieldLabel(c, tc, "Shot Sequence")
 					wfInputWrap(c, tc, func() {
 						a.bindStepString(step, "shots", "", func(v *string) {
-							ui.TextInput(c, v).Placeholder("0-3s establishing; 3-6s action; 6-8s close-up").Grow(1)
+							ui.TextInputBase(c.Key("wf-story-in-"+step.ID), v).Placeholder("0-3s establishing; 3-6s action; 6-8s close-up").TextColor(tc.Text).Grow(1)
 						})
 					})
 				})
@@ -737,7 +737,7 @@ func (a *AppUI) renderStudioPipelineStepCard(c *ui.Context, tc theme.ThemeColors
 					wfFieldLabel(c, tc, "Model")
 					wfInputWrap(c, tc, func() {
 						a.bindStepString(step, "model", "flux-1-schnell", func(v *string) {
-							ui.TextInput(c, v).Placeholder("flux-1-schnell, sdxl, dall-e-3").Grow(1)
+							ui.TextInputBase(c.Key("wf-imgmod-in-"+step.ID), v).Placeholder("flux-1-schnell, sdxl, dall-e-3").TextColor(tc.Text).Grow(1)
 						})
 					})
 					wfChoiceGroup(c, tc, "mdl-img-"+step.ID, []string{"flux-1-schnell", "flux-1-dev", "sdxl"}, step.GetString("model", "flux-1-schnell"), func(v string) {
@@ -802,7 +802,7 @@ func (a *AppUI) renderStudioPipelineStepCard(c *ui.Context, tc theme.ThemeColors
 					wfFieldLabel(c, tc, "Video Model")
 					wfInputWrap(c, tc, func() {
 						a.bindStepString(step, "model", "veo-2-ai", func(v *string) {
-							ui.TextInput(c, v).Placeholder("veo-2-ai, luma-ray, kling-1.6").Grow(1)
+							ui.TextInputBase(c.Key("wf-vidmod-in-"+step.ID), v).Placeholder("veo-2-ai, luma-ray, kling-1.6").TextColor(tc.Text).Grow(1)
 						})
 					})
 					wfChoiceGroup(c, tc, "mdl-vid-"+step.ID, []string{"veo-2-ai", "luma-ray", "kling-1.6"}, step.GetString("model", "veo-2-ai"), func(v string) {
@@ -859,7 +859,7 @@ func (a *AppUI) renderStudioPipelineStepCard(c *ui.Context, tc theme.ThemeColors
 					wfFieldLabel(c, tc, "Filename Prefix")
 					wfInputWrap(c, tc, func() {
 						a.bindStepString(step, "prefix", "forge_studio", func(v *string) {
-							ui.TextInput(c, v).Placeholder("forge_studio").Grow(1)
+							ui.TextInputBase(c.Key("wf-prefix-in-"+step.ID), v).Placeholder("forge_studio").TextColor(tc.Text).Grow(1)
 						})
 					})
 				})
@@ -967,7 +967,7 @@ func (a *AppUI) renderStudioTemplateInjectorPane(c *ui.Context, tc theme.ThemeCo
 							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 								ui.Row(c).Grow(1).Height(34).Radius(8).Padding(0, 10).AlignItems(ui.Center).
 									Background(tc.Input).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-									ui.TextInput(c, &v.Value).Placeholder("Reference image path...").Grow(1)
+									ui.TextInputBase(c.Key("wf-var-ref-"+v.Key), &v.Value).Placeholder("Reference image path...").TextColor(tc.Text).Grow(1)
 								})
 								if wfSecondaryBtn(c, tc, "tpl-browse-"+v.Key, icons.TablerFolderOpen, "Browse").Clicked() {
 									varKey := v.Key
@@ -976,7 +976,7 @@ func (a *AppUI) renderStudioTemplateInjectorPane(c *ui.Context, tc theme.ThemeCo
 							})
 						default:
 							wfInputWrap(c, tc, func() {
-								ui.TextInput(c, &v.Value).Placeholder(v.Key).Grow(1)
+								ui.TextInputBase(c.Key("wf-var-"+v.Key), &v.Value).Placeholder(v.Key).TextColor(tc.Text).Grow(1)
 								if strings.Contains(strings.ToLower(v.Key), "seed") {
 									if wfGhostIconBtn(c, tc, "tpl-rnd-"+v.Key, icons.TablerRefresh, "Randomize seed", false).Clicked() {
 										v.Value = strconv.FormatInt(time.Now().UnixNano()%99999999, 10)

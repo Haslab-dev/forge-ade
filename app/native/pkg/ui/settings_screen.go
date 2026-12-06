@@ -81,7 +81,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 				ui.Row(c).Width(230).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 					Background(tc.Input).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 					ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
-					ui.TextInput(c, &sm.SearchQuery).Placeholder("Filter settings...").Grow(1)
+					ui.TextInputBase(c.Key("settings-top-search"), &sm.SearchQuery).Placeholder("Filter settings...").TextColor(tc.Text).FontSize(12).Grow(1)
 					if sm.SearchQuery != "" {
 						clr := ui.Row(c.Key("settings-search-clear")).Size(16, 16).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 						clr.Children(func() {
@@ -122,8 +122,8 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 								ui.Row(c.Key("settings-rail-search")).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 									Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
 									ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.TextMuted)
-									ui.TextInput(c.Key("settings-rail-search-in"), &a.SettingsSearchQuery).
-										Placeholder("Filter settings…").Grow(1).FontSize(12)
+									ui.TextInputBase(c.Key("settings-rail-search-in"), &a.SettingsSearchQuery).
+										Placeholder("Filter settings…").TextColor(tc.Text).Grow(1).FontSize(12)
 								})
 
 								sq := strings.ToLower(strings.TrimSpace(a.SettingsSearchQuery))
@@ -923,7 +923,7 @@ func (a *AppUI) renderSettingsTabShortcuts(c *ui.Context, tc theme.ThemeColors, 
 			Items: []scItem{
 				{"⌘1", "Switch to Agent Chat Mode"},
 				{"⌘2", "Switch to Code Editor Mode"},
-				{"⌘3", "Switch to Studio Mode"},
+				{"⌘2", "Switch to Studio Mode"},
 				{"⌘P / ⌘K", "Quick open file / command palette"},
 				{"⇧⌘P", "Open command palette directly"},
 				{"⌘M", "Select AI Model & Harness"},

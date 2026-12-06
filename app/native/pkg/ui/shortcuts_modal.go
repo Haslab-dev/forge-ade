@@ -21,7 +21,7 @@ var forgeShortcutsCatalog = []shortcutEntry{
 	{"General", "⌘B", "Toggle Left Sidebar"},
 	{"General", "⌘J", "Toggle Right Drawer"},
 	{"General", "⌘`", "Toggle Bottom Terminal"},
-	{"Navigation", "⌘1 / ⌘2 / ⌘3", "Switch Mode: Agent / Editor / Studio"},
+	{"Navigation", "⌘1 / ⌘2", "Switch Mode: Agent / Studio"},
 	{"Composer", "⌘N", "New Task Session"},
 	{"Composer", "⌘M", "Open Model & Provider Palette"},
 	{"Composer", "⌥S", "Stash Prompt / Terminal Snippets"},

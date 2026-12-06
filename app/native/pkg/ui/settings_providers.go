@@ -146,8 +146,8 @@ func (a *AppUI) renderSettingsTabModels(c *ui.Context, tc theme.ThemeColors, sm 
 		ui.Row(c).Grow(1).Height(32).Radius(8).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted)
-			ui.TextInput(c.Key("prov-search-input"), &sm.ProviderSearchQuery).
-				Placeholder("Search providers, URLs, or presets (e.g. zhipu, z.ai, openai)...").Grow(1).FontSize(12)
+			ui.TextInputBase(c.Key("prov-search-input"), &sm.ProviderSearchQuery).
+				Placeholder("Search providers, URLs, or presets (e.g. zhipu, z.ai, openai)...").TextColor(tc.Text).Grow(1).FontSize(12)
 		})
 		for _, f := range []struct {
 			id    string
