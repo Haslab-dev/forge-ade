@@ -250,6 +250,9 @@ type AppUI struct {
 	ExplorerSearchMode          string // "" | "files" | "content" | "symbols"
 	SymbolSearchHits            []palette.SymbolHit
 	SymbolSearchAt              string
+	toolFilePreviewMu           sync.Mutex
+	toolFilePreviewCache        map[string]string
+	toolFilePreviewLoading      map[string]bool
 	searchCancel                context.CancelFunc
 	searchDebounce              *time.Timer
 	searchSeq                   uint64
@@ -3687,6 +3690,7 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 	}
 
 	// 3. Restore or initialize editor state for new workspace when Explorer follows Agent
+	hadEditorSnapshot := false
 	if !a.ExplorerPinnedWorkspace {
 		a.ExplorerWorkspace = a.Workspace
 		if a.Editor != nil {
@@ -3695,6 +3699,7 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 				a.Editor.RemoteFS = a.Engine.RemoteFS
 			}
 			if snap, ok := a.WorkspaceEditorSnapshots[newKey]; ok && snap != nil {
+				hadEditorSnapshot = true
 				a.Editor.RestoreSnapshot(snap)
 			} else {
 				a.Editor.CloseAllForWorkspace(rawDir)
@@ -3808,7 +3813,7 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 		if a.Database != nil {
 			a.Database.Workspace = a.Workspace
 		}
-		if a.Editor != nil && len(a.Editor.OpenTabPaths) == 0 {
+		if !hadEditorSnapshot && a.isEditorActive() && a.Editor != nil && len(a.Editor.OpenTabPaths) == 0 {
 			if first, ok := a.Workspace.FirstFile(); ok {
 				a.SelectedFile = first.RelativePath
 				_, _ = a.Editor.OpenFile(first.FullPath, first.RelativePath)
@@ -3856,7 +3861,7 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 			}
 		})
 	}
-	if a.Editor != nil && len(a.Editor.OpenTabPaths) == 0 {
+	if !hadEditorSnapshot && a.isEditorActive() && a.Editor != nil && len(a.Editor.OpenTabPaths) == 0 {
 		if first, ok := a.Workspace.FirstFile(); ok {
 			a.SelectedFile = first.RelativePath
 			_, _ = a.Editor.OpenFile(first.FullPath, first.RelativePath)

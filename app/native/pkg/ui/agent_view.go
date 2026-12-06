@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -1758,12 +1759,22 @@ func (a *AppUI) renderToolRowEx(c *ui.Context, tc theme.ThemeColors, sessionID s
 					case v.Family == tfDesign:
 						a.renderToolDesignBlock(c, tc, thisTool, cleanOut, failed)
 					case isRead && args.Path != "" && readMetaOnlyOutput(cleanOut):
-						// Harness returned only the size meta line — no content
-						// to preview; a muted note beats a bloated editor card.
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, icons.TablerFileText).Width(12).Height(12).TextColor(tc.IconMuted)
-							ui.Text(c, cleanOut).FontSize(11).TextColor(tc.TextMuted).SingleLine()
-						})
+						if preview, ready := a.lazyToolFilePreview(thisTool.ID, args.Path, false); ready && preview != "" {
+							a.renderToolReadBlock(c, tc, args.Path, preview)
+						} else {
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, icons.TablerFileText).Width(12).Height(12).TextColor(tc.IconMuted)
+								ui.Text(c, cleanOut).FontSize(11).TextColor(tc.TextMuted).Grow(1).SingleLine()
+								openBtn := ui.Row(c.Key("tread-open-"+thisTool.ID)).Height(22).Radius(5).Padding(0, 8).Gap(4).
+									AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+								openBtn.Children(func() {
+									ui.Text(c, "Open").FontSize(10.5).FontWeight(600).TextColor(tc.Text)
+								})
+								if openBtn.Clicked() {
+									a.openTranscriptFileInSidePane(args.Path)
+								}
+							})
+						}
 					case isRead && args.Path != "":
 						a.renderToolReadBlock(c, tc, args.Path, cleanOut)
 					case isEdit && (args.OldString != "" || args.NewString != ""):
@@ -1773,6 +1784,34 @@ func (a *AppUI) renderToolRowEx(c *ui.Context, tc theme.ThemeColors, sessionID s
 					case isEdit && len(args.Edits) > 0 && parsedPatch == "":
 						for ei, ep := range args.Edits {
 							a.renderToolEditDiff(c, tc, fmt.Sprintf("%s-%d", thisTool.ID, ei), args.Path, ep.OldString, ep.NewString)
+						}
+					case isEdit && args.Path != "" && parsedPatch == "":
+						if preview, ready := a.lazyToolFilePreview(thisTool.ID, args.Path, true); ready && preview != "" {
+							if strings.Contains(preview, "@@ ") || strings.HasPrefix(preview, "diff --git") {
+								if d := a.Editor.OpenPatchDiffKeyed("tool-patch-"+thisTool.ID, preview, a.ThemeMgr); d != nil {
+									d.FitContent = true
+									d.Layout = mygoeditor.DiffUnified
+									box := ui.Column(c).Radius(8).Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Clip()
+									box.Children(func() {
+										mygoeditor.DiffView(c, d).FillWidth()
+									})
+								}
+							} else {
+								a.renderToolReadBlock(c, tc, args.Path, preview)
+							}
+						} else {
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, icons.TablerFileDiff).Width(12).Height(12).TextColor(tc.IconMuted)
+								ui.Text(c, "Preview unavailable inline").FontSize(11).TextColor(tc.TextMuted).Grow(1).SingleLine()
+								openBtn := ui.Row(c.Key("tedit-open-"+thisTool.ID)).Height(22).Radius(5).Padding(0, 8).Gap(4).
+									AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+								openBtn.Children(func() {
+									ui.Text(c, "View Diff").FontSize(10.5).FontWeight(600).TextColor(tc.Text)
+								})
+								if openBtn.Clicked() {
+									a.openTranscriptFileInSidePaneDiff(args.Path)
+								}
+							})
 						}
 					case isSearch && cleanOut != "":
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -2592,6 +2631,83 @@ func fileExtBadgeColor(path string, tc theme.ThemeColors) ui.Color {
 // Paths outside the workspace — relative escapes (../..) or absolute files
 // elsewhere on disk — are rejected: agent-controlled strings must not open
 // arbitrary locations.
+func (a *AppUI) lazyToolFilePreview(toolID, rawPath string, preferDiff bool) (string, bool) {
+	if toolID == "" || rawPath == "" {
+		return "", false
+	}
+	cacheKey := toolID
+	if preferDiff {
+		cacheKey = "diff:" + toolID
+	}
+	a.toolFilePreviewMu.Lock()
+	if a.toolFilePreviewCache != nil {
+		if val, ok := a.toolFilePreviewCache[cacheKey]; ok {
+			a.toolFilePreviewMu.Unlock()
+			return val, true
+		}
+	}
+	if a.toolFilePreviewLoading != nil && a.toolFilePreviewLoading[cacheKey] {
+		a.toolFilePreviewMu.Unlock()
+		return "", false
+	}
+	if a.toolFilePreviewLoading == nil {
+		a.toolFilePreviewLoading = make(map[string]bool)
+	}
+	if a.toolFilePreviewCache == nil {
+		a.toolFilePreviewCache = make(map[string]string)
+	}
+	a.toolFilePreviewLoading[cacheKey] = true
+	a.toolFilePreviewMu.Unlock()
+
+	wsRoot := ""
+	if a.Workspace != nil {
+		wsRoot = a.Workspace.RootDir
+	}
+	eng := a.Engine
+	go func() {
+		var result string
+		clean := filepath.Clean(rawPath)
+		full := clean
+		rel := clean
+		if wsRoot != "" && !strings.HasPrefix(wsRoot, "ssh://") {
+			if filepath.IsAbs(clean) {
+				if r, err := filepath.Rel(wsRoot, clean); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+					rel = r
+				}
+			} else {
+				full = filepath.Join(wsRoot, clean)
+			}
+		}
+		if preferDiff && eng != nil && wsRoot != "" && !strings.HasPrefix(wsRoot, "ssh://") {
+			if d := strings.TrimSpace(eng.GetGitDiff(wsRoot, rel)); d != "" {
+				result = d
+			}
+		}
+		if result == "" && !strings.HasPrefix(full, "ssh://") {
+			if data, err := os.ReadFile(full); err == nil {
+				const maxBytes = 8192
+				if len(data) > maxBytes {
+					data = data[:maxBytes]
+				}
+				lines := strings.Split(string(data), "\n")
+				if len(lines) > 80 {
+					lines = append(lines[:80], "… (truncated)")
+				}
+				result = strings.Join(lines, "\n")
+			}
+		}
+		a.toolFilePreviewMu.Lock()
+		if len(a.toolFilePreviewCache) > 64 {
+			a.toolFilePreviewCache = make(map[string]string)
+		}
+		a.toolFilePreviewCache[cacheKey] = result
+		delete(a.toolFilePreviewLoading, cacheKey)
+		a.toolFilePreviewMu.Unlock()
+		a.invalidateUI()
+	}()
+	return "", false
+}
+
 func (a *AppUI) openTranscriptFileInSidePane(path string) {
 	a.openTranscriptFileInSidePaneOpts(path, false)
 }

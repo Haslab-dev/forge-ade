@@ -10,3 +10,4 @@ Index of engineering Change Requests (CRs) for the pure-Go `app/native/` desktop
 | [CR-04](CR-04-git-studio-polish.md) | Git Client & Studio Mode Polish & Performance | Applied | `app/native/pkg/git/`, `app/native/pkg/engine/`, `app/native/pkg/ui/`, `core/git/` |
 | [CR-05](CR-05-input-height-design-system.md) | Composer Input Height & Design System Consistency | Applied | `app/native/pkg/ui/`, `app/native/pkg/theme/` |
 | [CR-06](CR-06-search-explorer-jump-to-latest.md) | Project & Explorer Search + Non-Blocking Jump to Latest | Applied | `app/native/pkg/ui/` |
+| [CR-07](CR-07-pane-snapshot-and-acp-tool-preview.md) | Pane Snapshot Persistence & Lazy ACP Tool Preview | Applied | `app/native/pkg/ui/` |
