@@ -492,6 +492,7 @@ func (a *AppUI) closeDrawerTabsRange(lo, hi int) {
 	if len(a.DrawerTabs) == 0 {
 		a.RightDrawerTab = RightTabLauncher
 		a.drawerActiveIdx = 0
+		a.ShowRightDrawer = false
 		return
 	}
 	if a.drawerActiveIdx >= len(a.DrawerTabs) {
@@ -799,6 +800,7 @@ func (a *AppUI) closeDrawerTab(i int) {
 	if len(a.DrawerTabs) == 0 {
 		a.RightDrawerTab = RightTabLauncher
 		a.drawerActiveIdx = 0
+		a.ShowRightDrawer = false
 		return
 	}
 	if a.drawerActiveIdx >= len(a.DrawerTabs) {

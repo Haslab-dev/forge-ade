@@ -3092,6 +3092,12 @@ func (a *AppUI) closeSideFile(relPath string) {
 			a.ActiveSideFile = a.SideFileTabs[0]
 		} else {
 			a.ActiveSideFile = ""
+			for i, t := range a.DrawerTabs {
+				if t.Kind == RightTabSideFile {
+					a.closeDrawerTab(i)
+					return
+				}
+			}
 			a.RightDrawerTab = RightTabChanges
 		}
 	}
