@@ -472,15 +472,28 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 			a.AgentViewMode = AgentViewChat
 			a.ActiveTaskKind = "agent"
 		}
-		if m.Item(menuChecked(a.Mode == ModeStudio, "Studio")).Shortcut(ui.Cmd, ui.Key3).Chosen() {
+		if m.Item(menuChecked(a.Mode == ModeStudio, "Studio")).Shortcut(ui.Cmd, ui.Key2).Chosen() {
 			a.setMode(ModeStudio)
 			a.IsGitClientOpen = false
 		}
 	})
 
-	// Show Remote pill only when active/running or loading so idle headers stay quiet.
+	// Show full Remote pill when active/loading; show compact mobile icon when idle.
 	if a.isRemoteRunning() || a.RemoteLoading {
 		a.renderRemoteHeaderPill(c, tc)
+	} else {
+		remoteBtn := ui.Row(c.Key("hdr-remote-icon")).Size(26, 26).Radius(6).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+			Tooltip("Remote Access & Mobile Pairing")
+		remoteBtn.Children(func() {
+			ui.Icon(c, icons.TablerDeviceMobile).Width(14).Height(14).TextColor(tc.IconMuted)
+		})
+		if remoteBtn.Hovered() {
+			remoteBtn.Background(tc.ToolbarControlHover)
+		}
+		if remoteBtn.Clicked() {
+			a.openRemoteModal()
+		}
 	}
 
 	if zLbl := a.UIScaleLabel(); zLbl != "" {
