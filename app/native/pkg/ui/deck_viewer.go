@@ -165,23 +165,47 @@ func (a *AppUI) renderDeckPane(c *ui.Context) {
 	isMotion := a.DeckMode == "motion" || strings.Contains(strings.ToLower(a.DeckCurrentPath), "motion") || strings.HasSuffix(strings.ToLower(a.DeckCurrentPath), ".mp4")
 
 	ui.Column(c).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
-		// Toolbar
-		ui.Row(c).Height(38).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+		// Clean slim toolbar
+		ui.Row(c).Height(32).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 
 			tabIcon := icons.TablerPresentation
-			modeLabel := "DECK"
 			if isMotion {
 				tabIcon = icons.TablerMovie
-				modeLabel = "MOTION"
 			}
-			ui.Icon(c, tabIcon).Width(14).Height(14).TextColor(tc.Accent)
-			ui.Text(c, "Presentation & Motion").FontSize(12).FontWeight(600)
+			ui.Icon(c, tabIcon).Width(13).Height(13).TextColor(tc.Accent)
+			titleLeaf := filepath.Base(a.DeckCurrentPath)
+			if titleLeaf == "" || titleLeaf == "." {
+				titleLeaf = "Player"
+			}
+			ui.Text(c, titleLeaf).FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
 
-			// Mode badge
-			ui.Row(c).Radius(4).Padding(1, 5).Background(tc.Accent.Alpha(0.15)).Children(func() {
-				ui.Text(c, modeLabel).FontSize(9).FontWeight(700).TextColor(tc.Accent)
-			})
+			if a.Mode != ModeStudio && a.DeckCurrentPath != "" && !strings.HasSuffix(strings.ToLower(a.DeckCurrentPath), ".mp4") && !strings.HasSuffix(strings.ToLower(a.DeckCurrentPath), ".pptx") {
+				codeBtn := ui.Row(c.Key("deck-back-code")).Height(20).Radius(4).Padding(0, 7).Gap(4).AlignItems(ui.Center).
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+				codeBtn.Children(func() {
+					ui.Icon(c, icons.TablerCode).Width(11).Height(11).TextColor(tc.TextMuted)
+					ui.Text(c, "Code").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
+				})
+				if codeBtn.Hovered() {
+					codeBtn.Background(tc.ToolbarControlHover)
+				}
+				if codeBtn.Clicked() {
+					if a.HTMLViewMode == nil {
+						a.HTMLViewMode = make(map[string]string)
+					}
+					a.HTMLViewMode[a.DeckCurrentPath] = "code"
+					if a.Editor != nil && a.Editor.GetDoc(a.DeckCurrentPath) == nil {
+						rel := a.DeckCurrentPath
+						if ws := a.activeExplorerWorkspace(); ws != nil && ws.RootDir != "" {
+							if r, err := filepath.Rel(ws.RootDir, a.DeckCurrentPath); err == nil && !strings.HasPrefix(r, "..") {
+								rel = r
+							}
+						}
+						_, _ = a.Editor.OpenFile(a.DeckCurrentPath, rel)
+					}
+				}
+			}
 
 			// File switcher pill if multiple presentations exist
 			if len(a.DeckFiles) > 1 {

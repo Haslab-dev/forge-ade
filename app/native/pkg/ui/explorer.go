@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
 )
 
 // Shared project explorer: the hierarchical tree, its context menus, and the
@@ -29,11 +30,15 @@ func (a *AppUI) collapseAllExplorerFolders() {
 // renderExplorerTree renders the hierarchical workspace tree with context
 // menus, shared by the sidebar Files view and the drawer Files pane.
 func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
+	ws := a.activeExplorerWorkspace()
+	if ws == nil {
+		return
+	}
 	// Lazy per-directory loading (webview GetDirectoryTree parity): when an
 	// expanded folder was never listed, read it live before building the
 	// tree so expanding always reveals real children.
 	var ensureLoaded func(nodes []*FileTreeNode, depth int) bool
-	if a.Workspace.FilterQuery == "" && !a.Workspace.IsRemote() {
+	if ws.FilterQuery == "" && !ws.IsRemote() {
 		ensureLoaded = func(nodes []*FileTreeNode, depth int) bool {
 			loadedAny := false
 			for _, n := range nodes {
@@ -41,8 +46,8 @@ func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
 					continue
 				}
 				if a.isFolderExpanded(n.RelativePath, depth) {
-					if len(n.Children) == 0 && a.Workspace.NeedsLoad(n.RelativePath) {
-						a.Workspace.LoadDir(n.RelativePath)
+					if len(n.Children) == 0 && ws.NeedsLoad(n.RelativePath) {
+						ws.LoadDir(n.RelativePath)
 						loadedAny = true
 					}
 					if ensureLoaded(n.Children, depth+1) {
@@ -56,33 +61,33 @@ func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
 		ensureLoaded = func(nodes []*FileTreeNode, depth int) bool { return false }
 	}
 
-	wsVer := a.Workspace.SnapshotVersion()
+	wsVer := ws.SnapshotVersion()
 	var treeNodes []*FileTreeNode
 	if a.explorerTreeCached != nil &&
-		a.explorerTreeRoot == a.Workspace.RootDir &&
+		a.explorerTreeRoot == ws.RootDir &&
 		a.explorerTreeVersion == wsVer &&
-		a.explorerTreeQuery == a.Workspace.FilterQuery {
+		a.explorerTreeQuery == ws.FilterQuery {
 		treeNodes = a.explorerTreeCached
 	} else {
-		filtered := a.Workspace.FilteredFiles()
-		treeNodes = buildFileTree(filtered, a.Workspace.RootDir)
+		filtered := ws.FilteredFiles()
+		treeNodes = buildFileTree(filtered, ws.RootDir)
 		for pass := 0; pass < 3; pass++ {
 			if !ensureLoaded(treeNodes, 0) {
 				break
 			}
-			filtered = a.Workspace.FilteredFiles()
-			treeNodes = buildFileTree(filtered, a.Workspace.RootDir)
+			filtered = ws.FilteredFiles()
+			treeNodes = buildFileTree(filtered, ws.RootDir)
 		}
-		a.explorerTreeRoot = a.Workspace.RootDir
-		a.explorerTreeVersion = a.Workspace.SnapshotVersion()
-		a.explorerTreeQuery = a.Workspace.FilterQuery
+		a.explorerTreeRoot = ws.RootDir
+		a.explorerTreeVersion = ws.SnapshotVersion()
+		a.explorerTreeQuery = ws.FilterQuery
 		a.explorerTreeCached = treeNodes
 	}
 
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(2, 6).Gap(0).Children(func() {
 			// No workspace opened yet — invite the user to open a folder.
-			if a.Workspace.RootDir == "" {
+			if ws.RootDir == "" {
 				ui.Column(c).Padding(16, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "No folder opened").FontSize(12).TextColor(tc.TextMuted)
 					openBtn := ui.Row(c).Height(28).Radius(6).Padding(0, 12).Gap(6).AlignItems(ui.Center).
@@ -92,7 +97,7 @@ func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
 						ui.Text(c, "Open Folder…").FontSize(11).FontWeight(500).TextColor(tc.Text)
 					})
 					if openBtn.Clicked() {
-						a.openWorkspaceFolder()
+						a.openExplorerFolder()
 					}
 				})
 				return
@@ -122,9 +127,9 @@ func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
 						a.ExpandedFileTreeFolders[node.RelativePath] = !isOpen
 						if !isOpen {
 							a.explorerTreeVersion = 0
-							if a.Workspace.NeedsLoad(node.RelativePath) {
+							if ws.NeedsLoad(node.RelativePath) {
 								go func(p string) {
-									a.Workspace.LoadDir(p)
+									ws.LoadDir(p)
 									if a.Window != nil {
 										a.Window.Invalidate()
 									}
@@ -162,20 +167,14 @@ func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
 						row.Background(tc.Text.Alpha(0.04))
 					}
 					if row.Clicked() {
-						if a.LeftSidebarView == "files" {
-							// The agent sidebar's explorer previews files in the
-							// right sidebar, as forge-ade's side preview does.
-							a.openSidePreviewFile(c, node.RelativePath)
-						} else {
-							a.openExplorerNode(node)
-						}
+						a.openExplorerNode(node)
 					}
 					a.attachExplorerMenu(c, row, node, tc)
 				}
 			}
 
 			if len(treeNodes) == 0 {
-				if strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
+				if strings.HasPrefix(ws.RootDir, "ssh://") {
 					ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "No remote files found").FontSize(11).TextColor(tc.TextMuted)
 						refreshBtn := ui.Row(c).Height(26).Radius(5).Padding(0, 10).
@@ -187,8 +186,8 @@ func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
 						})
 						if refreshBtn.Clicked() {
 							go func() {
-								if a.Workspace != nil {
-									a.Workspace.Refresh()
+								if ws != nil {
+									ws.Refresh()
 								}
 								if a.Window != nil {
 									a.Window.Invalidate()
@@ -233,15 +232,13 @@ func (a *AppUI) openExplorerNode(node *FileTreeNode) {
 	if ext == ".sqlite" || ext == ".sqlite3" || ext == ".db" || ext == ".db3" || ext == ".duckdb" {
 		if a.Database != nil {
 			a.Database.Inspect(node.FullPath)
-			a.EditorActivity = ActivityDatabase
+			a.RightDrawerTab = RightTabDatabase
+			a.ShowRightDrawer = true
 		}
 		return
 	}
-	if a.Mode == ModeAgent {
-		a.openSidePreviewFile(nil, node.RelativePath)
-		return
-	}
 	a.openExplorerFileInEditor(node.FullPath, node.RelativePath)
+	a.openEditorMixPane()
 }
 
 // openExplorerFileInEditor opens a file in the editor surface from the
@@ -259,9 +256,11 @@ func (a *AppUI) openExplorerFileInEditor(fullPath, relPath string) {
 		em.EnsureViewerTab(fullPath)
 		return
 	case isDeckOrMotionFile(lower):
-		a.openDeckViewer(fullPath)
-		em.EnsureViewerTab(fullPath)
-		return
+		if a.shouldShowHTMLPlayer(fullPath) {
+			a.openDeckViewer(fullPath)
+			em.EnsureViewerTab(fullPath)
+			return
+		}
 	case isImageOrSVG(lower):
 		em.EnsureViewerTab(fullPath)
 		return
@@ -286,27 +285,13 @@ func (a *AppUI) openExplorerFileInEditor(fullPath, relPath string) {
 func (a *AppUI) attachExplorerMenu(c *ui.Context, row ui.Element, node *FileTreeNode, tc theme.ThemeColors) {
 	row.ContextMenu(func(m *ui.Menu) {
 		if !node.IsDir {
-			if a.LeftSidebarView == "files" {
-				if m.Item("Open in Side Preview").Chosen() {
-					a.openSidePreviewFile(c, node.RelativePath)
-				}
-				if m.Item("Open in Editor").Chosen() {
-					fullPath, relPath := node.FullPath, node.RelativePath
-					a.setMode(ModeEditor)
-					a.openExplorerFileInEditor(fullPath, relPath)
-				}
-				m.Separator()
-			} else {
-				if m.Item("Open").Chosen() {
-					a.openExplorerNode(node)
-				}
-				if m.Item("Open in Editor").Chosen() {
-					fullPath, relPath := node.FullPath, node.RelativePath
-					a.setMode(ModeEditor)
-					a.openExplorerFileInEditor(fullPath, relPath)
-				}
-				m.Separator()
+			if m.Item("Open in Editor").Chosen() {
+				a.openExplorerNode(node)
 			}
+			if m.Item("Open in Side Preview").Chosen() {
+				a.openSidePreviewFile(c, node.RelativePath)
+			}
+			m.Separator()
 		}
 		if m.Item("New File...").Chosen() {
 			a.ShowNewFileModal = true
@@ -339,7 +324,8 @@ func (a *AppUI) attachExplorerMenu(c *ui.Context, row ui.Element, node *FileTree
 			mygo.Clipboard.WriteText(node.RelativePath)
 			c.AddToast(ui.Toast{Title: "Relative Path Copied", Description: node.RelativePath, Type: "success"})
 		}
-		if !strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
+		expWs := a.activeExplorerWorkspace()
+		if expWs != nil && !strings.HasPrefix(expWs.RootDir, "ssh://") {
 			if m.Item("Reveal in Finder").Chosen() {
 				mygo.Shell.ShowItemInFolder(node.FullPath)
 			}
@@ -386,8 +372,12 @@ func (a *AppUI) attachExplorerMenu(c *ui.Context, row ui.Element, node *FileTree
 // deleted path — the node itself and, for folders, all children — closes via
 // the discard-confirmation contract.
 func (a *AppUI) deleteExplorerNode(c *ui.Context, node *FileTreeNode) {
+	ws := a.activeExplorerWorkspace()
+	if ws == nil {
+		return
+	}
 	rel := node.RelativePath
-	for _, f := range a.Workspace.FilesUnder(rel) {
+	for _, f := range ws.FilesUnder(rel) {
 		if a.Editor.GetDoc(f.FullPath) != nil {
 			a.Editor.RequestClose(f.FullPath)
 		}
@@ -396,7 +386,7 @@ func (a *AppUI) deleteExplorerNode(c *ui.Context, node *FileTreeNode) {
 		a.Editor.RequestClose(node.FullPath)
 	}
 	go func() {
-		if err := a.Workspace.DeleteFile(rel); err != nil {
+		if err := ws.DeleteFile(rel); err != nil {
 			a.queueToast(ui.Toast{Title: "Delete failed", Description: err.Error(), Type: "error"})
 			if a.Window != nil {
 				a.Window.Invalidate()
@@ -428,16 +418,21 @@ func (a *AppUI) renderRenameFileModal(c *ui.Context) {
 						a.ShowRenameFileModal = false
 						return
 					}
-					oldFull := a.Workspace.ResolveFullPath(a.RenameFileOldPath)
+					ws := a.activeExplorerWorkspace()
+					if ws == nil {
+						a.ShowRenameFileModal = false
+						return
+					}
+					oldFull := ws.ResolveFullPath(a.RenameFileOldPath)
 					oldDoc := a.Editor.GetDoc(oldFull)
-					if err := a.Workspace.RenameFile(a.RenameFileOldPath, a.RenameFilePath); err != nil {
+					if err := ws.RenameFile(a.RenameFileOldPath, a.RenameFilePath); err != nil {
 						c.AddToast(ui.Toast{Title: "Rename Failed", Description: err.Error(), Type: "error"})
 						a.ShowRenameFileModal = false
 						return
 					}
 					// Keep the editor tab following the file, as forge-ade does.
 					if oldDoc != nil {
-						newFull := a.Workspace.ResolveFullPath(a.RenameFilePath)
+						newFull := ws.ResolveFullPath(a.RenameFilePath)
 						a.Editor.RenameOpenTab(oldFull, newFull, a.RenameFilePath)
 						a.SelectedFile = a.RenameFilePath
 					}
@@ -467,13 +462,20 @@ func (a *AppUI) renderRenameFileModal(c *ui.Context) {
 // following forge-ade's SidebarFileExplorer interaction model.
 func (a *AppUI) renderFilesPane(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
+	ws := a.activeExplorerWorkspace()
+	if ws == nil {
+		return
+	}
 
 	ui.Row(c).Height(40).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-		ui.Text(c, "Files").FontSize(12).FontWeight(600)
-		if strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
-			Badge(c, tc, "REMOTE", tc.Accent)
-			if IconButton(c, tc, icons.TablerUpload, 12).Clicked() {
+		ui.Text(c, "Explorer").FontSize(12).FontWeight(600)
+		if strings.HasPrefix(ws.RootDir, "ssh://") {
+			Badge(c, tc, "SSH", tc.Accent)
+			if IconButton(c, tc, icons.TablerTerminal, 12).Tooltip("Open Remote SSH Terminal in Main Pane").Clicked() {
+				a.openRemoteTerminalPath(ws.RootDir)
+			}
+			if IconButton(c, tc, icons.TablerUpload, 12).Tooltip("Upload Files (SFTP)").Clicked() {
 				a.OpenRemoteFileUploader("")
 			}
 		}
@@ -487,7 +489,7 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 			a.NewFolderName = ""
 		}
 		if IconButton(c, tc, icons.TablerRefresh, 12).Clicked() {
-			a.Workspace.Refresh()
+			ws.Refresh()
 			if a.Git != nil {
 				go a.Git.Refresh()
 			}
@@ -497,9 +499,13 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 		}
 	})
 
+	// Workspace selector dropdown: switch between Active Workspaces and History
+	// Workspaces independently of the running Agent's workspace.
+	a.renderExplorerWorkspaceDropdown(c, tc, ws)
+
 	// Filter, as the sidebar explorer has
 	ui.Row(c).Padding(4, 10).Children(func() {
-		ui.TextInput(c, &a.Workspace.FilterQuery).Placeholder("Filter files...").Grow(1)
+		ui.TextInput(c, &ws.FilterQuery).Placeholder("Filter files...").Grow(1)
 	})
 
 	a.renderExplorerTree(c, tc)
@@ -547,9 +553,136 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 					if row.Clicked() {
 						a.Editor.ActivePath = path
 						a.SelectedFile = doc.RelativePath
+						a.EditorPaneOpen = true
 					}
 				}
 			})
 		})
 	}
+}
+
+// renderExplorerWorkspaceDropdown renders the workspace selector at the top of
+// the Right Sidebar Explorer, letting the user switch between Active Workspaces
+// and History Workspaces independently of the running Agent's workspace.
+func (a *AppUI) renderExplorerWorkspaceDropdown(c *ui.Context, tc theme.ThemeColors, ws *workspace.WorkspaceState) {
+	current := ""
+	if ws != nil {
+		current = ws.RootDir
+	}
+	label := "No Workspace"
+	if current != "" {
+		label = resolveProjectName(current)
+	}
+	wsIcon := icons.TablerFolder
+	if strings.HasPrefix(current, "ssh://") {
+		wsIcon = icons.TablerServer
+	}
+
+	ui.Row(c).Padding(6, 10, 2, 10).Gap(4).AlignItems(ui.Center).Children(func() {
+		drop := ui.Row(c.Key("explorer-ws-dropdown")).Height(28).Grow(1).Radius(6).Padding(0, 8).Gap(6).
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		drop.Children(func() {
+			ui.Icon(c, wsIcon).Width(13).Height(13).TextColor(tc.Accent)
+			ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+			if a.ExplorerPinnedWorkspace && (a.Workspace == nil || !sameWorkspacePath(current, a.Workspace.RootDir)) {
+				Badge(c, tc, "PINNED", tc.Accent)
+			}
+			ui.Icon(c, icons.TablerChevronDown).Width(11).Height(11).TextColor(tc.IconMuted)
+		})
+		if drop.Hovered() {
+			drop.Background(tc.ToolbarControlHover)
+		}
+		drop.Menu(func(m *ui.Menu) {
+			if a.ExplorerPinnedWorkspace {
+				agentName := "Active Agent"
+				if a.Workspace != nil && a.Workspace.RootDir != "" {
+					agentName = resolveProjectName(a.Workspace.RootDir)
+				}
+				if m.Item("Follow Agent (" + agentName + ")").Chosen() {
+					a.syncExplorerToAgentWorkspace()
+				}
+				m.Separator()
+			}
+
+			seen := make(map[string]bool)
+			var activeList []string
+			addActive := func(p string) {
+				if p == "" || p == "/" {
+					return
+				}
+				k := normalizeWorkspaceKey(p)
+				if seen[k] {
+					return
+				}
+				seen[k] = true
+				activeList = append(activeList, p)
+			}
+			if a.Workspace != nil {
+				addActive(a.Workspace.RootDir)
+			}
+			for _, p := range a.OpenWorkspaces {
+				addActive(p)
+			}
+			if a.Agent != nil {
+				for _, s := range a.Agent.Sessions {
+					if s != nil {
+						addActive(s.WorkspacePath)
+					}
+				}
+			}
+
+			if len(activeList) > 0 {
+				m.Item("Active Workspaces").Disabled(true)
+				for _, p := range activeList {
+					wsPath := p
+					name := resolveProjectName(wsPath)
+					if strings.HasPrefix(wsPath, "ssh://") {
+						name = name + " [SSH]"
+					}
+					isCur := sameWorkspacePath(wsPath, current)
+					if m.Item(menuChecked(isCur, name)).Chosen() {
+						pin := a.Workspace == nil || !sameWorkspacePath(wsPath, a.Workspace.RootDir)
+						a.switchExplorerWorkspace(wsPath, pin)
+					}
+				}
+			}
+
+			var historyList []string
+			for _, p := range a.RecentWorkspaces {
+				if p == "" || p == "/" {
+					continue
+				}
+				k := normalizeWorkspaceKey(p)
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				historyList = append(historyList, p)
+			}
+			if len(historyList) > 0 {
+				m.Separator()
+				m.Item("History Workspaces").Disabled(true)
+				for _, p := range historyList {
+					wsPath := p
+					name := resolveProjectName(wsPath)
+					if strings.HasPrefix(wsPath, "ssh://") {
+						name = name + " [SSH]"
+					}
+					isCur := sameWorkspacePath(wsPath, current)
+					if m.Item(menuChecked(isCur, name)).Chosen() {
+						pin := a.Workspace == nil || !sameWorkspacePath(wsPath, a.Workspace.RootDir)
+						a.switchExplorerWorkspace(wsPath, pin)
+					}
+				}
+			}
+
+			m.Separator()
+			if m.Item("Open Folder…").Chosen() {
+				a.openExplorerFolder()
+			}
+			if m.Item("Connect via SSH…").Chosen() {
+				a.OpenSSHModal()
+			}
+		})
+	})
 }

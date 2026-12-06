@@ -1400,7 +1400,8 @@ func (a *AppUI) renderChangesPane(c *ui.Context) {
 				}
 				if openBtn.Clicked() {
 					fullPath := filepath.Join(a.Workspace.RootDir, diffTitle)
-					a.setMode(ModeEditor)
+					a.setMode(ModeAgent)
+					a.EditorPaneOpen = true
 					_, _ = a.Editor.OpenFile(fullPath, diffTitle)
 				}
 			})
@@ -2327,7 +2328,8 @@ func (a *AppUI) renderSideFilePane(c *ui.Context) {
 			}
 			if ui.Text(c, "Open in Editor").FontSize(10).TextColor(tc.Accent).Padding(0, 0, 0, 10).Cursor(ui.CursorPointer).Clicked() {
 				rel := a.ActiveSideFile
-				a.setMode(ModeEditor)
+				a.setMode(ModeAgent)
+				a.EditorPaneOpen = true
 				_, _ = a.Editor.OpenFile(full, rel)
 			}
 		})

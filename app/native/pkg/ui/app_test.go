@@ -578,6 +578,7 @@ func TestSeparateAgentAndEditorWorkspaces(t *testing.T) {
 	dirEditor := t.TempDir()
 	eng := engine.NewEngine(dirAgent)
 	app := NewAppUI(eng, dirAgent)
+	defer app.Close()
 
 	// Start in Agent Mode on dirAgent
 	app.setMode(ModeAgent)
@@ -585,24 +586,30 @@ func TestSeparateAgentAndEditorWorkspaces(t *testing.T) {
 	if normalizeWorkspaceKey(app.Workspace.RootDir) != normalizeWorkspaceKey(dirAgent) {
 		t.Fatalf("expected agent workspace %q, got %q", dirAgent, app.Workspace.RootDir)
 	}
-
-	// Switch to Editor Mode and change workspace to dirEditor
-	app.setMode(ModeEditor)
-	app.switchWorkspace(dirEditor)
-	if normalizeWorkspaceKey(app.Workspace.RootDir) != normalizeWorkspaceKey(dirEditor) {
-		t.Fatalf("expected editor workspace %q, got %q", dirEditor, app.Workspace.RootDir)
+	if normalizeWorkspaceKey(app.activeExplorerWorkspace().RootDir) != normalizeWorkspaceKey(dirAgent) {
+		t.Fatalf("expected explorer workspace to follow agent %q, got %q", dirAgent, app.activeExplorerWorkspace().RootDir)
 	}
 
-	// Switching back to Agent Mode must restore dirAgent, not stay on dirEditor
-	app.setMode(ModeAgent)
+	// Pin Explorer & Editor to dirEditor while Agent stays on dirAgent
+	app.EditorPaneOpen = true
+	app.switchExplorerWorkspace(dirEditor, true)
+	if !app.ExplorerPinnedWorkspace {
+		t.Fatalf("expected ExplorerPinnedWorkspace=true after manual explorer switch")
+	}
+	if normalizeWorkspaceKey(app.activeExplorerWorkspace().RootDir) != normalizeWorkspaceKey(dirEditor) {
+		t.Fatalf("expected explorer workspace %q, got %q", dirEditor, app.activeExplorerWorkspace().RootDir)
+	}
 	if normalizeWorkspaceKey(app.Workspace.RootDir) != normalizeWorkspaceKey(dirAgent) {
-		t.Fatalf("expected agent mode to restore %q, got %q", dirAgent, app.Workspace.RootDir)
+		t.Fatalf("expected agent workspace to remain %q, got %q", dirAgent, app.Workspace.RootDir)
 	}
 
-	// Switching back to Editor Mode must restore dirEditor
-	app.setMode(ModeEditor)
-	if normalizeWorkspaceKey(app.Workspace.RootDir) != normalizeWorkspaceKey(dirEditor) {
-		t.Fatalf("expected editor mode to restore %q, got %q", dirEditor, app.Workspace.RootDir)
+	// Sync Explorer back to active Agent workspace
+	app.syncExplorerToAgentWorkspace()
+	if app.ExplorerPinnedWorkspace {
+		t.Fatalf("expected ExplorerPinnedWorkspace=false after sync")
+	}
+	if normalizeWorkspaceKey(app.activeExplorerWorkspace().RootDir) != normalizeWorkspaceKey(dirAgent) {
+		t.Fatalf("expected explorer workspace to sync back to %q, got %q", dirAgent, app.activeExplorerWorkspace().RootDir)
 	}
 }
 
@@ -1066,16 +1073,11 @@ func TestAgentAndEditorTerminalsAreIndependent(t *testing.T) {
 	}
 	agentTabCount := app.AgentTerminal.TabCount()
 
-	// 2. Switch to Editor Mode: Agent's right drawer and terminal must not follow.
-	app.setMode(ModeEditor)
-	if app.ShowRightDrawer {
-		t.Fatalf("Agent Mode right drawer must not leak into Editor Mode")
-	}
-	if len(app.DrawerTabs) != 0 {
-		t.Fatalf("Agent Mode drawer tabs must not leak into Editor Mode: %+v", app.DrawerTabs)
-	}
-	if app.activeTerminal() != app.EditorBottomTerminal {
-		t.Fatalf("expected activeTerminal() in Editor Mode to be app.EditorBottomTerminal")
+	// 2. Open Editor mix-pane: Editor bottom terminal and main-pane terminal://
+	// tabs remain independent from AgentTerminal.
+	app.EditorPaneOpen = true
+	if app.activeTerminal() != app.AgentTerminal {
+		t.Fatalf("expected activeTerminal() in Agent Mode to be app.AgentTerminal")
 	}
 
 	// 3. Open an Editor bottom terminal, then open an Editor main-pane shell tab:
@@ -1090,24 +1092,12 @@ func TestAgentAndEditorTerminalsAreIndependent(t *testing.T) {
 	}
 
 	// 4. Switch back to Agent Mode: Agent's right terminal is preserved and bottom terminal stays closed.
-	app.setMode(ModeAgent)
-	if app.activeTerminal() != app.AgentTerminal {
-		t.Fatalf("expected activeTerminal() in Agent Mode to be app.AgentTerminal")
-	}
-	if app.isBottomTerminalVisible() {
-		t.Fatalf("Editor ShowBottomTerminal must not open bottom terminal in Agent Mode")
+	// 4. Editor bottom terminal and Agent right drawer terminal remain independent.
+	if !app.ShowBottomTerminal {
+		t.Fatalf("expected ShowBottomTerminal to stay true")
 	}
 	if !app.ShowRightDrawer || len(app.DrawerTabs) != 1 || app.DrawerTabs[0].Kind != RightTabTerminal {
-		t.Fatalf("expected Agent right drawer terminal to be restored, got show=%v tabs=%+v", app.ShowRightDrawer, app.DrawerTabs)
-	}
-
-	// 5. Switch back to Editor Mode: Editor's bottom terminal state and main-pane terminal are preserved.
-	app.setMode(ModeEditor)
-	if !app.isBottomTerminalVisible() {
-		t.Fatalf("expected Editor Mode bottom terminal visibility to be preserved")
-	}
-	if app.activeTerminal() != app.EditorBottomTerminal {
-		t.Fatalf("expected activeTerminal() in Editor Mode to be app.EditorBottomTerminal")
+		t.Fatalf("expected Agent right drawer terminal to be preserved, got show=%v tabs=%+v", app.ShowRightDrawer, app.DrawerTabs)
 	}
 }
 
@@ -1430,8 +1420,8 @@ func TestDisplayedTerminalTargetsEditorTerminalTab(t *testing.T) {
 	}
 
 	app.Editor.ActivePath = "main.go"
-	if got := app.displayedTerminal(); got != app.EditorBottomTerminal {
-		t.Fatalf("expected displayedTerminal() to return app.EditorBottomTerminal for file tab, got %p (want %p)", got, app.EditorBottomTerminal)
+	if got := app.displayedTerminal(); got != app.activeTerminal() {
+		t.Fatalf("expected displayedTerminal() to return activeTerminal() for file tab, got %p (want %p)", got, app.activeTerminal())
 	}
 }
 
@@ -1447,30 +1437,18 @@ func TestEditorModeIsolationSidebarGitAndPalette(t *testing.T) {
 	// Agent mode: open Git client, collapse sidebar
 	app.IsGitClientOpen = true
 	app.ShowLeftSidebar = false
+	app.EditorPaneOpen = true
 
-	// Switch to Editor mode: should start with Editor's isolated sidebar=true, gitClient=false
-	app.setMode(ModeEditor)
-	if !app.ShowLeftSidebar {
-		t.Fatalf("expected Editor Mode ShowLeftSidebar=true, got false")
-	}
-	if app.IsGitClientOpen {
-		t.Fatalf("expected Editor Mode IsGitClientOpen=false, got true")
-	}
-
-	// Switch Editor to wsB: Palette.Workspace must follow app.Workspace
+	// Switch workspace to wsB: Palette.Workspace must follow app.Workspace
 	app.switchWorkspace(wsB)
 	if app.Palette.Workspace != app.Workspace || app.Palette.Workspace.RootDir != app.Workspace.RootDir {
-		t.Fatalf("expected Palette.Workspace to track Editor workspace %q, got %q", app.Workspace.RootDir, app.Palette.Workspace.RootDir)
+		t.Fatalf("expected Palette.Workspace to track workspace %q, got %q", app.Workspace.RootDir, app.Palette.Workspace.RootDir)
 	}
 
-	// Switch to Studio mode (sidebar=false by default), then back to Editor mode
+	// Switch to Studio mode (sidebar=false by default), then back to Agent mode
 	app.setMode(ModeStudio)
 	if app.ShowLeftSidebar {
 		t.Fatalf("expected Studio Mode ShowLeftSidebar=false by default")
-	}
-	app.setMode(ModeEditor)
-	if !app.ShowLeftSidebar {
-		t.Fatalf("expected Editor Mode ShowLeftSidebar=true restored after Studio Mode")
 	}
 
 	// Switch back to Agent mode: Agent's sidebar=false and IsGitClientOpen=true preserved

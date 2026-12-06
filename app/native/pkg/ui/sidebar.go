@@ -48,11 +48,9 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 				ui.Box(c).Grow(1)
 			})
 
-			// forge-ade's leftSidebarView: the file explorer replaces the whole
-			// tasks body ("Explore project files" swaps it in, "Back to tasks" out).
-			if a.LeftSidebarView == "files" {
-				a.renderSidebarFileExplorer(c, tc)
-			} else {
+			// Left Sidebar is dedicated to Sessions, Tasks & Workspaces;
+			// File Explorer lives in the Right Sidebar.
+			if true {
 				// Orca-inspired compact Quick Nav Cluster: Search + Tasks (Board) + Automations + New Task
 				ui.Column(c).Padding(8, 10, 6, 10).Gap(3).BorderWidth(0, 0, 1, 0).BorderColor(tc.SidebarBorder).Children(func() {
 					// Inline Search bar (click to activate text input)
@@ -799,10 +797,12 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 												if a.Workspace != nil {
 													curWs = a.Workspace.RootDir
 												}
-												if group.FolderPath != "" && !sameWorkspacePath(curWs, group.FolderPath) {
-													a.switchWorkspace(group.FolderPath)
+												pin := group.FolderPath != "" && !sameWorkspacePath(curWs, group.FolderPath)
+												if group.FolderPath != "" {
+													a.switchExplorerWorkspace(group.FolderPath, pin)
 												}
-												a.LeftSidebarView = "files"
+												a.ShowRightDrawer = true
+												a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
 											})
 										}
 										groupAction("new-"+group.ProjectName, icons.TablerPlus, false, func() {
@@ -904,10 +904,12 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 											if a.Workspace != nil {
 												curWs = a.Workspace.RootDir
 											}
-											if !sameWorkspacePath(curWs, group.FolderPath) {
-												a.switchWorkspace(group.FolderPath)
+											pin := group.FolderPath != "" && !sameWorkspacePath(curWs, group.FolderPath)
+											if group.FolderPath != "" {
+												a.switchExplorerWorkspace(group.FolderPath, pin)
 											}
-											a.LeftSidebarView = "files"
+											a.ShowRightDrawer = true
+											a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
 										}
 										if m.Item("Open in Finder").Chosen() {
 											mygo.Shell.ShowItemInFolder(group.FolderPath)

@@ -16,6 +16,26 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
+// renderEditorMixPane renders the active Editor document inside the center
+// Agent workspace pane (using the top header tab strip, no second tab bar,
+// and relying on the main Agent bottom bar instead of a duplicate footer).
+func (a *AppUI) renderEditorMixPane(c *ui.Context) {
+	tc := a.ThemeMgr.Colors()
+	bg := tc.Canvas
+	if a.glassBlurActive() {
+		bg = tc.Canvas.Alpha(0.92)
+	}
+	ui.Column(c).Grow(1).FillHeight().Clip().Background(bg).Children(func() {
+		ui.Column(c).Grow(1).FillHeight().Children(func() {
+			a.renderEditorContent(c)
+		})
+		if a.ShowBottomTerminal {
+			TopResizeHandle(c, &a.BottomTerminalHeight, 120, 600, 240)
+			a.renderBottomTerminal(c)
+		}
+	})
+}
+
 // renderEditorSurface renders the Editor mode layout: ActivityBar + Sidebar, Editor Tabs & Buffers, Bottom Terminal, Right Drawer.
 func (a *AppUI) renderEditorSurface(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
@@ -212,107 +232,208 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 
 	ui.Row(c).Height(EditorTabBarHeight).Padding(0, 8).AlignItems(ui.Center).
 		Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-		ui.ScrollHorizontal(c).Grow(1).Scrollbars(false).Children(func() {
-			ui.Row(c).Height(EditorTabBarHeight).AlignItems(ui.Center).Children(func() {
-				for _, tabPath := range em.OpenTabs() {
-					path := tabPath
-					isTerm := strings.HasPrefix(path, "terminal://")
-					var doc *editor.OpenDocument
-					relPath := path
-					if !isTerm {
-						doc = em.GetDoc(path)
-						if doc != nil {
-							relPath = doc.RelativePath
-						} else if a.Workspace != nil && a.Workspace.RootDir != "" {
-							if r, err := filepath.Rel(a.Workspace.RootDir, path); err == nil && !strings.HasPrefix(r, "..") {
-								relPath = r
+		ui.Box(c).Grow(1).Clip().Children(func() {
+			ui.ScrollHorizontal(c).FillWidth().Scrollbars(false).Children(func() {
+				ui.Row(c).Height(EditorTabBarHeight).AlignItems(ui.Center).Children(func() {
+					for _, tabPath := range em.OpenTabs() {
+						path := tabPath
+						isTerm := strings.HasPrefix(path, "terminal://")
+						var doc *editor.OpenDocument
+						relPath := path
+						if !isTerm {
+							doc = em.GetDoc(path)
+							if doc != nil {
+								relPath = doc.RelativePath
+							} else if a.Workspace != nil && a.Workspace.RootDir != "" {
+								if r, err := filepath.Rel(a.Workspace.RootDir, path); err == nil && !strings.HasPrefix(r, "..") {
+									relPath = r
+								}
 							}
 						}
-					}
 
-					isActive := (path == em.ActivePath)
-					isModified := false
-					if doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil {
-						isModified = doc.Editor.Buffer.Modified()
-					}
-					baseName := ""
-					if isTerm {
-						baseName = strings.TrimPrefix(path, "terminal://")
-						if baseName == "" {
-							baseName = "Terminal"
+						isActive := (path == em.ActivePath)
+						isModified := false
+						if doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil {
+							isModified = doc.Editor.Buffer.Modified()
 						}
-					} else {
-						baseName = filepath.Base(relPath)
-					}
-					isPinned := em.IsPinned(path)
-					isReadOnly := em.IsReadOnly(path)
-					closedThisTab := false
-
-					tab := ui.Row(c.Key("tab-"+path)).Height(EditorTabBarHeight).Padding(0, 10).Gap(6).
-						AlignItems(ui.Center).BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Cursor(ui.CursorPointer)
-					tabHovered := tab.Hovered()
-					tab.Children(func() {
-						if isActive {
-							ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(2).Background(tc.Accent)
-						}
+						baseName := ""
 						if isTerm {
-							ui.Icon(c, icons.TablerTerminal).Width(13).Height(13).TextColor(tc.Accent)
+							baseName = strings.TrimPrefix(path, "terminal://")
+							if baseName == "" {
+								baseName = "Terminal"
+							}
 						} else {
-							icons.RenderFileIcon(c, relPath, 13, tc.IconMuted)
+							baseName = filepath.Base(relPath)
 						}
-						if isPinned {
-							ui.Icon(c, icons.TablerPinFilled).Width(9).Height(9).TextColor(tc.Accent)
-						}
-						label := ui.Text(c, baseName).FontSize(12)
-						if isActive {
-							label.FontWeight(600).TextColor(tc.Text)
-						} else {
-							label.TextColor(tc.TextMuted)
-						}
-						if isReadOnly {
-							// Read-only tabs render an italic title.
-							label.Italic().TextColor(tc.TextMuted)
-						}
-						closeBtn := ui.Row(c.Key("tab-close-"+path)).Size(16, 16).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-						closeBtn.Children(func() {
-							if isModified && !tabHovered {
-								ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning)
-							} else if isActive || tabHovered {
-								ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+						isPinned := em.IsPinned(path)
+						isReadOnly := em.IsReadOnly(path)
+						closedThisTab := false
+
+						tab := ui.Row(c.Key("tab-"+path)).Height(EditorTabBarHeight).Padding(0, 10).Gap(6).
+							AlignItems(ui.Center).BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+						tabHovered := tab.Hovered()
+						tab.Children(func() {
+							if isActive {
+								ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(2).Background(tc.Accent)
+							}
+							if isTerm {
+								ui.Icon(c, icons.TablerTerminal).Width(13).Height(13).TextColor(tc.Accent)
+							} else {
+								icons.RenderFileIcon(c, relPath, 13, tc.IconMuted)
+							}
+							if isPinned {
+								ui.Icon(c, icons.TablerPinFilled).Width(9).Height(9).TextColor(tc.Accent)
+							}
+							label := ui.Text(c, baseName).FontSize(12)
+							if isActive {
+								label.FontWeight(600).TextColor(tc.Text)
+							} else {
+								label.TextColor(tc.TextMuted)
+							}
+							if isReadOnly {
+								// Read-only tabs render an italic title.
+								label.Italic().TextColor(tc.TextMuted)
+							}
+							closeBtn := ui.Row(c.Key("tab-close-"+path)).Size(16, 16).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+							closeBtn.Children(func() {
+								if isModified && !tabHovered {
+									ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning)
+								} else if isActive || tabHovered {
+									ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+								}
+							})
+							if closeBtn.Hovered() {
+								closeBtn.Background(tc.Text.Alpha(0.12))
+							}
+							if closeBtn.Clicked() {
+								closedThisTab = true
+								a.closeEditorTab(path)
 							}
 						})
-						if closeBtn.Hovered() {
-							closeBtn.Background(tc.Text.Alpha(0.12))
+						if isActive {
+							tab.Background(tc.Canvas)
+						} else if tabHovered {
+							tab.Background(tc.Text.Alpha(0.04))
 						}
-						if closeBtn.Clicked() {
-							closedThisTab = true
-							a.closeEditorTab(path)
+						if !closedThisTab && tab.Clicked() {
+							em.ActivePath = path
 						}
-					})
-					if isActive {
-						tab.Background(tc.Canvas)
-					} else if tabHovered {
-						tab.Background(tc.Text.Alpha(0.04))
-					}
-					if !closedThisTab && tab.Clicked() {
-						em.ActivePath = path
-					}
-					// Drag-to-reorder: while dragging horizontally, shift the tab in
-					// the strip, as the webview's onMoveTab does.
-					if _, dx, dragging := tab.Dragged(); dragging && dx != 0 {
-						idx := em.TabIndex(path)
-						if idx >= 0 {
-							if dx > 24 && idx < len(em.OpenTabPaths)-1 {
-								em.MoveTab(idx, idx+1)
-							} else if dx < -24 && idx > 0 {
-								em.MoveTab(idx, idx-1)
+						// Drag-to-reorder: while dragging horizontally, shift the tab in
+						// the strip, as the webview's onMoveTab does.
+						if _, dx, dragging := tab.Dragged(); dragging && dx != 0 {
+							idx := em.TabIndex(path)
+							if idx >= 0 {
+								if dx > 24 && idx < len(em.OpenTabPaths)-1 {
+									em.MoveTab(idx, idx+1)
+								} else if dx < -24 && idx > 0 {
+									em.MoveTab(idx, idx-1)
+								}
 							}
 						}
-					}
 
-					// Zed-style tab context menu, as forge-ade's tab bar has.
-					tab.ContextMenu(func(m *ui.Menu) {
-						if isTerm {
+						// Zed-style tab context menu, as forge-ade's tab bar has.
+						tab.ContextMenu(func(m *ui.Menu) {
+							if isTerm {
+								if m.Item("Add Snippet...").Chosen() {
+									sessID := ""
+									if a.Terminal != nil {
+										sessID = a.Terminal.ActiveSessionID
+									}
+									clipText := mygo.Clipboard.ReadText()
+									a.OpenAddSnippetModal(sessID, clipText)
+								}
+								if m.Item("Terminal Snippets...").Shortcut(ui.Alt, ui.KeyS).Chosen() {
+									sessID := ""
+									if a.Terminal != nil {
+										sessID = a.Terminal.ActiveSessionID
+									}
+									a.OpenTerminalSnippetsModal(sessID, "", "")
+								}
+								m.Separator()
+								if m.Item("New Terminal Tab in Editor").Chosen() {
+									a.openEditorTerminalTab("")
+								}
+								if a.Terminal != nil {
+									if m.Item("Clear Terminal").Chosen() {
+										a.Terminal.SendInput("\x0c")
+									}
+									if m.Item("Restart Shell").Chosen() {
+										_ = a.Terminal.Restart()
+									}
+								}
+								m.Separator()
+								if len(em.Panes) > 1 {
+									if m.Item("Move to Right Pane").Chosen() {
+										em.MoveTabToPane(path, 1)
+									}
+									if m.Item("Move to Left Pane").Chosen() {
+										em.MoveTabToPane(path, 0)
+									}
+								} else {
+									if m.Item("Split Editor Right").Chosen() {
+										em.SplitRight()
+									}
+								}
+								m.Separator()
+								if m.Item("Close Tab").Shortcut(ui.Ctrl, ui.KeyW).Chosen() {
+									a.closeEditorTab(path)
+								}
+								if m.Item("Close Others").Chosen() {
+									em.RequestCloseOthers(path)
+								}
+								if m.Item("Close All").Chosen() {
+									em.RequestCloseAll()
+								}
+								return
+							}
+
+							pinLabel := "Pin Tab"
+							if isPinned {
+								pinLabel = "Unpin Tab"
+							}
+							if m.Item(pinLabel).Chosen() {
+								em.TogglePin(path)
+							}
+							roLabel := "Set Read-Only"
+							if isReadOnly {
+								roLabel = "Set Editable"
+							}
+							if m.Item(roLabel).Chosen() {
+								em.ToggleReadOnly(path)
+							}
+							m.Separator()
+							if m.Item("Close").Shortcut(ui.Ctrl, ui.KeyW).Chosen() {
+								a.closeEditorTab(path)
+							}
+							if m.Item("Close Others").Chosen() {
+								em.RequestCloseOthers(path)
+							}
+							if m.Item("Close to the Left").Chosen() {
+								em.RequestCloseLeft(path)
+							}
+							if m.Item("Close to the Right").Chosen() {
+								em.RequestCloseRight(path)
+							}
+							if m.Item("Close All").Chosen() {
+								em.RequestCloseAll()
+							}
+							m.Separator()
+							if len(em.Panes) > 1 {
+								for pi := range em.Panes {
+									pi := pi
+									if m.Item(fmt.Sprintf("Move to Pane %d", pi+1)).Chosen() {
+										em.MoveTabToPane(path, pi)
+									}
+								}
+							} else {
+								if m.Item("Split Editor Right").Chosen() {
+									em.SplitRight()
+								}
+							}
+							m.Separator()
+							if m.Item("New Terminal Tab in Editor").Chosen() {
+								a.openEditorTerminalTab("")
+							}
 							if m.Item("Add Snippet...").Chosen() {
 								sessID := ""
 								if a.Terminal != nil {
@@ -329,123 +450,24 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 								a.OpenTerminalSnippetsModal(sessID, "", "")
 							}
 							m.Separator()
-							if m.Item("New Terminal Tab in Editor").Chosen() {
-								a.openEditorTerminalTab("")
+							if m.Item("Copy Path").Chosen() {
+								mygo.Clipboard.WriteText(path)
 							}
-							if a.Terminal != nil {
-								if m.Item("Clear Terminal").Chosen() {
-									a.Terminal.SendInput("\x0c")
-								}
-								if m.Item("Restart Shell").Chosen() {
-									_ = a.Terminal.Restart()
-								}
+							if m.Item("Copy Relative Path").Chosen() {
+								mygo.Clipboard.WriteText(relPath)
 							}
-							m.Separator()
-							if len(em.Panes) > 1 {
-								if m.Item("Move to Right Pane").Chosen() {
-									em.MoveTabToPane(path, 1)
-								}
-								if m.Item("Move to Left Pane").Chosen() {
-									em.MoveTabToPane(path, 0)
-								}
-							} else {
-								if m.Item("Split Editor Right").Chosen() {
-									em.SplitRight()
+							if !strings.HasPrefix(path, "ssh://") {
+								if m.Item("Reveal in Finder").Chosen() {
+									mygo.Shell.ShowItemInFolder(path)
 								}
 							}
-							m.Separator()
-							if m.Item("Close Tab").Shortcut(ui.Ctrl, ui.KeyW).Chosen() {
-								a.closeEditorTab(path)
-							}
-							if m.Item("Close Others").Chosen() {
-								em.RequestCloseOthers(path)
-							}
-							if m.Item("Close All").Chosen() {
-								em.RequestCloseAll()
-							}
-							return
-						}
+						})
+					}
 
-						pinLabel := "Pin Tab"
-						if isPinned {
-							pinLabel = "Unpin Tab"
-						}
-						if m.Item(pinLabel).Chosen() {
-							em.TogglePin(path)
-						}
-						roLabel := "Set Read-Only"
-						if isReadOnly {
-							roLabel = "Set Editable"
-						}
-						if m.Item(roLabel).Chosen() {
-							em.ToggleReadOnly(path)
-						}
-						m.Separator()
-						if m.Item("Close").Shortcut(ui.Ctrl, ui.KeyW).Chosen() {
-							a.closeEditorTab(path)
-						}
-						if m.Item("Close Others").Chosen() {
-							em.RequestCloseOthers(path)
-						}
-						if m.Item("Close to the Left").Chosen() {
-							em.RequestCloseLeft(path)
-						}
-						if m.Item("Close to the Right").Chosen() {
-							em.RequestCloseRight(path)
-						}
-						if m.Item("Close All").Chosen() {
-							em.RequestCloseAll()
-						}
-						m.Separator()
-						if len(em.Panes) > 1 {
-							for pi := range em.Panes {
-								pi := pi
-								if m.Item(fmt.Sprintf("Move to Pane %d", pi+1)).Chosen() {
-									em.MoveTabToPane(path, pi)
-								}
-							}
-						} else {
-							if m.Item("Split Editor Right").Chosen() {
-								em.SplitRight()
-							}
-						}
-						m.Separator()
-						if m.Item("New Terminal Tab in Editor").Chosen() {
-							a.openEditorTerminalTab("")
-						}
-						if m.Item("Add Snippet...").Chosen() {
-							sessID := ""
-							if a.Terminal != nil {
-								sessID = a.Terminal.ActiveSessionID
-							}
-							clipText := mygo.Clipboard.ReadText()
-							a.OpenAddSnippetModal(sessID, clipText)
-						}
-						if m.Item("Terminal Snippets...").Shortcut(ui.Alt, ui.KeyS).Chosen() {
-							sessID := ""
-							if a.Terminal != nil {
-								sessID = a.Terminal.ActiveSessionID
-							}
-							a.OpenTerminalSnippetsModal(sessID, "", "")
-						}
-						m.Separator()
-						if m.Item("Copy Path").Chosen() {
-							mygo.Clipboard.WriteText(path)
-						}
-						if m.Item("Copy Relative Path").Chosen() {
-							mygo.Clipboard.WriteText(relPath)
-						}
-						if !strings.HasPrefix(path, "ssh://") {
-							if m.Item("Reveal in Finder").Chosen() {
-								mygo.Shell.ShowItemInFolder(path)
-							}
-						}
-					})
-				}
-
-				if len(em.OpenTabPaths) == 0 {
-					ui.Text(c, "No open files").FontSize(12).TextColor(tc.TextMuted)
-				}
+					if len(em.OpenTabPaths) == 0 {
+						ui.Text(c, "No open files").FontSize(12).TextColor(tc.TextMuted)
+					}
+				})
 			})
 		})
 
@@ -518,6 +540,19 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 			if aiBtn.Clicked() {
 				a.openInlineAI()
 			}
+
+			ui.Box(c).Width(1).Height(14).Background(tc.Border.Alpha(0.7)).Margin(0, 3)
+			focusTip := "Editor Only (Collapse Chat)"
+			if a.AgentChatCollapsed {
+				focusTip = "Show Agent Chat Split"
+			}
+			iconActionBtn("editor-focus", icons.TablerSquare, focusTip, a.AgentChatCollapsed, func() {
+				a.AgentChatCollapsed = !a.AgentChatCollapsed
+			})
+			iconActionBtn("editor-close", icons.TablerX, "Close Editor Pane", false, func() {
+				a.EditorPaneOpen = false
+				a.AgentChatCollapsed = false
+			})
 		})
 	})
 }
@@ -533,8 +568,9 @@ func (a *AppUI) renderEditorView(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		// Remote SSH disconnect banner right above the editor so users never edit
 		// blindly on a dropped connection.
-		if a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
-			connID, _, displayHost, _ := parseSSHWorkspaceURI(a.Workspace.RootDir)
+		expWs := a.activeExplorerWorkspace()
+		if expWs != nil && strings.HasPrefix(expWs.RootDir, "ssh://") {
+			connID, _, displayHost, _ := parseSSHWorkspaceURI(expWs.RootDir)
 			if a.Engine != nil && !a.Engine.IsSSHConnected(connID) {
 				ui.Row(c.Key("ed-ssh-disc-banner")).Height(34).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 					Background(tc.Warning.Alpha(0.12)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Warning.Alpha(0.35)).Children(func() {
@@ -684,27 +720,28 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 
 	if em.ActivePath != "" && strings.HasSuffix(strings.ToLower(em.ActivePath), ".pdf") {
 		full := em.ActivePath
-		if a.Workspace != nil && !filepath.IsAbs(full) {
-			full = a.Workspace.ResolveFullPath(full)
+		if ws := a.activeExplorerWorkspace(); ws != nil && !filepath.IsAbs(full) {
+			full = ws.ResolveFullPath(full)
 		}
 		a.renderPdfViewerPane(c, tc, full, filepath.Base(em.ActivePath))
 		return
 	}
 
-	if em.ActivePath != "" && isDeckOrMotionFile(em.ActivePath) {
+	if em.ActivePath != "" && a.shouldShowHTMLPlayer(em.ActivePath) {
 		a.renderDeckPane(c)
 		return
 	}
 
 	if em.ActivePath != "" && isImageOrSVG(em.ActivePath) {
 		full := em.ActivePath
-		if a.Workspace != nil && !filepath.IsAbs(full) {
-			full = a.Workspace.ResolveFullPath(full)
+		ws := a.activeExplorerWorkspace()
+		if ws != nil && !filepath.IsAbs(full) {
+			full = ws.ResolveFullPath(full)
 		}
 		doc := em.GetDoc(full)
 		rel := em.ActivePath
-		if a.Workspace != nil {
-			if r, err := filepath.Rel(a.Workspace.RootDir, full); err == nil && !strings.HasPrefix(r, "..") {
+		if ws != nil {
+			if r, err := filepath.Rel(ws.RootDir, full); err == nil && !strings.HasPrefix(r, "..") {
 				rel = r
 			}
 		}
@@ -749,7 +786,8 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 
 		// No workspace opened: welcome pane with Open Folder + the recent
 		// folders history (forge-ade's closeWorkspace flow, VS Code style).
-		if a.Workspace.RootDir == "" {
+		expWs := a.activeExplorerWorkspace()
+		if expWs == nil || expWs.RootDir == "" {
 			renderEditorEmptyCard(500, func() {
 				ui.Icon(c, icons.ForgeSparkSVG).Width(48).Height(48).TextColor(tc.Text)
 				ui.Text(c, "Welcome to ForgeADE").FontSize(19).FontWeight(600).TextColor(tc.Text)
@@ -762,7 +800,7 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 					ui.Text(c, "Open Folder…").FontSize(13).FontWeight(600).TextColor(tc.AccentForeground)
 				})
 				if openBtn.Clicked() {
-					a.openWorkspaceFolder()
+					a.openExplorerFolder()
 				}
 
 				if len(a.RecentWorkspaces) > 0 {
@@ -781,7 +819,8 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 									row.Background(tc.ToolbarControlHover)
 								}
 								if row.Clicked() {
-									a.switchWorkspace(thisPath)
+									pin := a.Workspace == nil || !sameWorkspacePath(thisPath, a.Workspace.RootDir)
+									a.switchExplorerWorkspace(thisPath, pin)
 								}
 							}
 						})
@@ -938,6 +977,73 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 	_ = tc
 }
 
+func isHTMLOrDeckFile(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".html") || strings.HasSuffix(lower, ".htm") || isDeckOrMotionFile(lower)
+}
+
+func (a *AppUI) shouldShowHTMLPlayer(fullPath string) bool {
+	lower := strings.ToLower(fullPath)
+	if strings.HasSuffix(lower, ".mp4") || strings.HasSuffix(lower, ".pptx") {
+		return true
+	}
+	if !isHTMLOrDeckFile(lower) {
+		return false
+	}
+	mode := ""
+	if a.HTMLViewMode != nil {
+		mode = a.HTMLViewMode[fullPath]
+	}
+	if a.Mode == ModeStudio {
+		return mode != "code"
+	}
+	return mode == "player"
+}
+
+// renderEditorFileBody renders a single file path (for Split File Pane).
+func (a *AppUI) renderEditorFileBody(c *ui.Context, tc theme.ThemeColors, filePath string) {
+	em := a.Editor
+	if em == nil || filePath == "" {
+		return
+	}
+	if strings.HasPrefix(filePath, "terminal://") {
+		a.renderEditorMainTerminal(c, tc, filePath)
+		return
+	}
+	if strings.HasSuffix(strings.ToLower(filePath), ".pdf") {
+		a.renderPdfViewerPane(c, tc, filePath, filepath.Base(filePath))
+		return
+	}
+	if a.shouldShowHTMLPlayer(filePath) {
+		if a.DeckCurrentPath != filePath {
+			a.openDeckViewer(filePath)
+		}
+		a.renderDeckPane(c)
+		return
+	}
+	doc := em.GetDoc(filePath)
+	if doc == nil {
+		ui.Column(c).Grow(1).Center().Children(func() {
+			ui.Text(c, "File not loaded").FontSize(13).TextColor(tc.TextMuted)
+		})
+		return
+	}
+	if isImageOrSVG(doc.RelativePath) && a.SVGViewMode[doc.FullPath] != "code" {
+		a.renderImageViewer(c, tc, doc.FullPath, doc.RelativePath, doc, false)
+		return
+	}
+	doc.Editor.SoftWrap = em.SoftWrap
+	em.ApplyTheme(doc.Editor)
+	em.NotifyBufferChange(doc)
+	ui.Column(c).Grow(1).FillWidth().Children(func() {
+		a.renderBreadcrumbs(c, doc)
+		ui.Row(c).Grow(1).FillWidth().Children(func() {
+			edView := mygoeditor.View(c, doc.Editor).Grow(1).FillWidth()
+			a.attachEditorContextMenu(c, edView, doc)
+		})
+	})
+}
+
 func (a *AppUI) renderBreadcrumbs(c *ui.Context, doc *editor.OpenDocument) {
 	tc := a.ThemeMgr.Colors()
 
@@ -972,11 +1078,86 @@ func (a *AppUI) renderBreadcrumbs(c *ui.Context, doc *editor.OpenDocument) {
 				a.SVGViewMode[doc.FullPath] = "preview"
 			}
 		}
+		if isHTMLOrDeckFile(doc.RelativePath) && !strings.HasSuffix(strings.ToLower(doc.RelativePath), ".mp4") && !strings.HasSuffix(strings.ToLower(doc.RelativePath), ".pptx") {
+			playBtn := ui.Row(c.Key("bc-html-play")).Height(20).Radius(4).Padding(0, 7).Gap(4).AlignItems(ui.Center).
+				Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.35)).Cursor(ui.CursorPointer)
+			playBtn.Children(func() {
+				ui.Icon(c, icons.TablerPlayerPlay).Width(11).Height(11).TextColor(tc.Accent)
+				ui.Text(c, "Play").FontSize(10).FontWeight(600).TextColor(tc.Accent)
+			})
+			if playBtn.Hovered() {
+				playBtn.Background(tc.Accent.Alpha(0.22))
+			}
+			if playBtn.Clicked() {
+				if a.HTMLViewMode == nil {
+					a.HTMLViewMode = make(map[string]string)
+				}
+				a.HTMLViewMode[doc.FullPath] = "player"
+				a.openDeckViewer(doc.FullPath)
+			}
+		}
 		langName := "Plain Text"
 		if l := doc.Editor.Buffer.Language(); l != nil {
 			langName = l.Name
 		}
-		ui.Text(c, langName).FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
+		pos := doc.Editor.CursorPos()
+		ui.Text(c, fmt.Sprintf("%s · Ln %d, Col %d", langName, pos.Line+1, pos.Col+1)).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+		if a.EditorPaneOpen && a.Editor != nil {
+			em := a.Editor
+			ui.Box(c).Width(1).Height(12).Background(tc.Border.Alpha(0.7)).Margin(0, 2)
+			askChip := ui.Row(c.Key("bc-ask-agent")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Background(tc.Accent.Alpha(0.12)).Tooltip("Attach file & ask Agent")
+			askChip.Children(func() {
+				ui.Icon(c, icons.TablerSparkles).Width(11).Height(11).TextColor(tc.Accent)
+				ui.Text(c, "Ask Agent").FontSize(10).FontWeight(600).TextColor(tc.Accent).SingleLine()
+			})
+			if askChip.Hovered() {
+				askChip.Background(tc.Accent.Alpha(0.22))
+			}
+			if askChip.Clicked() {
+				if a.Agent != nil && doc.RelativePath != "" {
+					a.Agent.AttachFile(doc.RelativePath)
+				}
+				a.EditorPaneOpen = false
+			}
+			bcBtn := func(key string, ic *ui.SVG, tip string, active bool, onClick func()) {
+				btn := ui.Row(c.Key("bc-act-"+key)).Size(22, 20).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+				btn.Children(func() {
+					col := tc.IconMuted
+					if active {
+						col = tc.Accent
+					}
+					ui.Icon(c, ic).Width(12).Height(12).TextColor(col)
+				})
+				if active {
+					btn.Background(tc.Accent.Alpha(0.14))
+				} else if btn.Hovered() {
+					btn.Background(tc.ToolbarControlHover)
+				}
+				if btn.Clicked() {
+					onClick()
+				}
+			}
+			bcBtn("split", icons.TablerColumns, "Split Editor Right", len(em.Panes) > 1, func() {
+				if len(em.Panes) > 1 {
+					em.Panes = nil
+					em.PaneWeights = nil
+					em.IsSplit = false
+				} else {
+					em.SplitRight()
+				}
+			})
+			bcBtn("diff", icons.TablerGitCompare, "Toggle Diff View", em.IsDiffView, func() { em.IsDiffView = !em.IsDiffView })
+			bcBtn("wrap", icons.TablerRefresh, "Toggle Soft Wrap", em.SoftWrap, func() { em.SoftWrap = !em.SoftWrap })
+			bcBtn("save", icons.TablerDeviceFloppy, "Save File (⌘S)", false, func() {
+				if err := em.SaveActiveFile(); err != nil {
+					a.queueToast(ui.Toast{Title: "Save failed", Description: err.Error(), Type: "error"})
+				}
+			})
+			bcBtn("ai", icons.TablerSparkles, "Inline AI Edit (⌘I)", a.InlineAI != nil && a.InlineAI.Open, func() {
+				a.openInlineAI()
+			})
+		}
 	})
 }
 
@@ -1046,7 +1227,13 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	// Same naming as the header: "General" when no folder is open (a bare
 	// filepath.Base("") used to render a lone "." chip).
-	projectName := resolveProjectName(a.Workspace.RootDir)
+	compactMix := false
+	expWs := a.activeExplorerWorkspace()
+	expRoot := ""
+	if expWs != nil {
+		expRoot = expWs.RootDir
+	}
+	projectName := resolveProjectName(expRoot)
 
 	curPath := ""
 	lineCol := "Ln 1, Col 1"
@@ -1100,13 +1287,13 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 	}
 
 	statusText := func(s string) {
-		ui.Text(c, s).FontSize(11).TextColor(tc.TextMuted)
+		ui.Text(c, s).FontSize(11).TextColor(tc.TextMuted).SingleLine()
 	}
-	ui.Row(c).Height(StatusBarHeight).Gap(12).Padding(0, 12).AlignItems(ui.Center).
+	ui.Row(c).Height(StatusBarHeight).Gap(8).Padding(0, 10).AlignItems(ui.Center).Clip().
 		Background(tc.Canvas).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
 		// Remote SSH or Local folder indicator
-		if strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
-			connID, _, displayHost, folderName := parseSSHWorkspaceURI(a.Workspace.RootDir)
+		if strings.HasPrefix(expRoot, "ssh://") {
+			connID, _, displayHost, folderName := parseSSHWorkspaceURI(expRoot)
 			isConnected := a.Engine != nil && a.Engine.IsSSHConnected(connID)
 			chipColor := tc.Accent
 			statusDot := tc.Success
@@ -1145,7 +1332,7 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 			}
 		} else {
 			folderChip := ui.Row(c.Key("ed-st-folder")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Tooltip("Toggle Workspace Explorer (⌘B)")
+				Cursor(ui.CursorPointer).Tooltip("Toggle File Explorer (⇧⌘E)")
 			folderChip.Children(func() {
 				ui.Icon(c, icons.TablerFolder).Width(12).Height(12).TextColor(tc.IconMuted)
 				statusText(projectName)
@@ -1154,25 +1341,29 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 				folderChip.Background(tc.ToolbarControlHover)
 			}
 			if folderChip.Clicked() {
-				a.ShowLeftSidebar = !a.ShowLeftSidebar
-				a.EditorActivity = ActivityExplorer
+				if a.ShowRightDrawer && a.RightDrawerTab == RightTabFiles {
+					a.ShowRightDrawer = false
+				} else {
+					a.ShowRightDrawer = true
+					a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
+				}
 			}
 		}
 
-		if curPath != "" {
+		if curPath != "" && !compactMix {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				icons.RenderFileIcon(c, curPath, 12, tc.IconMuted)
-				statusText(truncRunes(curPath, 54))
+				statusText(truncRunes(curPath, 42))
 			})
 		}
 		ui.Box(c).Grow(1)
 
-		// Ask Agent bridge: attach active file context and pivot straight to Agent Mode.
-		askChip := ui.Row(c.Key("ed-ask-agent")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Background(tc.Accent.Alpha(0.12)).Tooltip("Attach current file and switch to Agent Mode")
+		// Ask Agent bridge: attach active file context and ensure Agent Chat is visible.
+		askChip := ui.Row(c.Key("ed-ask-agent")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).Shrink(0).
+			Cursor(ui.CursorPointer).Background(tc.Accent.Alpha(0.12)).Tooltip("Attach current file to Agent Chat")
 		askChip.Children(func() {
 			ui.Icon(c, icons.TablerSparkles).Width(11).Height(11).TextColor(tc.Accent)
-			ui.Text(c, "Ask Agent").FontSize(11).FontWeight(500).TextColor(tc.Accent)
+			ui.Text(c, "Ask Agent").FontSize(11).FontWeight(500).TextColor(tc.Accent).SingleLine()
 		})
 		if askChip.Hovered() {
 			askChip.Background(tc.Accent.Alpha(0.22))
@@ -1182,6 +1373,7 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 				a.Agent.AttachFile(curPath)
 			}
 			a.setMode(ModeAgent)
+			a.AgentChatCollapsed = false
 			a.IsGitClientOpen = false
 			a.AgentViewMode = AgentViewChat
 			a.ActiveTaskKind = "agent"
@@ -1214,14 +1406,14 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 		} else {
 			statusText(lineCol)
 		}
-		if activeDoc != nil {
+		if activeDoc != nil && !compactMix {
 			if errCount > 0 || warnCount > 0 {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if errCount > 0 {
-						ui.Text(c, fmt.Sprintf("✕ %d", errCount)).FontSize(11).FontWeight(600).TextColor(tc.Error)
+						ui.Text(c, fmt.Sprintf("✕ %d", errCount)).FontSize(11).FontWeight(600).TextColor(tc.Error).SingleLine()
 					}
 					if warnCount > 0 {
-						ui.Text(c, fmt.Sprintf("▲ %d", warnCount)).FontSize(11).FontWeight(600).TextColor(tc.Warning)
+						ui.Text(c, fmt.Sprintf("▲ %d", warnCount)).FontSize(11).FontWeight(600).TextColor(tc.Warning).SingleLine()
 					}
 				})
 			}
@@ -1229,7 +1421,11 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 			statusText(eolLabel)
 			statusText(encLabel)
 		}
-		statusText(fmt.Sprintf("%d lines · %s", lineCount, langLabel))
+		if compactMix {
+			statusText(langLabel)
+		} else {
+			statusText(fmt.Sprintf("%d lines · %s", lineCount, langLabel))
+		}
 
 		if a.Git != nil {
 			branch := a.Git.Snapshot().Branch
@@ -1419,7 +1615,12 @@ func (a *AppUI) openEditorTerminalTabForURI(title string, targetURI string) {
 	if a.Editor == nil {
 		return
 	}
-	wsRoot := a.Workspace.RootDir
+	wsRoot := ""
+	if ws := a.activeExplorerWorkspace(); ws != nil {
+		wsRoot = ws.RootDir
+	} else if a.Workspace != nil {
+		wsRoot = a.Workspace.RootDir
+	}
 	if targetURI != "" {
 		wsRoot = targetURI
 	}
@@ -1520,7 +1721,8 @@ func (a *AppUI) openEditorTerminalTabForURI(title string, targetURI string) {
 	if sessionID > 0 {
 		a.Editor.BindTerminalSession(tabID, sessionID)
 	}
-	a.setMode(ModeEditor)
+	a.setMode(ModeAgent)
+	a.EditorPaneOpen = true
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}

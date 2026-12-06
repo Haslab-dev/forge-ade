@@ -372,7 +372,7 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 		// In Agent Mode with Split Pane active, global trailing window controls
 		// live at the far right edge of the split pane header (Orca style),
 		// keeping the left pane header pure ([tabs ✕] [+] [•••]).
-		splitOpen := a.Mode == ModeAgent && a.AgentSplitSessionID != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat
+		splitOpen := a.Mode == ModeAgent && (a.AgentSplitSessionID != "" || a.AgentSplitFilePath != "") && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat
 
 		if a.Mode == ModeAgent && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
 			activeID := ""
@@ -444,16 +444,12 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 }
 
 // renderGlobalHeaderTrailingControls renders a quiet, Termul-inspired trailing
-// tool strip while keeping the 3-mode segmented switcher (Agent | Editor | Studio).
+// tool strip with the 2-mode switcher (Agent | Studio) and Editor mix-pane toggle.
 func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.ThemeColors) {
-	// Compact Mode Dropdown: Agent / Editor / Studio
+	// Compact Mode Dropdown: Agent / Studio
 	modeLabel := "Agent"
 	modeIcon := icons.TablerBot
-	switch a.Mode {
-	case ModeEditor:
-		modeLabel = "Editor"
-		modeIcon = icons.TablerCode
-	case ModeStudio:
+	if a.Mode == ModeStudio {
 		modeLabel = "Studio"
 		modeIcon = icons.TablerSparkles
 	}
@@ -475,10 +471,6 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 			a.IsGitClientOpen = false
 			a.AgentViewMode = AgentViewChat
 			a.ActiveTaskKind = "agent"
-		}
-		if m.Item(menuChecked(a.Mode == ModeEditor, "Editor")).Shortcut(ui.Cmd, ui.Key2).Chosen() {
-			a.setMode(ModeEditor)
-			a.IsGitClientOpen = false
 		}
 		if m.Item(menuChecked(a.Mode == ModeStudio, "Studio")).Shortcut(ui.Cmd, ui.Key3).Chosen() {
 			a.setMode(ModeStudio)
@@ -525,10 +517,19 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		return btn
 	}
 
+	stripBtn("explorer", icons.TablerFolderTree, "File Explorer (⇧⌘E)", a.ShowRightDrawer && a.RightDrawerTab == RightTabFiles, func() {
+		if a.ShowRightDrawer && a.RightDrawerTab == RightTabFiles {
+			a.ShowRightDrawer = false
+		} else {
+			a.syncExplorerToAgentWorkspace()
+			a.ShowRightDrawer = true
+			a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
+		}
+	})
 	stripBtn("term", icons.TablerTerminal, "Open External Terminal (⌘⌥T)", false, func() {
 		a.openExternalTerminal("")
 	})
-	if !a.ShowRightDrawer && a.Mode != ModeEditor {
+	if !a.ShowRightDrawer {
 		stripBtn("drawer", icons.TablerPanelRight, "Toggle Right Drawer (⌘J)", a.ShowRightDrawer, func() {
 			a.ShowRightDrawer = !a.ShowRightDrawer
 		})

@@ -148,13 +148,18 @@ type AppUI struct {
 	CLIMgr                         *agent.AgentCLIManager
 	Board                          *board.BoardManager
 	Studio                         *studio.StudioManager
-	Mode                           int    // ModeAgent, ModeEditor, ModeSettings, or ModeStudio
-	PrevMode                       int    // Mode to restore when closing Settings
-	AgentWorkspacePath             string // Independent active workspace for Agent Mode
-	EditorWorkspacePath            string // Independent active workspace for Editor Mode
-	StudioWorkspacePath            string // Independent active workspace for Studio Mode
-	StudioViewMode                 string // "canvas" (default), "nodes", "code"
-	StudioActiveTab                string // "assets" (default), "skills"
+	Mode                           int                       // ModeAgent, ModeEditor, ModeSettings, or ModeStudio
+	PrevMode                       int                       // Mode to restore when closing Settings
+	AgentWorkspacePath             string                    // Independent active workspace for Agent Mode
+	EditorWorkspacePath            string                    // Independent active workspace for Editor Mode
+	StudioWorkspacePath            string                    // Independent active workspace for Studio Mode
+	ExplorerWorkspace              *workspace.WorkspaceState // Independent workspace for Right Sidebar Explorer + Editor pane
+	ExplorerPinnedWorkspace        bool                      // True when Explorer workspace is detached from active Agent workspace
+	EditorPaneOpen                 bool                      // Show Editor as a center mix-pane alongside Agent Chat
+	AgentChatCollapsed             bool                      // Collapse Agent Chat pane for Editor-only view
+	AgentEditorSplitWidth          float32                   // Resizable width of Agent Chat pane when split with Editor
+	StudioViewMode                 string                    // "canvas" (default), "nodes", "code"
+	StudioActiveTab                string                    // "assets" (default), "skills"
 	StudioPromptInput              string
 	StudioTimelinePlaying          bool
 	StudioTimelineTime             float64
@@ -349,6 +354,7 @@ type AppUI struct {
 	pendingActiveModel     string
 	pendingActiveAgentID   string
 	AgentSplitSessionID    string
+	AgentSplitFilePath     string
 	AgentSplitWidth        float32
 	AgentSplitInput        string
 	Bots                   *agent.BotStore
@@ -410,6 +416,7 @@ type AppUI struct {
 	WorkerError            string
 	ImageBgStyle           map[string]string // "grid" (default), "dark", "light"
 	SVGViewMode            map[string]string // "preview" (default) or "code"
+	HTMLViewMode           map[string]string // "code" (default in Agent) or "player" (default in Studio)
 	imageCache             map[string]*cachedImage
 
 	// Render-path performance caches (avoid per-frame os.Stat / os.ReadDir / allocs)
@@ -990,6 +997,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		ImageFitMode:                   make(map[string]bool),
 		ImageBgStyle:                   make(map[string]string),
 		SVGViewMode:                    make(map[string]string),
+		HTMLViewMode:                   make(map[string]string),
 		imageCache:                     make(map[string]*cachedImage),
 		SidebarListView:                "project",
 		DeckSlideCount:                 1,
@@ -1594,7 +1602,22 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 			a.ModelSearchQuery = ""
 		}},
 		{ID: "agent-mode", Label: "Switch to Agent Mode", Shortcut: "⌘1", Run: func() { a.setMode(ModeAgent) }},
-		{ID: "editor-mode", Label: "Switch to Editor Mode", Shortcut: "⌘2", Run: func() { a.setMode(ModeEditor) }},
+		{ID: "toggle-editor-pane", Label: "Toggle Editor Mix-Pane", Shortcut: "⌘2", Run: func() {
+			a.setMode(ModeAgent)
+			a.EditorPaneOpen = !a.EditorPaneOpen
+			if !a.EditorPaneOpen {
+				a.AgentChatCollapsed = false
+			}
+		}},
+		{ID: "editor-only-layout", Label: "Toggle Editor-Only Focus", Shortcut: "⌘\\", Run: func() {
+			a.setMode(ModeAgent)
+			if !a.EditorPaneOpen {
+				a.EditorPaneOpen = true
+				a.AgentChatCollapsed = true
+			} else {
+				a.AgentChatCollapsed = !a.AgentChatCollapsed
+			}
+		}},
 		{ID: "studio-mode", Label: "Switch to Studio Mode", Detail: "Generative media & visual design environment", Shortcut: "⌘3", Run: func() { a.setMode(ModeStudio) }},
 		{ID: "studio-export", Label: "Studio: Send to Editor", Detail: "Export active studio asset to editor workspace", Shortcut: "⌘⇧E", Run: func() { a.studioExportActive() }},
 		{ID: "studio-pin", Label: "Studio: Toggle Element Pinning", Detail: "Direct manipulation element selection", Shortcut: "V", Run: func() { a.studioTogglePinning() }},
@@ -1887,7 +1910,7 @@ func (a *AppUI) View(c *ui.Context) {
 	a.drainToasts(c)
 
 	// Global Keyboard Shortcuts
-	if c.Shortcut(ui.Cmd, ui.KeyS) && a.Mode == ModeEditor {
+	if c.Shortcut(ui.Cmd, ui.KeyS) && a.isEditorActive() {
 		if err := a.Editor.SaveActiveFile(); err == nil {
 			if a.Pet != nil && a.Pet.Tracker != nil {
 				a.Pet.Tracker.RecordEdit()
@@ -1932,7 +1955,7 @@ func (a *AppUI) View(c *ui.Context) {
 			}
 		}
 	}
-	if cmdOrCtrl(ui.KeyI) && a.Mode == ModeEditor {
+	if cmdOrCtrl(ui.KeyI) && a.isEditorActive() {
 		// Edit with AI over the selection (CodeEditorPane's Mod-i).
 		a.openInlineAI()
 	}
@@ -1948,24 +1971,25 @@ func (a *AppUI) View(c *ui.Context) {
 	if cmdOrCtrl(ui.KeySlash) {
 		a.OpenShortcutsModal()
 	}
-	if cmdOrCtrl(ui.KeyPeriod) && a.Mode == ModeEditor {
+	if cmdOrCtrl(ui.KeyPeriod) && a.isEditorActive() {
 		a.OpenQuickFixModal()
 	}
-	if c.Shortcut(ui.Shift|ui.Alt, ui.KeyF) && a.Mode == ModeEditor {
+	if c.Shortcut(ui.Shift|ui.Alt, ui.KeyF) && a.isEditorActive() {
 		// Format Document (Shift-Alt-F).
 		a.formatActiveDocument(c)
 	}
-	if a.Mode == ModeEditor {
+	if a.isEditorActive() {
 		runSymbolScan := func(action, notFound, lspKind string, scan func(sym, wsDir string) []editor.PeekMatch) {
 			doc := a.Editor.ActiveDoc()
 			if doc == nil {
 				return
 			}
 			sym := a.symbolUnderCursor(doc)
-			if sym == "" || a.Workspace == nil {
+			expWs := a.activeExplorerWorkspace()
+			if sym == "" || expWs == nil {
 				return
 			}
-			wsDir := a.Workspace.RootDir
+			wsDir := expWs.RootDir
 			fullPath := doc.FullPath
 			pos := doc.Editor.CursorPos()
 			go func() {
@@ -1992,7 +2016,7 @@ func (a *AppUI) View(c *ui.Context) {
 			runSymbolScan("Find All References", "No references found for ", "references", a.Editor.FindReferences)
 		}
 	}
-	if c.Shortcut(0, ui.KeyF2) && a.Mode == ModeEditor {
+	if c.Shortcut(0, ui.KeyF2) && a.isEditorActive() {
 		doc := a.Editor.ActiveDoc()
 		if doc != nil {
 			sym := a.symbolUnderCursor(doc)
@@ -2015,12 +2039,12 @@ func (a *AppUI) View(c *ui.Context) {
 		if a.Mode == ModeStudio {
 			a.studioExportActive()
 		} else {
-			a.setMode(ModeEditor)
-			a.ShowLeftSidebar = true
-			a.EditorActivity = ActivityExplorer
+			a.setMode(ModeAgent)
+			a.ShowRightDrawer = true
+			a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
 		}
 	}
-	if cmdOrCtrlShift(ui.KeyO) && a.Mode == ModeEditor {
+	if cmdOrCtrlShift(ui.KeyO) && a.isEditorActive() {
 		// Go to symbol (⌘⇧O) — the "@" palette mode.
 		a.Palette.OpenSymbols()
 		a.Palette.Query = "@"
@@ -2079,7 +2103,21 @@ func (a *AppUI) View(c *ui.Context) {
 		a.setMode(ModeAgent)
 	}
 	if cmdOrCtrl(ui.Key2) {
-		a.setMode(ModeEditor)
+		a.setMode(ModeAgent)
+		if a.EditorPaneOpen {
+			a.EditorPaneOpen = false
+			a.AgentChatCollapsed = false
+		} else {
+			a.openEditorMixPane()
+		}
+	}
+	if cmdOrCtrl(ui.KeyBackslash) && a.Mode == ModeAgent {
+		if !a.EditorPaneOpen {
+			a.EditorPaneOpen = true
+			a.AgentChatCollapsed = true
+		} else {
+			a.AgentChatCollapsed = !a.AgentChatCollapsed
+		}
 	}
 	if cmdOrCtrl(ui.Key3) {
 		a.setMode(ModeStudio)
@@ -2108,7 +2146,7 @@ func (a *AppUI) View(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyR) || c.Shortcut(ui.Ctrl|ui.Alt, ui.KeyR) {
 		path := ""
-		if a.Mode == ModeEditor && a.Editor != nil && a.Editor.ActiveDoc() != nil {
+		if a.isEditorActive() && a.Editor != nil && a.Editor.ActiveDoc() != nil {
 			path = a.Editor.ActiveDoc().FullPath
 		}
 		a.openInFinder(path)
@@ -2116,14 +2154,14 @@ func (a *AppUI) View(c *ui.Context) {
 	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyT) || c.Shortcut(ui.Ctrl|ui.Alt, ui.KeyT) || cmdOrCtrlShift(ui.KeyC) {
 		a.openExternalTerminal("")
 	}
-	if c.Shortcut(ui.Ctrl, ui.KeyTab) && a.Mode == ModeEditor {
+	if c.Shortcut(ui.Ctrl, ui.KeyTab) && a.isEditorActive() {
 		a.Editor.CycleTab(1)
 	}
-	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) && a.Mode == ModeEditor {
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) && a.isEditorActive() {
 		a.Editor.CycleTab(-1)
 	}
 	if cmdOrCtrl(ui.KeyW) {
-		if a.Mode == ModeEditor && a.Editor.ActivePath != "" {
+		if a.isEditorActive() && a.Editor != nil && a.Editor.ActivePath != "" {
 			// RequestClose asks before discarding unsaved changes.
 			a.Editor.RequestClose(a.Editor.ActivePath)
 		}
@@ -2157,7 +2195,7 @@ func (a *AppUI) View(c *ui.Context) {
 	}
 
 	// Track editor cursor/buffer activity for the coding pet
-	if a.Mode == ModeEditor && a.Editor != nil && a.Pet != nil && a.Pet.Tracker != nil {
+	if a.isEditorActive() && a.Editor != nil && a.Pet != nil && a.Pet.Tracker != nil {
 		if doc := a.Editor.ActiveDoc(); doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil {
 			pos := doc.Editor.CursorPos()
 			sig := fmt.Sprintf("%s:%d:%d:%d:%v", doc.FullPath, doc.Editor.Buffer.LineCount(), pos.Line, pos.Col, doc.Editor.Buffer.Modified())
@@ -3212,15 +3250,24 @@ func (a *AppUI) selectAgentSession(s *agent.AgentSession) {
 			a.studioImportAgentArtifacts(s.ID)
 		}
 	}
-	targetWs := agentsession.NormalizeWorkspacePath(s.WorkspacePath)
+	a.EditorPaneOpen = false
+	targetWs := s.WorkspacePath
+	if !strings.HasPrefix(targetWs, "ssh://") {
+		targetWs = agentsession.NormalizeWorkspacePath(targetWs)
+	}
 	curWs := ""
 	if a.Workspace != nil {
 		curWs = a.Workspace.RootDir
 	}
+	a.ExplorerPinnedWorkspace = false
 	if a.Workspace == nil || !sameWorkspacePath(curWs, targetWs) {
 		a.switchWorkspaceInternal(targetWs, true)
-	} else if a.Window != nil {
-		a.Window.Invalidate()
+	} else {
+		if expWs := a.activeExplorerWorkspace(); expWs == nil || !sameWorkspacePath(expWs.RootDir, targetWs) {
+			a.switchExplorerWorkspace(targetWs, false)
+		} else if a.Window != nil {
+			a.Window.Invalidate()
+		}
 	}
 }
 
@@ -3333,7 +3380,7 @@ func (a *AppUI) activeTerminal() *terminal.TerminalState {
 // actions should target: the main-pane terminal when a "terminal://" tab is
 // active in Editor Mode, otherwise the mode's active dock/drawer terminal.
 func (a *AppUI) snippetDefaultTerminal() *terminal.TerminalState {
-	if a.Mode == ModeEditor && a.Editor != nil && strings.HasPrefix(a.Editor.ActivePath, "terminal://") && a.Terminal != nil {
+	if a.isEditorActive() && a.Editor != nil && strings.HasPrefix(a.Editor.ActivePath, "terminal://") && a.Terminal != nil {
 		return a.Terminal
 	}
 	return a.activeTerminal()
@@ -3348,7 +3395,7 @@ func (a *AppUI) displayedTerminal() *terminal.TerminalState {
 			return sess.Terminal
 		}
 	}
-	if a.Mode == ModeEditor && a.Editor != nil && strings.HasPrefix(a.Editor.ActivePath, "terminal://") && a.Terminal != nil {
+	if a.isEditorActive() && a.Editor != nil && strings.HasPrefix(a.Editor.ActivePath, "terminal://") && a.Terminal != nil {
 		return a.Terminal
 	}
 	return a.activeTerminal()
@@ -3455,7 +3502,23 @@ func (a *AppUI) newWorkspaceTerminalState(rawDir string) *terminal.TerminalState
 // setMode switches between ModeAgent, ModeEditor, and ModeSettings while
 // preserving independent active workspaces and drawer/terminal state for Agent
 // Mode and Editor Mode.
+// isEditorActive reports whether the code editor pane is currently visible
+// (either as a mix-pane inside Agent Mode or in standalone Editor layout).
+func (a *AppUI) isEditorActive() bool {
+	return a.Mode == ModeEditor || (a.Mode == ModeAgent && a.EditorPaneOpen)
+}
+
+// openEditorMixPane switches the center pane to the active Editor file tab.
+func (a *AppUI) openEditorMixPane() {
+	a.EditorPaneOpen = true
+}
+
 func (a *AppUI) setMode(mode int) {
+	if mode == ModeEditor {
+		a.EditorPaneOpen = true
+		a.AgentChatCollapsed = true
+		mode = ModeAgent
+	}
 	if a.Mode == mode {
 		return
 	}
@@ -3545,17 +3608,18 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 		a.WorkspaceEditorSnapshots = make(map[string]*editor.WorkspaceEditorSnapshot)
 	}
 	if prevWs != "" {
-		if fromMode == ModeEditor {
+		if !a.ExplorerPinnedWorkspace && a.Editor != nil {
+			a.WorkspaceEditorSnapshots[prevKey] = a.Editor.TakeSnapshot()
+		}
+		if fromMode == ModeEditor || a.EditorPaneOpen {
 			if a.Terminal != nil {
 				a.WorkspaceTerminals[prevKey] = a.Terminal
 			}
 			if a.EditorBottomTerminal != nil {
 				a.EditorBottomWorkspaceTerminals[prevKey] = a.EditorBottomTerminal
 			}
-			if a.Editor != nil {
-				a.WorkspaceEditorSnapshots[prevKey] = a.Editor.TakeSnapshot()
-			}
-		} else {
+		}
+		if fromMode != ModeEditor {
 			if a.AgentTerminal != nil {
 				a.AgentWorkspaceTerminals[prevKey] = a.AgentTerminal
 			}
@@ -3604,16 +3668,19 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 		}
 	}
 
-	// 3. Restore or initialize editor state for new workspace (Editor Mode only)
-	if a.Mode == ModeEditor && a.Editor != nil {
-		a.Editor.WorkspaceDir = rawDir
-		if a.Engine != nil {
-			a.Editor.RemoteFS = a.Engine.RemoteFS
-		}
-		if snap, ok := a.WorkspaceEditorSnapshots[newKey]; ok && snap != nil {
-			a.Editor.RestoreSnapshot(snap)
-		} else {
-			a.Editor.CloseAllForWorkspace(rawDir)
+	// 3. Restore or initialize editor state for new workspace when Explorer follows Agent
+	if !a.ExplorerPinnedWorkspace {
+		a.ExplorerWorkspace = a.Workspace
+		if a.Editor != nil {
+			a.Editor.WorkspaceDir = rawDir
+			if a.Engine != nil {
+				a.Editor.RemoteFS = a.Engine.RemoteFS
+			}
+			if snap, ok := a.WorkspaceEditorSnapshots[newKey]; ok && snap != nil {
+				a.Editor.RestoreSnapshot(snap)
+			} else {
+				a.Editor.CloseAllForWorkspace(rawDir)
+			}
 		}
 	}
 
@@ -3641,7 +3708,7 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 	}
 
 	// 5. Restore or initialize mode-specific terminal state for new workspace
-	if a.Mode == ModeEditor {
+	if a.isEditorActive() {
 		if existingTerm, ok := a.WorkspaceTerminals[newKey]; ok && existingTerm != nil {
 			a.Terminal = existingTerm
 		} else {
@@ -3656,7 +3723,8 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 			a.EditorBottomWorkspaceTerminals[newKey] = ts
 			a.EditorBottomTerminal = ts
 		}
-	} else {
+	}
+	if a.Mode != ModeEditor {
 		if existingTerm, ok := a.AgentWorkspaceTerminals[newKey]; ok && existingTerm != nil {
 			a.AgentTerminal = existingTerm
 		} else {
@@ -3781,6 +3849,144 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 	}
 }
 
+// activeExplorerWorkspace returns the workspace state currently browsed by the
+// Right Sidebar Explorer and Center Editor pane. When ExplorerPinnedWorkspace is
+// false, it mirrors a.Workspace; when pinned to an independent project (e.g.,
+// opening Project B while Agent A runs on Project A), it returns ExplorerWorkspace.
+func (a *AppUI) activeExplorerWorkspace() *workspace.WorkspaceState {
+	if a.ExplorerWorkspace != nil {
+		return a.ExplorerWorkspace
+	}
+	return a.Workspace
+}
+
+// syncExplorerToAgentWorkspace unpins the Explorer/Editor workspace so it
+// follows the active Agent workspace again.
+func (a *AppUI) syncExplorerToAgentWorkspace() {
+	agentWs := ""
+	if a.Workspace != nil {
+		agentWs = a.Workspace.RootDir
+	}
+	a.switchExplorerWorkspace(agentWs, false)
+}
+
+// switchExplorerWorkspace switches the Right Sidebar Explorer and Center Editor
+// pane to dir without disturbing a.Workspace or any running Agent session.
+func (a *AppUI) switchExplorerWorkspace(dir string, pin bool) {
+	rawDir := dir
+	if !strings.HasPrefix(rawDir, "ssh://") {
+		rawDir = agentsession.NormalizeWorkspacePath(dir)
+	}
+
+	curWs := a.activeExplorerWorkspace()
+	prevWs := ""
+	if curWs != nil {
+		prevWs = curWs.RootDir
+	}
+	prevKey := normalizeWorkspaceKey(prevWs)
+	newKey := normalizeWorkspaceKey(rawDir)
+
+	if prevWs != "" && prevKey == newKey {
+		a.ExplorerPinnedWorkspace = pin
+		if a.Window != nil {
+			a.Window.Invalidate()
+		}
+		return
+	}
+
+	if a.WorkspaceEditorSnapshots == nil {
+		a.WorkspaceEditorSnapshots = make(map[string]*editor.WorkspaceEditorSnapshot)
+	}
+	if prevWs != "" && a.Editor != nil {
+		a.WorkspaceEditorSnapshots[prevKey] = a.Editor.TakeSnapshot()
+	}
+
+	var incoming *workspace.WorkspaceState
+	if !pin && a.Workspace != nil && normalizeWorkspaceKey(a.Workspace.RootDir) == newKey {
+		incoming = a.Workspace
+	} else {
+		incoming = workspace.NewWorkspaceState(rawDir)
+		a.recordRecentWorkspace(rawDir)
+		if rawDir != "" && rawDir != "/" {
+			a.recordOpenWorkspace(rawDir)
+		}
+		if a.Engine != nil {
+			incoming.RemoteFS = a.Engine.RemoteFS
+			if strings.HasPrefix(rawDir, "ssh://") {
+				connID, _, _, _ := parseSSHWorkspaceURI(rawDir)
+				if !a.Engine.IsSSHConnected(connID) {
+					for _, cfg := range a.SSHSavedConfigs {
+						if cfg.ID == connID {
+							cfgCopy := cfg
+							go func() {
+								_, _ = a.Engine.RemoteFS.Connect(cfgCopy)
+								if a.activeExplorerWorkspace() == incoming {
+									incoming.Refresh()
+								}
+								if a.Window != nil {
+									a.Window.Invalidate()
+								}
+							}()
+							break
+						}
+					}
+				} else {
+					go func() {
+						if a.activeExplorerWorkspace() == incoming {
+							incoming.Refresh()
+						}
+						if a.Window != nil {
+							a.Window.Invalidate()
+						}
+					}()
+				}
+			}
+		}
+	}
+
+	a.ExplorerWorkspace = incoming
+	a.ExplorerPinnedWorkspace = pin
+	a.explorerTreeRoot = ""
+	a.SelectedFile = ""
+
+	if a.Editor != nil {
+		a.Editor.WorkspaceDir = rawDir
+		if a.Engine != nil {
+			a.Editor.RemoteFS = a.Engine.RemoteFS
+		}
+		if snap, ok := a.WorkspaceEditorSnapshots[newKey]; ok && snap != nil {
+			a.Editor.RestoreSnapshot(snap)
+		} else {
+			a.Editor.CloseAllForWorkspace(rawDir)
+		}
+	}
+	if a.Window != nil {
+		a.Window.Invalidate()
+	}
+}
+
+// openExplorerFolder opens a native folder picker for the Right Sidebar Explorer
+// and pins the selected folder as the Explorer/Editor workspace.
+func (a *AppUI) openExplorerFolder() {
+	if a.Window == nil {
+		return
+	}
+	win := a.Window
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:    win,
+			Title:     "Open Folder in Explorer",
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.runOnUI(func() {
+			a.switchExplorerWorkspace(paths[0], true)
+		})
+	}()
+}
+
 func (a *AppUI) openSettings(tab ...int) {
 	if a.Mode != ModeSettings {
 		a.PrevMode = a.Mode
@@ -3865,6 +4071,10 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 		if a.AgentSplitSessionID != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
 			splitSess = a.findAgentSessionByID(a.AgentSplitSessionID)
 		}
+		splitFile := ""
+		if splitSess == nil && a.AgentSplitFilePath != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+			splitFile = a.AgentSplitFilePath
+		}
 
 		renderPrimaryPane := func() {
 			ui.Column(c).Grow(1).FillHeight().Clip().Children(func() {
@@ -3874,12 +4084,16 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 					if !a.ShowLeftSidebar {
 						a.renderCollapsedLeftRail(c)
 					}
-					a.renderAgentSurface(c)
+					if a.EditorPaneOpen && !a.IsGitClientOpen {
+						a.renderEditorMixPane(c)
+					} else {
+						a.renderAgentSurface(c)
+					}
 				})
 			})
 		}
 
-		if splitSess != nil {
+		if splitSess != nil || splitFile != "" {
 			half := float32(480)
 			var avail float32
 			if winW, _ := c.Size(); winW > 0 {
@@ -3915,7 +4129,11 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 			ui.Split(c, &a.AgentSplitWidth, func() {
 				renderPrimaryPane()
 			}, func() {
-				a.renderSplitSessionPane(c, a.ThemeMgr.Colors(), splitSess)
+				if splitSess != nil {
+					a.renderSplitSessionPane(c, a.ThemeMgr.Colors(), splitSess)
+				} else {
+					a.renderSplitFilePane(c, a.ThemeMgr.Colors(), splitFile)
+				}
 			}).SplitReset(half).Grow(1).FillHeight()
 		} else {
 			renderPrimaryPane()

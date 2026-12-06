@@ -38,10 +38,10 @@ func TestStudioModeSwitching(t *testing.T) {
 		t.Fatal("expected an active studio project")
 	}
 
-	// Switch to Editor Mode
+	// Switch to Editor mix-pane (via legacy ModeEditor alias)
 	app.setMode(ModeEditor)
-	if app.Mode != ModeEditor {
-		t.Fatalf("expected ModeEditor (%d), got %d", ModeEditor, app.Mode)
+	if app.Mode != ModeAgent || !app.EditorPaneOpen || !app.AgentChatCollapsed {
+		t.Fatalf("expected ModeAgent with EditorPaneOpen=true and AgentChatCollapsed=true, got mode=%d editor=%v collapsed=%v", app.Mode, app.EditorPaneOpen, app.AgentChatCollapsed)
 	}
 
 	// Switch back to Studio Mode
@@ -92,9 +92,9 @@ func TestStudioCrossModeExport(t *testing.T) {
 	// Export active project to Editor (⌘⇧E)
 	app.studioExportActive()
 
-	// Verify app transitioned to Editor Mode
-	if app.Mode != ModeEditor {
-		t.Fatalf("expected ModeEditor after export, got %d", app.Mode)
+	// Verify app transitioned to Editor mix-pane inside Agent Mode
+	if app.Mode != ModeAgent || !app.EditorPaneOpen {
+		t.Fatalf("expected ModeAgent with EditorPaneOpen=true after export, got mode=%d editor=%v", app.Mode, app.EditorPaneOpen)
 	}
 
 	proj := app.Studio.ActiveProject()

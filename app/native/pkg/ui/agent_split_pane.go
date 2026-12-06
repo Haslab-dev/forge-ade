@@ -2,11 +2,13 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/agent"
+	"github.com/hasdev/forge-ade/app/native/pkg/editor"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
@@ -152,6 +154,7 @@ func (a *AppUI) openSessionInSplit(sessionID string) {
 	if sessionID == "" {
 		return
 	}
+	a.AgentSplitFilePath = ""
 	a.AgentSplitSessionID = sessionID
 
 	// If the left pane has other tabs besides sessionID, move sessionID out of
@@ -180,6 +183,21 @@ func (a *AppUI) openSessionInSplit(sessionID string) {
 	a.invalidateUI()
 }
 
+// openFileInSplit opens a file tab in the right split pane alongside the left
+// pane (whether the left pane is an Agent Chat or another file).
+func (a *AppUI) openFileInSplit(filePath string) {
+	if filePath == "" {
+		return
+	}
+	a.AgentSplitSessionID = ""
+	a.AgentSplitFilePath = filePath
+	// If the left pane was showing this exact file, return left pane to Agent Chat.
+	if a.EditorPaneOpen && a.Editor != nil && a.Editor.ActivePath == filePath {
+		a.EditorPaneOpen = false
+	}
+	a.invalidateUI()
+}
+
 // closeAgentSplit closes the right split pane and returns its session tab to
 // the left tab strip so the user never loses quick access to it.
 func (a *AppUI) closeAgentSplit() {
@@ -187,6 +205,7 @@ func (a *AppUI) closeAgentSplit() {
 		a.ensureAgentTab(a.AgentSplitSessionID)
 	}
 	a.AgentSplitSessionID = ""
+	a.AgentSplitFilePath = ""
 	a.AgentSplitWidth = 0
 	a.invalidateUI()
 }
@@ -196,8 +215,12 @@ func (a *AppUI) closeAgentSplit() {
 // pane (and reveals the previous open tab on the left, or mirrors if it is
 // the only open tab).
 func (a *AppUI) toggleAgentSplit() {
-	if a.AgentSplitSessionID != "" {
+	if a.AgentSplitSessionID != "" || a.AgentSplitFilePath != "" {
 		a.closeAgentSplit()
+		return
+	}
+	if a.EditorPaneOpen && a.Editor != nil && a.Editor.ActivePath != "" {
+		a.openFileInSplit(a.Editor.ActivePath)
 		return
 	}
 	if a.Agent == nil {
@@ -273,7 +296,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 
 	ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Scrollbars(false).Children(func() {
 		ui.Row(c).Height(WorkspaceTopBarHeight).AlignItems(ui.Center).Children(func() {
-			if len(a.AgentOpenTabs) == 0 {
+			if len(a.AgentOpenTabs) == 0 && (a.Editor == nil || len(a.Editor.OpenTabPaths) == 0) {
 				// Clean "New task" placeholder tab when no session is open yet.
 				ui.Row(c.Key("hdr-tab-empty")).Height(WorkspaceTopBarHeight).Padding(0, 12).Gap(7).
 					AlignItems(ui.Center).Shrink(0).
@@ -301,7 +324,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					if sess == nil {
 						continue
 					}
-					isActive := id == activeID
+					isActive := !a.EditorPaneOpen && id == activeID
 					needsApproval := a.sessionNeedsApproval(sess)
 					isRunning := sess.Status == "running" || sess.Status == "streaming" || sess.Status == "working"
 					statusColor := tc.Success
@@ -387,6 +410,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 						}
 					})
 					if tab.Clicked() && !closeClicked {
+						a.EditorPaneOpen = false
 						a.selectAgentSession(sess)
 					}
 					tab.ContextMenu(func(m *ui.Menu) {
@@ -420,6 +444,136 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 						}
 						if m.Item("Close All").Chosen() {
 							a.closeAllAgentTabs()
+						}
+						if a.AgentSplitSessionID != "" || a.AgentSplitFilePath != "" {
+							m.Separator()
+							if m.Item("Close Split Pane").Chosen() {
+								a.closeAgentSplit()
+							}
+						}
+					})
+				}
+			}
+
+			// Mix-pane Editor file tabs in the exact same top tab strip.
+			if a.Editor != nil {
+				edTabs := a.Editor.OpenTabs()
+				for edIdx, edPath := range edTabs {
+					ei := edIdx
+					path := edPath
+					isTerm := strings.HasPrefix(path, "terminal://")
+					var doc *editor.OpenDocument
+					relPath := path
+					if !isTerm {
+						doc = a.Editor.GetDoc(path)
+						if doc != nil {
+							relPath = doc.RelativePath
+						}
+					}
+					baseName := filepath.Base(relPath)
+					if isTerm {
+						baseName = strings.TrimPrefix(path, "terminal://")
+						if baseName == "" {
+							baseName = "Terminal"
+						}
+					}
+					isModified := doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil && doc.Editor.Buffer.Modified()
+					isEdActive := a.EditorPaneOpen && path == a.Editor.ActivePath
+
+					edCloseClicked := false
+					edTab := ui.Row(c.Key("hdr-edtab-"+path)).Height(WorkspaceTopBarHeight).MaxWidth(160).Padding(0, 8, 0, 10).Gap(6).
+						AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(relPath).
+						BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder)
+					if isEdActive {
+						edTab.Background(tc.Canvas)
+					} else if edTab.Hovered() {
+						edTab.Background(tc.ToolbarControlHover.Alpha(0.6))
+					}
+					edTab.Children(func() {
+						if isTerm {
+							ui.Icon(c, icons.TablerTerminal).Width(12).Height(12).TextColor(tc.Accent).Shrink(0)
+						} else {
+							icons.RenderFileIcon(c, relPath, 12, tc.IconMuted)
+						}
+						txt := ui.Text(c, baseName).FontSize(12).MaxWidth(96).MinWidth(0).SingleLine()
+						if isEdActive {
+							txt.FontWeight(500).TextColor(tc.Text)
+						} else {
+							txt.FontWeight(400).TextColor(tc.TextMuted)
+						}
+						if isModified {
+							ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning).Shrink(0)
+						}
+						xBtn := ui.Row(c.Key("hdr-edtab-x-"+path)).Size(16, 16).Radius(4).Shrink(0).
+							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+						xBtn.Children(func() {
+							xColor := tc.IconMuted.Alpha(0.55)
+							if isEdActive || edTab.Hovered() {
+								xColor = tc.TextMuted
+							}
+							ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(xColor)
+						})
+						if xBtn.Hovered() {
+							xBtn.Background(tc.Text.Alpha(0.1))
+						}
+						if xBtn.Clicked() {
+							edCloseClicked = true
+							a.closeEditorTab(path)
+							if len(a.Editor.OpenTabPaths) == 0 {
+								a.EditorPaneOpen = false
+							}
+						}
+					})
+					if edTab.Clicked() && !edCloseClicked {
+						a.Editor.ActivePath = path
+						a.EditorPaneOpen = true
+					}
+					edTab.ContextMenu(func(m *ui.Menu) {
+						if a.AgentSplitFilePath == path {
+							if m.Item("Close Split Pane").Chosen() {
+								a.closeAgentSplit()
+							}
+						} else {
+							if m.Item("Open in Split Pane").Chosen() {
+								a.openFileInSplit(path)
+							}
+						}
+						m.Separator()
+						if m.Item("Close").Chosen() {
+							a.closeEditorTab(path)
+							if len(a.Editor.OpenTabPaths) == 0 {
+								a.EditorPaneOpen = false
+							}
+						}
+						if m.Item("Close Others").Disabled(len(edTabs) <= 1).Chosen() {
+							a.Editor.RequestCloseOthers(path)
+							a.Editor.ActivePath = path
+							a.EditorPaneOpen = true
+						}
+						if m.Item("Close Left").Disabled(ei <= 0).Chosen() {
+							for k := ei - 1; k >= 0; k-- {
+								a.closeEditorTab(edTabs[k])
+							}
+						}
+						if m.Item("Close Right").Disabled(ei >= len(edTabs)-1).Chosen() {
+							for k := len(edTabs) - 1; k > ei; k-- {
+								a.closeEditorTab(edTabs[k])
+							}
+						}
+						if m.Item("Close All").Chosen() {
+							a.Editor.RequestCloseAll()
+							a.EditorPaneOpen = false
+						}
+						if !isTerm {
+							m.Separator()
+							if m.Item("Copy Path").Chosen() {
+								mygo.Clipboard.WriteText(path)
+							}
+							if !strings.HasPrefix(path, "ssh://") {
+								if m.Item("Reveal in Finder").Chosen() {
+									mygo.Shell.ShowItemInFolder(path)
+								}
+							}
 						}
 					})
 				}
@@ -536,6 +690,15 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 						cand := s
 						if m.Item(menuChecked(cand.ID == sess.ID, cand.Title)).Chosen() {
 							a.openSessionInSplit(cand.ID)
+						}
+					}
+				}
+				if a.Editor != nil && len(a.Editor.OpenTabPaths) > 0 {
+					m.Separator()
+					for _, edPath := range a.Editor.OpenTabPaths {
+						fp := edPath
+						if m.Item("File: " + filepath.Base(fp)).Chosen() {
+							a.openFileInSplit(fp)
 						}
 					}
 				}
@@ -747,6 +910,97 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 					}
 				})
 			})
+		})
+	})
+}
+
+// renderSplitFilePane renders a file/editor view in the right Orca-style split
+// pane alongside the left pane (Agent Chat or another file).
+func (a *AppUI) renderSplitFilePane(c *ui.Context, tc theme.ThemeColors, filePath string) {
+	if a.Editor == nil || filePath == "" {
+		return
+	}
+	isTerm := strings.HasPrefix(filePath, "terminal://")
+	relPath := filePath
+	var doc *editor.OpenDocument
+	if !isTerm {
+		doc = a.Editor.GetDoc(filePath)
+		if doc != nil {
+			relPath = doc.RelativePath
+		}
+	}
+	baseName := filepath.Base(relPath)
+	if isTerm {
+		baseName = strings.TrimPrefix(filePath, "terminal://")
+		if baseName == "" {
+			baseName = "Terminal"
+		}
+	}
+
+	bg := tc.Canvas
+	if a.glassBlurActive() {
+		bg = tc.Canvas.Alpha(0.92)
+	}
+
+	ui.Column(c.Key("split-file-pane-"+filePath)).Grow(1).FillHeight().Clip().
+		Background(bg).BorderWidth(0, 0, 0, 1).BorderColor(tc.ToolbarBorder).Children(func() {
+		// Split pane header matching renderSplitSessionPane
+		ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 8, 0, 0).Gap(6).
+			AlignItems(ui.Center).Background(tc.Toolbar).
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.ToolbarBorder).Children(func() {
+			spTab := ui.Row(c.Key("split-file-tab")).Height(WorkspaceTopBarHeight).MaxWidth(210).Padding(0, 10).Gap(6).
+				AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).
+				Background(tc.Canvas).BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder)
+			spTab.Children(func() {
+				if isTerm {
+					ui.Icon(c, icons.TablerTerminal).Width(12).Height(12).TextColor(tc.Accent).Shrink(0)
+				} else {
+					icons.RenderFileIcon(c, relPath, 12, tc.IconMuted)
+				}
+				ui.Text(c, baseName).FontSize(12).FontWeight(500).TextColor(tc.Text).MaxWidth(150).MinWidth(0).SingleLine()
+			})
+
+			pickBtn := ui.Row(c.Key("split-file-pick")).Size(24, 24).Radius(6).Shrink(0).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+			pickBtn.Tooltip("Switch split pane")
+			pickBtn.Children(func() {
+				ui.Icon(c, icons.TablerPlus).Width(13).Height(13).TextColor(tc.IconMuted)
+			})
+			if pickBtn.Hovered() {
+				pickBtn.Background(tc.ToolbarControlHover)
+			}
+			pickBtn.Menu(func(m *ui.Menu) {
+				for _, edPath := range a.Editor.OpenTabPaths {
+					fp := edPath
+					if m.Item(menuChecked(fp == filePath, filepath.Base(fp))).Chosen() {
+						a.openFileInSplit(fp)
+					}
+				}
+				if a.Agent != nil && len(a.Agent.Sessions) > 0 {
+					m.Separator()
+					for _, s := range a.Agent.Sessions {
+						if s == nil || s.Archived {
+							continue
+						}
+						cand := s
+						if m.Item("Session: " + cand.Title).Chosen() {
+							a.openSessionInSplit(cand.ID)
+						}
+					}
+				}
+			})
+
+			ui.Box(c).Grow(1).FillHeight().DragWindow()
+
+			if IconButton(c, tc, icons.TablerX, 13).Shrink(0).Tooltip("Close split pane").Clicked() {
+				a.closeAgentSplit()
+			}
+			ui.Box(c).Size(1, 14).Background(tc.ToolbarBorder).Shrink(0)
+			a.renderGlobalHeaderTrailingControls(c, tc)
+		})
+
+		ui.Column(c).Grow(1).FillWidth().Clip().Children(func() {
+			a.renderEditorFileBody(c, tc, filePath)
 		})
 	})
 }

@@ -31,36 +31,15 @@ func (a *AppUI) openRemoteTerminalPath(targetURI string) {
 		return
 	}
 	uri := targetURI
-	if uri == "" && a.Workspace != nil {
-		uri = a.Workspace.RootDir
-	}
-	if a.Mode == ModeEditor {
-		a.openEditorTerminalTabForURI("", uri)
-		return
-	}
-	ts := a.activeTerminal()
-	if ts == nil {
-		return
-	}
-	client, remotePath, isRemote := a.Engine.RemoteFS.ParseRemotePath(uri)
-	if isRemote && client != nil {
-		prog, args, env := client.SSHCommand(remotePath)
-		a.setBottomTerminalVisible(true)
-		ts.Command = append([]string{prog}, args...)
-		ts.Env = env
-		_, _, _, folder := parseSSHWorkspaceURI(uri)
-		if folder == "" || folder == "remote-root" {
-			folder = filepath.Base(remotePath)
+	if uri == "" {
+		if ws := a.activeExplorerWorkspace(); ws != nil {
+			uri = ws.RootDir
+		} else if a.Workspace != nil {
+			uri = a.Workspace.RootDir
 		}
-		if folder == "" || folder == "." || folder == "/" {
-			folder = "remote"
-		}
-		ts.Title = folder
-		_ = ts.Restart()
-	} else {
-		a.setBottomTerminalVisible(true)
-		_ = ts.ResetShell(uri)
 	}
+	a.openEditorTerminalTabForURI("", uri)
+	a.EditorPaneOpen = true
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}
