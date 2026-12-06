@@ -26,16 +26,9 @@ func (a *AppUI) renderFloatingStatusRail(c *ui.Context, tc theme.ThemeColors, se
 	if a.Engine != nil && a.Engine.ShellMgr != nil {
 		bgCount = len(a.Engine.ShellMgr.List())
 	}
-	_, _, fileCount := a.refreshChatDiffStatDebounced(a.activeWorkspaceRoot(), a.Agent.StreamingSnapshot())
 
-	if subCount == 0 && bgCount == 0 && fileCount == 0 {
+	if subCount == 0 && bgCount == 0 {
 		return
-	}
-
-	unseenChanges := fileCount > 0 && fileCount != a.ChangesSeenFileCount
-	if a.ShowRightDrawer && a.RightDrawerTab == RightTabChanges {
-		a.ChangesSeenFileCount = fileCount
-		unseenChanges = false
 	}
 
 	rail := ui.Column(c.Key("chat-status-rail")).Absolute().
@@ -70,13 +63,6 @@ func (a *AppUI) renderFloatingStatusRail(c *ui.Context, tc theme.ThemeColors, se
 			segment("shells", icons.TablerTerminal, bgCount, fmt.Sprintf("%d background shells", bgCount), false, func() {
 				a.ShowRightDrawer = true
 				a.RightDrawerTab = RightTabTerminal
-			})
-		}
-		if fileCount > 0 {
-			segment("changes", icons.TablerGitBranch, fileCount, fmt.Sprintf("%d modified files", fileCount), unseenChanges, func() {
-				a.ChangesSeenFileCount = fileCount
-				a.ShowRightDrawer = true
-				a.RightDrawerTab = RightTabChanges
 			})
 		}
 	})
