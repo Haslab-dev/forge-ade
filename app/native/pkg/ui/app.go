@@ -2193,12 +2193,21 @@ func (a *AppUI) View(c *ui.Context) {
 			})
 			a.renderAgentBottomBar(c)
 		})
-	} else if a.Mode == ModeStudio && a.ShowLeftSidebar {
-		ui.Split(c, &a.LeftSidebarWidth, func() {
-			a.renderAgentSidebar(c)
-		}, func() {
-			a.renderMainColumn(c)
-		}).SplitReset(LeftSidebarDefault).Fill()
+	} else if a.Mode == ModeStudio {
+		ui.Column(c).Fill().Children(func() {
+			ui.Box(c).Grow(1).FillWidth().Children(func() {
+				if a.ShowLeftSidebar {
+					ui.Split(c, &a.LeftSidebarWidth, func() {
+						a.renderAgentSidebar(c)
+					}, func() {
+						a.renderMainColumn(c)
+					}).SplitReset(LeftSidebarDefault).Fill()
+				} else {
+					a.renderMainColumn(c)
+				}
+			})
+			a.renderAgentBottomBar(c)
+		})
 	} else {
 		a.renderMainColumn(c)
 	}

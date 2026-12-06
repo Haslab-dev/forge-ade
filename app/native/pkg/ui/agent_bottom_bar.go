@@ -184,6 +184,56 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 			if tBtn.Clicked() {
 				a.toggleBottomTerminal()
 			}
+
+			// Mode Selector (Agent / Studio) moved from header for a cleaner top bar
+			modeLabel := "Agent"
+			modeIcon := icons.TablerBot
+			if a.Mode == ModeStudio {
+				modeLabel = "Studio"
+				modeIcon = icons.TablerSparkles
+			}
+			mBtn := ui.Row(c.Key("bot-mode-dropdown")).Height(18).Radius(5).Padding(0, 6).Gap(4).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+			mBtn.Tooltip("Switch Mode (⌘1 Agent / ⌘2 Studio)")
+			mBtn.Children(func() {
+				ui.Icon(c, modeIcon).Width(11).Height(11).TextColor(tc.Accent)
+				ui.Text(c, modeLabel).FontSize(10.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.IconMuted)
+			})
+			if mBtn.Hovered() {
+				mBtn.Background(tc.ToolbarControlHover)
+			}
+			mBtn.Menu(func(m *ui.Menu) {
+				if m.Item(menuChecked(a.Mode == ModeAgent, "Agent")).Shortcut(ui.Cmd, ui.Key1).Chosen() {
+					a.setMode(ModeAgent)
+					a.IsGitClientOpen = false
+					a.AgentViewMode = AgentViewChat
+					a.ActiveTaskKind = "agent"
+				}
+				if m.Item(menuChecked(a.Mode == ModeStudio, "Studio")).Shortcut(ui.Cmd, ui.Key2).Chosen() {
+					a.setMode(ModeStudio)
+					a.IsGitClientOpen = false
+				}
+			})
+
+			// Settings gear button moved from header to footer
+			sBtn := ui.Row(c.Key("bot-settings")).Size(20, 18).Radius(5).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+			sBtn.Tooltip("Settings (⌘,)")
+			sBtn.Children(func() {
+				ui.Icon(c, icons.TablerSettings).Width(12).Height(12).TextColor(tc.IconMuted)
+			})
+			if sBtn.Hovered() {
+				sBtn.Background(tc.Text.Alpha(0.06))
+			}
+			if sBtn.Clicked() {
+				if a.Mode == ModeStudio {
+					a.openSettings(settings.SettingsTabStudio)
+				} else {
+					a.openSettings(settings.SettingsTabGeneral)
+				}
+			}
 		})
 }
 

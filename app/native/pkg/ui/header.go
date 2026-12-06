@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
-	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
 )
@@ -443,59 +442,10 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 	})
 }
 
-// renderGlobalHeaderTrailingControls renders a quiet, Termul-inspired trailing
-// tool strip with the 2-mode switcher (Agent | Studio) and Editor mix-pane toggle.
+// renderGlobalHeaderTrailingControls renders a clean, minimal trailing tool
+// strip: zoom badge (when zoomed), File Explorer, Terminal, Sidebar toggle,
+// and an Extra Tools menu (Notes, Remote Access, Reveal in Finder, Snapshots).
 func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.ThemeColors) {
-	// Compact Mode Dropdown: Agent / Studio
-	modeLabel := "Agent"
-	modeIcon := icons.TablerBot
-	if a.Mode == ModeStudio {
-		modeLabel = "Studio"
-		modeIcon = icons.TablerSparkles
-	}
-
-	modeDrop := ui.Row(c.Key("hdr-mode-dropdown")).Height(26).Padding(0, 9).Gap(5).Radius(7).Shrink(0).
-		Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	modeDrop.Children(func() {
-		ui.Icon(c, modeIcon).Width(13).Height(13).TextColor(tc.Accent)
-		ui.Text(c, modeLabel).FontSize(11.5).FontWeight(600).TextColor(tc.Text).SingleLine()
-		ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
-	})
-	if modeDrop.Hovered() {
-		modeDrop.Background(tc.ToolbarControlHover)
-	}
-	modeDrop.Menu(func(m *ui.Menu) {
-		if m.Item(menuChecked(a.Mode == ModeAgent, "Agent")).Shortcut(ui.Cmd, ui.Key1).Chosen() {
-			a.setMode(ModeAgent)
-			a.IsGitClientOpen = false
-			a.AgentViewMode = AgentViewChat
-			a.ActiveTaskKind = "agent"
-		}
-		if m.Item(menuChecked(a.Mode == ModeStudio, "Studio")).Shortcut(ui.Cmd, ui.Key2).Chosen() {
-			a.setMode(ModeStudio)
-			a.IsGitClientOpen = false
-		}
-	})
-
-	// Show full Remote pill when active/loading; show compact mobile icon when idle.
-	if a.isRemoteRunning() || a.RemoteLoading {
-		a.renderRemoteHeaderPill(c, tc)
-	} else {
-		remoteBtn := ui.Row(c.Key("hdr-remote-icon")).Size(26, 26).Radius(6).
-			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-			Tooltip("Remote Access & Mobile Pairing")
-		remoteBtn.Children(func() {
-			ui.Icon(c, icons.TablerDeviceMobile).Width(14).Height(14).TextColor(tc.IconMuted)
-		})
-		if remoteBtn.Hovered() {
-			remoteBtn.Background(tc.ToolbarControlHover)
-		}
-		if remoteBtn.Clicked() {
-			a.openRemoteModal()
-		}
-	}
-
 	if zLbl := a.UIScaleLabel(); zLbl != "" {
 		zBtn := ui.Row(c.Key("hdr-zoom-pill")).Height(24).Padding(0, 7).Radius(7).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).
@@ -509,7 +459,7 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		}
 	}
 
-	// Uniform quiet tool-strip buttons (only core toggles + overflow menu)
+	// Uniform quiet tool-strip buttons
 	stripBtn := func(key string, ic *ui.SVG, tip string, active bool, onClick func()) ui.Element {
 		btn := ui.Row(c.Key("hdr-strip-"+key)).Size(28, 28).Radius(7).Shrink(0).
 			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
@@ -542,43 +492,47 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 	stripBtn("term", icons.TablerTerminal, "Open External Terminal (⌘⌥T)", false, func() {
 		a.openExternalTerminal("")
 	})
-	if !a.ShowRightDrawer {
-		stripBtn("drawer", icons.TablerPanelRight, "Toggle Right Drawer (⌘J)", a.ShowRightDrawer, func() {
-			a.ShowRightDrawer = !a.ShowRightDrawer
-		})
-	}
-	stripBtn("settings", icons.TablerSettings, "Settings (⌘,)", false, func() {
-		if a.Mode == ModeStudio {
-			a.openSettings(settings.SettingsTabStudio)
-		} else {
-			a.openSettings(settings.SettingsTabGeneral)
-		}
+	stripBtn("drawer", icons.TablerPanelRight, "Toggle Right Sidebar (⌘J)", a.ShowRightDrawer, func() {
+		a.ShowRightDrawer = !a.ShowRightDrawer
 	})
 
-	moreBtn := ui.Row(c.Key("hdr-strip-more")).Size(28, 28).Radius(7).Shrink(0).
-		AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("More Tools & Actions")
+	remoteLive := a.isRemoteRunning()
+	moreBtn := ui.Box(c.Key("hdr-strip-more")).Size(28, 28).Radius(7).Shrink(0).
+		Cursor(ui.CursorPointer).Tooltip("Extra Tools (Notes, Remote Access, Finder, Snapshots)")
 	if moreBtn.Hovered() {
 		moreBtn.Background(tc.Text.Alpha(0.06))
 	}
 	moreBtn.Children(func() {
-		ui.Icon(c, icons.TablerDots).Width(14).Height(14).TextColor(tc.IconMuted)
+		ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Icon(c, icons.TablerLayoutGrid).Width(14).Height(14).TextColor(tc.IconMuted)
+		})
+		if remoteLive {
+			ui.Box(c).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).Background(tc.Success)
+		}
 	})
 	moreBtn.Menu(func(m *ui.Menu) {
-		if m.Item("Workspace Snapshots…").Chosen() {
-			a.OpenSnapshotsModal()
-		}
 		if m.Item("Notes…").Chosen() {
 			a.OpenThreadNotesModal()
 		}
-		if m.Item("Remote Access…").Chosen() {
+		remoteLabel := "Remote Access…"
+		if remoteLive {
+			remoteLabel = "Remote Access (Live)…"
+		}
+		if m.Item(remoteLabel).Chosen() {
 			a.openRemoteModal()
 		}
+		if m.Item("Reveal in Finder").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Icon(menuIconFinder).Chosen() {
+			a.openInFinder("")
+		}
+		if m.Item("Workspace Snapshots…").Chosen() {
+			a.OpenSnapshotsModal()
+		}
+		m.Separator()
 		if m.Item("Keyboard Shortcuts…").Shortcut(ui.Cmd, ui.KeySlash).Chosen() {
 			a.OpenShortcutsModal()
 		}
 		if ts := a.displayedTerminal(); ts != nil {
 			if urls := a.termVisibleURLsCached(ts); len(urls) > 0 {
-				m.Separator()
 				if m.Item("Open Terminal URLs…").Shortcut(ui.Cmd|ui.Shift, ui.KeyL).Chosen() {
 					fresh := ts.VisibleURLs()
 					if len(fresh) == 0 {
@@ -587,10 +541,6 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 					a.OpenTerminalURLModal(fresh)
 				}
 			}
-		}
-		m.Separator()
-		if m.Item("Reveal in Finder").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Icon(menuIconFinder).Chosen() {
-			a.openInFinder("")
 		}
 		if m.Item("Open External Terminal").Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Icon(menuIconTerminal).Chosen() {
 			a.openExternalTerminal("")
