@@ -1369,6 +1369,39 @@ func (as *AgentState) HandleTurnStart(sessionID, prompt string) {
 	}
 }
 
+// finalizeAssistantMessageLocked marks an assistant message as completed,
+// closes any running tools/blocks, freezes ThinkingTimeSec, and clears its
+// cached snapshot so the UI never stays stuck on "Working for Xs".
+// Callers must hold as.mu.
+func finalizeAssistantMessageLocked(m *ChatMessage, toolStatus string) {
+	if m == nil {
+		return
+	}
+	m.Done = true
+	m.IsThinking = false
+	m.ShowThinking = false
+	m.ShowTools = false
+	if toolStatus != "" {
+		for _, t := range m.Tools {
+			if t != nil && t.Status == "running" {
+				t.Status = toolStatus
+			}
+		}
+	}
+	nowMs := time.Now().UnixMilli()
+	if n := len(m.Blocks); n > 0 && m.Blocks[n-1] != nil && m.Blocks[n-1].EndedAtMs == 0 {
+		m.Blocks[n-1].EndedAtMs = nowMs
+	}
+	if m.ThinkingTimeSec <= 0 {
+		if !m.TurnStartedAt.IsZero() {
+			m.ThinkingTimeSec = time.Since(m.TurnStartedAt).Seconds()
+		} else if !m.Timestamp.IsZero() {
+			m.ThinkingTimeSec = time.Since(m.Timestamp).Seconds()
+		}
+	}
+	m.cachedSnapshot = nil
+}
+
 // HandleTurnDone applies an agent:turn_end payload: finalizes the assistant
 // message, maps the status vocabulary, and returns the next queued steer
 // prompt, if any. It runs on the ACPManager event-consumer goroutine, so it
@@ -1399,25 +1432,11 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 			continue
 		}
 		msg := as.ensureStreamingMessage(s)
-		msg.Done = true
-		msg.IsThinking = false
-		msg.ShowThinking = false
-		msg.ShowTools = false
-		for _, t := range msg.Tools {
-			if t != nil && t.Status == "running" {
-				t.Status = "done"
-			}
-		}
+		finalizeAssistantMessageLocked(msg, "done")
 		// Invalidate the transcript snapshot cache: Done/ShowTools are
 		// UI-state mutations, and without this bump the cached frame keeps
 		// rendering "Working for Xs" with tools open after the turn ends.
-		msg.cachedSnapshot = nil
 		as.uiVersion++
-		// Close any still-open timeline block so per-block "Thought Ns" labels
-		// freeze at the turn boundary.
-		if n := len(msg.Blocks); n > 0 && msg.Blocks[n-1] != nil && msg.Blocks[n-1].EndedAtMs == 0 {
-			msg.Blocks[n-1].EndedAtMs = time.Now().UnixMilli()
-		}
 		msg.Text = cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(msg.Text)))
 		for _, b := range msg.Blocks {
 			if b == nil {
@@ -1453,10 +1472,7 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 		// perpetually-"in progress" bubble.
 		for _, m := range s.Messages {
 			if m != nil && m != msg && m.Role == "assistant" && !m.Done {
-				m.Done = true
-				m.IsThinking = false
-				m.ShowThinking = false
-				m.ShowTools = false
+				finalizeAssistantMessageLocked(m, "done")
 			}
 		}
 
@@ -4445,20 +4461,14 @@ func (as *AgentState) CancelStreaming() {
 	// The internal LLM path has no event to finalize; close only this session's message.
 	as.mu.Lock()
 	if cancelSess != nil {
+		for _, m := range cancelSess.Messages {
+			if m != nil && m.Role == "assistant" && !m.Done {
+				finalizeAssistantMessageLocked(m, "failed")
+			}
+		}
 		if len(cancelSess.Messages) > 0 {
 			msg := cancelSess.Messages[len(cancelSess.Messages)-1]
-			if msg.Role == "assistant" && !msg.Done {
-				msg.Done = true
-				msg.IsThinking = false
-				msg.ShowThinking = false
-				for _, t := range msg.Tools {
-					if t != nil && t.Status == "running" {
-						t.Status = "failed"
-					}
-				}
-				if !msg.TurnStartedAt.IsZero() {
-					msg.ThinkingTimeSec = time.Since(msg.TurnStartedAt).Seconds()
-				}
+			if msg.Role == "assistant" {
 				if strings.TrimSpace(msg.Text) == "" {
 					msg.Text = "*(stopped by user)*"
 					appendTextBlockDeltaLocked(msg, "*(stopped by user)*")
@@ -4667,13 +4677,8 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 	}
 	for _, m := range targetSess.Messages {
 		if m != nil && m != assistantMsg && m.Role == "assistant" && !m.Done {
-			m.Done = true
-			m.IsThinking = false
-			m.ShowThinking = false
-			m.ShowTools = false
-			if m.ThinkingTimeSec <= 0 && !m.TurnStartedAt.IsZero() {
-				m.ThinkingTimeSec = time.Since(m.TurnStartedAt).Seconds()
-			}
+			finalizeAssistantMessageLocked(m, "done")
+			as.uiVersion++
 		}
 	}
 
@@ -4815,10 +4820,8 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 
 			if startErr != nil {
 				as.mu.Lock()
-				assistantMsg.Done = true
-				assistantMsg.IsThinking = false
-				assistantMsg.ShowThinking = false
-				assistantMsg.ShowTools = false
+				finalizeAssistantMessageLocked(assistantMsg, "failed")
+				as.uiVersion++
 				if as.ActiveSessionID == targetSessID {
 					as.IsStreaming = false
 				}
@@ -4856,10 +4859,8 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			}
 			if err := as.TriggerInternalTurn(targetSess, execPrompt, attached...); err != nil {
 				as.mu.Lock()
-				assistantMsg.Done = true
-				assistantMsg.IsThinking = false
-				assistantMsg.ShowThinking = false
-				assistantMsg.ShowTools = false
+				finalizeAssistantMessageLocked(assistantMsg, "failed")
+				as.uiVersion++
 				if as.ActiveSessionID == targetSessID {
 					as.IsStreaming = false
 				}
@@ -4902,11 +4903,8 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			as.computeChangeStatsForWorkspace(sessWs, turnChanges)
 
 			as.mu.Lock()
-			assistantMsg.Done = true
-			assistantMsg.IsThinking = false
-			assistantMsg.ShowThinking = false
-			assistantMsg.ShowTools = false
-			assistantMsg.ThinkingTimeSec = time.Since(startTime).Seconds()
+			finalizeAssistantMessageLocked(assistantMsg, "done")
+			as.uiVersion++
 			if as.ActiveSessionID == targetSessID {
 				as.IsStreaming = false
 			}

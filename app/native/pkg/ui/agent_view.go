@@ -189,11 +189,13 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 	}
 	sess := as.FindSession(sessionID)
 	isBotSession := sess != nil && sess.BotID != ""
+	sessionActive := sess == nil || sess.Status == "running" || sess.Status == "streaming" || sess.Status == "awaiting-approval"
+	msgRunning := !m.Done && sessionActive && (lastAssistantID == 0 || m.ID == lastAssistantID)
 	if len(m.Blocks) > 0 {
-		open := !isBotSession && (m.ShowTools || (!m.Done && (m.IsThinking || len(m.Tools) > 0)))
+		open := !isBotSession && (m.ShowTools || (msgRunning && (m.IsThinking || len(m.Tools) > 0)))
 		hasWork := !isBotSession && (m.Thinking != "" || m.IsThinking || len(m.Tools) > 0)
 		if hasWork {
-			a.renderWorkPill(c, tc, sessionID, m)
+			a.renderWorkPill(c, tc, sessionID, m, msgRunning)
 		}
 		hasThinkingBlocks := false
 		for _, b := range m.Blocks {
@@ -364,7 +366,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 						renderTextBlock(bi, blk, false)
 						bi++
 					}
-					if hasThinkingBlocks && m.IsThinking && !m.Done {
+					if hasThinkingBlocks && m.IsThinking && msgRunning {
 						last := m.Blocks[len(m.Blocks)-1]
 						if last == nil || last.Kind != "thinking" {
 							a.renderThinkingBlockSegment(c, tc, sessionID, m, len(m.Blocks), "", true)
@@ -373,14 +375,14 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 				})
 			}
 			if finalTextIdx >= 0 {
-				renderTextBlock(finalTextIdx, m.Blocks[finalTextIdx], !m.Done)
+				renderTextBlock(finalTextIdx, m.Blocks[finalTextIdx], msgRunning)
 			}
 		}
 	} else {
 		hasWork := !isBotSession && (m.Thinking != "" || m.IsThinking || len(m.Tools) > 0)
 		if hasWork {
-			a.renderWorkPill(c, tc, sessionID, m)
-			open := m.ShowTools || (!m.Done && (m.IsThinking || len(m.Tools) > 0))
+			a.renderWorkPill(c, tc, sessionID, m, msgRunning)
+			open := m.ShowTools || (msgRunning && (m.IsThinking || len(m.Tools) > 0))
 			if open {
 				work := ui.Column(c).Gap(6).Padding(0, 0, 0, 14).
 					BorderWidth(0, 0, 0, 2).BorderColor(tc.Border.Alpha(0.6))
@@ -1282,8 +1284,7 @@ func (a *AppUI) liveChangesStats(msgs []*agent.ChatMessage) (add, del, files int
 	return add, del, files, files > 0
 }
 
-func (a *AppUI) renderWorkPill(c *ui.Context, tc theme.ThemeColors, sessionID string, m *agent.ChatMessage) {
-	running := !m.Done
+func (a *AppUI) renderWorkPill(c *ui.Context, tc theme.ThemeColors, sessionID string, m *agent.ChatMessage, running bool) {
 
 	// Live elapsed while the turn runs; the app ticks once a second while
 	// streaming, so this label counts up like ZCode's "Working for 12s".
