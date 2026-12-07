@@ -263,6 +263,11 @@ func (as *AgentState) syncInternalSessionState(mgrID string, snap *internalTurnS
 			} else {
 				as.engine.LLMClient.SetActiveModelByID(activeModel)
 			}
+			// Re-read the resolved provider ID because SetActiveModel re-routes
+			// to the profile that actually serves activeModel when prov doesn't.
+			if resolved := as.engine.LLMClient.GetConfig().ProviderID; resolved != "" {
+				prov = resolved
+			}
 		}
 	}
 	if activeModel != "" {
