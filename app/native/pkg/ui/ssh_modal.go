@@ -20,29 +20,259 @@ import (
 const sshSavedHostsFile = "ssh_saved_hosts.json"
 
 // parseSSHWorkspaceURI parses a ssh://<connID>/<remotePath> URI into its components.
-// openRemoteTerminal spawns the ssh client under the PTY for the active
-// remote workspace, as forge-ade's CreateShell(ssh://…) does.
+func buildRemoteWorkspaceURI(connID, remotePath string) string {
+	p := strings.TrimSpace(remotePath)
+	if p == "" {
+		p = "/"
+	} else if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if p != "/" {
+		p = strings.TrimRight(p, "/")
+	}
+	return fmt.Sprintf("ssh://%s%s", connID, p)
+}
+
+// openRemoteTerminal spawns the ssh client in the main pane so it stays open
+// across workspace and agent-tab switches.
 func (a *AppUI) openRemoteTerminal() {
 	a.openRemoteTerminalPath("")
 }
 
 func (a *AppUI) openRemoteTerminalPath(targetURI string) {
+	a.openRemoteMainShell(targetURI, nil)
+}
+
+func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHConfig) {
 	if a.Engine == nil || a.Engine.RemoteFS == nil {
 		return
 	}
 	uri := targetURI
 	if uri == "" {
-		if ws := a.activeExplorerWorkspace(); ws != nil {
+		if cfgOverride != nil && cfgOverride.ID != "" {
+			uri = buildRemoteWorkspaceURI(cfgOverride.ID, cfgOverride.RemotePath)
+		} else if ws := a.activeExplorerWorkspace(); ws != nil {
 			uri = ws.RootDir
 		} else if a.Workspace != nil {
 			uri = a.Workspace.RootDir
 		}
 	}
-	a.openEditorTerminalTabForURI("", uri)
-	a.EditorPaneOpen = true
-	if a.Window != nil {
-		a.Window.Invalidate()
+	if uri == "" && cfgOverride == nil {
+		return
 	}
+
+	var prog string
+	var args, env []string
+	title := "SSH"
+
+	if uri != "" {
+		_, remPath, displayHost, folder := parseSSHWorkspaceURI(uri)
+		if host := a.resolveSSHDisplayHost(displayHost); host != "" {
+			title = host
+		} else if folder != "" && folder != "remote-root" {
+			title = folder
+		} else if displayHost != "" {
+			title = displayHost
+		}
+		if client, parsedPath, ok := a.Engine.RemoteFS.ParseRemotePath(uri); ok && client != nil {
+			prog, args, env = client.SSHCommand(parsedPath)
+		} else if cfgOverride == nil {
+			connID, _, _, _ := parseSSHWorkspaceURI(uri)
+			for i := range a.SSHSavedConfigs {
+				if a.SSHSavedConfigs[i].ID == connID {
+					c := a.SSHSavedConfigs[i]
+					if remPath != "" {
+						c.RemotePath = remPath
+					}
+					cfgOverride = &c
+					break
+				}
+			}
+		}
+	}
+
+	if prog == "" && cfgOverride != nil {
+		if client := a.Engine.RemoteFS.GetClient(cfgOverride.ID); client != nil {
+			prog, args, env = client.SSHCommand(cfgOverride.RemotePath)
+		} else {
+			prog, args = buildFallbackSSHArgs(*cfgOverride)
+		}
+		if cfgOverride.Host != "" {
+			title = cfgOverride.Host
+		}
+	}
+
+	if prog == "" {
+		return
+	}
+
+	if a.RemoteTerminal == nil {
+		a.RemoteTerminal = terminal.NewTerminalStateDeferred("")
+	}
+
+	fullCmd := append([]string{prog}, args...)
+
+	// Reuse an existing remote main-pane tab for the same URI (activating if alive,
+	// or restarting in-place if the SSH process exited/disconnected).
+	if uri != "" {
+		normTarget := normalizeWorkspaceKey(uri)
+		for _, rt := range a.RemoteMainTabs {
+			if normalizeWorkspaceKey(rt.URI) == normTarget {
+				tabs, _ := a.RemoteTerminal.SnapshotTabs()
+				for _, tab := range tabs {
+					if tab.ID == rt.SessionID {
+						if tab.Exited {
+							a.selectTerminalSessionByID(a.RemoteTerminal, rt.SessionID)
+							a.RemoteTerminal.Command = append([]string(nil), fullCmd...)
+							a.RemoteTerminal.Env = append([]string(nil), env...)
+							_ = a.RemoteTerminal.Restart()
+						}
+						a.activateRemoteMainTab(rt.ID)
+						return
+					}
+				}
+			}
+		}
+	}
+
+	newTab, err := a.RemoteTerminal.NewTabCustom(title, uri, fullCmd, env)
+	if err != nil || newTab == nil {
+		desc := "unable to start remote shell"
+		if err != nil {
+			desc = err.Error()
+		}
+		a.queueToast(ui.Toast{Title: "Could not open remote shell", Description: desc, Type: "error"})
+		return
+	}
+
+	rtID := fmt.Sprintf("remote-term-%d", newTab.ID)
+	rt := RemoteMainTab{
+		ID:        rtID,
+		Title:     title,
+		URI:       uri,
+		SessionID: newTab.ID,
+	}
+	a.RemoteMainTabs = append(a.RemoteMainTabs, rt)
+	a.ActiveRemoteMainTabID = rtID
+	a.EditorPaneOpen = false
+	a.invalidateUI()
+}
+
+func (a *AppUI) activateRemoteMainTab(id string) {
+	for _, rt := range a.RemoteMainTabs {
+		if rt.ID == id {
+			a.ActiveRemoteMainTabID = id
+			a.EditorPaneOpen = false
+			if a.RemoteTerminal != nil {
+				a.selectTerminalSessionByID(a.RemoteTerminal, rt.SessionID)
+			}
+			a.invalidateUI()
+			return
+		}
+	}
+}
+
+func (a *AppUI) closeRemoteMainTab(id string) {
+	idx := -1
+	var sessionID int
+	for i, rt := range a.RemoteMainTabs {
+		if rt.ID == id {
+			idx = i
+			sessionID = rt.SessionID
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	if a.RemoteTerminal != nil && sessionID > 0 {
+		tabs, _ := a.RemoteTerminal.SnapshotTabs()
+		for ti, t := range tabs {
+			if t.ID == sessionID {
+				a.RemoteTerminal.CloseTab(ti)
+				break
+			}
+		}
+	}
+	a.RemoteMainTabs = append(a.RemoteMainTabs[:idx], a.RemoteMainTabs[idx+1:]...)
+	if a.ActiveRemoteMainTabID == id {
+		if len(a.RemoteMainTabs) > 0 {
+			nextIdx := idx
+			if nextIdx >= len(a.RemoteMainTabs) {
+				nextIdx = len(a.RemoteMainTabs) - 1
+			}
+			a.ActiveRemoteMainTabID = a.RemoteMainTabs[nextIdx].ID
+			if a.RemoteTerminal != nil {
+				a.selectTerminalSessionByID(a.RemoteTerminal, a.RemoteMainTabs[nextIdx].SessionID)
+			}
+		} else {
+			a.ActiveRemoteMainTabID = ""
+		}
+	}
+	a.invalidateUI()
+}
+
+func (a *AppUI) renderRemoteMainPane(c *ui.Context) {
+	tc := a.ThemeMgr.Colors()
+	if a.RemoteTerminal == nil {
+		ui.Column(c.Key("remote-main-terminal-empty")).Fill().Background(tc.Canvas).Center().Children(func() {
+			ui.Text(c, "Remote terminal initializing...").FontSize(12).TextColor(tc.TextMuted)
+		})
+		return
+	}
+	var activeURI string
+	for _, rt := range a.RemoteMainTabs {
+		if rt.ID == a.ActiveRemoteMainTabID {
+			a.selectTerminalSessionByID(a.RemoteTerminal, rt.SessionID)
+			activeURI = rt.URI
+			break
+		}
+	}
+	ui.Column(c.Key("remote-main-terminal-" + a.ActiveRemoteMainTabID)).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
+		if a.RemoteTerminal.IsExited() {
+			ui.Row(c.Key("remote-term-disconnected-bar")).Height(34).Padding(0, 12).Gap(8).
+				AlignItems(ui.Center).Background(tc.Error.Alpha(0.1)).
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Error.Alpha(0.3)).Children(func() {
+				ui.Icon(c, icons.TablerAlertTriangle).Width(14).Height(14).TextColor(tc.Error)
+				ui.Text(c, "SSH connection closed").FontSize(12).FontWeight(500).TextColor(tc.Text).Grow(1)
+				reconnBtn := ui.Row(c.Key("remote-term-reconnect-btn")).Height(24).Radius(5).Padding(0, 10).Gap(5).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					Background(tc.Accent).Children(func() {
+					ui.Icon(c, icons.TablerRefresh).Width(12).Height(12).TextColor(tc.Surface)
+					ui.Text(c, "Reconnect").FontSize(11).FontWeight(600).TextColor(tc.Surface)
+				})
+				if reconnBtn.Clicked() {
+					a.ReconnectSSHForURI(activeURI)
+				}
+			})
+		}
+		a.renderTerminal(c, a.RemoteTerminal)
+	})
+}
+
+func buildFallbackSSHArgs(cfg remotefs.SSHConfig) (string, []string) {
+	userHost := cfg.Host
+	if cfg.User != "" {
+		userHost = fmt.Sprintf("%s@%s", cfg.User, cfg.Host)
+	}
+	portStr := strconv.Itoa(cfg.Port)
+	if cfg.Port <= 0 {
+		portStr = "22"
+	}
+	args := []string{"-p", portStr, "-o", "StrictHostKeyChecking=accept-new"}
+	if cfg.KeyPath != "" && cfg.AuthType == "key_file" {
+		kp := cfg.KeyPath
+		if strings.HasPrefix(kp, "~/") {
+			home, _ := os.UserHomeDir()
+			kp = filepath.Join(home, kp[2:])
+		}
+		args = append(args, "-i", kp)
+	}
+	args = append(args, userHost)
+	if cfg.RemotePath != "" && cfg.RemotePath != "/" {
+		args = append(args, "-t", fmt.Sprintf("cd %s && exec $SHELL -l", quoteRemotePath(cfg.RemotePath)))
+	}
+	return "ssh", args
 }
 
 func parseSSHWorkspaceURI(uri string) (connID, remotePath, displayHost, folderName string) {
@@ -180,13 +410,25 @@ func (a *AppUI) PersistSavedSSHConfigs() {
 	}
 }
 
-// SaveSSHConfig adds or updates a saved profile.
+// SaveSSHConfig adds or updates a saved profile, deduplicating identical host+user+port+path entries.
 func (a *AppUI) SaveSSHConfig(cfg remotefs.SSHConfig) {
+	normPath := strings.TrimRight(strings.TrimSpace(cfg.RemotePath), "/")
+	if normPath == "" {
+		normPath = "/"
+	}
 	updated := make([]remotefs.SSHConfig, 0, len(a.SSHSavedConfigs)+1)
 	for _, c := range a.SSHSavedConfigs {
-		if c.ID != cfg.ID {
-			updated = append(updated, c)
+		if c.ID == cfg.ID {
+			continue
 		}
+		cPath := strings.TrimRight(strings.TrimSpace(c.RemotePath), "/")
+		if cPath == "" {
+			cPath = "/"
+		}
+		if strings.EqualFold(c.Host, cfg.Host) && c.Port == cfg.Port && c.User == cfg.User && cPath == normPath {
+			continue
+		}
+		updated = append(updated, c)
 	}
 	updated = append([]remotefs.SSHConfig{cfg}, updated...)
 	a.SSHSavedConfigs = updated
@@ -271,10 +513,6 @@ func (a *AppUI) ConnectCurrentSSH() {
 		a.SSHPort = parsed
 	}
 
-	configID := a.SSHSelectedConfigID
-	if configID == "" {
-		configID = fmt.Sprintf("ssh-%d", time.Now().UnixNano())
-	}
 	lbl := strings.TrimSpace(a.SSHLabel)
 	if lbl == "" {
 		lbl = fmt.Sprintf("%s@%s", strings.TrimSpace(a.SSHUser), strings.TrimSpace(a.SSHHost))
@@ -283,13 +521,36 @@ func (a *AppUI) ConnectCurrentSSH() {
 	if remPath == "" {
 		remPath = "/"
 	}
+	host := strings.TrimSpace(a.SSHHost)
+	user := strings.TrimSpace(a.SSHUser)
+
+	configID := a.SSHSelectedConfigID
+	if configID == "" {
+		normPath := strings.TrimRight(remPath, "/")
+		if normPath == "" {
+			normPath = "/"
+		}
+		for _, existing := range a.SSHSavedConfigs {
+			exPath := strings.TrimRight(strings.TrimSpace(existing.RemotePath), "/")
+			if exPath == "" {
+				exPath = "/"
+			}
+			if strings.EqualFold(existing.Host, host) && existing.Port == port && existing.User == user && exPath == normPath {
+				configID = existing.ID
+				break
+			}
+		}
+	}
+	if configID == "" {
+		configID = fmt.Sprintf("ssh-%d", time.Now().UnixNano())
+	}
 
 	cfg := remotefs.SSHConfig{
 		ID:            configID,
 		Label:         lbl,
-		Host:          strings.TrimSpace(a.SSHHost),
+		Host:          host,
 		Port:          port,
-		User:          strings.TrimSpace(a.SSHUser),
+		User:          user,
 		AuthType:      a.SSHAuthType,
 		Password:      a.SSHPassword,
 		KeyPath:       strings.TrimSpace(a.SSHKeyPath),
@@ -298,11 +559,16 @@ func (a *AppUI) ConnectCurrentSSH() {
 	}
 
 	a.startSSHConnect(cfg, func(status *remotefs.ConnectionStatus) {
-		// Save profile and switch workspace on success.
+		// Save profile and switch workspace in Agent Mode on success (never deprecated ModeEditor).
 		a.SaveSSHConfig(cfg)
-		remoteURI := fmt.Sprintf("ssh://%s%s", status.ID, status.RemotePath)
+		remoteURI := buildRemoteWorkspaceURI(status.ID, status.RemotePath)
 		a.ShowSSHModal = false
-		a.Mode = ModeEditor
+		if a.Mode != ModeAgent {
+			a.setMode(ModeAgent)
+		}
+		a.ExplorerPinnedWorkspace = false
+		a.ShowRightDrawer = true
+		a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
 		a.switchWorkspace(remoteURI)
 	})
 }
@@ -374,9 +640,14 @@ func (a *AppUI) connectAndOpenSFTP(cfg remotefs.SSHConfig) {
 	a.startSSHConnect(cfg, func(status *remotefs.ConnectionStatus) {
 		a.sshSFTPBusyID = ""
 		a.SaveSSHConfig(cfg)
-		remoteURI := fmt.Sprintf("ssh://%s%s", status.ID, status.RemotePath)
+		remoteURI := buildRemoteWorkspaceURI(status.ID, status.RemotePath)
 		a.ShowSSHModal = false
-		a.Mode = ModeEditor
+		if a.Mode != ModeAgent {
+			a.setMode(ModeAgent)
+		}
+		a.ExplorerPinnedWorkspace = false
+		a.ShowRightDrawer = true
+		a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
 		a.switchWorkspace(remoteURI)
 		a.OpenRemoteFileUploader(cfg.RemotePath)
 	})
@@ -420,10 +691,27 @@ func quoteRemotePath(p string) string {
 // if the network was dropped or disconnected, refreshing the explorer
 // and restarting any dead terminal tabs.
 func (a *AppUI) ReconnectSSH() {
-	if a.Engine == nil || a.Workspace == nil || !strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
+	targetURI := ""
+	if a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
+		targetURI = a.Workspace.RootDir
+	} else if a.ActiveRemoteMainTabID != "" {
+		for _, rt := range a.RemoteMainTabs {
+			if rt.ID == a.ActiveRemoteMainTabID && strings.HasPrefix(rt.URI, "ssh://") {
+				targetURI = rt.URI
+				break
+			}
+		}
+	}
+	a.ReconnectSSHForURI(targetURI)
+}
+
+// ReconnectSSHForURI re-establishes the SSH connection for targetURI and
+// restarts any dead terminal tabs in-place without creating duplicate tabs.
+func (a *AppUI) ReconnectSSHForURI(targetURI string) {
+	if a.Engine == nil || !strings.HasPrefix(targetURI, "ssh://") {
 		return
 	}
-	connID, _, displayHost, _ := parseSSHWorkspaceURI(a.Workspace.RootDir)
+	connID, _, displayHost, _ := parseSSHWorkspaceURI(targetURI)
 	if connID == "" {
 		return
 	}
@@ -436,14 +724,21 @@ func (a *AppUI) ReconnectSSH() {
 				return
 			}
 			a.queueToast(ui.Toast{Title: "SSH Reconnected", Description: fmt.Sprintf("Connected to %s — resuming terminal session", status.Host), Type: "success"})
-			if a.Workspace != nil {
-				go a.Workspace.Refresh()
+			if a.Workspace != nil && sameWorkspacePath(a.Workspace.RootDir, targetURI) {
+				wsRef := a.Workspace
+				go func() {
+					wsRef.Refresh()
+					a.runOnUI(func() {
+						a.explorerTreeVersion = 0
+						a.invalidateUI()
+					})
+				}()
 			}
 
-			// Re-attach any open remote terminals (Editor terminal tabs and Bottom
-			// terminal) using the fresh SSHCommand so tmux resumes the latest session.
+			// Re-attach any open remote terminals (RemoteMainTabs, Editor terminal tabs,
+			// and Bottom terminal) in-place using the fresh SSHCommand so tmux resumes.
 			if a.Engine != nil && a.Engine.RemoteFS != nil {
-				if client, remotePath, ok := a.Engine.RemoteFS.ParseRemotePath(a.Workspace.RootDir); ok && client != nil {
+				if client, remotePath, ok := a.Engine.RemoteFS.ParseRemotePath(targetURI); ok && client != nil {
 					prog, args, env := client.SSHCommand(remotePath)
 					freshCmd := append([]string{prog}, args...)
 					restarted := map[*terminal.TerminalState]bool{}
@@ -455,6 +750,27 @@ func (a *AppUI) ReconnectSSH() {
 						ts.Command = append([]string(nil), freshCmd...)
 						ts.Env = append([]string(nil), env...)
 						_ = ts.Restart()
+					}
+
+					// 0. Main-pane RemoteMainTabs matching this connection (restart in-place).
+					if a.RemoteTerminal != nil {
+						for _, rt := range a.RemoteMainTabs {
+							rtConn, rtPath, _, _ := parseSSHWorkspaceURI(rt.URI)
+							if rtConn == connID {
+								rtProg, rtArgs, rtEnv := client.SSHCommand(rtPath)
+								a.selectTerminalSessionByID(a.RemoteTerminal, rt.SessionID)
+								a.RemoteTerminal.Command = append([]string{rtProg}, rtArgs...)
+								a.RemoteTerminal.Env = append([]string(nil), rtEnv...)
+								_ = a.RemoteTerminal.Restart()
+							}
+						}
+						// Restore active selection if a RemoteMainTab is currently focused.
+						for _, rt := range a.RemoteMainTabs {
+							if rt.ID == a.ActiveRemoteMainTabID {
+								a.selectTerminalSessionByID(a.RemoteTerminal, rt.SessionID)
+								break
+							}
+						}
 					}
 
 					// 1. Editor main-pane terminal tabs (if any terminal:// tab is open).
@@ -502,60 +818,13 @@ func (a *AppUI) DisconnectSSH() {
 	}
 }
 
-// connectSSHShell launches an interactive SSH session in the active mode terminal.
+// connectSSHShell launches an interactive SSH session in the main pane.
 func (a *AppUI) connectSSHShell(cfg remotefs.SSHConfig) {
-	if a.Mode == ModeEditor {
-		a.openEditorTerminalTab("")
-		return
+	uri := ""
+	if cfg.ID != "" {
+		uri = buildRemoteWorkspaceURI(cfg.ID, cfg.RemotePath)
 	}
-	ts := a.activeTerminal()
-	if ts == nil {
-		return
-	}
-	if a.Engine != nil && a.Engine.RemoteFS != nil {
-		if client := a.Engine.RemoteFS.GetClient(cfg.ID); client != nil {
-			prog, args, env := client.SSHCommand(cfg.RemotePath)
-			a.setBottomTerminalVisible(true)
-			ts.Command = append([]string{prog}, args...)
-			ts.Env = env
-			ts.Title = fmt.Sprintf("SSH: %s", cfg.Host)
-			_ = ts.Restart()
-			if a.Window != nil {
-				a.Window.Invalidate()
-			}
-			return
-		}
-	}
-	userHost := cfg.Host
-	if cfg.User != "" {
-		userHost = fmt.Sprintf("%s@%s", cfg.User, cfg.Host)
-	}
-	portStr := strconv.Itoa(cfg.Port)
-	if cfg.Port <= 0 {
-		portStr = "22"
-	}
-	args := []string{"ssh", "-p", portStr}
-	if cfg.KeyPath != "" && cfg.AuthType == "key_file" {
-		kp := cfg.KeyPath
-		if strings.HasPrefix(kp, "~/") {
-			home, _ := os.UserHomeDir()
-			kp = filepath.Join(home, kp[2:])
-		}
-		args = append(args, "-i", kp)
-	}
-	args = append(args, userHost)
-	if cfg.RemotePath != "" && cfg.RemotePath != "/" {
-		// Single-quote the remote path so spaces and shell metacharacters in
-		// it survive the ssh command line intact.
-		args = append(args, "-t", fmt.Sprintf("cd %s && exec $SHELL -l", quoteRemotePath(cfg.RemotePath)))
-	}
-	a.setBottomTerminalVisible(true)
-	ts.Command = args
-	ts.Title = fmt.Sprintf("SSH: %s", cfg.Host)
-	_ = ts.Restart()
-	if a.Window != nil {
-		a.Window.Invalidate()
-	}
+	a.openRemoteMainShell(uri, &cfg)
 }
 
 // renderSSHConnectModal renders the Termius-style SSH connection & SFTP management dialog.

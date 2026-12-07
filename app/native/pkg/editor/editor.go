@@ -399,17 +399,30 @@ func (em *EditorManager) addTabPathLocked(fullPath string) {
 
 // OpenFile loads a file into an editor buffer if not already open, or activates it.
 func (em *EditorManager) OpenFile(fullPath, relPath string) (*OpenDocument, error) {
+	return em.openFileInternal(fullPath, relPath, true)
+}
+
+// LoadDoc loads a file into the document cache without adding a tab to OpenTabPaths
+// or changing ActivePath (used by right-sidebar previews so files don't duplicate in
+// the main-pane tab strip).
+func (em *EditorManager) LoadDoc(fullPath, relPath string) (*OpenDocument, error) {
+	return em.openFileInternal(fullPath, relPath, false)
+}
+
+func (em *EditorManager) openFileInternal(fullPath, relPath string, addTab bool) (*OpenDocument, error) {
 	em.mu.Lock()
 	defer em.mu.Unlock()
 
 	if doc, exists := em.docs[fullPath]; exists {
-		em.addTabPathLocked(fullPath)
-		em.ActivePath = fullPath
-		if len(em.Panes) > 1 {
-			if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
-				em.ActivePane = 0
+		if addTab {
+			em.addTabPathLocked(fullPath)
+			em.ActivePath = fullPath
+			if len(em.Panes) > 1 {
+				if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
+					em.ActivePane = 0
+				}
+				em.Panes[em.ActivePane] = fullPath
 			}
-			em.Panes[em.ActivePane] = fullPath
 		}
 		em.applyReadOnlyLocked(doc)
 		return doc, nil
@@ -436,13 +449,15 @@ func (em *EditorManager) OpenFile(fullPath, relPath string) (*OpenDocument, erro
 		return nil, err
 	}
 
-	em.addTabPathLocked(fullPath)
-	em.ActivePath = fullPath
-	if len(em.Panes) > 1 {
-		if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
-			em.ActivePane = 0
+	if addTab {
+		em.addTabPathLocked(fullPath)
+		em.ActivePath = fullPath
+		if len(em.Panes) > 1 {
+			if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
+				em.ActivePane = 0
+			}
+			em.Panes[em.ActivePane] = fullPath
 		}
-		em.Panes[em.ActivePane] = fullPath
 	}
 
 	// Preserve the file's own conventions: a leading UTF-8 BOM and the

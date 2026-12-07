@@ -116,6 +116,15 @@ type ModeDrawerState struct {
 	GitClient   bool
 }
 
+// RemoteMainTab represents an SSH terminal tab in the main-pane
+// top tab strip that stays open across workspace and agent-tab switches.
+type RemoteMainTab struct {
+	ID        string
+	Title     string
+	URI       string
+	SessionID int
+}
+
 // AppUI is the top-level native UI application state coordinating the modular domain engines.
 type AppUI struct {
 	Engine                         *engine.Engine
@@ -128,6 +137,9 @@ type AppUI struct {
 	EditorBottomWorkspaceTerminals map[string]*terminal.TerminalState
 	AgentTerminal                  *terminal.TerminalState
 	AgentWorkspaceTerminals        map[string]*terminal.TerminalState
+	RemoteTerminal                 *terminal.TerminalState
+	RemoteMainTabs                 []RemoteMainTab
+	ActiveRemoteMainTabID          string
 	WorkspaceEditorSnapshots       map[string]*editor.WorkspaceEditorSnapshot
 	Agent                          *agent.AgentState
 	Git                            *git.GitManager
@@ -969,6 +981,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		EditorBottomWorkspaceTerminals: make(map[string]*terminal.TerminalState),
 		AgentTerminal:                  terminal.NewTerminalStateDeferred(terminalDir),
 		AgentWorkspaceTerminals:        make(map[string]*terminal.TerminalState),
+		RemoteTerminal:                 terminal.NewTerminalStateDeferred(""),
 		WorkspaceEditorSnapshots:       make(map[string]*editor.WorkspaceEditorSnapshot),
 		ThemeMgr:                       theme.NewThemeManager(),
 		Studio:                         studio.NewStudioManager(studioRoot),
@@ -991,7 +1004,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		EditorWorkspacePath:            rootDir,
 		ActiveTaskKind:                 "agent",
 		AgentViewMode:                  AgentViewChat,
-		RecentWorkspaces:               loadRecentWorkspaces(),
+		RecentWorkspaces:               loadRecentWorkspacesForEngine(engine),
 		ShowLeftSidebar:                true,
 		LeftSidebarWidth:               LeftSidebarDefault,
 		RightDrawerWidth:               RightDrawerDefault,
@@ -2374,6 +2387,9 @@ func (a *AppUI) Close() {
 	if a.AgentTerminal != nil {
 		a.AgentTerminal.Close()
 	}
+	if a.RemoteTerminal != nil {
+		a.RemoteTerminal.Close()
+	}
 	// Kill ACP CLI children (spawned with Setpgid:true): Manager.Close
 	// SIGTERM→SIGKILLs each process group so agent harnesses never outlive
 	// the app (P1-4).
@@ -2892,6 +2908,17 @@ func recentWorkspacesPath() string {
 	return filepath.Join(home, ".forge-ade", "recent-workspaces.json")
 }
 
+func (a *AppUI) isTestTempEngine() bool {
+	return a.Engine != nil && agentsession.IsTempTestPath(a.Engine.DataDir)
+}
+
+func loadRecentWorkspacesForEngine(eng *engine.Engine) []string {
+	if eng != nil && agentsession.IsTempTestPath(eng.DataDir) {
+		return nil
+	}
+	return loadRecentWorkspaces()
+}
+
 // loadRecentWorkspaces reads the persisted opened-folder history.
 func loadRecentWorkspaces() []string {
 	path := recentWorkspacesPath()
@@ -2963,7 +2990,9 @@ func (a *AppUI) recordRecentWorkspace(dir string) {
 	if len(a.RecentWorkspaces) > recentWorkspacesCap {
 		a.RecentWorkspaces = a.RecentWorkspaces[:recentWorkspacesCap]
 	}
-	saveRecentWorkspaces(a.RecentWorkspaces)
+	if !a.isTestTempEngine() {
+		saveRecentWorkspaces(a.RecentWorkspaces)
+	}
 }
 
 // recordOpenWorkspace registers dir as an active workspace in the current window.
@@ -3051,20 +3080,21 @@ func (a *AppUI) openSearchResult(relPath string, line int, query string) {
 		ws = a.Workspace
 	}
 	full := ws.ResolveFullPath(relPath)
-	doc, _ := a.Editor.OpenFile(full, relPath)
-	if doc != nil && line > 0 {
-		a.jumpDocumentToLine(doc, line, 0)
-	}
 	a.SelectedFile = relPath
 
 	if a.Mode == ModeAgent && !a.EditorPaneOpen {
-		// Agent mode (chat-only): keep agent chat in main pane, open file in right sidebar.
+		// Agent mode (chat-only): keep agent chat in main pane, open file in right sidebar only.
+		doc, _ := a.Editor.LoadDoc(full, relPath)
 		a.openSideFile(relPath)
 		if doc != nil && line > 0 && doc.Editor != nil {
 			a.jumpDocumentToLine(doc, line, 0)
 		}
 	} else {
 		// Editor mix-pane or Editor mode: open in main editor pane.
+		doc, _ := a.Editor.OpenFile(full, relPath)
+		if doc != nil && line > 0 {
+			a.jumpDocumentToLine(doc, line, 0)
+		}
 		a.EditorPaneOpen = true
 		if a.Mode != ModeAgent {
 			a.setMode(ModeEditor)
@@ -3106,7 +3136,7 @@ func (a *AppUI) openSideFile(relPath string) {
 		a.SideFilePreviewImage = relPath
 		a.SideFilePreviewMd = ""
 		if doc := a.Editor.GetDoc(full); doc == nil {
-			_, _ = a.Editor.OpenFile(full, relPath)
+			_, _ = a.Editor.LoadDoc(full, relPath)
 		}
 	} else {
 		if err := validatePreviewableFile(full); err != nil {
@@ -3114,7 +3144,7 @@ func (a *AppUI) openSideFile(relPath string) {
 			return
 		}
 		if doc := a.Editor.GetDoc(full); doc == nil {
-			if _, err := a.Editor.OpenFile(full, relPath); err != nil {
+			if _, err := a.Editor.LoadDoc(full, relPath); err != nil {
 				a.queueToast(ui.Toast{Title: "Open failed", Description: err.Error(), Type: "error"})
 				return
 			}
@@ -3224,7 +3254,9 @@ func (a *AppUI) deleteWorkspaceGroup(c *ui.Context, groupName, folderPath string
 			kept = append(kept, normP)
 		}
 		a.RecentWorkspaces = kept
-		saveRecentWorkspaces(a.RecentWorkspaces)
+		if !a.isTestTempEngine() {
+			saveRecentWorkspaces(a.RecentWorkspaces)
+		}
 	}
 	// Drop the deleted project from the persisted sidebar order too — stale
 	// entries otherwise re-claim a slot if the folder is ever recreated.
@@ -3298,7 +3330,17 @@ func normalizeWorkspaceKey(dir string) string {
 		return ""
 	}
 	if strings.HasPrefix(dir, "ssh://") {
-		return dir
+		connID, remPath, _, _ := parseSSHWorkspaceURI(dir)
+		if connID == "" {
+			return strings.TrimRight(dir, "/")
+		}
+		if remPath != "/" {
+			remPath = strings.TrimRight(remPath, "/")
+		}
+		if remPath == "" {
+			remPath = "/"
+		}
+		return "ssh://" + connID + remPath
 	}
 	return agentsession.NormalizeWorkspacePath(dir)
 }
@@ -3346,6 +3388,7 @@ func (a *AppUI) selectAgentSession(s *agent.AgentSession) {
 		}
 	}
 	a.EditorPaneOpen = false
+	a.ActiveRemoteMainTabID = ""
 	targetWs := s.WorkspacePath
 	if !strings.HasPrefix(targetWs, "ssh://") {
 		targetWs = agentsession.NormalizeWorkspacePath(targetWs)
@@ -3475,6 +3518,9 @@ func (a *AppUI) activeTerminal() *terminal.TerminalState {
 // actions should target: the main-pane terminal when a "terminal://" tab is
 // active in Editor Mode, otherwise the mode's active dock/drawer terminal.
 func (a *AppUI) snippetDefaultTerminal() *terminal.TerminalState {
+	if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen && a.RemoteTerminal != nil {
+		return a.RemoteTerminal
+	}
 	if a.isEditorActive() && a.Editor != nil && strings.HasPrefix(a.Editor.ActivePath, "terminal://") && a.Terminal != nil {
 		return a.Terminal
 	}
@@ -3482,9 +3528,12 @@ func (a *AppUI) snippetDefaultTerminal() *terminal.TerminalState {
 }
 
 // displayedTerminal returns the terminal currently visible to the user across
-// Agent CLI terminal surfaces, Editor main-pane terminal:// tabs, and the
-// active mode's bottom/drawer terminal.
+// Agent CLI terminal surfaces, Remote SSH main-pane tabs, Editor
+// main-pane terminal:// tabs, and the active mode's bottom/drawer terminal.
 func (a *AppUI) displayedTerminal() *terminal.TerminalState {
+	if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen && a.RemoteTerminal != nil {
+		return a.RemoteTerminal
+	}
 	if a.Mode == ModeAgent && a.ActiveTaskKind == "cli" && a.CLIMgr != nil {
 		if sess := a.CLIMgr.ActiveSession(); sess != nil && sess.Terminal != nil {
 			return sess.Terminal
@@ -3746,6 +3795,16 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 	newKey := normalizeWorkspaceKey(rawDir)
 
 	if prevWs != "" && prevKey == newKey {
+		if strings.HasPrefix(rawDir, "ssh://") && a.Workspace != nil && len(a.Workspace.Files) == 0 && !a.Workspace.IsRefreshing() {
+			wsRef := a.Workspace
+			go func() {
+				wsRef.Refresh()
+				a.runOnUI(func() {
+					a.explorerTreeVersion = 0
+					a.invalidateUI()
+				})
+			}()
+		}
 		if a.Window != nil {
 			a.Window.Invalidate()
 		}
@@ -3801,26 +3860,30 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 				for _, cfg := range a.SSHSavedConfigs {
 					if cfg.ID == connID {
 						cfgCopy := cfg
+						wsRef := a.Workspace
 						go func() {
 							_, _ = a.Engine.RemoteFS.Connect(cfgCopy)
-							if a.Workspace != nil && a.Workspace.RootDir == rawDir {
-								a.Workspace.Refresh()
+							if wsRef != nil && wsRef.RootDir == rawDir {
+								wsRef.Refresh()
 							}
-							if a.Window != nil {
-								a.Window.Invalidate()
-							}
+							a.runOnUI(func() {
+								a.explorerTreeVersion = 0
+								a.invalidateUI()
+							})
 						}()
 						break
 					}
 				}
 			} else {
+				wsRef := a.Workspace
 				go func() {
-					if a.Workspace != nil && a.Workspace.RootDir == rawDir {
-						a.Workspace.Refresh()
+					if wsRef != nil && wsRef.RootDir == rawDir {
+						wsRef.Refresh()
 					}
-					if a.Window != nil {
-						a.Window.Invalidate()
-					}
+					a.runOnUI(func() {
+						a.explorerTreeVersion = 0
+						a.invalidateUI()
+					})
 				}()
 			}
 		}
@@ -4086,9 +4149,10 @@ func (a *AppUI) switchExplorerWorkspace(dir string, pin bool) {
 								if a.activeExplorerWorkspace() == incoming {
 									incoming.Refresh()
 								}
-								if a.Window != nil {
-									a.Window.Invalidate()
-								}
+								a.runOnUI(func() {
+									a.explorerTreeVersion = 0
+									a.invalidateUI()
+								})
 							}()
 							break
 						}
@@ -4098,9 +4162,10 @@ func (a *AppUI) switchExplorerWorkspace(dir string, pin bool) {
 						if a.activeExplorerWorkspace() == incoming {
 							incoming.Refresh()
 						}
-						if a.Window != nil {
-							a.Window.Invalidate()
-						}
+						a.runOnUI(func() {
+							a.explorerTreeVersion = 0
+							a.invalidateUI()
+						})
 					}()
 				}
 			}
@@ -4110,6 +4175,7 @@ func (a *AppUI) switchExplorerWorkspace(dir string, pin bool) {
 	a.ExplorerWorkspace = incoming
 	a.ExplorerPinnedWorkspace = pin
 	a.explorerTreeRoot = ""
+	a.explorerTreeVersion = 0
 	a.SelectedFile = ""
 
 	if a.Editor != nil {
@@ -4247,7 +4313,9 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 					if !a.ShowLeftSidebar {
 						a.renderCollapsedLeftRail(c)
 					}
-					if a.EditorPaneOpen && !a.IsGitClientOpen {
+					if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen {
+						a.renderRemoteMainPane(c)
+					} else if a.EditorPaneOpen && !a.IsGitClientOpen {
 						a.renderEditorMixPane(c)
 					} else {
 						a.renderAgentSurface(c)

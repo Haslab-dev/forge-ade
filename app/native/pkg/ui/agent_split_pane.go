@@ -324,7 +324,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					if sess == nil {
 						continue
 					}
-					isActive := !a.EditorPaneOpen && id == activeID
+					isActive := !a.EditorPaneOpen && a.ActiveRemoteMainTabID == "" && id == activeID
 					needsApproval := a.sessionNeedsApproval(sess)
 					isRunning := sess.Status == "running" || sess.Status == "streaming" || sess.Status == "working"
 					statusColor := tc.Success
@@ -411,6 +411,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					})
 					if tab.Clicked() && !closeClicked {
 						a.EditorPaneOpen = false
+						a.ActiveRemoteMainTabID = ""
 						a.selectAgentSession(sess)
 					}
 					tab.ContextMenu(func(m *ui.Menu) {
@@ -478,7 +479,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 						}
 					}
 					isModified := doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil && doc.Editor.Buffer.Modified()
-					isEdActive := a.EditorPaneOpen && path == a.Editor.ActivePath
+					isEdActive := a.EditorPaneOpen && a.ActiveRemoteMainTabID == "" && path == a.Editor.ActivePath
 
 					edCloseClicked := false
 					edTab := ui.Row(c.Key("hdr-edtab-"+path)).Height(WorkspaceTopBarHeight).MaxWidth(160).Padding(0, 8, 0, 10).Gap(6).
@@ -527,6 +528,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					if edTab.Clicked() && !edCloseClicked {
 						a.Editor.ActivePath = path
 						a.Editor.SyncActivePanePath(path)
+						a.ActiveRemoteMainTabID = ""
 						a.EditorPaneOpen = true
 					}
 					edTab.ContextMenu(func(m *ui.Menu) {
@@ -579,6 +581,50 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 							}
 						}
 					})
+				}
+			}
+
+			// Remote SSH main-pane tabs (stay open across workspace & agent-tab switches).
+			for rIdx := range a.RemoteMainTabs {
+				rt := a.RemoteMainTabs[rIdx]
+				isRtActive := !a.IsGitClientOpen && a.ActiveRemoteMainTabID == rt.ID
+
+				rtCloseClicked := false
+				rtTab := ui.Row(c.Key("hdr-rtab-"+rt.ID)).Height(WorkspaceTopBarHeight).MaxWidth(170).Padding(0, 8, 0, 10).Gap(6).
+					AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(rt.URI).
+					BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder)
+				if isRtActive {
+					rtTab.Background(tc.Canvas)
+				} else if rtTab.Hovered() {
+					rtTab.Background(tc.ToolbarControlHover.Alpha(0.6))
+				}
+				rtTab.Children(func() {
+					ui.Icon(c, icons.TablerTerminal).Width(12).Height(12).TextColor(tc.Accent).Shrink(0)
+					txt := ui.Text(c, rt.Title).FontSize(12).MaxWidth(96).MinWidth(0).SingleLine()
+					if isRtActive {
+						txt.FontWeight(500).TextColor(tc.Text)
+					} else {
+						txt.FontWeight(400).TextColor(tc.TextMuted)
+					}
+					xBtn := ui.Row(c.Key("hdr-rtab-x-"+rt.ID)).Size(16, 16).Radius(4).Shrink(0).
+						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+					xBtn.Children(func() {
+						xColor := tc.IconMuted.Alpha(0.55)
+						if isRtActive || rtTab.Hovered() {
+							xColor = tc.TextMuted
+						}
+						ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(xColor)
+					})
+					if xBtn.Hovered() {
+						xBtn.Background(tc.Text.Alpha(0.1))
+					}
+					if xBtn.Clicked() {
+						rtCloseClicked = true
+						a.closeRemoteMainTab(rt.ID)
+					}
+				})
+				if rtTab.Clicked() && !rtCloseClicked {
+					a.activateRemoteMainTab(rt.ID)
 				}
 			}
 

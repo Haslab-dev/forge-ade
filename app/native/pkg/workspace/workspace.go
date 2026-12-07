@@ -59,6 +59,15 @@ type WorkspaceState struct {
 	RemoteFS     *remotefs.Manager
 	Version      uint64          // incremented whenever Files changes
 	loadedDirs   map[string]bool // folders already listed lazily
+	refreshing   atomic.Bool
+}
+
+// IsRefreshing reports whether a workspace scan or remote SFTP listing is in progress.
+func (ws *WorkspaceState) IsRefreshing() bool {
+	if ws == nil {
+		return false
+	}
+	return ws.refreshing.Load()
 }
 
 // SnapshotVersion returns the current monotonic file-index version thread-safely.
@@ -121,6 +130,9 @@ func (ws *WorkspaceState) IsRemote() bool {
 // lock-guarded — so a slow directory scan or network round-trip never blocks
 // render reads or watcher-triggered refreshes (P1-3, GitManager pattern).
 func (ws *WorkspaceState) Refresh() {
+	ws.refreshing.Store(true)
+	defer ws.refreshing.Store(false)
+
 	ws.mu.Lock()
 	root := ws.RootDir
 	rfs := ws.RemoteFS
@@ -160,7 +172,7 @@ func (ws *WorkspaceState) Refresh() {
 			if entry.IsDir && (name == "node_modules" || name == ".git" || name == "dist" || name == "build" || name == ".next" || name == "vendor") {
 				continue
 			}
-			rel := strings.TrimPrefix(entry.Path, root)
+			rel := strings.TrimPrefix(entry.Path, strings.TrimRight(root, "/"))
 			rel = strings.TrimPrefix(rel, "/")
 			files = append(files, WorkspaceFile{
 				RelativePath: rel,

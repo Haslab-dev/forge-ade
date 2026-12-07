@@ -178,23 +178,29 @@ func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
 			if len(treeNodes) == 0 {
 				if strings.HasPrefix(ws.RootDir, "ssh://") {
 					ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "No remote files found").FontSize(11).TextColor(tc.TextMuted)
-						refreshBtn := ui.Row(c).Height(26).Radius(5).Padding(0, 10).
-							Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
-							AlignItems(ui.Center).Justify(ui.Center).Gap(6)
-						refreshBtn.Children(func() {
-							ui.Icon(c, icons.TablerRefresh).Width(12).Height(12).TextColor(tc.Accent)
-							ui.Text(c, "Refresh Remote Explorer").FontSize(10).FontWeight(500).TextColor(tc.Text)
-						})
-						if refreshBtn.Clicked() {
-							go func() {
-								if ws != nil {
-									ws.Refresh()
-								}
-								if a.Window != nil {
-									a.Window.Invalidate()
-								}
-							}()
+						if ws.IsRefreshing() {
+							ui.Text(c, "Loading remote files...").FontSize(11).TextColor(tc.TextMuted)
+						} else {
+							ui.Text(c, "No remote files found").FontSize(11).TextColor(tc.TextMuted)
+							refreshBtn := ui.Row(c).Height(26).Radius(5).Padding(0, 10).
+								Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
+								AlignItems(ui.Center).Justify(ui.Center).Gap(6).Cursor(ui.CursorPointer)
+							refreshBtn.Children(func() {
+								ui.Icon(c, icons.TablerRefresh).Width(12).Height(12).TextColor(tc.Accent)
+								ui.Text(c, "Refresh Remote Explorer").FontSize(10).FontWeight(500).TextColor(tc.Text)
+							})
+							if refreshBtn.Clicked() {
+								wsRef := ws
+								go func() {
+									if wsRef != nil {
+										wsRef.Refresh()
+									}
+									a.runOnUI(func() {
+										a.explorerTreeVersion = 0
+										a.invalidateUI()
+									})
+								}()
+							}
 						}
 					})
 				} else {
@@ -474,12 +480,6 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 		ui.Text(c, "Explorer").FontSize(12).FontWeight(600)
 		if strings.HasPrefix(ws.RootDir, "ssh://") {
 			Badge(c, tc, "SSH", tc.Accent)
-			if IconButton(c, tc, icons.TablerTerminal, 12).Tooltip("Open Remote SSH Terminal in Main Pane").Clicked() {
-				a.openRemoteTerminalPath(ws.RootDir)
-			}
-			if IconButton(c, tc, icons.TablerUpload, 12).Tooltip("Upload Files (SFTP)").Clicked() {
-				a.OpenRemoteFileUploader("")
-			}
 		}
 		ui.Box(c).Grow(1)
 		if IconButton(c, tc, icons.TablerFilePlus, 12).Clicked() {
@@ -491,7 +491,18 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 			a.NewFolderName = ""
 		}
 		if IconButton(c, tc, icons.TablerRefresh, 12).Clicked() {
-			ws.Refresh()
+			if ws.IsRemote() {
+				wsRef := ws
+				go func() {
+					wsRef.Refresh()
+					a.runOnUI(func() {
+						a.explorerTreeVersion = 0
+						a.invalidateUI()
+					})
+				}()
+			} else {
+				ws.Refresh()
+			}
 			if a.Git != nil {
 				go a.Git.Refresh()
 			}
@@ -504,6 +515,11 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 	// Workspace selector dropdown: switch between Active Workspaces and History
 	// Workspaces independently of the running Agent's workspace.
 	a.renderExplorerWorkspaceDropdown(c, tc, ws)
+
+	// Dedicated Remote SSH Quick Actions bar (discoverable 1-click Terminal, Upload, Disconnect)
+	if strings.HasPrefix(ws.RootDir, "ssh://") {
+		a.renderRemoteExplorerActionBar(c, tc, ws)
+	}
 
 	// Search mode tabs in Explorer: Files & Folders | Content | Symbols
 	ui.Row(c.Key("exp-search-modes")).Padding(4, 10, 2, 10).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -627,6 +643,79 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 	}
 }
 
+// sshWorkspaceCanonicalKey returns a deduplication key for workspace paths in
+// dropdowns. For ssh:// URIs, it resolves the saved host+port+user+remotePath
+// when available so duplicate ssh-<timestamp> profiles pointing to the exact
+// same remote directory collapse into a single entry.
+func (a *AppUI) sshWorkspaceCanonicalKey(p string) string {
+	k := normalizeWorkspaceKey(p)
+	if !strings.HasPrefix(k, "ssh://") {
+		return k
+	}
+	connID, remPath, _, _ := parseSSHWorkspaceURI(k)
+	if remPath != "/" {
+		remPath = strings.TrimRight(remPath, "/")
+	}
+	for _, cfg := range a.SSHSavedConfigs {
+		if cfg.ID == connID {
+			return fmt.Sprintf("ssh-target://%s@%s:%d%s", cfg.User, strings.ToLower(cfg.Host), cfg.Port, remPath)
+		}
+	}
+	return k
+}
+
+// renderRemoteExplorerActionBar renders a clear, discoverable action bar for
+// remote SSH workspaces: Terminal, Upload (SFTP), and Disconnect.
+func (a *AppUI) renderRemoteExplorerActionBar(c *ui.Context, tc theme.ThemeColors, ws *workspace.WorkspaceState) {
+	if ws == nil || !strings.HasPrefix(ws.RootDir, "ssh://") {
+		return
+	}
+	ui.Row(c.Key("remote-explorer-actions")).Padding(4, 10, 4, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+		actionPill := func(key string, icon *ui.SVG, label string, accent bool, onClick func()) {
+			btn := ui.Row(c.Key(key)).Height(24).Radius(6).Padding(0, 8).Gap(5).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
+			if accent {
+				btn.Background(tc.Accent.Alpha(0.12)).BorderColor(tc.Accent.Alpha(0.35))
+			} else {
+				btn.Background(tc.Surface).BorderColor(tc.Border)
+			}
+			if btn.Hovered() {
+				if accent {
+					btn.Background(tc.Accent.Alpha(0.2))
+				} else {
+					btn.Background(tc.ToolbarControlHover)
+				}
+			}
+			btn.Children(func() {
+				icCol := tc.IconMuted
+				txtCol := tc.Text
+				if accent {
+					icCol = tc.Accent
+					txtCol = tc.Accent
+				}
+				ui.Icon(c, icon).Width(12).Height(12).TextColor(icCol)
+				ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(txtCol).SingleLine()
+			})
+			if btn.Clicked() && onClick != nil {
+				onClick()
+			}
+		}
+
+		actionPill("remote-act-terminal", icons.TablerTerminal, "Terminal", true, func() {
+			a.openRemoteTerminalPath(ws.RootDir)
+		})
+		actionPill("remote-act-upload", icons.TablerUpload, "Upload", false, func() {
+			_, remPath, _, _ := parseSSHWorkspaceURI(ws.RootDir)
+			a.OpenRemoteFileUploader(remPath)
+		})
+		ui.Box(c).Grow(1)
+		unplugBtn := IconButton(c, tc, icons.TablerUnplug, 13).Tooltip("Disconnect SSH")
+		if unplugBtn.Clicked() {
+			a.DisconnectSSH()
+		}
+	})
+}
+
 // renderExplorerWorkspaceDropdown renders the workspace selector at the top of
 // the Right Sidebar Explorer, letting the user switch between Active Workspaces
 // and History Workspaces independently of the running Agent's workspace.
@@ -676,7 +765,7 @@ func (a *AppUI) renderExplorerWorkspaceDropdown(c *ui.Context, tc theme.ThemeCol
 				if p == "" || p == "/" {
 					return
 				}
-				k := normalizeWorkspaceKey(p)
+				k := a.sshWorkspaceCanonicalKey(p)
 				if seen[k] {
 					return
 				}
@@ -705,9 +794,9 @@ func (a *AppUI) renderExplorerWorkspaceDropdown(c *ui.Context, tc theme.ThemeCol
 					if strings.HasPrefix(wsPath, "ssh://") {
 						name = name + " [SSH]"
 					}
-					isCur := sameWorkspacePath(wsPath, current)
+					isCur := a.sshWorkspaceCanonicalKey(wsPath) == a.sshWorkspaceCanonicalKey(current)
 					if m.Item(menuChecked(isCur, name)).Chosen() {
-						pin := a.Workspace == nil || !sameWorkspacePath(wsPath, a.Workspace.RootDir)
+						pin := a.Workspace == nil || a.sshWorkspaceCanonicalKey(wsPath) != a.sshWorkspaceCanonicalKey(a.Workspace.RootDir)
 						a.switchExplorerWorkspace(wsPath, pin)
 					}
 				}
@@ -718,7 +807,7 @@ func (a *AppUI) renderExplorerWorkspaceDropdown(c *ui.Context, tc theme.ThemeCol
 				if p == "" || p == "/" {
 					continue
 				}
-				k := normalizeWorkspaceKey(p)
+				k := a.sshWorkspaceCanonicalKey(p)
 				if seen[k] {
 					continue
 				}
@@ -734,9 +823,9 @@ func (a *AppUI) renderExplorerWorkspaceDropdown(c *ui.Context, tc theme.ThemeCol
 					if strings.HasPrefix(wsPath, "ssh://") {
 						name = name + " [SSH]"
 					}
-					isCur := sameWorkspacePath(wsPath, current)
+					isCur := a.sshWorkspaceCanonicalKey(wsPath) == a.sshWorkspaceCanonicalKey(current)
 					if m.Item(menuChecked(isCur, name)).Chosen() {
-						pin := a.Workspace == nil || !sameWorkspacePath(wsPath, a.Workspace.RootDir)
+						pin := a.Workspace == nil || a.sshWorkspaceCanonicalKey(wsPath) != a.sshWorkspaceCanonicalKey(a.Workspace.RootDir)
 						a.switchExplorerWorkspace(wsPath, pin)
 					}
 				}

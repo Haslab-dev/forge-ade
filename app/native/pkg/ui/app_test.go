@@ -1260,6 +1260,11 @@ func TestOpenLocalFileURLAndBinaryGuard(t *testing.T) {
 	if app.Editor.GetDoc(tsxFull) == nil {
 		t.Fatalf("expected Editor.GetDoc(%q) to be non-nil", tsxFull)
 	}
+	for _, tp := range app.Editor.OpenTabPaths {
+		if tp == tsxFull {
+			t.Fatalf("expected %q to open in SideFileTabs only, not redundantly in Editor.OpenTabPaths (%v)", tsxFull, app.Editor.OpenTabPaths)
+		}
+	}
 
 	// 3. Binary/executable files must be rejected; text/script files must be allowed.
 	exeFile := filepath.Join(wsDir, "app.exe")

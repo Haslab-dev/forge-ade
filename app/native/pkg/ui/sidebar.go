@@ -2202,7 +2202,21 @@ func (a *AppUI) renderFileTree(c *ui.Context) {
 			a.collapseAllExplorerFolders()
 		})
 		treeBtn(icons.TablerRefresh, func() {
-			a.Workspace.Refresh()
+			ws := a.activeExplorerWorkspace()
+			if ws != nil {
+				if ws.IsRemote() {
+					wsRef := ws
+					go func() {
+						wsRef.Refresh()
+						a.runOnUI(func() {
+							a.explorerTreeVersion = 0
+							a.invalidateUI()
+						})
+					}()
+				} else {
+					ws.Refresh()
+				}
+			}
 			if a.Git != nil {
 				go a.Git.Refresh()
 			}
@@ -2211,9 +2225,13 @@ func (a *AppUI) renderFileTree(c *ui.Context) {
 			}
 		})
 
-		if strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
+		if ws := a.activeExplorerWorkspace(); ws != nil && strings.HasPrefix(ws.RootDir, "ssh://") {
+			treeBtn(icons.TablerTerminal, func() {
+				a.openRemoteTerminalPath(ws.RootDir)
+			})
 			treeBtn(icons.TablerUpload, func() {
-				a.OpenRemoteFileUploader("")
+				_, remPath, _, _ := parseSSHWorkspaceURI(ws.RootDir)
+				a.OpenRemoteFileUploader(remPath)
 			})
 			unplugBtn := ui.Row(c).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center)
 			unplugBtn.Children(func() {
