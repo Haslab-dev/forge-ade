@@ -656,8 +656,14 @@ func TestStudioDecoratePrompt(t *testing.T) {
 	rawPrompt := "Make a 5-slide pitch deck about our AI agents"
 	decorated := app.decorateStudioPrompt("sess-test", rawPrompt)
 
-	if !strings.Contains(decorated, "OPEN DESIGN SKILLS ACTIVATED") {
-		t.Fatal("expected Open Design skills header in decorated prompt")
+	if !strings.Contains(decorated, "DESIGN SKILLS ACTIVATED") {
+		t.Fatal("expected Design skills header in decorated prompt")
+	}
+	if strings.Contains(decorated, "OPEN DESIGN SKILLS ACTIVATED") || strings.Contains(decorated, "https://open-design.ai") {
+		t.Fatal("expected Open Design references to be replaced with local design skill")
+	}
+	if !strings.Contains(decorated, filepath.Join("skills", "design")) {
+		t.Fatal("expected installed ~/.forge-ade/skills/design path in decorated prompt")
 	}
 	if !strings.Contains(decorated, "Generate Image") || !strings.Contains(decorated, "Make Motion Video") {
 		t.Fatal("expected 5 studio capabilities in prompt")

@@ -71,11 +71,33 @@ func TestSkillsEnginePromptInjection(t *testing.T) {
 	if !strings.Contains(injected, "[DIRECT-MANIPULATION TARGET: @slide-title") {
 		t.Fatalf("expected direct-manipulation selector in injected prompt, got: %s", injected)
 	}
-	if !strings.Contains(injected, "Swiss International Typographic") {
+	if !strings.Contains(injected, "Design Studio (Anti-Slop)") {
 		t.Fatalf("expected active design skill in injected prompt, got: %s", injected)
 	}
 	if !strings.Contains(injected, "Make the typography bolder with higher contrast") {
 		t.Fatalf("expected user prompt in injected prompt, got: %s", injected)
+	}
+}
+
+func TestLoadLocalDesignSkill(t *testing.T) {
+	dir := t.TempDir()
+	designDir := filepath.Join(dir, "design")
+	refsDir := filepath.Join(designDir, "references")
+	if err := os.MkdirAll(refsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(designDir, "SKILL.md"), []byte("---\nname: design\n---\n# Design Studio\nNo slop."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refsDir, "mode-slides.md"), []byte("16-col Swiss grid"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadLocalDesignSkill(dir, "slides")
+	if !strings.Contains(got, "# Design Studio") || strings.Contains(got, "name: design") {
+		t.Fatalf("expected frontmatter stripped and SKILL.md content present, got: %q", got)
+	}
+	if !strings.Contains(got, "[MODE REFERENCE: mode-slides.md]") || !strings.Contains(got, "16-col Swiss grid") {
+		t.Fatalf("expected mode-slides.md reference appended, got: %q", got)
 	}
 }
 

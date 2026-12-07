@@ -24,36 +24,36 @@ type DesignSkill struct {
 	SourceFile   string            `json:"sourceFile,omitempty"`
 }
 
-// BuiltinSkills provides foundational Open Design skill sets.
+// BuiltinSkills provides foundational Design Studio skill sets.
 func BuiltinSkills() []DesignSkill {
 	return []DesignSkill{
 		{
-			ID:          "swiss-minimal",
-			Name:        "Swiss International Typographic",
+			ID:          "design-studio-anti-slop",
+			Name:        "Design Studio (Anti-Slop)",
 			Category:    "typography",
-			Description: "High-contrast sans-serif hierarchy, asymmetric grid balance, whitespace discipline.",
+			Description: "Modern, futuristic, minimalist Swiss structural discipline with zero AI slop.",
 			Enabled:     true,
 			Rules: []string{
-				"Use bold asymmetric visual hierarchy with 1.333 golden ratio type scale.",
-				"Max 3 font weights across the entire composition.",
-				"Generous negative space with strict 8pt alignment grid.",
-				"High text-to-background contrast with minimal ornamentation.",
+				"Monochrome + 1 surgical accent (Carbon Dark #0A0B0D / Surface #121418 / Hairline #232730, or Technical Light #F4F4F0).",
+				"Display & UI Sans: Space Grotesk or Plus Jakarta Sans; Technical Monospace: JetBrains Mono / IBM Plex Mono; max 3 font weights.",
+				"Crisp 0px or 2px-4px micro-radius, 1px solid hairlines, generous negative space.",
+				"Zero AI slop: no purple-blue radial blobs, no gratuitous blurs/glows, no fake vanity KPI cards, no bullet walls.",
 			},
 			Typography: map[string]string{
-				"fontFamily": "Inter, -apple-system, sans-serif",
-				"h1":         "3.2rem font-bold tracking-tight",
-				"h2":         "2.0rem font-semibold",
-				"body":       "1.0rem font-normal leading-relaxed",
+				"fontFamily": "Space Grotesk, Plus Jakarta Sans, Inter, sans-serif",
+				"monoFamily": "JetBrains Mono, IBM Plex Mono, monospace",
+				"h1":         "tracking-[-0.03em] leading-[0.95-1.08]",
 			},
 			ColorPalette: map[string]string{
-				"bg":        "#0f1115",
-				"surface":   "#181b21",
-				"text":      "#f3f4f6",
-				"accent":    "#3b82f6",
-				"highlight": "#ef4444",
+				"bg":      "#0A0B0D",
+				"surface": "#121418",
+				"border":  "#232730",
+				"text":    "#ECEEF2",
+				"muted":   "#7C8494",
+				"accent":  "#FF4D00",
 			},
-			Grid:         "12-column 24px gutter",
-			MotionRhythm: "cubic-bezier(0.16, 1, 0.3, 1) 320ms",
+			Grid:         "16-column Swiss grid (slides) / 8pt grid (UI)",
+			MotionRhythm: "deterministic GSAP timeline (60fps)",
 		},
 		{
 			ID:          "editorial-dark",
@@ -231,5 +231,69 @@ func (e *SkillsEngine) InjectPrompt(rawPrompt string, pinnedPin *ElementPin) str
 	sb.WriteString("[USER DIRECTIVE]\n")
 	sb.WriteString(strings.TrimSpace(rawPrompt))
 
+	return sb.String()
+}
+
+// LocalDesignSkillsDir returns the installed Forge ADE skills directory
+// (FORGE_DESIGN_SKILLS_DIR env override, or ~/.forge-ade/skills).
+func LocalDesignSkillsDir() string {
+	if env := strings.TrimSpace(os.Getenv("FORGE_DESIGN_SKILLS_DIR")); env != "" {
+		return env
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".forge-ade", "skills")
+	}
+	return ""
+}
+
+// stripYAMLFrontmatter removes leading --- ... --- frontmatter from a SKILL.md.
+func stripYAMLFrontmatter(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "---") {
+		return trimmed
+	}
+	rest := trimmed[3:]
+	if idx := strings.Index(rest, "\n---"); idx >= 0 {
+		return strings.TrimSpace(rest[idx+4:])
+	}
+	return trimmed
+}
+
+// LoadLocalDesignSkill reads design/SKILL.md and the mode-specific reference
+// ("ui", "slides", "motion", "3d") from skillsRoot if present.
+func LoadLocalDesignSkill(skillsRoot, mode string) string {
+	if skillsRoot == "" {
+		skillsRoot = LocalDesignSkillsDir()
+	}
+	if skillsRoot == "" {
+		return ""
+	}
+	designDir := filepath.Join(skillsRoot, "design")
+	skillRaw, err := os.ReadFile(filepath.Join(designDir, "SKILL.md"))
+	if err != nil {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString(stripYAMLFrontmatter(string(skillRaw)))
+
+	var refFile string
+	switch mode {
+	case "slides":
+		refFile = "mode-slides.md"
+	case "motion":
+		refFile = "mode-motion.md"
+	case "3d":
+		refFile = "mode-3d.md"
+	case "ui":
+		refFile = "mode-ui.md"
+	}
+	if refFile != "" {
+		if refRaw, rErr := os.ReadFile(filepath.Join(designDir, "references", refFile)); rErr == nil {
+			sb.WriteString("\n\n[MODE REFERENCE: ")
+			sb.WriteString(refFile)
+			sb.WriteString("]\n")
+			sb.WriteString(strings.TrimSpace(string(refRaw)))
+		}
+	}
 	return sb.String()
 }

@@ -2960,12 +2960,21 @@ func (a *AppUI) decorateStudioPrompt(sessionID, prompt string) string {
 	}
 
 	var b strings.Builder
-	b.WriteString("[FORGE STUDIO ENVIRONMENT — OPEN DESIGN SKILLS ACTIVATED]\n")
+	b.WriteString("[FORGE STUDIO ENVIRONMENT — DESIGN SKILLS ACTIVATED]\n")
 	if intent != IntentGeneral {
 		b.WriteString(fmt.Sprintf("[STUDIO INTENT ROUTER: DETECTED TARGET = %s]\n", strings.ToUpper(string(intent))))
 	}
 	b.WriteString("You are executing in Forge ADE Studio Mode — an autonomous design and creative engineering environment.\n")
-	b.WriteString("Official Reference: Open Design (https://open-design.ai/skills/), Claude Design, Visual Node Workflows, and Creative Agent Workflows.\n\n")
+	skillsRoot := ""
+	if a.Engine != nil && a.Engine.DataDir != "" {
+		skillsRoot = filepath.Join(a.Engine.DataDir, "skills")
+	}
+	if skillsRoot == "" {
+		skillsRoot = corestudio.LocalDesignSkillsDir()
+	}
+	designSkillPath := filepath.Join(skillsRoot, "design")
+	iddsSkillPath := filepath.Join(skillsRoot, "idds")
+	b.WriteString(fmt.Sprintf("Active Design Skill: %s (Anti-Slop Design Studio, with %s override for Indonesian gov/enterprise UI).\n\n", designSkillPath, iddsSkillPath))
 	b.WriteString("STUDIO CORE CAPABILITIES & ENGINE STACKS (ALWAYS SAVE TO ~/.forge-ade/artifacts/):\n")
 	b.WriteString("1. Generate Image: Flux / Imagen / Visual Node API | Save under ~/.forge-ade/artifacts/images/ | Formats: PNG, WebP, SVG\n")
 	b.WriteString("2. Generate Video: Veo / Kling / Runway / Wan API | Save under ~/.forge-ade/artifacts/videos/ | Formats: MP4, WebM\n")
@@ -3018,6 +3027,22 @@ func (a *AppUI) decorateStudioPrompt(sessionID, prompt string) string {
 				b.WriteString("PRIMARY DIRECTIVE: Generate video storyboard, motion keyframe schedule, and clip timing.\n")
 			}
 		}
+		skillMode := "ui"
+		if p := a.Studio.ActiveProject(); p != nil {
+			switch p.Type {
+			case corestudio.ArtifactTypeSlides:
+				skillMode = "slides"
+			case corestudio.ArtifactTypeMotion:
+				skillMode = "motion"
+			case corestudio.ArtifactTypeCodeJS:
+				skillMode = "3d"
+			}
+		}
+		if localSkill := corestudio.LoadLocalDesignSkill(skillsRoot, skillMode); localSkill != "" {
+			b.WriteString("\n[LOCAL DESIGN SKILL SPECIFICATION]\n")
+			b.WriteString(localSkill)
+			b.WriteString("\n")
+		}
 		if a.Studio.Skills() != nil {
 			active := a.Studio.Skills().ActiveSkills()
 			if len(active) > 0 {
@@ -3028,7 +3053,7 @@ func (a *AppUI) decorateStudioPrompt(sessionID, prompt string) string {
 			}
 		}
 	}
-	b.WriteString("\nCRITICAL DIRECTIVE: Do NOT report that skill /open-design is missing. You HAVE full Open Design skills built-in. Directly construct, write, and execute the requested design artifact without hesitation.\n\n")
+	b.WriteString(fmt.Sprintf("\nCRITICAL DIRECTIVE: Follow the %s skill instructions and mode reference above directly. Do NOT fall back to generic AI-slop templates or report missing skills.\n\n", designSkillPath))
 	b.WriteString("USER PROMPT:\n")
 	b.WriteString(prompt)
 	return b.String()
