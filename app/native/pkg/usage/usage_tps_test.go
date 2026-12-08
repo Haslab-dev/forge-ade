@@ -54,3 +54,34 @@ func TestQueryLegacyEntriesWithoutDuration(t *testing.T) {
 		t.Fatalf("legacy entries must yield TPS=0: avg=%v model=%v", s.AvgTPS, s.ByModel[0].TPS)
 	}
 }
+
+func TestQueryModelProviderTPSParityAndUntimedExclusion(t *testing.T) {
+	um := NewUsageManager(t.TempDir(), nil)
+	// Fast local provider with 1 model + 1 untimed entry (DurationMs=0)
+	um.RecordTurn("s-1", "Local 1", "model-lokal", "Model Kantor Local", 1000, 1410, 0, 2410, 0, 10000)
+	um.RecordTurn("s-2", "Local Untimed", "model-lokal", "Model Kantor Local", 500, 590, 0, 1090, 0, 0)
+	// Slow stale entry for the same model name under a different provider
+	um.RecordTurn("s-3", "Stale", "model-lokal", "Z.AI", 1000, 200, 0, 1200, 0, 100000)
+
+	s := um.Query(QueryOptions{TimeRange: TimeRange7D})
+	if len(s.ByProvider) != 2 || len(s.ByModel) != 2 {
+		t.Fatalf("expected 2 provider rows and 2 (model,provider) rows, got prov=%d model=%d", len(s.ByProvider), len(s.ByModel))
+	}
+
+	var localProvTPS, localModelTPS float64
+	for _, p := range s.ByProvider {
+		if p.Provider == "Model Kantor Local" {
+			localProvTPS = p.TPS
+		}
+	}
+	for _, m := range s.ByModel {
+		if m.Model == "model-lokal" && m.Provider == "Model Kantor Local" {
+			localModelTPS = m.TPS
+		}
+	}
+	// Untimed turn (590 tokens, 0ms) must NOT inflate TPS above 141.0,
+	// and stale Z.AI entry must NOT drag down Model Kantor Local's model-lokal TPS.
+	if localProvTPS != 141.0 || localModelTPS != 141.0 {
+		t.Fatalf("expected exact parity 141.0 tok/s, got prov=%v model=%v", localProvTPS, localModelTPS)
+	}
+}

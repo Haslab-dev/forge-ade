@@ -298,117 +298,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 	}
 
 	selectModel := func(m ModelMetadata) {
-		prevModel := a.Agent.ActiveModel
-		a.Agent.ActiveModel = m.DisplayName
-		a.SelectedAgentModel = m.DisplayName
-		if m.HarnessID != "" {
-			a.SelectedHarnessID = m.HarnessID
-			a.SelectedAgentID = m.HarnessID
-			a.Agent.ActiveAgentID = m.HarnessID
-			if m.HarnessID == "agent-internal" {
-				a.Agent.ActiveAgentType = "internal"
-			} else {
-				a.Agent.ActiveAgentType = "acp"
-			}
-		}
-		if sess := a.Agent.ActiveSession(); sess != nil {
-			oldSessModel := sess.Model
-			if oldSessModel == "" {
-				oldSessModel = prevModel
-			}
-			sess.Model = m.DisplayName
-			if m.HarnessID != "" {
-				sess.AgentID = m.HarnessID
-				if m.HarnessID != "agent-internal" {
-					sess.AgentType = "acp"
-				} else {
-					sess.AgentType = "internal"
-				}
-			}
-			if m.HarnessID == "agent-internal" {
-				if m.ProviderID != "" {
-					sess.Provider = m.ProviderID
-				} else if m.Provider != "" {
-					sess.Provider = m.Provider
-				}
-			}
-			if oldSessModel != "" && oldSessModel != m.DisplayName {
-				a.Agent.RecordModelChange(sess.ID, oldSessModel, m.DisplayName)
-			} else {
-				a.Agent.SaveSessionToDisk(sess)
-			}
-		}
-		if m.HarnessID == "agent-internal" {
-			if m.ProviderID != "" {
-				a.Agent.ActiveProvider = m.ProviderID
-			} else if m.Provider != "" {
-				a.Agent.ActiveProvider = m.Provider
-			}
-			if a.Settings != nil {
-				a.Settings.Model = m.DisplayName
-				// Sync provider profile if found
-				var targetProf *llm.ProviderProfile
-				for _, prof := range a.Settings.GetProfiles() {
-					if m.ProviderID != "" && prof.ID == m.ProviderID {
-						p := prof
-						targetProf = &p
-						break
-					}
-					if prof.Name == m.Provider || prof.ID == m.Provider {
-						p := prof
-						targetProf = &p
-						break
-					}
-				}
-				if targetProf == nil {
-					// Fallback to model match if ProviderID wasn't set
-					for _, prof := range a.Settings.GetProfiles() {
-						matched := false
-						for _, am := range prof.AvailableModels {
-							if am == m.DisplayName {
-								matched = true
-								break
-							}
-						}
-						if !matched {
-							for _, sm := range prof.SelectedModels {
-								if sm == m.DisplayName {
-									matched = true
-									break
-								}
-							}
-						}
-						if matched {
-							p := prof
-							targetProf = &p
-							break
-						}
-					}
-				}
-				if targetProf != nil {
-					a.Settings.SelectedProviderID = targetProf.ID
-					a.Settings.Provider = targetProf.ID
-					a.Settings.BaseURL = targetProf.BaseURL
-					a.Settings.APIKey = targetProf.APIKey
-					if a.Engine != nil && a.Engine.LLMClient != nil {
-						a.Engine.LLMClient.SetActiveModel(targetProf.ID, m.DisplayName)
-					}
-				} else if a.Engine != nil && a.Engine.LLMClient != nil {
-					prov := a.Engine.LLMClient.FindProviderForModel(m.DisplayName)
-					if prov != "" {
-						a.Engine.LLMClient.SetActiveModel(prov, m.DisplayName)
-					} else {
-						a.Engine.LLMClient.SetActiveModelByID(m.DisplayName)
-					}
-				}
-			} else if a.Engine != nil && a.Engine.LLMClient != nil {
-				if m.ProviderID != "" {
-					a.Engine.LLMClient.SetActiveModel(m.ProviderID, m.DisplayName)
-				} else {
-					a.Engine.LLMClient.SetActiveModelByID(m.DisplayName)
-				}
-			}
-		}
+		a.applyModelSelection(m.HarnessID, m.ProviderID, m.Provider, m.DisplayName)
 		// Keep the modal open so the user can still adjust reasoning effort
 		// in the footer; closing is done via Esc / outside click.
 		c.AddToast(ui.Toast{
@@ -872,4 +762,146 @@ func effortShortLabel(e agent.ReasoningEffort) string {
 		return "On"
 	}
 	return string(e)
+}
+
+// applyModelSelection updates the active harness, model, session, settings, and
+// LLMClient consistently for both the Model Palette (⌘M) and the bottom-bar Model Popover.
+func (a *AppUI) applyModelSelection(harnessID, providerID, providerName, modelID string) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return
+	}
+	a.SelectedAgentModel = modelID
+	if harnessID != "" {
+		a.SelectedHarnessID = harnessID
+		a.SelectedAgentID = harnessID
+	}
+
+	if a.Agent != nil {
+		sess := a.Agent.ActiveSession()
+		a.Agent.Lock()
+		prevModel := a.Agent.ActiveModel
+		a.Agent.ActiveModel = modelID
+		if harnessID != "" {
+			a.Agent.ActiveAgentID = harnessID
+			if harnessID == "agent-internal" {
+				a.Agent.ActiveAgentType = "internal"
+			} else {
+				a.Agent.ActiveAgentType = "acp"
+			}
+		}
+		if harnessID == "agent-internal" {
+			if providerID != "" {
+				a.Agent.ActiveProvider = providerID
+			} else if providerName != "" {
+				a.Agent.ActiveProvider = providerName
+			}
+		}
+		var sessID, oldSessModel string
+		if sess != nil {
+			oldSessModel = sess.Model
+			if oldSessModel == "" {
+				oldSessModel = prevModel
+			}
+			sess.Model = modelID
+			if harnessID != "" {
+				sess.AgentID = harnessID
+				if harnessID == "agent-internal" {
+					sess.AgentType = "internal"
+				} else {
+					sess.AgentType = "acp"
+				}
+			}
+			if harnessID == "agent-internal" {
+				if providerID != "" {
+					sess.Provider = providerID
+				} else if providerName != "" {
+					sess.Provider = providerName
+				}
+			}
+			sessID = sess.ID
+		}
+		a.Agent.Unlock()
+
+		if sess != nil {
+			if oldSessModel != "" && oldSessModel != modelID {
+				a.Agent.RecordModelChange(sessID, oldSessModel, modelID)
+			} else {
+				a.Agent.SaveSessionToDisk(sess)
+			}
+		}
+	}
+
+	if harnessID == "agent-internal" {
+		var targetProf *llm.ProviderProfile
+		if a.Settings != nil {
+			a.Settings.Model = modelID
+			for _, prof := range a.Settings.GetProfiles() {
+				if providerID != "" && prof.ID == providerID {
+					p := prof
+					targetProf = &p
+					break
+				}
+				if providerName != "" && (prof.Name == providerName || prof.ID == providerName) {
+					p := prof
+					targetProf = &p
+					break
+				}
+			}
+			if targetProf == nil {
+				for _, prof := range a.Settings.GetProfiles() {
+					matched := false
+					for _, am := range prof.AvailableModels {
+						if am == modelID {
+							matched = true
+							break
+						}
+					}
+					if !matched {
+						for _, sm := range prof.SelectedModels {
+							if sm == modelID {
+								matched = true
+								break
+							}
+						}
+					}
+					if matched {
+						p := prof
+						targetProf = &p
+						break
+					}
+				}
+			}
+			if targetProf != nil {
+				a.Settings.SelectedProviderID = targetProf.ID
+				a.Settings.Provider = targetProf.ID
+				a.Settings.BaseURL = targetProf.BaseURL
+				a.Settings.APIKey = targetProf.APIKey
+				if a.Agent != nil {
+					sess := a.Agent.ActiveSession()
+					a.Agent.Lock()
+					a.Agent.ActiveProvider = targetProf.ID
+					if sess != nil {
+						sess.Provider = targetProf.ID
+					}
+					a.Agent.Unlock()
+				}
+			}
+			_ = a.Settings.Save()
+		}
+		if a.Engine != nil && a.Engine.LLMClient != nil {
+			if targetProf != nil {
+				a.Engine.LLMClient.SetActiveModel(targetProf.ID, modelID)
+			} else if providerID != "" {
+				a.Engine.LLMClient.SetActiveModel(providerID, modelID)
+			} else if prov := a.Engine.LLMClient.FindProviderForModel(modelID); prov != "" {
+				a.Engine.LLMClient.SetActiveModel(prov, modelID)
+			} else {
+				a.Engine.LLMClient.SetActiveModelByID(modelID)
+			}
+		}
+	} else if a.Settings != nil {
+		a.Settings.Model = modelID
+		_ = a.Settings.Save()
+	}
 }

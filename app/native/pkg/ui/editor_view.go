@@ -1342,6 +1342,19 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 					a.ReconnectSSH()
 				}
 			}
+			discBtn := ui.Row(c.Key("status-ssh-disc")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
+				Background(tc.Error.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35)).Cursor(ui.CursorPointer)
+			discBtn.Tooltip("Disconnect SSH")
+			discBtn.Children(func() {
+				ui.Icon(c, icons.TablerUnplug).Width(10).Height(10).TextColor(tc.Error)
+				ui.Text(c, "Disconnect").FontSize(10).FontWeight(600).TextColor(tc.Error)
+			})
+			if discBtn.Hovered() {
+				discBtn.Background(tc.Error.Alpha(0.25))
+			}
+			if discBtn.Clicked() {
+				a.DisconnectSSH()
+			}
 		} else {
 			folderChip := ui.Row(c.Key("ed-st-folder")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Tooltip("Toggle File Explorer (⇧⌘E)")

@@ -168,12 +168,18 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 				// Execution host badge (Local vs SSH remote)
 				hostLabel := "Local"
 				hostIcon := icons.TablerCpu
+				sshRoot := ""
 				if a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
-					rest := strings.TrimPrefix(a.Workspace.RootDir, "ssh://")
-					if slash := strings.IndexByte(rest, '/'); slash > 0 {
-						hostLabel = rest[:slash]
-					} else if rest != "" {
-						hostLabel = rest
+					sshRoot = a.Workspace.RootDir
+				} else if expWs := a.activeExplorerWorkspace(); expWs != nil && strings.HasPrefix(expWs.RootDir, "ssh://") {
+					sshRoot = expWs.RootDir
+				}
+				if sshRoot != "" {
+					connID, _, displayHost, _ := parseSSHWorkspaceURI(sshRoot)
+					if resolved := a.resolveSSHDisplayHost(connID); resolved != "" {
+						hostLabel = resolved
+					} else if displayHost != "" {
+						hostLabel = displayHost
 					}
 					hostIcon = icons.TablerServer
 				}
@@ -189,6 +195,22 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 				}
 				if hBtn.Clicked() {
 					a.OpenProjectSwitcherModal()
+				}
+				if sshRoot != "" {
+					discBtn := ui.Row(c.Key("bot-ssh-disconnect")).Height(18).Radius(5).Padding(0, 6).Gap(3).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).
+						Background(tc.Error.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.3))
+					discBtn.Tooltip("Disconnect SSH")
+					discBtn.Children(func() {
+						ui.Icon(c, icons.TablerUnplug).Width(10).Height(10).TextColor(tc.Error)
+						ui.Text(c, "Disconnect").FontSize(10).FontWeight(600).TextColor(tc.Error).SingleLine()
+					})
+					if discBtn.Hovered() {
+						discBtn.Background(tc.Error.Alpha(0.22))
+					}
+					if discBtn.Clicked() {
+						a.DisconnectSSH()
+					}
 				}
 
 				// Bottom Terminal drawer toggle

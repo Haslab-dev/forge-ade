@@ -453,8 +453,14 @@ func (m *Manager) startSession(opts SessionOpts, allowResumeFallback bool) (*Ses
 		existingClient, hasCli := m.clients[sessionID]
 		m.mu.RUnlock()
 		if hasSess && hasCli && !existingClient.IsClosed() && existingSession.Status != "closed" && existingSession.Status != "error" {
-			log.Printf("[acp] reusing already-running session %s", sessionID)
-			return existingSession, nil
+			sameModel := opts.Model == "" || strings.EqualFold(existingSession.Model, opts.Model)
+			sameAgent := opts.AgentID == "" || strings.TrimPrefix(strings.ToLower(existingSession.AgentID), "agent-") == agentKey
+			if sameModel && sameAgent {
+				log.Printf("[acp] reusing already-running session %s", sessionID)
+				return existingSession, nil
+			}
+			log.Printf("[acp] respawning session %s due to model/agent change (model %q->%q, agent %q->%q)",
+				sessionID, existingSession.Model, opts.Model, existingSession.AgentID, opts.AgentID)
 		}
 	} else {
 		sessionID = uuid.New().String()

@@ -548,11 +548,14 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 	availProvidersMap := make(map[string]bool)
 
 	var totalInput, totalOutput, totalCached, totalTokens int
+	var totalTimedOutput int
 	var totalCost float64
 	var totalTurns int
 	var totalDurMs int64
 	modelDurMs := make(map[string]int64)
+	modelTimedOutput := make(map[string]int)
 	provDurMs := make(map[string]int64)
+	provTimedOutput := make(map[string]int)
 	sessionsSeen := make(map[string]bool)
 
 	for _, e := range um.entries {
@@ -588,21 +591,31 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		totalTokens += e.TotalTokens
 		totalCost += e.CostUSD
 		totalTurns++
-		totalDurMs += e.DurationMs
+		if e.DurationMs > 0 {
+			totalDurMs += e.DurationMs
+			totalTimedOutput += e.OutputTokens
+		}
 		if e.SessionID != "" {
 			sessionsSeen[e.SessionID] = true
 		}
 
-		// Aggregate by Model
-		mKey := e.Model
-		if mKey == "" {
-			mKey = "Unknown Model"
+		// Aggregate by (Model, Provider) so a model's TPS and token counts
+		// match its provider when a provider has one model, and stale entries
+		// under another provider never drag down or mislabel it.
+		modelName := e.Model
+		if modelName == "" {
+			modelName = "Unknown Model"
 		}
+		pKey := e.Provider
+		if pKey == "" {
+			pKey = "Unknown Provider"
+		}
+		mKey := modelName + "\x00" + pKey
 		mu, ok := modelsMap[mKey]
 		if !ok {
 			mu = &ModelUsage{
-				Model:    mKey,
-				Provider: e.Provider,
+				Model:    modelName,
+				Provider: pKey,
 			}
 			modelsMap[mKey] = mu
 		}
@@ -614,16 +627,13 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		mu.Turns++
 		if e.DurationMs > 0 {
 			modelDurMs[mKey] += e.DurationMs
+			modelTimedOutput[mKey] += e.OutputTokens
 		}
 		if e.SessionID != "" {
 			mu.Sessions++
 		}
 
 		// Aggregate by Provider
-		pKey := e.Provider
-		if pKey == "" {
-			pKey = "Unknown Provider"
-		}
 		pu, pok := providersMap[pKey]
 		if !pok {
 			pu = &ProviderUsage{
@@ -640,6 +650,7 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 		pu.Turns++
 		if e.DurationMs > 0 {
 			provDurMs[pKey] += e.DurationMs
+			provTimedOutput[pKey] += e.OutputTokens
 		}
 		if e.SessionID != "" {
 			pu.Sessions++
@@ -652,38 +663,39 @@ func (um *UsageManager) Query(opts QueryOptions) UsageSummary {
 	// Calculate overall cache hit rate % and average output TPS
 	overallHitRate := computeHitRatePct(totalInput, totalCached)
 	var avgTPS float64
-	if totalDurMs > 0 {
-		avgTPS = float64(totalOutput) / (float64(totalDurMs) / 1000.0)
+	if totalDurMs > 0 && totalTimedOutput > 0 {
+		avgTPS = float64(totalTimedOutput) / (float64(totalDurMs) / 1000.0)
 	}
 
 	// Format ByModel slice
 	byModel := make([]ModelUsage, 0, len(modelsMap))
-	for _, mu := range modelsMap {
+	for mKey, mu := range modelsMap {
 		mu.CacheHitRate = computeHitRatePct(mu.InputTokens, mu.CachedTokens)
-		if d := modelDurMs[mu.Model]; d > 0 {
-			mu.TPS = float64(mu.OutputTokens) / (float64(d) / 1000.0)
+		if d := modelDurMs[mKey]; d > 0 && modelTimedOutput[mKey] > 0 {
+			mu.TPS = float64(modelTimedOutput[mKey]) / (float64(d) / 1000.0)
 		}
 		if totalTokens > 0 {
 			mu.PercentShare = (float64(mu.TotalTokens) / float64(totalTokens)) * 100.0
 		}
 		byModel = append(byModel, *mu)
 	}
-	// Deterministic ordering: token count desc, then name asc. Sorting on
-	// totals alone left map-order ties, which showed as rows randomly
-	// shuffling between frames (stats table flicker).
+	// Deterministic ordering: token count desc, then model asc, then provider asc.
 	sort.Slice(byModel, func(i, j int) bool {
 		if byModel[i].TotalTokens != byModel[j].TotalTokens {
 			return byModel[i].TotalTokens > byModel[j].TotalTokens
 		}
-		return byModel[i].Model < byModel[j].Model
+		if byModel[i].Model != byModel[j].Model {
+			return byModel[i].Model < byModel[j].Model
+		}
+		return byModel[i].Provider < byModel[j].Provider
 	})
 
 	// Format ByProvider slice
 	byProvider := make([]ProviderUsage, 0, len(providersMap))
 	for pKey, pu := range providersMap {
 		pu.CacheHitRate = computeHitRatePct(pu.InputTokens, pu.CachedTokens)
-		if d := provDurMs[pKey]; d > 0 {
-			pu.TPS = float64(pu.OutputTokens) / (float64(d) / 1000.0)
+		if d := provDurMs[pKey]; d > 0 && provTimedOutput[pKey] > 0 {
+			pu.TPS = float64(provTimedOutput[pKey]) / (float64(d) / 1000.0)
 		}
 		if totalTokens > 0 {
 			pu.PercentShare = (float64(pu.TotalTokens) / float64(totalTokens)) * 100.0

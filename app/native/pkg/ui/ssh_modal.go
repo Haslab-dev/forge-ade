@@ -112,30 +112,22 @@ func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHC
 
 	fullCmd := append([]string{prog}, args...)
 
-	// Reuse an existing remote main-pane tab for the same URI (activating if alive,
-	// or restarting in-place if the SSH process exited/disconnected).
+	// Allow multiple SSH terminal tabs for the same host; number subsequent tabs cleanly.
+	tabTitle := title
 	if uri != "" {
 		normTarget := normalizeWorkspaceKey(uri)
+		existingCount := 0
 		for _, rt := range a.RemoteMainTabs {
 			if normalizeWorkspaceKey(rt.URI) == normTarget {
-				tabs, _ := a.RemoteTerminal.SnapshotTabs()
-				for _, tab := range tabs {
-					if tab.ID == rt.SessionID {
-						if tab.Exited {
-							a.selectTerminalSessionByID(a.RemoteTerminal, rt.SessionID)
-							a.RemoteTerminal.Command = append([]string(nil), fullCmd...)
-							a.RemoteTerminal.Env = append([]string(nil), env...)
-							_ = a.RemoteTerminal.Restart()
-						}
-						a.activateRemoteMainTab(rt.ID)
-						return
-					}
-				}
+				existingCount++
 			}
+		}
+		if existingCount > 0 {
+			tabTitle = fmt.Sprintf("%s · %d", title, existingCount+1)
 		}
 	}
 
-	newTab, err := a.RemoteTerminal.NewTabCustom(title, uri, fullCmd, env)
+	newTab, err := a.RemoteTerminal.NewTabCustom(tabTitle, uri, fullCmd, env)
 	if err != nil || newTab == nil {
 		desc := "unable to start remote shell"
 		if err != nil {
@@ -148,7 +140,7 @@ func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHC
 	rtID := fmt.Sprintf("remote-term-%d", newTab.ID)
 	rt := RemoteMainTab{
 		ID:        rtID,
-		Title:     title,
+		Title:     tabTitle,
 		URI:       uri,
 		SessionID: newTab.ID,
 	}
@@ -804,13 +796,25 @@ func (a *AppUI) ReconnectSSHForURI(targetURI string) {
 
 // DisconnectSSH closes the remote connection and reverts to default workspace.
 func (a *AppUI) DisconnectSSH() {
-	if strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
-		connID, _, _, _ := parseSSHWorkspaceURI(a.Workspace.RootDir)
-		if connID != "" && a.Engine != nil {
+	disconnected := map[string]bool{}
+	disconnectURI := func(uri string) {
+		if !strings.HasPrefix(uri, "ssh://") {
+			return
+		}
+		connID, _, _, _ := parseSSHWorkspaceURI(uri)
+		if connID != "" && !disconnected[connID] && a.Engine != nil {
+			disconnected[connID] = true
 			_ = a.Engine.DisconnectSSH(connID)
 		}
 	}
+	if a.Workspace != nil {
+		disconnectURI(a.Workspace.RootDir)
+	}
+	if expWs := a.activeExplorerWorkspace(); expWs != nil {
+		disconnectURI(expWs.RootDir)
+	}
 	a.ShowSSHQuickMenu = false
+	a.ExplorerPinnedWorkspace = false
 	home, _ := os.UserHomeDir()
 	a.switchWorkspace(home)
 	if a.Window != nil {

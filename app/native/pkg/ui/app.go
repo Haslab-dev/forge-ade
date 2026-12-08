@@ -1299,10 +1299,10 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 			prov := u.Provider
 			if sess := appUI.Agent.FindSession(nativeID); sess != nil {
 				title = sess.Title
-				if strings.TrimSpace(sess.Model) != "" {
+				if strings.TrimSpace(model) == "" && strings.TrimSpace(sess.Model) != "" {
 					model = sess.Model
 				}
-				if strings.TrimSpace(sess.Provider) != "" {
+				if strings.TrimSpace(prov) == "" && strings.TrimSpace(sess.Provider) != "" {
 					prov = sess.Provider
 				}
 			}

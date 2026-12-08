@@ -203,23 +203,11 @@ func (a *AppUI) renderPopoverModelRow(c *ui.Context, tc theme.ThemeColors, as *a
 		row.Background(tc.Text.Alpha(0.05))
 	}
 	if row.Clicked() {
-		if sess := as.ActiveSession(); sess != nil {
-			as.Lock()
-			if a.SelectedHarnessID != "" {
-				sess.AgentID = a.SelectedHarnessID
-			}
-			sess.Model = modelID
-			as.Unlock()
-			as.SaveSessionToDisk(sess)
+		harnessID := a.SelectedHarnessID
+		if harnessID == "" {
+			harnessID = as.ActiveAgentID
 		}
-		if a.SelectedHarnessID != "" && a.SelectedHarnessID != as.ActiveAgentID {
-			as.SelectACPAgent(a.SelectedHarnessID)
-		}
-		as.ActiveModel = modelID
-		if a.Settings != nil {
-			a.Settings.Model = modelID
-			_ = a.Settings.Save()
-		}
+		a.applyModelSelection(harnessID, "", "", modelID)
 		a.ShowModelPopover = false
 	}
 }

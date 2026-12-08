@@ -252,15 +252,17 @@ func TestSSHPersistentTerminalAcrossWorkspaceSwitch(t *testing.T) {
 		t.Fatalf("expected displayedTerminal() to return RemoteTerminal after re-activating tab")
 	}
 
-	// Simulate SSH disconnect (process exited): re-opening the shell must reuse
-	// and restart the same tab in-place rather than creating a duplicate tab.
-	origTabID := app.RemoteMainTabs[0].ID
-	app.RemoteTerminal.Exited = true
+	// Opening a second SSH shell creates a second remote tab in the main pane
+	// so users can run multiple concurrent remote terminals.
 	app.connectSSHShell(cfg)
-	if len(app.RemoteMainTabs) != 1 || app.RemoteMainTabs[0].ID != origTabID {
-		t.Fatalf("expected exited remote tab %q to be reused in-place, got %+v", origTabID, app.RemoteMainTabs)
+	if len(app.RemoteMainTabs) != 2 {
+		t.Fatalf("expected 2 remote tabs after opening second shell, got %d (%+v)", len(app.RemoteMainTabs), app.RemoteMainTabs)
+	}
+	if app.RemoteMainTabs[0].ID == app.RemoteMainTabs[1].ID {
+		t.Fatalf("expected distinct tab IDs, got %+v", app.RemoteMainTabs)
 	}
 
+	app.closeRemoteMainTab(app.RemoteMainTabs[1].ID)
 	app.closeRemoteMainTab(app.RemoteMainTabs[0].ID)
 	if len(app.RemoteMainTabs) != 0 || app.ActiveRemoteMainTabID != "" {
 		t.Fatalf("expected RemoteMainTabs and ActiveRemoteMainTabID cleared after close")

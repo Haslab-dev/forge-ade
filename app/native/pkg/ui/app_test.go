@@ -1466,3 +1466,34 @@ func TestEditorModeIsolationSidebarGitAndPalette(t *testing.T) {
 		t.Fatalf("expected Agent Mode IsGitClientOpen=true preserved")
 	}
 }
+
+func TestApplyModelSelectionSwitchesInternalAndACP(t *testing.T) {
+	wsDir := t.TempDir()
+	eng := engine.NewEngine(wsDir)
+	app := NewAppUI(eng, wsDir)
+	defer app.Close()
+
+	sess := app.Agent.NewSession("Model Switch")
+	app.Agent.SelectSession(sess.ID)
+
+	// 1. Switch to an ACP model (AGY)
+	app.applyModelSelection("agent-agy", "agent-agy", "Google Antigravity", "gemini-4-hydrogen-medium")
+	if app.SelectedAgentModel != "gemini-4-hydrogen-medium" || app.SelectedHarnessID != "agent-agy" {
+		t.Fatalf("expected UI model/harness updated, got model=%q harness=%q", app.SelectedAgentModel, app.SelectedHarnessID)
+	}
+	if sess.AgentID != "agent-agy" || sess.AgentType != "acp" || sess.Model != "gemini-4-hydrogen-medium" {
+		t.Fatalf("expected session updated to AGY ACP, got agent=%q type=%q model=%q", sess.AgentID, sess.AgentType, sess.Model)
+	}
+
+	// 2. Switch to another AGY ACP model (simulating popover switch)
+	app.applyModelSelection("agent-agy", "", "", "claude-opus-4-6-thinking")
+	if sess.Model != "claude-opus-4-6-thinking" || app.Agent.ActiveModel != "claude-opus-4-6-thinking" {
+		t.Fatalf("expected AGY model switched to claude-opus-4-6-thinking, got sess=%q active=%q", sess.Model, app.Agent.ActiveModel)
+	}
+
+	// 3. Switch to internal harness
+	app.applyModelSelection("agent-internal", "prov-local", "Local", "model-lokal")
+	if sess.AgentID != "agent-internal" || sess.AgentType != "internal" || sess.Model != "model-lokal" || sess.Provider != "prov-local" {
+		t.Fatalf("expected session switched to internal provider, got agent=%q type=%q model=%q prov=%q", sess.AgentID, sess.AgentType, sess.Model, sess.Provider)
+	}
+}
