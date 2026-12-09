@@ -161,6 +161,11 @@ func lookPathEnriched(exe string) (string, error) {
 		filepath.Join(home, "go", "bin"),
 		filepath.Join(home, ".bun", "bin"),
 		filepath.Join(home, ".local", "bin"),
+		// Agent CLIs that install self-contained binaries into dot-dirs; a
+		// Finder-launched GUI process does not inherit these from the shell.
+		filepath.Join(home, ".opencode", "bin"),
+		filepath.Join(home, ".commandcode", "bin"),
+		filepath.Join(home, ".cmd", "bin"),
 	}
 	if runtime.GOOS == "windows" {
 		candidates = []string{

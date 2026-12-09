@@ -164,6 +164,12 @@ func EnrichedPath() string {
 			filepath.Join(home, "go", "bin"),
 			filepath.Join(home, ".cargo", "bin"),
 			filepath.Join(home, ".bun", "bin"),
+			// Agent CLI install dirs. opencode/commandcode/cmd ship self-contained
+			// binaries in these dot-dirs, and a Finder-launched GUI process never
+			// inherits them from the shell PATH.
+			filepath.Join(home, ".opencode", "bin"),
+			filepath.Join(home, ".commandcode", "bin"),
+			filepath.Join(home, ".cmd", "bin"),
 			filepath.Join(home, ".nix-profile", "bin"),
 			"/run/current-system/sw/bin",
 			"/usr/bin",
