@@ -60,6 +60,11 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 	}
 	if a.ACPMgr != nil {
 		for _, ag := range a.ACPMgr.Agents {
+			// Hide unavailable ACP agents entirely — only installed/ready
+			// agents are selectable in the palette.
+			if ag.ID != "agent-internal" && !ag.Available {
+				continue
+			}
 			if ag.ID != "agent-internal" {
 				harnesses = append(harnesses, harnessDef{
 					ID:        ag.ID,
@@ -68,6 +73,21 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 					IsCurrent: a.SelectedHarnessID == ag.ID,
 				})
 			}
+		}
+	}
+
+	// If the selected harness is hidden (unavailable agent), fall back to internal.
+	foundSelected := false
+	for _, h := range harnesses {
+		if h.ID == a.SelectedHarnessID {
+			foundSelected = true
+			break
+		}
+	}
+	if !foundSelected {
+		a.SelectedHarnessID = "agent-internal"
+		for i := range harnesses {
+			harnesses[i].IsCurrent = harnesses[i].ID == "agent-internal"
 		}
 	}
 

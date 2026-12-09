@@ -16,6 +16,7 @@ import (
 	"github.com/Haslab-dev/RakitKode/events"
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 	"github.com/hasdev/forge-ade/core/acp"
+	"github.com/hasdev/forge-ade/core/agentclirc"
 	internalgit "github.com/hasdev/forge-ade/core/git"
 )
 
@@ -150,6 +151,7 @@ func NewACPManagerLazy(engine *engine.Engine, onRedraw func()) *ACPManager {
 	mgr := newACPManagerBase(engine, onRedraw)
 	go func() {
 		mgr.RefreshAvailability()
+		mgr.RefreshOpencodeModelsFromDisk()
 		if mgr.OnNeedRedraw != nil {
 			mgr.OnNeedRedraw()
 		}
@@ -666,6 +668,34 @@ func (mgr *ACPManager) RefreshAvailability() {
 				mgr.Agents[i].Available = false
 			}
 		}
+	}
+}
+
+// RefreshOpencodeModelsFromDisk reads the user's opencode config (via
+// agentclirc) and flattens every provider's models into "provider/model"
+// entries on the agent-opencode definition. Safe to call repeatedly; only
+// overrides the hardcoded defaults when at least one model is found.
+func (mgr *ACPManager) RefreshOpencodeModelsFromDisk() {
+	for _, rc := range agentclirc.List() {
+		if rc.ID != "opencode" {
+			continue
+		}
+		var models []string
+		seen := make(map[string]struct{})
+		for _, p := range rc.Providers {
+			for _, m := range p.Models {
+				id := p.ID + "/" + m
+				if _, dup := seen[id]; dup {
+					continue
+				}
+				seen[id] = struct{}{}
+				models = append(models, id)
+			}
+		}
+		if len(models) > 0 {
+			mgr.UpdateAgentSupportedModels("agent-opencode", models)
+		}
+		return
 	}
 }
 
