@@ -182,3 +182,16 @@ func (as *AgentState) internalTurnSnapshotForTest(sess *AgentSession) *internalT
 		wsPath:            sess.WorkspacePath,
 	}
 }
+
+func TestAgentSnapshotsDisabledByDefault(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewEngine(dir)
+	as := NewAgentState(eng, dir, func() {})
+	if as.SnapshotsEnabled() {
+		t.Fatalf("expected SnapshotsEnabled() to be false by default")
+	}
+	as.SetSnapshotsEnabled(true)
+	if !as.SnapshotsEnabled() {
+		t.Fatalf("expected SnapshotsEnabled() to be true after SetSnapshotsEnabled(true)")
+	}
+}

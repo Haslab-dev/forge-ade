@@ -88,13 +88,14 @@ type PersonaHarnessBinding struct {
 
 // SettingsManager manages provider credentials, models, and application preferences.
 type SettingsManager struct {
-	mu           sync.RWMutex
-	IsOpen       bool
-	ActiveTab    int
-	SearchQuery  string
-	ShowAPIKey   bool
-	AutoSave     bool
-	DefaultShell string
+	mu              sync.RWMutex
+	IsOpen          bool
+	ActiveTab       int
+	SearchQuery     string
+	ShowAPIKey      bool
+	AutoSave        bool
+	EnableSnapshots bool
+	DefaultShell    string
 
 	// Integration form state (MCP / Memory / Automations sections).
 	MCPFormOpen    bool

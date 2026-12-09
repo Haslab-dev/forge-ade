@@ -65,6 +65,20 @@ func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHC
 	var args, env []string
 	title := "SSH"
 
+	existingForURI := 0
+	if uri != "" {
+		normTarget := normalizeWorkspaceKey(uri)
+		for _, rt := range a.RemoteMainTabs {
+			if normalizeWorkspaceKey(rt.URI) == normTarget {
+				existingForURI++
+			}
+		}
+	}
+	tabSuffix := ""
+	if existingForURI > 0 {
+		tabSuffix = fmt.Sprintf("t%d", time.Now().UnixNano())
+	}
+
 	if uri != "" {
 		_, remPath, displayHost, folder := parseSSHWorkspaceURI(uri)
 		if host := a.resolveSSHDisplayHost(displayHost); host != "" {
@@ -75,7 +89,7 @@ func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHC
 			title = displayHost
 		}
 		if client, parsedPath, ok := a.Engine.RemoteFS.ParseRemotePath(uri); ok && client != nil {
-			prog, args, env = client.SSHCommand(parsedPath)
+			prog, args, env = client.SSHCommandForSession(parsedPath, tabSuffix)
 		} else if cfgOverride == nil {
 			connID, _, _, _ := parseSSHWorkspaceURI(uri)
 			for i := range a.SSHSavedConfigs {
@@ -93,7 +107,7 @@ func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHC
 
 	if prog == "" && cfgOverride != nil {
 		if client := a.Engine.RemoteFS.GetClient(cfgOverride.ID); client != nil {
-			prog, args, env = client.SSHCommand(cfgOverride.RemotePath)
+			prog, args, env = client.SSHCommandForSession(cfgOverride.RemotePath, tabSuffix)
 		} else {
 			prog, args = buildFallbackSSHArgs(*cfgOverride)
 		}
@@ -794,13 +808,15 @@ func (a *AppUI) ReconnectSSHForURI(targetURI string) {
 	}()
 }
 
-// DisconnectSSH closes the remote connection and reverts to default workspace.
+// DisconnectSSH closes active remote SSH connections and reverts SSH workspaces to local.
 func (a *AppUI) DisconnectSSH() {
 	disconnected := map[string]bool{}
+	wasOnSSH := false
 	disconnectURI := func(uri string) {
 		if !strings.HasPrefix(uri, "ssh://") {
 			return
 		}
+		wasOnSSH = true
 		connID, _, _, _ := parseSSHWorkspaceURI(uri)
 		if connID != "" && !disconnected[connID] && a.Engine != nil {
 			disconnected[connID] = true
@@ -813,10 +829,20 @@ func (a *AppUI) DisconnectSSH() {
 	if expWs := a.activeExplorerWorkspace(); expWs != nil {
 		disconnectURI(expWs.RootDir)
 	}
+	if a.Engine != nil {
+		for _, conn := range a.Engine.ListSSHConnections() {
+			if conn.Connected && conn.ID != "" && !disconnected[conn.ID] {
+				disconnected[conn.ID] = true
+				_ = a.Engine.DisconnectSSH(conn.ID)
+			}
+		}
+	}
 	a.ShowSSHQuickMenu = false
-	a.ExplorerPinnedWorkspace = false
-	home, _ := os.UserHomeDir()
-	a.switchWorkspace(home)
+	if wasOnSSH {
+		a.ExplorerPinnedWorkspace = false
+		home, _ := os.UserHomeDir()
+		a.switchWorkspace(home)
+	}
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}

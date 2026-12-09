@@ -524,8 +524,10 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		if m.Item("Reveal in Finder").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Icon(menuIconFinder).Chosen() {
 			a.openInFinder("")
 		}
-		if m.Item("Workspace Snapshots…").Chosen() {
-			a.OpenSnapshotsModal()
+		if a.Settings != nil && a.Settings.EnableSnapshots {
+			if m.Item("Workspace Snapshots…").Chosen() {
+				a.OpenSnapshotsModal()
+			}
 		}
 		m.Separator()
 		if m.Item("Keyboard Shortcuts…").Shortcut(ui.Cmd, ui.KeySlash).Chosen() {

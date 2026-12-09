@@ -88,3 +88,19 @@ func TestShellQuote(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestSSHCommandForSessionUniqueTmux(t *testing.T) {
+	c := &Client{config: SSHConfig{
+		ID: "c1", Host: "example.com", Port: 22, User: "deploy", AuthType: "agent",
+	}}
+	_, argsBase, _ := c.SSHCommand("/var/www")
+	_, argsTab2, _ := c.SSHCommandForSession("/var/www", "t123")
+	baseStr := strings.Join(argsBase, " ")
+	tab2Str := strings.Join(argsTab2, " ")
+	if baseStr == tab2Str {
+		t.Fatalf("expected SSHCommandForSession with suffix to produce a distinct tmux session")
+	}
+	if !strings.Contains(tab2Str, "-t123'") {
+		t.Fatalf("expected -t123 suffix in tmux session name, got %q", tab2Str)
+	}
+}

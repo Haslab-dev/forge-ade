@@ -76,6 +76,10 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 				// 3. Dense model list
 				models := a.collectPopoverModels()
 				search := strings.ToLower(strings.TrimSpace(a.ModelSearchQuery))
+				activeModel := as.ActiveModel
+				if sess := as.ActiveSession(); sess != nil && sess.Model != "" {
+					activeModel = sess.Model
+				}
 				var filtered []string
 				activeInList := false
 				for _, m := range models {
@@ -83,7 +87,7 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 						continue
 					}
 					filtered = append(filtered, m)
-					if m == as.ActiveModel {
+					if m == activeModel {
 						activeInList = true
 					}
 				}
@@ -97,16 +101,16 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 					}
 					ui.Column(c).Gap(2).Children(func() {
 						for _, m := range filtered {
-							a.renderPopoverModelRow(c, tc, as, m, m == as.ActiveModel)
+							a.renderPopoverModelRow(c, tc, as, m, m == activeModel)
 						}
 					})
 				})
 
 				// 4. Pinned current model when filtered out
-				if !activeInList && strings.TrimSpace(as.ActiveModel) != "" {
+				if !activeInList && strings.TrimSpace(activeModel) != "" {
 					ui.Column(c).Padding(4, 8).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
 						ui.Text(c, "Current model").FontSize(10).FontWeight(600).TextColor(tc.TextMuted).Padding(0, 6, 2, 6)
-						a.renderPopoverModelRow(c, tc, as, as.ActiveModel, true)
+						a.renderPopoverModelRow(c, tc, as, activeModel, true)
 					})
 				}
 

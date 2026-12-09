@@ -395,6 +395,211 @@ func buildCompactedContextSummary(msgs []*ChatMessage) string {
 	return b.String()
 }
 
+// BuildAgentContinuationContext builds a structured summary of recent session
+// turns so a newly selected agent (ACP or internal) receives the conversation
+// history when continuing an existing chat session across agents.
+func BuildAgentContinuationContext(msgs []*ChatMessage) string {
+	if len(msgs) == 0 {
+		return ""
+	}
+	const (
+		maxMessages   = 24
+		maxPerMsgRune = 1200
+		maxTotalBytes = 16000
+	)
+	var relevant []*ChatMessage
+	for _, m := range msgs {
+		if m == nil || m.Role == "system" {
+			continue
+		}
+		if strings.TrimSpace(m.Text) == "" && len(m.Changes) == 0 {
+			continue
+		}
+		relevant = append(relevant, m)
+	}
+	if len(relevant) == 0 {
+		return ""
+	}
+	omitted := 0
+	if len(relevant) > maxMessages {
+		omitted = len(relevant) - maxMessages
+		relevant = relevant[len(relevant)-maxMessages:]
+	}
+
+	var b strings.Builder
+	b.WriteString("<session_context_history>\n")
+	b.WriteString("You are continuing an existing ForgeADE conversation that was previously handled by another agent.\n")
+	if omitted > 0 {
+		fmt.Fprintf(&b, "(%d earlier messages omitted; showing the most recent %d messages.)\n", omitted, len(relevant))
+	}
+	for _, m := range relevant {
+		role := m.Role
+		if role == "" {
+			role = "assistant"
+		}
+		txt := strings.TrimSpace(m.Text)
+		if runes := []rune(txt); len(runes) > maxPerMsgRune {
+			txt = string(runes[:maxPerMsgRune]) + "…"
+		}
+		var entry strings.Builder
+		fmt.Fprintf(&entry, "[%s]", role)
+		if m.Model != "" && role == "assistant" {
+			fmt.Fprintf(&entry, " (%s)", m.Model)
+		}
+		entry.WriteString(": ")
+		entry.WriteString(txt)
+		if len(m.Changes) > 0 {
+			var paths []string
+			for _, ch := range m.Changes {
+				if ch != nil && ch.Path != "" {
+					paths = append(paths, ch.Path)
+				}
+			}
+			if len(paths) > 0 {
+				fmt.Fprintf(&entry, " [changed files: %s]", strings.Join(paths, ", "))
+			}
+		}
+		entry.WriteString("\n")
+		if b.Len()+entry.Len() > maxTotalBytes {
+			b.WriteString("… (earlier context truncated for length)\n")
+			break
+		}
+		b.WriteString(entry.String())
+	}
+	b.WriteString("</session_context_history>")
+	return b.String()
+}
+
+// SwitchSessionAgent transitions sessionID to targetAgentID (internal or ACP),
+// resets the backend RemoteSessionID so the new agent does not reuse the old
+// agent's process/session ID, records an in-chat switch divider, and stages the
+// conversation history in PendingCompactionContext so the new agent brings
+// context on the next turn. Returns true if the agent changed.
+func (as *AgentState) SwitchSessionAgent(sessionID, targetAgentID, targetAgentName, targetAgentType, targetModel string) bool {
+	if as == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(targetAgentID) == "" {
+		return false
+	}
+	targetAgentID = strings.TrimSpace(targetAgentID)
+	targetAgentType = strings.TrimSpace(targetAgentType)
+	targetModel = strings.TrimSpace(targetModel)
+	if targetAgentType == "" {
+		if targetAgentID == "agent-internal" {
+			targetAgentType = "internal"
+		} else {
+			targetAgentType = "acp"
+		}
+	}
+	if strings.TrimSpace(targetAgentName) == "" {
+		if targetAgentID == "agent-internal" {
+			targetAgentName = "ForgeADE"
+		} else {
+			targetAgentName = targetAgentID
+		}
+	}
+
+	var updated *AgentSession
+	var agentChanged bool
+
+	as.mu.Lock()
+	var sess *AgentSession
+	for _, s := range as.Sessions {
+		if s != nil && s.ID == sessionID {
+			sess = s
+			break
+		}
+	}
+	if sess == nil {
+		as.mu.Unlock()
+		return false
+	}
+
+	prevID := sess.AgentID
+	if prevID == "" {
+		if sess.AgentType == "internal" {
+			prevID = "agent-internal"
+		} else {
+			prevID = "agent-agy"
+		}
+	}
+	prevType := sess.AgentType
+	if prevType == "" {
+		if prevID == "agent-internal" {
+			prevType = "internal"
+		} else {
+			prevType = "acp"
+		}
+	}
+
+	agentChanged = prevID != targetAgentID || prevType != targetAgentType
+	if !agentChanged {
+		if targetModel != "" {
+			sess.Model = targetModel
+			if sess.ID == as.ActiveSessionID {
+				as.ActiveModel = targetModel
+			}
+		}
+		updated = sess
+		as.mu.Unlock()
+		goSave("SaveSessionToDisk", func() { as.SaveSessionToDisk(updated) })
+		return false
+	}
+
+	prevLabel := displayAgentLabel(prevID, prevType, sess.Model)
+	if prevLabel == "" {
+		prevLabel = prevID
+	}
+
+	// Build continuation context from existing messages BEFORE appending the divider.
+	if ctxSummary := BuildAgentContinuationContext(sess.Messages); ctxSummary != "" {
+		sess.PendingCompactionContext = ctxSummary
+	}
+
+	sess.Messages = append(sess.Messages, &ChatMessage{
+		ID:    len(sess.Messages) + 1000,
+		Role:  "system",
+		Title: fmt.Sprintf("Switched from %s → %s", prevLabel, targetAgentName),
+		Model: targetAgentID,
+		Done:  true,
+	})
+	sess.AgentID = targetAgentID
+	sess.AgentType = targetAgentType
+	sess.RemoteSessionID = ""
+	sess.appliedPersonaKey = ""
+
+	if targetModel != "" {
+		sess.Model = targetModel
+	} else if targetAgentType == "acp" {
+		if resolved := as.ResolveModelForAgent(targetAgentID, ""); resolved != "" {
+			sess.Model = resolved
+		}
+	}
+
+	if sess.ID == as.ActiveSessionID {
+		as.ActiveAgentID = sess.AgentID
+		as.ActiveAgentType = sess.AgentType
+		if sess.Model != "" {
+			as.ActiveModel = sess.Model
+		}
+		as.Messages = sess.Messages
+	}
+	updated = sess
+	as.mu.Unlock()
+
+	// Close any live ACP process for this session so the incoming agent spawns cleanly.
+	if as.ACPMgr != nil {
+		_ = as.ACPMgr.CloseSession(sessionID)
+	}
+	if as.engine != nil && as.engine.ACPMgr != nil {
+		_ = as.engine.ACPMgr.CloseSession(sessionID)
+	}
+
+	goSave("SaveSessionToDisk", func() { as.SaveSessionToDisk(updated) })
+	if as.Invalidate != nil {
+		as.Invalidate()
+	}
+	return true
+}
+
 // AgentSession represents a single task session in the ForgeADE agent workspace.
 type AgentSession struct {
 	ID                       string
@@ -472,6 +677,7 @@ type AgentState struct {
 	SafetyWhitelistForWorkspace func(ws string) []string
 	// FetchingModels guards the live /models fetch for the model picker.
 	FetchingModels       bool
+	EnableSnapshots      bool
 	ReasoningEffort      ReasoningEffort
 	SteerQueue           []string
 	AttachedFiles        []string
@@ -1419,9 +1625,10 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 	for _, s := range as.Sessions {
 		if s.ID == sessionID {
 			startFiles = s.turnStartFiles
-			if s.WorkspacePath != "" {
-				sessWs = s.WorkspacePath
-			}
+			// Use the session's own WorkspacePath strictly (empty for General
+			// workspace) so switching to another project tab mid-turn never
+			// attaches that project's git diff to a General session.
+			sessWs = s.WorkspacePath
 			break
 		}
 	}
@@ -1637,10 +1844,13 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 // HandleTurnDone so the event consumer never waits on git subprocesses
 // (P0-1 layer 2).
 func (as *AgentState) attachTurnChanges(sessionID string, msgID int, sessWs string, startFiles map[string]bool) {
+	if strings.TrimSpace(sessWs) == "" || startFiles == nil {
+		return
+	}
 	turnEndFiles := as.gitStatusPathsForWorkspace(sessWs)
 	var turnChanges []*FileChange
 	for path := range turnEndFiles {
-		if startFiles == nil || !startFiles[path] {
+		if !startFiles[path] {
 			turnChanges = append(turnChanges, &FileChange{Path: path, Additions: -1, Deletions: -1})
 		}
 	}
@@ -3266,27 +3476,45 @@ func (as *AgentState) syncActiveSession() {
 		} else {
 			as.TaskManager = NewTaskManager()
 		}
+		if active.AgentID != "" {
+			as.ActiveAgentID = active.AgentID
+		} else if active.AgentType == "internal" {
+			as.ActiveAgentID = "agent-internal"
+		}
+		if active.AgentType != "" {
+			as.ActiveAgentType = active.AgentType
+		} else if active.AgentID == "agent-internal" {
+			as.ActiveAgentType = "internal"
+		} else if active.AgentID != "" {
+			as.ActiveAgentType = "acp"
+		}
 		if active.Model != "" {
 			as.ActiveModel = active.Model
-		} else if as.ActiveModel != "" {
-			active.Model = as.ActiveModel
+		} else if isACPAgentID(as.ActiveAgentID, as.ActiveAgentType) {
+			if resolved := as.ResolveModelForAgent(as.ActiveAgentID, ""); resolved != "" {
+				active.Model = resolved
+				as.ActiveModel = resolved
+			}
+		} else if as.ActiveAgentID == "agent-internal" && as.engine != nil && as.engine.LLMClient != nil {
+			if cfgModel := strings.TrimSpace(as.engine.LLMClient.GetConfig().Model); cfgModel != "" {
+				active.Model = cfgModel
+				as.ActiveModel = cfgModel
+			}
 		}
 		if active.Provider != "" {
 			as.ActiveProvider = active.Provider
-		} else if as.ActiveProvider != "" {
-			active.Provider = as.ActiveProvider
+		} else if active.AgentType == "internal" || active.AgentID == "agent-internal" {
+			if as.ActiveProvider != "" {
+				active.Provider = as.ActiveProvider
+			}
+		} else {
+			as.ActiveProvider = ""
 		}
 		if (active.AgentType == "internal" || active.AgentType == "") && as.engine != nil && as.engine.LLMClient != nil {
 			if as.ActiveProvider != "" && as.ActiveModel != "" {
 				as.pendingLLMProvider = as.ActiveProvider
 				as.pendingLLMModel = as.ActiveModel
 			}
-		}
-		if active.AgentID != "" {
-			as.ActiveAgentID = active.AgentID
-		}
-		if active.AgentType != "" {
-			as.ActiveAgentType = active.AgentType
 		}
 		if active.PersonaID != "" {
 			as.ActivePersonaID = active.PersonaID
@@ -3316,6 +3544,27 @@ func (as *AgentState) applyPendingLLMModel() {
 	if client != nil && prov != "" && model != "" {
 		client.SetActiveModel(prov, model)
 	}
+}
+
+// SnapshotsEnabled reports whether automatic pre-turn workspace snapshots
+// (.forge/snapshots) are enabled. Disabled by default to avoid disk bloat.
+func (as *AgentState) SnapshotsEnabled() bool {
+	if as == nil {
+		return false
+	}
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	return as.EnableSnapshots
+}
+
+// SetSnapshotsEnabled updates whether automatic pre-turn workspace snapshots run.
+func (as *AgentState) SetSnapshotsEnabled(enabled bool) {
+	if as == nil {
+		return
+	}
+	as.mu.Lock()
+	as.EnableSnapshots = enabled
+	as.mu.Unlock()
 }
 
 // ClearActiveSession resets active session to empty (displaying the New Agent UI)
@@ -4639,9 +4888,6 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 		return
 	}
 	sessWs := targetSess.WorkspacePath
-	if sessWs == "" {
-		sessWs = as.workspacePath
-	}
 	as.mu.Unlock()
 
 	turnStartFiles := as.gitStatusPathsForWorkspace(sessWs)
@@ -4755,7 +5001,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			targetSess.PendingCompactionContext = ""
 			as.mu.Unlock()
 
-			if as.engine != nil && as.engine.GitEngine != nil && runWs != "" {
+			if as.SnapshotsEnabled() && as.engine != nil && as.engine.GitEngine != nil && runWs != "" {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				_, _ = internalgit.CreateCheckpoint(ctx, runWs, sessID, turnID, prompt)
 				cancel()
@@ -4765,11 +5011,11 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			var acpSess *acp.Session
 			var effModel, effRemote string
 			execPrompt := prompt
+			if as.PromptContextDecorator != nil {
+				execPrompt = as.PromptContextDecorator(sessID, execPrompt)
+			}
 			if pendingCompact != "" {
 				execPrompt = pendingCompact + "\n\n" + execPrompt
-			}
-			if as.PromptContextDecorator != nil {
-				execPrompt = as.PromptContextDecorator(sessID, prompt)
 			}
 			if as.engine != nil && as.engine.MCPMgr != nil {
 				// First agent turn is a lazy-MCP trigger: connect MCP
@@ -4855,6 +5101,10 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 	// Streaming arrives via bus events bridged into Handle*; HandleTurnDone
 	// finalizes. Falls back to the raw LLM stream when the engine is absent.
 	if as.engine != nil && as.engine.AgentMgr != nil {
+		as.mu.Lock()
+		pendingCompact := targetSess.PendingCompactionContext
+		targetSess.PendingCompactionContext = ""
+		as.mu.Unlock()
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -4863,7 +5113,10 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			}()
 			execPrompt := prompt
 			if as.PromptContextDecorator != nil {
-				execPrompt = as.PromptContextDecorator(targetSessID, prompt)
+				execPrompt = as.PromptContextDecorator(targetSessID, execPrompt)
+			}
+			if pendingCompact != "" {
+				execPrompt = pendingCompact + "\n\n" + execPrompt
 			}
 			if err := as.TriggerInternalTurn(targetSess, execPrompt, attached...); err != nil {
 				as.mu.Lock()
@@ -4901,14 +5154,16 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 		}()
 		defer func() {
 			// Compute git diff stats outside as.mu so subprocess calls never block UI renders.
-			turnEndFiles := as.gitStatusPathsForWorkspace(sessWs)
 			var turnChanges []*FileChange
-			for path := range turnEndFiles {
-				if !turnStartFiles[path] {
-					turnChanges = append(turnChanges, &FileChange{Path: path, Additions: -1, Deletions: -1})
+			if strings.TrimSpace(sessWs) != "" {
+				turnEndFiles := as.gitStatusPathsForWorkspace(sessWs)
+				for path := range turnEndFiles {
+					if !turnStartFiles[path] {
+						turnChanges = append(turnChanges, &FileChange{Path: path, Additions: -1, Deletions: -1})
+					}
 				}
+				as.computeChangeStatsForWorkspace(sessWs, turnChanges)
 			}
-			as.computeChangeStatsForWorkspace(sessWs, turnChanges)
 
 			as.mu.Lock()
 			finalizeAssistantMessageLocked(assistantMsg, "done")

@@ -15,7 +15,7 @@ import (
 // when the workspace has modified files, allowing Prev/Next file navigation,
 // opening diff, staging all, or reverting the selected file.
 func (a *AppUI) renderMultiFileReviewBar(c *ui.Context, tc theme.ThemeColors) {
-	if a.Git == nil {
+	if a.Git == nil || a.Workspace == nil || strings.TrimSpace(a.Workspace.RootDir) == "" {
 		return
 	}
 	snap := a.Git.Snapshot()

@@ -420,6 +420,13 @@ func remoteTmuxSessionName(connID, remotePath string) string {
 // For password (or passphrase-protected key) connections it also returns
 // SSH_ASKPASS env vars wired to a per-connection helper script.
 func (c *Client) SSHCommand(remotePath string) (string, []string, []string) {
+	return c.SSHCommandForSession(remotePath, "")
+}
+
+// SSHCommandForSession builds the SSH command like SSHCommand, optionally
+// appending sessionSuffix to the tmux session name so opening a new terminal
+// tab starts an independent tmux session instead of attaching to the same one.
+func (c *Client) SSHCommandForSession(remotePath, sessionSuffix string) (string, []string, []string) {
 	cfg := c.Config()
 	args := []string{
 		"-p", strconv.Itoa(cfg.Port),
@@ -431,6 +438,16 @@ func (c *Client) SSHCommand(remotePath string) (string, []string, []string) {
 		args = append(args, "-i", cfg.KeyPath)
 	}
 	sessName := remoteTmuxSessionName(cfg.ID, remotePath)
+	if cleanSuffix := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		default:
+			return '_'
+		}
+	}, strings.TrimSpace(sessionSuffix)); cleanSuffix != "" {
+		sessName += "-" + cleanSuffix
+	}
 	qPath := shellQuote(remotePath)
 	qSess := shellQuote(sessName)
 	remoteCmd := fmt.Sprintf(

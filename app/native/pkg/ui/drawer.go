@@ -622,7 +622,8 @@ func (a *AppUI) newTerminalSessionInDir(targetDir string) (string, int) {
 	if strings.HasPrefix(root, "ssh://") {
 		if a.Engine != nil && a.Engine.RemoteFS != nil {
 			if client, remotePath, ok := a.Engine.RemoteFS.ParseRemotePath(root); ok && client != nil {
-				prog, args, rEnv := client.SSHCommand(remotePath)
+				suffix := fmt.Sprintf("t%d", time.Now().UnixNano())
+				prog, args, rEnv := client.SSHCommandForSession(remotePath, suffix)
 				cmd = append([]string{prog}, args...)
 				env = rEnv
 			}
@@ -1642,6 +1643,14 @@ func (a *AppUI) renderGitPane(c *ui.Context) {
 		return
 	}
 	tc := a.ThemeMgr.Colors()
+
+	if a.Workspace == nil || a.Workspace.RootDir == "" {
+		ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
+			ui.Icon(c, icons.TablerFolder).Width(22).Height(22).TextColor(tc.IconMuted)
+			ui.Text(c, "No folder opened").FontSize(12).TextColor(tc.TextMuted)
+		})
+		return
+	}
 
 	// Git operations run against the local working tree only, exactly as
 	// forge-ade skips git for ssh:// workspaces.

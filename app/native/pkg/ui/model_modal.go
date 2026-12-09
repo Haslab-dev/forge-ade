@@ -384,21 +384,6 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 							a.SelectedHarnessID = thisH.ID
 							a.SelectedProviderTab = "all"
 							a.ModelSearchQuery = ""
-							if thisH.ID != "agent-internal" && a.Agent != nil {
-								model := a.Agent.SelectACPAgent(thisH.ID)
-								a.SelectedAgentID = thisH.ID
-								if model != "" {
-									a.SelectedAgentModel = model
-								}
-								if sess := a.Agent.ActiveSession(); sess != nil {
-									sess.AgentID = thisH.ID
-									sess.AgentType = "acp"
-									if model != "" {
-										sess.Model = model
-									}
-									a.Agent.SaveSessionToDisk(sess)
-								}
-							}
 						}
 					}
 				})
@@ -779,6 +764,22 @@ func (a *AppUI) applyModelSelection(harnessID, providerID, providerName, modelID
 
 	if a.Agent != nil {
 		sess := a.Agent.ActiveSession()
+		if sess != nil && harnessID != "" {
+			targetType := "acp"
+			targetName := harnessID
+			if harnessID == "agent-internal" {
+				targetType = "internal"
+				targetName = "ForgeADE"
+			} else if a.ACPMgr != nil {
+				for _, ag := range a.ACPMgr.Agents {
+					if ag.ID == harnessID && ag.Name != "" {
+						targetName = ag.Name
+						break
+					}
+				}
+			}
+			a.Agent.SwitchSessionAgent(sess.ID, harnessID, targetName, targetType, modelID)
+		}
 		a.Agent.Lock()
 		prevModel := a.Agent.ActiveModel
 		a.Agent.ActiveModel = modelID

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -422,5 +423,148 @@ func TestInternalAgentUsageIntParsing(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatalf("timed out waiting for OnUsage callback")
+	}
+}
+
+func TestSessionModelIsolationAcrossSessions(t *testing.T) {
+	tempDir := t.TempDir()
+	eng := engine.NewEngine(tempDir)
+	as := NewAgentState(eng, tempDir, func() {})
+
+	s1 := &AgentSession{
+		ID:        "sess-1",
+		Title:     "Session 1",
+		AgentID:   "agent-agy",
+		AgentType: "acp",
+		Model:     "claude-opus-4-6-thinking",
+	}
+	s2 := &AgentSession{
+		ID:        "sess-2",
+		Title:     "Session 2",
+		AgentID:   "agent-claude",
+		AgentType: "acp",
+		Model:     "",
+	}
+	as.ReplaceSessions([]*AgentSession{s1, s2})
+
+	as.SelectSession(s1.ID)
+	if as.ActiveModel != "claude-opus-4-6-thinking" {
+		t.Fatalf("expected s1 model active, got %q", as.ActiveModel)
+	}
+
+	// Switching to s2 (which has empty Model) must NOT inherit s1's model.
+	as.SelectSession(s2.ID)
+	if s2.Model == "claude-opus-4-6-thinking" {
+		t.Fatalf("s2 inherited s1's model %q; want agent-claude default or empty", s2.Model)
+	}
+	// s1 must remain untouched.
+	if s1.Model != "claude-opus-4-6-thinking" {
+		t.Fatalf("s1 model mutated to %q", s1.Model)
+	}
+}
+
+func TestSwitchSessionAgentContinuesWithContextHistory(t *testing.T) {
+	tempDir := t.TempDir()
+	eng := engine.NewEngine(tempDir)
+	as := NewAgentState(eng, tempDir, func() {})
+
+	sess := &AgentSession{
+		ID:              "sess-chain",
+		Title:           "Cross Agent",
+		AgentID:         "agent-internal",
+		AgentType:       "internal",
+		Model:           "deepseek-chat",
+		RemoteSessionID: "rk-remote-1",
+		Messages: []*ChatMessage{
+			{ID: 1, Role: "user", Text: "Implement tax helper in pkg/tax.go", Done: true},
+			{ID: 2, Role: "assistant", Text: "Added ComputeTax in pkg/tax.go.", Model: "deepseek-chat", Done: true, Changes: []*FileChange{{Path: "pkg/tax.go"}}},
+		},
+	}
+	as.ReplaceSessions([]*AgentSession{sess})
+	as.SelectSession(sess.ID)
+
+	// 1. ForgeADE -> Agy ACP
+	if changed := as.SwitchSessionAgent(sess.ID, "agent-agy", "Agy", "acp", "gemini-4-hydrogen-medium"); !changed {
+		t.Fatalf("expected SwitchSessionAgent to report changed=true")
+	}
+	if sess.AgentID != "agent-agy" || sess.AgentType != "acp" || sess.Model != "gemini-4-hydrogen-medium" {
+		t.Fatalf("unexpected sess state after switch to Agy: %+v", sess)
+	}
+	if sess.RemoteSessionID != "" {
+		t.Fatalf("expected RemoteSessionID cleared on agent switch, got %q", sess.RemoteSessionID)
+	}
+	if !strings.Contains(sess.PendingCompactionContext, "<session_context_history>") ||
+		!strings.Contains(sess.PendingCompactionContext, "Implement tax helper") ||
+		!strings.Contains(sess.PendingCompactionContext, "pkg/tax.go") {
+		t.Fatalf("expected continuation context to carry prior messages and changed files, got %q", sess.PendingCompactionContext)
+	}
+
+	// Simulate Agy ACP completing a turn
+	sess.RemoteSessionID = "agy-remote-99"
+	sess.PendingCompactionContext = ""
+	sess.Messages = append(sess.Messages,
+		&ChatMessage{ID: 3, Role: "user", Text: "Add unit tests", Done: true},
+		&ChatMessage{ID: 4, Role: "assistant", Text: "Added pkg/tax_test.go.", Model: "gemini-4-hydrogen-medium", Done: true},
+	)
+
+	// 2. Agy ACP -> Other ACP (Claude)
+	if changed := as.SwitchSessionAgent(sess.ID, "agent-claude", "Claude Code", "acp", "claude-sonnet-4-5"); !changed {
+		t.Fatalf("expected SwitchSessionAgent to Claude to report changed=true")
+	}
+	if sess.RemoteSessionID != "" || sess.AgentID != "agent-claude" {
+		t.Fatalf("expected clean switch to agent-claude, got id=%q remote=%q", sess.AgentID, sess.RemoteSessionID)
+	}
+	if !strings.Contains(sess.PendingCompactionContext, "Added pkg/tax_test.go.") {
+		t.Fatalf("expected Claude to receive Agy's turn in context history, got %q", sess.PendingCompactionContext)
+	}
+
+	// 3. Other ACP -> back to ForgeADE Internal
+	sess.RemoteSessionID = "claude-remote-42"
+	sess.PendingCompactionContext = ""
+	if changed := as.SwitchSessionAgent(sess.ID, "agent-internal", "ForgeADE", "internal", "deepseek-chat"); !changed {
+		t.Fatalf("expected SwitchSessionAgent back to internal to report changed=true")
+	}
+	if sess.AgentID != "agent-internal" || sess.AgentType != "internal" || sess.RemoteSessionID != "" {
+		t.Fatalf("expected clean switch back to agent-internal, got id=%q type=%q remote=%q", sess.AgentID, sess.AgentType, sess.RemoteSessionID)
+	}
+	if !strings.Contains(sess.PendingCompactionContext, "Implement tax helper") || !strings.Contains(sess.PendingCompactionContext, "Added pkg/tax_test.go.") {
+		t.Fatalf("expected ForgeADE to receive full history on return, got %q", sess.PendingCompactionContext)
+	}
+}
+
+func TestGeneralSessionTurnDoneDoesNotAttachOtherProjectChanges(t *testing.T) {
+	tempDir := t.TempDir()
+	eng := engine.NewEngine(tempDir)
+	as := NewAgentState(eng, "", func() {})
+
+	generalSess := &AgentSession{
+		ID:            "sess-general",
+		Title:         "Halo ges",
+		WorkspacePath: "",
+		Status:        "running",
+		Messages: []*ChatMessage{
+			{ID: 1, Role: "user", Text: "halo ges", Done: true},
+			{ID: 2, Role: "assistant", Text: "Halo! Ada yang bisa dibantu hari ini?", Done: false},
+		},
+		turnStartFiles: map[string]bool{},
+	}
+	as.ReplaceSessions([]*AgentSession{generalSess})
+
+	// Simulate user switching to another project workspace while the General turn finishes.
+	as.SetWorkspacePath(tempDir)
+	as.HandleTurnDone(generalSess.ID, TurnEndInfo{Status: "idle"})
+
+	// Wait briefly for any async attachTurnChanges goroutine (should be a no-op for General).
+	time.Sleep(40 * time.Millisecond)
+
+	// Also verify direct attachTurnChanges with empty ws or nil startFiles is a no-op.
+	as.attachTurnChanges(generalSess.ID, 2, "", map[string]bool{})
+	as.attachTurnChanges(generalSess.ID, 2, tempDir, nil)
+
+	as.Lock()
+	changes := generalSess.Messages[1].Changes
+	as.Unlock()
+	if len(changes) != 0 {
+		t.Fatalf("expected no file changes attached to General session, got %+v", changes)
 	}
 }

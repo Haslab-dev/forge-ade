@@ -347,7 +347,7 @@ func (as *AgentState) TriggerInternalTurn(sess *AgentSession, prompt string, att
 	as.mu.Unlock()
 
 	wsPath := snap.wsPath
-	if as.engine.GitEngine != nil && wsPath != "" && !strings.Contains(wsPath, ".forge") {
+	if as.SnapshotsEnabled() && as.engine.GitEngine != nil && wsPath != "" && !strings.Contains(wsPath, ".forge") {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		_, _ = internalgit.CreateCheckpoint(ctx, wsPath, sess.ID, turnID, prompt)
 		cancel()

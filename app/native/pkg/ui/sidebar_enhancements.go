@@ -92,9 +92,11 @@ func (a *AppUI) renderCollapsedRailQuickNav(c *ui.Context, tc theme.ThemeColors)
 				a.Palette.Toggle()
 			}
 		})
-		navBtn("snaps", icons.TablerHistory, "Workspace Snapshots", func() {
-			a.OpenSnapshotsModal()
-		})
+		if a.Settings != nil && a.Settings.EnableSnapshots {
+			navBtn("snaps", icons.TablerHistory, "Workspace Snapshots", func() {
+				a.OpenSnapshotsModal()
+			})
+		}
 		navBtn("notes", icons.TablerBookmark, "Thread Notes", func() {
 			a.OpenThreadNotesModal()
 		})

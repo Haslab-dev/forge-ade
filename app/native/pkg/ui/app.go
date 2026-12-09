@@ -2720,6 +2720,10 @@ func (a *AppUI) NewAgentTaskInProject(projectName, folderPath string) {
 	a.AgentViewMode = AgentViewChat
 	a.ActiveTaskKind = "agent"
 	a.ShowNewTaskModal = false
+	a.ExplorerPinnedWorkspace = false
+	a.ShowTurnStatusCard = false
+	a.ChangesSeenFileCount = 0
+	a.ReviewFileIdx = 0
 	if projectName != "" && a.CollapsedProjectGroups != nil {
 		delete(a.CollapsedProjectGroups, projectName)
 	}
@@ -2778,6 +2782,9 @@ func (a *AppUI) selectACPAgentForNewTask(agentID, wsPath string) {
 	a.Mode = ModeAgent
 	a.AgentViewMode = AgentViewChat
 	a.ShowNewTaskModal = false
+	a.ShowTurnStatusCard = false
+	a.ChangesSeenFileCount = 0
+	a.ReviewFileIdx = 0
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}
@@ -2797,6 +2804,9 @@ func (a *AppUI) handleNewTask() {
 	a.Mode = ModeAgent
 	a.AgentViewMode = AgentViewChat
 	a.ShowNewTaskModal = false
+	a.ShowTurnStatusCard = false
+	a.ChangesSeenFileCount = 0
+	a.ReviewFileIdx = 0
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}
@@ -3389,6 +3399,10 @@ func (a *AppUI) selectAgentSession(s *agent.AgentSession) {
 	}
 	a.EditorPaneOpen = false
 	a.ActiveRemoteMainTabID = ""
+	a.ShowTurnStatusCard = false
+	a.ChangesSeenFileCount = 0
+	a.ReviewFileIdx = 0
+	a.ChangesCardCollapsed = nil
 	targetWs := s.WorkspacePath
 	if !strings.HasPrefix(targetWs, "ssh://") {
 		targetWs = agentsession.NormalizeWorkspacePath(targetWs)
@@ -3920,6 +3934,9 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 		}
 	} else {
 		a.AgentWorkspacePath = rawDir
+		if a.Engine != nil {
+			a.Engine.WorkspaceRoot = rawDir
+		}
 		if a.Agent != nil {
 			if !keepActiveSession {
 				if sess := a.Agent.ActiveSession(); sess != nil && agentsession.NormalizeWorkspacePath(sess.WorkspacePath) != rawDir {
@@ -3990,6 +4007,18 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 	a.ShowThreadFind = false
 	a.ThreadFindQuery = ""
 	a.ThreadFindMatches = nil
+	a.ShowTurnStatusCard = false
+	a.ChangesSeenFileCount = 0
+	a.ChangesCardCollapsed = nil
+	a.ReviewFileIdx = 0
+	a.LauncherWorktrees = nil
+	a.ChatDiffCache.mu.Lock()
+	a.ChatDiffCache.root = rawDir
+	a.ChatDiffCache.additions = 0
+	a.ChatDiffCache.deletions = 0
+	a.ChatDiffCache.files = 0
+	a.ChatDiffCache.lastRefresh = time.Time{}
+	a.ChatDiffCache.mu.Unlock()
 
 	// Re-point the living-memory brain at the new workspace (per-project
 	// facts/digests/notes). SSH and empty workspaces have no local brain.
@@ -4063,6 +4092,8 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 				a.Window.Invalidate()
 			}
 		})
+	} else if rawDir == "" && a.Engine != nil {
+		a.Engine.StopWatcher()
 	}
 	if !hadEditorSnapshot && a.isEditorActive() && a.Editor != nil && len(a.Editor.OpenTabPaths) == 0 {
 		if first, ok := a.Workspace.FirstFile(); ok {

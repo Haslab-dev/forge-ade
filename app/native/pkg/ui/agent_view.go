@@ -3048,6 +3048,10 @@ func (a *AppUI) switchToACPHarness(harnessID string) {
 	if a.ACPMgr != nil {
 		as.ActiveModel = as.ResolveModelForAgent(harnessID, as.ActiveModel)
 		a.SelectedAgentModel = as.ActiveModel
+		if sess := as.ActiveSession(); sess != nil {
+			sess.Model = as.ActiveModel
+			as.SaveSessionToDisk(sess)
+		}
 	}
 	a.invalidateUI()
 }
@@ -3872,7 +3876,11 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			// Unified Harness + Model + Effort Pill (Left-click: Model & Harness Palette; Right-click: Quick Switch / Handoff)
 			_, agentLabel, agentIcon := a.activeAgentLabelAndIcon()
 			armed := a.currentArmedSwitch()
-			disp := shortModelLabel(as.ActiveModel)
+			shownModel := as.ActiveModel
+			if sess := as.ActiveSession(); sess != nil && sess.Model != "" && armed == nil {
+				shownModel = sess.Model
+			}
+			disp := shortModelLabel(shownModel)
 			if isSlim {
 				if runes := []rune(disp); len(runes) > 16 {
 					disp = string(runes[:15]) + "…"
@@ -3880,7 +3888,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			}
 			modelBtn := ui.Row(c.Key("composer-model")).Height(26).MaxWidth(260).Radius(6).Padding(0, 8).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1)
-			modelBtn.Tooltip(fmt.Sprintf("%s · %s (Click: Models & Harnesses · Right-click: Switch/Handoff)", agentLabel, as.ActiveModel))
+			modelBtn.Tooltip(fmt.Sprintf("%s · %s (Click: Models & Harnesses · Right-click: Switch/Handoff)", agentLabel, shownModel))
 			if armed != nil {
 				modelBtn.Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.45))
 			}
@@ -3891,7 +3899,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				} else {
 					ui.Text(c, disp).FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine().MinWidth(0)
 				}
-				if !isSlim && armed == nil && as.ReasoningEffort != agent.EffortOff && !modelEncodesEffort(as.ActiveAgentID, as.ActiveModel) {
+				if !isSlim && armed == nil && as.ReasoningEffort != agent.EffortOff && !modelEncodesEffort(as.ActiveAgentID, shownModel) {
 					ui.Text(c, as.ReasoningEffortLabel()).FontSize(11).FontWeight(400).TextColor(tc.TextMuted).Shrink(0)
 				}
 				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.IconMuted).Shrink(0)

@@ -2371,18 +2371,12 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 						}
 					}
 
-					const maxRailProjects = 8
 					var visibleGroups []*sidebarProjectGroup
-					var overflowCount int
 					for _, g := range groups {
 						if g == nil || (g.ProjectName == "General" && len(g.Sessions) == 0 && len(g.CLISessions) == 0) {
 							continue
 						}
-						if len(visibleGroups) < maxRailProjects {
-							visibleGroups = append(visibleGroups, g)
-						} else {
-							overflowCount++
-						}
+						visibleGroups = append(visibleGroups, g)
 					}
 
 					for _, g := range visibleGroups {
@@ -2417,6 +2411,8 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 						}
 						if runningCount > 0 {
 							tip += fmt.Sprintf(" · %d running", runningCount)
+						} else if total := len(group.Sessions) + len(group.CLISessions); total > 0 {
+							tip += fmt.Sprintf(" · %d sessions", total)
 						}
 						tile := ui.Box(c.Key("rail-proj-"+group.ProjectName)).Size(34, 34).Radius(8).
 							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
@@ -2451,27 +2447,22 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 								a.switchWorkspace(group.FolderPath)
 							}
 						}
-					}
-
-					if overflowCount > 0 {
-						moreBtn := ui.Box(c.Key("rail-proj-more")).Size(34, 28).Radius(8).
-							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-							Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
-							Tooltip(fmt.Sprintf("%d more projects — Open Project Switcher", overflowCount))
-						moreBtn.Children(func() {
-							ui.Text(c, fmt.Sprintf("+%d", overflowCount)).FontSize(10).FontWeight(700).TextColor(tc.TextMuted)
+						tile.ContextMenu(func(m *ui.Menu) {
+							if m.Item("New Task in " + group.ProjectName).Chosen() {
+								a.NewAgentTaskInProject(group.ProjectName, group.FolderPath)
+							}
+							if m.Item("Switch Project…").Shortcut(ui.Cmd|ui.Alt, ui.KeyO).Chosen() {
+								a.OpenProjectSwitcherModal()
+							}
 						})
-						if moreBtn.Hovered() {
-							moreBtn.Background(tc.SidebarRowHover)
-						}
-						if moreBtn.Clicked() {
-							a.OpenProjectSwitcherModal()
-						}
 					}
 				})
 			})
 
 			ui.Box(c).Width(24).Height(1).Background(tc.SidebarBorder.Alpha(0.7))
+			if IconButton(c, tc, icons.TablerFolderTree, 15).Tooltip("All Projects (⌘⌥O)").Clicked() {
+				a.OpenProjectSwitcherModal()
+			}
 			if IconButton(c, tc, icons.TablerPlus, 16).Tooltip("New Task (⌘N)").Clicked() {
 				a.handleNewTask()
 			}

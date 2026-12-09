@@ -506,6 +506,20 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 		})
 	})
 
+	settingsCard(c, tc, func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, "Workspace Snapshots").FontSize(13).FontWeight(600)
+				ui.Text(c, "Create automatic pre-turn checkpoints under .forge/snapshots/ (off by default to save disk space).").FontSize(11.5).TextColor(tc.TextMuted)
+			})
+			prevSnaps := sm.EnableSnapshots
+			ui.Switch(c, &sm.EnableSnapshots)
+			if sm.EnableSnapshots != prevSnaps && a.Agent != nil {
+				a.Agent.SetSnapshotsEnabled(sm.EnableSnapshots)
+			}
+		})
+	})
+
 	// CR-SEC-01: Per-project Full-Access Safety Whitelist
 	wsDir := ""
 	if a.Workspace != nil {

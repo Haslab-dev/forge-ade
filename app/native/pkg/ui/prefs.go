@@ -30,6 +30,7 @@ type uiPrefs struct {
 	ShowLeftSidebar      bool                         `json:"show_left_sidebar"`
 	ShowRightDrawer      bool                         `json:"show_right_drawer"`
 	ShowBottomTerminal   bool                         `json:"show_bottom_terminal"`
+	EnableSnapshots      bool                         `json:"enable_snapshots,omitempty"`
 	LeftSidebarWidth     float32                      `json:"left_sidebar_width"`
 	RightDrawerWidth     float32                      `json:"right_drawer_width"`
 	BottomTerminalHeight float32                      `json:"bottom_terminal_height"`
@@ -173,6 +174,12 @@ func (a *AppUI) loadUIPrefs() {
 	if len(p.CustomProjects) > 0 {
 		a.CustomProjects = p.CustomProjects
 	}
+	if a.Settings != nil {
+		a.Settings.EnableSnapshots = p.EnableSnapshots
+	}
+	if a.Agent != nil {
+		a.Agent.SetSnapshotsEnabled(p.EnableSnapshots)
+	}
 	if p.RightDrawerTab != nil {
 		a.RightDrawerTab = *p.RightDrawerTab
 	}
@@ -280,6 +287,10 @@ func (a *AppUI) SaveUIPrefs() {
 		sz, r, b := a.Pet.DisplaySize, a.Pet.OffsetRight, a.Pet.OffsetBottom
 		petSize, petRight, petBottom = &sz, &r, &b
 	}
+	enableSnapshots := false
+	if a.Settings != nil {
+		enableSnapshots = a.Settings.EnableSnapshots
+	}
 	p := uiPrefs{
 		Appearance:           a.ThemeMgr.Appearance,
 		PaletteID:            a.ThemeMgr.PaletteID,
@@ -295,6 +306,7 @@ func (a *AppUI) SaveUIPrefs() {
 		ShowLeftSidebar:      a.ShowLeftSidebar,
 		ShowRightDrawer:      a.ShowRightDrawer,
 		ShowBottomTerminal:   a.ShowBottomTerminal,
+		EnableSnapshots:      enableSnapshots,
 		LeftSidebarWidth:     a.LeftSidebarWidth,
 		RightDrawerWidth:     a.RightDrawerWidth,
 		BottomTerminalHeight: a.BottomTerminalHeight,

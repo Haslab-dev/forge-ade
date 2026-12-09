@@ -105,30 +105,23 @@ func (a *AppUI) applyArmedAgentSwitchIfAny() {
 	}
 	targetID := armed.AgentID
 	targetName := armed.AgentName
-	targetModel := armed.Model
+	targetType := armed.AgentType
+	targetModel := strings.TrimSpace(armed.Model)
 	if sess := a.Agent.ActiveSession(); sess != nil {
-		prev := sess.AgentID
-		if prev == "" {
-			prev = "ForgeADE"
+		a.Agent.SwitchSessionAgent(sess.ID, targetID, targetName, targetType, targetModel)
+		a.SelectedHarnessID = sess.AgentID
+		a.SelectedAgentID = sess.AgentID
+		if sess.Model != "" {
+			a.SelectedAgentModel = sess.Model
 		}
-		a.Agent.Lock()
-		sess.Messages = append(sess.Messages, &agent.ChatMessage{
-			ID:    len(sess.Messages) + 1000,
-			Role:  "system",
-			Title: fmt.Sprintf("Switched from %s → %s", prev, targetName),
-			Model: targetID,
-			Done:  true,
-		})
-		sess.AgentID = targetID
-		if strings.TrimSpace(targetModel) != "" {
-			sess.Model = strings.TrimSpace(targetModel)
+	} else {
+		a.Agent.SelectACPAgent(targetID)
+		if targetModel != "" {
+			a.Agent.ActiveModel = targetModel
+			a.SelectedAgentModel = targetModel
 		}
-		a.Agent.Unlock()
-		a.Agent.SaveSessionToDisk(sess)
-	}
-	a.Agent.SelectACPAgent(targetID)
-	if strings.TrimSpace(targetModel) != "" {
-		a.Agent.ActiveModel = strings.TrimSpace(targetModel)
+		a.SelectedHarnessID = targetID
+		a.SelectedAgentID = targetID
 	}
 	a.clearArmedAgentSwitch()
 }

@@ -165,16 +165,18 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 					}
 				}
 
-				// Execution host badge (Local vs SSH remote)
+				// Execution host badge (Local vs active SSH remote — persistent even when viewing a local project)
 				hostLabel := "Local"
 				hostIcon := icons.TablerCpu
 				sshRoot := ""
+				activeSSH := false
 				if a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
 					sshRoot = a.Workspace.RootDir
 				} else if expWs := a.activeExplorerWorkspace(); expWs != nil && strings.HasPrefix(expWs.RootDir, "ssh://") {
 					sshRoot = expWs.RootDir
 				}
 				if sshRoot != "" {
+					activeSSH = true
 					connID, _, displayHost, _ := parseSSHWorkspaceURI(sshRoot)
 					if resolved := a.resolveSSHDisplayHost(connID); resolved != "" {
 						hostLabel = resolved
@@ -182,6 +184,23 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 						hostLabel = displayHost
 					}
 					hostIcon = icons.TablerServer
+				} else if a.Engine != nil {
+					for _, conn := range a.Engine.ListSSHConnections() {
+						if conn.Connected {
+							activeSSH = true
+							if resolved := a.resolveSSHDisplayHost(conn.ID); resolved != "" {
+								hostLabel = resolved
+							} else if conn.Label != "" {
+								hostLabel = conn.Label
+							} else if conn.Host != "" {
+								hostLabel = conn.Host
+							} else {
+								hostLabel = "SSH"
+							}
+							hostIcon = icons.TablerServer
+							break
+						}
+					}
 				}
 				hBtn := ui.Row(c.Key("bot-host")).Height(18).Radius(5).Padding(0, 6).Gap(4).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
@@ -196,7 +215,7 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 				if hBtn.Clicked() {
 					a.OpenProjectSwitcherModal()
 				}
-				if sshRoot != "" {
+				if activeSSH {
 					discBtn := ui.Row(c.Key("bot-ssh-disconnect")).Height(18).Radius(5).Padding(0, 6).Gap(3).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).
 						Background(tc.Error.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.3))

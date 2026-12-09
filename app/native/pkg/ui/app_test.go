@@ -1497,3 +1497,53 @@ func TestApplyModelSelectionSwitchesInternalAndACP(t *testing.T) {
 		t.Fatalf("expected session switched to internal provider, got agent=%q type=%q model=%q prov=%q", sess.AgentID, sess.AgentType, sess.Model, sess.Provider)
 	}
 }
+
+func TestGeneralWorkspaceSwitchClearsProjectGitAndDiffState(t *testing.T) {
+	projDir := t.TempDir()
+	eng := engine.NewEngine("")
+	app := NewAppUI(eng, "")
+	defer app.Close()
+
+	// Switch from General ("") to a project
+	app.NewAgentTaskInProject("proj", projDir)
+	if app.Workspace == nil || app.Workspace.RootDir != projDir {
+		t.Fatalf("expected Workspace.RootDir=%q, got %v", projDir, app.Workspace)
+	}
+	if eng.WorkspaceRoot != projDir {
+		t.Fatalf("expected Engine.WorkspaceRoot=%q, got %q", projDir, eng.WorkspaceRoot)
+	}
+
+	// Simulate dirty diff/review/explorer-pin state in that project
+	app.SelectedDiffPath = "main.go"
+	app.ChangesSeenFileCount = 3
+	app.ReviewFileIdx = 2
+	app.ExplorerPinnedWorkspace = true
+	app.ChatDiffCache.mu.Lock()
+	app.ChatDiffCache.root = projDir
+	app.ChatDiffCache.files = 3
+	app.ChatDiffCache.additions = 10
+	app.ChatDiffCache.mu.Unlock()
+
+	// Switch back to General workspace via NewAgentTaskInProject("General", "")
+	app.NewAgentTaskInProject("General", "")
+	if app.Workspace == nil || app.Workspace.RootDir != "" {
+		t.Fatalf("expected General Workspace.RootDir=\"\", got %v", app.Workspace)
+	}
+	if eng.WorkspaceRoot != "" {
+		t.Fatalf("expected Engine.WorkspaceRoot=\"\" on General, got %q", eng.WorkspaceRoot)
+	}
+	if got := app.activeWorkspaceRoot(); got != "" {
+		t.Fatalf("expected activeWorkspaceRoot()=\"\" on General, got %q", got)
+	}
+	if app.SelectedDiffPath != "" || app.ChangesSeenFileCount != 0 || app.ReviewFileIdx != 0 || app.ExplorerPinnedWorkspace {
+		t.Fatalf("expected diff/changes/pin state cleared on General switch, got diff=%q seen=%d rev=%d pin=%v",
+			app.SelectedDiffPath, app.ChangesSeenFileCount, app.ReviewFileIdx, app.ExplorerPinnedWorkspace)
+	}
+	app.ChatDiffCache.mu.Lock()
+	cachedFiles := app.ChatDiffCache.files
+	cachedAdd := app.ChatDiffCache.additions
+	app.ChatDiffCache.mu.Unlock()
+	if cachedFiles != 0 || cachedAdd != 0 {
+		t.Fatalf("expected ChatDiffCache cleared, got files=%d add=%d", cachedFiles, cachedAdd)
+	}
+}
