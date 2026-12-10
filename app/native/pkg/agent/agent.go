@@ -698,6 +698,7 @@ type AgentState struct {
 	NextID             int
 	IsStreaming        bool
 	TaskManager        *TaskManager
+	schedules          map[string]map[string]*SessionSchedule
 	Theme              *theme.ThemeManager
 	ACPMgr             *ACPManager
 	Messages           []*ChatMessage // alias for active session messages

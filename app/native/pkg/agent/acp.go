@@ -93,23 +93,24 @@ type UsageInfo struct {
 
 // ACPManager integrates ForgeADE's internal ACP JSON-RPC manager with the native UI.
 type ACPManager struct {
-	mu             sync.RWMutex
-	manager        *acp.Manager
-	bus            *events.Bus
-	Agents         []ACPAgentDefinition
-	ActiveReq      *PermissionRequest
-	activeReqs     map[string]*PermissionRequest
-	OnTokenChunk   func(sessionID, text string)
-	OnThoughtChunk func(sessionID, text string)
-	OnToolEvent    func(ToolEvent)
-	OnTurnStart    func(sessionID, prompt string)
-	OnTurnDone     func(sessionID string, info TurnEndInfo)
-	OnAsk          func(*PermissionRequest)
-	OnQuestions    func(sessionID string, questions []AgentQuestion)
-	OnUsage        func(sessionID string, usage UsageInfo)
-	OnCommands     func(sessionID string, commands []string)
-	OnNeedRedraw   func()
-	eventQueue     chan func()
+	mu               sync.RWMutex
+	manager          *acp.Manager
+	bus              *events.Bus
+	Agents           []ACPAgentDefinition
+	ActiveReq        *PermissionRequest
+	activeReqs       map[string]*PermissionRequest
+	OnTokenChunk     func(sessionID, text string)
+	OnThoughtChunk   func(sessionID, text string)
+	OnToolEvent      func(ToolEvent)
+	OnTurnStart      func(sessionID, prompt string)
+	OnTurnDone       func(sessionID string, info TurnEndInfo)
+	OnAsk            func(*PermissionRequest)
+	OnQuestions      func(sessionID string, questions []AgentQuestion)
+	OnUsage          func(sessionID string, usage UsageInfo)
+	OnCommands       func(sessionID string, commands []string)
+	OnScheduleUpdate func(ScheduleUpdateEvent)
+	OnNeedRedraw     func()
+	eventQueue       chan func()
 
 	// Backpressure bookkeeping. eventQueue is bounded; postEvent NEVER blocks
 	// on it: the publishers run on the agent streaming callbacks (which hold
@@ -1249,6 +1250,41 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 		provStr := str(e.Data, "provider")
 		mgr.postEvent(func() {
 			mgr.deliverUsageWithStep(sessionID, u, stepU, modelStr, provStr, num, stringify)
+		})
+	})
+
+	// Schedule & job timer updates: {id, session_id, status, prompt, task_id,
+	// duration_seconds, cron_expression, next_run, early, active, error}
+	mgr.bus.Subscribe(events.AgentScheduleUpdate, func(e events.Event) {
+		if e.Data == nil {
+			return
+		}
+		sessionID := sessionKey(e.Data)
+		id := str(e.Data, "id", "schedule_id", "scheduleId")
+		if id == "" {
+			return
+		}
+		ev := ScheduleUpdateEvent{
+			ID:              id,
+			SessionID:       sessionID,
+			Status:          str(e.Data, "status"),
+			Prompt:          str(e.Data, "prompt"),
+			TaskID:          str(e.Data, "task_id", "taskId"),
+			CronExpr:        str(e.Data, "cron_expression", "cronExpr"),
+			DurationSeconds: num(e.Data, "duration_seconds", "durationSeconds"),
+			Early:           boolOf(e.Data["early"]),
+			Active:          boolOf(e.Data["active"]),
+			Error:           str(e.Data, "error"),
+		}
+		if nr := str(e.Data, "next_run", "nextRun"); nr != "" {
+			if t, err := time.Parse(time.RFC3339, nr); err == nil {
+				ev.NextRun = t
+			}
+		}
+		mgr.postEvent(func() {
+			if mgr.OnScheduleUpdate != nil {
+				mgr.OnScheduleUpdate(ev)
+			}
 		})
 	})
 }

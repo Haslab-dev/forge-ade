@@ -1323,6 +1323,11 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	appUI.ACPMgr.OnCommands = func(sessionID string, commands []string) {
 		appUI.Agent.HandleCommands(appUI.Agent.MapInternalSession(sessionID), commands)
 	}
+	appUI.ACPMgr.OnScheduleUpdate = func(ev agent.ScheduleUpdateEvent) {
+		ev.SessionID = appUI.Agent.MapInternalSession(ev.SessionID)
+		appUI.Agent.HandleScheduleUpdate(ev)
+		appUI.invalidateStreamingUI()
+	}
 
 	appUI.ACPMgr.OnTurnDone = func(sessionID string, info agent.TurnEndInfo) {
 		// Finalizes the message, maps the status, records turn changes, and
@@ -1599,6 +1604,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 						}
 					}()
 					if (appUI.Agent.HasRunningSession() || appUI.ShowBgShellPopover ||
+						appUI.Agent.HasActiveSchedule() ||
 						(appUI.Mode == ModeStudio && appUI.StudioTimelinePlaying)) && appUI.Window != nil {
 						appUI.Window.Invalidate()
 						markActive()
@@ -2730,7 +2736,9 @@ func (a *AppUI) NewAgentTaskInProject(projectName, folderPath string) {
 	a.ChangesSeenFileCount = 0
 	a.ReviewFileIdx = 0
 	if projectName != "" && a.CollapsedProjectGroups != nil {
-		delete(a.CollapsedProjectGroups, projectName)
+		// Opening this session expands its project group (default-collapsed
+		// policy: an absent entry means collapsed, so set false explicitly).
+		a.CollapsedProjectGroups[projectName] = false
 	}
 
 	if a.Workspace == nil || targetWs != curWs {

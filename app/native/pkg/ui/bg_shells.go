@@ -9,6 +9,7 @@ import (
 
 	"github.com/Haslab-dev/RakitKode/tools"
 	"github.com/egoist/mygo/ui"
+	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/core/terminal"
@@ -229,6 +230,17 @@ func (a *AppUI) renderBgShellPopover(c *ui.Context, tc theme.ThemeColors, sessio
 			})
 
 			// Shell list + mini shell previews
+			schedByTask := make(map[string]agent.SessionSchedule)
+			if a.Agent != nil {
+				for _, s := range a.Agent.VisibleSchedules(sessionID, time.Now()) {
+					if s.TaskID != "" {
+						if _, exists := schedByTask[s.TaskID]; !exists {
+							schedByTask[s.TaskID] = s
+						}
+					}
+				}
+			}
+			now := time.Now()
 			ui.Scroll(c).MaxHeight(460).Children(func() {
 				ui.Column(c).Padding(12, 14).Gap(10).Children(func() {
 					for _, entry := range shells {
@@ -238,11 +250,19 @@ func (a *AppUI) renderBgShellPopover(c *ui.Context, tc theme.ThemeColors, sessio
 							Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
 							Padding(10, 12).Gap(8)
 						item.Children(func() {
-							// Session name + elapsed + x kill button
+							// Session name + timer badge + elapsed + x kill button
 							top := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth()
 							top.Children(func() {
 								ui.Box(c).Size(7, 7).Radius(4).Background(tc.Success)
 								ui.Text(c, sh.Name).FontSize(12).Font("monospace").FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+								if sched, ok := schedByTask[sh.ID]; ok {
+									badgeText, badgeColor, badgeIcon := scheduleStatusBadge(sched, tc, now)
+									ui.Row(c).Height(20).Padding(0, 6).Gap(4).Radius(999).AlignItems(ui.Center).
+										Background(badgeColor.Alpha(0.14)).BorderWidth(1).BorderColor(badgeColor.Alpha(0.35)).Children(func() {
+										ui.Icon(c, badgeIcon).Width(10).Height(10).TextColor(badgeColor)
+										ui.Text(c, badgeText).FontSize(10).FontWeight(600).TextColor(badgeColor)
+									})
+								}
 								if !sh.StartedAt.IsZero() {
 									ui.Text(c, formatElapsedNice(elapsed)).FontSize(10).TextColor(tc.TextMuted)
 								}

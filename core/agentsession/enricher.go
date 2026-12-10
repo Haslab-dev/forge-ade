@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hasdev/forge-ade/core/agentclirc"
+	"github.com/hasdev/forge-ade/core/safe"
 	"gopkg.in/yaml.v3"
 )
 
@@ -31,18 +32,21 @@ func EnrichAllAgentRuntimeConfigs(configs []agentclirc.RuntimeConfig) []agentcli
 			wg.Add(1)
 			go func(cfg *agentclirc.RuntimeConfig) {
 				defer wg.Done()
+				defer safe.Recover("enrich opencode")
 				enrichOpencode(cfg, home)
 			}(c)
 		case "pi":
 			wg.Add(1)
 			go func(cfg *agentclirc.RuntimeConfig) {
 				defer wg.Done()
+				defer safe.Recover("enrich pi")
 				enrichPi(cfg, home)
 			}(c)
 		case "ohmypi", "omp":
 			wg.Add(1)
 			go func(cfg *agentclirc.RuntimeConfig) {
 				defer wg.Done()
+				defer safe.Recover("enrich omp")
 				enrichOmp(cfg, home)
 			}(c)
 		case "commandcode", "cmd":
@@ -55,6 +59,7 @@ func EnrichAllAgentRuntimeConfigs(configs []agentclirc.RuntimeConfig) []agentcli
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer safe.Recover("enrich commandcode")
 			cmdCfg = CommandCodeRuntimeConfig()
 		}()
 	}

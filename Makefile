@@ -76,6 +76,10 @@ cli: ## Build all CLI binaries (forge-agent, forge-mcp, shelltest, GOWORK=off)
 test: ## Run all Go tests
 	$(GO) test ./...
 
+.PHONY: test-race
+test-race: ## Run all Go tests with the race detector
+	$(GO) test -race -count=1 ./app/native/... ./core/...
+
 .PHONY: cover
 cover: ## Run Go tests with coverage report
 	$(GO) test -coverprofile=coverage.out ./...

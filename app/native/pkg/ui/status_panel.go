@@ -17,10 +17,12 @@ import (
 
 const statusPopoverWidth float32 = 340
 
-// statusData snapshots tasks and running subagents for the above-input pills.
+// statusData snapshots tasks, running subagents, and schedule timers for the
+// above-input pills.
 type statusData struct {
 	tasks       []agent.TaskItem
 	runningSubs []*agentSubRow
+	schedules   []agent.SessionSchedule
 }
 
 // agentSubRow is a display row for one running subagent.
@@ -32,7 +34,7 @@ type agentSubRow struct {
 }
 
 func (st *statusData) isEmpty() bool {
-	return len(st.tasks) == 0 && len(st.runningSubs) == 0
+	return len(st.tasks) == 0 && len(st.runningSubs) == 0 && len(st.schedules) == 0
 }
 
 // collectStatusData gathers the active session's task checklist and running subagents
@@ -40,6 +42,9 @@ func (st *statusData) isEmpty() bool {
 func (a *AppUI) collectStatusData(sessionID string) statusData {
 	var st statusData
 	st.tasks = a.agentProgressTasks()
+	if a.Agent != nil {
+		st.schedules = a.Agent.VisibleSchedules(sessionID, time.Now())
+	}
 	seen := make(map[string]bool)
 	for _, s := range a.activeSubagents(sessionID) {
 		if s == nil || seen[s.ID] {
@@ -97,6 +102,9 @@ func (a *AppUI) renderComposerStatusPills(c *ui.Context, tc theme.ThemeColors, s
 	if a.ActiveStatusPill == "agents" && len(st.runningSubs) == 0 {
 		a.ActiveStatusPill = ""
 	}
+	if a.ActiveStatusPill == "schedules" && len(st.schedules) == 0 {
+		a.ActiveStatusPill = ""
+	}
 
 	leftPad, rightPad := a.composerHorizontalInsets(c, sess)
 	wrap := ui.Box(c.Key("composer-status-pills-wrap")).
@@ -112,6 +120,10 @@ func (a *AppUI) renderComposerStatusPills(c *ui.Context, tc theme.ThemeColors, s
 			ui.Row(c.Key("status-popover-anchor")).Absolute().Bottom(38).Left(0).Right(0).Justify(ui.Center).Children(func() {
 				a.renderAgentsPillPopover(c, tc, sessionID, st.runningSubs)
 			})
+		} else if a.ActiveStatusPill == "schedules" && len(st.schedules) > 0 {
+			ui.Row(c.Key("status-popover-anchor")).Absolute().Bottom(38).Left(0).Right(0).Justify(ui.Center).Children(func() {
+				a.renderSchedulePillPopover(c, tc, sessionID, st.schedules)
+			})
 		}
 
 		// Centered horizontal pill row.
@@ -121,6 +133,9 @@ func (a *AppUI) renderComposerStatusPills(c *ui.Context, tc theme.ThemeColors, s
 			}
 			if len(st.runningSubs) > 0 {
 				a.renderAgentsPill(c, tc, st.runningSubs)
+			}
+			if len(st.schedules) > 0 {
+				a.renderSchedulePill(c, tc, st.schedules)
 			}
 		})
 	})
@@ -344,4 +359,187 @@ func countDoneTasks(tasks []agent.TaskItem) int {
 		}
 	}
 	return done
+}
+
+// scheduleStatusBadge returns the display label, semantic color, and icon for
+// an active or recently completed schedule timer.
+func scheduleStatusBadge(s agent.SessionSchedule, tc theme.ThemeColors, now time.Time) (string, ui.Color, *ui.SVG) {
+	if s.Active {
+		if !s.NextRun.IsZero() {
+			rem := s.NextRun.Sub(now)
+			if rem < 0 {
+				rem = 0
+			}
+			return agent.FormatScheduleRemaining(rem), tc.Accent, icons.TablerClock
+		}
+		return "scheduled", tc.Accent, icons.TablerClock
+	}
+	switch s.Status {
+	case "fired":
+		if s.Early {
+			return "early done", tc.Success, icons.TablerCheck
+		}
+		return "timer fired", tc.Warning, icons.TablerClock
+	case "cancelled":
+		return "cancelled", tc.TextMuted, icons.TablerX
+	case "error":
+		return "error", tc.Error, icons.TablerAlertTriangle
+	default:
+		return s.Status, tc.TextMuted, icons.TablerClock
+	}
+}
+
+// formatScheduleSummary renders a compact popover header count, e.g. "1 active · 2 done".
+func formatScheduleSummary(active, done int) string {
+	parts := make([]string, 0, 2)
+	if active > 0 {
+		parts = append(parts, fmt.Sprintf("%d active", active))
+	}
+	if done > 0 {
+		parts = append(parts, fmt.Sprintf("%d done", done))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (a *AppUI) renderSchedulePill(c *ui.Context, tc theme.ThemeColors, schedules []agent.SessionSchedule) {
+	now := time.Now()
+	primary := schedules[0]
+	label, tint, ic := scheduleStatusBadge(primary, tc, now)
+	isOpen := a.ActiveStatusPill == "schedules"
+
+	bg := tc.SurfaceOverlay
+	border := tc.Border
+	if !primary.Active && primary.Status == "fired" && primary.Early {
+		border = tc.Success.Alpha(0.45)
+	}
+	if isOpen {
+		bg = tc.SurfaceRaised
+		border = tc.Accent.Alpha(0.55)
+	}
+
+	pill := ui.Row(c.Key("status-pill-schedules")).Height(28).Radius(999).
+		Padding(0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		Background(bg).BorderWidth(1).BorderColor(border).
+		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.16))
+	pill.Children(func() {
+		ui.Icon(c, ic).Width(13).Height(13).TextColor(tint)
+		if primary.Active {
+			ui.Text(c, "Timer").FontSize(12).FontWeight(500).TextColor(tc.Text)
+			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(tint)
+		} else {
+			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(tint)
+		}
+		if len(schedules) > 1 {
+			ui.Text(c, fmt.Sprintf("(%d)", len(schedules))).FontSize(11).TextColor(tc.TextMuted)
+		}
+	})
+	if pill.Hovered() && !isOpen {
+		pill.Background(tc.SurfaceRaised)
+	}
+	if pill.Clicked() {
+		if isOpen {
+			a.ActiveStatusPill = ""
+		} else {
+			a.ActiveStatusPill = "schedules"
+		}
+		a.invalidateUI()
+	}
+}
+
+func (a *AppUI) renderSchedulePillPopover(c *ui.Context, tc theme.ThemeColors, sessionID string, schedules []agent.SessionSchedule) {
+	now := time.Now()
+	var activeCount, doneCount int
+	if a.Agent != nil {
+		act, early, fired, errC := a.Agent.ScheduleSummaryCounts(sessionID)
+		activeCount = act
+		doneCount = early + fired + errC
+	}
+	card := ui.Column(c.Key("status-popover-schedules")).
+		Width(statusPopoverWidth).MaxHeight(380).Radius(14).
+		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+		Shadow(0, 16, 44, -12, ui.RGBA(0, 0, 0, 0.52)).Clip()
+	card.Children(func() {
+		header := ui.Row(c).Height(40).Padding(0, 14).Gap(8).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5))
+		header.Children(func() {
+			ui.Icon(c, icons.TablerClock).Width(14).Height(14).TextColor(tc.Accent)
+			ui.Text(c, "Job Timers & Schedules").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+			ui.Text(c, formatScheduleSummary(activeCount, doneCount)).FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
+			ui.Box(c).Grow(1)
+			if doneCount > 0 {
+				clearBtn := ui.Row(c.Key("sched-pop-clear-done")).Height(22).Radius(6).Padding(0, 8).Gap(4).
+					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+				clearBtn.Children(func() {
+					ui.Icon(c, icons.TablerEraser).Width(12).Height(12).TextColor(tc.TextMuted)
+					ui.Text(c, "Clear Done").FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
+				})
+				if clearBtn.Hovered() {
+					clearBtn.Background(tc.Text.Alpha(0.06))
+				}
+				if clearBtn.Clicked() {
+					removed := 0
+					if a.Agent != nil {
+						removed = a.Agent.ClearCompletedSchedules(sessionID)
+					}
+					if removed > 0 {
+						a.queueToast(ui.Toast{Title: "Timers Cleared", Description: fmt.Sprintf("%d completed timer(s) removed", removed), Type: "info"})
+					}
+					a.invalidateUI()
+				}
+			}
+			closeBtn := ui.Row(c.Key("sched-pop-close")).Size(22, 22).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+			closeBtn.Children(func() {
+				ui.Icon(c, icons.TablerX).Width(12).Height(12).TextColor(tc.TextMuted)
+			})
+			if closeBtn.Clicked() {
+				a.ActiveStatusPill = ""
+				a.invalidateUI()
+			}
+		})
+
+		ui.Scroll(c).MaxHeight(320).Children(func() {
+			ui.Column(c).Padding(10, 12).Gap(8).Children(func() {
+				for _, item := range schedules {
+					s := item
+					badgeText, badgeColor, badgeIcon := scheduleStatusBadge(s, tc, now)
+					row := ui.Column(c.Key("sched-pop-"+s.ID)).Radius(10).Padding(8, 10).Gap(5).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55))
+					row.Children(func() {
+						top := ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth()
+						top.Children(func() {
+							ui.Icon(c, badgeIcon).Width(13).Height(13).TextColor(badgeColor)
+							ui.Text(c, badgeText).FontSize(11.5).FontWeight(600).TextColor(badgeColor)
+							if s.TaskID != "" {
+								ui.Text(c, "· "+s.TaskID).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+							}
+							ui.Box(c).Grow(1)
+							if s.Active && a.Engine != nil && a.Engine.AgentMgr != nil {
+								cancelBtn := ui.Row(c.Key("sched-cancel-"+s.ID)).Height(20).Radius(5).Padding(0, 7).
+									AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.SurfaceRaised)
+								cancelBtn.Children(func() {
+									ui.Text(c, "Cancel").FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted)
+								})
+								if cancelBtn.Hovered() {
+									cancelBtn.Background(tc.Error.Alpha(0.15))
+								}
+								if cancelBtn.Clicked() {
+									a.Engine.AgentMgr.CancelSchedule(s.ID)
+									a.invalidateUI()
+								}
+							}
+						})
+						if s.Prompt != "" {
+							ui.Text(c, s.Prompt).FontSize(11.5).TextColor(tc.TextMuted).LineHeight(15)
+						}
+						if !s.Active && s.Status == "fired" && !s.Early && s.TaskID != "" {
+							ui.Text(c, "Waiting for task_output or timer extension…").FontSize(10.5).TextColor(tc.Warning)
+						}
+					})
+				}
+			})
+		})
+	})
 }

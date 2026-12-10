@@ -18,6 +18,8 @@ import (
 	"github.com/Haslab-dev/RakitKode/events"
 	"github.com/creack/pty"
 	"github.com/google/uuid"
+
+	"github.com/hasdev/forge-ade/core/safe"
 )
 
 const (
@@ -645,6 +647,7 @@ func (m *Manager) Stop(id string) error {
 	if pid > 0 {
 		terminateProcess(pid)
 		go func() {
+			defer safe.Recover("agentsession force-kill " + id)
 			time.Sleep(stopGrace)
 			h.mu.Lock()
 			stillKilling := h.killing

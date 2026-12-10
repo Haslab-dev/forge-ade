@@ -718,7 +718,7 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 
 							for _, group := range hb.Groups {
 								totalCount := len(group.Sessions) + len(group.CLISessions)
-								isCollapsed := a.CollapsedProjectGroups[group.ProjectName]
+								isCollapsed := a.projectGroupCollapsed(group)
 
 								// Project Group Header: chevron + folder + name, with the
 								// hover actions (Explore project files / New task / Delete
@@ -2011,9 +2011,42 @@ func (a *AppUI) collapseOtherProjects(activeProject string) {
 	}
 }
 
-// expandAllProjects clears the per-project collapse state.
+// expandAllProjects marks every project group explicitly expanded. With the
+// default-collapsed policy, an absent map entry means collapsed, so expanding
+// must write explicit false entries rather than clearing the map.
 func (a *AppUI) expandAllProjects() {
-	a.CollapsedProjectGroups = make(map[string]bool)
+	if a.CollapsedProjectGroups == nil {
+		a.CollapsedProjectGroups = make(map[string]bool)
+	}
+	for _, name := range a.sidebarProjectNames("") {
+		a.CollapsedProjectGroups[name] = false
+	}
+}
+
+// projectGroupCollapsed reports whether a sidebar project group should render
+// collapsed. Groups default to collapsed so the session list stays short; only
+// the group holding the session(s) currently open in a pane (active or split)
+// is expanded automatically. An explicit user toggle in
+// CollapsedProjectGroups always wins over the default.
+func (a *AppUI) projectGroupCollapsed(group *sidebarProjectGroup) bool {
+	if collapsed, ok := a.CollapsedProjectGroups[group.ProjectName]; ok {
+		return collapsed
+	}
+	if a.Agent != nil {
+		active := a.Agent.ActiveSessionID
+		split := a.AgentSplitSessionID
+		for _, s := range group.Sessions {
+			if s.ID == active || s.ID == split {
+				return false
+			}
+		}
+		for _, cs := range group.CLISessions {
+			if cs.ID == active || cs.ID == split {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // otherProjectsCollapsed reports whether any non-active project group is

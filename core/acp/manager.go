@@ -16,6 +16,8 @@ import (
 
 	"github.com/Haslab-dev/RakitKode/events"
 	"github.com/google/uuid"
+
+	"github.com/hasdev/forge-ade/core/safe"
 )
 
 // defaultForgeMCPServers returns the built-in forge-mcp stdio server entry
@@ -1171,6 +1173,7 @@ func (m *Manager) Prompt(sessionID string, prompt string) error {
 		go func() {
 			// Generous bound so a wedged CLI cannot hold this goroutine (and
 			// the pending request slot) forever; long turns still finish.
+			defer safe.Recover("acp turn/start " + sessionID)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			var res json.RawMessage
@@ -1238,6 +1241,7 @@ func (m *Manager) Prompt(sessionID string, prompt string) error {
 	go func() {
 		// Generous bound so a wedged CLI cannot hold this goroutine (and the
 		// pending request slot) forever; long turns still finish.
+		defer safe.Recover("acp session/prompt " + sessionID)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		var res SessionPromptResult
@@ -2648,6 +2652,7 @@ func (m *Manager) handleRequest(sessionID string, id interface{}, method string,
 	})
 
 	go func() {
+		defer safe.Recover("acp permission decision " + reqID)
 		select {
 		case decision := <-decisionCh:
 			if decision == "deny" {

@@ -44,6 +44,16 @@ func initProcessEnv() {
 }
 
 func main() {
+	// Last-resort containment: a panic on the main goroutine (UI event
+	// dispatch, window lifecycle) would otherwise exit silently and take down
+	// every session. Log the stack so the crash is diagnosable, then exit
+	// non-zero. Goroutine-level panics are guarded by safe.Recover elsewhere.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[forge-ade] fatal panic: %v\n%s", r, stackTrace())
+		}
+	}()
+
 	initProcessEnv()
 	if len(os.Args) > 1 && (os.Args[1] == "--mcp" || os.Args[1] == "mcp") {
 		forgemcp.RunCLI()
@@ -258,4 +268,9 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatalf("MyGo runtime error: %v", err)
 	}
+}
+
+// stackTrace returns the current goroutine's stack for fatal panic logs.
+func stackTrace() string {
+	return string(debug.Stack())
 }

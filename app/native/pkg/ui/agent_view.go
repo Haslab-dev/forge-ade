@@ -1059,6 +1059,8 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 						a.renderModelChangeCard(c, tc, rightInset, listLeftInset, m)
 					} else if m.Role == "handoff" {
 						a.renderAgentSwitchSeparator(c, tc, sessionID, rightInset, listLeftInset, m, m.ID == lastHandoffID)
+					} else if m.Role == "schedule" {
+						a.renderScheduleTimelineRow(c, tc, rightInset, listLeftInset, m)
 					} else if m.Role == "user" {
 						ui.Column(c.Key("urow")).Padding(10, rightInset, 8, listLeftInset).Gap(4).AlignItems(ui.End).Children(func() {
 							a.renderUserMessageBubble(c, tc, sessionID, m, 620)
@@ -4456,6 +4458,52 @@ func (a *AppUI) renderInspectorBody(c *ui.Context, tc theme.ThemeColors, isFloat
 		}
 	})
 
+	// 2b. Job Timers & Schedules section (shown when active or recently fired)
+	if schedules := a.Agent.VisibleSchedules(a.Agent.ActiveSessionID, time.Now()); len(schedules) > 0 {
+		now := time.Now()
+		ui.Box(c).FillWidth().Height(1).Background(tc.Border.Alpha(0.6))
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Job Timers").FontSize(13).FontWeight(600).Grow(1)
+				ui.Text(c, fmt.Sprintf("%d", len(schedules))).FontSize(12).FontWeight(600).TextColor(tc.TextMuted)
+			})
+			for _, item := range schedules {
+				s := item
+				badgeText, badgeColor, badgeIcon := scheduleStatusBadge(s, tc, now)
+				sRow := ui.Column(c.Key("insp-sched-"+s.ID)).Padding(6, 8).Radius(8).Gap(4).
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55))
+				sRow.Children(func() {
+					top := ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth()
+					top.Children(func() {
+						ui.Icon(c, badgeIcon).Width(12).Height(12).TextColor(badgeColor)
+						ui.Text(c, badgeText).FontSize(11).FontWeight(600).TextColor(badgeColor)
+						if s.TaskID != "" {
+							ui.Text(c, "· "+s.TaskID).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+						}
+						ui.Box(c).Grow(1)
+						if s.Active && a.Engine != nil && a.Engine.AgentMgr != nil {
+							cBtn := ui.Row(c.Key("insp-sched-cancel-"+s.ID)).Height(18).Radius(4).Padding(0, 6).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.SurfaceRaised)
+							cBtn.Children(func() {
+								ui.Text(c, "Cancel").FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
+							})
+							if cBtn.Hovered() {
+								cBtn.Background(tc.Error.Alpha(0.14))
+							}
+							if cBtn.Clicked() {
+								a.Engine.AgentMgr.CancelSchedule(s.ID)
+								a.invalidateUI()
+							}
+						}
+					})
+					if s.Prompt != "" {
+						ui.Text(c, s.Prompt).FontSize(11).TextColor(tc.TextMuted).LineHeight(15)
+					}
+				})
+			}
+		})
+	}
+
 	// 3. Terminals section
 	ui.Box(c).FillWidth().Height(1).Background(tc.Border.Alpha(0.6))
 	termCount := a.terminalSessionCount()
@@ -5557,4 +5605,36 @@ func (a *AppUI) attachPathsWithToast(as *agent.AgentState, paths []string) {
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}
+}
+
+func (a *AppUI) renderScheduleTimelineRow(c *ui.Context, tc theme.ThemeColors, rightInset, listLeftInset float32, m *agent.ChatMessage) {
+	if m == nil {
+		return
+	}
+	isEarly := m.Title == "early done"
+	tint := tc.Warning
+	ic := icons.TablerClock
+	if isEarly {
+		tint = tc.Success
+		ic = icons.TablerCheck
+	}
+	ui.Row(c.Key(fmt.Sprintf("sched-tl-%d", m.ID))).Padding(6, rightInset, 6, listLeftInset).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.55))
+		ui.Row(c).Height(22).Padding(0, 10).Gap(6).Radius(999).AlignItems(ui.Center).
+			Background(tint.Alpha(0.12)).BorderWidth(1).BorderColor(tint.Alpha(0.35)).Children(func() {
+			ui.Icon(c, ic).Width(11).Height(11).TextColor(tint)
+			ui.Text(c, m.Title).FontSize(10.5).FontWeight(600).TextColor(tint)
+			if m.Text != "" {
+				txt := m.Text
+				if runes := []rune(txt); len(runes) > 56 {
+					txt = string(runes[:53]) + "…"
+				}
+				ui.Text(c, txt).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+			}
+			if !m.Timestamp.IsZero() {
+				ui.Text(c, m.Timestamp.Format("15:04")).FontSize(10).TextColor(tc.TextMuted)
+			}
+		})
+		ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.55))
+	})
 }
