@@ -43,4 +43,10 @@ func TestSettingsManager(t *testing.T) {
 			t.Fatalf("expected active tab %d, got %d", tab, sm.ActiveTab)
 		}
 	}
+
+	// Jev Cloud is disabled; SetJevConfig keeps routing local-only.
+	sm.SetJevConfig("sk-jev-test", true)
+	if sm.JevEnabled || sm.JevAPIKey != "" {
+		t.Fatalf("expected Jev Cloud to remain disabled (local-only), got enabled=%v key=%q", sm.JevEnabled, sm.JevAPIKey)
+	}
 }

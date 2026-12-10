@@ -262,50 +262,32 @@ func (a *AppUI) renderSettingsTabModels(c *ui.Context, tc theme.ThemeColors, sm 
 		})
 	})
 
-	// Jev Tool Router Card (API key + enable/disable)
+	// Local Tool Router Status Card (Pandu-Micro / local_only)
 	settingsCard(c, tc, func() {
+		mode := "local_only"
+		modelVer := "pandu-micro"
+		if a.Engine != nil && a.Engine.AgentMgr != nil {
+			if adapter := a.Engine.AgentMgr.GetDecisionAdapter(); adapter != nil {
+				st := adapter.GetStatus()
+				if st.Mode != "" {
+					mode = string(st.Mode)
+				}
+				if st.ModelVersion != "" {
+					modelVer = st.ModelVersion
+				}
+			}
+		}
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, icons.TablerSparkles).Width(14).Height(14).TextColor(tc.Accent)
-				ui.Text(c, "Jev Tool Router").FontSize(12).FontWeight(600)
+				ui.Text(c, "Tool Router (Pandu-Micro)").FontSize(12).FontWeight(600)
 				ui.Box(c).Grow(1)
-				if sm.JevEnabled && strings.TrimSpace(sm.JevAPIKey) != "" {
-					Badge(c, tc, "ENABLED", tc.Success)
-				} else {
-					Badge(c, tc, "DISABLED", tc.TextMuted)
-				}
+				Badge(c, tc, "LOCAL ONLY", tc.Success)
 			})
-			ui.Text(c, "Classifies intent per turn and routes only the relevant tool subset to the model — fewer hallucinated tools, less schema overhead. Falls back to the local neural router when the endpoint is unreachable.").
+			ui.Text(c, "Routing runs 100% locally via Pandu-Micro (local_only) with cache-stable full PinnedTools across fast and reasoning tiers. Jev Cloud is disabled.").
 				FontSize(11).TextColor(tc.TextMuted)
-
-			if !sm.JevDraftInit {
-				sm.JevAPIKeyDraft = sm.JevAPIKey
-				sm.JevDraftInit = true
-			}
-
-			ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Text(c, "API Key").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
-				keyInput := ui.TextInput(c, &sm.JevAPIKeyDraft).Placeholder("Paste Jev API key...").Grow(1)
-				_ = keyInput
-				saveBtn := ui.PrimaryButton(c, "Save Key")
-				if saveBtn.Clicked() {
-					sm.SetJevConfig(sm.JevAPIKeyDraft, sm.JevEnabled)
-				}
-			})
-
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				toggleBtn := ui.PrimaryButton(c, map[bool]string{true: "Disable", false: "Enable"}[sm.JevEnabled])
-				if toggleBtn.Clicked() {
-					sm.SetJevConfig(sm.JevAPIKey, !sm.JevEnabled)
-				}
-				status := "Routing off — full tool list is sent every turn."
-				if sm.JevEnabled && strings.TrimSpace(sm.JevAPIKey) != "" {
-					status = "Routing active — tool subset selected per turn."
-				} else if sm.JevEnabled {
-					status = "Enabled, but no API key set — paste a key first."
-				}
-				ui.Text(c, status).FontSize(11).TextColor(tc.TextMuted)
-			})
+			ui.Text(c, fmt.Sprintf("Mode: %s  •  Engine: %s  •  Jev Cloud: disabled", mode, modelVer)).
+				FontSize(11).TextColor(tc.TextMuted)
 		})
 	})
 }

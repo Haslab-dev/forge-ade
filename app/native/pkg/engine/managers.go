@@ -74,8 +74,8 @@ func wireManagers(dataDir string, bus *events.Bus, llmClient *llm.LLMClient) *ma
 		DataDir:      dataDir,
 	})
 	agentMgr.SetMemoryManager(memoryMgr)
-	// Disable aggressive Jev router tool filtering so the full suite of registered tools
-	// (MCP servers, filesystem, terminal, git, search) is always offered to the model.
+	// Jev Cloud is disabled; routing runs 100% locally via Pandu-Micro (local_only)
+	// with full PinnedTools offered to the model for KV-cache prefix stability.
 	agentMgr.SetJevRouter(nil)
 
 	return &managers{

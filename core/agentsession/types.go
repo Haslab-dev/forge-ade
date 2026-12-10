@@ -85,15 +85,13 @@ type TerminalSettings struct {
 type AppSettings struct {
 	DefaultMode string           `json:"defaultMode"`
 	Terminal    TerminalSettings `json:"terminal"`
-	// Jev configures the engine's remote tool-routing classifier. Empty
-	// APIKey keeps local keyword-heuristic routing only.
+	// Jev is retained for wire compatibility; Jev Cloud is disabled and
+	// routing runs 100% locally via Pandu-Micro (local_only).
 	Jev JevSettings `json:"jev,omitempty"`
 }
 
-// JevSettings points the agent engine at the Typesafe AI Jev routing
-// service. Endpoint empty uses the engine's default cloud endpoint.
-// When disabled, with an empty API key, or on error, the engine automatically
-// falls back to the in-process Local Small Model (35 µs, zero-cost offline routing).
+// JevSettings is retained for persisted config wire compatibility.
+// Jev Cloud is disabled; the engine always runs local Pandu-Micro routing.
 type JevSettings struct {
 	Enabled  bool   `json:"enabled"`
 	APIKey   string `json:"apiKey,omitempty"`

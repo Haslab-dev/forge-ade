@@ -571,35 +571,27 @@ func (sm *SettingsManager) PersistSettingsTab(tab int) {
 	sm.mu.Unlock()
 }
 
-// SetJevConfig persists and applies the Jev tool-router config
-// (API key + enable toggle).
+// SetJevConfig is retained for backward compatibility; Jev Cloud is disabled
+// and routing always runs 100% locally via Pandu-Micro (ModeLocalOnly).
 func (sm *SettingsManager) SetJevConfig(apiKey string, enabled bool) {
 	sm.mu.Lock()
-	sm.JevAPIKey = strings.TrimSpace(apiKey)
-	sm.JevEnabled = enabled
+	sm.JevAPIKey = ""
+	sm.JevEnabled = false
 	sm.persistIntegrationListsLocked()
 	sm.mu.Unlock()
 	sm.ApplyJevConfig()
 }
 
-// ApplyJevConfig wires the Jev router into the engine agent manager from
-// the persisted settings. Called at startup and on config changes. An
-// empty API key clears the router (tools are always sent in full).
+// ApplyJevConfig enforces 100% local Pandu-Micro routing (ModeLocalOnly) on
+// the engine agent manager and keeps Jev Cloud disabled.
 func (sm *SettingsManager) ApplyJevConfig() {
 	if sm.engine == nil || sm.engine.AgentMgr == nil {
 		return
 	}
-	sm.mu.RLock()
-	key := strings.TrimSpace(sm.JevAPIKey)
-	enabled := sm.JevEnabled
-	sm.mu.RUnlock()
-	if key == "" {
-		sm.engine.AgentMgr.SetJevRouter(nil)
-		return
+	sm.engine.AgentMgr.SetJevRouter(nil)
+	if adapter := sm.engine.AgentMgr.GetDecisionAdapter(); adapter != nil {
+		_ = adapter.Configure(decisions.DefaultDecisionConfig())
 	}
-	router := decisions.NewRouter(key, sm.engine.DataDir)
-	router.SetEnabled(enabled)
-	sm.engine.AgentMgr.SetJevRouter(router)
 }
 
 // SetSearchConfig persists the web search provider configuration and
