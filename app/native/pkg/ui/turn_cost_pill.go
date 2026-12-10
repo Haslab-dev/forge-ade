@@ -22,7 +22,7 @@ func formatCompactTokens(n int) string {
 // renderTurnCostPill renders a compact token & cost summary pill on the last
 // completed assistant message of a session, with click-to-expand breakdown.
 func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *agent.AgentSession, msg *agent.ChatMessage) {
-	if sess == nil || msg == nil || !msg.Done || msg.Role != "assistant" || sess.LastUsage == nil {
+	if sess == nil || msg == nil || msg.Role != "assistant" {
 		return
 	}
 	// Show on the latest assistant message so the breakdown reflects LastUsage accurately.
@@ -38,19 +38,40 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 	}
 
 	u := sess.LastUsage
-	if u.InputTokens == 0 && u.OutputTokens == 0 && u.TotalTokens == 0 && u.CostUSD == 0 {
+	tel, hasTel := a.Agent.SessionTelemetrySnapshot(sess.ID)
+	hasUsage := u != nil && (u.InputTokens > 0 || u.OutputTokens > 0 || u.TotalTokens > 0 || u.CostUSD > 0)
+	if !hasUsage && (!hasTel || tel.Turns == 0) {
 		return
 	}
 
-	summary := fmt.Sprintf("%s in · %s out", formatCompactTokens(u.InputTokens), formatCompactTokens(u.OutputTokens))
-	if u.CostUSD > 0 {
-		summary += fmt.Sprintf(" · $%.4f", u.CostUSD)
+	var summary string
+	if hasUsage {
+		summary = fmt.Sprintf("%s in · %s out", formatCompactTokens(u.InputTokens), formatCompactTokens(u.OutputTokens))
+		if u.CostUSD > 0 {
+			summary += fmt.Sprintf(" · $%.4f", u.CostUSD)
+		}
+	} else {
+		summary = fmt.Sprintf("fast:%d / reason:%d", tel.FastTurns, tel.ReasoningTurns)
+	}
+
+	if hasTel && tel.HasLast && tel.Last.Tier != "" {
+		tierTag := tel.Last.Tier
+		if tel.Last.Effort != "" {
+			tierTag += ":" + tel.Last.Effort
+		}
+		summary = tierTag + " · " + summary
+	}
+
+	tooltip := "Click for token, cost & telemetry breakdown"
+	if hasTel && tel.Turns > 0 {
+		tooltip = fmt.Sprintf("Click for breakdown · fast:%d / reason:%d · cache busts:%d · 400:%d",
+			tel.FastTurns, tel.ReasoningTurns, tel.CacheBusts, tel.HTTP400Count)
 	}
 
 	pill := ui.Row(c.Key(fmt.Sprintf("turn-cost-%d", msg.ID))).Height(20).Padding(0, 7).Gap(4).Radius(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55))
-	pill.Tooltip("Click for token & cost breakdown")
+	pill.Tooltip(tooltip)
 	pill.Children(func() {
 		ui.Text(c, summary).FontSize(10).Font("monospace").TextColor(tc.TextMuted)
 	})
@@ -69,16 +90,23 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 	if a.ExpandedCostMsgID == msg.ID {
 		ui.Row(c.Key(fmt.Sprintf("turn-cost-detail-%d", msg.ID))).Padding(5, 8).Gap(10).Radius(6).
 			Background(tc.Canvas.Alpha(0.55)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
-			ui.Text(c, fmt.Sprintf("In: %d", u.InputTokens)).FontSize(10).TextColor(tc.TextMuted)
-			if u.CachedTokens > 0 {
-				ui.Text(c, fmt.Sprintf("Cached: %d", u.CachedTokens)).FontSize(10).TextColor(tc.Success)
+			if hasUsage {
+				ui.Text(c, fmt.Sprintf("In: %d", u.InputTokens)).FontSize(10).TextColor(tc.TextMuted)
+				if u.CachedTokens > 0 {
+					ui.Text(c, fmt.Sprintf("Cached: %d", u.CachedTokens)).FontSize(10).TextColor(tc.Success)
+				}
+				ui.Text(c, fmt.Sprintf("Out: %d", u.OutputTokens)).FontSize(10).TextColor(tc.TextMuted)
+				if u.TotalTokens > 0 {
+					ui.Text(c, fmt.Sprintf("Total: %d", u.TotalTokens)).FontSize(10).TextColor(tc.Text)
+				}
+				if u.CostUSD > 0 {
+					ui.Text(c, fmt.Sprintf("$%.5f", u.CostUSD)).FontSize(10).FontWeight(600).TextColor(tc.Accent)
+				}
 			}
-			ui.Text(c, fmt.Sprintf("Out: %d", u.OutputTokens)).FontSize(10).TextColor(tc.TextMuted)
-			if u.TotalTokens > 0 {
-				ui.Text(c, fmt.Sprintf("Total: %d", u.TotalTokens)).FontSize(10).TextColor(tc.Text)
-			}
-			if u.CostUSD > 0 {
-				ui.Text(c, fmt.Sprintf("$%.5f", u.CostUSD)).FontSize(10).FontWeight(600).TextColor(tc.Accent)
+			if hasTel && tel.Turns > 0 {
+				ui.Text(c, fmt.Sprintf("fast:%d / reason:%d · cache busts:%d · 400:%d",
+					tel.FastTurns, tel.ReasoningTurns, tel.CacheBusts, tel.HTTP400Count)).
+					FontSize(10).Font("monospace").TextColor(tc.TextMuted)
 			}
 		})
 	}

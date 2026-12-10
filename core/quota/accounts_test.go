@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -296,5 +297,49 @@ func TestAddAccountSingleActiveInvariant(t *testing.T) {
 	a2, _ := mgr.GetAccount("second@example.com")
 	if a1.IsActive || !a2.IsActive {
 		t.Fatalf("expected only second@example.com active, got first=%v second=%v", a1.IsActive, a2.IsActive)
+	}
+}
+
+func TestParseAgyModelsOutputAndLegacyUpgrade(t *testing.T) {
+	raw := "\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)\n" +
+		"gemini-4-carbon-medium         Gemini 4 Carbon (Medium)\n" +
+		"gemini-4-hydrogen-medium       Gemini 4 Hydrogen (Medium)\n" +
+		"gemini-pro-orchestrator-neon   Orchestrator (Neon)\n" +
+		"claude-opus-5-5-high           Claude Opus 5.5 (High)\n" +
+		"claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)\n"
+	got := ParseAgyModelsOutput(raw)
+	if len(got) != 6 {
+		t.Fatalf("expected 6 parsed models, got %d: %v", len(got), got)
+	}
+	if got[0] != "gemini-4-neon-high" || got[1] != "gemini-4-carbon-medium" {
+		t.Fatalf("unexpected parsed models order: %v", got)
+	}
+
+	for _, m := range DefaultAntigravityModels() {
+		if strings.Contains(m, "3.8-flash") {
+			t.Fatalf("DefaultAntigravityModels must not contain deprecated model %q", m)
+		}
+	}
+
+	dir := t.TempDir()
+	legacyJSON := `[{"id":"u@example.com","email":"u@example.com","isActive":true,"availableModels":["gemini-4-hydrogen-high","gemini-3.8-flash-high"]}]`
+	if err := os.WriteFile(filepath.Join(dir, "antigravity_accounts.json"), []byte(legacyJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewAccountManager(dir)
+	acc := mgr.ActiveAccount()
+	if acc == nil {
+		t.Fatal("expected active account")
+	}
+	for _, m := range acc.AvailableModels {
+		if strings.Contains(m, "3.8-flash") {
+			t.Fatalf("expected legacy 3.8-flash model to be upgraded on Load, got %v", acc.AvailableModels)
+		}
+	}
+
+	mgr.SetActiveAccountModels(got)
+	reloaded := NewAccountManager(dir).ActiveAccount()
+	if len(reloaded.AvailableModels) != len(got) || reloaded.AvailableModels[0] != "gemini-4-neon-high" {
+		t.Fatalf("expected persisted live models after SetActiveAccountModels, got %v", reloaded.AvailableModels)
 	}
 }

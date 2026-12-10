@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 	"unsafe"
 
@@ -614,6 +615,7 @@ type AppUI struct {
 	Driver                      *UIDriver
 	isFetchingAntigravityModels bool
 	agyModelsFetched            bool
+	lastAgyModelsFetchAttempt   time.Time
 	CollapsedProjectGroups      map[string]bool
 	ExpandedProjectGroups       map[string]bool
 	SidebarGroupVisibleLimit    map[string]int
@@ -1026,7 +1028,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		NewTaskFilterTab:               "all",
 		NewTaskStep:                    "agent",
 		SelectedAgentID:                "agent-agy",
-		SelectedAgentModel:             "gemini-3.8-flash-high",
+		SelectedAgentModel:             "gemini-4-hydrogen-high",
 		SelectedHarnessID:              "agent-agy",
 		SelectedProviderTab:            "all",
 		CollapsedProjectGroups:         make(map[string]bool),
@@ -1655,6 +1657,9 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	}()
 
 	appUI.syncAntigravityModelsToACP()
+	if !testing.Testing() {
+		appUI.ensureAgyModelsFetchedAsync()
+	}
 
 	return appUI
 }

@@ -32,8 +32,8 @@ help: ## Show this help
 
 # ── Native (MyGo) ─────────────────────────────────────────────────
 .PHONY: native
-native: ## Build the native desktop binary (release flags)
-	cd $(NATIVE_DIR) && $(GO) build -trimpath -ldflags="-s -w" -o ../../$(NATIVE_BIN) ./cmd/forge-ade
+native: ## Build the native desktop binary (release flags, GOWORK=off)
+	cd $(NATIVE_DIR) && GOWORK=off $(GO) build -trimpath -ldflags="-s -w" -o ../../$(NATIVE_BIN) ./cmd/forge-ade
 
 .PHONY: native-dev
 native-dev: ## Build the native binary with debug symbols
@@ -66,10 +66,10 @@ native-run: ## Run the native app from source
 
 # ── CLI ───────────────────────────────────────────────────────────
 .PHONY: cli
-cli: ## Build all CLI binaries (forge-agent, forge-mcp, shelltest)
-	$(GO) build -trimpath -ldflags="-s -w" -o $(CLI_BIN_DIR)/forge-agent ./app/cli/forge-agent
-	$(GO) build -o $(CLI_BIN_DIR)/forge-mcp ./app/cli/forge-mcp
-	$(GO) build -o $(CLI_BIN_DIR)/shelltest ./app/cli/shelltest
+cli: ## Build all CLI binaries (forge-agent, forge-mcp, shelltest, GOWORK=off)
+	GOWORK=off $(GO) build -trimpath -ldflags="-s -w" -o $(CLI_BIN_DIR)/forge-agent ./app/cli/forge-agent
+	GOWORK=off $(GO) build -o $(CLI_BIN_DIR)/forge-mcp ./app/cli/forge-mcp
+	GOWORK=off $(GO) build -o $(CLI_BIN_DIR)/shelltest ./app/cli/shelltest
 
 # ── Quality ───────────────────────────────────────────────────────
 .PHONY: test

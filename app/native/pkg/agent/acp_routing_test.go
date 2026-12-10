@@ -31,8 +31,8 @@ func TestACPRoutingWithoutInternalAPIKey(t *testing.T) {
 		if as.ActiveAgentType != "acp" {
 			t.Errorf("expected default ActiveAgentType 'acp', got '%s'", as.ActiveAgentType)
 		}
-		if as.ActiveModel != "gemini-3.8-flash-high" {
-			t.Errorf("expected default ActiveModel 'gemini-3.8-flash-high', got '%s'", as.ActiveModel)
+		if as.ActiveModel != "gemini-4-hydrogen-high" {
+			t.Errorf("expected default ActiveModel 'gemini-4-hydrogen-high', got '%s'", as.ActiveModel)
 		}
 	}
 
@@ -72,8 +72,8 @@ func TestACPRoutingWithoutInternalAPIKey(t *testing.T) {
 	if legacySess.AgentID != "agent-agy" || legacySess.AgentType != "acp" {
 		t.Errorf("legacy session was not auto-routed to agent-agy: %+v", legacySess)
 	}
-	if legacySess.Model != "gemini-3.8-flash-high" {
-		t.Errorf("legacy session model was not upgraded to gemini-3.8-flash-high, got '%s'", legacySess.Model)
+	if legacySess.Model != "gemini-4-hydrogen-high" {
+		t.Errorf("legacy session model was not upgraded to gemini-4-hydrogen-high, got '%s'", legacySess.Model)
 	}
 }
 

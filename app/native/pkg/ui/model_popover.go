@@ -117,39 +117,35 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 				// 5. Footer: Effort selector + Context usage + Full Palette link
 				ui.Column(c).Padding(8, 12).Gap(6).Background(tc.Canvas.Alpha(0.35)).
 					BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
-					// Effort row
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "Effort").FontSize(11).FontWeight(500).TextColor(tc.TextMuted).Grow(1)
-						efforts := []struct {
-							lvl   agent.ReasoningEffort
-							label string
-						}{
-							{agent.EffortOff, "Off"},
-							{agent.EffortLow, "Low"},
-							{agent.EffortMedium, "Med"},
-							{agent.EffortHigh, "High"},
-						}
-						for _, ef := range efforts {
-							active := as.ReasoningEffort == ef.lvl
-							bg := tc.Surface
-							fg := tc.TextMuted
-							bc := tc.Border.Alpha(0.5)
-							if active {
-								bg = tc.Accent.Alpha(0.15)
-								fg = tc.Accent
-								bc = tc.Accent.Alpha(0.5)
+					// Effort row (dynamic per active model capabilities)
+					if supported := as.SupportedEfforts(); len(supported) > 0 {
+						as.ClampReasoningEffort()
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "Effort").FontSize(11).FontWeight(500).TextColor(tc.TextMuted).Grow(1)
+							for _, lvl := range supported {
+								thisLvl := lvl
+								label := effortShortLabel(thisLvl)
+								active := as.ReasoningEffort == thisLvl
+								bg := tc.Surface
+								fg := tc.TextMuted
+								bc := tc.Border.Alpha(0.5)
+								if active {
+									bg = tc.Accent.Alpha(0.15)
+									fg = tc.Accent
+									bc = tc.Accent.Alpha(0.5)
+								}
+								btn := ui.Row(c.Key("eff-"+string(thisLvl))).Height(22).Padding(0, 7).Radius(5).
+									AlignItems(ui.Center).Cursor(ui.CursorPointer).
+									Background(bg).BorderWidth(1).BorderColor(bc)
+								btn.Children(func() {
+									ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(fg)
+								})
+								if btn.Clicked() {
+									as.SetReasoningEffort(thisLvl)
+								}
 							}
-							btn := ui.Row(c.Key("eff-"+ef.label)).Height(22).Padding(0, 7).Radius(5).
-								AlignItems(ui.Center).Cursor(ui.CursorPointer).
-								Background(bg).BorderWidth(1).BorderColor(bc)
-							btn.Children(func() {
-								ui.Text(c, ef.label).FontSize(10.5).FontWeight(600).TextColor(fg)
-							})
-							if btn.Clicked() {
-								as.ReasoningEffort = ef.lvl
-							}
-						}
-					})
+						})
+					}
 
 					// Context summary + Full Palette button
 					_, pct := as.ContextUsage()

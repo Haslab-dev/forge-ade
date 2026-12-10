@@ -204,18 +204,16 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 				break
 			}
 		}
-		finalTextIdx := -1
+		lastToolIdx := -1
+		lastTextIdx := -1
 		for bi, blk := range m.Blocks {
-			if blk != nil && blk.Kind == "text" {
-				finalTextIdx = bi
+			if blk == nil {
+				continue
 			}
-		}
-		if !isBotSession && finalTextIdx >= 0 {
-			for _, blk := range m.Blocks[finalTextIdx+1:] {
-				if blk != nil && (blk.Kind == "tool" || blk.Kind == "thinking") {
-					finalTextIdx = -1
-					break
-				}
+			if blk.Kind == "tool" {
+				lastToolIdx = bi
+			} else if blk.Kind == "text" {
+				lastTextIdx = bi
 			}
 		}
 		renderTextBlock := func(blkIdx int, blk *agent.MessageBlock, streaming bool) {
@@ -236,7 +234,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 				if blk == nil || blk.Kind != "text" {
 					continue
 				}
-				renderTextBlock(bi, blk, !m.Done && bi == finalTextIdx)
+				renderTextBlock(bi, blk, !m.Done && bi == lastTextIdx)
 			}
 		} else {
 			if open {
@@ -273,7 +271,14 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 					bi := 0
 					for bi < len(m.Blocks) {
 						blk := m.Blocks[bi]
-						if blk == nil || bi == finalTextIdx {
+						if blk == nil {
+							bi++
+							continue
+						}
+						// Text blocks after the last tool belong to the main response
+						// below the work rail so mid-stream <think> blocks never hide
+						// or split the final answer.
+						if blk.Kind == "text" && bi > lastToolIdx {
 							bi++
 							continue
 						}
@@ -293,7 +298,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 								var subBuf [4]*agent.ToolExecution
 								subTools := subBuf[:0]
 								j := bi
-								for j < len(m.Blocks) && j != finalTextIdx {
+								for j < len(m.Blocks) && !(m.Blocks[j] != nil && m.Blocks[j].Kind == "text" && j > lastToolIdx) {
 									b := m.Blocks[j]
 									if b == nil {
 										j++
@@ -332,7 +337,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 							var childrenBuf [8]groupChild
 							children := childrenBuf[:0]
 							j := bi
-							for j < len(m.Blocks) && j != finalTextIdx {
+							for j < len(m.Blocks) && !(m.Blocks[j] != nil && m.Blocks[j].Kind == "text" && j > lastToolIdx) {
 								b := m.Blocks[j]
 								if b == nil {
 									j++
@@ -374,8 +379,10 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 					}
 				})
 			}
-			if finalTextIdx >= 0 {
-				renderTextBlock(finalTextIdx, m.Blocks[finalTextIdx], msgRunning)
+			for bi, blk := range m.Blocks {
+				if blk != nil && blk.Kind == "text" && bi > lastToolIdx {
+					renderTextBlock(bi, blk, msgRunning && bi == lastTextIdx)
+				}
 			}
 		}
 	} else {
@@ -1066,7 +1073,11 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 							a.renderAssistantResponseCard(c, tc, sessionID, lastAssistantID, m)
 
 							// 5. ZCode Bottom-Left Action Icons + Timestamp
-							if m.Done && (m.Text != "" || len(m.Tools) > 0) {
+							sess := as.FindSession(sessionID)
+							sessionActive := sess != nil && (sess.Status == "running" || sess.Status == "streaming" || sess.Status == "awaiting-approval")
+							msgDone := m.Done || !sessionActive || (lastAssistantID != 0 && m.ID != lastAssistantID)
+							hasContent := m.Text != "" || len(m.Tools) > 0 || len(m.Blocks) > 0
+							if msgDone && hasContent {
 								ui.Row(c).Gap(6).Padding(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 									acopy := ui.Row(c.Key(rowActionKey{kind: "acopy", id: m.ID})).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 									acopy.Children(func() {
@@ -3558,6 +3569,14 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 						return true
 					}
 				}
+				// Alt+E: cycle reasoning effort for the active model/session.
+				if k.Key == ui.KeyE && k.Mods&ui.Alt != 0 {
+					as.CycleReasoningEffort()
+					if lbl, _ := as.EffectiveEffortDisplay(); lbl != "" {
+						c.AddToast(ui.Toast{Title: "Reasoning Effort", Description: lbl, Type: "info"})
+					}
+					return true
+				}
 				// Alt+S: stash non-empty prompt; otherwise open Terminal Snippets modal.
 				if k.Key == ui.KeyS && k.Mods&ui.Alt != 0 {
 					if strings.TrimSpace(as.InputText) != "" {
@@ -3899,9 +3918,6 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				} else {
 					ui.Text(c, disp).FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine().MinWidth(0)
 				}
-				if !isSlim && armed == nil && as.ReasoningEffort != agent.EffortOff && !modelEncodesEffort(as.ActiveAgentID, shownModel) {
-					ui.Text(c, as.ReasoningEffortLabel()).FontSize(11).FontWeight(400).TextColor(tc.TextMuted).Shrink(0)
-				}
 				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.IconMuted).Shrink(0)
 			})
 			if modelBtn.Hovered() && armed == nil {
@@ -3910,6 +3926,23 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			if modelBtn.Clicked() {
 				a.ShowModelPalette = true
 				a.ModelSearchQuery = ""
+			}
+			if !isSlim && armed == nil && !modelEncodesEffort(as.ActiveAgentID, shownModel) {
+				if effLabel, effTip := as.EffectiveEffortDisplay(); effLabel != "" {
+					effBtn := ui.Row(c.Key("composer-effort")).Height(24).Radius(5).Padding(0, 6).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+					effBtn.Tooltip(effTip)
+					effBtn.Children(func() {
+						ui.Text(c, effLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+					})
+					if effBtn.Hovered() {
+						effBtn.Background(tc.Text.Alpha(0.06))
+					}
+					if effBtn.Clicked() {
+						as.CycleReasoningEffort()
+					}
+				}
 			}
 			modelBtn.ContextMenu(func(m *ui.Menu) {
 				curID, _, _ := a.activeAgentLabelAndIcon()

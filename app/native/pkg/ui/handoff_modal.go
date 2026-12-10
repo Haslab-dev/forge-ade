@@ -77,7 +77,7 @@ func (a *AppUI) modelsForHarness(agentID string) []string {
 			}
 			if ag.ID == "agent-agy" {
 				a.ensureAgyModelsFetchedAsync()
-				if a.Settings != nil {
+				if !a.agyModelsFetched && a.Settings != nil {
 					if acctMgr := a.Settings.AntigravityAccountMgr(); acctMgr != nil {
 						if activeAcc := acctMgr.ActiveAccount(); activeAcc != nil {
 							for _, m := range activeAcc.AvailableModels {

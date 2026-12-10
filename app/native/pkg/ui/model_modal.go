@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Haslab-dev/RakitKode/llm"
 	"github.com/egoist/mygo/ui"
@@ -215,7 +216,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 		models := ag.SupportedModels
 		if ag.ID == "agent-agy" {
 			a.ensureAgyModelsFetchedAsync()
-			if a.Settings != nil {
+			if !a.agyModelsFetched && a.Settings != nil {
 				if acctMgr := a.Settings.AntigravityAccountMgr(); acctMgr != nil {
 					if activeAcc := acctMgr.ActiveAccount(); activeAcc != nil {
 						if len(activeAcc.AvailableModels) > len(models) {
@@ -708,7 +709,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 									btn.Background(tc.Text.Alpha(0.04))
 								}
 								if btn.Clicked() {
-									a.Agent.ReasoningEffort = thisEf.ID
+									a.Agent.SetReasoningEffort(thisEf.ID)
 									c.AddToast(ui.Toast{
 										Title:       "Reasoning Effort",
 										Description: fmt.Sprintf("Set reasoning effort to %s", thisEf.Label),
@@ -728,14 +729,23 @@ func (a *AppUI) ensureAgyModelsFetchedAsync() {
 	if a.isFetchingAntigravityModels || a.agyModelsFetched || a.ACPMgr == nil {
 		return
 	}
+	if !a.lastAgyModelsFetchAttempt.IsZero() && time.Since(a.lastAgyModelsFetchAttempt) < 15*time.Second {
+		return
+	}
 	a.isFetchingAntigravityModels = true
+	a.lastAgyModelsFetchAttempt = time.Now()
 	go func() {
 		models, err := quota.FetchAgyCLIModels(context.Background())
 		a.runOnUI(func() {
 			a.isFetchingAntigravityModels = false
-			a.agyModelsFetched = true
 			if err == nil && len(models) > 0 {
+				a.agyModelsFetched = true
 				a.ACPMgr.UpdateAgentSupportedModels("agent-agy", models)
+				if a.Settings != nil {
+					if acctMgr := a.Settings.AntigravityAccountMgr(); acctMgr != nil {
+						acctMgr.SetActiveAccountModels(models)
+					}
+				}
 				a.invalidateUI()
 			}
 		})

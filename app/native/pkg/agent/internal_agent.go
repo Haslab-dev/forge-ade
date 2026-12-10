@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Haslab-dev/RakitKode/agent"
+	"github.com/Haslab-dev/RakitKode/llm"
 	internalgit "github.com/hasdev/forge-ade/core/git"
 )
 
@@ -280,11 +281,8 @@ func (as *AgentState) syncInternalSessionState(mgrID string, snap *internalTurnS
 	// Always use native function calling by default for standard OpenAI/Claude/DeepSeek compatibility.
 	_ = as.engine.AgentMgr.SetDialect(mgrID, "")
 	if snap.permissionMode != "" {
-		// Push the reasoning hint into the LLM client. Before this the UI stored
-		// and displayed the effort but nothing ever forwarded it to the engine,
-		// so the client's effort was always empty and no thinking field was sent.
-		if as.engine.LLMClient != nil && snap.reasoningEffort != "" {
-			as.engine.LLMClient.ResolveReasoningEffort(snap.reasoningEffort)
+		if snap.reasoningEffort != "" {
+			_ = as.engine.AgentMgr.SetSessionReasoningEffort(mgrID, snap.reasoningEffort)
 		}
 		_ = as.engine.AgentMgr.SetPermissionMode(mgrID, snap.permissionMode)
 	}
@@ -310,6 +308,10 @@ func (as *AgentState) TriggerInternalTurn(sess *AgentSession, prompt string, att
 	if effPersona == "" {
 		effPersona = as.ActivePersonaID
 	}
+	effEffort := sess.ReasoningEffort
+	if effEffort == "" {
+		effEffort = as.ReasoningEffort
+	}
 	snap := &internalTurnSnapshot{
 		appliedPersonaKey: sess.appliedPersonaKey,
 		personaID:         effPersona,
@@ -318,7 +320,7 @@ func (as *AgentState) TriggerInternalTurn(sess *AgentSession, prompt string, att
 		sessProvider:      sess.Provider,
 		activeModel:       as.ActiveModel,
 		activeProvider:    as.ActiveProvider,
-		reasoningEffort:   string(as.ReasoningEffort),
+		reasoningEffort:   string(effEffort),
 		permissionMode:    as.ExecutionMode.InternalPermissionMode(),
 		autoApprove:       as.ExecutionMode == ModeBypass,
 		wsPath:            sess.WorkspacePath,
@@ -355,7 +357,24 @@ func (as *AgentState) TriggerInternalTurn(sess *AgentSession, prompt string, att
 
 	// The manager owns turn lifetime (interrupt via StopTurn); the app
 	// context stays alive like the webview's app-level ctx.
-	return as.engine.AgentMgr.SendMessage(context.Background(), mgrID, prompt, snap.mentions)
+	turnCtx := context.Background()
+	if snap.reasoningEffort != "" {
+		turnCtx = llm.WithReasoningEffortOverride(turnCtx, snap.reasoningEffort)
+	}
+	return as.engine.AgentMgr.SendMessage(turnCtx, mgrID, prompt, snap.mentions)
+}
+
+// SessionTelemetrySnapshot returns the RakitKode TelemetrySnapshot for a native
+// internal session, or false if unavailable.
+func (as *AgentState) SessionTelemetrySnapshot(sessionID string) (agent.TelemetrySnapshot, bool) {
+	if as == nil || as.engine == nil || as.engine.AgentMgr == nil {
+		return agent.TelemetrySnapshot{}, false
+	}
+	mgrID := as.internalManagerID(sessionID)
+	if mgrID == "" {
+		return agent.TelemetrySnapshot{}, false
+	}
+	return as.engine.AgentMgr.GetSessionTelemetry(mgrID)
 }
 
 // IsInternalSession reports whether the session runs on the RakitKode agent

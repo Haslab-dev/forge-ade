@@ -749,7 +749,10 @@ func (a *AppUI) switchAntigravityAccountAsync(accountID string) {
 		a.restartAllAntigravitySessionsSync("")
 		_, _ = mgr.RefreshAccount(accountID)
 		a.runOnUI(func() {
+			a.agyModelsFetched = false
+			a.lastAgyModelsFetchAttempt = time.Time{}
 			a.syncAntigravityModelsToACP()
+			a.ensureAgyModelsFetchedAsync()
 			a.refreshQuotaAsync()
 			sm.IsRefreshingQuota = false
 			a.invalidateUI()
@@ -780,7 +783,10 @@ func (a *AppUI) safeSwitchAntigravityAccountFromChat(accountID, sessionID string
 		a.restartAllAntigravitySessionsSync(sessionID)
 		_, _ = mgr.RefreshAccount(accountID)
 		a.runOnUI(func() {
+			a.agyModelsFetched = false
+			a.lastAgyModelsFetchAttempt = time.Time{}
 			a.syncAntigravityModelsToACP()
+			a.ensureAgyModelsFetchedAsync()
 			a.refreshQuotaAsync()
 			sm.IsRefreshingQuota = false
 			a.invalidateUI()
@@ -792,7 +798,7 @@ func (a *AppUI) safeSwitchAntigravityAccountFromChat(accountID, sessionID string
 // account to the ACP agent definition, so the model picker palette immediately displays
 // all supported models (including Gemini 4 Argon, Neon, etc.) without requiring a restart.
 func (a *AppUI) syncAntigravityModelsToACP() {
-	if a.Settings == nil || a.ACPMgr == nil {
+	if a.Settings == nil || a.ACPMgr == nil || a.agyModelsFetched {
 		return
 	}
 	mgr := a.Settings.AntigravityAccountMgr()

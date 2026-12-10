@@ -81,7 +81,7 @@ func (a *AntigravityAccount) SupportsArgon() bool {
 	return false
 }
 
-// DefaultArgonModels returns the official models list when an account supports Argon.
+// DefaultArgonModels returns the fallback models list when an account supports Argon.
 func DefaultArgonModels() []string {
 	return []string{
 		"gemini-4-argon-high",
@@ -91,35 +91,66 @@ func DefaultArgonModels() []string {
 		"gemini-4-neon-xhigh",
 		"gemini-4-neon-medium",
 		"gemini-4-neon-low",
+		"gemini-4-carbon-high",
+		"gemini-4-carbon-medium",
+		"gemini-4-carbon-low",
 		"gemini-4-hydrogen-high",
+		"gemini-4-hydrogen-xhigh",
 		"gemini-4-hydrogen-medium",
+		"gemini-4-hydrogen-low",
+		"gemini-pro-orchestrator-neon",
+		"gemini-pro-orchestrator",
+		"gemini-pro-orchestrator-argon",
 		"claude-opus-5-5-high",
 		"claude-opus-5-5-medium",
+		"claude-opus-5-5-low",
 		"claude-sonnet-5-5-high",
 		"claude-sonnet-5-5-medium",
-		"gemini-3.8-flash-high",
-		"gemini-3.8-flash-medium",
-		"gemini-3.8-flash-low",
-		"claude-sonnet-4-6",
-		"claude-opus-4-6-thinking",
-		"gpt-oss-120b-medium",
+		"claude-sonnet-5-5-low",
 	}
 }
 
-// DefaultAntigravityModels returns standard models for accounts without Argon tier.
+// DefaultAntigravityModels returns fallback standard models for accounts without Argon tier.
 func DefaultAntigravityModels() []string {
 	return []string{
 		"gemini-4-hydrogen-high",
 		"gemini-4-hydrogen-xhigh",
 		"gemini-4-hydrogen-medium",
 		"gemini-4-hydrogen-low",
-		"gemini-3.8-flash-high",
-		"gemini-3.8-flash-medium",
-		"gemini-3.8-flash-low",
-		"claude-sonnet-4-6",
-		"claude-opus-4-6-thinking",
-		"gpt-oss-120b-medium",
+		"claude-opus-5-5-high",
+		"claude-opus-5-5-medium",
+		"claude-opus-5-5-low",
+		"claude-sonnet-5-5-high",
+		"claude-sonnet-5-5-medium",
+		"claude-sonnet-5-5-low",
 	}
+}
+
+func hasOnlyLegacyAntigravityModels(models []string) bool {
+	if len(models) == 0 {
+		return true
+	}
+	for _, m := range models {
+		lower := strings.ToLower(m)
+		if strings.Contains(lower, "gemini-4-neon") ||
+			strings.Contains(lower, "gemini-4-carbon") ||
+			strings.Contains(lower, "gemini-4-argon") ||
+			strings.Contains(lower, "orchestrator") ||
+			strings.Contains(lower, "claude-opus-5") ||
+			strings.Contains(lower, "claude-sonnet-5") {
+			return false
+		}
+	}
+	for _, m := range models {
+		lower := strings.ToLower(m)
+		if strings.Contains(lower, "gemini-3.8-flash") ||
+			strings.Contains(lower, "claude-sonnet-4-6") ||
+			strings.Contains(lower, "claude-opus-4-6") ||
+			strings.Contains(lower, "gpt-oss-120b") {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseAgyModelsOutput extracts model IDs from `agy models` CLI output.
@@ -180,8 +211,14 @@ func modelPriority(id string) int {
 		return 20
 	case strings.Contains(lower, "neon"):
 		return 21
+	case strings.Contains(lower, "carbon-high"):
+		return 25
+	case strings.Contains(lower, "carbon"):
+		return 26
 	case strings.Contains(lower, "hydrogen"):
 		return 30
+	case strings.Contains(lower, "orchestrator"):
+		return 35
 	case strings.Contains(lower, "claude-opus-5"):
 		return 40
 	case strings.Contains(lower, "claude-sonnet-5"):
@@ -256,7 +293,7 @@ func (m *AntigravityAccountManager) Load() error {
 		return err
 	}
 	for _, acc := range stored {
-		if len(acc.AvailableModels) == 0 {
+		if hasOnlyLegacyAntigravityModels(acc.AvailableModels) {
 			if acc.SupportsArgon() {
 				acc.AvailableModels = DefaultArgonModels()
 			} else {
@@ -349,6 +386,22 @@ func (m *AntigravityAccountManager) GetAccount(id string) (*AntigravityAccount, 
 		}
 	}
 	return nil, false
+}
+
+// SetActiveAccountModels updates the active account's AvailableModels list and persists it.
+func (m *AntigravityAccountManager) SetActiveAccountModels(models []string) {
+	if len(models) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, acc := range m.accounts {
+		if acc.IsActive {
+			acc.AvailableModels = append([]string(nil), models...)
+			_ = m.saveLocked()
+			return
+		}
+	}
 }
 
 // ParseAccountInput parses raw refresh token or JSON credential payload.

@@ -611,6 +611,7 @@ type AgentSession struct {
 	Tasks                    *TaskManager
 	Model                    string
 	Provider                 string
+	ReasoningEffort          ReasoningEffort `json:"reasoningEffort,omitempty"`
 	AgentID                  string
 	AgentType                string
 	PersonaID                string `json:"personaId,omitempty"`
@@ -771,7 +772,7 @@ func newAgentStateBase(engine *engine.Engine, workspacePath string, invalidate f
 	// when no internal LLM provider keys are configured.
 	defaultAgentID := "agent-agy"
 	defaultAgentType := "acp"
-	defaultModel := "gemini-3.8-flash-high"
+	defaultModel := "gemini-4-hydrogen-high"
 
 	hasInternalKey := hasConfiguredInternalLLM(engine)
 
@@ -779,7 +780,7 @@ func newAgentStateBase(engine *engine.Engine, workspacePath string, invalidate f
 		if _, err := lookPathEnriched("agy"); err == nil {
 			defaultAgentID = "agent-agy"
 			defaultAgentType = "acp"
-			defaultModel = "gemini-3.8-flash-high"
+			defaultModel = "gemini-4-hydrogen-high"
 		} else if _, err := lookPathEnriched("claude"); err == nil {
 			defaultAgentID = "agent-claude"
 			defaultAgentType = "claude"
@@ -2109,6 +2110,44 @@ func (as *AgentState) ReasoningEffortLabel() string {
 	}
 }
 
+// activeReasoningCapability resolves the capability of the currently selected
+// session/state model directly (via llm.ReasoningCapabilityFor) instead of
+// relying on the global LLMClient's last-active model.
+func (as *AgentState) activeReasoningCapability() llm.ReasoningCapability {
+	cfg := as.engine.LLMClient.GetConfig()
+	model := strings.TrimSpace(as.ActiveModel)
+	prov := strings.TrimSpace(as.ActiveProvider)
+	if sess := as.ActiveSession(); sess != nil {
+		if m := strings.TrimSpace(sess.Model); m != "" {
+			model = m
+		}
+		if p := strings.TrimSpace(sess.Provider); p != "" {
+			prov = p
+		}
+	}
+	if model == "" {
+		model = cfg.Model
+	}
+	if prov == "" {
+		prov = as.engine.LLMClient.FindProviderForModel(model)
+	}
+	if prov == "" {
+		prov = cfg.ProviderID
+	}
+	baseURL := ""
+	if prov == cfg.ProviderID {
+		baseURL = cfg.BaseURL
+	} else if prov != "" {
+		for _, p := range as.engine.LLMClient.GetProviderProfiles() {
+			if p.ID == prov {
+				baseURL = p.BaseURL
+				break
+			}
+		}
+	}
+	return llm.ReasoningCapabilityFor(prov, baseURL, model)
+}
+
 // SupportedEfforts returns the reasoning levels the active model accepts, in
 // display order. A nil slice means the model has no effort control. The
 // result is derived from the RakitKode capability registry so the selector
@@ -2117,7 +2156,7 @@ func (as *AgentState) SupportedEfforts() []ReasoningEffort {
 	if as.engine == nil || as.engine.LLMClient == nil {
 		return []ReasoningEffort{EffortOff, EffortLow, EffortMedium, EffortHigh}
 	}
-	capb := as.engine.LLMClient.ReasoningCapabilityForActive()
+	capb := as.activeReasoningCapability()
 	if !capb.SupportsEffort {
 		return nil
 	}
@@ -2138,14 +2177,27 @@ func (as *AgentState) ClampReasoningEffort() {
 	if as.engine == nil || as.engine.LLMClient == nil {
 		return
 	}
-	capb := as.engine.LLMClient.ReasoningCapabilityForActive()
+	capb := as.activeReasoningCapability()
 	if !capb.SupportsEffort {
 		return
 	}
 	resolved := llm.NearestEffortLevel(capb, string(as.ReasoningEffort))
 	if resolved != "" && resolved != string(as.ReasoningEffort) {
 		as.ReasoningEffort = ReasoningEffort(resolved)
+		if sess := as.ActiveSession(); sess != nil {
+			sess.ReasoningEffort = as.ReasoningEffort
+		}
 	}
+}
+
+// SetReasoningEffort updates the active session's reasoning effort (and global
+// fallback for new sessions) and clamps it to the active model's capabilities.
+func (as *AgentState) SetReasoningEffort(effort ReasoningEffort) {
+	as.ReasoningEffort = effort
+	if sess := as.ActiveSession(); sess != nil {
+		sess.ReasoningEffort = effort
+	}
+	as.ClampReasoningEffort()
 }
 
 // CycleReasoningEffort advances through the levels the active model supports.
@@ -2156,11 +2208,70 @@ func (as *AgentState) CycleReasoningEffort() {
 	}
 	for i, l := range levels {
 		if l == as.ReasoningEffort {
-			as.ReasoningEffort = levels[(i+1)%len(levels)]
+			as.SetReasoningEffort(levels[(i+1)%len(levels)])
 			return
 		}
 	}
-	as.ReasoningEffort = levels[0]
+	as.SetReasoningEffort(levels[0])
+}
+
+// EffectiveEffortDisplay returns the short label and tooltip for the composer
+// effort pill, distinguishing forced-minimum models (e.g. GLM-5.3+ "Low*")
+// and active fast-tier routing.
+func (as *AgentState) EffectiveEffortDisplay() (label string, tooltip string) {
+	if as == nil {
+		return "", ""
+	}
+	if as.engine == nil || as.engine.LLMClient == nil {
+		lbl := as.ReasoningEffortLabel()
+		return lbl, fmt.Sprintf("Reasoning: %s · Click or Alt+E to cycle", lbl)
+	}
+	capb := as.activeReasoningCapability()
+	if !capb.SupportsEffort {
+		return "", ""
+	}
+	eff := as.ReasoningEffort
+	if resolved := llm.NearestEffortLevel(capb, string(eff)); resolved != "" {
+		eff = ReasoningEffort(resolved)
+	}
+	switch eff {
+	case EffortOff, EffortNone:
+		label = "Off"
+	case EffortMinimal:
+		label = "Min"
+	case EffortLow:
+		label = "Low"
+	case EffortMedium:
+		label = "Med"
+	case EffortHigh:
+		label = "High"
+	case EffortXHigh:
+		label = "XHigh"
+	case EffortMax:
+		label = "Max"
+	case EffortUltra:
+		label = "Ultra"
+	case EffortOn:
+		label = "On"
+	default:
+		label = "Med"
+	}
+	forced := !capb.CanDisable && len(capb.Levels) > 0 && string(eff) == capb.Levels[0]
+	if forced {
+		label += "*"
+		tooltip = fmt.Sprintf("Reasoning: %s (forced minimum — model cannot disable thinking) · Click or Alt+E to cycle", label)
+	} else {
+		tooltip = fmt.Sprintf("Reasoning: %s · Click or Alt+E to cycle", label)
+	}
+	if sess := as.ActiveSession(); sess != nil {
+		if tel, ok := as.SessionTelemetrySnapshot(sess.ID); ok && tel.HasLast && tel.Last.Tier != "" {
+			if tel.Last.Tier == "fast" {
+				label += " · Fast"
+			}
+			tooltip = fmt.Sprintf("%s (last tier: %s)", tooltip, tel.Last.Tier)
+		}
+	}
+	return label, tooltip
 }
 
 // CycleReasoningEffort advances to the next thinking budget level.
@@ -3519,6 +3630,11 @@ func (as *AgentState) syncActiveSession() {
 		if active.PersonaID != "" {
 			as.ActivePersonaID = active.PersonaID
 		}
+		if active.ReasoningEffort != "" {
+			as.ReasoningEffort = active.ReasoningEffort
+		} else if as.ReasoningEffort != "" {
+			active.ReasoningEffort = as.ReasoningEffort
+		}
 	} else {
 		as.Messages = nil
 		as.IsStreaming = false
@@ -3927,7 +4043,7 @@ func (as *AgentState) CreateSessionWithInitialPrompt(prompt, agentID string) *Ag
 		}
 	}
 	if model == "" {
-		model = "gemini-3.8-flash-high"
+		model = "gemini-4-hydrogen-high"
 	}
 
 	prov := as.ActiveProvider
@@ -4574,7 +4690,7 @@ func (as *AgentState) SubmitMessage() {
 			}
 		}
 		if model == "" {
-			model = "gemini-3.8-flash-high"
+			model = "gemini-4-hydrogen-high"
 		}
 		activeSess = &AgentSession{
 			ID:            id,
@@ -4971,7 +5087,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 		targetSess.AgentID = "agent-agy"
 		targetSess.AgentType = "acp"
 		if targetSess.Model == "" || targetSess.Model == "gpt-4o" || strings.Contains(targetSess.Model, "gpt-4o") {
-			targetSess.Model = "gemini-3.8-flash-high"
+			targetSess.Model = "gemini-4-hydrogen-high"
 		}
 		isACPAgent = true
 	}
