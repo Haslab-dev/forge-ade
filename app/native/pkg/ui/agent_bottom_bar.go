@@ -202,9 +202,22 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 						}
 					}
 				}
+				if !activeSSH && len(a.RemoteMainTabs) > 0 {
+					activeSSH = true
+					if a.RemoteMainTabs[0].Title != "" {
+						hostLabel = a.RemoteMainTabs[0].Title
+					} else {
+						hostLabel = "SSH"
+					}
+					hostIcon = icons.TablerServer
+				}
 				hBtn := ui.Row(c.Key("bot-host")).Height(18).Radius(5).Padding(0, 6).Gap(4).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				hBtn.Tooltip("Switch workspace or SSH host")
+				if activeSSH {
+					hBtn.Tooltip("Open SSH Quick Menu")
+				} else {
+					hBtn.Tooltip("Switch workspace or SSH host")
+				}
 				hBtn.Children(func() {
 					ui.Icon(c, hostIcon).Width(11).Height(11).TextColor(tc.IconMuted)
 					ui.Text(c, hostLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(120).SingleLine()
@@ -213,7 +226,11 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 					hBtn.Background(tc.Text.Alpha(0.06))
 				}
 				if hBtn.Clicked() {
-					a.OpenProjectSwitcherModal()
+					if activeSSH {
+						a.ShowSSHQuickMenu = true
+					} else {
+						a.OpenProjectSwitcherModal()
+					}
 				}
 				if activeSSH {
 					discBtn := ui.Row(c.Key("bot-ssh-disconnect")).Height(18).Radius(5).Padding(0, 6).Gap(3).

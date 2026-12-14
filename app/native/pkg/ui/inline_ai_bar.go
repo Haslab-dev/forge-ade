@@ -21,6 +21,7 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	coreeditor "github.com/hasdev/forge-ade/core/editor"
+	"github.com/hasdev/forge-ade/core/lsp"
 )
 
 // llmMessagesFrom builds the chat messages for the inline AI call.
@@ -84,8 +85,17 @@ func (a *AppUI) renderInlineAiBar(c *ui.Context, tc theme.ThemeColors) {
 	if ia == nil || !ia.Open {
 		return
 	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		a.cancelInlineAI()
+		ia.Close()
+		return
+	}
+	if ia.HasProposal && (c.Shortcut(ui.Cmd, ui.KeyEnter) || c.Shortcut(ui.Ctrl, ui.KeyEnter)) {
+		ia.Accept()
+		return
+	}
 
-	bar := ui.Column(c).Absolute().Top(38).Left(40).Width(480).Radius(14).
+	bar := ui.Column(c).Absolute().Top(38).Left(16).Right(16).MaxWidth(480).Radius(14).
 		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Focus.Alpha(0.5)).
 		Shadow(0, 16, 40, -16, ui.RGBA(0, 0, 0, 0.5)).Padding(10).Gap(8).Clip()
 	bar.Children(func() {
@@ -125,7 +135,7 @@ func (a *AppUI) renderInlineAiBar(c *ui.Context, tc theme.ThemeColors) {
 		// Prompt input (hidden once a proposal shows).
 		if !ia.HasProposal {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				in := ui.TextInput(c, &ia.Prompt).Placeholder("Describe the edit… (⏎ to generate)").Grow(1)
+				in := ui.TextInput(c, &ia.Prompt).Placeholder("Describe the edit… (⏎ to generate, Esc to close)").AutoFocus().Grow(1)
 				if in.Submitted() && !ia.Generating && strings.TrimSpace(ia.Prompt) != "" {
 					a.startInlineAIGenerate()
 				}
@@ -149,15 +159,9 @@ func (a *AppUI) renderInlineAiBar(c *ui.Context, tc theme.ThemeColors) {
 
 		// Proposal preview + resolution buttons.
 		if ia.HasProposal {
-			preview := ia.Proposed
-			lines := strings.Split(preview, "\n")
-			if len(lines) > 10 {
-				lines = lines[:10]
-				preview = strings.Join(lines, "\n") + "\n…"
-			}
-			box := ui.Column(c).Radius(8).Background(tc.CodeBackground).Padding(8).Clip()
+			box := ui.Scroll(c.Key("ia-prop-scroll")).MaxHeight(220).Radius(8).Background(tc.CodeBackground).Padding(8)
 			box.Children(func() {
-				ui.Text(c, preview).FontSize(11).Font("Geist Mono").Selectable()
+				ui.Text(c, ia.Proposed).FontSize(11).Font("Geist Mono").Selectable()
 			})
 			ui.Row(c).Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				retry := composerControlChip(c, tc, icons.TablerRefresh, "Retry", "", false)
@@ -210,40 +214,80 @@ func (a *AppUI) startInlineAIGenerate() {
 	}
 }
 
-// formatDocument formats the given file via Go's go/format (for .go) or core editor tooling
-// (prettier-backed), matching the webview's Format Document action.
+// formatDocument formats the given file via Go's go/format (for .go), LSPFormat,
+// or core editor tooling asynchronously without blocking the UI thread.
 func (a *AppUI) formatDocument(c *ui.Context, doc *editor.OpenDocument) {
 	if doc == nil || doc.Editor == nil || doc.Editor.Buffer == nil {
 		return
 	}
 	text := doc.Editor.Buffer.String()
-	var formatted string
-	var err error
+	startVer := doc.Editor.Buffer.Version()
+	fullPath := doc.FullPath
+	relPath := doc.RelativePath
 
-	if strings.HasSuffix(doc.FullPath, ".go") {
-		var formattedBytes []byte
-		formattedBytes, err = format.Source([]byte(text))
-		if err == nil {
-			formatted = string(formattedBytes)
+	if strings.HasSuffix(fullPath, ".go") {
+		formattedBytes, err := format.Source([]byte(text))
+		if err != nil {
+			a.queueToast(ui.Toast{Title: "Format failed", Description: err.Error(), Type: "error"})
+			return
 		}
-	} else {
-		tooling := newEditorTooling(a.Workspace.RootDir)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		formatted, err = tooling.FormatCode(ctx, doc.FullPath, text)
-	}
-
-	if err != nil || formatted == "" || formatted == text {
-		if err != nil && c != nil {
-			c.AddToast(ui.Toast{Title: "Format failed", Description: err.Error(), Type: "error"})
+		formatted := string(formattedBytes)
+		if formatted != "" && formatted != text {
+			buf := doc.Editor.Buffer
+			buf.Edit(mygoeditor.Edit{Start: 0, End: buf.Len(), Text: formatted})
+			a.queueToast(ui.Toast{Title: "Formatted", Description: relPath, Type: "success"})
 		}
 		return
 	}
-	buf := doc.Editor.Buffer
-	buf.Edit(mygoeditor.Edit{Start: 0, End: buf.Len(), Text: formatted})
-	if c != nil {
-		c.AddToast(ui.Toast{Title: "Formatted", Description: doc.RelativePath, Type: "success"})
+
+	rootDir := ""
+	if a.Workspace != nil {
+		rootDir = a.Workspace.RootDir
 	}
+	go func() {
+		var formatted string
+		var lspEdits []lsp.TextEdit
+		var err error
+		if a.Editor != nil {
+			if edits, ok := a.Editor.LSPFormat(fullPath, 4, true); ok && len(edits) > 0 {
+				lspEdits = edits
+			}
+		}
+		if len(lspEdits) == 0 && rootDir != "" {
+			tooling := newEditorTooling(rootDir)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			formatted, err = tooling.FormatCode(ctx, fullPath, text)
+			cancel()
+		}
+		a.runOnUI(func() {
+			if err != nil {
+				a.queueToast(ui.Toast{Title: "Format failed", Description: err.Error(), Type: "error"})
+				a.invalidateUI()
+				return
+			}
+			if doc.Editor == nil || doc.Editor.Buffer == nil {
+				return
+			}
+			if doc.Editor.Buffer.Version() != startVer {
+				a.queueToast(ui.Toast{Title: "Format skipped", Description: "File was edited while formatting", Type: "info"})
+				return
+			}
+			if len(lspEdits) > 0 && a.Editor != nil {
+				a.Editor.ApplyTextEditsToDoc(doc, lspEdits)
+				a.queueToast(ui.Toast{Title: "Formatted", Description: relPath, Type: "success"})
+				a.invalidateUI()
+				return
+			}
+			if formatted == "" || formatted == text {
+				return
+			}
+			buf := doc.Editor.Buffer
+			buf.Edit(mygoeditor.Edit{Start: 0, End: buf.Len(), Text: formatted})
+			a.queueToast(ui.Toast{Title: "Formatted", Description: relPath, Type: "success"})
+			a.invalidateUI()
+		})
+	}()
+	_ = c
 }
 
 // formatActiveDocument formats the currently active document.

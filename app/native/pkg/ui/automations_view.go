@@ -1,0 +1,765 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/automations"
+)
+
+func (a *AppUI) automationSecretsStore() *automations.SecretsStore {
+	if a.AutomationSecrets != nil {
+		return a.AutomationSecrets
+	}
+	if a.Engine != nil && a.Engine.DataDir != "" {
+		a.AutomationSecrets = automations.NewSecretsStore(a.Engine.DataDir)
+	}
+	return a.AutomationSecrets
+}
+
+func (a *AppUI) automationAttentionCount() int {
+	if a.Engine == nil || a.Engine.AutoMgr == nil {
+		return 0
+	}
+	n := 0
+	for _, it := range a.Engine.AutoMgr.List() {
+		if it.NeedsApproval || it.UnreadFailures > 0 {
+			n++
+			continue
+		}
+		if len(it.Runs) > 0 && it.Runs[0].Status == "waiting_approval" {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *AppUI) repeatableAutomationSuggestions() []automations.Suggestion {
+	if a.Agent == nil {
+		return nil
+	}
+	var samples []automations.PromptSample
+	for _, sess := range a.Agent.AllSessions() {
+		if sess == nil {
+			continue
+		}
+		for _, m := range sess.Messages {
+			if m != nil && m.Role == "user" && strings.TrimSpace(m.Text) != "" {
+				ts := m.Timestamp
+				if ts.IsZero() {
+					ts = sess.UpdatedAt
+				}
+				samples = append(samples, automations.PromptSample{Text: m.Text, Timestamp: ts})
+			}
+		}
+	}
+	now := time.Now()
+	raw := automations.DetectRepeatablePrompts(samples, now)
+	var out []automations.Suggestion
+	for _, s := range raw {
+		if a.AutomationDismissed != nil && a.AutomationDismissed[s.ID] {
+			continue
+		}
+		if a.AutomationSnoozed != nil {
+			if until, ok := a.AutomationSnoozed[s.ID]; ok && now.Before(until) {
+				continue
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (a *AppUI) renderAutomationsSurface(c *ui.Context) {
+	tc := a.ThemeMgr.Colors()
+	if a.Engine == nil || a.Engine.AutoMgr == nil {
+		ui.Column(c.Key("auto-unavail")).Fill().Center().Children(func() {
+			ui.Text(c, "Automations manager unavailable").FontSize(12).TextColor(tc.TextMuted)
+		})
+		return
+	}
+	autoMgr := a.Engine.AutoMgr
+	list := autoMgr.List()
+
+	if a.SelectedAutomationID == "" && len(list) > 0 {
+		a.SelectedAutomationID = list[0].ID
+	}
+	var selected *automations.Automation
+	for i := range list {
+		if list[i].ID == a.SelectedAutomationID {
+			cp := list[i]
+			selected = &cp
+			break
+		}
+	}
+
+	ui.Row(c.Key("automations-surface")).Fill().Background(tc.Canvas).Children(func() {
+		// Left list column (Suggestions + Project Automations)
+		ui.Column(c.Key("auto-left-col")).Width(290).FillHeight().Background(tc.Surface).
+			BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Children(func() {
+			ui.Row(c).Padding(12, 12).Gap(6).AlignItems(ui.Center).
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				ui.Icon(c, icons.TablerClock).Width(15).Height(15).TextColor(tc.Accent)
+				ui.Text(c, "Automations").FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1)
+				askBtn := ui.Row(c.Key("auto-ask-agent-btn")).Height(24).Padding(0, 8).Radius(5).Gap(4).
+					AlignItems(ui.Center).Background(tc.Accent.Alpha(0.14)).Cursor(ui.CursorPointer).Tooltip("Describe an automation in chat")
+				askBtn.Children(func() {
+					ui.Icon(c, icons.TablerSparkles).Width(11).Height(11).TextColor(tc.Accent)
+					ui.Text(c, "Ask Agent").FontSize(10.5).FontWeight(600).TextColor(tc.Accent)
+				})
+				if askBtn.Clicked() {
+					a.handleNewTask()
+					a.AgentViewMode = AgentViewChat
+					if a.Agent != nil {
+						a.Agent.InputText = "Build a scheduled automation: "
+					}
+				}
+				newBtn := IconButton(c, tc, icons.TablerPlus, 13).Tooltip("New Automation Draft")
+				if newBtn.Clicked() {
+					a.AutomationDraft = automations.Automation{
+						Name:            "New Automation",
+						Prompt:          "Summarize open pull requests and recent changes.",
+						CronExpr:        "0 9 * * 1-5",
+						RequireApproval: true,
+						Revision:        1,
+						Steps: []automations.AutomationStep{
+							{ID: "step-1", Kind: "agent", Label: "Agent Step", Prompt: "Summarize open pull requests."},
+						},
+					}
+					a.AutomationDraftUndo = nil
+					a.AutomationDraftRedo = nil
+					a.AutomationSelectedStepIdx = 0
+					a.AutomationEditing = true
+				}
+			})
+
+			ui.Scroll(c.Key("auto-list-scroll")).Grow(1).Children(func() {
+				ui.Column(c).Padding(8).Gap(6).Children(func() {
+					// Suggested from repeated asks
+					suggestions := a.repeatableAutomationSuggestions()
+					if len(suggestions) > 0 {
+						ui.Text(c, "SUGGESTED").FontSize(10).FontWeight(700).TextColor(tc.TextMuted).Padding(2, 4)
+						for _, sg := range suggestions {
+							s := sg
+							ui.Column(c.Key("auto-sug-"+s.ID)).Padding(8, 10).Gap(6).Radius(8).
+								Background(tc.Accent.Alpha(0.08)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3)).Children(func() {
+								ui.Text(c, "This looks repeatable").FontSize(11).FontWeight(600).TextColor(tc.Accent)
+								ui.Text(c, truncRunes(s.Prompt, 70)).FontSize(11).TextColor(tc.Text)
+								ui.Text(c, fmt.Sprintf("%d day(s) · %s", s.DaysCount, s.TimingHint)).FontSize(10).TextColor(tc.TextMuted)
+								ui.Row(c).Gap(4).Wrap().Children(func() {
+									createBtn := ui.Row(c.Key("sug-create-"+s.ID)).Height(22).Padding(0, 8).Radius(4).
+										Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+									createBtn.Children(func() {
+										ui.Text(c, "Create automation").FontSize(10).FontWeight(600).TextColor(tc.Canvas)
+									})
+									if createBtn.Clicked() {
+										a.handleNewTask()
+										a.AgentViewMode = AgentViewChat
+										if a.Agent != nil {
+											a.Agent.InputText = fmt.Sprintf("Turn this repeated request into a scheduled automation (%s / %s): %s", s.TimingHint, s.SuggestedCron, s.Prompt)
+										}
+									}
+									snoozeBtn := ui.Row(c.Key("sug-snooze-"+s.ID)).Height(22).Padding(0, 7).Radius(4).
+										BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+									snoozeBtn.Children(func() {
+										ui.Text(c, "Not now").FontSize(10).TextColor(tc.TextMuted)
+									})
+									if snoozeBtn.Clicked() {
+										if a.AutomationSnoozed == nil {
+											a.AutomationSnoozed = make(map[string]time.Time)
+										}
+										a.AutomationSnoozed[s.ID] = time.Now().Add(24 * time.Hour)
+									}
+									dismissBtn := ui.Row(c.Key("sug-dismiss-"+s.ID)).Height(22).Padding(0, 7).Radius(4).
+										AlignItems(ui.Center).Cursor(ui.CursorPointer)
+									dismissBtn.Children(func() {
+										ui.Text(c, "Don't suggest again").FontSize(10).TextColor(tc.TextMuted)
+									})
+									if dismissBtn.Clicked() {
+										if a.AutomationDismissed == nil {
+											a.AutomationDismissed = make(map[string]bool)
+										}
+										a.AutomationDismissed[s.ID] = true
+									}
+								})
+							})
+						}
+					}
+
+					if len(list) == 0 {
+						ui.Column(c).Padding(20, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "No automations yet").FontSize(12).FontWeight(500).TextColor(tc.TextMuted)
+							ui.Text(c, "Ask an agent in chat or click + to draft one.").FontSize(11).TextColor(tc.TextMuted)
+						})
+					} else {
+						for _, item := range list {
+							it := item
+							isSel := selected != nil && selected.ID == it.ID && !a.AutomationEditing
+							row := ui.Column(c.Key("auto-row-"+it.ID)).Padding(9, 10).Gap(4).Radius(8).
+								BorderWidth(1).Cursor(ui.CursorPointer)
+							if isSel {
+								row.Background(tc.Accent.Alpha(0.1)).BorderColor(tc.Accent.Alpha(0.5))
+							} else {
+								row.Background(tc.Canvas.Alpha(0.5)).BorderColor(tc.Border.Alpha(0.5))
+								if row.Hovered() {
+									row.Background(tc.Text.Alpha(0.04))
+								}
+							}
+							row.Children(func() {
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, it.Name).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+									a.renderAutomationStateBadge(c, tc, it.State())
+								})
+								trig := "Manual"
+								if it.CronExpr != "" {
+									trig = "Cron: " + it.CronExpr
+								}
+								ui.Text(c, trig).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+									if it.NextRunAt != nil {
+										ui.Text(c, "Next: "+it.NextRunAt.Format("Mon 15:04")).FontSize(10).TextColor(tc.TextMuted)
+									} else if it.LastRunAt != nil {
+										ui.Text(c, "Last: "+it.LastRunAt.Format("Jan 2 15:04")).FontSize(10).TextColor(tc.TextMuted)
+									}
+									ui.Box(c).Grow(1)
+									if it.UnreadFailures > 0 {
+										ui.Row(c).Padding(1, 6).Radius(4).Background(tc.Error.Alpha(0.18)).Children(func() {
+											ui.Text(c, fmt.Sprintf("%d new failure(s)", it.UnreadFailures)).FontSize(9.5).FontWeight(600).TextColor(tc.Error)
+										})
+									}
+								})
+							})
+							if row.Clicked() {
+								a.SelectedAutomationID = it.ID
+								a.AutomationEditing = false
+								a.AutomationSelectedRunID = ""
+								autoMgr.MarkFailuresSeen(it.ID)
+							}
+						}
+					}
+				})
+			})
+		})
+
+		// Right detail / canvas editor column
+		ui.Column(c.Key("auto-right-col")).Grow(1).FillHeight().Children(func() {
+			if a.AutomationEditing {
+				a.renderAutomationCanvasEditor(c, tc, autoMgr)
+				return
+			}
+			if selected == nil {
+				ui.Column(c).Fill().Center().Gap(8).Children(func() {
+					ui.Icon(c, icons.TablerClock).Width(28).Height(28).TextColor(tc.IconMuted)
+					ui.Text(c, "Select an automation to review policy, diagram, and runs").FontSize(12).TextColor(tc.TextMuted)
+				})
+				return
+			}
+			a.renderAutomationDetail(c, tc, autoMgr, *selected)
+		})
+	})
+
+	a.renderAutomationSecretsModal(c, tc, selected)
+}
+
+func (a *AppUI) renderAutomationStateBadge(c *ui.Context, tc theme.ThemeColors, state string) {
+	lbl := "Disabled"
+	col := tc.TextMuted
+	switch state {
+	case "needs_approval":
+		lbl = "Needs approval"
+		col = tc.Warning
+	case "armed":
+		lbl = "Armed"
+		col = tc.Success
+	}
+	ui.Row(c).Padding(1, 6).Radius(4).Background(col.Alpha(0.15)).Children(func() {
+		ui.Text(c, lbl).FontSize(9.5).FontWeight(600).TextColor(col).SingleLine()
+	})
+}
+
+func (a *AppUI) renderAutomationDetail(c *ui.Context, tc theme.ThemeColors, autoMgr *automations.Manager, item automations.Automation) {
+	issues := item.ValidationIssues()
+
+	// Header bar
+	ui.Row(c.Key("auto-det-hdr")).Padding(12, 18).Gap(8).AlignItems(ui.Center).
+		Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, item.Name).FontSize(14).FontWeight(600).TextColor(tc.Text)
+				a.renderAutomationStateBadge(c, tc, item.State())
+				if item.Revision > 0 {
+					ui.Text(c, fmt.Sprintf("rev %d", item.Revision)).FontSize(10).TextColor(tc.TextMuted)
+				}
+			})
+			if item.Description != "" {
+				ui.Text(c, item.Description).FontSize(11).TextColor(tc.TextMuted).SingleLine()
+			}
+		})
+
+		if item.NeedsApproval {
+			btnLbl := "Approve and arm"
+			if !item.Enabled && item.CronExpr == "" {
+				btnLbl = "Approve"
+			}
+			appBtn := ui.Row(c.Key("auto-approve-btn")).Height(28).Padding(0, 12).Radius(6).
+				Background(tc.Success).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			if len(issues) > 0 {
+				appBtn.Background(tc.TextMuted.Alpha(0.25))
+			}
+			appBtn.Children(func() {
+				ui.Text(c, btnLbl).FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+			})
+			if appBtn.Clicked() && len(issues) == 0 {
+				if _, err := autoMgr.Approve(item.ID, item.CronExpr != ""); err != nil {
+					a.queueToast(ui.Toast{Title: "Approval failed", Description: err.Error(), Type: "error"})
+				} else {
+					a.queueToast(ui.Toast{Title: "Automation Approved", Description: item.Name, Type: "success"})
+				}
+			}
+		}
+
+		runBtn := ui.Row(c.Key("auto-run-now-btn")).Height(28).Padding(0, 10).Radius(6).Gap(5).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		if item.NeedsApproval {
+			runBtn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Tooltip("Approve revision before running")
+		} else {
+			runBtn.Background(tc.Accent)
+		}
+		runBtn.Children(func() {
+			col := tc.Canvas
+			if item.NeedsApproval {
+				col = tc.TextMuted
+			}
+			ui.Icon(c, icons.TablerPlayerPlay).Width(11).Height(11).TextColor(col)
+			ui.Text(c, "Run now").FontSize(11).FontWeight(600).TextColor(col)
+		})
+		if runBtn.Clicked() && !item.NeedsApproval {
+			runStatus := "succeeded"
+			for _, st := range item.Steps {
+				if st.Kind == "approval" {
+					runStatus = "waiting_approval"
+					break
+				}
+			}
+			wsDir := item.Workspace
+			if wsDir == "" && a.Workspace != nil {
+				wsDir = a.Workspace.RootDir
+			}
+			_, _ = autoMgr.RecordRun(item.ID, automations.Run{
+				Workspace:   wsDir,
+				TriggerKind: "manual",
+				Status:      runStatus,
+				Revision:    item.Revision,
+				ApprovalMsg: "Approve automation run?",
+			})
+			if a.Agent != nil && runStatus != "waiting_approval" {
+				sess := a.Agent.NewSession(item.Name)
+				sess.WorkspacePath = wsDir
+				a.Agent.SelectSession(sess.ID)
+				a.AgentViewMode = AgentViewChat
+				go func(p string) {
+					_ = a.Agent.TriggerInternalTurn(sess, p)
+				}(item.Prompt)
+			}
+			a.queueToast(ui.Toast{Title: "Automation Started", Description: item.Name, Type: "info"})
+		}
+
+		enLbl := "Enable"
+		if item.Enabled {
+			enLbl = "Disable"
+		}
+		enBtn := ui.Row(c.Key("auto-enable-btn")).Height(28).Padding(0, 10).Radius(6).
+			BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		enBtn.Children(func() {
+			ui.Text(c, enLbl).FontSize(11).TextColor(tc.Text)
+		})
+		if enBtn.Clicked() {
+			_, _ = autoMgr.SetEnabled(item.ID, !item.Enabled)
+		}
+
+		editBtn := ui.Row(c.Key("auto-edit-btn")).Height(28).Padding(0, 10).Radius(6).
+			BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		editBtn.Children(func() {
+			ui.Text(c, "Edit").FontSize(11).TextColor(tc.Text)
+		})
+		if editBtn.Clicked() {
+			a.AutomationDraft = item
+			if len(a.AutomationDraft.Steps) == 0 {
+				a.AutomationDraft.Steps = []automations.AutomationStep{
+					{ID: "step-1", Kind: "agent", Label: "Agent Step", Prompt: item.Prompt, Tools: append([]string(nil), item.Tools...)},
+				}
+			}
+			a.AutomationDraftUndo = nil
+			a.AutomationDraftRedo = nil
+			a.AutomationSelectedStepIdx = 0
+			a.AutomationEditing = true
+		}
+
+		secBtn := ui.Row(c.Key("auto-secrets-btn")).Height(28).Padding(0, 10).Radius(6).
+			BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		secBtn.Children(func() {
+			ui.Text(c, "Secrets").FontSize(11).TextColor(tc.Text)
+		})
+		if secBtn.Clicked() {
+			a.AutomationSecretModalOpen = true
+		}
+
+		delBtn := IconButton(c, tc, icons.TablerTrash, 13).Tooltip("Delete automation")
+		if delBtn.Clicked() {
+			a.confirmDialogLabeled("Delete Automation?", fmt.Sprintf("Delete “%s” and its run history?", item.Name), "Delete", func() {
+				_ = autoMgr.Delete(item.ID)
+				if a.SelectedAutomationID == item.ID {
+					a.SelectedAutomationID = ""
+				}
+			}, nil)
+		}
+	})
+
+	ui.Scroll(c.Key("auto-det-scroll")).Grow(1).Children(func() {
+		ui.Column(c).Padding(16, 18).Gap(14).Children(func() {
+			if len(issues) > 0 {
+				ui.Column(c).Padding(10, 12).Gap(4).Radius(8).
+					Background(tc.Error.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35)).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d issue(s) to fix before approval", len(issues))).FontSize(12).FontWeight(600).TextColor(tc.Error)
+					for _, iss := range issues {
+						ui.Text(c, "• "+iss).FontSize(11).TextColor(tc.Text)
+					}
+				})
+			}
+
+			// Run policy card
+			ui.Column(c).Padding(12, 14).Gap(8).Radius(10).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+				ui.Text(c, "Run policy").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+				trigDesc := "Run manually"
+				if item.CronExpr != "" {
+					trigDesc = fmt.Sprintf("Schedule: %s (local)", item.CronExpr)
+				}
+				ui.Text(c, "Trigger: "+trigDesc).FontSize(11.5).TextColor(tc.TextMuted)
+				if nexts := item.NextRunTimes(3); len(nexts) > 0 {
+					var ns []string
+					for _, nt := range nexts {
+						ns = append(ns, nt.Format("Mon Jan 2 15:04"))
+					}
+					ui.Text(c, "Next runs: "+strings.Join(ns, "  ·  ")).FontSize(11).TextColor(tc.TextMuted)
+				}
+				toolsDesc := "no tools (answer only)"
+				if len(item.Tools) > 0 {
+					toolsDesc = strings.Join(item.Tools, ", ")
+				}
+				ui.Text(c, "Tools: "+toolsDesc).FontSize(11).TextColor(tc.TextMuted)
+				if len(item.AllowedHosts) > 0 {
+					ui.Text(c, "Outbound hosts: "+strings.Join(item.AllowedHosts, ", ")).FontSize(11).TextColor(tc.TextMuted)
+				}
+				if len(item.Secrets) > 0 {
+					store := a.automationSecretsStore()
+					var secStates []string
+					for _, sk := range item.Secrets {
+						if store != nil && store.Has(sk) {
+							secStates = append(secStates, sk+" (Saved)")
+						} else {
+							secStates = append(secStates, sk+" (Missing)")
+						}
+					}
+					ui.Text(c, "Secrets: "+strings.Join(secStates, ", ")).FontSize(11).TextColor(tc.TextMuted)
+				}
+				ui.Text(c, "On failure: exponential backoff from 30s up to 1h").FontSize(10.5).TextColor(tc.TextMuted)
+			})
+
+			// Diagram card
+			ui.Column(c).Padding(12, 14).Gap(8).Radius(10).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+				ui.Text(c, "Diagram").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+				if len(item.Steps) <= 1 {
+					lastSt := ""
+					if len(item.Runs) > 0 {
+						lastSt = item.Runs[0].Status
+					}
+					renderAutomationStepFlow(c, tc, "auto-diag-"+item.ID, item.CronExpr, item.Prompt, lastSt)
+				} else {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						trig := "Manual"
+						if item.CronExpr != "" {
+							trig = item.CronExpr
+						}
+						ui.Column(c).Padding(6, 10).Radius(8).Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+							ui.Text(c, "Trigger").FontSize(11).FontWeight(600).TextColor(tc.Text)
+							ui.Text(c, trig).FontSize(10).TextColor(tc.TextMuted)
+						})
+						for _, st := range item.Steps {
+							ui.Icon(c, icons.TablerArrowRight).Width(12).Height(12).TextColor(tc.TextMuted)
+							ui.Column(c.Key("diag-st-"+st.ID)).Padding(6, 10).Radius(8).Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+								ui.Text(c, st.Label).FontSize(11).FontWeight(600).TextColor(tc.Text)
+								ui.Text(c, st.Kind).FontSize(10).TextColor(tc.Accent)
+							})
+						}
+					})
+				}
+			})
+
+			// Runs list
+			ui.Column(c).Padding(12, 14).Gap(8).Radius(10).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+				ui.Text(c, fmt.Sprintf("Runs (%d)", len(item.Runs))).FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+				if len(item.Runs) == 0 {
+					ui.Text(c, "No runs recorded yet.").FontSize(11).TextColor(tc.TextMuted)
+				}
+				for _, r := range item.Runs {
+					run := r
+					stCol := tc.Success
+					switch run.Status {
+					case "running":
+						stCol = tc.Accent
+					case "waiting_approval":
+						stCol = tc.Warning
+					case "failed":
+						stCol = tc.Error
+					case "cancelled", "skipped":
+						stCol = tc.TextMuted
+					}
+					rRow := ui.Column(c.Key("run-"+run.ID)).Padding(8, 10).Gap(4).Radius(6).
+						Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+					rRow.Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).Padding(1, 6).Radius(4).Background(stCol.Alpha(0.15)).Children(func() {
+								ui.Text(c, run.Status).FontSize(9.5).FontWeight(600).TextColor(stCol)
+							})
+							trig := run.TriggerKind
+							if trig == "" {
+								trig = "manual"
+							}
+							ui.Text(c, trig).FontSize(10.5).TextColor(tc.TextMuted)
+							ui.Text(c, run.StartedAt.Format("Jan 2 15:04:05")).FontSize(10.5).TextColor(tc.TextMuted).Grow(1)
+							if run.DurationMs > 0 {
+								ui.Text(c, fmt.Sprintf("%dms", run.DurationMs)).FontSize(10).TextColor(tc.TextMuted)
+							}
+						})
+						if run.Status == "waiting_approval" {
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								msg := run.ApprovalMsg
+								if msg == "" {
+									msg = "A run is waiting for your approval."
+								}
+								ui.Text(c, msg).FontSize(11).TextColor(tc.Text).Grow(1)
+								appRun := ui.Row(c.Key("run-app-"+run.ID)).Height(22).Padding(0, 8).Radius(4).Background(tc.Success).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+								appRun.Children(func() { ui.Text(c, "Approve").FontSize(10).FontWeight(600).TextColor(tc.Canvas) })
+								if appRun.Clicked() {
+									_, _ = autoMgr.DecideRunApproval(item.ID, run.ID, true)
+								}
+								rejRun := ui.Row(c.Key("run-rej-"+run.ID)).Height(22).Padding(0, 8).Radius(4).Background(tc.Error.Alpha(0.18)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+								rejRun.Children(func() { ui.Text(c, "Reject").FontSize(10).FontWeight(600).TextColor(tc.Error) })
+								if rejRun.Clicked() {
+									_, _ = autoMgr.DecideRunApproval(item.ID, run.ID, false)
+								}
+							})
+						}
+						if run.Error != "" {
+							ui.Text(c, run.Error).FontSize(10.5).TextColor(tc.Error)
+						}
+					})
+					if rRow.Clicked() {
+						a.AutomationSelectedRunID = run.ID
+					}
+				}
+			})
+		})
+	})
+}
+
+func (a *AppUI) pushAutomationUndo() {
+	cp := a.AutomationDraft
+	cp.Steps = append([]automations.AutomationStep(nil), a.AutomationDraft.Steps...)
+	a.AutomationDraftUndo = append(a.AutomationDraftUndo, cp)
+	a.AutomationDraftRedo = nil
+}
+
+func (a *AppUI) renderAutomationCanvasEditor(c *ui.Context, tc theme.ThemeColors, autoMgr *automations.Manager) {
+	ui.Row(c.Key("auto-ed-hdr")).Padding(10, 16).Gap(8).AlignItems(ui.Center).
+		Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+		ui.Text(c, "Canvas Editor").FontSize(13).FontWeight(600).TextColor(tc.Text)
+		ui.Row(c).Padding(1, 6).Radius(4).Background(tc.Warning.Alpha(0.15)).Children(func() {
+			ui.Text(c, "Draft").FontSize(9.5).FontWeight(600).TextColor(tc.Warning)
+		})
+		ui.Box(c).Grow(1)
+		if ui.Button(c, "Undo").Disabled(len(a.AutomationDraftUndo) == 0).Clicked() {
+			n := len(a.AutomationDraftUndo)
+			a.AutomationDraftRedo = append(a.AutomationDraftRedo, a.AutomationDraft)
+			a.AutomationDraft = a.AutomationDraftUndo[n-1]
+			a.AutomationDraftUndo = a.AutomationDraftUndo[:n-1]
+		}
+		if ui.Button(c, "Redo").Disabled(len(a.AutomationDraftRedo) == 0).Clicked() {
+			n := len(a.AutomationDraftRedo)
+			a.AutomationDraftUndo = append(a.AutomationDraftUndo, a.AutomationDraft)
+			a.AutomationDraft = a.AutomationDraftRedo[n-1]
+			a.AutomationDraftRedo = a.AutomationDraftRedo[:n-1]
+		}
+		if ui.Button(c, "Discard").Clicked() {
+			a.AutomationEditing = false
+		}
+		saveBtn := ui.Row(c.Key("auto-ed-save")).Height(28).Padding(0, 12).Radius(6).
+			Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		saveBtn.Children(func() {
+			ui.Text(c, "Save Revision").FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+		})
+		if saveBtn.Clicked() {
+			a.AutomationDraft.RequireApproval = true
+			if saved, err := autoMgr.Save(a.AutomationDraft); err != nil {
+				a.queueToast(ui.Toast{Title: "Save failed", Description: err.Error(), Type: "error"})
+			} else {
+				a.SelectedAutomationID = saved.ID
+				a.AutomationEditing = false
+				a.queueToast(ui.Toast{Title: "Saved Draft Revision", Description: "Review and approve before running", Type: "info"})
+			}
+		}
+	})
+
+	ui.Row(c).Grow(1).Children(func() {
+		// Left: Step list / canvas
+		ui.Column(c).Grow(1).FillHeight().Padding(14).Gap(10).Children(func() {
+			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Add step:").FontSize(11).TextColor(tc.TextMuted)
+				for _, kind := range []string{"agent", "http", "mcp", "condition", "foreach", "wait", "approval", "transform", "fail"} {
+					k := kind
+					chip := ui.Row(c.Key("add-step-"+k)).Height(24).Padding(0, 8).Radius(5).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					chip.Children(func() { ui.Text(c, "+ "+k).FontSize(10.5).TextColor(tc.Text) })
+					if chip.Clicked() {
+						a.pushAutomationUndo()
+						a.AutomationDraft.Steps = append(a.AutomationDraft.Steps, automations.AutomationStep{
+							ID:    fmt.Sprintf("step-%d", time.Now().UnixNano()),
+							Kind:  k,
+							Label: strings.ToUpper(k[:1]) + k[1:] + " Step",
+						})
+						a.AutomationSelectedStepIdx = len(a.AutomationDraft.Steps) - 1
+					}
+				}
+			})
+
+			ui.Scroll(c.Key("auto-ed-steps")).Grow(1).Children(func() {
+				ui.Column(c).Gap(8).Children(func() {
+					for i := range a.AutomationDraft.Steps {
+						idx := i
+						st := a.AutomationDraft.Steps[idx]
+						isSel := idx == a.AutomationSelectedStepIdx
+						card := ui.Row(c.Key(fmt.Sprintf("ed-step-%d", idx))).Padding(10, 12).Gap(8).Radius(8).
+							AlignItems(ui.Center).BorderWidth(1).Cursor(ui.CursorPointer)
+						if isSel {
+							card.Background(tc.Accent.Alpha(0.1)).BorderColor(tc.Accent)
+						} else {
+							card.Background(tc.Surface).BorderColor(tc.Border)
+						}
+						card.Children(func() {
+							ui.Text(c, fmt.Sprintf("%d.", idx+1)).FontSize(11).TextColor(tc.TextMuted)
+							ui.Column(c).Grow(1).Gap(2).Children(func() {
+								ui.Text(c, st.Label).FontSize(12).FontWeight(600).TextColor(tc.Text)
+								ui.Text(c, st.Kind).FontSize(10).TextColor(tc.Accent)
+							})
+							del := IconButton(c, tc, icons.TablerTrash, 12).Tooltip("Delete step")
+							if del.Clicked() && len(a.AutomationDraft.Steps) > 1 {
+								a.pushAutomationUndo()
+								a.AutomationDraft.Steps = append(a.AutomationDraft.Steps[:idx], a.AutomationDraft.Steps[idx+1:]...)
+								if a.AutomationSelectedStepIdx >= len(a.AutomationDraft.Steps) {
+									a.AutomationSelectedStepIdx = len(a.AutomationDraft.Steps) - 1
+								}
+							}
+						})
+						if card.Clicked() {
+							a.AutomationSelectedStepIdx = idx
+						}
+					}
+				})
+			})
+		})
+
+		// Right: Step & Trigger Inspector
+		ui.Column(c).Width(300).FillHeight().Background(tc.Surface).
+			BorderWidth(0, 0, 0, 1).BorderColor(tc.Border).Padding(14).Gap(10).Children(func() {
+			ui.Text(c, "Inspector").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+			ui.Text(c, "Automation Name").FontSize(10.5).TextColor(tc.TextMuted)
+			ui.TextInput(c, &a.AutomationDraft.Name).FillWidth()
+			ui.Text(c, "Schedule (Cron or empty = Manual)").FontSize(10.5).TextColor(tc.TextMuted)
+			ui.TextInput(c, &a.AutomationDraft.CronExpr).Placeholder("0 9 * * 1-5").FillWidth()
+			ui.Text(c, "Prompt").FontSize(10.5).TextColor(tc.TextMuted)
+			ui.TextInput(c, &a.AutomationDraft.Prompt).FillWidth()
+
+			if a.AutomationSelectedStepIdx >= 0 && a.AutomationSelectedStepIdx < len(a.AutomationDraft.Steps) {
+				st := &a.AutomationDraft.Steps[a.AutomationSelectedStepIdx]
+				ui.Box(c).Height(1).FillWidth().Background(tc.Border)
+				ui.Text(c, "Step: "+st.Kind).FontSize(11.5).FontWeight(600).TextColor(tc.Accent)
+				ui.Text(c, "Label").FontSize(10.5).TextColor(tc.TextMuted)
+				ui.TextInput(c, &st.Label).FillWidth()
+				if st.Kind == "http" {
+					ui.Text(c, "URL").FontSize(10.5).TextColor(tc.TextMuted)
+					ui.TextInput(c, &st.URL).Placeholder("https://api.example.com/...").FillWidth()
+				}
+			}
+		})
+	})
+}
+
+func (a *AppUI) renderAutomationSecretsModal(c *ui.Context, tc theme.ThemeColors, selected *automations.Automation) {
+	if !a.AutomationSecretModalOpen {
+		return
+	}
+	store := a.automationSecretsStore()
+	a.modal(c, &a.AutomationSecretModalOpen, func() {
+		ui.Column(c.Key("auto-secrets-modal")).Width(440).Radius(12).Background(modalOpaqueSurface(tc)).
+			BorderWidth(1).BorderColor(tc.Border).Padding(16).Gap(10).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Automation Secrets").FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1)
+				if IconButton(c, tc, icons.TablerX, 13).Clicked() {
+					a.AutomationSecretModalOpen = false
+				}
+			})
+			ui.Text(c, "Values are stored locally (0600) and never shown to AI agents.").FontSize(11).TextColor(tc.TextMuted)
+
+			if store != nil {
+				keys := store.ListKeys()
+				if selected != nil {
+					used := map[string]bool{}
+					for _, s := range selected.Secrets {
+						used[s] = true
+						status := "Missing"
+						col := tc.Warning
+						if store.Has(s) {
+							status = "Saved"
+							col = tc.Success
+						}
+						ui.Row(c.Key("sec-req-" + s)).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, s).FontSize(11).Font("monospace").TextColor(tc.Text).Grow(1)
+							ui.Text(c, status).FontSize(10.5).FontWeight(600).TextColor(col)
+						})
+					}
+					for _, k := range keys {
+						if !used[k] {
+							key := k
+							ui.Row(c.Key("sec-un-" + key)).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, key).FontSize(11).Font("monospace").TextColor(tc.Text).Grow(1)
+								ui.Text(c, "Saved (Unused)").FontSize(10).TextColor(tc.TextMuted)
+								if IconButton(c, tc, icons.TablerTrash, 11).Clicked() {
+									_ = store.Delete(key)
+								}
+							})
+						}
+					}
+				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.TextInput(c, &a.AutomationSecretKey).Placeholder("SECRET_NAME").Grow(1)
+					ui.TextInput(c, &a.AutomationSecretVal).Placeholder("Value").Password().Grow(1)
+					if ui.PrimaryButton(c, "Save").Clicked() && strings.TrimSpace(a.AutomationSecretKey) != "" {
+						_ = store.Set(a.AutomationSecretKey, a.AutomationSecretVal)
+						a.AutomationSecretKey = ""
+						a.AutomationSecretVal = ""
+						a.queueToast(ui.Toast{Title: "Secret Saved", Type: "success"})
+					}
+				})
+			}
+		})
+	})
+	_ = mygo.Clipboard
+}

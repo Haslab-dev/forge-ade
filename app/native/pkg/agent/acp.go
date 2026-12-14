@@ -126,9 +126,32 @@ type ACPManager struct {
 
 	// Queue lifecycle (Close): sends are guarded by queueMu so closing the
 	// channel can never race a publisher into a send-on-closed panic.
-	queueMu   sync.RWMutex
-	queueDead bool
-	closeOnce sync.Once
+	queueMu    sync.RWMutex
+	queueDead  bool
+	closeOnce  sync.Once
+	sessionEnv map[string]map[string]string
+}
+
+// SetSessionEnv registers per-session environment overrides (e.g. GEMINI_HOME,
+// CLAUDE_CONFIG_DIR, CODEX_HOME) for isolated multi-account ACP launches.
+func (mgr *ACPManager) SetSessionEnv(sessionID string, env map[string]string) {
+	if mgr == nil || sessionID == "" {
+		return
+	}
+	mgr.mu.Lock()
+	defer mgr.mu.Unlock()
+	if mgr.sessionEnv == nil {
+		mgr.sessionEnv = make(map[string]map[string]string)
+	}
+	if len(env) == 0 {
+		delete(mgr.sessionEnv, sessionID)
+		return
+	}
+	cp := make(map[string]string, len(env))
+	for k, v := range env {
+		cp[k] = v
+	}
+	mgr.sessionEnv[sessionID] = cp
 }
 
 // deltaChunk accumulates same-kind deltas for one session until the queued
@@ -794,12 +817,20 @@ func (mgr *ACPManager) StartSessionWithID(sessionID, agentID, cwd, model, permis
 		resumeID = strings.TrimSpace(resumeSessionID[0])
 	}
 
+	var sessEnv map[string]string
+	mgr.mu.Lock()
+	if mgr.sessionEnv != nil {
+		sessEnv = mgr.sessionEnv[sessionID]
+	}
+	mgr.mu.Unlock()
+
 	opts := acp.SessionOpts{
 		SessionID:       sessionID,
 		AgentID:         targetDef.ID,
 		Command:         targetDef.Command,
 		Args:            targetDef.Args,
 		Cwd:             cwd,
+		Env:             sessEnv,
 		Model:           model,
 		PermissionMode:  permissionMode,
 		ResumeSessionID: resumeID,

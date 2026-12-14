@@ -58,6 +58,7 @@ func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHC
 		}
 	}
 	if uri == "" && cfgOverride == nil {
+		a.queueToast(ui.Toast{Title: "Remote Shell", Description: "No SSH host selected", Type: "warning"})
 		return
 	}
 
@@ -117,6 +118,7 @@ func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHC
 	}
 
 	if prog == "" {
+		a.queueToast(ui.Toast{Title: "Could not open remote shell", Description: "Missing SSH host or connection details", Type: "error"})
 		return
 	}
 
@@ -151,12 +153,19 @@ func (a *AppUI) openRemoteMainShell(targetURI string, cfgOverride *remotefs.SSHC
 		return
 	}
 
+	var cfgCopy *remotefs.SSHConfig
+	if cfgOverride != nil {
+		c := *cfgOverride
+		cfgCopy = &c
+	}
 	rtID := fmt.Sprintf("remote-term-%d", newTab.ID)
 	rt := RemoteMainTab{
-		ID:        rtID,
-		Title:     tabTitle,
-		URI:       uri,
-		SessionID: newTab.ID,
+		ID:            rtID,
+		Title:         tabTitle,
+		URI:           uri,
+		SessionID:     newTab.ID,
+		SessionSuffix: tabSuffix,
+		Config:        cfgCopy,
 	}
 	a.RemoteMainTabs = append(a.RemoteMainTabs, rt)
 	a.ActiveRemoteMainTabID = rtID
@@ -226,21 +235,97 @@ func (a *AppUI) renderRemoteMainPane(c *ui.Context) {
 		})
 		return
 	}
-	var activeURI string
-	for _, rt := range a.RemoteMainTabs {
-		if rt.ID == a.ActiveRemoteMainTabID {
-			a.selectTerminalSessionByID(a.RemoteTerminal, rt.SessionID)
-			activeURI = rt.URI
+	var activeTab *RemoteMainTab
+	for i := range a.RemoteMainTabs {
+		if a.RemoteMainTabs[i].ID == a.ActiveRemoteMainTabID {
+			a.selectTerminalSessionByID(a.RemoteTerminal, a.RemoteMainTabs[i].SessionID)
+			activeTab = &a.RemoteMainTabs[i]
 			break
 		}
 	}
+	activeURI := ""
+	tabTitle := "SSH"
+	if activeTab != nil {
+		activeURI = activeTab.URI
+		if activeTab.Title != "" {
+			tabTitle = activeTab.Title
+		}
+	}
+	isExited := a.RemoteTerminal.IsExited()
 	ui.Column(c.Key("remote-main-terminal-" + a.ActiveRemoteMainTabID)).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
-		if a.RemoteTerminal.IsExited() {
+		// Slim contextual toolbar for Remote SSH Main Pane.
+		ui.Row(c.Key("remote-main-toolbar")).Height(30).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+			Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+			dotColor := tc.Success
+			if isExited {
+				dotColor = tc.Error
+			}
+			ui.Box(c).Size(7, 7).Radius(4).Background(dotColor)
+			ui.Text(c, tabTitle).FontSize(11).FontWeight(600).TextColor(tc.Text).SingleLine()
+			if activeURI != "" {
+				_, remPath, _, _ := parseSSHWorkspaceURI(activeURI)
+				if remPath != "" {
+					ui.Text(c, remPath).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).Grow(1).SingleLine()
+				} else {
+					ui.Box(c).Grow(1)
+				}
+			} else {
+				ui.Box(c).Grow(1)
+			}
+			rtAction := func(key string, ic *ui.SVG, label string, onClick func()) {
+				btn := ui.Row(c.Key("rt-tb-"+key)).Height(22).Radius(5).Padding(0, 7).Gap(4).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				btn.Children(func() {
+					ui.Icon(c, ic).Width(11).Height(11).TextColor(tc.IconMuted)
+					if label != "" {
+						ui.Text(c, label).FontSize(10.5).TextColor(tc.TextMuted)
+					}
+				})
+				if btn.Hovered() {
+					btn.Background(tc.ToolbarControlHover)
+				}
+				if btn.Clicked() {
+					onClick()
+				}
+			}
+			rtAction("new", icons.TablerPlus, "New Tab", func() {
+				var cfg *remotefs.SSHConfig
+				if activeTab != nil {
+					cfg = activeTab.Config
+				}
+				a.openRemoteMainShell(activeURI, cfg)
+			})
+			rtAction("snippets", icons.TablerCode, "Snippets", func() {
+				a.OpenTerminalSnippetsModal(a.RemoteTerminal.ActiveSessionID, "", "")
+			})
+			rtAction("urls", icons.TablerExternalLink, "URLs", func() {
+				a.OpenTerminalURLModal(a.RemoteTerminal.VisibleURLs())
+			})
+			if activeURI != "" {
+				rtAction("sftp", icons.TablerUpload, "SFTP", func() {
+					_, remPath, _, _ := parseSSHWorkspaceURI(activeURI)
+					a.OpenRemoteFileUploader(remPath)
+				})
+			}
+			rtAction("disconnect", icons.TablerUnplug, "Disconnect", func() {
+				a.DisconnectSSH()
+			})
+		})
+
+		if isExited {
 			ui.Row(c.Key("remote-term-disconnected-bar")).Height(34).Padding(0, 12).Gap(8).
 				AlignItems(ui.Center).Background(tc.Error.Alpha(0.1)).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.Error.Alpha(0.3)).Children(func() {
 				ui.Icon(c, icons.TablerAlertTriangle).Width(14).Height(14).TextColor(tc.Error)
-				ui.Text(c, "SSH connection closed").FontSize(12).FontWeight(500).TextColor(tc.Text).Grow(1)
+				ui.Text(c, "SSH session exited").FontSize(12).FontWeight(500).TextColor(tc.Text).Grow(1)
+				closeTabBtn := ui.Row(c.Key("remote-term-close-tab-btn")).Height(24).Radius(5).Padding(0, 10).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border)
+				closeTabBtn.Children(func() {
+					ui.Text(c, "Close Tab").FontSize(11).TextColor(tc.Text)
+				})
+				if closeTabBtn.Clicked() && activeTab != nil {
+					a.closeRemoteMainTab(activeTab.ID)
+				}
 				reconnBtn := ui.Row(c.Key("remote-term-reconnect-btn")).Height(24).Radius(5).Padding(0, 10).Gap(5).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).
 					Background(tc.Accent).Children(func() {
@@ -248,7 +333,11 @@ func (a *AppUI) renderRemoteMainPane(c *ui.Context) {
 					ui.Text(c, "Reconnect").FontSize(11).FontWeight(600).TextColor(tc.Surface)
 				})
 				if reconnBtn.Clicked() {
-					a.ReconnectSSHForURI(activeURI)
+					if activeURI != "" {
+						a.ReconnectSSHForURI(activeURI)
+					} else if activeTab != nil && activeTab.Config != nil {
+						_ = a.RemoteTerminal.Restart()
+					}
 				}
 			})
 		}
@@ -337,7 +426,7 @@ func (a *AppUI) ResetSSHForm() {
 	a.SSHKeyPath = "~/.ssh/id_ed25519"
 	a.SSHKeyPassphrase = ""
 	a.SSHPassword = ""
-	a.SSHRemotePath = "/var/www"
+	a.SSHRemotePath = ""
 	a.SSHErrorMsg = ""
 	a.SSHIsConnecting = false
 	// Starting over abandons any in-flight connect for the old form values.
@@ -456,6 +545,19 @@ func (a *AppUI) DeleteSSHConfig(id string) {
 		a.ResetSSHForm()
 	}
 	if id != "" {
+		if a.Engine != nil {
+			_ = a.Engine.DisconnectSSH(id)
+		}
+		var closeTabIDs []string
+		for _, rt := range a.RemoteMainTabs {
+			rtConn, _, _, _ := parseSSHWorkspaceURI(rt.URI)
+			if rtConn == id || (rt.Config != nil && rt.Config.ID == id) {
+				closeTabIDs = append(closeTabIDs, rt.ID)
+			}
+		}
+		for _, tid := range closeTabIDs {
+			a.closeRemoteMainTab(tid)
+		}
 		hostPrefix := "ssh://" + id
 		matchesHost := func(ws string) bool {
 			return ws == hostPrefix || strings.HasPrefix(ws, hostPrefix+"/")
@@ -635,6 +737,7 @@ func (a *AppUI) connectAndOpenSFTP(cfg remotefs.SSHConfig) {
 		return // a connect-then-upload chain is already running
 	}
 	if a.sshHostActive(cfg) {
+		a.ShowSSHModal = false
 		a.OpenRemoteFileUploader(cfg.RemotePath)
 		return
 	}
@@ -670,7 +773,7 @@ func (a *AppUI) sshHostActive(cfg remotefs.SSHConfig) bool {
 		return false
 	}
 	connID, _, _, _ := parseSSHWorkspaceURI(root)
-	return connID == cfg.ID || connID == cfg.Host || strings.Contains(root, cfg.Host)
+	return connID != "" && connID == cfg.ID
 }
 
 // cancelSSHModal dismisses the connection dialog and abandons any in-flight
@@ -721,6 +824,9 @@ func (a *AppUI) ReconnectSSHForURI(targetURI string) {
 	if connID == "" {
 		return
 	}
+	if friendly := a.resolveSSHDisplayHost(connID); friendly != "" {
+		displayHost = friendly
+	}
 	a.queueToast(ui.Toast{Title: "Reconnecting SSH...", Description: fmt.Sprintf("Connecting to %s", displayHost), Type: "info"})
 	go func() {
 		status, err := a.Engine.ReconnectSSH(connID)
@@ -763,7 +869,7 @@ func (a *AppUI) ReconnectSSHForURI(targetURI string) {
 						for _, rt := range a.RemoteMainTabs {
 							rtConn, rtPath, _, _ := parseSSHWorkspaceURI(rt.URI)
 							if rtConn == connID {
-								rtProg, rtArgs, rtEnv := client.SSHCommand(rtPath)
+								rtProg, rtArgs, rtEnv := client.SSHCommandForSession(rtPath, rt.SessionSuffix)
 								a.selectTerminalSessionByID(a.RemoteTerminal, rt.SessionID)
 								a.RemoteTerminal.Command = append([]string{rtProg}, rtArgs...)
 								a.RemoteTerminal.Env = append([]string(nil), rtEnv...)
@@ -808,6 +914,84 @@ func (a *AppUI) ReconnectSSHForURI(targetURI string) {
 	}()
 }
 
+// populateTopTabNewMenu fills the top tab-bar "+" / Terminal-SSH dropdown
+// with 1-click actions to open a new Agent session, Local terminal, or any
+// connected/saved SSH host shell directly without navigating Explorer.
+func (a *AppUI) populateTopTabNewMenu(m *ui.Menu) {
+	if m.Item("New Agent Session").Shortcut(ui.Cmd, ui.KeyN).Chosen() {
+		a.handleNewTask()
+	}
+	if m.Item("New Local Terminal").Chosen() {
+		a.openLocalTerminalTab()
+	}
+
+	seen := map[string]bool{}
+	var sshItems []remotefs.SSHConfig
+	for _, cfg := range a.SSHSavedConfigs {
+		key := cfg.ID
+		if key == "" {
+			key = fmt.Sprintf("%s@%s:%d", cfg.User, cfg.Host, cfg.Port)
+		}
+		if !seen[key] {
+			seen[key] = true
+			sshItems = append(sshItems, cfg)
+		}
+	}
+	if a.Engine != nil {
+		for _, conn := range a.Engine.ListSSHConnections() {
+			if !conn.Connected || seen[conn.ID] {
+				continue
+			}
+			seen[conn.ID] = true
+			sshItems = append(sshItems, remotefs.SSHConfig{
+				ID:         conn.ID,
+				Label:      conn.Label,
+				Host:       conn.Host,
+				Port:       conn.Port,
+				User:       conn.User,
+				RemotePath: conn.RemotePath,
+			})
+		}
+	}
+
+	if len(sshItems) > 0 {
+		m.Separator()
+		for _, cfg := range sshItems {
+			itemCfg := cfg
+			lbl := itemCfg.Host
+			if itemCfg.User != "" && itemCfg.Host != "" {
+				lbl = itemCfg.User + "@" + itemCfg.Host
+			}
+			if itemCfg.Label != "" && itemCfg.Label != itemCfg.Host {
+				lbl = fmt.Sprintf("%s (%s)", itemCfg.Label, lbl)
+			}
+			if m.Item("Open SSH: " + lbl).Chosen() {
+				a.connectSSHShell(itemCfg)
+			}
+		}
+	}
+
+	m.Separator()
+	if m.Item("Manage SSH Hosts…").Shortcut(ui.Cmd|ui.Shift, ui.KeyR).Chosen() {
+		a.OpenSSHModal()
+	}
+	hasActiveSSH := len(a.RemoteMainTabs) > 0 ||
+		(a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://"))
+	if !hasActiveSSH && a.Engine != nil {
+		for _, conn := range a.Engine.ListSSHConnections() {
+			if conn.Connected {
+				hasActiveSSH = true
+				break
+			}
+		}
+	}
+	if hasActiveSSH {
+		if m.Item("Disconnect SSH").Danger().Chosen() {
+			a.DisconnectSSH()
+		}
+	}
+}
+
 // DisconnectSSH closes active remote SSH connections and reverts SSH workspaces to local.
 func (a *AppUI) DisconnectSSH() {
 	disconnected := map[string]bool{}
@@ -838,10 +1022,21 @@ func (a *AppUI) DisconnectSSH() {
 		}
 	}
 	a.ShowSSHQuickMenu = false
+	closedTabs := 0
+	for _, rt := range append([]RemoteMainTab(nil), a.RemoteMainTabs...) {
+		rtConn, _, _, _ := parseSSHWorkspaceURI(rt.URI)
+		if disconnected[rtConn] || (rt.Config != nil && disconnected[rt.Config.ID]) || rt.URI == "" || len(disconnected) == 0 {
+			a.closeRemoteMainTab(rt.ID)
+			closedTabs++
+		}
+	}
 	if wasOnSSH {
 		a.ExplorerPinnedWorkspace = false
 		home, _ := os.UserHomeDir()
 		a.switchWorkspace(home)
+	}
+	if len(disconnected) > 0 || closedTabs > 0 {
+		a.queueToast(ui.Toast{Title: "SSH Disconnected", Description: fmt.Sprintf("Closed %d connection(s), %d tab(s)", len(disconnected), closedTabs), Type: "info"})
 	}
 	if a.Window != nil {
 		a.Window.Invalidate()
@@ -850,6 +1045,7 @@ func (a *AppUI) DisconnectSSH() {
 
 // connectSSHShell launches an interactive SSH session in the main pane.
 func (a *AppUI) connectSSHShell(cfg remotefs.SSHConfig) {
+	a.ShowSSHModal = false
 	uri := ""
 	if cfg.ID != "" {
 		uri = buildRemoteWorkspaceURI(cfg.ID, cfg.RemotePath)
@@ -861,6 +1057,11 @@ func (a *AppUI) connectSSHShell(cfg remotefs.SSHConfig) {
 func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 
+	if c.Shortcut(0, ui.KeyEscape) && a.ShowSSHModal {
+		a.cancelSSHModal()
+		return
+	}
+	wasOpen := a.ShowSSHModal
 	a.modal(c, &a.ShowSSHModal, func() {
 		ui.Column(c).Width(720).Height(520).Radius(12).Background(tc.Surface).
 			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
@@ -889,7 +1090,7 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 					closeBtn.Background(tc.Text.Alpha(0.08))
 				}
 				if closeBtn.Clicked() {
-					a.ShowSSHModal = false
+					a.cancelSSHModal()
 				}
 			})
 
@@ -963,8 +1164,7 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 								for _, cfg := range matchedConfigs {
 									itemCfg := cfg
 									isSelected := (a.SSHSelectedConfigID == itemCfg.ID)
-									isActive := strings.HasPrefix(a.Workspace.RootDir, "ssh://") &&
-										(strings.Contains(a.Workspace.RootDir, itemCfg.ID) || strings.Contains(a.Workspace.RootDir, itemCfg.Host))
+									isActive := a.sshHostActive(itemCfg)
 
 									card := ui.Column(c.Key("saved-ssh-"+itemCfg.ID)).Radius(6).
 										Padding(7, 8).Gap(3).BorderWidth(1).Cursor(ui.CursorPointer)
@@ -1122,13 +1322,20 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 							})
 							if quickShellBtn.Clicked() {
 								p, _ := strconv.Atoi(a.SSHPortText)
+								if p <= 0 {
+									p = 22
+								}
 								a.connectSSHShell(remotefs.SSHConfig{
-									Host:       a.SSHHost,
-									Port:       p,
-									User:       a.SSHUser,
-									AuthType:   a.SSHAuthType,
-									KeyPath:    a.SSHKeyPath,
-									RemotePath: a.SSHRemotePath,
+									ID:            a.SSHSelectedConfigID,
+									Label:         a.SSHLabel,
+									Host:          a.SSHHost,
+									Port:          p,
+									User:          a.SSHUser,
+									AuthType:      a.SSHAuthType,
+									KeyPath:       a.SSHKeyPath,
+									KeyPassphrase: a.SSHKeyPassphrase,
+									Password:      a.SSHPassword,
+									RemotePath:    a.SSHRemotePath,
 								})
 							}
 
@@ -1141,7 +1348,27 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 								ui.Text(c, "SFTP Upload").FontSize(10).TextColor(tc.Text)
 							})
 							if quickSftpBtn.Clicked() {
-								a.OpenRemoteFileUploader(a.SSHRemotePath)
+								p, _ := strconv.Atoi(a.SSHPortText)
+								if p <= 0 {
+									p = 22
+								}
+								cfg := remotefs.SSHConfig{
+									ID:            a.SSHSelectedConfigID,
+									Label:         a.SSHLabel,
+									Host:          a.SSHHost,
+									Port:          p,
+									User:          a.SSHUser,
+									AuthType:      a.SSHAuthType,
+									KeyPath:       a.SSHKeyPath,
+									KeyPassphrase: a.SSHKeyPassphrase,
+									Password:      a.SSHPassword,
+									RemotePath:    a.SSHRemotePath,
+								}
+								if cfg.ID == "" {
+									cfg.ID = fmt.Sprintf("ssh-%d", time.Now().UnixNano())
+									a.SSHSelectedConfigID = cfg.ID
+								}
+								a.connectAndOpenSFTP(cfg)
 							}
 						}
 					})
@@ -1352,6 +1579,42 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 
 						ui.Box(c).Width(8)
 
+						saveBtn := ui.Row(c.Key("ssh-save-btn")).Height(30).Radius(6).Padding(0, 14).
+							BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+						saveBtn.Children(func() {
+							ui.Text(c, "Save").FontSize(11).TextColor(tc.Text)
+						})
+						if saveBtn.Hovered() {
+							saveBtn.Background(tc.Text.Alpha(0.04))
+						}
+						if saveBtn.Clicked() && strings.TrimSpace(a.SSHHost) != "" {
+							p, _ := strconv.Atoi(a.SSHPortText)
+							if p <= 0 {
+								p = 22
+							}
+							id := a.SSHSelectedConfigID
+							if id == "" {
+								id = fmt.Sprintf("ssh-%d", time.Now().UnixNano())
+								a.SSHSelectedConfigID = id
+							}
+							cfg := remotefs.SSHConfig{
+								ID:            id,
+								Label:         strings.TrimSpace(a.SSHLabel),
+								Host:          strings.TrimSpace(a.SSHHost),
+								Port:          p,
+								User:          strings.TrimSpace(a.SSHUser),
+								AuthType:      a.SSHAuthType,
+								KeyPath:       strings.TrimSpace(a.SSHKeyPath),
+								KeyPassphrase: a.SSHKeyPassphrase,
+								Password:      a.SSHPassword,
+								RemotePath:    strings.TrimSpace(a.SSHRemotePath),
+							}
+							a.SaveSSHConfig(cfg)
+							a.queueToast(ui.Toast{Title: "Saved SSH Host", Description: cfg.Host, Type: "success"})
+						}
+
+						ui.Box(c).Width(8)
+
 						connectBtn := ui.Row(c.Key("ssh-connect-btn")).Height(30).Radius(6).Padding(0, 16).
 							Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Gap(6).Cursor(ui.CursorPointer)
 						connectBtn.Children(func() {
@@ -1375,6 +1638,9 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 			})
 		})
 	})
+	if wasOpen && !a.ShowSSHModal {
+		a.cancelSSHModal()
+	}
 }
 
 // renderSSHQuickMenuModal renders the popup remote actions drawer/menu for active SSH sessions.
@@ -1426,7 +1692,7 @@ func (a *AppUI) renderSSHQuickMenuModal(c *ui.Context) {
 					subText := fmt.Sprintf("%s • %s", displayHost, remotePath)
 					ui.Text(c, subText).FontSize(11).TextColor(tc.TextMuted).SingleLine()
 				})
-				closeBtn := ui.Row(c).Size(26, 26).Radius(6).AlignItems(ui.Center).Justify(ui.Center)
+				closeBtn := ui.Row(c).Size(26, 26).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				closeBtn.Children(func() {
 					ui.Icon(c, icons.TablerX).Width(15).Height(15).TextColor(tc.IconMuted)
 				})
@@ -1457,14 +1723,14 @@ func (a *AppUI) renderSSHQuickMenuModal(c *ui.Context) {
 						}
 					})
 					ui.Row(c).Gap(6).Children(func() {
-						ui.TextInput(c, &a.SSHNewDirPath).Placeholder("/var/www/my-project").Grow(1)
+						dirIn := ui.TextInput(c, &a.SSHNewDirPath).Placeholder("/home/user/project").Grow(1)
 						switchBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).
-							Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Gap(4)
+							Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Cursor(ui.CursorPointer)
 						switchBtn.Children(func() {
 							ui.Text(c, "Switch").FontSize(11).FontWeight(600).TextColor(tc.Canvas)
 							ui.Icon(c, icons.TablerArrowRight).Width(12).Height(12).TextColor(tc.Canvas)
 						})
-						if switchBtn.Clicked() {
+						if switchBtn.Clicked() || dirIn.Submitted() {
 							clean := strings.TrimSpace(a.SSHNewDirPath)
 							if clean != "" {
 								if !strings.HasPrefix(clean, "/") {
@@ -1498,7 +1764,7 @@ func (a *AppUI) renderSSHQuickMenuModal(c *ui.Context) {
 			// Action list
 			ui.Column(c).Padding(6, 8).Gap(2).Children(func() {
 				actionItem := func(icon *ui.SVG, title, subtitle, shortcut string, isDanger bool, onPick func()) {
-					item := ui.Row(c).Height(46).Radius(6).Padding(0, 10).AlignItems(ui.Center).Gap(10)
+					item := ui.Row(c).Height(46).Radius(6).Padding(0, 10).AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer)
 					if isDanger {
 						if item.Hovered() {
 							item.Background(tc.Error.Alpha(0.12))
@@ -1535,7 +1801,7 @@ func (a *AppUI) renderSSHQuickMenuModal(c *ui.Context) {
 					}
 				}
 
-				actionItem(icons.TablerTerminal, "Open Remote Terminal", "Launch an interactive terminal in this directory", "⌘`", false, func() {
+				actionItem(icons.TablerTerminal, "Open Remote Terminal", "Launch an interactive terminal in this directory", "", false, func() {
 					a.ShowSSHQuickMenu = false
 					a.openRemoteTerminal()
 				})
@@ -1817,8 +2083,13 @@ func (a *AppUI) renderRemoteFileUploaderModal(c *ui.Context) {
 											ui.Text(c, "Uploaded").FontSize(9).FontWeight(600).TextColor(tc.Success)
 										})
 									case "error":
-										ui.Box(c).Radius(4).Padding(1, 5).Background(tc.Error.Alpha(0.15)).Children(func() {
-											ui.Text(c, "Failed").FontSize(9).FontWeight(600).TextColor(tc.Error)
+										ui.Column(c).AlignItems(ui.End).Gap(2).Children(func() {
+											ui.Box(c).Radius(4).Padding(1, 5).Background(tc.Error.Alpha(0.15)).Children(func() {
+												ui.Text(c, "Failed").FontSize(9).FontWeight(600).TextColor(tc.Error)
+											})
+											if it.ErrorMsg != "" {
+												ui.Text(c, truncRunes(it.ErrorMsg, 48)).FontSize(9).TextColor(tc.Error)
+											}
 										})
 									default:
 										ui.Box(c).Radius(4).Padding(1, 5).Background(tc.Text.Alpha(0.06)).Children(func() {
@@ -1848,7 +2119,7 @@ func (a *AppUI) renderRemoteFileUploaderModal(c *ui.Context) {
 			ui.Row(c).Height(48).Padding(0, 16).AlignItems(ui.Center).
 				Background(tc.Canvas).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
 				cancelBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).
-					BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Justify(ui.Center)
+					BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				cancelBtn.Children(func() {
 					ui.Text(c, "Close").FontSize(11).TextColor(tc.Text)
 				})
@@ -1863,8 +2134,56 @@ func (a *AppUI) renderRemoteFileUploaderModal(c *ui.Context) {
 
 				queueSnap := a.remoteUploadQueueSnapshot()
 				if len(queueSnap) > 0 {
+					failedCount := 0
+					for _, qit := range queueSnap {
+						if qit.Status == "error" {
+							failedCount++
+						}
+					}
+					if failedCount > 0 && !a.RemoteUploadIsUploading {
+						retryBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).
+							Background(tc.Warning.Alpha(0.18)).BorderWidth(1).BorderColor(tc.Warning.Alpha(0.4)).
+							AlignItems(ui.Center).Justify(ui.Center).Gap(5).Cursor(ui.CursorPointer)
+						retryBtn.Children(func() {
+							ui.Icon(c, icons.TablerRefresh).Width(12).Height(12).TextColor(tc.Warning)
+							ui.Text(c, fmt.Sprintf("Retry Failed (%d)", failedCount)).FontSize(11).FontWeight(600).TextColor(tc.Warning)
+						})
+						if retryBtn.Clicked() && a.Engine != nil && a.Engine.RemoteFS != nil {
+							a.RemoteUploadIsUploading = true
+							targetDir := a.RemoteUploadTargetDir
+							pending := a.remoteUploadQueueSnapshot()
+							go func() {
+								okCount, errCount := 0, 0
+								for _, item := range pending {
+									if item.Status != "error" {
+										continue
+									}
+									a.runOnUI(func() {
+										a.setRemoteUploadStatus(item.ID, "uploading", "")
+										a.invalidateUI()
+									})
+									dest := path.Join(targetDir, item.Name)
+									err := a.Engine.RemoteFS.UploadFileToRemote(item.LocalPath, dest)
+									if err != nil {
+										a.setRemoteUploadStatus(item.ID, "error", err.Error())
+										errCount++
+									} else {
+										a.setRemoteUploadStatus(item.ID, "completed", "")
+										okCount++
+									}
+								}
+								a.runOnUI(func() {
+									a.RemoteUploadIsUploading = false
+									a.SSHUploadStatus = fmt.Sprintf("Retried: %d uploaded, %d failed", okCount, errCount)
+									a.Workspace.Refresh()
+									a.invalidateUI()
+								})
+							}()
+						}
+						ui.Box(c).Width(6)
+					}
 					uploadBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 14).
-						Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Gap(6)
+						Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Gap(6).Cursor(ui.CursorPointer)
 					uploadBtn.Children(func() {
 						if a.RemoteUploadIsUploading {
 							ui.Spinner(c).Size(12, 12).Label("Uploading")
@@ -1884,8 +2203,13 @@ func (a *AppUI) renderRemoteFileUploaderModal(c *ui.Context) {
 						go func() {
 							okCount, errCount := 0, 0
 							for _, item := range pending {
-								a.setRemoteUploadStatus(item.ID, "uploading", "")
-								a.invalidateUI()
+								if item.Status == "completed" {
+									continue
+								}
+								a.runOnUI(func() {
+									a.setRemoteUploadStatus(item.ID, "uploading", "")
+									a.invalidateUI()
+								})
 								dest := path.Join(targetDir, item.Name)
 								err := a.Engine.RemoteFS.UploadFileToRemote(item.LocalPath, dest)
 								if err != nil {

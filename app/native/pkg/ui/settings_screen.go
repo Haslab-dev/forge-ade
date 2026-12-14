@@ -137,10 +137,10 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									allNav := []navMatch{
 										{settings.SettingsTabModels, "Providers & Models", icons.TablerPackage},
 										{settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot},
+										{settings.SettingsTabAccounts, "Accounts & Quota", icons.TablerUser},
 										{settings.SettingsTabStudio, "Studio & Generative APIs", icons.TablerSparkles},
 										{settings.SettingsTabSubagents, "Agent Personas", icons.TablerUser},
 										{settings.SettingsTabUsage, "Usage Stats", icons.TablerChartBar},
-										{settings.SettingsTabAntigravityQuota, "Quota Monitor", icons.TablerActivity},
 										{settings.SettingsTabMCP, "MCP Servers", icons.TablerPlug},
 										{settings.SettingsTabSkills, "Skills", icons.TablerWand},
 										{settings.SettingsTabPlugins, "Plugins", icons.TablerPuzzle},
@@ -180,13 +180,13 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 								navGroup("MODELS & AGENTS", func() {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabModels, "Providers & Models", icons.TablerPackage, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAccounts, "Accounts & Quota", icons.TablerUser, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabStudio, "Studio & Generative APIs", icons.TablerSparkles, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSubagents, "Agent Personas", icons.TablerUser, "")
 								})
 
-								navGroup("ANALYTICS & QUOTA", func() {
+								navGroup("ANALYTICS", func() {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabUsage, "Usage Stats", icons.TablerChartBar, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAntigravityQuota, "Quota Monitor", icons.TablerActivity, "")
 								})
 
 								navGroup("EXTENSIONS & TOOLS", func() {
@@ -230,8 +230,8 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									a.renderSettingsTabModels(c, tc, sm)
 								case settings.SettingsTabAgents:
 									a.renderSettingsTabAgents(c, tc, sm)
-								case settings.SettingsTabAntigravityQuota:
-									a.renderSettingsTabAntigravityQuota(c, tc, sm)
+								case settings.SettingsTabAccounts, settings.SettingsTabAntigravityQuota:
+									a.renderSettingsTabAccounts(c, tc, sm)
 								case settings.SettingsTabMCP:
 									a.renderSettingsTabMCPReal(c, tc, sm)
 								case settings.SettingsTabSkills:
@@ -284,10 +284,10 @@ func settingsSectionTitle(tab int) string {
 		return "Providers & Models"
 	case settings.SettingsTabAgents:
 		return "ACP & Agent CLIs"
+	case settings.SettingsTabAccounts, settings.SettingsTabAntigravityQuota:
+		return "Accounts & Quota"
 	case settings.SettingsTabUsage:
 		return "Usage Stats & Token Analytics"
-	case settings.SettingsTabAntigravityQuota:
-		return "Quota & Coding Plan Monitor"
 	case settings.SettingsTabMCP:
 		return "MCP Servers"
 	case settings.SettingsTabSkills:

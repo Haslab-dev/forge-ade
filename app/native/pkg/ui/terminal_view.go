@@ -12,6 +12,7 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/remotefs"
 )
 
 type termURLCacheEntry struct {
@@ -420,17 +421,17 @@ func (a *AppUI) renderTerminal(c *ui.Context, ts *terminal.TerminalState) {
 						term.Paste(text)
 					}
 				}
-				if m.Item("Clear Terminal").Shortcut(ui.Cmd, ui.KeyK).Chosen() {
+				if m.Item("Clear Terminal").Chosen() {
 					ts.SendInput("\x0c")
 				}
 				m.Separator()
-				if m.Item("Scroll Up (Page)").Shortcut(ui.Shift, ui.KeyPageUp).Chosen() {
+				if m.Item("Scroll Up (Page)").Chosen() {
 					ts.ScrollPageUp()
 				}
-				if m.Item("Scroll Down (Page)").Shortcut(ui.Shift, ui.KeyPageDown).Chosen() {
+				if m.Item("Scroll Down (Page)").Chosen() {
 					ts.ScrollPageDown()
 				}
-				if m.Item("Scroll to Bottom").Shortcut(ui.Cmd, ui.KeyEnd).Chosen() {
+				if m.Item("Scroll to Bottom").Chosen() {
 					ts.ScrollToBottom()
 				}
 				m.Separator()
@@ -447,8 +448,21 @@ func (a *AppUI) renderTerminal(c *ui.Context, ts *terminal.TerminalState) {
 					a.askAgentFromTerminal()
 				}
 				m.Separator()
-				if m.Item("New Tab").Shortcut(ui.Cmd, ui.KeyT).Chosen() {
-					_ = ts.NewTab("")
+				if m.Item("New Tab").Chosen() {
+					if ts == a.RemoteTerminal {
+						var activeURI string
+						var activeCfg *remotefs.SSHConfig
+						for _, rt := range a.RemoteMainTabs {
+							if rt.ID == a.ActiveRemoteMainTabID {
+								activeURI = rt.URI
+								activeCfg = rt.Config
+								break
+							}
+						}
+						a.openRemoteMainShell(activeURI, activeCfg)
+					} else {
+						_ = ts.NewTab("")
+					}
 				}
 				if m.Item("Restart Shell").Chosen() {
 					_ = ts.Restart()
@@ -466,10 +480,10 @@ func (a *AppUI) renderTerminal(c *ui.Context, ts *terminal.TerminalState) {
 	}
 }
 
-// askAgentFromTerminal captures recent output from the active terminal and sends a diagnostic prompt to the agent composer.
+// askAgentFromTerminal captures recent output from the displayed terminal and sends a diagnostic prompt to the agent composer.
 func (a *AppUI) askAgentFromTerminal() {
 	output := ""
-	if ts := a.activeTerminal(); ts != nil {
+	if ts := a.displayedTerminal(); ts != nil {
 		output = ts.RecentOutput(40)
 	}
 	if strings.TrimSpace(output) == "" {

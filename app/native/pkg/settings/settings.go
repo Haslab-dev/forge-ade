@@ -56,6 +56,7 @@ const (
 	SettingsTabUsage            = 18 // Usage & Token Stats
 	SettingsTabPets             = 19 // Coding Pet & Loader
 	SettingsTabSearch           = 20 // Web Search Providers
+	SettingsTabAccounts         = 21 // Multi-Account Agents (Antigravity, Claude, Codex)
 )
 
 // AddAccountMode constants
@@ -98,20 +99,27 @@ type SettingsManager struct {
 	DefaultShell    string
 
 	// Integration form state (MCP / Memory / Automations sections).
-	MCPFormOpen    bool
-	MCPEditingName string
-	MCPName        string
-	MCPCommand     string
-	MCPArgs        string
-	MCPURL         string
-	MCPEnv         string
-	MCPEnabled     bool
-	MCPType        string
-	MemoryNew      string
-	AutoFormOpen   bool
-	AutoName       string
-	AutoCron       string
-	AutoPrompt     string
+	MCPFormOpen      bool
+	MCPEditingName   string
+	MCPName          string
+	MCPCommand       string
+	MCPArgs          string
+	MCPURL           string
+	MCPEnv           string
+	MCPEnabled       bool
+	MCPType          string
+	MCPHeaders       string
+	MCPJSONMode      bool
+	MCPJSONInput     string
+	MCPJSONError     string
+	MCPExpandedTools map[string]bool
+	MCPCatalogQuery  string
+	MCPCatalogSync   bool
+	MemoryNew        string
+	AutoFormOpen     bool
+	AutoName         string
+	AutoCron         string
+	AutoPrompt       string
 
 	// Skills form state
 	SkillFormOpen    bool

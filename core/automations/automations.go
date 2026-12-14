@@ -13,28 +13,76 @@ import (
 	"github.com/google/uuid"
 )
 
+type StepRunResult struct {
+	StepID     string `json:"stepId"`
+	Label      string `json:"label"`
+	Kind       string `json:"kind"`
+	Status     string `json:"status"` // "succeeded" | "failed" | "skipped" | "waiting" | "cancelled"
+	DurationMs int64  `json:"durationMs,omitempty"`
+	Output     string `json:"output,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
 // Run is one execution of an automation. Runs are created when the user
 // launches an automation; the session that carries the run is linked by ID so
 // the UI can jump from run history to the conversation.
 type Run struct {
-	ID        string    `json:"id"`
-	SessionID string    `json:"sessionId,omitempty"`
-	Workspace string    `json:"workspace,omitempty"`
-	StartedAt time.Time `json:"startedAt"`
+	ID          string          `json:"id"`
+	SessionID   string          `json:"sessionId,omitempty"`
+	Workspace   string          `json:"workspace,omitempty"`
+	TriggerKind string          `json:"triggerKind,omitempty"` // "manual" | "schedule" | "catchup"
+	Status      string          `json:"status,omitempty"`      // "running" | "waiting_approval" | "succeeded" | "failed" | "cancelled" | "skipped"
+	Revision    int             `json:"revision,omitempty"`
+	StartedAt   time.Time       `json:"startedAt"`
+	DurationMs  int64           `json:"durationMs,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	ApprovalMsg string          `json:"approvalMsg,omitempty"`
+	StepResults []StepRunResult `json:"stepResults,omitempty"`
+}
+
+// AutomationStep represents one node in an automation's workflow diagram.
+type AutomationStep struct {
+	ID           string   `json:"id"`
+	Kind         string   `json:"kind"` // "agent" | "http" | "mcp" | "transform" | "condition" | "foreach" | "merge" | "wait" | "approval" | "fail"
+	Label        string   `json:"label"`
+	Detail       string   `json:"detail,omitempty"`
+	AgentID      string   `json:"agentId,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	Prompt       string   `json:"prompt,omitempty"`
+	Tools        []string `json:"tools,omitempty"`
+	MCPServers   []string `json:"mcpServers,omitempty"`
+	Server       string   `json:"server,omitempty"`
+	Tool         string   `json:"tool,omitempty"`
+	Method       string   `json:"method,omitempty"`
+	URL          string   `json:"url,omitempty"`
+	AllowedHosts []string `json:"allowedHosts,omitempty"`
+	TimeoutSec   int      `json:"timeoutSec,omitempty"`
+	MaxAttempts  int      `json:"maxAttempts,omitempty"`
 }
 
 // Automation is a saved, re-runnable prompt workflow scoped to a workspace:
 // a named prompt the user can launch into a new agent
 // session with one click, with recent run history kept per automation.
 type Automation struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	Prompt      string     `json:"prompt"`
-	Workspace   string     `json:"workspace,omitempty"`
-	CronExpr    string     `json:"cronExpr,omitempty"` // 5-field cron, local time; empty = manual-only
-	Enabled     bool       `json:"enabled"`            // scheduled automations can be paused
-	NextRunAt   *time.Time `json:"nextRunAt,omitempty"`
+	ID               string           `json:"id"`
+	Name             string           `json:"name"`
+	Description      string           `json:"description"`
+	Prompt           string           `json:"prompt"`
+	Workspace        string           `json:"workspace,omitempty"`
+	CronExpr         string           `json:"cronExpr,omitempty"` // 5-field cron, local time; empty = manual-only
+	Enabled          bool             `json:"enabled"`            // scheduled automations can be paused
+	Revision         int              `json:"revision,omitempty"`
+	ApprovedRevision int              `json:"approvedRevision,omitempty"`
+	NeedsApproval    bool             `json:"needsApproval,omitempty"`
+	RequireApproval  bool             `json:"requireApproval,omitempty"`
+	UnreadFailures   int              `json:"unreadFailures,omitempty"`
+	ProposedBy       string           `json:"proposedBy,omitempty"`
+	Tools            []string         `json:"tools,omitempty"`
+	MCPServers       []string         `json:"mcpServers,omitempty"`
+	AllowedHosts     []string         `json:"allowedHosts,omitempty"`
+	Secrets          []string         `json:"secrets,omitempty"`
+	Steps            []AutomationStep `json:"steps,omitempty"`
+	NextRunAt        *time.Time       `json:"nextRunAt,omitempty"`
 	// PendingRun holds a fire token handed to the frontend (automations:fire
 	// event). The window that claims it runs the automation; others ignore it.
 	PendingRun string     `json:"pendingRun,omitempty"`
@@ -44,9 +92,78 @@ type Automation struct {
 	Runs       []Run      `json:"runs,omitempty"`
 }
 
+// State returns "needs_approval", "armed", or "disabled".
+func (a *Automation) State() string {
+	if a.NeedsApproval {
+		return "needs_approval"
+	}
+	if a.Enabled {
+		return "armed"
+	}
+	return "disabled"
+}
+
+// NextRunTimes returns up to count upcoming fire times for the automation's schedule.
+func (a *Automation) NextRunTimes(count int) []time.Time {
+	if a.CronExpr == "" || count <= 0 {
+		return nil
+	}
+	out := make([]time.Time, 0, count)
+	cur := time.Now()
+	for i := 0; i < count; i++ {
+		next := a.computeNextRun(cur)
+		if next.IsZero() {
+			break
+		}
+		out = append(out, next)
+		cur = next
+	}
+	return out
+}
+
+// ValidationIssues checks run policy rules (e.g. web content + command execution).
+func (a *Automation) ValidationIssues() []string {
+	var issues []string
+	if a.CronExpr != "" {
+		if _, err := parseCron(a.CronExpr); err != nil {
+			issues = append(issues, fmt.Sprintf("Invalid cron schedule: %v", err))
+		}
+	}
+	hasWeb, hasCmd, hasEdit := false, false, false
+	for _, t := range a.Tools {
+		switch t {
+		case "web_fetch":
+			hasWeb = true
+		case "run_commands":
+			hasCmd = true
+		case "edit_files":
+			hasEdit = true
+		}
+	}
+	for _, st := range a.Steps {
+		for _, t := range st.Tools {
+			switch t {
+			case "web_fetch":
+				hasWeb = true
+			case "run_commands":
+				hasCmd = true
+			case "edit_files":
+				hasEdit = true
+			}
+		}
+	}
+	if hasWeb && hasCmd {
+		issues = append(issues, "Agent step cannot combine web_fetch with run_commands (untrusted web input).")
+	}
+	if hasWeb && hasEdit {
+		issues = append(issues, "Agent step cannot combine web_fetch with edit_files.")
+	}
+	return issues
+}
+
 // scheduleActive reports whether the automation is cron-scheduled and running.
 func (a *Automation) scheduleActive() bool {
-	return a.Enabled && a.CronExpr != ""
+	return !a.NeedsApproval && a.Enabled && a.CronExpr != ""
 }
 
 // computeNextRun returns the next fire time for the automation's schedule, or
@@ -174,22 +291,46 @@ func (m *Manager) Save(a Automation) (Automation, error) {
 		a.ID = uuid.New().String()
 		a.CreatedAt = now
 		a.UpdatedAt = now
-		if a.CronExpr != "" {
-			a.Enabled = true // scheduled automations start active
+		if a.Revision == 0 {
+			a.Revision = 1
 		}
-		a.NextRunAt = a.nextRunAtPtr(now)
+		if a.RequireApproval {
+			a.NeedsApproval = true
+		} else {
+			a.ApprovedRevision = a.Revision
+			if a.CronExpr != "" {
+				a.Enabled = true // scheduled automations start active
+			}
+		}
+		if a.scheduleActive() {
+			a.NextRunAt = a.nextRunAtPtr(now)
+		}
 		m.items = append([]Automation{a}, m.items...)
 		m.persistLocked()
 		return a, nil
 	}
 	for i := range m.items {
 		if m.items[i].ID == a.ID {
-			runs := m.items[i].Runs
-			createdAt := m.items[i].CreatedAt
-			scheduleChanged := m.items[i].CronExpr != a.CronExpr
+			prev := m.items[i]
+			scheduleChanged := prev.CronExpr != a.CronExpr
+			rev := prev.Revision
+			if rev == 0 {
+				rev = 1
+			}
+			if prev.Prompt != a.Prompt || prev.CronExpr != a.CronExpr || len(prev.Steps) != len(a.Steps) {
+				rev++
+			}
+			a.Revision = rev
 			a.UpdatedAt = now
-			a.CreatedAt = createdAt
-			a.Runs = runs
+			a.CreatedAt = prev.CreatedAt
+			a.Runs = prev.Runs
+			a.UnreadFailures = prev.UnreadFailures
+			if a.RequireApproval || prev.RequireApproval {
+				a.RequireApproval = true
+				if rev > prev.ApprovedRevision {
+					a.NeedsApproval = true
+				}
+			}
 			// A new/changed schedule recomputes the fire time; pausing drops it.
 			if a.scheduleActive() && (scheduleChanged || a.NextRunAt == nil) {
 				a.NextRunAt = a.nextRunAtPtr(now)
@@ -202,6 +343,73 @@ func (m *Manager) Save(a Automation) (Automation, error) {
 		}
 	}
 	return Automation{}, fmt.Errorf("automation %s not found", a.ID)
+}
+
+// Approve approves the current revision of an automation and optionally arms it.
+func (m *Manager) Approve(id string, arm bool) (Automation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.items {
+		if m.items[i].ID == id {
+			if issues := m.items[i].ValidationIssues(); len(issues) > 0 {
+				return Automation{}, fmt.Errorf("%s", issues[0])
+			}
+			if m.items[i].Revision == 0 {
+				m.items[i].Revision = 1
+			}
+			m.items[i].ApprovedRevision = m.items[i].Revision
+			m.items[i].NeedsApproval = false
+			if arm {
+				m.items[i].Enabled = true
+			}
+			if m.items[i].scheduleActive() {
+				m.items[i].NextRunAt = m.items[i].nextRunAtPtr(time.Now())
+			}
+			m.items[i].UpdatedAt = time.Now()
+			m.persistLocked()
+			return m.items[i], nil
+		}
+	}
+	return Automation{}, fmt.Errorf("automation %s not found", id)
+}
+
+// MarkFailuresSeen clears the unread failure badge when the user opens the automation.
+func (m *Manager) MarkFailuresSeen(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.items {
+		if m.items[i].ID == id && m.items[i].UnreadFailures > 0 {
+			m.items[i].UnreadFailures = 0
+			m.persistLocked()
+			return
+		}
+	}
+}
+
+// DecideRunApproval approves or rejects a run in waiting_approval state.
+func (m *Manager) DecideRunApproval(id, runID string, approve bool) (Automation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.items {
+		if m.items[i].ID == id {
+			for r := range m.items[i].Runs {
+				if m.items[i].Runs[r].ID == runID && m.items[i].Runs[r].Status == "waiting_approval" {
+					if approve {
+						m.items[i].Runs[r].Status = "succeeded"
+					} else {
+						m.items[i].Runs[r].Status = "failed"
+						m.items[i].Runs[r].Error = "Rejected by user"
+						m.items[i].UnreadFailures++
+					}
+					m.items[i].UpdatedAt = time.Now()
+					m.persistLocked()
+					return m.items[i], nil
+				}
+			}
+			return Automation{}, fmt.Errorf("waiting run %s not found", runID)
+		}
+	}
+	return Automation{}, fmt.Errorf("automation %s not found", id)
 }
 
 // Delete removes an automation by ID.
@@ -231,6 +439,12 @@ func (m *Manager) RecordRun(id string, run Run) (Automation, error) {
 	defer m.mu.Unlock()
 	for i := range m.items {
 		if m.items[i].ID == id {
+			if run.Status == "" {
+				run.Status = "succeeded"
+			}
+			if run.Status == "failed" {
+				m.items[i].UnreadFailures++
+			}
 			m.items[i].Runs = append([]Run{run}, m.items[i].Runs...)
 			if len(m.items[i].Runs) > maxRunsPerAutomation {
 				m.items[i].Runs = m.items[i].Runs[:maxRunsPerAutomation]

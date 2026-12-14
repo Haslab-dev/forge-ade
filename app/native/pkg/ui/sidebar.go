@@ -59,7 +59,7 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 							AlignItems(ui.Center).Background(tc.SidebarControlSurface).
 							BorderWidth(1).BorderColor(tc.Focus.Alpha(0.6)).Children(func() {
 							ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.SidebarMutedForeground)
-							in := ui.TextInput(c, &a.Agent.SearchQuery).Placeholder("Search sessions...").Grow(1)
+							in := ui.TextInput(c, &a.Agent.SearchQuery).Placeholder("Search sessions...").Grow(1).AutoFocus()
 							if in.Submitted() {
 								a.SidebarSearchOpen = false
 								a.Agent.SearchQuery = ""
@@ -83,6 +83,15 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 						searchRow.Children(func() {
 							ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.SidebarMutedForeground)
 							ui.Text(c, "Search").FontSize(12).TextColor(tc.SidebarMutedForeground).Grow(1)
+							quickPill := ui.Row(c.Key("sb-search-qf")).Height(18).Padding(0, 5).Radius(4).
+								Background(tc.Text.Alpha(0.06)).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+								Tooltip("Quick Session Finder (⌘E)")
+							quickPill.Children(func() {
+								ui.Text(c, "⌘E").FontSize(9.5).FontWeight(600).TextColor(tc.SidebarMutedForeground)
+							})
+							if quickPill.Clicked() {
+								a.OpenSessionFinderModal("")
+							}
 						})
 						if searchRow.Hovered() {
 							searchRow.Background(tc.SidebarRowHover)
@@ -134,8 +143,13 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 						a.ActiveTaskKind = "agent"
 						a.openBoardSurface()
 					})
-					navRow("automations", icons.TablerClock, "Automations", "", false, func() {
-						a.openSettings(settings.SettingsTabAutos)
+					autoBadge := ""
+					if n := a.automationAttentionCount(); n > 0 {
+						autoBadge = fmt.Sprintf("%d", n)
+					}
+					navRow("automations", icons.TablerClock, "Automations", autoBadge, a.Mode == ModeAgent && a.AgentViewMode == AgentViewAutomations, func() {
+						a.ActiveTaskKind = "agent"
+						a.openAutomationsSurface()
 					})
 				})
 
@@ -675,7 +689,11 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 								}
 								if rest != "" {
 									hID = "ssh:" + rest
-									hLabel = rest
+									if friendly := a.resolveSSHDisplayHost(rest); friendly != "" {
+										hLabel = friendly
+									} else {
+										hLabel = rest
+									}
 								}
 							}
 							hb, ok := hostMap[hID]
@@ -719,6 +737,9 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 							for _, group := range hb.Groups {
 								totalCount := len(group.Sessions) + len(group.CLISessions)
 								isCollapsed := a.projectGroupCollapsed(group)
+								if searching {
+									isCollapsed = false
+								}
 
 								// Project Group Header: chevron + folder + name, with the
 								// hover actions (Explore project files / New task / Delete
@@ -763,7 +784,16 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 											ui.Text(c, fmt.Sprintf("%d folders", len(group.Folders))).FontSize(9).FontWeight(600).TextColor(tc.SidebarMutedForeground)
 										})
 									} else if isCollapsed && totalCount > 0 && !pHeader.Hovered() {
-										ui.Text(c, fmt.Sprintf("%d", totalCount)).FontSize(10.5).TextColor(tc.SidebarMutedForeground)
+										cntPill := ui.Row(c.Key("pcnt-"+group.ProjectName)).Height(16).Padding(0, 5).Radius(4).
+											Background(tc.ToolbarControl).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+											Tooltip(fmt.Sprintf("Browse %d sessions in %s", totalCount, group.ProjectName))
+										cntPill.Children(func() {
+											ui.Text(c, fmt.Sprintf("%d", totalCount)).FontSize(10).FontWeight(600).TextColor(tc.SidebarMutedForeground)
+										})
+										if cntPill.Clicked() {
+											headerActionClicked = true
+											a.OpenSessionFinderModal(group.ProjectName)
+										}
 									}
 
 									// Hover-only actions, as forge-ade's opacity-0
@@ -792,6 +822,9 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 										}
 
 										if canExplore {
+											groupAction("history-"+group.ProjectName, icons.TablerHistory, false, func() {
+												a.OpenSessionFinderModal(group.ProjectName)
+											})
 											groupAction("explore-"+group.ProjectName, icons.TablerFolderTree, false, func() {
 												curWs := ""
 												if a.Workspace != nil {
@@ -939,6 +972,9 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 											} else {
 												limit = initialSessionCap + pageSize
 											}
+										}
+										if searching {
+											limit = len(visible)
 										}
 										if len(visible) > limit {
 											visible = visible[:limit]
@@ -2069,6 +2105,9 @@ type FileTreeNode struct {
 	RelativePath string
 	FullPath     string
 	IsDir        bool
+	Size         int64
+	Mode         string
+	ModTime      string
 	Children     []*FileTreeNode
 }
 
@@ -2093,6 +2132,9 @@ func buildFileTree(files []workspace.WorkspaceFile, rootDir string) []*FileTreeN
 				RelativePath: f.RelativePath,
 				FullPath:     f.FullPath,
 				IsDir:        f.IsDir,
+				Size:         f.Size,
+				Mode:         f.Mode,
+				ModTime:      f.ModTime,
 			}
 			rootMap[parts[0]] = node
 			rootNodes = append(rootNodes, node)
@@ -2156,6 +2198,9 @@ func buildFileTree(files []workspace.WorkspaceFile, rootDir string) []*FileTreeN
 				RelativePath: f.RelativePath,
 				FullPath:     f.FullPath,
 				IsDir:        f.IsDir,
+				Size:         f.Size,
+				Mode:         f.Mode,
+				ModTime:      f.ModTime,
 			}
 			curNode.Children = append(curNode.Children, fileNode)
 		}
@@ -2326,6 +2371,7 @@ func (a *AppUI) botLiveCounts(bot *agent.BotProfile) (workingCnt, needsCnt int) 
 // whenever a project has a running agent or CLI session.
 func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
+	a.railTileHovered = false
 
 	ui.Column(c.Key("collapsed-left-rail")).Width(52).FillHeight().Shrink(0).
 		Padding(10, 0, 8, 0).Gap(6).AlignItems(ui.Center).
@@ -2448,11 +2494,21 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 							tip += fmt.Sprintf(" · %d sessions", total)
 						}
 						tile := ui.Box(c.Key("rail-proj-"+group.ProjectName)).Size(34, 34).Radius(8).
-							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
-						if isActiveProj {
+							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+						if a.RailHoverProject != group.ProjectName {
+							tile.Tooltip(tip)
+						}
+						if isActiveProj || a.RailHoverProject == group.ProjectName {
 							tile.Background(tc.SidebarRowActive).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.5))
 						} else if tile.Hovered() {
 							tile.Background(tc.SidebarRowHover)
+						}
+						if tile.Hovered() {
+							a.railTileHovered = true
+							a.RailHoverProject = group.ProjectName
+							if b := tile.Bounds(); b.H > 0 {
+								a.RailHoverY = b.Y
+							}
 						}
 						tile.Children(func() {
 							a.renderProjectGroupIcon(c, tc, group, false)
@@ -2481,6 +2537,31 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 							}
 						}
 						tile.ContextMenu(func(m *ui.Menu) {
+							if len(group.Sessions) > 0 {
+								maxMenu := 12
+								for i, s := range group.Sessions {
+									if s == nil || i >= maxMenu {
+										break
+									}
+									sess := s
+									lbl := strings.TrimSpace(sess.Title)
+									if lbl == "" {
+										lbl = "Untitled session"
+									}
+									if len(lbl) > 34 {
+										lbl = lbl[:34] + "…"
+									}
+									if m.Item(menuChecked(a.Agent != nil && a.Agent.ActiveSessionID == sess.ID, lbl)).Chosen() {
+										a.selectAgentSession(sess)
+									}
+								}
+								if len(group.Sessions) > maxMenu {
+									if m.Item(fmt.Sprintf("Browse all %d sessions…", len(group.Sessions))).Chosen() {
+										a.OpenSessionFinderModal(group.ProjectName)
+									}
+								}
+								m.Separator()
+							}
 							if m.Item("New Task in " + group.ProjectName).Chosen() {
 								a.NewAgentTaskInProject(group.ProjectName, group.FolderPath)
 							}
@@ -2493,6 +2574,9 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 			})
 
 			ui.Box(c).Width(24).Height(1).Background(tc.SidebarBorder.Alpha(0.7))
+			if IconButton(c, tc, icons.TablerSearch, 15).Tooltip("Quick Session Finder (⌘E)").Clicked() {
+				a.OpenSessionFinderModal("")
+			}
 			if IconButton(c, tc, icons.TablerFolderTree, 15).Tooltip("All Projects (⌘⌥O)").Clicked() {
 				a.OpenProjectSwitcherModal()
 			}
@@ -2500,4 +2584,136 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 				a.handleNewTask()
 			}
 		})
+}
+
+// renderCollapsedRailHoverPopover renders an Arc-style floating session-list
+// popover next to the collapsed left rail when hovering a project icon.
+func (a *AppUI) renderCollapsedRailHoverPopover(c *ui.Context, rowBounds ui.Rect) {
+	if a.ShowLeftSidebar || a.RailHoverProject == "" {
+		return
+	}
+	var target *sidebarProjectGroup
+	for _, g := range a.sidebarProjectGroups() {
+		if g != nil && g.ProjectName == a.RailHoverProject {
+			target = g
+			break
+		}
+	}
+	if target == nil || len(target.Sessions) == 0 {
+		if !a.railTileHovered {
+			a.RailHoverProject = ""
+		}
+		return
+	}
+
+	tc := a.ThemeMgr.Colors()
+	maxShow := 8
+	shown := target.Sessions
+	if len(shown) > maxShow {
+		shown = shown[:maxShow]
+	}
+
+	// Estimate card height so we can clamp it inside the window bounds.
+	estH := float32(42 + len(shown)*32 + 12)
+	if len(target.Sessions) > maxShow {
+		estH += 30
+	}
+	topY := a.RailHoverY - rowBounds.Y - 4
+	if topY < 6 {
+		topY = 6
+	}
+	if rowBounds.H > 0 && topY+estH > rowBounds.H-8 {
+		topY = rowBounds.H - estH - 8
+		if topY < 6 {
+			topY = 6
+		}
+	}
+
+	// 8px invisible bridge overlapping the rail edge so moving from icon to card never drops hover.
+	bridge := ui.Box(c.Key("rail-hover-bridge")).Absolute().Left(46).Top(topY).Padding(0, 0, 0, 8)
+	bridge.Children(func() {
+		card := ui.Column(c.Key("rail-hover-card-"+target.ProjectName)).Width(268).Radius(12).
+			Background(modalOpaqueSurface(tc)).BorderWidth(1).BorderColor(tc.Border).
+			Shadow(0, 14, 36, -8, ui.RGBA(0, 0, 0, 0.55)).Padding(6).Gap(2)
+		card.Children(func() {
+			// Header
+			ui.Row(c).Height(28).Padding(0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+				a.renderProjectGroupIcon(c, tc, target, false)
+				ui.Text(c, target.ProjectName).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+				Badge(c, tc, fmt.Sprintf("%d", len(target.Sessions)), tc.TextMuted)
+				newBtn := ui.Row(c.Key("rhp-new-"+target.ProjectName)).Size(20, 20).Radius(5).
+					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("New Task in " + target.ProjectName)
+				newBtn.Children(func() {
+					ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.IconMuted)
+				})
+				if newBtn.Hovered() {
+					newBtn.Background(tc.Text.Alpha(0.08))
+				}
+				if newBtn.Clicked() {
+					a.RailHoverProject = ""
+					a.NewAgentTaskInProject(target.ProjectName, target.FolderPath)
+				}
+			})
+
+			ui.Box(c).FillWidth().Height(1).Background(tc.Border.Alpha(0.5))
+
+			// Recent sessions (last 8)
+			for _, sess := range shown {
+				s := sess
+				if s == nil {
+					continue
+				}
+				isActive := a.Agent != nil && a.Agent.ActiveSessionID == s.ID
+				isRunning := s.Status == "running" || s.Status == "working" || (isActive && a.Agent != nil && a.Agent.IsStreaming)
+
+				row := ui.Row(c.Key("rhp-sess-"+s.ID)).Height(30).Padding(0, 8).Radius(7).Gap(8).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				if isActive {
+					row.Background(tc.SidebarRowActive)
+				} else if row.Hovered() {
+					row.Background(tc.SidebarRowHover)
+				}
+				row.Children(func() {
+					dotCol := tc.TextMuted.Alpha(0.35)
+					if isRunning {
+						dotCol = tc.Accent
+					} else if isActive {
+						dotCol = tc.Success
+					}
+					ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+					title := strings.TrimSpace(s.Title)
+					if title == "" {
+						title = "Untitled session"
+					}
+					ui.Text(c, title).FontSize(11.5).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
+					ui.Text(c, formatFinderAge(s.UpdatedAt)).FontSize(10).TextColor(tc.TextMuted).Shrink(0)
+				})
+				if row.Clicked() {
+					a.RailHoverProject = ""
+					a.selectAgentSession(s)
+				}
+			}
+
+			if len(target.Sessions) > maxShow {
+				ui.Box(c).FillWidth().Height(1).Background(tc.Border.Alpha(0.4))
+				moreRow := ui.Row(c.Key("rhp-more-"+target.ProjectName)).Height(26).Padding(0, 8).Radius(6).
+					AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
+				if moreRow.Hovered() {
+					moreRow.Background(tc.SidebarRowHover)
+				}
+				moreRow.Children(func() {
+					ui.Text(c, fmt.Sprintf("View all %d sessions…", len(target.Sessions))).FontSize(11).FontWeight(600).TextColor(tc.Accent)
+					ui.Text(c, "⌘E").FontSize(9.5).TextColor(tc.TextMuted)
+				})
+				if moreRow.Clicked() {
+					a.RailHoverProject = ""
+					a.OpenSessionFinderModal(target.ProjectName)
+				}
+			}
+		})
+	})
+
+	if !a.railTileHovered && !bridge.Hovered() {
+		a.RailHoverProject = ""
+	}
 }

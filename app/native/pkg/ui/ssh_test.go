@@ -311,3 +311,41 @@ func TestSSHWorkspaceDeduplication(t *testing.T) {
 		t.Fatalf("unexpected buildRemoteWorkspaceURI: %q", got)
 	}
 }
+
+func TestUXAuditFixes_EditorTerminalAndSSH(t *testing.T) {
+	tmpDir := t.TempDir()
+	eng := engine.NewEngine(tmpDir)
+	app := NewAppUI(eng, tmpDir)
+	defer app.Close()
+
+	// 1. Editor Mix-Pane bottom terminal toggle uses ShowBottomTerminal.
+	app.Mode = ModeAgent
+	app.EditorPaneOpen = true
+	app.ShowBottomTerminal = false
+	app.toggleBottomTerminal()
+	if !app.ShowBottomTerminal || !app.isBottomTerminalVisible() {
+		t.Fatal("expected toggleBottomTerminal in Editor Mix-Pane to toggle ShowBottomTerminal")
+	}
+
+	// 2. ResetSSHForm defaults remote path to empty (remote $HOME), not /var/www.
+	app.ResetSSHForm()
+	if app.SSHRemotePath != "" {
+		t.Fatalf("expected default SSHRemotePath to be empty, got %q", app.SSHRemotePath)
+	}
+
+	// 3. sshHostActive matches strictly on connID == cfg.ID, not substring Host.
+	app.Workspace.RootDir = "ssh://conn-a/srv/app"
+	if app.sshHostActive(remotefs.SSHConfig{ID: "conn-b", Host: "conn-a"}) {
+		t.Fatal("expected sshHostActive not to match on Host substring when ID differs")
+	}
+	if !app.sshHostActive(remotefs.SSHConfig{ID: "conn-a", Host: "other"}) {
+		t.Fatal("expected sshHostActive to match when connID == cfg.ID")
+	}
+
+	// 4. connectSSHShell closes ShowSSHModal.
+	app.ShowSSHModal = true
+	app.connectSSHShell(remotefs.SSHConfig{ID: "conn-a", Host: "127.0.0.1"})
+	if app.ShowSSHModal {
+		t.Fatal("expected connectSSHShell to close ShowSSHModal")
+	}
+}

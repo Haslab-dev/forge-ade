@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,7 +30,7 @@ func (a *AppUI) renderEditorMixPane(c *ui.Context) {
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
 			a.renderEditorContent(c)
 		})
-		if a.ShowBottomTerminal {
+		if a.isBottomTerminalVisible() {
 			TopResizeHandle(c, &a.BottomTerminalHeight, 120, 600, 240)
 			a.renderBottomTerminal(c)
 		}
@@ -321,7 +322,7 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 						}
 						// Drag-to-reorder: while dragging horizontally, shift the tab in
 						// the strip, as the webview's onMoveTab does.
-						if _, dx, dragging := tab.Dragged(); dragging && dx != 0 {
+						if dx, _, dragging := tab.Dragged(); dragging && dx != 0 {
 							idx := em.TabIndex(path)
 							if idx >= 0 {
 								if dx > 24 && idx < len(em.OpenTabPaths)-1 {
@@ -380,9 +381,11 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 									a.closeEditorTab(path)
 								}
 								if m.Item("Close Others").Chosen() {
+									a.closeEditorTerminalTabsExcept(path)
 									em.RequestCloseOthers(path)
 								}
 								if m.Item("Close All").Chosen() {
+									a.closeEditorTerminalTabsExcept("")
 									em.RequestCloseAll()
 								}
 								return
@@ -407,15 +410,19 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 								a.closeEditorTab(path)
 							}
 							if m.Item("Close Others").Chosen() {
+								a.closeEditorTerminalTabsExcept(path)
 								em.RequestCloseOthers(path)
 							}
 							if m.Item("Close to the Left").Chosen() {
+								a.closeEditorTerminalTabsInRange(0, em.TabIndex(path))
 								em.RequestCloseLeft(path)
 							}
 							if m.Item("Close to the Right").Chosen() {
+								a.closeEditorTerminalTabsInRange(em.TabIndex(path)+1, len(em.OpenTabs()))
 								em.RequestCloseRight(path)
 							}
 							if m.Item("Close All").Chosen() {
+								a.closeEditorTerminalTabsExcept("")
 								em.RequestCloseAll()
 							}
 							m.Separator()
@@ -512,12 +519,10 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 				}
 			})
 			iconActionBtn("diff", icons.TablerGitCompare, "Toggle Diff View", em.IsDiffView, func() { em.IsDiffView = !em.IsDiffView })
-			iconActionBtn("wrap", icons.TablerRefresh, "Toggle Soft Wrap", em.SoftWrap, func() { em.SoftWrap = !em.SoftWrap })
+			iconActionBtn("wrap", icons.TablerList, "Toggle Soft Wrap", em.SoftWrap, func() { em.SoftWrap = !em.SoftWrap })
 			iconActionBtn("format", icons.TablerWand, "Format Document (⌥⇧F)", false, func() { a.formatActiveDocument(c) })
 			iconActionBtn("save", icons.TablerDeviceFloppy, "Save File (⌘S)", false, func() {
-				if err := em.SaveActiveFile(); err != nil {
-					a.queueToast(ui.Toast{Title: "Save failed", Description: err.Error(), Type: "error"})
-				}
+				a.saveActiveEditorFile(c)
 			})
 
 			ui.Box(c).Width(1).Height(14).Background(tc.Border.Alpha(0.7)).Margin(0, 3)
@@ -609,7 +614,6 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 	// Multi-pane layout: N weighted panes with draggable dividers.
 	// Checked before single-pane viewers so splitting keeps all panes intact.
 	em.EnsurePanes()
-	a.renderEditorStickyScope(c, tc, em.ActiveDoc())
 	if panes := em.PaneDocs(); len(panes) > 1 {
 		winW, _ := c.Size()
 		resizeScale := maxF(360, winW)
@@ -638,11 +642,43 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 				isActivePane := paneIdx == em.ActivePane
 				paneCol := ui.Column(c.Key(fmt.Sprintf("pane-col-%d", paneIdx))).Grow(em.PaneWeight(paneIdx)).FillHeight().Clip()
 				paneCol.Children(func() {
+					paneDoc := em.GetDoc(panePath)
+					paneLabel := filepath.Base(panePath)
+					if paneDoc != nil {
+						paneLabel = paneDoc.RelativePath
+					} else if strings.HasPrefix(panePath, "terminal://") {
+						paneLabel = "Terminal"
+					}
+					closedPane := false
+					hdrBg := tc.Surface
+					if isActivePane {
+						hdrBg = tc.Canvas
+					}
+					paneHdr := ui.Row(c.Key(fmt.Sprintf("pane-hdr-%d", paneIdx))).Height(28).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+						Background(hdrBg).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+					paneHdr.Children(func() {
+						if isActivePane {
+							ui.Box(c).Size(6, 6).Radius(3).Background(tc.Accent)
+						}
+						txt := ui.Text(c, paneLabel).FontSize(11.5).Grow(1).SingleLine()
+						if isActivePane {
+							txt.FontWeight(600).TextColor(tc.Text)
+						} else {
+							txt.FontWeight(400).TextColor(tc.TextMuted)
+						}
+						if IconButton(c, tc, icons.TablerX, 11).Tooltip("Close Pane").Clicked() {
+							closedPane = true
+							em.ClosePane(paneIdx)
+						}
+					})
+					if !closedPane && paneHdr.Clicked() {
+						em.ActivePane = paneIdx
+						em.ActivePath = panePath
+					}
 					if strings.HasPrefix(panePath, "terminal://") {
 						a.renderEditorMainTerminal(c, tc, panePath)
 						return
 					}
-					paneDoc := em.GetDoc(panePath)
 					if paneDoc == nil {
 						switch {
 						case strings.HasSuffix(strings.ToLower(panePath), ".pdf"):
@@ -662,32 +698,6 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 					}
 					paneDoc.Editor.SoftWrap = em.SoftWrap
 					em.ApplyTheme(paneDoc.Editor)
-					closedPane := false
-					hdrBg := tc.Surface
-					if isActivePane {
-						hdrBg = tc.Canvas
-					}
-					paneHdr := ui.Row(c.Key(fmt.Sprintf("pane-hdr-%d", paneIdx))).Height(28).Padding(0, 10).Gap(6).AlignItems(ui.Center).
-						Background(hdrBg).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Cursor(ui.CursorPointer)
-					paneHdr.Children(func() {
-						if isActivePane {
-							ui.Box(c).Size(6, 6).Radius(3).Background(tc.Accent)
-						}
-						txt := ui.Text(c, paneDoc.RelativePath).FontSize(11.5).Grow(1).SingleLine()
-						if isActivePane {
-							txt.FontWeight(600).TextColor(tc.Text)
-						} else {
-							txt.FontWeight(400).TextColor(tc.TextMuted)
-						}
-						if IconButton(c, tc, icons.TablerX, 11).Tooltip("Close Pane").Clicked() {
-							closedPane = true
-							em.ClosePane(paneIdx)
-						}
-					})
-					if !closedPane && paneHdr.Clicked() {
-						em.ActivePane = paneIdx
-						em.ActivePath = panePath
-					}
 
 					switch {
 					case strings.HasSuffix(strings.ToLower(panePath), ".pdf"):
@@ -704,7 +714,7 @@ func (a *AppUI) renderEditorContent(c *ui.Context) {
 						ui.Row(c).Grow(1).FillWidth().Children(func() {
 							ui.Column(c).Grow(1).FillHeight().Children(func() {
 								edView := mygoeditor.View(c, paneDoc.Editor).Grow(1).FillWidth()
-								if isActivePane {
+								if isActivePane && !a.hasEditorOverlayOpen() {
 									edView.AutoFocus()
 								}
 								a.attachEditorContextMenu(c, edView, paneDoc)
@@ -978,7 +988,10 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 		// Virtualized Code Editor View
 		ui.Row(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).Grow(1).FillHeight().Children(func() {
-				edView := mygoeditor.View(c, doc.Editor).Grow(1).FillWidth().AutoFocus()
+				edView := mygoeditor.View(c, doc.Editor).Grow(1).FillWidth()
+				if !a.hasEditorOverlayOpen() {
+					edView.AutoFocus()
+				}
 				a.attachEditorContextMenu(c, edView, doc)
 				// Inline AI edit bar floats over the buffer (⌘I).
 				a.renderInlineAiBar(c, tc)
@@ -1075,6 +1088,12 @@ func (a *AppUI) renderBreadcrumbs(c *ui.Context, doc *editor.OpenDocument) {
 				ui.Text(c, part).FontSize(12).TextColor(tc.TextMuted)
 			}
 		}
+		if items := cachedOutlineItemsForDoc(doc, doc.RelativePath); len(items) > 0 {
+			if scope := enclosingScopeFromItems(items, doc.Editor.CursorPos().Line+1); scope != nil && scope.Name != "" {
+				ui.Icon(c, icons.TablerChevronRight).Width(10).Height(10).TextColor(tc.IconMuted)
+				ui.Text(c, scope.Kind+" "+scope.Name).FontSize(11).FontWeight(500).TextColor(tc.Accent).SingleLine()
+			}
+		}
 		ui.Box(c).Grow(1)
 		if isSVG(doc.RelativePath) {
 			svgToggle := ui.Row(c.Key("bc-svg-toggle")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
@@ -1160,11 +1179,10 @@ func (a *AppUI) renderBreadcrumbs(c *ui.Context, doc *editor.OpenDocument) {
 				}
 			})
 			bcBtn("diff", icons.TablerGitCompare, "Toggle Diff View", em.IsDiffView, func() { em.IsDiffView = !em.IsDiffView })
-			bcBtn("wrap", icons.TablerRefresh, "Toggle Soft Wrap", em.SoftWrap, func() { em.SoftWrap = !em.SoftWrap })
+			bcBtn("wrap", icons.TablerList, "Toggle Soft Wrap", em.SoftWrap, func() { em.SoftWrap = !em.SoftWrap })
+			bcBtn("format", icons.TablerWand, "Format Document (⌥⇧F)", false, func() { a.formatActiveDocument(c) })
 			bcBtn("save", icons.TablerDeviceFloppy, "Save File (⌘S)", false, func() {
-				if err := em.SaveActiveFile(); err != nil {
-					a.queueToast(ui.Toast{Title: "Save failed", Description: err.Error(), Type: "error"})
-				}
+				a.saveActiveEditorFile(c)
 			})
 			bcBtn("ai", icons.TablerSparkles, "Inline AI Edit (⌘I)", a.InlineAI != nil && a.InlineAI.Open, func() {
 				a.openInlineAI()
@@ -1636,6 +1654,12 @@ func (a *AppUI) openEditorTerminalTab(title string) {
 	a.openEditorTerminalTabForURI(title, "")
 }
 
+// openLocalTerminalTab always spawns a local computer shell, even when the
+// active workspace or explorer points to an ssh:// remote host.
+func (a *AppUI) openLocalTerminalTab() {
+	a.openEditorTerminalTabForURI("Local Terminal", "local://")
+}
+
 func (a *AppUI) openEditorTerminalTabForURI(title string, targetURI string) {
 	if a.Editor == nil {
 		return
@@ -1646,7 +1670,14 @@ func (a *AppUI) openEditorTerminalTabForURI(title string, targetURI string) {
 	} else if a.Workspace != nil {
 		wsRoot = a.Workspace.RootDir
 	}
-	if targetURI != "" {
+	if targetURI == "local://" {
+		wsRoot = ""
+		if a.Workspace != nil && a.Workspace.RootDir != "" && !strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
+			wsRoot = a.Workspace.RootDir
+		} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+			wsRoot = home
+		}
+	} else if targetURI != "" {
 		wsRoot = targetURI
 	}
 	isRemote := strings.HasPrefix(wsRoot, "ssh://")
@@ -1721,7 +1752,8 @@ func (a *AppUI) openEditorTerminalTabForURI(title string, targetURI string) {
 			}
 		}
 	} else {
-		if a.Editor.TerminalSessionCount() == 0 && a.Terminal.TabCount() == 1 {
+		forceLocal := targetURI == "local://"
+		if !forceLocal && a.Editor.TerminalSessionCount() == 0 && a.Terminal.TabCount() == 1 {
 			tabs, _ := a.Terminal.SnapshotTabs()
 			if len(tabs) > 0 {
 				sessionID = tabs[0].ID
@@ -1889,7 +1921,7 @@ func (a *AppUI) attachEditorContextMenu(c *ui.Context, el ui.Element, doc *edito
 		}
 
 		if m.Item("Show Code Actions").Shortcut(ui.Cmd, ui.KeyPeriod).Chosen() {
-			a.openInlineAI()
+			a.OpenQuickFixModal()
 		}
 
 		m.Separator()
@@ -1954,6 +1986,43 @@ func (a *AppUI) applyPeekMatches(action, notFoundPrefix, sym string, matches []e
 	}
 }
 
+func (a *AppUI) hasEditorOverlayOpen() bool {
+	return (a.InlineAI != nil && a.InlineAI.Open) ||
+		a.ShowQuickFixModal ||
+		a.ShowRenameSymbolModal ||
+		(a.Palette != nil && a.Palette.IsOpen) ||
+		a.ShowModelPalette ||
+		a.ShowSSHModal ||
+		a.ShowProjectSwitcherModal
+}
+
+func (a *AppUI) closeEditorTerminalTabsExcept(keepPath string) {
+	if a.Editor == nil || a.Terminal == nil {
+		return
+	}
+	for _, p := range a.Editor.OpenTabs() {
+		if p != keepPath && strings.HasPrefix(p, "terminal://") {
+			if sid, ok := a.Editor.TerminalSessionFor(p); ok {
+				a.closeTerminalSessionByID(a.Terminal, sid)
+			}
+		}
+	}
+}
+
+func (a *AppUI) closeEditorTerminalTabsInRange(start, end int) {
+	if a.Editor == nil || a.Terminal == nil {
+		return
+	}
+	tabs := a.Editor.OpenTabs()
+	for i, p := range tabs {
+		if i >= start && i < end && strings.HasPrefix(p, "terminal://") {
+			if sid, ok := a.Editor.TerminalSessionFor(p); ok {
+				a.closeTerminalSessionByID(a.Terminal, sid)
+			}
+		}
+	}
+}
+
 // closeEditorTab is the UI-facing close for every close control in the
 // editor surface: editor-managed terminal tabs tear down their own PTY
 // session, then the Request* path runs (discard confirmation aware).
@@ -1964,6 +2033,10 @@ func (a *AppUI) closeEditorTab(path string) {
 		}
 	}
 	a.Editor.RequestClose(path)
+	if a.Editor != nil && len(a.Editor.OpenTabPaths) == 0 {
+		a.EditorPaneOpen = false
+		a.AgentChatCollapsed = false
+	}
 }
 
 // closeTerminalSessionByID closes the TerminalState tab with the given ID,

@@ -270,8 +270,8 @@ func TestSaveOverwriteConfirmFlow(t *testing.T) {
 		}
 		decide(true)
 	}
-	if err := em.SaveActiveFile(); err != nil {
-		t.Fatalf("SaveActiveFile with confirm hook: %v", err)
+	if err := em.SaveActiveFile(); err != ErrPendingOverwrite {
+		t.Fatalf("SaveActiveFile with confirm hook: expected ErrPendingOverwrite, got %v", err)
 	}
 	if !asked {
 		t.Fatalf("expected OnConfirmOverwrite to fire on mtime mismatch")
@@ -334,6 +334,43 @@ func TestSetDocTextAndSaveKeepsOpenBufferInSync(t *testing.T) {
 		t.Fatalf("buffer must hold the replaced text, got %q", doc.Editor.Buffer.String())
 	}
 	if doc.Editor.Buffer.Modified() {
-		t.Fatalf("buffer must be clean after SetDocTextAndSave")
+		t.Fatalf("buffer must be unmodified after a successful save")
+	}
+	_ = filePath
+}
+
+func TestCycleTabSyncsSplitPaneAndUntitledSaveAs(t *testing.T) {
+	tempDir := t.TempDir()
+	fileA := writeTestFile(t, tempDir, "a.go", "package main\n")
+	fileB := writeTestFile(t, tempDir, "b.go", "package main\n")
+
+	em := NewEditorManager()
+	em.WorkspaceDir = tempDir
+	_, _ = em.OpenFile(fileA, "a.go")
+	_, _ = em.OpenFile(fileB, "b.go")
+	em.SplitRight()
+	em.ActivePane = 0
+	em.ActivePath = fileA
+	em.CycleTab(1)
+	if em.ActivePath != fileB || em.Panes[0] != fileB {
+		t.Fatalf("expected CycleTab to sync ActivePath and Panes[0] to %s, got ActivePath=%s Panes[0]=%s", fileB, em.ActivePath, em.Panes[0])
+	}
+
+	// Untitled buffer returns ErrUntitledBuffer on SaveActiveFile and saves via SaveDocAs.
+	untitled := em.NewUntitledFile()
+	untitled.Editor.Buffer.Set("hello world\n")
+	if err := em.SaveActiveFile(); err != ErrUntitledBuffer {
+		t.Fatalf("expected ErrUntitledBuffer, got %v", err)
+	}
+	target := filepath.Join(tempDir, "saved_new.go")
+	if err := em.SaveDocAs(untitled.FullPath, target, tempDir); err != nil {
+		t.Fatalf("SaveDocAs failed: %v", err)
+	}
+	if em.ActivePath != target {
+		t.Fatalf("expected ActivePath updated to %s, got %s", target, em.ActivePath)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "hello world\n" {
+		t.Fatalf("expected saved file content 'hello world\\n', got %q (err=%v)", string(got), err)
 	}
 }

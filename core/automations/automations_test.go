@@ -209,3 +209,61 @@ func TestSetEnabledRecomputesNextRun(t *testing.T) {
 		t.Errorf("resumed automation should have a future next run")
 	}
 }
+
+func TestApprovalPolicySecretsAndSuggestions(t *testing.T) {
+	dir := t.TempDir()
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := m.Save(Automation{
+		Name:            "PR Digest",
+		Prompt:          "Summarize open PRs",
+		CronExpr:        "0 9 * * 1-5",
+		RequireApproval: true,
+		Tools:           []string{"read_files", "web_fetch"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.State() != "needs_approval" || a.scheduleActive() {
+		t.Fatalf("expected needs_approval and inactive schedule, got state=%s active=%v", a.State(), a.scheduleActive())
+	}
+	approved, err := m.Approve(a.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.State() != "armed" || !approved.scheduleActive() {
+		t.Fatalf("expected armed and active schedule after Approve, got state=%s active=%v", approved.State(), approved.scheduleActive())
+	}
+	if nexts := approved.NextRunTimes(3); len(nexts) != 3 {
+		t.Fatalf("expected 3 next run times, got %d", len(nexts))
+	}
+
+	// Conflicting web_fetch + run_commands fails validation.
+	bad := approved
+	bad.Tools = []string{"web_fetch", "run_commands"}
+	if issues := bad.ValidationIssues(); len(issues) == 0 {
+		t.Fatal("expected validation issue for web_fetch + run_commands")
+	}
+
+	// Secrets store round-trip.
+	store := NewSecretsStore(dir)
+	if err := store.Set("API_TOKEN", "secret-123"); err != nil {
+		t.Fatal(err)
+	}
+	if !store.Has("API_TOKEN") || len(store.ListKeys()) != 1 {
+		t.Fatalf("expected API_TOKEN in SecretsStore")
+	}
+
+	// Suggestions detect 3+ days or cadence phrases.
+	now := time.Now()
+	sugs := DetectRepeatablePrompts([]PromptSample{
+		{Text: "Summarize open PRs in this repo", Timestamp: now.Add(-72 * time.Hour)},
+		{Text: "Summarize open PRs in this repo", Timestamp: now.Add(-48 * time.Hour)},
+		{Text: "Summarize open PRs in this repo", Timestamp: now.Add(-24 * time.Hour)},
+	}, now)
+	if len(sugs) != 1 || sugs[0].DaysCount != 3 {
+		t.Fatalf("expected 1 suggestion with 3 days, got %+v", sugs)
+	}
+}

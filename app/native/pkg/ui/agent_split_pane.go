@@ -183,19 +183,8 @@ func (a *AppUI) openSessionInSplit(sessionID string) {
 	a.invalidateUI()
 }
 
-// openFileInSplit opens a file tab in the right split pane alongside the left
-// pane (whether the left pane is an Agent Chat or another file).
-func (a *AppUI) openFileInSplit(filePath string) {
-	if filePath == "" {
-		return
-	}
-	a.AgentSplitSessionID = ""
-	a.AgentSplitFilePath = filePath
-	// If the left pane was showing this exact file, return left pane to Agent Chat.
-	if a.EditorPaneOpen && a.Editor != nil && a.Editor.ActivePath == filePath {
-		a.EditorPaneOpen = false
-	}
-	a.invalidateUI()
+// openFileInSplit is disabled because file split pane layout is not supported.
+func (a *AppUI) openFileInSplit(_ string) {
 }
 
 // closeAgentSplit closes the right split pane and returns its session tab to
@@ -219,8 +208,7 @@ func (a *AppUI) toggleAgentSplit() {
 		a.closeAgentSplit()
 		return
 	}
-	if a.EditorPaneOpen && a.Editor != nil && a.Editor.ActivePath != "" {
-		a.openFileInSplit(a.Editor.ActivePath)
+	if a.EditorPaneOpen || a.ActiveRemoteMainTabID != "" {
 		return
 	}
 	if a.Agent == nil {
@@ -536,12 +524,8 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 							if m.Item("Close Split Pane").Chosen() {
 								a.closeAgentSplit()
 							}
-						} else {
-							if m.Item("Open in Split Pane").Chosen() {
-								a.openFileInSplit(path)
-							}
+							m.Separator()
 						}
-						m.Separator()
 						if m.Item("Close").Chosen() {
 							a.closeEditorTab(path)
 							if len(a.Editor.OpenTabPaths) == 0 {
@@ -549,6 +533,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 							}
 						}
 						if m.Item("Close Others").Disabled(len(edTabs) <= 1).Chosen() {
+							a.closeEditorTerminalTabsExcept(path)
 							a.Editor.RequestCloseOthers(path)
 							a.Editor.ActivePath = path
 							a.EditorPaneOpen = true
@@ -564,6 +549,7 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 							}
 						}
 						if m.Item("Close All").Chosen() {
+							a.closeEditorTerminalTabsExcept("")
 							a.Editor.RequestCloseAll()
 							if len(a.Editor.OpenTabPaths) == 0 {
 								a.EditorPaneOpen = false
@@ -626,12 +612,24 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 				if rtTab.Clicked() && !rtCloseClicked {
 					a.activateRemoteMainTab(rt.ID)
 				}
+				rtTab.ContextMenu(func(m *ui.Menu) {
+					if m.Item("New Tab on Host").Chosen() {
+						a.openRemoteMainShell(rt.URI, rt.Config)
+					}
+					if m.Item("Reconnect").Chosen() && rt.URI != "" {
+						a.ReconnectSSHForURI(rt.URI)
+					}
+					m.Separator()
+					if m.Item("Close Tab").Chosen() {
+						a.closeRemoteMainTab(rt.ID)
+					}
+				})
 			}
 
 			// "+" button right next to the last tab (Orca style)
 			newBtn := ui.Row(c.Key("hdr-agent-new")).Size(28, 28).Radius(6).Padding(0, 4).
 				AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
-			newBtn.Tooltip("New session tab (⌘N)")
+			newBtn.Tooltip("New session tab (⌘N) · Right-click for SSH / Terminal")
 			newBtn.Children(func() {
 				ui.Icon(c, icons.TablerPlus).Width(13).Height(13).TextColor(tc.IconMuted)
 			})
@@ -641,7 +639,9 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 			if newBtn.Clicked() {
 				a.handleNewTask()
 			}
-
+			newBtn.ContextMenu(func(m *ui.Menu) {
+				a.populateTopTabNewMenu(m)
+			})
 		})
 	})
 
@@ -739,15 +739,6 @@ func (a *AppUI) renderSplitSessionPane(c *ui.Context, tc theme.ThemeColors, sess
 						cand := s
 						if m.Item(menuChecked(cand.ID == sess.ID, cand.Title)).Chosen() {
 							a.openSessionInSplit(cand.ID)
-						}
-					}
-				}
-				if a.Editor != nil && len(a.Editor.OpenTabPaths) > 0 {
-					m.Separator()
-					for _, edPath := range a.Editor.OpenTabPaths {
-						fp := edPath
-						if m.Item("File: " + filepath.Base(fp)).Chosen() {
-							a.openFileInSplit(fp)
 						}
 					}
 				}

@@ -108,11 +108,9 @@ func (a *AppUI) slashCatalog(as *agent.AgentState) []composerSuggestion {
 		}
 	}
 
-	// Installed skills ($ in forge-ade parlance, reachable as /skill:name).
-	if a.Engine != nil && a.Engine.SkillMgr != nil {
-		for _, sk := range a.Engine.SkillMgr.List() {
-			add("/skill:"+sk.Name, sk.Description, "skill")
-		}
+	// Discovered skills (Project > Global > Claude > Plugin), reachable as /name.
+	for _, sk := range a.discoverAllSkills() {
+		add("/"+sk.Name, sk.Description, "skill")
 	}
 	return items
 }

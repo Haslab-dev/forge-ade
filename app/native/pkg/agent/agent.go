@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/accounts"
 	"github.com/hasdev/forge-ade/core/acp"
 	"github.com/hasdev/forge-ade/core/agentsession"
 	internalgit "github.com/hasdev/forge-ade/core/git"
@@ -628,6 +629,7 @@ type AgentSession struct {
 	HandoffFromAgent         string          `json:"handoffFromAgent,omitempty"`     // source agent label for handoff banner
 	HandoffToIDs             []string        `json:"handoffToIds,omitempty"`         // downstream sessions handed off from this one
 	BotID                    string          `json:"botId,omitempty"`                // owning Local Bot ID (if any)
+	AccountID                string          `json:"accountId,omitempty"`            // per-chat account override (empty = follow project)
 	LastCheckpointTurnID     string          `json:"lastCheckpointTurnId,omitempty"` // pre-turn snapshot id
 	ContextBudgetTokens      int             `json:"contextBudgetTokens,omitempty"`  // user override for context window (0 = auto)
 	PendingCompactionContext string          `json:"pendingCompactionContext,omitempty"`
@@ -5140,8 +5142,22 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				// once; tools register as soon as discovery completes).
 				as.engine.EnsureMCPSync()
 			}
-			if as.ACPMgr != nil {
+			var accountEnv map[string]string
+			if as.engine != nil && as.engine.AccountsMgr != nil {
+				if prov := accounts.ProviderForAgentID(agentID); prov != "" {
+					acc := as.engine.AccountsMgr.ResolveAccountForChat(runWs, targetSess.AccountID, prov)
+					if !acc.SignedIn && !acc.IsDefault {
+						startErr = fmt.Errorf("account %q (%s) is signed out — sign in from Settings > Accounts", acc.Name, prov)
+					} else {
+						accountEnv = as.engine.AccountsMgr.EnvForAccount(prov, acc.ID)
+					}
+				}
+			}
+			if startErr != nil {
+				// Skip ACP start when selected account is signed out.
+			} else if as.ACPMgr != nil {
 				var err error
+				as.ACPMgr.SetSessionEnv(sessID, accountEnv)
 				acpSess, err = as.ACPMgr.StartSessionWithID(sessID, agentID, runWs, model, permissionMode, remoteID)
 				startErr = err
 				if startErr == nil {
@@ -5167,6 +5183,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 					SessionID:       sessID,
 					AgentID:         agentID,
 					Cwd:             runWs,
+					Env:             accountEnv,
 					Model:           model,
 					PermissionMode:  permissionMode,
 					ResumeSessionID: remoteID,

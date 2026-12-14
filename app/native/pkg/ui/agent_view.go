@@ -21,6 +21,7 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/accounts"
 	"github.com/hasdev/forge-ade/core/agentsession"
 	"github.com/hasdev/forge-ade/core/quota"
 )
@@ -29,7 +30,7 @@ import (
 func (a *AppUI) renderAgentSurface(c *ui.Context) {
 	// The agent area hosts three main views, as forge-ade's AgentContainer:
 	// the chat, the Workflow Board, and the Git Client.
-	if a.AgentViewMode == AgentViewBoard || a.AgentViewMode == AgentViewGit {
+	if a.AgentViewMode == AgentViewBoard || a.AgentViewMode == AgentViewGit || a.AgentViewMode == AgentViewAutomations {
 		a.renderAgentView(c)
 		return
 	}
@@ -1950,7 +1951,7 @@ type subagentGroupEntry struct {
 }
 
 // renderSubagentGroup groups contiguous subagent/swarm tool calls inside a turn
-// into a single collapsible Troupe-style SubagentGroup card (avatar stack,
+// into a single collapsible SubagentGroup card (avatar stack,
 // "N working · M done" counter, auto-expanded while running and folded on settle).
 func (a *AppUI) renderSubagentGroup(c *ui.Context, tc theme.ThemeColors, sessionID string, m *agent.ChatMessage, tools []*agent.ToolExecution, groupKey string) {
 	var subs []subagentSnapshot
@@ -3333,6 +3334,46 @@ func (a *AppUI) renderComposerNoticeSlot(c *ui.Context, tc theme.ThemeColors, as
 		})
 		return
 	}
+	if sess != nil && a.Engine != nil && a.Engine.AccountsMgr != nil {
+		if prov := accounts.ProviderForAgentID(as.ActiveAgentID); prov != "" {
+			acc := a.Engine.AccountsMgr.ResolveAccountForChat(sess.WorkspacePath, sess.AccountID, prov)
+			if acc.Limited {
+				resetInfo := ""
+				if acc.LimitResetAt != nil {
+					resetInfo = " (resets " + acc.LimitResetAt.Format("15:04") + ")"
+				}
+				ui.Row(c.Key("composer-notice-acct-limit")).Padding(6, 12).Gap(8).AlignItems(ui.Center).
+					Radius(8).Background(tc.Error.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.4)).Children(func() {
+					ui.Icon(c, icons.TablerAlertTriangle).Width(13).Height(13).TextColor(tc.Error)
+					ui.Text(c, fmt.Sprintf("%s reached its usage limit%s", acc.Name, resetInfo)).
+						FontSize(11.5).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
+					if nextAcc, ok := a.Engine.AccountsMgr.NextAvailableAccount(prov, acc.ID); ok {
+						swBtn := ui.Row(c.Key("acct-limit-switch")).Height(22).Padding(0, 8).Radius(4).
+							Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						swBtn.Children(func() {
+							ui.Text(c, "Switch to "+nextAcc.Name+" and continue").FontSize(10.5).FontWeight(600).TextColor(tc.Canvas)
+						})
+						if swBtn.Clicked() {
+							sess.AccountID = nextAcc.ID
+							as.SaveSessionToDisk(sess)
+							a.Engine.AccountsMgr.ClearLimit(acc.ID)
+							contMsg := fmt.Sprintf("Switched this chat from %s account %s to %s because %s reached its usage limit. Continue the task you were working on.", prov, acc.Name, nextAcc.Name, acc.Name)
+							as.TriggerTurn(contMsg)
+						}
+					}
+					addBtn := ui.Row(c.Key("acct-limit-manage")).Height(22).Padding(0, 8).Radius(4).
+						BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					addBtn.Children(func() {
+						ui.Text(c, "Add account").FontSize(10.5).TextColor(tc.Text)
+					})
+					if addBtn.Clicked() {
+						a.openSettings(settings.SettingsTabAccounts)
+					}
+				})
+				return
+			}
+		}
+	}
 	if armed := a.currentArmedSwitch(); armed != nil && armed.AgentID != "" {
 		ui.Row(c.Key("composer-notice-armed")).Padding(5, 12).Gap(8).AlignItems(ui.Center).
 			Radius(8).Background(tc.Accent.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.35)).Children(func() {
@@ -3944,6 +3985,116 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 					if effBtn.Clicked() {
 						as.CycleReasoningEffort()
 					}
+				}
+			}
+			if !isSlim && armed == nil && a.Engine != nil && a.Engine.AccountsMgr != nil {
+				if prov := accounts.ProviderForAgentID(as.ActiveAgentID); prov != "" {
+					mgr := a.Engine.AccountsMgr
+					sess := as.ActiveSession()
+					wsDir := ""
+					chatAccID := ""
+					if sess != nil {
+						wsDir = sess.WorkspacePath
+						chatAccID = sess.AccountID
+					}
+					acc := mgr.ResolveAccountForChat(wsDir, chatAccID, prov)
+					accBtn := ui.Row(c.Key("composer-account-pill")).Height(24).Radius(5).Padding(0, 7).Gap(4).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+					accBtn.Tooltip("Account for this chat")
+					accBtn.Children(func() {
+						if chatAccID != "" {
+							ui.Icon(c, icons.TablerPin).Width(10).Height(10).TextColor(tc.Accent)
+						} else {
+							ui.Icon(c, icons.TablerUser).Width(10).Height(10).TextColor(tc.IconMuted)
+						}
+						ui.Text(c, acc.Name).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+					})
+					if accBtn.Hovered() {
+						accBtn.Background(tc.Text.Alpha(0.06))
+					}
+					accBtn.Menu(func(m *ui.Menu) {
+						projID := mgr.ProjectAccountID(wsDir, prov)
+						projName := "Default"
+						if projID != "" {
+							if pa, ok := mgr.Get(projID); ok {
+								projName = pa.Name
+							}
+						}
+						if m.Item(menuChecked(chatAccID == "", "Follow project ("+projName+")")).Chosen() && sess != nil {
+							sess.AccountID = ""
+							as.SaveSessionToDisk(sess)
+						}
+						m.Separator()
+						for _, opt := range mgr.List(prov) {
+							o := opt
+							if m.Item(menuChecked(chatAccID == o.ID, o.Name)).Chosen() && sess != nil {
+								sess.AccountID = o.ID
+								as.SaveSessionToDisk(sess)
+							}
+						}
+						m.Separator()
+						if m.Item("Manage accounts…").Chosen() {
+							a.openSettings(settings.SettingsTabAccounts)
+						}
+					})
+				}
+			}
+			if !isSlim && armed == nil {
+				if mcpMgr := a.MCPMgr(); mcpMgr != nil {
+					allSrvs := mcpMgr.ListServers()
+					enCount := 0
+					for _, s := range allSrvs {
+						if s.Enabled {
+							enCount++
+						}
+					}
+					connLbl := "Connectors"
+					if enCount > 0 {
+						connLbl = fmt.Sprintf("Connectors · %d", enCount)
+					}
+					connBtn := ui.Row(c.Key("composer-connectors-pill")).Height(24).Radius(5).Padding(0, 7).Gap(4).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+					connBtn.Tooltip("MCP servers (Connectors)")
+					connBtn.Children(func() {
+						ui.Icon(c, icons.TablerPlug).Width(10).Height(10).TextColor(tc.IconMuted)
+						ui.Text(c, connLbl).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+					})
+					if connBtn.Hovered() {
+						connBtn.Background(tc.Text.Alpha(0.06))
+					}
+					connBtn.Menu(func(m *ui.Menu) {
+						sess := as.ActiveSession()
+						hasStarted := sess != nil && len(sess.Messages) > 0
+						if hasStarted {
+							if m.Item("Reload this chat (apply MCP changes)").Chosen() && a.Engine != nil {
+								go a.Engine.SyncMCP(nil)
+							}
+							m.Separator()
+						}
+						for _, s := range allSrvs {
+							srv := s
+							lbl := srv.Name
+							if srv.Enabled && mcpMgr.ServerConnectionError(srv.Name) != nil {
+								lbl += " (needs attention)"
+							}
+							if m.Item(menuChecked(srv.Enabled, lbl)).Chosen() {
+								upd := srv
+								upd.Enabled = !upd.Enabled
+								_, _ = mcpMgr.SaveServer(upd)
+								if a.Engine != nil {
+									go a.Engine.SyncMCP(nil)
+								}
+							}
+						}
+						if len(allSrvs) > 0 {
+							m.Separator()
+						}
+						if m.Item("Manage MCP servers…").Chosen() {
+							a.openSettings(settings.SettingsTabMCP)
+						}
+					})
 				}
 			}
 			modelBtn.ContextMenu(func(m *ui.Menu) {

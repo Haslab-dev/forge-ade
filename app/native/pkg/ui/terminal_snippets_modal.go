@@ -436,8 +436,9 @@ func (a *AppUI) runTerminalCommand(cmd string) {
 	}
 
 	if ts != nil {
-		isMainEditorPane := ts == a.Terminal && a.Mode == ModeEditor && a.Editor != nil && strings.HasPrefix(a.Editor.ActivePath, "terminal://")
-		if !isMainEditorPane && !a.isBottomTerminalVisible() && !(a.ShowRightDrawer && a.RightDrawerTab == RightTabTerminal) {
+		isMainEditorPane := ts == a.Terminal && a.isEditorActive() && a.Editor != nil && strings.HasPrefix(a.Editor.ActivePath, "terminal://")
+		isRemoteMainPane := ts == a.RemoteTerminal && a.ActiveRemoteMainTabID != ""
+		if !isMainEditorPane && !isRemoteMainPane && !a.isBottomTerminalVisible() && !(a.ShowRightDrawer && a.RightDrawerTab == RightTabTerminal) {
 			a.setBottomTerminalVisible(true)
 		}
 		_ = ts.WriteInput(targetSessionID, cmd+"\n")
@@ -446,7 +447,7 @@ func (a *AppUI) runTerminalCommand(cmd string) {
 
 func (a *AppUI) resolveSnippetTargetState(targetSessionID string) *terminal.TerminalState {
 	if targetSessionID != "" {
-		for _, cand := range []*terminal.TerminalState{a.Terminal, a.EditorBottomTerminal, a.AgentTerminal} {
+		for _, cand := range []*terminal.TerminalState{a.RemoteTerminal, a.Terminal, a.EditorBottomTerminal, a.AgentTerminal} {
 			if cand != nil && cand.ActiveSessionID == targetSessionID {
 				return cand
 			}

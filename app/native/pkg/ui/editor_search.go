@@ -215,13 +215,12 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 			}
 			if a.FileSearchReplaceOpen {
 				repIn := ui.TextInput(c, &a.FileSearchReplace).Placeholder("Replace").Grow(1).FontSize(11).Height(22)
-				_ = repIn
 				repBtn := ui.Row(c.Key("replace-all")).Height(22).Radius(6).Padding(0, 8).AlignItems(ui.Center).
-					Background(tc.Warning.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Warning.Alpha(0.4))
+					Background(tc.Warning.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Warning.Alpha(0.4)).Cursor(ui.CursorPointer)
 				repBtn.Children(func() {
 					ui.Text(c, "Replace All").FontSize(10).FontWeight(600).TextColor(tc.Warning)
 				})
-				if repBtn.Clicked() && !a.FileSearchBusy && strings.TrimSpace(a.FileSearchQuery) != "" {
+				if (repBtn.Clicked() || repIn.Submitted()) && !a.FileSearchBusy && strings.TrimSpace(a.FileSearchQuery) != "" {
 					a.runEditorReplaceAll()
 				}
 			}
@@ -238,36 +237,37 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 		ui.Column(c).Grow(1).Center().Gap(6).Padding(20).Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(28).Height(28).TextColor(tc.IconMuted)
 			q := strings.TrimSpace(a.FileSearchQuery)
-			if q != "" && len(q) >= 2 {
+			if q != "" {
 				ui.Text(c, "No results for \""+q+"\"").FontSize(12).TextColor(tc.TextMuted).MaxWidth(200)
 			} else {
-				ui.Text(c, "Type at least 2 characters").FontSize(12).TextColor(tc.TextMuted)
+				ui.Text(c, "Type at least 1 character").FontSize(12).TextColor(tc.TextMuted)
 				ui.Text(c, "Searches across all workspace files").FontSize(11).TextColor(tc.TextMuted)
 			}
 		})
 		return
 	}
 
-	// Filename results grouped by file.
+	// Filename results: single clickable row per file.
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(2, 6).Gap(2).Children(func() {
-			lastPath := ""
+			seen := make(map[string]bool)
 			for i, hit := range a.FileSearchHits {
 				i, hit := i, hit
-				if hit.Path != lastPath {
-					lastPath = hit.Path
-					ui.Row(c.Key("fsh-h-"+hit.Path)).Height(24).Radius(4).Padding(0, 6).Gap(6).
-						AlignItems(ui.Center).Children(func() {
-						icons.RenderFileIcon(c, hit.Path, 13, tc.IconMuted)
-						ui.Text(c, filepath.Base(hit.Path)).FontSize(11).FontWeight(600).Grow(1).SingleLine()
-						ui.Text(c, filepath.Dir(hit.Path)).FontSize(10).TextColor(tc.TextMuted).SingleLine()
-					})
+				if seen[hit.Path] {
+					continue
 				}
+				seen[hit.Path] = true
 				row := ui.Row(c.Key(fmt.Sprintf("fsh-%d", i))).Height(24).Radius(4).
-					Padding(0, 6, 0, 20).Gap(6).AlignItems(ui.Center)
+					Padding(0, 8).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				row.Children(func() {
-					ui.Text(c, fmt.Sprintf("%d", hit.Line)).FontSize(10).TextColor(tc.TextMuted)
-					ui.Text(c, truncRunes(hit.Text, 60)).FontSize(11).Grow(1).SingleLine()
+					icons.RenderFileIcon(c, hit.Path, 13, tc.IconMuted)
+					ui.Text(c, filepath.Base(hit.Path)).FontSize(11).FontWeight(600).SingleLine()
+					dir := filepath.Dir(hit.Path)
+					if dir != "." {
+						ui.Text(c, dir).FontSize(10).TextColor(tc.TextMuted).Grow(1).SingleLine()
+					} else {
+						ui.Box(c).Grow(1)
+					}
 				})
 				if a.SelectedFile == hit.Path {
 					row.Background(tc.Accent.Alpha(0.08))
@@ -275,7 +275,6 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 					row.Background(tc.Text.Alpha(0.04))
 				}
 				if row.Clicked() {
-					// Files-mode hits carry a line too — jump to it.
 					a.openSearchResultChecked(hit.Path, hit.Line, a.FileSearchQuery)
 				}
 			}
@@ -527,23 +526,28 @@ func (a *AppUI) runEditorReplaceAll() {
 			Replacement: a.FileSearchReplace,
 		}
 
-		// Count matching lines first so the confirmation can quote a number.
-		if ws := a.activeExplorerWorkspace(); ws != nil && ws.RootDir != "" {
-			a.Engine.SearchMgr.SetDirectories([]string{ws.RootDir})
-		}
-		countOpts := opts.SearchOptions
-		countOpts.Limit = 100000
-		hits, err := a.Engine.SearchMgr.SearchContentWithOptions(countOpts)
-		if err != nil {
-			a.queueToast(ui.Toast{Title: "Search failed", Description: err.Error(), Type: "error"})
+		ws := a.activeExplorerWorkspace()
+		if ws == nil || ws.RootDir == "" {
 			a.runOnUI(func() {
 				a.FileSearchBusy = false
+				a.SearchStatusMsg = "No workspace"
 				if a.Window != nil {
 					a.Window.Invalidate()
 				}
 			})
 			return
 		}
+		useDefExcl := !a.FileSearchNoDefaultExcludes
+		wsOpts := workspaceSearchOpts(
+			a.FileSearchQuery,
+			strings.TrimSpace(a.FileSearchGlob),
+			strings.TrimSpace(a.FileSearchExclude),
+			useDefExcl,
+			a.FileSearchCase,
+			a.FileSearchRegex,
+			a.FileSearchWholeWord,
+		)
+		hits := ws.SearchFilesWithOptions(context.Background(), wsOpts)
 		if len(hits) == 0 {
 			a.runOnUI(func() {
 				a.FileSearchBusy = false
@@ -553,6 +557,14 @@ func (a *AppUI) runEditorReplaceAll() {
 				}
 			})
 			return
+		}
+		allowedFiles := make(map[string]bool, len(hits))
+		for _, h := range hits {
+			full := h.Path
+			if !filepath.IsAbs(full) {
+				full = filepath.Join(root, h.Path)
+			}
+			allowedFiles[filepath.Clean(full)] = true
 		}
 
 		if confirm != nil {
@@ -573,7 +585,7 @@ func (a *AppUI) runEditorReplaceAll() {
 			}
 		}
 
-		res, err := a.replaceAcrossWorkspace(root, opts)
+		res, err := a.replaceAcrossWorkspace(root, opts, allowedFiles)
 		a.runOnUI(func() {
 			a.FileSearchBusy = false
 			a.ContentHitsAt = "" // force a fresh search next time
@@ -597,7 +609,7 @@ func (a *AppUI) runEditorReplaceAll() {
 // persisted through the editor manager (atomic write, mode/CRLF/BOM
 // preservation, saved-mark), so editor state and disk agree and a later save
 // cannot silently revert the replace.
-func (a *AppUI) replaceAcrossWorkspace(root string, opts search.ReplaceOptions) (search.ReplaceResult, error) {
+func (a *AppUI) replaceAcrossWorkspace(root string, opts search.ReplaceOptions, allowedFiles map[string]bool) (search.ReplaceResult, error) {
 	var result search.ReplaceResult
 	if strings.HasPrefix(root, "ssh://") {
 		return result, fmt.Errorf("replace across remote workspaces is not supported yet")
@@ -633,6 +645,9 @@ func (a *AppUI) replaceAcrossWorkspace(root string, opts search.ReplaceOptions) 
 			return nil
 		}
 		if info.Size() > 5*1024*1024 {
+			return nil
+		}
+		if len(allowedFiles) > 0 && !allowedFiles[filepath.Clean(p)] {
 			return nil
 		}
 		content, rerr := os.ReadFile(p)
@@ -762,7 +777,7 @@ func (a *AppUI) renderContentSearchResults(c *ui.Context, tc theme.ThemeColors) 
 		ui.Column(c).Grow(1).Center().Gap(6).Padding(20).Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(28).Height(28).TextColor(tc.IconMuted)
 			q := strings.TrimSpace(a.FileSearchQuery)
-			if q != "" && len(q) >= 2 {
+			if q != "" {
 				ui.Text(c, "No results for \""+q+"\"").FontSize(12).TextColor(tc.TextMuted).MaxWidth(200)
 			} else {
 				ui.Text(c, "Search file contents").FontSize(12).TextColor(tc.TextMuted)
@@ -772,7 +787,7 @@ func (a *AppUI) renderContentSearchResults(c *ui.Context, tc theme.ThemeColors) 
 		return
 	}
 
-	// Group by path, keep order by score.
+	// Group by path, keeping score order.
 	grouped := map[string][]search.RankedResult{}
 	var paths []string
 	for _, h := range a.ContentHits {
@@ -781,7 +796,7 @@ func (a *AppUI) renderContentSearchResults(c *ui.Context, tc theme.ThemeColors) 
 		}
 		grouped[h.Path] = append(grouped[h.Path], h)
 	}
-	sort.Strings(paths)
+	_ = sort.StringsAreSorted
 
 	if a.SearchStatusMsg != "" {
 		ui.Row(c).Padding(4, 10).Children(func() {

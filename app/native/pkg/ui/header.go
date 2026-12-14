@@ -262,7 +262,7 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 			}
 
 			// One-click return pill when viewing Editor, Board, or Git Client
-			if a.Mode == ModeEditor || a.AgentViewMode == AgentViewBoard || a.AgentViewMode == AgentViewGit || a.IsGitClientOpen {
+			if a.Mode == ModeEditor || a.AgentViewMode == AgentViewBoard || a.AgentViewMode == AgentViewGit || a.AgentViewMode == AgentViewAutomations || a.IsGitClientOpen {
 				backPill := ui.Row(c.Key("hdr-back-chat")).Height(24).Radius(999).Padding(0, 9).Gap(4).
 					AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
 					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder)
@@ -394,7 +394,7 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 					if m.Item("Spawn parallel worker…").Chosen() {
 						a.OpenSpawnWorkerModal()
 					}
-					if m.Item(menuChecked(splitOpen, "Split Pane")).Chosen() {
+					if m.Item(menuChecked(splitOpen, "Split Pane")).Disabled(!splitOpen && (a.EditorPaneOpen || a.ActiveRemoteMainTabID != "")).Chosen() {
 						a.toggleAgentSplit()
 					}
 					m.Separator()
@@ -421,15 +421,14 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 						a.closeAllAgentTabs()
 					}
 				} else {
-					if m.Item("New task").Shortcut(ui.Cmd, ui.KeyN).Chosen() {
-						a.handleNewTask()
-					}
 					if m.Item("Spawn parallel worker…").Chosen() {
 						a.OpenSpawnWorkerModal()
 					}
 				}
+				m.Separator()
+				a.populateTopTabNewMenu(m)
 			})
-			if !splitOpen {
+			if !splitOpen && !a.EditorPaneOpen && a.ActiveRemoteMainTabID == "" {
 				if ToggleIconButton(c, tc, icons.TablerColumns, 14, false).Shrink(0).Tooltip("Split Pane (move active tab right)").Clicked() {
 					a.toggleAgentSplit()
 				}
@@ -511,12 +510,15 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		}
 	})
 	moreBtn.Menu(func(m *ui.Menu) {
+		if m.Item("SSH / Remote Servers…").Shortcut(ui.Cmd|ui.Shift, ui.KeyR).Chosen() {
+			a.OpenSSHModal()
+		}
 		if m.Item("Notes…").Chosen() {
 			a.OpenThreadNotesModal()
 		}
-		remoteLabel := "Remote Access…"
+		remoteLabel := "Mobile Companion (PWA)…"
 		if remoteLive {
-			remoteLabel = "Remote Access (Live)…"
+			remoteLabel = "Mobile Companion (PWA Live)…"
 		}
 		if m.Item(remoteLabel).Chosen() {
 			a.openRemoteModal()

@@ -35,6 +35,29 @@ func (a *AppUI) renderQuickFixModal(c *ui.Context) {
 				fileRel = filepath.Base(doc.FullPath)
 			}
 			cursorLine = doc.Editor.CursorPos().Line + 1
+			var near, rest []string
+			for _, d := range doc.Editor.Diagnostics() {
+				sev := "Info"
+				switch d.Severity {
+				case 1:
+					sev = "Error"
+				case 2:
+					sev = "Warn"
+				case 3:
+					sev = "Info"
+				case 4:
+					sev = "Hint"
+				}
+				dPos := doc.Editor.Buffer.Pos(d.Start)
+				dLine := dPos.Line + 1
+				entry := fmt.Sprintf("[%s] Ln %d:%d — %s", sev, dLine, dPos.Col+1, d.Message)
+				if dLine == cursorLine {
+					near = append(near, entry)
+				} else {
+					rest = append(rest, entry)
+				}
+			}
+			diagsText = append(near, rest...)
 		}
 	}
 

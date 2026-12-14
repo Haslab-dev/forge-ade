@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Haslab-dev/RakitKode/llm"
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/settings"
@@ -314,7 +315,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 										if m.Item("Manage Accounts...").Chosen() {
 											a.ShowUsageModal = false
 											if a.Settings != nil {
-												a.Settings.ActiveTab = settings.SettingsTabAntigravityQuota
+												a.Settings.ActiveTab = settings.SettingsTabAccounts
 											}
 											a.setMode(ModeSettings)
 										}
@@ -347,8 +348,21 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 					renderQuotaCard(g)
 				}
 
-				// Zhipu / Z.AI Coding Plan Quotas (if configured)
+				// Zhipu / Z.AI Coding Plan Quotas (from AccountsMgr & Provider Profiles)
 				if a.Settings != nil {
+					if a.Engine != nil && a.Engine.AccountsMgr != nil {
+						for _, zaiAcc := range a.Engine.AccountsMgr.List("zai") {
+							if !zaiAcc.SignedIn || strings.TrimSpace(zaiAcc.APIKey) == "" {
+								continue
+							}
+							a.renderGLMQuotaCard(c, tc, a.Settings, llm.ProviderProfile{
+								ID:      zaiAcc.ID,
+								Name:    zaiAcc.Name,
+								BaseURL: zaiAcc.BaseURL,
+								APIKey:  zaiAcc.APIKey,
+							})
+						}
+					}
 					for _, prof := range settings.CopyProfiles(a.Settings.GetProfiles()) {
 						if quota.IsGLMProvider(prof.ID, prof.Name, prof.BaseURL) {
 							a.renderGLMQuotaCard(c, tc, a.Settings, prof)

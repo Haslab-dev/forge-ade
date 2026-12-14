@@ -19,10 +19,19 @@ import (
 
 // Agent area view modes.
 const (
-	AgentViewChat  = "chat"
-	AgentViewBoard = "board"
-	AgentViewGit   = "git"
+	AgentViewChat        = "chat"
+	AgentViewBoard       = "board"
+	AgentViewGit         = "git"
+	AgentViewAutomations = "automations"
 )
+
+// openAutomationsSurface switches the agent area to the Automations tab.
+func (a *AppUI) openAutomationsSurface() {
+	a.setMode(ModeAgent)
+	a.EditorPaneOpen = false
+	a.IsGitClientOpen = false
+	a.AgentViewMode = AgentViewAutomations
+}
 
 // openBoardSurface switches the agent area to the workflow board.
 func (a *AppUI) openBoardSurface() {
@@ -53,6 +62,8 @@ func (a *AppUI) renderAgentView(c *ui.Context) {
 		a.renderBoardSurface(c)
 	case AgentViewGit:
 		a.renderGitClientSurface(c)
+	case AgentViewAutomations:
+		a.renderAutomationsSurface(c)
 	default:
 		a.renderAgentChat(c)
 	}
@@ -1175,7 +1186,6 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 					ui.Text(c, "No diff available for this file").FontSize(12).TextColor(tc.TextMuted)
 				})
 			} else {
-				a.renderHunkRevertStrip(c, tc, gm, diffTitle, patch)
 				if d := a.Editor.OpenPatchDiff(diffTitle, patch, a.ThemeMgr); d != nil {
 					if narrowDiff {
 						d.Layout = mygoeditor.DiffUnified

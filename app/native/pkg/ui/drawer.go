@@ -1434,15 +1434,22 @@ func (a *AppUI) renderChangesPane(c *ui.Context) {
 					ui.Text(c, "No diff available for this file").FontSize(12).TextColor(tc.TextMuted)
 				})
 			} else {
-				a.renderHunkRevertStrip(c, tc, gm, diffTitle, patch)
-				d := a.Editor.OpenPatchDiff(diffTitle, patch, a.ThemeMgr)
-				if d != nil {
-					d.Layout = mygoeditor.DiffLayout(a.Editor.DiffLayout)
-					mygoeditor.DiffView(c, d).Grow(1).FillWidth()
+				if d := a.Editor.OpenPatchDiff(diffTitle, patch, a.ThemeMgr); d != nil {
+					renderDrawerDiff(c, d)
 				}
 			}
 		})
 	})
+}
+
+// renderDrawerDiff renders a diff in unified (combined) layout so narrow
+// sidebar/drawer panes and new files do not waste half the width on an empty split column.
+func renderDrawerDiff(c *ui.Context, d *mygoeditor.DiffState) {
+	if d == nil {
+		return
+	}
+	d.Layout = mygoeditor.DiffUnified
+	mygoeditor.DiffView(c, d).Grow(1).FillWidth()
 }
 
 func (a *AppUI) getActiveSideChat() *SideChatSession {
@@ -1810,9 +1817,8 @@ func (a *AppUI) renderGitPane(c *ui.Context) {
 								ui.Text(c, "Loading commit diff...").FontSize(11).TextColor(tc.TextMuted)
 							})
 						} else if snap.SelectedCommitDiff != "" {
-							d := a.Editor.OpenPatchDiff("commit.diff", snap.SelectedCommitDiff, a.ThemeMgr)
-							if d != nil {
-								mygoeditor.DiffView(c, d).Grow(1).FillWidth()
+							if d := a.Editor.OpenPatchDiff("commit.diff", snap.SelectedCommitDiff, a.ThemeMgr); d != nil {
+								renderDrawerDiff(c, d)
 							}
 						} else {
 							ui.Column(c).Grow(1).Center().Children(func() {
@@ -2337,7 +2343,7 @@ func (a *AppUI) renderSideFilePane(c *ui.Context) {
 					ui.Text(c, "No uncommitted changes").FontSize(12).TextColor(tc.TextMuted)
 				})
 			} else if d := a.Editor.OpenPatchDiff(a.ActiveSideFile, patch, a.ThemeMgr); d != nil {
-				mygoeditor.DiffView(c, d).Grow(1).FillWidth()
+				renderDrawerDiff(c, d)
 			}
 		} else {
 			edView := mygoeditor.View(c, doc.Editor).Grow(1).FillWidth()

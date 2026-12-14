@@ -5,6 +5,7 @@ package ui
 // (bots) and Sub-Agents & Roles sections of the webview SettingsScreen.
 
 import (
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"sort"
@@ -290,6 +291,10 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 				sm.MCPArgs = ""
 				sm.MCPURL = ""
 				sm.MCPEnv = ""
+				sm.MCPHeaders = ""
+				sm.MCPJSONMode = false
+				sm.MCPJSONInput = ""
+				sm.MCPJSONError = ""
 				sm.MCPType = "stdio"
 				sm.MCPEnabled = true
 				sm.MCPFormOpen = true
@@ -324,21 +329,84 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 					}
 					ui.Text(c, formTitle).FontSize(13).FontWeight(600).TextColor(tc.Text)
 
-					// Enabled toggle pill
-					enBtn := ui.Row(c.Key("mcp-form-enabled")).Height(24).Padding(0, 10).Radius(999).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if sm.MCPEnabled {
-						enBtn.Background(tc.Success.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Success.Alpha(0.4)).Children(func() {
-							ui.Text(c, "Enabled").FontSize(10.5).FontWeight(600).TextColor(tc.Success)
-						})
-					} else {
-						enBtn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-							ui.Text(c, "Disabled").FontSize(10.5).TextColor(tc.TextMuted)
-						})
-					}
-					if enBtn.Clicked() {
-						sm.MCPEnabled = !sm.MCPEnabled
-					}
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						jsonLbl := "Import JSON instead"
+						if isEditing {
+							jsonLbl = "Edit as JSON"
+						}
+						if sm.MCPJSONMode {
+							jsonLbl = "Use Form"
+						}
+						if settingsActionPill(c, tc, "mcp-json-mode-btn", jsonLbl, icons.TablerCode, false).Clicked() {
+							sm.MCPJSONMode = !sm.MCPJSONMode
+							sm.MCPJSONError = ""
+							if sm.MCPJSONMode && sm.MCPJSONInput == "" && isEditing {
+								b, _ := json.MarshalIndent(map[string]any{
+									"type":    sm.MCPType,
+									"command": sm.MCPCommand,
+									"args":    strings.Fields(sm.MCPArgs),
+									"url":     sm.MCPURL,
+								}, "", "  ")
+								sm.MCPJSONInput = string(b)
+							}
+						}
+
+						// Enabled toggle pill
+						enBtn := ui.Row(c.Key("mcp-form-enabled")).Height(24).Padding(0, 10).Radius(999).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						if sm.MCPEnabled {
+							enBtn.Background(tc.Success.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Success.Alpha(0.4)).Children(func() {
+								ui.Text(c, "Enabled").FontSize(10.5).FontWeight(600).TextColor(tc.Success)
+							})
+						} else {
+							enBtn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+								ui.Text(c, "Disabled").FontSize(10.5).TextColor(tc.TextMuted)
+							})
+						}
+						if enBtn.Clicked() {
+							sm.MCPEnabled = !sm.MCPEnabled
+						}
+					})
 				})
+
+				if sm.MCPJSONMode {
+					ui.Column(c).Gap(6).Children(func() {
+						ui.Text(c, "Paste `mcpServers` JSON or a single server object").FontSize(11).TextColor(tc.TextMuted)
+						ui.TextAreaBase(c.Key("mcp-json-input"), &sm.MCPJSONInput).Lines(6, 12).
+							Placeholder(`{"mcpServers":{"issues":{"command":"npx","args":["-y","@acme/issues-mcp"]}}}`).
+							Padding(8, 10).Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).FontSize(11.5)
+						if sm.MCPJSONError != "" {
+							ui.Text(c, sm.MCPJSONError).FontSize(11).TextColor(tc.Error)
+						}
+						ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+							if ui.Button(c, "Cancel").Clicked() {
+								sm.MCPFormOpen = false
+								sm.MCPJSONMode = false
+							}
+							if ContrastCTA(c, tc, "Save JSON").Clicked() {
+								parsed, err := mcp.ParseMCPInput(sm.MCPJSONInput)
+								if err != nil {
+									sm.MCPJSONError = err.Error()
+								} else if len(parsed) == 0 {
+									sm.MCPJSONError = "No valid MCP servers found in JSON"
+								} else {
+									for _, sc := range parsed {
+										sc.Enabled = sm.MCPEnabled
+										_, _ = mgr.SaveServer(sc)
+									}
+									sm.MCPFormOpen = false
+									sm.MCPJSONMode = false
+									sm.MCPJSONInput = ""
+									sm.MCPJSONError = ""
+									c.AddToast(ui.Toast{Title: "Imported MCP JSON", Description: fmt.Sprintf("Saved %d server(s)", len(parsed)), Type: "success"})
+									if a.Engine != nil {
+										go a.Engine.SyncMCP(nil)
+									}
+								}
+							}
+						})
+					})
+					return
+				}
 
 				// Name & Transport pills
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -374,10 +442,32 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 
 				if sm.MCPType == "http" || sm.MCPType == "sse" {
 					ui.Column(c).Gap(4).Children(func() {
-						ui.Text(c, "Server URL").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+						ui.Text(c, "Server URL (auto-detects /sse vs Streamable HTTP)").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
 						ui.TextInput(c, &sm.MCPURL).Placeholder("https://mcp.example.com/mcp").Grow(1)
+						if strings.HasSuffix(strings.TrimSpace(sm.MCPURL), "/sse") {
+							sm.MCPType = "sse"
+						}
+					})
+					ui.Column(c).Gap(4).Children(func() {
+						ui.Text(c, "Headers (optional, one Header: Value or KEY=VALUE per line)").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+						ui.TextAreaBase(c.Key("mcp-headers-input"), &sm.MCPHeaders).Lines(2, 4).
+							Placeholder("Authorization=Bearer lin_api_123").
+							Padding(8, 10).Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).FontSize(11.5)
 					})
 				} else {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "Common:").FontSize(10.5).TextColor(tc.TextMuted)
+						for _, pre := range []string{"npx -y", "uvx", "docker run -i --rm"} {
+							p := pre
+							if renderOrchOptionPill(c, tc, "mcp-pre-"+p, p, false).Clicked() {
+								parts := strings.Fields(p)
+								sm.MCPCommand = parts[0]
+								if len(parts) > 1 {
+									sm.MCPArgs = strings.Join(parts[1:], " ")
+								}
+							}
+						}
+					})
 					ui.Row(c).Gap(10).Children(func() {
 						ui.Column(c).Grow(1).Gap(4).Children(func() {
 							ui.Text(c, "Command").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
@@ -426,14 +516,35 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 						argsSlice := strings.Fields(strings.TrimSpace(sm.MCPArgs))
 						if len(argsSlice) == 0 && strings.Contains(cmdStr, " ") && (sm.MCPType == "stdio" || sm.MCPType == "local") {
 							parts := strings.Fields(cmdStr)
-							cmdStr = parts[0]
-							argsSlice = parts[1:]
+							// Move leading KEY=VAL env prefixes into envMap.
+							idx := 0
+							for idx < len(parts) && strings.Contains(parts[idx], "=") && !strings.HasPrefix(parts[idx], "-") {
+								if eq := strings.IndexByte(parts[idx], '='); eq > 0 {
+									envMap[parts[idx][:eq]] = parts[idx][eq+1:]
+								}
+								idx++
+							}
+							if idx < len(parts) {
+								cmdStr = parts[idx]
+								argsSlice = parts[idx+1:]
+							}
 						}
-						var existingHeaders map[string]string
-						if isEditing {
+						hdrMap := map[string]string{}
+						for _, line := range strings.Split(sm.MCPHeaders, "\n") {
+							line = strings.TrimSpace(line)
+							if line == "" {
+								continue
+							}
+							if eq := strings.IndexByte(line, '='); eq > 0 {
+								hdrMap[strings.TrimSpace(line[:eq])] = strings.TrimSpace(line[eq+1:])
+							} else if col := strings.IndexByte(line, ':'); col > 0 {
+								hdrMap[strings.TrimSpace(line[:col])] = strings.TrimSpace(line[col+1:])
+							}
+						}
+						if len(hdrMap) == 0 && isEditing {
 							for _, ex := range servers {
 								if ex.Name == sm.MCPEditingName {
-									existingHeaders = ex.Headers
+									hdrMap = ex.Headers
 									break
 								}
 							}
@@ -445,7 +556,7 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 							Env:     envMap,
 							Type:    sm.MCPType,
 							URL:     strings.TrimSpace(sm.MCPURL),
-							Headers: existingHeaders,
+							Headers: hdrMap,
 							Enabled: sm.MCPEnabled,
 						}
 						if isEditing && sm.MCPEditingName != cfg.Name {
@@ -480,103 +591,174 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 			connErr := mgr.ServerConnectionError(thisS.Name)
 
 			settingsCard(c, tc, func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icons.TablerPlug).Width(18).Height(18).TextColor(tc.Accent)
-					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, thisS.Name).FontSize(13).FontWeight(600)
-							if serverTools > 0 {
-								Badge(c, tc, fmt.Sprintf("CONNECTED (%d tools)", serverTools), tc.Success)
-							} else if connErr != nil {
-								Badge(c, tc, "ERROR", tc.Error)
-							} else if thisS.Enabled {
-								Badge(c, tc, "ENABLED", tc.Info)
+				ui.Column(c).Gap(6).Children(func() {
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						// 4-color status dot: Green (connected), Red (error), Yellow (needs auth), Gray (untested/disabled)
+						dotCol := tc.TextMuted
+						needsAuth := false
+						if connErr != nil {
+							errLow := strings.ToLower(connErr.Error())
+							if strings.Contains(errLow, "401") || strings.Contains(errLow, "unauthorized") || strings.Contains(errLow, "auth") {
+								dotCol = tc.Warning
+								needsAuth = true
 							} else {
-								Badge(c, tc, "DISABLED", tc.TextMuted)
+								dotCol = tc.Error
 							}
-							if thisS.Type != "" && thisS.Type != "stdio" && thisS.Type != "local" {
-								Badge(c, tc, strings.ToUpper(thisS.Type), tc.Info)
+						} else if serverTools > 0 {
+							dotCol = tc.Success
+						}
+						ui.Box(c).Size(8, 8).Radius(4).Background(dotCol)
+
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, thisS.Name).FontSize(13).FontWeight(600)
+								if serverTools > 0 {
+									toolsLbl := fmt.Sprintf("%d tools", serverTools)
+									tPill := ui.Row(c.Key("mcp-tools-tog-"+thisS.Name)).Padding(1, 6).Radius(4).
+										Background(tc.Success.Alpha(0.14)).Cursor(ui.CursorPointer)
+									tPill.Children(func() {
+										ui.Text(c, toolsLbl).FontSize(9.5).FontWeight(600).TextColor(tc.Success)
+									})
+									if tPill.Clicked() {
+										if sm.MCPExpandedTools == nil {
+											sm.MCPExpandedTools = make(map[string]bool)
+										}
+										sm.MCPExpandedTools[thisS.Name] = !sm.MCPExpandedTools[thisS.Name]
+									}
+								} else if needsAuth {
+									Badge(c, tc, "SIGN IN REQUIRED", tc.Warning)
+								} else if connErr != nil {
+									Badge(c, tc, "PROBE FAILED", tc.Error)
+								} else if thisS.Enabled {
+									Badge(c, tc, "ENABLED", tc.Info)
+								} else {
+									Badge(c, tc, "DISABLED", tc.TextMuted)
+								}
+								if thisS.Type != "" && thisS.Type != "stdio" && thisS.Type != "local" {
+									Badge(c, tc, strings.ToUpper(thisS.Type), tc.Info)
+								}
+							})
+							spec := thisS.Command
+							if len(thisS.Args) > 0 {
+								spec = strings.TrimSpace(spec + " " + strings.Join(thisS.Args, " "))
+							}
+							if spec == "" {
+								spec = thisS.URL
+							}
+							ui.Text(c, spec).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+							if connErr != nil {
+								ui.Text(c, connErr.Error()).FontSize(11).TextColor(dotCol).SingleLine()
 							}
 						})
-						spec := thisS.Command
-						if len(thisS.Args) > 0 {
-							spec = strings.TrimSpace(spec + " " + strings.Join(thisS.Args, " "))
-						}
-						if spec == "" {
-							spec = thisS.URL
-						}
-						ui.Text(c, spec).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine()
-						if connErr != nil {
-							ui.Text(c, connErr.Error()).FontSize(11).TextColor(tc.Error).SingleLine()
-						}
-					})
 
-					// Edit button
-					editBtn := ui.Row(c.Key("mcp-edit-"+thisS.Name)).Height(26).Padding(0, 9).Gap(4).Radius(6).
-						AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
-					editBtn.Children(func() {
-						ui.Icon(c, icons.TablerSettings).Width(12).Height(12).TextColor(tc.Accent)
-						ui.Text(c, "Edit").FontSize(11).FontWeight(500).TextColor(tc.Text)
-					})
-					if editBtn.Clicked() {
-						sm.MCPEditingName = thisS.Name
-						sm.MCPName = thisS.Name
-						tp := strings.ToLower(strings.TrimSpace(thisS.Type))
-						if tp == "" || tp == "local" {
-							tp = "stdio"
+						if needsAuth && thisS.URL != "" {
+							connBtn := ui.Row(c.Key("mcp-oauth-"+thisS.Name)).Height(26).Padding(0, 10).Radius(6).
+								Background(tc.Warning).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							connBtn.Children(func() {
+								ui.Text(c, "Connect").FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+							})
+							if connBtn.Clicked() {
+								c.OpenURL(thisS.URL)
+								c.AddToast(ui.Toast{Title: "MCP Sign-In", Description: "Complete authorization in your browser, then click Refresh", Type: "info"})
+							}
 						}
-						sm.MCPType = tp
-						sm.MCPCommand = thisS.Command
-						sm.MCPArgs = strings.Join(thisS.Args, " ")
-						sm.MCPURL = thisS.URL
-						sm.MCPEnabled = thisS.Enabled
-						var envKeys []string
-						for k := range thisS.Env {
-							envKeys = append(envKeys, k)
-						}
-						sort.Strings(envKeys)
-						var envLines []string
-						for _, k := range envKeys {
-							envLines = append(envLines, fmt.Sprintf("%s=%s", k, thisS.Env[k]))
-						}
-						sm.MCPEnv = strings.Join(envLines, "\n")
-						sm.MCPFormOpen = true
-					}
 
-					// Reconnect button
-					recBtn := IconButton(c, tc, icons.TablerRotate, 13)
-					if recBtn.Clicked() {
-						c.AddToast(ui.Toast{Title: "Connecting MCP", Description: fmt.Sprintf("Reconnecting %s...", thisS.Name), Type: "info"})
-						go func(name string) {
+						// On/Off switch
+						swLbl := "Off"
+						swBg := tc.SurfaceRaised
+						swCol := tc.TextMuted
+						if thisS.Enabled {
+							swLbl = "On"
+							swBg = tc.Success.Alpha(0.16)
+							swCol = tc.Success
+						}
+						swBtn := ui.Row(c.Key("mcp-sw-"+thisS.Name)).Height(24).Padding(0, 8).Radius(999).
+							Background(swBg).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						swBtn.Children(func() {
+							ui.Text(c, swLbl).FontSize(10).FontWeight(600).TextColor(swCol)
+						})
+						if swBtn.Clicked() {
+							upd := thisS
+							upd.Enabled = !upd.Enabled
+							_, _ = mgr.SaveServer(upd)
 							if a.Engine != nil {
-								_ = a.Engine.SyncMCP(nil)
-								a.queueToast(ui.Toast{Title: "MCP Synced", Description: fmt.Sprintf("Refreshed tools for %s", name), Type: "success"})
+								go a.Engine.SyncMCP(nil)
 							}
-						}(thisS.Name)
-					}
+						}
 
-					del := IconButton(c, tc, icons.TablerTrash, 13)
-					confirmDeleteServer := func() {
-						// queueToast, not c.AddToast: the staged action runs in a
-						// later frame's context.
-						a.confirmDialogLabeled("Delete MCP Server?", fmt.Sprintf("“%s” will be removed and its tools will no longer be offered to the agent.", thisS.Name), "Delete", func() {
-							if err := mgr.DeleteServer(thisS.Name); err != nil {
-								a.queueToast(ui.Toast{Title: "Delete Failed", Description: err.Error(), Type: "error"})
-							} else {
-								if a.Engine != nil && a.Engine.ToolReg != nil {
-									a.Engine.ToolReg.UnregisterMCPTools(thisS.Name)
-								}
-								a.queueToast(ui.Toast{Title: "Server Deleted", Description: thisS.Name, Type: "info"})
+						// Edit button
+						editBtn := ui.Row(c.Key("mcp-edit-"+thisS.Name)).Height(26).Padding(0, 9).Gap(4).Radius(6).
+							AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+						editBtn.Children(func() {
+							ui.Icon(c, icons.TablerSettings).Width(12).Height(12).TextColor(tc.Accent)
+							ui.Text(c, "Edit").FontSize(11).FontWeight(500).TextColor(tc.Text)
+						})
+						if editBtn.Clicked() {
+							sm.MCPEditingName = thisS.Name
+							sm.MCPName = thisS.Name
+							tp := strings.ToLower(strings.TrimSpace(thisS.Type))
+							if tp == "" || tp == "local" {
+								tp = "stdio"
 							}
-						}, nil)
-					}
-					del.ContextMenu(func(m *ui.Menu) {
-						if m.Item("Delete server").Danger().Chosen() {
+							sm.MCPType = tp
+							sm.MCPCommand = thisS.Command
+							sm.MCPArgs = strings.Join(thisS.Args, " ")
+							sm.MCPURL = thisS.URL
+							sm.MCPEnabled = thisS.Enabled
+							var envLines []string
+							for k, v := range thisS.Env {
+								envLines = append(envLines, fmt.Sprintf("%s=%s", k, v))
+							}
+							sort.Strings(envLines)
+							sm.MCPEnv = strings.Join(envLines, "\n")
+							var hdrLines []string
+							for k, v := range thisS.Headers {
+								hdrLines = append(hdrLines, fmt.Sprintf("%s=%s", k, v))
+							}
+							sort.Strings(hdrLines)
+							sm.MCPHeaders = strings.Join(hdrLines, "\n")
+							sm.MCPJSONMode = false
+							sm.MCPFormOpen = true
+						}
+
+						// Reconnect button
+						recBtn := IconButton(c, tc, icons.TablerRotate, 13)
+						if recBtn.Clicked() {
+							c.AddToast(ui.Toast{Title: "Connecting MCP", Description: fmt.Sprintf("Reconnecting %s...", thisS.Name), Type: "info"})
+							go func(name string) {
+								if a.Engine != nil {
+									_ = a.Engine.SyncMCP(nil)
+									a.queueToast(ui.Toast{Title: "MCP Synced", Description: fmt.Sprintf("Refreshed tools for %s", name), Type: "success"})
+								}
+							}(thisS.Name)
+						}
+
+						del := IconButton(c, tc, icons.TablerTrash, 13)
+						confirmDeleteServer := func() {
+							a.confirmDialogLabeled("Delete MCP Server?", fmt.Sprintf("“%s” will be removed and its tools will no longer be offered to the agent.", thisS.Name), "Delete", func() {
+								if err := mgr.DeleteServer(thisS.Name); err != nil {
+									a.queueToast(ui.Toast{Title: "Delete Failed", Description: err.Error(), Type: "error"})
+								} else {
+									if a.Engine != nil && a.Engine.ToolReg != nil {
+										a.Engine.ToolReg.UnregisterMCPTools(thisS.Name)
+									}
+									a.queueToast(ui.Toast{Title: "Server Deleted", Description: thisS.Name, Type: "info"})
+								}
+							}, nil)
+						}
+						if del.Clicked() {
 							confirmDeleteServer()
 						}
 					})
-					if del.Clicked() {
-						confirmDeleteServer()
+
+					if sm.MCPExpandedTools != nil && sm.MCPExpandedTools[thisS.Name] {
+						ui.Column(c.Key("mcp-tool-list-"+thisS.Name)).Padding(6, 10).Gap(3).Radius(6).Background(tc.Canvas).Children(func() {
+							for _, t := range mgr.ListConnectedTools() {
+								if t.ServerName == thisS.Name {
+									ui.Text(c, "• "+t.Name+" — "+truncRunes(t.Description, 70)).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted)
+								}
+							}
+						})
 					}
 				})
 			})
@@ -584,6 +766,80 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 		if len(servers) == 0 {
 			settingsEmptyState(c, tc, icons.TablerPlug, "No MCP servers configured", "Click Add Server above to connect external tools and data sources.")
 		}
+	})
+
+	// MCP Catalog (curated official registry entries with runtime detection & 1-click install)
+	a.renderMCPCatalogSection(c, tc, sm, mgr, servers)
+}
+
+func (a *AppUI) renderMCPCatalogSection(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager, mgr *mcp.Manager, existing []mcp.ServerConfig) {
+	installed := map[string]bool{}
+	for _, s := range existing {
+		installed[strings.ToLower(s.Name)] = true
+	}
+	type catalogItem struct {
+		Name, Desc, Runtime, Cmd string
+		Args                     []string
+	}
+	catalog := []catalogItem{
+		{"filesystem", "Read, write, and search local directories", "npx", "npx", []string{"-y", "@modelcontextprotocol/server-filesystem", "."}},
+		{"github", "Issues, PRs, branches, and repository search", "npx", "npx", []string{"-y", "@modelcontextprotocol/server-github"}},
+		{"postgres", "Read-only PostgreSQL schema and query inspection", "npx", "npx", []string{"-y", "@modelcontextprotocol/server-postgres"}},
+		{"fetch", "Fetch and convert web pages to Markdown", "uvx", "uvx", []string{"mcp-server-fetch"}},
+		{"git", "Git repository history, diff, and status tools", "uvx", "uvx", []string{"mcp-server-git"}},
+	}
+	settingsCard(c, tc, func() {
+		ui.Column(c.Key("mcp-catalog-card")).Gap(8).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "MCP Catalog").FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1)
+				ui.TextInput(c, &sm.MCPCatalogQuery).Placeholder("Search the MCP catalog...").Width(220)
+			})
+			q := strings.ToLower(strings.TrimSpace(sm.MCPCatalogQuery))
+			for _, it := range catalog {
+				item := it
+				if q != "" && !strings.Contains(strings.ToLower(item.Name+" "+item.Desc), q) {
+					continue
+				}
+				_, err := exec.LookPath(item.Runtime)
+				hasRT := err == nil
+				isInst := installed[item.Name]
+				ui.Row(c.Key("mcp-cat-"+item.Name)).Padding(8, 10).Gap(8).Radius(6).
+					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Gap(2).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, item.Name).FontSize(12).FontWeight(600).TextColor(tc.Text)
+							if isInst {
+								Badge(c, tc, "INSTALLED", tc.Success)
+							} else if hasRT {
+								Badge(c, tc, "INSTALLABLE", tc.Accent)
+							} else {
+								Badge(c, tc, "NEEDS "+strings.ToUpper(item.Runtime), tc.Warning)
+							}
+						})
+						ui.Text(c, item.Desc).FontSize(10.5).TextColor(tc.TextMuted)
+					})
+					if !isInst {
+						instBtn := ui.Row(c.Key("mcp-inst-"+item.Name)).Height(24).Padding(0, 10).Radius(5).
+							Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						instBtn.Children(func() { ui.Text(c, "Install").FontSize(10.5).FontWeight(600).TextColor(tc.Canvas) })
+						if instBtn.Clicked() {
+							_, _ = mgr.SaveServer(mcp.ServerConfig{
+								Name:    item.Name,
+								Command: item.Cmd,
+								Args:    item.Args,
+								Type:    "stdio",
+								Enabled: true,
+							})
+							c.AddToast(ui.Toast{Title: "MCP Installed", Description: item.Name + " added & enabled", Type: "success"})
+							if a.Engine != nil {
+								go a.Engine.SyncMCP(nil)
+							}
+						}
+					}
+				})
+			}
+			ui.Text(c, "From the official MCP Registry · Sync enabled").FontSize(10).TextColor(tc.TextMuted)
+		})
 	})
 }
 
@@ -673,17 +929,49 @@ func (a *AppUI) renderSettingsTabSkillsReal(c *ui.Context, tc theme.ThemeColors,
 		})
 	}
 
-	ui.Column(c).Gap(8).Children(func() {
-		for _, sk := range list {
+	allSkills := a.discoverAllSkills()
+	var projectSkills, globalSkills []discoveredSkill
+	for _, sk := range allSkills {
+		if sk.Scope == "project" {
+			projectSkills = append(projectSkills, sk)
+		} else {
+			globalSkills = append(globalSkills, sk)
+		}
+	}
+
+	renderSkillGroup := func(title string, items []discoveredSkill) {
+		if len(items) == 0 {
+			return
+		}
+		ui.Text(c, strings.ToUpper(title)).FontSize(10).FontWeight(700).TextColor(tc.TextMuted).Padding(4, 2)
+		for _, sk := range items {
 			thisSk := sk
 			settingsCard(c, tc, func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, icons.TablerWand).Width(16).Height(16).TextColor(tc.Accent)
 					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Text(c, thisSk.Name).FontSize(13).FontWeight(600)
-						ui.Text(c, thisSk.Description).FontSize(11).TextColor(tc.TextMuted)
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, thisSk.Name).FontSize(13).FontWeight(600)
+							if thisSk.Source != "" {
+								Badge(c, tc, thisSk.Source, tc.Info)
+							}
+						})
+						if thisSk.Description != "" {
+							ui.Text(c, thisSk.Description).FontSize(11).TextColor(tc.TextMuted)
+						}
 					})
-					Badge(c, tc, string(thisSk.Scope), tc.Info)
+					if thisSk.Path != "" {
+						openBtn := ui.Row(c.Key("skill-open-"+thisSk.Name)).Height(24).Padding(0, 9).Radius(5).
+							BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						openBtn.Children(func() {
+							ui.Text(c, "Open").FontSize(11).FontWeight(500).TextColor(tc.Text)
+						})
+						if openBtn.Clicked() && a.Editor != nil {
+							a.closeSettings()
+							a.setMode(ModeEditor)
+							_, _ = a.Editor.OpenFile(thisSk.Path, thisSk.Name+"/SKILL.md")
+						}
+					}
 					del := IconButton(c, tc, icons.TablerTrash, 13)
 					if del.Clicked() {
 						a.confirmDialogLabeled("Delete Skill?", fmt.Sprintf("“%s” will be removed from the agent's available skills.", thisSk.Name), "Delete", func() {
@@ -698,8 +986,13 @@ func (a *AppUI) renderSettingsTabSkillsReal(c *ui.Context, tc theme.ThemeColors,
 				})
 			})
 		}
-		if len(list) == 0 {
-			settingsEmptyState(c, tc, icons.TablerWand, "No skills installed", "Create a workspace or global skill to teach the agent reusable procedures.")
+	}
+
+	ui.Column(c).Gap(8).Children(func() {
+		renderSkillGroup("Project (.agents/skills)", projectSkills)
+		renderSkillGroup("Global (~/.agents/skills & ~/.claude/skills)", globalSkills)
+		if len(allSkills) == 0 {
+			settingsEmptyState(c, tc, icons.TablerWand, "No skills installed", "Create a project (.agents/skills/) or global (~/.agents/skills/) skill to teach the agent reusable procedures.")
 		}
 	})
 }

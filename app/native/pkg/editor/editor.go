@@ -3,6 +3,7 @@ package editor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,14 @@ const maxDiffCacheEntries = 64
 // utf8BOM is stripped from file content at open and re-added on save so the
 // byte-for-byte round trip preserves the original encoding.
 const utf8BOM = "\uFEFF"
+
+// ErrPendingOverwrite is returned by SaveActiveFile when an external-change
+// confirmation dialog was opened instead of writing immediately.
+var ErrPendingOverwrite = errors.New("save pending overwrite confirmation")
+
+// ErrUntitledBuffer is returned by SaveActiveFile when the active buffer has
+// no disk path yet (untitled://).
+var ErrUntitledBuffer = errors.New("untitled buffer has no file path")
 
 // MinimapBucket represents one vertical slice of a document's minimap.
 type MinimapBucket struct {
@@ -240,7 +249,7 @@ func NewEditorManager() *EditorManager {
 		PinnedTabs:       make(map[string]bool),
 		ReadOnlyTabs:     make(map[string]bool),
 		IsDiffView:       false,
-		DiffLayout:       0,
+		DiffLayout:       int(mygoeditor.DiffUnified),
 		DiffInline:       "Words",
 		TerminalSessions: make(map[string]int),
 		LSP:              lsp.NewManager(),
@@ -1428,10 +1437,16 @@ func (em *EditorManager) CycleTab(dir int) {
 	}
 	if idx < 0 {
 		em.ActivePath = em.OpenTabPaths[0]
-		return
+	} else {
+		idx = (idx + dir + n) % n
+		em.ActivePath = em.OpenTabPaths[idx]
 	}
-	idx = (idx + dir + n) % n
-	em.ActivePath = em.OpenTabPaths[idx]
+	if len(em.Panes) > 1 {
+		if em.ActivePane < 0 || em.ActivePane >= len(em.Panes) {
+			em.ActivePane = 0
+		}
+		em.Panes[em.ActivePane] = em.ActivePath
+	}
 }
 
 // ActiveDoc returns the currently active document or nil.
@@ -1478,7 +1493,7 @@ func (em *EditorManager) SaveActiveFile() error {
 	}
 	if strings.HasPrefix(doc.FullPath, "untitled://") {
 		em.mu.Unlock()
-		return fmt.Errorf("untitled buffer has no file path")
+		return ErrUntitledBuffer
 	}
 
 	// External-change conflict: the file changed on disk behind the buffer.
@@ -1491,7 +1506,7 @@ func (em *EditorManager) SaveActiveFile() error {
 			cb := em.OnConfirmOverwrite
 			em.mu.Unlock()
 			cb(path, em.ResolveOverwrite)
-			return nil
+			return ErrPendingOverwrite
 		}
 	}
 
@@ -1502,6 +1517,61 @@ func (em *EditorManager) SaveActiveFile() error {
 	if err != nil && saveErrCb != nil {
 		saveErrCb(savePath, err)
 	}
+	return err
+}
+
+// SaveDocAs writes oldPath's buffer to newFullPath, re-keying the open tab,
+// split panes, language highlighting, and LSP state to the new file path.
+func (em *EditorManager) SaveDocAs(oldPath, newFullPath, rootDir string) error {
+	if em == nil || newFullPath == "" {
+		return fmt.Errorf("target file path is empty")
+	}
+	newFullPath = filepath.Clean(newFullPath)
+	em.mu.Lock()
+	doc := em.docs[oldPath]
+	if doc == nil || doc.Editor == nil || doc.Editor.Buffer == nil {
+		em.mu.Unlock()
+		return fmt.Errorf("no active document to save")
+	}
+	rel := filepath.Base(newFullPath)
+	if rootDir != "" {
+		if r, err := filepath.Rel(rootDir, newFullPath); err == nil && !strings.HasPrefix(r, "..") {
+			rel = r
+		}
+	}
+	doc.FullPath = newFullPath
+	doc.RelativePath = rel
+	lang := LanguageForFile(filepath.Base(newFullPath))
+	doc.Editor.Buffer.SetLanguage(lang)
+	if doc.Original != nil {
+		doc.Original.SetLanguage(lang)
+	}
+	if oldPath != newFullPath {
+		delete(em.docs, oldPath)
+		em.docs[newFullPath] = doc
+		for i, p := range em.OpenTabPaths {
+			if p == oldPath {
+				em.OpenTabPaths[i] = newFullPath
+			}
+		}
+		for i, p := range em.Panes {
+			if p == oldPath {
+				em.Panes[i] = newFullPath
+			}
+		}
+		if em.ActivePath == oldPath {
+			em.ActivePath = newFullPath
+		}
+	}
+	err := em.saveDocLocked(doc, doc.Editor.Buffer.String())
+	lspMgr := em.LSP
+	wsDir := em.WorkspaceDir
+	text := doc.Editor.Buffer.String()
+	em.mu.Unlock()
+	if err == nil && lspMgr != nil {
+		go lspMgr.DidOpen(wsDir, newFullPath, text)
+	}
+	em.fireStateChanged()
 	return err
 }
 
@@ -1718,6 +1788,28 @@ func (em *EditorManager) ReloadIfChangedOnDisk(fullPath string) bool {
 	return true
 }
 
+// ReloadAllCleanTabs reloads any open, unmodified local documents whose
+// on-disk mtime changed (e.g. modified by the AI agent or git).
+func (em *EditorManager) ReloadAllCleanTabs() int {
+	if em == nil {
+		return 0
+	}
+	tabs := em.OpenTabs()
+	reloaded := 0
+	for _, p := range tabs {
+		if p == "" || strings.HasPrefix(p, "untitled://") || strings.HasPrefix(p, "terminal://") || strings.HasPrefix(p, "ssh://") {
+			continue
+		}
+		if em.ReloadIfChangedOnDisk(p) {
+			reloaded++
+		}
+	}
+	if reloaded > 0 {
+		em.fireStateChanged()
+	}
+	return reloaded
+}
+
 // writeFileAtomic replaces path's content without clobbering its permissions:
 // the existing mode is preserved, bytes land in a same-directory temp file,
 // and a rename swaps it into place. The temp file is cleaned up on failure.
@@ -1911,6 +2003,71 @@ func (em *EditorManager) LSPFormat(fullPath string, tabSize int, insertSpaces bo
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	return em.LSP.Formatting(ctx, em.WorkspaceDir, fullPath, tabSize, insertSpaces)
+}
+
+// ApplyTextEditsToDoc applies LSP TextEdits (sorted reverse by start offset)
+// to doc's buffer and returns the number of edits applied.
+func (em *EditorManager) ApplyTextEditsToDoc(doc *OpenDocument, edits []lsp.TextEdit) int {
+	if doc == nil || doc.Editor == nil || doc.Editor.Buffer == nil || len(edits) == 0 {
+		return 0
+	}
+	buf := doc.Editor.Buffer
+	type spanEdit struct {
+		start, end int
+		text       string
+	}
+	spans := make([]spanEdit, 0, len(edits))
+	for _, ed := range edits {
+		s := buf.Offset(mygoeditor.Pos{Line: ed.Range.Start.Line, Col: ed.Range.Start.Character})
+		e := buf.Offset(mygoeditor.Pos{Line: ed.Range.End.Line, Col: ed.Range.End.Character})
+		if s > e {
+			s, e = e, s
+		}
+		spans = append(spans, spanEdit{start: s, end: e, text: ed.NewText})
+	}
+	// Sort descending so earlier offsets remain valid as we edit.
+	for i := 0; i < len(spans); i++ {
+		for j := i + 1; j < len(spans); j++ {
+			if spans[j].start > spans[i].start {
+				spans[i], spans[j] = spans[j], spans[i]
+			}
+		}
+	}
+	for _, sp := range spans {
+		buf.Edit(mygoeditor.Edit{Start: sp.start, End: sp.end, Text: sp.text})
+	}
+	return len(spans)
+}
+
+// ApplyWorkspaceEdit applies an LSP WorkspaceEdit across open documents
+// (and loads/saves closed workspace files). Returns total edits applied.
+func (em *EditorManager) ApplyWorkspaceEdit(we *lsp.WorkspaceEdit) int {
+	if em == nil || we == nil || len(we.Changes) == 0 {
+		return 0
+	}
+	total := 0
+	for uri, edits := range we.Changes {
+		if len(edits) == 0 {
+			continue
+		}
+		p := strings.TrimPrefix(uri, "file://")
+		if doc := em.GetDoc(p); doc != nil {
+			total += em.ApplyTextEditsToDoc(doc, edits)
+			continue
+		}
+		if raw, err := os.ReadFile(p); err == nil {
+			buf := mygoeditor.NewBuffer(string(raw))
+			tmpDoc := &OpenDocument{FullPath: p, Editor: &mygoeditor.State{Buffer: buf}}
+			n := em.ApplyTextEditsToDoc(tmpDoc, edits)
+			if n > 0 && os.WriteFile(p, []byte(buf.String()), 0o644) == nil {
+				total += n
+			}
+		}
+	}
+	if total > 0 {
+		em.fireStateChanged()
+	}
+	return total
 }
 
 func mapLSPCompletionKind(k int) mygoeditor.CompletionKind {

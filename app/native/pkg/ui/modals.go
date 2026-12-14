@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -38,6 +39,9 @@ func (a *AppUI) renderModals(c *ui.Context) {
 	}
 	if a.Palette != nil && a.Palette.IsOpen {
 		a.renderPaletteModal(c)
+	}
+	if a.SessionFinderOpen {
+		a.renderSessionFinderModal(c)
 	}
 	if a.ThemeMgr != nil && a.ThemeMgr.IsOpen {
 		a.renderThemePickerModal(c)
@@ -2063,11 +2067,19 @@ func (a *AppUI) renderRenameSymbolModal(c *ui.Context) {
 					}
 					count := 0
 					if doc := a.Editor.ActiveDoc(); doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil {
-						text := doc.Editor.Buffer.String()
-						if strings.Contains(text, oldSym) {
-							count = strings.Count(text, oldSym)
-							newText := strings.ReplaceAll(text, oldSym, newSym)
-							doc.Editor.Buffer.Edit(mygoeditor.Edit{Start: 0, End: doc.Editor.Buffer.Len(), Text: newText})
+						pos := doc.Editor.CursorPos()
+						if wsEdit, ok := a.Editor.LSPRename(doc.FullPath, pos.Line, pos.Col, newSym); ok && wsEdit != nil && len(wsEdit.Changes) > 0 {
+							count = a.Editor.ApplyWorkspaceEdit(wsEdit)
+						} else {
+							text := doc.Editor.Buffer.String()
+							if re, err := regexp.Compile(`\b` + regexp.QuoteMeta(oldSym) + `\b`); err == nil {
+								matches := re.FindAllStringIndex(text, -1)
+								count = len(matches)
+								if count > 0 {
+									newText := re.ReplaceAllString(text, newSym)
+									doc.Editor.Buffer.Edit(mygoeditor.Edit{Start: 0, End: doc.Editor.Buffer.Len(), Text: newText})
+								}
+							}
 						}
 					}
 					c.AddToast(ui.Toast{

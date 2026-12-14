@@ -245,7 +245,7 @@ func (a *AppUI) renderRemoteHeaderPill(c *ui.Context, tc theme.ThemeColors) {
 	if pill.Hovered() {
 		pill.Background(tc.ToolbarControlHover)
 	}
-	pill.Tooltip("Remote Access & Mobile Pairing")
+	pill.Tooltip("Mobile Companion (PWA) & Tailscale Pairing")
 	pill.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor)
 		txt := ui.Text(c, label).FontSize(11).FontWeight(500).SingleLine()

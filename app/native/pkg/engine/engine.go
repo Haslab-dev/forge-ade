@@ -23,6 +23,7 @@ import (
 	"github.com/Haslab-dev/RakitKode/search"
 	"github.com/Haslab-dev/RakitKode/skills"
 	"github.com/Haslab-dev/RakitKode/tools"
+	"github.com/hasdev/forge-ade/core/accounts"
 	"github.com/hasdev/forge-ade/core/acp"
 	"github.com/hasdev/forge-ade/core/automations"
 	"github.com/hasdev/forge-ade/core/board"
@@ -75,6 +76,8 @@ type Engine struct {
 
 	// AntigravityAccounts tracks multiple Antigravity accounts, tiers, and quotas.
 	AntigravityAccounts *quota.AntigravityAccountManager
+	// AccountsMgr manages multi-account profiles for Antigravity, Claude Code, and Codex.
+	AccountsMgr *accounts.Manager
 
 	watcherMu         sync.Mutex
 	watcherSubscribed bool
@@ -145,6 +148,7 @@ func NewEngine(dataDir string) *Engine {
 		log.Printf("engine: automations: %v", autoErr)
 	}
 
+	accountsMgr, _ := accounts.NewManager(dataDir)
 	e := &Engine{
 		GitEngine:           gitEngine,
 		LLMClient:           llmClient,
@@ -167,6 +171,7 @@ func NewEngine(dataDir string) *Engine {
 		BrowserUse:          browseruse.NewManager(dataDir),
 		ComputerUse:         computeruse.NewManager(),
 		AntigravityAccounts: quota.NewAccountManager(dataDir),
+		AccountsMgr:         accountsMgr,
 	}
 
 	// Register internal browser testing tools directly on ToolReg so internal

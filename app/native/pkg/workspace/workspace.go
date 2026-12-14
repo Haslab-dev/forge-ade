@@ -45,6 +45,8 @@ type WorkspaceFile struct {
 	FullPath     string
 	IsDir        bool
 	Size         int64
+	Mode         string
+	ModTime      string
 }
 
 // WorkspaceState manages workspace files and repository metadata.
@@ -179,6 +181,8 @@ func (ws *WorkspaceState) Refresh() {
 				FullPath:     entry.Path,
 				IsDir:        entry.IsDir,
 				Size:         entry.Size,
+				Mode:         entry.Mode,
+				ModTime:      entry.ModTime,
 			})
 		}
 
@@ -363,21 +367,50 @@ func (ws *WorkspaceState) LoadDir(rel string) {
 				FullPath:     entry.Path,
 				IsDir:        entry.IsDir,
 				Size:         entry.Size,
+				Mode:         entry.Mode,
+				ModTime:      entry.ModTime,
 			})
 		}
 		ws.mu.Lock()
-		known := map[string]bool{}
-		for _, f := range ws.Files {
-			known[f.RelativePath] = true
-		}
-		addedAny := false
+		newMap := make(map[string]WorkspaceFile, len(newFiles))
 		for _, nf := range newFiles {
-			if !known[nf.RelativePath] {
-				ws.Files = append(ws.Files, nf)
-				addedAny = true
+			newMap[nf.RelativePath] = nf
+		}
+		prefix := ""
+		if rel != "" {
+			prefix = rel + "/"
+		}
+		// Keep entries outside this directory, update existing entries, and drop
+		// direct children that were deleted on the remote host.
+		kept := make([]WorkspaceFile, 0, len(ws.Files)+len(newFiles))
+		seen := make(map[string]bool, len(newFiles))
+		changed := false
+		for _, f := range ws.Files {
+			if strings.HasPrefix(f.RelativePath, prefix) {
+				rest := strings.TrimPrefix(f.RelativePath, prefix)
+				if !strings.Contains(rest, "/") {
+					if nf, exists := newMap[f.RelativePath]; exists {
+						if f.Size != nf.Size || f.Mode != nf.Mode || f.ModTime != nf.ModTime {
+							changed = true
+						}
+						kept = append(kept, nf)
+						seen[f.RelativePath] = true
+					} else {
+						changed = true // deleted remotely
+					}
+					continue
+				}
+			}
+			kept = append(kept, f)
+		}
+		for _, nf := range newFiles {
+			if !seen[nf.RelativePath] {
+				kept = append(kept, nf)
+				changed = true
 			}
 		}
-		if addedAny {
+		ws.Files = kept
+		if changed {
 			ws.Version++
 		}
 		ws.mu.Unlock()

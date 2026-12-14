@@ -544,13 +544,15 @@ func (a *AppUI) renderImageViewer(c *ui.Context, tc theme.ThemeColors, fullPath,
 				Badge(c, tc, ci.format, tc.Accent)
 			}
 
-			// Dimensions & file size
-			if ci.width > 0 && ci.height > 0 {
-				dimText := fmt.Sprintf("%d × %d px", ci.width, ci.height)
-				ui.Text(c, dimText).FontSize(11).TextColor(tc.TextMuted)
-			}
-			if sz := formatByteSize(ci.size); sz != "" {
-				ui.Text(c, sz).FontSize(11).TextColor(tc.TextMuted)
+			// Dimensions & file size (skip in narrow side preview; footer already displays them)
+			if !isSidePreview {
+				if ci.width > 0 && ci.height > 0 {
+					dimText := fmt.Sprintf("%d × %d px", ci.width, ci.height)
+					ui.Text(c, dimText).FontSize(11).TextColor(tc.TextMuted).NoWrap().Shrink(0)
+				}
+				if sz := formatByteSize(ci.size); sz != "" {
+					ui.Text(c, sz).FontSize(11).TextColor(tc.TextMuted).NoWrap().Shrink(0)
+				}
 			}
 
 			// SVG View Mode Switcher: [Preview | Code]
@@ -597,7 +599,7 @@ func (a *AppUI) renderImageViewer(c *ui.Context, tc theme.ThemeColors, fullPath,
 
 			// Zoom Controls: [-] [Zoom %] [+] [Fit]
 			ui.Row(c).Height(26).Radius(6).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
-				Padding(0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
+				Padding(0, 4).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
 				// Zoom Out
 				zoomOut := ui.Row(c.Key("img-zoom-out")).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center)
 				zoomOut.Children(func() {
@@ -666,7 +668,7 @@ func (a *AppUI) renderImageViewer(c *ui.Context, tc theme.ThemeColors, fullPath,
 			})
 
 			// Background Canvas Toggle: [Grid / Dark / Light]
-			bgBtn := ui.Row(c.Key("img-bg-btn")).Height(26).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+			bgBtn := ui.Row(c.Key("img-bg-btn")).Height(26).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).
 				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 			bgBtn.Children(func() {
 				label := "Grid"
@@ -676,7 +678,7 @@ func (a *AppUI) renderImageViewer(c *ui.Context, tc theme.ThemeColors, fullPath,
 				case "light":
 					label = "Light"
 				}
-				ui.Text(c, "Bg: "+label).FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
+				ui.Text(c, "Bg: "+label).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).NoWrap()
 			})
 			if bgBtn.Hovered() {
 				bgBtn.Background(tc.SurfaceRaised)
@@ -695,11 +697,11 @@ func (a *AppUI) renderImageViewer(c *ui.Context, tc theme.ThemeColors, fullPath,
 			}
 
 			// Open in Default App
-			openAppBtn := ui.Row(c.Key("img-open-app")).Height(26).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+			openAppBtn := ui.Row(c.Key("img-open-app")).Height(26).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).
 				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 			openAppBtn.Children(func() {
 				ui.Icon(c, icons.TablerExternalLink).Width(12).Height(12).TextColor(tc.IconMuted)
-				ui.Text(c, "Open").FontSize(10).FontWeight(500)
+				ui.Text(c, "Open").FontSize(10).FontWeight(500).NoWrap()
 			})
 			if openAppBtn.Hovered() {
 				openAppBtn.Background(tc.SurfaceRaised)
@@ -710,10 +712,10 @@ func (a *AppUI) renderImageViewer(c *ui.Context, tc theme.ThemeColors, fullPath,
 
 			// In Right Panel Preview: "Open in Editor" link
 			if isSidePreview {
-				openInEditorBtn := ui.Row(c.Key("img-open-in-editor")).Height(26).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+				openInEditorBtn := ui.Row(c.Key("img-open-in-editor")).Height(26).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).
 					Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
 				openInEditorBtn.Children(func() {
-					ui.Text(c, "Open in Editor").FontSize(10).FontWeight(600).TextColor(tc.Accent)
+					ui.Text(c, "Open in Editor").FontSize(10).FontWeight(600).TextColor(tc.Accent).NoWrap()
 				})
 				if openInEditorBtn.Hovered() {
 					openInEditorBtn.Background(tc.Accent.Alpha(0.2))
@@ -775,43 +777,41 @@ func (a *AppUI) renderImageViewer(c *ui.Context, tc theme.ThemeColors, fullPath,
 			return
 		}
 
-		// Centered Scrollable Canvas
-		ui.ScrollBoth(c).Grow(1).FillWidth().Background(canvasBg).Children(func() {
-			centerBox := ui.Column(c).Grow(1).FillWidth().Center().Padding(28)
-			centerBox.Children(func() {
-				// Outer card around image to give distinct shadow and border
-				imgCard := ui.Column(c.Key("img-card-"+fullPath)).Radius(6).Clip().
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.3)).
-					Shadow(0, 10, 32, -4, ui.RGBA(0, 0, 0, 0.45))
+		// Centered Canvas: Fit mode fills the available viewport; zoomed mode scrolls both axes.
+		if fitMode {
+			ui.Column(c.Key("img-fit-canvas-" + fullPath)).Grow(1).FillWidth().FillHeight().Center().Padding(16).Background(canvasBg).Children(func() {
+				ui.Image(c, ci.src).Fit(ui.Contain).Grow(1).FillWidth().FillHeight()
+			})
+		} else {
+			ui.ScrollBoth(c).Grow(1).FillWidth().Background(canvasBg).Children(func() {
+				centerBox := ui.Column(c).Grow(1).FillWidth().Center().Padding(28)
+				centerBox.Children(func() {
+					// Outer card around image to give distinct shadow and border
+					imgCard := ui.Column(c.Key("img-card-"+fullPath)).Radius(6).Clip().
+						BorderWidth(1).BorderColor(tc.Border.Alpha(0.3)).
+						Shadow(0, 10, 32, -4, ui.RGBA(0, 0, 0, 0.45))
 
-				// Give the card a tone related to the chosen backdrop.
-				if bgStyle == "grid" {
-					imgCard.Background(tc.SurfaceRaised)
-				} else if bgStyle == "light" {
-					imgCard.Background(tc.SurfaceOverlay)
-				} else {
-					imgCard.Background(tc.CodeBackground)
-				}
-
-				imgCard.Children(func() {
-					if fitMode {
-						maxDim := float32(720)
-						if isSidePreview {
-							maxDim = float32(360)
-						}
-						ui.Image(c, ci.src).Fit(ui.Contain).MaxWidth(maxDim).MaxHeight(maxDim)
+					// Give the card a tone related to the chosen backdrop.
+					if bgStyle == "grid" {
+						imgCard.Background(tc.SurfaceRaised)
+					} else if bgStyle == "light" {
+						imgCard.Background(tc.SurfaceOverlay)
 					} else {
+						imgCard.Background(tc.CodeBackground)
+					}
+
+					imgCard.Children(func() {
 						if ci.width > 0 && ci.height > 0 {
 							targetW := float32(ci.width) * zoom
 							targetH := float32(ci.height) * zoom
 							ui.Image(c, ci.src).Size(targetW, targetH)
 						} else {
-							ui.Image(c, ci.src).Fit(ui.Contain).Grow(1)
+							ui.Image(c, ci.src).Fit(ui.Contain).Grow(1).FillWidth().FillHeight()
 						}
-					}
+					})
 				})
 			})
-		})
+		}
 
 		// 3. Footer Status Bar
 		ui.Row(c).Height(24).Padding(0, 12).Gap(8).AlignItems(ui.Center).

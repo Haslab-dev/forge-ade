@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -37,7 +38,9 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/app/native/pkg/usage"
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
+	"github.com/hasdev/forge-ade/core/accounts"
 	"github.com/hasdev/forge-ade/core/agentsession"
+	"github.com/hasdev/forge-ade/core/automations"
 	"github.com/hasdev/forge-ade/core/forgemcp"
 	internalgit "github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/lsp"
@@ -117,13 +120,25 @@ type ModeDrawerState struct {
 	GitClient   bool
 }
 
+// RemoteTransferItem tracks a single SFTP upload/download transfer shown in
+// the Remote Files Transfers panel.
+type RemoteTransferItem struct {
+	ID        string
+	Name      string
+	Direction string // "upload" or "download"
+	Status    string // "active", "completed", "error"
+	ErrorMsg  string
+}
+
 // RemoteMainTab represents an SSH terminal tab in the main-pane
 // top tab strip that stays open across workspace and agent-tab switches.
 type RemoteMainTab struct {
-	ID        string
-	Title     string
-	URI       string
-	SessionID int
+	ID            string
+	Title         string
+	URI           string
+	SessionID     int
+	SessionSuffix string
+	Config        *remotefs.SSHConfig
 }
 
 // AppUI is the top-level native UI application state coordinating the modular domain engines.
@@ -620,12 +635,56 @@ type AppUI struct {
 	ExpandedProjectGroups       map[string]bool
 	SidebarGroupVisibleLimit    map[string]int
 	ExpandedFileTreeFolders     map[string]bool
-	explorerTreeRoot            string
-	explorerTreeVersion         uint64
-	explorerTreeQuery           string
-	explorerTreeCached          []*FileTreeNode
-	ProjectFilter               string // "all" or a project name (sidebar "All projects" menu)
-	TaskSortBy                  string // "updated" (default) or "created" (sidebar sort menu)
+	ExplorerLoadingDirs         map[string]bool
+	SelectedExplorerNode        *FileTreeNode
+	RemoteTransfers             []RemoteTransferItem
+	remoteTransfersMu           sync.Mutex
+
+	// Automations tab state
+	SelectedAutomationID      string
+	AutomationEditing         bool
+	AutomationDraft           automations.Automation
+	AutomationDraftUndo       []automations.Automation
+	AutomationDraftRedo       []automations.Automation
+	AutomationSelectedStepIdx int
+	AutomationSelectedRunID   string
+	AutomationSecrets         *automations.SecretsStore
+	AutomationSecretModalOpen bool
+	AutomationSecretKey       string
+	AutomationSecretVal       string
+	AutomationSnoozed         map[string]time.Time
+	AutomationDismissed       map[string]bool
+
+	// Multi-Account Settings & Switcher state
+	AccountAddOpen                bool
+	AccountAddProvider            string
+	AccountAddName                string
+	AccountAddMethod              string
+	AccountAddBaseURL             string
+	AccountAddAPIKey              string
+	AccountEditCredsOpen          bool
+	AccountEditCredsID            string
+	AccountEditCredsName          string
+	AccountEditCredsBaseURL       string
+	AccountEditCredsAPIKey        string
+	AccountQuotaCheckingID        string
+	AccountRenameOpen             bool
+	AccountRenameID               string
+	AccountRenameName             string
+	AccountAutoSwitchWarnProvider string
+	SessionFinderOpen             bool
+	SessionFinderQuery            string
+	SessionFinderScope            string
+	SessionFinderSelectedIdx      int
+	RailHoverProject              string
+	RailHoverY                    float32
+	railTileHovered               bool
+	explorerTreeRoot              string
+	explorerTreeVersion           uint64
+	explorerTreeQuery             string
+	explorerTreeCached            []*FileTreeNode
+	ProjectFilter                 string // "all" or a project name (sidebar "All projects" menu)
+	TaskSortBy                    string // "updated" (default) or "created" (sidebar sort menu)
 	// ProjectOrder holds the sidebar's custom project-group display order
 	// (project names, earliest first, most-recently-moved last). Names not
 	// listed keep the implicit alphabetical order after the ordered ones;
@@ -1037,6 +1096,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		ProjectFilter:                  "all",
 		TaskSortBy:                     "updated",
 		ExpandedFileTreeFolders:        make(map[string]bool),
+		ExplorerLoadingDirs:            make(map[string]bool),
 		SSHPort:                        22,
 		SSHPortText:                    "22",
 		SSHAuthType:                    "key_file",
@@ -1447,9 +1507,13 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 			engine.MemoryMgr.SetWorkspace(rootDir)
 		}
 		initWS := appUI.Workspace
+		initEd := appUI.Editor
 		engine.StartWatcher(rootDir, func() {
 			if initWS != nil {
 				initWS.Refresh()
+			}
+			if initEd != nil {
+				initEd.ReloadAllCleanTabs()
 			}
 			if initGit != nil {
 				initGit.Refresh()
@@ -1683,7 +1747,7 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 			a.ModelSearchQuery = ""
 		}},
 		{ID: "agent-mode", Label: "Switch to Agent Mode", Shortcut: "⌘1", Run: func() { a.setMode(ModeAgent) }},
-		{ID: "toggle-editor-pane", Label: "Toggle Editor Mix-Pane", Shortcut: "⌘2", Run: func() {
+		{ID: "toggle-editor-pane", Label: "Toggle Editor Mix-Pane", Run: func() {
 			a.setMode(ModeAgent)
 			a.EditorPaneOpen = !a.EditorPaneOpen
 			if !a.EditorPaneOpen {
@@ -1715,9 +1779,9 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 		{ID: "toggle-sidebar", Label: "Toggle Sidebar", Shortcut: "⌘B", Run: func() { a.ShowLeftSidebar = !a.ShowLeftSidebar }},
 		{ID: "toggle-drawer", Label: "Toggle Right Drawer", Shortcut: "⌘J", Run: func() { a.ShowRightDrawer = !a.ShowRightDrawer }},
 		{ID: "toggle-pet", Label: "Toggle Coding Pet", Detail: "Show or hide the interactive coding pet", Run: func() { a.ShowPet = !a.ShowPet; a.EnsurePetWindow(); a.SaveUIPrefs() }},
-		{ID: "save", Label: "Save File", Shortcut: "⌘S", Run: func() { _ = a.Editor.SaveActiveFile() }},
+		{ID: "save", Label: "Save File", Shortcut: "⌘S", Run: func() { a.saveActiveEditorFile(nil) }},
 		{ID: "settings", Label: "Open Settings", Shortcut: "⌘,", Run: func() { a.openSettings() }},
-		{ID: "appearance", Label: "Toggle Appearance", Detail: "Dark / light", Shortcut: "⌘/", Run: a.toggleAppearance},
+		{ID: "appearance", Label: "Toggle Appearance", Detail: "Dark / light", Run: a.toggleAppearance},
 		{ID: "theme", Label: "Pick Theme Palette", Run: func() { a.ThemeMgr.Toggle() }},
 		{ID: "open-folder", Label: "Open Workspace Folder", Run: a.openWorkspaceFolder},
 		{ID: "open-finder", Label: "Open in Finder", Detail: "Reveal workspace folder in Finder", Shortcut: "⌥⌘R", Run: func() {
@@ -1869,7 +1933,7 @@ func (a *AppUI) refreshQuotaAsync() {
 	}()
 }
 
-// refreshAllGLMQuotasAsync refreshes live quota data for all configured Zhipu / Z.AI providers.
+// refreshAllGLMQuotasAsync refreshes live quota data for all configured Zhipu / Z.AI providers and accounts.
 func (a *AppUI) refreshAllGLMQuotasAsync() {
 	sm := a.Settings
 	if sm == nil {
@@ -1879,6 +1943,13 @@ func (a *AppUI) refreshAllGLMQuotasAsync() {
 		if quota.IsGLMProvider(prof.ID, prof.Name, prof.BaseURL) && strings.TrimSpace(prof.APIKey) != "" {
 			if sm.GLMQuotaRefreshingID != prof.ID {
 				a.refreshGLMQuotaAsync(prof)
+			}
+		}
+	}
+	if a.Engine != nil && a.Engine.AccountsMgr != nil {
+		for _, acc := range a.Engine.AccountsMgr.List(accounts.ProviderZAI) {
+			if acc.SignedIn && strings.TrimSpace(acc.APIKey) != "" {
+				a.refreshZAIQuotaAsync(a.Engine.AccountsMgr, acc, false)
 			}
 		}
 	}
@@ -1990,32 +2061,24 @@ func (a *AppUI) View(c *ui.Context) {
 	a.renderWindowBackground(c)
 	a.drainToasts(c)
 
-	// Global Keyboard Shortcuts
-	if c.Shortcut(ui.Cmd, ui.KeyS) && a.isEditorActive() {
-		if err := a.Editor.SaveActiveFile(); err == nil {
-			if a.Pet != nil && a.Pet.Tracker != nil {
-				a.Pet.Tracker.RecordEdit()
-			}
-			doc := a.Editor.ActiveDoc()
-			name := "File"
-			if doc != nil {
-				name = doc.RelativePath
-			}
-			c.AddToast(ui.Toast{
-				Title:       "Saved",
-				Description: fmt.Sprintf("%s saved to disk", name),
-				Type:        "success",
-			})
-		}
-	}
 	cmdOrCtrl := func(key ui.Key) bool {
 		return c.Shortcut(ui.Cmd, key) || c.Shortcut(ui.Ctrl, key)
+	}
+	// Global Keyboard Shortcuts
+	if cmdOrCtrl(ui.KeyS) && a.isEditorActive() {
+		a.saveActiveEditorFile(c)
 	}
 	if cmdOrCtrl(ui.KeyK) || cmdOrCtrl(ui.KeyP) {
 		a.Palette.Toggle()
 	}
+	if cmdOrCtrl(ui.KeyE) {
+		a.OpenSessionFinderModal("")
+	}
 	cmdOrCtrlShift := func(key ui.Key) bool {
 		return c.Shortcut(ui.Cmd|ui.Shift, key) || c.Shortcut(ui.Ctrl|ui.Shift, key)
+	}
+	if cmdOrCtrlShift(ui.KeyR) {
+		a.OpenSSHModal()
 	}
 
 	if cmdOrCtrlShift(ui.KeyP) {
@@ -2046,7 +2109,7 @@ func (a *AppUI) View(c *ui.Context) {
 	if cmdOrCtrl(ui.Key0) {
 		a.ResetZoom()
 	}
-	if cmdOrCtrl(ui.KeySlash) {
+	if cmdOrCtrlShift(ui.KeySlash) || (cmdOrCtrl(ui.KeySlash) && !a.isEditorActive()) {
 		a.OpenShortcutsModal()
 	}
 	if cmdOrCtrl(ui.KeyPeriod) && a.isEditorActive() {
@@ -2105,7 +2168,7 @@ func (a *AppUI) View(c *ui.Context) {
 			}
 		}
 	}
-	if cmdOrCtrl(ui.KeyF) && a.Mode == ModeAgent && a.Agent != nil && a.Agent.ActiveSession() != nil {
+	if cmdOrCtrl(ui.KeyF) && a.Mode == ModeAgent && !a.isEditorActive() && a.Agent != nil && a.Agent.ActiveSession() != nil {
 		// Find-in-thread, as forge-ade's ⌘F ThreadFindBar in the chat surface.
 		a.ShowThreadFind = !a.ShowThreadFind
 		if !a.ShowThreadFind {
@@ -2161,7 +2224,7 @@ func (a *AppUI) View(c *ui.Context) {
 		a.ShowLeftSidebar = !a.ShowLeftSidebar
 	}
 	if cmdOrCtrl(ui.KeyN) {
-		if a.Mode == ModeEditor && a.Editor != nil {
+		if a.isEditorActive() && a.Editor != nil {
 			a.Editor.NewUntitledFile()
 		} else {
 			a.handleNewTask()
@@ -2196,9 +2259,6 @@ func (a *AppUI) View(c *ui.Context) {
 	}
 	if cmdOrCtrl(ui.KeyJ) {
 		a.ShowRightDrawer = !a.ShowRightDrawer
-	}
-	if cmdOrCtrl(ui.KeySlash) {
-		a.toggleAppearance()
 	}
 	if cmdOrCtrl(ui.KeyBackquote) {
 		a.toggleBottomTerminal()
@@ -3572,15 +3632,78 @@ func (a *AppUI) displayedTerminal() *terminal.TerminalState {
 	return a.activeTerminal()
 }
 
+func (a *AppUI) saveActiveEditorFile(c *ui.Context) {
+	if a.Editor == nil {
+		return
+	}
+	err := a.Editor.SaveActiveFile()
+	if err == nil {
+		if a.Pet != nil && a.Pet.Tracker != nil {
+			a.Pet.Tracker.RecordEdit()
+		}
+		doc := a.Editor.ActiveDoc()
+		name := "File"
+		if doc != nil {
+			name = doc.RelativePath
+		}
+		a.queueToast(ui.Toast{
+			Title:       "Saved",
+			Description: fmt.Sprintf("%s saved to disk", name),
+			Type:        "success",
+		})
+		return
+	}
+	if errors.Is(err, editor.ErrPendingOverwrite) {
+		return
+	}
+	if errors.Is(err, editor.ErrUntitledBuffer) {
+		doc := a.Editor.ActiveDoc()
+		if doc == nil {
+			return
+		}
+		oldPath := doc.FullPath
+		rootDir := ""
+		if a.Workspace != nil {
+			rootDir = a.Workspace.RootDir
+		}
+		go func() {
+			chosen, dlgErr := mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent:            a.Window,
+				Title:             "Save File As",
+				DefaultPath:       rootDir,
+				CreateDirectories: true,
+			})
+			if dlgErr != nil || chosen == "" {
+				return
+			}
+			saveErr := a.Editor.SaveDocAs(oldPath, chosen, rootDir)
+			a.runOnUI(func() {
+				if saveErr != nil {
+					a.queueToast(ui.Toast{Title: "Save Failed", Description: saveErr.Error(), Type: "error"})
+				} else {
+					if a.Pet != nil && a.Pet.Tracker != nil {
+						a.Pet.Tracker.RecordEdit()
+					}
+					a.queueToast(ui.Toast{Title: "Saved", Description: fmt.Sprintf("%s saved to disk", filepath.Base(chosen)), Type: "success"})
+				}
+				a.invalidateUI()
+			})
+		}()
+		return
+	}
+	a.queueToast(ui.Toast{Title: "Save Failed", Description: err.Error(), Type: "error"})
+	_ = c
+}
+
 func (a *AppUI) isBottomTerminalVisible() bool {
-	if a.Mode == ModeAgent {
+	if a.Mode == ModeAgent && !a.isEditorActive() {
 		return a.ShowAgentBottomTerminal
 	}
 	return a.ShowBottomTerminal
 }
 
 func (a *AppUI) setBottomTerminalVisible(visible bool) {
-	if a.Mode == ModeAgent {
+	if a.Mode == ModeAgent && !a.isEditorActive() {
 		a.ShowAgentBottomTerminal = visible
 		return
 	}
@@ -4093,10 +4216,14 @@ func (a *AppUI) switchWorkspaceForMode(dir string, keepActiveSession bool, fromM
 			a.Engine.MemoryMgr.SetWorkspace(rawDir)
 		}
 		ws := a.Workspace
+		ed := a.Editor
 		gm := a.Git
 		a.Engine.StartWatcher(rawDir, func() {
 			if ws != nil {
 				ws.Refresh()
+			}
+			if ed != nil {
+				ed.ReloadAllCleanTabs()
 			}
 			if gm != nil {
 				gm.Refresh()
@@ -4305,11 +4432,15 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 			ui.Column(c).Grow(1).FillHeight().Clip().Children(func() {
 				a.renderWorkspaceHeader(c)
 
-				ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+				studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
+				studioRow.Children(func() {
 					if !a.ShowLeftSidebar {
 						a.renderCollapsedLeftRail(c)
 					}
 					a.renderStudioSurface(c)
+					if !a.ShowLeftSidebar {
+						a.renderCollapsedRailHoverPopover(c, studioRow.Bounds())
+					}
 				})
 			})
 
@@ -4353,7 +4484,8 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 			ui.Column(c).Grow(1).FillHeight().Clip().Children(func() {
 				a.renderWorkspaceHeader(c)
 
-				ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+				mainRow := ui.Row(c.Key("primary-rail-row")).Grow(1).AlignItems(ui.Stretch)
+				mainRow.Children(func() {
 					if !a.ShowLeftSidebar {
 						a.renderCollapsedLeftRail(c)
 					}
@@ -4363,6 +4495,9 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 						a.renderEditorMixPane(c)
 					} else {
 						a.renderAgentSurface(c)
+					}
+					if !a.ShowLeftSidebar {
+						a.renderCollapsedRailHoverPopover(c, mainRow.Bounds())
 					}
 				})
 			})
