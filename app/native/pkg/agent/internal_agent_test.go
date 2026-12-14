@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"testing"
 	"time"
 
 	rakitagent "github.com/Haslab-dev/RakitKode/agent"
+	"github.com/Haslab-dev/RakitKode/llm"
+	"github.com/Haslab-dev/RakitKode/tools"
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 )
 
@@ -193,5 +196,76 @@ func TestAgentSnapshotsDisabledByDefault(t *testing.T) {
 	as.SetSnapshotsEnabled(true)
 	if !as.SnapshotsEnabled() {
 		t.Fatalf("expected SnapshotsEnabled() to be true after SetSnapshotsEnabled(true)")
+	}
+}
+
+type fakeMCPCaller struct{}
+
+func (fakeMCPCaller) CallTool(_ context.Context, fullName string, _ map[string]any) (string, error) {
+	return fullName, nil
+}
+
+type stubSessionBridge struct {
+	tools.SessionBridge
+	id string
+}
+
+func (b stubSessionBridge) SessionID() string { return b.id }
+
+func TestInternalLazyMCPAndTPS(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewEngine(dir)
+	as := NewAgentState(eng, dir, func() {})
+
+	sess := as.NewSession("Lazy MCP & TPS")
+	sess.AgentID = "agent-internal"
+	sess.AgentType = "internal"
+	sess.WorkspacePath = dir
+
+	mgrID, err := as.ensureInternalManagerSession(sess)
+	if err != nil {
+		t.Fatalf("ensureInternalManagerSession failed: %v", err)
+	}
+
+	// Register a mock MCP tool on server "atlassian".
+	eng.ToolReg.RegisterMCPToolWithCaller(llm.MCPTool{
+		ServerName:  "atlassian",
+		Name:        "jira_get_issue",
+		Description: "Get Jira issue",
+		InputSchema: map[string]interface{}{"type": "object"},
+	}, fakeMCPCaller{})
+
+	// By default, jira_get_issue is deferred while load_mcp_tools is offered.
+	hasLoad := false
+	hasJira := false
+	for _, d := range eng.ToolReg.DefinitionsWithDeferredMCP(nil) {
+		if d.Function.Name == "load_mcp_tools" {
+			hasLoad = true
+		}
+		if d.Function.Name == "jira_get_issue" {
+			hasJira = true
+		}
+	}
+	if !hasLoad {
+		t.Fatalf("expected load_mcp_tools in deferred definitions")
+	}
+	if hasJira {
+		t.Fatalf("expected jira_get_issue to be deferred before load_mcp_tools")
+	}
+
+	// Calling load_mcp_tools activates the server on the manager session.
+	ctx := tools.WithSessionBridge(context.Background(), stubSessionBridge{id: mgrID})
+	if _, err := eng.ToolReg.Execute(ctx, "load_mcp_tools", `{"server":"atlassian"}`); err != nil {
+		t.Fatalf("load_mcp_tools execute failed: %v", err)
+	}
+	mgrSess, ok := eng.AgentMgr.GetSession(mgrID)
+	if !ok || !mgrSess.ActiveMCPServers["atlassian"] {
+		t.Fatalf("expected ActiveMCPServers[atlassian] to be true after load_mcp_tools")
+	}
+
+	// Verify SessionLastTurnTPS reads LastTurnTPS from the manager session.
+	mgrSess.LastTurnTPS = 42.5
+	if got := as.SessionLastTurnTPS(sess.ID); got != 42.5 {
+		t.Fatalf("expected SessionLastTurnTPS 42.5, got %v", got)
 	}
 }

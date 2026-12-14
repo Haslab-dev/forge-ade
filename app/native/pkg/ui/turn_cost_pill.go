@@ -39,17 +39,23 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 
 	u := sess.LastUsage
 	tel, hasTel := a.Agent.SessionTelemetrySnapshot(sess.ID)
+	tps := a.Agent.SessionLastTurnTPS(sess.ID)
 	hasUsage := u != nil && (u.InputTokens > 0 || u.OutputTokens > 0 || u.TotalTokens > 0 || u.CostUSD > 0)
-	if !hasUsage && (!hasTel || tel.Turns == 0) {
+	if !hasUsage && (!hasTel || tel.Turns == 0) && tps <= 0 {
 		return
 	}
 
 	var summary string
 	if hasUsage {
 		summary = fmt.Sprintf("%s in · %s out", formatCompactTokens(u.InputTokens), formatCompactTokens(u.OutputTokens))
+		if tps > 0 {
+			summary += fmt.Sprintf(" · %.1f tok/s", tps)
+		}
 		if u.CostUSD > 0 {
 			summary += fmt.Sprintf(" · $%.4f", u.CostUSD)
 		}
+	} else if tps > 0 {
+		summary = fmt.Sprintf("%.1f tok/s", tps)
 	} else {
 		summary = fmt.Sprintf("fast:%d / reason:%d", tel.FastTurns, tel.ReasoningTurns)
 	}
@@ -98,6 +104,9 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 				ui.Text(c, fmt.Sprintf("Out: %d", u.OutputTokens)).FontSize(10).TextColor(tc.TextMuted)
 				if u.TotalTokens > 0 {
 					ui.Text(c, fmt.Sprintf("Total: %d", u.TotalTokens)).FontSize(10).TextColor(tc.Text)
+				}
+				if tps > 0 {
+					ui.Text(c, fmt.Sprintf("%.1f tok/s", tps)).FontSize(10).Font("monospace").TextColor(tc.TextMuted)
 				}
 				if u.CostUSD > 0 {
 					ui.Text(c, fmt.Sprintf("$%.5f", u.CostUSD)).FontSize(10).FontWeight(600).TextColor(tc.Accent)

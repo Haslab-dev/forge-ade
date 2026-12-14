@@ -338,6 +338,12 @@ func (as *AgentState) TriggerInternalTurn(sess *AgentSession, prompt string, att
 		return fmt.Errorf("agent engine unavailable")
 	}
 
+	if as.engine.MCPMgr != nil {
+		// Connect enabled MCP servers on first internal turn so lazy MCP
+		// discovery (load_mcp_tools / /mcp:<server>) sees all servers.
+		as.engine.EnsureMCPSync()
+	}
+
 	appliedKey, activeModel := as.syncInternalSessionState(mgrID, snap)
 	as.mu.Lock()
 	if appliedKey != "" {
@@ -375,6 +381,22 @@ func (as *AgentState) SessionTelemetrySnapshot(sessionID string) (agent.Telemetr
 		return agent.TelemetrySnapshot{}, false
 	}
 	return as.engine.AgentMgr.GetSessionTelemetry(mgrID)
+}
+
+// SessionLastTurnTPS returns the last-turn tokens-per-second measured by
+// RakitKode for a native internal session, or 0 if unavailable.
+func (as *AgentState) SessionLastTurnTPS(sessionID string) float64 {
+	if as == nil || as.engine == nil || as.engine.AgentMgr == nil {
+		return 0
+	}
+	mgrID := as.internalManagerID(sessionID)
+	if mgrID == "" {
+		return 0
+	}
+	if s, ok := as.engine.AgentMgr.GetSession(mgrID); ok && s != nil {
+		return s.LastTurnTPS
+	}
+	return 0
 }
 
 // IsInternalSession reports whether the session runs on the RakitKode agent
@@ -658,6 +680,12 @@ func (as *AgentState) SteerInternal(sessionID, instruction string) error {
 	}
 	if as.engine == nil || as.engine.AgentMgr == nil {
 		return fmt.Errorf("agent engine unavailable")
+	}
+
+	if as.engine.MCPMgr != nil {
+		// Connect enabled MCP servers on first internal turn so lazy MCP
+		// discovery (load_mcp_tools / /mcp:<server>) sees all servers.
+		as.engine.EnsureMCPSync()
 	}
 	mgrID := as.internalManagerID(sessionID)
 	if mgrID == "" {
