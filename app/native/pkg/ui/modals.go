@@ -43,6 +43,9 @@ func (a *AppUI) renderModals(c *ui.Context) {
 	if a.SessionFinderOpen {
 		a.renderSessionFinderModal(c)
 	}
+	if a.ShowMusicModal {
+		a.renderMusicModal(c)
+	}
 	if a.ThemeMgr != nil && a.ThemeMgr.IsOpen {
 		a.renderThemePickerModal(c)
 	}

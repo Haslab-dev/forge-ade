@@ -62,6 +62,9 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 
 			ui.Box(c).Grow(1)
 
+			// Compact Local Music Player pill
+			a.renderBottomMusicPill(c, tc)
+
 			// Right cluster: "Needs you" attention pill, running workers, git branch, host
 			attnCount, attnSess := a.attentionSummary()
 			if attnCount > 0 && attnSess != nil {
@@ -492,4 +495,70 @@ func (a *AppUI) renderBottomQuotaStrip(c *ui.Context, tc theme.ThemeColors) {
 			a.refreshQuotaAsync()
 		}
 	}
+}
+
+// renderBottomMusicPill draws a compact Play/Pause + Track + Skip pill in the footer.
+func (a *AppUI) renderBottomMusicPill(c *ui.Context, tc theme.ThemeColors) {
+	if a.Engine == nil || a.Engine.MusicMgr == nil {
+		return
+	}
+	mgr := a.Engine.MusicMgr
+	snap := mgr.Snapshot()
+
+	ui.Row(c.Key("bot-music-pill")).Height(18).Radius(4).Padding(0, 5).Gap(4).
+		AlignItems(ui.Center).Background(tc.Text.Alpha(0.05)).Children(func() {
+		// Play / Pause button
+		playIcon := icons.TablerPlayerPlay
+		playColor := tc.IconMuted
+		if snap.Playing && !snap.Paused {
+			playIcon = icons.TablerPlayerPause
+			playColor = tc.Accent
+		}
+		ppBtn := ui.Row(c.Key("bot-mus-pp")).Size(16, 16).Radius(3).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Play / Pause")
+		ppBtn.Children(func() {
+			ui.Icon(c, playIcon).Width(10).Height(10).TextColor(playColor)
+		})
+		if ppBtn.Hovered() {
+			ppBtn.Background(tc.Text.Alpha(0.08))
+		}
+		if ppBtn.Clicked() {
+			if len(snap.Tracks) == 0 {
+				a.ShowMusicModal = true
+			} else {
+				_ = mgr.TogglePlayPause()
+			}
+		}
+
+		// Track title / Playlist trigger
+		label := "Music"
+		if snap.CurrentIdx >= 0 && snap.CurrentIdx < len(snap.Tracks) {
+			label = snap.Tracks[snap.CurrentIdx].Title
+		}
+		lblBtn := ui.Row(c.Key("bot-mus-open")).Height(16).Padding(0, 3).Radius(3).Gap(4).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Open Local Music Playlist")
+		lblBtn.Children(func() {
+			ui.Text(c, label).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(110).SingleLine()
+		})
+		if lblBtn.Hovered() {
+			lblBtn.Background(tc.Text.Alpha(0.08))
+		}
+		if lblBtn.Clicked() {
+			a.ShowMusicModal = !a.ShowMusicModal
+		}
+
+		if len(snap.Tracks) > 1 {
+			nextBtn := ui.Row(c.Key("bot-mus-next")).Size(16, 16).Radius(3).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Next Track")
+			nextBtn.Children(func() {
+				ui.Icon(c, icons.TablerPlayerTrackNext).Width(9.5).Height(9.5).TextColor(tc.IconMuted)
+			})
+			if nextBtn.Hovered() {
+				nextBtn.Background(tc.Text.Alpha(0.08))
+			}
+			if nextBtn.Clicked() {
+				_ = mgr.Next()
+			}
+		}
+	})
 }

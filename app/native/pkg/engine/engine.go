@@ -32,6 +32,7 @@ import (
 	"github.com/hasdev/forge-ade/core/computeruse"
 	"github.com/hasdev/forge-ade/core/forgemcp"
 	"github.com/hasdev/forge-ade/core/git"
+	"github.com/hasdev/forge-ade/core/music"
 	"github.com/hasdev/forge-ade/core/quota"
 	"github.com/hasdev/forge-ade/core/remote"
 	"github.com/hasdev/forge-ade/core/remotefs"
@@ -78,6 +79,8 @@ type Engine struct {
 	AntigravityAccounts *quota.AntigravityAccountManager
 	// AccountsMgr manages multi-account profiles for Antigravity, Claude Code, and Codex.
 	AccountsMgr *accounts.Manager
+	// MusicMgr manages the local music playlist and zero-overhead native OS playback.
+	MusicMgr *music.Manager
 
 	watcherMu         sync.Mutex
 	watcherSubscribed bool
@@ -172,6 +175,7 @@ func NewEngine(dataDir string) *Engine {
 		ComputerUse:         computeruse.NewManager(),
 		AntigravityAccounts: quota.NewAccountManager(dataDir),
 		AccountsMgr:         accountsMgr,
+		MusicMgr:            music.NewManager(dataDir),
 	}
 
 	// Register internal browser testing tools directly on ToolReg so internal
@@ -769,6 +773,9 @@ func (e *Engine) Close() {
 	}
 	if e.ShellMgr != nil {
 		e.ShellMgr.StopAll()
+	}
+	if e.MusicMgr != nil {
+		e.MusicMgr.Close()
 	}
 }
 

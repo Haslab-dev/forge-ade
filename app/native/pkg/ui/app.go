@@ -679,6 +679,7 @@ type AppUI struct {
 	RailHoverProject              string
 	RailHoverY                    float32
 	railTileHovered               bool
+	ShowMusicModal                bool
 	explorerTreeRoot              string
 	explorerTreeVersion           uint64
 	explorerTreeQuery             string
@@ -1599,6 +1600,11 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	}
 	if appUI.Editor != nil && engine != nil {
 		appUI.Editor.RemoteFS = engine.RemoteFS
+	}
+	if engine != nil && engine.MusicMgr != nil {
+		engine.MusicMgr.SetOnChange(func() {
+			appUI.invalidateUI()
+		})
 	}
 	appUI.LoadSavedSSHConfigs()
 	if appUI.Workspace != nil && appUI.Workspace.RootDir != "" {
