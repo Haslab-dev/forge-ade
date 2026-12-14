@@ -2674,13 +2674,7 @@ func (a *AppUI) renderCollapsedRailHoverPopover(c *ui.Context, rowBounds ui.Rect
 					row.Background(tc.SidebarRowHover)
 				}
 				row.Children(func() {
-					dotCol := tc.TextMuted.Alpha(0.35)
-					if isRunning {
-						dotCol = tc.Accent
-					} else if isActive {
-						dotCol = tc.Success
-					}
-					ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+					renderMiniSessionAgentIcon(c, tc, s.AgentType, s.AgentID, s.Model, isActive, isRunning)
 					title := strings.TrimSpace(s.Title)
 					if title == "" {
 						title = "Untitled session"
@@ -2716,4 +2710,29 @@ func (a *AppUI) renderCollapsedRailHoverPopover(c *ui.Context, rowBounds ui.Rect
 	if !a.railTileHovered && !bridge.Hovered() {
 		a.RailHoverProject = ""
 	}
+}
+
+// renderMiniSessionAgentIcon renders a compact 16x16 brand/ACP icon with a corner
+// running/active indicator dot for session quick-jump lists.
+func renderMiniSessionAgentIcon(c *ui.Context, tc theme.ThemeColors, agentType, agentID, model string, isActive, isRunning bool) {
+	ui.Box(c).Size(16, 16).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+		if agentType == "internal" || strings.Contains(strings.ToLower(agentID), "internal") {
+			ui.Icon(c, icons.ProviderForgeADE).Width(13).Height(13)
+		} else {
+			lookup := agentID
+			if model != "" {
+				lookup = strings.TrimSpace(agentID + " " + model)
+			}
+			if lookup == "" {
+				ui.Icon(c, icons.ProviderAntigravity).Width(13).Height(13).TextColor(tc.Accent)
+			} else {
+				icons.RenderProviderIcon(c, lookup, 13)
+			}
+		}
+		if isRunning {
+			ui.Box(c).Absolute().Top(-2).Right(-2).Size(6, 6).Radius(3).Background(tc.Accent)
+		} else if isActive {
+			ui.Box(c).Absolute().Top(-2).Right(-2).Size(6, 6).Radius(3).Background(tc.Success)
+		}
+	})
 }

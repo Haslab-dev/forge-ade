@@ -203,14 +203,7 @@ func (a *AppUI) renderSessionFinderModal(c *ui.Context) {
 							row.Background(tc.SidebarRowHover)
 						}
 						row.Children(func() {
-							// Status / active indicator dot
-							dotCol := tc.TextMuted.Alpha(0.35)
-							if hit.IsRunning {
-								dotCol = tc.Accent
-							} else if hit.IsActive {
-								dotCol = tc.Success
-							}
-							ui.Box(c).Size(7, 7).Radius(4).Background(dotCol).Shrink(0)
+							renderMiniSessionAgentIcon(c, tc, hit.Session.AgentType, hit.Session.AgentID, hit.Session.Model, hit.IsActive, hit.IsRunning)
 
 							// Project pill
 							ui.Row(c).Height(20).Padding(0, 7).Radius(5).Background(tc.Surface).
