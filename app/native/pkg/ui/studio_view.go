@@ -137,6 +137,7 @@ func (a *AppUI) renderStudioHeader(c *ui.Context, tc theme.ThemeColors, project 
 				domainTab("tab-dom-slides", "Slides", corestudio.ArtifactTypeSlides, icons.TablerPresentation)
 				domainTab("tab-dom-motion", "Motion", corestudio.ArtifactTypeMotion, icons.TablerMovie)
 				domainTab("tab-dom-3d", "3D Sandbox", corestudio.ArtifactTypeCodeJS, icons.TablerRotate)
+				domainTab("tab-dom-paint", "Paint", corestudio.ArtifactTypePaint, icons.TablerBrush)
 				ui.Box(c).Size(1, 12).Background(tc.Border)
 				domainTab("tab-dom-image", "Image Studio", corestudio.ArtifactTypeImage, icons.TablerPhoto)
 				domainTab("tab-dom-video", "Video Studio", corestudio.ArtifactTypeVideo, icons.TablerSparkles)
@@ -196,7 +197,7 @@ func (a *AppUI) studioEnsureCanvasProject() {
 		return
 	}
 	for _, p := range a.Studio.Projects() {
-		if p.Type != corestudio.ArtifactTypeImage && p.Type != corestudio.ArtifactTypeVideo {
+		if p.Type != corestudio.ArtifactTypeImage && p.Type != corestudio.ArtifactTypeVideo && p.Type != corestudio.ArtifactTypePaint {
 			a.Studio.SelectProject(p.ID)
 			return
 		}
@@ -223,6 +224,8 @@ func (a *AppUI) studioEnsureProjectForType(artType corestudio.ArtifactType) {
 		a.Studio.CreateProject("Motion Composition", "Kinetic Motion with TTS", artType)
 	case corestudio.ArtifactTypeCodeJS:
 		a.Studio.CreateProject("3D Torus Knot", "Three.js Realtime Sandbox", artType)
+	case corestudio.ArtifactTypePaint:
+		a.Studio.CreateProject("Paint Studio", "Layered AI Illustration Canvas", artType)
 	case corestudio.ArtifactTypeImage:
 		a.Studio.CreateProject("Image Node Workflow", "Visual Node Graph Workflow", artType)
 	case corestudio.ArtifactTypeVideo:
@@ -400,6 +403,12 @@ func (a *AppUI) renderStudioSplitAgentViewer(c *ui.Context, tc theme.ThemeColors
 				return
 			}
 
+			if project.Type == corestudio.ArtifactTypePaint {
+				a.closeStudioWebView()
+				a.renderStudioPaintViewer(c, tc, project)
+				return
+			}
+
 			activeVer := project.ActiveVersion()
 			var data corestudio.ArtifactData
 			if activeVer != nil {
@@ -445,6 +454,7 @@ func renderStudioEmptyState(c *ui.Context, tc theme.ThemeColors, a *AppUI) {
 			quick("slides", "Slides", corestudio.ArtifactTypeSlides, icons.TablerPresentation)
 			quick("motion", "Motion", corestudio.ArtifactTypeMotion, icons.TablerMovie)
 			quick("3d", "3D Sandbox", corestudio.ArtifactTypeCodeJS, icons.TablerRotate)
+			quick("paint", "Paint", corestudio.ArtifactTypePaint, icons.TablerBrush)
 			quick("image", "Image (Nodes)", corestudio.ArtifactTypeImage, icons.TablerPhoto)
 			quick("video", "Video (Nodes)", corestudio.ArtifactTypeVideo, icons.TablerSparkles)
 		})
@@ -3025,6 +3035,22 @@ func (a *AppUI) decorateStudioPrompt(sessionID, prompt string) string {
 				b.WriteString("PRIMARY DIRECTIVE: Configure image generation prompt, seed, sampler, and visual node workflow graph.\n")
 			case corestudio.ArtifactTypeVideo:
 				b.WriteString("PRIMARY DIRECTIVE: Generate video storyboard, motion keyframe schedule, and clip timing.\n")
+			case corestudio.ArtifactTypePaint:
+				b.WriteString("PRIMARY DIRECTIVE: You are a senior anime/digital illustrator painting directly on the Studio Paint layered canvas using forge_paint_* tools.\n\n")
+				b.WriteString("TOOLKIT GUIDE:\n")
+				b.WriteString("- forge_paint_draw_batch: Execute multiple strokes, fill_bezier, or ellipse ops in ONE call (use this for hair strands, eyelashes, and multi-part eye assemblies to stay fast).\n")
+				b.WriteString("- forge_paint_draw_stroke: Brushes -> 'ink' (crisp tapered lineart), 'flat' (directional painterly bristle strokes for hair/shading), 'airbrush' (soft blush/glow), 'smudge' (blend/soften edges), 'pencil' (sketching), 'eraser'.\n")
+				b.WriteString("- forge_paint_fill_bezier: Closed Catmull-Rom shapes (6+ points) for clean hair silhouettes, skin, and clothing.\n")
+				b.WriteString("- forge_paint_draw_ellipse: Crisp irises, pupils, eye catchlights, and soft ovals.\n")
+				b.WriteString("- forge_paint_blur_layer: Apply Gaussian blur (radius 6-14) on clipped soft_shadow/blush layers for silky skin & hair volume.\n")
+				b.WriteString("- forge_paint_gradient: Smooth linear/radial gradients (#RRGGBBAA) on clipped layers.\n")
+				b.WriteString("- forge_paint_snapshot: Inspect canvas with 128px coordinate grid (grid: true). Always inspect full canvas AND zoomed face crop.\n\n")
+				b.WriteString("PROFESSIONAL ILLUSTRATION WORKFLOW:\n")
+				b.WriteString("1. Layer Stack (bottom->top): 'sketch' -> 'base_color' -> 'soft_shadow' (multiply, clip_to_below: true) -> 'cel_shadow' (multiply, clip_to_below: true) -> 'highlight' (screen, clip_to_below: true) -> 'lineart' (normal, on top).\n")
+				b.WriteString("2. Proportions & Symmetry: Use symmetry_x: true for jawline, eyes, eyebrows, neck, and collar. Eyes sit at ~50% head height, spaced ~1 eye-width apart. Keep neck slender and collar clean.\n")
+				b.WriteString("3. Anime Eye Recipe: (a) Soft upper-lid sclera shadow, (b) vertical-oval iris (forge_paint_draw_ellipse), (c) darker upper iris half + dark pupil, (d) crisp white catchlight + small secondary sparkle, (e) thick curved upper eyelash arch (ink, thicker at outer corner) and subtle/broken lower lash.\n")
+				b.WriteString("4. Painterly Volume & Hair: Block main hair silhouette first, paint directional 'flat' brush strokes for hair flow and value variation, soften 'soft_shadow' with forge_paint_blur_layer(8-12), add crisp curved 'cel_shadow' under bangs & chin, and curved 'highlight' ribbons.\n")
+				b.WriteString("5. Mandatory QA: Call forge_paint_snapshot after 'sketch', after 'base_color' (with zoomed face crop), and after 'lineart'. Hide 'sketch' (visible: false) before final snapshot and export.\n")
 			}
 		}
 		skillMode := "ui"

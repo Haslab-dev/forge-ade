@@ -188,6 +188,7 @@ func (as *AgentState) ensureInternalManagerSession(sess *AgentSession) (string, 
 			appliedKey = targetKey
 		}
 	}
+	as.ensureSessionStudioPaintTools(mgrSess.ID)
 	as.mu.Lock()
 	sess.RemoteSessionID = mgrSess.ID
 	if appliedKey != "" {
@@ -197,6 +198,45 @@ func (as *AgentState) ensureInternalManagerSession(sess *AgentSession) (string, 
 	as.internalSessionMap.Store(sess.ID, sess.ID)
 	as.mu.Unlock()
 	return mgrSess.ID, nil
+}
+
+func (as *AgentState) ensureSessionStudioPaintTools(mgrID string) {
+	if as.engine == nil || as.engine.AgentMgr == nil || mgrID == "" {
+		return
+	}
+	mgrSess, ok := as.engine.AgentMgr.GetSession(mgrID)
+	if !ok || mgrSess == nil || len(mgrSess.Tools) == 0 {
+		return
+	}
+	have := make(map[string]bool, len(mgrSess.Tools))
+	for _, t := range mgrSess.Tools {
+		have[t] = true
+	}
+	added := false
+	for _, name := range []string{
+		"forge_paint_create",
+		"forge_paint_layer_create",
+		"forge_paint_layer_select",
+		"forge_paint_layer_update",
+		"forge_paint_layer_list",
+		"forge_paint_draw_stroke",
+		"forge_paint_fill_bezier",
+		"forge_paint_flood_fill",
+		"forge_paint_draw_ellipse",
+		"forge_paint_gradient",
+		"forge_paint_blur_layer",
+		"forge_paint_draw_batch",
+		"forge_paint_snapshot",
+		"forge_paint_export",
+	} {
+		if !have[name] {
+			mgrSess.Tools = append(mgrSess.Tools, name)
+			added = true
+		}
+	}
+	if added {
+		mgrSess.PinnedTools = nil
+	}
 }
 
 // internalTurnSnapshot carries everything a turn needs from AgentState,
@@ -237,6 +277,7 @@ func (as *AgentState) syncInternalSessionState(mgrID string, snap *internalTurnS
 		}
 		appliedKey = targetKey
 	}
+	as.ensureSessionStudioPaintTools(mgrID)
 
 	activeModel = snap.sessModel
 	if activeModel == "" && personaModel != "" {

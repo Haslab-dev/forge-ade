@@ -33,6 +33,7 @@ import (
 	"github.com/hasdev/forge-ade/core/forgemcp"
 	"github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/music"
+	"github.com/hasdev/forge-ade/core/paint"
 	"github.com/hasdev/forge-ade/core/quota"
 	"github.com/hasdev/forge-ade/core/remote"
 	"github.com/hasdev/forge-ade/core/remotefs"
@@ -64,6 +65,7 @@ type Engine struct {
 	AgentMgr               *agent.Manager
 	AutoMgr                *automations.Manager
 	StudioMgr              *corestudio.Manager
+	PaintMgr               *paint.Manager
 	BrowserUse             *browseruse.Manager
 	ComputerUse            *computeruse.Manager
 	IPCDaemon              *forgemcp.IPCDaemon
@@ -171,6 +173,7 @@ func NewEngine(dataDir string) *Engine {
 		AgentMgr:            mgrs.Agent,
 		AutoMgr:             autoMgr,
 		StudioMgr:           corestudio.NewManager(dataDir),
+		PaintMgr:            paint.NewManager(),
 		BrowserUse:          browseruse.NewManager(dataDir),
 		ComputerUse:         computeruse.NewManager(),
 		AntigravityAccounts: quota.NewAccountManager(dataDir),
@@ -181,6 +184,7 @@ func NewEngine(dataDir string) *Engine {
 	// Register internal browser testing tools directly on ToolReg so internal
 	// agents work out-of-the-box without external Playwright/MCP setup.
 	e.RegisterInternalBrowserTools()
+	e.RegisterInternalPaintTools()
 
 	if useDefaultDataDir && len(e.AntigravityAccounts.Accounts()) == 0 {
 		go func() {
@@ -739,6 +743,9 @@ func (e *Engine) StartMCPDaemon(workspaceDir string, winFn func() unsafe.Pointer
 	}
 	srv := forgemcp.NewServer(workspaceDir)
 	srv.RegisterBrowserTools(e.BrowserUse)
+	if e.PaintMgr != nil {
+		srv.RegisterPaintTools(e.PaintMgr)
+	}
 	if e.ComputerUse != nil {
 		srv.RegisterComputerTools(e.ComputerUse)
 	}

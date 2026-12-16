@@ -44,6 +44,7 @@ import (
 	"github.com/hasdev/forge-ade/core/forgemcp"
 	internalgit "github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/lsp"
+	"github.com/hasdev/forge-ade/core/paint"
 	"github.com/hasdev/forge-ade/core/quota"
 	"github.com/hasdev/forge-ade/core/remotefs"
 	"github.com/hasdev/forge-ade/core/snapshots"
@@ -218,6 +219,16 @@ type AppUI struct {
 	StudioSampler                  string
 	StudioSteps                    int
 	StudioCFGScale                 float32
+
+	// Studio Paint state
+	paintCachedVersion uint64
+	paintCachedImg     ui.ImageSource
+	paintCachedBg      bool
+	paintBrush         paint.BrushType
+	paintSize          float64
+	paintColorHex      string
+	paintSymmetry      bool
+	paintTransparentBg bool
 	StudioSeed                     int64
 	StudioAspectRatio              string
 	StudioGeneratedImagePath       string

@@ -4,7 +4,7 @@ import (
 	"time"
 )
 
-// ArtifactType represents one of the 5 Studio Mode creative domains.
+// ArtifactType represents one of the Studio Mode creative domains.
 type ArtifactType string
 
 const (
@@ -13,6 +13,7 @@ const (
 	ArtifactTypeSlides ArtifactType = "slides"
 	ArtifactTypeMotion ArtifactType = "motion"
 	ArtifactTypeCodeJS ArtifactType = "code_js"
+	ArtifactTypePaint  ArtifactType = "paint"
 )
 
 // SlideItem represents a single presentation slide in a 16:9 deck.

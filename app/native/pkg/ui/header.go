@@ -286,19 +286,23 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 				a.renderAgentHeaderTabStrip(c, tc)
 			}
 
-			// Studio Surface Dropdown in ModeStudio: Canvas / Image / Video
+			// Studio Surface Dropdown in ModeStudio: Canvas / Paint / Image / Video
 			if a.Mode == ModeStudio {
 				var project *corestudio.StudioProject
 				if a.Studio != nil {
 					project = a.Studio.ActiveProject()
 				}
-				canvasActive := project == nil || (project.Type != corestudio.ArtifactTypeImage && project.Type != corestudio.ArtifactTypeVideo)
+				paintActive := project != nil && project.Type == corestudio.ArtifactTypePaint
 				imageActive := project != nil && project.Type == corestudio.ArtifactTypeImage
 				videoActive := project != nil && project.Type == corestudio.ArtifactTypeVideo
+				canvasActive := project == nil || (!paintActive && !imageActive && !videoActive)
 
 				surfLabel := "Canvas"
 				surfIcon := icons.TablerPresentation
-				if imageActive {
+				if paintActive {
+					surfLabel = "Paint"
+					surfIcon = icons.TablerBrush
+				} else if imageActive {
 					surfLabel = "Image"
 					surfIcon = icons.TablerPhoto
 				} else if videoActive {
@@ -320,6 +324,9 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 				surfDrop.Menu(func(m *ui.Menu) {
 					if m.Item(menuChecked(canvasActive, "Canvas")).Chosen() {
 						a.studioEnsureCanvasProject()
+					}
+					if m.Item(menuChecked(paintActive, "Paint")).Chosen() {
+						a.studioEnsureProjectForType(corestudio.ArtifactTypePaint)
 					}
 					if m.Item(menuChecked(imageActive, "Image")).Chosen() {
 						a.studioEnsureProjectForType(corestudio.ArtifactTypeImage)

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -830,9 +831,10 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 												if a.Workspace != nil {
 													curWs = a.Workspace.RootDir
 												}
-												pin := group.FolderPath != "" && !sameWorkspacePath(curWs, group.FolderPath)
-												if group.FolderPath != "" {
-													a.switchExplorerWorkspace(group.FolderPath, pin)
+												targetPath := resolveExplorerGroupPath(group.ProjectName, group.FolderPath)
+												pin := targetPath != "" && !sameWorkspacePath(curWs, targetPath)
+												if targetPath != "" {
+													a.switchExplorerWorkspace(targetPath, pin)
 												}
 												a.ShowRightDrawer = true
 												a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
@@ -937,15 +939,16 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 											if a.Workspace != nil {
 												curWs = a.Workspace.RootDir
 											}
-											pin := group.FolderPath != "" && !sameWorkspacePath(curWs, group.FolderPath)
-											if group.FolderPath != "" {
-												a.switchExplorerWorkspace(group.FolderPath, pin)
+											targetPath := resolveExplorerGroupPath(group.ProjectName, group.FolderPath)
+											pin := targetPath != "" && !sameWorkspacePath(curWs, targetPath)
+											if targetPath != "" {
+												a.switchExplorerWorkspace(targetPath, pin)
 											}
 											a.ShowRightDrawer = true
 											a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
 										}
 										if m.Item("Open in Finder").Chosen() {
-											mygo.Shell.ShowItemInFolder(group.FolderPath)
+											mygo.Shell.ShowItemInFolder(resolveExplorerGroupPath(group.ProjectName, group.FolderPath))
 										}
 										m.Separator()
 										if m.Item("Remove workspace").Danger().Chosen() {
@@ -2735,4 +2738,16 @@ func renderMiniSessionAgentIcon(c *ui.Context, tc theme.ThemeColors, agentType, 
 			ui.Box(c).Absolute().Top(-2).Right(-2).Size(6, 6).Radius(3).Background(tc.Success)
 		}
 	})
+}
+
+func resolveExplorerGroupPath(projectName, folderPath string) string {
+	if folderPath == "" {
+		return ""
+	}
+	if studioDir := studioForgeRoot(); studioDir != "" && (strings.EqualFold(projectName, "Studio") || sameWorkspacePath(folderPath, studioDir)) {
+		artDir := filepath.Join(studioDir, "artifacts")
+		_ = os.MkdirAll(artDir, 0755)
+		return artDir
+	}
+	return folderPath
 }
