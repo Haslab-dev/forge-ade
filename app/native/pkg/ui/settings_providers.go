@@ -262,31 +262,16 @@ func (a *AppUI) renderSettingsTabModels(c *ui.Context, tc theme.ThemeColors, sm 
 		})
 	})
 
-	// Local Tool Router Status Card (Pandu-Micro / local_only)
+	// Deterministic Full Toolset Status Card
 	settingsCard(c, tc, func() {
-		mode := "local_only"
-		modelVer := "pandu-micro"
-		if a.Engine != nil && a.Engine.AgentMgr != nil {
-			if adapter := a.Engine.AgentMgr.GetDecisionAdapter(); adapter != nil {
-				st := adapter.GetStatus()
-				if st.Mode != "" {
-					mode = string(st.Mode)
-				}
-				if st.ModelVersion != "" {
-					modelVer = st.ModelVersion
-				}
-			}
-		}
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, icons.TablerSparkles).Width(14).Height(14).TextColor(tc.Accent)
-				ui.Text(c, "Tool Router (Pandu-Micro)").FontSize(12).FontWeight(600)
+				ui.Text(c, "Deterministic Full Toolset").FontSize(12).FontWeight(600)
 				ui.Box(c).Grow(1)
-				Badge(c, tc, "LOCAL ONLY", tc.Success)
+				Badge(c, tc, "ACTIVE", tc.Success)
 			})
-			ui.Text(c, "Routing runs 100% locally via Pandu-Micro (local_only) with cache-stable full PinnedTools across fast and reasoning tiers. Jev Cloud is disabled.").
-				FontSize(11).TextColor(tc.TextMuted)
-			ui.Text(c, fmt.Sprintf("Mode: %s  •  Engine: %s  •  Jev Cloud: disabled", mode, modelVer)).
+			ui.Text(c, "Tools are offered deterministically with KV-cache prefix stability across fast and reasoning tiers.").
 				FontSize(11).TextColor(tc.TextMuted)
 		})
 	})

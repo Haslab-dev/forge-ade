@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Haslab-dev/RakitKode/decisions"
 	"github.com/Haslab-dev/RakitKode/llm"
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
@@ -590,17 +589,9 @@ func (sm *SettingsManager) SetJevConfig(apiKey string, enabled bool) {
 	sm.ApplyJevConfig()
 }
 
-// ApplyJevConfig enforces 100% local Pandu-Micro routing (ModeLocalOnly) on
-// the engine agent manager and keeps Jev Cloud disabled.
-func (sm *SettingsManager) ApplyJevConfig() {
-	if sm.engine == nil || sm.engine.AgentMgr == nil {
-		return
-	}
-	sm.engine.AgentMgr.SetJevRouter(nil)
-	if adapter := sm.engine.AgentMgr.GetDecisionAdapter(); adapter != nil {
-		_ = adapter.Configure(decisions.DefaultDecisionConfig())
-	}
-}
+// ApplyJevConfig is a no-op retained for compatibility after RakitKode v0.10.0
+// removed Jev / Pandu-Micro routing in favor of deterministic full toolsets.
+func (sm *SettingsManager) ApplyJevConfig() {}
 
 // SetSearchConfig persists the web search provider configuration and
 // applies it to the engine environment.
