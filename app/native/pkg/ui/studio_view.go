@@ -144,6 +144,28 @@ func (a *AppUI) renderStudioHeader(c *ui.Context, tc theme.ThemeColors, project 
 			})
 		})
 
+		// Clear Space (reset Studio session + blank canvas/paint)
+		clearBtn := ui.Row(c.Key("studio-clear-space-btn")).Height(26).Radius(6).
+			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		if chromeIcons {
+			clearBtn.Padding(0, 7).Tooltip("Clear Space (new blank canvas/paint & reset session)")
+		} else {
+			clearBtn.Padding(0, 8).Gap(5).Tooltip("Reset Studio session and start a new blank canvas/paint")
+		}
+		clearBtn.Children(func() {
+			ui.Icon(c, icons.TablerEraser).Width(12).Height(12).TextColor(tc.IconMuted)
+			if !chromeIcons {
+				ui.Text(c, "Clear Space").FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
+			}
+		})
+		if clearBtn.Hovered() {
+			clearBtn.Background(tc.ToolbarControlHover)
+		}
+		if clearBtn.Clicked() {
+			a.clearStudioSpace(c)
+		}
+
 		// API Settings Shortcut Button (icon-only once the window is narrow)
 		settingsBtn := ui.Row(c.Key("studio-api-settings-btn")).Height(26).Radius(6).
 			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
@@ -230,6 +252,67 @@ func (a *AppUI) studioEnsureProjectForType(artType corestudio.ArtifactType) {
 		a.Studio.CreateProject("Image Node Workflow", "Visual Node Graph Workflow", artType)
 	case corestudio.ArtifactTypeVideo:
 		a.Studio.CreateProject("Video Node Workflow", "Video Latent Node Pipeline", artType)
+	}
+}
+
+// clearStudioSpace resets the active Studio session and creates a fresh blank
+// canvas/paint project of the current domain type.
+func (a *AppUI) clearStudioSpace(c *ui.Context) {
+	if a.Agent != nil {
+		a.Agent.CancelStreaming()
+		a.Agent.SelectSession("")
+		a.Agent.InputText = ""
+	}
+	a.StudioActiveSessionID = ""
+	a.StudioPromptInput = ""
+	a.StudioPreviewPath = ""
+	a.StudioSelectedSlideIdx = 0
+	a.StudioTimelineTime = 0
+	a.StudioTimelinePlaying = false
+	a.StudioGeneratedImagePath = ""
+	a.StudioViewMode = "canvas"
+	a.closeStudioWebView()
+
+	if canvas := a.activePaintCanvas(); canvas != nil {
+		_ = canvas.ClearLayer("")
+		a.paintCachedVersion = 0
+		a.paintCachedImg = nil
+	}
+
+	if a.Studio != nil {
+		artType := corestudio.ArtifactTypeSlides
+		if p := a.Studio.ActiveProject(); p != nil && p.Type != "" {
+			artType = p.Type
+		}
+		title := "Blank Studio"
+		switch artType {
+		case corestudio.ArtifactTypePaint:
+			title = "Blank Paint Canvas"
+		case corestudio.ArtifactTypeSlides:
+			title = "Blank Presentation"
+		case corestudio.ArtifactTypeMotion:
+			title = "Blank Motion"
+		case corestudio.ArtifactTypeCodeJS:
+			title = "Blank 3D Scene"
+		case corestudio.ArtifactTypeImage:
+			title = "Blank Image Workflow"
+		case corestudio.ArtifactTypeVideo:
+			title = "Blank Video Workflow"
+		}
+		if proj := a.Studio.CreateProject(title, "Clean blank studio space", artType); proj != nil {
+			a.Studio.SelectProject(proj.ID)
+		}
+	}
+
+	if c != nil {
+		c.AddToast(ui.Toast{
+			Title:       "Studio Space Cleared",
+			Description: "Started a fresh blank canvas and reset the Studio session.",
+			Type:        "info",
+		})
+	}
+	if a.Window != nil {
+		a.Window.Invalidate()
 	}
 }
 
@@ -875,6 +958,22 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 				a.closeStudioWebView()
 				a.closeStudioNodeWebView()
 				a.studioWebviewSynced = false
+			}
+
+			// Cancel / Clear Viewer button
+			clearViewerBtn := IconButton(c, tc, icons.TablerX, 13)
+			if isPreview {
+				clearViewerBtn.Tooltip("Close external preview")
+			} else {
+				clearViewerBtn.Tooltip("Clear viewer & reset canvas")
+			}
+			if clearViewerBtn.Clicked() {
+				if isPreview {
+					a.StudioPreviewPath = ""
+					a.closeStudioWebView()
+				} else {
+					a.clearStudioSpace(c)
+				}
 			}
 
 			// Quiet overflow menu for secondary canvas actions

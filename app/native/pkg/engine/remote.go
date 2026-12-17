@@ -1427,9 +1427,36 @@ func (e *Engine) ConnectRemoteEnvironment(ctx context.Context, id string) (remot
 	}
 
 	store.SetStatus(id, "online", targetURL, localPort, "")
+	store.SetAutoReconnect(id, true)
 	e.SetActiveRemoteEnvID(id)
+	go func(envID, u string) {
+		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if chats, err := remote.FetchRemoteChatSummaries(cctx, u); err == nil && len(chats) > 0 {
+			store.CacheChats(envID, chats)
+		}
+	}(id, targetURL)
 	out, _ := store.Get(id)
 	return out, nil
+}
+
+// ToggleRemoteAutoReconnect toggles auto-reconnect on wake/disconnect for envID.
+func (e *Engine) ToggleRemoteAutoReconnect(id string, enabled bool) {
+	if e == nil {
+		return
+	}
+	e.ensureRemoteEnvStore().SetAutoReconnect(id, enabled)
+}
+
+// StartRemoteAutoReconnect starts the background wake/reconnect monitor for saved VPS environments.
+func (e *Engine) StartRemoteAutoReconnect(ctx context.Context) {
+	if e == nil {
+		return
+	}
+	store := e.ensureRemoteEnvStore()
+	remote.StartReconnectLoop(ctx, store, func(rctx context.Context, env remote.RemoteEnvironment) {
+		_, _ = e.ConnectRemoteEnvironment(rctx, env.ID)
+	})
 }
 
 // DisconnectRemoteEnvironment closes an environment's SSH tunnel and marks it offline.

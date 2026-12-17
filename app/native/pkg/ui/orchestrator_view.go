@@ -279,6 +279,7 @@ func (a *AppUI) restoreAllSwarmPanes(parentSessionID string) {
 	if a.OrchestratorManualPinned == nil {
 		a.OrchestratorManualPinned = make(map[string]bool)
 	}
+	a.OrchestratorSlideOffset = 0
 	for _, e := range a.listBotSwarmEntries(parentSessionID) {
 		if a.OrchestratorDismissedIDs != nil {
 			delete(a.OrchestratorDismissedIDs, e.ID)
@@ -289,9 +290,10 @@ func (a *AppUI) restoreAllSwarmPanes(parentSessionID string) {
 }
 
 type orchBSPData struct {
-	ParentID  string
-	Workers   map[string]*agent.AgentSession
-	Subagents map[string]subagentSnapshot
+	ParentID   string
+	OrderedIDs []string
+	Workers    map[string]*agent.AgentSession
+	Subagents  map[string]subagentSnapshot
 }
 
 func (a *AppUI) ensureOrchestratorBSP() *BSPTree {
@@ -421,8 +423,32 @@ func (a *AppUI) prepareBotOrchestratorBSP(c *ui.Context) *orchBSPData {
 		ids = append(ids, id)
 	}
 
+	data.OrderedIDs = append([]string(nil), ids...)
+	const maxSlidePanes = 4
+	if a.OrchestratorSlideOffset < 0 {
+		a.OrchestratorSlideOffset = 0
+	}
+	if a.OrchestratorSlideOffset >= len(ids) {
+		a.OrchestratorSlideOffset = 0
+	}
+	pageIDs := ids
+	if len(ids) > maxSlidePanes {
+		end := a.OrchestratorSlideOffset + maxSlidePanes
+		if end > len(ids) {
+			end = len(ids)
+		}
+		pageIDs = ids[a.OrchestratorSlideOffset:end]
+	}
+
 	for _, mounted := range bsp.AllSessionIDs() {
-		if !liveSet[mounted] {
+		keep := false
+		for _, pid := range pageIDs {
+			if mounted == pid {
+				keep = true
+				break
+			}
+		}
+		if !keep || !liveSet[mounted] {
 			bsp.RemoveWorker(mounted)
 		}
 	}
@@ -434,7 +460,7 @@ func (a *AppUI) prepareBotOrchestratorBSP(c *ui.Context) *orchBSPData {
 	if winH <= 0 {
 		winH = 800
 	}
-	bsp.SyncWorkers(ids, hints, winW*0.5, winH-80)
+	bsp.SyncWorkers(pageIDs, hints, winW*0.5, winH-80)
 	if bsp.Root == nil {
 		return nil
 	}
@@ -449,7 +475,51 @@ func (a *AppUI) renderBotOrchestratorBSPGrid(c *ui.Context, tc theme.ThemeColors
 		return
 	}
 	ui.Column(c.Key("orch-bsp-grid")).Grow(1).MinWidth(0).MinHeight(0).FillHeight().Clip().Padding(8).Gap(8).
-		Background(tc.Canvas).BorderWidth(0, 0, 0, 1).BorderColor(tc.Border).Children(func() {
+		Background(tc.Canvas).BorderWidth(0, 0, 0, 1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+		if len(data.OrderedIDs) > 4 && a.OrchestratorMaximizedID == "" {
+			total := len(data.OrderedIDs)
+			start := a.OrchestratorSlideOffset + 1
+			end := a.OrchestratorSlideOffset + 4
+			if end > total {
+				end = total
+			}
+			ui.Row(c.Key("orch-slide-bar")).Height(28).Padding(0, 10).Gap(6).Radius(8).
+				AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.IconMuted)
+				ui.Text(c, fmt.Sprintf("Swarm · %d–%d of %d", start, end, total)).FontSize(11).FontWeight(600).TextColor(tc.Text).Grow(1)
+
+				prevBtn := ui.Row(c.Key("orch-slide-prev")).Height(20).Padding(0, 7).Radius(5).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+				if a.OrchestratorSlideOffset == 0 {
+					prevBtn.Opacity(0.45)
+				} else if prevBtn.Hovered() {
+					prevBtn.Background(tc.Text.Alpha(0.06))
+				}
+				prevBtn.Children(func() {
+					ui.Text(c, "‹ Prev").FontSize(10.5).TextColor(tc.Text)
+				})
+				if prevBtn.Clicked() && a.OrchestratorSlideOffset > 0 {
+					a.OrchestratorSlideOffset -= 4
+					if a.OrchestratorSlideOffset < 0 {
+						a.OrchestratorSlideOffset = 0
+					}
+				}
+
+				nextBtn := ui.Row(c.Key("orch-slide-next")).Height(20).Padding(0, 7).Radius(5).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+				if end >= total {
+					nextBtn.Opacity(0.45)
+				} else if nextBtn.Hovered() {
+					nextBtn.Background(tc.Text.Alpha(0.06))
+				}
+				nextBtn.Children(func() {
+					ui.Text(c, "Next ›").FontSize(10.5).TextColor(tc.Text)
+				})
+				if nextBtn.Clicked() && end < total {
+					a.OrchestratorSlideOffset += 4
+				}
+			})
+		}
 		if a.OrchestratorMaximizedID != "" {
 			if w, ok := data.Workers[a.OrchestratorMaximizedID]; ok && w != nil {
 				a.renderOrchestratorSessionLeaf(c, tc, &BSPNode{TabSessionIDs: []string{w.ID}, ActiveTabID: w.ID}, data, w, "max")
@@ -673,16 +743,16 @@ func (a *AppUI) renderOrchestratorSessionLeaf(c *ui.Context, tc theme.ThemeColor
 	isRunning := w.Status == "running"
 	isHighlighted := a.OrchestratorHighlightedID == w.ID
 
-	borderCol := tc.Success.Alpha(0.45)
+	borderCol := tc.Border.Alpha(0.75)
 	borderW := float32(1)
 	if isHighlighted {
 		borderCol = tc.Accent
-		borderW = 2.5
+		borderW = 1.5
 	} else if needsApproval {
 		borderCol = tc.Warning
-		borderW = 2
+		borderW = 1.5
 	} else if isRunning {
-		borderCol = tc.Accent.Alpha(0.65)
+		borderCol = tc.Accent.Alpha(0.6)
 		borderW = 1.5
 	}
 
@@ -690,36 +760,40 @@ func (a *AppUI) renderOrchestratorSessionLeaf(c *ui.Context, tc theme.ThemeColor
 		Background(tc.Surface).BorderWidth(borderW).BorderColor(borderCol).Children(func() {
 		a.renderOrchestratorLeafTabs(c, tc, leaf, data, w.ID)
 
-		// Worker HUD Header
-		ui.Row(c).Height(36).Padding(0, 10).Gap(5).AlignItems(ui.Center).
-			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+		// Worker HUD Header (clean single-line, no squished/wrapping badges)
+		ui.Row(c).Height(32).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
 			if w.BotID != "" && a.Bots != nil {
 				if bot := a.Bots.Get(w.BotID); bot != nil {
-					a.renderBotAvatar(c, tc, bot, 18, 5)
+					a.renderBotAvatar(c, tc, bot, 16, 4)
 				}
 			} else {
-				ui.Icon(c, icons.TablerCpu).Width(13).Height(13).TextColor(tc.Accent).Shrink(0)
+				ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 			}
 
 			ui.Text(c, w.Title).FontSize(11.5).FontWeight(600).TextColor(tc.Text).
 				Tooltip(w.Title).Grow(1).MinWidth(0).SingleLine()
 
 			if mLbl := shortModelLabel(w.Model); mLbl != "" {
-				Badge(c, tc, mLbl, tc.TextMuted)
-			}
-			if w.WorktreeBranch != "" {
-				Badge(c, tc, w.WorktreeBranch, tc.Accent)
+				ui.Text(c, clampRunes(mLbl, 14)).FontSize(10).TextColor(tc.TextMuted).SingleLine().Shrink(0)
 			}
 
+			dotCol := tc.Success
+			stLbl := "DONE"
 			if needsApproval {
-				Badge(c, tc, "APPROVAL", tc.Warning)
+				dotCol = tc.Warning
+				stLbl = "ASK"
 			} else if isRunning {
-				Badge(c, tc, "RUN", tc.Accent)
+				dotCol = tc.Accent
+				stLbl = "RUN"
 			} else if w.Status == "error" {
-				Badge(c, tc, "ERR", tc.Error)
-			} else {
-				Badge(c, tc, "DONE", tc.Success)
+				dotCol = tc.Error
+				stLbl = "ERR"
 			}
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(dotCol)
+				ui.Text(c, stLbl).FontSize(9.5).FontWeight(600).TextColor(dotCol).SingleLine()
+			})
 
 			if isRunning {
 				stopBtn := ui.Row(c.Key("orch-stop-"+w.ID)).Height(22).Radius(5).Padding(0, 7).Gap(4).
@@ -859,16 +933,16 @@ func (a *AppUI) renderOrchestratorSubagentLeaf(c *ui.Context, tc theme.ThemeColo
 
 	isHighlighted := a.OrchestratorHighlightedID == sub.id
 
-	borderCol := tc.Success.Alpha(0.45)
+	borderCol := tc.Border.Alpha(0.75)
 	borderW := float32(1)
 	if isHighlighted {
 		borderCol = tc.Accent
-		borderW = 2.5
+		borderW = 1.5
 	} else if needsApproval {
 		borderCol = tc.Warning
-		borderW = 2
+		borderW = 1.5
 	} else if isRunning {
-		borderCol = tc.Accent.Alpha(0.65)
+		borderCol = tc.Accent.Alpha(0.6)
 		borderW = 1.5
 	}
 
@@ -878,22 +952,28 @@ func (a *AppUI) renderOrchestratorSubagentLeaf(c *ui.Context, tc theme.ThemeColo
 		Background(tc.Surface).BorderWidth(borderW).BorderColor(borderCol).Children(func() {
 		a.renderOrchestratorLeafTabs(c, tc, leaf, data, sub.id)
 
-		// Subagent HUD Header
-		ui.Row(c).Height(36).Padding(0, 10).Gap(5).AlignItems(ui.Center).
-			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-			ui.Icon(c, icons.TablerCpu).Width(13).Height(13).TextColor(tc.Accent).Shrink(0)
+		// Subagent HUD Header (clean single-line)
+		ui.Row(c).Height(32).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tc.Text).
 				Tooltip(title).Grow(1).MinWidth(0).SingleLine()
 			if mLbl := shortModelLabel(sub.model); mLbl != "" {
-				Badge(c, tc, mLbl, tc.TextMuted)
+				ui.Text(c, clampRunes(mLbl, 14)).FontSize(10).TextColor(tc.TextMuted).SingleLine().Shrink(0)
 			}
+			dotCol := tc.Success
+			stLbl := "DONE"
 			if needsApproval {
-				Badge(c, tc, "APPROVAL", tc.Warning)
+				dotCol = tc.Warning
+				stLbl = "ASK"
 			} else if isRunning {
-				Badge(c, tc, "RUN", tc.Accent)
-			} else {
-				Badge(c, tc, "DONE", tc.Success)
+				dotCol = tc.Accent
+				stLbl = "RUN"
 			}
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(dotCol)
+				ui.Text(c, stLbl).FontSize(9.5).FontWeight(600).TextColor(dotCol).SingleLine()
+			})
 
 			if isRunning {
 				stopBtn := ui.Row(c.Key("orch-sstop-"+sub.id)).Height(22).Radius(5).Padding(0, 7).Gap(4).

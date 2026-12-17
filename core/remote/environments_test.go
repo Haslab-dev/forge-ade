@@ -26,8 +26,12 @@ func TestEnvironmentStoreCRUD(t *testing.T) {
 	}
 
 	store.SetStatus(env.ID, "online", "http://127.0.0.1:51234", 51234, "")
+	store.SetAutoReconnect(env.ID, true)
+	store.CacheChats(env.ID, []CachedChatSummary{
+		{ID: "c1", Title: "Deploy API", Model: "claude-sonnet", Snippet: "/srv/api"},
+	})
 	got, ok := store.Get(env.ID)
-	if !ok || got.Status != "online" || got.LocalPort != 51234 {
+	if !ok || got.Status != "online" || got.LocalPort != 51234 || !got.AutoReconnect || len(got.CachedChats) != 1 {
 		t.Fatalf("unexpected stored env: %+v (ok=%v)", got, ok)
 	}
 

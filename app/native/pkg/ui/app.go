@@ -310,6 +310,8 @@ type AppUI struct {
 	SecretDraftVarName          string
 	SecretDraftValue            string
 	BrowserAnnotateBusy         bool
+	BrowserRulerActive          bool
+	OrchestratorSlideOffset     int
 	RemoteModalTab              string
 	RemoteVPSNewName            string
 	RemoteVPSNewHost            string

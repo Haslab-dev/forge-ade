@@ -264,17 +264,25 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 			}
 
 			if a.Agent != nil && a.Agent.ActiveSession() != nil && a.Agent.ActiveSession().BotID != "" && a.Bots != nil {
+				compactBotHdr := a.prepareBotOrchestratorBSP(c) != nil
 				if activeBot := a.Bots.Get(a.Agent.ActiveSession().BotID); activeBot != nil {
-					newBotSess := ui.Row(c.Key("hdr-bot-new-session")).Height(24).Radius(999).Padding(0, 9).Gap(4).
-						AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
-						Background(tc.Accent.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.35))
+					newBotSess := ui.Row(c.Key("hdr-bot-new-session")).Height(26).Radius(7).Gap(4).
+						AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
+						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+					if compactBotHdr {
+						newBotSess.Width(26)
+					} else {
+						newBotSess.Padding(0, 9)
+					}
 					newBotSess.Tooltip("New " + activeBot.Name + " session (with handoff summary)")
 					newBotSess.Children(func() {
-						ui.Icon(c, icons.TablerGitFork).Width(11).Height(11).TextColor(tc.Accent)
-						ui.Text(c, "New Session").FontSize(11).FontWeight(600).TextColor(tc.Accent).SingleLine()
+						ui.Icon(c, icons.TablerGitFork).Width(12).Height(12).TextColor(tc.Text)
+						if !compactBotHdr {
+							ui.Text(c, "New Session").FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine()
+						}
 					})
 					if newBotSess.Hovered() {
-						newBotSess.Background(tc.Accent.Alpha(0.22))
+						newBotSess.Background(tc.Text.Alpha(0.06))
 					}
 					if newBotSess.Clicked() {
 						a.newBotSessionWithHandoff(c, activeBot)
@@ -288,19 +296,21 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 						}
 					}
 					lbl := fmt.Sprintf("Swarms (%d)", len(entries))
-					if dismissedCnt > 0 && dismissedCnt == len(entries) {
+					if compactBotHdr {
+						lbl = fmt.Sprintf("%d", len(entries))
+					} else if dismissedCnt > 0 && dismissedCnt == len(entries) {
 						lbl = fmt.Sprintf("Show Swarms (%d)", len(entries))
 					}
-					swarmBtn := ui.Row(c.Key("hdr-bot-swarms")).Height(24).Radius(999).Padding(0, 9).Gap(4).
+					swarmBtn := ui.Row(c.Key("hdr-bot-swarms")).Height(26).Radius(7).Padding(0, 8).Gap(5).
 						AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
-						Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder)
-					swarmBtn.Tooltip("View & restore swarm worker panes")
+						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+					swarmBtn.Tooltip(fmt.Sprintf("Swarm workers (%d) — click to browse or restore", len(entries)))
 					swarmBtn.Children(func() {
-						ui.Icon(c, icons.TablerCpu).Width(11).Height(11).TextColor(tc.Accent)
-						ui.Text(c, lbl).FontSize(11).FontWeight(600).TextColor(tc.Text).SingleLine()
+						ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.IconMuted)
+						ui.Text(c, lbl).FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine()
 					})
 					if swarmBtn.Hovered() {
-						swarmBtn.Background(tc.ToolbarControlHover)
+						swarmBtn.Background(tc.Text.Alpha(0.06))
 					}
 					swarmBtn.Menu(func(m *ui.Menu) {
 						openDoneCnt := 0
@@ -327,7 +337,11 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 							}
 						}
 						if dismissedCnt > 0 {
-							if m.Item(fmt.Sprintf("Show All Swarms (%d)", len(entries))).Chosen() {
+							showLbl := fmt.Sprintf("Show Latest 4 Swarms (of %d)", len(entries))
+							if len(entries) <= 4 {
+								showLbl = fmt.Sprintf("Show All Swarms (%d)", len(entries))
+							}
+							if m.Item(showLbl).Chosen() {
 								a.restoreAllSwarmPanes(a.Agent.ActiveSession().ID)
 							}
 						}

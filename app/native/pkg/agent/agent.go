@@ -658,29 +658,35 @@ type AgentSession struct {
 	// git-ignored .env file without entering chat context.
 	PendingSecrets []*SecretRequest `json:"-"`
 
+	// CoordinatorMode enforces strict read-only lead behavior on this thread:
+	// mutating file tools and shell commands are hard-blocked so edits must be
+	// delegated to child worker threads.
+	CoordinatorMode bool `json:"coordinatorMode,omitempty"`
+
 	lazyUnloaded bool // header-only disk load; Messages hydrate on first select
 }
 
 // AgentState tracks sessions, conversation history, streaming responses, and prompt composer.
 type AgentState struct {
-	mu              sync.Mutex
-	deletedIDs      map[string]bool
-	engine          *engine.Engine
-	Bots            *BotStore
-	workspacePath   string
-	Sessions        []*AgentSession
-	ActiveSessionID string
-	ActiveFilterTab string // "active", "pinned", "snoozed", "archived"
-	SearchQuery     string
-	InputText       string
-	ListState       ui.ListState
-	MdOpts          markdown.Options
-	ActiveModel     string
-	ActiveProvider  string
-	ActiveAgentID   string
-	ActiveAgentType string
-	ActivePersonaID string
-	ExecutionMode   ExecutionMode
+	mu                 sync.Mutex
+	deletedIDs         map[string]bool
+	engine             *engine.Engine
+	Bots               *BotStore
+	OnCoordinatorBlock func(sessionID, requestID string)
+	workspacePath      string
+	Sessions           []*AgentSession
+	ActiveSessionID    string
+	ActiveFilterTab    string // "active", "pinned", "snoozed", "archived"
+	SearchQuery        string
+	InputText          string
+	ListState          ui.ListState
+	MdOpts             markdown.Options
+	ActiveModel        string
+	ActiveProvider     string
+	ActiveAgentID      string
+	ActiveAgentType    string
+	ActivePersonaID    string
+	ExecutionMode      ExecutionMode
 	// SafetyWhitelistForWorkspace returns per-project command/path whitelist
 	// entries for Full-Access Safety Guardrails (CR-SEC-01).
 	SafetyWhitelistForWorkspace func(ws string) []string
@@ -1914,6 +1920,20 @@ func pendingApprovalFromRequest(s *AgentSession, r *PermissionRequest) *PendingA
 	}
 }
 
+// IsCoordinatorBlockedTool reports whether toolName mutates files or runs
+// shell commands and must be blocked in strict read-only Coordinator mode.
+func IsCoordinatorBlockedTool(toolName string) bool {
+	name := strings.ToLower(strings.TrimSpace(toolName))
+	switch name {
+	case "write_file", "edit_file", "delete_file", "patch_file", "create_file",
+		"apply_patch", "multi_edit", "replace_file_content", "write_to_file",
+		"run_command", "bash", "shell", "execute_command", "terminal_exec", "exec":
+		return true
+	}
+	return strings.Contains(name, "write_file") || strings.Contains(name, "edit_file") ||
+		strings.Contains(name, "run_command") || strings.Contains(name, "delete_file")
+}
+
 // HandleAsk applies an agent:ask permission request: it is appended to the
 // session's pending-approval queue (a second request must not hide the first
 // unanswered one), the streaming message points at the earliest unresolved
@@ -1922,10 +1942,21 @@ func (as *AgentState) HandleAsk(req *PermissionRequest) {
 	if req == nil {
 		return
 	}
+	var blockedInCoordinator bool
 	as.mu.Lock()
 	for _, s := range as.Sessions {
 		if s.ID != req.SessionID {
 			continue
+		}
+		if s.CoordinatorMode && IsCoordinatorBlockedTool(req.ToolName) {
+			blockedInCoordinator = true
+			msg := as.ensureStreamingMessage(s)
+			note := fmt.Sprintf("\n> **Coordinator (read-only)** blocked `%s` — delegate edits or shell commands to a worker thread.\n", req.ToolName)
+			msg.Text += note
+			if s.ID == as.ActiveSessionID {
+				as.Messages = s.Messages
+			}
+			break
 		}
 		s.Status = "awaiting-approval"
 		s.PendingApprovals = append(s.PendingApprovals, req)
@@ -1937,6 +1968,13 @@ func (as *AgentState) HandleAsk(req *PermissionRequest) {
 		break
 	}
 	as.mu.Unlock()
+	if blockedInCoordinator {
+		if as.IsInternalSession(req.SessionID) {
+			go func() { _ = as.RespondInternalApproval(req.SessionID, false, false) }()
+		} else if as.OnCoordinatorBlock != nil {
+			go as.OnCoordinatorBlock(req.SessionID, req.RequestID)
+		}
+	}
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}

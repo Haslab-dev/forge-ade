@@ -420,6 +420,63 @@ func (a *AppUI) refreshBrowserDiagnostics(wv *mygo.WebView, clear bool) {
 	}()
 }
 
+func (a *AppUI) toggleBrowserRuler(wv *mygo.WebView) {
+	if wv == nil || wv.IsDestroyed() {
+		return
+	}
+	a.BrowserRulerActive = !a.BrowserRulerActive
+	active := a.BrowserRulerActive
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if !active {
+			_, _ = wv.Page().EvalContext(ctx, `(() => {
+				const el = document.getElementById('__forgeade_ruler_overlay');
+				if (el) el.remove();
+				window.__forgeadeRulerSelection = null;
+			})()`)
+			return
+		}
+		_, _ = wv.Page().EvalContext(ctx, `(() => {
+			if (document.getElementById('__forgeade_ruler_overlay')) return;
+			const root = document.createElement('div');
+			root.id = '__forgeade_ruler_overlay';
+			root.style.cssText = 'position:fixed;inset:0;z-index:2147483647;cursor:crosshair;user-select:none;';
+			const hx = document.createElement('div');
+			hx.style.cssText = 'position:fixed;left:0;right:0;height:1px;background:rgba(59,158,255,0.75);pointer-events:none;';
+			const vy = document.createElement('div');
+			vy.style.cssText = 'position:fixed;top:0;bottom:0;width:1px;background:rgba(59,158,255,0.75);pointer-events:none;';
+			const box = document.createElement('div');
+			box.style.cssText = 'position:fixed;border:1.5px dashed #3b9eff;background:rgba(59,158,255,0.12);pointer-events:none;display:none;';
+			const badge = document.createElement('div');
+			badge.style.cssText = 'position:fixed;padding:3px 7px;border-radius:5px;background:#0f1011;color:#e5e5e6;border:1px solid #38393a;font:600 11px/1.3 ui-monospace,monospace;pointer-events:none;';
+			root.append(hx, vy, box, badge);
+			document.documentElement.appendChild(root);
+			let start = null;
+			const upd = (x, y) => {
+				hx.style.top = y + 'px';
+				vy.style.left = x + 'px';
+				if (start) {
+					const rx = Math.min(start.x, x), ry = Math.min(start.y, y);
+					const rw = Math.abs(x - start.x), rh = Math.abs(y - start.y);
+					box.style.display = 'block';
+					box.style.left = rx + 'px'; box.style.top = ry + 'px';
+					box.style.width = rw + 'px'; box.style.height = rh + 'px';
+					badge.textContent = rw + 'x' + rh + 'px @ (' + rx + ',' + ry + ')';
+					window.__forgeadeRulerSelection = { x: rx, y: ry, w: rw, h: rh };
+				} else {
+					badge.textContent = x + ', ' + y + 'px (drag to measure)';
+				}
+				badge.style.left = Math.min(x + 12, window.innerWidth - 180) + 'px';
+				badge.style.top = Math.min(y + 12, window.innerHeight - 32) + 'px';
+			};
+			root.addEventListener('mousemove', e => upd(Math.round(e.clientX), Math.round(e.clientY)));
+			root.addEventListener('mousedown', e => { start = { x: Math.round(e.clientX), y: Math.round(e.clientY) }; upd(start.x, start.y); });
+			root.addEventListener('mouseup', () => { start = null; });
+		})()`)
+	}()
+}
+
 func (a *AppUI) triggerBrowserAnnotate(wv *mygo.WebView) {
 	if a.BrowserAnnotateBusy || wv == nil || wv.IsDestroyed() {
 		return
@@ -429,6 +486,12 @@ func (a *AppUI) triggerBrowserAnnotate(wv *mygo.WebView) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		rulerNote := ""
+		if raw, evalErr := wv.Page().EvalContext(ctx, `return window.__forgeadeRulerSelection ? JSON.stringify(window.__forgeadeRulerSelection) : ''`); evalErr == nil && raw != nil {
+			if s := strings.TrimSpace(fmt.Sprintf("%v", raw)); s != "" && s != "<nil>" {
+				rulerNote = "\nRuler measurement: " + s
+			}
+		}
 		png, err := (&mygoNativePage{wv: wv}).ScreenshotPNG(ctx)
 		a.runOnUI(func() {
 			a.BrowserAnnotateBusy = false
@@ -441,7 +504,7 @@ func (a *AppUI) triggerBrowserAnnotate(wv *mygo.WebView) {
 				if path, saveErr := a.Agent.SavePastedImage(png); saveErr == nil {
 					a.Agent.AttachFile(path)
 				}
-				a.Agent.AddContextSnippet("Browser Page", fmt.Sprintf("URL: %s\n(Annotated screenshot attached)", pageURL))
+				a.Agent.AddContextSnippet("Browser Page", fmt.Sprintf("URL: %s%s\n(Annotated screenshot attached)", pageURL, rulerNote))
 				a.setComposerExpanded(true)
 			}
 			a.queueToast(ui.Toast{Title: "Page Annotated", Description: "Screenshot & URL attached to agent composer.", Type: "success"})
@@ -685,6 +748,12 @@ func (a *AppUI) renderBrowserAutomationView(c *ui.Context, tc theme.ThemeColors,
 		annPill.Tooltip("Capture page screenshot & attach annotation context to agent")
 		if annPill.Clicked() {
 			a.triggerBrowserAnnotate(wv)
+		}
+
+		rulerPill := a.browserMiniPill(c, tc, "br-ruler", icons.TablerSquare, "Ruler", a.BrowserRulerActive)
+		rulerPill.Tooltip("Toggle interactive pixel ruler & guide overlay")
+		if rulerPill.Clicked() {
+			a.toggleBrowserRuler(wv)
 		}
 
 		ui.Box(c).Grow(1)

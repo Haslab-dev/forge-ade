@@ -144,10 +144,13 @@ func (a *AppUI) renderStudioPaintViewer(c *ui.Context, tc theme.ThemeColors, pro
 			paintBtn("paint-alpha-bg", "Alpha BG", a.paintTransparentBg, icons.TablerPalette, func() {
 				a.paintTransparentBg = !a.paintTransparentBg
 			})
-			paintBtn("paint-clear", "Clear", false, icons.TablerEraser, func() {
+			paintBtn("paint-clear", "Clear Layer", false, icons.TablerEraser, func() {
 				if canvas != nil {
 					_ = canvas.ClearLayer("")
 				}
+			})
+			paintBtn("paint-reset-viewer", "Reset Viewer", false, icons.TablerX, func() {
+				a.clearStudioSpace(c)
 			})
 
 			ui.Box(c).Size(1, 16).Background(tc.Border)

@@ -3821,6 +3821,16 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				if m.Item("Save Secret to .env...").Chosen() {
 					a.OpenSecretPrompt("", "Store Secret in .env", "Saved directly to git-ignored .env; never sent to chat history.")
 				}
+				if sess := as.ActiveSession(); sess != nil {
+					coordLbl := "Enable Coordinator Mode (Read-Only)"
+					if sess.CoordinatorMode {
+						coordLbl = "Disable Coordinator Mode"
+					}
+					if m.Item(coordLbl).Chosen() {
+						sess.CoordinatorMode = !sess.CoordinatorMode
+						as.SaveSessionToDisk(sess)
+					}
+				}
 			})
 
 			// Permission Mode selector chip
@@ -3856,6 +3866,20 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			})
 			if modeBtn.Clicked() {
 				as.CycleExecutionMode()
+			}
+			if act := as.ActiveSession(); act != nil && act.CoordinatorMode {
+				coordPill := ui.Row(c.Key("composer-coord-badge")).Height(22).Padding(0, 7).Gap(4).Radius(6).
+					Background(tc.Warning.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Warning.Alpha(0.35)).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					Tooltip("Coordinator Mode: edits & shell commands are blocked; delegate to workers. Click to disable.")
+				coordPill.Children(func() {
+					ui.Icon(c, icons.TablerShieldCheck).Width(11).Height(11).TextColor(tc.Warning)
+					ui.Text(c, "Coordinator").FontSize(10.5).FontWeight(600).TextColor(tc.Warning)
+				})
+				if coordPill.Clicked() {
+					act.CoordinatorMode = false
+					as.SaveSessionToDisk(act)
+				}
 			}
 
 			// Bots are general-purpose chat agents: no sub-agent spawning and

@@ -28,20 +28,32 @@ const (
 	EnvKindURL       EnvironmentKind = "url"
 )
 
+// CachedChatSummary stores a lightweight offline-readable summary of a chat
+// session from a remote VPS so users can still browse history when offline.
+type CachedChatSummary struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Model     string    `json:"model,omitempty"`
+	Snippet   string    `json:"snippet,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+}
+
 // RemoteEnvironment describes a saved remote VPS / machine running forge-ade daemon.
 type RemoteEnvironment struct {
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	Kind         EnvironmentKind `json:"kind"`
-	Host         string          `json:"host,omitempty"`       // user@host for SSH
-	SSHPort      int             `json:"sshPort,omitempty"`    // default 22
-	RemotePort   int             `json:"remotePort,omitempty"` // default 42115
-	LocalPort    int             `json:"localPort,omitempty"`  // assigned tunnel port
-	URL          string          `json:"url,omitempty"`        // direct or Tailscale URL
-	PairingToken string          `json:"pairingToken,omitempty"`
-	Status       string          `json:"status,omitempty"` // "online", "connecting", "offline"
-	LastError    string          `json:"lastError,omitempty"`
-	LastSeenAt   time.Time       `json:"lastSeenAt,omitempty"`
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Kind          EnvironmentKind     `json:"kind"`
+	Host          string              `json:"host,omitempty"`       // user@host for SSH
+	SSHPort       int                 `json:"sshPort,omitempty"`    // default 22
+	RemotePort    int                 `json:"remotePort,omitempty"` // default 42115
+	LocalPort     int                 `json:"localPort,omitempty"`  // assigned tunnel port
+	URL           string              `json:"url,omitempty"`        // direct or Tailscale URL
+	PairingToken  string              `json:"pairingToken,omitempty"`
+	AutoReconnect bool                `json:"autoReconnect,omitempty"`
+	Status        string              `json:"status,omitempty"` // "online", "connecting", "offline"
+	LastError     string              `json:"lastError,omitempty"`
+	LastSeenAt    time.Time           `json:"lastSeenAt,omitempty"`
+	CachedChats   []CachedChatSummary `json:"cachedChats,omitempty"`
 }
 
 // EnvironmentStore persists remote VPS environments to JSON.
@@ -462,4 +474,118 @@ func StartCloudflaredTunnel(ctx context.Context, localAddr string) (string, *exe
 		}
 		return "", nil, ctx.Err()
 	}
+}
+
+// SetAutoReconnect toggles automatic wake/disconnect reconnection for an environment.
+func (s *EnvironmentStore) SetAutoReconnect(id string, enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.envs {
+		if s.envs[i].ID == id {
+			s.envs[i].AutoReconnect = enabled
+			_ = s.saveLocked()
+			return
+		}
+	}
+}
+
+// CacheChats persists up to 25 offline chat summaries for an environment.
+func (s *EnvironmentStore) CacheChats(id string, chats []CachedChatSummary) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(chats) > 25 {
+		chats = chats[:25]
+	}
+	for i := range s.envs {
+		if s.envs[i].ID == id {
+			cp := make([]CachedChatSummary, len(chats))
+			copy(cp, chats)
+			s.envs[i].CachedChats = cp
+			_ = s.saveLocked()
+			return
+		}
+	}
+}
+
+// FetchRemoteChatSummaries queries a reachable remote ForgeADE daemon for its
+// session list and converts them into CachedChatSummary records.
+func FetchRemoteChatSummaries(ctx context.Context, baseURL string) ([]CachedChatSummary, error) {
+	u := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if u == "" {
+		return nil, fmt.Errorf("empty URL")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"/api/remote/sessions", nil)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Sessions []AgentSessionSummary `json:"sessions"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+	out := make([]CachedChatSummary, 0, len(payload.Sessions))
+	for _, s := range payload.Sessions {
+		title := strings.TrimSpace(s.Title)
+		if title == "" {
+			title = "Untitled session"
+		}
+		var updated time.Time
+		if s.UpdatedAt > 0 {
+			updated = time.Unix(s.UpdatedAt, 0)
+		}
+		out = append(out, CachedChatSummary{
+			ID:        s.ID,
+			Title:     title,
+			Model:     s.Model,
+			Snippet:   s.Cwd,
+			UpdatedAt: updated,
+		})
+	}
+	return out, nil
+}
+
+// StartReconnectLoop monitors saved environments with AutoReconnect enabled and
+// immediately retries offline machines (including right after OS sleep/wake,
+// detected via wall-clock jumps > 10s).
+func StartReconnectLoop(ctx context.Context, store *EnvironmentStore, reconnect func(context.Context, RemoteEnvironment)) {
+	if store == nil || reconnect == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		lastTick := time.Now()
+		lastAttempt := make(map[string]time.Time)
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				wokeFromSleep := now.Sub(lastTick) > 10*time.Second
+				lastTick = now
+
+				for _, env := range store.List() {
+					if !env.AutoReconnect || env.Status == "online" || env.Status == "connecting" {
+						continue
+					}
+					if !wokeFromSleep && now.Sub(lastAttempt[env.ID]) < 20*time.Second {
+						continue
+					}
+					lastAttempt[env.ID] = now
+					go reconnect(ctx, env)
+				}
+			}
+		}
+	}()
 }

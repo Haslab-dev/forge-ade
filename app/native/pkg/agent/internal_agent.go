@@ -125,7 +125,7 @@ func (as *AgentState) EffectivePersona(sess *AgentSession) (string, string) {
 	} else if as.ActivePersonaID != "" {
 		personaID = as.ActivePersonaID
 	}
-	planMode := as.ExecutionMode == ModePlan
+	planMode := as.ExecutionMode == ModePlan || (sess != nil && sess.CoordinatorMode)
 	as.mu.Unlock()
 
 	key, _ := as.resolvePersonaKey(personaID, planMode)
@@ -164,7 +164,7 @@ func (as *AgentState) ensureInternalManagerSession(sess *AgentSession) (string, 
 	} else if as.ActivePersonaID != "" {
 		personaID = as.ActivePersonaID
 	}
-	planMode := as.ExecutionMode == ModePlan
+	planMode := as.ExecutionMode == ModePlan || (sess != nil && sess.CoordinatorMode)
 	as.mu.Unlock()
 
 	targetKey, role := as.resolvePersonaKey(personaID, planMode)

@@ -835,6 +835,49 @@ func (a *AppUI) renderRemoteVPSTab(c *ui.Context, tc theme.ThemeColors) {
 				if env.LastError != "" {
 					ui.Text(c, env.LastError).FontSize(10.5).TextColor(tc.Error)
 				}
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					arBtn := ui.Row(c.Key("vps-ar-"+env.ID)).Height(20).Padding(0, 7).Gap(5).Radius(5).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).
+						Tooltip("Automatically reconnect on wake from sleep or disconnect")
+					if env.AutoReconnect {
+						ApplyKeycapSurface(arBtn, tc)
+					} else {
+						arBtn.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+					}
+					arBtn.Children(func() {
+						dot := tc.TextMuted
+						if env.AutoReconnect {
+							dot = tc.Success
+						}
+						ui.Box(c).Size(5, 5).Radius(3).Background(dot)
+						ui.Text(c, "Auto-reconnect").FontSize(10).TextColor(tc.TextMuted)
+					})
+					if arBtn.Clicked() {
+						a.Engine.ToggleRemoteAutoReconnect(env.ID, !env.AutoReconnect)
+					}
+					if env.Status == "offline" && len(env.CachedChats) > 0 {
+						ui.Text(c, fmt.Sprintf("· %d cached chats offline", len(env.CachedChats))).FontSize(10).TextColor(tc.TextMuted)
+					}
+				})
+				if env.Status == "offline" && len(env.CachedChats) > 0 {
+					ui.Column(c.Key("vps-cached-" + env.ID)).Padding(8).Radius(7).Gap(4).
+						Background(tc.Canvas.Alpha(0.65)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+						ui.Text(c, "OFFLINE CACHED CHATS").FontSize(9.5).FontWeight(700).TextColor(tc.TextMuted)
+						limit := len(env.CachedChats)
+						if limit > 4 {
+							limit = 4
+						}
+						for i := 0; i < limit; i++ {
+							ch := env.CachedChats[i]
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, ch.Title).FontSize(11).TextColor(tc.Text).Grow(1).SingleLine()
+								if ch.Model != "" {
+									ui.Text(c, ch.Model).FontSize(10).TextColor(tc.TextMuted).SingleLine()
+								}
+							})
+						}
+					})
+				}
 			})
 		}
 
