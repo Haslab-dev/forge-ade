@@ -26,13 +26,17 @@ var hunkHeaderRe = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? 
 // GetFileDiffHunks parses the unified diff of a single file against HEAD into
 // structured hunks. Untracked files (no diff) return an empty slice.
 func (e *Engine) GetFileDiffHunks(ctx context.Context, repoPath string, path string) ([]DiffHunk, error) {
+	return e.getDiffHunks(ctx, repoPath, path, "HEAD")
+}
+
+func (e *Engine) getDiffHunks(ctx context.Context, repoPath string, path string, diffArg string) ([]DiffHunk, error) {
 	if root, ok := FindRepoRoot(repoPath); ok {
 		repoPath = root
 	}
 	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("file path cannot be empty")
 	}
-	cmd := gitCmd(ctx, repoPath, "diff", "HEAD", "--", path)
+	cmd := gitCmd(ctx, repoPath, "diff", diffArg, "--", path)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("git diff error: %w", err)
@@ -75,19 +79,7 @@ func (e *Engine) GetFileDiffHunks(ctx context.Context, repoPath string, path str
 	return hunks, nil
 }
 
-// RevertDiffHunk reverse-applies a single hunk of the file's working-tree diff,
-// restoring that hunk region to its HEAD state. hunkIndex indexes the result of
-// GetFileDiffHunks for the same path.
-func (e *Engine) RevertDiffHunk(ctx context.Context, repoPath string, path string, hunkIndex int) error {
-	hunks, err := e.GetFileDiffHunks(ctx, repoPath, path)
-	if err != nil {
-		return err
-	}
-	if hunkIndex < 0 || hunkIndex >= len(hunks) {
-		return fmt.Errorf("hunk index %d out of range (0-%d)", hunkIndex, len(hunks)-1)
-	}
-	hunk := hunks[hunkIndex]
-
+func buildHunkPatch(path string, hunk DiffHunk) string {
 	var patch strings.Builder
 	patch.WriteString("diff --git a/" + path + " b/" + path + "\n")
 	patch.WriteString("--- a/" + path + "\n")
@@ -96,15 +88,45 @@ func (e *Engine) RevertDiffHunk(ctx context.Context, repoPath string, path strin
 	for _, bodyLine := range hunk.Body {
 		patch.WriteString(bodyLine + "\n")
 	}
+	return patch.String()
+}
 
-	apply := gitCmd(ctx, repoPath, "apply", "-R", "--whitespace=nowarn", "-")
-	apply.Stdin = strings.NewReader(patch.String())
+func (e *Engine) applyHunkAt(ctx context.Context, repoPath, path, diffArg string, hunkIndex int, gitArgs ...string) error {
+	hunks, err := e.getDiffHunks(ctx, repoPath, path, diffArg)
+	if err != nil {
+		return err
+	}
+	if hunkIndex < 0 || hunkIndex >= len(hunks) {
+		return fmt.Errorf("hunk index %d out of range (0-%d)", hunkIndex, len(hunks)-1)
+	}
+	patch := buildHunkPatch(path, hunks[hunkIndex])
+	args := append([]string{"apply"}, gitArgs...)
+	args = append(args, "--whitespace=nowarn", "-")
+	apply := gitCmd(ctx, repoPath, args...)
+	apply.Stdin = strings.NewReader(patch)
 	out, err := apply.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("git apply -R failed: %s", strings.TrimSpace(string(out)))
+		return fmt.Errorf("git apply failed: %s", strings.TrimSpace(string(out)))
 	}
 	e.invalidate(repoPath)
 	return nil
+}
+
+// RevertDiffHunk reverse-applies a single hunk of the file's working-tree diff,
+// restoring that hunk region to its HEAD state. hunkIndex indexes the result of
+// GetFileDiffHunks for the same path.
+func (e *Engine) RevertDiffHunk(ctx context.Context, repoPath string, path string, hunkIndex int) error {
+	return e.applyHunkAt(ctx, repoPath, path, "HEAD", hunkIndex, "-R")
+}
+
+// StageDiffHunk stages a single unstaged hunk of path into the git index.
+func (e *Engine) StageDiffHunk(ctx context.Context, repoPath string, path string, hunkIndex int) error {
+	return e.applyHunkAt(ctx, repoPath, path, "--", hunkIndex, "--cached")
+}
+
+// UnstageDiffHunk unstages a single staged hunk of path from the git index.
+func (e *Engine) UnstageDiffHunk(ctx context.Context, repoPath string, path string, hunkIndex int) error {
+	return e.applyHunkAt(ctx, repoPath, path, "--cached", hunkIndex, "--cached", "-R")
 }
 
 // StatusByPath returns a map of repo-relative path -> combined status character

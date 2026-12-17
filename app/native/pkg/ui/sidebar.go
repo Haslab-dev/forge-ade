@@ -948,7 +948,14 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 												a.switchExplorerWorkspace(targetPath, pin)
 											}
 											a.ShowRightDrawer = true
+											a.RightDrawerTab = RightTabFiles
 											a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
+										}
+										if m.Item("Switch Worktree…").Chosen() {
+											a.OpenWorktreeManagerModal()
+										}
+										if m.Item("Project Brief & Setup").Chosen() {
+											a.openRightToolTab(RightTabProject, "Project")
 										}
 										if m.Item("Open in Finder").Chosen() {
 											mygo.Shell.ShowItemInFolder(resolveExplorerGroupPath(group.ProjectName, group.FolderPath))
@@ -1275,7 +1282,7 @@ func (a *AppUI) renderSessionNestedChildrenWithSnap(c *ui.Context, tc theme.Them
 			wRow := ui.Row(c.Key("sb-hw-"+worker.ID)).Height(rowH).Radius(7).Padding(0, 8).Gap(8).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
 			if wActive {
-				wRow.Background(tc.SidebarRowActive).BorderColor(tc.Accent.Alpha(0.45))
+				wRow.Background(tc.SidebarRowActive).BorderColor(tc.Text.Alpha(0.14))
 			} else if isRunning {
 				wRow.Background(tc.Accent.Alpha(0.08)).BorderColor(tc.Accent.Alpha(0.30))
 			} else {
@@ -2425,7 +2432,7 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 								bTile := ui.Box(c.Key("rail-bot-"+bot.ID)).Size(34, 34).Radius(9).
 									AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
 								if botActive {
-									bTile.Background(tc.SidebarRowActive).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.5))
+									bTile.Background(tc.SidebarRowActive).BorderWidth(1).BorderColor(tc.Text.Alpha(0.14))
 									if targetScrollIdx < 0 {
 										targetScrollIdx = tileIndex
 									}
@@ -2521,7 +2528,7 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 							tile.Tooltip(tip)
 						}
 						if isActiveProj || a.RailHoverProject == group.ProjectName {
-							tile.Background(tc.SidebarRowActive).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.5))
+							tile.Background(tc.SidebarRowActive).BorderWidth(1).BorderColor(tc.Text.Alpha(0.14))
 							if isActiveProj && targetScrollIdx < 0 {
 								targetScrollIdx = tileIndex
 							}
@@ -2676,6 +2683,11 @@ func (a *AppUI) renderCollapsedRailHoverPopover(c *ui.Context, rowBounds ui.Rect
 			ui.Row(c).Height(28).Padding(0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 				a.renderProjectGroupIcon(c, tc, target, false)
 				ui.Text(c, target.ProjectName).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+				if target.FolderPath != "" && a.Git != nil && a.Git.RootDir == target.FolderPath {
+					if _, add, del := a.gitDirtySummary(); add > 0 || del > 0 {
+						DiffStatText(c, tc, add, del)
+					}
+				}
 				Badge(c, tc, fmt.Sprintf("%d", len(target.Sessions)), tc.TextMuted)
 				newBtn := ui.Row(c.Key("rhp-new-"+target.ProjectName)).Size(20, 20).Radius(5).
 					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("New Task in " + target.ProjectName)
@@ -2705,7 +2717,7 @@ func (a *AppUI) renderCollapsedRailHoverPopover(c *ui.Context, rowBounds ui.Rect
 				row := ui.Row(c.Key("rhp-sess-"+s.ID)).Height(30).Padding(0, 8).Radius(7).Gap(8).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				if isActive {
-					row.Background(tc.SidebarRowActive)
+					ApplyKeycapSurface(row, tc)
 				} else if row.Hovered() {
 					row.Background(tc.SidebarRowHover)
 				}

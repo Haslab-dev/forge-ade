@@ -224,7 +224,24 @@ func (a *AppUI) renderRemoteHeaderPill(c *ui.Context, tc theme.ThemeColors) {
 	if splitCompact {
 		label = "Remote"
 	}
-	if a.RemoteLoading {
+	activeEnvName := ""
+	if a.Engine != nil {
+		if activeID := a.Engine.ActiveRemoteEnvID(); activeID != "" {
+			for _, env := range a.Engine.RemoteEnvironments() {
+				if env.ID == activeID {
+					activeEnvName = env.Name
+					break
+				}
+			}
+		}
+	}
+	if activeEnvName != "" {
+		dotColor = tc.Success
+		label = "VPS: " + activeEnvName
+		if splitCompact {
+			label = "VPS"
+		}
+	} else if a.RemoteLoading {
 		dotColor = tc.Warning
 		label = "Remote: ..."
 	} else if live {
@@ -319,8 +336,41 @@ func (a *AppUI) renderRemoteModal(c *ui.Context) {
 				}
 			})
 
+			// Tab Switcher: Mobile & Tunnel vs Remote VPS
+			if a.RemoteModalTab == "" {
+				a.RemoteModalTab = "mobile"
+			}
+			ui.Row(c).Padding(8, 20, 0, 20).Gap(6).Children(func() {
+				tabBtn := func(id, title string) {
+					active := a.RemoteModalTab == id
+					btn := ui.Row(c.Key("remote-tab-"+id)).Height(28).Padding(0, 12).Radius(7).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					if active {
+						ApplyKeycapSurface(btn, tc)
+					} else if btn.Hovered() {
+						btn.Background(tc.Text.Alpha(0.05))
+					}
+					btn.Children(func() {
+						fg := tc.TextMuted
+						if active {
+							fg = tc.Text
+						}
+						ui.Text(c, title).FontSize(11.5).FontWeight(500).TextColor(fg)
+					})
+					if btn.Clicked() {
+						a.RemoteModalTab = id
+					}
+				}
+				tabBtn("mobile", "Mobile & Tunnel")
+				tabBtn("vps", "Remote VPS")
+			})
+
 			// Body
-			ui.Scroll(c.Key("remote-modal-scroll")).MaxHeight(580).Children(func() {
+			ui.Scroll(c.Key("remote-modal-scroll")).MaxHeight(560).Children(func() {
+				if a.RemoteModalTab == "vps" {
+					a.renderRemoteVPSTab(c, tc)
+					return
+				}
 				ui.Column(c).Padding(16, 20).Gap(14).Children(func() {
 					// Server Start / Stop Card
 					ui.Row(c).Padding(12, 14).Radius(12).Gap(12).AlignItems(ui.Center).
@@ -341,6 +391,35 @@ func (a *AppUI) renderRemoteModal(c *ui.Context) {
 								ui.Text(c, "Working...").FontSize(12).FontWeight(600).TextColor(tc.TextMuted)
 							})
 						} else if st.Running {
+							cfBtn := ui.Row(c.Key("remote-cf-btn")).Height(32).Padding(0, 10).Radius(8).
+								AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+								Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+								Tooltip("Expose via cloudflared quick tunnel (no Tailscale needed)")
+							if cfBtn.Hovered() {
+								cfBtn.Background(tc.Text.Alpha(0.06))
+							}
+							cfBtn.Children(func() {
+								ui.Text(c, "Cloudflared").FontSize(11.5).FontWeight(500).TextColor(tc.Text)
+							})
+							if cfBtn.Clicked() && a.Engine != nil {
+								eng := a.Engine
+								a.RemoteLoading = true
+								go func() {
+									u, err := eng.StartCloudflaredQuickTunnel(context.Background())
+									a.runOnUI(func() {
+										a.RemoteLoading = false
+										if err != nil {
+											a.RemoteError = err.Error()
+										} else {
+											a.RemoteError = ""
+											a.setRemotePairingURL(u)
+											a.RemoteStatusCache = eng.RemoteStatus()
+										}
+										a.invalidateUI()
+									})
+								}()
+							}
+
 							stopBtn := ui.Row(c.Key("remote-stop-btn")).Height(32).Padding(0, 14).Radius(8).
 								AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 								Background(tc.Error.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35))
@@ -603,4 +682,235 @@ func formatRemoteDeviceLastUsed(t *time.Time) string {
 	default:
 		return "Last used " + t.Local().Format("Jan 2, 15:04")
 	}
+}
+
+func (a *AppUI) renderRemoteVPSTab(c *ui.Context, tc theme.ThemeColors) {
+	if a.Engine == nil {
+		return
+	}
+	if a.RemoteVPSNewKind == "" {
+		a.RemoteVPSNewKind = string(remote.EnvKindSSH)
+	}
+	activeID := a.Engine.ActiveRemoteEnvID()
+	envs := a.Engine.RemoteEnvironments()
+
+	ui.Column(c.Key("remote-vps-tab")).Padding(16, 20).Gap(12).Children(func() {
+		// Local host row
+		localRow := ui.Row(c.Key("vps-env-local")).Padding(10, 12).Radius(10).Gap(10).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		if activeID == "" {
+			ApplyKeycapSurface(localRow, tc)
+		} else {
+			localRow.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+			if localRow.Hovered() {
+				localRow.Background(tc.Text.Alpha(0.05))
+			}
+		}
+		localRow.Children(func() {
+			ui.Box(c).Size(8, 8).Radius(4).Background(tc.Success)
+			ui.Column(c).Grow(1).Gap(1).Children(func() {
+				ui.Text(c, "This Computer (Local)").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+				ui.Text(c, "Run coding agents locally on this machine").FontSize(10.5).TextColor(tc.TextMuted)
+			})
+			if activeID == "" {
+				Badge(c, tc, "Active", tc.Success)
+			}
+		})
+		if localRow.Clicked() && activeID != "" {
+			a.Engine.SetActiveRemoteEnvID("")
+		}
+
+		// Saved Remote VPS environments
+		for _, env := range envs {
+			env := env
+			isSelected := activeID == env.ID
+			dotColor := tc.TextMuted
+			switch env.Status {
+			case "online":
+				dotColor = tc.Success
+			case "connecting":
+				dotColor = tc.Warning
+			}
+
+			card := ui.Column(c.Key("vps-env-"+env.ID)).Padding(10, 12).Radius(10).Gap(8)
+			if isSelected {
+				ApplyKeycapSurface(card, tc)
+			} else {
+				card.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+			}
+			card.Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(8, 8).Radius(4).Background(dotColor)
+					ui.Column(c).Grow(1).Gap(1).Children(func() {
+						ui.Text(c, env.Name).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+						sub := env.URL
+						if env.Kind == remote.EnvKindSSH {
+							sub = fmt.Sprintf("ssh://%s:%d → :%d", env.Host, env.SSHPort, env.RemotePort)
+							if env.LocalPort > 0 && env.Status == "online" {
+								sub += fmt.Sprintf(" (tunnel :%d)", env.LocalPort)
+							}
+						}
+						ui.Text(c, sub).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+					})
+
+					if env.Kind == remote.EnvKindSSH {
+						bootBtn := ui.Row(c.Key("vps-boot-"+env.ID)).Height(24).Padding(0, 8).Radius(6).
+							Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).
+							Tooltip("Install & enable systemd --user forge-ade-daemon on VPS via SSH")
+						if bootBtn.Hovered() {
+							bootBtn.Background(tc.Text.Alpha(0.06))
+						}
+						bootBtn.Children(func() {
+							ui.Text(c, "Setup systemd").FontSize(10.5).TextColor(tc.Text)
+						})
+						if bootBtn.Clicked() && !a.RemoteVPSBusy {
+							eng := a.Engine
+							id := env.ID
+							a.RemoteVPSBusy = true
+							a.RemoteVPSLog = "Bootstrapping forge-ade-daemon on " + env.Host + "..."
+							go func() {
+								out, err := eng.BootstrapRemoteVPS(context.Background(), id)
+								a.runOnUI(func() {
+									a.RemoteVPSBusy = false
+									if err != nil {
+										a.RemoteVPSLog = err.Error()
+									} else {
+										a.RemoteVPSLog = "VPS daemon active: " + out
+									}
+									a.invalidateUI()
+								})
+							}()
+						}
+					}
+
+					if env.Status == "online" {
+						discBtn := ui.Row(c.Key("vps-disc-"+env.ID)).Height(24).Padding(0, 8).Radius(6).
+							Background(tc.Error.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35)).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						discBtn.Children(func() {
+							ui.Text(c, "Disconnect").FontSize(10.5).FontWeight(600).TextColor(tc.Error)
+						})
+						if discBtn.Clicked() {
+							a.Engine.DisconnectRemoteEnvironment(env.ID)
+						}
+					} else {
+						connBtn := ui.Row(c.Key("vps-conn-"+env.ID)).Height(24).Padding(0, 10).Radius(6).
+							Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						connBtn.Children(func() {
+							ui.Text(c, "Connect").FontSize(10.5).FontWeight(600).TextColor(tc.AccentForeground)
+						})
+						if connBtn.Clicked() && !a.RemoteVPSBusy {
+							eng := a.Engine
+							id := env.ID
+							a.RemoteVPSBusy = true
+							a.RemoteVPSLog = "Connecting to " + env.Name + "..."
+							go func() {
+								_, err := eng.ConnectRemoteEnvironment(context.Background(), id)
+								a.runOnUI(func() {
+									a.RemoteVPSBusy = false
+									if err != nil {
+										a.RemoteVPSLog = err.Error()
+									} else {
+										a.RemoteVPSLog = "Connected to " + env.Name
+									}
+									a.invalidateUI()
+								})
+							}()
+						}
+					}
+
+					delBtn := ui.Row(c.Key("vps-del-"+env.ID)).Size(24, 24).Radius(6).
+						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+					if delBtn.Hovered() {
+						delBtn.Background(tc.Error.Alpha(0.12))
+					}
+					delBtn.Children(func() {
+						ui.Icon(c, icons.TablerTrash).Width(12).Height(12).TextColor(tc.IconMuted)
+					})
+					if delBtn.Clicked() {
+						_ = a.Engine.RemoveRemoteEnvironment(env.ID)
+					}
+				})
+				if env.LastError != "" {
+					ui.Text(c, env.LastError).FontSize(10.5).TextColor(tc.Error)
+				}
+			})
+		}
+
+		if a.RemoteVPSLog != "" {
+			ui.Row(c).Padding(8, 10).Radius(8).Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+				ui.Text(c, a.RemoteVPSLog).FontSize(11).TextColor(tc.TextMuted)
+			})
+		}
+
+		// Add Remote VPS Form
+		ui.Column(c.Key("vps-add-form")).Padding(12).Radius(10).Gap(8).
+			Background(tc.Canvas.Alpha(0.6)).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Add Remote VPS").FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1)
+				kindPill := func(k, lbl string) {
+					active := a.RemoteVPSNewKind == k
+					p := ui.Row(c.Key("vps-kind-"+k)).Height(22).Padding(0, 8).Radius(6).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					if active {
+						ApplyKeycapSurface(p, tc)
+					} else if p.Hovered() {
+						p.Background(tc.Text.Alpha(0.05))
+					}
+					p.Children(func() {
+						ui.Text(c, lbl).FontSize(10.5).TextColor(tc.Text)
+					})
+					if p.Clicked() {
+						a.RemoteVPSNewKind = k
+					}
+				}
+				kindPill(string(remote.EnvKindSSH), "Over SSH")
+				kindPill(string(remote.EnvKindTailscale), "Tailscale / URL")
+			})
+
+			ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Width(150).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.TextInput(c, &a.RemoteVPSNewName).Placeholder("Name (e.g. Prod VPS)").Grow(1)
+				})
+				if a.RemoteVPSNewKind == string(remote.EnvKindSSH) {
+					ui.Row(c).Grow(1).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+						ui.TextInput(c, &a.RemoteVPSNewHost).Placeholder("user@host (e.g. ubuntu@100.64.0.5)").Grow(1)
+					})
+				} else {
+					ui.Row(c).Grow(1).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+						ui.TextInput(c, &a.RemoteVPSNewURL).Placeholder("https://vps.tailnet.ts.net").Grow(1)
+					})
+				}
+			})
+
+			ui.Row(c).Children(func() {
+				ui.Box(c).Grow(1)
+				addBtn := ui.Row(c.Key("vps-add-submit")).Height(28).Padding(0, 12).Radius(7).
+					Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				addBtn.Children(func() {
+					ui.Text(c, "Add Environment").FontSize(11.5).FontWeight(600).TextColor(tc.AccentForeground)
+				})
+				if addBtn.Clicked() {
+					env := remote.RemoteEnvironment{
+						Name: a.RemoteVPSNewName,
+						Kind: remote.EnvironmentKind(a.RemoteVPSNewKind),
+						Host: a.RemoteVPSNewHost,
+						URL:  a.RemoteVPSNewURL,
+					}
+					if _, err := a.Engine.AddRemoteEnvironment(env); err != nil {
+						a.RemoteVPSLog = err.Error()
+					} else {
+						a.RemoteVPSNewName = ""
+						a.RemoteVPSNewHost = ""
+						a.RemoteVPSNewURL = ""
+						a.RemoteVPSLog = "Environment added."
+					}
+				}
+			})
+		})
+	})
 }

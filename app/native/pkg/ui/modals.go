@@ -142,6 +142,9 @@ func (a *AppUI) renderModals(c *ui.Context) {
 	if a.ShowTerminalSnippetsModal {
 		a.renderTerminalSnippetsModal(c)
 	}
+	if a.TerminalHistoryOpen {
+		a.renderTerminalHistoryModal(c)
+	}
 	if a.ShowPeekModal {
 		a.renderPeekModal(c)
 	}

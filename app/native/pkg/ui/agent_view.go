@@ -48,6 +48,35 @@ func (a *AppUI) renderAgentSurface(c *ui.Context) {
 				if a.ActiveTaskKind == "cli" && a.CLIMgr != nil && a.CLIMgr.ActiveSession() != nil {
 					a.renderTerminalSessionSurface(c, a.CLIMgr.ActiveID)
 				} else {
+					if a.Agent != nil {
+						if sess := a.Agent.ActiveSession(); sess != nil && sess.ParentSessionID != "" {
+							parent := a.Agent.FindSession(sess.ParentSessionID)
+							parentTitle := "Main thread"
+							if parent != nil && strings.TrimSpace(parent.Title) != "" {
+								parentTitle = parent.Title
+							}
+							ui.Row(c.Key("subagent-breadcrumb-bar")).Height(32).Padding(0, 14).Gap(8).
+								AlignItems(ui.Center).Background(tc.Surface.Alpha(0.65)).
+								BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.55)).Children(func() {
+								backBtn := ui.Row(c.Key("subagent-back-parent")).Height(22).Padding(0, 8).Gap(4).Radius(6).
+									AlignItems(ui.Center).Cursor(ui.CursorPointer).
+									Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+								if backBtn.Hovered() {
+									backBtn.Background(tc.Text.Alpha(0.06))
+								}
+								backBtn.Children(func() {
+									ui.Icon(c, icons.TablerArrowLeft).Width(11).Height(11).TextColor(tc.Text)
+									ui.Text(c, "Main thread").FontSize(11).FontWeight(500).TextColor(tc.Text)
+								})
+								if backBtn.Clicked() {
+									a.Agent.SelectSession(sess.ParentSessionID)
+									a.ensureAgentTab(sess.ParentSessionID)
+								}
+								ui.Text(c, "·").FontSize(11).TextColor(tc.TextMuted)
+								ui.Text(c, parentTitle).FontSize(11).TextColor(tc.TextMuted).SingleLine().Grow(1)
+							})
+						}
+					}
 					a.renderAgentChat(c)
 				}
 			})
@@ -1212,7 +1241,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 							}
 						})
 					}
-				}).Grow(1).FillHeight().Padding(16, 0, 16, 0).Gap(14).Justify(ui.End).Clip()
+				}).Grow(1).FillHeight().Padding(16, a.statusRailRightGutter(c, as.ActiveSession()), 16, 0).Gap(14).Justify(ui.End).Clip()
 			})
 
 			// ZCode-style centered status pills above the input (Progress / Active agents)
@@ -3322,13 +3351,33 @@ func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.
 	// Composer area: single-priority notice slot, animated wait/progress strip,
 	// live Bot/process status, composer card (or in-place elicitation form), and context foot strip.
 	ui.Column(c).MaxWidth(a.chatColumnWidth(c)).Padding(0, rightPad, 12, leftPad).Gap(6).Children(func() {
+		if a.Engine != nil && a.Engine.ComputerUse != nil && a.Engine.ComputerUse.IsEnabled() && as.StreamingSnapshot() {
+			ui.Row(c.Key("comu-live-banner")).Height(30).Padding(0, 12).Gap(8).AlignItems(ui.Center).
+				Radius(9).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.45)).Children(func() {
+				ui.Box(c).Size(7, 7).Radius(4).Background(tc.Accent)
+				ui.Text(c, "Computer Use active (self-window guarded)").FontSize(11.5).FontWeight(500).TextColor(tc.Text).Grow(1)
+				stopBtn := ui.Row(c.Key("comu-live-stop")).Height(20).Padding(0, 8).Radius(5).
+					Background(tc.Error).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				stopBtn.Children(func() {
+					ui.Text(c, "Stop").FontSize(10).FontWeight(600).TextColor(tc.ErrorForeground)
+				})
+				if stopBtn.Clicked() {
+					a.Engine.ComputerUse.SetEnabled(false)
+					as.CancelStreaming()
+				}
+			})
+		}
 		a.renderMultiFileReviewBar(c, tc)
 		a.renderComposerNoticeSlot(c, tc, as, sess)
 		a.renderStreamingLoaderStrip(c, tc, sess)
 		a.renderChatProcessBar(c, tc, sess)
-		if !a.renderInPlaceElicitationForm(c, tc, as, sess) {
-			a.renderComposerCard(c, tc, false)
-			a.renderComposerFootStrip(c, tc, false)
+		if !a.renderSecretIsolationCard(c, tc, as, sess) && !a.renderInPlaceElicitationForm(c, tc, as, sess) {
+			ui.Column(c.Key("composer-v2-tray")).Radius(16).
+				Background(tc.Muted.Alpha(0.55)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
+				Padding(4, 4, 6, 4).Gap(2).Children(func() {
+				a.renderComposerCard(c, tc, false)
+				a.renderComposerFootStrip(c, tc, false)
+			})
 		}
 	})
 }
@@ -3510,7 +3559,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 		borderColor = tc.Accent.Alpha(0.75)
 		borderW = 1.5
 	}
-	card := ui.Column(c.Key("composer-card")).Radius(12).Background(tc.Surface).
+	card := ui.Column(c.Key("composer-card")).Radius(12).Background(tc.SurfaceRaised).
 		BorderWidth(borderW).BorderColor(borderColor).Clip()
 	if isHome {
 		// Landing card: the tray above owns the top corners; this card owns
@@ -3768,6 +3817,9 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 						as.AddContextSnippet("Clipboard", clip)
 						a.setComposerExpanded(true)
 					}
+				}
+				if m.Item("Save Secret to .env...").Chosen() {
+					a.OpenSecretPrompt("", "Store Secret in .env", "Saved directly to git-ignored .env; never sent to chat history.")
 				}
 			})
 
@@ -4343,7 +4395,7 @@ func (a *AppUI) recentWorkspacePaths() []string {
 	return paths
 }
 
-// renderLandingTray draws the Kybern stacked strip attached above the landing
+// renderLandingTray draws the stacked strip attached above the landing
 // composer: the project selector chip + git branch chip (git repos only).
 func (a *AppUI) renderLandingTray(c *ui.Context, tc theme.ThemeColors, projectName string) {
 	// Fused to the composer card below: same width (FillWidth inside the

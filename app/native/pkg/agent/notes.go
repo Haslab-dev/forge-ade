@@ -12,13 +12,15 @@ import (
 
 // ThreadNote stores a user-authored global note accessible across all sessions.
 type ThreadNote struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	Pinned    bool      `json:"pinned,omitempty"`
-	Color     string    `json:"color,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID            string    `json:"id"`
+	Title         string    `json:"title"`
+	Body          string    `json:"body"`
+	Role          string    `json:"role,omitempty"` // "", "brief", "setup", "memory"
+	WorkspacePath string    `json:"workspacePath,omitempty"`
+	Pinned        bool      `json:"pinned,omitempty"`
+	Color         string    `json:"color,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 func (a *AgentState) globalNotesPath() string {

@@ -38,9 +38,9 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 		// Container anchored near bottom-right above the composer bar
 		wrap := ui.Column(c.Key("model-popover-wrap")).Padding(0, 28, 72, 0).Children(func() {
 			card := ui.Column(c.Key("model-popover-card")).Width(450).MaxHeight(460).
-				Radius(12).Background(tc.Surface).
+				Radius(14).Background(modalOpaqueSurface(tc)).
 				BorderWidth(1).BorderColor(tc.Border).
-				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.35)).Clip()
+				Shadow(0, 12, 32, -4, ui.RGBA(0, 0, 0, 0.45)).Clip()
 			card.Children(func() {
 				// 1. Search bar
 				ui.Row(c).Padding(10, 12, 8, 12).Gap(8).AlignItems(ui.Center).
@@ -126,18 +126,21 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 								thisLvl := lvl
 								label := effortShortLabel(thisLvl)
 								active := as.ReasoningEffort == thisLvl
-								bg := tc.Surface
-								fg := tc.TextMuted
-								bc := tc.Border.Alpha(0.5)
+								btn := ui.Row(c.Key("eff-"+string(thisLvl))).Height(22).Padding(0, 8).Radius(6).
+									AlignItems(ui.Center).Cursor(ui.CursorPointer)
 								if active {
-									bg = tc.Accent.Alpha(0.15)
-									fg = tc.Accent
-									bc = tc.Accent.Alpha(0.5)
+									ApplyKeycapSurface(btn, tc)
+								} else {
+									btn.Background(tc.Surface.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.45))
+									if btn.Hovered() {
+										btn.Background(tc.Text.Alpha(0.06))
+									}
 								}
-								btn := ui.Row(c.Key("eff-"+string(thisLvl))).Height(22).Padding(0, 7).Radius(5).
-									AlignItems(ui.Center).Cursor(ui.CursorPointer).
-									Background(bg).BorderWidth(1).BorderColor(bc)
 								btn.Children(func() {
+									fg := tc.TextMuted
+									if active {
+										fg = tc.Text
+									}
 									ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(fg)
 								})
 								if btn.Clicked() {
@@ -170,15 +173,18 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 
 func (a *AppUI) renderHarnessTabPill(c *ui.Context, tc theme.ThemeColors, id, label string) {
 	active := a.SelectedHarnessID == id
-	bg := tc.Surface.Alpha(0.4)
-	fg := tc.TextMuted
-	if active {
-		bg = tc.Accent.Alpha(0.16)
-		fg = tc.Accent
-	}
 	tab := ui.Row(c.Key("pop-tab-"+id)).Height(24).Padding(0, 9).Radius(6).Shrink(0).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(bg)
+		AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if active {
+		ApplyKeycapSurface(tab, tc)
+	} else if tab.Hovered() {
+		tab.Background(tc.Text.Alpha(0.06))
+	}
 	tab.Children(func() {
+		fg := tc.TextMuted
+		if active {
+			fg = tc.Text
+		}
 		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
 	})
 	if tab.Clicked() {
@@ -187,21 +193,18 @@ func (a *AppUI) renderHarnessTabPill(c *ui.Context, tc theme.ThemeColors, id, la
 }
 
 func (a *AppUI) renderPopoverModelRow(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState, modelID string, selected bool) {
-	row := ui.Row(c.Key("pop-model-"+modelID)).Height(30).Padding(0, 8).Gap(8).Radius(7).
+	row := ui.Row(c.Key("pop-model-"+modelID)).Height(30).Padding(0, 10).Gap(8).Radius(7).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	if selected {
-		row.Background(tc.Accent.Alpha(0.12))
+		// Selected row: 10% neutral fill, no checkmark clutter.
+		row.Background(tc.Text.Alpha(0.10))
+	} else if row.Hovered() {
+		row.Background(tc.Text.Alpha(0.06))
 	}
 	row.Children(func() {
 		icons.RenderProviderIcon(c, modelID, 13)
 		ui.Text(c, modelID).FontSize(12).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
-		if selected {
-			ui.Icon(c, icons.TablerCheck).Width(13).Height(13).TextColor(tc.Accent)
-		}
 	})
-	if row.Hovered() && !selected {
-		row.Background(tc.Text.Alpha(0.05))
-	}
 	if row.Clicked() {
 		harnessID := a.SelectedHarnessID
 		if harnessID == "" {

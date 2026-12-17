@@ -1319,3 +1319,189 @@ func (e *Engine) remoteGetBackgroundImage(ctx context.Context) ([]byte, string, 
 	ct := http.DetectContentType(data)
 	return data, ct, nil
 }
+
+func (e *Engine) ensureRemoteEnvStore() *remote.EnvironmentStore {
+	e.remoteMu.Lock()
+	defer e.remoteMu.Unlock()
+	if e.remoteEnvStore == nil {
+		p := ""
+		if e.DataDir != "" {
+			p = filepath.Join(e.DataDir, "remote_environments.json")
+		}
+		store, _ := remote.NewEnvironmentStore(p)
+		e.remoteEnvStore = store
+	}
+	if e.remoteTunnels == nil {
+		e.remoteTunnels = remote.NewTunnelManager()
+	}
+	return e.remoteEnvStore
+}
+
+// RemoteEnvironments returns all saved remote VPS environments.
+func (e *Engine) RemoteEnvironments() []remote.RemoteEnvironment {
+	if e == nil {
+		return nil
+	}
+	return e.ensureRemoteEnvStore().List()
+}
+
+// ActiveRemoteEnvID returns the currently selected remote environment ID ("" = Local).
+func (e *Engine) ActiveRemoteEnvID() string {
+	if e == nil {
+		return ""
+	}
+	e.remoteMu.Lock()
+	defer e.remoteMu.Unlock()
+	return e.activeRemoteEnvID
+}
+
+// SetActiveRemoteEnvID switches the active environment ("" = Local).
+func (e *Engine) SetActiveRemoteEnvID(id string) {
+	if e == nil {
+		return
+	}
+	e.remoteMu.Lock()
+	e.activeRemoteEnvID = id
+	e.remoteMu.Unlock()
+}
+
+// AddRemoteEnvironment saves a new remote VPS environment.
+func (e *Engine) AddRemoteEnvironment(env remote.RemoteEnvironment) (remote.RemoteEnvironment, error) {
+	if e == nil {
+		return remote.RemoteEnvironment{}, fmt.Errorf("engine is nil")
+	}
+	return e.ensureRemoteEnvStore().Add(env)
+}
+
+// RemoveRemoteEnvironment disconnects any active tunnel and deletes the environment.
+func (e *Engine) RemoveRemoteEnvironment(id string) error {
+	if e == nil {
+		return fmt.Errorf("engine is nil")
+	}
+	store := e.ensureRemoteEnvStore()
+	e.remoteMu.Lock()
+	tm := e.remoteTunnels
+	if e.activeRemoteEnvID == id {
+		e.activeRemoteEnvID = ""
+	}
+	e.remoteMu.Unlock()
+	if tm != nil {
+		tm.StopTunnel(id)
+	}
+	return store.Remove(id)
+}
+
+// ConnectRemoteEnvironment establishes an SSH tunnel (if Kind == "ssh"), probes
+// the remote daemon health endpoint, and marks the environment online.
+func (e *Engine) ConnectRemoteEnvironment(ctx context.Context, id string) (remote.RemoteEnvironment, error) {
+	if e == nil {
+		return remote.RemoteEnvironment{}, fmt.Errorf("engine is nil")
+	}
+	store := e.ensureRemoteEnvStore()
+	env, ok := store.Get(id)
+	if !ok {
+		return remote.RemoteEnvironment{}, fmt.Errorf("environment %q not found", id)
+	}
+	store.SetStatus(id, "connecting", "", 0, "")
+
+	targetURL := env.URL
+	localPort := 0
+	if env.Kind == remote.EnvKindSSH {
+		e.remoteMu.Lock()
+		tm := e.remoteTunnels
+		e.remoteMu.Unlock()
+		p, u, err := tm.StartTunnel(env)
+		if err != nil {
+			store.SetStatus(id, "offline", "", 0, err.Error())
+			return env, err
+		}
+		localPort = p
+		targetURL = u
+	}
+
+	if err := remote.ProbeEnvironment(ctx, targetURL); err != nil {
+		// Keep SSH tunnel open even if health endpoint differs, or report offline with reason.
+		store.SetStatus(id, "offline", targetURL, localPort, err.Error())
+		out, _ := store.Get(id)
+		return out, err
+	}
+
+	store.SetStatus(id, "online", targetURL, localPort, "")
+	e.SetActiveRemoteEnvID(id)
+	out, _ := store.Get(id)
+	return out, nil
+}
+
+// DisconnectRemoteEnvironment closes an environment's SSH tunnel and marks it offline.
+func (e *Engine) DisconnectRemoteEnvironment(id string) {
+	if e == nil {
+		return
+	}
+	store := e.ensureRemoteEnvStore()
+	e.remoteMu.Lock()
+	tm := e.remoteTunnels
+	if e.activeRemoteEnvID == id {
+		e.activeRemoteEnvID = ""
+	}
+	e.remoteMu.Unlock()
+	if tm != nil {
+		tm.StopTunnel(id)
+	}
+	store.SetStatus(id, "offline", "", 0, "")
+}
+
+// BootstrapRemoteVPS installs and enables the systemd --user forge-ade-daemon
+// service on a Linux VPS over SSH.
+func (e *Engine) BootstrapRemoteVPS(ctx context.Context, id string) (string, error) {
+	if e == nil {
+		return "", fmt.Errorf("engine is nil")
+	}
+	env, ok := e.ensureRemoteEnvStore().Get(id)
+	if !ok {
+		return "", fmt.Errorf("environment %q not found", id)
+	}
+	return remote.BootstrapVPSDaemon(ctx, env.Host, env.SSHPort, env.RemotePort)
+}
+
+// StartCloudflaredQuickTunnel starts a cloudflared quick tunnel
+// pointing at the local remote server so mobile devices can connect without Tailscale.
+func (e *Engine) StartCloudflaredQuickTunnel(ctx context.Context) (string, error) {
+	if e == nil {
+		return "", fmt.Errorf("engine is nil")
+	}
+	st := e.RemoteStatus()
+	if !st.Running || st.ListenAddr == "" {
+		var err error
+		st, err = e.StartRemoteAuto(ctx)
+		if err != nil {
+			return "", err
+		}
+	}
+	e.StopCloudflaredQuickTunnel()
+	pubURL, cmd, err := remote.StartCloudflaredTunnel(ctx, st.ListenAddr)
+	if err != nil {
+		return "", err
+	}
+	e.remoteMu.Lock()
+	e.cloudflaredCmd = cmd
+	e.cloudflaredURL = pubURL
+	e.remoteHostURL = pubURL
+	e.remoteWarning = ""
+	e.remoteMu.Unlock()
+	return pubURL, nil
+}
+
+// StopCloudflaredQuickTunnel terminates any running cloudflared quick tunnel.
+func (e *Engine) StopCloudflaredQuickTunnel() {
+	if e == nil {
+		return
+	}
+	e.remoteMu.Lock()
+	cmd := e.cloudflaredCmd
+	e.cloudflaredCmd = nil
+	e.cloudflaredURL = ""
+	e.remoteMu.Unlock()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}

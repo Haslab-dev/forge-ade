@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -325,6 +326,12 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 					a.renderOutlinePane(c)
 				case RightTabTimeline:
 					a.renderTimelinePane(c)
+				case RightTabProject:
+					a.renderProjectBriefPane(c, tc)
+				case RightTabNotes:
+					a.renderInlineNotesPane(c, tc)
+				case RightTabActivity:
+					a.renderActivityPane(c, tc)
 				default:
 					a.renderRightDrawerLauncher(c, tc)
 				}
@@ -859,6 +866,12 @@ func drawerTabIcon(kind int) *ui.SVG {
 		return icons.TablerPresentation
 	case RightTabSideFile:
 		return icons.TablerFileText
+	case RightTabProject:
+		return icons.TablerBook
+	case RightTabNotes:
+		return icons.TablerFileText
+	case RightTabActivity:
+		return icons.TablerActivity
 	}
 	return icons.TablerSquare
 }
@@ -907,6 +920,12 @@ func (a *AppUI) drawerTabTitle(kind int) string {
 		return "Deck"
 	case RightTabSideFile:
 		return "File"
+	case RightTabProject:
+		return "Project"
+	case RightTabNotes:
+		return "Notes"
+	case RightTabActivity:
+		return "Activity"
 	}
 	return "Pane"
 }
@@ -1435,6 +1454,45 @@ func (a *AppUI) renderChangesPane(c *ui.Context) {
 				})
 			} else {
 				if d := a.Editor.OpenPatchDiff(diffTitle, patch, a.ThemeMgr); d != nil {
+					if gm != nil {
+						if hunks := d.Hunks(); len(hunks) > 0 {
+							ui.ScrollHorizontal(c).Scrollbars(false).Children(func() {
+								ui.Row(c.Key("drawer-hunk-bar")).Height(26).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+									BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+									ui.Text(c, fmt.Sprintf("%d hunks:", len(hunks))).FontSize(10.5).TextColor(tc.TextMuted)
+									for hi := range hunks {
+										hunkIdx := hi
+										stBtn := ui.Row(c.Key(fmt.Sprintf("hunk-stage-%s-%d", diffTitle, hunkIdx))).
+											Height(20).Padding(0, 6).Radius(5).Gap(3).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+											Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
+											Tooltip(fmt.Sprintf("Stage hunk #%d", hunkIdx+1))
+										if stBtn.Hovered() {
+											stBtn.Background(tc.Text.Alpha(0.06))
+										}
+										stBtn.Children(func() {
+											ui.Icon(c, icons.TablerPlus).Width(9).Height(9).TextColor(tc.Accent)
+											ui.Text(c, fmt.Sprintf("H%d", hunkIdx+1)).FontSize(10).FontWeight(600).TextColor(tc.Text)
+										})
+										if stBtn.Clicked() {
+											go gm.StageDiffHunk(diffTitle, hunkIdx)
+										}
+										rvBtn := ui.Row(c.Key(fmt.Sprintf("hunk-rev-%s-%d", diffTitle, hunkIdx))).
+											Size(20, 20).Radius(5).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+											Tooltip(fmt.Sprintf("Revert hunk #%d", hunkIdx+1))
+										if rvBtn.Hovered() {
+											rvBtn.Background(tc.Error.Alpha(0.12))
+										}
+										rvBtn.Children(func() {
+											ui.Icon(c, icons.TablerRotate).Width(9).Height(9).TextColor(tc.IconMuted)
+										})
+										if rvBtn.Clicked() {
+											go gm.RevertDiffHunk(diffTitle, hunkIdx)
+										}
+									}
+								})
+							})
+						}
+					}
 					renderDrawerDiff(c, d)
 				}
 			}
@@ -2448,5 +2506,402 @@ func (a *AppUI) renderHunkRevertStrip(c *ui.Context, tc theme.ThemeColors, gm *g
 				row.Background(tc.Text.Alpha(0.04))
 			}
 		}
+	})
+}
+
+// openRightToolTab toggles or activates a Right Drawer tab and remembers the
+// selection per workspace/project.
+func (a *AppUI) openRightToolTab(tab int, title string) {
+	if a.ShowRightDrawer && a.RightDrawerTab == tab {
+		a.ShowRightDrawer = false
+		return
+	}
+	a.ShowRightDrawer = true
+	a.pickDrawerPaneSingleton(tab, title)
+	if ws := a.activeWorkspaceRoot(); ws != "" {
+		if a.RightTabByProject == nil {
+			a.RightTabByProject = make(map[string]int)
+		}
+		a.RightTabByProject[ws] = tab
+	}
+}
+
+// renderRightEdgeToolStrip renders a compact 38px vertical tool strip
+// on the far right edge for 1-click access to Files, Changes (with count badge),
+// Project Brief, Terminal, Browser, and Notes.
+func (a *AppUI) renderRightEdgeToolStrip(c *ui.Context) {
+	tc := a.ThemeMgr.Colors()
+	changedCount := 0
+	if a.Git != nil && a.Git.RootDir != "" {
+		snap := a.Git.Snapshot()
+		changedCount = len(snap.Unstaged) + len(snap.Untracked) + len(snap.Staged)
+	}
+
+	ui.Column(c.Key("right-edge-tool-strip")).Width(38).FillHeight().Shrink(0).
+		Padding(10, 0, 10, 0).Gap(6).AlignItems(ui.Center).
+		Background(tc.Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(tc.SidebarBorder).
+		Children(func() {
+			stripBtn := func(key string, ic *ui.SVG, tab int, title, tip string, badge int) {
+				active := a.ShowRightDrawer && a.RightDrawerTab == tab
+				btn := ui.Box(c.Key("rt-strip-"+key)).Size(28, 28).Radius(7).
+					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+				if active {
+					ApplyKeycapSurface(btn, tc)
+				} else if btn.Hovered() {
+					btn.Background(tc.Text.Alpha(0.06))
+				}
+				btn.Children(func() {
+					fg := tc.IconMuted
+					if active || btn.Hovered() {
+						fg = tc.Text
+					}
+					ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
+					if badge > 0 {
+						ui.Box(c).Absolute().Top(-2).Right(-2).Height(13).MinWidth(13).Padding(0, 3).Radius(6).
+							Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							ui.Text(c, FormatRailCount(badge)).FontSize(8.5).FontWeight(700).TextColor(tc.AccentForeground)
+						})
+					}
+				})
+				if btn.Clicked() {
+					a.openRightToolTab(tab, title)
+				}
+			}
+
+			stripBtn("files", icons.TablerFolder, RightTabFiles, "Files", "Project Files", 0)
+			stripBtn("changes", icons.TablerGitBranch, RightTabChanges, "Review", "Git Changes", changedCount)
+			stripBtn("activity", icons.TablerActivity, RightTabActivity, "Activity", "Active Agents & Shells", 0)
+			stripBtn("project", icons.TablerBook, RightTabProject, "Project", "Project Brief & Map", 0)
+			stripBtn("notes", icons.TablerFileText, RightTabNotes, "Notes", "Inline Notes", 0)
+
+			ui.Box(c).Width(18).Height(1).Background(tc.Border.Alpha(0.6))
+
+			stripBtn("term", icons.TablerTerminal, RightTabTerminal, "Terminal", "Terminal", 0)
+			stripBtn("browser", icons.TablerWorld, RightTabBrowser, "Browser", "Embedded Browser", 0)
+
+			ui.Box(c).Grow(1)
+		})
+}
+
+// renderProjectBriefPane renders the Project tab inside the Right Drawer:
+// Project Brief, Setup Note, and 1-click "Send Brief to Active Agent".
+func (a *AppUI) renderProjectBriefPane(c *ui.Context, tc theme.ThemeColors) {
+	ws := a.activeWorkspaceRoot()
+	projName := resolveProjectName(ws)
+	if projName == "" {
+		projName = "Workspace"
+	}
+
+	ui.Scroll(c.Key("project-brief-scroll")).Grow(1).Padding(14, 16).Children(func() {
+		ui.Column(c).Gap(12).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, icons.TablerBook).Width(15).Height(15).TextColor(tc.Accent)
+				ui.Text(c, projName).FontSize(13.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+			})
+			if ws != "" {
+				ui.Text(c, ws).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+			}
+
+			var notes []agent.ThreadNote
+			if a.Agent != nil {
+				notes = a.Agent.SessionNotes()
+			}
+
+			findRoleNote := func(role, titlePrefix string) *agent.ThreadNote {
+				for i := range notes {
+					n := &notes[i]
+					if (n.Role == role || strings.HasPrefix(strings.ToLower(n.Title), titlePrefix)) &&
+						(n.WorkspacePath == "" || ws == "" || sameWorkspacePath(n.WorkspacePath, ws)) {
+						return n
+					}
+				}
+				return nil
+			}
+
+			renderSection := func(role, title, placeholder, color string) {
+				n := findRoleNote(role, strings.ToLower(role))
+				ui.Column(c.Key("proj-sec-"+role)).Padding(10, 12).Radius(10).Gap(6).
+					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1)
+						if n == nil {
+							addBtn := ui.Row(c.Key("proj-add-"+role)).Height(22).Padding(0, 8).Radius(6).
+								Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							addBtn.Children(func() {
+								ui.Text(c, "Create").FontSize(10.5).FontWeight(600).TextColor(tc.AccentForeground)
+							})
+							if addBtn.Clicked() && a.Agent != nil {
+								a.Agent.AddSessionNoteWithOptions(title, placeholder, color, true)
+							}
+						} else {
+							editBtn := ui.Row(c.Key("proj-edit-"+role)).Height(22).Padding(0, 8).Radius(6).
+								Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							editBtn.Children(func() {
+								ui.Text(c, "Edit").FontSize(10.5).TextColor(tc.Text)
+							})
+							if editBtn.Clicked() {
+								a.OpenThreadNotesModal()
+								a.openExpandedNote(*n)
+							}
+						}
+					})
+					if n != nil {
+						ui.Text(c, n.Body).FontSize(11.5).TextColor(tc.SecondaryForeground)
+						if role == "brief" && a.Agent != nil {
+							sendBtn := ui.Row(c.Key("proj-send-brief")).Height(24).Padding(0, 10).Radius(6).
+								Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							if sendBtn.Hovered() {
+								sendBtn.Background(tc.Text.Alpha(0.06))
+							}
+							sendBtn.Children(func() {
+								ui.Text(c, "Insert Brief into Composer").FontSize(10.5).FontWeight(500).TextColor(tc.Text)
+							})
+							if sendBtn.Clicked() {
+								a.Agent.AddContextSnippet("Project Brief", n.Body)
+								a.setComposerExpanded(true)
+								c.AddToast(ui.Toast{Title: "Brief Attached", Description: "Project brief attached to composer", Type: "success"})
+							}
+						}
+					} else {
+						ui.Text(c, placeholder).FontSize(11).TextColor(tc.TextMuted)
+					}
+				})
+			}
+
+			renderSection("brief", "Project Brief", "Goals, architecture constraints, and scope shared across agents.", "accent")
+			renderSection("setup", "Project Setup", "Verified build, run, and test commands for this repository.", "info")
+
+			// Compact Project Map
+			if ws != "" {
+				branch := ""
+				headSHA := ""
+				if a.Git != nil && a.Git.RootDir == ws {
+					snap := a.Git.Snapshot()
+					branch = snap.Branch
+					if len(snap.Commits) > 0 {
+						headSHA = snap.Commits[0].Hash
+						if len(headSHA) > 7 {
+							headSHA = headSHA[:7]
+						}
+					}
+				}
+				ui.Column(c.Key("proj-map-card")).Padding(10, 12).Radius(10).Gap(6).
+					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "Project Map").FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1)
+						if headSHA != "" {
+							Badge(c, tc, headSHA, tc.TextMuted)
+						}
+						if branch != "" {
+							ui.Text(c, branch).FontSize(10.5).TextColor(tc.TextMuted)
+						}
+					})
+					if entries, err := os.ReadDir(ws); err == nil {
+						var dirs []string
+						for _, ent := range entries {
+							if ent.IsDir() && !strings.HasPrefix(ent.Name(), ".") {
+								dirs = append(dirs, ent.Name()+"/")
+								if len(dirs) >= 8 {
+									break
+								}
+							}
+						}
+						if len(dirs) > 0 {
+							ui.Text(c, "Layout: "+strings.Join(dirs, "  ")).FontSize(11).TextColor(tc.SecondaryForeground)
+						}
+					}
+				})
+			}
+		})
+	})
+}
+
+// renderInlineNotesPane renders inline Notes directly in the
+// Right Drawer so users can capture and reference notes alongside chat.
+func (a *AppUI) renderInlineNotesPane(c *ui.Context, tc theme.ThemeColors) {
+	if a.Agent == nil {
+		return
+	}
+	ui.Column(c.Key("inline-notes-pane")).Grow(1).FillHeight().Children(func() {
+		ui.Row(c).Padding(10, 14).Gap(8).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			ui.Text(c, "Notes").FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1)
+			expBtn := ui.Row(c.Key("in-notes-expand")).Height(22).Padding(0, 8).Radius(6).
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			expBtn.Children(func() {
+				ui.Text(c, "Full View").FontSize(10.5).TextColor(tc.Text)
+			})
+			if expBtn.Clicked() {
+				a.OpenThreadNotesModal()
+			}
+		})
+
+		// Quick capture bar
+		ui.Row(c).Padding(10, 14, 6, 14).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+				in := ui.TextInput(c, &a.RightNoteDraftBody).Placeholder("Quick note...").Grow(1)
+				if in.Submitted() && strings.TrimSpace(a.RightNoteDraftBody) != "" {
+					a.Agent.AddSessionNote("", strings.TrimSpace(a.RightNoteDraftBody))
+					a.RightNoteDraftBody = ""
+				}
+			})
+			addBtn := ui.Row(c.Key("in-note-add")).Height(30).Padding(0, 10).Radius(7).
+				Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			addBtn.Children(func() {
+				ui.Text(c, "Save").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+			})
+			if addBtn.Clicked() && strings.TrimSpace(a.RightNoteDraftBody) != "" {
+				a.Agent.AddSessionNote("", strings.TrimSpace(a.RightNoteDraftBody))
+				a.RightNoteDraftBody = ""
+			}
+		})
+
+		notes := a.Agent.SessionNotes()
+		ui.Scroll(c.Key("inline-notes-scroll")).Grow(1).Padding(6, 14, 14, 14).Children(func() {
+			ui.Column(c).Gap(6).Children(func() {
+				if len(notes) == 0 {
+					ui.Text(c, "No notes yet. Capture a quick note above.").FontSize(11.5).TextColor(tc.TextMuted).Padding(12, 0)
+					return
+				}
+				for _, n := range notes {
+					n := n
+					bg, bdr, _ := noteColorTokens(tc, n.Color)
+					card := ui.Column(c.Key("in-note-"+n.ID)).Padding(9, 10).Radius(8).Gap(4).
+						Background(bg).BorderWidth(1).BorderColor(bdr)
+					card.Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							title := strings.TrimSpace(n.Title)
+							if title == "" {
+								title = "Note"
+							}
+							ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+							insBtn := ui.Row(c.Key("in-note-ins-"+n.ID)).Height(20).Padding(0, 6).Radius(5).
+								Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Insert into composer")
+							insBtn.Children(func() {
+								ui.Text(c, "Use").FontSize(9.5).TextColor(tc.Text)
+							})
+							if insBtn.Clicked() {
+								a.Agent.AddContextSnippet(title, noteCopyText(n))
+								a.setComposerExpanded(true)
+								c.AddToast(ui.Toast{Title: "Note Attached", Description: title, Type: "success"})
+							}
+						})
+						if strings.TrimSpace(n.Body) != "" {
+							ui.Text(c, n.Body).FontSize(11).TextColor(tc.SecondaryForeground)
+						}
+					})
+				}
+			})
+		})
+	})
+}
+
+// renderActivityPane renders the Activity tab: Active and Recent subagents
+// and background shell tasks with duration, status, and 1-click Stop.
+func (a *AppUI) renderActivityPane(c *ui.Context, tc theme.ThemeColors) {
+	ui.Scroll(c.Key("activity-pane-scroll")).Grow(1).Padding(14, 16).Children(func() {
+		ui.Column(c).Gap(12).Children(func() {
+			ui.Text(c, "Runtime Activity").FontSize(13).FontWeight(600).TextColor(tc.Text)
+
+			activeSess := (*agent.AgentSession)(nil)
+			if a.Agent != nil {
+				activeSess = a.Agent.ActiveSession()
+			}
+
+			var activeSubs, recentSubs []*agent.AgentSession
+			if a.Agent != nil && activeSess != nil {
+				for _, s := range a.Agent.AllSessions() {
+					if s == nil || s.ParentSessionID != activeSess.ID {
+						continue
+					}
+					if s.Status == "running" || s.Status == "working" || s.Status == "streaming" {
+						activeSubs = append(activeSubs, s)
+					} else {
+						recentSubs = append(recentSubs, s)
+					}
+				}
+			}
+
+			hasBg := a.Engine != nil && a.Engine.ShellMgr != nil && len(a.Engine.ShellMgr.List()) > 0
+
+			if len(activeSubs) == 0 && len(recentSubs) == 0 && !hasBg {
+				ui.Column(c).Padding(16).Radius(10).Gap(4).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.Text(c, "No background work").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+					ui.Text(c, "Child agents and background shells started by this thread appear here.").FontSize(11).TextColor(tc.TextMuted)
+				})
+				return
+			}
+
+			renderSubGroup := func(label string, list []*agent.AgentSession, isActive bool) {
+				if len(list) == 0 {
+					return
+				}
+				ui.Text(c, fmt.Sprintf("%s · %d", label, len(list))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+				for _, s := range list {
+					s := s
+					row := ui.Row(c.Key("act-sub-"+s.ID)).Padding(9, 10).Radius(9).Gap(8).AlignItems(ui.Center).
+						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
+					row.Children(func() {
+						dot := tc.TextMuted
+						if isActive {
+							dot = tc.Accent
+						} else if s.Status == "error" || s.Status == "failed" {
+							dot = tc.Error
+						}
+						ui.Box(c).Size(7, 7).Radius(4).Background(dot)
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							title := strings.TrimSpace(s.Title)
+							if title == "" {
+								title = "Child agent"
+							}
+							ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
+							meta := s.Status
+							if !s.UpdatedAt.IsZero() {
+								meta += " · " + formatFinderAge(s.UpdatedAt)
+							}
+							ui.Text(c, meta).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+						})
+						if isActive && a.Agent != nil {
+							stopBtn := ui.Row(c.Key("act-stop-"+s.ID)).Height(22).Padding(0, 8).Radius(5).
+								Background(tc.Error.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35)).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							stopBtn.Children(func() {
+								ui.Text(c, "Stop").FontSize(10).FontWeight(600).TextColor(tc.Error)
+							})
+							if stopBtn.Clicked() {
+								if a.ACPMgr != nil {
+									_ = a.ACPMgr.CloseSession(s.ID)
+								}
+								s.Status = "stopped"
+							}
+						}
+					})
+				}
+			}
+
+			renderSubGroup("Active Agents", activeSubs, true)
+			renderSubGroup("Recent Agents", recentSubs, false)
+
+			if hasBg {
+				bgShells := a.Engine.ShellMgr.List()
+				ui.Text(c, fmt.Sprintf("Background Shells · %d", len(bgShells))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+				for _, sh := range bgShells {
+					sh := sh
+					ui.Row(c.Key("act-sh-"+sh.ID)).Padding(9, 10).Radius(9).Gap(8).AlignItems(ui.Center).
+						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+						ui.Icon(c, icons.TablerTerminal).Width(13).Height(13).TextColor(tc.Accent)
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, sh.Command).FontSize(11.5).Font("monospace").TextColor(tc.Text).SingleLine()
+							ui.Text(c, sh.Status).FontSize(10).TextColor(tc.TextMuted)
+						})
+					})
+				}
+			}
+		})
 	})
 }

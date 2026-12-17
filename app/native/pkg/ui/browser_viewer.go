@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -419,6 +420,36 @@ func (a *AppUI) refreshBrowserDiagnostics(wv *mygo.WebView, clear bool) {
 	}()
 }
 
+func (a *AppUI) triggerBrowserAnnotate(wv *mygo.WebView) {
+	if a.BrowserAnnotateBusy || wv == nil || wv.IsDestroyed() {
+		return
+	}
+	a.BrowserAnnotateBusy = true
+	pageURL := wv.Page().URL()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		png, err := (&mygoNativePage{wv: wv}).ScreenshotPNG(ctx)
+		a.runOnUI(func() {
+			a.BrowserAnnotateBusy = false
+			if err != nil || len(png) == 0 {
+				a.queueToast(ui.Toast{Title: "Annotate Failed", Description: "Could not capture page screenshot.", Type: "warning"})
+				a.invalidateUI()
+				return
+			}
+			if a.Agent != nil {
+				if path, saveErr := a.Agent.SavePastedImage(png); saveErr == nil {
+					a.Agent.AttachFile(path)
+				}
+				a.Agent.AddContextSnippet("Browser Page", fmt.Sprintf("URL: %s\n(Annotated screenshot attached)", pageURL))
+				a.setComposerExpanded(true)
+			}
+			a.queueToast(ui.Toast{Title: "Page Annotated", Description: "Screenshot & URL attached to agent composer.", Type: "success"})
+			a.invalidateUI()
+		})
+	}()
+}
+
 func (a *AppUI) triggerBrowserElementPick() {
 	if a.BrowserPickBusy {
 		return
@@ -646,6 +677,16 @@ func (a *AppUI) renderBrowserAutomationView(c *ui.Context, tc theme.ThemeColors,
 			a.triggerBrowserElementPick()
 		}
 
+		annLabel := "Annotate"
+		if a.BrowserAnnotateBusy {
+			annLabel = "Capturing..."
+		}
+		annPill := a.browserMiniPill(c, tc, "br-annotate", icons.TablerPencil, annLabel, a.BrowserAnnotateBusy)
+		annPill.Tooltip("Capture page screenshot & attach annotation context to agent")
+		if annPill.Clicked() {
+			a.triggerBrowserAnnotate(wv)
+		}
+
 		ui.Box(c).Grow(1)
 
 		if isPopout {
@@ -665,6 +706,11 @@ func (a *AppUI) renderBrowserAutomationView(c *ui.Context, tc theme.ThemeColors,
 
 	if a.BrowserDiagOpen {
 		a.renderBrowserDiagnosticsPanel(c, tc, wv)
+	}
+
+	if a.BrowserURLCurrent == "" || a.BrowserURLCurrent == "about:blank" {
+		a.renderBrowserStartPage(c, tc, wv)
+		return
 	}
 
 	// Viewport container
@@ -706,6 +752,87 @@ func (a *AppUI) browserMiniPill(c *ui.Context, tc theme.ThemeColors, key string,
 		ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(fg)
 	})
 	return pill
+}
+
+func (a *AppUI) discoverLocalDevServers() []int {
+	if a.devPortsCheckedAt.IsZero() || time.Since(a.devPortsCheckedAt) > 3*time.Second {
+		a.devPortsCheckedAt = time.Now()
+		go func() {
+			candidates := []int{3000, 3001, 4173, 5173, 5174, 8000, 8080, 8888, 9000}
+			type res struct {
+				port int
+				open bool
+			}
+			ch := make(chan res, len(candidates))
+			for _, p := range candidates {
+				go func(port int) {
+					conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 60*time.Millisecond)
+					if err == nil {
+						_ = conn.Close()
+						ch <- res{port: port, open: true}
+						return
+					}
+					ch <- res{port: port, open: false}
+				}(p)
+			}
+			var open []int
+			for range candidates {
+				r := <-ch
+				if r.open {
+					open = append(open, r.port)
+				}
+			}
+			sort.Ints(open)
+			a.runOnUI(func() {
+				a.devPortsCache = open
+				a.invalidateUI()
+			})
+		}()
+	}
+	return a.devPortsCache
+}
+
+func (a *AppUI) renderBrowserStartPage(c *ui.Context, tc theme.ThemeColors, wv *mygo.WebView) {
+	ports := a.discoverLocalDevServers()
+	ui.Scroll(c.Key("browser-start-page")).Grow(1).Fill().Background(tc.Canvas).Padding(24).Children(func() {
+		ui.Column(c).MaxWidth(420).Gap(14).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icons.TablerWorld).Width(18).Height(18).TextColor(tc.Accent)
+				ui.Text(c, "Browser Start Page").FontSize(14).FontWeight(600).TextColor(tc.Text)
+			})
+			ui.Text(c, "Enter a URL above or pick a detected local dev server.").FontSize(11.5).TextColor(tc.TextMuted)
+
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Text(c, "LOCAL DEV SERVERS").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
+				if len(ports) == 0 {
+					ui.Row(c).Padding(10, 12).Radius(8).Background(tc.SurfaceRaised).
+						BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+						ui.Text(c, "No local dev servers detected on ports 3000–9000.").FontSize(11.5).TextColor(tc.TextMuted)
+					})
+				} else {
+					for _, p := range ports {
+						port := p
+						urlStr := fmt.Sprintf("http://localhost:%d", port)
+						row := ui.Row(c.Key(fmt.Sprintf("dev-port-%d", port))).Height(34).Padding(0, 12).Gap(8).
+							Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+							Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
+						if row.Hovered() {
+							row.Background(tc.Text.Alpha(0.06))
+						}
+						row.Children(func() {
+							ui.Box(c).Size(7, 7).Radius(4).Background(tc.Success)
+							ui.Text(c, urlStr).FontSize(12).Font("monospace").FontWeight(500).TextColor(tc.Text).Grow(1)
+							ui.Text(c, fmt.Sprintf(":%d", port)).FontSize(10.5).TextColor(tc.TextMuted)
+						})
+						if row.Clicked() {
+							a.BrowserURLInput = urlStr
+							a.navigateWebView(wv, urlStr)
+						}
+					}
+				}
+			})
+		})
+	})
 }
 
 func (a *AppUI) renderBrowserDiagnosticsPanel(c *ui.Context, tc theme.ThemeColors, wv *mygo.WebView) {
@@ -1642,6 +1769,21 @@ func (a *AppUI) renderSubagentPane(c *ui.Context) {
 						ui.Text(c, subagentDirectorySummary(&sub)).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
 					})
 					ui.Text(c, subagentRelativeTime(&sub)).FontSize(10).TextColor(tc.IconMuted)
+					openBtn := ui.Row(c.Key("sub-open-main-"+sub.id)).Height(20).Padding(0, 6).Radius(5).
+						Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Inspect in main pane")
+					if openBtn.Hovered() {
+						openBtn.Background(tc.Text.Alpha(0.06))
+					}
+					openBtn.Children(func() {
+						ui.Text(c, "Open").FontSize(9.5).FontWeight(500).TextColor(tc.Text)
+					})
+					if openBtn.Clicked() && a.Agent != nil {
+						if a.Agent.FindSession(sub.id) != nil {
+							a.Agent.SelectSession(sub.id)
+							a.ensureAgentTab(sub.id)
+						}
+					}
 				})
 				if row.Hovered() {
 					row.Background(tc.Text.Alpha(0.05))

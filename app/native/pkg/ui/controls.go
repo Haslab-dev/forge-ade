@@ -280,7 +280,7 @@ func renderTaskRow(c *ui.Context, tc theme.ThemeColors, d taskRowData) {
 	actionClicked := false
 
 	if d.Active {
-		row.Background(tc.SidebarRowActive)
+		ApplyKeycapSurface(row, tc)
 	} else if row.Hovered() {
 		row.Background(tc.SidebarRowHover)
 	}
@@ -292,9 +292,9 @@ func renderTaskRow(c *ui.Context, tc theme.ThemeColors, d taskRowData) {
 	}
 
 	row.Children(func() {
-		// Subtle active left accent bar
+		// Subtle neutral spacer/indicator on active keycap row (blue reserved for live work).
 		if d.Active {
-			ui.Box(c).Size(3, 14).Radius(2).Background(tc.Accent).Shrink(0)
+			ui.Box(c).Size(3, 14).Radius(2).Background(tc.Text.Alpha(0.28)).Shrink(0)
 		} else {
 			ui.Box(c).Size(3, 14).Shrink(0)
 		}
@@ -565,4 +565,18 @@ func renderTaskRow(c *ui.Context, tc theme.ThemeColors, d taskRowData) {
 			}
 		}
 	})
+}
+
+// ApplyKeycapSurface styles an active sidebar/rail row or tile as a quiet
+// tactile keycap (muted raised fill + subtle 1px edge) instead of an accent block.
+func ApplyKeycapSurface(el ui.Element, tc theme.ThemeColors) {
+	el.Background(tc.SidebarRowActive).BorderWidth(1).BorderColor(tc.Text.Alpha(0.12))
+}
+
+// FormatRailCount caps status rail counts at "99+".
+func FormatRailCount(n int) string {
+	if n > 99 {
+		return "99+"
+	}
+	return fmt.Sprintf("%d", n)
 }

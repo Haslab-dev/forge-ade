@@ -213,7 +213,7 @@ func (a *AppUI) renderThreadNotesModal(c *ui.Context) {
 
 func (a *AppUI) renderKeepNoteComposer(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState) {
 	if !a.NoteComposerOpen {
-		ui.Column(c).Padding(10, 18).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
+		ui.Column(c).Padding(10, 18).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
 			pill := ui.Row(c.Key("notes-take-pill")).Height(36).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 				Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.85)).
 				Cursor(ui.CursorPointer)
@@ -224,6 +224,39 @@ func (a *AppUI) renderKeepNoteComposer(c *ui.Context, tc theme.ThemeColors, as *
 			if pill.Clicked() {
 				a.NoteComposerOpen = true
 			}
+			// Shared project note presets (Brief / Setup / Memory)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Project presets:").FontSize(10.5).TextColor(tc.TextMuted)
+				presets := []struct {
+					label string
+					title string
+					body  string
+					color string
+				}{
+					{"Brief", "Project Brief", "Goals, constraints, and scope for all agents in this project.", "accent"},
+					{"Setup", "Project Setup", "Build, run, and test commands verified for this workspace.", "info"},
+					{"Memory", "Shared Memory", "Key architectural decisions and discoveries.", "success"},
+				}
+				for _, p := range presets {
+					pr := p
+					btn := ui.Row(c.Key("note-preset-"+pr.label)).Height(22).Padding(0, 8).Radius(6).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+					if btn.Hovered() {
+						btn.Background(tc.Text.Alpha(0.06))
+					}
+					btn.Children(func() {
+						ui.Text(c, "+ "+pr.label).FontSize(10.5).FontWeight(500).TextColor(tc.Text)
+					})
+					if btn.Clicked() {
+						a.NoteDraftTitle = pr.title
+						a.NoteDraftBody = pr.body
+						a.NoteDraftColor = pr.color
+						a.NoteDraftPinned = true
+						a.NoteComposerOpen = true
+					}
+				}
+			})
 		})
 		return
 	}

@@ -85,6 +85,9 @@ const (
 	RightTabBot       = 14
 	RightTabOutline   = 15
 	RightTabTimeline  = 16
+	RightTabProject   = 17
+	RightTabNotes     = 18
+	RightTabActivity  = 19
 )
 
 // Layout metrics of ForgeADE's CSS
@@ -261,6 +264,7 @@ type AppUI struct {
 	RightDrawerWidth               float32 // Resizable right pane width
 	LeftSidebarWidth               float32 // Resizable left sidebar width
 	RightDrawerTab                 int     // RightTabChanges, RightTabTerminal, RightTabChat, etc.
+	RightTabByProject              map[string]int
 	// DrawerTabs holds the OPEN drawer panes as tab instances (launcher
 	// tabs, terminal sessions, review, files… — duplicates allowed, ZCode
 	// style). RightDrawerTab mirrors the active entry.
@@ -298,6 +302,24 @@ type AppUI struct {
 	searchDebounce              *time.Timer
 	searchSeq                   uint64
 	SelectedDiffPath            string
+	StatusRailChangesOpen       bool
+	StatusRailDiscardConfirm    bool
+	statusRailChangesSeenFP     map[string]string
+	TerminalHistoryOpen         bool
+	TerminalHistoryQuery        string
+	SecretDraftVarName          string
+	SecretDraftValue            string
+	BrowserAnnotateBusy         bool
+	RemoteModalTab              string
+	RemoteVPSNewName            string
+	RemoteVPSNewHost            string
+	RemoteVPSNewURL             string
+	RemoteVPSNewKind            string
+	RemoteVPSBusy               bool
+	RemoteVPSLog                string
+	RightNoteDraftBody          string
+	devPortsCheckedAt           time.Time
+	devPortsCache               []int
 	SideChatMessages            []*agent.ChatMessage
 	SideChatInput               string
 	SideChatModel               string
@@ -4475,19 +4497,23 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 		return
 	}
 	if a.Mode == ModeStudio {
+		tc := a.ThemeMgr.Colors()
 		ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).FillHeight().Clip().Children(func() {
-				a.renderWorkspaceHeader(c)
+			ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Padding(0, 6, 6, 6).Children(func() {
+				ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
+					BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).Clip().Children(func() {
+					a.renderWorkspaceHeader(c)
 
-				studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
-				studioRow.Children(func() {
-					if !a.ShowLeftSidebar {
-						a.renderCollapsedLeftRail(c)
-					}
-					a.renderStudioSurface(c)
-					if !a.ShowLeftSidebar {
-						a.renderCollapsedRailHoverPopover(c, studioRow.Bounds())
-					}
+					studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
+					studioRow.Children(func() {
+						if !a.ShowLeftSidebar {
+							a.renderCollapsedLeftRail(c)
+						}
+						a.renderStudioSurface(c)
+						if !a.ShowLeftSidebar {
+							a.renderCollapsedRailHoverPopover(c, studioRow.Bounds())
+						}
+					})
 				})
 			})
 
@@ -4532,24 +4558,28 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 		}
 
 		renderPrimaryPane := func() {
-			ui.Column(c).Grow(1).FillHeight().Clip().Children(func() {
-				a.renderWorkspaceHeader(c)
+			tc := a.ThemeMgr.Colors()
+			ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Padding(0, 6, 6, 6).Children(func() {
+				ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
+					BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).Clip().Children(func() {
+					a.renderWorkspaceHeader(c)
 
-				mainRow := ui.Row(c.Key("primary-rail-row")).Grow(1).AlignItems(ui.Stretch)
-				mainRow.Children(func() {
-					if !a.ShowLeftSidebar {
-						a.renderCollapsedLeftRail(c)
-					}
-					if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen {
-						a.renderRemoteMainPane(c)
-					} else if a.EditorPaneOpen && !a.IsGitClientOpen {
-						a.renderEditorMixPane(c)
-					} else {
-						a.renderAgentSurface(c)
-					}
-					if !a.ShowLeftSidebar {
-						a.renderCollapsedRailHoverPopover(c, mainRow.Bounds())
-					}
+					mainRow := ui.Row(c.Key("primary-rail-row")).Grow(1).AlignItems(ui.Stretch)
+					mainRow.Children(func() {
+						if !a.ShowLeftSidebar {
+							a.renderCollapsedLeftRail(c)
+						}
+						if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen {
+							a.renderRemoteMainPane(c)
+						} else if a.EditorPaneOpen && !a.IsGitClientOpen {
+							a.renderEditorMixPane(c)
+						} else {
+							a.renderAgentSurface(c)
+						}
+						if !a.ShowLeftSidebar {
+							a.renderCollapsedRailHoverPopover(c, mainRow.Bounds())
+						}
+					})
 				})
 			})
 		}
@@ -4646,5 +4676,6 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 			LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
 			a.renderRightDrawer(c)
 		}
+		a.renderRightEdgeToolStrip(c)
 	})
 }

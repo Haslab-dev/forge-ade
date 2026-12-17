@@ -95,11 +95,16 @@ type Engine struct {
 	autoCancel  context.CancelFunc
 	autoHandler func(automations.Automation)
 
-	remoteMu      sync.Mutex
-	remoteCancel  context.CancelFunc
-	remoteHostURL string
-	remoteWarning string
-	remoteHooks   RemoteSessionHooks
+	remoteMu          sync.Mutex
+	remoteCancel      context.CancelFunc
+	remoteHostURL     string
+	remoteWarning     string
+	remoteHooks       RemoteSessionHooks
+	remoteEnvStore    *remote.EnvironmentStore
+	remoteTunnels     *remote.TunnelManager
+	activeRemoteEnvID string
+	cloudflaredCmd    *exec.Cmd
+	cloudflaredURL    string
 
 	// mcpSyncOnce gates the deferred MCP connect: MCP server processes
 	// (each a Node/Python child process) are no longer spawned at app

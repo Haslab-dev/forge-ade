@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -206,8 +207,15 @@ func (a *AppUI) renderBottomTerminal(c *ui.Context) {
 				}
 				a.OpenTerminalSnippetsModal(sessID, "", "")
 			}
-			if m.Item("Ask Agent Diagnostic").Chosen() {
-				a.askAgentFromTerminal()
+			if m.Item("Command History...").Shortcut(ui.Ctrl, ui.KeyR).Chosen() {
+				a.TerminalHistoryOpen = true
+				a.TerminalHistoryQuery = ""
+			}
+			if m.Item("Explain Output with AI").Chosen() {
+				a.askAgentFromTerminalWithMode("explain")
+			}
+			if m.Item("Fix Last Command with AI").Chosen() {
+				a.askAgentFromTerminalWithMode("fix")
 			}
 			m.Separator()
 			if m.Item("New Tab").Chosen() && ts != nil {
@@ -482,6 +490,12 @@ func (a *AppUI) renderTerminal(c *ui.Context, ts *terminal.TerminalState) {
 
 // askAgentFromTerminal captures recent output from the displayed terminal and sends a diagnostic prompt to the agent composer.
 func (a *AppUI) askAgentFromTerminal() {
+	a.askAgentFromTerminalWithMode("fix")
+}
+
+// askAgentFromTerminalWithMode captures recent terminal output and prepares either
+// an "explain" or "fix" prompt in the agent composer without auto-executing commands.
+func (a *AppUI) askAgentFromTerminalWithMode(mode string) {
 	output := ""
 	if ts := a.displayedTerminal(); ts != nil {
 		output = ts.RecentOutput(40)
@@ -489,7 +503,12 @@ func (a *AppUI) askAgentFromTerminal() {
 	if strings.TrimSpace(output) == "" {
 		output = "No recent terminal output recorded."
 	}
-	prompt := fmt.Sprintf("Here is the recent terminal output:\n```\n%s\n```\n\nPlease diagnose any errors, explain what happened, and fix the issues.", strings.TrimSpace(output))
+	var prompt string
+	if mode == "explain" {
+		prompt = fmt.Sprintf("Explain what this terminal output means:\n```\n%s\n```", strings.TrimSpace(output))
+	} else {
+		prompt = fmt.Sprintf("Here is the recent terminal output:\n```\n%s\n```\n\nPlease diagnose any errors and suggest the fixed command.", strings.TrimSpace(output))
+	}
 	a.setMode(ModeAgent)
 	a.AgentViewMode = AgentViewChat
 	a.IsGitClientOpen = false
@@ -500,4 +519,97 @@ func (a *AppUI) askAgentFromTerminal() {
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}
+}
+
+// readShellCommandHistory reads recent unique commands from ~/.zsh_history or ~/.bash_history.
+func readShellCommandHistory(limit int) []string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	var lines []string
+	for _, name := range []string{".zsh_history", ".bash_history"} {
+		data, err := os.ReadFile(filepath.Join(home, name))
+		if err == nil && len(data) > 0 {
+			lines = append(lines, strings.Split(string(data), "\n")...)
+		}
+	}
+	seen := make(map[string]struct{})
+	out := make([]string, 0, limit)
+	for i := len(lines) - 1; i >= 0 && len(out) < limit; i-- {
+		raw := strings.TrimSpace(lines[i])
+		if raw == "" {
+			continue
+		}
+		if strings.HasPrefix(raw, ":") {
+			if idx := strings.Index(raw, ";"); idx >= 0 {
+				raw = strings.TrimSpace(raw[idx+1:])
+			}
+		}
+		if raw == "" {
+			continue
+		}
+		if _, ok := seen[raw]; ok {
+			continue
+		}
+		seen[raw] = struct{}{}
+		out = append(out, raw)
+	}
+	return out
+}
+
+// renderTerminalHistoryModal renders a searchable command history picker that
+// inserts the chosen command into the active terminal without auto-running it.
+func (a *AppUI) renderTerminalHistoryModal(c *ui.Context) {
+	tc := a.ThemeMgr.Colors()
+	a.modal(c, &a.TerminalHistoryOpen, func() {
+		ui.Column(c).Width(560).MaxHeight(460).Radius(12).Background(modalOpaqueSurface(tc)).
+			BorderWidth(1).BorderColor(tc.Border).Padding(12).Gap(8).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, icons.TablerHistory).Width(15).Height(15).TextColor(tc.IconMuted)
+				ui.Text(c, "Command History").FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1)
+				ui.Text(c, "Click to insert at prompt").FontSize(11).TextColor(tc.TextMuted)
+			})
+			ui.Row(c).Height(32).Radius(8).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+				ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted)
+				ui.TextInput(c, &a.TerminalHistoryQuery).Placeholder("Search commands...").Grow(1).AutoFocus()
+			})
+			cmds := readShellCommandHistory(200)
+			q := strings.ToLower(strings.TrimSpace(a.TerminalHistoryQuery))
+			var filtered []string
+			for _, cmd := range cmds {
+				if q == "" || strings.Contains(strings.ToLower(cmd), q) {
+					filtered = append(filtered, cmd)
+					if len(filtered) >= 60 {
+						break
+					}
+				}
+			}
+			ui.Scroll(c).Grow(1).MaxHeight(320).Children(func() {
+				ui.Column(c).Gap(2).Children(func() {
+					if len(filtered) == 0 {
+						ui.Text(c, "No matching commands").FontSize(12).TextColor(tc.TextMuted).Padding(12, 4)
+					}
+					for i, cmd := range filtered {
+						cmd := cmd
+						row := ui.Row(c.Key(fmt.Sprintf("term-hist-%d", i))).Height(28).Radius(6).Padding(0, 8).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						if row.Hovered() {
+							row.Background(tc.Text.Alpha(0.06))
+						}
+						row.Children(func() {
+							ui.Text(c, cmd).FontSize(11.5).Font("monospace").TextColor(tc.Text).SingleLine().Grow(1)
+						})
+						if row.Clicked() {
+							if ts := a.displayedTerminal(); ts != nil {
+								ts.SendInput(cmd)
+							}
+							a.TerminalHistoryOpen = false
+						}
+					}
+				})
+			})
+		})
+	})
 }

@@ -110,6 +110,34 @@ func (gm *GitManager) RevertDiffHunk(path string, hunkIndex int) error {
 	return err
 }
 
+// StageDiffHunk stages a single unstaged hunk of path into the git index.
+func (gm *GitManager) StageDiffHunk(path string, hunkIndex int) error {
+	ctx, cancel := ctxTimeout(15 * time.Second)
+	defer cancel()
+	if gm.engine == nil {
+		return errNoEngine
+	}
+	err := gm.engine.GitEngine.StageDiffHunk(ctx, gm.RootDir, path, hunkIndex)
+	if err == nil {
+		gm.Refresh()
+	}
+	return err
+}
+
+// UnstageDiffHunk unstages a single staged hunk of path from the git index.
+func (gm *GitManager) UnstageDiffHunk(path string, hunkIndex int) error {
+	ctx, cancel := ctxTimeout(15 * time.Second)
+	defer cancel()
+	if gm.engine == nil {
+		return errNoEngine
+	}
+	err := gm.engine.GitEngine.UnstageDiffHunk(ctx, gm.RootDir, path, hunkIndex)
+	if err == nil {
+		gm.Refresh()
+	}
+	return err
+}
+
 // CreateCheckpoint snapshots the workspace before an agent turn executes.
 func (gm *GitManager) CreateCheckpoint(sessionID, turnID, description string) (*internalgit.CheckpointRecord, error) {
 	ctx, cancel := ctxTimeout(20 * time.Second)

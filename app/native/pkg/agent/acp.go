@@ -852,10 +852,59 @@ func (mgr *ACPManager) RestartSession(sessionID string) (*acp.Session, error) {
 
 // CloseSession closes and removes an active ACP session so the next turn starts fresh.
 func (mgr *ACPManager) CloseSession(sessionID string) error {
-	if mgr.manager == nil || sessionID == "" {
+	if mgr == nil || mgr.manager == nil || sessionID == "" {
 		return nil
 	}
 	return mgr.manager.CloseSession(sessionID)
+}
+
+// TrimIdleSessions closes idle ACP worker processes that have exceeded
+// idleTimeout or exceed maxWarm, while never touching streaming or
+// awaiting-approval sessions. Closed sessions resume transparently on next turn.
+func (mgr *ACPManager) TrimIdleSessions(as *AgentState, idleTimeout time.Duration, maxWarm int) int {
+	if mgr == nil || mgr.manager == nil || as == nil {
+		return 0
+	}
+	now := time.Now()
+	type candidate struct {
+		id        string
+		updatedAt time.Time
+	}
+	var warm []candidate
+	trimmed := 0
+	for _, s := range as.AllSessions() {
+		if s == nil || s.AgentType != "acp" {
+			continue
+		}
+		if s.ID == as.ActiveSessionID || len(s.PendingApprovals) > 0 {
+			continue
+		}
+		if s.Status == "running" || s.Status == "working" || s.Status == "streaming" {
+			continue
+		}
+		if idleTimeout > 0 && !s.UpdatedAt.IsZero() && now.Sub(s.UpdatedAt) > idleTimeout {
+			if err := mgr.CloseSession(s.ID); err == nil {
+				trimmed++
+			}
+			continue
+		}
+		warm = append(warm, candidate{id: s.ID, updatedAt: s.UpdatedAt})
+	}
+	if maxWarm > 0 && len(warm) > maxWarm {
+		for i := 0; i < len(warm)-1; i++ {
+			for j := i + 1; j < len(warm); j++ {
+				if warm[j].updatedAt.Before(warm[i].updatedAt) {
+					warm[i], warm[j] = warm[j], warm[i]
+				}
+			}
+		}
+		for i := 0; i < len(warm)-maxWarm; i++ {
+			if err := mgr.CloseSession(warm[i].id); err == nil {
+				trimmed++
+			}
+		}
+	}
+	return trimmed
 }
 
 // Prompt sends a user turn to an active ACP session.

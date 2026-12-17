@@ -654,6 +654,10 @@ type AgentSession struct {
 	// ResolveSessionApproval pops entries as they are answered.
 	PendingApprovals []*PermissionRequest `json:"-"`
 
+	// PendingSecrets queues secret/API-key prompts that write directly to a
+	// git-ignored .env file without entering chat context.
+	PendingSecrets []*SecretRequest `json:"-"`
+
 	lazyUnloaded bool // header-only disk load; Messages hydrate on first select
 }
 

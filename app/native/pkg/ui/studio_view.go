@@ -78,13 +78,13 @@ func (a *AppUI) renderStudioHeader(c *ui.Context, tc theme.ThemeColors, project 
 			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).AlignItems(ui.Center).Children(func() {
 
 			modeBtn := func(key string, label string, mode int, active bool) {
-				btn := ui.Row(c.Key(key)).Height(22).Padding(0, 8).Radius(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				btn := ui.Row(c.Key(key)).Height(22).Padding(0, 8).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				if active {
-					btn.Background(tc.Accent)
-					ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+					ApplyKeycapSurface(btn, tc)
+					ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tc.Text)
 				} else {
 					if btn.Hovered() {
-						btn.Background(tc.ToolbarControlHover)
+						btn.Background(tc.Text.Alpha(0.06))
 					}
 					ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
 				}
@@ -109,10 +109,10 @@ func (a *AppUI) renderStudioHeader(c *ui.Context, tc theme.ThemeColors, project 
 
 				domainTab := func(key, label string, artType corestudio.ArtifactType, icon *ui.SVG) {
 					active := project != nil && project.Type == artType
-					tab := ui.Row(c.Key(key)).Height(22).Padding(0, 8).Gap(4).Radius(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					tab := ui.Row(c.Key(key)).Height(22).Padding(0, 8).Gap(4).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					if active {
-						tab.Background(tc.Surface)
-						ui.Icon(c, icon).Width(12).Height(12).TextColor(tc.Accent)
+						ApplyKeycapSurface(tab, tc)
+						ui.Icon(c, icon).Width(12).Height(12).TextColor(tc.Text)
 						if !domainIcons {
 							ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tc.Text)
 						}
@@ -809,10 +809,10 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 							AlignItems(ui.Center).Cursor(ui.CursorPointer)
 						fg := tc.TextMuted
 						if active {
-							b.Background(tc.Surface)
-							fg = tc.Accent
+							ApplyKeycapSurface(b, tc)
+							fg = tc.Text
 						} else if b.Hovered() {
-							b.Background(tc.ToolbarControlHover)
+							b.Background(tc.Text.Alpha(0.06))
 							fg = tc.Text
 						}
 						b.Children(func() {

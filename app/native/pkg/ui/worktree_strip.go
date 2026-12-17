@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/core/git"
 )
@@ -117,6 +118,7 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 		ui.Row(c.Key("composer-foot-chat")).Padding(4, 6, 0, 6).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.TextMuted)
 			ui.Text(c, label).FontSize(11).TextColor(tc.TextMuted).SingleLine().Grow(1)
+			a.renderComposerConnectorsPill(c, tc)
 			a.renderChatChangesChip(c, tc, a.Agent != nil && a.Agent.StreamingSnapshot())
 		})
 		return
@@ -208,5 +210,42 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 				ui.Text(c, "Branch: "+a.Git.Branch).FontSize(11).TextColor(tc.TextMuted)
 			}
 		}
+		ui.Box(c).Grow(1)
+		a.renderComposerConnectorsPill(c, tc)
 	})
+}
+
+// renderComposerConnectorsPill renders a quiet MCP connectors indicator
+// in the composer foot row; clicking opens Settings → MCP Servers.
+func (a *AppUI) renderComposerConnectorsPill(c *ui.Context, tc theme.ThemeColors) {
+	mgr := a.MCPMgr()
+	if mgr == nil {
+		return
+	}
+	servers := mgr.ListServers()
+	if len(servers) == 0 {
+		return
+	}
+	enabled := 0
+	for _, s := range servers {
+		if s.Enabled {
+			enabled++
+		}
+	}
+	pill := ui.Row(c.Key("composer-mcp-pill")).Height(20).Padding(0, 7).Gap(4).Radius(5).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Configure MCP connectors")
+	if pill.Hovered() {
+		pill.Background(tc.Text.Alpha(0.06))
+	}
+	pill.Children(func() {
+		dotColor := tc.TextMuted
+		if enabled > 0 {
+			dotColor = tc.Success
+		}
+		ui.Box(c).Size(6, 6).Radius(3).Background(dotColor)
+		ui.Text(c, fmt.Sprintf("%d MCP", enabled)).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+	})
+	if pill.Clicked() {
+		a.openSettings(settings.SettingsTabMCP)
+	}
 }
