@@ -172,63 +172,63 @@ type AppUI struct {
 	// lastUsageAt marks the previous usage event per session. The agent emits
 	// one usage event per reasoning step, so a step's duration is the delta
 	// between consecutive events, not a turn-wide average.
-	lastUsageAt                    map[string]time.Time
-	ACPMgr                         *agent.ACPManager
-	CLIMgr                         *agent.AgentCLIManager
-	Board                          *board.BoardManager
-	Studio                         *studio.StudioManager
-	Mode                           int                       // ModeAgent, ModeEditor, ModeSettings, or ModeStudio
-	PrevMode                       int                       // Mode to restore when closing Settings
-	AgentWorkspacePath             string                    // Independent active workspace for Agent Mode
-	EditorWorkspacePath            string                    // Independent active workspace for Editor Mode
-	StudioWorkspacePath            string                    // Independent active workspace for Studio Mode (~/.forge-ade)
-	AgentActiveSessionID           string                    // Active session ID preserved for Agent Mode
-	StudioActiveSessionID          string                    // Active session ID preserved for Studio Mode
-	ExplorerWorkspace              *workspace.WorkspaceState // Independent workspace for Right Sidebar Explorer + Editor pane
-	ExplorerPinnedWorkspace        bool                      // True when Explorer workspace is detached from active Agent workspace
-	EditorPaneOpen                 bool                      // Show Editor as a center mix-pane alongside Agent Chat
-	AgentChatCollapsed             bool                      // Collapse Agent Chat pane for Editor-only view
-	AgentEditorSplitWidth          float32                   // Resizable width of Agent Chat pane when split with Editor
-	StudioViewMode                 string                    // "canvas" (default), "nodes", "code"
-	StudioActiveTab                string                    // "assets" (default), "skills"
-	StudioPromptInput              string
-	StudioTimelinePlaying          bool
-	StudioTimelineTime             float64
-	studioTimelineAnchor           time.Time      // wall-clock anchor while the timeline plays
-	studioWebviewSynced            bool           // studio WebView state push confirmed by the page
-	studioWebviewReload            bool           // force WebView reload when the same artifact path is updated
-	studioAssetVer                 map[string]int // project ID → last asset-file version written
-	studioLastImportAt             time.Time      // debounce for the live write-tool import
-	studioArtifactScanAt           time.Time      // artifact explorer scan cache stamp
-	studioArtifactCache            []studioArtifactFile
-	StudioSplitCompare             bool
-	StudioLeftChatWidth            float32 // Resizable left chat pane width in Studio Mode
-	StudioChatCollapsed            bool    // Hide the left chat pane so the viewer gets full width
-	StudioShowArtifacts            bool    // Show the agent artifact explorer panel
-	StudioArtifactFilterQuery      string
-	StudioPreviewPath              string // Viewer-only external file path (never imported into artifacts)
-	StudioSelectedSlideIdx         int
-	StudioWebView                  *mygo.WebView
-	StudioWebViewURL               string
-	StudioNodeWebView              *mygo.WebView
-	StudioNodeWebViewURL           string
-	studioNodeThemeKey             string
-	StudioPositivePrompt           string
-	StudioNegativePrompt           string
-	StudioModel                    string
-	StudioSampler                  string
-	StudioSteps                    int
-	StudioCFGScale                 float32
+	lastUsageAt               map[string]time.Time
+	ACPMgr                    *agent.ACPManager
+	CLIMgr                    *agent.AgentCLIManager
+	Board                     *board.BoardManager
+	Studio                    *studio.StudioManager
+	Mode                      int                       // ModeAgent, ModeEditor, ModeSettings, or ModeStudio
+	PrevMode                  int                       // Mode to restore when closing Settings
+	AgentWorkspacePath        string                    // Independent active workspace for Agent Mode
+	EditorWorkspacePath       string                    // Independent active workspace for Editor Mode
+	StudioWorkspacePath       string                    // Independent active workspace for Studio Mode (~/.forge-ade)
+	AgentActiveSessionID      string                    // Active session ID preserved for Agent Mode
+	StudioActiveSessionID     string                    // Active session ID preserved for Studio Mode
+	ExplorerWorkspace         *workspace.WorkspaceState // Independent workspace for Right Sidebar Explorer + Editor pane
+	ExplorerPinnedWorkspace   bool                      // True when Explorer workspace is detached from active Agent workspace
+	EditorPaneOpen            bool                      // Show Editor as a center mix-pane alongside Agent Chat
+	AgentChatCollapsed        bool                      // Collapse Agent Chat pane for Editor-only view
+	AgentEditorSplitWidth     float32                   // Resizable width of Agent Chat pane when split with Editor
+	StudioViewMode            string                    // "canvas" (default), "nodes", "code"
+	StudioActiveTab           string                    // "assets" (default), "skills"
+	StudioPromptInput         string
+	StudioTimelinePlaying     bool
+	StudioTimelineTime        float64
+	studioTimelineAnchor      time.Time      // wall-clock anchor while the timeline plays
+	studioWebviewSynced       bool           // studio WebView state push confirmed by the page
+	studioWebviewReload       bool           // force WebView reload when the same artifact path is updated
+	studioAssetVer            map[string]int // project ID → last asset-file version written
+	studioLastImportAt        time.Time      // debounce for the live write-tool import
+	studioArtifactScanAt      time.Time      // artifact explorer scan cache stamp
+	studioArtifactCache       []studioArtifactFile
+	StudioSplitCompare        bool
+	StudioLeftChatWidth       float32 // Resizable left chat pane width in Studio Mode
+	StudioChatCollapsed       bool    // Hide the left chat pane so the viewer gets full width
+	StudioShowArtifacts       bool    // Show the agent artifact explorer panel
+	StudioArtifactFilterQuery string
+	StudioPreviewPath         string // Viewer-only external file path (never imported into artifacts)
+	StudioSelectedSlideIdx    int
+	StudioWebView             *mygo.WebView
+	StudioWebViewURL          string
+	StudioNodeWebView         *mygo.WebView
+	StudioNodeWebViewURL      string
+	studioNodeThemeKey        string
+	StudioPositivePrompt      string
+	StudioNegativePrompt      string
+	StudioModel               string
+	StudioSampler             string
+	StudioSteps               int
+	StudioCFGScale            float32
 
 	// Studio Paint state
-	paintCachedVersion uint64
-	paintCachedImg     ui.ImageSource
-	paintCachedBg      bool
-	paintBrush         paint.BrushType
-	paintSize          float64
-	paintColorHex      string
-	paintSymmetry      bool
-	paintTransparentBg bool
+	paintCachedVersion             uint64
+	paintCachedImg                 ui.ImageSource
+	paintCachedBg                  bool
+	paintBrush                     paint.BrushType
+	paintSize                      float64
+	paintColorHex                  string
+	paintSymmetry                  bool
+	paintTransparentBg             bool
 	StudioSeed                     int64
 	StudioAspectRatio              string
 	StudioGeneratedImagePath       string
@@ -434,6 +434,7 @@ type AppUI struct {
 	NewBotRole             string
 	NewBotPrompt           string
 	NewBotLimitations      string
+	NewBotIsOrchestrator   bool
 	NewBotAgentID          string
 	NewBotAgentType        string
 	NewBotAvatar           string
@@ -520,6 +521,8 @@ type AppUI struct {
 	ChangesCardCollapsed  map[int]bool
 	ThinkingBlockExpanded map[string]bool
 	ThinkingScrollStates  map[string]*ui.ScrollState
+	RailProjectsScroll    *ui.ScrollState
+	RailScrollToActive    bool
 	InspectorCollapsed    bool
 
 	ShowNewFileModal       bool
@@ -782,8 +785,26 @@ type AppUI struct {
 	ShowBoardTaskModal           bool
 	BoardTaskStatus              string
 	BoardTaskTitle               string
-	AgentViewMode                string // AgentViewChat / AgentViewBoard / AgentViewGit
-	IsGitClientOpen              bool   // Full Git Client surface in Editor Mode
+	AgentViewMode                string // AgentViewChat / AgentViewBoard / AgentViewGit / AgentViewAutomations / AgentViewOrchestrator
+	OrchestratorBSP              *BSPTree
+	OrchestratorCoordWidth       float32
+	OrchestratorSplitWidth       float32
+	OrchestratorCoordInput       string
+	OrchestratorWorkerInputs     map[string]string
+	OrchestratorDispatchName     string
+	OrchestratorDispatchPersona  string
+	OrchestratorDispatchWs       string
+	OrchestratorDispatchTask     string
+	OrchestratorDispatchWorktree bool
+	OrchestratorAutoCollapseDone bool
+	OrchestratorDismissedIDs     map[string]bool
+	OrchestratorMaximizedID      string
+	OrchestratorHighlightedID    string
+	OrchestratorPromptOpen       map[string]bool
+	OrchestratorRawJSONOpen      map[string]bool
+	OrchestratorDoneAt           map[string]time.Time
+	OrchestratorManualPinned     map[string]bool
+	IsGitClientOpen              bool // Full Git Client surface in Editor Mode
 	GitRemoteURL                 string
 	gitRemoteRoot                string
 	gitRemoteLoading             bool
@@ -1077,6 +1098,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		EditorWorkspacePath:            rootDir,
 		ActiveTaskKind:                 "agent",
 		AgentViewMode:                  AgentViewChat,
+		OrchestratorAutoCollapseDone:   true,
 		RecentWorkspaces:               loadRecentWorkspacesForEngine(engine),
 		ShowLeftSidebar:                true,
 		LeftSidebarWidth:               LeftSidebarDefault,
@@ -1149,6 +1171,9 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 			return appUI.Settings.GetSafetyWhitelist(ws)
 		}
 		appUI.Agent.ReconcileBotSessions(appUI.Bots)
+		if appUI.Engine != nil {
+			appUI.Engine.RegisterInternalSwarmTools(appUI.Agent.NewSwarmBridge(appUI.Bots))
+		}
 		if appUI.Engine != nil && appUI.Engine.Bus != nil {
 			appUI.Agent.OnRemoteEvent = func(evType events.EventType, data map[string]any) {
 				appUI.Engine.Bus.Publish(events.Event{
@@ -2036,8 +2061,12 @@ func (a *AppUI) SetWindow(w *mygo.Window) {
 				h := a.Window.NativeHandle()
 				return *(*unsafe.Pointer)(unsafe.Pointer(&h))
 			})
-			if a.Engine.IPCDaemon != nil && a.Engine.IPCDaemon.Server() != nil && a.Agent != nil {
-				a.Engine.IPCDaemon.Server().RegisterSwarmTools(a.Agent.NewSwarmBridge(a.Bots))
+			if a.Agent != nil {
+				bridge := a.Agent.NewSwarmBridge(a.Bots)
+				a.Engine.RegisterInternalSwarmTools(bridge)
+				if a.Engine.IPCDaemon != nil && a.Engine.IPCDaemon.Server() != nil {
+					a.Engine.IPCDaemon.Server().RegisterSwarmTools(bridge)
+				}
 			}
 		}
 		w.OnFileDrop(func(e *mygo.FileDropEvent) {
@@ -3458,6 +3487,7 @@ func (a *AppUI) selectAgentSession(s *agent.AgentSession) {
 	if !a.navigatingHistory {
 		a.recordSessionHistory(s.ID)
 	}
+	a.RailScrollToActive = true
 	studioDir := studioForgeRoot()
 	isStudioSess := studioDir != "" && sameWorkspacePath(s.WorkspacePath, studioDir)
 	if a.Mode == ModeStudio && !isStudioSess {
@@ -4496,6 +4526,10 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 		if splitSess == nil && a.AgentSplitFilePath != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
 			splitFile = a.AgentSplitFilePath
 		}
+		var orchData *orchBSPData
+		if splitSess == nil && splitFile == "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+			orchData = a.prepareBotOrchestratorBSP(c)
+		}
 
 		renderPrimaryPane := func() {
 			ui.Column(c).Grow(1).FillHeight().Clip().Children(func() {
@@ -4562,6 +4596,44 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 					a.renderSplitFilePane(c, a.ThemeMgr.Colors(), splitFile)
 				}
 			}).SplitReset(half).Grow(1).FillHeight()
+		} else if orchData != nil {
+			var avail float32
+			if winW, _ := c.Size(); winW > 0 {
+				avail = winW
+				if a.ShowLeftSidebar {
+					avail -= a.LeftSidebarWidth
+				}
+				if a.ShowRightDrawer {
+					avail -= a.RightDrawerWidth
+				}
+			}
+			defaultLeft := float32(440)
+			if avail > 0 {
+				defaultLeft = avail * 0.42
+				if defaultLeft < 360 {
+					defaultLeft = 360
+				}
+			}
+			if a.OrchestratorSplitWidth <= 0 {
+				a.OrchestratorSplitWidth = defaultLeft
+			}
+			if avail >= 800 {
+				maxLeft := avail - 420
+				if maxLeft < 360 {
+					maxLeft = avail * 0.45
+				}
+				if a.OrchestratorSplitWidth > maxLeft {
+					a.OrchestratorSplitWidth = maxLeft
+				}
+				if a.OrchestratorSplitWidth < 360 {
+					a.OrchestratorSplitWidth = 360
+				}
+			}
+			ui.Split(c, &a.OrchestratorSplitWidth, func() {
+				renderPrimaryPane()
+			}, func() {
+				a.renderBotOrchestratorBSPGrid(c, a.ThemeMgr.Colors(), orchData)
+			}).SplitReset(defaultLeft).Grow(1).FillHeight()
 		} else {
 			renderPrimaryPane()
 		}

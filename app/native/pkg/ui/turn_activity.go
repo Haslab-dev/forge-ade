@@ -52,21 +52,21 @@ func (a *AppUI) renderTurnActivityBadge(c *ui.Context, tc theme.ThemeColors, ses
 
 	expanded := m.ShowTools || m.ShowThinking
 	pill := ui.Row(c.Key(fmt.Sprintf("turn-act-%d", m.ID))).Height(22).Padding(0, 8).Gap(5).Radius(6).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
 		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
 	pill.Tooltip("Toggle consolidated turn activity")
 	pill.Children(func() {
 		if errCount > 0 {
-			ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning)
+			ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning).Shrink(0)
 		} else {
-			ui.Icon(c, icons.TablerTerminal).Width(11).Height(11).TextColor(tc.IconMuted)
+			ui.Icon(c, icons.TablerTerminal).Width(11).Height(11).TextColor(tc.IconMuted).Shrink(0)
 		}
-		ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted)
+		ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
 		chev := icons.TablerChevronRight
 		if expanded {
 			chev = icons.TablerChevronDown
 		}
-		ui.Icon(c, chev).Width(10).Height(10).TextColor(tc.IconMuted)
+		ui.Icon(c, chev).Width(10).Height(10).TextColor(tc.IconMuted).Shrink(0)
 	})
 	if pill.Hovered() {
 		pill.Background(tc.Text.Alpha(0.05))

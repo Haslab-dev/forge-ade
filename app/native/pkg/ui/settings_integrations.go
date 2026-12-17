@@ -1400,14 +1400,21 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 				ui.Column(c).Gap(4).Children(func() {
 					ui.Text(c, "Sub-Agent Model Tiering").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
 					ui.Row(c).Gap(5).Children(func() {
-						tiers := []string{"auto", "weak", "strong", "inherit"}
+						tiers := []struct {
+							id, label string
+						}{
+							{"auto", "Auto"},
+							{"weak", "Weak"},
+							{"strong", "Strong"},
+							{"inherit", "Inherit (Agent & Model)"},
+						}
 						for _, t := range tiers {
 							cur := strings.ToLower(strings.TrimSpace(orchCfg.DefaultSubagentTier))
 							if cur == "" {
 								cur = "auto"
 							}
-							if renderOrchOptionPill(c, tc, "tier-"+t, strings.ToUpper(t[:1])+t[1:], cur == t).Clicked() {
-								orchCfg.DefaultSubagentTier = t
+							if renderOrchOptionPill(c, tc, "tier-"+t.id, t.label, cur == t.id).Clicked() {
+								orchCfg.DefaultSubagentTier = t.id
 								saveOrch(orchCfg)
 							}
 						}
@@ -1463,202 +1470,23 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 		ui.Text(c, fmt.Sprintf("%d personas configured", len(defs))).FontSize(11).TextColor(tc.TextMuted)
 	})
 
-	// 2. Create / Edit Persona Form
-	if sm.RoleFormOpen {
-		settingsCard(c, tc, func() {
-			ui.Column(c).Gap(8).Children(func() {
-				formTitle := "Create Sub-Agent Persona"
-				saveLabel := "Save Persona"
-				if sm.RoleEditingID != "" {
-					formTitle = "Edit Sub-Agent Persona"
-					saveLabel = "Save Changes"
-				}
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, formTitle).FontSize(12).FontWeight(600)
-					if sm.RoleEditingID != "" {
-						ui.Box(c).Width(8)
-						Badge(c, tc, sm.RoleEditingID, tc.Info)
-					}
-				})
-
-				// Quick Role Presets
-				presets := []struct {
-					label     string
-					role      string
-					desc      string
-					prompt    string
-					readOnly  bool
-					allowBash bool
-				}{
-					{"Orchestrator", "orchestrator", "Coordinates specialized sub-agents and synthesizes final results", "Decompose complex requests, delegate exploration/planning/coding/review/testing to specialists, and verify outcomes before responding.", false, false},
-					{"Planner", "planning", "Designs implementation plans, architecture, and verification steps", "Analyze requirements and architecture, then produce an ordered step-by-step plan without modifying files.", true, false},
-					{"Researcher", "research", "Explores codebases, traces call paths, and gathers facts quickly", "Perform fast read-only codebase research and report exact file paths, symbols, and behavior.", true, false},
-					{"Coder", "coding", "Implements focused code changes cleanly and runs targeted tests", "Implement the scoped code changes following repository conventions and verify with relevant tests.", false, true},
-					{"Reviewer", "reviewer", "Audits diffs for correctness, regressions, edge cases, and security", "Review changes critically for bugs, race conditions, security flaws, and missing test coverage.", true, true},
-					{"QA & Test", "testing", "Writes and executes verification suites and reproduction scripts", "Design and execute tests and verification commands to validate behavior end-to-end.", false, true},
-				}
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Presets:").FontSize(11).TextColor(tc.TextMuted)
-					for _, p := range presets {
-						p := p
-						if renderOrchOptionPill(c, tc, "preset-"+p.role, p.label, strings.EqualFold(strings.TrimSpace(sm.RoleFilter), p.role)).Clicked() {
-							sm.RoleFilter = p.role
-							if strings.TrimSpace(sm.RoleName) == "" {
-								sm.RoleName = p.label + " Agent"
-							}
-							sm.RoleDesc = p.desc
-							sm.RolePrompt = p.prompt
-							sm.RoleReadOnly = p.readOnly
-							sm.RoleAllowBash = p.allowBash
-						}
-					}
-				})
-
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Column(c).Gap(3).Grow(1).Children(func() {
-						ui.Text(c, "Persona Name").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-						ui.TextInput(c, &sm.RoleName).Placeholder("e.g. Security Auditor").FillWidth()
-					})
-					ui.Column(c).Gap(3).Width(200).Children(func() {
-						ui.Text(c, "Role").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-						ui.TextInput(c, &sm.RoleFilter).Placeholder("orchestrator/planning/coding/reviewer").FillWidth()
-					})
-				})
-				ui.Column(c).Gap(3).Children(func() {
-					ui.Text(c, "Description").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-					ui.TextInput(c, &sm.RoleDesc).Placeholder("Short description of what this persona specializes in").FillWidth()
-				})
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, "Default Harness").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
-						type harnessOpt struct {
-							id, label, typ string
-						}
-						hOpts := []harnessOpt{
-							{"", "Auto (Inherit)", ""},
-							{"agent-internal", "Internal", "internal"},
-						}
-						if a.ACPMgr != nil {
-							for _, ag := range a.ACPMgr.Agents {
-								if ag.ID == "agent-internal" || !ag.Available {
-									continue
-								}
-								hOpts = append(hOpts, harnessOpt{ag.ID, shortHarnessLabel(ag.Name), "acp"})
-							}
-						}
-						for _, ho := range hOpts {
-							opt := ho
-							if renderOrchOptionPill(c, tc, "form-harness-"+opt.id, opt.label, sm.RoleAgentID == opt.id).Clicked() {
-								sm.RoleAgentID = opt.id
-								sm.RoleAgentType = opt.typ
-							}
-						}
-					})
-				})
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, "Default Model (auto-loaded from selected harness)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
-						tiers := []string{"", "auto", "weak", "strong"}
-						for _, tier := range tiers {
-							t := tier
-							label := t
-							if label == "" {
-								label = "Inherit"
-							}
-							active := strings.EqualFold(strings.TrimSpace(sm.RoleModel), t)
-							if renderOrchOptionPill(c, tc, "form-tier-"+label, label, active).Clicked() {
-								sm.RoleModel = t
-							}
-						}
-						for _, mID := range a.modelsForHarness(sm.RoleAgentID) {
-							m := mID
-							active := strings.TrimSpace(sm.RoleModel) == m
-							if renderOrchOptionPill(c, tc, "form-model-"+m, m, active).Clicked() {
-								sm.RoleModel = m
-							}
-						}
-					})
-				})
-				ui.Column(c).Gap(3).Children(func() {
-					ui.Text(c, "System Instructions").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-					ui.TextAreaBase(c, &sm.RolePrompt).Lines(2, 4).Placeholder("System instructions / Persona prompt").FillWidth()
-				})
-				ui.Column(c).Gap(3).Children(func() {
-					ui.Text(c, "Rules & Guardrails (optional)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-					ui.TextInput(c, &sm.RoleRules).Placeholder("Additional rules / constraints").FillWidth()
-				})
-
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Checkbox(c, &sm.RoleReadOnly, "Read-Only (no filesystem writes)").FontSize(11)
-					ui.Checkbox(c, &sm.RoleAllowBash, "Allow Terminal Commands").FontSize(11)
-					ui.Box(c).Grow(1)
-					if ui.Button(c, "Cancel").Clicked() {
-						clearRoleForm(sm)
-						sm.RoleFormOpen = false
-					}
-					saveBtn := ContrastCTA(c, tc, saveLabel)
-					if saveBtn.Clicked() && strings.TrimSpace(sm.RoleName) != "" {
-						defID := sm.RoleEditingID
-						if defID == "" {
-							defID = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(sm.RoleName), " ", "-"))
-						}
-						desc := strings.TrimSpace(sm.RoleDesc)
-						if desc == "" {
-							desc = strings.TrimSpace(sm.RolePrompt)
-						}
-						roleVal := rakitagent.RoleFilter(strings.TrimSpace(sm.RoleFilter))
-						if roleVal == "" {
-							roleVal = rakitagent.RoleCustom
-						}
-						newDef := rakitagent.AgentDefinition{
-							ID:          defID,
-							Name:        strings.TrimSpace(sm.RoleName),
-							Description: desc,
-							Role:        roleVal,
-							Model:       strings.TrimSpace(sm.RoleModel),
-							Prompt:      sm.RolePrompt,
-							Rules:       sm.RoleRules,
-							ReadOnly:    sm.RoleReadOnly,
-							AllowBash:   sm.RoleAllowBash,
-							UpdatedAt:   time.Now(),
-						}
-						if sm.RoleEditingID != "" {
-							if existing, ok := a.Engine.AgentMgr.FindDefinition(sm.RoleEditingID); ok {
-								newDef.ID = existing.ID
-								newDef.Builtin = existing.Builtin
-								newDef.Tools = existing.Tools
-								newDef.MCPServers = existing.MCPServers
-								newDef.Skills = existing.Skills
-								newDef.CreatedAt = existing.CreatedAt
-							}
-						}
-						if newDef.CreatedAt.IsZero() {
-							newDef.CreatedAt = time.Now()
-						}
-						_, err := a.Engine.AgentMgr.SaveAgentDefinition(newDef)
-						if err == nil {
-							sm.SetPersonaHarness(newDef.ID, sm.RoleAgentID, sm.RoleAgentType)
-							toastTitle := "Persona Created"
-							if sm.RoleEditingID != "" {
-								toastTitle = "Persona Updated"
-							}
-							clearRoleForm(sm)
-							sm.RoleFormOpen = false
-							c.AddToast(ui.Toast{Title: toastTitle, Description: newDef.Name, Type: "success"})
-						} else {
-							c.AddToast(ui.Toast{Title: "Failed to save persona", Description: err.Error(), Type: "error"})
-						}
-					}
-				})
-			})
-		})
+	// 2. Create Persona Form (only shown at top when creating a new persona;
+	// editing an existing persona renders inline inside its card for ease of use).
+	if sm.RoleFormOpen && sm.RoleEditingID == "" {
+		a.renderPersonaFormCard(c, tc, sm)
 	}
 
 	// 3. Configured Personas List
 	ui.Column(c).Gap(8).Children(func() {
 		for _, d := range defs {
 			thisD := d
+			if sm.RoleFormOpen && sm.RoleEditingID == thisD.ID {
+				a.renderPersonaFormCard(c, tc, sm)
+				continue
+			}
 			isLead := orchCfg.Enabled && thisD.Role != "" && (thisD.Role == orchCfg.DefaultRole || (orchCfg.DefaultRole == "" && thisD.Role == rakitagent.RoleOrchestrator))
+			hb := sm.GetPersonaHarness(thisD.ID)
+			isAutoInherit := hb.AgentID == "" && strings.TrimSpace(thisD.Model) == ""
 			settingsCard(c, tc, func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					botColor := tc.TextMuted
@@ -1666,14 +1494,11 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 						botColor = tc.Accent
 					}
 					ui.Icon(c, icons.TablerBot).Width(16).Height(16).TextColor(botColor)
-					ui.Column(c).Grow(1).Gap(4).Children(func() {
+					ui.Column(c).Grow(1).Gap(4).MinWidth(0).Children(func() {
 						ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Text(c, thisD.Name).FontSize(13).FontWeight(600)
 							if isLead {
 								Badge(c, tc, "Default Lead", tc.Success)
-							}
-							if thisD.Builtin {
-								Badge(c, tc, "builtin", tc.TextMuted)
 							}
 							if thisD.Role != "" {
 								Badge(c, tc, string(thisD.Role), tc.Info)
@@ -1685,20 +1510,38 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 							}
 							if thisD.AllowBash {
 								Badge(c, tc, "bash", tc.Info)
+							}
+							if isAutoInherit {
+								Badge(c, tc, "Auto (Inherit)", tc.TextMuted)
 							} else {
-								Badge(c, tc, "no bash", tc.TextMuted)
-							}
-							if thisD.Model != "" {
-								Badge(c, tc, thisD.Model, tc.Accent)
-							}
-							if hb := sm.GetPersonaHarness(thisD.ID); hb.AgentID != "" {
-								Badge(c, tc, shortHarnessLabel(hb.AgentID), tc.Info)
+								if hb.AgentID != "" {
+									Badge(c, tc, shortHarnessLabel(hb.AgentID), tc.Info)
+								}
+								if thisD.Model != "" {
+									Badge(c, tc, thisD.Model, tc.Accent)
+								}
 							}
 						})
 						if thisD.Description != "" {
-							ui.Text(c, thisD.Description).FontSize(11).TextColor(tc.TextMuted)
+							desc := thisD.Description
+							if len(desc) > 140 {
+								desc = strings.TrimSpace(desc[:137]) + "..."
+							}
+							ui.Text(c, desc).FontSize(11).TextColor(tc.TextMuted)
 						}
 					})
+
+					if !isAutoInherit {
+						if renderOrchOptionPill(c, tc, "inherit-"+thisD.ID, "Auto (Inherit)", false).Tooltip("Reset both agent/harness and model to inherit from parent").Clicked() {
+							sm.SetPersonaHarness(thisD.ID, "", "")
+							if thisD.Model != "" {
+								thisD.Model = ""
+								thisD.UpdatedAt = time.Now()
+								_, _ = a.Engine.AgentMgr.SaveAgentDefinition(thisD)
+							}
+							c.AddToast(ui.Toast{Title: "Set to Auto (Inherit)", Description: thisD.Name + " now inherits parent agent & model", Type: "info"})
+						}
+					}
 
 					if !isLead && thisD.Role != "" && thisD.Role != rakitagent.RoleCustom {
 						if renderOrchOptionPill(c, tc, "setlead-"+thisD.ID, "Set Lead", false).Clicked() {
@@ -1712,7 +1555,7 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 						}
 					}
 
-					editBtn := IconButton(c, tc, icons.TablerPencil, 13)
+					editBtn := IconButton(c, tc, icons.TablerPencil, 13).Tooltip("Edit persona")
 					if editBtn.Clicked() {
 						sm.RoleEditingID = thisD.ID
 						sm.RoleName = thisD.Name
@@ -1723,25 +1566,36 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 						sm.RoleRules = thisD.Rules
 						sm.RoleReadOnly = thisD.ReadOnly
 						sm.RoleAllowBash = thisD.AllowBash
-						hb := sm.GetPersonaHarness(thisD.ID)
 						sm.RoleAgentID = hb.AgentID
 						sm.RoleAgentType = hb.AgentType
 						sm.RoleFormOpen = true
 					}
 
 					if thisD.Builtin {
-						rst := IconButton(c, tc, icons.TablerRefresh, 13)
+						rst := IconButton(c, tc, icons.TablerRefresh, 13).Tooltip("Reset builtin persona")
 						if rst.Clicked() {
+							sm.SetPersonaHarness(thisD.ID, "", "")
 							if err := a.Engine.AgentMgr.ResetBuiltinDefinition(thisD.ID); err == nil {
 								c.AddToast(ui.Toast{Title: "Builtin Persona Reset", Description: thisD.Name, Type: "info"})
 							} else {
 								c.AddToast(ui.Toast{Title: "Failed to reset persona", Description: err.Error(), Type: "error"})
 							}
 						}
-					} else {
-						del := IconButton(c, tc, icons.TablerTrash, 13)
-						if del.Clicked() {
+					}
+
+					delTip := "Remove persona"
+					if thisD.Builtin {
+						delTip = "Remove customizations & reset to Auto (Inherit)"
+					}
+					del := IconButton(c, tc, icons.TablerTrash, 13).Tooltip(delTip)
+					if del.Clicked() {
+						if thisD.Builtin {
+							sm.SetPersonaHarness(thisD.ID, "", "")
+							_ = a.Engine.AgentMgr.DeleteAgentDefinition(thisD.ID)
+							a.queueToast(ui.Toast{Title: "Persona Reset", Description: thisD.Name + " reset to defaults", Type: "info"})
+						} else {
 							a.confirmDialogLabeled("Delete Persona?", fmt.Sprintf("“%s” will be removed from the orchestration roster.", thisD.Name), "Delete", func() {
+								sm.SetPersonaHarness(thisD.ID, "", "")
 								if err := a.Engine.AgentMgr.DeleteAgentDefinition(thisD.ID); err != nil {
 									a.queueToast(ui.Toast{Title: "Delete Failed", Description: err.Error(), Type: "error"})
 								} else {
@@ -1756,6 +1610,211 @@ func (a *AppUI) renderSettingsTabSubagents(c *ui.Context, tc theme.ThemeColors, 
 		if len(defs) == 0 {
 			settingsEmptyState(c, tc, icons.TablerUser, "No personas defined", "Create a specialist persona to delegate research, coding, review, or testing.")
 		}
+	})
+}
+
+func (a *AppUI) renderPersonaFormCard(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
+	settingsCard(c, tc, func() {
+		ui.Column(c).Gap(8).Children(func() {
+			formTitle := "Create Sub-Agent Persona"
+			saveLabel := "Save Persona"
+			if sm.RoleEditingID != "" {
+				formTitle = "Edit Sub-Agent Persona"
+				saveLabel = "Save Changes"
+			}
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, formTitle).FontSize(12).FontWeight(600)
+				if sm.RoleEditingID != "" {
+					ui.Box(c).Width(8)
+					Badge(c, tc, sm.RoleEditingID, tc.Info)
+				}
+				ui.Box(c).Grow(1)
+				if IconButton(c, tc, icons.TablerX, 13).Tooltip("Close").Clicked() {
+					clearRoleForm(sm)
+					sm.RoleFormOpen = false
+				}
+			})
+
+			// Quick Role Presets
+			presets := []struct {
+				label     string
+				role      string
+				desc      string
+				prompt    string
+				readOnly  bool
+				allowBash bool
+			}{
+				{"Orchestrator", "orchestrator", "Coordinates specialized sub-agents and synthesizes final results", "Decompose complex requests, delegate exploration/planning/coding/review/testing to specialists, and verify outcomes before responding.", false, false},
+				{"Planner", "planning", "Designs implementation plans, architecture, and verification steps", "Analyze requirements and architecture, then produce an ordered step-by-step plan without modifying files.", true, false},
+				{"Researcher", "research", "Explores codebases, traces call paths, and gathers facts quickly", "Perform fast read-only codebase research and report exact file paths, symbols, and behavior.", true, false},
+				{"Coder", "coding", "Implements focused code changes cleanly and runs targeted tests", "Implement the scoped code changes following repository conventions and verify with relevant tests.", false, true},
+				{"Reviewer", "reviewer", "Audits diffs for correctness, regressions, edge cases, and security", "Review changes critically for bugs, race conditions, security flaws, and missing test coverage.", true, true},
+				{"QA & Test", "testing", "Writes and executes verification suites and reproduction scripts", "Design and execute tests and verification commands to validate behavior end-to-end.", false, true},
+			}
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, "Presets:").FontSize(11).TextColor(tc.TextMuted)
+				for _, p := range presets {
+					p := p
+					if renderOrchOptionPill(c, tc, "preset-"+p.role, p.label, strings.EqualFold(strings.TrimSpace(sm.RoleFilter), p.role)).Clicked() {
+						sm.RoleFilter = p.role
+						if strings.TrimSpace(sm.RoleName) == "" {
+							sm.RoleName = p.label + " Agent"
+						}
+						sm.RoleDesc = p.desc
+						sm.RolePrompt = p.prompt
+						sm.RoleReadOnly = p.readOnly
+						sm.RoleAllowBash = p.allowBash
+					}
+				}
+			})
+
+			ui.Row(c).Gap(8).Children(func() {
+				ui.Column(c).Gap(3).Grow(1).Children(func() {
+					ui.Text(c, "Persona Name").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+					ui.TextInput(c, &sm.RoleName).Placeholder("e.g. Security Auditor").FillWidth()
+				})
+				ui.Column(c).Gap(3).Width(200).Children(func() {
+					ui.Text(c, "Role").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+					ui.TextInput(c, &sm.RoleFilter).Placeholder("orchestrator/planning/coding/reviewer").FillWidth()
+				})
+			})
+			ui.Column(c).Gap(3).Children(func() {
+				ui.Text(c, "Description").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				ui.TextInput(c, &sm.RoleDesc).Placeholder("Short description of what this persona specializes in").FillWidth()
+			})
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "Default Harness (Agent)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
+					type harnessOpt struct {
+						id, label, typ string
+					}
+					hOpts := []harnessOpt{
+						{"", "Auto (Inherit Agent & Model)", ""},
+						{"agent-internal", "Internal", "internal"},
+					}
+					if a.ACPMgr != nil {
+						for _, ag := range a.ACPMgr.Agents {
+							if ag.ID == "agent-internal" || !ag.Available {
+								continue
+							}
+							hOpts = append(hOpts, harnessOpt{ag.ID, shortHarnessLabel(ag.Name), "acp"})
+						}
+					}
+					for _, ho := range hOpts {
+						opt := ho
+						if renderOrchOptionPill(c, tc, "form-harness-"+opt.id, opt.label, sm.RoleAgentID == opt.id).Clicked() {
+							sm.RoleAgentID = opt.id
+							sm.RoleAgentType = opt.typ
+							if opt.id == "" {
+								// Auto (Inherit) resets both agent and model so the sub-agent inherits both from parent.
+								sm.RoleModel = ""
+							}
+						}
+					}
+				})
+			})
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "Default Model (inherits parent model when Auto/Inherit)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
+					tiers := []string{"", "auto", "weak", "strong"}
+					for _, tier := range tiers {
+						t := tier
+						label := t
+						if label == "" {
+							label = "Inherit"
+						}
+						active := strings.EqualFold(strings.TrimSpace(sm.RoleModel), t)
+						if renderOrchOptionPill(c, tc, "form-tier-"+label, label, active).Clicked() {
+							sm.RoleModel = t
+							if t == "" {
+								sm.RoleAgentID = ""
+								sm.RoleAgentType = ""
+							}
+						}
+					}
+					if sm.RoleAgentID != "" {
+						for _, mID := range a.modelsForHarness(sm.RoleAgentID) {
+							m := mID
+							active := strings.TrimSpace(sm.RoleModel) == m
+							if renderOrchOptionPill(c, tc, "form-model-"+m, m, active).Clicked() {
+								sm.RoleModel = m
+							}
+						}
+					}
+				})
+			})
+			ui.Column(c).Gap(3).Children(func() {
+				ui.Text(c, "System Instructions").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				ui.TextAreaBase(c, &sm.RolePrompt).Lines(2, 4).Placeholder("System instructions / Persona prompt").FillWidth()
+			})
+			ui.Column(c).Gap(3).Children(func() {
+				ui.Text(c, "Rules & Guardrails (optional)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				ui.TextInput(c, &sm.RoleRules).Placeholder("Additional rules / constraints").FillWidth()
+			})
+
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Checkbox(c, &sm.RoleReadOnly, "Read-Only (no filesystem writes)").FontSize(11)
+				ui.Checkbox(c, &sm.RoleAllowBash, "Allow Terminal Commands").FontSize(11)
+				ui.Box(c).Grow(1)
+				if ui.Button(c, "Cancel").Clicked() {
+					clearRoleForm(sm)
+					sm.RoleFormOpen = false
+				}
+				saveBtn := ContrastCTA(c, tc, saveLabel)
+				if saveBtn.Clicked() && strings.TrimSpace(sm.RoleName) != "" {
+					defID := sm.RoleEditingID
+					if defID == "" {
+						defID = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(sm.RoleName), " ", "-"))
+					}
+					desc := strings.TrimSpace(sm.RoleDesc)
+					if desc == "" {
+						desc = strings.TrimSpace(sm.RolePrompt)
+					}
+					roleVal := rakitagent.RoleFilter(strings.TrimSpace(sm.RoleFilter))
+					if roleVal == "" {
+						roleVal = rakitagent.RoleCustom
+					}
+					newDef := rakitagent.AgentDefinition{
+						ID:          defID,
+						Name:        strings.TrimSpace(sm.RoleName),
+						Description: desc,
+						Role:        roleVal,
+						Model:       strings.TrimSpace(sm.RoleModel),
+						Prompt:      sm.RolePrompt,
+						Rules:       sm.RoleRules,
+						ReadOnly:    sm.RoleReadOnly,
+						AllowBash:   sm.RoleAllowBash,
+						UpdatedAt:   time.Now(),
+					}
+					if sm.RoleEditingID != "" {
+						if existing, ok := a.Engine.AgentMgr.FindDefinition(sm.RoleEditingID); ok {
+							newDef.ID = existing.ID
+							newDef.Builtin = existing.Builtin
+							newDef.Tools = existing.Tools
+							newDef.MCPServers = existing.MCPServers
+							newDef.Skills = existing.Skills
+							newDef.CreatedAt = existing.CreatedAt
+						}
+					}
+					if newDef.CreatedAt.IsZero() {
+						newDef.CreatedAt = time.Now()
+					}
+					_, err := a.Engine.AgentMgr.SaveAgentDefinition(newDef)
+					if err == nil {
+						sm.SetPersonaHarness(newDef.ID, sm.RoleAgentID, sm.RoleAgentType)
+						toastTitle := "Persona Created"
+						if sm.RoleEditingID != "" {
+							toastTitle = "Persona Updated"
+						}
+						clearRoleForm(sm)
+						sm.RoleFormOpen = false
+						c.AddToast(ui.Toast{Title: toastTitle, Description: newDef.Name, Type: "success"})
+					} else {
+						c.AddToast(ui.Toast{Title: "Failed to save persona", Description: err.Error(), Type: "error"})
+					}
+				}
+			})
+		})
 	})
 }
 

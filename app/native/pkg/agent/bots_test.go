@@ -62,6 +62,14 @@ func TestBotStoreAndHandToBot(t *testing.T) {
 		t.Fatalf("expected handed session linked to bot %s and sess-1, got %+v", bot.ID, handed)
 	}
 
+	nextBotSess, err := as.NewBotSessionWithHandoff(reloaded, bot, home.ID)
+	if err != nil {
+		t.Fatalf("NewBotSessionWithHandoff failed: %v", err)
+	}
+	if nextBotSess.BotID != bot.ID || reloaded.Get(bot.ID).HomeSessionID != nextBotSess.ID {
+		t.Fatalf("expected new bot session in bot space and updated HomeSessionID, got bot=%s home=%s", nextBotSess.BotID, reloaded.Get(bot.ID).HomeSessionID)
+	}
+
 	reloaded.TogglePause(bot.ID)
 	if !reloaded.Get(bot.ID).Paused {
 		t.Fatalf("expected bot to be paused")

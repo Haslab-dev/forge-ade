@@ -997,12 +997,22 @@ type subagentSnapshot struct {
 // flattened at copy time (text/thinking concatenated, tool-call names
 // collected — mirroring AgentMessage.Text/Thinking/ToolCallBlocks without
 // re-reading the live slice once per call).
+type subagentToolExecSnapshot struct {
+	id     string
+	name   string
+	detail string
+	output string
+	status string
+}
+
 type subagentMessageSnapshot struct {
-	role      string
-	timestamp time.Time
-	thinking  string
-	text      string
-	toolCalls []string
+	role        string
+	timestamp   time.Time
+	thinking    string
+	text        string
+	toolCalls   []string
+	toolDetails []string
+	toolExecs   []subagentToolExecSnapshot
 	// lastTool/lastToolDetail feed the parent-side rolling activity line
 	// ("Reading src/main.go"): the newest tool_call's name plus a defensive
 	// copy of its most useful argument (path / command / query).
@@ -1062,12 +1072,43 @@ func (a *AppUI) snapshotSubagents(sessionID string) []subagentSnapshot {
 				case "thinking":
 					sm.thinking += b.Text
 				case "tool_call":
+					detail := summarizeToolArgsCopy(b.Arguments)
 					sm.toolCalls = append(sm.toolCalls, b.Name)
+					sm.toolDetails = append(sm.toolDetails, detail)
+					sm.toolExecs = append(sm.toolExecs, subagentToolExecSnapshot{
+						id:     b.ToolCallID,
+						name:   b.Name,
+						detail: detail,
+						status: "running",
+					})
 					sm.lastTool = b.Name
-					sm.lastToolDetail = summarizeToolArgsCopy(b.Arguments)
+					sm.lastToolDetail = detail
+				case "tool_result":
+					resStatus := "completed"
+					if b.IsError {
+						resStatus = "failed"
+					}
+					for mi := len(snap.messages) - 1; mi >= 0; mi-- {
+						for ti := range snap.messages[mi].toolExecs {
+							if b.ToolCallID != "" && snap.messages[mi].toolExecs[ti].id == b.ToolCallID {
+								snap.messages[mi].toolExecs[ti].output = b.Text
+								snap.messages[mi].toolExecs[ti].status = resStatus
+							}
+						}
+					}
 				}
 			}
 			snap.messages = append(snap.messages, sm)
+		}
+		// Mark any unresolved tool_calls as completed if the subagent is no longer running.
+		if !subagentRunning(snap.state) {
+			for mi := range snap.messages {
+				for ti := range snap.messages[mi].toolExecs {
+					if snap.messages[mi].toolExecs[ti].status == "running" {
+						snap.messages[mi].toolExecs[ti].status = "completed"
+					}
+				}
+			}
 		}
 
 		// Pending tool approvals: bounded copy pass; JSON-encode a key-copy

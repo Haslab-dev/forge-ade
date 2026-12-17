@@ -261,7 +261,14 @@ func (a *AppUI) renderTurnStatusSections(c *ui.Context, tc theme.ThemeColors, se
 		for _, sub := range runningSubs {
 			s := sub
 			elapsed := time.Since(a.subagentFirstSeen[s.ID]).Truncate(time.Second)
-			row := ui.Column(c.Key("turn-status-sub-"+s.ID)).Padding(6, 14).Gap(2)
+			row := ui.Column(c.Key("turn-status-sub-"+s.ID)).Padding(6, 14).Gap(2).Cursor(ui.CursorPointer)
+			if row.Hovered() {
+				row.Background(tc.Text.Alpha(0.04))
+			}
+			if row.Clicked() {
+				a.restoreSwarmPane(s.ID)
+				a.OrchestratorHighlightedID = s.ID
+			}
 			row.Children(func() {
 				line := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth()
 				line.Children(func() {

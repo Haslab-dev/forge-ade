@@ -218,7 +218,7 @@ func (a *AppUI) clearRevokedRemoteDevices() {
 // renderRemoteHeaderPill renders the live Remote Access pill in the top header.
 func (a *AppUI) renderRemoteHeaderPill(c *ui.Context, tc theme.ThemeColors) {
 	live := a.isRemoteRunning()
-	splitCompact := a.Mode == ModeAgent && a.AgentSplitSessionID != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat
+	splitCompact := a.isAnyAgentSplitOpen()
 	dotColor := tc.TextMuted
 	label := "Remote: Off"
 	if splitCompact {

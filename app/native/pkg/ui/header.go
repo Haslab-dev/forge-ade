@@ -261,6 +261,118 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 				ui.Text(c, title).FontSize(13).FontWeight(600).MaxWidth(260).MinWidth(0).SingleLine()
 			}
 
+			if a.Agent != nil && a.Agent.ActiveSession() != nil && a.Agent.ActiveSession().BotID != "" && a.Bots != nil {
+				if activeBot := a.Bots.Get(a.Agent.ActiveSession().BotID); activeBot != nil {
+					newBotSess := ui.Row(c.Key("hdr-bot-new-session")).Height(24).Radius(999).Padding(0, 9).Gap(4).
+						AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
+						Background(tc.Accent.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.35))
+					newBotSess.Tooltip("New " + activeBot.Name + " session (with handoff summary)")
+					newBotSess.Children(func() {
+						ui.Icon(c, icons.TablerGitFork).Width(11).Height(11).TextColor(tc.Accent)
+						ui.Text(c, "New Session").FontSize(11).FontWeight(600).TextColor(tc.Accent).SingleLine()
+					})
+					if newBotSess.Hovered() {
+						newBotSess.Background(tc.Accent.Alpha(0.22))
+					}
+					if newBotSess.Clicked() {
+						a.newBotSessionWithHandoff(c, activeBot)
+					}
+				}
+				if entries := a.listBotSwarmEntries(a.Agent.ActiveSession().ID); len(entries) > 0 {
+					dismissedCnt := 0
+					for _, e := range entries {
+						if e.Dismissed {
+							dismissedCnt++
+						}
+					}
+					lbl := fmt.Sprintf("Swarms (%d)", len(entries))
+					if dismissedCnt > 0 && dismissedCnt == len(entries) {
+						lbl = fmt.Sprintf("Show Swarms (%d)", len(entries))
+					}
+					swarmBtn := ui.Row(c.Key("hdr-bot-swarms")).Height(24).Radius(999).Padding(0, 9).Gap(4).
+						AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
+						Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder)
+					swarmBtn.Tooltip("View & restore swarm worker panes")
+					swarmBtn.Children(func() {
+						ui.Icon(c, icons.TablerCpu).Width(11).Height(11).TextColor(tc.Accent)
+						ui.Text(c, lbl).FontSize(11).FontWeight(600).TextColor(tc.Text).SingleLine()
+					})
+					if swarmBtn.Hovered() {
+						swarmBtn.Background(tc.ToolbarControlHover)
+					}
+					swarmBtn.Menu(func(m *ui.Menu) {
+						openDoneCnt := 0
+						for _, e := range entries {
+							if !e.Dismissed && !e.IsRunning {
+								openDoneCnt++
+							}
+						}
+						if openDoneCnt > 0 {
+							if m.Item(fmt.Sprintf("Close All Done (%d)", openDoneCnt)).Chosen() {
+								if a.OrchestratorDismissedIDs == nil {
+									a.OrchestratorDismissedIDs = make(map[string]bool)
+								}
+								bsp := a.ensureOrchestratorBSP()
+								for _, e := range entries {
+									if !e.IsRunning {
+										a.OrchestratorDismissedIDs[e.ID] = true
+										bsp.RemoveWorker(e.ID)
+										if a.OrchestratorMaximizedID == e.ID {
+											a.OrchestratorMaximizedID = ""
+										}
+									}
+								}
+							}
+						}
+						if dismissedCnt > 0 {
+							if m.Item(fmt.Sprintf("Show All Swarms (%d)", len(entries))).Chosen() {
+								a.restoreAllSwarmPanes(a.Agent.ActiveSession().ID)
+							}
+						}
+						if dismissedCnt < len(entries) {
+							if m.Item("Minimize Swarms (Full Chat)").Chosen() {
+								if a.OrchestratorDismissedIDs == nil {
+									a.OrchestratorDismissedIDs = make(map[string]bool)
+								}
+								bsp := a.ensureOrchestratorBSP()
+								for _, e := range entries {
+									a.OrchestratorDismissedIDs[e.ID] = true
+									bsp.RemoveWorker(e.ID)
+								}
+								a.OrchestratorMaximizedID = ""
+							}
+						}
+						m.Separator()
+						for _, item := range entries {
+							e := item
+							stateTag := "done"
+							if e.IsRunning {
+								stateTag = "running"
+							}
+							itemLbl := fmt.Sprintf("%s · %s", e.Title, stateTag)
+							if e.Subtitle != "" {
+								itemLbl = fmt.Sprintf("%s (%s) · %s", e.Title, e.Subtitle, stateTag)
+							}
+							if m.Item(menuChecked(!e.Dismissed, itemLbl)).Chosen() {
+								if e.Dismissed {
+									a.restoreSwarmPane(e.ID)
+									a.OrchestratorHighlightedID = e.ID
+								} else {
+									if a.OrchestratorDismissedIDs == nil {
+										a.OrchestratorDismissedIDs = make(map[string]bool)
+									}
+									a.OrchestratorDismissedIDs[e.ID] = true
+									a.ensureOrchestratorBSP().RemoveWorker(e.ID)
+									if a.OrchestratorMaximizedID == e.ID {
+										a.OrchestratorMaximizedID = ""
+									}
+								}
+							}
+						}
+					})
+				}
+			}
+
 			// One-click return pill when viewing Editor, Board, or Git Client
 			if a.Mode == ModeEditor || a.AgentViewMode == AgentViewBoard || a.AgentViewMode == AgentViewGit || a.AgentViewMode == AgentViewAutomations || a.IsGitClientOpen {
 				backPill := ui.Row(c.Key("hdr-back-chat")).Height(24).Radius(999).Padding(0, 9).Gap(4).

@@ -75,11 +75,11 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 	}
 
 	pill := ui.Row(c.Key(fmt.Sprintf("turn-cost-%d", msg.ID))).Height(20).Padding(0, 7).Gap(4).Radius(5).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
 		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55))
 	pill.Tooltip(tooltip)
 	pill.Children(func() {
-		ui.Text(c, summary).FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+		ui.Text(c, summary).FontSize(10).Font("monospace").TextColor(tc.TextMuted).SingleLine()
 	})
 	if pill.Hovered() {
 		pill.Background(tc.Text.Alpha(0.05))

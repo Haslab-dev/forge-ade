@@ -139,7 +139,6 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 										{settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot},
 										{settings.SettingsTabAccounts, "Accounts & Quota", icons.TablerUser},
 										{settings.SettingsTabStudio, "Studio & Generative APIs", icons.TablerSparkles},
-										{settings.SettingsTabSubagents, "Agent Personas", icons.TablerUser},
 										{settings.SettingsTabUsage, "Usage Stats", icons.TablerChartBar},
 										{settings.SettingsTabMCP, "MCP Servers", icons.TablerPlug},
 										{settings.SettingsTabSkills, "Skills", icons.TablerWand},
@@ -182,7 +181,6 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAccounts, "Accounts & Quota", icons.TablerUser, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabStudio, "Studio & Generative APIs", icons.TablerSparkles, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSubagents, "Agent Personas", icons.TablerUser, "")
 								})
 
 								navGroup("ANALYTICS", func() {
@@ -242,8 +240,6 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									a.renderSettingsTabMemory(c, tc, sm)
 								case settings.SettingsTabAutos:
 									a.renderSettingsTabAutomations(c, tc, sm)
-								case settings.SettingsTabSubagents:
-									a.renderSettingsTabSubagents(c, tc, sm)
 								case settings.SettingsTabCommands:
 									a.renderSettingsTabCommands(c, tc, sm)
 								case settings.SettingsTabGeneral:
@@ -298,8 +294,6 @@ func settingsSectionTitle(tab int) string {
 		return "Memory"
 	case settings.SettingsTabAutos:
 		return "Automations"
-	case settings.SettingsTabSubagents:
-		return "Agent Personas"
 	case settings.SettingsTabCommands:
 		return "Slash Commands"
 	case settings.SettingsTabGeneral:

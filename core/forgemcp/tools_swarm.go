@@ -28,17 +28,20 @@ type SwarmPersonaInfo struct {
 
 // SwarmSpawnRequest parameterizes spawning a parallel/swarm worker via MCP.
 type SwarmSpawnRequest struct {
-	ParentSessionID string `json:"parentSessionId,omitempty"`
-	Name            string `json:"name"`
-	Task            string `json:"task"`
-	Persona         string `json:"persona,omitempty"`
-	AgentID         string `json:"agentId,omitempty"`
-	Model           string `json:"model,omitempty"`
-	WorkspaceMode   string `json:"workspaceMode,omitempty"` // "shared", "worktree", or "" (auto by persona)
-	WorktreeBranch  string `json:"worktreeBranch,omitempty"`
-	BaseBranch      string `json:"baseBranch,omitempty"`
-	SystemPrompt    string `json:"systemPrompt,omitempty"`
-	Limitations     string `json:"limitations,omitempty"`
+	ParentSessionID string   `json:"parentSessionId,omitempty"`
+	Name            string   `json:"name"`
+	Task            string   `json:"task"`
+	Persona         string   `json:"persona,omitempty"`
+	AgentID         string   `json:"agentId,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	WorkspaceMode   string   `json:"workspaceMode,omitempty"` // "shared", "worktree", or "" (auto by persona)
+	WorkspacePath   string   `json:"workspacePath,omitempty"` // optional multi-project / multi-workspace target
+	WorktreeBranch  string   `json:"worktreeBranch,omitempty"`
+	BaseBranch      string   `json:"baseBranch,omitempty"`
+	ScopeFiles      []string `json:"scopeFiles,omitempty"` // optional file scope guard
+	LayoutHint      string   `json:"layoutHint,omitempty"` // optional BSP split hint: "vertical" | "horizontal"
+	SystemPrompt    string   `json:"systemPrompt,omitempty"`
+	Limitations     string   `json:"limitations,omitempty"`
 }
 
 // SwarmWorkerInfo describes a spawned worker's live state.
@@ -119,8 +122,11 @@ func (s *Server) RegisterSwarmTools(bridge SwarmBridge) {
 				"agent_id":          map[string]interface{}{"type": "string", "description": "Optional engine ID or alias (agy, internal, claude, codex). Omit to inherit coordinator engine."},
 				"model":             map[string]interface{}{"type": "string", "description": "Optional model override"},
 				"workspace_mode":    map[string]interface{}{"type": "string", "description": "shared or worktree (omit for auto: shared for research/plan/review, worktree for coding)", "enum": []string{"shared", "worktree"}},
+				"workspace_path":    map[string]interface{}{"type": "string", "description": "Optional target project/workspace path for multi-project orchestration"},
 				"worktree_branch":   map[string]interface{}{"type": "string", "description": "Optional branch name when workspace_mode is worktree"},
 				"base_branch":       map[string]interface{}{"type": "string", "description": "Optional base branch/ref to branch from when workspace_mode is worktree"},
+				"scope_files":       map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional list of files this worker may edit (all others read-only)"},
+				"layout_hint":       map[string]interface{}{"type": "string", "description": "Optional BSP pane split hint (vertical or horizontal)", "enum": []string{"vertical", "horizontal"}},
 				"parent_session_id": map[string]interface{}{"type": "string", "description": "Optional coordinator session ID (defaults to active session)"},
 				"system_prompt":     map[string]interface{}{"type": "string", "description": "Optional extra persona instructions"},
 				"limitations":       map[string]interface{}{"type": "string", "description": "Optional guardrails/limitations for the worker"},
@@ -140,8 +146,11 @@ func (s *Server) RegisterSwarmTools(bridge SwarmBridge) {
 			AgentID:         stringArg(args, "agent_id"),
 			Model:           stringArg(args, "model"),
 			WorkspaceMode:   stringArg(args, "workspace_mode"),
+			WorkspacePath:   stringArg(args, "workspace_path"),
 			WorktreeBranch:  stringArg(args, "worktree_branch"),
 			BaseBranch:      stringArg(args, "base_branch"),
+			ScopeFiles:      stringSliceArg(args, "scope_files"),
+			LayoutHint:      stringArg(args, "layout_hint"),
 			SystemPrompt:    stringArg(args, "system_prompt"),
 			Limitations:     stringArg(args, "limitations"),
 		}
@@ -254,6 +263,25 @@ func stringArg(args map[string]interface{}, key string) string {
 	}
 	v, _ := args[key].(string)
 	return strings.TrimSpace(v)
+}
+
+func stringSliceArg(args map[string]interface{}, key string) []string {
+	if args == nil {
+		return nil
+	}
+	raw, ok := args[key].([]interface{})
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+	}
+	return out
 }
 
 func swarmErrResult(err error) *ToolCallResult {

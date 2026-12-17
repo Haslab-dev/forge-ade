@@ -293,6 +293,9 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 											a.RightDrawerTab = RightTabBot
 											a.BotDrawerSubTab = "persona"
 										}
+										if m.Item("New Session (Handoff Summary)").Chosen() {
+											a.newBotSessionWithHandoff(c, bot)
+										}
 										if m.Item("New Background Task…").Chosen() {
 											a.OpenNewBotTaskModal(bot.ID)
 										}
@@ -2386,12 +2389,24 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 				activeWs = a.Workspace.RootDir
 			}
 			activeProj := resolveProjectName(activeWs)
+			if a.Agent != nil {
+				if activeSess := a.Agent.ActiveSession(); activeSess != nil && activeSess.BotID != "" {
+					// When viewing a Dedicated Bot, do not highlight a project tile as active.
+					activeProj = ""
+				}
+			}
 			groups := a.sidebarProjectGroups()
 
 			a.renderCollapsedRailQuickNav(c, tc)
 
-			ui.Scroll(c.Key("rail-projects")).Grow(1).FillWidth().Scrollbars(false).Children(func() {
+			if a.RailProjectsScroll == nil {
+				a.RailProjectsScroll = &ui.ScrollState{}
+			}
+			railScroll := ui.Scroll(c.Key("rail-projects")).TrackScroll(a.RailProjectsScroll).Grow(1).FillWidth().Scrollbars(false)
+			railScroll.Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(2, 0).Children(func() {
+					tileIndex := 0
+					targetScrollIdx := -1
 					if a.Bots != nil {
 						bots := a.Bots.List()
 						if len(bots) > 0 {
@@ -2411,9 +2426,13 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 									AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
 								if botActive {
 									bTile.Background(tc.SidebarRowActive).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.5))
+									if targetScrollIdx < 0 {
+										targetScrollIdx = tileIndex
+									}
 								} else if bTile.Hovered() {
 									bTile.Background(tc.SidebarRowHover)
 								}
+								tileIndex++
 								if bot.Paused {
 									bTile.Opacity(0.55)
 								}
@@ -2503,9 +2522,13 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 						}
 						if isActiveProj || a.RailHoverProject == group.ProjectName {
 							tile.Background(tc.SidebarRowActive).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.5))
+							if isActiveProj && targetScrollIdx < 0 {
+								targetScrollIdx = tileIndex
+							}
 						} else if tile.Hovered() {
 							tile.Background(tc.SidebarRowHover)
 						}
+						tileIndex++
 						if tile.Hovered() {
 							a.railTileHovered = true
 							a.RailHoverProject = group.ProjectName
@@ -2572,6 +2595,16 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 								a.OpenProjectSwitcherModal()
 							}
 						})
+					}
+
+					if a.RailScrollToActive && targetScrollIdx >= 0 {
+						a.RailScrollToActive = false
+						const tileStep = float32(40) // 34px tile + 6px gap
+						targetY := float32(targetScrollIdx)*tileStep - 80
+						if targetY < 0 {
+							targetY = 0
+						}
+						a.RailProjectsScroll.ScrollTo(0, targetY, ui.Animation{})
 					}
 				})
 			})

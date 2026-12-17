@@ -625,6 +625,8 @@ type AgentSession struct {
 	RemoteSessionID          string          `json:"remoteSessionId,omitempty"`      // agent conversation id
 	ParentSessionID          string          `json:"parentSessionId,omitempty"`      // coordinator session for hybrid workers
 	WorkerName               string          `json:"workerName,omitempty"`           // short label for hybrid worker rows
+	ScopeFiles               []string        `json:"scopeFiles,omitempty"`           // optional file scope guard for parallel workers
+	LayoutHint               string          `json:"layoutHint,omitempty"`           // optional BSP layout hint: "vertical" | "horizontal"
 	HandoffFromID            string          `json:"handoffFromId,omitempty"`        // source session when created via handoff
 	HandoffFromAgent         string          `json:"handoffFromAgent,omitempty"`     // source agent label for handoff banner
 	HandoffToIDs             []string        `json:"handoffToIds,omitempty"`         // downstream sessions handed off from this one

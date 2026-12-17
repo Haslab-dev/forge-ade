@@ -304,17 +304,17 @@ func (a *AppUI) renderHandoffModal(c *ui.Context) {
 					// 1. Persona selector
 					ui.Column(c).Gap(6).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "Persona").FontSize(11.5).FontWeight(600).TextColor(tc.TextMuted).Grow(1)
+							ui.Text(c, "Persona / Bot").FontSize(11.5).FontWeight(600).TextColor(tc.TextMuted).Grow(1)
 							mgrLink := ui.Row(c.Key("ho-open-orch-settings")).Radius(5).Padding(2, 6).Cursor(ui.CursorPointer)
 							mgrLink.Children(func() {
-								ui.Text(c, "Manage Personas →").FontSize(10.5).FontWeight(500).TextColor(tc.Accent)
+								ui.Text(c, "New Bot →").FontSize(10.5).FontWeight(500).TextColor(tc.Accent)
 							})
 							if mgrLink.Hovered() {
 								mgrLink.Background(tc.Accent.Alpha(0.1))
 							}
 							if mgrLink.Clicked() {
 								a.ShowHandoffModal = false
-								a.openSettings(settings.SettingsTabSubagents)
+								a.OpenNewBotModal()
 							}
 						})
 						ui.Row(c).Gap(6).Wrap().Children(func() {

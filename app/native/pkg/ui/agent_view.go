@@ -65,11 +65,25 @@ func (a *AppUI) renderAgentSurface(c *ui.Context) {
 // "Chat Lane Width" setting: comfortable/wide center a 736/928px lane in
 // the chat column; "full" (default) is ZCode-style left-aligned content
 // with a fixed 32px gutter.
+func (a *AppUI) isAnyAgentSplitOpen() bool {
+	if a.Mode != ModeAgent || a.IsGitClientOpen || a.AgentViewMode != AgentViewChat {
+		return false
+	}
+	if a.AgentSplitSessionID != "" || a.AgentSplitFilePath != "" {
+		return true
+	}
+	if a.Agent == nil {
+		return false
+	}
+	active := a.Agent.ActiveSession()
+	return active != nil && active.BotID != "" && a.OrchestratorBSP != nil && a.OrchestratorBSP.Root != nil
+}
+
 func (a *AppUI) chatLaneInset(c *ui.Context) (float32, float32) {
 	if a.Mode == ModeStudio {
 		return 10, 10
 	}
-	if a.Mode == ModeAgent && a.AgentSplitSessionID != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+	if a.isAnyAgentSplitOpen() {
 		return 16, 16
 	}
 	const gutter = float32(32)
@@ -996,6 +1010,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 	if a.LastFollowSessionID != sessionID {
 		a.LastFollowSessionID = sessionID
 		as.ListState.FollowEnd = true
+		as.ListState.ScrollToEnd()
 	}
 	as.ListState.FollowAnimation = &ui.Smooth
 
@@ -1081,7 +1096,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 							msgDone := m.Done || !sessionActive || (lastAssistantID != 0 && m.ID != lastAssistantID)
 							hasContent := m.Text != "" || len(m.Tools) > 0 || len(m.Blocks) > 0
 							if msgDone && hasContent {
-								ui.Row(c).Gap(6).Padding(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+								ui.Row(c).FillWidth().Gap(6).Padding(2, 0, 0, 0).AlignItems(ui.Center).Wrap().Children(func() {
 									acopy := ui.Row(c.Key(rowActionKey{kind: "acopy", id: m.ID})).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 									acopy.Children(func() {
 										ui.Icon(c, icons.TablerCopy).Width(13).Height(13).TextColor(tc.IconMuted)
@@ -1191,7 +1206,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 									}
 
 									if !m.Timestamp.IsZero() {
-										ui.Text(c, m.Timestamp.Format("03:04 PM")).FontSize(11).TextColor(tc.TextMuted)
+										ui.Text(c, m.Timestamp.Format("03:04 PM")).FontSize(11).TextColor(tc.TextMuted).SingleLine().Shrink(0)
 									}
 								})
 							}
@@ -4693,7 +4708,8 @@ func (a *AppUI) renderInspectorBody(c *ui.Context, tc theme.ThemeColors, isFloat
 				a.ShowRightDrawer = true
 				a.RightDrawerTab = RightTabSubagent
 			} else {
-				a.openSettings(settings.SettingsTabSubagents)
+				a.ShowRightDrawer = true
+				a.RightDrawerTab = RightTabBot
 			}
 		}
 
@@ -4741,7 +4757,8 @@ func (a *AppUI) renderInspectorBody(c *ui.Context, tc theme.ThemeColors, isFloat
 				leadRow.Background(tc.Text.Alpha(0.04))
 			}
 			if leadRow.Clicked() {
-				a.openSettings(settings.SettingsTabSubagents)
+				a.ShowRightDrawer = true
+				a.RightDrawerTab = RightTabBot
 			}
 		}
 	})
@@ -5694,8 +5711,14 @@ func (a *AppUI) chatColumnWidth(c *ui.Context) float32 {
 		w -= a.RightDrawerWidth
 		w -= 4 // resize handle
 	}
-	if a.Mode == ModeAgent && a.AgentSplitSessionID != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
-		if a.AgentSplitWidth > 0 && a.AgentSplitWidth < w {
+	if a.isAnyAgentSplitOpen() {
+		if a.OrchestratorBSP != nil && a.OrchestratorBSP.Root != nil && a.AgentSplitSessionID == "" && a.AgentSplitFilePath == "" {
+			if a.OrchestratorSplitWidth > 0 && a.OrchestratorSplitWidth < w {
+				w = a.OrchestratorSplitWidth
+			} else {
+				w = w * 0.42
+			}
+		} else if a.AgentSplitWidth > 0 && a.AgentSplitWidth < w {
 			w = a.AgentSplitWidth
 		} else {
 			w = w / 2

@@ -25,8 +25,11 @@ type WorkerSpec struct {
 	Model           string
 	Task            string
 	WorkspaceMode   string // "shared", "worktree", or "" (auto by persona)
+	WorkspacePath   string // optional multi-project / multi-workspace target override
 	WorktreeBranch  string
 	BaseBranch      string
+	ScopeFiles      []string // optional file scope guard for parallel workers
+	LayoutHint      string   // optional BSP split hint: "vertical" | "horizontal"
 	AutoStart       bool
 }
 
@@ -41,6 +44,8 @@ type WorkerRecord struct {
 	Model           string
 	WorkspacePath   string
 	Branch          string
+	ScopeFiles      []string
+	LayoutHint      string
 	Status          string
 	StartedAt       time.Time
 }
@@ -266,57 +271,93 @@ func (as *AgentState) validateSwarmEngine(agentID string) error {
 	return nil
 }
 
-func (as *AgentState) resolveWorkerPersona(spec WorkerSpec) (role, sysPrompt, limitations, defaultWsMode, botAgentID, botAgentType, defModel string) {
+// matchBestBot scores all active (non-paused) Bots against persona, task, and
+// workspacePath so the Orchestrator can smartly route work to the best Bot.
+func matchBestBot(bots []*BotProfile, persona, task, workspacePath string) *BotProfile {
+	if len(bots) == 0 {
+		return nil
+	}
+	personaLow := strings.ToLower(strings.TrimSpace(persona))
+	taskLow := strings.ToLower(strings.TrimSpace(task))
+	wsLow := strings.ToLower(strings.TrimSpace(workspacePath))
+
+	var best *BotProfile
+	bestScore := 0
+	for _, b := range bots {
+		if b == nil || b.Paused || b.IsOrchestrator {
+			continue
+		}
+		if personaLow != "" && (strings.EqualFold(b.ID, personaLow) || strings.EqualFold(b.Name, personaLow)) {
+			return b
+		}
+		score := 0
+		nameLow := strings.ToLower(b.Name)
+		roleLow := strings.ToLower(b.Role)
+		promptLow := strings.ToLower(b.SystemPrompt)
+		botWsLow := strings.ToLower(b.WorkspacePath)
+
+		if personaLow != "" {
+			if strings.Contains(nameLow, personaLow) {
+				score += 10
+			}
+			if strings.Contains(roleLow, personaLow) {
+				score += 8
+			}
+			if strings.Contains(promptLow, personaLow) {
+				score += 3
+			}
+		}
+		if wsLow != "" && botWsLow != "" && (botWsLow == wsLow || strings.Contains(botWsLow, filepath.Base(wsLow))) {
+			score += 6
+		}
+		for _, tok := range strings.Fields(personaLow + " " + taskLow) {
+			tok = strings.Trim(tok, ".,:;!?()[]{}\"'`")
+			if len(tok) < 3 {
+				continue
+			}
+			if strings.Contains(nameLow, tok) {
+				score += 4
+			}
+			if strings.Contains(roleLow, tok) {
+				score += 3
+			}
+			if strings.Contains(promptLow, tok) {
+				score += 1
+			}
+		}
+		if score > bestScore {
+			bestScore = score
+			best = b
+		}
+	}
+	return best
+}
+
+func (as *AgentState) resolveWorkerPersona(spec WorkerSpec) (role, sysPrompt, limitations, defaultWsMode, matchedBotID, botAgentID, botAgentType, defModel, botWsPath string) {
 	personaKey := strings.ToLower(strings.TrimSpace(spec.Persona))
-	if personaKey != "" {
-		if as != nil && as.Bots != nil {
-			for _, b := range as.Bots.List() {
-				if b == nil {
-					continue
-				}
-				if strings.EqualFold(b.ID, personaKey) || strings.EqualFold(b.Name, personaKey) {
-					role = b.Role
-					if role == "" {
-						role = b.Name
-					}
-					sysPrompt = b.SystemPrompt
-					limitations = b.Limitations
-					botAgentID = b.AgentID
-					botAgentType = b.AgentType
-					defModel = b.Model
-					break
-				}
+	if as != nil && as.Bots != nil {
+		if b := matchBestBot(as.Bots.List(), spec.Persona, spec.Task, spec.WorkspacePath); b != nil {
+			matchedBotID = b.ID
+			role = b.Role
+			if role == "" {
+				role = b.Name
 			}
+			sysPrompt = b.SystemPrompt
+			limitations = b.Limitations
+			botAgentID = b.AgentID
+			botAgentType = b.AgentType
+			defModel = b.Model
+			botWsPath = b.WorkspacePath
 		}
-		if role == "" && as != nil && as.engine != nil && as.engine.AgentMgr != nil {
-			for _, def := range as.engine.AgentMgr.ListAgentDefinitions() {
-				if strings.EqualFold(def.ID, personaKey) || strings.EqualFold(def.Name, personaKey) || strings.EqualFold(string(def.Role), personaKey) {
-					role = def.Name
-					sysPrompt = def.Prompt
-					limitations = def.Rules
-					defModel = def.Model
-					if def.ReadOnly {
-						if limitations != "" {
-							limitations += "\n"
-						}
-						limitations += "Read-only: do NOT edit, create, or delete project files."
-						defaultWsMode = "shared"
-					} else if def.Role == "coding" || def.Role == "testing" {
-						defaultWsMode = "worktree"
-					}
-					break
-				}
-			}
-		}
-		if role == "" {
-			for _, p := range builtinPersonaPresets {
-				if personaKey == p.ID || strings.EqualFold(personaKey, p.Name) || strings.EqualFold(personaKey, p.Role) {
-					role = p.Role
-					sysPrompt = p.SystemPrompt
-					limitations = p.Limitations
-					defaultWsMode = p.WorkspaceMode
-					break
-				}
+	}
+	if role == "" && personaKey != "" {
+		for _, p := range builtinPersonaPresets {
+			if personaKey == p.ID || strings.EqualFold(personaKey, p.Name) || strings.EqualFold(personaKey, p.Role) {
+				role = p.Role
+				sysPrompt = p.SystemPrompt
+				limitations = p.Limitations
+				defaultWsMode = p.WorkspaceMode
+				break
 			}
 		}
 	}
@@ -341,7 +382,7 @@ func (as *AgentState) resolveWorkerPersona(spec WorkerSpec) (role, sysPrompt, li
 			defaultWsMode = "shared"
 		}
 	}
-	return role, sysPrompt, limitations, defaultWsMode, botAgentID, botAgentType, defModel
+	return role, sysPrompt, limitations, defaultWsMode, matchedBotID, botAgentID, botAgentType, defModel, botWsPath
 }
 
 // SpawnWorker launches a hybrid worker session (Internal or ACP) linked to
@@ -361,7 +402,7 @@ func (as *AgentState) SpawnWorker(spec WorkerSpec) (*WorkerRecord, error) {
 		name = "worker"
 	}
 
-	role, sysPrompt, limitations, defaultWsMode, botAgentID, botAgentType, defModel := as.resolveWorkerPersona(spec)
+	role, sysPrompt, limitations, defaultWsMode, matchedBotID, botAgentID, botAgentType, defModel, botWsPath := as.resolveWorkerPersona(spec)
 	rawAgentID := spec.AgentID
 	rawAgentType := spec.AgentType
 	rawModel := spec.Model
@@ -385,16 +426,31 @@ func (as *AgentState) SpawnWorker(spec WorkerSpec) (*WorkerRecord, error) {
 		wsMode = "shared"
 	}
 
-	// Resolve parent workspace path.
-	as.mu.Lock()
-	wsPath := as.workspacePath
-	for _, s := range as.Sessions {
-		if s != nil && s.ID == spec.ParentSessionID && s.WorkspacePath != "" {
-			wsPath = s.WorkspacePath
-			break
+	// Resolve target workspace path (explicit spec override -> matched bot workspace -> parent session -> active workspace).
+	wsPath := strings.TrimSpace(spec.WorkspacePath)
+	if wsPath == "" && botWsPath != "" {
+		wsPath = botWsPath
+	}
+	if wsPath == "" {
+		as.mu.Lock()
+		wsPath = as.workspacePath
+		for _, s := range as.Sessions {
+			if s != nil && s.ID == spec.ParentSessionID && s.WorkspacePath != "" {
+				wsPath = s.WorkspacePath
+				break
+			}
+		}
+		as.mu.Unlock()
+	}
+
+	if len(spec.ScopeFiles) > 0 {
+		scopeGuard := "Only modify files within your assigned scope: " + strings.Join(spec.ScopeFiles, ", ") + ". Treat all other files as read-only."
+		if limitations != "" {
+			limitations += "\n" + scopeGuard
+		} else {
+			limitations = scopeGuard
 		}
 	}
-	as.mu.Unlock()
 
 	branch := ""
 	if strings.EqualFold(wsMode, "worktree") && wsPath != "" && !strings.HasPrefix(wsPath, "ssh://") {
@@ -457,6 +513,9 @@ func (as *AgentState) SpawnWorker(spec WorkerSpec) (*WorkerRecord, error) {
 		WorktreeBranch:  branch,
 		ParentSessionID: spec.ParentSessionID,
 		WorkerName:      name,
+		BotID:           matchedBotID,
+		ScopeFiles:      append([]string(nil), spec.ScopeFiles...),
+		LayoutHint:      strings.TrimSpace(spec.LayoutHint),
 		Messages:        []*ChatMessage{userMsg},
 		Tasks:           NewTaskManager(),
 		nextMsgID:       2,
@@ -510,6 +569,8 @@ func (as *AgentState) SpawnWorker(spec WorkerSpec) (*WorkerRecord, error) {
 		Model:           model,
 		WorkspacePath:   wsPath,
 		Branch:          branch,
+		ScopeFiles:      append([]string(nil), spec.ScopeFiles...),
+		LayoutHint:      strings.TrimSpace(spec.LayoutHint),
 		Status:          workerSess.Status,
 		StartedAt:       now,
 	}, nil
@@ -684,6 +745,38 @@ func (as *AgentState) CleanupWorkerWorktree(workerSessionID string, force bool) 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return internalgit.RemoveWorktree(ctx, mainRepo, wsPath, force)
+}
+
+// MergeWorkerWorktree merges the worker's isolated git worktree branch back
+// into the main repository using --no-ff and returns the git merge output.
+func (as *AgentState) MergeWorkerWorktree(workerSessionID string) (string, error) {
+	if as == nil || workerSessionID == "" {
+		return "", fmt.Errorf("worker session id is required")
+	}
+	as.mu.Lock()
+	var wsPath, branch string
+	for _, s := range as.Sessions {
+		if s != nil && s.ID == workerSessionID {
+			wsPath = s.WorkspacePath
+			branch = s.WorktreeBranch
+			break
+		}
+	}
+	as.mu.Unlock()
+
+	if branch == "" {
+		return "", fmt.Errorf("worker %s has no isolated worktree branch", workerSessionID)
+	}
+	if wsPath == "" || strings.HasPrefix(wsPath, "ssh://") {
+		return "", fmt.Errorf("worker %s workspace is not a local git repository", workerSessionID)
+	}
+	mainRepo := internalgit.ResolveMainRepoPath(wsPath)
+	if mainRepo == "" {
+		return "", fmt.Errorf("could not resolve main repository for %s", wsPath)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return internalgit.NewEngine().Merge(ctx, mainRepo, branch, true, false)
 }
 
 // syncBoardTaskForWorker keeps .forge/board_tasks.json in sync with worktree

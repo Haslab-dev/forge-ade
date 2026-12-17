@@ -44,42 +44,13 @@ func (b *agentSwarmBridge) ListAgents() ([]forgemcp.SwarmAgentInfo, []forgemcp.S
 	}
 
 	var personas []forgemcp.SwarmPersonaInfo
-	if b.as.engine != nil && b.as.engine.AgentMgr != nil {
-		for _, def := range b.as.engine.AgentMgr.ListAgentDefinitions() {
-			lim := def.Rules
-			if def.ReadOnly {
-				if lim != "" {
-					lim += "; "
-				}
-				lim += "read-only"
-			}
-			personas = append(personas, forgemcp.SwarmPersonaInfo{
-				ID:          def.ID,
-				Name:        def.Name,
-				Role:        string(def.Role),
-				Limitations: lim,
-				Source:      "orchestration",
-			})
-		}
-	}
-	if len(personas) == 0 {
-		for _, p := range builtinPersonaPresets {
-			personas = append(personas, forgemcp.SwarmPersonaInfo{
-				ID:          p.ID,
-				Name:        p.Name,
-				Role:        p.Role,
-				Limitations: p.Limitations,
-				Source:      "builtin",
-			})
-		}
-	}
 	botStore := b.bots
 	if botStore == nil {
 		botStore = b.as.Bots
 	}
 	if botStore != nil {
 		for _, bot := range botStore.List() {
-			if bot == nil {
+			if bot == nil || bot.Paused || bot.IsOrchestrator {
 				continue
 			}
 			personas = append(personas, forgemcp.SwarmPersonaInfo{
@@ -90,6 +61,15 @@ func (b *agentSwarmBridge) ListAgents() ([]forgemcp.SwarmAgentInfo, []forgemcp.S
 				Source:      "bot",
 			})
 		}
+	}
+	for _, p := range builtinPersonaPresets {
+		personas = append(personas, forgemcp.SwarmPersonaInfo{
+			ID:          p.ID,
+			Name:        p.Name,
+			Role:        p.Role,
+			Limitations: p.Limitations,
+			Source:      "builtin",
+		})
 	}
 	return agents, personas
 }
@@ -112,8 +92,11 @@ func (b *agentSwarmBridge) SpawnWorker(req forgemcp.SwarmSpawnRequest) (*forgemc
 		Model:           req.Model,
 		Task:            req.Task,
 		WorkspaceMode:   req.WorkspaceMode,
+		WorkspacePath:   req.WorkspacePath,
 		WorktreeBranch:  req.WorktreeBranch,
 		BaseBranch:      req.BaseBranch,
+		ScopeFiles:      req.ScopeFiles,
+		LayoutHint:      req.LayoutHint,
 		AutoStart:       true,
 	})
 	if err != nil {

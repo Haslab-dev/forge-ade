@@ -703,59 +703,6 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 		})
 		a.renderExplorerSearchResults(c, tc, expMode)
 	}
-
-	// Opened-files quick list, mirroring forge-ade's side file tabs
-	if len(a.Editor.OpenTabPaths) > 0 {
-		ui.Row(c).Height(32).Padding(0, 12).Gap(6).AlignItems(ui.Center).
-			BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
-			ui.Text(c, "OPEN FILES").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted)
-			ui.Box(c).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d", len(a.Editor.OpenTabPaths))).FontSize(10).TextColor(tc.TextMuted)
-		})
-		ui.Scroll(c).Height(minF(120, float32(len(a.Editor.OpenTabPaths))*26+8)).Children(func() {
-			ui.Column(c).Padding(2, 8).Gap(1).Children(func() {
-				for _, p := range a.Editor.OpenTabPaths {
-					path := p
-					doc := a.Editor.GetDoc(path)
-					if doc == nil {
-						continue
-					}
-					active := a.Editor.ActivePath == path
-					row := ui.Row(c.Key("drawer-open-"+path)).Height(26).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center)
-					closedThis := false
-					row.Children(func() {
-						icons.RenderFileIcon(c, doc.RelativePath, 12, tc.IconMuted)
-						ui.Text(c, filepath.Base(doc.RelativePath)).FontSize(11).Grow(1).SingleLine()
-						if doc.Editor.Buffer.Modified() {
-							ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning)
-						}
-						closeBtn := ui.Row(c).Size(18, 18).Radius(4).AlignItems(ui.Center).Justify(ui.Center)
-						closeBtn.Children(func() {
-							ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
-						})
-						if closeBtn.Hovered() {
-							closeBtn.Background(tc.Text.Alpha(0.06))
-						}
-						if closeBtn.Clicked() {
-							closedThis = true
-							a.closeEditorTab(path)
-						}
-					})
-					if active {
-						row.Background(tc.Accent.Alpha(0.12))
-					} else if row.Hovered() {
-						row.Background(tc.Text.Alpha(0.04))
-					}
-					if !closedThis && row.Clicked() {
-						a.Editor.ActivePath = path
-						a.Editor.SyncActivePanePath(path)
-						a.SelectedFile = doc.RelativePath
-						a.EditorPaneOpen = true
-					}
-				}
-			})
-		})
-	}
 }
 
 // sshWorkspaceCanonicalKey returns a deduplication key for workspace paths in

@@ -116,6 +116,7 @@ func (a *AppUI) renderNewBotModal(c *ui.Context) {
 						})
 						if blankPill.Clicked() {
 							a.NewBotTemplateID = ""
+							a.NewBotIsOrchestrator = false
 						}
 						for _, tpl := range agent.DefaultBotTemplates() {
 							t := tpl
@@ -136,6 +137,7 @@ func (a *AppUI) renderNewBotModal(c *ui.Context) {
 								a.NewBotRole = t.Role
 								a.NewBotPrompt = t.SystemPrompt
 								a.NewBotLimitations = t.Limitations
+								a.NewBotIsOrchestrator = t.IsOrchestrator
 								if t.Avatar != "" {
 									a.NewBotAvatar = t.Avatar
 								}
@@ -196,12 +198,13 @@ func (a *AppUI) renderNewBotModal(c *ui.Context) {
 						ws = a.Workspace.RootDir
 					}
 					bot := a.Bots.Create(agent.BotProfile{
-						Name:          strings.TrimSpace(a.NewBotName),
-						Role:          strings.TrimSpace(a.NewBotRole),
-						SystemPrompt:  strings.TrimSpace(a.NewBotPrompt),
-						Limitations:   strings.TrimSpace(a.NewBotLimitations),
-						Avatar:        a.NewBotAvatar,
-						WorkspacePath: ws,
+						Name:           strings.TrimSpace(a.NewBotName),
+						Role:           strings.TrimSpace(a.NewBotRole),
+						SystemPrompt:   strings.TrimSpace(a.NewBotPrompt),
+						Limitations:    strings.TrimSpace(a.NewBotLimitations),
+						Avatar:         a.NewBotAvatar,
+						WorkspacePath:  ws,
+						IsOrchestrator: a.NewBotIsOrchestrator,
 					})
 					a.ShowNewBotModal = false
 					if bot != nil && a.Agent != nil {

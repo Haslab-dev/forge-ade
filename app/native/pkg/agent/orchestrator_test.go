@@ -162,3 +162,51 @@ func TestSwarmAliasInheritPersonaAndEligibility(t *testing.T) {
 		t.Fatalf("expected unavailability error listing agent-agy, got: %v", err)
 	}
 }
+
+func TestSmartBotPersonaRouting(t *testing.T) {
+	dir := t.TempDir()
+	store := NewBotStore(dir)
+	revBot := store.Create(BotProfile{
+		ID:            "bot-rev",
+		Name:          "Security Reviewer",
+		Role:          "PR & security audit reviewer",
+		SystemPrompt:  "Audit diffs for security flaws and bugs.",
+		AgentID:       "agent-internal",
+		AgentType:     "internal",
+		WorkspacePath: "/tmp/repo-a",
+	})
+	store.Create(BotProfile{
+		ID:             "bot-orch",
+		Name:           "Orchestrator",
+		Role:           "Coordinator",
+		IsOrchestrator: true,
+	})
+
+	as := &AgentState{
+		workspacePath:   dir,
+		ActiveAgentID:   "agent-internal",
+		ActiveAgentType: "internal",
+		Bots:            store,
+		Sessions: []*AgentSession{
+			{ID: "coord-1", AgentID: "agent-internal", AgentType: "internal", WorkspacePath: dir},
+		},
+	}
+
+	rec, err := as.SpawnWorker(WorkerSpec{
+		ParentSessionID: "coord-1",
+		Name:            "audit-worker",
+		Persona:         "review",
+		Task:            "Audit auth diff for security flaws",
+		AutoStart:       false,
+	})
+	if err != nil {
+		t.Fatalf("SpawnWorker failed: %v", err)
+	}
+	sess := as.FindSession(rec.SessionID)
+	if sess == nil || sess.BotID != revBot.ID {
+		t.Fatalf("expected smart routing to pick %s, got %+v", revBot.ID, sess)
+	}
+	if sess.WorkspacePath != "/tmp/repo-a" {
+		t.Fatalf("expected worker to inherit bot workspace /tmp/repo-a, got %q", sess.WorkspacePath)
+	}
+}

@@ -14,6 +14,36 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
+// newBotSessionWithHandoff starts a fresh session inside bot's space, carrying a
+// handoff summary packet from the bot's active session when available.
+func (a *AppUI) newBotSessionWithHandoff(c *ui.Context, bot *agent.BotProfile) {
+	if a.Agent == nil || bot == nil {
+		return
+	}
+	sourceID := bot.HomeSessionID
+	if cur := a.Agent.ActiveSession(); cur != nil && cur.BotID == bot.ID {
+		sourceID = cur.ID
+	}
+	next, err := a.Agent.NewBotSessionWithHandoff(a.Bots, bot, sourceID)
+	if err != nil {
+		a.queueToast(ui.Toast{Title: "New Bot Session Failed", Description: err.Error(), Type: "error"})
+		return
+	}
+	if next != nil {
+		a.ensureAgentTab(next.ID)
+		a.IsGitClientOpen = false
+		a.AgentViewMode = AgentViewChat
+		a.ActiveTaskKind = "agent"
+		if c != nil {
+			c.AddToast(ui.Toast{
+				Title:       "New " + bot.Name + " Session",
+				Description: "Kept in bot space with handoff summary ready",
+				Type:        "success",
+			})
+		}
+	}
+}
+
 // activeBotProfile resolves the BotProfile owning the currently active session,
 // or falls back to the first configured bot if any.
 func (a *AppUI) activeBotProfile() *agent.BotProfile {
@@ -119,6 +149,21 @@ func (a *AppUI) renderBotRightPane(c *ui.Context, tc theme.ThemeColors) {
 				}
 				if editBtn.Clicked() {
 					a.BotDrawerSubTab = "persona"
+				}
+
+				newSessBtn := ui.Row(c.Key("bp-new-session")).Height(26).Radius(6).Padding(0, 9).Gap(4).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border)
+				newSessBtn.Tooltip("New bot session with handoff summary from current chat")
+				newSessBtn.Children(func() {
+					ui.Icon(c, icons.TablerGitFork).Width(11).Height(11).TextColor(tc.Text)
+					ui.Text(c, "New Session").FontSize(11).FontWeight(600).TextColor(tc.Text)
+				})
+				if newSessBtn.Hovered() {
+					newSessBtn.Background(tc.Text.Alpha(0.08))
+				}
+				if newSessBtn.Clicked() {
+					a.newBotSessionWithHandoff(c, bot)
 				}
 
 				newTaskBtn := ui.Row(c.Key("bp-new-task")).Height(26).Radius(6).Padding(0, 9).Gap(4).

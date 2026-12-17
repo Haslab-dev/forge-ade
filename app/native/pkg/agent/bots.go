@@ -16,19 +16,20 @@ import (
 // limitations/guardrails, and workspace scope. Harness/agent is inherited from
 // the parent chat unless explicitly overridden.
 type BotProfile struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Role          string    `json:"role"`
-	SystemPrompt  string    `json:"systemPrompt,omitempty"`
-	Limitations   string    `json:"limitations,omitempty"`
-	AgentID       string    `json:"agentId,omitempty"`
-	AgentType     string    `json:"agentType,omitempty"` // optional override; empty = inherit from parent chat
-	Model         string    `json:"model,omitempty"`
-	WorkspacePath string    `json:"workspacePath,omitempty"`
-	HomeSessionID string    `json:"homeSessionId,omitempty"`
-	Avatar        string    `json:"avatar,omitempty"`
-	Paused        bool      `json:"paused,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Role           string    `json:"role"`
+	SystemPrompt   string    `json:"systemPrompt,omitempty"`
+	Limitations    string    `json:"limitations,omitempty"`
+	AgentID        string    `json:"agentId,omitempty"`
+	AgentType      string    `json:"agentType,omitempty"` // optional override; empty = inherit from parent chat
+	Model          string    `json:"model,omitempty"`
+	WorkspacePath  string    `json:"workspacePath,omitempty"`
+	HomeSessionID  string    `json:"homeSessionId,omitempty"`
+	Avatar         string    `json:"avatar,omitempty"`
+	Paused         bool      `json:"paused,omitempty"`
+	IsOrchestrator bool      `json:"isOrchestrator,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // FormatPersonaInstructions formats the bot's identity, standing instructions,
@@ -481,20 +482,100 @@ func (as *AgentState) HandToBot(bot *BotProfile, sourceSessionID, goal string, a
 	return sess, nil
 }
 
+// NewBotSessionWithHandoff creates a fresh session inside bot's space
+// (preserving BotID and updating bot.HomeSessionID), carrying over a handoff
+// summary packet from sourceSessionID when it has existing conversation turns.
+func (as *AgentState) NewBotSessionWithHandoff(store *BotStore, bot *BotProfile, sourceSessionID string) (*AgentSession, error) {
+	if as == nil || bot == nil {
+		return nil, fmt.Errorf("bot is required")
+	}
+
+	hasMessages := false
+	if sourceSessionID != "" {
+		as.mu.Lock()
+		for _, s := range as.Sessions {
+			if s != nil && s.ID == sourceSessionID && len(s.Messages) > 0 {
+				hasMessages = true
+				break
+			}
+		}
+		as.mu.Unlock()
+	}
+
+	var sess *AgentSession
+	if hasMessages {
+		handed, err := as.HandToBot(bot, sourceSessionID, bot.Name+" · Session "+time.Now().Format("15:04"), false)
+		if err != nil {
+			return nil, err
+		}
+		sess = handed
+	} else {
+		as.mu.Lock()
+		now := time.Now()
+		id := as.nextSessionIDLocked()
+		ws := bot.WorkspacePath
+		if ws == "" {
+			ws = as.workspacePath
+		}
+		agentID, agentType, model, provider := as.resolveBotHarnessLocked(bot, sourceSessionID)
+		sess = &AgentSession{
+			ID:            id,
+			Title:         bot.Name + " · Session " + now.Format("15:04"),
+			Status:        "idle",
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Model:         model,
+			Provider:      provider,
+			AgentID:       agentID,
+			AgentType:     agentType,
+			WorkspacePath: ws,
+			BotID:         bot.ID,
+			Tasks:         NewTaskManager(),
+			nextMsgID:     1,
+		}
+		as.Sessions = append([]*AgentSession{sess}, as.Sessions...)
+		as.ActiveSessionID = id
+		as.syncActiveSession()
+		as.mu.Unlock()
+		as.applyPendingLLMModel()
+		as.SaveSessionToDisk(sess)
+	}
+
+	if store != nil && sess != nil {
+		store.UpdateHomeSession(bot.ID, sess.ID)
+	}
+	if as.Invalidate != nil {
+		as.Invalidate()
+	}
+	return sess, nil
+}
+
 // BotTemplate defines a ready-to-use persona preset for creating a Local Bot.
 type BotTemplate struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Role         string `json:"role"`
-	Summary      string `json:"summary"`
-	SystemPrompt string `json:"systemPrompt"`
-	Limitations  string `json:"limitations,omitempty"`
-	Avatar       string `json:"avatar,omitempty"`
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	Role           string `json:"role"`
+	Summary        string `json:"summary"`
+	SystemPrompt   string `json:"systemPrompt"`
+	Limitations    string `json:"limitations,omitempty"`
+	Avatar         string `json:"avatar,omitempty"`
+	IsOrchestrator bool   `json:"isOrchestrator,omitempty"`
 }
 
 // DefaultBotTemplates returns the built-in bot templates for quick onboarding.
 func DefaultBotTemplates() []BotTemplate {
 	return []BotTemplate{
+		{
+			ID:             "orchestrator",
+			Title:          "Orchestrator",
+			Role:           "Multi-project parallel coordinator",
+			Summary:        "Decomposes complex goals and spawns parallel worker sub-processes across workspaces and git worktrees.",
+			Avatar:         "06_cyberpunk_android.png",
+			IsOrchestrator: true,
+			SystemPrompt: "You are a dedicated Orchestrator Bot. Analyze the user's goal and workspace context, call `swarm_list_agents` to inspect available Personal Bots (which act as specialized personas), then decompose independent subtasks and spawn the best-matching Bots in parallel using `swarm_spawn_worker` (passing `persona` as the Bot name or role, `workspace_mode: \"worktree\"` for code edits, `scope_files` when sharing a workspace, and `workspace_path` for multi-project tasks). " +
+				"Stay non-blocking as coordinator: synthesize worker updates as they complete and verify/merge results.",
+			Limitations: "Do not edit conflicting files directly while parallel coding workers are active in the same branch.",
+		},
 		{
 			ID:      "pr-reviewer",
 			Title:   "PR Reviewer",
