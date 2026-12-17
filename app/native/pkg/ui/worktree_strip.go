@@ -118,7 +118,6 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 		ui.Row(c.Key("composer-foot-chat")).Padding(4, 6, 0, 6).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.TextMuted)
 			ui.Text(c, label).FontSize(11).TextColor(tc.TextMuted).SingleLine().Grow(1)
-			a.renderComposerConnectorsPill(c, tc)
 			a.renderChatChangesChip(c, tc, a.Agent != nil && a.Agent.StreamingSnapshot())
 		})
 		return
@@ -210,8 +209,6 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 				ui.Text(c, "Branch: "+a.Git.Branch).FontSize(11).TextColor(tc.TextMuted)
 			}
 		}
-		ui.Box(c).Grow(1)
-		a.renderComposerConnectorsPill(c, tc)
 	})
 }
 

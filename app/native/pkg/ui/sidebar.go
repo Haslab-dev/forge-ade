@@ -2386,9 +2386,9 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	a.railTileHovered = false
 
-	ui.Column(c.Key("collapsed-left-rail")).Width(52).FillHeight().Shrink(0).
-		Padding(10, 0, 8, 0).Gap(6).AlignItems(ui.Center).
-		Background(tc.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).
+	ui.Column(c.Key("collapsed-left-rail")).Width(50).FillHeight().Shrink(0).
+		Padding(6, 0, 8, 0).Gap(6).AlignItems(ui.Center).
+		Background(tc.Chrome).
 		Children(func() {
 			// Project icons with running pulse badge
 			activeWs := ""
@@ -2616,15 +2616,17 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 				})
 			})
 
-			ui.Box(c).Width(24).Height(1).Background(tc.SidebarBorder.Alpha(0.7))
-			if IconButton(c, tc, icons.TablerSearch, 15).Tooltip("Quick Session Finder (⌘E)").Clicked() {
-				a.OpenSessionFinderModal("")
+			ui.Box(c).Width(20).Height(1).Background(tc.Border.Alpha(0.5))
+			projBtn := ui.Box(c.Key("rail-all-projects")).Size(32, 32).Radius(8).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("All Projects (⌘⌥O)")
+			if projBtn.Hovered() {
+				projBtn.Background(tc.Text.Alpha(0.06))
 			}
-			if IconButton(c, tc, icons.TablerFolderTree, 15).Tooltip("All Projects (⌘⌥O)").Clicked() {
+			projBtn.Children(func() {
+				ui.Icon(c, icons.TablerFolderTree).Width(15).Height(15).TextColor(tc.IconMuted)
+			})
+			if projBtn.Clicked() {
 				a.OpenProjectSwitcherModal()
-			}
-			if IconButton(c, tc, icons.TablerPlus, 16).Tooltip("New Task (⌘N)").Clicked() {
-				a.handleNewTask()
 			}
 		})
 }

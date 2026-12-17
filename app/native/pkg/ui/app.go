@@ -4498,22 +4498,24 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 	}
 	if a.Mode == ModeStudio {
 		tc := a.ThemeMgr.Colors()
-		ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Padding(0, 6, 6, 6).Children(func() {
-				ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).Clip().Children(func() {
-					a.renderWorkspaceHeader(c)
+		ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Stretch).Background(tc.Chrome).Children(func() {
+			ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Children(func() {
+				a.renderWorkspaceHeader(c)
 
-					studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
-					studioRow.Children(func() {
-						if !a.ShowLeftSidebar {
-							a.renderCollapsedLeftRail(c)
-						}
-						a.renderStudioSurface(c)
-						if !a.ShowLeftSidebar {
-							a.renderCollapsedRailHoverPopover(c, studioRow.Bounds())
-						}
+				studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
+				studioRow.Children(func() {
+					if !a.ShowLeftSidebar {
+						a.renderCollapsedLeftRail(c)
+					}
+					ui.Column(c).Grow(1).FillHeight().Padding(0, 6, 6, 4).Children(func() {
+						ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
+							BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Clip().Children(func() {
+							a.renderStudioSurface(c)
+						})
 					})
+					if !a.ShowLeftSidebar {
+						a.renderCollapsedRailHoverPopover(c, studioRow.Bounds())
+					}
 				})
 			})
 
@@ -4525,6 +4527,7 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 				LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
 				a.renderRightDrawer(c)
 			}
+			a.renderRightEdgeToolStrip(c)
 		})
 		return
 	}
@@ -4559,27 +4562,37 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 
 		renderPrimaryPane := func() {
 			tc := a.ThemeMgr.Colors()
-			ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Padding(0, 6, 6, 6).Children(func() {
-				ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).Clip().Children(func() {
-					a.renderWorkspaceHeader(c)
+			ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Children(func() {
+				a.renderWorkspaceHeader(c)
 
-					mainRow := ui.Row(c.Key("primary-rail-row")).Grow(1).AlignItems(ui.Stretch)
-					mainRow.Children(func() {
-						if !a.ShowLeftSidebar {
-							a.renderCollapsedLeftRail(c)
-						}
-						if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen {
-							a.renderRemoteMainPane(c)
-						} else if a.EditorPaneOpen && !a.IsGitClientOpen {
-							a.renderEditorMixPane(c)
-						} else {
-							a.renderAgentSurface(c)
-						}
-						if !a.ShowLeftSidebar {
-							a.renderCollapsedRailHoverPopover(c, mainRow.Bounds())
-						}
+				mainRow := ui.Row(c.Key("primary-rail-row")).Grow(1).AlignItems(ui.Stretch)
+				mainRow.Children(func() {
+					if !a.ShowLeftSidebar {
+						a.renderCollapsedLeftRail(c)
+					}
+					rightCardPad := float32(2)
+					if a.ShowRightDrawer {
+						rightCardPad = 6
+					}
+					leftCardPad := float32(4)
+					if a.ShowLeftSidebar {
+						leftCardPad = 6
+					}
+					ui.Column(c).Grow(1).FillHeight().Padding(0, rightCardPad, 6, leftCardPad).Children(func() {
+						ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
+							BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Clip().Children(func() {
+							if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen {
+								a.renderRemoteMainPane(c)
+							} else if a.EditorPaneOpen && !a.IsGitClientOpen {
+								a.renderEditorMixPane(c)
+							} else {
+								a.renderAgentSurface(c)
+							}
+						})
 					})
+					if !a.ShowLeftSidebar {
+						a.renderCollapsedRailHoverPopover(c, mainRow.Bounds())
+					}
 				})
 			})
 		}

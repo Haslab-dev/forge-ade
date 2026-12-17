@@ -61,7 +61,7 @@ func projectColorToken(tc theme.ThemeColors, key string) ui.Color {
 }
 
 // renderCollapsedRailQuickNav renders compact quick-action buttons at the top of
-// the collapsed left rail (New Task, Quick Open, Snapshots, Thread Notes).
+// the collapsed left rail (New Task, Quick Open, Snapshots).
 func (a *AppUI) renderCollapsedRailQuickNav(c *ui.Context, tc theme.ThemeColors) {
 	navBtn := func(key string, ic *ui.SVG, tip string, onClick func()) {
 		btn := ui.Row(c.Key("rail-q-"+key)).Size(32, 32).Radius(8).
@@ -97,9 +97,6 @@ func (a *AppUI) renderCollapsedRailQuickNav(c *ui.Context, tc theme.ThemeColors)
 				a.OpenSnapshotsModal()
 			})
 		}
-		navBtn("notes", icons.TablerBookmark, "Thread Notes", func() {
-			a.OpenThreadNotesModal()
-		})
 	})
 }
 

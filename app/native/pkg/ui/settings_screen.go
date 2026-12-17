@@ -37,7 +37,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 	// Leave the outer container transparent so Sidebar + Canvas do not double-tint
 	// in semi-transparent glass mode.
 	{
-		ui.Column(c).Fill().Children(func() {
+		ui.Column(c).Fill().Background(tc.Chrome).Children(func() {
 
 			bar := c.TitleBar()
 			leftPad := float32(16)
@@ -53,14 +53,14 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 				rightPad = 135
 			}
 
-			// 1. Header Bar: Back Button, Breadcrumb, Search Bar, Close Button
+			// 1. Header Bar: Back Button, Breadcrumb, Close Button (flush on Chrome frame)
 			ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, rightPad, 0, leftPad).Gap(12).AlignItems(ui.Center).
-				Background(tc.Chrome).BorderWidth(0, 0, 1, 0).BorderColor(tc.ToolbarBorder).DragWindow().Children(func() {
+				Background(tc.Chrome).DragWindow().Children(func() {
 
-				backBtn := ui.Row(c.Key("settings-back-btn")).Height(28).Radius(7).Padding(0, 9).Gap(6).AlignItems(ui.Center).
-					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).Cursor(ui.CursorPointer)
+				backBtn := ui.Row(c.Key("settings-back-btn")).Height(28).Radius(7).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Cursor(ui.CursorPointer)
 				if backBtn.Hovered() {
-					backBtn.Background(tc.ToolbarControlHover)
+					backBtn.Background(tc.Text.Alpha(0.06))
 				}
 				backBtn.Children(func() {
 					ui.Icon(c, icons.TablerArrowLeft).Width(13).Height(13).TextColor(tc.IconMuted)
@@ -73,16 +73,16 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 				// Breadcrumb
 				sectionName := settingsSectionTitle(sm.ActiveTab)
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Settings").FontSize(12.5).TextColor(tc.TextMuted)
+					ui.Text(c, "Preferences").FontSize(12).TextColor(tc.TextMuted)
 					ui.Icon(c, icons.TablerChevronRight).Width(11).Height(11).TextColor(tc.IconMuted)
-					ui.Text(c, sectionName).FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+					ui.Text(c, sectionName).FontSize(12).FontWeight(600).TextColor(tc.Text)
 				})
 
 				ui.Box(c).Grow(1)
 
-				closeBtn := ui.Row(c.Key("settings-close-btn")).Size(26, 26).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+				closeBtn := ui.Row(c.Key("settings-close-btn")).Size(28, 28).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				if closeBtn.Hovered() {
-					closeBtn.Background(tc.ToolbarControlHover)
+					closeBtn.Background(tc.Text.Alpha(0.06))
 				}
 				closeBtn.Tooltip("Close Settings (Esc)")
 				closeBtn.Children(func() {
@@ -93,18 +93,17 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 				}
 			})
 
-			// 2. Main Body: Split Scrollable Sidebar & Centered Content Area
+			// 2. Main Body: Quiet Left Nav on Chrome + 12px-radius Inset Card Content
 			ui.Row(c).Grow(1).FillWidth().Children(func() {
-				// Left Navigation Sidebar (228px, scrollable so all 19 sections fit any viewport)
-				navOuter := ui.Box(c).Width(228).FillHeight()
+				// Left Navigation Sidebar (224px, flush on Chrome)
+				navOuter := ui.Box(c).Width(224).FillHeight()
 				if a.glassBlurActive() {
 					navOuter.Material(glass.Blur{Radius: 18})
 				}
 				navOuter.Children(func() {
-					ui.Column(c).Fill().Background(tc.Sidebar).
-						BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
+					ui.Column(c).Fill().Background(tc.Chrome).Children(func() {
 						ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).Children(func() {
-							ui.Column(c).Padding(12, 10, 20, 10).Gap(12).Children(func() {
+							ui.Column(c).Padding(8, 10, 20, 12).Gap(10).Children(func() {
 								// Single unified Search-to-Jump bar in Settings rail (CR-UI-02)
 								ui.Row(c.Key("settings-rail-search")).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 									Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
@@ -168,37 +167,37 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 
 								navGroup := func(title string, items func()) {
 									ui.Column(c).Gap(2).Children(func() {
-										ui.Row(c).Padding(2, 8, 4, 8).Children(func() {
-											ui.Text(c, title).FontSize(10).FontWeight(700).LetterSpacing(0.6).
-												TextColor(tc.SidebarMutedForeground)
+										ui.Row(c).Padding(4, 10, 3, 10).Children(func() {
+											ui.Text(c, title).FontSize(11).FontWeight(600).
+												TextColor(tc.TextMuted)
 										})
 										items()
 									})
 								}
 
-								navGroup("MODELS & AGENTS", func() {
+								navGroup("General", func() {
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabGeneral, "General", icons.TablerSettings, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAppearance, "Appearance", icons.TablerPalette, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard, "")
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabPets, "Coding Pet", icons.TablerRobot, "")
+								})
+
+								navGroup("Agents", func() {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabModels, "Providers & Models", icons.TablerPackage, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAccounts, "Accounts & Quota", icons.TablerUser, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabStudio, "Studio & Generative APIs", icons.TablerSparkles, "")
-								})
-
-								navGroup("ANALYTICS", func() {
+									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabStudio, "Studio & Generative", icons.TablerSparkles, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabUsage, "Usage Stats", icons.TablerChartBar, "")
 								})
 
-								navGroup("EXTENSIONS & TOOLS", func() {
+								navGroup("Tools", func() {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabMCP, "MCP Servers", icons.TablerPlug, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSkills, "Skills", icons.TablerWand, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabPlugins, "Plugins", icons.TablerPuzzle, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabCommands, "Slash Commands", icons.TablerCode, "")
 								})
 
-								navGroup("WORKSPACE & AUTOMATION", func() {
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabGeneral, "General", icons.TablerSettings, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAppearance, "Appearance", icons.TablerPalette, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabPets, "Coding Pet", icons.TablerRobot, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard, "")
+								navGroup("System", func() {
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabMemory, "Memory", icons.TablerBrain, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSearch, "Web Search", icons.TablerSearch, "")
 									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabBrowser, "Browser Use", icons.TablerWorld, "")
@@ -212,59 +211,62 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 					})
 				})
 
-				// Right Content Pane (canvas background + max-width editorial lane)
-				ui.Column(c).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
-					ui.Scroll(c.Key("settings-content-scroll")).Grow(1).Children(func() {
-						ui.Column(c).FillWidth().Padding(22, 32, 36, 32).AlignItems(ui.Center).Children(func() {
-							// Forms read best in a narrow editorial lane; dashboards
-							// with metric tables need the wider one.
-							laneWidth := float32(720)
-							if sm.ActiveTab == settings.SettingsTabUsage {
-								laneWidth = 1040
-							}
-							ui.Column(c).FillWidth().MaxWidth(laneWidth).Gap(18).Children(func() {
-								switch sm.ActiveTab {
-								case settings.SettingsTabModels:
-									a.renderSettingsTabModels(c, tc, sm)
-								case settings.SettingsTabAgents:
-									a.renderSettingsTabAgents(c, tc, sm)
-								case settings.SettingsTabAccounts, settings.SettingsTabAntigravityQuota:
-									a.renderSettingsTabAccounts(c, tc, sm)
-								case settings.SettingsTabMCP:
-									a.renderSettingsTabMCPReal(c, tc, sm)
-								case settings.SettingsTabSkills:
-									a.renderSettingsTabSkillsReal(c, tc, sm)
-								case settings.SettingsTabPlugins:
-									a.renderSettingsTabPlugins(c, tc, sm)
-								case settings.SettingsTabMemory:
-									a.renderSettingsTabMemory(c, tc, sm)
-								case settings.SettingsTabAutos:
-									a.renderSettingsTabAutomations(c, tc, sm)
-								case settings.SettingsTabCommands:
-									a.renderSettingsTabCommands(c, tc, sm)
-								case settings.SettingsTabGeneral:
-									a.renderSettingsTabGeneral(c, tc, sm)
-								case settings.SettingsTabAppearance:
-									a.renderSettingsTabAppearance(c, tc, sm)
-								case settings.SettingsTabPets:
-									a.renderSettingsTabPets(c, tc, sm)
-								case settings.SettingsTabShortcuts:
-									a.renderSettingsTabShortcuts(c, tc, sm)
-								case settings.SettingsTabSearch:
-									a.renderSettingsTabSearch(c, tc, sm)
-								case settings.SettingsTabBrowser:
-									a.renderSettingsTabBrowser(c, tc, sm)
-								case settings.SettingsTabComputer:
-									a.renderSettingsTabComputer(c, tc, sm)
-								case settings.SettingsTabIndexing:
-									a.renderSettingsTabIndexing(c, tc, sm)
-								case settings.SettingsTabHooks:
-									a.renderSettingsTabHooks(c, tc, sm)
-								case settings.SettingsTabStudio:
-									a.renderSettingsTabStudio(c, tc, sm)
-								case settings.SettingsTabUsage:
-									a.renderSettingsTabUsage(c, tc, sm)
+				// Right Content Pane (12px-radius Inset Card on Chrome frame)
+				ui.Column(c).Grow(1).FillHeight().Padding(0, 8, 8, 4).Children(func() {
+					ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
+						BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Clip().Children(func() {
+						ui.Scroll(c.Key("settings-content-scroll")).Grow(1).Children(func() {
+							ui.Column(c).FillWidth().Padding(24, 32, 36, 32).AlignItems(ui.Center).Children(func() {
+								// Forms read best in a narrow editorial lane; dashboards
+								// with metric tables need the wider one.
+								laneWidth := float32(720)
+								if sm.ActiveTab == settings.SettingsTabUsage {
+									laneWidth = 1040
 								}
+								ui.Column(c).FillWidth().MaxWidth(laneWidth).Gap(18).Children(func() {
+									switch sm.ActiveTab {
+									case settings.SettingsTabModels:
+										a.renderSettingsTabModels(c, tc, sm)
+									case settings.SettingsTabAgents:
+										a.renderSettingsTabAgents(c, tc, sm)
+									case settings.SettingsTabAccounts, settings.SettingsTabAntigravityQuota:
+										a.renderSettingsTabAccounts(c, tc, sm)
+									case settings.SettingsTabMCP:
+										a.renderSettingsTabMCPReal(c, tc, sm)
+									case settings.SettingsTabSkills:
+										a.renderSettingsTabSkillsReal(c, tc, sm)
+									case settings.SettingsTabPlugins:
+										a.renderSettingsTabPlugins(c, tc, sm)
+									case settings.SettingsTabMemory:
+										a.renderSettingsTabMemory(c, tc, sm)
+									case settings.SettingsTabAutos:
+										a.renderSettingsTabAutomations(c, tc, sm)
+									case settings.SettingsTabCommands:
+										a.renderSettingsTabCommands(c, tc, sm)
+									case settings.SettingsTabGeneral:
+										a.renderSettingsTabGeneral(c, tc, sm)
+									case settings.SettingsTabAppearance:
+										a.renderSettingsTabAppearance(c, tc, sm)
+									case settings.SettingsTabPets:
+										a.renderSettingsTabPets(c, tc, sm)
+									case settings.SettingsTabShortcuts:
+										a.renderSettingsTabShortcuts(c, tc, sm)
+									case settings.SettingsTabSearch:
+										a.renderSettingsTabSearch(c, tc, sm)
+									case settings.SettingsTabBrowser:
+										a.renderSettingsTabBrowser(c, tc, sm)
+									case settings.SettingsTabComputer:
+										a.renderSettingsTabComputer(c, tc, sm)
+									case settings.SettingsTabIndexing:
+										a.renderSettingsTabIndexing(c, tc, sm)
+									case settings.SettingsTabHooks:
+										a.renderSettingsTabHooks(c, tc, sm)
+									case settings.SettingsTabStudio:
+										a.renderSettingsTabStudio(c, tc, sm)
+									case settings.SettingsTabUsage:
+										a.renderSettingsTabUsage(c, tc, sm)
+									}
+								})
 							})
 						})
 					})
@@ -328,39 +330,34 @@ func (a *AppUI) renderSettingsNavItem(c *ui.Context, tc theme.ThemeColors, sm *s
 	}
 
 	isActive := (sm.ActiveTab == tab)
-	btn := ui.Row(c.Key("nav-tab-"+label)).Height(30).Radius(8).Padding(0, 8).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	btn := ui.Row(c.Key("nav-tab-"+label)).Height(28).Radius(7).Padding(0, 10).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	btn.Children(func() {
-		if isActive {
-			ui.Box(c).Size(3, 14).Radius(2).Background(tc.Accent).Shrink(0)
-		} else {
-			ui.Box(c).Size(3, 14).Shrink(0)
-		}
 		ic := ui.Icon(c, icon).Width(14).Height(14)
 		if isActive {
-			ic.TextColor(tc.Accent)
+			ic.TextColor(tc.Text)
 		} else {
 			ic.TextColor(tc.IconMuted)
 		}
 
 		txt := ui.Text(c, label).FontSize(12).Grow(1).SingleLine()
 		if isActive {
-			txt.FontWeight(600).TextColor(tc.Text)
+			txt.FontWeight(500).TextColor(tc.Text)
 		} else {
-			txt.TextColor(tc.SidebarForeground)
+			txt.TextColor(tc.SecondaryForeground)
 		}
 
 		if badge != "" {
-			b := ui.Row(c).Radius(4).Padding(1, 5).Background(tc.Accent.Alpha(0.15))
+			b := ui.Row(c).Radius(4).Padding(1, 5).Background(tc.Accent)
 			b.Children(func() {
-				ui.Text(c, badge).FontSize(9).FontWeight(700).TextColor(tc.Accent)
+				ui.Text(c, badge).FontSize(9).FontWeight(700).TextColor(tc.AccentForeground)
 			})
 		}
 	})
 
 	if isActive {
-		btn.Background(tc.SidebarRowSelected)
+		ApplyKeycapSurface(btn, tc)
 	} else if btn.Hovered() {
-		btn.Background(tc.SidebarRowHover)
+		btn.Background(tc.Text.Alpha(0.04))
 	}
 	if btn.Clicked() {
 		sm.ActiveTab = tab
@@ -1067,15 +1064,15 @@ func probeLocalEndpoint(url string) bool {
 }
 
 func settingsSectionHeader(c *ui.Context, tc theme.ThemeColors, title, desc string) {
-	ui.Column(c).Gap(4).Padding(0, 0, 10, 0).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
-		ui.Text(c, title).FontSize(18).FontWeight(700).TextColor(tc.Text)
-		ui.Text(c, desc).FontSize(12).TextColor(tc.TextMuted)
+	ui.Column(c).Gap(4).Padding(0, 0, 6, 0).Children(func() {
+		ui.Text(c, title).FontSize(18).FontWeight(600).TextColor(tc.Text)
+		ui.Text(c, desc).FontSize(12.5).TextColor(tc.TextMuted)
 	})
 }
 
 func settingsCard(c *ui.Context, tc theme.ThemeColors, children func()) {
 	ui.Column(c).Padding(16, 18).Radius(12).Background(tc.Surface).
-		BorderWidth(1).BorderColor(tc.Border).Children(children)
+		BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(children)
 }
 
 func settingsDivider(c *ui.Context, tc theme.ThemeColors) {
@@ -1083,15 +1080,15 @@ func settingsDivider(c *ui.Context, tc theme.ThemeColors) {
 }
 
 func settingsActionPill(c *ui.Context, tc theme.ThemeColors, key, label string, icon *ui.SVG, accent bool) ui.Element {
-	bg := tc.Surface
-	bdr := tc.Border
+	bg := tc.SurfaceRaised
+	bdr := tc.Border.Alpha(0.7)
 	fg := tc.Text
 	icColor := tc.IconMuted
 	if accent {
-		bg = tc.Accent.Alpha(0.14)
-		bdr = tc.Accent.Alpha(0.35)
-		fg = tc.Accent
-		icColor = tc.Accent
+		bg = tc.Accent
+		bdr = tc.Accent
+		fg = tc.AccentForeground
+		icColor = tc.AccentForeground
 	}
 	btn := ui.Row(c.Key(key)).Height(30).Radius(8).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 		Background(bg).BorderWidth(1).BorderColor(bdr).Cursor(ui.CursorPointer)
@@ -1103,9 +1100,9 @@ func settingsActionPill(c *ui.Context, tc theme.ThemeColors, key, label string, 
 	})
 	if btn.Hovered() {
 		if accent {
-			btn.Background(tc.Accent.Alpha(0.22))
+			btn.Opacity(0.9)
 		} else {
-			btn.Background(tc.SurfaceRaised)
+			btn.Background(tc.Text.Alpha(0.06))
 		}
 	}
 	return btn

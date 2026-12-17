@@ -982,6 +982,12 @@ func (a *AppUI) renderRightDrawerLauncher(c *ui.Context, tc theme.ThemeColors) {
 				launcherCard("files", "Files", "Browse and preview workspace files, images, and PDFs.", icons.TablerFolder, tc.Accent, false, func() {
 					a.pickDrawerPaneSingleton(RightTabFiles, "Files")
 				})
+				launcherCard("project", "Project Brief & Map", "Manage Project Brief, Setup note, and repo layout.", icons.TablerBook, tc.Accent, false, func() {
+					a.pickDrawerPaneSingleton(RightTabProject, "Project")
+				})
+				launcherCard("notes", "Notes", "Capture and reference inline notes alongside chat.", icons.TablerFileText, tc.Accent, false, func() {
+					a.pickDrawerPaneSingleton(RightTabNotes, "Notes")
+				})
 				launcherCard("outline", "Code & Doc Outline", "Jump to functions, types, and Markdown headings.", icons.TablerList, tc.Accent, true, func() {
 					a.pickDrawerPaneSingleton(RightTabOutline, "Outline")
 				})
@@ -1003,6 +1009,9 @@ func (a *AppUI) renderRightDrawerLauncher(c *ui.Context, tc theme.ThemeColors) {
 				})
 				launcherCard("subagents", "Child Agents", "Inspect and steer spawned sub-agents.", icons.TablerBot, tc.Warning, true, func() {
 					a.pickDrawerPaneSingleton(RightTabSubagent, "Child Agents")
+				})
+				launcherCard("activity", "Runtime Activity", "Monitor active & recent agents and background shells.", icons.TablerActivity, tc.Accent, true, func() {
+					a.pickDrawerPaneSingleton(RightTabActivity, "Activity")
 				})
 				launcherCard("timeline", "Tool Timeline", "Inspect file edits, commands, and errors chronologically.", icons.TablerHistory, tc.Info, true, func() {
 					a.pickDrawerPaneSingleton(RightTabTimeline, "Timeline")
@@ -2526,61 +2535,67 @@ func (a *AppUI) openRightToolTab(tab int, title string) {
 	}
 }
 
-// renderRightEdgeToolStrip renders a compact 38px vertical tool strip
-// on the far right edge for 1-click access to Files, Changes (with count badge),
-// Project Brief, Terminal, Browser, and Notes.
+// renderRightEdgeToolStrip renders an ergonomic 42px vertical tool strip on the
+// outer Chrome frame for 1-click access to Right Sidebar panels without
+// duplicating header controls.
 func (a *AppUI) renderRightEdgeToolStrip(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
-	changedCount := 0
-	if a.Git != nil && a.Git.RootDir != "" {
-		snap := a.Git.Snapshot()
-		changedCount = len(snap.Unstaged) + len(snap.Untracked) + len(snap.Staged)
-	}
 
-	ui.Column(c.Key("right-edge-tool-strip")).Width(38).FillHeight().Shrink(0).
-		Padding(10, 0, 10, 0).Gap(6).AlignItems(ui.Center).
-		Background(tc.Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(tc.SidebarBorder).
-		Children(func() {
-			stripBtn := func(key string, ic *ui.SVG, tab int, title, tip string, badge int) {
-				active := a.ShowRightDrawer && a.RightDrawerTab == tab
-				btn := ui.Box(c.Key("rt-strip-"+key)).Size(28, 28).Radius(7).
-					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
-				if active {
-					ApplyKeycapSurface(btn, tc)
-				} else if btn.Hovered() {
-					btn.Background(tc.Text.Alpha(0.06))
-				}
-				btn.Children(func() {
-					fg := tc.IconMuted
-					if active || btn.Hovered() {
-						fg = tc.Text
-					}
-					ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
-					if badge > 0 {
-						ui.Box(c).Absolute().Top(-2).Right(-2).Height(13).MinWidth(13).Padding(0, 3).Radius(6).
-							Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							ui.Text(c, FormatRailCount(badge)).FontSize(8.5).FontWeight(700).TextColor(tc.AccentForeground)
-						})
-					}
-				})
-				if btn.Clicked() {
-					a.openRightToolTab(tab, title)
-				}
+	ui.Column(c.Key("right-edge-tool-strip")).Width(42).FillHeight().Shrink(0).
+		Padding(8, 0, 10, 0).Gap(6).AlignItems(ui.Center).
+		Background(tc.Chrome).Children(func() {
+		stripBtn := func(key string, ic *ui.SVG, tab int, title, tip string) {
+			active := a.ShowRightDrawer && a.RightDrawerTab == tab
+			btn := ui.Box(c.Key("rt-strip-"+key)).Size(32, 32).Radius(8).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+			if active {
+				ApplyKeycapSurface(btn, tc)
+			} else if btn.Hovered() {
+				btn.Background(tc.Text.Alpha(0.06))
 			}
+			btn.Children(func() {
+				fg := tc.IconMuted
+				if active || btn.Hovered() {
+					fg = tc.Text
+				}
+				ui.Icon(c, ic).Width(15).Height(15).TextColor(fg)
+			})
+			if btn.Clicked() {
+				a.openRightToolTab(tab, title)
+			}
+		}
 
-			stripBtn("files", icons.TablerFolder, RightTabFiles, "Files", "Project Files", 0)
-			stripBtn("changes", icons.TablerGitBranch, RightTabChanges, "Review", "Git Changes", changedCount)
-			stripBtn("activity", icons.TablerActivity, RightTabActivity, "Activity", "Active Agents & Shells", 0)
-			stripBtn("project", icons.TablerBook, RightTabProject, "Project", "Project Brief & Map", 0)
-			stripBtn("notes", icons.TablerFileText, RightTabNotes, "Notes", "Inline Notes", 0)
+		stripBtn("files", icons.TablerFolder, RightTabFiles, "Files", "Files (⇧⌘E)")
+		stripBtn("changes", icons.TablerGitBranch, RightTabChanges, "Review", "Git Changes")
+		stripBtn("activity", icons.TablerActivity, RightTabActivity, "Activity", "Runtime Activity")
+		stripBtn("project", icons.TablerBook, RightTabProject, "Project", "Project Brief & Map")
+		stripBtn("notes", icons.TablerFileText, RightTabNotes, "Notes", "Inline Notes")
 
-			ui.Box(c).Width(18).Height(1).Background(tc.Border.Alpha(0.6))
+		ui.Box(c).Width(20).Height(1).Background(tc.Border.Alpha(0.5))
 
-			stripBtn("term", icons.TablerTerminal, RightTabTerminal, "Terminal", "Terminal", 0)
-			stripBtn("browser", icons.TablerWorld, RightTabBrowser, "Browser", "Embedded Browser", 0)
+		stripBtn("term", icons.TablerTerminal, RightTabTerminal, "Terminal", "Terminal")
+		stripBtn("browser", icons.TablerWorld, RightTabBrowser, "Browser", "Embedded Browser")
 
-			ui.Box(c).Grow(1)
+		ui.Box(c).Grow(1)
+
+		toggleBtn := ui.Box(c.Key("rt-strip-toggle")).Size(32, 32).Radius(8).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Toggle Right Sidebar (⌘J)")
+		if a.ShowRightDrawer {
+			ApplyKeycapSurface(toggleBtn, tc)
+		} else if toggleBtn.Hovered() {
+			toggleBtn.Background(tc.Text.Alpha(0.06))
+		}
+		toggleBtn.Children(func() {
+			fg := tc.IconMuted
+			if a.ShowRightDrawer || toggleBtn.Hovered() {
+				fg = tc.Text
+			}
+			ui.Icon(c, icons.TablerPanelRight).Width(15).Height(15).TextColor(fg)
 		})
+		if toggleBtn.Clicked() {
+			a.ShowRightDrawer = !a.ShowRightDrawer
+		}
+	})
 }
 
 // renderProjectBriefPane renders the Project tab inside the Right Drawer:

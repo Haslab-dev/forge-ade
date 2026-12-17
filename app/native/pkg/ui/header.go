@@ -217,8 +217,10 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 
 	hdrRow := ui.Row(c).Height(WorkspaceTopBarHeight).Gap(6).Padding(0, rightPad, 0, leftPad).
 		AlignItems(ui.Center).
-		Background(tc.Chrome).
-		BorderWidth(0, 0, 1, 0).BorderColor(tc.ToolbarBorder)
+		Background(tc.Chrome)
+	if a.Mode != ModeAgent && a.Mode != ModeStudio {
+		hdrRow.BorderWidth(0, 0, 1, 0).BorderColor(tc.ToolbarBorder)
+	}
 	// Outside Agent Mode keep full-bar DragWindow; in Agent Mode the empty spacer
 	// drags the window so right-click ContextMenu on session tabs is never swallowed.
 	if a.Mode != ModeAgent {
@@ -577,46 +579,9 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		}
 	}
 
-	// Uniform quiet tool-strip buttons
-	stripBtn := func(key string, ic *ui.SVG, tip string, active bool, onClick func()) ui.Element {
-		btn := ui.Row(c.Key("hdr-strip-"+key)).Size(28, 28).Radius(7).Shrink(0).
-			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
-		fg := tc.IconMuted
-		if active {
-			btn.Background(tc.Text.Alpha(0.10))
-			fg = tc.Text
-		} else if btn.Hovered() {
-			btn.Background(tc.Text.Alpha(0.06))
-			fg = tc.Text
-		}
-		btn.Children(func() {
-			ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
-		})
-		if btn.Clicked() {
-			onClick()
-		}
-		return btn
-	}
-
-	stripBtn("explorer", icons.TablerFolderTree, "File Explorer (⇧⌘E)", a.ShowRightDrawer && a.RightDrawerTab == RightTabFiles, func() {
-		if a.ShowRightDrawer && a.RightDrawerTab == RightTabFiles {
-			a.ShowRightDrawer = false
-		} else {
-			a.syncExplorerToAgentWorkspace()
-			a.ShowRightDrawer = true
-			a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
-		}
-	})
-	stripBtn("term", icons.TablerTerminal, "Open External Terminal (⌘⌥T)", false, func() {
-		a.openExternalTerminal("")
-	})
-	stripBtn("drawer", icons.TablerPanelRight, "Toggle Right Sidebar (⌘J)", a.ShowRightDrawer, func() {
-		a.ShowRightDrawer = !a.ShowRightDrawer
-	})
-
 	remoteLive := a.isRemoteRunning()
-	moreBtn := ui.Box(c.Key("hdr-strip-more")).Size(28, 28).Radius(7).Shrink(0).
-		Cursor(ui.CursorPointer).Tooltip("Extra Tools (Notes, Remote Access, Finder, Snapshots)")
+	moreBtn := ui.Box(c.Key("hdr-strip-more")).Size(30, 30).Radius(8).Shrink(0).
+		Cursor(ui.CursorPointer).Tooltip("Extra Tools (SSH, Remote Access, Finder, Snapshots)")
 	if moreBtn.Hovered() {
 		moreBtn.Background(tc.Text.Alpha(0.06))
 	}
