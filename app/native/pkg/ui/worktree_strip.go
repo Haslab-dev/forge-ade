@@ -92,6 +92,25 @@ func (a *AppUI) prepareLauncherWorkspace() (workspacePath, branchName string, er
 }
 
 // renderComposerFootStrip renders the thin context strip below the composer card:
+// syncKeepAwake acquires a sleep-prevention lease from Engine.Awake while an
+// agent turn is streaming, and releases it immediately once idle.
+func (a *AppUI) syncKeepAwake(streaming bool) {
+	if a.Engine == nil || a.Engine.Awake == nil {
+		return
+	}
+	if streaming {
+		if a.awakeRelease == nil {
+			a.awakeRelease = a.Engine.Awake.Acquire()
+		}
+		return
+	}
+	if a.awakeRelease != nil {
+		rel := a.awakeRelease
+		a.awakeRelease = nil
+		rel()
+	}
+}
+
 // interactive worktree picker on Home/Launcher, or read-only checkout info in active chat.
 func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isHome bool) {
 	root := a.activeWorkspaceRoot()
@@ -111,14 +130,57 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 		}
 		label := "Current checkout"
 		if wtBranch != "" {
-			label = "Worktree · " + wtBranch
+			label = wtBranch
 		} else if branch != "" {
-			label = "Current checkout · " + branch
+			label = branch
 		}
-		ui.Row(c.Key("composer-foot-chat")).Padding(4, 6, 0, 6).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.TextMuted)
-			ui.Text(c, label).FontSize(11).TextColor(tc.TextMuted).SingleLine().Grow(1)
-			a.renderChatChangesChip(c, tc, a.Agent != nil && a.Agent.StreamingSnapshot())
+		hostLabel := "Local"
+		hostIcon := icons.TablerCpu
+		if strings.HasPrefix(root, "ssh://") {
+			connID, _, displayHost, _ := parseSSHWorkspaceURI(root)
+			if resolved := a.resolveSSHDisplayHost(connID); resolved != "" {
+				hostLabel = resolved
+			} else if displayHost != "" {
+				hostLabel = displayHost
+			} else {
+				hostLabel = "SSH"
+			}
+			hostIcon = icons.TablerServer
+		}
+		streaming := a.Agent != nil && a.Agent.StreamingSnapshot()
+		a.syncKeepAwake(streaming)
+		if !streaming && a.NextPromptSuggestion != "" && a.Agent != nil && strings.TrimSpace(a.Agent.InputText) == "" {
+			sug := a.NextPromptSuggestion
+			sugBtn := ui.Row(c.Key("composer-next-prompt")).Padding(3, 8).Gap(5).Radius(6).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65))
+			sugBtn.Tooltip("Click to use suggested follow-up")
+			sugBtn.Children(func() {
+				ui.Icon(c, icons.TablerSparkles).Width(10).Height(10).TextColor(tc.Accent)
+				ui.Text(c, sug).FontSize(10.5).TextColor(tc.TextMuted).MaxWidth(420).SingleLine()
+			})
+			if sugBtn.Hovered() {
+				sugBtn.Background(tc.SurfaceRaised).BorderColor(tc.Accent.Alpha(0.45))
+			}
+			if sugBtn.Clicked() {
+				a.Agent.InputText = sug
+				a.NextPromptSuggestion = ""
+			}
+		}
+		ui.Row(c.Key("composer-foot-chat")).Padding(5, 8, 2, 8).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("composer-foot-host")).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Icon(c, hostIcon).Width(11).Height(11).TextColor(tc.IconMuted)
+				ui.Text(c, hostLabel).FontSize(11).TextColor(tc.TextMuted).MaxWidth(110).SingleLine()
+			})
+			ui.Row(c.Key("composer-foot-branch")).Gap(4).AlignItems(ui.Center).Shrink(1).Children(func() {
+				ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.IconMuted)
+				ui.Text(c, label).FontSize(11).TextColor(tc.TextMuted).MaxWidth(180).SingleLine()
+			})
+			ui.Box(c).Grow(1)
+			a.renderChatChangesChip(c, tc, streaming)
+			if streaming {
+				ui.Text(c, "Working · esc to stop").FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine().Shrink(0)
+			}
 		})
 		return
 	}

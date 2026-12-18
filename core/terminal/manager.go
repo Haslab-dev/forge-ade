@@ -87,6 +87,27 @@ func (m *Manager) List() []*Session {
 	return sessions
 }
 
+// ActiveRootPIDs returns a map of running session PID -> session ID for
+// listener ownership discovery (e.g. core/ports).
+func (m *Manager) ActiveRootPIDs() map[int]string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[int]string, len(m.sessions))
+	for _, s := range m.sessions {
+		if s == nil {
+			continue
+		}
+		s.mu.Lock()
+		pid := s.PID
+		closed := s.closed
+		s.mu.Unlock()
+		if !closed && pid > 0 {
+			out[pid] = s.ID
+		}
+	}
+	return out
+}
+
 // ListByType returns sessions filtered by type, in stable creation order.
 func (m *Manager) ListByType(sessionType SessionType) []*Session {
 	m.mu.RLock()
@@ -400,12 +421,20 @@ func (m *Manager) readOutput(session *Session) {
 	// it to the next read — the combined bytes are decoded exactly once,
 	// with zero replacement characters and byte-exact output.
 	decoder := &utf8CarryDecoder{}
+	var oscScanner osc7501Scanner
 	for {
 		n, err := session.pty.Read(buf)
 		if err != nil {
 			return
 		}
 		if n > 0 {
+			reports, sawQuery := oscScanner.feed(buf[:n])
+			if sawQuery && session.pty != nil {
+				_, _ = session.pty.Write([]byte(osc7501Reply))
+			}
+			for _, rep := range reports {
+				session.setProgramStatus(rep)
+			}
 			decoded := decoder.Decode(buf[:n])
 			if len(decoded) > 0 {
 				session.appendOutput(decoded)

@@ -186,10 +186,10 @@ func (a *AppUI) renderProjectGroupIcon(c *ui.Context, tc theme.ThemeColors, grou
 	}
 	palette := projectBadgePalette(tc)
 	col := palette[colorIdx%len(palette)]
-	ui.Box(c).Size(22, 20).Radius(5).Shrink(0).
-		Background(col.Alpha(0.22)).BorderWidth(1).BorderColor(col.Alpha(0.55)).
+	ui.Box(c).Size(20, 20).Radius(5).Shrink(0).
+		Background(col.Alpha(0.14)).BorderWidth(1).BorderColor(col.Alpha(0.32)).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, projectInitial(name)).FontSize(9.5).FontWeight(700).LetterSpacing(-0.2).TextColor(col)
+		ui.Text(c, projectInitial(name)).FontSize(10).FontWeight(700).LetterSpacing(-0.2).TextColor(col)
 	})
 }
 

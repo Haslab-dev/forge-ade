@@ -73,6 +73,12 @@ func (a *AppUI) setupMarkdownOptions(as *agent.AgentState, tc theme.ThemeColors)
 		"open-design": func(c *ui.Context, b *markdown.CodeBlockView) {
 			a.renderMarkdownForgeDesignBlock(c, a.ThemeMgr.Colors(), b)
 		},
+		"opui": func(c *ui.Context, b *markdown.CodeBlockView) {
+			a.renderMarkdownOpenUIBlock(c, a.ThemeMgr.Colors(), b)
+		},
+		"openui": func(c *ui.Context, b *markdown.CodeBlockView) {
+			a.renderMarkdownOpenUIBlock(c, a.ThemeMgr.Colors(), b)
+		},
 	}
 }
 

@@ -151,7 +151,8 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 						onPick()
 					}
 				}
-				segBtn("Board", icons.TablerLayoutKanban, a.BoardViewMode != "list", func() { a.BoardViewMode = "" })
+				segBtn("Board", icons.TablerLayoutKanban, a.BoardViewMode != "list" && a.BoardViewMode != "compact", func() { a.BoardViewMode = "" })
+				segBtn("Compact", icons.TablerLayoutGrid, a.BoardViewMode == "compact", func() { a.BoardViewMode = "compact" })
 				segBtn("List", icons.TablerList, a.BoardViewMode == "list", func() { a.BoardViewMode = "list" })
 			})
 
@@ -354,7 +355,12 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 								}()
 							}
 
-							card := ui.Column(c.Key("bcard-"+t.ID)).Radius(9).Padding(10, 11).Gap(7).
+							compact := a.BoardViewMode == "compact"
+							cardPadV, cardPadH, cardGap := float32(10), float32(11), float32(7)
+							if compact {
+								cardPadV, cardPadH, cardGap = 7, 9, 4
+							}
+							card := ui.Column(c.Key("bcard-"+t.ID)).Radius(9).Padding(cardPadV, cardPadH).Gap(cardGap).
 								Background(tc.SurfaceRaised.Alpha(0.85)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.85))
 							if card.Hovered() {
 								card.BorderColor(tc.Accent.Alpha(0.45))
@@ -404,16 +410,19 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 								// Title
 								ui.Text(c, t.Title).FontSize(12.5).FontWeight(600).TextColor(tc.Text)
 
-								// Optional description preview
-								if desc := strings.TrimSpace(t.Description); desc != "" {
-									if len(desc) > 96 {
-										desc = strings.TrimSpace(desc[:96]) + "…"
+								// Optional description preview (hidden in Compact density)
+								if !compact {
+									if desc := strings.TrimSpace(t.Description); desc != "" {
+										if len(desc) > 96 {
+											desc = strings.TrimSpace(desc[:96]) + "…"
+										}
+										ui.Text(c, desc).FontSize(11).TextColor(tc.TextMuted)
 									}
-									ui.Text(c, desc).FontSize(11).TextColor(tc.TextMuted)
 								}
 
-								// Footer: Worker avatar + Branch pill + Files touched
-								hasFooter := t.Branch != "" || t.Assignee != "" || t.SessionID != "" || t.FilesTouched > 0
+								// Footer: Worker avatar + Branch pill + Files touched + inline Start on todo cards
+								isTodo := strings.EqualFold(col.Status, "todo")
+								hasFooter := isTodo || t.Branch != "" || t.Assignee != "" || t.SessionID != "" || t.FilesTouched > 0
 								if hasFooter {
 									ui.Row(c).Gap(6).Padding(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 										if t.Assignee != "" || t.SessionID != "" {
@@ -450,6 +459,21 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 													ui.Icon(c, icons.TablerGitBranch).Width(9.5).Height(9.5).TextColor(tc.Accent)
 													ui.Text(c, t.Branch).FontSize(9.5).FontWeight(500).TextColor(tc.Accent).MaxWidth(95).SingleLine()
 												})
+										}
+										if isTodo {
+											startBtn := ui.Row(c.Key("bstart-"+t.ID)).Height(20).Radius(5).Padding(0, 7).Gap(3).
+												AlignItems(ui.Center).Cursor(ui.CursorPointer).
+												Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
+											if startBtn.Hovered() {
+												startBtn.Background(tc.Accent.Alpha(0.14)).BorderColor(tc.Accent.Alpha(0.45))
+											}
+											startBtn.Children(func() {
+												ui.Icon(c, icons.TablerPlayerPlay).Width(9).Height(9).TextColor(tc.Text)
+												ui.Text(c, "Start").FontSize(10).FontWeight(600).TextColor(tc.Text).SingleLine()
+											})
+											if startBtn.Clicked() {
+												moveTask("in_progress")
+											}
 										}
 									})
 								}

@@ -161,7 +161,8 @@ func decodeImageFileMaxDim(fullPath string, maxDim int) *cachedImage {
 	}
 
 	lower := strings.ToLower(fullPath)
-	if strings.HasSuffix(lower, ".svg") {
+	detected := detectImageFormat(data, fullPath)
+	if strings.HasSuffix(lower, ".svg") && detected == "SVG" {
 		ci.format = "SVG"
 		svg, sErr := ui.ParseSVG(data)
 		if sErr == nil && svg != nil {
@@ -187,43 +188,23 @@ func decodeImageFileMaxDim(fullPath string, maxDim int) *cachedImage {
 					bmp := ui.NewBitmap(scaled)
 					ci.src = bmp
 					ci.width, ci.height = bmp.Size()
-					ci.format = strings.ToUpper(strings.TrimPrefix(filepath.Ext(fullPath), "."))
+					ci.format = detected
 					return ci
 				}
 			}
 		}
-		// Bitmaps: PNG, JPEG, GIF, WebP, BMP, ICO
+		// Bitmaps: PNG, JPEG, GIF, WebP, BMP, ICO (sniffed by magic bytes so e.g. JPEG inside .png decodes cleanly)
 		bmp, bErr := ui.DecodeBitmap(data)
 		if bErr == nil && bmp != nil {
 			ci.src = bmp
 			ci.width, ci.height = bmp.Size()
-			switch {
-			case len(data) > 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n":
-				ci.format = "PNG"
-			case len(data) > 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
-				ci.format = "JPEG"
-			case len(data) > 4 && string(data[:3]) == "GIF":
-				ci.format = "GIF"
-			case len(data) > 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
-				ci.format = "WEBP"
-			case len(data) > 2 && string(data[:2]) == "BM":
-				ci.format = "BMP"
-			case strings.HasSuffix(lower, ".ico"):
-				ci.format = "ICO"
-			default:
-				ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(fullPath), "."))
-				if ext != "" {
-					ci.format = ext
-				} else {
-					ci.format = "IMAGE"
-				}
-			}
+			ci.format = detected
 		} else {
 			// Fallback to DecodeImage
 			src, dErr := ui.DecodeImage(data)
 			if dErr == nil && src != nil {
 				ci.src = src
-				ci.format = strings.ToUpper(strings.TrimPrefix(filepath.Ext(fullPath), "."))
+				ci.format = detected
 			} else {
 				ci.err = bErr
 			}
@@ -231,6 +212,35 @@ func decodeImageFileMaxDim(fullPath string, maxDim int) *cachedImage {
 	}
 
 	return ci
+}
+
+// detectImageFormat sniffs actual file magic bytes first so mismatched
+// extensions (e.g. JPEG data stored in a .png file) report and decode accurately.
+func detectImageFormat(data []byte, fullPath string) string {
+	switch {
+	case len(data) > 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n":
+		return "PNG"
+	case len(data) > 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		return "JPEG"
+	case len(data) > 4 && string(data[:3]) == "GIF":
+		return "GIF"
+	case len(data) > 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "WEBP"
+	case len(data) > 2 && string(data[:2]) == "BM":
+		return "BMP"
+	}
+	trimmed := bytes.TrimSpace(data)
+	if bytes.HasPrefix(trimmed, []byte("<svg")) || (bytes.HasPrefix(trimmed, []byte("<?xml")) && bytes.Contains(trimmed[:min(len(trimmed), 256)], []byte("<svg"))) {
+		return "SVG"
+	}
+	lower := strings.ToLower(fullPath)
+	if strings.HasSuffix(lower, ".ico") {
+		return "ICO"
+	}
+	if ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(fullPath), ".")); ext != "" {
+		return ext
+	}
+	return "IMAGE"
 }
 
 // getImage returns the cached decoded image for fullPath, or a loading

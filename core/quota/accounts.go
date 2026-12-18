@@ -94,6 +94,10 @@ func DefaultArgonModels() []string {
 		"gemini-4-carbon-high",
 		"gemini-4-carbon-medium",
 		"gemini-4-carbon-low",
+		"gemini-helium-high",
+		"gemini-helium-xhigh",
+		"gemini-helium-medium",
+		"gemini-helium-low",
 		"gemini-4-hydrogen-high",
 		"gemini-4-hydrogen-xhigh",
 		"gemini-4-hydrogen-medium",
@@ -113,6 +117,10 @@ func DefaultArgonModels() []string {
 // DefaultAntigravityModels returns fallback standard models for accounts without Argon tier.
 func DefaultAntigravityModels() []string {
 	return []string{
+		"gemini-helium-high",
+		"gemini-helium-xhigh",
+		"gemini-helium-medium",
+		"gemini-helium-low",
 		"gemini-4-hydrogen-high",
 		"gemini-4-hydrogen-xhigh",
 		"gemini-4-hydrogen-medium",
@@ -135,6 +143,7 @@ func hasOnlyLegacyAntigravityModels(models []string) bool {
 		if strings.Contains(lower, "gemini-4-neon") ||
 			strings.Contains(lower, "gemini-4-carbon") ||
 			strings.Contains(lower, "gemini-4-argon") ||
+			strings.Contains(lower, "gemini-helium") ||
 			strings.Contains(lower, "orchestrator") ||
 			strings.Contains(lower, "claude-opus-5") ||
 			strings.Contains(lower, "claude-sonnet-5") {
@@ -215,6 +224,8 @@ func modelPriority(id string) int {
 		return 25
 	case strings.Contains(lower, "carbon"):
 		return 26
+	case strings.Contains(lower, "helium"):
+		return 28
 	case strings.Contains(lower, "hydrogen"):
 		return 30
 	case strings.Contains(lower, "orchestrator"):

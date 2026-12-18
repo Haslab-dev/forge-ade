@@ -83,12 +83,18 @@ func TestChildAgentsDrawerShowsACPSubagentsAndHybridWorkers(t *testing.T) {
 	if len(subs) != 2 {
 		t.Fatalf("expected 2 subagents (1 hybrid worker + 1 ACP subagent), got %d", len(subs))
 	}
-	if _, ok := tw.Find("Child Agents"); !ok {
-		t.Fatalf("expected Child Agents drawer header")
+	if _, ok := tw.Find("Delegated"); !ok {
+		t.Fatalf("expected Delegated drawer header")
 	}
-	// Completed sub-1 is filtered out of the active directory list, while running ui-auditor is shown.
+	// Active and Ended sections both appear in the Delegated drawer directory.
+	if _, ok := tw.Find("Active"); !ok {
+		t.Fatalf("expected Active group in Delegated directory")
+	}
+	if _, ok := tw.Find("Ended"); !ok {
+		t.Fatalf("expected Ended group in Delegated directory")
+	}
 	if _, ok := tw.Find("ui-auditor"); !ok {
-		t.Fatalf("expected running ui-auditor in Child Agents directory")
+		t.Fatalf("expected running ui-auditor in Delegated directory")
 	}
 	// Clicking a completed subagent from chat sets SelectedSubagentID and still opens its detail view.
 	app.SelectedSubagentID = "sub-1"

@@ -47,7 +47,10 @@ func (a *AppUI) renderTurnActivityBadge(c *ui.Context, tc theme.ThemeColors, ses
 		label = "Reasoning"
 	}
 	if m.ThinkingTimeSec > 0 {
-		label = fmt.Sprintf("%.1fs · %s", m.ThinkingTimeSec, label)
+		label = fmt.Sprintf("Worked for %.0fs · %s", m.ThinkingTimeSec, label)
+	}
+	if errCount > 0 {
+		label = fmt.Sprintf("%s (%d failed)", label, errCount)
 	}
 
 	expanded := m.ShowTools || m.ShowThinking

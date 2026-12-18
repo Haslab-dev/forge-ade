@@ -112,3 +112,25 @@ func TestGetImageAsyncPlaceholder(t *testing.T) {
 		t.Fatalf("missing file should return a stat-error entry, got %+v", ci)
 	}
 }
+
+func TestDetectImageFormat(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+		path string
+		want string
+	}{
+		{"jpeg inside png ext", []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}, "photo.png", "JPEG"},
+		{"png magic", []byte("\x89PNG\r\n\x1a\nxxxx"), "asset.bin", "PNG"},
+		{"gif magic", []byte("GIF89a"), "anim.png", "GIF"},
+		{"webp magic", []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), "img.png", "WEBP"},
+		{"svg magic", []byte("  <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), "icon.txt", "SVG"},
+		{"ico fallback", []byte{0x00, 0x00}, "favicon.ico", "ICO"},
+		{"unknown ext fallback", []byte{0x01, 0x02}, "raw.custom", "CUSTOM"},
+	}
+	for _, tc := range cases {
+		if got := detectImageFormat(tc.data, tc.path); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

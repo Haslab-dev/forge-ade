@@ -12,8 +12,8 @@ import (
 	"github.com/hasdev/forge-ade/core/quota"
 )
 
-// AgentBottomBarHeight is the slim Orca-inspired status & quota strip height.
-const AgentBottomBarHeight = float32(26)
+// AgentBottomBarHeight is the slim status & quota strip height.
+const AgentBottomBarHeight = float32(24)
 
 // attentionSummary counts all sessions currently awaiting approval/input and
 // returns the first one so the user can jump directly to it.
@@ -53,7 +53,7 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 	}
 
 	ui.Row(c.Key("agent-bottom-bar")).Height(AgentBottomBarHeight).Shrink(0).
-		Padding(0, 12).Gap(10).AlignItems(ui.Center).
+		Padding(0, 10).Gap(8).AlignItems(ui.Center).
 		Background(tc.Chrome).
 		BorderWidth(1, 0, 0, 0).BorderColor(tc.ToolbarBorder).
 		Children(func() {
@@ -307,6 +307,23 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 					a.IsGitClientOpen = false
 				}
 			})
+
+			// Restore Right Rail pill when hidden in Zen Mode
+			if a.HideRightEdgeRail {
+				rrBtn := ui.Row(c.Key("bot-restore-right-rail")).Height(18).Radius(5).Padding(0, 6).Gap(4).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				rrBtn.Tooltip("Show Right Edge Rail")
+				rrBtn.Children(func() {
+					ui.Icon(c, icons.TablerPanelRight).Width(11).Height(11).TextColor(tc.Accent)
+					ui.Text(c, "Rail").FontSize(10.5).FontWeight(500).TextColor(tc.Accent).SingleLine()
+				})
+				if rrBtn.Hovered() {
+					rrBtn.Background(tc.Accent.Alpha(0.12))
+				}
+				if rrBtn.Clicked() {
+					a.HideRightEdgeRail = false
+				}
+			}
 
 			// Settings gear button moved from header to footer
 			sBtn := ui.Row(c.Key("bot-settings")).Size(20, 18).Radius(5).

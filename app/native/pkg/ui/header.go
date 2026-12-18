@@ -561,6 +561,13 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 					}
 				}
 				m.Separator()
+				if m.Item("Reveal in Finder").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Icon(menuIconFinder).Chosen() {
+					a.openInFinder("")
+				}
+				if m.Item("Open External Terminal").Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Icon(menuIconTerminal).Chosen() {
+					a.openExternalTerminal("")
+				}
+				m.Separator()
 				a.populateTopTabNewMenu(m)
 			})
 			if !splitOpen && !a.EditorPaneOpen && a.ActiveRemoteMainTabID == "" {
@@ -593,6 +600,29 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		}
 	}
 
+	// OS-level quick actions (Finder & External Terminal — not in Right Edge Tool Strip)
+	hdrQuickBtn := func(key string, ic *ui.SVG, tip string, onClick func()) {
+		btn := ui.Row(c.Key("hdr-strip-"+key)).Size(30, 30).Radius(8).Shrink(0).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+		fg := tc.IconMuted
+		if btn.Hovered() {
+			btn.Background(tc.Text.Alpha(0.06))
+			fg = tc.Text
+		}
+		btn.Children(func() {
+			ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
+		})
+		if btn.Clicked() {
+			onClick()
+		}
+	}
+	hdrQuickBtn("finder", icons.TablerFolder, "Reveal in Finder (⌘⌥R)", func() {
+		a.openInFinder("")
+	})
+	hdrQuickBtn("ext-term", icons.TablerTerminal, "Open External Terminal (⌘⌥T)", func() {
+		a.openExternalTerminal("")
+	})
+
 	remoteLive := a.isRemoteRunning()
 	moreBtn := ui.Box(c.Key("hdr-strip-more")).Size(30, 30).Radius(8).Shrink(0).
 		Cursor(ui.CursorPointer).Tooltip("Extra Tools (SSH, Remote Access, Finder, Snapshots)")
@@ -621,12 +651,29 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		if m.Item(remoteLabel).Chosen() {
 			a.openRemoteModal()
 		}
-		if m.Item("Reveal in Finder").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Icon(menuIconFinder).Chosen() {
-			a.openInFinder("")
-		}
 		if a.Settings != nil && a.Settings.EnableSnapshots {
 			if m.Item("Workspace Snapshots…").Chosen() {
 				a.OpenSnapshotsModal()
+			}
+		}
+		m.Separator()
+		railLabel := "Hide Right Rail (Zen Mode)"
+		if a.HideRightEdgeRail {
+			railLabel = "Show Right Rail"
+		}
+		if m.Item(railLabel).Chosen() {
+			a.HideRightEdgeRail = !a.HideRightEdgeRail
+		}
+		maxPaneLabel := "Maximize Right Pane"
+		if a.ShowRightDrawer && a.RightDrawerMaximized {
+			maxPaneLabel = "Restore Right Pane"
+		}
+		if m.Item(maxPaneLabel).Chosen() {
+			if !a.ShowRightDrawer {
+				a.ShowRightDrawer = true
+				a.RightDrawerMaximized = true
+			} else {
+				a.RightDrawerMaximized = !a.RightDrawerMaximized
 			}
 		}
 		m.Separator()
@@ -643,9 +690,6 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 					a.OpenTerminalURLModal(fresh)
 				}
 			}
-		}
-		if m.Item("Open External Terminal").Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Icon(menuIconTerminal).Chosen() {
-			a.openExternalTerminal("")
 		}
 	})
 }

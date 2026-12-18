@@ -262,11 +262,24 @@ func (a *AppUI) renderDetectedPortsBar(c *ui.Context, tc theme.ThemeColors) {
 		return
 	}
 	urls := ts.VisibleURLs()
+	seen := make(map[string]bool)
 	var localURLs []string
+	addURL := func(u string) {
+		if u != "" && !seen[u] {
+			seen[u] = true
+			localURLs = append(localURLs, u)
+		}
+	}
+	// Prioritize listeners owned by terminal process trees via core/ports.
+	if a.Engine != nil && a.Engine.Ports != nil {
+		for _, p := range a.Engine.Ports.Last() {
+			addURL(fmt.Sprintf("http://127.0.0.1:%d", p.Port))
+		}
+	}
 	for _, u := range urls {
 		lu := strings.ToLower(u)
 		if strings.Contains(lu, "localhost:") || strings.Contains(lu, "127.0.0.1:") {
-			localURLs = append(localURLs, u)
+			addURL(u)
 		}
 	}
 	if len(localURLs) == 0 {

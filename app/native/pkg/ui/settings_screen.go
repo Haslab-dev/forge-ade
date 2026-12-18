@@ -17,6 +17,123 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
+type settingsSubTab struct {
+	tab      int
+	label    string
+	keywords string
+}
+
+type settingsSection struct {
+	group    string
+	label    string
+	icon     *ui.SVG
+	defaultT int
+	keywords string
+	subTabs  []settingsSubTab
+}
+
+func (s settingsSection) contains(tab int) bool {
+	if s.defaultT == tab {
+		return true
+	}
+	for _, st := range s.subTabs {
+		if st.tab == tab {
+			return true
+		}
+	}
+	if s.defaultT == settings.SettingsTabAccounts && tab == settings.SettingsTabAntigravityQuota {
+		return true
+	}
+	return false
+}
+
+// settingsCatalog is the single source of truth for both the left Settings
+// rail (9 core items across 3 groups, down from 20) and live search jumps.
+func settingsCatalog() []settingsSection {
+	return []settingsSection{
+		{
+			group: "App", label: "General", icon: icons.TablerSettings,
+			defaultT: settings.SettingsTabGeneral,
+			keywords: "general startup workspace language update telemetry",
+		},
+		{
+			group: "App", label: "Appearance", icon: icons.TablerPalette,
+			defaultT: settings.SettingsTabAppearance,
+			keywords: "theme dark light glass opacity font zoom layout pet mascot",
+			subTabs: []settingsSubTab{
+				{tab: settings.SettingsTabAppearance, label: "Theme & Layout", keywords: "appearance theme dark light opacity blur glass font"},
+				{tab: settings.SettingsTabPets, label: "Coding Pet", keywords: "coding pet mascot loader animation sprite"},
+			},
+		},
+		{
+			group: "App", label: "Shortcuts", icon: icons.TablerKeyboard,
+			defaultT: settings.SettingsTabShortcuts,
+			keywords: "shortcuts keys keybindings hotkeys terminal",
+		},
+		{
+			group: "Agents", label: "Providers & Agents", icon: icons.TablerPackage,
+			defaultT: settings.SettingsTabModels,
+			keywords: "providers models llm openai anthropic gemini glm acp cli agy claude codex",
+			subTabs: []settingsSubTab{
+				{tab: settings.SettingsTabModels, label: "Providers & Models", keywords: "models api key base url preset openai anthropic glm"},
+				{tab: settings.SettingsTabAgents, label: "ACP & CLIs", keywords: "acp agent cli agy claude codex opencode harness"},
+			},
+		},
+		{
+			group: "Agents", label: "Accounts & Usage", icon: icons.TablerUser,
+			defaultT: settings.SettingsTabAccounts,
+			keywords: "accounts quota usage tokens cost analytics billing",
+			subTabs: []settingsSubTab{
+				{tab: settings.SettingsTabAccounts, label: "Accounts & Quota", keywords: "account login oauth antigravity quota limit"},
+				{tab: settings.SettingsTabUsage, label: "Usage Stats", keywords: "usage stats tokens cost chart analytics"},
+			},
+		},
+		{
+			group: "Agents", label: "Automations", icon: icons.TablerClock,
+			defaultT: settings.SettingsTabAutos,
+			keywords: "automations schedule cron bots policy",
+		},
+		{
+			group: "Workspace", label: "Extensions", icon: icons.TablerPlug,
+			defaultT: settings.SettingsTabMCP,
+			keywords: "extensions mcp servers skills plugins slash commands lifecycle hooks",
+			subTabs: []settingsSubTab{
+				{tab: settings.SettingsTabMCP, label: "MCP", keywords: "mcp servers tools stdio sse"},
+				{tab: settings.SettingsTabSkills, label: "Skills", keywords: "skills prompts workflow"},
+				{tab: settings.SettingsTabPlugins, label: "Plugins", keywords: "plugins addons"},
+				{tab: settings.SettingsTabCommands, label: "Commands", keywords: "slash commands custom"},
+				{tab: settings.SettingsTabHooks, label: "Hooks", keywords: "lifecycle hooks pre post"},
+			},
+		},
+		{
+			group: "Workspace", label: "Tools & Context", icon: icons.TablerBrain,
+			defaultT: settings.SettingsTabMemory,
+			keywords: "memory codebase indexing web search browser use computer use",
+			subTabs: []settingsSubTab{
+				{tab: settings.SettingsTabMemory, label: "Memory", keywords: "memory facts recall"},
+				{tab: settings.SettingsTabIndexing, label: "Indexing", keywords: "codebase indexing embeddings rag"},
+				{tab: settings.SettingsTabSearch, label: "Web Search", keywords: "web search tavily exa brave"},
+				{tab: settings.SettingsTabBrowser, label: "Browser Use", keywords: "browser use cdp playwright"},
+				{tab: settings.SettingsTabComputer, label: "Computer Use", keywords: "computer use gui screen"},
+			},
+		},
+		{
+			group: "Workspace", label: "Studio", icon: icons.TablerSparkles,
+			defaultT: settings.SettingsTabStudio,
+			keywords: "studio generative media image video api",
+		},
+	}
+}
+
+func findSettingsSection(tab int) (settingsSection, bool) {
+	for _, s := range settingsCatalog() {
+		if s.contains(tab) {
+			return s, true
+		}
+	}
+	return settingsSection{}, false
+}
+
 // renderSettingsScreen renders ForgeADE's full Settings Screen experience.
 func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 	sm := a.Settings
@@ -70,15 +187,55 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 					a.closeSettings()
 				}
 
-				// Breadcrumb
+				// Breadcrumb (clickable parent section when inside a multi-tab group)
 				sectionName := settingsSectionTitle(sm.ActiveTab)
+				activeSec, hasSec := findSettingsSection(sm.ActiveTab)
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "Preferences").FontSize(12).TextColor(tc.TextMuted)
 					ui.Icon(c, icons.TablerChevronRight).Width(11).Height(11).TextColor(tc.IconMuted)
+					if hasSec && len(activeSec.subTabs) > 0 && sectionName != activeSec.label {
+						parentBtn := ui.Row(c.Key("settings-bc-parent")).Padding(2, 5).Radius(5).Cursor(ui.CursorPointer)
+						if parentBtn.Hovered() {
+							parentBtn.Background(tc.Text.Alpha(0.06))
+						}
+						parentBtn.Children(func() {
+							ui.Text(c, activeSec.label).FontSize(12).TextColor(tc.TextMuted)
+						})
+						if parentBtn.Clicked() {
+							sm.ActiveTab = activeSec.defaultT
+						}
+						ui.Icon(c, icons.TablerChevronRight).Width(11).Height(11).TextColor(tc.IconMuted)
+					}
 					ui.Text(c, sectionName).FontSize(12).FontWeight(600).TextColor(tc.Text)
 				})
 
 				ui.Box(c).Grow(1)
+
+				// Global "Show advanced" toggle in Settings toolbar
+				advBtn := ui.Row(c.Key("settings-adv-toggle")).Height(26).Radius(7).Padding(0, 9).Gap(5).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
+				if a.SettingsShowAdvanced {
+					advBtn.Background(tc.Accent.Alpha(0.14)).BorderColor(tc.Accent.Alpha(0.4))
+				} else {
+					advBtn.Background(tc.Surface).BorderColor(tc.Border.Alpha(0.7))
+				}
+				if advBtn.Hovered() && !a.SettingsShowAdvanced {
+					advBtn.Background(tc.SurfaceRaised)
+				}
+				advBtn.Tooltip("Toggle advanced settings rows across Preferences")
+				advBtn.Children(func() {
+					dotCol := tc.TextMuted
+					txtCol := tc.TextMuted
+					if a.SettingsShowAdvanced {
+						dotCol = tc.Accent
+						txtCol = tc.Text
+					}
+					ui.Box(c).Size(6, 6).Radius(3).Background(dotCol)
+					ui.Text(c, "Advanced").FontSize(11).FontWeight(500).TextColor(txtCol).SingleLine()
+				})
+				if advBtn.Clicked() {
+					a.SettingsShowAdvanced = !a.SettingsShowAdvanced
+				}
 
 				closeBtn := ui.Row(c.Key("settings-close-btn")).Size(28, 28).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				if closeBtn.Hovered() {
@@ -95,117 +252,93 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 
 			// 2. Main Body: Quiet Left Nav on Chrome + 12px-radius Inset Card Content
 			ui.Row(c).Grow(1).FillWidth().Children(func() {
-				// Left Navigation Sidebar (224px, flush on Chrome)
+				// Left Navigation Sidebar (224px, pinned search + scrollable 9-item nav)
 				navOuter := ui.Box(c).Width(224).FillHeight()
 				if a.glassBlurActive() {
 					navOuter.Material(glass.Blur{Radius: 18})
 				}
+				catalog := settingsCatalog()
 				navOuter.Children(func() {
 					ui.Column(c).Fill().Background(tc.Chrome).Children(func() {
-						ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).Children(func() {
-							ui.Column(c).Padding(8, 10, 20, 12).Gap(10).Children(func() {
-								// Single unified Search-to-Jump bar in Settings rail (CR-UI-02)
-								ui.Row(c.Key("settings-rail-search")).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
-									Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
-									ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.TextMuted)
-									railIn := ui.TextInputBase(c.Key("settings-rail-search-in"), &sm.SearchQuery).
-										Placeholder("Filter settings… (/)").TextColor(tc.Text).Grow(1).FontSize(12)
-									if a.settingsSearchFocusRequested {
-										railIn.AutoFocus()
-										a.settingsSearchFocusRequested = false
+						// Pinned Search-to-Jump bar (stays visible at short window heights)
+						ui.Box(c).Padding(8, 10, 6, 12).Shrink(0).Children(func() {
+							ui.Row(c.Key("settings-rail-search")).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+								Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+								ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.TextMuted)
+								railIn := ui.TextInputBase(c.Key("settings-rail-search-in"), &sm.SearchQuery).
+									Placeholder("Filter settings… (/)").TextColor(tc.Text).Grow(1).FontSize(12)
+								if a.settingsSearchFocusRequested {
+									railIn.AutoFocus()
+									a.settingsSearchFocusRequested = false
+								}
+								if sm.SearchQuery != "" {
+									clr := ui.Row(c.Key("settings-search-clear")).Size(16, 16).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+									clr.Children(func() {
+										ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+									})
+									if clr.Clicked() {
+										sm.SearchQuery = ""
 									}
-									if sm.SearchQuery != "" {
-										clr := ui.Row(c.Key("settings-search-clear")).Size(16, 16).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-										clr.Children(func() {
-											ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
-										})
-										if clr.Clicked() {
-											sm.SearchQuery = ""
+								}
+							})
+						})
+
+						a.SettingsSearchQuery = sm.SearchQuery
+						sq := strings.ToLower(strings.TrimSpace(sm.SearchQuery))
+
+						ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).Children(func() {
+							ui.Column(c).Padding(4, 10, 20, 12).Gap(10).Children(func() {
+								if sq != "" {
+									type searchHit struct {
+										tab    int
+										label  string
+										parent string
+										icon   *ui.SVG
+									}
+									var hits []searchHit
+									for _, sec := range catalog {
+										if len(sec.subTabs) == 0 {
+											hay := strings.ToLower(sec.label + " " + sec.group + " " + sec.keywords)
+											if strings.Contains(hay, sq) {
+												hits = append(hits, searchHit{tab: sec.defaultT, label: sec.label, parent: sec.group, icon: sec.icon})
+											}
+											continue
+										}
+										for _, st := range sec.subTabs {
+											hay := strings.ToLower(st.label + " " + sec.label + " " + sec.group + " " + st.keywords)
+											if strings.Contains(hay, sq) {
+												hits = append(hits, searchHit{tab: st.tab, label: st.label, parent: sec.label, icon: sec.icon})
+											}
 										}
 									}
-								})
-
-								a.SettingsSearchQuery = sm.SearchQuery
-								sq := strings.ToLower(strings.TrimSpace(sm.SearchQuery))
-								if sq != "" {
-									type navMatch struct {
-										tab   int
-										label string
-										icon  *ui.SVG
-									}
-									allNav := []navMatch{
-										{settings.SettingsTabModels, "Providers & Models", icons.TablerPackage},
-										{settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot},
-										{settings.SettingsTabAccounts, "Accounts & Quota", icons.TablerUser},
-										{settings.SettingsTabStudio, "Studio & Generative APIs", icons.TablerSparkles},
-										{settings.SettingsTabUsage, "Usage Stats", icons.TablerChartBar},
-										{settings.SettingsTabMCP, "MCP Servers", icons.TablerPlug},
-										{settings.SettingsTabSkills, "Skills", icons.TablerWand},
-										{settings.SettingsTabPlugins, "Plugins", icons.TablerPuzzle},
-										{settings.SettingsTabCommands, "Slash Commands", icons.TablerCode},
-										{settings.SettingsTabGeneral, "General", icons.TablerSettings},
-										{settings.SettingsTabAppearance, "Appearance", icons.TablerPalette},
-										{settings.SettingsTabPets, "Coding Pet", icons.TablerRobot},
-										{settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard},
-										{settings.SettingsTabMemory, "Memory", icons.TablerBrain},
-										{settings.SettingsTabSearch, "Web Search", icons.TablerSearch},
-										{settings.SettingsTabBrowser, "Browser Use", icons.TablerWorld},
-										{settings.SettingsTabComputer, "Computer Use", icons.TablerCpu},
-										{settings.SettingsTabIndexing, "Codebase Indexing", icons.TablerDatabase},
-										{settings.SettingsTabAutos, "Automations", icons.TablerClock},
-										{settings.SettingsTabHooks, "Lifecycle Hooks", icons.TablerGitFork},
+									if len(hits) == 0 {
+										ui.Text(c, "No matching settings").FontSize(12).TextColor(tc.TextMuted).Padding(8, 10)
+										return
 									}
 									ui.Column(c).Gap(2).Children(func() {
-										for _, nm := range allNav {
-											if strings.Contains(strings.ToLower(nm.label), sq) {
-												a.renderSettingsNavItem(c, tc, sm, nm.tab, nm.label, nm.icon, "")
-											}
+										for _, h := range hits {
+											a.renderSettingsSearchNavItem(c, tc, sm, h.tab, h.label, h.parent, h.icon)
 										}
 									})
 									return
 								}
 
-								navGroup := func(title string, items func()) {
+								groups := []string{"App", "Agents", "Workspace"}
+								for _, g := range groups {
+									groupTitle := g
 									ui.Column(c).Gap(2).Children(func() {
-										ui.Row(c).Padding(4, 10, 3, 10).Children(func() {
-											ui.Text(c, title).FontSize(11).FontWeight(600).
+										ui.Row(c).Padding(6, 10, 3, 10).Children(func() {
+											ui.Text(c, groupTitle).FontSize(10.5).FontWeight(600).
 												TextColor(tc.TextMuted)
 										})
-										items()
+										for _, sec := range catalog {
+											if sec.group != groupTitle {
+												continue
+											}
+											a.renderSettingsSectionItem(c, tc, sm, sec)
+										}
 									})
 								}
-
-								navGroup("General", func() {
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabGeneral, "General", icons.TablerSettings, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAppearance, "Appearance", icons.TablerPalette, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabShortcuts, "Shortcuts & Keys", icons.TablerKeyboard, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabPets, "Coding Pet", icons.TablerRobot, "")
-								})
-
-								navGroup("Agents", func() {
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabModels, "Providers & Models", icons.TablerPackage, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAgents, "ACP & Agent CLIs", icons.TablerBot, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAccounts, "Accounts & Quota", icons.TablerUser, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabStudio, "Studio & Generative", icons.TablerSparkles, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabUsage, "Usage Stats", icons.TablerChartBar, "")
-								})
-
-								navGroup("Tools", func() {
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabMCP, "MCP Servers", icons.TablerPlug, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSkills, "Skills", icons.TablerWand, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabPlugins, "Plugins", icons.TablerPuzzle, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabCommands, "Slash Commands", icons.TablerCode, "")
-								})
-
-								navGroup("System", func() {
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabMemory, "Memory", icons.TablerBrain, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabSearch, "Web Search", icons.TablerSearch, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabBrowser, "Browser Use", icons.TablerWorld, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabComputer, "Computer Use", icons.TablerCpu, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabIndexing, "Codebase Indexing", icons.TablerDatabase, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabAutos, "Automations", icons.TablerClock, "")
-									a.renderSettingsNavItem(c, tc, sm, settings.SettingsTabHooks, "Lifecycle Hooks", icons.TablerGitFork, "")
-								})
 							})
 						})
 					})
@@ -224,6 +357,9 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 									laneWidth = 1040
 								}
 								ui.Column(c).FillWidth().MaxWidth(laneWidth).Gap(18).Children(func() {
+									if sec, ok := findSettingsSection(sm.ActiveTab); ok && len(sec.subTabs) > 1 {
+										a.renderSettingsSubTabStrip(c, tc, sm, sec)
+									}
 									switch sm.ActiveTab {
 									case settings.SettingsTabModels:
 										a.renderSettingsTabModels(c, tc, sm)
@@ -321,6 +457,95 @@ func settingsSectionTitle(tab int) string {
 	default:
 		return "Settings"
 	}
+}
+
+func (a *AppUI) renderSettingsSectionItem(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager, sec settingsSection) {
+	isActive := sec.contains(sm.ActiveTab)
+	btn := ui.Row(c.Key("nav-sec-"+sec.label)).Height(29).Radius(7).Padding(0, 10).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	btn.Children(func() {
+		ic := ui.Icon(c, sec.icon).Width(14).Height(14)
+		if isActive {
+			ic.TextColor(tc.Text)
+		} else {
+			ic.TextColor(tc.IconMuted)
+		}
+		txt := ui.Text(c, sec.label).FontSize(12).Grow(1).SingleLine()
+		if isActive {
+			txt.FontWeight(500).TextColor(tc.Text)
+		} else {
+			txt.TextColor(tc.TextMuted)
+		}
+	})
+	if isActive {
+		btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+	} else if btn.Hovered() {
+		btn.Background(tc.Text.Alpha(0.05))
+	}
+	if btn.Clicked() {
+		if !sec.contains(sm.ActiveTab) {
+			sm.ActiveTab = sec.defaultT
+		}
+	}
+}
+
+func (a *AppUI) renderSettingsSearchNavItem(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager, tab int, label, parent string, icon *ui.SVG) {
+	isActive := sm.ActiveTab == tab || (tab == settings.SettingsTabAccounts && sm.ActiveTab == settings.SettingsTabAntigravityQuota)
+	btn := ui.Row(c.Key(fmt.Sprintf("nav-hit-%d-%s", tab, label))).Height(34).Radius(7).Padding(0, 10).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	btn.Children(func() {
+		ic := ui.Icon(c, icon).Width(13).Height(13)
+		if isActive {
+			ic.TextColor(tc.Text)
+		} else {
+			ic.TextColor(tc.IconMuted)
+		}
+		ui.Column(c).Gap(0).Grow(1).MinWidth(0).Children(func() {
+			txt := ui.Text(c, label).FontSize(12).SingleLine()
+			if isActive {
+				txt.FontWeight(500).TextColor(tc.Text)
+			} else {
+				txt.TextColor(tc.Text)
+			}
+			if parent != "" {
+				ui.Text(c, parent).FontSize(10).TextColor(tc.TextMuted).SingleLine()
+			}
+		})
+	})
+	if isActive {
+		btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+	} else if btn.Hovered() {
+		btn.Background(tc.Text.Alpha(0.05))
+	}
+	if btn.Clicked() {
+		sm.ActiveTab = tab
+	}
+}
+
+func (a *AppUI) renderSettingsSubTabStrip(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager, sec settingsSection) {
+	ui.Row(c.Key("settings-subtabs-" + sec.label)).Gap(4).Padding(3).Radius(9).
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).
+		AlignItems(ui.Center).Children(func() {
+		for _, st := range sec.subTabs {
+			active := sm.ActiveTab == st.tab || (st.tab == settings.SettingsTabAccounts && sm.ActiveTab == settings.SettingsTabAntigravityQuota)
+			btn := ui.Row(c.Key(fmt.Sprintf("subtab-%d", st.tab))).Height(26).Padding(0, 11).Radius(6).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+			if active {
+				btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+			} else if btn.Hovered() {
+				btn.Background(tc.Text.Alpha(0.04))
+			}
+			btn.Children(func() {
+				t := ui.Text(c, st.label).FontSize(11.5).SingleLine()
+				if active {
+					t.FontWeight(600).TextColor(tc.Text)
+				} else {
+					t.FontWeight(500).TextColor(tc.TextMuted)
+				}
+			})
+			if btn.Clicked() {
+				sm.ActiveTab = st.tab
+			}
+		}
+	})
 }
 
 func (a *AppUI) renderSettingsNavItem(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager, tab int, label string, icon *ui.SVG, badge string) {
@@ -487,12 +712,34 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 		})
 	})
 
+	// Auto Save & Snapshots with changed-from-default dot + per-row Reset
+	generalChanged := 0
+	if !sm.AutoSave {
+		generalChanged++
+	}
+	if sm.EnableSnapshots {
+		generalChanged++
+	}
+
 	settingsCard(c, tc, func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, "Auto Save Files").FontSize(13).FontWeight(600)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "Auto Save Files").FontSize(13).FontWeight(600)
+					if !sm.AutoSave {
+						ui.Box(c.Key("dot-autosave")).Size(6, 6).Radius(3).Background(tc.Accent)
+					}
+				})
 				ui.Text(c, "Automatically persist modified buffers to disk every 30 seconds.").FontSize(11.5).TextColor(tc.TextMuted)
 			})
+			if !sm.AutoSave {
+				rBtn := ui.Row(c.Key("rst-autosave")).Height(22).Padding(0, 7).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+				rBtn.Children(func() { ui.Text(c, "Reset").FontSize(10.5).TextColor(tc.TextMuted) })
+				if rBtn.Clicked() {
+					sm.AutoSave = true
+				}
+			}
 			ui.Switch(c, &sm.AutoSave)
 		})
 	})
@@ -500,9 +747,25 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 	settingsCard(c, tc, func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, "Workspace Snapshots").FontSize(13).FontWeight(600)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "Workspace Snapshots").FontSize(13).FontWeight(600)
+					if sm.EnableSnapshots {
+						ui.Box(c.Key("dot-snapshots")).Size(6, 6).Radius(3).Background(tc.Accent)
+					}
+				})
 				ui.Text(c, "Create automatic pre-turn checkpoints under .forge/snapshots/ (off by default to save disk space).").FontSize(11.5).TextColor(tc.TextMuted)
 			})
+			if sm.EnableSnapshots {
+				rBtn := ui.Row(c.Key("rst-snapshots")).Height(22).Padding(0, 7).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+				rBtn.Children(func() { ui.Text(c, "Reset").FontSize(10.5).TextColor(tc.TextMuted) })
+				if rBtn.Clicked() {
+					sm.EnableSnapshots = false
+					if a.Agent != nil {
+						a.Agent.SetSnapshotsEnabled(false)
+					}
+				}
+			}
 			prevSnaps := sm.EnableSnapshots
 			ui.Switch(c, &sm.EnableSnapshots)
 			if sm.EnableSnapshots != prevSnaps && a.Agent != nil {
@@ -511,52 +774,86 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 		})
 	})
 
-	// CR-SEC-01: Per-project Full-Access Safety Whitelist
+	// CR-SEC-01: Per-project Full-Access Safety Whitelist (grouped under Advanced toggle)
 	wsDir := ""
 	if a.Workspace != nil {
 		wsDir = a.Workspace.RootDir
 	}
-	settingsCard(c, tc, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, "Full-Access Safety Whitelist").FontSize(13).FontWeight(600)
-				ui.Text(c, "High-risk commands (rm -rf, git push --force, DROP TABLE) and out-of-workspace writes require approval even in Full access mode unless whitelisted for the active project.").FontSize(11.5).TextColor(tc.TextMuted)
-			})
-			if wsDir == "" {
-				ui.Text(c, "Open a project workspace to configure per-project safety whitelist patterns.").FontSize(11.5).TextColor(tc.TextMuted)
-			} else {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c.Key("safety-wl-input"), &sm.SafetyWhitelistDraft).
-						Placeholder("e.g. rm -rf ./dist or /tmp/shared/").Grow(1)
-					addBtn := ui.Button(c.Key("safety-wl-add"), "Add")
-					if addBtn.Clicked() && strings.TrimSpace(sm.SafetyWhitelistDraft) != "" {
-						sm.AddSafetyWhitelist(wsDir, sm.SafetyWhitelistDraft)
-						sm.SafetyWhitelistDraft = ""
-					}
+	if a.SettingsShowAdvanced {
+		settingsCard(c, tc, func() {
+			ui.Column(c).Gap(10).Children(func() {
+				ui.Column(c).Gap(2).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "Full-Access Safety Whitelist").FontSize(13).FontWeight(600)
+						Badge(c, tc, "Advanced", tc.Accent)
+					})
+					ui.Text(c, "High-risk commands (rm -rf, git push --force, DROP TABLE) and out-of-workspace writes require approval even in Full access mode unless whitelisted for the active project.").FontSize(11.5).TextColor(tc.TextMuted)
 				})
-				entries := sm.GetSafetyWhitelist(wsDir)
-				if len(entries) > 0 {
-					ui.Row(c).Gap(6).Wrap().Children(func() {
-						for i, pat := range entries {
-							p := pat
-							chip := ui.Row(c.Key(fmt.Sprintf("safety-wl-%d", i))).Height(24).Padding(0, 8).Gap(6).
-								Radius(6).AlignItems(ui.Center).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
-							chip.Children(func() {
-								ui.Text(c, p).FontSize(11).TextColor(tc.Text)
-								rm := ui.Row(c.Key(fmt.Sprintf("safety-wl-rm-%d", i))).Size(14, 14).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-								rm.Children(func() {
-									ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
-								})
-								if rm.Clicked() {
-									sm.RemoveSafetyWhitelist(wsDir, p)
-								}
-							})
+				if wsDir == "" {
+					ui.Text(c, "Open a project workspace to configure per-project safety whitelist patterns.").FontSize(11.5).TextColor(tc.TextMuted)
+				} else {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("safety-wl-input"), &sm.SafetyWhitelistDraft).
+							Placeholder("e.g. rm -rf ./dist or /tmp/shared/").Grow(1)
+						addBtn := ui.Button(c.Key("safety-wl-add"), "Add")
+						if addBtn.Clicked() && strings.TrimSpace(sm.SafetyWhitelistDraft) != "" {
+							sm.AddSafetyWhitelist(wsDir, sm.SafetyWhitelistDraft)
+							sm.SafetyWhitelistDraft = ""
 						}
 					})
+					entries := sm.GetSafetyWhitelist(wsDir)
+					if len(entries) > 0 {
+						ui.Row(c).Gap(6).Wrap().Children(func() {
+							for i, pat := range entries {
+								p := pat
+								chip := ui.Row(c.Key(fmt.Sprintf("safety-wl-%d", i))).Height(24).Padding(0, 8).Gap(6).
+									Radius(6).AlignItems(ui.Center).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
+								chip.Children(func() {
+									ui.Text(c, p).FontSize(11).TextColor(tc.Text)
+									rm := ui.Row(c.Key(fmt.Sprintf("safety-wl-rm-%d", i))).Size(14, 14).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+									rm.Children(func() {
+										ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+									})
+									if rm.Clicked() {
+										sm.RemoveSafetyWhitelist(wsDir, p)
+									}
+								})
+							}
+						})
+					}
+				}
+			})
+		})
+	} else {
+		ui.Row(c.Key("general-adv-hint")).Padding(2, 4).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Children(func() {
+			ui.Text(c, "1 more setting in Advanced (Full-Access Safety Whitelist)").FontSize(11).TextColor(tc.TextMuted)
+			showBtn := ui.Row(c.Key("general-show-adv")).Padding(2, 7).Radius(5).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+			showBtn.Children(func() {
+				ui.Text(c, "Show").FontSize(10.5).FontWeight(500).TextColor(tc.Accent)
+			})
+			if showBtn.Clicked() {
+				a.SettingsShowAdvanced = true
+			}
+		})
+	}
+
+	if generalChanged > 0 {
+		ui.Row(c.Key("general-changed-footer")).Padding(6, 10).Radius(8).AlignItems(ui.Center).Gap(8).
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			ui.Box(c).Size(6, 6).Radius(3).Background(tc.Accent)
+			ui.Text(c, fmt.Sprintf("%d changed in General", generalChanged)).FontSize(11).TextColor(tc.TextMuted).Grow(1)
+			rstAll := ui.Row(c.Key("general-rst-all")).Height(24).Padding(0, 9).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				BorderWidth(1).BorderColor(tc.Border)
+			rstAll.Children(func() { ui.Text(c, "Reset General").FontSize(11).FontWeight(500).TextColor(tc.Text) })
+			if rstAll.Clicked() {
+				sm.AutoSave = true
+				sm.EnableSnapshots = false
+				if a.Agent != nil {
+					a.Agent.SetSnapshotsEnabled(false)
 				}
 			}
 		})
-	})
+	}
 }
 
 func (a *AppUI) renderSettingsTabAppearance(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager) {
@@ -975,7 +1272,6 @@ func (a *AppUI) renderSettingsTabShortcuts(c *ui.Context, tc theme.ThemeColors, 
 			Title: "MODES & NAVIGATION",
 			Items: []scItem{
 				{"⌘1", "Switch to Agent Chat Mode"},
-				{"⌘2", "Switch to Code Editor Mode"},
 				{"⌘2", "Switch to Studio Mode"},
 				{"⌘P / ⌘K", "Quick open file / command palette"},
 				{"⇧⌘P", "Open command palette directly"},

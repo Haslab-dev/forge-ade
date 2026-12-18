@@ -39,13 +39,15 @@ type Session struct {
 	PID       int       `json:"pid"`
 	CreatedAt time.Time `json:"createdAt"`
 
-	pty      *os.File   `json:"-"`
-	cmd      *exec.Cmd  `json:"-"`
-	mu       sync.Mutex `json:"-"`
-	closed   bool       `json:"-"`
-	waitOnce sync.Once  `json:"-"`
-	ptyOnce  sync.Once  `json:"-"`
-	onData   func(data string)
+	pty             *os.File   `json:"-"`
+	cmd             *exec.Cmd  `json:"-"`
+	mu              sync.Mutex `json:"-"`
+	closed          bool       `json:"-"`
+	waitOnce        sync.Once  `json:"-"`
+	ptyOnce         sync.Once  `json:"-"`
+	onData          func(data string)
+	programStatus   OSC7501Report
+	onProgramStatus func(OSC7501Report)
 
 	// execMu serializes ExecContext runs on this session: concurrent execs
 	// share one capture buffer and one completion marker stream, so two
@@ -203,4 +205,28 @@ func (s *Session) OnData(fn func(data string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onData = fn
+}
+
+// ProgramStatus returns the most recent OSC 7501 root program status report.
+func (s *Session) ProgramStatus() OSC7501Report {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.programStatus
+}
+
+// OnProgramStatus registers a callback fired on each valid OSC 7501 report.
+func (s *Session) OnProgramStatus(fn func(OSC7501Report)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onProgramStatus = fn
+}
+
+func (s *Session) setProgramStatus(rep OSC7501Report) {
+	s.mu.Lock()
+	s.programStatus = rep
+	cb := s.onProgramStatus
+	s.mu.Unlock()
+	if cb != nil {
+		cb(rep)
+	}
 }

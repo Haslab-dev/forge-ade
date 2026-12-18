@@ -1790,80 +1790,120 @@ func (a *AppUI) renderSubagentPane(c *ui.Context) {
 		a.SelectedSubagentID = ""
 	}
 
-	ui.Row(c).Height(36).Padding(0, 12).Gap(6).AlignItems(ui.Center).
+	var activeSubs, endedSubs []subagentSnapshot
+	for _, s := range subs {
+		if subagentRunning(s.state) || s.state == "requires_action" {
+			activeSubs = append(activeSubs, s)
+		} else {
+			endedSubs = append(endedSubs, s)
+		}
+	}
+
+	ui.Row(c).Height(38).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-		ui.Icon(c, icons.TablerBot).Width(14).Height(14).TextColor(tc.Accent)
-		ui.Text(c, "Child Agents").FontSize(12).FontWeight(600)
+		ui.Text(c, "Session").FontSize(11.5).TextColor(tc.TextMuted)
+		ui.Text(c, "/").FontSize(11.5).TextColor(tc.TextMuted.Alpha(0.6))
+		ui.Text(c, "Delegated").FontSize(12).FontWeight(600).TextColor(tc.Text)
+		if len(subs) > 0 {
+			Badge(c, tc, fmt.Sprintf("%d", len(subs)), tc.TextMuted)
+		}
 		ui.Box(c).Grow(1)
-		if IconButton(c, tc, icons.TablerRefresh, 12).Clicked() && a.Window != nil {
+		if IconButton(c, tc, icons.TablerRefresh, 12).Tooltip("Refresh delegated sessions").Clicked() && a.Window != nil {
 			a.Window.Invalidate()
 		}
 	})
 
-	var activeSubs []subagentSnapshot
-	for _, s := range subs {
-		if subagentRunning(s.state) || s.state == "requires_action" {
-			activeSubs = append(activeSubs, s)
-		}
-	}
-
-	if len(activeSubs) == 0 {
+	if len(subs) == 0 {
 		ui.Column(c).Grow(1).Center().Gap(8).Padding(20).Children(func() {
-			ui.Icon(c, icons.TablerBot).Width(30).Height(30).TextColor(tc.IconMuted)
-			ui.Text(c, "No active child agents").FontSize(13).FontWeight(600).TextColor(tc.TextMuted)
-			ui.Text(c, "Running subagents appear here. Completed subagents can still be inspected by clicking them in chat.").FontSize(11.5).TextColor(tc.TextMuted).MaxWidth(240)
+			ui.Icon(c, icons.TablerBot).Width(28).Height(28).TextColor(tc.IconMuted)
+			ui.Text(c, "No delegated sessions").FontSize(13).FontWeight(600).TextColor(tc.TextMuted)
+			ui.Text(c, "Child agents and delegated tasks spawned from this session appear here.").FontSize(11.5).TextColor(tc.TextMuted).MaxWidth(240)
 		})
 		return
 	}
 
-	scroll := ui.Scroll(c.Key("subagents-scroll")).Grow(1).FillWidth()
-	scroll.Children(func() {
-		col := ui.Column(c).FillWidth().Gap(4).Padding(8)
-		col.Children(func() {
-			for i := range activeSubs {
-				sub := activeSubs[i]
-				row := ui.Row(c.Key("sub-"+sub.id)).Radius(8).Padding(8, 10).Gap(10).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				row.Children(func() {
-					faceStatus := subagentFaceState(sub.state)
-					renderSubagentAvatar(c, tc, sub.name, faceStatus, sub.agentHint, 32)
-					colRow := ui.Column(c).Gap(2).Grow(1)
-					colRow.Children(func() {
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, sub.name).FontSize(12).FontWeight(500).SingleLine()
-							if sub.roleFilter != "" {
-								Badge(c, tc, sub.roleFilter, tc.Info)
-							}
-						})
-						ui.Text(c, subagentDirectorySummary(&sub)).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
-					})
-					ui.Text(c, subagentRelativeTime(&sub)).FontSize(10).TextColor(tc.IconMuted)
-					openBtn := ui.Row(c.Key("sub-open-main-"+sub.id)).Height(20).Padding(0, 6).Radius(5).
-						Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Inspect in main pane")
-					if openBtn.Hovered() {
-						openBtn.Background(tc.Text.Alpha(0.06))
-					}
-					openBtn.Children(func() {
-						ui.Text(c, "Open").FontSize(9.5).FontWeight(500).TextColor(tc.Text)
-					})
-					if openBtn.Clicked() && a.Agent != nil {
-						if a.Agent.FindSession(sub.id) != nil {
-							a.Agent.SelectSession(sub.id)
-							a.ensureAgentTab(sub.id)
+	renderSubGroup := func(label string, list []subagentSnapshot) {
+		if len(list) == 0 {
+			return
+		}
+		ui.Row(c).Padding(8, 12, 2, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+			ui.Text(c, fmt.Sprintf("%d", len(list))).FontSize(10.5).TextColor(tc.TextMuted.Alpha(0.7))
+		})
+		for i := range list {
+			sub := list[i]
+			row := ui.Row(c.Key("sub-"+sub.id)).Radius(8).Padding(8, 10).Gap(10).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			row.Children(func() {
+				faceStatus := subagentFaceState(sub.state)
+				renderSubagentAvatar(c, tc, sub.name, faceStatus, sub.agentHint, 28)
+				colRow := ui.Column(c).Gap(2).Grow(1).MinWidth(0)
+				colRow.Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, sub.name).FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
+						if sub.roleFilter != "" {
+							Badge(c, tc, sub.roleFilter, tc.Info)
 						}
+					})
+					statusLbl := "Done"
+					if sub.state == "requires_action" {
+						statusLbl = "Needs you"
+					} else if subagentRunning(sub.state) {
+						statusLbl = "Working"
+					} else if sub.state == "failed" || sub.state == "error" {
+						statusLbl = "Failed"
 					}
+					meta := statusLbl
+					if rel := subagentRelativeTime(&sub); rel != "" {
+						meta += " · " + rel
+					} else if sum := subagentDirectorySummary(&sub); sum != "" {
+						meta += " · " + sum
+					}
+					ui.Text(c, meta).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
 				})
-				if row.Hovered() {
-					row.Background(tc.Text.Alpha(0.05))
+				// 2x2 status indicator dot
+				dotCol := tc.Success
+				if sub.state == "requires_action" {
+					dotCol = tc.Warning
+				} else if subagentRunning(sub.state) {
+					dotCol = tc.Accent
+				} else if sub.state == "failed" || sub.state == "error" {
+					dotCol = tc.Error
 				}
-				if row.Clicked() {
-					a.SelectedSubagentID = sub.id
-					if a.Window != nil {
-						a.Window.Invalidate()
+				ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
+				openBtn := ui.Row(c.Key("sub-open-main-"+sub.id)).Height(20).Padding(0, 6).Radius(5).
+					Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Inspect in main pane")
+				if openBtn.Hovered() {
+					openBtn.Background(tc.Text.Alpha(0.06))
+				}
+				openBtn.Children(func() {
+					ui.Text(c, "Open").FontSize(9.5).FontWeight(500).TextColor(tc.Text)
+				})
+				if openBtn.Clicked() && a.Agent != nil {
+					if a.Agent.FindSession(sub.id) != nil {
+						a.Agent.SelectSession(sub.id)
+						a.ensureAgentTab(sub.id)
 					}
+				}
+			})
+			if row.Hovered() {
+				row.Background(tc.Text.Alpha(0.05))
+			}
+			if row.Clicked() {
+				a.SelectedSubagentID = sub.id
+				if a.Window != nil {
+					a.Window.Invalidate()
 				}
 			}
+		}
+	}
+
+	scroll := ui.Scroll(c.Key("subagents-scroll")).Grow(1).FillWidth()
+	scroll.Children(func() {
+		ui.Column(c).FillWidth().Gap(3).Padding(4, 6, 12, 6).Children(func() {
+			renderSubGroup("Active", activeSubs)
+			renderSubGroup("Ended", endedSubs)
 		})
 	})
 }

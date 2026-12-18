@@ -996,7 +996,7 @@ badge = Badge("Success", "success")
 note = Text("Completed successfully.")
 act = Button("Continue", @send_prompt("Next task"))
 ` + "```" + `
-Components: Card(children, title, subtitle), Stack(children, direction), Text(content), Heading(content, level), Metric(label, value, trend ["up"|"down"|"flat"|"neutral"]), Badge(text, tone ["default"|"success"|"warning"|"danger"|"info"|"primary"]), Button(label, action), Table(headers, rows), List(items), Image(url, alt), Divider(). Single statement per line; root is entry point.]`
+Components: Card(children, title, subtitle), Stack(children, direction), Text(content), Heading(content, level), Metric(label, value, trend ["up"|"down"|"flat"|"neutral"]), Badge(text, tone ["default"|"success"|"warning"|"danger"|"info"|"primary"]), Button(label, action [@send_prompt|@copy|@open_url|@run_command]), Table(headers, rows), List(items), Image(url, alt), Divider(), ProgressBar(label, value, max), BarChart(labels, values, title), LineChart(labels, values, title), Chart(type ["bar"|"line"], labels, values, title), Graph(nodes, edges, title). Single statement per line; root is entry point.]`
 
 func enrichPromptWithBoardGuidance(session *Session, prompt string) string {
 	if session == nil {

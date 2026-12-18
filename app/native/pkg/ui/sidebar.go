@@ -798,6 +798,17 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 											headerActionClicked = true
 											a.OpenSessionFinderModal(group.ProjectName)
 										}
+									} else if !pHeader.Hovered() && a.Workspace != nil && group.FolderPath != "" && sameWorkspacePath(group.FolderPath, a.Workspace.RootDir) {
+										if _, add, del := a.gitDirtySummary(); add > 0 || del > 0 {
+											ui.Row(c.Key("pdiff-" + group.ProjectName)).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
+												if add > 0 {
+													ui.Text(c, fmt.Sprintf("+%d", add)).FontSize(10).FontWeight(500).TextColor(tc.Success).SingleLine()
+												}
+												if del > 0 {
+													ui.Text(c, fmt.Sprintf("-%d", del)).FontSize(10).FontWeight(500).TextColor(tc.Error).SingleLine()
+												}
+											})
+										}
 									}
 
 									// Hover-only actions, as forge-ade's opacity-0

@@ -303,16 +303,21 @@ func TestAddAccountSingleActiveInvariant(t *testing.T) {
 func TestParseAgyModelsOutputAndLegacyUpgrade(t *testing.T) {
 	raw := "\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)\n" +
 		"gemini-4-carbon-medium         Gemini 4 Carbon (Medium)\n" +
+		"gemini-helium-high             Gemini Helium (High)\n" +
 		"gemini-4-hydrogen-medium       Gemini 4 Hydrogen (Medium)\n" +
 		"gemini-pro-orchestrator-neon   Orchestrator (Neon)\n" +
 		"claude-opus-5-5-high           Claude Opus 5.5 (High)\n" +
 		"claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)\n"
 	got := ParseAgyModelsOutput(raw)
-	if len(got) != 6 {
-		t.Fatalf("expected 6 parsed models, got %d: %v", len(got), got)
+	if len(got) != 7 {
+		t.Fatalf("expected 7 parsed models, got %d: %v", len(got), got)
 	}
-	if got[0] != "gemini-4-neon-high" || got[1] != "gemini-4-carbon-medium" {
+	if got[0] != "gemini-4-neon-high" || got[1] != "gemini-4-carbon-medium" || got[2] != "gemini-helium-high" {
 		t.Fatalf("unexpected parsed models order: %v", got)
+	}
+
+	if hasOnlyLegacyAntigravityModels([]string{"gemini-helium-high"}) {
+		t.Fatal("gemini-helium-high must not be classified as legacy-only")
 	}
 
 	for _, m := range DefaultAntigravityModels() {

@@ -63,3 +63,41 @@ func TestDrawerNotSqueezedByGiantMessage(t *testing.T) {
 		t.Fatalf("drawer squeezed: content at x=%.0f, want >= %.0f", rect.X, wantX-8)
 	}
 }
+
+func TestRightDrawerMaximizeAndRightRail(t *testing.T) {
+	tempDir := t.TempDir()
+	eng := engine.NewEngine(tempDir)
+	app := NewAppUI(eng, tempDir)
+	app.ShowLeftSidebar = false
+	app.ShowRightDrawer = true
+	app.RightDrawerTab = RightTabLauncher
+	app.RightDrawerWidth = 340
+	app.RightDrawerMaximized = true
+	app.HideRightEdgeRail = false
+
+	tw := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
+
+	// Maximized drawer shows the Core Tools launcher across the main area.
+	if _, ok := tw.Find("CORE TOOLS"); !ok {
+		t.Fatal("expected CORE TOOLS section in maximized right drawer launcher")
+	}
+	if _, ok := tw.Find("MORE TOOLS"); !ok {
+		t.Fatal("expected MORE TOOLS section in maximized right drawer launcher")
+	}
+
+	// Ensure maximized drawer fills well beyond default width (340px).
+	titleRect, ok := tw.Find("Open Tool")
+	if !ok {
+		t.Fatal("expected Open Tool heading in drawer launcher")
+	}
+	if titleRect.X > 200 {
+		t.Fatalf("expected maximized drawer to start near left edge, got x=%.0f", titleRect.X)
+	}
+
+	// Toggling Zen mode hides the right rail cleanly.
+	app.HideRightEdgeRail = true
+	twZen := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
+	if _, ok := twZen.Find("Rail"); !ok {
+		t.Fatal("expected footer restore 'Rail' button when HideRightEdgeRail is enabled")
+	}
+}

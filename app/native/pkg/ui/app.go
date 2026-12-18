@@ -261,7 +261,15 @@ type AppUI struct {
 	ShowAgentBottomTerminal        bool    // Collapsible bottom terminal drawer (Agent Mode)
 	BottomTerminalHeight           float32 // Resizable terminal height
 	ShowRightDrawer                bool    // Collapsible right side pane
+	RightDrawerMaximized           bool    // True full-width focus mode for active right-drawer pane (Editor, Changes, Preview, etc.)
+	HideRightEdgeRail              bool    // True Zen mode: hide the collapsed 40px right edge rail
 	RightDrawerWidth               float32 // Resizable right pane width
+	NextPromptSuggestion           string  // Optional ghost follow-up draft suggested after a turn completes
+	awakeRelease                   func()  // Active keep-awake lease held while agent is streaming
+	SettingsShowAdvanced           bool    // Global "Show advanced" toggle inside Settings toolbar
+	KeybindingFilterQuery          string  // Live filter query in Settings → Shortcuts
+	KeybindingFilterMode           string  // "" (All) or "changed"
+	KeybindingConflictAction       string  // Conflicting action name when offering Replace vs Cancel
 	LeftSidebarWidth               float32 // Resizable left sidebar width
 	RightDrawerTab                 int     // RightTabChanges, RightTabTerminal, RightTabChat, etc.
 	RightTabByProject              map[string]int
@@ -1843,7 +1851,20 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 			a.OpenTerminalSnippetsModal(sessID, "", "")
 		}},
 		{ID: "toggle-sidebar", Label: "Toggle Sidebar", Shortcut: "⌘B", Run: func() { a.ShowLeftSidebar = !a.ShowLeftSidebar }},
-		{ID: "toggle-drawer", Label: "Toggle Right Drawer", Shortcut: "⌘J", Run: func() { a.ShowRightDrawer = !a.ShowRightDrawer }},
+		{ID: "toggle-drawer", Label: "Toggle Right Drawer", Shortcut: "⌘J", Run: func() {
+			a.ShowRightDrawer = !a.ShowRightDrawer
+			if !a.ShowRightDrawer {
+				a.RightDrawerMaximized = false
+			}
+		}},
+		{ID: "maximize-drawer", Label: "Maximize / Restore Right Pane", Shortcut: "", Run: func() {
+			if !a.ShowRightDrawer {
+				a.ShowRightDrawer = true
+				a.RightDrawerMaximized = true
+			} else {
+				a.RightDrawerMaximized = !a.RightDrawerMaximized
+			}
+		}},
 		{ID: "toggle-pet", Label: "Toggle Coding Pet", Detail: "Show or hide the interactive coding pet", Run: func() { a.ShowPet = !a.ShowPet; a.EnsurePetWindow(); a.SaveUIPrefs() }},
 		{ID: "save", Label: "Save File", Shortcut: "⌘S", Run: func() { a.saveActiveEditorFile(nil) }},
 		{ID: "settings", Label: "Open Settings", Shortcut: "⌘,", Run: func() { a.openSettings() }},
@@ -2275,6 +2296,9 @@ func (a *AppUI) View(c *ui.Context) {
 	}
 	if cmdOrCtrlShift(ui.KeyJ) {
 		a.ShowRightDrawer = !a.ShowRightDrawer
+		if !a.ShowRightDrawer {
+			a.RightDrawerMaximized = false
+		}
 	}
 	if cmdOrCtrlShift(ui.KeyL) {
 		var urls []string
@@ -2329,6 +2353,9 @@ func (a *AppUI) View(c *ui.Context) {
 	}
 	if cmdOrCtrl(ui.KeyJ) {
 		a.ShowRightDrawer = !a.ShowRightDrawer
+		if !a.ShowRightDrawer {
+			a.RightDrawerMaximized = false
+		}
 	}
 	if cmdOrCtrl(ui.KeyBackquote) {
 		a.toggleBottomTerminal()
@@ -4501,35 +4528,41 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 	if a.Mode == ModeStudio {
 		tc := a.ThemeMgr.Colors()
 		ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Stretch).Background(tc.Chrome).Children(func() {
-			ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Children(func() {
-				a.renderWorkspaceHeader(c)
-
-				studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
-				studioRow.Children(func() {
-					if !a.ShowLeftSidebar {
-						a.renderCollapsedLeftRail(c)
-					}
-					ui.Column(c).Grow(1).FillHeight().Padding(0, 6, 6, 4).Children(func() {
-						ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
-							BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Clip().Children(func() {
-							a.renderStudioSurface(c)
-						})
-					})
-					if !a.ShowLeftSidebar {
-						a.renderCollapsedRailHoverPopover(c, studioRow.Bounds())
-					}
-				})
-			})
-
-			if a.ShowRightDrawer {
-				maxRight := float32(750)
-				if winW, _ := c.Size(); winW > 0 && winW*0.6 < maxRight {
-					maxRight = winW * 0.6
-				}
-				LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
+			if a.ShowRightDrawer && a.RightDrawerMaximized {
 				a.renderRightDrawer(c)
+			} else {
+				ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Children(func() {
+					a.renderWorkspaceHeader(c)
+
+					studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
+					studioRow.Children(func() {
+						if !a.ShowLeftSidebar {
+							a.renderCollapsedLeftRail(c)
+						}
+						ui.Column(c).Grow(1).FillHeight().Padding(0, 6, 6, 4).Children(func() {
+							ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
+								BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Clip().Children(func() {
+								a.renderStudioSurface(c)
+							})
+						})
+						if !a.ShowLeftSidebar {
+							a.renderCollapsedRailHoverPopover(c, studioRow.Bounds())
+						}
+					})
+				})
+
+				if a.ShowRightDrawer {
+					maxRight := float32(750)
+					if winW, _ := c.Size(); winW > 0 && winW*0.6 < maxRight {
+						maxRight = winW * 0.6
+					}
+					LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
+					a.renderRightDrawer(c)
+				}
 			}
-			a.renderRightEdgeToolStrip(c)
+			if !a.HideRightEdgeRail {
+				a.renderRightEdgeToolStrip(c)
+			}
 		})
 		return
 	}
@@ -4599,6 +4632,13 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 			})
 		}
 
+		if a.ShowRightDrawer && a.RightDrawerMaximized {
+			a.renderRightDrawer(c)
+			if !a.HideRightEdgeRail {
+				a.renderRightEdgeToolStrip(c)
+			}
+			return
+		}
 		if splitSess != nil || splitFile != "" {
 			half := float32(480)
 			var avail float32
@@ -4691,6 +4731,8 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 			LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
 			a.renderRightDrawer(c)
 		}
-		a.renderRightEdgeToolStrip(c)
+		if !a.HideRightEdgeRail {
+			a.renderRightEdgeToolStrip(c)
+		}
 	})
 }

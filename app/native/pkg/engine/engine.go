@@ -26,7 +26,9 @@ import (
 	"github.com/hasdev/forge-ade/core/accounts"
 	"github.com/hasdev/forge-ade/core/acp"
 	"github.com/hasdev/forge-ade/core/automations"
+	"github.com/hasdev/forge-ade/core/awake"
 	"github.com/hasdev/forge-ade/core/board"
+	"github.com/hasdev/forge-ade/core/browserbridge"
 	"github.com/hasdev/forge-ade/core/browseruse"
 	"github.com/hasdev/forge-ade/core/commitmsg"
 	"github.com/hasdev/forge-ade/core/computeruse"
@@ -34,10 +36,13 @@ import (
 	"github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/music"
 	"github.com/hasdev/forge-ade/core/paint"
+	"github.com/hasdev/forge-ade/core/ports"
 	"github.com/hasdev/forge-ade/core/quota"
 	"github.com/hasdev/forge-ade/core/remote"
 	"github.com/hasdev/forge-ade/core/remotefs"
+	"github.com/hasdev/forge-ade/core/secrets"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
+	"github.com/hasdev/forge-ade/core/taskinbox"
 	"github.com/hasdev/forge-ade/core/terminal"
 	"github.com/hasdev/forge-ade/core/watcher"
 )
@@ -83,6 +88,16 @@ type Engine struct {
 	AccountsMgr *accounts.Manager
 	// MusicMgr manages the local music playlist and zero-overhead native OS playback.
 	MusicMgr *music.Manager
+	// Awake prevents idle sleep while active agent turns are running.
+	Awake *awake.Guard
+	// Ports tracks listening sockets owned by terminal process trees.
+	Ports *ports.Monitor
+	// LentSecrets holds ephemeral in-memory secrets lent to bot/remote runs.
+	LentSecrets *secrets.Lent
+	// BrowserBridge routes private agent browser actions directly to the desktop tab.
+	BrowserBridge *browserbridge.Bridge
+	// TaskInboxComments stores idempotent per-task delegation comments.
+	TaskInboxComments *taskinbox.CommentStore
 
 	watcherMu         sync.Mutex
 	watcherSubscribed bool
@@ -184,6 +199,11 @@ func NewEngine(dataDir string) *Engine {
 		AntigravityAccounts: quota.NewAccountManager(dataDir),
 		AccountsMgr:         accountsMgr,
 		MusicMgr:            music.NewManager(dataDir),
+		Awake:               awake.NewGuard(),
+		Ports:               ports.NewMonitor(mgrs.Shells.ActiveRootPIDs),
+		LentSecrets:         &secrets.Lent{},
+		BrowserBridge:       browserbridge.New(),
+		TaskInboxComments:   taskinbox.NewCommentStore(),
 	}
 
 	// Register internal browser testing tools directly on ToolReg so internal
@@ -788,6 +808,9 @@ func (e *Engine) Close() {
 	}
 	if e.MusicMgr != nil {
 		e.MusicMgr.Close()
+	}
+	if e.Awake != nil {
+		e.Awake.StopAll()
 	}
 }
 
