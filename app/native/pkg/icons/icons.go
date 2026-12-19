@@ -122,6 +122,7 @@ var (
 	TablerArrowDown       = tablerSVG(`<path d="M12 5l0 14"/><path d="M18 13l-6 6"/><path d="M6 13l6 6"/>`)
 	TablerArrowDownLeft   = tablerSVG(`<path d="M17 7l-10 10"/><path d="M16 17l-9 0l0 -9"/>`)
 	TablerArrowUpRight    = tablerSVG(`<path d="M7 17l10 -10"/><path d="M7 7l10 0l0 10"/>`)
+	TablerUsers           = tablerSVG(`<path d="M9 7m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/><path d="M3 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/><path d="M21 21v-2a4 4 0 0 0 -3 -3.85"/>`)
 	TablerActivity        = tablerSVG(`<path d="M3 12h4l3 8l4 -16l3 8h4"/>`)
 	TablerDownload        = tablerSVG(`<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>`)
 	TablerLock            = tablerSVG(`<path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6z"/><path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0"/><path d="M8 11v-4a4 4 0 0 1 8 0v4"/>`)

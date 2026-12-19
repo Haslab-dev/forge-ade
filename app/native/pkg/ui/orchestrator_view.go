@@ -361,6 +361,13 @@ func (a *AppUI) prepareBotOrchestratorBSP(c *ui.Context) *orchBSPData {
 		}
 		return nil
 	}
+	// Never leak Bot Swarm panes into Agent Mode.
+	if a.Mode == ModeAgent && (active.BotID != "" || (a.Bots != nil && a.Bots.FindByHomeSessionID(active.ID) != nil)) {
+		if a.OrchestratorBSP != nil {
+			a.OrchestratorBSP.Root = nil
+		}
+		return nil
+	}
 
 	data := &orchBSPData{
 		ParentID:  active.ID,

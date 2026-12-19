@@ -58,6 +58,17 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 				a.AgentViewMode = AgentViewChat
 				a.ActiveTaskKind = "agent"
 			})
+			railBtn("bots", icons.TablerUsers, "Bots", a.Mode == ModeBots, func() {
+				a.setMode(ModeBots)
+				a.IsGitClientOpen = false
+				a.EditorPaneOpen = false
+				if a.Bots != nil && a.BotGroups != nil {
+					if g := a.BotGroups.EnsureDefaultGroup(a.Bots.List()); g != nil && a.ActiveBotGroupID == "" {
+						a.ActiveBotGroupID = g.ID
+						a.BotsNavSection = "group"
+					}
+				}
+			})
 			railBtn("board", icons.TablerLayoutKanban, "Board", inBoard, func() {
 				a.IsGitClientOpen = false
 				a.ActiveTaskKind = "agent"

@@ -124,6 +124,9 @@ func (a *AppUI) renderModals(c *ui.Context) {
 	if a.ShowNewBotModal {
 		a.renderNewBotModal(c)
 	}
+	if a.ShowNewBotGroupModal {
+		a.renderNewBotGroupModal(c)
+	}
 	if a.ShowBotAvatarModal {
 		a.renderBotAvatarModal(c)
 	}

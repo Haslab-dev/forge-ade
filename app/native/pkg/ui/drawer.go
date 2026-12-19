@@ -83,6 +83,10 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 						for ti := range a.DrawerTabs {
 							tabI := ti
 							inst := a.DrawerTabs[tabI]
+							// Bots live strictly in standalone ModeBots, never in Agent Mode's drawer.
+							if inst.Kind == RightTabBot && a.Mode != ModeBots {
+								continue
+							}
 							active := tabI == a.drawerActiveIdx
 							pill := ui.Row(c.Key(fmt.Sprintf("rtab-%d", tabI))).Height(26).Radius(999).
 								Padding(0, 10).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
@@ -422,7 +426,11 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 				case RightTabSubagent:
 					a.renderSubagentPane(c)
 				case RightTabBot:
-					a.renderBotRightPane(c, tc)
+					if a.Mode == ModeBots {
+						a.renderBotRightPane(c, tc)
+					} else {
+						a.renderRightDrawerLauncher(c, tc)
+					}
 				case RightTabDeck:
 					a.renderDeckPane(c)
 				case RightTabOutline:

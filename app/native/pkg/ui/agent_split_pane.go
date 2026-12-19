@@ -312,6 +312,10 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					if sess == nil {
 						continue
 					}
+					// Bots belong strictly in standalone ModeBots, never in Agent Mode's tab bar.
+					if a.Mode == ModeAgent && (sess.BotID != "" || (a.Bots != nil && a.Bots.FindByHomeSessionID(sess.ID) != nil)) {
+						continue
+					}
 					isActive := !a.EditorPaneOpen && a.ActiveRemoteMainTabID == "" && id == activeID
 					needsApproval := a.sessionNeedsApproval(sess)
 					isRunning := sess.Status == "running" || sess.Status == "streaming" || sess.Status == "working"

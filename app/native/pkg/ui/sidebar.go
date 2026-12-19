@@ -136,8 +136,8 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 					}
 				})
 
-				// Collapsible Local Bots section (borderless spacing)
-				if a.Bots != nil {
+				// Local Bots now live in standalone ModeBots on the left navigation rail.
+				if false && a.Bots != nil {
 					bots := a.Bots.List()
 					ui.Column(c).Padding(8, 10, 6, 10).Gap(3).Children(func() {
 						ui.Row(c).Height(22).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -2393,7 +2393,8 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(2, 0).Children(func() {
 					tileIndex := 0
 					targetScrollIdx := -1
-					if a.Bots != nil {
+					// Bots live exclusively in standalone ModeBots (left navigation rail).
+					if false && a.Bots != nil {
 						bots := a.Bots.List()
 						if len(bots) > 0 {
 							for _, b := range bots {

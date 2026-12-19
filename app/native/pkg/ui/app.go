@@ -58,6 +58,7 @@ const (
 	ModeEditor   = 1
 	ModeSettings = 2
 	ModeStudio   = 3
+	ModeBots     = 4
 )
 
 // Editor activity bar tabs
@@ -447,7 +448,20 @@ type AppUI struct {
 	AgentSplitWidth        float32
 	AgentSplitInput        string
 	Bots                   *agent.BotStore
+	BotGroups              *agent.BotGroupStore
 	BotsSectionCollapsed   bool
+	BotsNavSection         string // "today" | "schedule" | "activity" | "group" | "bot"
+	ActiveBotGroupID       string
+	ActiveStandaloneBotID  string
+	BotsDetailMode         string // "simple" | "detailed"
+	BotsDraftText          string
+	BotsInspectorOpen      bool
+	BotsTaskRecordID       string
+	ShowNewBotGroupModal   bool
+	NewBotGroupName        string
+	NewBotGroupLeadID      string
+	NewBotGroupMemberIDs   map[string]bool
+	ShowBotMemberPicker    bool
 	ShowHandoffModal       bool
 	HandoffSourceID        string
 	HandoffTargetAgentID   string
@@ -1187,6 +1201,10 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		SideFileDiffMode:               make(map[string]bool),
 		ImageZoom:                      make(map[string]float32),
 		Bots:                           agent.NewBotStore(""),
+		BotGroups:                      agent.NewBotGroupStore(""),
+		BotsNavSection:                 "group",
+		BotsDetailMode:                 "simple",
+		BotsInspectorOpen:              true,
 		ImageFitMode:                   make(map[string]bool),
 		ImageBgStyle:                   make(map[string]string),
 		SVGViewMode:                    make(map[string]string),
@@ -2434,6 +2452,11 @@ func (a *AppUI) View(c *ui.Context) {
 				}
 			})
 			a.renderAgentBottomBar(c)
+		})
+	} else if a.Mode == ModeBots {
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			a.renderNavRail(c)
+			a.renderBotsStandaloneScreen(c)
 		})
 	} else {
 		a.renderMainColumn(c)

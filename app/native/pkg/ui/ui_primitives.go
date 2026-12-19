@@ -81,7 +81,7 @@ func zStatusGlyph(c *ui.Context, tc theme.ThemeColors, status string) {
 		ui.Spinner(c).Size(11, 11).Label("").Shrink(0)
 	case "awaiting-approval", "waiting", "waiting_permission":
 		ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning).Shrink(0)
-	case "completed", "done":
+	case "completed", "complete", "done":
 		ui.Icon(c, icons.TablerCheck).Width(11).Height(11).TextColor(tc.Success).Shrink(0)
 	case "error", "failed":
 		ui.Icon(c, icons.TablerX).Width(11).Height(11).TextColor(tc.Error).Shrink(0)
