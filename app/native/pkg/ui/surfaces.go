@@ -80,71 +80,65 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 		a.RefreshBoard()
 	}
 
-	// Header: icon, title + Kanban badge, subtitle; toolbar row below.
+	// Clean single-row top bar (drops bulky 64px icon-tile banner for Linear-style calm layout).
 	ui.Column(c).Fill().Background(tc.Canvas).Children(func() {
-		ui.Row(c).Height(64).Padding(0, 24).Gap(14).AlignItems(ui.Center).Children(func() {
-			tile := ui.Box(c).Size(40, 40).Radius(10).AlignItems(ui.Center).Justify(ui.Center).
-				Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.25))
-			tile.Children(func() {
-				ui.Icon(c, icons.TablerLayoutKanban).Width(20).Height(20).TextColor(tc.Accent)
-			})
-			ui.Column(c).Gap(1).Grow(1).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Agent Workflow Board").FontSize(16).FontWeight(700)
-					Badge(c, tc, "Kanban", tc.TextMuted)
-				})
-				ui.Text(c, "Multi-branch agent workflow synced with .forge/board_tasks.json").FontSize(11).TextColor(tc.TextMuted)
-			})
-			if a.Board != nil && a.Board.Data != nil {
-				totalCount, activeCount, reviewCount, doneCount := 0, 0, 0, 0
-				for _, col := range a.Board.Data.Columns {
-					totalCount += len(col.Tasks)
-					switch col.Status {
-					case "in_progress":
-						activeCount += len(col.Tasks)
-					case "in_review", "in_testing":
-						reviewCount += len(col.Tasks)
-					case "done":
-						doneCount += len(col.Tasks)
-					}
+		totalCount, activeCount, reviewCount, doneCount := 0, 0, 0, 0
+		if a.Board != nil && a.Board.Data != nil {
+			for _, col := range a.Board.Data.Columns {
+				totalCount += len(col.Tasks)
+				switch col.Status {
+				case "in_progress":
+					activeCount += len(col.Tasks)
+				case "in_review", "in_testing":
+					reviewCount += len(col.Tasks)
+				case "done":
+					doneCount += len(col.Tasks)
 				}
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					Badge(c, tc, fmt.Sprintf("%d tasks", totalCount), tc.TextMuted)
-					if activeCount > 0 {
-						Badge(c, tc, fmt.Sprintf("%d active", activeCount), tc.Warning)
-					}
-					if reviewCount > 0 {
-						Badge(c, tc, fmt.Sprintf("%d review", reviewCount), tc.Accent)
-					}
-					if doneCount > 0 {
-						Badge(c, tc, fmt.Sprintf("%d done", doneCount), tc.Success)
-					}
+			}
+		}
+		_ = reviewCount
+		_ = doneCount
+
+		ui.Row(c).Height(48).Padding(0, 20).Gap(10).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+			// Breadcrumb
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Workspace").FontSize(12.5).TextColor(tc.TextMuted)
+				ui.Text(c, "/").FontSize(12).TextColor(tc.TextMuted.Alpha(0.5))
+				ui.Text(c, "Board").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+			})
+
+			ui.Box(c).Grow(1)
+
+			if totalCount > 0 {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning)
+						ui.Text(c, fmt.Sprintf("%d working", activeCount)).FontSize(11).TextColor(tc.TextMuted)
+					})
+					ui.Text(c, fmt.Sprintf("%d tickets", totalCount)).FontSize(11).TextColor(tc.TextMuted)
 				})
 			}
-		})
 
-		// Toolbar: search, Board/List toggle, refresh, + New Task
-		ui.Row(c).Height(44).Padding(0, 24).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-			ui.Row(c).Width(260).Height(30).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+			ui.Row(c).Width(200).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
-				ui.TextInput(c, &a.BoardSearchQuery).Placeholder("Search tasks...").Grow(1)
+				ui.TextInput(c, &a.BoardSearchQuery).Placeholder("Search…").Grow(1)
 			})
 
-			seg := ui.Row(c).Height(30).Radius(6).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Gap(2).Padding(2)
+			seg := ui.Row(c).Height(28).Radius(7).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Gap(2).Padding(2)
 			seg.Children(func() {
 				segBtn := func(label string, icon *ui.SVG, active bool, onPick func()) {
-					b := ui.Row(c).Height(24).Radius(4).Padding(0, 10).Gap(5).AlignItems(ui.Center).Justify(ui.Center)
-					icColor, txtColor := tc.IconMuted, tc.Text
+					b := ui.Row(c).Height(22).Radius(5).Padding(0, 8).Gap(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+					icColor, txtColor := tc.IconMuted, tc.TextMuted
 					weight := 500
 					if active {
-						b.Background(tc.Accent)
-						icColor, txtColor = tc.AccentForeground, tc.AccentForeground
+						b.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+						icColor, txtColor = tc.Text, tc.Text
 						weight = 600
 					}
 					b.Children(func() {
-						ui.Icon(c, icon).Width(12).Height(12).TextColor(icColor)
+						ui.Icon(c, icon).Width(11).Height(11).TextColor(icColor)
 						ui.Text(c, label).FontSize(11).FontWeight(weight).TextColor(txtColor)
 					})
 					if b.Clicked() {
@@ -156,10 +150,11 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 				segBtn("List", icons.TablerList, a.BoardViewMode == "list", func() { a.BoardViewMode = "list" })
 			})
 
-			refreshBtn := ui.Row(c).Size(30, 30).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
+			refreshBtn := ui.Row(c).Size(28, 28).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+			refreshBtn.Tooltip("Refresh Board")
 			refreshBtn.Children(func() {
-				ui.Icon(c, icons.TablerRefresh).Width(13).Height(13).TextColor(tc.IconMuted)
+				ui.Icon(c, icons.TablerRefresh).Width(12).Height(12).TextColor(tc.IconMuted)
 			})
 			if refreshBtn.Hovered() {
 				refreshBtn.Background(tc.Text.Alpha(0.05))
@@ -168,16 +163,14 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 				a.RefreshBoard()
 			}
 
-			ui.Box(c).Grow(1)
-
-			newBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).Gap(5).AlignItems(ui.Center).Justify(ui.Center).
-				Background(tc.Accent)
+			newBtn := ui.Row(c).Height(28).Radius(7).Padding(0, 11).Gap(5).AlignItems(ui.Center).Justify(ui.Center).
+				Background(tc.Text).Cursor(ui.CursorPointer)
 			newBtn.Children(func() {
-				ui.Icon(c, icons.TablerPlus).Width(13).Height(13).TextColor(tc.AccentForeground)
-				ui.Text(c, "New Task").FontSize(12).FontWeight(600).TextColor(tc.AccentForeground)
+				ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.Canvas)
+				ui.Text(c, "New Task").FontSize(11.5).FontWeight(600).TextColor(tc.Canvas)
 			})
 			if newBtn.Hovered() {
-				newBtn.Background(tc.MessageActionHover)
+				newBtn.Opacity(0.9)
 			}
 			if newBtn.Clicked() {
 				a.NewBoardTaskTitle = ""
@@ -187,11 +180,10 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 				a.ShowNewBoardTaskModal = true
 			}
 
-			// Close (X), always the last control of the toolbar
-			closeBtn := ui.Row(c).Size(30, 30).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
+			closeBtn := ui.Row(c).Size(28, 28).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
 			closeBtn.Children(func() {
-				ui.Icon(c, icons.TablerX).Width(13).Height(13).TextColor(tc.IconMuted)
+				ui.Icon(c, icons.TablerX).Width(12).Height(12).TextColor(tc.IconMuted)
 			})
 			if closeBtn.Hovered() {
 				closeBtn.Background(tc.Text.Alpha(0.05))
@@ -286,14 +278,11 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 				colIcon, colColor = icons.TablerCircleCheck, tc.Success
 			}
 
-			ui.Column(c).Width(256).Radius(12).Background(tc.Surface.Alpha(0.76)).
-				BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Gap(0).Clip().Children(func() {
-				// Top stage accent strip
-				ui.Box(c).FillWidth().Height(2.5).Background(colColor.Alpha(0.8))
-
-				// Column header: icon + name + count pill + create
-				ui.Row(c).Height(42).Padding(0, 12).Gap(7).AlignItems(ui.Center).
-					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			ui.Column(c).Width(272).Radius(10).Background(tc.Surface.Alpha(0.45)).
+				BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Gap(0).Clip().Children(func() {
+				// Calm flat obsidian column header (no loud colored top stripe)
+				ui.Row(c).Height(38).Padding(0, 12).Gap(7).AlignItems(ui.Center).
+					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
 					ui.Icon(c, colIcon).Width(14).Height(14).TextColor(colColor)
 					ui.Text(c, col.Name).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
 					ui.Row(c).Height(18).Radius(9).Padding(0, 6).AlignItems(ui.Center).Justify(ui.Center).

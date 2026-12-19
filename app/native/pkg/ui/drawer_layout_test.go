@@ -77,21 +77,26 @@ func TestRightDrawerMaximizeAndRightRail(t *testing.T) {
 
 	tw := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
 
-	// Maximized drawer shows the Core Tools launcher across the main area.
-	if _, ok := tw.Find("CORE TOOLS"); !ok {
-		t.Fatal("expected CORE TOOLS section in maximized right drawer launcher")
-	}
-	if _, ok := tw.Find("MORE TOOLS"); !ok {
-		t.Fatal("expected MORE TOOLS section in maximized right drawer launcher")
-	}
-
-	// Ensure maximized drawer fills well beyond default width (340px).
-	titleRect, ok := tw.Find("Open Tool")
+	// Maximized calm launcher shows only the 5 core rows + collapsed "More tools" disclosure.
+	titleRect, ok := tw.Find("Open a pane")
 	if !ok {
-		t.Fatal("expected Open Tool heading in drawer launcher")
+		t.Fatal("expected compact 'Open a pane' heading in drawer launcher")
+	}
+	if _, ok := tw.Find("More tools"); !ok {
+		t.Fatal("expected collapsed 'More tools' disclosure in drawer launcher")
+	}
+	if _, ok := tw.Find("Database"); ok {
+		t.Fatal("expected secondary tool 'Database' hidden until 'More tools' is expanded")
 	}
 	if titleRect.X > 200 {
 		t.Fatalf("expected maximized drawer to start near left edge, got x=%.0f", titleRect.X)
+	}
+
+	// Expanding "More tools" reveals secondary panes.
+	app.ShowAllDrawerLauncherTools = true
+	twMore := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
+	if _, ok := twMore.Find("Database"); !ok {
+		t.Fatal("expected 'Database' visible when 'More tools' is expanded")
 	}
 
 	// Toggling Zen mode hides the right rail cleanly.

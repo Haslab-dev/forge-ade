@@ -49,6 +49,7 @@ import (
 	"github.com/hasdev/forge-ade/core/remotefs"
 	"github.com/hasdev/forge-ade/core/snapshots"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
+	"github.com/hasdev/forge-ade/core/voice"
 )
 
 // Application surface modes
@@ -263,9 +264,15 @@ type AppUI struct {
 	ShowRightDrawer                bool    // Collapsible right side pane
 	RightDrawerMaximized           bool    // True full-width focus mode for active right-drawer pane (Editor, Changes, Preview, etc.)
 	HideRightEdgeRail              bool    // True Zen mode: hide the collapsed 40px right edge rail
+	HideMaxEditorFiles             bool    // Toggle left file-tree sidebar inside maximized Editor mode
+	MaxEditorSplit                 bool    // Side-by-side second file pane inside maximized Editor mode
+	MaxEditorSecondFile            string  // Secondary file path displayed in maximized Editor split
+	ShowAllDrawerLauncherTools     bool    // Expand secondary tools inside the compact Right Drawer launcher
 	RightDrawerWidth               float32 // Resizable right pane width
+	VoiceRec                       *voice.Recorder
 	NextPromptSuggestion           string  // Optional ghost follow-up draft suggested after a turn completes
 	awakeRelease                   func()  // Active keep-awake lease held while agent is streaming
+	AutomationDetailOpen           bool    // Show selected automation detail/runs view over the 2-column grid
 	SettingsShowAdvanced           bool    // Global "Show advanced" toggle inside Settings toolbar
 	KeybindingFilterQuery          string  // Live filter query in Settings → Shortcuts
 	KeybindingFilterMode           string  // "" (All) or "changed"
@@ -4539,9 +4546,9 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 						if !a.ShowLeftSidebar {
 							a.renderCollapsedLeftRail(c)
 						}
-						ui.Column(c).Grow(1).FillHeight().Padding(0, 6, 6, 4).Children(func() {
-							ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
-								BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Clip().Children(func() {
+						ui.Column(c).Grow(1).FillHeight().Padding(0).Children(func() {
+							ui.Column(c).Grow(1).Fill().Background(tc.Canvas).
+								BorderWidth(1, 0, 0, 0).BorderColor(tc.ToolbarBorder).Clip().Children(func() {
 								a.renderStudioSurface(c)
 							})
 						})
@@ -4605,17 +4612,9 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 					if !a.ShowLeftSidebar {
 						a.renderCollapsedLeftRail(c)
 					}
-					rightCardPad := float32(2)
-					if a.ShowRightDrawer {
-						rightCardPad = 6
-					}
-					leftCardPad := float32(4)
-					if a.ShowLeftSidebar {
-						leftCardPad = 6
-					}
-					ui.Column(c).Grow(1).FillHeight().Padding(0, rightCardPad, 6, leftCardPad).Children(func() {
-						ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
-							BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Clip().Children(func() {
+					ui.Column(c).Grow(1).FillHeight().Padding(0).Children(func() {
+						ui.Column(c).Grow(1).Fill().Background(tc.Canvas).
+							BorderWidth(1, 0, 0, 0).BorderColor(tc.ToolbarBorder).Clip().Children(func() {
 							if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen {
 								a.renderRemoteMainPane(c)
 							} else if a.EditorPaneOpen && !a.IsGitClientOpen {

@@ -167,17 +167,33 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 				a.NextPromptSuggestion = ""
 			}
 		}
+		dirtyFiles, _, _ := a.gitDirtySummary()
 		ui.Row(c.Key("composer-foot-chat")).Padding(5, 8, 2, 8).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Row(c.Key("composer-foot-host")).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 				ui.Icon(c, hostIcon).Width(11).Height(11).TextColor(tc.IconMuted)
 				ui.Text(c, hostLabel).FontSize(11).TextColor(tc.TextMuted).MaxWidth(110).SingleLine()
 			})
-			ui.Row(c.Key("composer-foot-branch")).Gap(4).AlignItems(ui.Center).Shrink(1).Children(func() {
+			brBtn := ui.Row(c.Key("composer-foot-branch")).Height(20).Padding(0, 6).Radius(5).Gap(4).
+				AlignItems(ui.Center).Shrink(1).Cursor(ui.CursorPointer)
+			brBtn.Tooltip("Open Git Client")
+			brBtn.Children(func() {
 				ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.IconMuted)
-				ui.Text(c, label).FontSize(11).TextColor(tc.TextMuted).MaxWidth(180).SingleLine()
+				ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(180).SingleLine()
+				if dirtyFiles > 0 {
+					ui.Text(c, fmt.Sprintf("• %d", dirtyFiles)).FontSize(10).FontWeight(600).TextColor(tc.Warning)
+				}
 			})
+			if brBtn.Hovered() {
+				brBtn.Background(tc.Text.Alpha(0.06))
+			}
+			if brBtn.Clicked() {
+				a.IsGitClientOpen = false
+				a.ActiveTaskKind = "agent"
+				a.openGitClientSurface()
+			}
 			ui.Box(c).Grow(1)
-			a.renderChatChangesChip(c, tc, streaming)
+			// Always show diff totals even while agent is streaming (pass false for paused flag).
+			a.renderChatChangesChip(c, tc, false)
 			if streaming {
 				ui.Text(c, "Working · esc to stop").FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine().Shrink(0)
 			}

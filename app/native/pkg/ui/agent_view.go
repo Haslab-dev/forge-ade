@@ -3351,7 +3351,8 @@ func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.
 	// Composer area: single-priority notice slot, animated wait/progress strip,
 	// live Bot/process status, composer card (or in-place elicitation form), and context foot strip.
 	ui.Column(c).MaxWidth(a.chatColumnWidth(c)).Padding(0, rightPad, 12, leftPad).Gap(6).Children(func() {
-		if a.Engine != nil && a.Engine.ComputerUse != nil && a.Engine.ComputerUse.IsEnabled() && as.StreamingSnapshot() {
+		// Show Computer Use banner ONLY when a tool call is actually executing a computer-use tool.
+		if a.Engine != nil && a.Engine.ComputerUse != nil && a.Engine.ComputerUse.IsEnabled() && as.StreamingSnapshot() && a.activeComputerToolRunning(sess) {
 			ui.Row(c.Key("comu-live-banner")).Height(30).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 				Radius(9).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.45)).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(4).Background(tc.Accent)
@@ -3372,8 +3373,8 @@ func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.
 		a.renderStreamingLoaderStrip(c, tc, sess)
 		a.renderChatProcessBar(c, tc, sess)
 		if !a.renderSecretIsolationCard(c, tc, as, sess) && !a.renderInPlaceElicitationForm(c, tc, as, sess) {
-			ui.Column(c.Key("composer-v2-tray")).Radius(16).
-				Background(tc.Muted.Alpha(0.55)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
+			ui.Column(c.Key("composer-v2-tray")).Radius(12).
+				Background(tc.Surface.Alpha(0.85)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).
 				Padding(4, 4, 6, 4).Gap(2).Children(func() {
 				a.renderComposerCard(c, tc, false)
 				a.renderComposerFootStrip(c, tc, false)
@@ -4033,7 +4034,11 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			if sess := as.ActiveSession(); sess != nil && sess.Model != "" && armed == nil {
 				shownModel = sess.Model
 			}
-			disp := shortModelLabel(shownModel)
+			baseModel, suffixEff := splitModelEffort(shownModel)
+			disp := shortModelLabel(baseModel)
+			if suffixEff != "" {
+				disp = formatBaseModelDisplay(baseModel)
+			}
 			if isSlim {
 				if runes := []rune(disp); len(runes) > 16 {
 					disp = string(runes[:15]) + "…"
@@ -4041,7 +4046,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 			}
 			modelBtn := ui.Row(c.Key("composer-model")).Height(26).MaxWidth(260).Radius(6).Padding(0, 8).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1)
-			modelBtn.Tooltip(fmt.Sprintf("%s · %s (Click: Models & Harnesses · Right-click: Switch/Handoff)", agentLabel, shownModel))
+			modelBtn.Tooltip(fmt.Sprintf("%s · %s (Click: Model & Reasoning · Right-click: Switch/Handoff)", agentLabel, shownModel))
 			if armed != nil {
 				modelBtn.Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.45))
 			}
@@ -4058,10 +4063,34 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				modelBtn.Background(tc.Text.Alpha(0.06))
 			}
 			if modelBtn.Clicked() {
-				a.ShowModelPalette = true
+				a.ShowModelPopover = true
 				a.ModelSearchQuery = ""
 			}
-			if !isSlim && armed == nil && !modelEncodesEffort(as.ActiveAgentID, shownModel) {
+			if !isSlim && armed == nil && suffixEff != "" {
+				// Separate Reasoning picker pill for suffix-encoded models (e.g. gemini-helium -> Low/Med/High/XHigh)
+				effPill := ui.Row(c.Key("composer-reasoning")).Height(24).Radius(6).Padding(0, 7).Gap(3).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+				effPill.Tooltip("Reasoning effort")
+				effPill.Children(func() {
+					ui.Text(c, formatEffortLabel(suffixEff)).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+					ui.Icon(c, icons.TablerChevronDown).Width(8).Height(8).TextColor(tc.IconMuted)
+				})
+				if effPill.Hovered() {
+					effPill.Background(tc.Text.Alpha(0.06))
+				}
+				effPill.Menu(func(m *ui.Menu) {
+					candidates := []string{"low", "medium", "high", "xhigh"}
+					for _, lvl := range candidates {
+						thisLvl := lvl
+						targetID := baseModel + "-" + thisLvl
+						if m.Item(menuChecked(strings.EqualFold(suffixEff, thisLvl), formatEffortLabel(thisLvl))).Chosen() {
+							a.applyModelSelection(as.ActiveAgentID, "", "", targetID)
+							as.SetReasoningEffort(agent.ReasoningEffort(thisLvl))
+						}
+					}
+				})
+			} else if !isSlim && armed == nil && !modelEncodesEffort(as.ActiveAgentID, shownModel) {
 				if effLabel, effTip := as.EffectiveEffortDisplay(); effLabel != "" {
 					effBtn := ui.Row(c.Key("composer-effort")).Height(24).Radius(5).Padding(0, 6).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
@@ -4078,116 +4107,9 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 					}
 				}
 			}
-			if !isSlim && armed == nil && a.Engine != nil && a.Engine.AccountsMgr != nil {
-				if prov := accounts.ProviderForAgentID(as.ActiveAgentID); prov != "" {
-					mgr := a.Engine.AccountsMgr
-					sess := as.ActiveSession()
-					wsDir := ""
-					chatAccID := ""
-					if sess != nil {
-						wsDir = sess.WorkspacePath
-						chatAccID = sess.AccountID
-					}
-					acc := mgr.ResolveAccountForChat(wsDir, chatAccID, prov)
-					accBtn := ui.Row(c.Key("composer-account-pill")).Height(24).Radius(5).Padding(0, 7).Gap(4).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
-						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
-					accBtn.Tooltip("Account for this chat")
-					accBtn.Children(func() {
-						if chatAccID != "" {
-							ui.Icon(c, icons.TablerPin).Width(10).Height(10).TextColor(tc.Accent)
-						} else {
-							ui.Icon(c, icons.TablerUser).Width(10).Height(10).TextColor(tc.IconMuted)
-						}
-						ui.Text(c, acc.Name).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
-					})
-					if accBtn.Hovered() {
-						accBtn.Background(tc.Text.Alpha(0.06))
-					}
-					accBtn.Menu(func(m *ui.Menu) {
-						projID := mgr.ProjectAccountID(wsDir, prov)
-						projName := "Default"
-						if projID != "" {
-							if pa, ok := mgr.Get(projID); ok {
-								projName = pa.Name
-							}
-						}
-						if m.Item(menuChecked(chatAccID == "", "Follow project ("+projName+")")).Chosen() && sess != nil {
-							sess.AccountID = ""
-							as.SaveSessionToDisk(sess)
-						}
-						m.Separator()
-						for _, opt := range mgr.List(prov) {
-							o := opt
-							if m.Item(menuChecked(chatAccID == o.ID, o.Name)).Chosen() && sess != nil {
-								sess.AccountID = o.ID
-								as.SaveSessionToDisk(sess)
-							}
-						}
-						m.Separator()
-						if m.Item("Manage accounts…").Chosen() {
-							a.openSettings(settings.SettingsTabAccounts)
-						}
-					})
-				}
-			}
-			if !isSlim && armed == nil {
-				if mcpMgr := a.MCPMgr(); mcpMgr != nil {
-					allSrvs := mcpMgr.ListServers()
-					enCount := 0
-					for _, s := range allSrvs {
-						if s.Enabled {
-							enCount++
-						}
-					}
-					connLbl := "Connectors"
-					if enCount > 0 {
-						connLbl = fmt.Sprintf("Connectors · %d", enCount)
-					}
-					connBtn := ui.Row(c.Key("composer-connectors-pill")).Height(24).Radius(5).Padding(0, 7).Gap(4).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
-						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
-					connBtn.Tooltip("MCP servers (Connectors)")
-					connBtn.Children(func() {
-						ui.Icon(c, icons.TablerPlug).Width(10).Height(10).TextColor(tc.IconMuted)
-						ui.Text(c, connLbl).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
-					})
-					if connBtn.Hovered() {
-						connBtn.Background(tc.Text.Alpha(0.06))
-					}
-					connBtn.Menu(func(m *ui.Menu) {
-						sess := as.ActiveSession()
-						hasStarted := sess != nil && len(sess.Messages) > 0
-						if hasStarted {
-							if m.Item("Reload this chat (apply MCP changes)").Chosen() && a.Engine != nil {
-								go a.Engine.SyncMCP(nil)
-							}
-							m.Separator()
-						}
-						for _, s := range allSrvs {
-							srv := s
-							lbl := srv.Name
-							if srv.Enabled && mcpMgr.ServerConnectionError(srv.Name) != nil {
-								lbl += " (needs attention)"
-							}
-							if m.Item(menuChecked(srv.Enabled, lbl)).Chosen() {
-								upd := srv
-								upd.Enabled = !upd.Enabled
-								_, _ = mcpMgr.SaveServer(upd)
-								if a.Engine != nil {
-									go a.Engine.SyncMCP(nil)
-								}
-							}
-						}
-						if len(allSrvs) > 0 {
-							m.Separator()
-						}
-						if m.Item("Manage MCP servers…").Chosen() {
-							a.openSettings(settings.SettingsTabMCP)
-						}
-					})
-				}
-			}
+			// Default account pill and Connectors pill removed from composer for a clean input bar.
+			// Manage accounts in Settings → Accounts & Usage and MCP servers in Settings → Extensions → MCP.
+			_ = isSlim
 			modelBtn.ContextMenu(func(m *ui.Menu) {
 				curID, _, _ := a.activeAgentLabelAndIcon()
 				if m.Item(menuChecked(curID == "agent-internal" && armed == nil, "ForgeADE Internal")).Chosen() {
@@ -4244,17 +4166,42 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 					}
 				}
 
-				// Stop Button (Destructive Red)
+				// Stop Button (High-contrast solid inverted pill)
 				stopBtn := ui.Row(c).Size(28, 28).Radius(999).AlignItems(ui.Center).Justify(ui.Center).
-					Background(tc.Error.Alpha(0.9)).
-					Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.2))
+					Background(tc.Text).Cursor(ui.CursorPointer)
+				stopBtn.Tooltip("Stop (Esc)")
 				stopBtn.Children(func() {
-					ui.Icon(c, icons.TablerSquare).Width(12).Height(12).TextColor(tc.ErrorForeground)
+					ui.Icon(c, icons.TablerSquare).Width(10).Height(10).TextColor(tc.Canvas)
 				})
 				if stopBtn.Clicked() {
 					as.CancelStreaming()
 				}
 			} else {
+				// Voice input (Mic) button — speak prompt; say "sudah", "kirim", or "enter" to auto-send.
+				micActive := a.VoiceRec != nil && a.VoiceRec.Active()
+				micBtn := ui.Row(c.Key("composer-mic-btn")).Size(28, 28).Radius(999).AlignItems(ui.Center).Justify(ui.Center).
+					Shrink(0).Cursor(ui.CursorPointer)
+				if micActive {
+					micBtn.Background(tc.Error.Alpha(0.2)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.55))
+					micBtn.Tooltip("Listening… Click to stop (say \"sudah\" / \"kirim\" / \"enter\" to send)")
+				} else {
+					micBtn.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+					micBtn.Tooltip("Voice input (say \"sudah\" / \"kirim\" / \"enter\" to auto-send)")
+					if micBtn.Hovered() {
+						micBtn.Background(tc.Text.Alpha(0.08))
+					}
+				}
+				micBtn.Children(func() {
+					fg := tc.IconMuted
+					if micActive {
+						fg = tc.Error
+					}
+					ui.Icon(c, icons.TablerMicrophone).Width(13).Height(13).TextColor(fg)
+				})
+				if micBtn.Clicked() {
+					a.toggleVoiceInput(c, as)
+				}
+
 				hasInput := strings.TrimSpace(as.InputText) != "" || len(as.AttachedFiles) > 0
 				sendBtn := ui.Row(c).Size(28, 28).Radius(999).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
 				if hasInput {

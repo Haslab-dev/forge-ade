@@ -136,9 +136,11 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 						FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
 				})
 			} else {
-				// Git branch & dirty count (click opens Git Client surface)
-				// Hidden for bot sessions, which are general-purpose and workspace-free.
-				if !isBotSession {
+				// Git branch & dirty count + host badge are tucked beneath the composer in
+				// active Agent Chat; keep them in the global footer only on non-chat views
+				// (or when an SSH remote session is active so Disconnect stays 1-click).
+				inAgentChat := a.Mode == ModeAgent && a.AgentViewMode == AgentViewChat
+				if !isBotSession && !inAgentChat {
 					gitLabel := "Git"
 					dirty := 0
 					if a.Git != nil && a.Workspace != nil && a.Workspace.RootDir != "" {
@@ -214,25 +216,27 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 					}
 					hostIcon = icons.TablerServer
 				}
-				hBtn := ui.Row(c.Key("bot-host")).Height(18).Radius(5).Padding(0, 6).Gap(4).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				if activeSSH {
-					hBtn.Tooltip("Open SSH Quick Menu")
-				} else {
-					hBtn.Tooltip("Switch workspace or SSH host")
-				}
-				hBtn.Children(func() {
-					ui.Icon(c, hostIcon).Width(11).Height(11).TextColor(tc.IconMuted)
-					ui.Text(c, hostLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(120).SingleLine()
-				})
-				if hBtn.Hovered() {
-					hBtn.Background(tc.Text.Alpha(0.06))
-				}
-				if hBtn.Clicked() {
+				if !inAgentChat || activeSSH {
+					hBtn := ui.Row(c.Key("bot-host")).Height(18).Radius(5).Padding(0, 6).Gap(4).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					if activeSSH {
-						a.ShowSSHQuickMenu = true
+						hBtn.Tooltip("Open SSH Quick Menu")
 					} else {
-						a.OpenProjectSwitcherModal()
+						hBtn.Tooltip("Switch workspace or SSH host")
+					}
+					hBtn.Children(func() {
+						ui.Icon(c, hostIcon).Width(11).Height(11).TextColor(tc.IconMuted)
+						ui.Text(c, hostLabel).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(120).SingleLine()
+					})
+					if hBtn.Hovered() {
+						hBtn.Background(tc.Text.Alpha(0.06))
+					}
+					if hBtn.Clicked() {
+						if activeSSH {
+							a.ShowSSHQuickMenu = true
+						} else {
+							a.OpenProjectSwitcherModal()
+						}
 					}
 				}
 				if activeSSH {

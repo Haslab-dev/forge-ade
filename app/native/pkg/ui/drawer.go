@@ -245,8 +245,28 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 				if a.RightDrawerMaximized {
 					expandIcon = icons.TablerMinimize2
 					expandTip = "Restore pane width"
+				} else if a.RightDrawerTab == RightTabFiles || a.RightDrawerTab == RightTabSideFile {
+					expandTip = "Open full VSCode-style Editor mode"
 				}
 				if ToggleIconButton(c, tc, expandIcon, 13, a.RightDrawerMaximized).Shrink(0).Tooltip(expandTip).Clicked() {
+					if !a.RightDrawerMaximized && (a.RightDrawerTab == RightTabFiles || a.RightDrawerTab == RightTabSideFile) {
+						// Launch the real full-featured VSCode-style ModeEditor (Explorer + multi-pane tabs + terminal).
+						if a.ActiveSideFile != "" && a.Editor != nil {
+							rel := a.ActiveSideFile
+							if a.Workspace != nil && a.Workspace.RootDir != "" {
+								if r, err := filepath.Rel(a.Workspace.RootDir, a.ActiveSideFile); err == nil {
+									rel = r
+								}
+							}
+							_, _ = a.Editor.OpenFile(a.ActiveSideFile, rel)
+						}
+						a.RightDrawerMaximized = false
+						a.ShowRightDrawer = false
+						a.ShowLeftSidebar = true
+						a.EditorActivity = ActivityExplorer
+						a.setMode(ModeEditor)
+						return
+					}
 					a.RightDrawerMaximized = !a.RightDrawerMaximized
 				}
 
@@ -337,10 +357,66 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 					a.renderDatabasePane(c)
 				case RightTabArtifacts:
 					a.renderStudioArtifactsPane(c, tc)
-				case RightTabFiles:
-					a.renderFilesPane(c)
-				case RightTabSideFile:
-					a.renderSideFilePane(c)
+				case RightTabFiles, RightTabSideFile:
+					if a.RightDrawerMaximized {
+						ui.Row(c.Key("max-editor-split")).Grow(1).FillHeight().Children(func() {
+							if !a.HideMaxEditorFiles {
+								ui.Column(c.Key("max-editor-files")).Width(260).FillHeight().Shrink(0).
+									Background(tc.Chrome.Alpha(0.55)).BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Children(func() {
+									a.renderFilesPane(c)
+								})
+							}
+							ui.Column(c.Key("max-editor-body")).Grow(1).FillHeight().Children(func() {
+								if len(a.SideFileTabs) == 0 {
+									// Clean VSCode-style empty editor pane with Explorer toggle.
+									ui.Row(c).Height(34).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+										BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+										filesTip := "Hide File Tree"
+										if a.HideMaxEditorFiles {
+											filesTip = "Show File Tree"
+										}
+										if ToggleIconButton(c, tc, icons.TablerPanelLeft, 13, !a.HideMaxEditorFiles).Shrink(0).Tooltip(filesTip).Clicked() {
+											a.HideMaxEditorFiles = !a.HideMaxEditorFiles
+										}
+										ui.Text(c, "Editor").FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted)
+									})
+									ui.Column(c).Grow(1).Center().Gap(6).Children(func() {
+										ui.Icon(c, icons.TablerCode).Width(28).Height(28).TextColor(tc.IconMuted)
+										ui.Text(c, "Select a file from Explorer to open").FontSize(13).FontWeight(500).TextColor(tc.TextMuted)
+										ui.Text(c, "Or press ⌘P to quick open any file").FontSize(11).TextColor(tc.TextMuted.Alpha(0.75))
+									})
+								} else {
+									a.renderSideFilePane(c)
+								}
+							})
+							if a.MaxEditorSplit && len(a.SideFileTabs) > 0 {
+								secondPath := a.MaxEditorSecondFile
+								if secondPath == "" && len(a.SideFileTabs) > 1 {
+									for _, p := range a.SideFileTabs {
+										if p != a.ActiveSideFile {
+											secondPath = p
+											break
+										}
+									}
+								}
+								ui.Column(c.Key("max-editor-second")).Grow(1).FillHeight().
+									BorderWidth(0, 0, 0, 1).BorderColor(tc.Border).Children(func() {
+									if secondPath == "" {
+										ui.Column(c).Grow(1).Center().Gap(6).Children(func() {
+											ui.Text(c, "Split Pane").FontSize(12.5).FontWeight(600).TextColor(tc.TextMuted)
+											ui.Text(c, "Open another file from Explorer to view side-by-side.").FontSize(11).TextColor(tc.TextMuted)
+										})
+									} else {
+										a.renderSplitFilePane(c, tc, secondPath)
+									}
+								})
+							}
+						})
+					} else if a.RightDrawerTab == RightTabFiles {
+						a.renderFilesPane(c)
+					} else {
+						a.renderSideFilePane(c)
+					}
 				case RightTabBrowser:
 					a.renderBrowserPane(c)
 				case RightTabSubagent:
@@ -958,105 +1034,108 @@ func (a *AppUI) drawerTabTitle(kind int) string {
 }
 
 func (a *AppUI) renderRightDrawerLauncher(c *ui.Context, tc theme.ThemeColors) {
-	ui.Scroll(c).Grow(1).Padding(16, 16).Children(func() {
-		ui.Column(c).Gap(16).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, "Open Tool").FontSize(15).FontWeight(600).TextColor(tc.Text)
-				ui.Text(c, "Launch a workspace or agent pane in this drawer.").FontSize(11).TextColor(tc.TextMuted)
-			})
+	ui.Scroll(c).Grow(1).Padding(14, 14).Children(func() {
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Text(c, "Open a pane").FontSize(11).FontWeight(600).TextColor(tc.TextMuted).Padding(0, 6, 4, 6)
 
-			launcherCard := func(key, title, desc string, icon *ui.SVG, tint ui.Color, tinted bool, onOpen func()) {
-				row := ui.Row(c.Key("rlaunch-"+key)).Padding(8, 10).Radius(10).Gap(10).AlignItems(ui.Center).
-					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).Cursor(ui.CursorPointer)
+			// Calm, flat list row (no thick bordered card wall)
+			toolRow := func(key, title, hint string, icon *ui.SVG, onOpen func()) {
+				row := ui.Row(c.Key("rlaunch-"+key)).Height(36).Padding(0, 8).Radius(7).Gap(10).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				if row.Hovered() {
-					row.Background(tc.SurfaceRaised).BorderColor(tc.Border)
+					row.Background(tc.Text.Alpha(0.06))
 				}
 				row.Children(func() {
-					tileBg := tc.Canvas
-					tileFg := tc.IconMuted
-					tileBorder := tc.Border
-					if tinted {
-						tileBg = tint.Alpha(0.14)
-						tileFg = tint
-						tileBorder = tint.Alpha(0.28)
+					fg := tc.IconMuted
+					if row.Hovered() {
+						fg = tc.Text
 					}
-					ui.Row(c).Size(32, 32).Radius(8).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
-						Background(tileBg).BorderWidth(1).BorderColor(tileBorder).Children(func() {
-						ui.Icon(c, icon).Width(15).Height(15).TextColor(tileFg)
-					})
-					ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
-						ui.Text(c, desc).FontSize(11).TextColor(tc.TextMuted).SingleLine()
-					})
-					ui.Icon(c, icons.TablerChevronRight).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
+					ui.Icon(c, icon).Width(15).Height(15).TextColor(fg).Shrink(0)
+					ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
+					if hint != "" {
+						ui.Text(c, hint).FontSize(10.5).TextColor(tc.TextMuted).Shrink(0)
+					}
 				})
 				if row.Clicked() {
 					onOpen()
 				}
 			}
 
-			launcherGroup := func(label string, items func()) {
-				ui.Column(c).Gap(6).Children(func() {
-					ui.Text(c, label).FontSize(10).FontWeight(700).LetterSpacing(0.6).TextColor(tc.TextMuted).Padding(0, 2)
-					ui.Column(c).Gap(6).Children(items)
+			// 5 Core Tools only by default — calm, scannable, fits in one screen.
+			toolRow("changes", "Changes", "Diffs & commit", icons.TablerGitBranch, func() {
+				a.pickDrawerPaneSingleton(RightTabChanges, "Review")
+			})
+			toolRow("terminal", "Terminal", "Shell", icons.TablerTerminal, func() {
+				a.pickDrawerPaneTerminal()
+			})
+			toolRow("editor", "Editor", "Files & edit", icons.TablerCode, func() {
+				if len(a.SideFileTabs) > 0 {
+					a.pickDrawerPaneSingleton(RightTabSideFile, "Editor")
+				} else {
+					a.pickDrawerPaneSingleton(RightTabFiles, "Files")
+				}
+			})
+			toolRow("subagents", "Delegated", "Workers", icons.TablerBot, func() {
+				a.pickDrawerPaneSingleton(RightTabSubagent, "Delegated")
+			})
+			if a.Mode == ModeStudio {
+				toolRow("artifacts", "Preview", "Artifacts", icons.TablerFolderOpen, func() {
+					a.pickDrawerPaneSingleton(RightTabArtifacts, "Preview")
+				})
+			} else {
+				toolRow("browser", "Preview", "Browser", icons.TablerWorld, func() {
+					a.pickDrawerPaneSingleton(RightTabBrowser, "Preview")
+					a.openBrowserTab("")
 				})
 			}
 
-			launcherGroup("CORE TOOLS", func() {
-				launcherCard("changes", "Changes & Diffs", "Review diffs, stage changes, and commit.", icons.TablerGitBranch, tc.Accent, false, func() {
-					a.pickDrawerPaneSingleton(RightTabChanges, "Review")
-				})
-				launcherCard("terminal", "Terminal", "Run shell commands and inspect output.", icons.TablerTerminal, tc.Accent, false, func() {
-					a.pickDrawerPaneTerminal()
-				})
-				launcherCard("editor", "Compact Editor", "Quick-edit open files beside chat with 1-click Maximize.", icons.TablerCode, tc.Accent, true, func() {
-					if len(a.SideFileTabs) > 0 {
-						a.pickDrawerPaneSingleton(RightTabSideFile, "Editor")
-					} else {
-						a.pickDrawerPaneSingleton(RightTabFiles, "Files")
-					}
-				})
-				launcherCard("subagents", "Delegated", "Inspect and steer spawned child agents & worker tasks.", icons.TablerBot, tc.Warning, true, func() {
-					a.pickDrawerPaneSingleton(RightTabSubagent, "Delegated")
-				})
-				if a.Mode == ModeStudio {
-					launcherCard("artifacts", "Preview & Artifacts", "Browse generated slides, scenes, and media.", icons.TablerFolderOpen, tc.Accent, true, func() {
-						a.pickDrawerPaneSingleton(RightTabArtifacts, "Preview")
-					})
-				} else {
-					launcherCard("browser", "Preview & Browser", "Preview local dev servers and browse web pages.", icons.TablerWorld, tc.Accent, false, func() {
-						a.pickDrawerPaneSingleton(RightTabBrowser, "Preview")
-						a.openBrowserTab("")
-					})
-				}
-			})
+			ui.Box(c).Height(1).FillWidth().Background(tc.Border.Alpha(0.5))
 
-			launcherGroup("MORE TOOLS", func() {
-				launcherCard("files", "Files", "Browse and preview workspace files, images, and PDFs.", icons.TablerFolder, tc.Accent, false, func() {
+			// Collapsible disclosure for secondary tools so the default pane stays minimal.
+			moreLbl := "More tools"
+			moreChev := icons.TablerChevronRight
+			if a.ShowAllDrawerLauncherTools {
+				moreChev = icons.TablerChevronDown
+			}
+			moreToggle := ui.Row(c.Key("rlaunch-more-toggle")).Height(30).Padding(0, 8).Radius(6).Gap(6).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			if moreToggle.Hovered() {
+				moreToggle.Background(tc.Text.Alpha(0.05))
+			}
+			moreToggle.Children(func() {
+				ui.Icon(c, moreChev).Width(12).Height(12).TextColor(tc.TextMuted)
+				ui.Text(c, moreLbl).FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
+			})
+			if moreToggle.Clicked() {
+				a.ShowAllDrawerLauncherTools = !a.ShowAllDrawerLauncherTools
+			}
+
+			if a.ShowAllDrawerLauncherTools {
+				toolRow("files", "Files", "Tree", icons.TablerFolder, func() {
 					a.pickDrawerPaneSingleton(RightTabFiles, "Files")
 				})
-				launcherCard("outline", "Code & Doc Outline", "Jump to functions, types, and Markdown headings.", icons.TablerList, tc.Accent, false, func() {
+				toolRow("outline", "Outline", "Symbols", icons.TablerList, func() {
 					a.pickDrawerPaneSingleton(RightTabOutline, "Outline")
 				})
-				launcherCard("timeline", "Tool Timeline", "Inspect file edits, commands, and errors chronologically.", icons.TablerHistory, tc.Info, false, func() {
+				toolRow("timeline", "Timeline", "Tools", icons.TablerHistory, func() {
 					a.pickDrawerPaneSingleton(RightTabTimeline, "Timeline")
 				})
-				launcherCard("database", "Database", "Inspect SQLite & DuckDB tables and run queries.", icons.TablerDatabase, tc.Info, false, func() {
+				toolRow("database", "Database", "SQLite", icons.TablerDatabase, func() {
 					a.pickDrawerPaneSingleton(RightTabDatabase, "Database")
 				})
-				launcherCard("sidechat", "Side Conversation", "Ask quick questions without interrupting your main task.", icons.TablerMessage, tc.Accent, false, func() {
+				toolRow("sidechat", "Side Chat", "Ask", icons.TablerMessage, func() {
 					a.pickDrawerPaneSideChat()
 				})
-				launcherCard("activity", "Runtime Activity", "Monitor active & recent agents and background shells.", icons.TablerActivity, tc.Accent, false, func() {
+				toolRow("activity", "Activity", "Shells", icons.TablerActivity, func() {
 					a.pickDrawerPaneSingleton(RightTabActivity, "Activity")
 				})
-				launcherCard("project", "Project Brief & Map", "Manage Project Brief, Setup note, and repo layout.", icons.TablerBook, tc.Accent, false, func() {
+				toolRow("project", "Project", "Brief", icons.TablerBook, func() {
 					a.pickDrawerPaneSingleton(RightTabProject, "Project")
 				})
-				launcherCard("notes", "Notes", "Capture and reference inline notes alongside chat.", icons.TablerFileText, tc.Accent, false, func() {
+				toolRow("notes", "Notes", "Scratch", icons.TablerFileText, func() {
 					a.pickDrawerPaneSingleton(RightTabNotes, "Notes")
 				})
-			})
+			}
 		})
 	})
 }
@@ -2294,9 +2373,19 @@ func (a *AppUI) renderSideFilePane(c *ui.Context) {
 		return
 	}
 
-	// File tab strip + direct Maximize/Restore toggle for Compact Editor mode.
+	// File tab strip: in maximized mode show Files sidebar toggle (no duplicate Restore button —
+	// the drawer header already owns Restore/Close).
 	ui.Row(c).Height(34).Padding(0, 6, 0, 8).Gap(4).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+		if a.RightDrawerMaximized {
+			filesTip := "Hide File Tree"
+			if a.HideMaxEditorFiles {
+				filesTip = "Show File Tree"
+			}
+			if ToggleIconButton(c, tc, icons.TablerPanelLeft, 13, !a.HideMaxEditorFiles).Shrink(0).Tooltip(filesTip).Clicked() {
+				a.HideMaxEditorFiles = !a.HideMaxEditorFiles
+			}
+		}
 		ui.ScrollHorizontal(c).Grow(1).Scrollbars(false).Gap(4).AlignItems(ui.Center).Children(func() {
 			for _, p := range a.SideFileTabs {
 				thisPath := p
@@ -2360,14 +2449,18 @@ func (a *AppUI) renderSideFilePane(c *ui.Context) {
 				}
 			}
 		})
-		maxIc := icons.TablerMaximize2
-		maxTip := "Maximize Editor"
-		if a.RightDrawerMaximized {
-			maxIc = icons.TablerMinimize2
-			maxTip = "Restore Compact Editor"
-		}
-		if ToggleIconButton(c, tc, maxIc, 12, a.RightDrawerMaximized).Shrink(0).Tooltip(maxTip).Clicked() {
-			a.RightDrawerMaximized = !a.RightDrawerMaximized
+		if !a.RightDrawerMaximized {
+			if ToggleIconButton(c, tc, icons.TablerMaximize2, 12, false).Shrink(0).Tooltip("Maximize Editor").Clicked() {
+				a.RightDrawerMaximized = true
+			}
+		} else {
+			splitTip := "Split Editor (multi-pane)"
+			if a.MaxEditorSplit {
+				splitTip = "Close Split Editor"
+			}
+			if ToggleIconButton(c, tc, icons.TablerColumns, 13, a.MaxEditorSplit).Shrink(0).Tooltip(splitTip).Clicked() {
+				a.MaxEditorSplit = !a.MaxEditorSplit
+			}
 		}
 	})
 
@@ -2647,52 +2740,55 @@ func (a *AppUI) renderRightEdgeToolStrip(c *ui.Context) {
 			a.RightDrawerTab = RightTabLauncher
 		})
 
-		ui.Box(c).Grow(1)
+		ui.Box(c).Width(18).Height(1).Background(tc.Border.Alpha(0.5))
 
-		// Maximize active right pane
-		if a.ShowRightDrawer {
-			maxBtn := ui.Box(c.Key("rt-strip-max")).Size(30, 30).Radius(7).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-			maxTip := "Maximize Right Pane"
-			maxIc := icons.TablerMaximize2
-			if a.RightDrawerMaximized {
-				maxTip = "Restore Right Pane"
-				maxIc = icons.TablerMinimize2
-				maxBtn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
-			} else if maxBtn.Hovered() {
-				maxBtn.Background(tc.Text.Alpha(0.06))
+		// OS quick actions moved from header to keep header pure (multipane + 3-dots only).
+		railAction := func(key string, ic *ui.SVG, tip string, onClick func()) {
+			btn := ui.Box(c.Key("rt-act-"+key)).Size(30, 30).Radius(7).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+			if btn.Hovered() {
+				btn.Background(tc.Text.Alpha(0.06))
 			}
-			maxBtn.Tooltip(maxTip)
-			maxBtn.Children(func() {
+			btn.Children(func() {
 				fg := tc.IconMuted
-				if a.RightDrawerMaximized || maxBtn.Hovered() {
+				if btn.Hovered() {
 					fg = tc.Text
 				}
-				ui.Icon(c, maxIc).Width(13).Height(13).TextColor(fg)
+				ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
 			})
-			if maxBtn.Clicked() {
-				a.RightDrawerMaximized = !a.RightDrawerMaximized
+			if btn.Clicked() {
+				onClick()
 			}
 		}
-
-		toggleBtn := ui.Box(c.Key("rt-strip-toggle")).Size(30, 30).Radius(7).
-			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Toggle Right Drawer (⌘J)")
-		if a.ShowRightDrawer {
-			toggleBtn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
-		} else if toggleBtn.Hovered() {
-			toggleBtn.Background(tc.Text.Alpha(0.06))
-		}
-		toggleBtn.Children(func() {
-			fg := tc.IconMuted
-			if a.ShowRightDrawer || toggleBtn.Hovered() {
-				fg = tc.Text
-			}
-			ui.Icon(c, icons.TablerPanelRight).Width(14).Height(14).TextColor(fg)
+		railAction("finder", icons.TablerFolder, "Reveal in Finder (⌘⌥R)", func() {
+			a.openInFinder("")
 		})
-		if toggleBtn.Clicked() {
-			a.ShowRightDrawer = !a.ShowRightDrawer
-			if !a.ShowRightDrawer {
-				a.RightDrawerMaximized = false
+		railAction("ext-term", icons.TablerTerminal, "Open External Terminal (⌘⌥T)", func() {
+			a.openExternalTerminal("")
+		})
+		railAction("split", icons.TablerColumns, "Split Pane", func() {
+			a.toggleAgentSplit()
+		})
+
+		ui.Box(c).Grow(1)
+
+		// Show Toggle button on the Right Rail ONLY when the drawer is closed
+		// (when open, the drawer header itself owns Maximize and Close — zero duplicates).
+		if !a.ShowRightDrawer {
+			toggleBtn := ui.Box(c.Key("rt-strip-toggle")).Size(30, 30).Radius(7).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Open Right Drawer (⌘J)")
+			if toggleBtn.Hovered() {
+				toggleBtn.Background(tc.Text.Alpha(0.06))
+			}
+			toggleBtn.Children(func() {
+				fg := tc.IconMuted
+				if toggleBtn.Hovered() {
+					fg = tc.Text
+				}
+				ui.Icon(c, icons.TablerPanelRight).Width(14).Height(14).TextColor(fg)
+			})
+			if toggleBtn.Clicked() {
+				a.ShowRightDrawer = true
 			}
 		}
 

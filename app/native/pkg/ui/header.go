@@ -571,9 +571,7 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 				a.populateTopTabNewMenu(m)
 			})
 			if !splitOpen && !a.EditorPaneOpen && a.ActiveRemoteMainTabID == "" {
-				if ToggleIconButton(c, tc, icons.TablerColumns, 14, false).Shrink(0).Tooltip("Split Pane (move active tab right)").Clicked() {
-					a.toggleAgentSplit()
-				}
+				// Split Pane action moved into the single ⋯ menu for a pure multipane + 3-dots header.
 			}
 		}
 
@@ -600,38 +598,20 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		}
 	}
 
-	// OS-level quick actions (Finder & External Terminal — not in Right Edge Tool Strip)
-	hdrQuickBtn := func(key string, ic *ui.SVG, tip string, onClick func()) {
-		btn := ui.Row(c.Key("hdr-strip-"+key)).Size(30, 30).Radius(8).Shrink(0).
-			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
-		fg := tc.IconMuted
-		if btn.Hovered() {
-			btn.Background(tc.Text.Alpha(0.06))
-			fg = tc.Text
-		}
-		btn.Children(func() {
-			ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
-		})
-		if btn.Clicked() {
-			onClick()
-		}
+	// Pure header: Finder / External Terminal moved to Right Sidebar Rail (and kept inside ⋯ menu).
+	// Only render zoom pill when non-100%, and keep a single subtle ⋯ overflow menu when outside Agent Chat.
+	if a.Mode == ModeAgent && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+		return
 	}
-	hdrQuickBtn("finder", icons.TablerFolder, "Reveal in Finder (⌘⌥R)", func() {
-		a.openInFinder("")
-	})
-	hdrQuickBtn("ext-term", icons.TablerTerminal, "Open External Terminal (⌘⌥T)", func() {
-		a.openExternalTerminal("")
-	})
-
 	remoteLive := a.isRemoteRunning()
 	moreBtn := ui.Box(c.Key("hdr-strip-more")).Size(30, 30).Radius(8).Shrink(0).
-		Cursor(ui.CursorPointer).Tooltip("Extra Tools (SSH, Remote Access, Finder, Snapshots)")
+		Cursor(ui.CursorPointer).Tooltip("More Actions")
 	if moreBtn.Hovered() {
 		moreBtn.Background(tc.Text.Alpha(0.06))
 	}
 	moreBtn.Children(func() {
 		ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Icon(c, icons.TablerLayoutGrid).Width(14).Height(14).TextColor(tc.IconMuted)
+			ui.Icon(c, icons.TablerDots).Width(14).Height(14).TextColor(tc.IconMuted)
 		})
 		if remoteLive {
 			ui.Box(c).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).Background(tc.Success)

@@ -347,15 +347,15 @@ func (a *AppUI) shouldAutoCollapseWorker(id string, isRunning, needsApproval boo
 	return false
 }
 
-// prepareBotOrchestratorBSP synchronizes the BSP worker tree for the active
-// Dedicated Bot session (both hybrid swarm workers and native task subagents).
-// Returns non-nil when at least one worker pane should be shown alongside the Bot's chat.
+// prepareBotOrchestratorBSP synchronizes the BSP worker tree for ANY active
+// session or Dedicated Bot (both hybrid swarm workers and native task subagents).
+// Returns non-nil when at least one worker pane should be shown alongside the chat.
 func (a *AppUI) prepareBotOrchestratorBSP(c *ui.Context) *orchBSPData {
 	if a.Agent == nil {
 		return nil
 	}
 	active := a.Agent.ActiveSession()
-	if active == nil || active.BotID == "" {
+	if active == nil {
 		if a.OrchestratorBSP != nil {
 			a.OrchestratorBSP.Root = nil
 		}

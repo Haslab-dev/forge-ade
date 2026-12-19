@@ -253,7 +253,11 @@ func (a *AppUI) renderExplorerTree(c *ui.Context, tc theme.ThemeColors) {
 					}
 					if !hoverFileAction && row.Clicked() {
 						a.SelectedExplorerNode = node
-						a.openExplorerNode(node)
+						if a.Mode == ModeAgent {
+							a.openSidePreviewFile(c, node.RelativePath)
+						} else {
+							a.openExplorerNode(node)
+						}
 					}
 					a.attachExplorerMenu(c, row, node, tc)
 				}
@@ -381,11 +385,19 @@ func (a *AppUI) openExplorerFileInEditor(fullPath, relPath string) {
 func (a *AppUI) attachExplorerMenu(c *ui.Context, row ui.Element, node *FileTreeNode, tc theme.ThemeColors) {
 	row.ContextMenu(func(m *ui.Menu) {
 		if !node.IsDir {
-			if m.Item("Open in Editor").Chosen() {
+			if m.Item("Open in Sidebar Editor").Chosen() {
+				a.openSidePreviewFile(c, node.RelativePath)
+			}
+			if m.Item("Open in Main Pane").Chosen() {
 				a.openExplorerNode(node)
 			}
-			if m.Item("Open in Side Preview").Chosen() {
-				a.openSidePreviewFile(c, node.RelativePath)
+			if m.Item("Open in Full Editor").Chosen() {
+				a.openExplorerNode(node)
+				a.RightDrawerMaximized = false
+				a.ShowRightDrawer = false
+				a.ShowLeftSidebar = true
+				a.EditorActivity = ActivityExplorer
+				a.setMode(ModeEditor)
 			}
 			m.Separator()
 		}
