@@ -170,18 +170,18 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 				rightPad = 135
 			}
 
-			// 1. Header Bar: Back Button, Breadcrumb, Close Button (flush on Chrome frame)
-			ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, rightPad, 0, leftPad).Gap(12).AlignItems(ui.Center).
-				Background(tc.Chrome).DragWindow().Children(func() {
+			// 1. Header Bar: Back Pill, Breadcrumb, Advanced Pill, Circular Close (seamless style)
+			ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, rightPad, 0, leftPad).Gap(10).AlignItems(ui.Center).
+				Background(tc.Canvas).DragWindow().Children(func() {
 
-				backBtn := ui.Row(c.Key("settings-back-btn")).Height(28).Radius(7).Padding(0, 10).Gap(6).AlignItems(ui.Center).
-					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Cursor(ui.CursorPointer)
+				backBtn := ui.Row(c.Key("settings-back-btn")).Height(28).Radius(999).Padding(0, 11).Gap(6).AlignItems(ui.Center).
+					Shrink(0).Background(tc.ToolbarControl).Cursor(ui.CursorPointer)
 				if backBtn.Hovered() {
-					backBtn.Background(tc.Text.Alpha(0.06))
+					backBtn.Background(tc.ToolbarControlHover)
 				}
 				backBtn.Children(func() {
-					ui.Icon(c, icons.TablerArrowLeft).Width(13).Height(13).TextColor(tc.IconMuted)
-					ui.Text(c, "Back to workspace").FontSize(12).FontWeight(500).TextColor(tc.Text)
+					ui.Icon(c, icons.TablerArrowLeft).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
+					ui.Text(c, "Back").FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
 				})
 				if backBtn.Clicked() {
 					a.closeSettings()
@@ -211,23 +211,23 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 
 				ui.Box(c).Grow(1)
 
-				// Global "Show advanced" toggle in Settings toolbar
-				advBtn := ui.Row(c.Key("settings-adv-toggle")).Height(26).Radius(7).Padding(0, 9).Gap(5).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
+				// Global "Show advanced" toggle in Settings toolbar (pill style)
+				advBtn := ui.Row(c.Key("settings-adv-toggle")).Height(28).Radius(999).Padding(0, 11).Gap(6).
+					Shrink(0).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				if a.SettingsShowAdvanced {
-					advBtn.Background(tc.Accent.Alpha(0.14)).BorderColor(tc.Accent.Alpha(0.4))
+					advBtn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
 				} else {
-					advBtn.Background(tc.Surface).BorderColor(tc.Border.Alpha(0.7))
+					advBtn.Background(tc.ToolbarControl)
 				}
 				if advBtn.Hovered() && !a.SettingsShowAdvanced {
-					advBtn.Background(tc.SurfaceRaised)
+					advBtn.Background(tc.ToolbarControlHover)
 				}
 				advBtn.Tooltip("Toggle advanced settings rows across Preferences")
 				advBtn.Children(func() {
 					dotCol := tc.TextMuted
 					txtCol := tc.TextMuted
 					if a.SettingsShowAdvanced {
-						dotCol = tc.Accent
+						dotCol = tc.Text
 						txtCol = tc.Text
 					}
 					ui.Box(c).Size(6, 6).Radius(3).Background(dotCol)
@@ -237,9 +237,10 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 					a.SettingsShowAdvanced = !a.SettingsShowAdvanced
 				}
 
-				closeBtn := ui.Row(c.Key("settings-close-btn")).Size(28, 28).Radius(7).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+				closeBtn := ui.Row(c.Key("settings-close-btn")).Size(28, 28).Radius(999).Shrink(0).
+					Background(tc.ToolbarControl).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				if closeBtn.Hovered() {
-					closeBtn.Background(tc.Text.Alpha(0.06))
+					closeBtn.Background(tc.ToolbarControlHover)
 				}
 				closeBtn.Tooltip("Close Settings (Esc)")
 				closeBtn.Children(func() {

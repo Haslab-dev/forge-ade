@@ -73,9 +73,9 @@ func SidebarActionButton(c *ui.Context, tc theme.ThemeColors, icon *ui.SVG, labe
 		}
 	})
 	if active {
-		row.Background(tc.Text.Alpha(0.08))
+		row.Background(tc.SidebarRowActive)
 	} else if row.Hovered() {
-		row.Background(tc.Text.Alpha(0.05))
+		row.Background(tc.SidebarRowHover)
 	}
 	return row
 }
@@ -100,8 +100,9 @@ func SectionLabel(c *ui.Context, tc theme.ThemeColors, label string) {
 	ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tc.SidebarMutedForeground).LetterSpacing(0.5)
 }
 
-// StatusDot is the task-row status dot: a small filled circle with the
-// session state's color (running primary, completed subtle, idle muted).
+// StatusDot is the task-row status dot: a crisp 6px filled circle following
+// semantic status tokens (waiting amber, working/running accent, done
+// emerald, failed crimson, idle muted).
 func StatusDot(c *ui.Context, tc theme.ThemeColors, status string) {
 	color := tc.SidebarMutedForeground
 	switch status {
@@ -116,7 +117,7 @@ func StatusDot(c *ui.Context, tc theme.ThemeColors, status string) {
 	case "idle":
 		color = tc.SidebarMutedForeground
 	}
-	ui.Box(c).Size(7, 7).Radius(4).Background(color)
+	ui.Box(c).Size(6, 6).Radius(3).Background(color)
 }
 
 // DiffStatText renders the "+N −N" mono diff summary of a task row or file
@@ -146,13 +147,14 @@ func Chip(c *ui.Context, tc theme.ThemeColors, label string) ui.Element {
 	return row
 }
 
-// ContrastCTA renders ForgeADE's primary action recipe: bg-foreground
-// text-background ("Accept All", DatabaseViewer CTAs).
+// ContrastCTA renders a monochrome primary action button:
+// tc.Accent fill with tc.AccentForeground text (#ebebeb/#171717 dark,
+// #111113/#ffffff light).
 func ContrastCTA(c *ui.Context, tc theme.ThemeColors, label string) ui.Element {
-	btn := ui.Row(c).Radius(6).Padding(4, 10).AlignItems(ui.Center).Justify(ui.Center).
-		Background(tc.Text)
+	btn := ui.Row(c).Radius(7).Padding(5, 11).AlignItems(ui.Center).Justify(ui.Center).
+		Background(tc.Accent).Cursor(ui.CursorPointer)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tc.Canvas)
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tc.AccentForeground)
 	})
 	if btn.Hovered() {
 		btn.Opacity(0.9)

@@ -283,14 +283,14 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 	}
 
 	ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Scrollbars(false).Children(func() {
-		ui.Row(c).Height(WorkspaceTopBarHeight).AlignItems(ui.Center).Children(func() {
-			if len(a.AgentOpenTabs) == 0 && (a.Editor == nil || len(a.Editor.OpenTabPaths) == 0) {
-				// Clean "New task" placeholder tab when no session is open yet.
-				ui.Row(c.Key("hdr-tab-empty")).Height(WorkspaceTopBarHeight).Padding(0, 12).Gap(7).
+		ui.Row(c).Height(WorkspaceTopBarHeight).Gap(5).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+			if len(a.AgentOpenTabs) == 0 {
+				// Clean floating "New task" pill when no session is open yet.
+				ui.Row(c.Key("hdr-tab-empty")).Height(28).Radius(999).Padding(0, 12).Gap(7).
 					AlignItems(ui.Center).Shrink(0).
-					Background(tc.Canvas).
-					BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(tc.IconMuted.Alpha(0.5)).Shrink(0)
+					Background(tc.SurfaceRaised).
+					BorderWidth(1).BorderColor(tc.Input).Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(tc.IconMuted.Alpha(0.55)).Shrink(0)
 					ui.Text(c, "New task").FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
 				})
 			} else {
@@ -340,13 +340,12 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					}
 
 					closeClicked := false
-					tab := ui.Row(c.Key("hdr-tab-"+id)).Height(WorkspaceTopBarHeight).MaxWidth(tabMaxW).Padding(0, 8, 0, 10).Gap(6).
-						AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(tabTitle).
-						BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder)
+					tab := ui.Row(c.Key("hdr-tab-"+id)).Height(28).MaxWidth(tabMaxW).Radius(999).Padding(0, 8, 0, 10).Gap(6).
+						AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(tabTitle)
 					if isActive {
-						tab.Background(tc.Canvas)
+						tab.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
 					} else if tab.Hovered() {
-						tab.Background(tc.ToolbarControlHover.Alpha(0.6))
+						tab.Background(tc.Text.Alpha(0.06))
 					}
 
 					tab.Children(func() {
@@ -444,8 +443,9 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 				}
 			}
 
-			// Mix-pane Editor file tabs in the exact same top tab strip.
-			if a.Editor != nil {
+			// Editor file tabs belong strictly to Editor Mode (ModeEditor), never
+			// in the Agent Mode session tab strip.
+			if false && a.Editor != nil {
 				edTabs := a.Editor.OpenTabs()
 				for edIdx, edPath := range edTabs {
 					ei := edIdx
@@ -470,13 +470,12 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 					isEdActive := a.EditorPaneOpen && a.ActiveRemoteMainTabID == "" && path == a.Editor.ActivePath
 
 					edCloseClicked := false
-					edTab := ui.Row(c.Key("hdr-edtab-"+path)).Height(WorkspaceTopBarHeight).MaxWidth(160).Padding(0, 8, 0, 10).Gap(6).
-						AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(relPath).
-						BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder)
+					edTab := ui.Row(c.Key("hdr-edtab-"+path)).Height(28).MaxWidth(160).Radius(999).Padding(0, 8, 0, 10).Gap(6).
+						AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(relPath)
 					if isEdActive {
-						edTab.Background(tc.Canvas)
+						edTab.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
 					} else if edTab.Hovered() {
-						edTab.Background(tc.ToolbarControlHover.Alpha(0.6))
+						edTab.Background(tc.Text.Alpha(0.06))
 					}
 					edTab.Children(func() {
 						if isTerm {

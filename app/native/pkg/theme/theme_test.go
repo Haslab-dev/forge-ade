@@ -140,3 +140,36 @@ func TestGlassAndBackgroundTheme(t *testing.T) {
 		SwatchColor(p.SwatchHex)
 	}
 }
+
+func TestObsidianGraphiteTokens(t *testing.T) {
+	dark := BasePaletteColors(ThemePaletteObsidian, true)
+	if dark.Sidebar != SwatchColor("#0e0e0e") {
+		t.Fatalf("expected dark sidebar #0e0e0e, got %+v", dark.Sidebar)
+	}
+	if dark.Canvas != SwatchColor("#121212") {
+		t.Fatalf("expected dark canvas #121212, got %+v", dark.Canvas)
+	}
+	if dark.SurfaceRaised != SwatchColor("#1f1f1f") {
+		t.Fatalf("expected dark surfaceRaised #1f1f1f, got %+v", dark.SurfaceRaised)
+	}
+	if dark.Accent != SwatchColor("#ebebeb") {
+		t.Fatalf("expected dark monochrome accent #ebebeb, got %+v", dark.Accent)
+	}
+	if dark.AccentForeground != SwatchColor("#171717") {
+		t.Fatalf("expected dark accent foreground #171717, got %+v", dark.AccentForeground)
+	}
+
+	light := BasePaletteColors(ThemePaletteObsidian, false)
+	if light.Chrome != SwatchColor("#f4f4f5") {
+		t.Fatalf("expected light chrome #f4f4f5, got %+v", light.Chrome)
+	}
+	if light.Canvas != SwatchColor("#ffffff") {
+		t.Fatalf("expected light canvas #ffffff, got %+v", light.Canvas)
+	}
+	if light.Accent != SwatchColor("#111113") {
+		t.Fatalf("expected light monochrome accent #111113, got %+v", light.Accent)
+	}
+	if light.AccentForeground != SwatchColor("#ffffff") {
+		t.Fatalf("expected light accent foreground #ffffff, got %+v", light.AccentForeground)
+	}
+}

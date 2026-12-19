@@ -200,9 +200,9 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 		leftPad = 88
 	}
 
-	// Keep leftPad tight in ModeAgent when the flush tab starts at the left edge.
+	// Keep balanced breathing room so floating pill tabs never touch the sidebar edge.
 	if a.Mode == ModeAgent && a.ShowLeftSidebar && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
-		leftPad = 0
+		leftPad = 10
 	}
 
 	rightPad := float32(10)
@@ -215,9 +215,14 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 		}
 	}
 
+	hdrBg := tc.Chrome
+	if a.Mode == ModeAgent && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+		// Seamless canvas: floating pill controls sit directly on the page.
+		hdrBg = tc.Canvas
+	}
 	hdrRow := ui.Row(c).Height(WorkspaceTopBarHeight).Gap(6).Padding(0, rightPad, 0, leftPad).
 		AlignItems(ui.Center).
-		Background(tc.Chrome)
+		Background(hdrBg)
 	if a.Mode != ModeAgent && a.Mode != ModeStudio {
 		hdrRow.BorderWidth(0, 0, 1, 0).BorderColor(tc.ToolbarBorder)
 	}
@@ -520,7 +525,15 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 					break
 				}
 			}
-			moreBtn := IconButton(c, tc, icons.TablerDots, 14).Shrink(0).Tooltip("Pane & Tab Actions")
+			moreBtn := ui.Row(c.Key("hdr-pane-more")).Size(28, 28).Radius(999).AlignItems(ui.Center).Justify(ui.Center).
+				Shrink(0).Cursor(ui.CursorPointer).Tooltip("Pane & Tab Actions").
+				Background(tc.ToolbarControl)
+			moreBtn.Children(func() {
+				ui.Icon(c, icons.TablerDots).Width(14).Height(14).TextColor(tc.IconMuted)
+			})
+			if moreBtn.Hovered() {
+				moreBtn.Background(tc.ToolbarControlHover)
+			}
 			moreBtn.Menu(func(m *ui.Menu) {
 				if activeID != "" {
 					if m.Item("Hand off session…").Chosen() {

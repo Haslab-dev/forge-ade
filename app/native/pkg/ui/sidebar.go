@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
-	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
 	"github.com/hasdev/forge-ade/core/agentsession"
@@ -26,10 +25,13 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 	t := c.Theme()
 	tc := a.ThemeMgr.Colors()
 	bar := c.TitleBar()
-	topPadLeft := float32(14)
-	if bar.Left > 0 {
+	topPadLeft := float32(12)
+	if bar.Left > 0 && a.Mode != ModeAgent && a.Mode != ModeStudio {
 		topPadLeft = max(bar.Left+10, 78)
-	} else if runtime.GOOS == "darwin" {
+	} else if bar.Left > 0 {
+		// Left 46px navigation icon rail already sits under the traffic lights.
+		topPadLeft = max(bar.Left-NavRailWidth+10, 12)
+	} else if runtime.GOOS == "darwin" && a.Mode != ModeAgent && a.Mode != ModeStudio {
 		topPadLeft = 78
 	}
 
@@ -39,26 +41,56 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 	}
 	outer.Children(func() {
 		ui.Column(c).Fill().Background(tc.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
-			// Top window controls strip (Orca style: traffic lights -> ForgeADE wordmark -> sidebar toggle).
-			ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 10, 0, topPadLeft).Gap(8).AlignItems(ui.Center).
+			// Top window controls strip: traffic lights -> spacer -> attention bell -> sidebar toggle.
+			ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 10, 0, topPadLeft).Gap(4).AlignItems(ui.Center).
 				DragWindow().Children(func() {
-				ui.Text(c, "ForgeADE").FontSize(12.5).FontWeight(600).TextColor(tc.SidebarForeground).SingleLine()
+				ui.Box(c).Grow(1)
+				attnCnt, attnSess := a.attentionSummary()
+				bellBtn := ui.Box(c.Key("sb-hdr-bell")).Size(28, 28).Radius(7).
+					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+					Tooltip("Needs attention")
+				if bellBtn.Hovered() {
+					bellBtn.Background(tc.SidebarRowHover)
+				}
+				bellBtn.Children(func() {
+					bellColor := tc.SidebarMutedForeground
+					if attnCnt > 0 {
+						bellColor = tc.Text
+					}
+					ui.Icon(c, icons.TablerBell).Width(15).Height(15).TextColor(bellColor)
+					if attnCnt > 0 {
+						lbl := fmt.Sprintf("%d", attnCnt)
+						if attnCnt > 9 {
+							lbl = "9+"
+						}
+						ui.Row(c).Absolute().Top(2).Right(2).Height(13).MinWidth(13).Padding(0, 3).Radius(999).
+							Background(tc.Warning).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							ui.Text(c, lbl).FontSize(8.5).FontWeight(700).TextColor(tc.Canvas)
+						})
+					}
+				})
+				if bellBtn.Clicked() {
+					if attnSess != nil {
+						a.selectAgentSession(attnSess)
+					} else if a.Agent != nil {
+						a.Agent.ActiveFilterTab = "attention"
+					}
+				}
 				if IconButton(c, tc, icons.TablerPanelLeft, 15).Tooltip("Hide Sidebar").Clicked() {
 					a.ShowLeftSidebar = false
 				}
-				ui.Box(c).Grow(1)
 			})
 
 			// Left Sidebar is dedicated to Sessions, Tasks & Workspaces;
 			// File Explorer lives in the Right Sidebar.
 			if true {
-				// Orca-inspired compact Quick Nav Cluster: Search + Tasks (Board) + Automations + New Task
-				ui.Column(c).Padding(8, 10, 6, 10).Gap(3).BorderWidth(0, 0, 1, 0).BorderColor(tc.SidebarBorder).Children(func() {
+				// Borderless Quick Search bar (Tasks & Automations live in the left icon rail).
+				ui.Column(c).Padding(4, 10, 8, 10).Gap(4).Children(func() {
 					// Inline Search bar (click to activate text input)
 					if a.SidebarSearchOpen {
-						ui.Row(c.Key("sb-search-open")).Height(28).Radius(7).Padding(0, 8).Gap(6).
-							AlignItems(ui.Center).Background(tc.SidebarControlSurface).
-							BorderWidth(1).BorderColor(tc.Focus.Alpha(0.6)).Children(func() {
+						ui.Row(c.Key("sb-search-open")).Height(30).Radius(9).Padding(0, 10).Gap(7).
+							AlignItems(ui.Center).Background(tc.SidebarRowHover).
+							BorderWidth(1).BorderColor(tc.Focus.Alpha(0.5)).Children(func() {
 							ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.SidebarMutedForeground)
 							in := ui.TextInput(c, &a.Agent.SearchQuery).Placeholder("Search sessions...").Grow(1).AutoFocus()
 							if in.Submitted() {
@@ -78,17 +110,18 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 							}
 						})
 					} else {
-						searchRow := ui.Row(c.Key("sb-search-trigger")).Height(28).Radius(7).Padding(0, 9).Gap(7).
+						searchRow := ui.Row(c.Key("sb-search-trigger")).Height(32).Radius(16).Padding(0, 12).Gap(8).
 							AlignItems(ui.Center).Cursor(ui.CursorPointer).
-							Background(tc.SidebarControlSurface)
+							Background(tc.SidebarControlSurface).
+							BorderWidth(1).BorderColor(tc.SidebarBorder)
 						searchRow.Children(func() {
 							ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.SidebarMutedForeground)
-							ui.Text(c, "Search").FontSize(12).TextColor(tc.SidebarMutedForeground).Grow(1)
-							quickPill := ui.Row(c.Key("sb-search-qf")).Height(18).Padding(0, 5).Radius(4).
-								Background(tc.Text.Alpha(0.06)).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+							ui.Text(c, "Search").FontSize(12.5).TextColor(tc.SidebarMutedForeground).Grow(1)
+							quickPill := ui.Row(c.Key("sb-search-qf")).Height(18).Padding(0, 5).Radius(5).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer).
 								Tooltip("Quick Session Finder (⌘E)")
 							quickPill.Children(func() {
-								ui.Text(c, "⌘E").FontSize(9.5).FontWeight(600).TextColor(tc.SidebarMutedForeground)
+								ui.Text(c, "⌘E").FontSize(10.5).FontWeight(500).TextColor(tc.SidebarMutedForeground)
 							})
 							if quickPill.Clicked() {
 								a.OpenSessionFinderModal("")
@@ -101,63 +134,12 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 							a.SidebarSearchOpen = true
 						}
 					}
-
-					navRow := func(key string, icon *ui.SVG, label string, badge string, active bool, onClick func()) {
-						r := ui.Row(c.Key("sb-nav-"+key)).Height(27).Radius(6).Padding(0, 8).Gap(8).
-							AlignItems(ui.Center).Cursor(ui.CursorPointer)
-						if active {
-							r.Background(tc.SidebarRowActive)
-						} else if r.Hovered() {
-							r.Background(tc.SidebarRowHover)
-						}
-						r.Children(func() {
-							ic := ui.Icon(c, icon).Width(14).Height(14)
-							if active {
-								ic.TextColor(tc.Accent)
-							} else {
-								ic.TextColor(tc.SidebarMutedForeground)
-							}
-							txt := ui.Text(c, label).FontSize(12.5).Grow(1).SingleLine()
-							if active {
-								txt.FontWeight(600).TextColor(tc.Text)
-							} else {
-								txt.FontWeight(500).TextColor(tc.SidebarForeground)
-							}
-							if badge != "" {
-								ui.Row(c).Height(16).Radius(4).Padding(0, 5).AlignItems(ui.Center).
-									Background(tc.ToolbarControl).Children(func() {
-									ui.Text(c, badge).FontSize(10).FontWeight(500).TextColor(tc.SidebarMutedForeground)
-								})
-							}
-						})
-						if r.Clicked() {
-							onClick()
-						}
-					}
-
-					boardBadge := ""
-					if n := a.boardTaskCount(); n > 0 {
-						boardBadge = fmt.Sprintf("%d", n)
-					}
-					navRow("tasks", icons.TablerLayoutKanban, "Tasks", boardBadge, a.Mode == ModeAgent && a.AgentViewMode == AgentViewBoard, func() {
-						a.IsGitClientOpen = false
-						a.ActiveTaskKind = "agent"
-						a.openBoardSurface()
-					})
-					autoBadge := ""
-					if n := a.automationAttentionCount(); n > 0 {
-						autoBadge = fmt.Sprintf("%d", n)
-					}
-					navRow("automations", icons.TablerClock, "Automations", autoBadge, a.Mode == ModeAgent && a.AgentViewMode == AgentViewAutomations, func() {
-						a.ActiveTaskKind = "agent"
-						a.openAutomationsSurface()
-					})
 				})
 
-				// Collapsible Local Bots section (Orca Bots style)
+				// Collapsible Local Bots section (borderless spacing)
 				if a.Bots != nil {
 					bots := a.Bots.List()
-					ui.Column(c).Padding(6, 10, 4, 10).Gap(3).BorderWidth(0, 0, 1, 0).BorderColor(tc.SidebarBorder).Children(func() {
+					ui.Column(c).Padding(8, 10, 6, 10).Gap(3).Children(func() {
 						ui.Row(c).Height(22).Gap(4).AlignItems(ui.Center).Children(func() {
 							hdrToggle := ui.Row(c.Key("sb-bots-toggle")).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 							hdrToggle.Children(func() {
@@ -203,7 +185,7 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 									bot := b
 									botActive := a.Agent != nil && a.Agent.ActiveSession() != nil && a.Agent.ActiveSession().BotID == bot.ID
 									workingCnt, needsCnt := a.botLiveCounts(bot)
-									bRow := ui.Row(c.Key("sb-bot-"+bot.ID)).Height(42).Radius(8).Padding(0, 8).Gap(9).
+									bRow := ui.Row(c.Key("sb-bot-"+bot.ID)).Height(28).Radius(7).Padding(0, 8).Gap(8).
 										AlignItems(ui.Center).Cursor(ui.CursorPointer)
 									if botActive {
 										bRow.Background(tc.SidebarRowActive)
@@ -214,32 +196,17 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 										bRow.Opacity(0.55)
 									}
 									bRow.Children(func() {
-										a.renderBotAvatar(c, tc, bot, 30, 9)
-										ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-											ui.Text(c, bot.Name).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
-											sub := bot.Role
-											subColor := tc.SidebarMutedForeground
-											if needsCnt > 0 {
-												sub = fmt.Sprintf("%d needs you", needsCnt)
-												subColor = tc.Warning
-											} else if workingCnt > 0 {
-												if workingCnt == 1 {
-													sub = "Running…"
-												} else {
-													sub = fmt.Sprintf("%d running…", workingCnt)
-												}
-												subColor = tc.Accent
-											} else if bot.Paused {
-												sub = "Paused"
-											}
-											if sub != "" {
-												ui.Text(c, sub).FontSize(10.5).TextColor(subColor).SingleLine()
-											}
-										})
+										a.renderBotAvatar(c, tc, bot, 20, 6)
+										txt := ui.Text(c, bot.Name).FontSize(12.5).Grow(1).MinWidth(0).SingleLine()
+										if botActive {
+											txt.FontWeight(600).TextColor(tc.Text)
+										} else {
+											txt.FontWeight(500).TextColor(tc.SidebarForeground)
+										}
 										if needsCnt > 0 {
-											ui.Box(c).Size(7, 7).Radius(4).Background(tc.Warning).Shrink(0)
+											ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning).Shrink(0)
 										} else if workingCnt > 0 {
-											ui.Spinner(c).Size(12, 12).Label("")
+											ui.Spinner(c).Size(11, 11).Label("")
 										}
 										if bRow.Hovered() || botActive {
 											editIconBtn := ui.Row(c.Key("sb-bot-edit-"+bot.ID)).Size(20, 20).Radius(5).
@@ -352,28 +319,28 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 				isFiltered := curTab != "active" || (a.ProjectFilter != "" && a.ProjectFilter != "all") || a.SidebarListView == "timeline"
 
 				ui.Row(c).Padding(8, 10, 4, 12).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Projects").FontSize(11.5).FontWeight(600).TextColor(tc.SidebarMutedForeground).SingleLine()
+					zSectionEyebrow(c, tc, "PROJECTS")
 
 					// Show active filter badge only when non-default filter is active (click to reset)
 					if curTab != "active" {
 						tag := strings.ToUpper(curTab[:1]) + curTab[1:]
-						chip := ui.Row(c.Key("sb-active-tab-chip")).Height(17).Radius(4).Padding(0, 5).Gap(3).
-							AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Accent.Alpha(0.14))
+						chip := ui.Row(c.Key("sb-active-tab-chip")).Height(18).Radius(999).Padding(0, 7).Gap(4).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.SidebarRowActive)
 						chip.Tooltip("Click to return to Active sessions")
 						chip.Children(func() {
-							ui.Text(c, tag).FontSize(9.5).FontWeight(600).TextColor(tc.Accent)
-							ui.Icon(c, icons.TablerX).Width(9).Height(9).TextColor(tc.Accent)
+							ui.Text(c, tag).FontSize(10).FontWeight(600).TextColor(tc.SidebarForeground)
+							ui.Icon(c, icons.TablerX).Width(9).Height(9).TextColor(tc.SidebarMutedForeground)
 						})
 						if chip.Clicked() {
 							a.Agent.ActiveFilterTab = "active"
 						}
 					} else if a.ProjectFilter != "" && a.ProjectFilter != "all" {
-						chip := ui.Row(c.Key("sb-active-proj-chip")).Height(17).Radius(4).Padding(0, 5).Gap(3).
-							AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Accent.Alpha(0.14))
+						chip := ui.Row(c.Key("sb-active-proj-chip")).Height(18).Radius(999).Padding(0, 7).Gap(4).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.SidebarRowActive)
 						chip.Tooltip("Click to show all projects")
 						chip.Children(func() {
-							ui.Text(c, a.ProjectFilter).FontSize(9.5).FontWeight(600).TextColor(tc.Accent).MaxWidth(76).SingleLine()
-							ui.Icon(c, icons.TablerX).Width(9).Height(9).TextColor(tc.Accent)
+							ui.Text(c, a.ProjectFilter).FontSize(10).FontWeight(600).TextColor(tc.SidebarForeground).MaxWidth(76).SingleLine()
+							ui.Icon(c, icons.TablerX).Width(9).Height(9).TextColor(tc.SidebarMutedForeground)
 						})
 						if chip.Clicked() {
 							a.ProjectFilter = "all"
@@ -388,13 +355,13 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 						btn.Children(func() {
 							ic := ui.Icon(c, icon).Width(13).Height(13)
 							if active {
-								ic.TextColor(tc.Accent)
+								ic.TextColor(tc.SidebarForeground)
 							} else {
 								ic.TextColor(tc.SidebarMutedForeground)
 							}
 						})
 						if active {
-							btn.Background(tc.Accent.Alpha(0.14))
+							btn.Background(tc.SidebarRowActive)
 						} else if btn.Hovered() {
 							btn.Background(tc.Text.Alpha(0.06))
 						}
@@ -410,13 +377,13 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 					filterBtn.Children(func() {
 						ic := ui.Icon(c, icons.TablerFilter).Width(13).Height(13)
 						if isFiltered {
-							ic.TextColor(tc.Accent)
+							ic.TextColor(tc.SidebarForeground)
 						} else {
 							ic.TextColor(tc.SidebarMutedForeground)
 						}
 					})
 					if isFiltered {
-						filterBtn.Background(tc.Accent.Alpha(0.14))
+						filterBtn.Background(tc.SidebarRowActive)
 					} else if filterBtn.Hovered() {
 						filterBtn.Background(tc.Text.Alpha(0.06))
 					}
@@ -1170,38 +1137,39 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 				})
 			}
 
-			// Minimal Sidebar Utility Row (non-redundant controls only: Settings, Plugins, Rules, Theme)
-			// Automations lives in top Quick Nav; Usage & Quota lives in the full-width bottom bar.
-			dockBtn := func(key, tip string, icon *ui.SVG, active bool, onPick func()) {
-				btn := ui.Row(c.Key("dock-"+key)).Size(24, 24).Radius(5).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-				btn.Tooltip(tip)
+			// Sidebar Footer: [ + Add project ]  [☀/🌙]
+			footIcon := func(key, tip string, icon *ui.SVG, onPick func()) {
+				btn := ui.Row(c.Key("sb-foot-"+key)).Size(30, 30).Radius(8).
+					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+					Background(tc.SidebarControlSurface).Tooltip(tip)
 				btn.Children(func() {
-					ic := ui.Icon(c, icon).Width(14).Height(14)
-					if active {
-						ic.TextColor(tc.Accent)
-					} else {
-						ic.TextColor(tc.IconMuted)
-					}
+					ui.Icon(c, icon).Width(14).Height(14).TextColor(tc.SidebarMutedForeground)
 				})
-				if active {
-					btn.Background(tc.Text.Alpha(0.1))
-				} else if btn.Hovered() {
-					btn.Background(tc.Text.Alpha(0.06))
+				if btn.Hovered() {
+					btn.Background(tc.SidebarRowHover)
 				}
 				if btn.Clicked() {
 					onPick()
 				}
 			}
-			ui.Row(c).Height(32).Padding(0, 10).Gap(4).AlignItems(ui.Center).
-				BorderWidth(1, 0, 0, 0).BorderColor(tc.SidebarBorder.Alpha(0.6)).
+			ui.Row(c.Key("sb-footer")).Padding(6, 10, 10, 10).Gap(6).AlignItems(ui.Center).
 				Children(func() {
-					dockBtn("plugins", "Plugin Marketplace", icons.TablerPuzzle, false, func() { a.openSettings(settings.SettingsTabPlugins) })
-					dockBtn("rules", "Rules & Instructions", icons.TablerBook, false, func() { a.OpenRulesModal() })
-					ui.Box(c).Grow(1)
+					addProj := ui.Row(c.Key("sb-foot-add-proj")).Grow(1).Height(30).Radius(8).Padding(0, 10).Gap(6).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.SidebarControlSurface)
+					if addProj.Hovered() {
+						addProj.Background(tc.SidebarRowHover)
+					}
+					addProj.Children(func() {
+						ui.Icon(c, icons.TablerPlus).Width(13).Height(13).TextColor(tc.SidebarMutedForeground)
+						ui.Text(c, "Add project").FontSize(12).FontWeight(500).TextColor(tc.SidebarForeground).SingleLine()
+					})
+					if addProj.Clicked() {
+						a.OpenProjectSwitcherModal()
+					}
 					if a.ThemeMgr.Appearance == "dark" {
-						dockBtn("theme", "Switch to Light Mode (⌘/)", icons.TablerMoon, false, a.toggleAppearance)
+						footIcon("theme", "Switch to Light Mode", icons.TablerSun, a.toggleAppearance)
 					} else {
-						dockBtn("theme", "Switch to Dark Mode (⌘/)", icons.TablerSun, false, a.toggleAppearance)
+						footIcon("theme", "Switch to Dark Mode", icons.TablerMoon, a.toggleAppearance)
 					}
 				})
 			_ = t

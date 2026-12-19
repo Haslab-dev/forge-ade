@@ -31,11 +31,13 @@ const (
 
 // ForgeADE Spacing & Radius Tokens
 const (
-	RadiusSm  = float32(6)  // calc(var(--radius) - 4px)
-	RadiusMd  = float32(8)  // calc(var(--radius) - 2px)
-	RadiusLg  = float32(10) // var(--radius)
-	RadiusXl  = float32(14) // calc(var(--radius) + 4px)
-	Radius2xl = float32(18) // calc(var(--radius) + 8px)
+	RadiusSm      = float32(6)  // calc(var(--radius) - 4px)
+	RadiusMd      = float32(8)  // calc(var(--radius) - 2px)
+	RadiusLg      = float32(10) // var(--radius)
+	RadiusPopover = float32(12) // floating popover/menu radius
+	RadiusXl      = float32(14) // calc(var(--radius) + 4px)
+	RadiusDialog  = float32(16) // dialog/sheet radius
+	Radius2xl     = float32(18) // calc(var(--radius) + 8px)
 )
 
 // Right Side Drawer Tabs (matching ForgeADE AgentRightSidebar)
@@ -326,8 +328,8 @@ func (tm *ThemeManager) Colors() ThemeColors {
 // AvailablePalettes returns all built-in ForgeADE color palettes.
 func (tm *ThemeManager) AvailablePalettes() []PaletteDefinition {
 	swatches := map[string]string{
-		ThemePaletteObsidian: "#27272a",
-		ThemePaletteDefault:  "#6366f1",
+		ThemePaletteObsidian: "#121212",
+		ThemePaletteDefault:  "#121212",
 		ThemePaletteBlossom:  "#f43f5e",
 		ThemePaletteGrove:    "#10b981",
 		ThemePaletteOcean:    "#0ea5e9",
@@ -338,8 +340,8 @@ func (tm *ThemeManager) AvailablePalettes() []PaletteDefinition {
 	metas := []struct {
 		id, name, desc string
 	}{
-		{ThemePaletteObsidian, "Obsidian", "Neutral carbon chrome with hairline borders and high-signal accents"},
-		{ThemePaletteDefault, "ForgeADE", "Cool gray-blue chrome with a cobalt action color"},
+		{ThemePaletteObsidian, "Obsidian", "Graphite monochrome chrome with deep sidebar and hairline borders"},
+		{ThemePaletteDefault, "ForgeADE", "Graphite monochrome default chrome"},
 		{ThemePaletteBlossom, "Blossom", "Rose & sakura pastel with soft warm contrasts"},
 		{ThemePaletteGrove, "Grove", "Forest emerald and sage nature aesthetic"},
 		{ThemePaletteOcean, "Ocean", "Deep sea navy and electric cyan highlights"},

@@ -55,6 +55,7 @@ var (
 	TablerPin             = tablerSVG(`<path d="M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5 -1.5l1.5 -4l4 -4"/><path d="M9 15l-4.5 4.5"/><path d="M14.5 4l5.5 5.5"/>`)
 	TablerPinFilled       = tablerSVG(`<path d="M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5 -1.5l1.5 -4l4 -4z" fill="currentColor"/><path d="M9 15l-4.5 4.5"/><path d="M14.5 4l5.5 5.5"/>`)
 	TablerTrash           = tablerSVG(`<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/>`)
+	TablerBell            = tablerSVG(`<path d="M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6"/><path d="M9 17v1a3 3 0 0 0 6 0v-1"/>`)
 	TablerBellOff         = tablerSVG(`<path d="M13.73 21a2 2 0 0 1 -3.46 0"/><path d="M18.63 13a17.89 17.89 0 0 1 -.63 -5"/><path d="M6.26 6.26a5.86 5.86 0 0 0 -.26 1.74c0 7 -3 9 -3 9h14"/><path d="M18 8a6 6 0 0 0 -9.33 -5"/><path d="M3 3l18 18"/>`)
 	TablerPencil          = tablerSVG(`<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>`)
 	TablerDots            = tablerSVG(`<path d="M5 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M12 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M19 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/>`)

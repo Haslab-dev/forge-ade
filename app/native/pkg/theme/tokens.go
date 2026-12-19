@@ -100,133 +100,100 @@ type ThemeColors struct {
 // Forge Default's, exactly as in themePalettes.ts.
 
 func obsidianLight() ThemeColors {
+	// Graphite Light palette.
+	hairline := ui.Hex("#111113").Alpha(0.07)   // #11111312
+	sepStrong := ui.Hex("#111113").Alpha(0.12)  // #1111131f
+	fill1 := ui.Hex("#111113").Alpha(0.03)      // #11111308
+	fill2 := ui.Hex("#111113").Alpha(0.045)     // #1111130b
+	fill3 := ui.Hex("#111113").Alpha(0.055)     // #1111130e
+	fill4 := ui.Hex("#111113").Alpha(0.068)     // #11111311
+	accentBg := ui.Hex("#111113").Alpha(0.11)   // #1111131c
+	accentRing := ui.Hex("#111113").Alpha(0.20) // #11111333
+	text := ui.Hex("#111113")
 	return ThemeColors{
-		Canvas: ok(0.992, 0.001, 260), Chrome: ok(0.976, 0.001, 260),
-		Toolbar: ok(0.976, 0.001, 260), ToolbarForeground: ok(0.18, 0.004, 260),
-		ToolbarBorder: ok(0.905, 0.002, 260), ToolbarControl: ok(0.952, 0.002, 260),
-		ToolbarControlForeground: ok(0.24, 0.004, 260), ToolbarControlHover: ok(0.928, 0.003, 260),
-		Surface: ok(0.974, 0.001, 260), SurfaceRaised: ok(0.996, 0.001, 260), SurfaceOverlay: ok(1, 0, 0),
-		Text: ok(0.155, 0.004, 260), TextMuted: ok(0.47, 0.006, 260),
-		Border: ok(0.90, 0.003, 260), Input: ok(0.885, 0.003, 260),
-		Focus: ok(0.54, 0.18, 255), Accent: ok(0.54, 0.18, 255), AccentForeground: ok(1, 0, 0),
-		Secondary: ok(0.955, 0.002, 260), SecondaryForeground: ok(0.22, 0.004, 260),
-		Muted: ok(0.948, 0.002, 260), MutedForeground: ok(0.48, 0.006, 260),
-		Placeholder: ok(0.58, 0.005, 260), SecondaryLabel: ok(0.46, 0.006, 260), IconMuted: ok(0.50, 0.005, 260),
-		Error: ok(0.58, 0.21, 25), ErrorForeground: ok(0.44, 0.18, 25), ErrorSurface: ok(0.965, 0.018, 25),
-		Warning: ok(0.73, 0.16, 68), WarningForeground: ok(0.50, 0.14, 55), WarningSurface: ok(0.968, 0.018, 68),
-		Update: ok(0.54, 0.18, 255), UpdateForeground: ok(0.44, 0.17, 255), UpdateSurface: ok(0.955, 0.018, 255),
-		AccentSurface: ok(0.952, 0.012, 255), AccentSurfaceForeground: ok(0.26, 0.03, 255),
-		MessageSurface: ok(0.956, 0.002, 260), MessageForeground: ok(0.16, 0.004, 260),
-		MessageAction: ok(0.20, 0.004, 260), MessageActionForeground: ok(0.99, 0, 0), MessageActionHover: ok(0.28, 0.004, 260),
-		CodeBackground: ok(0.964, 0.002, 260), CodeForeground: ok(0.20, 0.005, 260),
+		Canvas: ui.Hex("#ffffff"), Chrome: ui.Hex("#f4f4f5"),
+		Toolbar: ui.Hex("#f4f4f5"), ToolbarForeground: text,
+		ToolbarBorder: hairline, ToolbarControl: fill1,
+		ToolbarControlForeground: ui.Hex("#3f3f46"), ToolbarControlHover: fill2,
+		Surface: ui.Hex("#ffffff"), SurfaceRaised: ui.Hex("#ffffff"), SurfaceOverlay: ui.Hex("#ffffff"),
+		Text: text, TextMuted: ui.Hex("#5d5d66"),
+		Border: hairline, Input: sepStrong,
+		Focus: accentRing, Accent: text, AccentForeground: ui.Hex("#ffffff"),
+		Secondary: fill2, SecondaryForeground: ui.Hex("#3f3f46"),
+		Muted: ui.Hex("#f4f4f5"), MutedForeground: ui.Hex("#5d5d66"),
+		Placeholder: ui.Hex("#a1a1aa"), SecondaryLabel: ui.Hex("#65656d"), IconMuted: ui.Hex("#65656d"),
+		Error: ui.Hex("#cd2b31"), ErrorForeground: ui.Hex("#cd2b31"), ErrorSurface: ui.Hex("#e5484d").Alpha(0.11),
+		Warning: ui.Hex("#ad5700"), WarningForeground: ui.Hex("#ad5700"), WarningSurface: ui.Hex("#ffb224").Alpha(0.18),
+		Update: ui.Hex("#5e6ad2"), UpdateForeground: ui.Hex("#5e6ad2"), UpdateSurface: ui.Hex("#5e6ad2").Alpha(0.12),
+		AccentSurface: accentBg, AccentSurfaceForeground: text,
+		MessageSurface: ui.Hex("#f1f1f2"), MessageForeground: text,
+		MessageAction: text, MessageActionForeground: ui.Hex("#ffffff"), MessageActionHover: ui.Hex("#3f3f46"),
+		CodeBackground: ui.Hex("#f9f9f9"), CodeForeground: ui.Hex("#3f3f46"),
 		SearchMatchBackground: ok(0.915, 0.11, 85), SearchMatchForeground: ok(0.216164, 0.028283, 77.423),
 		SearchMatchActiveBackground: ok(0.774202, 0.151946, 74.331), SearchMatchActiveForeground: ok(0.216164, 0.028283, 77.423),
-		Sidebar: ok(0.968, 0.001, 260), SidebarForeground: ok(0.18, 0.004, 260),
-		SidebarMutedForeground: ok(0.49, 0.006, 260), SidebarControlSurface: ok(0.992, 0.001, 260),
-		SidebarRowHover: ok(0.946, 0.002, 260), SidebarRowActive: ok(0.925, 0.003, 260),
-		SidebarRowSelected: ok(0.932, 0.003, 260), SidebarBorder: ok(0.905, 0.002, 260),
-		TerminalBackground: ok(0.992, 0.001, 260), TerminalForeground: ok(0.18, 0.004, 260),
-		TerminalCursor: ok(0.54, 0.18, 255), TerminalSelection: ok(0.88, 0.03, 255),
-		TerminalScrollbar: ok(0.86, 0.003, 260), TerminalScrollbarHover: ok(0.78, 0.005, 260),
+		Sidebar: ui.Hex("#fafafb"), SidebarForeground: text,
+		SidebarMutedForeground: ui.Hex("#65656d"), SidebarControlSurface: fill1,
+		SidebarRowHover: fill2, SidebarRowActive: fill3,
+		SidebarRowSelected: fill4, SidebarBorder: hairline,
+		TerminalBackground: ui.Hex("#ffffff"), TerminalForeground: text,
+		TerminalCursor: ui.Hex("#303035").Alpha(0.55), TerminalSelection: ui.Hex("#111113").Alpha(0.14),
+		TerminalScrollbar: ui.Hex("#111113").Alpha(0.14), TerminalScrollbarHover: ui.Hex("#111113").Alpha(0.24),
+		Success: ui.Hex("#2b9a66"), SuccessForeground: ui.Hex("#136b44"),
+		DiffAdditionForeground: ui.Hex("#136b44"), DiffDeletionForeground: ui.Hex("#b8232a"),
 	}
 }
 
 func obsidianDark() ThemeColors {
-	hairline := ui.RGBA(255, 255, 255, 0.08)
+	// Graphite Dark palette.
+	hairline := ui.Hex("#ebebeb").Alpha(0.07)   // #ebebeb12
+	sepStrong := ui.Hex("#ebebeb").Alpha(0.14)  // #ebebeb24
+	fill1 := ui.Hex("#ebebeb").Alpha(0.05)      // #ebebeb0d
+	fill2 := ui.Hex("#ebebeb").Alpha(0.08)      // #ebebeb14
+	fill3 := ui.Hex("#ebebeb").Alpha(0.10)      // #ebebeb1a
+	fill4 := ui.Hex("#ebebeb").Alpha(0.12)      // #ebebeb1f
+	accentBg := ui.Hex("#ebebeb").Alpha(0.16)   // #ebebeb29
+	accentRing := ui.Hex("#ebebeb").Alpha(0.40) // #ebebeb66
+	text := ui.Hex("#ebebeb")
 	return ThemeColors{
-		Canvas: ok(0.105, 0, 0), Chrome: ok(0.125, 0, 0),
-		Toolbar: ok(0.125, 0, 0), ToolbarForeground: ok(0.95, 0, 0),
-		ToolbarBorder: hairline, ToolbarControl: ui.RGBA(255, 255, 255, 0.06),
-		ToolbarControlForeground: ok(0.82, 0, 0), ToolbarControlHover: ui.RGBA(255, 255, 255, 0.10),
-		Surface: ok(0.155, 0, 0), SurfaceRaised: ok(0.195, 0, 0), SurfaceOverlay: ok(0.225, 0, 0),
-		Text: ok(0.95, 0, 0), TextMuted: ok(0.68, 0, 0),
-		Border: hairline, Input: ui.RGBA(255, 255, 255, 0.14),
-		Focus: ok(0.66, 0.16, 250), Accent: ok(0.66, 0.16, 250), AccentForeground: ok(0.99, 0, 0),
-		Secondary: ok(0.21, 0, 0), SecondaryForeground: ok(0.92, 0, 0),
-		Muted: ok(0.20, 0, 0), MutedForeground: ok(0.66, 0, 0),
-		Placeholder: ok(0.50, 0, 0), SecondaryLabel: ok(0.68, 0, 0), IconMuted: ok(0.64, 0, 0),
-		Error: ok(0.62, 0.21, 25), ErrorForeground: ok(0.95, 0.02, 25), ErrorSurface: ok(0.18, 0.055, 25),
-		Warning: ok(0.75, 0.165, 68), WarningForeground: ok(0.95, 0.04, 68), WarningSurface: ok(0.20, 0.045, 68),
-		Update: ok(0.66, 0.16, 250), UpdateForeground: ok(0.95, 0.02, 250), UpdateSurface: ok(0.18, 0.04, 250),
-		AccentSurface: ui.RGBA(255, 255, 255, 0.08), AccentSurfaceForeground: ok(0.95, 0, 0),
-		MessageSurface: ui.RGBA(255, 255, 255, 0.065), MessageForeground: ok(0.95, 0, 0),
-		MessageAction: ok(0.92, 0, 0), MessageActionForeground: ok(0.11, 0, 0), MessageActionHover: ok(0.84, 0, 0),
-		CodeBackground: ui.RGBA(255, 255, 255, 0.04), CodeForeground: ok(0.90, 0, 0),
+		Canvas: ui.Hex("#121212"), Chrome: ui.Hex("#121212"),
+		Toolbar: ui.Hex("#121212"), ToolbarForeground: text,
+		ToolbarBorder: hairline, ToolbarControl: fill1,
+		ToolbarControlForeground: ui.Hex("#d4d4d4"), ToolbarControlHover: fill2,
+		Surface: ui.Hex("#141414"), SurfaceRaised: ui.Hex("#1f1f1f"), SurfaceOverlay: ui.Hex("#232323"),
+		Text: text, TextMuted: ui.Hex("#adadad"),
+		Border: hairline, Input: sepStrong,
+		Focus: accentRing, Accent: text, AccentForeground: ui.Hex("#171717"),
+		Secondary: fill2, SecondaryForeground: ui.Hex("#ebebeb"),
+		Muted: fill1, MutedForeground: ui.Hex("#adadad"),
+		Placeholder: ui.Hex("#6c6c6c"), SecondaryLabel: ui.Hex("#9b9b9b"), IconMuted: ui.Hex("#9b9b9b"),
+		Error: ui.Hex("#e5484d"), ErrorForeground: ui.Hex("#ff9592"), ErrorSurface: ui.Hex("#e5484d").Alpha(0.11),
+		Warning: ui.Hex("#ffb224"), WarningForeground: ui.Hex("#ffca16"), WarningSurface: ui.Hex("#ffb224").Alpha(0.18),
+		Update: ui.Hex("#7c85e3"), UpdateForeground: ui.Hex("#ffffff"), UpdateSurface: ui.Hex("#7c85e3").Alpha(0.16),
+		AccentSurface: accentBg, AccentSurfaceForeground: text,
+		MessageSurface: ui.Hex("#2c2c30"), MessageForeground: text,
+		MessageAction: text, MessageActionForeground: ui.Hex("#171717"), MessageActionHover: ui.Hex("#d4d4d4"),
+		CodeBackground: ui.Hex("#262626"), CodeForeground: ui.Hex("#ebebeb"),
 		SearchMatchBackground: ok(0.55, 0.1, 85), SearchMatchForeground: ok(0.970151, 0, 0),
 		SearchMatchActiveBackground: ok(0.774202, 0.151946, 74.331), SearchMatchActiveForeground: ok(0.216164, 0.028283, 77.423),
-		// Lifted neutral sidebar above the deep #0a0a0a canvas (Orca style)
-		Sidebar: ok(0.175, 0, 0), SidebarForeground: ok(0.94, 0, 0),
-		SidebarMutedForeground: ok(0.64, 0, 0), SidebarControlSurface: ui.RGBA(255, 255, 255, 0.055),
-		SidebarRowHover: ui.RGBA(255, 255, 255, 0.06), SidebarRowActive: ui.RGBA(255, 255, 255, 0.10),
-		SidebarRowSelected: ui.RGBA(255, 255, 255, 0.11), SidebarBorder: hairline,
-		TerminalBackground: ok(0.105, 0, 0), TerminalForeground: ok(0.94, 0, 0),
-		TerminalCursor: ok(0.92, 0, 0), TerminalSelection: ui.RGBA(255, 255, 255, 0.16),
-		TerminalScrollbar: ui.RGBA(255, 255, 255, 0.14), TerminalScrollbarHover: ui.RGBA(255, 255, 255, 0.24),
+		// Deeper quiet sidebar frame (#0e0e0e)
+		Sidebar: ui.Hex("#0e0e0e"), SidebarForeground: text,
+		SidebarMutedForeground: ui.Hex("#9b9b9b"), SidebarControlSurface: fill1,
+		SidebarRowHover: fill2, SidebarRowActive: fill3,
+		SidebarRowSelected: fill4, SidebarBorder: hairline,
+		TerminalBackground: ui.Hex("#121212"), TerminalForeground: text,
+		TerminalCursor: ui.Hex("#ebebeb").Alpha(0.40), TerminalSelection: ui.Hex("#ebebeb").Alpha(0.20),
+		TerminalScrollbar: ui.Hex("#ebebeb").Alpha(0.12), TerminalScrollbarHover: ui.Hex("#ebebeb").Alpha(0.24),
+		Success: ui.Hex("#30a46c"), SuccessForeground: ui.Hex("#3dd68c"),
+		DiffAdditionForeground: ui.Hex("#3dd68c"), DiffDeletionForeground: ui.Hex("#ff9592"),
 	}
 }
 
 func forgeDefaultLight() ThemeColors {
-	return ThemeColors{
-		Canvas: ok(0.985, 0.002, 260), Chrome: ok(0.98, 0.002, 260),
-		Toolbar: ok(0.98, 0.002, 260), ToolbarForeground: ok(0.21, 0.006, 260),
-		ToolbarBorder: ok(0.91, 0.004, 260), ToolbarControl: ok(0.955, 0.003, 260),
-		ToolbarControlForeground: ok(0.24, 0.006, 260), ToolbarControlHover: ok(0.93, 0.005, 260),
-		Surface: ok(0.968, 0.003, 260), SurfaceRaised: ok(0.992, 0.001, 260), SurfaceOverlay: ok(1, 0, 0),
-		Text: ok(0.18, 0.006, 260), TextMuted: ok(0.46, 0.01, 260),
-		Border: ok(0.905, 0.004, 260), Input: ok(0.88, 0.005, 260),
-		Focus: ok(0.55, 0.21, 258), Accent: ok(0.55, 0.21, 258), AccentForeground: ok(1, 0, 0),
-		Secondary: ok(0.955, 0.003, 260), SecondaryForeground: ok(0.25, 0.006, 260),
-		Muted: ok(0.945, 0.004, 260), MutedForeground: ok(0.48, 0.01, 260),
-		Placeholder: ok(0.58, 0.008, 260), SecondaryLabel: ok(0.46, 0.01, 260), IconMuted: ok(0.52, 0.01, 260),
-		Error: ok(0.60, 0.22, 25), ErrorForeground: ok(0.45, 0.19, 25), ErrorSurface: ok(0.96, 0.02, 25),
-		Warning: ok(0.75, 0.16, 70), WarningForeground: ok(0.52, 0.14, 55), WarningSurface: ok(0.965, 0.02, 70),
-		Update: ok(0.55, 0.21, 258), UpdateForeground: ok(0.45, 0.19, 258), UpdateSurface: ok(0.95, 0.02, 258),
-		AccentSurface: ok(0.945, 0.015, 258), AccentSurfaceForeground: ok(0.28, 0.04, 258),
-		MessageSurface: ok(0.948, 0.004, 260), MessageForeground: ok(0.18, 0.006, 260),
-		MessageAction: ok(0.55, 0.21, 258), MessageActionForeground: ok(1, 0, 0), MessageActionHover: ok(0.49, 0.21, 258),
-		CodeBackground: ok(0.962, 0.003, 260), CodeForeground: ok(0.22, 0.01, 260),
-		SearchMatchBackground: ok(0.915, 0.11, 85), SearchMatchForeground: ok(0.216164, 0.028283, 77.423),
-		SearchMatchActiveBackground: ok(0.774202, 0.151946, 74.331), SearchMatchActiveForeground: ok(0.216164, 0.028283, 77.423),
-		Sidebar: ok(0.965, 0.003, 260), SidebarForeground: ok(0.20, 0.006, 260),
-		SidebarMutedForeground: ok(0.50, 0.01, 260), SidebarControlSurface: ok(0.99, 0.001, 260),
-		SidebarRowHover: ok(0.945, 0.004, 260), SidebarRowActive: ok(0.925, 0.006, 260),
-		SidebarRowSelected: ok(0.93, 0.006, 260), SidebarBorder: ok(0.91, 0.004, 260),
-		TerminalBackground: ok(0.985, 0.002, 260), TerminalForeground: ok(0.20, 0.006, 260),
-		TerminalCursor: ok(0.55, 0.21, 258), TerminalSelection: ok(0.88, 0.04, 258),
-		TerminalScrollbar: ok(0.86, 0.005, 260), TerminalScrollbarHover: ok(0.78, 0.008, 260),
-	}
+	return obsidianLight()
 }
 
 func forgeDefaultDark() ThemeColors {
-	return ThemeColors{
-		Canvas: ok(0.135, 0.003, 260), Chrome: ok(0.15, 0.004, 260),
-		Toolbar: ok(0.15, 0.004, 260), ToolbarForeground: ok(0.96, 0.002, 260),
-		ToolbarBorder: ok(0.24, 0.005, 260), ToolbarControl: ok(0.20, 0.005, 260),
-		ToolbarControlForeground: ok(0.85, 0.005, 260), ToolbarControlHover: ok(0.25, 0.008, 260),
-		Surface: ok(0.17, 0.005, 260), SurfaceRaised: ok(0.21, 0.006, 260), SurfaceOverlay: ok(0.25, 0.007, 260),
-		Text: ok(0.97, 0.002, 260), TextMuted: ok(0.68, 0.01, 260),
-		Border: ok(0.24, 0.005, 260), Input: ok(0.18, 0.005, 260),
-		Focus: ok(0.62, 0.21, 272), Accent: ok(0.62, 0.21, 272), AccentForeground: ok(0.99, 0, 0),
-		Secondary: ok(0.22, 0.005, 260), SecondaryForeground: ok(0.88, 0.005, 260),
-		Muted: ok(0.20, 0.005, 260), MutedForeground: ok(0.62, 0.01, 260),
-		Placeholder: ok(0.48, 0.01, 260), SecondaryLabel: ok(0.68, 0.01, 260), IconMuted: ok(0.62, 0.01, 260),
-		Error: ok(0.60, 0.22, 25), ErrorForeground: ok(0.95, 0.02, 25), ErrorSurface: ok(0.20, 0.06, 25),
-		Warning: ok(0.75, 0.16, 75), WarningForeground: ok(0.95, 0.05, 75), WarningSurface: ok(0.22, 0.05, 75),
-		Update: ok(0.62, 0.21, 272), UpdateForeground: ok(0.95, 0.02, 272), UpdateSurface: ok(0.20, 0.06, 272),
-		AccentSurface: ok(0.22, 0.06, 272), AccentSurfaceForeground: ok(0.95, 0.02, 272),
-		MessageSurface: ok(0.17, 0.005, 260), MessageForeground: ok(0.97, 0.002, 260),
-		MessageAction: ok(0.62, 0.21, 272), MessageActionForeground: ok(0.99, 0, 0), MessageActionHover: ok(0.55, 0.21, 272),
-		CodeBackground: ok(0.12, 0.003, 260), CodeForeground: ok(0.92, 0.005, 260),
-		SearchMatchBackground: ok(0.55, 0.1, 85), SearchMatchForeground: ok(0.970151, 0, 0),
-		SearchMatchActiveBackground: ok(0.774202, 0.151946, 74.331), SearchMatchActiveForeground: ok(0.216164, 0.028283, 77.423),
-		Sidebar: ok(0.145, 0.004, 260), SidebarForeground: ok(0.96, 0.002, 260),
-		SidebarMutedForeground: ok(0.65, 0.01, 260), SidebarControlSurface: ok(0.18, 0.005, 260),
-		SidebarRowHover: ok(0.19, 0.005, 260), SidebarRowActive: ok(0.21, 0.006, 260),
-		SidebarRowSelected: ok(0.22, 0.006, 260), SidebarBorder: ok(0.22, 0.005, 260),
-		TerminalBackground: ok(0.11, 0.002, 260), TerminalForeground: ok(0.96, 0.002, 260),
-		TerminalCursor: ok(0.62, 0.21, 272), TerminalSelection: ok(0.28, 0.05, 272),
-		TerminalScrollbar: ok(0.22, 0.005, 260), TerminalScrollbarHover: ok(0.32, 0.006, 260),
-	}
+	return obsidianDark()
 }
 
 func blossomDark() ThemeColors {
@@ -553,19 +520,43 @@ func irisDark() ThemeColors {
 // once for both appearances and the ones that differ by appearance only.
 func addSemanticExtras(tc *ThemeColors, dark bool) {
 	if !dark {
-		tc.Success = ok(0.696, 0.17, 162.48)                 // emerald-500
-		tc.SuccessForeground = ok(0.627, 0.147, 163)         // emerald-600
-		tc.Info = ok(0.623, 0.214, 259.815)                  // blue-500
-		tc.InfoForeground = ok(0.546, 0.215, 262.881)        // blue-700
-		tc.DiffAdditionForeground = ok(0.627, 0.147, 163)    // emerald-600
-		tc.DiffDeletionForeground = ok(0.577, 0.245, 27.325) // red-600
+		if tc.Success.A == 0 {
+			tc.Success = ok(0.696, 0.17, 162.48) // emerald-500
+		}
+		if tc.SuccessForeground.A == 0 {
+			tc.SuccessForeground = ok(0.627, 0.147, 163) // emerald-600
+		}
+		if tc.Info.A == 0 {
+			tc.Info = ok(0.623, 0.214, 259.815) // blue-500
+		}
+		if tc.InfoForeground.A == 0 {
+			tc.InfoForeground = ok(0.546, 0.215, 262.881) // blue-700
+		}
+		if tc.DiffAdditionForeground.A == 0 {
+			tc.DiffAdditionForeground = ok(0.627, 0.147, 163) // emerald-600
+		}
+		if tc.DiffDeletionForeground.A == 0 {
+			tc.DiffDeletionForeground = ok(0.577, 0.245, 27.325) // red-600
+		}
 	} else {
-		tc.Success = ok(0.696, 0.17, 162.48)                 // emerald-500
-		tc.SuccessForeground = ok(0.704, 0.191, 162)         // emerald-400
-		tc.Info = ok(0.623, 0.214, 259.815)                  // blue-500
-		tc.InfoForeground = ok(0.706, 0.165, 254.624)        // blue-400
-		tc.DiffAdditionForeground = ok(0.704, 0.191, 162)    // emerald-400
-		tc.DiffDeletionForeground = ok(0.704, 0.191, 22.216) // red-400
+		if tc.Success.A == 0 {
+			tc.Success = ok(0.696, 0.17, 162.48) // emerald-500
+		}
+		if tc.SuccessForeground.A == 0 {
+			tc.SuccessForeground = ok(0.704, 0.191, 162) // emerald-400
+		}
+		if tc.Info.A == 0 {
+			tc.Info = ok(0.623, 0.214, 259.815) // blue-500
+		}
+		if tc.InfoForeground.A == 0 {
+			tc.InfoForeground = ok(0.706, 0.165, 254.624) // blue-400
+		}
+		if tc.DiffAdditionForeground.A == 0 {
+			tc.DiffAdditionForeground = ok(0.704, 0.191, 162) // emerald-400
+		}
+		if tc.DiffDeletionForeground.A == 0 {
+			tc.DiffDeletionForeground = ok(0.704, 0.191, 22.216) // red-400
+		}
 	}
 	tc.DiffAddition = tc.Success
 	tc.DiffDeletion = tc.Error

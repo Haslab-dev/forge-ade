@@ -3373,8 +3373,8 @@ func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.
 		a.renderStreamingLoaderStrip(c, tc, sess)
 		a.renderChatProcessBar(c, tc, sess)
 		if !a.renderSecretIsolationCard(c, tc, as, sess) && !a.renderInPlaceElicitationForm(c, tc, as, sess) {
-			ui.Column(c.Key("composer-v2-tray")).Radius(12).
-				Background(tc.Surface.Alpha(0.85)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).
+			ui.Column(c.Key("composer-v2-tray")).Radius(theme.RadiusDialog).
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input).
 				Padding(4, 4, 6, 4).Gap(2).Children(func() {
 				a.renderComposerCard(c, tc, false)
 				a.renderComposerFootStrip(c, tc, false)
@@ -3521,8 +3521,8 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 	// Auto-fold in active chat when resting (unexpanded, empty draft, no attachments).
 	isStreaming := as.StreamingSnapshot()
 	if !isHome && !a.isComposerExpanded() && !isStreaming && strings.TrimSpace(as.InputText) == "" && len(as.AttachedFiles) == 0 && a.currentArmedSwitch() == nil {
-		restBar := ui.Row(c.Key("composer-rest-bar")).Height(42).Padding(0, 14).Gap(10).AlignItems(ui.Center).
-			Radius(12).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorText)
+		restBar := ui.Row(c.Key("composer-rest-bar")).Height(40).Padding(0, 12).Gap(10).AlignItems(ui.Center).
+			Radius(theme.RadiusPopover).Cursor(ui.CursorText)
 		restBar.Children(func() {
 			ui.Text(c, "Ask anything, @ files or @note, or / commands...").FontSize(13).TextColor(tc.TextMuted).Grow(1).SingleLine()
 			ui.Row(c).Size(26, 26).Radius(999).AlignItems(ui.Center).Justify(ui.Center).
@@ -3554,14 +3554,20 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 		a.renderComposerMenu(c, tc, mentionItems, a.MentionSelected, "mention")
 	}
 
-	borderColor := tc.Border
-	var borderW float32 = 1
-	if isStreaming {
-		borderColor = tc.Accent.Alpha(0.75)
-		borderW = 1.5
+	var card ui.Element
+	if isHome {
+		borderColor := tc.Input
+		var borderW float32 = 1
+		if isStreaming {
+			borderColor = tc.Accent.Alpha(0.75)
+			borderW = 1.5
+		}
+		card = ui.Column(c.Key("composer-card")).Radius(theme.RadiusDialog).Background(tc.SurfaceRaised).
+			BorderWidth(borderW).BorderColor(borderColor).Clip()
+	} else {
+		// Inside composer-v2-tray: single clean border (no nested box-in-box).
+		card = ui.Column(c.Key("composer-card")).Radius(theme.RadiusPopover).Clip()
 	}
-	card := ui.Column(c.Key("composer-card")).Radius(12).Background(tc.SurfaceRaised).
-		BorderWidth(borderW).BorderColor(borderColor).Clip()
 	if isHome {
 		// Landing card: the tray above owns the top corners; this card owns
 		// the bottom ones — one continuous silhouette, width of the unit.

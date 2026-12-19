@@ -1140,6 +1140,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		OrchestratorAutoCollapseDone:   true,
 		RecentWorkspaces:               loadRecentWorkspacesForEngine(engine),
 		ShowLeftSidebar:                true,
+		BotsSectionCollapsed:           true,
 		LeftSidebarWidth:               LeftSidebarDefault,
 		RightDrawerWidth:               RightDrawerDefault,
 		BottomTerminalHeight:           240,
@@ -2401,11 +2402,11 @@ func (a *AppUI) View(c *ui.Context) {
 		}
 	}
 
-	// Root layout: in Agent Mode, anchor the Orca-style full-width bottom
-	// quota/status strip cleanly below BOTH the Left Sidebar and Main workspace.
+	// Root layout: persistent far-left icon rail + resizable sidebar + main workspace.
 	if a.Mode == ModeAgent {
 		ui.Column(c).Fill().Children(func() {
-			ui.Box(c).Grow(1).FillWidth().Clip().Children(func() {
+			ui.Row(c).Grow(1).FillWidth().Clip().AlignItems(ui.Stretch).Children(func() {
+				a.renderNavRail(c)
 				if a.ShowLeftSidebar {
 					ui.Split(c, &a.LeftSidebarWidth, func() {
 						a.renderAgentSidebar(c)
@@ -2420,7 +2421,8 @@ func (a *AppUI) View(c *ui.Context) {
 		})
 	} else if a.Mode == ModeStudio {
 		ui.Column(c).Fill().Children(func() {
-			ui.Box(c).Grow(1).FillWidth().Children(func() {
+			ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Children(func() {
+				a.renderNavRail(c)
 				if a.ShowLeftSidebar {
 					ui.Split(c, &a.LeftSidebarWidth, func() {
 						a.renderAgentSidebar(c)
@@ -3914,9 +3916,8 @@ func (a *AppUI) openEditorMixPane() {
 
 func (a *AppUI) setMode(mode int) {
 	if mode == ModeEditor {
-		a.EditorPaneOpen = true
-		a.AgentChatCollapsed = true
-		mode = ModeAgent
+		a.EditorPaneOpen = false
+		a.AgentChatCollapsed = false
 	}
 	if a.Mode == mode {
 		return
@@ -4543,18 +4544,12 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 
 					studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
 					studioRow.Children(func() {
-						if !a.ShowLeftSidebar {
-							a.renderCollapsedLeftRail(c)
-						}
 						ui.Column(c).Grow(1).FillHeight().Padding(0).Children(func() {
 							ui.Column(c).Grow(1).Fill().Background(tc.Canvas).
 								BorderWidth(1, 0, 0, 0).BorderColor(tc.ToolbarBorder).Clip().Children(func() {
 								a.renderStudioSurface(c)
 							})
 						})
-						if !a.ShowLeftSidebar {
-							a.renderCollapsedRailHoverPopover(c, studioRow.Bounds())
-						}
 					})
 				})
 
@@ -4604,8 +4599,11 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 
 		renderPrimaryPane := func() {
 			tc := a.ThemeMgr.Colors()
-			ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Children(func() {
-				a.renderWorkspaceHeader(c)
+			showWorkspaceHeader := a.IsGitClientOpen || (a.AgentViewMode != AgentViewBoard && a.AgentViewMode != AgentViewAutomations)
+			ui.Column(c).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
+				if showWorkspaceHeader {
+					a.renderWorkspaceHeader(c)
+				}
 
 				mainRow := ui.Row(c.Key("primary-rail-row")).Grow(1).AlignItems(ui.Stretch)
 				mainRow.Children(func() {
@@ -4613,8 +4611,11 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 						a.renderCollapsedLeftRail(c)
 					}
 					ui.Column(c).Grow(1).FillHeight().Padding(0).Children(func() {
-						ui.Column(c).Grow(1).Fill().Background(tc.Canvas).
-							BorderWidth(1, 0, 0, 0).BorderColor(tc.ToolbarBorder).Clip().Children(func() {
+						paneBody := ui.Column(c).Grow(1).Fill().Background(tc.Canvas).Clip()
+						if a.IsGitClientOpen || a.AgentViewMode != AgentViewChat {
+							paneBody.BorderWidth(1, 0, 0, 0).BorderColor(tc.ToolbarBorder)
+						}
+						paneBody.Children(func() {
 							if a.ActiveRemoteMainTabID != "" && !a.IsGitClientOpen {
 								a.renderRemoteMainPane(c)
 							} else if a.EditorPaneOpen && !a.IsGitClientOpen {

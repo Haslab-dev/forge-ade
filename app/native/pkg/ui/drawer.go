@@ -74,20 +74,20 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 	outer.Children(func() {
 		ui.Column(c).Fill().Background(tc.Sidebar).
 			BorderWidth(0, 0, 0, 1).BorderColor(tc.SidebarBorder).Children(func() {
-			// Right Sidebar Header Bar (42px, aligned with WorkspaceTopBarHeight)
+			// Right Sidebar Header Bar (seamless header, no harsh bottom divider)
 			ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, rightPad, 0, leftPad).Gap(6).AlignItems(ui.Center).
-				Background(tc.Chrome).BorderWidth(0, 0, 1, 0).BorderColor(tc.ToolbarBorder).DragWindow().Children(func() {
+				Background(tc.Sidebar).DragWindow().Children(func() {
 				// Open pane tabs (several panes co-exist) + the "+" launcher shortcut inside a horizontal strip.
 				ui.ScrollHorizontal(c).Grow(1).Scrollbars(false).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 						for ti := range a.DrawerTabs {
 							tabI := ti
 							inst := a.DrawerTabs[tabI]
 							active := tabI == a.drawerActiveIdx
-							pill := ui.Row(c.Key(fmt.Sprintf("rtab-%d", tabI))).Height(26).Radius(6).
-								Padding(0, 8).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							pill := ui.Row(c.Key(fmt.Sprintf("rtab-%d", tabI))).Height(26).Radius(999).
+								Padding(0, 10).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 							if active {
-								pill.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
+								pill.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
 							}
 							pill.Children(func() {
 								ic := drawerTabIcon(inst.Kind)
@@ -1061,81 +1061,20 @@ func (a *AppUI) renderRightDrawerLauncher(c *ui.Context, tc theme.ThemeColors) {
 				}
 			}
 
-			// 5 Core Tools only by default — calm, scannable, fits in one screen.
+			// Strictly 4 sidebar features only: Changes, Delegated, Notes, Preview Browser.
 			toolRow("changes", "Changes", "Diffs & commit", icons.TablerGitBranch, func() {
-				a.pickDrawerPaneSingleton(RightTabChanges, "Review")
-			})
-			toolRow("terminal", "Terminal", "Shell", icons.TablerTerminal, func() {
-				a.pickDrawerPaneTerminal()
-			})
-			toolRow("editor", "Editor", "Files & edit", icons.TablerCode, func() {
-				if len(a.SideFileTabs) > 0 {
-					a.pickDrawerPaneSingleton(RightTabSideFile, "Editor")
-				} else {
-					a.pickDrawerPaneSingleton(RightTabFiles, "Files")
-				}
+				a.pickDrawerPaneSingleton(RightTabChanges, "Changes")
 			})
 			toolRow("subagents", "Delegated", "Workers", icons.TablerBot, func() {
 				a.pickDrawerPaneSingleton(RightTabSubagent, "Delegated")
 			})
-			if a.Mode == ModeStudio {
-				toolRow("artifacts", "Preview", "Artifacts", icons.TablerFolderOpen, func() {
-					a.pickDrawerPaneSingleton(RightTabArtifacts, "Preview")
-				})
-			} else {
-				toolRow("browser", "Preview", "Browser", icons.TablerWorld, func() {
-					a.pickDrawerPaneSingleton(RightTabBrowser, "Preview")
-					a.openBrowserTab("")
-				})
-			}
-
-			ui.Box(c).Height(1).FillWidth().Background(tc.Border.Alpha(0.5))
-
-			// Collapsible disclosure for secondary tools so the default pane stays minimal.
-			moreLbl := "More tools"
-			moreChev := icons.TablerChevronRight
-			if a.ShowAllDrawerLauncherTools {
-				moreChev = icons.TablerChevronDown
-			}
-			moreToggle := ui.Row(c.Key("rlaunch-more-toggle")).Height(30).Padding(0, 8).Radius(6).Gap(6).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			if moreToggle.Hovered() {
-				moreToggle.Background(tc.Text.Alpha(0.05))
-			}
-			moreToggle.Children(func() {
-				ui.Icon(c, moreChev).Width(12).Height(12).TextColor(tc.TextMuted)
-				ui.Text(c, moreLbl).FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
+			toolRow("notes", "Notes", "Scratch", icons.TablerFileText, func() {
+				a.pickDrawerPaneSingleton(RightTabNotes, "Notes")
 			})
-			if moreToggle.Clicked() {
-				a.ShowAllDrawerLauncherTools = !a.ShowAllDrawerLauncherTools
-			}
-
-			if a.ShowAllDrawerLauncherTools {
-				toolRow("files", "Files", "Tree", icons.TablerFolder, func() {
-					a.pickDrawerPaneSingleton(RightTabFiles, "Files")
-				})
-				toolRow("outline", "Outline", "Symbols", icons.TablerList, func() {
-					a.pickDrawerPaneSingleton(RightTabOutline, "Outline")
-				})
-				toolRow("timeline", "Timeline", "Tools", icons.TablerHistory, func() {
-					a.pickDrawerPaneSingleton(RightTabTimeline, "Timeline")
-				})
-				toolRow("database", "Database", "SQLite", icons.TablerDatabase, func() {
-					a.pickDrawerPaneSingleton(RightTabDatabase, "Database")
-				})
-				toolRow("sidechat", "Side Chat", "Ask", icons.TablerMessage, func() {
-					a.pickDrawerPaneSideChat()
-				})
-				toolRow("activity", "Activity", "Shells", icons.TablerActivity, func() {
-					a.pickDrawerPaneSingleton(RightTabActivity, "Activity")
-				})
-				toolRow("project", "Project", "Brief", icons.TablerBook, func() {
-					a.pickDrawerPaneSingleton(RightTabProject, "Project")
-				})
-				toolRow("notes", "Notes", "Scratch", icons.TablerFileText, func() {
-					a.pickDrawerPaneSingleton(RightTabNotes, "Notes")
-				})
-			}
+			toolRow("browser", "Preview", "Browser", icons.TablerWorld, func() {
+				a.pickDrawerPaneSingleton(RightTabBrowser, "Preview")
+				a.openBrowserTab("")
+			})
 		})
 	})
 }
@@ -1419,34 +1358,34 @@ func (a *AppUI) renderChangesPane(c *ui.Context) {
 			})
 		})
 
-		// Commit Form Card
+		// Changes Commit Form (quiet borderless section + monochrome pill CTA)
 		if gm != nil {
-			ui.Column(c).Padding(8, 10).Gap(6).
-				BorderWidth(1, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).
-				Background(tc.SurfaceRaised.Alpha(0.4)).Children(func() {
-				ui.TextInput(c, &gm.CommitSummary).Placeholder("Summary (required)").Grow(1)
-				ui.TextInput(c, &gm.CommitDesc).Placeholder("Description (optional)").Grow(1)
+			ui.Column(c).Padding(8, 12, 10, 12).Gap(7).Children(func() {
+				ui.Row(c).Height(32).Radius(9).Padding(0, 10).AlignItems(ui.Center).
+					Background(tc.ToolbarControl).Children(func() {
+					ui.TextInput(c, &gm.CommitSummary).Placeholder("Message (⌘↩ to commit)").Grow(1)
+				})
+				ui.Row(c).Height(28).Radius(9).Padding(0, 10).AlignItems(ui.Center).
+					Background(tc.ToolbarControl).Children(func() {
+					ui.TextInput(c, &gm.CommitDesc).Placeholder("Description (optional)").Grow(1)
+				})
 
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					// AI commit button
-					aiBtn := ui.Row(c).Height(26).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).
-						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+					// AI commit pill button
+					aiBtn := ui.Row(c).Height(30).Radius(999).Padding(0, 10).Gap(5).AlignItems(ui.Center).
+						Shrink(0).Background(tc.ToolbarControl).Cursor(ui.CursorPointer)
 					aiBtn.Children(func() {
-						ui.Icon(c, icons.TablerSparkles).Width(12).Height(12).TextColor(tc.Accent)
-						ui.Text(c, "AI Message").FontSize(10).FontWeight(500).TextColor(tc.Text)
+						ui.Icon(c, icons.TablerSparkles).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
+						ui.Text(c, "AI").FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine()
 					})
 					if aiBtn.Hovered() {
-						aiBtn.Background(tc.Text.Alpha(0.06))
+						aiBtn.Background(tc.ToolbarControlHover)
 					}
 					if aiBtn.Clicked() {
 						go gm.GenerateAICommit("")
 					}
 
-					ui.Box(c).Grow(1)
-
-					// Commit button. Stage/commit run on a background goroutine
-					// (they can take seconds) guarded by gitOpsBusy; results
-					// and toasts publish back through runOnUI.
+					// Full-width monochrome Commit button.
 					busy := gitOpsBusy.Load()
 					canCommit := strings.TrimSpace(snap.CommitSummary) != "" && totalFiles > 0
 					branchName := snap.Branch
@@ -1454,19 +1393,23 @@ func (a *AppUI) renderChangesPane(c *ui.Context) {
 						branchName = "main"
 					}
 					btnText := fmt.Sprintf("Commit to %s", branchName)
-					commitBtn := ui.Row(c).Height(26).Radius(6).Padding(0, 10).AlignItems(ui.Center).Justify(ui.Center)
+					commitBtn := ui.Row(c).Grow(1).Height(30).Radius(999).Padding(0, 12).Gap(5).
+						AlignItems(ui.Center).Justify(ui.Center)
 					switch {
 					case busy:
-						commitBtn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+						commitBtn.Background(tc.ToolbarControl)
 						commitBtn.Children(func() {
 							ui.Spinner(c).Size(11, 11).Label("Committing…")
 						})
 					case canCommit:
-						commitBtn.Background(tc.Accent).BorderWidth(1).BorderColor(tc.Accent).Cursor(ui.CursorPointer)
+						commitBtn.Background(tc.Accent).Cursor(ui.CursorPointer)
 						commitBtn.Children(func() {
-							ui.Icon(c, icons.TablerCheck).Width(11).Height(11).TextColor(tc.AccentForeground)
-							ui.Text(c, btnText).FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+							ui.Icon(c, icons.TablerCheck).Width(12).Height(12).TextColor(tc.AccentForeground).Shrink(0)
+							ui.Text(c, btnText).FontSize(11.5).FontWeight(600).TextColor(tc.AccentForeground).SingleLine()
 						})
+						if commitBtn.Hovered() {
+							commitBtn.Opacity(0.9)
+						}
 						if commitBtn.Clicked() && gitOpsBusy.CompareAndSwap(false, true) {
 							summary, desc := snap.CommitSummary, snap.CommitDesc
 							stageFirst := len(staged) == 0 && len(unstaged) > 0
@@ -2682,16 +2625,16 @@ func (a *AppUI) renderRightEdgeToolStrip(c *ui.Context) {
 	subCount := a.subagentSessionCount()
 
 	ui.Column(c.Key("right-edge-tool-strip")).Width(40).FillHeight().Shrink(0).
-		Padding(8, 0, 10, 0).Gap(5).AlignItems(ui.Center).
-		Background(tc.Chrome).BorderWidth(0, 0, 0, 1).BorderColor(tc.SidebarBorder.Alpha(0.65)).Children(func() {
+		Padding(10, 0, 10, 0).Gap(6).AlignItems(ui.Center).
+		Background(tc.Canvas).BorderWidth(0, 0, 0, 1).BorderColor(tc.SidebarBorder).Children(func() {
 		stripBtn := func(key string, ic *ui.SVG, tab int, title, tip string, dotColor ui.Color, showDot bool, onOpen func()) {
 			active := a.ShowRightDrawer && a.RightDrawerTab == tab
-			btn := ui.Box(c.Key("rt-strip-"+key)).Size(30, 30).Radius(7).
+			btn := ui.Box(c.Key("rt-strip-"+key)).Size(30, 30).Radius(8).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
 			if active {
-				btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
+				btn.Background(tc.SidebarRowActive)
 			} else if btn.Hovered() {
-				btn.Background(tc.Text.Alpha(0.06))
+				btn.Background(tc.Text.Alpha(0.05))
 			}
 			btn.Children(func() {
 				fg := tc.IconMuted
@@ -2712,105 +2655,17 @@ func (a *AppUI) renderRightEdgeToolStrip(c *ui.Context) {
 			}
 		}
 
-		// 5 Core Right-Rail Tools: Changes, Terminal, Editor, Delegated, Preview
-		stripBtn("changes", icons.TablerGitBranch, RightTabChanges, "Review", "Changes & Diffs", tc.Warning, dirtyFiles > 0, nil)
-		stripBtn("term", icons.TablerTerminal, RightTabTerminal, "Terminal", "Terminal", tc.Accent, false, nil)
-		stripBtn("editor", icons.TablerCode, RightTabSideFile, "Editor", "Compact Editor (Maximizable)", tc.Accent, false, func() {
-			if len(a.SideFileTabs) > 0 {
-				a.openRightToolTab(RightTabSideFile, "Editor")
-			} else {
-				a.openRightToolTab(RightTabFiles, "Files")
-			}
-		})
+		// Strictly 4 sidebar features (no redundant Files/Editor/Terminal/Finder/Split/Launcher):
+		// Changes, Delegated, Notes, Preview Browser.
+		stripBtn("changes", icons.TablerGitBranch, RightTabChanges, "Changes", "Changes & Diffs", tc.Warning, dirtyFiles > 0, nil)
 		stripBtn("delegated", icons.TablerBot, RightTabSubagent, "Delegated", "Delegated Agents & Tasks", tc.Accent, subCount > 0, nil)
-		if a.Mode == ModeStudio {
-			stripBtn("preview", icons.TablerFolderOpen, RightTabArtifacts, "Preview", "Preview & Artifacts", tc.Accent, false, nil)
-		} else {
-			stripBtn("preview", icons.TablerWorld, RightTabBrowser, "Preview", "Preview & Browser", tc.Accent, false, func() {
-				a.openRightToolTab(RightTabBrowser, "Preview")
-				a.openBrowserTab("")
-			})
-		}
-
-		ui.Box(c).Width(18).Height(1).Background(tc.Border.Alpha(0.5))
-
-		// Secondary tools launcher (+)
-		stripBtn("more-tools", icons.TablerPlus, RightTabLauncher, "Tools", "More Tools (Files, Outline, DB, Notes, Activity…)", tc.Accent, false, func() {
-			a.ShowRightDrawer = true
-			a.RightDrawerTab = RightTabLauncher
-		})
-
-		ui.Box(c).Width(18).Height(1).Background(tc.Border.Alpha(0.5))
-
-		// OS quick actions moved from header to keep header pure (multipane + 3-dots only).
-		railAction := func(key string, ic *ui.SVG, tip string, onClick func()) {
-			btn := ui.Box(c.Key("rt-act-"+key)).Size(30, 30).Radius(7).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
-			if btn.Hovered() {
-				btn.Background(tc.Text.Alpha(0.06))
-			}
-			btn.Children(func() {
-				fg := tc.IconMuted
-				if btn.Hovered() {
-					fg = tc.Text
-				}
-				ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
-			})
-			if btn.Clicked() {
-				onClick()
-			}
-		}
-		railAction("finder", icons.TablerFolder, "Reveal in Finder (⌘⌥R)", func() {
-			a.openInFinder("")
-		})
-		railAction("ext-term", icons.TablerTerminal, "Open External Terminal (⌘⌥T)", func() {
-			a.openExternalTerminal("")
-		})
-		railAction("split", icons.TablerColumns, "Split Pane", func() {
-			a.toggleAgentSplit()
+		stripBtn("notes", icons.TablerFileText, RightTabNotes, "Notes", "Notes", tc.Accent, false, nil)
+		stripBtn("browser", icons.TablerWorld, RightTabBrowser, "Preview", "Preview Browser", tc.Accent, false, func() {
+			a.openRightToolTab(RightTabBrowser, "Preview")
+			a.openBrowserTab("")
 		})
 
 		ui.Box(c).Grow(1)
-
-		// Show Toggle button on the Right Rail ONLY when the drawer is closed
-		// (when open, the drawer header itself owns Maximize and Close — zero duplicates).
-		if !a.ShowRightDrawer {
-			toggleBtn := ui.Box(c.Key("rt-strip-toggle")).Size(30, 30).Radius(7).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Open Right Drawer (⌘J)")
-			if toggleBtn.Hovered() {
-				toggleBtn.Background(tc.Text.Alpha(0.06))
-			}
-			toggleBtn.Children(func() {
-				fg := tc.IconMuted
-				if toggleBtn.Hovered() {
-					fg = tc.Text
-				}
-				ui.Icon(c, icons.TablerPanelRight).Width(14).Height(14).TextColor(fg)
-			})
-			if toggleBtn.Clicked() {
-				a.ShowRightDrawer = true
-			}
-		}
-
-		// Overflow menu (hide rail for Zen mode)
-		railMenu := ui.Box(c.Key("rt-strip-menu")).Size(28, 22).Radius(6).
-			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Right Rail Options")
-		if railMenu.Hovered() {
-			railMenu.Background(tc.Text.Alpha(0.06))
-		}
-		railMenu.Children(func() {
-			ui.Icon(c, icons.TablerDots).Width(13).Height(13).TextColor(tc.IconMuted)
-		})
-		railMenu.Menu(func(m *ui.Menu) {
-			if m.Item("More Tools Launcher…").Chosen() {
-				a.ShowRightDrawer = true
-				a.RightDrawerTab = RightTabLauncher
-			}
-			m.Separator()
-			if m.Item("Hide Right Rail (Zen Mode)").Chosen() {
-				a.HideRightEdgeRail = true
-			}
-		})
 	})
 }
 

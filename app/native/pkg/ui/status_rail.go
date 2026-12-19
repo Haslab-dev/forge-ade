@@ -66,21 +66,17 @@ func (a *AppUI) collectStatusRailCounts(sess *agent.AgentSession) (subCount, sub
 	return
 }
 
-// statusRailRightGutter returns 72px when the chat pane is narrower than 892px
-// and the status rail is visible, preventing the floating rail from overlapping messages.
+// statusRailRightGutter reserves right-side breathing room whenever the
+// floating status rail is visible so the chip never overlaps chat text.
 func (a *AppUI) statusRailRightGutter(c *ui.Context, sess *agent.AgentSession) float32 {
 	if a == nil || sess == nil {
-		return 0
-	}
-	winW, _ := c.Size()
-	if winW >= 892 {
 		return 0
 	}
 	subCount, _, _, bgCount, changedFiles, _, _ := a.collectStatusRailCounts(sess)
 	if subCount == 0 && bgCount == 0 && len(changedFiles) == 0 {
 		return 0
 	}
-	return 72
+	return 68
 }
 
 // renderFloatingStatusRail renders a quiet vertical status rail anchored at the

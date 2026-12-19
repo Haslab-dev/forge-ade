@@ -69,15 +69,12 @@ func (a *AppUI) renderTerminalTabsStrip(c *ui.Context, tc theme.ThemeColors, ts 
 					title = "Terminal"
 				}
 				tab := ui.Row(c.Key(fmt.Sprintf("%s-tab-%d-%d", keyPrefix, tabSnap.ID, tabSnap.Index))).
-					Height(24).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center).
-					BorderWidth(1).Cursor(ui.CursorPointer)
+					Height(26).Radius(999).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+					Cursor(ui.CursorPointer)
 				if isActive {
-					tab.Background(tc.SurfaceRaised).BorderColor(tc.Border)
-				} else {
-					tab.Background(tc.Surface.Alpha(0.5)).BorderColor(tc.Border.Alpha(0.4))
-					if tab.Hovered() {
-						tab.Background(tc.SurfaceRaised.Alpha(0.7))
-					}
+					tab.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
+				} else if tab.Hovered() {
+					tab.Background(tc.Text.Alpha(0.06))
 				}
 
 				tab.ContextMenu(func(m *ui.Menu) {

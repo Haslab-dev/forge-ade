@@ -55,13 +55,9 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 				btn.Tooltip(tooltip)
 			}
 			btn.Children(func() {
+				ic := ui.Icon(c, icon).Width(18).Height(18)
 				if active {
-					// Active indicator INSIDE the button's children so it anchors to the button.
-					ui.Box(c).Absolute().Left(0).Width(2.5).Top(8).Bottom(8).Background(tc.Accent).Radius(0, 2, 2, 0)
-				}
-				ic := ui.Icon(c, icon).Width(19).Height(19)
-				if active {
-					ic.TextColor(tc.Accent)
+					ic.TextColor(tc.Text)
 				} else {
 					ic.TextColor(tc.IconMuted)
 				}
@@ -70,14 +66,14 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 					if badgeCount > 99 {
 						badgeText = "99+"
 					}
-					ui.Row(c).Absolute().Top(3).Right(3).Height(14).Radius(7).
+					ui.Row(c).Absolute().Top(3).Right(3).Height(14).Radius(999).
 						Padding(0, 4).Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						ui.Text(c, badgeText).FontSize(9).FontWeight(700).TextColor(tc.AccentForeground)
 					})
 				}
 			})
 			if active {
-				btn.Background(tc.SidebarRowSelected)
+				btn.Background(tc.SidebarRowActive)
 			} else if btn.Hovered() {
 				btn.Background(tc.SidebarRowHover)
 			}
@@ -140,14 +136,14 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 				sshBtn.Children(func() {
 					ic := ui.Icon(c, icons.TablerServer).Width(19).Height(19)
 					if isSSH {
-						ic.TextColor(tc.Accent)
+						ic.TextColor(tc.Text)
 						ui.Box(c).Absolute().Top(4).Right(4).Size(6, 6).Radius(3).Background(tc.Success)
 					} else {
 						ic.TextColor(tc.IconMuted)
 					}
 				})
 				if isSSH {
-					sshBtn.Background(tc.Accent.Alpha(0.14))
+					sshBtn.Background(tc.SidebarRowActive)
 				} else if sshBtn.Hovered() {
 					sshBtn.Background(tc.SidebarRowHover)
 				}
@@ -231,8 +227,9 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 	}
 	tc := a.ThemeMgr.Colors()
 
-	ui.Row(c).Height(EditorTabBarHeight).Padding(0, 8).AlignItems(ui.Center).
-		Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+	// Clean VSCode-style flush tab bar (bottom hairline, vertical dividers, active tab blends into canvas).
+	ui.Row(c).Height(EditorTabBarHeight).Padding(0, 6).AlignItems(ui.Center).
+		Background(tc.Sidebar).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 		ui.Box(c).Grow(1).Clip().Children(func() {
 			ui.ScrollHorizontal(c).FillWidth().Scrollbars(false).Children(func() {
 				ui.Row(c).Height(EditorTabBarHeight).AlignItems(ui.Center).Children(func() {
@@ -270,24 +267,24 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 						isReadOnly := em.IsReadOnly(path)
 						closedThisTab := false
 
-						tab := ui.Row(c.Key("tab-"+path)).Height(EditorTabBarHeight).Padding(0, 10).Gap(6).
-							AlignItems(ui.Center).BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Cursor(ui.CursorPointer)
+						tab := ui.Row(c.Key("tab-"+path)).Height(EditorTabBarHeight).Padding(0, 11).Gap(6).
+							AlignItems(ui.Center).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 						tabHovered := tab.Hovered()
 						tab.Children(func() {
 							if isActive {
-								ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(2).Background(tc.Accent)
+								ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(2).Background(tc.Text)
 							}
 							if isTerm {
-								ui.Icon(c, icons.TablerTerminal).Width(13).Height(13).TextColor(tc.Accent)
+								ui.Icon(c, icons.TablerTerminal).Width(13).Height(13).TextColor(tc.IconMuted)
 							} else {
 								icons.RenderFileIcon(c, relPath, 13, tc.IconMuted)
 							}
 							if isPinned {
-								ui.Icon(c, icons.TablerPinFilled).Width(9).Height(9).TextColor(tc.Accent)
+								ui.Icon(c, icons.TablerPinFilled).Width(9).Height(9).TextColor(tc.Text)
 							}
-							label := ui.Text(c, baseName).FontSize(12)
+							label := ui.Text(c, baseName).FontSize(12).SingleLine()
 							if isActive {
-								label.FontWeight(600).TextColor(tc.Text)
+								label.FontWeight(500).TextColor(tc.Text)
 							} else {
 								label.TextColor(tc.TextMuted)
 							}
@@ -304,7 +301,7 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 								}
 							})
 							if closeBtn.Hovered() {
-								closeBtn.Background(tc.Text.Alpha(0.12))
+								closeBtn.Background(tc.Text.Alpha(0.1))
 							}
 							if closeBtn.Clicked() {
 								closedThisTab = true
@@ -919,29 +916,35 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 			})
 			return
 		}
-		renderEditorEmptyCard(520, func() {
-			ui.Icon(c, icons.TablerFileCode).Width(40).Height(40).TextColor(tc.IconMuted.Alpha(0.75))
-			ui.Text(c, "No file open").FontSize(16).FontWeight(600).TextColor(tc.Text)
-			ui.Text(c, "Select a file from the workspace sidebar or press ⌘P to open.").FontSize(12).TextColor(tc.TextMuted)
-			ui.Row(c).Gap(8).Margin(6, 0, 0, 0).Children(func() {
-				openFileBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).
+		ui.Column(c).Grow(1).Fill().Center().Gap(12).Padding(24).Children(func() {
+			ui.Box(c).Size(44, 44).Radius(12).Background(tc.ToolbarControl).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Icon(c, icons.TablerFileCode).Width(22).Height(22).TextColor(tc.IconMuted)
+			})
+			ui.Text(c, "No file open").FontSize(15).FontWeight(600).TextColor(tc.Text)
+			ui.Text(c, "Pick a file from Explorer or press ⌘P to jump straight in.").FontSize(12.5).TextColor(tc.TextMuted)
+			ui.Row(c).Gap(8).Margin(8, 0, 0, 0).Wrap().Justify(ui.Center).Children(func() {
+				openFileBtn := ui.Row(c).Height(32).Radius(999).Padding(0, 14).Shrink(0).
 					Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Gap(6).Cursor(ui.CursorPointer)
 				openFileBtn.Children(func() {
-					ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.AccentForeground)
-					ui.Text(c, "Open File (⌘P)").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+					ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.AccentForeground).Shrink(0)
+					ui.Text(c, "Open File (⌘P)").FontSize(11.5).FontWeight(600).TextColor(tc.AccentForeground).SingleLine()
 				})
+				if openFileBtn.Hovered() {
+					openFileBtn.Opacity(0.9)
+				}
 				if openFileBtn.Clicked() {
 					if a.Palette != nil {
 						a.Palette.Toggle()
 					}
 				}
 
-				shellBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).
-					Background(tc.SurfaceRaised).BorderWidth(1, 1, 1, 1).BorderColor(tc.Border).
+				shellBtn := ui.Row(c).Height(32).Radius(999).Padding(0, 14).Shrink(0).
+					Background(tc.ToolbarControl).
 					AlignItems(ui.Center).Justify(ui.Center).Gap(6).Cursor(ui.CursorPointer)
 				shellBtn.Children(func() {
-					ui.Icon(c, icons.TablerTerminal).Width(13).Height(13).TextColor(tc.Accent)
-					ui.Text(c, "Open Shell in Pane").FontSize(11).FontWeight(500).TextColor(tc.Text)
+					ui.Icon(c, icons.TablerTerminal).Width(13).Height(13).TextColor(tc.Text).Shrink(0)
+					ui.Text(c, "Open Shell").FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine()
 				})
 				if shellBtn.Hovered() {
 					shellBtn.Background(tc.ToolbarControlHover)
@@ -950,12 +953,12 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 					a.openEditorTerminalTab("")
 				}
 
-				snipBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).
-					Background(tc.SurfaceRaised).BorderWidth(1, 1, 1, 1).BorderColor(tc.Border).
+				snipBtn := ui.Row(c).Height(32).Radius(999).Padding(0, 14).Shrink(0).
+					Background(tc.ToolbarControl).
 					AlignItems(ui.Center).Justify(ui.Center).Gap(6).Cursor(ui.CursorPointer)
 				snipBtn.Children(func() {
-					ui.Icon(c, icons.TablerBook).Width(13).Height(13).TextColor(tc.IconMuted)
-					ui.Text(c, "Snippets (⌥S)").FontSize(11).FontWeight(500).TextColor(tc.Text)
+					ui.Icon(c, icons.TablerBook).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
+					ui.Text(c, "Snippets (⌥S)").FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine()
 				})
 				if snipBtn.Hovered() {
 					snipBtn.Background(tc.ToolbarControlHover)

@@ -53,9 +53,9 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 	}
 
 	ui.Row(c.Key("agent-bottom-bar")).Height(AgentBottomBarHeight).Shrink(0).
-		Padding(0, 10).Gap(8).AlignItems(ui.Center).
-		Background(tc.Chrome).
-		BorderWidth(1, 0, 0, 0).BorderColor(tc.ToolbarBorder).
+		Padding(0, 12).Gap(8).AlignItems(ui.Center).
+		Background(tc.Canvas).
+		BorderWidth(1, 0, 0, 0).BorderColor(tc.SidebarBorder).
 		Children(func() {
 			// Left cluster: Live quota meters (click to open full Quota modal)
 			a.renderBottomQuotaStrip(c, tc)
@@ -326,24 +326,6 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 				}
 				if rrBtn.Clicked() {
 					a.HideRightEdgeRail = false
-				}
-			}
-
-			// Settings gear button moved from header to footer
-			sBtn := ui.Row(c.Key("bot-settings")).Size(20, 18).Radius(5).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-			sBtn.Tooltip("Settings (⌘,)")
-			sBtn.Children(func() {
-				ui.Icon(c, icons.TablerSettings).Width(12).Height(12).TextColor(tc.IconMuted)
-			})
-			if sBtn.Hovered() {
-				sBtn.Background(tc.Text.Alpha(0.06))
-			}
-			if sBtn.Clicked() {
-				if a.Mode == ModeStudio {
-					a.openSettings(settings.SettingsTabStudio)
-				} else {
-					a.openSettings(settings.SettingsTabGeneral)
 				}
 			}
 		})

@@ -648,52 +648,59 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 		a.renderRemoteExplorerActionBar(c, tc, ws)
 	}
 
-	// Search mode tabs in Explorer: Files & Folders | Content | Symbols
-	ui.Row(c.Key("exp-search-modes")).Padding(4, 10, 2, 10).Gap(4).AlignItems(ui.Center).Children(func() {
+	// Segmented mode switcher: Files | Content | Symbols
+	ui.Row(c.Key("exp-search-modes")).Padding(4, 10, 4, 10).AlignItems(ui.Center).Children(func() {
 		expMode := a.ExplorerSearchMode
 		if expMode == "" {
 			expMode = "files"
 		}
-		modeTab := func(id, lbl string) {
-			active := expMode == id
-			btn := ui.Row(c.Key("exp-mode-"+id)).Height(22).Radius(6).Padding(0, 8).AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
-			if active {
-				btn.Background(tc.Accent.Alpha(0.14)).BorderColor(tc.Accent.Alpha(0.45))
-			} else {
-				btn.Background(tc.Surface).BorderColor(tc.Border.Alpha(0.7))
-			}
-			btn.Children(func() {
-				col := tc.TextMuted
+		ui.Row(c).Grow(1).Height(28).Radius(999).Padding(2).Gap(2).Background(tc.ToolbarControl).Children(func() {
+			modeTab := func(id, lbl string) {
+				active := expMode == id
+				btn := ui.Row(c.Key("exp-mode-"+id)).Grow(1).Height(24).Radius(999).Padding(0, 6).
+					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				if active {
-					col = tc.Accent
+					btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
 				}
-				ui.Text(c, lbl).FontSize(10.5).FontWeight(600).TextColor(col)
-			})
-			if btn.Clicked() {
-				a.ExplorerSearchMode = id
-				if id != "files" {
-					a.FileSearchMode = id
-					if strings.TrimSpace(a.FileSearchQuery) == "" && strings.TrimSpace(ws.FilterQuery) != "" {
-						a.FileSearchQuery = ws.FilterQuery
+				btn.Children(func() {
+					col := tc.TextMuted
+					weight := 500
+					if active {
+						col = tc.Text
+						weight = 600
 					}
-					a.ContentHitsAt = ""
-					a.SymbolSearchAt = ""
-					if strings.TrimSpace(a.FileSearchQuery) != "" {
-						a.runEditorSearch()
+					ui.Text(c, lbl).FontSize(11).FontWeight(weight).TextColor(col).SingleLine()
+				})
+				if btn.Clicked() {
+					a.ExplorerSearchMode = id
+					if id != "files" {
+						a.FileSearchMode = id
+						if strings.TrimSpace(a.FileSearchQuery) == "" && strings.TrimSpace(ws.FilterQuery) != "" {
+							a.FileSearchQuery = ws.FilterQuery
+						}
+						a.ContentHitsAt = ""
+						a.SymbolSearchAt = ""
+						if strings.TrimSpace(a.FileSearchQuery) != "" {
+							a.runEditorSearch()
+						}
 					}
 				}
 			}
-		}
-		modeTab("files", "Files")
-		modeTab("content", "Content")
-		modeTab("symbols", "Symbols")
+			modeTab("files", "Files")
+			modeTab("content", "Content")
+			modeTab("symbols", "Symbols")
+		})
 	})
 
 	expMode := a.ExplorerSearchMode
 	if expMode == "" || expMode == "files" {
-		// Filter files & folders in Explorer tree
-		ui.Row(c).Padding(4, 10).Children(func() {
-			ui.TextInput(c.Key("exp-filter-input"), &ws.FilterQuery).Placeholder("Filter files & folders...").Grow(1)
+		// Filter files & folders in Explorer tree (soft pill)
+		ui.Row(c).Padding(2, 10, 6, 10).Children(func() {
+			ui.Row(c).Grow(1).Height(30).Radius(9).Padding(0, 10).Gap(7).AlignItems(ui.Center).
+				Background(tc.ToolbarControl).Children(func() {
+				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
+				ui.TextInput(c.Key("exp-filter-input"), &ws.FilterQuery).Placeholder("Go to file…").Grow(1)
+			})
 		})
 		a.renderExplorerTree(c, tc)
 	} else {
