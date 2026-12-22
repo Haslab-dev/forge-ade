@@ -88,6 +88,12 @@ func (a *AppUI) renderModals(c *ui.Context) {
 	if a.ShowCustomCommandsModal {
 		a.renderCustomCommandsModal(c)
 	}
+	if a.ShowApprovalQueueModal {
+		a.renderGlobalApprovalQueueModal(c)
+	}
+	if a.ShowTaskInspectModal {
+		a.renderTaskInspectionModal(c)
+	}
 	if a.ShowShortcutsModal {
 		a.renderShortcutsModal(c)
 	}

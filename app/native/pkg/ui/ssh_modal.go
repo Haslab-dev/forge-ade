@@ -548,6 +548,7 @@ func (a *AppUI) DeleteSSHConfig(id string) {
 		if a.Engine != nil {
 			_ = a.Engine.DisconnectSSH(id)
 		}
+		a.closeWorkspaceSSHTerminals(map[string]bool{id: true})
 		var closeTabIDs []string
 		for _, rt := range a.RemoteMainTabs {
 			rtConn, _, _, _ := parseSSHWorkspaceURI(rt.URI)
@@ -667,17 +668,18 @@ func (a *AppUI) ConnectCurrentSSH() {
 	}
 
 	a.startSSHConnect(cfg, func(status *remotefs.ConnectionStatus) {
-		// Save profile and switch workspace in Agent Mode on success (never deprecated ModeEditor).
+		// Save profile and open an SSH shell terminal session directly in the main pane
+		// (instead of popping open the right sidebar SSH folder).
 		a.SaveSSHConfig(cfg)
 		remoteURI := buildRemoteWorkspaceURI(status.ID, status.RemotePath)
 		a.ShowSSHModal = false
 		if a.Mode != ModeAgent {
 			a.setMode(ModeAgent)
 		}
-		a.ExplorerPinnedWorkspace = false
-		a.ShowRightDrawer = true
-		a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
-		a.switchWorkspace(remoteURI)
+		a.IsGitClientOpen = false
+		a.EditorPaneOpen = false
+		a.AgentViewMode = AgentViewChat
+		a.openRemoteMainShell(remoteURI, &cfg)
 	})
 }
 
@@ -848,18 +850,25 @@ func (a *AppUI) ReconnectSSHForURI(targetURI string) {
 			}
 
 			// Re-attach any open remote terminals (RemoteMainTabs, Editor terminal tabs,
-			// and Bottom terminal) in-place using the fresh SSHCommand so tmux resumes.
+			// and Bottom terminal) in-place using fresh SSH commands so tmux resumes
+			// without sharing/leaking the main-pane RemoteMainTabs tmux session.
 			if a.Engine != nil && a.Engine.RemoteFS != nil {
 				if client, remotePath, ok := a.Engine.RemoteFS.ParseRemotePath(targetURI); ok && client != nil {
-					prog, args, env := client.SSHCommand(remotePath)
-					freshCmd := append([]string{prog}, args...)
 					restarted := map[*terminal.TerminalState]bool{}
-					reattach := func(ts *terminal.TerminalState) {
+					reattach := func(ts *terminal.TerminalState, role string) {
 						if ts == nil || restarted[ts] {
 							return
 						}
 						restarted[ts] = true
-						ts.Command = append([]string(nil), freshCmd...)
+						rp := remotePath
+						if cwd := ts.ActiveTabCwd(); strings.HasPrefix(cwd, "ssh://") {
+							if _, tabPath, _, _ := parseSSHWorkspaceURI(cwd); tabPath != "" {
+								rp = tabPath
+							}
+						}
+						suffix := fmt.Sprintf("%s-%d", role, time.Now().UnixNano())
+						prog, args, env := client.SSHCommandForSession(rp, suffix)
+						ts.Command = append([]string{prog}, args...)
 						ts.Env = append([]string(nil), env...)
 						_ = ts.Restart()
 					}
@@ -885,7 +894,7 @@ func (a *AppUI) ReconnectSSHForURI(targetURI string) {
 						}
 					}
 
-					// 1. Editor main-pane terminal tabs (if any terminal:// tab is open).
+					// 1. Editor main-pane terminal tabs (only when bound to this SSH connection).
 					hasEditorTermTab := false
 					if a.Editor != nil {
 						for _, tabPath := range a.Editor.OpenTabs() {
@@ -895,14 +904,16 @@ func (a *AppUI) ReconnectSSHForURI(targetURI string) {
 							}
 						}
 					}
-					if hasEditorTermTab && a.Terminal != nil {
-						reattach(a.Terminal)
+					if hasEditorTermTab && a.Terminal != nil && a.Terminal.MatchesSSHConnection(connID) {
+						reattach(a.Terminal, "ed")
 					}
 
-					// 2. Active mode terminal (Bottom terminal / Right drawer terminal).
-					if ts := a.activeTerminal(); ts != nil {
-						if ts.IsExited() || a.isBottomTerminalVisible() || (a.ShowRightDrawer && a.RightDrawerTab == RightTabTerminal) {
-							reattach(ts)
+					// 2. Active mode terminal (Bottom terminal / Right drawer terminal):
+					// only reattach if it already belongs to this SSH connection and is open.
+					// Never overwrite a deferred or local terminal just because IsExited is true.
+					if ts := a.activeTerminal(); ts != nil && ts.MatchesSSHConnection(connID) {
+						if a.isBottomTerminalVisible() || (a.ShowRightDrawer && a.RightDrawerTab == RightTabTerminal) {
+							reattach(ts, "ws")
 						}
 					}
 				}
@@ -992,6 +1003,46 @@ func (a *AppUI) populateTopTabNewMenu(m *ui.Menu) {
 	}
 }
 
+// closeWorkspaceSSHTerminals closes and removes any cached or active dock/editor
+// TerminalState bound to one of the disconnected SSH connection IDs so no dead
+// remote SSH PTY leaks after DisconnectSSH or DeleteSSHConfig.
+func (a *AppUI) closeWorkspaceSSHTerminals(connIDs map[string]bool) {
+	if len(connIDs) == 0 {
+		return
+	}
+	matchesAny := func(ts *terminal.TerminalState) bool {
+		if ts == nil {
+			return false
+		}
+		for cid := range connIDs {
+			if ts.MatchesSSHConnection(cid) {
+				return true
+			}
+		}
+		return false
+	}
+	pruneMap := func(m map[string]*terminal.TerminalState) {
+		for k, ts := range m {
+			if matchesAny(ts) {
+				ts.Close()
+				delete(m, k)
+			}
+		}
+	}
+	pruneMap(a.WorkspaceTerminals)
+	pruneMap(a.EditorBottomWorkspaceTerminals)
+	pruneMap(a.AgentWorkspaceTerminals)
+	if matchesAny(a.Terminal) {
+		a.Terminal.Close()
+	}
+	if matchesAny(a.EditorBottomTerminal) {
+		a.EditorBottomTerminal.Close()
+	}
+	if matchesAny(a.AgentTerminal) {
+		a.AgentTerminal.Close()
+	}
+}
+
 // DisconnectSSH closes active remote SSH connections and reverts SSH workspaces to local.
 func (a *AppUI) DisconnectSSH() {
 	disconnected := map[string]bool{}
@@ -1030,6 +1081,7 @@ func (a *AppUI) DisconnectSSH() {
 			closedTabs++
 		}
 	}
+	a.closeWorkspaceSSHTerminals(disconnected)
 	if wasOnSSH {
 		a.ExplorerPinnedWorkspace = false
 		home, _ := os.UserHomeDir()

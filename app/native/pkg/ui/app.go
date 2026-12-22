@@ -92,17 +92,17 @@ const (
 	RightTabActivity  = 19
 )
 
-// Layout metrics of ForgeADE's CSS
+// Layout metrics of ForgeADE v2
 const (
-	WorkspaceTopBarHeight = float32(40)
-	RightDrawerDefault    = float32(360)
-	LeftSidebarDefault    = float32(288)
+	WorkspaceTopBarHeight = theme.PaneTabBarHeightV2 // 34px flush-top bar
+	RightDrawerDefault    = theme.DrawerWidthV2      // 344px Side Tools Drawer
+	LeftSidebarDefault    = theme.SidebarWidthV2     // 248px Unified Project Sidebar
 	TerminalHeaderHeight  = float32(34)
-	StatusBarHeight       = float32(24)
+	StatusBarHeight       = theme.EditorFooterHeightV2 // 24px Editor-only Footer
 	ActivityBarWidth      = float32(48)
 	FileTreeDefaultWidth  = float32(230)
 	FileTreeRowHeight     = float32(22)
-	EditorTabBarHeight    = float32(35)
+	EditorTabBarHeight    = theme.PaneTabBarHeightV2
 )
 
 // SideChatSession stores conversation history and state for a side chat tab.
@@ -294,7 +294,8 @@ type AppUI struct {
 	SelectedFile                string
 	FileSearchQuery             string
 	FileSearchHits              []workspace.FileSearchHit
-	FileSearchMode              string // "files" | "content" (ProjectSearchModal parity)
+	FileSearchMode              string // "files" | "symbols" | "content"
+	FileSearchError             string
 	FileSearchCase              bool
 	FileSearchRegex             bool
 	FileSearchWholeWord         bool
@@ -309,6 +310,7 @@ type AppUI struct {
 	ContentHits                 []search.RankedResult
 	ContentHitsAt               string
 	ExplorerSearchMode          string // "" | "files" | "content" | "symbols"
+	ExplorerOpenFilesCollapsed  bool
 	SymbolSearchHits            []palette.SymbolHit
 	SymbolSearchAt              string
 	toolFilePreviewMu           sync.Mutex
@@ -336,6 +338,19 @@ type AppUI struct {
 	RemoteVPSBusy               bool
 	RemoteVPSLog                string
 	RightNoteDraftBody          string
+	RightNoteDraftTitle         string
+	RightNoteDraftColor         string
+	RightNoteDraftPinned        bool
+	RightNoteComposerOpen       bool
+	RightNoteSearchQuery        string
+	RightNoteEditingID          string
+	RightNoteEditTitle          string
+	RightNoteEditBody           string
+	RightNoteEditColor          string
+	RightNoteEditPinned         bool
+	RightNoteEditMode           string // "edit" | "preview" | "split"
+	RightNoteExpandedIDs        map[string]bool
+	NoteMdOpts                  markdown.Options
 	devPortsCheckedAt           time.Time
 	devPortsCache               []int
 	SideChatMessages            []*agent.ChatMessage
@@ -447,6 +462,10 @@ type AppUI struct {
 	AgentSplitFilePath     string
 	AgentSplitWidth        float32
 	AgentSplitInput        string
+	SplitSessionIDs        []string          // Up to 3 extra split panes (4 total = 2x2 grid)
+	SplitLayout            string            // "side" (1x2) | "three" (3-pane) | "grid" (2x2)
+	SplitInputs            map[string]string // Independent composer draft per split pane session
+	SplitFocusedSessionID  string            // Tracks focused pane outline
 	Bots                   *agent.BotStore
 	BotGroups              *agent.BotGroupStore
 	BotsSectionCollapsed   bool
@@ -644,6 +663,7 @@ type AppUI struct {
 	NoteSearchQuery          string
 	NoteComposerOpen         bool
 	NoteExpandedID           string
+	NoteDetailMode           string // "edit" | "preview" | "split"
 	NoteEditTitle            string
 	NoteEditBody             string
 	NoteEditColor            string
@@ -802,7 +822,27 @@ type AppUI struct {
 	SSHHostSearch string
 
 	// Follow Agent: auto-jump the editor to files the agent edits.
-	FollowAgent                  bool
+	FollowAgent       bool
+	FollowAgentPaused bool // Auto-paused when user edits/scrolls manually
+
+	// ForgeADE v2 UI state
+	ShowSessionHistoryFlyout     bool
+	SessionHistoryQuery          string
+	ShowQuotaPopover             bool
+	ShowSSHPopover               bool
+	ShowApprovalQueueModal       bool
+	ShowTaskInspectModal         bool
+	TaskInspectSessionID         string
+	TaskInspectSelectedIdx       int
+	SideToolsPinned              bool // false = overlay drawer (0px layout shift), true = pinned split
+	ProposedFixExpanded          bool
+	diagStderrExpanded           map[string]bool
+	TilingMgr                    *TilingPaneManager
+	EditorSidebarTab             string // "files" | "git" | "symbols" | "search"
+	BotsLeftSidebarHidden        bool   // Auto-collapsed in Detailed Swarm view on <1720px viewports
+	RailPinnedProjects           []string
+	RailHiddenProjects           []string
+	RailHoverAt                  time.Time
 	GitHistoryWidth              float32
 	SidebarSearchOpen            bool
 	ShowProjectSearch            bool
@@ -819,6 +859,7 @@ type AppUI struct {
 	settingsSearchFocusRequested bool
 	QuotaData                    map[string]interface{}
 	QuotaFetching                bool
+	quotaFetchGen                uint64
 	ShowRemoteModal              bool
 	RemoteLoading                bool
 	RemoteError                  string
@@ -1153,7 +1194,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		AgentViewMode:                  AgentViewChat,
 		OrchestratorAutoCollapseDone:   true,
 		RecentWorkspaces:               loadRecentWorkspacesForEngine(engine),
-		ShowLeftSidebar:                true,
+		ShowLeftSidebar:                false,
 		BotsSectionCollapsed:           true,
 		LeftSidebarWidth:               LeftSidebarDefault,
 		RightDrawerWidth:               RightDrawerDefault,
@@ -1509,7 +1550,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		// Follow Agent: jump the editor to the file the turn edited
 		// (layoutStore.isFollowAgentMode parity).
 		appUI.runOnUI(func() {
-			if !appUI.FollowAgent {
+			if !appUI.FollowAgent || appUI.FollowAgentPaused {
 				return
 			}
 			if changed, ok := appUI.Agent.LastTurnChangedFile(nativeID); ok {
@@ -2031,14 +2072,39 @@ func (a *AppUI) refreshQuotaAsync() {
 	if a.QuotaFetching || a.Engine == nil {
 		return
 	}
+	a.startQuotaFetch()
+}
+
+// refreshQuotaForceAsync invalidates any in-flight quota fetch (e.g. after an
+// account switch or explicit refresh) so stale responses can never overwrite
+// the new account's QuotaData.
+func (a *AppUI) refreshQuotaForceAsync() {
+	a.refreshAllGLMQuotasAsync()
+	if a.Engine == nil {
+		return
+	}
+	a.startQuotaFetch()
+}
+
+func (a *AppUI) startQuotaFetch() {
+	a.quotaFetchGen++
+	gen := a.quotaFetchGen
 	a.QuotaFetching = true
 	a.lastQuotaPollUnix.Store(time.Now().Unix())
 	go func() {
 		data := a.Engine.GetAgentQuota("agent-agy")
 		a.runOnUI(func() {
+			if gen != a.quotaFetchGen {
+				return
+			}
 			a.QuotaFetching = false
 			if data != nil {
 				a.QuotaData = data
+				if a.Settings != nil {
+					if mgr := a.Settings.AntigravityAccountMgr(); mgr != nil {
+						mgr.SyncQuotaFromMap(data)
+					}
+				}
 			}
 			a.syncAntigravityModelsToACP()
 			a.invalidateUI()
@@ -2202,8 +2268,15 @@ func (a *AppUI) View(c *ui.Context) {
 		a.Palette.OpenCommands()
 	}
 	if cmdOrCtrlShift(ui.KeyF) {
-		// Project search modal (Zed style), prefilled with the selection.
-		a.openProjectSearch()
+		if a.Mode == ModeEditor {
+			a.ShowLeftSidebar = true
+			a.IsGitClientOpen = false
+			a.EditorActivity = ActivitySearch
+			a.FileSearchMode = "content"
+		} else {
+			// Project search modal (Zed style), prefilled with the selection.
+			a.openProjectSearch()
+		}
 	}
 	if cmdOrCtrl(ui.KeyY) && a.Agent != nil && a.Agent.ActiveSession() != nil {
 		// Approve the pending permission (⌘Y, AgentApprovalBar parity).
@@ -2362,9 +2435,84 @@ func (a *AppUI) View(c *ui.Context) {
 	// the command palette ("Open Workspace Folder") and the sidebar header.
 	if cmdOrCtrl(ui.Key1) {
 		a.setMode(ModeAgent)
+		a.IsGitClientOpen = false
+		a.EditorPaneOpen = false
+		a.AgentViewMode = AgentViewChat
 	}
 	if cmdOrCtrl(ui.Key2) {
-		a.setMode(ModeStudio)
+		a.setMode(ModeBots)
+		a.IsGitClientOpen = false
+		a.EditorPaneOpen = false
+	}
+	if cmdOrCtrl(ui.Key3) {
+		a.IsGitClientOpen = false
+		a.ActiveTaskKind = "agent"
+		a.openBoardSurface()
+	}
+	if cmdOrCtrl(ui.Key4) {
+		a.enterEditorModeFromRail()
+	}
+	if cmdOrCtrl(ui.KeyH) {
+		a.ShowSessionHistoryFlyout = !a.ShowSessionHistoryFlyout
+		if a.ShowSessionHistoryFlyout {
+			a.ShowQuotaPopover = false
+			a.ShowSSHPopover = false
+		}
+	}
+	if cmdOrCtrlShift(ui.KeyA) {
+		a.ShowApprovalQueueModal = !a.ShowApprovalQueueModal
+	}
+	if cmdOrCtrlShift(ui.KeyBackslash) {
+		a.SideToolsPinned = !a.SideToolsPinned
+		if a.SideToolsPinned {
+			a.ShowRightDrawer = true
+		}
+	}
+	// ForgeADE v2 Multi-Pane Tiling shortcuts (⌘D, ⌘⇧D, ⌘⇧Z, ⌥⌘ Arrows)
+	if cmdOrCtrl(ui.KeyD) {
+		winW, winH := c.Size()
+		a.ensureTilingMgr().SplitPane("", SplitHorizontal, PaneTab{
+			ID:      fmt.Sprintf("term-%d", time.Now().UnixNano()),
+			Title:   "Terminal",
+			Surface: PaneSurface{Kind: SurfaceSSHTerminal},
+		}, winW, winH)
+		if a.Mode == ModeAgent && a.AgentSplitSessionID == "" && a.Agent != nil {
+			if sess := a.Agent.ActiveSession(); sess != nil {
+				a.AgentSplitSessionID = sess.ID
+			}
+		}
+	}
+	if cmdOrCtrlShift(ui.KeyD) {
+		winW, winH := c.Size()
+		a.ensureTilingMgr().SplitPane("", SplitVertical, PaneTab{
+			ID:      fmt.Sprintf("term-%d", time.Now().UnixNano()),
+			Title:   "Terminal",
+			Surface: PaneSurface{Kind: SurfaceSSHTerminal},
+		}, winW, winH)
+		if a.Mode == ModeAgent {
+			a.ShowAgentBottomTerminal = true
+		} else if a.Mode == ModeEditor {
+			a.ShowBottomTerminal = true
+		}
+	}
+	if cmdOrCtrlShift(ui.KeyZ) {
+		a.ensureTilingMgr().ToggleZoom()
+	}
+	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyLeft) {
+		winW, winH := c.Size()
+		a.ensureTilingMgr().MoveFocus("left", winW, winH)
+	}
+	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyRight) {
+		winW, winH := c.Size()
+		a.ensureTilingMgr().MoveFocus("right", winW, winH)
+	}
+	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyUp) {
+		winW, winH := c.Size()
+		a.ensureTilingMgr().MoveFocus("up", winW, winH)
+	}
+	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyDown) {
+		winW, winH := c.Size()
+		a.ensureTilingMgr().MoveFocus("down", winW, winH)
 	}
 	if cmdOrCtrl(ui.KeyBackslash) && a.Mode == ModeAgent {
 		if !a.EditorPaneOpen {
@@ -2420,47 +2568,61 @@ func (a *AppUI) View(c *ui.Context) {
 		}
 	}
 
-	// Root layout: persistent far-left icon rail + resizable sidebar + main workspace.
-	if a.Mode == ModeAgent {
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Grow(1).FillWidth().Clip().AlignItems(ui.Stretch).Children(func() {
+	// ForgeADE v2 AppShell: single persistent 56px Branded Adaptive Rail across all modes,
+	// zero global top header, zero bottom footer on non-editor modes.
+	// Left Sidebar now behaves as a Floating Overlay Drawer (0px layout shift on main canvas).
+	if a.Mode == ModeAgent || a.Mode == ModeStudio {
+		ui.Box(c).Fill().Clip().Children(func() {
+			ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.renderNavRail(c)
-				if a.ShowLeftSidebar {
-					ui.Split(c, &a.LeftSidebarWidth, func() {
-						a.renderAgentSidebar(c)
-					}, func() {
-						a.renderMainColumn(c)
-					}).SplitReset(LeftSidebarDefault).Fill()
-				} else {
-					a.renderMainColumn(c)
-				}
+				a.renderMainColumn(c)
 			})
-			a.renderAgentBottomBar(c)
-		})
-	} else if a.Mode == ModeStudio {
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Children(func() {
-				a.renderNavRail(c)
-				if a.ShowLeftSidebar {
-					ui.Split(c, &a.LeftSidebarWidth, func() {
-						a.renderAgentSidebar(c)
-					}, func() {
-						a.renderMainColumn(c)
-					}).SplitReset(LeftSidebarDefault).Fill()
-				} else {
-					a.renderMainColumn(c)
+			if a.ShowLeftSidebar {
+				// Click-outside transparent scrim to dismiss floating left drawer.
+				scrim := ui.Box(c.Key("left-drawer-scrim")).Absolute().
+					Left(NavRailWidth).Top(0).Right(0).Bottom(0).
+					Background(ui.RGBA(0, 0, 0, 0.14))
+				if scrim.Clicked() {
+					a.ShowLeftSidebar = false
 				}
-			})
-			a.renderAgentBottomBar(c)
+				sbW := a.LeftSidebarWidth
+				if sbW < 220 {
+					sbW = LeftSidebarDefault
+				}
+				if sbW > 420 {
+					sbW = 420
+				}
+				drawerTc := a.ThemeMgr.Colors()
+				ui.Box(c.Key("left-floating-drawer")).Absolute().
+					Left(NavRailWidth).Top(0).Bottom(0).Width(sbW).
+					Background(drawerTc.Sidebar).
+					BorderWidth(0, 1, 0, 0).BorderColor(drawerTc.BorderStrong).
+					Shadow(8, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Clip().
+					Children(func() {
+						a.renderAgentSidebar(c)
+					})
+			}
 		})
 	} else if a.Mode == ModeBots {
 		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 			a.renderNavRail(c)
 			a.renderBotsStandaloneScreen(c)
 		})
+	} else if a.Mode == ModeEditor {
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			a.renderNavRail(c)
+			a.renderMainColumn(c)
+		})
 	} else {
 		a.renderMainColumn(c)
 	}
+
+	// L3/L4 Floating Rail Flyouts & Popovers (rendered above canvas panes)
+	tc := a.ThemeMgr.Colors()
+	a.renderRailProjectHoverPopover(c, tc)
+	a.renderSessionHistoryFlyout(c, tc)
+	a.renderRailQuotaPopover(c, tc)
+	a.renderRailSSHPopover(c, tc)
 
 	// Track editor cursor/buffer activity for the coding pet
 	if a.isEditorActive() && a.Editor != nil && a.Pet != nil && a.Pet.Tracker != nil {
@@ -2471,6 +2633,10 @@ func (a *AppUI) View(c *ui.Context) {
 				a.Pet.Tracker.RecordKeystroke()
 				if doc.Editor.Buffer.Modified() {
 					a.Pet.Tracker.RecordEdit()
+					// Ergonomic auto-pause for Follow Agent Edits when user edits manually
+					if a.FollowAgent && !a.FollowAgentPaused {
+						a.FollowAgentPaused = true
+					}
 				}
 			}
 			a.lastEditorActivitySig = sig
@@ -3904,7 +4070,8 @@ func (a *AppUI) newWorkspaceTerminalState(rawDir string) *terminal.TerminalState
 		ts.Cwd = rawDir
 		if a.Engine != nil && a.Engine.RemoteFS != nil {
 			if client, remotePath, ok := a.Engine.RemoteFS.ParseRemotePath(rawDir); ok && client != nil {
-				prog, args, env := client.SSHCommand(remotePath)
+				suffix := fmt.Sprintf("ws-%d", time.Now().UnixNano())
+				prog, args, env := client.SSHCommandForSession(remotePath, suffix)
 				ts.Command = append([]string{prog}, args...)
 				ts.Env = env
 				_, remotePath, _, folderName := parseSSHWorkspaceURI(rawDir)
@@ -4585,16 +4752,12 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 					a.renderRightDrawer(c)
 				}
 			}
-			if !a.HideRightEdgeRail {
-				a.renderRightEdgeToolStrip(c)
-			}
 		})
 		return
 	}
 	if a.Mode == ModeEditor {
+		// CR-FORGE-UI-2026-02.1: Single flush-top 36px tab bar (no duplicate workspace header above editor tabs).
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
-			a.renderWorkspaceHeader(c)
-
 			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				a.renderEditorSurface(c)
 			})
@@ -4604,19 +4767,20 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 		return
 	}
 
-	// Agent Mode multi-pane workspace: primary center pane (+ optional side-by-side
-	// split session pane, Orca style) + collapsible right drawer.
+	// Agent Mode multi-pane workspace: supports 1 (full), 2 (side-by-side),
+	// 3 (left + 2 stacked right), or 4 (2×2 grid) full-featured Agent Chat panes
+	// with drag-and-drop drop-zone splitting + collapsible right drawer.
 	ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Stretch).Children(func() {
-		splitSess := (*agent.AgentSession)(nil)
-		if a.AgentSplitSessionID != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
-			splitSess = a.findAgentSessionByID(a.AgentSplitSessionID)
+		var splitIDs []string
+		if !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+			splitIDs = a.normalizedSplitSessions()
 		}
 		splitFile := ""
-		if splitSess == nil && a.AgentSplitFilePath != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+		if len(splitIDs) == 0 && a.AgentSplitFilePath != "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
 			splitFile = a.AgentSplitFilePath
 		}
 		var orchData *orchBSPData
-		if splitSess == nil && splitFile == "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+		if len(splitIDs) == 0 && splitFile == "" && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
 			orchData = a.prepareBotOrchestratorBSP(c)
 		}
 
@@ -4630,9 +4794,7 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 
 				mainRow := ui.Row(c.Key("primary-rail-row")).Grow(1).AlignItems(ui.Stretch)
 				mainRow.Children(func() {
-					if !a.ShowLeftSidebar {
-						a.renderCollapsedLeftRail(c)
-					}
+					// CR-01: Legacy second left rail (renderCollapsedLeftRail) removed.
 					ui.Column(c).Grow(1).FillHeight().Padding(0).Children(func() {
 						paneBody := ui.Column(c).Grow(1).Fill().Background(tc.Canvas).Clip()
 						if a.IsGitClientOpen || a.AgentViewMode != AgentViewChat {
@@ -4648,21 +4810,17 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 							}
 						})
 					})
-					if !a.ShowLeftSidebar {
-						a.renderCollapsedRailHoverPopover(c, mainRow.Bounds())
-					}
 				})
 			})
 		}
 
 		if a.ShowRightDrawer && a.RightDrawerMaximized {
 			a.renderRightDrawer(c)
-			if !a.HideRightEdgeRail {
-				a.renderRightEdgeToolStrip(c)
-			}
 			return
 		}
-		if splitSess != nil || splitFile != "" {
+		if len(splitIDs) > 0 {
+			a.renderMultiSplitWorkspace(c, a.ThemeMgr.Colors(), renderPrimaryPane)
+		} else if splitFile != "" {
 			half := float32(480)
 			var avail float32
 			if winW, _ := c.Size(); winW > 0 {
@@ -4683,7 +4841,6 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 			if a.AgentSplitWidth <= 0 {
 				a.AgentSplitWidth = half
 			} else if avail >= 680 {
-				// Ensure the right split pane keeps enough room for its tab header and controls.
 				maxLeft := avail - 360
 				if maxLeft < 280 {
 					maxLeft = avail / 2
@@ -4698,11 +4855,7 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 			ui.Split(c, &a.AgentSplitWidth, func() {
 				renderPrimaryPane()
 			}, func() {
-				if splitSess != nil {
-					a.renderSplitSessionPane(c, a.ThemeMgr.Colors(), splitSess)
-				} else {
-					a.renderSplitFilePane(c, a.ThemeMgr.Colors(), splitFile)
-				}
+				a.renderSplitFilePane(c, a.ThemeMgr.Colors(), splitFile)
 			}).SplitReset(half).Grow(1).FillHeight()
 		} else if orchData != nil {
 			var avail float32
@@ -4747,15 +4900,40 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 		}
 
 		if a.ShowRightDrawer {
-			maxRight := float32(750)
-			if winW, _ := c.Size(); winW > 0 && winW*0.6 < maxRight {
-				maxRight = winW * 0.6
+			if a.SideToolsPinned {
+				maxRight := float32(750)
+				if winW, _ := c.Size(); winW > 0 && winW*0.6 < maxRight {
+					maxRight = winW * 0.6
+				}
+				LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
+				a.renderRightDrawer(c)
+			} else {
+				// Floating overlay Side Tools Drawer (0px layout shift on main canvas).
+				rScrim := ui.Box(c.Key("right-drawer-scrim")).Absolute().
+					Left(0).Top(0).Right(0).Bottom(0).
+					Background(ui.RGBA(0, 0, 0, 0.14))
+				if rScrim.Clicked() {
+					a.ShowRightDrawer = false
+					a.RightDrawerMaximized = false
+				}
+				dW := a.RightDrawerWidth
+				if dW < 300 {
+					dW = RightDrawerDefault
+				}
+				if winW, _ := c.Size(); winW > 0 && winW*0.6 < dW {
+					dW = winW * 0.6
+				}
+				drawerTc := a.ThemeMgr.Colors()
+				ui.Box(c.Key("right-floating-drawer")).Absolute().
+					Right(0).Top(0).Bottom(0).Width(dW).
+					Background(drawerTc.Sidebar).
+					BorderWidth(0, 0, 0, 1).BorderColor(drawerTc.BorderStrong).
+					Shadow(-8, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Clip().
+					Children(func() {
+						a.renderRightDrawer(c)
+					})
 			}
-			LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
-			a.renderRightDrawer(c)
 		}
-		if !a.HideRightEdgeRail {
-			a.renderRightEdgeToolStrip(c)
-		}
+		// CR-03: Rightmost vertical icon strip (renderRightEdgeToolStrip) removed.
 	})
 }

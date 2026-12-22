@@ -95,8 +95,8 @@ func (a *AppUI) renderInlineAiBar(c *ui.Context, tc theme.ThemeColors) {
 		return
 	}
 
-	bar := ui.Column(c).Absolute().Top(38).Left(16).Right(16).MaxWidth(480).Radius(14).
-		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Focus.Alpha(0.5)).
+	bar := ui.Column(c).Absolute().Top(38).Left(16).Right(16).MaxWidth(520).Radius(theme.RadiusPopover).
+		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.FocusInputRing).
 		Shadow(0, 16, 40, -16, ui.RGBA(0, 0, 0, 0.5)).Padding(10).Gap(8).Clip()
 	bar.Children(func() {
 		// Header: icon + title + close
@@ -157,25 +157,48 @@ func (a *AppUI) renderInlineAiBar(c *ui.Context, tc theme.ThemeColors) {
 			})
 		}
 
-		// Proposal preview + resolution buttons.
+		// CR-10: Inline AI diff hunk preview with semantic DiffDelBg / DiffAddBg bands.
 		if ia.HasProposal {
-			box := ui.Scroll(c.Key("ia-prop-scroll")).MaxHeight(220).Radius(8).Background(tc.CodeBackground).Padding(8)
+			box := ui.Scroll(c.Key("ia-prop-scroll")).MaxHeight(240).Radius(theme.RadiusCardV2).
+				Background(tc.CodeBackground).BorderWidth(1).BorderColor(tc.BorderSubtle).Padding(6, 0)
 			box.Children(func() {
-				ui.Text(c, ia.Proposed).FontSize(11).Font("Geist Mono").Selectable()
+				ui.Column(c).FillWidth().Gap(1).Children(func() {
+					if strings.TrimSpace(ia.OrigText) != "" {
+						for li, ln := range strings.Split(ia.OrigText, "\n") {
+							if li >= 40 {
+								break
+							}
+							ui.Row(c.Key(fmt.Sprintf("ia-del-%d", li))).FillWidth().Padding(1, 10).Gap(6).Background(tc.DiffDelBg).Children(func() {
+								ui.Text(c, "-").FontSize(11).Font(theme.FontMono).TextColor(tc.Danger).Shrink(0)
+								ui.Text(c, ln).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted).Grow(1)
+							})
+						}
+					}
+					for li, ln := range strings.Split(ia.Proposed, "\n") {
+						if li >= 80 {
+							break
+						}
+						ui.Row(c.Key(fmt.Sprintf("ia-add-%d", li))).FillWidth().Padding(1, 10).Gap(6).Background(tc.DiffAddBg).Children(func() {
+							ui.Text(c, "+").FontSize(11).Font(theme.FontMono).TextColor(tc.Ok).Shrink(0)
+							ui.Text(c, ln).FontSize(11).Font(theme.FontMono).TextColor(tc.Text).Grow(1)
+						})
+					}
+				})
 			})
 			ui.Row(c).Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				retry := composerControlChip(c, tc, icons.TablerRefresh, "Retry", "", false)
 				if retry.Clicked() && !ia.Generating {
 					a.startInlineAIGenerate()
 				}
-				reject := composerControlChip(c, tc, icons.TablerX, "Reject", "", true)
+				reject := composerControlChip(c, tc, icons.TablerX, "Discard (Esc)", "", false)
 				if reject.Clicked() {
 					ia.Reject()
 				}
-				accept := ui.Row(c).Height(28).Radius(8).Padding(0, 14).Gap(5).AlignItems(ui.Center).Background(tc.Success)
+				accept := ui.Row(c).Height(28).Radius(theme.RadiusPillV2).Padding(0, 12).Gap(5).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Ok)
 				accept.Children(func() {
-					ui.Icon(c, icons.TablerCheck).Width(13).Height(13).TextColor(tc.SuccessForeground)
-					ui.Text(c, "Accept").FontSize(12).FontWeight(600).TextColor(tc.SuccessForeground)
+					ui.Icon(c, icons.TablerCheck).Width(13).Height(13).TextColor(tc.TextInverse)
+					ui.Text(c, "Accept (⌘Enter)").FontSize(11.5).FontWeight(600).TextColor(tc.TextInverse)
 				})
 				if accept.Clicked() {
 					ia.Accept()

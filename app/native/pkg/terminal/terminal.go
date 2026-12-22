@@ -465,7 +465,8 @@ func (ts *TerminalState) SelectTab(idx int) {
 	ts.syncActiveLocked()
 }
 
-// CloseTab closes tab idx. If it is the only tab, it restarts that tab with a fresh shell.
+// CloseTab closes tab idx. If it is the only tab, a local shell restarts with
+// a fresh shell, while a remote SSH tab closes cleanly without auto-respawning.
 func (ts *TerminalState) CloseTab(idx int) {
 	var old *termplugin.Terminal
 	ts.mu.Lock()
@@ -475,11 +476,20 @@ func (ts *TerminalState) CloseTab(idx int) {
 	}
 	if len(ts.Tabs) <= 1 {
 		tab := ts.Tabs[0]
-		if !strings.HasPrefix(tab.Cwd, "ssh://") && !strings.HasPrefix(ts.Cwd, "ssh://") {
-			tab.Command = ts.localShellCommand()
-			tab.Env = nil
-			tab.Title = "Terminal"
+		if strings.HasPrefix(tab.Cwd, "ssh://") || strings.HasPrefix(ts.Cwd, "ssh://") {
+			tab.gen++
+			old = tab.Term
+			tab.Term = nil
+			tab.Exited = true
+			tab.ExitCode = 0
+			ts.syncActiveLocked()
+			ts.mu.Unlock()
+			closeTerms(old)
+			return
 		}
+		tab.Command = ts.localShellCommand()
+		tab.Env = nil
+		tab.Title = "Terminal"
 		old, _ = ts.spawnTabLocked(tab)
 		ts.mu.Unlock()
 		closeTerms(old)
@@ -501,6 +511,41 @@ func (ts *TerminalState) CloseTab(idx int) {
 	closeTerms(old)
 }
 
+// ActiveTabCwd returns the working directory (or ssh:// URI) of the active tab.
+func (ts *TerminalState) ActiveTabCwd() string {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.ActiveTabIdx >= 0 && ts.ActiveTabIdx < len(ts.Tabs) && ts.Tabs[ts.ActiveTabIdx] != nil {
+		if ts.Tabs[ts.ActiveTabIdx].Cwd != "" {
+			return ts.Tabs[ts.ActiveTabIdx].Cwd
+		}
+	}
+	return ts.Cwd
+}
+
+// MatchesSSHConnection reports whether this TerminalState or any of its tabs
+// belongs to the given ssh://<connID> connection.
+func (ts *TerminalState) MatchesSSHConnection(connID string) bool {
+	if connID == "" {
+		return false
+	}
+	prefix := "ssh://" + connID
+	match := func(uri string) bool {
+		return uri == prefix || strings.HasPrefix(uri, prefix+"/")
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if match(ts.Cwd) {
+		return true
+	}
+	for _, tab := range ts.Tabs {
+		if tab != nil && match(tab.Cwd) {
+			return true
+		}
+	}
+	return false
+}
+
 // Close terminates all running terminal processes.
 func (ts *TerminalState) Close() {
 	var toClose []*termplugin.Terminal
@@ -520,6 +565,8 @@ func (ts *TerminalState) Close() {
 	}
 	ts.Tabs = nil
 	ts.ActiveTabIdx = 0
+	ts.Exited = true
+	ts.ExitCode = 0
 	ts.mu.Unlock()
 	closeTerms(toClose...)
 }

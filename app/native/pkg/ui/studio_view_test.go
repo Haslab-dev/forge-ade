@@ -40,10 +40,10 @@ func TestStudioModeSwitching(t *testing.T) {
 		t.Fatal("expected an active studio project")
 	}
 
-	// Switch to Editor mix-pane (via legacy ModeEditor alias)
+	// Switch to standalone Code Editor Mode (ForgeADE v2 4-mode AppShell)
 	app.setMode(ModeEditor)
-	if app.Mode != ModeAgent || !app.EditorPaneOpen || !app.AgentChatCollapsed {
-		t.Fatalf("expected ModeAgent with EditorPaneOpen=true and AgentChatCollapsed=true, got mode=%d editor=%v collapsed=%v", app.Mode, app.EditorPaneOpen, app.AgentChatCollapsed)
+	if app.Mode != ModeEditor {
+		t.Fatalf("expected ModeEditor (%d), got mode=%d", ModeEditor, app.Mode)
 	}
 
 	// Switch back to Studio Mode
@@ -98,9 +98,9 @@ func TestStudioCrossModeExport(t *testing.T) {
 	// Export active project to Editor (⌘⇧E)
 	app.studioExportActive()
 
-	// Verify app transitioned to Editor mix-pane inside Agent Mode
-	if app.Mode != ModeAgent || !app.EditorPaneOpen {
-		t.Fatalf("expected ModeAgent with EditorPaneOpen=true after export, got mode=%d editor=%v", app.Mode, app.EditorPaneOpen)
+	// Verify app transitioned to standalone Code Editor Mode after export
+	if app.Mode != ModeEditor {
+		t.Fatalf("expected ModeEditor (%d) after export, got mode=%d", ModeEditor, app.Mode)
 	}
 
 	proj := app.Studio.ActiveProject()

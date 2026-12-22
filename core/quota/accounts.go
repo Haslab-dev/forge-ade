@@ -477,21 +477,30 @@ func NormalizeSubscriptionTier(tier string) string {
 // AddAccount saves a local Antigravity credential snapshot without making any
 // direct Google OAuth or internal API calls.
 func (m *AntigravityAccountManager) AddAccount(input string, label string) (*AntigravityAccount, error) {
+	return m.addAccountWithMeta(input, label, "", "", 0)
+}
+
+func (m *AntigravityAccountManager) addAccountWithMeta(input, label, email, name string, expiryTs int64) (*AntigravityAccount, error) {
 	refreshToken, accessToken, idToken, err := ParseAccountInput(input)
 	if err != nil {
 		return nil, err
 	}
 
 	acc := &AntigravityAccount{
-		Label:        label,
-		RefreshToken: refreshToken,
-		AccessToken:  accessToken,
-		IDToken:      idToken,
-		Status:       "ok",
-		LastUpdated:  time.Now().Unix(),
+		Label:           label,
+		Name:            name,
+		RefreshToken:    refreshToken,
+		AccessToken:     accessToken,
+		IDToken:         idToken,
+		ExpiryTimestamp: expiryTs,
+		Status:          "ok",
+		LastUpdated:     time.Now().Unix(),
 	}
 
-	if acc.IDToken != "" {
+	if strings.TrimSpace(email) != "" {
+		acc.Email = strings.TrimSpace(email)
+	}
+	if acc.Email == "" && acc.IDToken != "" {
 		acc.Email = parseEmailFromJWT(acc.IDToken)
 	}
 	if acc.Email == "" {
@@ -521,40 +530,73 @@ func (m *AntigravityAccountManager) AddAccount(input string, label string) (*Ant
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	found := false
+	saved := m.upsertAccountLocked(acc, activeFromDisk)
+	_ = m.saveLocked()
+	return copyAntigravityAccount(saved), nil
+}
+
+func copyAntigravityAccount(acc *AntigravityAccount) *AntigravityAccount {
+	if acc == nil {
+		return nil
+	}
+	accCopy := *acc
+	if acc.Quota != nil {
+		qCopy := *acc.Quota
+		accCopy.Quota = &qCopy
+	}
+	if len(acc.AvailableModels) > 0 {
+		accCopy.AvailableModels = append([]string(nil), acc.AvailableModels...)
+	}
+	return &accCopy
+}
+
+func (m *AntigravityAccountManager) upsertAccountLocked(acc *AntigravityAccount, activeFromDisk bool) *AntigravityAccount {
+	var saved *AntigravityAccount
 	for i, existing := range m.accounts {
-		if existing.Email == acc.Email || (existing.RefreshToken != "" && existing.RefreshToken == acc.RefreshToken) {
+		sameEmail := strings.EqualFold(existing.Email, acc.Email)
+		sameRefresh := existing.RefreshToken != "" && acc.RefreshToken != "" && existing.RefreshToken == acc.RefreshToken
+		if sameEmail || sameRefresh {
 			if acc.Label == "" && existing.Label != "" {
 				acc.Label = existing.Label
 			}
-			if existing.Tier != "" {
+			if acc.Name == "" && existing.Name != "" {
+				acc.Name = existing.Name
+			}
+			if acc.Tier == "" && existing.Tier != "" {
 				acc.Tier = existing.Tier
 			}
-			if existing.Quota != nil {
+			if acc.Quota == nil && existing.Quota != nil {
 				acc.Quota = existing.Quota
+			}
+			if len(acc.AvailableModels) == 0 && len(existing.AvailableModels) > 0 {
+				acc.AvailableModels = existing.AvailableModels
+			}
+			if acc.ExpiryTimestamp == 0 && existing.ExpiryTimestamp > 0 {
+				acc.ExpiryTimestamp = existing.ExpiryTimestamp
 			}
 			if !activeFromDisk {
 				acc.IsActive = existing.IsActive
 			}
-			acc.ID = existing.ID
+			if strings.Contains(existing.Email, "@") && !strings.Contains(existing.Email, "@local") {
+				acc.ID = existing.ID
+			}
 			m.accounts[i] = acc
-			found = true
+			saved = acc
 			break
 		}
 	}
-	if !found {
+	if saved == nil {
 		m.accounts = append(m.accounts, acc)
+		saved = acc
 	}
-	if acc.IsActive {
+	if saved.IsActive {
 		for _, existing := range m.accounts {
-			if existing != acc {
+			if existing != saved {
 				existing.IsActive = false
 			}
 		}
 	}
-
-	_ = m.saveLocked()
-	return acc, nil
+	return saved
 }
 
 // RemoveAccount deletes an account profile from local tracking.
@@ -600,7 +642,7 @@ func (m *AntigravityAccountManager) SetActive(id string) error {
 
 	var target *AntigravityAccount
 	for _, acc := range m.accounts {
-		if acc.ID == id || acc.Email == id {
+		if acc.ID == id || acc.Email == id || strings.EqualFold(acc.Email, id) {
 			target = acc
 			break
 		}
@@ -609,17 +651,26 @@ func (m *AntigravityAccountManager) SetActive(id string) error {
 		return fmt.Errorf("account not found: %s", id)
 	}
 
-	for _, acc := range m.accounts {
-		acc.IsActive = (acc == target)
-	}
-
 	home, _ := os.UserHomeDir()
 	defaultPath := filepath.Join(home, ".forge-ade", "antigravity_accounts.json")
-	if home != "" && (m.filePath == "" || m.filePath == defaultPath) {
+	syncSystemStore := home != "" && (m.filePath == "" || m.filePath == defaultPath)
+	if syncSystemStore {
+		if target.AccessToken == "" && target.RefreshToken == "" {
+			return fmt.Errorf("account %s has no saved credentials; sign in or re-import it first", target.Email)
+		}
+
 		geminiDir := filepath.Join(home, ".gemini")
 		_ = os.MkdirAll(geminiDir, 0o755)
 
-		// 1. Update ~/.gemini/google_accounts.json
+		// 1. Update macOS Keychain first (matches agy CLI precedence) so a failure
+		// aborts before mutating local active flags or ~/.gemini files.
+		if runtime.GOOS == "darwin" {
+			if err := syncMacKeychain(target); err != nil {
+				return fmt.Errorf("failed to update macOS Keychain for %s: %w", target.Email, err)
+			}
+		}
+
+		// 2. Update ~/.gemini/google_accounts.json
 		accPath := filepath.Join(geminiDir, "google_accounts.json")
 		var accsData struct {
 			Active string   `json:"active"`
@@ -629,38 +680,44 @@ func (m *AntigravityAccountManager) SetActive(id string) error {
 			_ = json.Unmarshal(data, &accsData)
 		}
 		oldList := []string{}
-		if accsData.Active != "" && accsData.Active != target.Email {
+		if accsData.Active != "" && !strings.EqualFold(accsData.Active, target.Email) {
 			oldList = append(oldList, accsData.Active)
 		}
 		for _, o := range accsData.Old {
-			if o != target.Email && o != accsData.Active {
+			if !strings.EqualFold(o, target.Email) && !strings.EqualFold(o, accsData.Active) {
 				oldList = append(oldList, o)
 			}
 		}
 		accsData.Active = target.Email
 		accsData.Old = oldList
 		if updated, err := json.MarshalIndent(accsData, "", "  "); err == nil {
-			_ = os.WriteFile(accPath, updated, 0o644)
-		}
-
-		// 2. Update ~/.gemini/oauth_creds.json
-		if target.AccessToken != "" || target.RefreshToken != "" {
-			oauthPath := filepath.Join(geminiDir, "oauth_creds.json")
-			oauthData := map[string]interface{}{
-				"access_token":  target.AccessToken,
-				"refresh_token": target.RefreshToken,
-				"id_token":      target.IDToken,
-				"token_type":    "Bearer",
-			}
-			if out, err := json.MarshalIndent(oauthData, "", "  "); err == nil {
-				_ = os.WriteFile(oauthPath, out, 0o600)
+			if err := os.WriteFile(accPath, updated, 0o644); err != nil {
+				return fmt.Errorf("failed to update google_accounts.json: %w", err)
 			}
 		}
 
-		// 3. Update macOS Keychain (service: gemini, account: antigravity)
-		if runtime.GOOS == "darwin" && (target.AccessToken != "" || target.RefreshToken != "") {
-			syncMacKeychain(target)
+		// 3. Update ~/.gemini/oauth_creds.json
+		oauthPath := filepath.Join(geminiDir, "oauth_creds.json")
+		oauthData := map[string]interface{}{
+			"access_token":  target.AccessToken,
+			"refresh_token": target.RefreshToken,
+			"id_token":      target.IDToken,
+			"token_type":    "Bearer",
 		}
+		if target.ExpiryTimestamp > 0 {
+			oauthData["expiry"] = time.Unix(target.ExpiryTimestamp, 0).Format(time.RFC3339Nano)
+		} else if target.RefreshToken != "" {
+			oauthData["expiry"] = time.Now().Add(-time.Minute).Format(time.RFC3339Nano)
+		}
+		if out, err := json.MarshalIndent(oauthData, "", "  "); err == nil {
+			if err := os.WriteFile(oauthPath, out, 0o600); err != nil {
+				return fmt.Errorf("failed to update oauth_creds.json: %w", err)
+			}
+		}
+	}
+
+	for _, acc := range m.accounts {
+		acc.IsActive = (acc == target)
 	}
 
 	invalidateAntigravityLSCache()
@@ -671,10 +728,13 @@ func (m *AntigravityAccountManager) SetActive(id string) error {
 
 // syncMacKeychain updates the macOS generic password entry (service: gemini, account: antigravity)
 // so that the official `agy` CLI picks up the switched local profile immediately.
-func syncMacKeychain(acc *AntigravityAccount) {
+func syncMacKeychain(acc *AntigravityAccount) error {
 	expTime := time.Now().Add(time.Hour)
 	if acc.ExpiryTimestamp > 0 {
 		expTime = time.Unix(acc.ExpiryTimestamp, 0)
+	} else if acc.RefreshToken != "" {
+		// Force agy CLI to refresh an unknown-age access token instead of assuming 1h validity.
+		expTime = time.Now().Add(-time.Minute)
 	}
 
 	keyringData := map[string]interface{}{
@@ -692,7 +752,7 @@ func syncMacKeychain(acc *AntigravityAccount) {
 
 	raw, err := json.Marshal(keyringData)
 	if err != nil {
-		return
+		return err
 	}
 	b64Val := "go-keyring-base64:" + base64.StdEncoding.EncodeToString(raw)
 
@@ -702,7 +762,47 @@ func syncMacKeychain(acc *AntigravityAccount) {
 			break
 		}
 	}
-	_ = exec.Command("security", "add-generic-password", "-s", "gemini", "-a", "antigravity", "-w", b64Val, "-A").Run()
+	return exec.Command("security", "add-generic-password", "-s", "gemini", "-a", "antigravity", "-w", b64Val, "-A").Run()
+}
+
+// SyncActiveFromDisk reconciles IsActive flags with the actual credential store
+// currently used by the official `agy` CLI (macOS Keychain / ~/.gemini).
+// Returns the synced active account and true when the active account changed.
+func (m *AntigravityAccountManager) SyncActiveFromDisk() (*AntigravityAccount, bool) {
+	_, diskEmail, _ := getAntigravityCredentials()
+	diskEmail = strings.TrimSpace(diskEmail)
+	if diskEmail == "" {
+		return m.ActiveAccount(), false
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var matched *AntigravityAccount
+	for _, acc := range m.accounts {
+		if strings.EqualFold(acc.Email, diskEmail) {
+			matched = acc
+			break
+		}
+	}
+	if matched == nil {
+		return nil, false
+	}
+
+	changed := false
+	for _, acc := range m.accounts {
+		want := (acc == matched)
+		if acc.IsActive != want {
+			acc.IsActive = want
+			changed = true
+		}
+	}
+	if changed {
+		invalidateAntigravityLSCache()
+		InvalidateAntigravityQuotaCache()
+		_ = m.saveLocked()
+	}
+	return copyAntigravityAccount(matched), changed
 }
 
 // RefreshAccount checks quota for the given account ONLY if it is the currently
@@ -710,17 +810,20 @@ func syncMacKeychain(acc *AntigravityAccount) {
 // Inactive accounts are never probed over the network.
 func (m *AntigravityAccountManager) RefreshAccount(id string) (*AntigravityAccount, error) {
 	m.mu.RLock()
-	var target *AntigravityAccount
+	var targetEmail string
+	var isActive bool
+	var found bool
 	for _, acc := range m.accounts {
-		if acc.ID == id || acc.Email == id {
-			target = acc
+		if acc.ID == id || acc.Email == id || strings.EqualFold(acc.Email, id) {
+			targetEmail = acc.Email
+			isActive = acc.IsActive
+			found = true
 			break
 		}
 	}
-	isActive := target != nil && target.IsActive
 	m.mu.RUnlock()
 
-	if target == nil {
+	if !found {
 		return nil, fmt.Errorf("account not found: %s", id)
 	}
 	if !isActive {
@@ -732,35 +835,121 @@ func (m *AntigravityAccountManager) RefreshAccount(id string) (*AntigravityAccou
 	InvalidateAntigravityQuotaCache()
 	raw, err := FetchAntigravityQuota()
 	if err != nil {
-		return target, err
+		m.mu.Lock()
+		for _, acc := range m.accounts {
+			if acc.ID == id || strings.EqualFold(acc.Email, targetEmail) {
+				acc.StatusMessage = err.Error()
+				_ = m.saveLocked()
+				defer m.mu.Unlock()
+				return copyAntigravityAccount(acc), err
+			}
+		}
+		m.mu.Unlock()
+		return nil, err
+	}
+
+	rawEmail, _ := raw["account"].(string)
+	rawEmail = strings.TrimSpace(rawEmail)
+	if rawEmail != "" && targetEmail != "" && !strings.EqualFold(rawEmail, targetEmail) {
+		mismatchErr := fmt.Errorf("active agy login is %s, not %s — switch or sync accounts first", rawEmail, targetEmail)
+		m.mu.Lock()
+		for _, acc := range m.accounts {
+			if acc.ID == id || strings.EqualFold(acc.Email, targetEmail) {
+				acc.StatusMessage = mismatchErr.Error()
+				_ = m.saveLocked()
+				defer m.mu.Unlock()
+				return copyAntigravityAccount(acc), mismatchErr
+			}
+		}
+		m.mu.Unlock()
+		return nil, mismatchErr
 	}
 
 	parsedQuota := quotaMapToAccountQuota(raw)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if parsedQuota != nil {
-		target.Quota = parsedQuota
+	var target *AntigravityAccount
+	for _, acc := range m.accounts {
+		if acc.ID == id || strings.EqualFold(acc.Email, targetEmail) {
+			target = acc
+			break
+		}
 	}
+	if target == nil {
+		return nil, fmt.Errorf("account not found: %s", id)
+	}
+	if parsedQuota == nil {
+		target.StatusMessage = "Quota unavailable from agy CLI or local language server"
+		_ = m.saveLocked()
+		return copyAntigravityAccount(target), errors.New(target.StatusMessage)
+	}
+	target.Quota = parsedQuota
+	target.Status = "ok"
+	target.StatusMessage = ""
 	target.LastUpdated = time.Now().Unix()
 	_ = m.saveLocked()
 
-	accCopy := *target
-	if target.Quota != nil {
-		qCopy := *target.Quota
-		accCopy.Quota = &qCopy
-	}
-	return &accCopy, nil
+	return copyAntigravityAccount(target), nil
 }
 
-// RefreshAll refreshes ONLY the currently active account via the official `agy`
-// CLI (never polls inactive accounts).
-func (m *AntigravityAccountManager) RefreshAll() ([]*AntigravityAccount, error) {
-	active := m.ActiveAccount()
-	if active != nil && active.IsActive {
-		_, _ = m.RefreshAccount(active.ID)
+// SyncQuotaFromMap updates the matching active account's cached quota snapshot
+// from an already-fetched quota map (e.g. from the Usage modal or bottom bar)
+// so all quota UI surfaces stay synchronized without redundant CLI calls.
+func (m *AntigravityAccountManager) SyncQuotaFromMap(raw map[string]interface{}) bool {
+	if raw == nil {
+		return false
 	}
-	return m.Accounts(), nil
+	parsed := quotaMapToAccountQuota(raw)
+	if parsed == nil {
+		return false
+	}
+	rawEmail, _ := raw["account"].(string)
+	rawEmail = strings.TrimSpace(rawEmail)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var target *AntigravityAccount
+	if rawEmail != "" {
+		for _, acc := range m.accounts {
+			if strings.EqualFold(acc.Email, rawEmail) {
+				target = acc
+				break
+			}
+		}
+	}
+	if target == nil {
+		for _, acc := range m.accounts {
+			if acc.IsActive {
+				target = acc
+				break
+			}
+		}
+		if target != nil && rawEmail != "" && !strings.EqualFold(target.Email, rawEmail) {
+			return false
+		}
+	}
+	if target == nil {
+		return false
+	}
+	target.Quota = parsed
+	target.Status = "ok"
+	target.StatusMessage = ""
+	target.LastUpdated = time.Now().Unix()
+	_ = m.saveLocked()
+	return true
+}
+
+// RefreshAll reconciles the active account with disk and refreshes ONLY the
+// currently active account via the official `agy` CLI (never polls inactive accounts).
+func (m *AntigravityAccountManager) RefreshAll() ([]*AntigravityAccount, error) {
+	_, _ = m.SyncActiveFromDisk()
+	active := m.ActiveAccount()
+	var refreshErr error
+	if active != nil && active.IsActive {
+		_, refreshErr = m.RefreshAccount(active.ID)
+	}
+	return m.Accounts(), refreshErr
 }
 
 func quotaMapToAccountQuota(raw map[string]interface{}) *AntigravityAccountQuota {
@@ -780,15 +969,25 @@ func quotaMapToAccountQuota(raw map[string]interface{}) *AntigravityAccountQuota
 		q.GeminiWeeklyPercent, _ = wk["remainingPercent"].(float64)
 		q.GeminiWeeklyReset, _ = wk["refreshesIn"].(string)
 	}
-	if extras, ok := raw["extraGroups"].([]map[string]interface{}); ok {
+	applyExtra := func(g map[string]interface{}) {
+		if fh, ok := g["fiveHour"].(map[string]interface{}); ok {
+			q.Claude5hPercent, _ = fh["remainingPercent"].(float64)
+			q.Claude5hReset, _ = fh["refreshesIn"].(string)
+		}
+		if wk, ok := g["weekly"].(map[string]interface{}); ok {
+			q.ClaudeWeeklyPercent, _ = wk["remainingPercent"].(float64)
+			q.ClaudeWeeklyReset, _ = wk["refreshesIn"].(string)
+		}
+	}
+	switch extras := raw["extraGroups"].(type) {
+	case []map[string]interface{}:
 		for _, g := range extras {
-			if fh, ok := g["fiveHour"].(map[string]interface{}); ok {
-				q.Claude5hPercent, _ = fh["remainingPercent"].(float64)
-				q.Claude5hReset, _ = fh["refreshesIn"].(string)
-			}
-			if wk, ok := g["weekly"].(map[string]interface{}); ok {
-				q.ClaudeWeeklyPercent, _ = wk["remainingPercent"].(float64)
-				q.ClaudeWeeklyReset, _ = wk["refreshesIn"].(string)
+			applyExtra(g)
+		}
+	case []interface{}:
+		for _, item := range extras {
+			if g, ok := item.(map[string]interface{}); ok {
+				applyExtra(g)
 			}
 		}
 	}
@@ -805,6 +1004,21 @@ func (m *AntigravityAccountManager) ImportLocalAccount() (*AntigravityAccount, e
 	}
 
 	var refreshToken, accessToken, idToken, email string
+	var expiryTs int64
+
+	parseExpiry := func(raw string) int64 {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return 0
+		}
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return t.Unix()
+		}
+		if t, err := time.Parse(time.RFC3339, raw); err == nil {
+			return t.Unix()
+		}
+		return 0
+	}
 
 	// 1. Check macOS Keychain first (matches agy CLI precedence)
 	if runtime.GOOS == "darwin" {
@@ -829,6 +1043,10 @@ func (m *AntigravityAccountManager) ImportLocalAccount() (*AntigravityAccount, e
 			if token.IDToken != "" {
 				idToken = token.IDToken
 			}
+			if token.IDTokenEmail != "" {
+				email = strings.TrimSpace(token.IDTokenEmail)
+			}
+			expiryTs = parseExpiry(token.Token.Expiry)
 		}
 	}
 
@@ -840,16 +1058,18 @@ func (m *AntigravityAccountManager) ImportLocalAccount() (*AntigravityAccount, e
 				AccessToken  string `json:"access_token"`
 				RefreshToken string `json:"refresh_token"`
 				IDToken      string `json:"id_token"`
+				Expiry       string `json:"expiry"`
 			}
 			if json.Unmarshal(data, &fileToken) == nil {
 				accessToken = fileToken.AccessToken
 				refreshToken = fileToken.RefreshToken
 				idToken = fileToken.IDToken
+				expiryTs = parseExpiry(fileToken.Expiry)
 			}
 		}
 	}
 
-	if idToken != "" {
+	if email == "" && idToken != "" {
 		email = parseEmailFromJWT(idToken)
 	}
 	if email == "" {
@@ -874,20 +1094,25 @@ func (m *AntigravityAccountManager) ImportLocalAccount() (*AntigravityAccount, e
 		"id_token":      idToken,
 	})
 
-	acc, addErr := m.AddAccount(string(credJSON), "Local Antigravity")
+	acc, addErr := m.addAccountWithMeta(string(credJSON), "Local Antigravity", email, "", expiryTs)
 	if addErr != nil {
 		return nil, addErr
 	}
 
 	m.mu.Lock()
-	if email != "" {
-		acc.Email = email
-		acc.ID = email
-	}
+	var saved *AntigravityAccount
 	for _, existing := range m.accounts {
-		existing.IsActive = (existing == acc)
+		if existing.ID == acc.ID || (email != "" && strings.EqualFold(existing.Email, email)) {
+			saved = existing
+		}
 	}
-	_ = m.saveLocked()
+	if saved != nil {
+		for _, existing := range m.accounts {
+			existing.IsActive = (existing == saved)
+		}
+		_ = m.saveLocked()
+		acc = copyAntigravityAccount(saved)
+	}
 	m.mu.Unlock()
 
 	return acc, nil
@@ -1173,30 +1398,23 @@ func (m *AntigravityAccountManager) registerOAuthAccount(tokenResp *OAuthTokenRe
 		}
 	}
 
+	var expiryTs int64
+	if tokenResp.ExpiresIn > 0 {
+		expiryTs = time.Now().Unix() + tokenResp.ExpiresIn
+	}
 	credJSON, _ := json.Marshal(map[string]string{
 		"refresh_token": tokenResp.RefreshToken,
 		"access_token":  tokenResp.AccessToken,
 		"id_token":      tokenResp.IDToken,
 	})
-	acc, err := m.AddAccount(string(credJSON), label)
+	acc, err := m.addAccountWithMeta(string(credJSON), label, email, name, expiryTs)
 	if err != nil {
 		return nil, err
 	}
 
-	m.mu.Lock()
-	if email != "" {
-		acc.Email = email
-		acc.ID = email
-	}
-	if name != "" {
-		acc.Name = name
-	}
-	if tokenResp.ExpiresIn > 0 {
-		acc.ExpiryTimestamp = time.Now().Unix() + tokenResp.ExpiresIn
-	}
-	_ = m.saveLocked()
+	m.mu.RLock()
 	isFirst := len(m.accounts) == 1
-	m.mu.Unlock()
+	m.mu.RUnlock()
 
 	if isFirst {
 		_ = m.SetActive(acc.ID)

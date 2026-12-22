@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
@@ -33,6 +34,34 @@ func (a *AppUI) openExpandedNote(note agent.ThreadNote) {
 	a.NoteEditColor = note.Color
 	a.NoteEditPinned = note.Pinned
 	a.NoteCopiedID = ""
+	if strings.TrimSpace(note.Body) != "" {
+		a.NoteDetailMode = "preview"
+	} else {
+		a.NoteDetailMode = "edit"
+	}
+}
+
+// noteMarkdownOptions returns cached Markdown options with zero-animation
+// reveal and semantic theme tokens for selectable note previews.
+func (a *AppUI) noteMarkdownOptions() *markdown.Options {
+	if a.ThemeMgr != nil {
+		a.NoteMdOpts.Theme = a.ThemeMgr.MarkdownTheme()
+	}
+	if a.NoteMdOpts.Reveal == nil {
+		a.NoteMdOpts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
+	}
+	return &a.NoteMdOpts
+}
+
+// renderSelectableNotePreview renders note content as selectable, copyable Markdown.
+func (a *AppUI) renderSelectableNotePreview(c *ui.Context, tc theme.ThemeColors, key string, text string) {
+	box := ui.Box(c.Key(key)).FillWidth().Selectable().ContextMenu(func(m *ui.Menu) {
+		m.EditItems()
+	})
+	box.Children(func() {
+		markdown.View(c, text, a.noteMarkdownOptions())
+	})
+	_ = tc
 }
 
 func noteColorTokens(tc theme.ThemeColors, color string) (bg, border, dot ui.Color) {
@@ -368,10 +397,14 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 	if slug != "" {
 		mention = "@note:" + slug
 	}
+	detailMode := a.NoteDetailMode
+	if detailMode == "" {
+		detailMode = "edit"
+	}
 
 	ui.Column(c).Grow(1).Padding(14, 18).Gap(10).Children(func() {
 		// Top action toolbar
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			backBtn := ui.Row(c.Key("note-detail-back")).Height(28).Padding(0, 10).Gap(5).
 				Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
@@ -383,10 +416,40 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 				a.NoteExpandedID = ""
 			}
 
+			// Edit | Preview | Split mode switcher
+			ui.Row(c.Key("note-detail-modes")).Height(28).Radius(7).Padding(2).Gap(2).
+				Background(tc.ToolbarControl).Children(func() {
+				for _, m := range []struct{ id, label string }{
+					{"edit", "Edit"},
+					{"preview", "Preview"},
+					{"split", "Split"},
+				} {
+					m := m
+					active := detailMode == m.id
+					btn := ui.Row(c.Key("note-dmode-"+m.id)).Height(24).Padding(0, 8).Radius(5).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					if active {
+						btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+					}
+					btn.Children(func() {
+						col := tc.TextMuted
+						w := 500
+						if active {
+							col = tc.Text
+							w = 600
+						}
+						ui.Text(c, m.label).FontSize(11).FontWeight(w).TextColor(col)
+					})
+					if btn.Clicked() {
+						a.NoteDetailMode = m.id
+					}
+				}
+			})
+
 			ui.Spacer(c).Grow(1)
 
 			pinBtn := ui.Row(c.Key("note-detail-pin")).Size(28, 28).Radius(7).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Pin Note")
 			if a.NoteEditPinned {
 				pinBtn.Background(tc.Accent.Alpha(0.15))
 			}
@@ -450,7 +513,7 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 			}
 
 			delBtn := ui.Row(c.Key("note-detail-del")).Size(28, 28).Radius(7).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Delete Note")
 			delBtn.Children(func() {
 				ui.Icon(c, icons.TablerTrash).Width(13).Height(13).TextColor(tc.Error)
 			})
@@ -460,15 +523,46 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 			}
 		})
 
-		// Detail editor card
+		// Detail editor / selectable markdown preview card
 		ui.Column(c).Grow(1).Padding(12, 14).Gap(10).Radius(10).Background(bg).
 			BorderWidth(1).BorderColor(border).Children(func() {
-			ui.TextInput(c.Key("note-edit-title"), &a.NoteEditTitle).
-				Placeholder("Note title").Height(32).Padding(0, 10).
-				Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(13.5)
-			ui.TextAreaBase(c.Key("note-edit-body"), &a.NoteEditBody).Lines(9, 15).
-				Placeholder("Write your note...").Padding(10, 12).Grow(1).
-				Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(12.5)
+			if detailMode == "preview" {
+				if strings.TrimSpace(a.NoteEditTitle) != "" {
+					ui.Text(c, a.NoteEditTitle).FontSize(15).FontWeight(600).TextColor(tc.Text).Selectable()
+				}
+				ui.Scroll(c.Key("note-detail-preview-scroll")).Grow(1).Padding(6, 8).Radius(7).
+					Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Children(func() {
+					if strings.TrimSpace(a.NoteEditBody) == "" {
+						ui.Text(c, "Empty note. Switch to Edit to write content.").FontSize(12).TextColor(tc.TextMuted)
+					} else {
+						a.renderSelectableNotePreview(c, tc, "note-detail-md-"+note.ID, a.NoteEditBody)
+					}
+				})
+			} else if detailMode == "split" {
+				ui.TextInput(c.Key("note-edit-title"), &a.NoteEditTitle).
+					Placeholder("Note title").Height(32).Padding(0, 10).
+					Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(13.5)
+				ui.Row(c).Grow(1).Gap(10).Children(func() {
+					ui.TextAreaBase(c.Key("note-edit-body"), &a.NoteEditBody).Lines(9, 15).
+						Placeholder("Write your note (Markdown supported)...").Padding(10, 12).Grow(1).FillHeight().
+						Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(12.5)
+					ui.Scroll(c.Key("note-detail-split-preview")).Grow(1).FillHeight().Padding(10, 12).Radius(7).
+						Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Children(func() {
+						if strings.TrimSpace(a.NoteEditBody) == "" {
+							ui.Text(c, "Preview").FontSize(11.5).TextColor(tc.TextMuted)
+						} else {
+							a.renderSelectableNotePreview(c, tc, "note-split-md-"+note.ID, a.NoteEditBody)
+						}
+					})
+				})
+			} else {
+				ui.TextInput(c.Key("note-edit-title"), &a.NoteEditTitle).
+					Placeholder("Note title").Height(32).Padding(0, 10).
+					Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(13.5)
+				ui.TextAreaBase(c.Key("note-edit-body"), &a.NoteEditBody).Lines(9, 15).
+					Placeholder("Write your note (Markdown supported)...").Padding(10, 12).Grow(1).
+					Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(12.5)
+			}
 		})
 
 		// Bottom color picker & Save
@@ -506,7 +600,7 @@ func (a *AppUI) renderThreadNoteCard(c *ui.Context, tc theme.ThemeColors, as *ag
 			}
 			titleBtn := ui.Row(c.Key("note-open-" + note.ID)).Grow(1).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			titleBtn.Children(func() {
-				ui.Text(c, note.Title).FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1)
+				ui.Text(c, note.Title).FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1).Selectable()
 			})
 			if titleBtn.Clicked() {
 				a.openExpandedNote(note)
@@ -581,11 +675,8 @@ func (a *AppUI) renderThreadNoteCard(c *ui.Context, tc theme.ThemeColors, as *ag
 			}
 		})
 		if note.Body != "" {
-			preview := note.Body
-			if len(preview) > 220 {
-				preview = strings.TrimSpace(preview[:220]) + "..."
-			}
-			ui.Text(c, preview).FontSize(11.5).TextColor(tc.TextMuted).Selectable()
+			preview := truncRunes(note.Body, 220)
+			a.renderSelectableNotePreview(c, tc, "note-card-md-"+note.ID, preview)
 		}
 	})
 }

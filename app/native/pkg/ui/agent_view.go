@@ -141,12 +141,28 @@ func (a *AppUI) chatLaneInset(c *ui.Context) (float32, float32) {
 // expand completed large responses on demand.
 func (a *AppUI) renderBoundedMarkdown(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState, sessionID string, msgID int, text string, streaming bool) {
 	const maxMarkdownRenderBytes = 48 * 1024
-	if len(text) <= maxMarkdownRenderBytes {
-		if streaming {
-			markdown.Stream(c, text, &as.MdOpts)
-		} else {
-			markdown.View(c, text, &as.MdOpts)
+	renderInner := func(src string) {
+		// CR-08: Prevent markdown tables from hard-clipping in narrow split panes.
+		if strings.Contains(src, "\n|") || strings.HasPrefix(strings.TrimSpace(src), "|") {
+			ui.ScrollHorizontal(c).FillWidth().Children(func() {
+				if streaming {
+					markdown.Stream(c, src, &as.MdOpts)
+				} else {
+					markdown.View(c, src, &as.MdOpts)
+				}
+			})
+			return
 		}
+		ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+			if streaming {
+				markdown.Stream(c, src, &as.MdOpts)
+			} else {
+				markdown.View(c, src, &as.MdOpts)
+			}
+		})
+	}
+	if len(text) <= maxMarkdownRenderBytes {
+		renderInner(text)
 		return
 	}
 
@@ -263,6 +279,10 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 		renderTextBlock := func(blkIdx int, blk *agent.MessageBlock, streaming bool) {
 			trimmed := strings.TrimSpace(blk.Text)
 			if trimmed == "" {
+				return
+			}
+			if diag, ok := ParseDiagnosticError(trimmed); ok {
+				a.renderDiagnosticErrorCard(c, tc, fmt.Sprintf("%d-%d", m.ID, blkIdx), diag)
 				return
 			}
 			if isValidJSONCached(trimmed) {
@@ -1241,8 +1261,45 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 							}
 						})
 					}
-				}).Grow(1).FillHeight().Padding(16, a.statusRailRightGutter(c, as.ActiveSession()), 16, 0).Gap(14).Justify(ui.End).Clip()
+				}).Grow(1).FillHeight().Padding(16, 0, 16, 0).Gap(14).Justify(ui.End).Clip()
 			})
+
+			// ForgeADE v2 L1-anchored Jump-to-latest lip: strictly sits above
+			// the composer/review bar so it never overlaps "Accept All" or controls.
+			if !as.ListState.AtEnd() {
+				ui.Row(c.Key("jump-to-latest-anchor")).FillWidth().Padding(0, 16, 6, 0).Justify(ui.End).Children(func() {
+					const jumpSz float32 = 34
+					jumpBtn := ui.Box(c.Key("jump-to-latest")).
+						Size(jumpSz, jumpSz).Radius(jumpSz/2).Cursor(ui.CursorPointer).
+						Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.35)).
+						Tooltip("Jump to latest")
+					jumpBtn.Draw(func(p *ui.Painter, box ui.Rect) {
+						p.AnimationFrameRate(30)
+						angle := float32(p.Now().UnixNano()/1e6%1600) / 1600.0 * 360.0
+						grad := ui.ConicGradient{
+							Angle: angle,
+							Oklab: true,
+							Stops: []ui.GradientStop{
+								{Color: tc.Running, At: 0},
+								{Color: tc.Running.Alpha(0.18), At: 0.45},
+								{Color: tc.Border.Alpha(0.45), At: 0.75},
+								{Color: tc.Running, At: 1},
+							},
+						}
+						p.FillConicGradient(box, grad, box.W/2)
+						innerR := ui.Rect{X: box.X + 2, Y: box.Y + 2, W: box.W - 4, H: box.H - 4}
+						p.Fill(innerR, tc.Elevated, innerR.W/2)
+					})
+					jumpBtn.Children(func() {
+						ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							ui.Icon(c, icons.TablerArrowDown).Width(15).Height(15).TextColor(tc.Text)
+						})
+					})
+					if jumpBtn.Clicked() {
+						as.ListState.ScrollToEnd()
+					}
+				})
+			}
 
 			// ZCode-style centered status pills above the input (Progress / Active agents)
 			a.renderComposerStatusPills(c, tc, as.ActiveSession())
@@ -1252,45 +1309,9 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 				a.renderSteerQueueTray(c)
 			}
 
-			// Composer
+			// Composer (CR-04: floating status badges 8 / 56• removed from chat viewport)
 			a.renderComposer(c, tc, nil)
-			a.renderFloatingStatusRail(c, tc, as.ActiveSession())
 		})
-
-		// Jump to latest: non-blocking circular down-arrow button in the
-		// bottom-right corner with a smooth running conic-gradient border.
-		if !as.ListState.AtEnd() {
-			const jumpSz float32 = 36
-			jumpBtn := ui.Box(c.Key("jump-to-latest")).Absolute().Bottom(140).Right(24).
-				Size(jumpSz, jumpSz).Radius(jumpSz/2).Cursor(ui.CursorPointer).
-				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.35)).
-				Tooltip("Jump to latest")
-			jumpBtn.Draw(func(p *ui.Painter, box ui.Rect) {
-				p.AnimationFrameRate(30)
-				angle := float32(p.Now().UnixNano()/1e6%1600) / 1600.0 * 360.0
-				grad := ui.ConicGradient{
-					Angle: angle,
-					Oklab: true,
-					Stops: []ui.GradientStop{
-						{Color: tc.Accent, At: 0},
-						{Color: tc.Accent.Alpha(0.18), At: 0.45},
-						{Color: tc.Border.Alpha(0.45), At: 0.75},
-						{Color: tc.Accent, At: 1},
-					},
-				}
-				p.FillConicGradient(box, grad, box.W/2)
-				innerR := ui.Rect{X: box.X + 2, Y: box.Y + 2, W: box.W - 4, H: box.H - 4}
-				p.Fill(innerR, tc.SurfaceOverlay, innerR.W/2)
-			})
-			jumpBtn.Children(func() {
-				ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Icon(c, icons.TablerArrowDown).Width(16).Height(16).TextColor(tc.Text)
-				})
-			})
-			if jumpBtn.Clicked() {
-				as.ListState.ScrollToEnd()
-			}
-		}
 
 	})
 }
@@ -2333,17 +2354,12 @@ func (a *AppUI) renderWorktreeWorkerStartedCard(c *ui.Context, tc theme.ThemeCol
 		}
 	}
 
-	faceStatus := "done"
 	verb := "Worker completed"
 	branchLbl := ""
-	agentHint := agentLabel
 	isRunning := false
 	isFailed := false
 	needsApproval := false
 	if matched != nil {
-		if matched.AgentID != "" || matched.Model != "" {
-			agentHint = matched.AgentID + " " + matched.Model
-		}
 		branchLbl = strings.TrimSpace(matched.WorktreeBranch)
 		if branchLbl == "" && matched.WorkspacePath != "" {
 			if ps := a.Agent.FindSession(sessionID); ps != nil && ps.WorkspacePath != "" && matched.WorkspacePath != ps.WorkspacePath {
@@ -2354,16 +2370,11 @@ func (a *AppUI) renderWorktreeWorkerStartedCard(c *ui.Context, tc theme.ThemeCol
 		isRunning = matched.Status == "running" || matched.Status == "working"
 		isFailed = matched.Status == "failed" || matched.Status == "error"
 		if needsApproval || isRunning {
-			faceStatus = "running"
 			verb = "Started worker"
 		} else if isFailed {
-			faceStatus = "failed"
 			verb = "Worker failed"
-		} else if matched.Status == "idle" || matched.Status == "stopped" {
-			faceStatus = "idle"
 		}
 	} else {
-		faceStatus = "idle"
 		verb = "Started worker"
 	}
 
@@ -2372,54 +2383,43 @@ func (a *AppUI) renderWorktreeWorkerStartedCard(c *ui.Context, tc theme.ThemeCol
 		borderCol = tc.Accent.Alpha(0.42)
 	}
 
-	ui.Column(c.Key("wt-card-wrap-"+fmt.Sprint(m.ID))).Padding(4, rightInset, 6, listLeftInset).Children(func() {
-		card := ui.Row(c.Key("wt-card-"+fmt.Sprint(m.ID))).FillWidth().Radius(10).Padding(10, 12).Gap(10).
-			Background(tc.Surface).BorderWidth(1).BorderColor(borderCol).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		card.Children(func() {
-			renderSubagentAvatar(c, tc, workerName, faceStatus, agentHint, 34)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, verb).FontSize(12).TextColor(tc.TextMuted).SingleLine()
-					ui.Text(c, workerName).FontSize(12.5).FontWeight(600).TextColor(tc.Text).SingleLine()
-					if matched != nil {
-						ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.IconMuted)
-					}
-				})
-				if branchLbl != "" || agentLabel != "" {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						if branchLbl != "" {
-							ui.Row(c).Height(18).Radius(5).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-								Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.28)).
-								Children(func() {
-									ui.Icon(c, icons.TablerGitBranch).Width(10).Height(10).TextColor(tc.Accent)
-									ui.Text(c, branchLbl).FontSize(10.5).FontWeight(500).TextColor(tc.Accent).SingleLine()
-								})
-						}
-						if agentLabel != "" {
-							ui.Text(c, agentLabel).FontSize(11).TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine()
-						}
-					})
-				}
-			})
-			if needsApproval {
-				ui.Text(c, "Needs you").FontSize(11).FontWeight(600).TextColor(tc.Warning).SingleLine()
-			} else if isRunning {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c).Size(10, 10).Label("")
-					ui.Text(c, "Working").FontSize(11).FontWeight(500).TextColor(shimmerTextColor(tc)).SingleLine()
-				})
-			} else if isFailed {
-				ui.Text(c, "Failed").FontSize(11).FontWeight(600).TextColor(tc.Error).SingleLine()
-			} else {
-				ui.Text(c, "Done").FontSize(11).FontWeight(500).TextColor(tc.Success).SingleLine()
-			}
-			ui.Icon(c, icons.TablerChevronRight).Width(12).Height(12).TextColor(tc.IconMuted)
-		})
-		if card.Hovered() {
-			card.Background(tc.SurfaceRaised)
+	// CR-07: Compact 1-line clickable event pill instead of verbose double-block worker spam.
+	ui.Column(c.Key("wt-card-wrap-"+fmt.Sprint(m.ID))).Padding(2, rightInset, 2, listLeftInset).Children(func() {
+		pill := ui.Row(c.Key("wt-card-"+fmt.Sprint(m.ID))).Height(28).Radius(theme.RadiusPillV2).Padding(0, 10).Gap(7).
+			Background(tc.PaneSubtle).BorderWidth(1).BorderColor(borderCol).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		if pill.Hovered() {
+			pill.Background(tc.Hover)
 		}
-		if card.Clicked() && matched != nil {
-			a.openSessionInSplit(matched.ID)
+		pill.Children(func() {
+			dotCol := tc.Ok
+			if needsApproval {
+				dotCol = tc.Warn
+			} else if isRunning {
+				dotCol = tc.Running
+			} else if isFailed {
+				dotCol = tc.Danger
+			}
+			ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+			ui.Text(c, verb).FontSize(11).TextColor(tc.TextMuted).SingleLine()
+			ui.Text(c, workerName).FontSize(11.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+			if branchLbl != "" {
+				ui.Text(c, "· "+branchLbl).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
+			} else if agentLabel != "" {
+				ui.Text(c, "· "+agentLabel).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+			}
+			ui.Box(c).Grow(1)
+			if needsApproval {
+				ui.Text(c, "Needs approval").FontSize(10.5).FontWeight(600).TextColor(tc.Warn).SingleLine()
+			} else if isRunning {
+				ui.Spinner(c).Size(10, 10).Label("")
+			} else {
+				ui.Text(c, "Inspect").FontSize(10.5).TextColor(tc.Running).SingleLine()
+			}
+		})
+		if pill.Clicked() && matched != nil {
+			a.TaskInspectSessionID = matched.ID
+			a.TaskInspectSelectedIdx = 0
+			a.ShowTaskInspectModal = true
 		}
 	})
 }
@@ -3368,7 +3368,11 @@ func (a *AppUI) renderComposer(c *ui.Context, tc theme.ThemeColors, sess *agent.
 				}
 			})
 		}
-		a.renderMultiFileReviewBar(c, tc)
+		// Hide bulky review bar lip inside multi-pane 2×2/3-pane splits so chat stays readable;
+		// diff stats remain right next to branch name in the foot strip.
+		if len(a.SplitSessionIDs) == 0 {
+			a.renderMultiFileReviewBar(c, tc)
+		}
 		a.renderComposerNoticeSlot(c, tc, as, sess)
 		a.renderStreamingLoaderStrip(c, tc, sess)
 		a.renderChatProcessBar(c, tc, sess)
@@ -3518,9 +3522,9 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 		return
 	}
 
-	// Auto-fold in active chat when resting (unexpanded, empty draft, no attachments).
+	// Auto-fold in active chat when resting (single-pane only; in multi-split keep all composers visually identical).
 	isStreaming := as.StreamingSnapshot()
-	if !isHome && !a.isComposerExpanded() && !isStreaming && strings.TrimSpace(as.InputText) == "" && len(as.AttachedFiles) == 0 && a.currentArmedSwitch() == nil {
+	if !isHome && len(a.SplitSessionIDs) == 0 && !a.isComposerExpanded() && !isStreaming && strings.TrimSpace(as.InputText) == "" && len(as.AttachedFiles) == 0 && a.currentArmedSwitch() == nil {
 		restBar := ui.Row(c.Key("composer-rest-bar")).Height(40).Padding(0, 12).Gap(10).AlignItems(ui.Center).
 			Radius(theme.RadiusPopover).Cursor(ui.CursorText)
 		restBar.Children(func() {

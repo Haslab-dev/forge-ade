@@ -1,0 +1,329 @@
+package ui
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/hasdev/forge-ade/app/native/pkg/agent"
+	"github.com/hasdev/forge-ade/app/native/pkg/engine"
+)
+
+func TestTilingPaneManagerLifecycle(t *testing.T) {
+	mgr := NewTilingPaneManager(PaneTab{
+		ID:      "t1",
+		Title:   "Agent",
+		Surface: PaneSurface{Kind: SurfaceAgentThread, SessionID: "s1"},
+	})
+	if mgr.LeafCount() != 1 {
+		t.Fatalf("expected 1 leaf, got %d", mgr.LeafCount())
+	}
+
+	// Splitting too small must be rejected (min 320px width).
+	if _, ok := mgr.SplitPane(mgr.FocusedID, SplitHorizontal, PaneTab{ID: "t-tiny"}, 500, 400); ok {
+		t.Fatal("expected horizontal split below min pane width to be rejected")
+	}
+
+	firstPane := mgr.FocusedID
+	secondPane, ok := mgr.SplitPane(firstPane, SplitHorizontal, PaneTab{
+		ID:      "t2",
+		Title:   "Terminal",
+		Surface: PaneSurface{Kind: SurfaceSSHTerminal},
+	}, 1200, 700)
+	if !ok || secondPane == "" {
+		t.Fatal("expected horizontal split to succeed")
+	}
+	if mgr.LeafCount() != 2 || mgr.FocusedID != secondPane {
+		t.Fatalf("expected 2 leaves focused on %s, got count=%d focus=%s", secondPane, mgr.LeafCount(), mgr.FocusedID)
+	}
+
+	// Geometry should respect 6px matte gutter.
+	rects := mgr.ComputeRects(1206, 700)
+	if len(rects) != 2 {
+		t.Fatalf("expected 2 rects, got %d", len(rects))
+	}
+	if rects[0].W != 600 || rects[1].X != 606 || rects[1].W != 600 {
+		t.Fatalf("unexpected gutter math: %+v", rects)
+	}
+
+	// Move focus left -> firstPane.
+	if !mgr.MoveFocus("left", 1206, 700) || mgr.FocusedID != firstPane {
+		t.Fatalf("expected focus move left to %s, got %s", firstPane, mgr.FocusedID)
+	}
+
+	// Zoom toggles single rect without destroying tree.
+	if !mgr.ToggleZoom() {
+		t.Fatal("expected zoom on")
+	}
+	if zRects := mgr.ComputeRects(1206, 700); len(zRects) != 1 || zRects[0].W != 1206 {
+		t.Fatalf("expected single zoomed rect, got %+v", zRects)
+	}
+	if mgr.ToggleZoom() {
+		t.Fatal("expected zoom off")
+	}
+
+	// Close last tab in second leaf collapses split back to 1 leaf.
+	if !mgr.CloseTab(secondPane, "t2") {
+		t.Fatal("expected closing tab to succeed")
+	}
+	if mgr.LeafCount() != 1 || mgr.FocusedID != firstPane {
+		t.Fatalf("expected collapsed single leaf %s, got count=%d focus=%s", firstPane, mgr.LeafCount(), mgr.FocusedID)
+	}
+}
+
+func TestDetectDropZone(t *testing.T) {
+	cases := []struct {
+		px, py float32
+		want   DropZone
+	}{
+		{50, 10, DropZoneTop},
+		{50, 90, DropZoneBottom},
+		{10, 50, DropZoneLeft},
+		{90, 50, DropZoneRight},
+		{50, 50, DropZoneCenter},
+		{-1, 50, DropZoneNone},
+	}
+	for _, tc := range cases {
+		if got := DetectDropZone(tc.px, tc.py, 100, 100); got != tc.want {
+			t.Errorf("DetectDropZone(%v,%v) = %v, want %v", tc.px, tc.py, got, tc.want)
+		}
+	}
+}
+
+func TestParseDiagnosticError(t *testing.T) {
+	raw := "stream-json agent '/usr/local/bin/agy' failed to emit init: authentication required"
+	info, ok := ParseDiagnosticError(raw)
+	if !ok {
+		t.Fatal("expected ACP auth stderr to be parsed as diagnostic card")
+	}
+	if info.Harness != "agy" || !info.NeedsAuth || info.AuthCommand != "agy login" {
+		t.Fatalf("unexpected diagnostic info: %+v", info)
+	}
+	if _, ok := ParseDiagnosticError("Everything compiled cleanly."); ok {
+		t.Fatal("normal assistant message must not trigger diagnostic card")
+	}
+}
+
+func TestIsTaskSessionAndTimelineGrouping(t *testing.T) {
+	for _, trivial := range []string{"hi", "hi there", "halo", "test halo", "?", "ok", "thanks", "okay, i just asking", "Bot: hi"} {
+		if isTaskSession(agent.BotTaskSummary{Title: trivial, Status: "completed"}, nil) {
+			t.Errorf("expected trivial chat %q to be filtered out", trivial)
+		}
+	}
+	if !isTaskSession(agent.BotTaskSummary{Title: "Audit SSH reconnect", Status: "completed"}, nil) {
+		t.Fatal("expected real task title to be included")
+	}
+	withTools := &agent.AgentSession{
+		Messages: []*agent.ChatMessage{{Tools: []*agent.ToolExecution{{ToolName: "bash", Status: "completed", DurationMs: 48}}}},
+	}
+	if !isTaskSession(agent.BotTaskSummary{Title: "hi", Status: "completed"}, withTools) {
+		t.Fatal("session with tool executions must always pass isTaskSession filter")
+	}
+
+	now := time.Now()
+	if got := groupBotTimelineEntry("scheduled", now, now); got != "SCHEDULED" {
+		t.Fatalf("got %s, want SCHEDULED", got)
+	}
+	if got := groupBotTimelineEntry("completed", now.Add(-2*time.Hour), now); got != "TODAY" {
+		t.Fatalf("got %s, want TODAY", got)
+	}
+	if got := groupBotTimelineEntry("completed", now.Add(-30*time.Hour), now); got != "YESTERDAY" {
+		t.Fatalf("got %s, want YESTERDAY", got)
+	}
+	if got := groupBotTimelineEntry("completed", now.Add(-96*time.Hour), now); got != "OLDER" {
+		t.Fatalf("got %s, want OLDER", got)
+	}
+}
+
+func TestSessionMonogramAndFuzzyFilter(t *testing.T) {
+	if got := sessionMonogram("Race Condition Fix"); got != "RC" {
+		t.Fatalf("got %q, want RC", got)
+	}
+	if got := sessionMonogram("bot-manager"); got != "BM" {
+		t.Fatalf("got %q, want BM", got)
+	}
+	if got := sessionMonogram(""); got != "AG" {
+		t.Fatalf("got %q, want AG", got)
+	}
+
+	sessions := []*agent.AgentSession{
+		{ID: "1", Title: "Fix race condition", WorktreeBranch: "feat/race"},
+		{ID: "2", Title: "Archived task", Archived: true},
+		{ID: "3", Title: "Bot home", BotID: "bot-1"},
+		{ID: "4", Title: "Subagent", ParentSessionID: "1"},
+	}
+	got := filterSessionsFuzzy(sessions, "race")
+	if len(got) != 1 || got[0].ID != "1" {
+		t.Fatalf("expected only session 1, got %+v", got)
+	}
+}
+
+func TestSliceProposedFixFilesAndTaskInspectSteps(t *testing.T) {
+	files := []string{"a.go", "b.go", "c.go", "d.go", "e.go", "f.go", "g.go"}
+	vis, hidden := sliceProposedFixFiles(files, false)
+	if len(vis) != 5 || hidden != 2 {
+		t.Fatalf("expected 5 visible + 2 hidden, got %d + %d", len(vis), hidden)
+	}
+	visAll, hiddenAll := sliceProposedFixFiles(files, true)
+	if len(visAll) != 7 || hiddenAll != 0 {
+		t.Fatalf("expected all 7 visible, got %d + %d", len(visAll), hiddenAll)
+	}
+
+	sess := &agent.AgentSession{
+		WorkspacePath: "/tmp/repo",
+		Messages: []*agent.ChatMessage{
+			{
+				Role: "assistant",
+				Tools: []*agent.ToolExecution{
+					{ToolName: "run_tests", Status: "completed", DurationMs: 48, Output: "PASS"},
+					{ToolName: "build", Status: "failed", Output: "exit 1"},
+				},
+			},
+		},
+	}
+	steps := buildTaskInspectSteps(sess)
+	if len(steps) != 2 {
+		t.Fatalf("expected 2 steps, got %d", len(steps))
+	}
+	if steps[0].ExitCode != "Exit code 0 in 48 ms" {
+		t.Fatalf("unexpected step 0 exit label: %q", steps[0].ExitCode)
+	}
+	if steps[1].Status != "failed" || steps[1].ExitCode != "Exit code 1" {
+		t.Fatalf("unexpected step 1: %+v", steps[1])
+	}
+}
+
+func TestCR11NegativeUIAssertions(t *testing.T) {
+	// 1. Model echo detector
+	if !isSystemModelEcho("gemini-4-hydrogen-low glm-5.3-flash") {
+		t.Fatal("expected bare model ID echo to be detected")
+	}
+	if isSystemModelEcho("Refactored gemini adapter to fix race condition.") {
+		t.Fatal("normal prose mentioning a model must not be flagged as model echo")
+	}
+
+	// 2. Single left rail & zero session monograms outside ModeAgent chat
+	dir := t.TempDir()
+	eng := engine.NewEngine(dir)
+	app := NewAppUI(eng, dir)
+	defer app.Close()
+	app.ShowLeftSidebar = false
+	sess := app.Agent.NewSession("Race Condition")
+
+	app.Mode = ModeAgent
+	app.AgentViewMode = AgentViewBoard
+	twBoard := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
+	if _, ok := twBoard.Find(sessionMonogram(sess.Title)); ok {
+		t.Fatalf("session monogram %q must not appear in ModeBoard", sessionMonogram(sess.Title))
+	}
+	// All 4 canonical Kanban columns must be rendered full-width even when empty.
+	for _, colLabel := range []string{"TO DO", "IN PROGRESS", "IN REVIEW", "DONE"} {
+		r, ok := twBoard.Find(colLabel)
+		if !ok {
+			t.Fatalf("expected Kanban column %q to render full-width even when empty", colLabel)
+		}
+		if r.X < 56 {
+			t.Fatalf("Kanban column %q overlaps left rail (x=%.1f)", colLabel, r.X)
+		}
+	}
+
+	// 3. ModeBots hides session monograms too and uses monochrome directory.
+	app.Mode = ModeBots
+	twBots := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
+	if _, ok := twBots.Find(sessionMonogram(sess.Title)); ok {
+		t.Fatalf("session monogram %q must not appear in ModeBots", sessionMonogram(sess.Title))
+	}
+}
+
+func TestMultiSplitGridAndDragDrop(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewEngine(dir)
+	app := NewAppUI(eng, dir)
+	defer app.Close()
+
+	s1 := app.Agent.NewSession("Primary")
+	s2 := app.Agent.NewSession("Second")
+	s3 := app.Agent.NewSession("Third")
+	s4 := app.Agent.NewSession("Fourth")
+	app.Agent.SelectSession(s1.ID)
+
+	// Side-by-side (2 panes)
+	app.addSessionToSplit(s2.ID, "side")
+	if len(app.normalizedSplitSessions()) != 1 || app.SplitLayout != "side" || app.AgentSplitSessionID != s2.ID {
+		t.Fatalf("expected 1 split side-by-side (%s), got ids=%v layout=%s", s2.ID, app.SplitSessionIDs, app.SplitLayout)
+	}
+
+	// Vertical drop adds 3rd pane -> "three"
+	app.applyPaneDrop(paneSessionDrag{SessionID: s3.ID, SourcePane: "rail"}, s2.ID, false, DropZoneBottom)
+	if len(app.normalizedSplitSessions()) != 2 || app.SplitLayout != "three" {
+		t.Fatalf("expected 3-pane layout, got ids=%v layout=%s", app.SplitSessionIDs, app.SplitLayout)
+	}
+
+	// Another vertical drop adds 4th pane -> "grid" (2x2)
+	app.applyPaneDrop(paneSessionDrag{SessionID: s4.ID, SourcePane: "rail"}, s3.ID, false, DropZoneRight)
+	if len(app.normalizedSplitSessions()) != 3 || app.SplitLayout != "grid" {
+		t.Fatalf("expected 2x2 grid (3 extra panes), got ids=%v layout=%s", app.SplitSessionIDs, app.SplitLayout)
+	}
+
+	// Center drop swaps s2 with primary s1
+	app.applyPaneDrop(paneSessionDrag{SessionID: s2.ID, SourcePane: "split:" + s2.ID}, s1.ID, true, DropZoneCenter)
+	if app.Agent.ActiveSessionID != s2.ID {
+		t.Fatalf("expected primary swapped to %s, got %s", s2.ID, app.Agent.ActiveSessionID)
+	}
+
+	// Closing one pane shrinks 4 -> 3 ("three")
+	app.removeSessionFromSplit(s4.ID)
+	if len(app.normalizedSplitSessions()) != 2 || app.SplitLayout != "three" {
+		t.Fatalf("expected shrink to 3-pane, got ids=%v layout=%s", app.SplitSessionIDs, app.SplitLayout)
+	}
+
+	// Presets cleanly switch to single pane
+	app.applySplitPreset("")
+	if len(app.normalizedSplitSessions()) != 0 || app.AgentSplitSessionID != "" {
+		t.Fatalf("expected all splits closed, got ids=%v legacy=%q", app.SplitSessionIDs, app.AgentSplitSessionID)
+	}
+}
+
+func TestRailProjectShortcutsAddRemoveUnlimited(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewEngine(dir)
+	app := NewAppUI(eng, dir)
+	defer app.Close()
+
+	// Create 8 distinct projects (proves there is no max cap).
+	for i := 1; i <= 8; i++ {
+		ws := t.TempDir()
+		s := app.Agent.NewSession("Task")
+		s.WorkspacePath = ws
+	}
+	shortcuts := app.collectRailProjectShortcuts()
+	if len(shortcuts) < 8 {
+		t.Fatalf("expected all 8 projects in rail shortcuts (no cap), got %d", len(shortcuts))
+	}
+
+	first := shortcuts[0].ProjectName
+	if !app.isProjectInRailShortcuts(first) {
+		t.Fatalf("expected %q to be in rail shortcuts", first)
+	}
+
+	// Remove from rail shortcuts via right-click action
+	app.removeProjectFromRailShortcut(first)
+	if app.isProjectInRailShortcuts(first) {
+		t.Fatalf("expected %q to be removed from rail shortcuts", first)
+	}
+	for _, g := range app.collectRailProjectShortcuts() {
+		if g.ProjectName == first {
+			t.Fatalf("removed project %q must not appear in collectRailProjectShortcuts", first)
+		}
+	}
+
+	// Re-add from sidebar right-click action (pinned to front)
+	app.addProjectToRailShortcut(first)
+	if !app.isProjectInRailShortcuts(first) {
+		t.Fatalf("expected %q to be re-added to rail shortcuts", first)
+	}
+	rebuilt := app.collectRailProjectShortcuts()
+	if len(rebuilt) == 0 || rebuilt[0].ProjectName != first {
+		t.Fatalf("expected pinned project %q first, got %+v", first, rebuilt)
+	}
+}

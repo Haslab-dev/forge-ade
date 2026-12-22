@@ -113,7 +113,10 @@ func (a *AppUI) renderTerminalTabsStrip(c *ui.Context, tc theme.ThemeColors, ts 
 					m.Separator()
 					if m.Item("Close Tab").Chosen() {
 						if ts != nil {
-							if ts.TabCount() > 0 {
+							if keyPrefix == "bottom-term" && ts.TabCount() <= 1 {
+								ts.Close()
+								a.setBottomTerminalVisible(false)
+							} else if ts.TabCount() > 0 {
 								ts.CloseTab(tabSnap.Index)
 								tabsAfter, activeAfter := ts.SnapshotTabs()
 								if len(tabsAfter) > 0 && activeAfter >= 0 && activeAfter < len(tabsAfter) {
@@ -124,9 +127,7 @@ func (a *AppUI) renderTerminalTabsStrip(c *ui.Context, tc theme.ThemeColors, ts 
 							} else {
 								_ = ts.Restart()
 							}
-							if a.Window != nil {
-								a.Window.Invalidate()
-							}
+							a.invalidateUI()
 						}
 					}
 				})
@@ -139,16 +140,19 @@ func (a *AppUI) renderTerminalTabsStrip(c *ui.Context, tc theme.ThemeColors, ts 
 					}
 					ui.Text(c, title).FontSize(11).FontWeight(500).TextColor(labelColor).SingleLine().MaxWidth(120)
 					closeTab := ui.Row(c.Key(fmt.Sprintf("%s-tab-x-%d-%d", keyPrefix, tabSnap.ID, tabSnap.Index))).
-						Size(14, 14).Radius(4).AlignItems(ui.Center).Justify(ui.Center)
+						Size(16, 16).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 					closeTab.Children(func() {
 						ui.Icon(c, icons.TablerX).Width(9).Height(9).TextColor(tc.IconMuted)
 					})
 					if closeTab.Hovered() {
-						closeTab.Background(tc.Text.Alpha(0.08))
+						closeTab.Background(tc.Text.Alpha(0.1))
 					}
 					if closeTab.Clicked() {
 						closedThisTab = true
-						if ts.TabCount() > 0 {
+						if keyPrefix == "bottom-term" && ts.TabCount() <= 1 {
+							ts.Close()
+							a.setBottomTerminalVisible(false)
+						} else if ts.TabCount() > 0 {
 							ts.CloseTab(tabSnap.Index)
 							tabsAfter, activeAfter := ts.SnapshotTabs()
 							if len(tabsAfter) > 0 && activeAfter >= 0 && activeAfter < len(tabsAfter) {
@@ -159,9 +163,7 @@ func (a *AppUI) renderTerminalTabsStrip(c *ui.Context, tc theme.ThemeColors, ts 
 						} else {
 							_ = ts.Restart()
 						}
-						if a.Window != nil {
-							a.Window.Invalidate()
-						}
+						a.invalidateUI()
 					}
 				})
 				if !closedThisTab && tab.Clicked() && !isActive && ts.TabCount() > 0 {
@@ -235,13 +237,20 @@ func (a *AppUI) renderBottomTerminal(c *ui.Context) {
 		})
 		hdr.Children(func() {
 			termTitle := "Terminal"
-			if a.Workspace != nil && a.Workspace.RootDir != "" {
-				termTitle = resolveProjectName(a.Workspace.RootDir)
+			activeCwd := ""
+			if ts != nil {
+				activeCwd = ts.ActiveTabCwd()
+			}
+			if activeCwd == "" && a.Workspace != nil {
+				activeCwd = a.Workspace.RootDir
+			}
+			if activeCwd != "" {
+				termTitle = resolveProjectName(activeCwd)
 			}
 			ui.Text(c, termTitle).FontSize(13).FontWeight(600)
 			shellName := "zsh"
-			if a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
-				connID, _, displayHost, _ := parseSSHWorkspaceURI(a.Workspace.RootDir)
+			if strings.HasPrefix(activeCwd, "ssh://") {
+				connID, _, displayHost, _ := parseSSHWorkspaceURI(activeCwd)
 				host := a.resolveSSHDisplayHost(connID)
 				if host == "" {
 					host = displayHost
@@ -256,7 +265,7 @@ func (a *AppUI) renderBottomTerminal(c *ui.Context) {
 			a.renderTerminalTabsStrip(c, tc, ts, "bottom-term")
 
 			if urls := a.termVisibleURLsCached(ts); len(urls) > 0 {
-				urlBtn := IconButton(c, tc, icons.TablerExternalLink, 13)
+				urlBtn := IconButton(c.Key("term-hdr-urls"), tc, icons.TablerExternalLink, 13).Cursor(ui.CursorPointer)
 				urlBtn.Tooltip("Open Terminal URLs (⇧⌘L)")
 				if urlBtn.Clicked() {
 					fresh := ts.VisibleURLs()
@@ -314,21 +323,23 @@ func (a *AppUI) renderBottomTerminal(c *ui.Context) {
 				}
 			})
 
-			if IconButton(c, tc, icons.TablerArrowUp, 13).Tooltip("Scroll Up (Page)").Clicked() && ts != nil {
+			if IconButton(c.Key("term-hdr-scroll-up"), tc, icons.TablerArrowUp, 13).Cursor(ui.CursorPointer).Tooltip("Scroll Up (Page)").Clicked() && ts != nil {
 				ts.ScrollPageUp()
 			}
-			if IconButton(c, tc, icons.TablerArrowDownToLine, 13).Tooltip("Scroll to Bottom").Clicked() && ts != nil {
+			if IconButton(c.Key("term-hdr-scroll-bottom"), tc, icons.TablerArrowDownToLine, 13).Cursor(ui.CursorPointer).Tooltip("Scroll to Bottom").Clicked() && ts != nil {
 				ts.ScrollToBottom()
 			}
-			if IconButton(c, tc, icons.TablerPlus, 13).Clicked() && ts != nil {
+			if IconButton(c.Key("term-hdr-new-tab"), tc, icons.TablerPlus, 13).Cursor(ui.CursorPointer).Clicked() && ts != nil {
 				cwd := ""
 				if a.Workspace != nil && a.Workspace.RootDir != "" && !strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
 					cwd = a.Workspace.RootDir
 				}
 				_ = ts.NewTab(cwd)
 			}
-			if IconButton(c, tc, icons.TablerX, 13).Clicked() {
+			closeDockBtn := IconButton(c.Key("term-hdr-close"), tc, icons.TablerX, 13).Cursor(ui.CursorPointer).Tooltip("Close Terminal Dock (⌘`)")
+			if closeDockBtn.Clicked() {
 				a.setBottomTerminalVisible(false)
+				a.invalidateUI()
 			}
 		})
 

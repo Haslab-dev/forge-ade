@@ -1790,14 +1790,21 @@ func (a *AppUI) renderSubagentPane(c *ui.Context) {
 		a.SelectedSubagentID = ""
 	}
 
-	var activeSubs, endedSubs []subagentSnapshot
+	var activeSubs, endedSubs, trivialSubs []subagentSnapshot
 	for _, s := range subs {
 		if subagentRunning(s.state) || s.state == "requires_action" {
 			activeSubs = append(activeSubs, s)
+			continue
+		}
+		// CR-07: Fold trivial/no-op runs (no activity & greeting title) out of default list.
+		sum := strings.TrimSpace(subagentDirectorySummary(&s))
+		if (sum == "" || strings.EqualFold(sum, "No activity yet")) && isTrivialGreeting(s.name) {
+			trivialSubs = append(trivialSubs, s)
 		} else {
 			endedSubs = append(endedSubs, s)
 		}
 	}
+	_ = trivialSubs
 
 	ui.Row(c).Height(38).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {

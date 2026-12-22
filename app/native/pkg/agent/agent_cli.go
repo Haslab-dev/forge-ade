@@ -172,7 +172,7 @@ func (mgr *AgentCLIManager) LoadSessionsFromDisk() {
 		}
 
 		status := r.Status
-		if status == "terminated" || status == "exited" {
+		if status == "running" || status == "terminated" || status == "exited" {
 			status = "completed"
 		}
 

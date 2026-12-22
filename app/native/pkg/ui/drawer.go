@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Haslab-dev/RakitKode/llm"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	mygoeditor "github.com/egoist/mygo/ui/editor"
@@ -235,26 +236,27 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 					})
 				})
 
-				pinned := a.isDrawerTabPinned(a.RightDrawerTab)
-				pinTip := "Pin tab across sessions"
-				if pinned {
-					pinTip = "Unpin tab"
+				// CR-03: Max 2 action icons on right edge of drawer header (Pin/Overlay & Promote/Maximize).
+				pinDrawerIcon := icons.TablerPin
+				pinDrawerTip := "Pin Side Tools Drawer (⌘⇧\\)"
+				if a.SideToolsPinned {
+					pinDrawerIcon = icons.TablerPinFilled
+					pinDrawerTip = "Unpin Side Tools Drawer — switch to overlay (⌘⇧\\)"
 				}
-				if ToggleIconButton(c, tc, icons.TablerPin, 13, pinned).Shrink(0).Tooltip(pinTip).Clicked() {
-					a.toggleDrawerTabPin(a.RightDrawerTab)
+				if ToggleIconButton(c.Key("drawer-pin-mode"), tc, pinDrawerIcon, 13, a.SideToolsPinned).Shrink(0).Tooltip(pinDrawerTip).Clicked() {
+					a.SideToolsPinned = !a.SideToolsPinned
 				}
 
 				expandIcon := icons.TablerMaximize2
-				expandTip := "Maximize pane"
+				expandTip := "Promote to Split / Maximize"
 				if a.RightDrawerMaximized {
 					expandIcon = icons.TablerMinimize2
 					expandTip = "Restore pane width"
 				} else if a.RightDrawerTab == RightTabFiles || a.RightDrawerTab == RightTabSideFile {
-					expandTip = "Open full VSCode-style Editor mode"
+					expandTip = "Open full Code Editor mode"
 				}
 				if ToggleIconButton(c, tc, expandIcon, 13, a.RightDrawerMaximized).Shrink(0).Tooltip(expandTip).Clicked() {
 					if !a.RightDrawerMaximized && (a.RightDrawerTab == RightTabFiles || a.RightDrawerTab == RightTabSideFile) {
-						// Launch the real full-featured VSCode-style ModeEditor (Explorer + multi-pane tabs + terminal).
 						if a.ActiveSideFile != "" && a.Editor != nil {
 							rel := a.ActiveSideFile
 							if a.Workspace != nil && a.Workspace.RootDir != "" {
@@ -272,11 +274,6 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 						return
 					}
 					a.RightDrawerMaximized = !a.RightDrawerMaximized
-				}
-
-				if IconButton(c, tc, icons.TablerPanelRight, 14).Shrink(0).Tooltip("Close Right Drawer (⌘J)").Clicked() {
-					a.RightDrawerMaximized = false
-					a.ShowRightDrawer = false
 				}
 			})
 
@@ -447,6 +444,9 @@ func (a *AppUI) renderRightDrawer(c *ui.Context) {
 					a.renderRightDrawerLauncher(c, tc)
 				}
 			})
+
+			// ForgeADE v2 Active Side Utilities Tray (SSH tunnel + Delegated subagents feed)
+			a.renderSideToolsBottomTray(c, tc)
 		})
 	})
 }
@@ -1069,7 +1069,7 @@ func (a *AppUI) renderRightDrawerLauncher(c *ui.Context, tc theme.ThemeColors) {
 				}
 			}
 
-			// Strictly 4 sidebar features only: Changes, Delegated, Notes, Preview Browser.
+			// Core pinned utility tools: Changes, Delegated, Notes, Preview Browser.
 			toolRow("changes", "Changes", "Diffs & commit", icons.TablerGitBranch, func() {
 				a.pickDrawerPaneSingleton(RightTabChanges, "Changes")
 			})
@@ -1083,6 +1083,40 @@ func (a *AppUI) renderRightDrawerLauncher(c *ui.Context, tc theme.ThemeColors) {
 				a.pickDrawerPaneSingleton(RightTabBrowser, "Preview")
 				a.openBrowserTab("")
 			})
+
+			// Collapsible "More tools" / Plugin Launcher (secondary panes + optional Music player)
+			moreChev := icons.TablerChevronRight
+			if a.ShowAllDrawerLauncherTools {
+				moreChev = icons.TablerChevronDown
+			}
+			moreRow := ui.Row(c.Key("rlaunch-more-toggle")).Height(30).Padding(0, 8).Radius(7).Gap(8).
+				Margin(6, 0, 0, 0).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+			if moreRow.Hovered() {
+				moreRow.Background(tc.Hover)
+			}
+			moreRow.Children(func() {
+				ui.Icon(c, moreChev).Width(13).Height(13).TextColor(tc.TextMuted)
+				ui.Text(c, "More tools").FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted).Grow(1)
+				ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.TextMuted)
+			})
+			if moreRow.Clicked() {
+				a.ShowAllDrawerLauncherTools = !a.ShowAllDrawerLauncherTools
+			}
+
+			if a.ShowAllDrawerLauncherTools {
+				toolRow("database", "Database", "SQL & tables", icons.TablerDatabase, func() {
+					a.pickDrawerPaneSingleton(RightTabDatabase, "Database")
+				})
+				toolRow("terminal", "Terminal", "Shell PTY", icons.TablerTerminal, func() {
+					a.openTerminalSessionAndReplace()
+				})
+				toolRow("ssh", "SSH & Ports", "Remote hosts", icons.TablerServer, func() {
+					a.OpenSSHModal()
+				})
+				toolRow("music", "Music Player", "Optional plugin", icons.TablerMusic, func() {
+					a.ShowMusicModal = true
+				})
+			}
 		})
 	})
 }
@@ -2812,83 +2846,392 @@ func (a *AppUI) renderProjectBriefPane(c *ui.Context, tc theme.ThemeColors) {
 	})
 }
 
-// renderInlineNotesPane renders inline Notes directly in the
-// Right Drawer so users can capture and reference notes alongside chat.
+// renderInlineNotesPane renders a full-featured Notes pane inside the Right Drawer:
+// search filter, collapsible rich capture composer, Pinned/Others grouping,
+// selectable & copyable Markdown preview, inline edit/preview, and quick actions.
 func (a *AppUI) renderInlineNotesPane(c *ui.Context, tc theme.ThemeColors) {
 	if a.Agent == nil {
 		return
 	}
+	as := a.Agent
+	notes := as.SessionNotes()
+
 	ui.Column(c.Key("inline-notes-pane")).Grow(1).FillHeight().Children(func() {
-		ui.Row(c).Padding(10, 14).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
-			ui.Text(c, "Notes").FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1)
-			expBtn := ui.Row(c.Key("in-notes-expand")).Height(22).Padding(0, 8).Radius(6).
+		// Header
+		ui.Row(c).Height(40).Padding(0, 12).Gap(6).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			ui.Icon(c, icons.TablerBookmark).Width(13).Height(13).TextColor(tc.Accent)
+			ui.Text(c, "Notes").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
+			if len(notes) > 0 {
+				ui.Box(c).Radius(999).Padding(1, 6).Background(tc.Text.Alpha(0.07)).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d", len(notes))).FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
+				})
+			}
+			ui.Box(c).Grow(1)
+
+			newBtn := ui.Row(c.Key("in-notes-new")).Height(24).Padding(0, 8).Gap(4).Radius(6).
+				Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Create new note")
+			newBtn.Children(func() {
+				ui.Icon(c, icons.TablerPlus).Width(11).Height(11).TextColor(tc.AccentForeground)
+				ui.Text(c, "New").FontSize(10.5).FontWeight(600).TextColor(tc.AccentForeground)
+			})
+			if newBtn.Clicked() {
+				a.RightNoteComposerOpen = true
+			}
+
+			expBtn := ui.Row(c.Key("in-notes-expand")).Height(24).Padding(0, 8).Radius(6).
 				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Open full Notes modal")
 			expBtn.Children(func() {
-				ui.Text(c, "Full View").FontSize(10.5).TextColor(tc.Text)
+				ui.Icon(c, icons.TablerMaximize2).Width(11).Height(11).TextColor(tc.IconMuted)
 			})
 			if expBtn.Clicked() {
 				a.OpenThreadNotesModal()
 			}
 		})
 
-		// Quick capture bar
-		ui.Row(c).Padding(10, 14, 6, 14).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
-				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-				in := ui.TextInput(c, &a.RightNoteDraftBody).Placeholder("Quick note...").Grow(1)
-				if in.Submitted() && strings.TrimSpace(a.RightNoteDraftBody) != "" {
-					a.Agent.AddSessionNote("", strings.TrimSpace(a.RightNoteDraftBody))
-					a.RightNoteDraftBody = ""
+		// Search & Paste bar
+		ui.Row(c).Padding(8, 12, 4, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+				Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
+				ui.TextInput(c.Key("in-notes-search"), &a.RightNoteSearchQuery).
+					Placeholder("Search notes...").Grow(1).FontSize(11.5)
+				if a.RightNoteSearchQuery != "" {
+					clr := ui.Row(c.Key("in-notes-search-clr")).Size(16, 16).Radius(8).
+						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Clear search")
+					clr.Children(func() {
+						ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+					})
+					if clr.Clicked() {
+						a.RightNoteSearchQuery = ""
+					}
 				}
 			})
-			addBtn := ui.Row(c.Key("in-note-add")).Height(30).Padding(0, 10).Radius(7).
-				Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			addBtn.Children(func() {
-				ui.Text(c, "Save").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+			pasteBtn := ui.Row(c.Key("in-notes-paste-new")).Height(28).Padding(0, 8).Radius(7).
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("New note from clipboard")
+			pasteBtn.Children(func() {
+				ui.Icon(c, icons.TablerCopy).Width(12).Height(12).TextColor(tc.IconMuted)
 			})
-			if addBtn.Clicked() && strings.TrimSpace(a.RightNoteDraftBody) != "" {
-				a.Agent.AddSessionNote("", strings.TrimSpace(a.RightNoteDraftBody))
-				a.RightNoteDraftBody = ""
+			if pasteBtn.Clicked() {
+				if clip := strings.TrimSpace(mygo.Clipboard.ReadText()); clip != "" {
+					a.RightNoteDraftBody = clip
+					a.RightNoteComposerOpen = true
+				}
 			}
 		})
 
-		notes := a.Agent.SessionNotes()
-		ui.Scroll(c.Key("inline-notes-scroll")).Grow(1).Padding(6, 14, 14, 14).Children(func() {
-			ui.Column(c).Gap(6).Children(func() {
-				if len(notes) == 0 {
-					ui.Text(c, "No notes yet. Capture a quick note above.").FontSize(11.5).TextColor(tc.TextMuted).Padding(12, 0)
-					return
+		// Collapsible quick capture composer
+		if !a.RightNoteComposerOpen {
+			ui.Row(c).Padding(4, 12, 8, 12).Gap(6).AlignItems(ui.Center).
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
+				ui.Row(c).Grow(1).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
+					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					in := ui.TextInput(c.Key("in-note-quick"), &a.RightNoteDraftBody).Placeholder("Quick note (⏎ to save)...").Grow(1).FontSize(11.5)
+					if in.Submitted() && strings.TrimSpace(a.RightNoteDraftBody) != "" {
+						as.AddSessionNoteWithOptions(a.RightNoteDraftTitle, strings.TrimSpace(a.RightNoteDraftBody), a.RightNoteDraftColor, a.RightNoteDraftPinned)
+						a.RightNoteDraftTitle = ""
+						a.RightNoteDraftBody = ""
+						a.RightNoteDraftColor = ""
+						a.RightNoteDraftPinned = false
+					}
+				})
+				addBtn := ui.Row(c.Key("in-note-add")).Height(30).Padding(0, 10).Radius(7).
+					Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				addBtn.Children(func() {
+					ui.Text(c, "Save").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+				})
+				if addBtn.Clicked() && strings.TrimSpace(a.RightNoteDraftBody) != "" {
+					as.AddSessionNoteWithOptions(a.RightNoteDraftTitle, strings.TrimSpace(a.RightNoteDraftBody), a.RightNoteDraftColor, a.RightNoteDraftPinned)
+					a.RightNoteDraftTitle = ""
+					a.RightNoteDraftBody = ""
+					a.RightNoteDraftColor = ""
+					a.RightNoteDraftPinned = false
 				}
-				for _, n := range notes {
-					n := n
-					bg, bdr, _ := noteColorTokens(tc, n.Color)
-					card := ui.Column(c.Key("in-note-"+n.ID)).Padding(9, 10).Radius(8).Gap(4).
-						Background(bg).BorderWidth(1).BorderColor(bdr)
-					card.Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							title := strings.TrimSpace(n.Title)
-							if title == "" {
-								title = "Note"
-							}
-							ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
-							insBtn := ui.Row(c.Key("in-note-ins-"+n.ID)).Height(20).Padding(0, 6).Radius(5).
-								Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-								AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Insert into composer")
-							insBtn.Children(func() {
-								ui.Text(c, "Use").FontSize(9.5).TextColor(tc.Text)
-							})
-							if insBtn.Clicked() {
-								a.Agent.AddContextSnippet(title, noteCopyText(n))
-								a.setComposerExpanded(true)
-								c.AddToast(ui.Toast{Title: "Note Attached", Description: title, Type: "success"})
-							}
-						})
-						if strings.TrimSpace(n.Body) != "" {
-							ui.Text(c, n.Body).FontSize(11).TextColor(tc.SecondaryForeground)
+			})
+		} else {
+			bg, bdr, _ := noteColorTokens(tc, a.RightNoteDraftColor)
+			ui.Column(c.Key("in-note-composer")).Margin(4, 12, 8, 12).Padding(9, 10).Gap(7).
+				Radius(9).Background(bg).BorderWidth(1).BorderColor(bdr).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.TextInput(c.Key("in-note-draft-title"), &a.RightNoteDraftTitle).
+						Placeholder("Title (optional)").Height(26).Padding(0, 8).Grow(1).
+						Radius(6).Background(tc.Surface.Alpha(0.8)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(11.5)
+					pinBtn := ui.Row(c.Key("in-note-draft-pin")).Size(26, 26).Radius(6).
+						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Pin note")
+					if a.RightNoteDraftPinned {
+						pinBtn.Background(tc.Accent.Alpha(0.15))
+					}
+					pinBtn.Children(func() {
+						if a.RightNoteDraftPinned {
+							ui.Icon(c, icons.TablerPinFilled).Width(12).Height(12).TextColor(tc.Accent)
+						} else {
+							ui.Icon(c, icons.TablerPin).Width(12).Height(12).TextColor(tc.TextMuted)
 						}
 					})
+					if pinBtn.Clicked() {
+						a.RightNoteDraftPinned = !a.RightNoteDraftPinned
+					}
+				})
+				ui.TextAreaBase(c.Key("in-note-draft-body"), &a.RightNoteDraftBody).Lines(3, 6).
+					Placeholder("Write note (Markdown supported)...").Padding(7, 9).
+					Radius(6).Background(tc.Surface.Alpha(0.8)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(11.5)
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					a.renderNoteColorDots(c, tc, "in-draft", &a.RightNoteDraftColor)
+					ui.Spacer(c).Grow(1)
+					cancelBtn := ui.Row(c.Key("in-note-draft-cancel")).Height(24).Padding(0, 8).Radius(5).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					cancelBtn.Children(func() {
+						ui.Text(c, "Cancel").FontSize(11).TextColor(tc.TextMuted)
+					})
+					if cancelBtn.Clicked() {
+						a.RightNoteComposerOpen = false
+					}
+					saveBtn := ui.Row(c.Key("in-note-draft-save")).Height(24).Padding(0, 10).Radius(5).
+						Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					saveBtn.Children(func() {
+						ui.Text(c, "Save").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+					})
+					if saveBtn.Clicked() && (strings.TrimSpace(a.RightNoteDraftTitle) != "" || strings.TrimSpace(a.RightNoteDraftBody) != "") {
+						as.AddSessionNoteWithOptions(a.RightNoteDraftTitle, a.RightNoteDraftBody, a.RightNoteDraftColor, a.RightNoteDraftPinned)
+						a.RightNoteDraftTitle = ""
+						a.RightNoteDraftBody = ""
+						a.RightNoteDraftColor = ""
+						a.RightNoteDraftPinned = false
+						a.RightNoteComposerOpen = false
+					}
+				})
+			})
+		}
+
+		// Filter & group notes
+		query := strings.ToLower(strings.TrimSpace(a.RightNoteSearchQuery))
+		var pinned, others []agent.ThreadNote
+		for _, n := range notes {
+			if query != "" &&
+				!strings.Contains(strings.ToLower(n.Title), query) &&
+				!strings.Contains(strings.ToLower(n.Body), query) {
+				continue
+			}
+			if n.Pinned {
+				pinned = append(pinned, n)
+			} else {
+				others = append(others, n)
+			}
+		}
+
+		renderInlineCard := func(n agent.ThreadNote) {
+			bg, bdr, dotColor := noteColorTokens(tc, n.Color)
+			title := strings.TrimSpace(n.Title)
+			if title == "" {
+				title = "Note"
+			}
+			isEditing := a.RightNoteEditingID == n.ID
+			if isEditing {
+				ebg, ebdr, _ := noteColorTokens(tc, a.RightNoteEditColor)
+				editMode := a.RightNoteEditMode
+				if editMode == "" {
+					editMode = "edit"
+				}
+				ui.Column(c.Key("in-note-edit-"+n.ID)).Padding(9, 10).Radius(8).Gap(6).
+					Background(ebg).BorderWidth(1).BorderColor(ebdr).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("in-note-etitle-"+n.ID), &a.RightNoteEditTitle).
+							Placeholder("Title").Height(26).Padding(0, 8).Grow(1).
+							Radius(6).Background(tc.Surface.Alpha(0.8)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(11.5)
+						for _, m := range []struct{ id, lbl string }{{"edit", "Edit"}, {"preview", "Preview"}} {
+							m := m
+							active := editMode == m.id
+							mb := ui.Row(c.Key("in-note-em-"+m.id)).Height(22).Padding(0, 7).Radius(5).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							if active {
+								mb.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+							}
+							mb.Children(func() {
+								ui.Text(c, m.lbl).FontSize(10).FontWeight(500).TextColor(tc.Text)
+							})
+							if mb.Clicked() {
+								a.RightNoteEditMode = m.id
+							}
+						}
+					})
+					if editMode == "preview" {
+						ui.Box(c).Padding(7, 9).Radius(6).Background(tc.Surface.Alpha(0.85)).
+							BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+							a.renderSelectableNotePreview(c, tc, "in-note-eprev-"+n.ID, a.RightNoteEditBody)
+						})
+					} else {
+						ui.TextAreaBase(c.Key("in-note-ebody-"+n.ID), &a.RightNoteEditBody).Lines(3, 10).
+							Placeholder("Write note (Markdown supported)...").Padding(7, 9).
+							Radius(6).Background(tc.Surface.Alpha(0.8)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(11.5)
+					}
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						a.renderNoteColorDots(c, tc, "in-edit-"+n.ID, &a.RightNoteEditColor)
+						ui.Spacer(c).Grow(1)
+						cancelBtn := ui.Row(c.Key("in-note-ecancel-"+n.ID)).Height(22).Padding(0, 8).Radius(5).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						cancelBtn.Children(func() {
+							ui.Text(c, "Cancel").FontSize(10.5).TextColor(tc.TextMuted)
+						})
+						if cancelBtn.Clicked() {
+							a.RightNoteEditingID = ""
+						}
+						saveBtn := ui.Row(c.Key("in-note-esave-"+n.ID)).Height(22).Padding(0, 9).Radius(5).
+							Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						saveBtn.Children(func() {
+							ui.Text(c, "Save").FontSize(10.5).FontWeight(600).TextColor(tc.AccentForeground)
+						})
+						if saveBtn.Clicked() {
+							as.UpdateSessionNote(n.ID, a.RightNoteEditTitle, a.RightNoteEditBody, a.RightNoteEditColor, a.RightNoteEditPinned)
+							a.RightNoteEditingID = ""
+						}
+					})
+				})
+				return
+			}
+
+			isExpanded := a.RightNoteExpandedIDs != nil && a.RightNoteExpandedIDs[n.ID]
+			card := ui.Column(c.Key("in-note-"+n.ID)).Padding(9, 10).Radius(8).Gap(6).
+				Background(bg).BorderWidth(1).BorderColor(bdr)
+			card.Children(func() {
+				// Title row (selectable title + subtle color dot)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if n.Color != "" {
+						ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
+					}
+					ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).Selectable()
+				})
+
+				// Selectable & copyable Markdown preview body (NEVER wrapped in a click handler!)
+				if strings.TrimSpace(n.Body) != "" {
+					bodyText := n.Body
+					runeLen := len([]rune(bodyText))
+					const maxPreviewRunes = 320
+					truncated := false
+					if !isExpanded && runeLen > maxPreviewRunes {
+						bodyText = truncRunes(bodyText, maxPreviewRunes)
+						truncated = true
+					}
+					ui.Box(c).Padding(6, 8).Radius(6).Background(tc.Surface.Alpha(0.55)).
+						BorderWidth(1).BorderColor(tc.Border.Alpha(0.35)).Children(func() {
+						a.renderSelectableNotePreview(c, tc, "in-note-md-"+n.ID, bodyText)
+					})
+					if truncated || isExpanded {
+						togLabel := "Show more"
+						if isExpanded {
+							togLabel = "Show less"
+						}
+						tog := ui.Row(c.Key("in-note-more-"+n.ID)).Padding(0, 2).Cursor(ui.CursorPointer)
+						tog.Children(func() {
+							ui.Text(c, togLabel).FontSize(10).FontWeight(500).TextColor(tc.Accent)
+						})
+						if tog.Clicked() {
+							if a.RightNoteExpandedIDs == nil {
+								a.RightNoteExpandedIDs = make(map[string]bool)
+							}
+							a.RightNoteExpandedIDs[n.ID] = !isExpanded
+						}
+					}
+				}
+
+				// Compact action bar
+				ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+					actIcon := func(key string, ic *ui.SVG, tip string, col ui.Color, onClick func()) {
+						b := ui.Row(c.Key(key)).Size(22, 22).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
+							Cursor(ui.CursorPointer).Tooltip(tip)
+						if b.Hovered() {
+							b.Background(tc.Text.Alpha(0.08))
+						}
+						b.Children(func() {
+							ui.Icon(c, ic).Width(12).Height(12).TextColor(col)
+						})
+						if b.Clicked() {
+							onClick()
+						}
+					}
+
+					copied := a.NoteCopiedID == n.ID
+					copyIc := icons.TablerCopy
+					copyCol := tc.IconMuted
+					if copied {
+						copyIc = icons.TablerCopyCheck
+						copyCol = tc.Success
+					}
+					actIcon("in-note-copy-"+n.ID, copyIc, "Copy note", copyCol, func() {
+						mygo.Clipboard.WriteText(noteCopyText(n))
+						a.NoteCopiedID = n.ID
+						c.AddToast(ui.Toast{Title: "Copied", Description: title, Type: "success"})
+					})
+
+					pinIc := icons.TablerPin
+					pinCol := tc.IconMuted
+					if n.Pinned {
+						pinIc = icons.TablerPinFilled
+						pinCol = tc.Accent
+					}
+					actIcon("in-note-pin-"+n.ID, pinIc, "Pin / unpin note", pinCol, func() {
+						as.TogglePinSessionNote(n.ID)
+					})
+					actIcon("in-note-color-"+n.ID, icons.TablerPalette, "Cycle highlight color", tc.IconMuted, func() {
+						as.SetSessionNoteColor(n.ID, nextNoteColor(n.Color))
+					})
+					actIcon("in-note-edit-"+n.ID, icons.TablerPencil, "Edit note inline", tc.IconMuted, func() {
+						a.RightNoteEditingID = n.ID
+						a.RightNoteEditTitle = n.Title
+						a.RightNoteEditBody = n.Body
+						a.RightNoteEditColor = n.Color
+						a.RightNoteEditPinned = n.Pinned
+						a.RightNoteEditMode = "edit"
+					})
+					actIcon("in-note-del-"+n.ID, icons.TablerTrash, "Delete note", tc.TextMuted, func() {
+						as.DeleteSessionNote(n.ID)
+					})
+
+					ui.Spacer(c).Grow(1)
+
+					insBtn := ui.Row(c.Key("in-note-ins-"+n.ID)).Height(22).Padding(0, 7).Radius(5).
+						Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.25)).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Attach note to composer")
+					insBtn.Children(func() {
+						ui.Text(c, "Use").FontSize(10).FontWeight(600).TextColor(tc.Accent)
+					})
+					if insBtn.Clicked() {
+						as.AddContextSnippet(title, noteCopyText(n))
+						a.setComposerExpanded(true)
+						c.AddToast(ui.Toast{Title: "Note Attached", Description: title, Type: "success"})
+					}
+				})
+			})
+		}
+
+		ui.Scroll(c.Key("inline-notes-scroll")).Grow(1).Padding(6, 12, 14, 12).Children(func() {
+			ui.Column(c).Gap(8).Children(func() {
+				if len(pinned) == 0 && len(others) == 0 {
+					ui.Column(c).Padding(20, 6).Gap(4).AlignItems(ui.Center).Children(func() {
+						if query != "" {
+							ui.Text(c, "No matching notes").FontSize(12).FontWeight(500).TextColor(tc.Text)
+							ui.Text(c, "Try a different search keyword.").FontSize(11).TextColor(tc.TextMuted)
+						} else {
+							ui.Text(c, "No notes yet").FontSize(12).FontWeight(500).TextColor(tc.Text)
+							ui.Text(c, "Capture a note above or paste from clipboard.").FontSize(11).TextColor(tc.TextMuted)
+						}
+					})
+					return
+				}
+				if len(pinned) > 0 {
+					ui.Text(c, "PINNED").FontSize(10).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted)
+					for _, n := range pinned {
+						renderInlineCard(n)
+					}
+				}
+				if len(others) > 0 {
+					if len(pinned) > 0 {
+						ui.Text(c, "OTHERS").FontSize(10).FontWeight(700).LetterSpacing(0.4).TextColor(tc.TextMuted)
+					}
+					for _, n := range others {
+						renderInlineCard(n)
+					}
 				}
 			})
 		})

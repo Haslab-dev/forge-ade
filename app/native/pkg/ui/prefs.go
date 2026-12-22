@@ -40,6 +40,8 @@ type uiPrefs struct {
 	ProjectFilter        string                       `json:"project_filter"`
 	TaskSortBy           string                       `json:"task_sort_by"`
 	ProjectOrder         []string                     `json:"project_order"` // custom sidebar project-group order
+	RailPinnedProjects   []string                     `json:"rail_pinned_projects,omitempty"`
+	RailHiddenProjects   []string                     `json:"rail_hidden_projects,omitempty"`
 	ProjectIcons         map[string]ProjectIconConfig `json:"project_icons,omitempty"`
 	CustomProjects       []CustomProject              `json:"custom_projects,omitempty"`
 	RightDrawerTab       *int                         `json:"right_drawer_tab,omitempty"`
@@ -167,6 +169,12 @@ func (a *AppUI) loadUIPrefs() {
 	// the renderer regardless of what the stored list contains.
 	if len(p.ProjectOrder) > 0 {
 		a.ProjectOrder = p.ProjectOrder
+	}
+	if len(p.RailPinnedProjects) > 0 {
+		a.RailPinnedProjects = p.RailPinnedProjects
+	}
+	if len(p.RailHiddenProjects) > 0 {
+		a.RailHiddenProjects = p.RailHiddenProjects
 	}
 	if len(p.ProjectIcons) > 0 {
 		a.ProjectIcons = p.ProjectIcons
@@ -316,6 +324,8 @@ func (a *AppUI) SaveUIPrefs() {
 		ProjectFilter:        a.ProjectFilter,
 		TaskSortBy:           a.TaskSortBy,
 		ProjectOrder:         a.ProjectOrder,
+		RailPinnedProjects:   a.RailPinnedProjects,
+		RailHiddenProjects:   a.RailHiddenProjects,
 		ProjectIcons:         a.ProjectIcons,
 		CustomProjects:       a.CustomProjects,
 		RightDrawerTab:       &rdTab,
@@ -380,7 +390,7 @@ func (a *AppUI) prefsSnapshot() string {
 		f32(a.LeftSidebarWidth), f32(a.RightDrawerWidth), f32(a.BottomTerminalHeight),
 		f(a.FollowAgent), a.LeftSidebarView, a.SidebarListView, a.ProjectFilter, a.TaskSortBy,
 		strings.Join(a.ProjectOrder, ","),
-		fmt.Sprintf("%d:%d", len(a.ProjectIcons), len(a.CustomProjects)),
+		fmt.Sprintf("%d:%d:%s:%s", len(a.ProjectIcons), len(a.CustomProjects), strings.Join(a.RailPinnedProjects, ","), strings.Join(a.RailHiddenProjects, ",")),
 		fmt.Sprintf("%d:%d:%d:%s:%s:%s:%.0f:%s:%s:%s:%s:%.0f:%.0f:%.0f",
 			a.RightDrawerTab, len(a.DrawerTabs), a.drawerActiveIdx,
 			strings.Join(a.SideFileTabs, ","), a.ActiveSideFile,

@@ -152,7 +152,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 				})
 
 				// Refresh button
-				refreshBtn := ui.Row(c).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
+				refreshBtn := ui.Row(c.Key("usage-modal-refresh")).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 				refreshBtn.Children(func() {
 					ui.Icon(c, icons.TablerRefresh).Width(13).Height(13).TextColor(tc.IconMuted)
@@ -161,12 +161,12 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 					refreshBtn.Background(tc.Text.Alpha(0.06))
 				}
 				if refreshBtn.Clicked() {
-					a.refreshQuotaAsync()
+					a.refreshQuotaForceAsync()
 					c.AddToast(ui.Toast{Title: "Refreshing Quotas", Description: "Quota counters synchronized", Type: "info"})
 				}
 
 				// Close button
-				closeBtn := ui.Row(c).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
+				closeBtn := ui.Row(c.Key("usage-modal-close")).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 				closeBtn.Children(func() {
 					ui.Icon(c, icons.TablerX).Width(14).Height(14).TextColor(tc.IconMuted)

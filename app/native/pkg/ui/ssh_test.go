@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
+	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
 	"github.com/hasdev/forge-ade/core/remotefs"
 )
 
@@ -347,5 +348,42 @@ func TestUXAuditFixes_EditorTerminalAndSSH(t *testing.T) {
 	app.connectSSHShell(remotefs.SSHConfig{ID: "conn-a", Host: "127.0.0.1"})
 	if app.ShowSSHModal {
 		t.Fatal("expected connectSSHShell to close ShowSSHModal")
+	}
+}
+
+func TestDisconnectSSHClosesCachedWorkspaceSSHTerminals(t *testing.T) {
+	tmpDir := t.TempDir()
+	eng := engine.NewEngine(tmpDir)
+	app := NewAppUI(eng, tmpDir)
+	defer app.Close()
+
+	sshKey := normalizeWorkspaceKey("ssh://conn-leak/srv/app")
+	localKey := normalizeWorkspaceKey(tmpDir)
+
+	sshAgentTS := terminal.NewTerminalStateDeferred("ssh://conn-leak/srv/app")
+	sshEditorTS := terminal.NewTerminalStateDeferred("ssh://conn-leak/srv/app")
+	localAgentTS := terminal.NewTerminalStateDeferred(tmpDir)
+
+	app.AgentWorkspaceTerminals[sshKey] = sshAgentTS
+	app.EditorBottomWorkspaceTerminals[sshKey] = sshEditorTS
+	app.AgentWorkspaceTerminals[localKey] = localAgentTS
+	app.AgentTerminal = sshAgentTS
+
+	app.closeWorkspaceSSHTerminals(map[string]bool{"conn-leak": true})
+
+	if _, ok := app.AgentWorkspaceTerminals[sshKey]; ok {
+		t.Fatal("expected SSH AgentWorkspaceTerminals entry to be removed after disconnect")
+	}
+	if _, ok := app.EditorBottomWorkspaceTerminals[sshKey]; ok {
+		t.Fatal("expected SSH EditorBottomWorkspaceTerminals entry to be removed after disconnect")
+	}
+	if _, ok := app.AgentWorkspaceTerminals[localKey]; !ok {
+		t.Fatal("expected local AgentWorkspaceTerminals entry to remain intact")
+	}
+	if !sshAgentTS.IsExited() || !sshEditorTS.IsExited() {
+		t.Fatal("expected disconnected SSH terminal states to be closed and marked exited")
+	}
+	if localAgentTS.MatchesSSHConnection("conn-leak") {
+		t.Fatal("expected local terminal not to match SSH connection")
 	}
 }

@@ -143,33 +143,33 @@ func TestGlassAndBackgroundTheme(t *testing.T) {
 
 func TestObsidianGraphiteTokens(t *testing.T) {
 	dark := BasePaletteColors(ThemePaletteObsidian, true)
-	if dark.Sidebar != SwatchColor("#0e0e0e") {
-		t.Fatalf("expected dark sidebar #0e0e0e, got %+v", dark.Sidebar)
+	if dark.Rail != SwatchColor("#0C0F14") || dark.Sidebar != SwatchColor("#0C0F14") {
+		t.Fatalf("expected dark rail/sidebar #0C0F14, got rail=%+v sidebar=%+v", dark.Rail, dark.Sidebar)
 	}
-	if dark.Canvas != SwatchColor("#121212") {
-		t.Fatalf("expected dark canvas #121212, got %+v", dark.Canvas)
+	if dark.Gutter != SwatchColor("#080A0E") {
+		t.Fatalf("expected dark gutter #080A0E, got %+v", dark.Gutter)
 	}
-	if dark.SurfaceRaised != SwatchColor("#1f1f1f") {
-		t.Fatalf("expected dark surfaceRaised #1f1f1f, got %+v", dark.SurfaceRaised)
+	if dark.Canvas != SwatchColor("#10131A") || dark.Pane != SwatchColor("#10131A") {
+		t.Fatalf("expected dark canvas/pane #10131A, got %+v", dark.Canvas)
 	}
-	if dark.Accent != SwatchColor("#ebebeb") {
-		t.Fatalf("expected dark monochrome accent #ebebeb, got %+v", dark.Accent)
+	if dark.SurfaceRaised != SwatchColor("#171C26") || dark.Elevated != SwatchColor("#171C26") {
+		t.Fatalf("expected dark surfaceRaised/elevated #171C26, got %+v", dark.SurfaceRaised)
 	}
-	if dark.AccentForeground != SwatchColor("#171717") {
-		t.Fatalf("expected dark accent foreground #171717, got %+v", dark.AccentForeground)
+	if dark.Running != SwatchColor("#38BDF8") || dark.Ok != SwatchColor("#22C55E") || dark.Warn != SwatchColor("#F59E0B") || dark.Danger != SwatchColor("#F43F5E") {
+		t.Fatalf("unexpected dark semantic tokens: running=%+v ok=%+v warn=%+v danger=%+v", dark.Running, dark.Ok, dark.Warn, dark.Danger)
 	}
 
 	light := BasePaletteColors(ThemePaletteObsidian, false)
-	if light.Chrome != SwatchColor("#f4f4f5") {
-		t.Fatalf("expected light chrome #f4f4f5, got %+v", light.Chrome)
+	if light.Rail != SwatchColor("#F5F5F4") || light.Chrome != SwatchColor("#F5F5F4") {
+		t.Fatalf("expected Warm Stone light rail/chrome #F5F5F4, got %+v", light.Chrome)
 	}
-	if light.Canvas != SwatchColor("#ffffff") {
-		t.Fatalf("expected light canvas #ffffff, got %+v", light.Canvas)
+	if light.Gutter != SwatchColor("#E7E5E4") {
+		t.Fatalf("expected Warm Stone light gutter #E7E5E4, got %+v", light.Gutter)
 	}
-	if light.Accent != SwatchColor("#111113") {
-		t.Fatalf("expected light monochrome accent #111113, got %+v", light.Accent)
+	if light.Canvas != SwatchColor("#FFFFFF") || light.Pane != SwatchColor("#FFFFFF") {
+		t.Fatalf("expected light canvas/pane #FFFFFF, got %+v", light.Canvas)
 	}
-	if light.AccentForeground != SwatchColor("#ffffff") {
-		t.Fatalf("expected light accent foreground #ffffff, got %+v", light.AccentForeground)
+	if light.Text != SwatchColor("#1C1917") {
+		t.Fatalf("expected Warm Stone light text #1C1917, got %+v", light.Text)
 	}
 }

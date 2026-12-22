@@ -258,8 +258,9 @@ type agyStoredToken struct {
 		RefreshToken string `json:"refresh_token"`
 		Expiry       string `json:"expiry"`
 	} `json:"token"`
-	IDToken    string `json:"id_token"`
-	AuthMethod string `json:"auth_method"`
+	IDToken      string `json:"id_token"`
+	IDTokenEmail string `json:"id_token_email"`
+	AuthMethod   string `json:"auth_method"`
 }
 
 func parseEmailFromJWT(idToken string) string {
@@ -319,9 +320,12 @@ func getAntigravityCredentials() (accessToken string, email string, err error) {
 		}
 	}
 
-	// 3. Extract active account email from ID token
+	// 3. Extract active account email from ID token or keychain metadata
 	if token.IDToken != "" {
 		email = parseEmailFromJWT(token.IDToken)
+	}
+	if email == "" && strings.TrimSpace(token.IDTokenEmail) != "" {
+		email = strings.TrimSpace(token.IDTokenEmail)
 	}
 
 	// 4. Fallback email from ~/.gemini/google_accounts.json
@@ -675,6 +679,11 @@ func FetchAntigravityQuota() (map[string]interface{}, error) {
 	}
 
 	// Ensure any 100% states reflect "Quota available"
+	if gotQuota {
+		if _, freshEmail, _ := getAntigravityCredentials(); strings.TrimSpace(freshEmail) != "" {
+			accountEmail = strings.TrimSpace(freshEmail)
+		}
+	}
 	if hasGeminiWeekly && weeklyRemaining >= 100.0 {
 		weeklyReset = "Quota available"
 	}

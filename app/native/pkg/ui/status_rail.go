@@ -66,17 +66,10 @@ func (a *AppUI) collectStatusRailCounts(sess *agent.AgentSession) (subCount, sub
 	return
 }
 
-// statusRailRightGutter reserves right-side breathing room whenever the
-// floating status rail is visible so the chip never overlaps chat text.
+// statusRailRightGutter returns 0 because the floating status rail chip was
+// removed in CR-04; keeping 68px here misaligned chat width vs the composer.
 func (a *AppUI) statusRailRightGutter(c *ui.Context, sess *agent.AgentSession) float32 {
-	if a == nil || sess == nil {
-		return 0
-	}
-	subCount, _, _, bgCount, changedFiles, _, _ := a.collectStatusRailCounts(sess)
-	if subCount == 0 && bgCount == 0 && len(changedFiles) == 0 {
-		return 0
-	}
-	return 68
+	return 0
 }
 
 // renderFloatingStatusRail renders a quiet vertical status rail anchored at the

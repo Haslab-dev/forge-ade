@@ -495,7 +495,7 @@ func (a *AppUI) renderBottomQuotaStrip(c *ui.Context, tc theme.ThemeColors) {
 			refBtn.Background(tc.Text.Alpha(0.06))
 		}
 		if refBtn.Clicked() {
-			a.refreshQuotaAsync()
+			a.refreshQuotaForceAsync()
 		}
 	}
 }

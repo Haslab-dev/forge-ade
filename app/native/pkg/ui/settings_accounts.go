@@ -39,7 +39,7 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 			if refBtn.Hovered() {
 				refBtn.Background(tc.SurfaceRaised)
 			}
-			if refBtn.Clicked() {
+			if refBtn.Clicked() && (sm == nil || !sm.IsRefreshingQuota) {
 				a.refreshAllAntigravityAccountsAsync()
 				a.refreshAllGLMQuotasAsync()
 				c.AddToast(ui.Toast{Title: "Refreshing Quotas", Description: "Syncing Antigravity and Z.AI Coding Plan quotas…", Type: "info"})
@@ -339,12 +339,17 @@ func (a *AppUI) renderMinimalAgyRow(c *ui.Context, tc theme.ThemeColors, sm *set
 			ui.Box(c).Grow(1)
 
 			if !acc.IsActive {
+				switching := sm != nil && sm.IsRefreshingQuota
 				swBtn := ui.Row(c.Key("agy-sw-"+acc.ID)).Height(24).Padding(0, 8).Radius(5).
 					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				swBtn.Children(func() {
-					ui.Text(c, "Switch").FontSize(10.5).FontWeight(500).TextColor(tc.Text)
+					lbl := "Switch"
+					if switching {
+						lbl = "…"
+					}
+					ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(tc.Text)
 				})
-				if swBtn.Clicked() {
+				if swBtn.Clicked() && !switching {
 					a.switchAntigravityAccountAsync(acc.ID)
 				}
 			} else {
@@ -353,12 +358,12 @@ func (a *AppUI) renderMinimalAgyRow(c *ui.Context, tc theme.ThemeColors, sm *set
 				refBtn.Children(func() {
 					ui.Icon(c, icons.TablerRefresh).Width(11).Height(11).TextColor(tc.Accent)
 					lbl := "Check"
-					if sm.RefreshingAccountID == acc.ID {
+					if sm.RefreshingAccountID == acc.ID || sm.IsRefreshingQuota {
 						lbl = "…"
 					}
 					ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(tc.Text)
 				})
-				if refBtn.Clicked() && sm.RefreshingAccountID != acc.ID {
+				if refBtn.Clicked() && sm.RefreshingAccountID != acc.ID && !sm.IsRefreshingQuota {
 					a.refreshSingleAntigravityAccountAsync(acc.ID)
 				}
 			}
@@ -399,6 +404,9 @@ func (a *AppUI) renderMinimalAgyRow(c *ui.Context, tc theme.ThemeColors, sm *set
 				})
 			}
 			renderMinimalQuotaGrid(c, tc, acc.ID, bars)
+		}
+		if acc.StatusMessage != "" {
+			ui.Text(c, acc.StatusMessage).FontSize(10.5).TextColor(tc.Warning)
 		}
 	})
 }
@@ -453,7 +461,6 @@ func (a *AppUI) renderMinimalAccountRow(c *ui.Context, tc theme.ThemeColors, sm 
 					if provider == accounts.ProviderZAI {
 						a.refreshZAIQuotaAsync(mgr, ac, true)
 					} else {
-						a.checkAccountUsage(mgr, ac)
 						a.refreshAllAntigravityAccountsAsync()
 					}
 				}
@@ -691,13 +698,13 @@ func (a *AppUI) refreshZAIQuotaAsync(mgr *accounts.Manager, acc accounts.Account
 }
 
 func (a *AppUI) checkAccountUsage(mgr *accounts.Manager, acc accounts.Account) {
+	if acc.Provider == accounts.ProviderAntigravity {
+		a.refreshAllAntigravityAccountsAsync()
+		return
+	}
 	a.AccountQuotaCheckingID = acc.ID
 	go func() {
-		env := mgr.EnvForAccount(acc.Provider, acc.ID)
-		_ = env
-		mgr.SetUsage(acc.ID, acc.Plan, fmt.Sprintf("Checked at %s — ready", time.Now().Format("15:04")), []accounts.UsageBar{
-			{Label: "Gemini Models · Weekly Limit Remaining", RemainingPct: 100, CheckedAt: time.Now()},
-		})
+		mgr.SetUsage(acc.ID, acc.Plan, fmt.Sprintf("Checked at %s — live quota unavailable", time.Now().Format("15:04")), nil)
 		a.runOnUI(func() {
 			if a.AccountQuotaCheckingID == acc.ID {
 				a.AccountQuotaCheckingID = ""
@@ -723,6 +730,7 @@ func (a *AppUI) launchAccountSignIn(mgr *accounts.Manager, acc accounts.Account)
 		case accounts.ProviderAntigravity:
 			cmd = exec.Command("agy", "auth", "login")
 		}
+		var runErr error
 		if cmd != nil {
 			envMap := mgr.EnvForAccount(acc.Provider, acc.ID)
 			if len(envMap) > 0 {
@@ -734,10 +742,29 @@ func (a *AppUI) launchAccountSignIn(mgr *accounts.Manager, acc accounts.Account)
 					return extra
 				}()...)
 			}
-			_ = cmd.Run()
+			runErr = cmd.Run()
+		}
+		if runErr != nil {
+			a.runOnUI(func() {
+				a.queueToast(ui.Toast{Title: "Sign-in Failed", Description: fmt.Sprintf("%s: %v", acc.Name, runErr), Type: "error"})
+				a.invalidateUI()
+			})
+			return
 		}
 		_ = mgr.SetSignedIn(acc.ID, true, acc.Plan)
+		if acc.Provider == accounts.ProviderAntigravity && a.Settings != nil {
+			if agyMgr := a.Settings.AntigravityAccountMgr(); agyMgr != nil {
+				_, _ = agyMgr.ImportLocalAccount()
+			}
+		}
 		a.runOnUI(func() {
+			if acc.Provider == accounts.ProviderAntigravity {
+				a.agyModelsFetched = false
+				a.lastAgyModelsFetchAttempt = time.Time{}
+				a.syncAntigravityModelsToACP()
+				a.ensureAgyModelsFetchedAsync()
+				a.refreshQuotaForceAsync()
+			}
 			a.queueToast(ui.Toast{Title: "Account Signed In", Description: acc.Name, Type: "success"})
 			a.invalidateUI()
 		})

@@ -40,6 +40,23 @@ const (
 	Radius2xl     = float32(18) // calc(var(--radius) + 8px)
 )
 
+// ForgeADE v2 Geometry & Layout Constants
+const (
+	RailWidthV2          = float32(56)  // 56px Branded Adaptive Rail
+	TopCapHeightV2       = float32(36)  // 36px macOS traffic lights cap / unified top inset
+	PaneTabBarHeightV2   = float32(36)  // 36px Flush-top Pane Tab Bar
+	EditorFooterHeightV2 = float32(24)  // 24px Ultra-slim Editor-only Footer
+	GutterWidthV2        = float32(6)   // 6px Matte inter-pane gutter
+	SidebarWidthV2       = float32(248) // Unified Project Sidebar width
+	DrawerWidthV2        = float32(344) // Side Tools Drawer width
+	RadiusPaneV2         = float32(10)  // Pane outer corner radius
+	RadiusCardV2         = float32(8)   // Card radius
+	RadiusPillV2         = float32(6)   // Pill / compact button radius
+	ProseMaxWidthCh      = float32(72)  // Max conversation prose measure
+	MinPaneWidthV2       = float32(320) // Minimum tiling pane width
+	MinPaneHeightV2      = float32(180) // Minimum tiling pane height
+)
+
 // Right Side Drawer Tabs (matching ForgeADE AgentRightSidebar)
 const (
 	RightTabChanges  = 0

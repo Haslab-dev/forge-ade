@@ -343,6 +343,13 @@ func (bw *Watcher) Stop() {
 	if bw.debounceTimer != nil {
 		bw.debounceTimer.Stop()
 	}
+	// Remove watched dir before Close() so fsnotify on macOS closes vnode FDs
+	// before marking the watcher closed.
+	if bw.watcher != nil && bw.watchedDir != "" {
+		_ = bw.watcher.Remove(bw.watchedDir)
+		bw.watchedDir = ""
+		bw.watchedPath = ""
+	}
 	bw.mu.Unlock()
 
 	close(bw.stopCh)

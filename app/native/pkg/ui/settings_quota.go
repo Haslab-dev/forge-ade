@@ -672,14 +672,25 @@ func (a *AppUI) refreshAllAntigravityAccountsAsync() {
 		return
 	}
 	sm := a.Settings
+	if sm.IsRefreshingQuota {
+		return
+	}
 	sm.IsRefreshingQuota = true
+	sm.AccountStatusMessage = ""
 	a.invalidateUI()
 
 	go func() {
 		mgr := sm.AntigravityAccountMgr()
-		_, _ = mgr.RefreshAll()
+		_, err := mgr.RefreshAll()
 		a.runOnUI(func() {
 			sm.IsRefreshingQuota = false
+			if err != nil {
+				sm.AccountStatusMessage = fmt.Sprintf("Quota check failed: %v", err)
+				a.queueToast(ui.Toast{Title: "Quota Check Failed", Description: err.Error(), Type: "warning"})
+			} else {
+				sm.AccountStatusMessage = ""
+			}
+			a.refreshQuotaForceAsync()
 			a.invalidateUI()
 		})
 	}()
@@ -690,15 +701,28 @@ func (a *AppUI) refreshSingleAntigravityAccountAsync(accountID string) {
 		return
 	}
 	sm := a.Settings
+	if sm.RefreshingAccountID != "" {
+		return
+	}
 	sm.RefreshingAccountID = accountID
+	sm.AccountStatusMessage = ""
 	a.invalidateUI()
 
 	go func() {
 		mgr := sm.AntigravityAccountMgr()
-		_, _ = mgr.RefreshAccount(accountID)
+		acc, err := mgr.RefreshAccount(accountID)
 		a.runOnUI(func() {
 			if sm.RefreshingAccountID == accountID {
 				sm.RefreshingAccountID = ""
+			}
+			if err != nil {
+				sm.AccountStatusMessage = fmt.Sprintf("Quota check failed: %v", err)
+				a.queueToast(ui.Toast{Title: "Quota Check Failed", Description: err.Error(), Type: "warning"})
+			} else {
+				sm.AccountStatusMessage = ""
+				if acc != nil && acc.IsActive {
+					a.refreshQuotaForceAsync()
+				}
 			}
 			a.invalidateUI()
 		})
@@ -710,6 +734,9 @@ func (a *AppUI) importLocalAntigravityAccountAsync() {
 		return
 	}
 	sm := a.Settings
+	if sm.IsRefreshingQuota {
+		return
+	}
 	sm.IsRefreshingQuota = true
 	a.invalidateUI()
 
@@ -720,8 +747,15 @@ func (a *AppUI) importLocalAntigravityAccountAsync() {
 			sm.IsRefreshingQuota = false
 			if err != nil {
 				sm.AccountStatusMessage = fmt.Sprintf("Import failed: %v", err)
+				a.queueToast(ui.Toast{Title: "Import Failed", Description: err.Error(), Type: "error"})
 			} else if acc != nil {
 				sm.AccountStatusMessage = ""
+				a.agyModelsFetched = false
+				a.lastAgyModelsFetchAttempt = time.Time{}
+				a.syncAntigravityModelsToACP()
+				a.ensureAgyModelsFetchedAsync()
+				a.refreshQuotaForceAsync()
+				a.queueToast(ui.Toast{Title: "Account Imported", Description: acc.Email, Type: "success"})
 			}
 			a.invalidateUI()
 		})
@@ -729,49 +763,33 @@ func (a *AppUI) importLocalAntigravityAccountAsync() {
 }
 
 func (a *AppUI) switchAntigravityAccountAsync(accountID string) {
-	if a.Settings == nil {
-		return
-	}
-	sm := a.Settings
-	mgr := sm.AntigravityAccountMgr()
-	if mgr == nil {
-		return
-	}
-	sm.IsRefreshingQuota = true
-	a.invalidateUI()
-
-	if a.Agent != nil {
-		a.Agent.CancelStreaming()
-	}
-
-	go func() {
-		_ = mgr.SetActive(accountID)
-		a.restartAllAntigravitySessionsSync("")
-		_, _ = mgr.RefreshAccount(accountID)
-		a.runOnUI(func() {
-			a.agyModelsFetched = false
-			a.lastAgyModelsFetchAttempt = time.Time{}
-			a.syncAntigravityModelsToACP()
-			a.ensureAgyModelsFetchedAsync()
-			a.refreshQuotaAsync()
-			sm.IsRefreshingQuota = false
-			a.invalidateUI()
-		})
-	}()
+	a.performAntigravitySwitchAsync(accountID, "")
 }
 
 // safeSwitchAntigravityAccountFromChat stops the active session/process first,
 // switches the local `agy` profile manually, and restarts the ACP session cleanly.
 func (a *AppUI) safeSwitchAntigravityAccountFromChat(accountID, sessionID string) {
+	a.performAntigravitySwitchAsync(accountID, sessionID)
+}
+
+func (a *AppUI) performAntigravitySwitchAsync(accountID, prioritySessionID string) {
 	if a.Settings == nil {
 		return
 	}
 	sm := a.Settings
+	if sm.IsRefreshingQuota {
+		return
+	}
 	mgr := sm.AntigravityAccountMgr()
 	if mgr == nil {
 		return
 	}
 	sm.IsRefreshingQuota = true
+	sm.AccountStatusMessage = ""
+	// Clear stale quota immediately so modal and footer never show the previous account's limits.
+	a.quotaFetchGen++
+	a.QuotaFetching = false
+	a.QuotaData = nil
 	a.invalidateUI()
 
 	if a.Agent != nil {
@@ -779,16 +797,36 @@ func (a *AppUI) safeSwitchAntigravityAccountFromChat(accountID, sessionID string
 	}
 
 	go func() {
-		_ = mgr.SetActive(accountID)
-		a.restartAllAntigravitySessionsSync(sessionID)
-		_, _ = mgr.RefreshAccount(accountID)
+		if err := mgr.SetActive(accountID); err != nil {
+			a.runOnUI(func() {
+				sm.IsRefreshingQuota = false
+				sm.AccountStatusMessage = fmt.Sprintf("Switch failed: %v", err)
+				a.queueToast(ui.Toast{Title: "Account Switch Failed", Description: err.Error(), Type: "error"})
+				a.refreshQuotaForceAsync()
+				a.invalidateUI()
+			})
+			return
+		}
+		a.restartAllAntigravitySessionsSync(prioritySessionID)
+		acc, refreshErr := mgr.RefreshAccount(accountID)
 		a.runOnUI(func() {
 			a.agyModelsFetched = false
 			a.lastAgyModelsFetchAttempt = time.Time{}
 			a.syncAntigravityModelsToACP()
 			a.ensureAgyModelsFetchedAsync()
-			a.refreshQuotaAsync()
+			a.refreshQuotaForceAsync()
 			sm.IsRefreshingQuota = false
+			email := accountID
+			if acc != nil && acc.Email != "" {
+				email = acc.Email
+			}
+			if refreshErr != nil {
+				sm.AccountStatusMessage = fmt.Sprintf("Switched to %s (quota unavailable: %v)", email, refreshErr)
+				a.queueToast(ui.Toast{Title: "Account Switched", Description: fmt.Sprintf("Now using %s (quota refresh pending)", email), Type: "warning"})
+			} else {
+				sm.AccountStatusMessage = ""
+				a.queueToast(ui.Toast{Title: "Account Switched", Description: fmt.Sprintf("Now using %s", email), Type: "success"})
+			}
 			a.invalidateUI()
 		})
 	}()
@@ -833,7 +871,7 @@ func isAntigravityAgentID(agentID string) bool {
 func (a *AppUI) restartAllAntigravitySessionsSync(prioritySessionID string) {
 	if a.CLIMgr != nil {
 		for _, sess := range a.CLIMgr.SortedSessions() {
-			if sess == nil {
+			if sess == nil || sess.Status != "running" || sess.Terminal == nil || sess.Terminal.IsExited() {
 				continue
 			}
 			cmd := strings.ToLower(sess.Command)
@@ -867,7 +905,17 @@ func (a *AppUI) removeAntigravityAccount(accountID string) {
 	}
 	sm := a.Settings
 	mgr := sm.AntigravityAccountMgr()
+	wasActive := false
+	if acc, ok := mgr.GetAccount(accountID); ok && acc != nil && acc.IsActive {
+		wasActive = true
+	}
 	_ = mgr.RemoveAccount(accountID)
+	if wasActive {
+		a.quotaFetchGen++
+		a.QuotaFetching = false
+		a.QuotaData = nil
+		a.refreshQuotaForceAsync()
+	}
 	a.invalidateUI()
 }
 
@@ -892,7 +940,7 @@ func (a *AppUI) addAntigravityAccountAsync(input, label string) {
 				sm.IsAddingAccount = false
 				sm.AccountStatusMessage = ""
 				if acc != nil && acc.IsActive {
-					a.refreshQuotaAsync()
+					a.refreshQuotaForceAsync()
 				}
 			}
 			a.invalidateUI()

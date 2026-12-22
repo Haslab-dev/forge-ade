@@ -348,3 +348,71 @@ func TestParseAgyModelsOutputAndLegacyUpgrade(t *testing.T) {
 		t.Fatalf("expected persisted live models after SetActiveAccountModels, got %v", reloaded.AvailableModels)
 	}
 }
+
+func TestSyncActiveFromDiskAndSyncQuotaFromMap(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	geminiDir := filepath.Join(homeDir, ".gemini")
+	if err := os.MkdirAll(geminiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewAccountManager(t.TempDir())
+	if _, err := mgr.addAccountWithMeta(`{"refresh_token":"1//a","access_token":"ya29.a"}`, "A", "a@example.com", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.addAccountWithMeta(`{"refresh_token":"1//b","access_token":"ya29.b"}`, "B", "b@example.com", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	// Deduplicate same email without id_token.
+	if _, err := mgr.addAccountWithMeta(`{"refresh_token":"1//b2","access_token":"ya29.b2"}`, "B updated", "b@example.com", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(mgr.Accounts()); got != 2 {
+		t.Fatalf("expected 2 deduplicated accounts, got %d", got)
+	}
+
+	if err := mgr.SetActive("a@example.com"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate external switch in ~/.gemini/oauth_creds.json + google_accounts.json.
+	if err := os.WriteFile(filepath.Join(geminiDir, "oauth_creds.json"), []byte(`{"access_token":"ya29.b2","refresh_token":"1//b2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(geminiDir, "google_accounts.json"), []byte(`{"active":"b@example.com"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	synced, changed := mgr.SyncActiveFromDisk()
+	if !changed || synced == nil || synced.Email != "b@example.com" {
+		t.Fatalf("expected SyncActiveFromDisk to switch to b@example.com, got synced=%+v changed=%v", synced, changed)
+	}
+
+	// SyncQuotaFromMap must update the matching account and ignore mismatched emails.
+	if ok := mgr.SyncQuotaFromMap(map[string]interface{}{
+		"account":    "b@example.com",
+		"quotaKnown": true,
+		"fiveHour": map[string]interface{}{
+			"remainingPercent": 72.5,
+			"refreshesIn":      "Refreshes in 2h",
+		},
+		"weekly": map[string]interface{}{
+			"remainingPercent": 88.0,
+			"refreshesIn":      "Refreshes in 4d",
+		},
+	}); !ok {
+		t.Fatal("expected SyncQuotaFromMap to update b@example.com")
+	}
+	bAcc, _ := mgr.GetAccount("b@example.com")
+	if bAcc.Quota == nil || !bAcc.Quota.QuotaKnown || bAcc.Quota.Gemini5hPercent != 72.5 {
+		t.Fatalf("unexpected synced quota for b@example.com: %+v", bAcc.Quota)
+	}
+	if ok := mgr.SyncQuotaFromMap(map[string]interface{}{
+		"account":    "other@example.com",
+		"quotaKnown": true,
+		"fiveHour":   map[string]interface{}{"remainingPercent": 10.0},
+	}); ok {
+		t.Fatal("expected SyncQuotaFromMap to ignore unknown account")
+	}
+}

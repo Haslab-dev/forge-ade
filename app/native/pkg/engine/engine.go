@@ -100,6 +100,8 @@ type Engine struct {
 	TaskInboxComments *taskinbox.CommentStore
 
 	watcherMu         sync.Mutex
+	watcherOpMu       sync.Mutex
+	watcherGen        uint64
 	watcherSubscribed bool
 	watcherOnChange   func()
 	watcherTimer      *time.Timer
@@ -685,23 +687,10 @@ func (e *Engine) StartWatcher(rootDir string, onChange func()) {
 		return
 	}
 	e.watcherMu.Lock()
+	e.watcherGen++
+	gen := e.watcherGen
 	prevRoot := e.watcherRoot
 	e.watcherRoot = rootDir
-	e.watcherMu.Unlock()
-
-	// A workspace switch must release the previous root: every WatchDir adds
-	// the whole subtree to the fsnotify watch list, so switching without
-	// unwatching accumulates stale handles (and stale event sources) forever.
-	if prevRoot != "" && prevRoot != rootDir {
-		_ = e.Watcher.UnwatchDir(prevRoot)
-	}
-
-	e.Watcher.Start()
-	go func(root string) {
-		_ = e.Watcher.WatchDir(root)
-	}(rootDir)
-
-	e.watcherMu.Lock()
 	e.watcherOnChange = onChange
 	if e.watcherTimer != nil {
 		e.watcherTimer.Stop()
@@ -711,8 +700,30 @@ func (e *Engine) StartWatcher(rootDir string, onChange func()) {
 	e.watcherSubscribed = true
 	e.watcherMu.Unlock()
 
+	// Serialize watch transitions off the UI thread so rapid workspace switches
+	// cannot unwatch a root before its async WatchDir even starts.
+	go func(prev, root string, myGen uint64) {
+		e.watcherOpMu.Lock()
+		defer e.watcherOpMu.Unlock()
+
+		e.watcherMu.Lock()
+		stale := e.watcherGen != myGen
+		e.watcherMu.Unlock()
+		if stale {
+			return
+		}
+
+		if prev != "" && prev != root {
+			_ = e.Watcher.UnwatchDir(prev)
+		}
+		e.Watcher.Start()
+		if prev != root {
+			_ = e.Watcher.WatchDir(root)
+		}
+	}(prevRoot, rootDir, gen)
+
 	if !subscribed {
-		e.Bus.Subscribe(events.FileChanged, func(ev events.Event) {
+		scheduleDebounce := func(ev events.Event) {
 			e.watcherMu.Lock()
 			if e.watcherTimer != nil {
 				e.watcherTimer.Stop()
@@ -731,7 +742,10 @@ func (e *Engine) StartWatcher(rootDir string, onChange func()) {
 				})
 			}
 			e.watcherMu.Unlock()
-		})
+		}
+		e.Bus.Subscribe(events.FileChanged, scheduleDebounce)
+		e.Bus.Subscribe(events.FileCreated, scheduleDebounce)
+		e.Bus.Subscribe(events.FileDeleted, scheduleDebounce)
 	}
 }
 
@@ -741,6 +755,7 @@ func (e *Engine) StopWatcher() {
 		return
 	}
 	e.watcherMu.Lock()
+	e.watcherGen++
 	e.watcherOnChange = nil
 	if e.watcherTimer != nil {
 		e.watcherTimer.Stop()
@@ -748,6 +763,9 @@ func (e *Engine) StopWatcher() {
 	}
 	e.watcherRoot = ""
 	e.watcherMu.Unlock()
+
+	e.watcherOpMu.Lock()
+	defer e.watcherOpMu.Unlock()
 	if e.Watcher != nil {
 		e.Watcher.Stop()
 	}

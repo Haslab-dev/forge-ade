@@ -99,35 +99,47 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 		_ = reviewCount
 		_ = doneCount
 
-		ui.Row(c).Height(50).Padding(0, 22).Gap(10).AlignItems(ui.Center).
-			Background(tc.Canvas).Children(func() {
-			// Clean title
+		ui.Row(c.Key("board-v2-hdr")).Height(42).Padding(0, 18, 0, 38).Gap(10).AlignItems(ui.Center).
+			Background(tc.Pane).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).DragWindow().Children(func() {
 			ui.Text(c, "Board").FontSize(14).FontWeight(600).TextColor(tc.Text)
 
 			if totalCount > 0 {
+				pillLbl := fmt.Sprintf("%d tasks", totalCount)
+				if reviewCount > 0 {
+					pillLbl = fmt.Sprintf("%d tasks · %d needs approval", totalCount, reviewCount)
+				} else if activeCount > 0 {
+					pillLbl = fmt.Sprintf("%d tasks · %d running", totalCount, activeCount)
+				}
 				ui.Row(c).Height(22).Padding(0, 8).Radius(999).Gap(6).AlignItems(ui.Center).
-					Background(tc.ToolbarControl).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warning)
-					ui.Text(c, fmt.Sprintf("%d working · %d", activeCount, totalCount)).FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
+					Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+					dotCol := tc.TextMuted
+					if reviewCount > 0 {
+						dotCol = tc.Warn
+					} else if activeCount > 0 {
+						dotCol = tc.Running
+					}
+					ui.Box(c).Size(6, 6).Radius(3).Background(dotCol)
+					ui.Text(c, pillLbl).FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
 				})
 			}
 
 			ui.Box(c).Grow(1)
 
-			ui.Row(c).Width(220).Height(30).Radius(999).Padding(0, 11).Gap(7).AlignItems(ui.Center).
-				Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-				ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted)
+			ui.Row(c).Width(210).Height(28).Radius(8).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+				Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
 				ui.TextInput(c, &a.BoardSearchQuery).Placeholder("Search tasks…").Grow(1)
 			})
 
-			seg := ui.Row(c).Height(30).Radius(999).Background(tc.ToolbarControl).Gap(2).Padding(3)
+			seg := ui.Row(c).Height(28).Radius(8).Background(tc.PaneSubtle).Gap(2).Padding(2).
+				BorderWidth(1).BorderColor(tc.BorderSubtle)
 			seg.Children(func() {
 				segBtn := func(label string, icon *ui.SVG, active bool, onPick func()) {
-					b := ui.Row(c).Height(24).Radius(999).Padding(0, 9).Gap(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+					b := ui.Row(c).Height(22).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 					icColor, txtColor := tc.IconMuted, tc.TextMuted
 					weight := 500
 					if active {
-						b.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
+						b.Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border)
 						icColor, txtColor = tc.Text, tc.Text
 						weight = 600
 					}
@@ -139,29 +151,15 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 						onPick()
 					}
 				}
-				segBtn("Board", icons.TablerLayoutKanban, a.BoardViewMode != "list" && a.BoardViewMode != "compact", func() { a.BoardViewMode = "" })
-				segBtn("Compact", icons.TablerLayoutGrid, a.BoardViewMode == "compact", func() { a.BoardViewMode = "compact" })
+				segBtn("Kanban", icons.TablerLayoutKanban, a.BoardViewMode != "list", func() { a.BoardViewMode = "" })
 				segBtn("List", icons.TablerList, a.BoardViewMode == "list", func() { a.BoardViewMode = "list" })
 			})
 
-			refreshBtn := ui.Row(c).Size(30, 30).Radius(999).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.ToolbarControl)
-			refreshBtn.Tooltip("Refresh Board")
-			refreshBtn.Children(func() {
-				ui.Icon(c, icons.TablerRefresh).Width(12).Height(12).TextColor(tc.IconMuted)
-			})
-			if refreshBtn.Hovered() {
-				refreshBtn.Background(tc.ToolbarControlHover)
-			}
-			if refreshBtn.Clicked() {
-				a.RefreshBoard()
-			}
-
-			newBtn := ui.Row(c).Height(30).Radius(999).Padding(0, 13).Gap(5).AlignItems(ui.Center).Justify(ui.Center).
+			newBtn := ui.Row(c).Height(28).Radius(6).Padding(0, 11).Gap(5).AlignItems(ui.Center).Justify(ui.Center).
 				Background(tc.Accent).Cursor(ui.CursorPointer)
 			newBtn.Children(func() {
-				ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.AccentForeground)
-				ui.Text(c, "New Task").FontSize(11.5).FontWeight(600).TextColor(tc.AccentForeground)
+				ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.TextInverse)
+				ui.Text(c, "New Task").FontSize(11.5).FontWeight(600).TextColor(tc.TextInverse)
 			})
 			if newBtn.Hovered() {
 				newBtn.Opacity(0.9)
@@ -172,18 +170,6 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 				a.NewBoardTaskPriority = "medium"
 				a.NewBoardTaskStatus = "todo"
 				a.ShowNewBoardTaskModal = true
-			}
-
-			closeBtn := ui.Row(c).Size(30, 30).Radius(999).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.ToolbarControl)
-			closeBtn.Children(func() {
-				ui.Icon(c, icons.TablerX).Width(12).Height(12).TextColor(tc.IconMuted)
-			})
-			if closeBtn.Hovered() {
-				closeBtn.Background(tc.ToolbarControlHover)
-			}
-			if closeBtn.Clicked() {
-				a.AgentViewMode = AgentViewChat
 			}
 		})
 
@@ -242,99 +228,98 @@ func boardTaskMatchesQuery(t *board.Task, query string) bool {
 }
 
 // renderBoardColumns draws the five-lane kanban with per-column create.
+// renderBoardColumns draws CR-05's equal-width 4-column flex Kanban grid
+// (To Do | In Progress | In Review | Done) with neutral surfaces and calm empty states.
 func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 	query := strings.ToLower(strings.TrimSpace(a.BoardSearchQuery))
 
-	ui.ScrollHorizontal(c).Grow(1).Padding(16, 20).Gap(12).AlignItems(ui.Stretch).Children(func() {
-		for ci, col := range a.Board.Data.Columns {
-			ci := ci
-			tasks := col.Tasks
-			if query != "" {
-				filtered := make([]*board.Task, 0, len(tasks))
-				for _, t := range tasks {
-					if boardTaskMatchesQuery(t, query) {
-						filtered = append(filtered, t)
-					}
-				}
-				tasks = filtered
+	// Group into 4 canonical lanes so empty space never collapses or wastes 50% canvas.
+	type lane struct {
+		status string
+		name   string
+		tasks  []*board.Task
+	}
+	lanes := []lane{
+		{status: "todo", name: "To Do"},
+		{status: "in_progress", name: "In Progress"},
+		{status: "in_review", name: "In Review"},
+		{status: "done", name: "Done"},
+	}
+	for _, col := range a.Board.Data.Columns {
+		idx := 0
+		switch col.Status {
+		case "in_progress":
+			idx = 1
+		case "in_review", "needs_approval", "in_testing":
+			idx = 2
+		case "done":
+			idx = 3
+		default:
+			idx = 0
+		}
+		for _, t := range col.Tasks {
+			if query == "" || boardTaskMatchesQuery(t, query) {
+				lanes[idx].tasks = append(lanes[idx].tasks, t)
 			}
+		}
+	}
+
+	ui.Row(c.Key("board-4col-grid")).Grow(1).FillWidth().Padding(16).Gap(12).AlignItems(ui.Stretch).Children(func() {
+		for ci, col := range lanes {
+			ci := ci
+			tasks := col.tasks
 
 			colIcon := icons.TablerCircle
 			colColor := tc.TextMuted
-			switch ci {
-			case 1:
-				colIcon, colColor = icons.TablerClock, tc.Warning
-			case 2:
-				colIcon, colColor = icons.TablerEye, tc.Accent
-			case 3:
-				colIcon, colColor = icons.TablerFlask, tc.Error
-			case 4:
-				colIcon, colColor = icons.TablerCircleCheck, tc.Success
+			switch col.status {
+			case "in_progress":
+				colIcon, colColor = icons.TablerBolt, tc.Running
+			case "in_review":
+				colIcon, colColor = icons.TablerShieldCheck, tc.Warn
+			case "done":
+				colIcon, colColor = icons.TablerCircleCheck, tc.Ok
 			}
 
-			// Collapsible empty column: fold 0-task columns into a
-			// sleek 48px vertical rail when not actively filtering.
-			if len(tasks) == 0 && query == "" {
-				folded := ui.Column(c.Key("board-col-fold-"+col.Status)).Width(48).Radius(14).
-					Padding(14, 4).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Background(tc.SidebarControlSurface).
-					Tooltip("Add task to " + col.Name)
-				if folded.Hovered() {
-					folded.Background(tc.ToolbarControlHover)
-				}
-				folded.Children(func() {
-					ui.Icon(c, colIcon).Width(14).Height(14).TextColor(colColor)
-					ui.Text(c, "0").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
-					ui.Text(c, col.Name).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
-					ui.Box(c).Grow(1)
-					ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.IconMuted)
-				})
-				if folded.Clicked() {
-					a.NewBoardTaskTitle = ""
-					a.NewBoardTaskDesc = ""
-					a.NewBoardTaskPriority = "medium"
-					a.NewBoardTaskStatus = col.Status
-					a.ShowNewBoardTaskModal = true
-				}
-				continue
-			}
-
-			ui.Column(c).Width(280).Radius(14).Background(tc.SidebarControlSurface).
-				Gap(0).Clip().Children(func() {
-				// Uppercase quiet column header
+			// Neutral column surface for ALL 4 columns; semantic accent lives only on cards/badges.
+			ui.Column(c.Key("board-col-" + col.status)).Grow(1).MinWidth(220).FillHeight().
+				Radius(theme.RadiusPaneV2).Background(tc.PaneSubtle).
+				BorderWidth(1).BorderColor(tc.BorderSubtle).Gap(0).Clip().Children(func() {
+				// Full-width uppercase quiet column header
 				ui.Row(c).Height(38).Padding(0, 12).Gap(7).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, colIcon).Width(14).Height(14).TextColor(colColor)
-					ui.Text(c, strings.ToUpper(col.Name)).FontSize(11).FontWeight(600).
+					ui.Icon(c, colIcon).Width(13).Height(13).TextColor(colColor)
+					ui.Text(c, strings.ToUpper(col.name)).FontSize(11).FontWeight(600).
 						TextColor(tc.TextMuted).LetterSpacing(0.6).Grow(1).SingleLine()
 					ui.Row(c).Height(18).Radius(999).Padding(0, 7).AlignItems(ui.Center).Justify(ui.Center).
-						Background(tc.ToolbarControlHover).Children(func() {
+						Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 						ui.Text(c, fmt.Sprintf("%d", len(tasks))).FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
 					})
-					addBtn := ui.Row(c).Size(24, 24).Radius(999).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+					addBtn := ui.Row(c).Size(24, 24).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 					addBtn.Children(func() {
 						ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.IconMuted)
 					})
 					if addBtn.Hovered() {
-						addBtn.Background(tc.Text.Alpha(0.06))
+						addBtn.Background(tc.Hover)
 					}
 					if addBtn.Clicked() {
 						a.NewBoardTaskTitle = ""
 						a.NewBoardTaskDesc = ""
 						a.NewBoardTaskPriority = "medium"
-						a.NewBoardTaskStatus = col.Status
+						a.NewBoardTaskStatus = col.status
 						a.ShowNewBoardTaskModal = true
 					}
 				})
 
-				// Cards
+				// Cards or calm full-width placeholder
 				ui.Scroll(c).Grow(1).Children(func() {
-					ui.Column(c).Padding(4, 8, 10, 8).Gap(8).Children(func() {
+					ui.Column(c).Padding(4, 10, 12, 10).Gap(8).Children(func() {
 						if len(tasks) == 0 {
-							empty := ui.Column(c).Grow(1).Center().Gap(6).Padding(24).Radius(12)
+							empty := ui.Column(c.Key("board-empty-"+col.status)).FillWidth().Center().Gap(6).
+								Padding(24, 12).Radius(theme.RadiusCardV2).
+								BorderWidth(1).BorderColor(tc.BorderSubtle)
 							empty.Children(func() {
-								ui.Text(c, "No tasks").FontSize(11.5).TextColor(tc.TextMuted)
-								create := ui.Row(c).Padding(4, 10).Radius(999).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-									Background(tc.ToolbarControl)
+								ui.Text(c, "No active tasks").FontSize(11.5).TextColor(tc.TextMuted)
+								create := ui.Row(c).Padding(4, 10).Radius(theme.RadiusPillV2).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+									Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border)
 								create.Children(func() {
 									ui.Icon(c, icons.TablerPlus).Width(11).Height(11).TextColor(tc.Text)
 									ui.Text(c, "Add task").FontSize(11).FontWeight(500).TextColor(tc.Text)
@@ -346,7 +331,7 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 									a.NewBoardTaskTitle = ""
 									a.NewBoardTaskDesc = ""
 									a.NewBoardTaskPriority = "medium"
-									a.NewBoardTaskStatus = col.Status
+									a.NewBoardTaskStatus = col.status
 									a.ShowNewBoardTaskModal = true
 								}
 							})
@@ -370,10 +355,21 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 							if compact {
 								cardPadV, cardPadH, cardGap = 7, 9, 4
 							}
-							card := ui.Column(c.Key("bcard-"+t.ID)).Radius(12).Padding(cardPadV+2, cardPadH+2).Gap(cardGap + 1).
-								Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
+							isNeedsApproval := col.status == "in_review" || col.status == "needs_approval"
+							isRunning := col.status == "in_progress"
+							cardBorder := tc.Border
+							if isNeedsApproval {
+								cardBorder = tc.Warn.Alpha(0.42)
+							} else if isRunning {
+								cardBorder = tc.Running.Alpha(0.36)
+							}
+							card := ui.Column(c.Key("bcard-"+t.ID)).Radius(theme.RadiusCardV2).Padding(cardPadV+1, cardPadH+1).Gap(cardGap).
+								Background(tc.Elevated).BorderWidth(1).BorderColor(cardBorder)
+							if isNeedsApproval {
+								card.BorderWidth(1, 1, 1, 3).BorderColor(tc.Warn)
+							}
 							if card.Hovered() {
-								card.BorderColor(tc.Input)
+								card.BorderColor(tc.FocusPaneRing)
 							}
 							card.Children(func() {
 								// Top metadata row: Priority dot + Key + Quick Move
@@ -427,8 +423,49 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 									}
 								}
 
+								// ForgeADE v2 Live Status & Approval Gate Strip (strict 4-layer density)
+								if isRunning {
+									ui.Row(c.Key("brun-"+t.ID)).Padding(4, 7).Gap(6).Radius(theme.RadiusPillV2).
+										Background(tc.RunningBg).AlignItems(ui.Center).Children(func() {
+										ui.Box(c).Size(6, 6).Radius(3).Background(tc.Running)
+										ui.Text(c, "Agent executing").FontSize(10).FontWeight(600).TextColor(tc.Running).Grow(1)
+										if t.SessionID != "" {
+											insp := ui.Row(c.Key("binsp-run-"+t.ID)).Height(18).Padding(0, 6).Radius(4).
+												AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border)
+											insp.Children(func() {
+												ui.Text(c, "Inspect").FontSize(9.5).FontWeight(600).TextColor(tc.Text)
+											})
+											if insp.Clicked() {
+												a.TaskInspectSessionID = t.SessionID
+												a.TaskInspectSelectedIdx = 0
+												a.ShowTaskInspectModal = true
+											}
+										}
+									})
+								} else if isNeedsApproval {
+									ui.Row(c.Key("bappr-"+t.ID)).Padding(4, 7).Gap(6).Radius(theme.RadiusPillV2).
+										Background(tc.WarnBg).AlignItems(ui.Center).Children(func() {
+										ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warn)
+										ui.Text(c, "Needs approval").FontSize(10).FontWeight(600).TextColor(tc.Warn).Grow(1)
+										cta := ui.Row(c.Key("bappr-cta-"+t.ID)).Height(18).Padding(0, 7).Radius(4).
+											AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Warn)
+										cta.Children(func() {
+											ui.Text(c, "Inspect & Approve").FontSize(9.5).FontWeight(700).TextColor(tc.TextInverse)
+										})
+										if cta.Clicked() {
+											if t.SessionID != "" {
+												a.TaskInspectSessionID = t.SessionID
+												a.TaskInspectSelectedIdx = 0
+												a.ShowTaskInspectModal = true
+											} else {
+												a.ShowApprovalQueueModal = true
+											}
+										}
+									})
+								}
+
 								// Footer: Worker avatar + Branch pill + Files touched + inline Start on todo cards
-								isTodo := strings.EqualFold(col.Status, "todo")
+								isTodo := strings.EqualFold(col.status, "todo")
 								hasFooter := isTodo || t.Branch != "" || t.Assignee != "" || t.SessionID != "" || t.FilesTouched > 0
 								if hasFooter {
 									ui.Row(c).Gap(6).Padding(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
@@ -438,7 +475,7 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 												workerLabel = "agent"
 											}
 											faceStatus := "idle"
-											switch col.Status {
+											switch col.status {
 											case "in_progress":
 												faceStatus = "running"
 											case "in_review", "in_testing", "done":

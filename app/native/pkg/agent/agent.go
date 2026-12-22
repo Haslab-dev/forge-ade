@@ -5259,7 +5259,12 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				}
 				targetSess.Status = "error"
 				targetSess.turnStartFiles = nil
-				assistantMsg.Text = fmt.Sprintf("ACP agent **%s** error: %v\n\nPlease ensure the CLI executable is installed on PATH (or select another agent harness in ⌘M).", agentID, startErr)
+				errStr := startErr.Error()
+				if strings.Contains(errStr, "executable file not found") || strings.Contains(errStr, "not found on PATH") {
+					assistantMsg.Text = fmt.Sprintf("ACP agent **%s** error: %v\n\nPlease ensure the CLI executable is installed on PATH (or select another agent harness in ⌘M).", agentID, startErr)
+				} else {
+					assistantMsg.Text = fmt.Sprintf("ACP agent **%s** error: %v\n\nSelect another agent harness in ⌘M if needed.", agentID, startErr)
+				}
 				as.mu.Unlock()
 				if as.Invalidate != nil {
 					as.Invalidate()

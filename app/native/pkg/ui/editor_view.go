@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
@@ -41,150 +42,86 @@ func (a *AppUI) renderEditorMixPane(c *ui.Context) {
 func (a *AppUI) renderEditorSurface(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 
-	// 1. Left Activity Bar + Resizable Sidebar
-	if a.ShowLeftSidebar {
-		activityButton := func(icon *ui.SVG, tooltip string, tab int, badgeCount int, onPick func()) {
-			active := false
-			if tab == ActivityGit {
-				active = a.IsGitClientOpen
-			} else if tab >= 0 {
-				active = (!a.IsGitClientOpen && a.EditorActivity == tab)
-			}
-			btn := ui.Row(c).Size(ActivityBarWidth-8, 38).Radius(8).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-			if tooltip != "" {
-				btn.Tooltip(tooltip)
-			}
-			btn.Children(func() {
-				ic := ui.Icon(c, icon).Width(18).Height(18)
-				if active {
-					ic.TextColor(tc.Text)
-				} else {
-					ic.TextColor(tc.IconMuted)
-				}
-				if badgeCount > 0 {
-					badgeText := fmt.Sprintf("%d", badgeCount)
-					if badgeCount > 99 {
-						badgeText = "99+"
-					}
-					ui.Row(c).Absolute().Top(3).Right(3).Height(14).Radius(999).
-						Padding(0, 4).Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, badgeText).FontSize(9).FontWeight(700).TextColor(tc.AccentForeground)
-					})
-				}
-			})
-			if active {
-				btn.Background(tc.SidebarRowActive)
-			} else if btn.Hovered() {
-				btn.Background(tc.SidebarRowHover)
-			}
-			if btn.Clicked() {
-				if onPick != nil {
-					onPick()
-				} else {
-					a.EditorActivity = tab
-				}
-			}
-		}
-
+	// 1. Single Unified Project Sidebar (no duplicate 48px ActivityBar rail —
+	// the 56px Branded Adaptive Rail already hosts Files/Git/Search triggers).
+	if a.ShowLeftSidebar && !a.IsGitClientOpen {
 		gitChanges := 0
 		if a.Git != nil {
-			// Render from a snapshot: Refresh goroutines write these fields.
 			gm := a.Git.Snapshot()
 			gitChanges = len(gm.Staged) + len(gm.Unstaged) + len(gm.Untracked)
 		}
-
-		actOuter := ui.Box(c).Width(ActivityBarWidth).FillHeight()
-		if a.glassBlurActive() {
-			actOuter.Material(glass.Blur{Radius: 18})
+		sidebarW := a.LeftSidebarWidth
+		if sidebarW < 200 {
+			sidebarW = theme.SidebarWidthV2
 		}
-		actOuter.Children(func() {
-			ui.Column(c).Fill().Background(tc.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).
-				Padding(8, 0).AlignItems(ui.Center).Gap(4).Children(func() {
-				activityButton(icons.TablerFiles, "Explorer", ActivityExplorer, 0, func() {
-					a.IsGitClientOpen = false
-					a.EditorActivity = ActivityExplorer
-				})
-				activityButton(icons.TablerSearch, "Search in Files (⇧⌘F)", ActivitySearch, len(a.FileSearchHits), func() {
-					a.IsGitClientOpen = false
-					a.EditorActivity = ActivitySearch
-				})
-				activityButton(icons.TablerGitBranch, "Git Client (⇧⌘G)", ActivityGit, gitChanges, func() {
-					if a.IsGitClientOpen {
-						a.IsGitClientOpen = false
-					} else {
-						a.IsGitClientOpen = true
+		if sidebarW > 480 {
+			sidebarW = 480
+		}
+		sbOuter := ui.Box(c).Width(sidebarW).Shrink(0).FillHeight()
+		if a.glassBlurActive() {
+			sbOuter.Material(glass.Blur{Radius: 18})
+		}
+		sbOuter.Children(func() {
+			ui.Column(c).Fill().Background(tc.PaneSubtle).BorderWidth(0, 1, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
+				// Unified 4-tab sidebar header: Files | Git (N) | Symbols | Search
+				ui.Row(c.Key("v2-ed-sb-tabs")).Height(32).Padding(0, 8).Gap(10).AlignItems(ui.Center).
+					BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
+					sbTab := func(key, label string, active bool, onClick func()) {
+						btn := ui.Row(c.Key("v2-edtab-" + key)).Height(32).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						if active {
+							btn.BorderWidth(0, 0, 2, 0).BorderColor(tc.Running)
+						}
+						fg := tc.TextMuted
+						if active {
+							fg = tc.Text
+						}
+						btn.Children(func() {
+							ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+						})
+						if btn.Clicked() {
+							onClick()
+						}
+					}
+					gitLbl := "Git"
+					if gitChanges > 0 {
+						gitLbl = fmt.Sprintf("Git (%d)", gitChanges)
+					}
+					sbTab("files", "Files", a.EditorActivity == ActivityExplorer, func() {
+						a.EditorActivity = ActivityExplorer
+						a.EditorSidebarTab = "files"
+					})
+					sbTab("git", gitLbl, a.EditorActivity == ActivityGit, func() {
+						a.EditorActivity = ActivityGit
+						a.EditorSidebarTab = "git"
 						if a.Git != nil {
 							go a.Git.Refresh()
 						}
-						a.loadGitRemoteURL()
-					}
+					})
+					sbTab("symbols", "Symbols", a.EditorActivity == ActivitySearch && a.FileSearchMode == "symbols", func() {
+						a.EditorActivity = ActivitySearch
+						a.FileSearchMode = "symbols"
+						a.EditorSidebarTab = "symbols"
+					})
+					sbTab("search", "Search", a.EditorActivity == ActivitySearch && a.FileSearchMode != "symbols", func() {
+						a.EditorActivity = ActivitySearch
+						a.FileSearchMode = "content"
+						a.EditorSidebarTab = "search"
+					})
 				})
-				activityButton(icons.TablerDatabase, "Database Inspector", ActivityDatabase, 0, func() {
-					a.IsGitClientOpen = false
-					a.EditorActivity = ActivityDatabase
-				})
-				ui.Box(c).Grow(1)
 
-				// Remote SSH Button on ActivityBar
-				isSSH := strings.HasPrefix(a.Workspace.RootDir, "ssh://")
-				sshTip := "Connect via Remote SSH / SFTP"
-				if isSSH {
-					sshTip = "Remote SSH Connected — Manage Connection"
-				}
-				sshBtn := ui.Row(c).Size(ActivityBarWidth-8, 38).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-					Cursor(ui.CursorPointer).Tooltip(sshTip)
-				sshBtn.Children(func() {
-					ic := ui.Icon(c, icons.TablerServer).Width(19).Height(19)
-					if isSSH {
-						ic.TextColor(tc.Text)
-						ui.Box(c).Absolute().Top(4).Right(4).Size(6, 6).Radius(3).Background(tc.Success)
-					} else {
-						ic.TextColor(tc.IconMuted)
-					}
-				})
-				if isSSH {
-					sshBtn.Background(tc.SidebarRowActive)
-				} else if sshBtn.Hovered() {
-					sshBtn.Background(tc.SidebarRowHover)
-				}
-				if sshBtn.Clicked() {
-					if isSSH {
-						a.ShowSSHQuickMenu = true
-					} else {
-						a.OpenSSHModal()
-					}
+				switch a.EditorActivity {
+				case ActivityExplorer:
+					a.renderFileTree(c)
+				case ActivitySearch:
+					a.renderFileSearch(c)
+				case ActivityGit:
+					a.renderGitPane(c)
+				case ActivityDatabase:
+					a.renderDatabasePane(c)
 				}
 			})
 		})
-
-		if !a.IsGitClientOpen {
-			sidebarW := a.LeftSidebarWidth
-			if sidebarW < 200 {
-				sidebarW = FileTreeDefaultWidth
-			}
-			if sidebarW > 480 {
-				sidebarW = 480
-			}
-			sbOuter := ui.Box(c).Width(sidebarW).Shrink(0).FillHeight()
-			if a.glassBlurActive() {
-				sbOuter.Material(glass.Blur{Radius: 18})
-			}
-			sbOuter.Children(func() {
-				ui.Column(c).Fill().Background(tc.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
-					switch a.EditorActivity {
-					case ActivityExplorer:
-						a.renderFileTree(c)
-					case ActivitySearch:
-						a.renderFileSearch(c)
-					case ActivityGit:
-						a.renderGitPane(c)
-					case ActivityDatabase:
-						a.renderDatabasePane(c)
-					}
-				})
-			})
-			RightResizeHandle(c, &a.LeftSidebarWidth, 200, 480, FileTreeDefaultWidth)
-		}
+		RightResizeHandle(c, &a.LeftSidebarWidth, 200, 480, theme.SidebarWidthV2)
 	}
 
 	// 2. Center Column: Editor Tabs + Virtualized Code Buffer / Diff +
@@ -499,8 +436,8 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 		}
 
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Padding(0, 0, 0, 6).Children(func() {
-			iconActionBtn("shell", icons.TablerTerminal, "New Shell Tab", strings.HasPrefix(em.ActivePath, "terminal://"), func() {
-				a.openEditorTerminalTab("")
+			iconActionBtn("save", icons.TablerDeviceFloppy, "Save File (⌘S)", false, func() {
+				a.saveActiveEditorFile(c)
 			})
 			splitTip := "Split Editor Right"
 			if len(em.Panes) > 1 {
@@ -515,11 +452,36 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 					em.SplitRight()
 				}
 			})
-			iconActionBtn("diff", icons.TablerGitCompare, "Toggle Diff View", em.IsDiffView, func() { em.IsDiffView = !em.IsDiffView })
-			iconActionBtn("wrap", icons.TablerList, "Toggle Soft Wrap", em.SoftWrap, func() { em.SoftWrap = !em.SoftWrap })
-			iconActionBtn("format", icons.TablerWand, "Format Document (⌥⇧F)", false, func() { a.formatActiveDocument(c) })
-			iconActionBtn("save", icons.TablerDeviceFloppy, "Save File (⌘S)", false, func() {
-				a.saveActiveEditorFile(c)
+
+			moreBtn := ui.Row(c.Key("ed-act-more")).Size(24, 24).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
+				Cursor(ui.CursorPointer).Shrink(0).Tooltip("Editor Actions")
+			moreBtn.Children(func() {
+				ui.Icon(c, icons.TablerDots).Width(13).Height(13).TextColor(tc.IconMuted)
+			})
+			if moreBtn.Hovered() {
+				moreBtn.Background(tc.ToolbarControlHover)
+			}
+			moreBtn.Menu(func(m *ui.Menu) {
+				if m.Item("New Shell Tab").Chosen() {
+					a.openEditorTerminalTab("")
+				}
+				diffLabel := "Toggle Diff View"
+				if em.IsDiffView {
+					diffLabel = "Exit Diff View"
+				}
+				if m.Item(diffLabel).Chosen() {
+					em.IsDiffView = !em.IsDiffView
+				}
+				wrapLabel := "Enable Soft Wrap"
+				if em.SoftWrap {
+					wrapLabel = "Disable Soft Wrap"
+				}
+				if m.Item(wrapLabel).Chosen() {
+					em.SoftWrap = !em.SoftWrap
+				}
+				if m.Item("Format Document").Shortcut(ui.Alt|ui.Shift, ui.KeyF).Chosen() {
+					a.formatActiveDocument(c)
+				}
 			})
 
 			ui.Box(c).Width(1).Height(14).Background(tc.Border.Alpha(0.7)).Margin(0, 3)
@@ -544,18 +506,21 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 				a.openInlineAI()
 			}
 
-			ui.Box(c).Width(1).Height(14).Background(tc.Border.Alpha(0.7)).Margin(0, 3)
-			focusTip := "Editor Only (Collapse Chat)"
-			if a.AgentChatCollapsed {
-				focusTip = "Show Agent Chat Split"
+			// Mix-pane controls only apply inside Agent Mode; hide dead buttons in standalone Editor Mode.
+			if a.Mode != ModeEditor {
+				ui.Box(c).Width(1).Height(14).Background(tc.Border.Alpha(0.7)).Margin(0, 3)
+				focusTip := "Editor Only (Collapse Chat)"
+				if a.AgentChatCollapsed {
+					focusTip = "Show Agent Chat Split"
+				}
+				iconActionBtn("editor-focus", icons.TablerSquare, focusTip, a.AgentChatCollapsed, func() {
+					a.AgentChatCollapsed = !a.AgentChatCollapsed
+				})
+				iconActionBtn("editor-close", icons.TablerX, "Close Editor Pane", false, func() {
+					a.EditorPaneOpen = false
+					a.AgentChatCollapsed = false
+				})
 			}
-			iconActionBtn("editor-focus", icons.TablerSquare, focusTip, a.AgentChatCollapsed, func() {
-				a.AgentChatCollapsed = !a.AgentChatCollapsed
-			})
-			iconActionBtn("editor-close", icons.TablerX, "Close Editor Pane", false, func() {
-				a.EditorPaneOpen = false
-				a.AgentChatCollapsed = false
-			})
 		})
 	})
 }
@@ -838,6 +803,9 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 									row.Background(tc.ToolbarControlHover)
 								}
 								if row.Clicked() {
+									if a.Mode == ModeEditor {
+										a.EditorWorkspacePath = thisPath
+									}
 									pin := a.Workspace == nil || !sameWorkspacePath(thisPath, a.Workspace.RootDir)
 									a.switchExplorerWorkspace(thisPath, pin)
 								}
@@ -937,6 +905,46 @@ func (a *AppUI) renderEditorSingle(c *ui.Context) {
 					if a.Palette != nil {
 						a.Palette.Toggle()
 					}
+				}
+
+				symBtn := ui.Row(c.Key("ed-empty-sym")).Height(32).Radius(999).Padding(0, 14).Shrink(0).
+					Background(tc.ToolbarControl).
+					AlignItems(ui.Center).Justify(ui.Center).Gap(6).Cursor(ui.CursorPointer)
+				symBtn.Children(func() {
+					ui.Icon(c, icons.TablerSymbol).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
+					ui.Text(c, "Symbols (⇧⌘O)").FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine()
+				})
+				if symBtn.Hovered() {
+					symBtn.Background(tc.ToolbarControlHover)
+				}
+				if symBtn.Clicked() {
+					if a.Mode == ModeEditor {
+						a.ShowLeftSidebar = true
+						a.IsGitClientOpen = false
+						a.EditorActivity = ActivitySearch
+						a.FileSearchMode = "symbols"
+					} else if a.Palette != nil {
+						a.Palette.OpenSymbols()
+						a.Palette.Query = "@"
+					}
+				}
+
+				regexBtn := ui.Row(c.Key("ed-empty-regex")).Height(32).Radius(999).Padding(0, 14).Shrink(0).
+					Background(tc.ToolbarControl).
+					AlignItems(ui.Center).Justify(ui.Center).Gap(6).Cursor(ui.CursorPointer)
+				regexBtn.Children(func() {
+					ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
+					ui.Text(c, "Search Regex (⇧⌘F)").FontSize(11.5).FontWeight(500).TextColor(tc.Text).SingleLine()
+				})
+				if regexBtn.Hovered() {
+					regexBtn.Background(tc.ToolbarControlHover)
+				}
+				if regexBtn.Clicked() {
+					a.ShowLeftSidebar = true
+					a.IsGitClientOpen = false
+					a.EditorActivity = ActivitySearch
+					a.FileSearchMode = "content"
+					a.FileSearchRegex = true
 				}
 
 				shellBtn := ui.Row(c).Height(32).Radius(999).Padding(0, 14).Shrink(0).
@@ -1130,30 +1138,10 @@ func (a *AppUI) renderBreadcrumbs(c *ui.Context, doc *editor.OpenDocument) {
 				a.openDeckViewer(doc.FullPath)
 			}
 		}
-		langName := "Plain Text"
-		if l := doc.Editor.Buffer.Language(); l != nil {
-			langName = l.Name
-		}
-		pos := doc.Editor.CursorPos()
-		ui.Text(c, fmt.Sprintf("%s · Ln %d, Col %d", langName, pos.Line+1, pos.Col+1)).FontSize(10).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+		// CR-FORGE-UI-2026-02.1: Keep breadcrumb purely for path/symbols;
+		// Language, Ln/Col, and Ask Agent live strictly once in the 24px bottom footer.
 		if a.EditorPaneOpen && a.Editor != nil {
 			em := a.Editor
-			ui.Box(c).Width(1).Height(12).Background(tc.Border.Alpha(0.7)).Margin(0, 2)
-			askChip := ui.Row(c.Key("bc-ask-agent-"+doc.FullPath)).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Background(tc.Accent.Alpha(0.12)).Tooltip("Attach file & ask Agent")
-			askChip.Children(func() {
-				ui.Icon(c, icons.TablerSparkles).Width(11).Height(11).TextColor(tc.Accent)
-				ui.Text(c, "Ask Agent").FontSize(10).FontWeight(600).TextColor(tc.Accent).SingleLine()
-			})
-			if askChip.Hovered() {
-				askChip.Background(tc.Accent.Alpha(0.22))
-			}
-			if askChip.Clicked() {
-				if a.Agent != nil && doc.RelativePath != "" {
-					a.Agent.AttachFile(doc.RelativePath)
-				}
-				a.EditorPaneOpen = false
-			}
 			bcBtn := func(key string, ic *ui.SVG, tip string, active bool, onClick func()) {
 				btn := ui.Row(c.Key("bc-act-"+key+"-"+doc.FullPath)).Size(22, 20).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
 				btn.Children(func() {
@@ -1387,7 +1375,15 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 				folderChip.Background(tc.ToolbarControlHover)
 			}
 			if folderChip.Clicked() {
-				if a.ShowRightDrawer && a.RightDrawerTab == RightTabFiles {
+				if a.Mode == ModeEditor {
+					if a.ShowLeftSidebar && a.EditorActivity == ActivityExplorer && !a.IsGitClientOpen {
+						a.ShowLeftSidebar = false
+					} else {
+						a.ShowLeftSidebar = true
+						a.IsGitClientOpen = false
+						a.EditorActivity = ActivityExplorer
+					}
+				} else if a.ShowRightDrawer && a.RightDrawerTab == RightTabFiles {
 					a.ShowRightDrawer = false
 				} else {
 					a.ShowRightDrawer = true
@@ -1425,26 +1421,36 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 			a.ActiveTaskKind = "agent"
 		}
 
-		// Follow Agent toggle: auto-jump the editor to files edited by the agent.
-		followChip := ui.Row(c.Key("ed-st-follow")).Height(20).Radius(4).Padding(0, 6).Gap(5).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Tooltip("Auto-follow files edited by the agent")
-		if a.FollowAgent {
-			followChip.Background(tc.Accent.Alpha(0.14))
+		// Follow Agent Edits pill: auto-pauses when user edits/scrolls manually.
+		followChip := ui.Row(c.Key("ed-st-follow")).Height(18).Radius(4).Padding(0, 6).Gap(5).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Tooltip("Auto-follow files edited by the agent (auto-pauses on manual edit)")
+		if a.FollowAgent && !a.FollowAgentPaused {
+			followChip.Background(tc.RunningBg)
+		} else if a.FollowAgent && a.FollowAgentPaused {
+			followChip.Background(tc.WarnBg)
 		} else if followChip.Hovered() {
-			followChip.Background(tc.ToolbarControlHover)
+			followChip.Background(tc.Hover)
 		}
 		followChip.Children(func() {
-			eyeColor := tc.TextMuted
-			labelColor := tc.TextMuted
-			if a.FollowAgent {
-				eyeColor = tc.Accent
-				labelColor = tc.Accent
+			dotCol := tc.TextMuted
+			lbl := "Follow Agent Edits: OFF"
+			if a.FollowAgent && !a.FollowAgentPaused {
+				dotCol = tc.Running
+				lbl = "Follow Agent Edits: ON"
+			} else if a.FollowAgent && a.FollowAgentPaused {
+				dotCol = tc.Warn
+				lbl = "Follow: Paused — Resume"
 			}
-			ui.Icon(c, icons.TablerEye).Width(12).Height(12).TextColor(eyeColor)
-			ui.Text(c, "Follow").FontSize(11).TextColor(labelColor)
+			ui.Box(c).Size(6, 6).Radius(3).Background(dotCol)
+			ui.Text(c, lbl).FontSize(10.5).TextColor(tc.Text).SingleLine()
 		})
 		if followChip.Clicked() {
-			a.FollowAgent = !a.FollowAgent
+			if a.FollowAgent && a.FollowAgentPaused {
+				a.FollowAgentPaused = false
+			} else {
+				a.FollowAgent = !a.FollowAgent
+				a.FollowAgentPaused = false
+			}
 		}
 
 		if selChars > 0 {
@@ -1712,7 +1718,8 @@ func (a *AppUI) openEditorTerminalTabForURI(title string, targetURI string) {
 		var args, env []string
 		if a.Engine != nil && a.Engine.RemoteFS != nil {
 			if client, remotePath, ok := a.Engine.RemoteFS.ParseRemotePath(wsRoot); ok && client != nil {
-				prog, args, env = client.SSHCommand(remotePath)
+				suffix := fmt.Sprintf("ed-%d", time.Now().UnixNano())
+				prog, args, env = client.SSHCommandForSession(remotePath, suffix)
 			}
 		}
 		if prog == "" {
@@ -1781,8 +1788,9 @@ func (a *AppUI) openEditorTerminalTabForURI(title string, targetURI string) {
 	if sessionID > 0 {
 		a.Editor.BindTerminalSession(tabID, sessionID)
 	}
-	a.setMode(ModeAgent)
-	a.EditorPaneOpen = true
+	if a.Mode != ModeEditor {
+		a.setMode(ModeEditor)
+	}
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}

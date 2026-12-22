@@ -155,10 +155,7 @@ func (a *AppUI) openSessionInSplit(sessionID string) {
 		return
 	}
 	a.AgentSplitFilePath = ""
-	a.AgentSplitSessionID = sessionID
-
-	// If the left pane has other tabs besides sessionID, move sessionID out of
-	// the left tab strip so each pane owns its own tab cleanly (Zed behavior).
+	a.addSessionToSplit(sessionID, "")
 	if len(a.AgentOpenTabs) > 1 {
 		idx := -1
 		for i, id := range a.AgentOpenTabs {
@@ -187,12 +184,13 @@ func (a *AppUI) openSessionInSplit(sessionID string) {
 func (a *AppUI) openFileInSplit(_ string) {
 }
 
-// closeAgentSplit closes the right split pane and returns its session tab to
-// the left tab strip so the user never loses quick access to it.
+// closeAgentSplit closes all split panes and returns their session tabs to the left tab strip.
 func (a *AppUI) closeAgentSplit() {
-	if a.AgentSplitSessionID != "" {
-		a.ensureAgentTab(a.AgentSplitSessionID)
+	for _, id := range a.normalizedSplitSessions() {
+		a.ensureAgentTab(id)
 	}
+	a.SplitSessionIDs = nil
+	a.SplitLayout = ""
 	a.AgentSplitSessionID = ""
 	a.AgentSplitFilePath = ""
 	a.AgentSplitWidth = 0
@@ -400,15 +398,23 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 							a.closeAgentTab(id)
 						}
 					})
+					tab.Drag(paneSessionDrag{SessionID: id, SourcePane: "primary"})
 					if tab.Clicked() && !closeClicked {
 						a.EditorPaneOpen = false
 						a.ActiveRemoteMainTabID = ""
 						a.selectAgentSession(sess)
 					}
 					tab.ContextMenu(func(m *ui.Menu) {
-						if m.Item("Open in Split Pane").Chosen() {
-							a.openSessionInSplit(id)
+						if m.Item("Split Side-by-Side (2 panes)").Chosen() {
+							a.addSessionToSplit(id, "side")
 						}
+						if m.Item("Split 3-Pane").Chosen() {
+							a.addSessionToSplit(id, "three")
+						}
+						if m.Item("Split 2×2 Grid (4 panes)").Chosen() {
+							a.addSessionToSplit(id, "grid")
+						}
+						m.Separator()
 						if m.Item("Hand off session…").Chosen() {
 							a.selectAgentSession(sess)
 							a.OpenHandoffModal()
@@ -579,16 +585,16 @@ func (a *AppUI) renderAgentHeaderTabStrip(c *ui.Context, tc theme.ThemeColors) {
 				isRtActive := !a.IsGitClientOpen && a.ActiveRemoteMainTabID == rt.ID
 
 				rtCloseClicked := false
-				rtTab := ui.Row(c.Key("hdr-rtab-"+rt.ID)).Height(WorkspaceTopBarHeight).MaxWidth(170).Padding(0, 8, 0, 10).Gap(6).
-					AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(rt.URI).
-					BorderWidth(0, 1, 0, 0).BorderColor(tc.ToolbarBorder)
+				rtTab := ui.Row(c.Key("hdr-rtab-"+rt.ID)).Height(28).MaxWidth(170).Radius(999).Padding(0, 8, 0, 10).Gap(6).
+					AlignItems(ui.Center).Shrink(0).Clip().Cursor(ui.CursorPointer).Tooltip(rt.URI)
 				if isRtActive {
-					rtTab.Background(tc.Canvas)
+					rtTab.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
 				} else if rtTab.Hovered() {
-					rtTab.Background(tc.ToolbarControlHover.Alpha(0.6))
+					rtTab.Background(tc.Text.Alpha(0.06))
 				}
 				rtTab.Children(func() {
-					ui.Icon(c, icons.TablerTerminal).Width(12).Height(12).TextColor(tc.Accent).Shrink(0)
+					ui.Box(c).Size(6, 6).Radius(3).Background(tc.Ok).Shrink(0)
+					ui.Icon(c, icons.TablerTerminal).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 					txt := ui.Text(c, rt.Title).FontSize(12).MaxWidth(96).MinWidth(0).SingleLine()
 					if isRtActive {
 						txt.FontWeight(500).TextColor(tc.Text)

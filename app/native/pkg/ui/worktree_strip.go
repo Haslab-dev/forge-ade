@@ -167,7 +167,7 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 				a.NextPromptSuggestion = ""
 			}
 		}
-		dirtyFiles, _, _ := a.gitDirtySummary()
+		dirtyFiles, adds, dels := a.gitDirtySummary()
 		ui.Row(c.Key("composer-foot-chat")).Padding(5, 8, 2, 8).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Row(c.Key("composer-foot-host")).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 				ui.Icon(c, hostIcon).Width(11).Height(11).TextColor(tc.IconMuted)
@@ -179,9 +179,6 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 			brBtn.Children(func() {
 				ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.IconMuted)
 				ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(tc.TextMuted).MaxWidth(180).SingleLine()
-				if dirtyFiles > 0 {
-					ui.Text(c, fmt.Sprintf("• %d", dirtyFiles)).FontSize(10).FontWeight(600).TextColor(tc.Warning)
-				}
 			})
 			if brBtn.Hovered() {
 				brBtn.Background(tc.Text.Alpha(0.06))
@@ -191,9 +188,28 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 				a.ActiveTaskKind = "agent"
 				a.openGitClientSurface()
 			}
+			// Keep total changed file count + +/- delta cleanly to the RIGHT of the branch name.
+			if dirtyFiles > 0 {
+				diffBtn := ui.Row(c.Key("composer-foot-diff")).Height(20).Padding(0, 6).Radius(5).Gap(5).
+					AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).Tooltip("Review working tree changes")
+				if diffBtn.Hovered() {
+					diffBtn.Background(tc.Hover)
+				}
+				diffBtn.Children(func() {
+					fileLbl := fmt.Sprintf("%d files", dirtyFiles)
+					if dirtyFiles == 1 {
+						fileLbl = "1 file"
+					}
+					ui.Text(c, fileLbl).FontSize(10.5).FontWeight(500).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
+					ui.Text(c, fmt.Sprintf("+%d", adds)).FontSize(10.5).FontWeight(600).Font(theme.FontMono).TextColor(tc.Ok).SingleLine()
+					ui.Text(c, fmt.Sprintf("-%d", dels)).FontSize(10.5).FontWeight(600).Font(theme.FontMono).TextColor(tc.Danger).SingleLine()
+				})
+				if diffBtn.Clicked() {
+					a.ShowRightDrawer = true
+					a.RightDrawerTab = RightTabChanges
+				}
+			}
 			ui.Box(c).Grow(1)
-			// Always show diff totals even while agent is streaming (pass false for paused flag).
-			a.renderChatChangesChip(c, tc, false)
 			if streaming {
 				ui.Text(c, "Working · esc to stop").FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine().Shrink(0)
 			}

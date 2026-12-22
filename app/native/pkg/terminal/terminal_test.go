@@ -194,3 +194,36 @@ func TestExtractTerminalURLsWrapped(t *testing.T) {
 		t.Fatalf("expected full indented 5-line URL ending in state=MQfDILMVMRwyheZ39stXgg, got %v", urlsIndented)
 	}
 }
+
+func TestTerminalCloseSingleRemoteTabDoesNotRespawn(t *testing.T) {
+	ts := &TerminalState{
+		Cwd:     "ssh://conn-1/var/www/app",
+		Title:   "app",
+		Command: []string{"/usr/bin/false"},
+		Tabs: []*TerminalTab{
+			{ID: 1, Title: "app", Cwd: "ssh://conn-1/var/www/app", Command: []string{"/usr/bin/false"}},
+		},
+		ActiveTabIdx: 0,
+	}
+
+	ts.CloseTab(0)
+	if !ts.IsExited() {
+		t.Fatalf("expected single remote SSH tab to be marked Exited after CloseTab")
+	}
+	if ts.Term() != nil {
+		t.Fatalf("expected single remote SSH tab not to respawn a Term after CloseTab")
+	}
+	if !ts.MatchesSSHConnection("conn-1") {
+		t.Fatalf("expected MatchesSSHConnection('conn-1') = true")
+	}
+	if ts.MatchesSSHConnection("conn-2") || ts.MatchesSSHConnection("conn-10") {
+		t.Fatalf("expected MatchesSSHConnection to match exact connection ID prefix")
+	}
+	if got := ts.ActiveTabCwd(); got != "ssh://conn-1/var/www/app" {
+		t.Fatalf("expected ActiveTabCwd = ssh://conn-1/var/www/app, got %q", got)
+	}
+	ts.Close()
+	if !ts.IsExited() {
+		t.Fatalf("expected Close() to mark TerminalState Exited = true")
+	}
+}

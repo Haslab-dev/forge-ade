@@ -1354,11 +1354,12 @@ func TestWindowBackgroundDoesNotBlockInput(t *testing.T) {
 	if app.Agent.InputText == "" {
 		t.Fatalf("expected Explore architecture prompt to populate InputText")
 	}
-	if err := tw.Click("Usage & Quota"); err != nil {
-		t.Fatalf("expected click on Usage & Quota to succeed behind window background, got: %v", err)
+	// ForgeADE v2 replaced the global bottom bar with the 56px rail Quota Donut Ring popover.
+	if err := tw.Click("–"); err != nil {
+		t.Fatalf("expected click on rail Quota Donut Ring to succeed behind window background, got: %v", err)
 	}
-	if !app.ShowUsageModal {
-		t.Fatalf("expected ShowUsageModal to open after clicking Usage & Quota")
+	if !app.ShowQuotaPopover {
+		t.Fatalf("expected ShowQuotaPopover to open after clicking rail Quota Donut Ring")
 	}
 }
 

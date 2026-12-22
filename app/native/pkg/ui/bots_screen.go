@@ -52,7 +52,9 @@ func (a *AppUI) renderBotsStandaloneScreen(c *ui.Context) {
 	}
 
 	ui.Row(c.Key("bots-standalone-root")).Grow(1).FillHeight().AlignItems(ui.Stretch).Background(tc.Canvas).Children(func() {
-		a.renderBotsLeftSidebar(c, tc, bots, groups)
+		if !a.BotsLeftSidebarHidden {
+			a.renderBotsLeftSidebar(c, tc, bots, groups)
+		}
 		a.renderBotsCenterPane(c, tc, bots, groups)
 		if a.BotsInspectorOpen {
 			a.renderBotsRightInspector(c, tc, bots, groups)
@@ -86,13 +88,13 @@ func (a *AppUI) renderBotsLeftSidebar(c *ui.Context, tc theme.ThemeColors, bots 
 
 	ui.Column(c.Key("bots-left-sb")).Width(240).FillHeight().Shrink(0).
 		Background(tc.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
-		// Header: clear macOS traffic lights cleanly (never overlap "Bots" title)
+		// CR-02: Safe top padding so macOS traffic lights (x < 78px, y < 36px) never touch "Bots" title.
 		bar := c.TitleBar()
-		topPadLeft := float32(12)
+		topPadLeft := float32(28)
 		if bar.Left > 0 {
-			topPadLeft = max(bar.Left-NavRailWidth+16, 48)
+			topPadLeft = max(bar.Left-NavRailWidth+16, 28)
 		} else if runtime.GOOS == "darwin" {
-			topPadLeft = 48
+			topPadLeft = 28
 		}
 		ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 12, 0, topPadLeft).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
 			ui.Text(c, "Bots").FontSize(13.5).FontWeight(600).TextColor(tc.SidebarForeground).Grow(1).SingleLine()
@@ -249,7 +251,11 @@ func (a *AppUI) renderBotsLeftSidebar(c *ui.Context, tc theme.ThemeColors, bots 
 							row.Background(tc.SidebarRowHover)
 						}
 						row.Children(func() {
-							a.renderBotAvatar(c, tc, b, 26, 7)
+							// CR-06: Uniform monochrome role vector squircle in left Bot directory (avatars stay in profile header & chat).
+							ui.Box(c).Size(30, 30).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+								Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Shrink(0).Children(func() {
+								ui.Icon(c, icons.TablerBot).Width(15).Height(15).TextColor(tc.TextMuted)
+							})
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 								ui.Text(c, b.Name).FontSize(12.5).FontWeight(500).TextColor(tc.Text).SingleLine()
 								if b.Role != "" {
@@ -275,15 +281,7 @@ func (a *AppUI) renderBotsLeftSidebar(c *ui.Context, tc theme.ThemeColors, bots 
 			})
 		})
 
-		// Footer: active workspace label
-		wsName := resolveProjectName(a.activeWorkspaceRoot())
-		if wsName == "" {
-			wsName = "Workspace"
-		}
-		ui.Row(c).Height(32).Padding(0, 12).AlignItems(ui.Center).
-			BorderWidth(1, 0, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
-			ui.Text(c, wsName).FontSize(11).TextColor(tc.SidebarMutedForeground).SingleLine()
-		})
+		// CR-06: Removed stray workspace footer label ("mobile-asn").
 	})
 }
 
@@ -335,11 +333,22 @@ func (a *AppUI) renderBotsDetailToggle(c *ui.Context, tc theme.ThemeColors) {
 				ui.Text(c, lbl).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
 			})
 			if btn.Clicked() {
+				prev := a.BotsDetailMode
 				a.BotsDetailMode = id
+				// CR-FORGE-UI-2026-02.1: Auto-collapse sidebars in Detailed Swarm Grid on <1720px viewports.
+				if id == "detailed" && prev != "detailed" {
+					if winW, _ := c.Size(); winW == 0 || winW < 1720 {
+						a.BotsLeftSidebarHidden = true
+						a.BotsInspectorOpen = false
+					}
+				} else if id == "simple" && prev == "detailed" {
+					a.BotsLeftSidebarHidden = false
+				}
 			}
 		}
 		seg("simple", "Simple")
 		seg("detailed", "Detailed")
+		ui.Box(c).Tooltip("Detailed opens the 4-pane Bot Swarm grid")
 	})
 }
 
@@ -590,7 +599,17 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 							a.renderBotAvatar(c, tc, bot, 28, 7)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 								ui.Text(c, bot.Name+timeLbl).FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
-								a.renderBotsMarkdown(c, txt)
+								// CR-06: Intercept raw ACP/CLI stderr and render structured Diagnostic Error Card.
+								if diag, ok := ParseDiagnosticError(txt); ok {
+									a.renderDiagnosticErrorCard(c, tc, fmt.Sprintf("bot-%s-%d", bot.ID, m.ID), diag)
+								} else if isSystemModelEcho(txt) {
+									ui.Box(c).Padding(3, 8).Radius(theme.RadiusPillV2).
+										Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+										ui.Text(c, txt).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
+									})
+								} else {
+									a.renderBotsMarkdown(c, txt)
+								}
 							})
 						})
 					}
@@ -599,8 +618,8 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 				})
 			})
 
-			a.renderBotsComposer(c, tc, fmt.Sprintf("Message %s · spawns a Task Session if needed", bot.Name),
-				"Bot replies with summary only — switch to Detailed for the 4-pane Swarm grid",
+			// CR-06: Removed repetitive hint text under composer (explained in Detailed toggle tooltip).
+			a.renderBotsComposer(c, tc, fmt.Sprintf("Message %s…", bot.Name), "",
 				func(text string) {
 					if a.Agent != nil {
 						if home != nil {
@@ -621,8 +640,17 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 				a.Agent.SelectSession(home.ID)
 			}
 			if orchData := a.prepareBotOrchestratorBSP(c); orchData != nil {
-				ui.Box(c).Grow(1).FillHeight().BorderWidth(0, 0, 0, 1).BorderColor(tc.Border).Children(func() {
+				ui.Box(c).Grow(1).FillHeight().BorderWidth(0, 0, 0, 1).BorderColor(tc.BorderSubtle).Children(func() {
 					a.renderBotOrchestratorBSPGrid(c, tc, orchData)
+				})
+			} else {
+				ui.Column(c.Key("bots-swarm-empty")).Width(320).FillHeight().Shrink(0).Padding(20).Gap(10).
+					AlignItems(ui.Center).Justify(ui.Center).Background(tc.PaneSubtle).
+					BorderWidth(0, 0, 0, 1).BorderColor(tc.BorderSubtle).Children(func() {
+					ui.Icon(c, icons.TablerLayoutGrid).Width(24).Height(24).TextColor(tc.TextMuted)
+					ui.Text(c, "4-Pane Swarm Grid").FontSize(13).FontWeight(600).TextColor(tc.Text)
+					ui.Text(c, "Delegate a task to "+bot.Name+" to watch parallel worker panes stream live here.").
+						FontSize(11.5).TextColor(tc.TextMuted)
 				})
 			}
 		}
@@ -671,13 +699,17 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placehol
 		}
 	}
 
+	// CR-FORGE-UI-2026-02.1: Adaptive icon-only composer pills when pane is narrow (Detailed Swarm / <1080px).
+	winW, _ := c.Size()
+	compactToolbar := a.BotsDetailMode == "detailed" || (winW > 0 && winW < 1080)
+
 	ui.Column(c).Padding(8, 24, 14, 24).Gap(6).Children(func() {
 		ui.Column(c.Key("bots-composer-card")).Radius(16).Padding(12, 14, 10, 14).Gap(10).
 			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input).Children(func() {
 			in := ui.TextInput(c.Key("bots-composer-in"), &a.BotsDraftText).Placeholder(placeholder).FillWidth()
 
-			// Full Agent/ACP-style toolbar row
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			// Full Agent/ACP-style toolbar row (auto-collapses to crisp icons when narrow)
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				// Attach (+)
 				attachBtn := ui.Row(c.Key("bots-cmp-attach")).Size(28, 28).Radius(7).
 					Background(tc.ToolbarControl).AlignItems(ui.Center).Justify(ui.Center).
@@ -689,16 +721,21 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placehol
 					ui.Icon(c, icons.TablerPlus).Width(13).Height(13).TextColor(tc.IconMuted)
 				})
 
-				// Permission selector pill (Ask / Edits / Plan / Full access)
-				permBtn := ui.Row(c.Key("bots-cmp-perm")).Height(28).Padding(0, 9).Gap(5).Radius(7).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				// Permission selector pill (icon-only with tooltip when narrow)
+				permBtn := ui.Row(c.Key("bots-cmp-perm")).Height(28).Padding(0, 8).Gap(5).Radius(7).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Permission: " + permLabel)
+				if compactToolbar {
+					permBtn.Width(28).Padding(0, 0).Justify(ui.Center)
+				}
 				if permBtn.Hovered() {
 					permBtn.Background(tc.ToolbarControlHover)
 				}
 				permBtn.Children(func() {
 					ui.Icon(c, icons.TablerShield).Width(12).Height(12).TextColor(permColor)
-					ui.Text(c, permLabel).FontSize(11.5).FontWeight(500).TextColor(permColor).SingleLine()
-					ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
+					if !compactToolbar {
+						ui.Text(c, permLabel).FontSize(11.5).FontWeight(500).TextColor(permColor).SingleLine()
+						ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
+					}
 				})
 				permBtn.Menu(func(m *ui.Menu) {
 					if a.Agent == nil {
@@ -720,30 +757,42 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placehol
 
 				ui.Box(c).Grow(1)
 
-				// Model picker pill (opens existing model popover/modal)
-				modelBtn := ui.Row(c.Key("bots-cmp-model")).Height(28).Padding(0, 9).Gap(5).Radius(7).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				// Model picker pill (icon-only with tooltip when narrow)
+				modelBtn := ui.Row(c.Key("bots-cmp-model")).Height(28).Padding(0, 8).Gap(5).Radius(7).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Model: " + modelLabel)
+				if compactToolbar {
+					modelBtn.Width(28).Padding(0, 0).Justify(ui.Center)
+				}
 				if modelBtn.Hovered() {
 					modelBtn.Background(tc.ToolbarControlHover)
 				}
 				modelBtn.Children(func() {
 					ui.Icon(c, icons.TablerSparkles).Width(12).Height(12).TextColor(tc.IconMuted)
-					ui.Text(c, modelLabel).FontSize(11.5).FontWeight(500).TextColor(tc.Text).MaxWidth(150).SingleLine()
-					ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
+					if !compactToolbar {
+						ui.Text(c, modelLabel).FontSize(11.5).FontWeight(500).TextColor(tc.Text).MaxWidth(150).SingleLine()
+						ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
+					}
 				})
 				if modelBtn.Clicked() {
 					a.ShowModelPopover = true
 				}
 
-				// Reasoning effort selector pill (Low / Med / High)
-				effBtn := ui.Row(c.Key("bots-cmp-effort")).Height(28).Padding(0, 8).Gap(4).Radius(7).
-					Background(tc.ToolbarControl).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				// Reasoning effort selector pill (compact badge when narrow)
+				effBtn := ui.Row(c.Key("bots-cmp-effort")).Height(28).Padding(0, 7).Gap(4).Radius(7).
+					Background(tc.ToolbarControl).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					Tooltip("Reasoning effort: " + effortLabel)
 				if effBtn.Hovered() {
 					effBtn.Background(tc.ToolbarControlHover)
 				}
 				effBtn.Children(func() {
-					ui.Text(c, effortLabel).FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine()
-					ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
+					shortEff := effortLabel
+					if compactToolbar && len(shortEff) > 1 {
+						shortEff = shortEff[:1]
+					}
+					ui.Text(c, shortEff).FontSize(11).FontWeight(600).TextColor(tc.Text).SingleLine()
+					if !compactToolbar {
+						ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
+					}
 				})
 				effBtn.Menu(func(m *ui.Menu) {
 					if a.Agent == nil {
@@ -1156,17 +1205,28 @@ func stripWorkerLines(text string) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
-// renderStandaloneBotInspector draws the centered Bot profile inspector:
-// large circular avatar (76px) with floating edit badge, bold name + status,
-// 3-icon capsule segmented tabs (Tasks | Approvals | Persona), and clean
-// grouped Task Session / approval / persona content.
+// renderStandaloneBotInspector draws the ForgeADE v2 compact horizontal Bot
+// profile inspector: 72px header (44px avatar + name + status + harness),
+// 3 underline tabs (Tasks | Schedules | Profile), strict isTaskSession filter,
+// and borderless grouped task timeline opening the 2-Pane Task Inspection Modal.
 func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors, bot *agent.BotProfile) {
 	if a.BotDrawerSubTab == "" {
 		a.BotDrawerSubTab = "tasks"
 	}
-	var tasks []agent.BotTaskSummary
+	var allTasks []agent.BotTaskSummary
 	if a.Agent != nil {
-		tasks = a.Agent.BotTasks(a.Bots, bot.ID)
+		allTasks = a.Agent.BotTasks(a.Bots, bot.ID)
+	}
+	// Hard filter: drop casual greetings ("hi", "?", "thanks") without task/tool runs.
+	var tasks []agent.BotTaskSummary
+	for _, tk := range allTasks {
+		var sess *agent.AgentSession
+		if tk.SessionID != "" {
+			sess = a.findAgentSessionByID(tk.SessionID)
+		}
+		if isTaskSession(tk, sess) {
+			tasks = append(tasks, tk)
+		}
 	}
 	pendingApprovals := 0
 	for _, tk := range tasks {
@@ -1176,98 +1236,87 @@ func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors
 	}
 
 	ui.Scroll(c.Key("bots-dm-insp-scroll-" + bot.ID)).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).Padding(24, 16, 20, 16).Gap(14).FillWidth().Children(func() {
-			// Centered profile header: large circular avatar + floating pencil badge
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				avatarWrap := ui.Box(c.Key("binsp-av-wrap")).Size(82, 82)
+		ui.Column(c).Padding(12, 14, 18, 14).Gap(10).FillWidth().Children(func() {
+			// Compact Horizontal Profile Header (72px height budget — saves ~140px vertical space)
+			ui.Row(c.Key("binsp-horiz-hdr")).Height(64).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				avatarWrap := ui.Box(c.Key("binsp-av-wrap")).Size(46, 46).Shrink(0)
 				avatarWrap.Children(func() {
-					a.renderBotAvatar(c, tc, bot, 78, 39)
-					editBtn := ui.Box(c.Key("binsp-av-edit")).Absolute().Right(0).Bottom(0).Size(24, 24).Radius(12).
-						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).
+					a.renderBotAvatar(c, tc, bot, 44, 12)
+					editBtn := ui.Box(c.Key("binsp-av-edit")).Absolute().Right(-2).Bottom(-2).Size(18, 18).Radius(9).
+						Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border).
 						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Change Avatar")
 					if editBtn.Hovered() {
-						editBtn.Background(tc.ToolbarControlHover)
+						editBtn.Background(tc.Hover)
 					}
 					editBtn.Children(func() {
-						ui.Icon(c, icons.TablerPencil).Width(11).Height(11).TextColor(tc.Text)
+						ui.Icon(c, icons.TablerPencil).Width(9).Height(9).TextColor(tc.Text)
 					})
 					if editBtn.Clicked() {
 						a.OpenBotAvatarModal(bot.ID)
 					}
 				})
-				ui.Text(c, bot.Name).FontSize(17).FontWeight(700).TextColor(tc.Text).SingleLine()
-				statusText, statusColor := "Connected", tc.Success
-				if bot.Paused {
-					statusText, statusColor = "Paused", tc.TextMuted
-				}
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(4).Background(statusColor)
-					ui.Text(c, statusText).FontSize(11.5).FontWeight(500).TextColor(statusColor)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, bot.Name).FontSize(14.5).FontWeight(700).TextColor(tc.Text).SingleLine()
+					statusText, statusColor := "Connected", tc.Ok
+					if bot.Paused {
+						statusText, statusColor = "Paused", tc.TextMuted
+					}
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(statusColor)
+						ui.Text(c, statusText).FontSize(10.5).FontWeight(500).TextColor(statusColor)
+						if bot.Model != "" {
+							ui.Text(c, "· "+truncateSimple(bot.Model, 20)).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
+						}
+					})
 				})
 			})
 
-			// 3-icon capsule segmented control: Tasks | Approvals | Persona
-			ui.Row(c.Key("binsp-seg")).Height(34).Radius(999).Padding(3).Gap(3).FillWidth().
-				Background(tc.ToolbarControl).Children(func() {
-				tab := func(id string, ic *ui.SVG, tip string, badge int) {
-					active := a.BotDrawerSubTab == id
-					btn := ui.Row(c.Key("binsp-tab-" + id)).Grow(1).Height(28).Radius(999).Gap(4).
-						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+			// 3 Clean Underline Tabs: Tasks | Schedules | Profile
+			ui.Row(c.Key("binsp-underline-tabs")).Height(30).Gap(14).FillWidth().
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
+				tab := func(id, label string, badge int) {
+					active := a.BotDrawerSubTab == id || (id == "tasks" && a.BotDrawerSubTab == "approvals")
+					btn := ui.Row(c.Key("binsp-tab-" + id)).Height(30).Gap(4).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					if active {
-						btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input)
+						btn.BorderWidth(0, 0, 2, 0).BorderColor(tc.Running)
 					}
 					btn.Children(func() {
-						fg := tc.IconMuted
+						fg := tc.TextMuted
 						if active {
 							fg = tc.Text
 						}
-						ui.Icon(c, ic).Width(14).Height(14).TextColor(fg)
+						ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg)
 						if badge > 0 {
-							ui.Text(c, fmt.Sprintf("%d", badge)).FontSize(10).FontWeight(600).TextColor(tc.Warning)
+							ui.Text(c, fmt.Sprintf("%d", badge)).FontSize(9.5).FontWeight(700).TextColor(tc.Warn)
 						}
 					})
 					if btn.Clicked() {
 						a.BotDrawerSubTab = id
 					}
 				}
-				tab("tasks", icons.TablerList, "Tasks", 0)
-				tab("approvals", icons.TablerShieldCheck, "Approvals", pendingApprovals)
-				tab("persona", icons.TablerUser, "Persona & Settings", 0)
+				tab("tasks", "Tasks", pendingApprovals)
+				tab("schedules", "Schedules", 0)
+				tab("persona", "Profile", 0)
 			})
 
 			// Sub-tab body
 			switch a.BotDrawerSubTab {
 			case "persona":
-				// Pure Persona form only (no duplicate avatar/header/tab bar).
 				a.renderBotPersonaTab(c, tc, bot)
-			case "approvals":
-				found := 0
-				for _, tk := range tasks {
-					if tk.Status != "needs_approval" {
-						continue
-					}
-					found++
-					t := tk
-					row := ui.Column(c.Key("binsp-appr-"+t.SessionID)).Padding(10, 12).Gap(4).Radius(10).
-						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Warning.Alpha(0.4)).Cursor(ui.CursorPointer)
-					row.Children(func() {
-						ui.Text(c, t.Title).FontSize(12.5).FontWeight(600).TextColor(tc.Text)
-						ui.Text(c, "Needs your approval to continue").FontSize(11).TextColor(tc.Warning)
-					})
-					if row.Clicked() {
-						a.BotsTaskRecordID = t.SessionID
-					}
-				}
-				if found == 0 {
-					ui.Text(c, "No pending approvals.").FontSize(12).TextColor(tc.TextMuted)
-				}
-			default: // "tasks"
+			case "schedules":
+				ui.Column(c.Key("binsp-schedules")).Gap(8).Padding(4, 0).Children(func() {
+					ui.Text(c, "No active cron schedules for "+bot.Name+".").FontSize(11.5).TextColor(tc.TextMuted)
+					ui.Text(c, "Create recurring routines from Automations to see them here.").FontSize(10.5).TextColor(tc.TextMuted)
+				})
+			default: // "tasks" (borderless grouped timeline)
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d tasks", len(tasks))).FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1)
-					newSess := ui.Row(c.Key("binsp-new-sess")).Height(24).Padding(0, 8).Radius(999).Gap(4).
-						Background(tc.ToolbarControl).AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("New session with handoff")
+					ui.Text(c, fmt.Sprintf("%d task sessions", len(tasks))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted).Grow(1)
+					newSess := ui.Row(c.Key("binsp-new-sess")).Height(22).Padding(0, 8).Radius(theme.RadiusPillV2).Gap(4).
+						Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).
+						Cursor(ui.CursorPointer).Tooltip("New session with handoff")
 					newSess.Children(func() {
-						ui.Icon(c, icons.TablerPlus).Width(11).Height(11).TextColor(tc.Text)
+						ui.Icon(c, icons.TablerPlus).Width(10).Height(10).TextColor(tc.Text)
 						ui.Text(c, "New").FontSize(10.5).FontWeight(500).TextColor(tc.Text)
 					})
 					if newSess.Clicked() {
@@ -1275,40 +1324,60 @@ func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors
 					}
 				})
 				if len(tasks) == 0 {
-					ui.Text(c, "No background task sessions yet.").FontSize(12).TextColor(tc.TextMuted)
+					ui.Text(c, "No task executions yet. Casual chats are kept out of this timeline.").FontSize(11.5).TextColor(tc.TextMuted)
 					return
 				}
+
+				groupsOrder := []string{"SCHEDULED", "TODAY", "YESTERDAY", "OLDER"}
+				grouped := map[string][]agent.BotTaskSummary{}
 				for _, tk := range tasks {
-					t := tk
-					title := strings.TrimPrefix(t.Title, bot.Name+": ")
-					row := ui.Row(c.Key("binsp-tk-"+t.SessionID)).Padding(10, 10).Gap(10).Radius(10).
-						Background(tc.SurfaceRaised.Alpha(0.55)).BorderWidth(1).BorderColor(tc.Border).
-						AlignItems(ui.Start).Cursor(ui.CursorPointer)
-					if row.Hovered() {
-						row.Background(tc.ToolbarControlHover).BorderColor(tc.Input)
+					g := groupBotTimelineEntry(tk.Status, tk.UpdatedAt, tk.UpdatedAt)
+					if tk.Status != "scheduled" && !tk.UpdatedAt.IsZero() {
+						// Classify relative to current time
+						g = groupBotTimelineEntry(tk.Status, tk.UpdatedAt, a.timelineNow())
 					}
-					row.Children(func() {
-						ui.Box(c).Padding(2, 0, 0, 0).Children(func() {
-							zStatusGlyph(c, tc, t.Status)
-						})
-						ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
-								if !t.UpdatedAt.IsZero() {
-									ui.Text(c, t.UpdatedAt.Format("15:04")).FontSize(10).TextColor(tc.TextMuted).Shrink(0)
+					grouped[g] = append(grouped[g], tk)
+				}
+
+				for _, grpName := range groupsOrder {
+					list := grouped[grpName]
+					if len(list) == 0 {
+						continue
+					}
+					ui.Text(c, grpName).FontSize(10).FontWeight(600).LetterSpacing(0.6).TextColor(tc.TextMuted).Padding(6, 0, 2, 0)
+					for _, tk := range list {
+						t := tk
+						title := strings.TrimPrefix(t.Title, bot.Name+": ")
+						row := ui.Row(c.Key("binsp-tk-"+t.SessionID)).Padding(6, 6).Gap(8).Radius(theme.RadiusPillV2).
+							AlignItems(ui.Start).Cursor(ui.CursorPointer)
+						if row.Hovered() {
+							row.Background(tc.Hover)
+						}
+						row.Children(func() {
+							ui.Column(c).AlignItems(ui.Center).Gap(2).Padding(2, 0, 0, 0).Children(func() {
+								zStatusGlyph(c, tc, t.Status)
+								ui.Box(c).Width(1).Height(22).Background(tc.BorderSubtle)
+							})
+							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
+									if !t.UpdatedAt.IsZero() {
+										ui.Text(c, t.UpdatedAt.Format("15:04")).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted).Shrink(0)
+									}
+								})
+								if t.Summary != "" {
+									sub := truncateSimple(plainPreviewText(agent.StripBotToolNoise(t.Summary)), 58)
+									if sub != "" {
+										ui.Text(c, sub).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+									}
 								}
 							})
-							sub := ""
-							if t.Summary != "" {
-								sub = truncateSimple(plainPreviewText(agent.StripBotToolNoise(t.Summary)), 64)
-							}
-							if sub != "" {
-								ui.Text(c, sub).FontSize(11).TextColor(tc.TextMuted)
-							}
 						})
-					})
-					if row.Clicked() {
-						a.BotsTaskRecordID = t.SessionID
+						if row.Clicked() {
+							a.TaskInspectSessionID = t.SessionID
+							a.TaskInspectSelectedIdx = 0
+							a.ShowTaskInspectModal = true
+						}
 					}
 				}
 			}

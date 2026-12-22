@@ -54,23 +54,46 @@ func truncRunes(s string, max int) string {
 	return string(r[:max]) + "…"
 }
 
+// editorSearchResultCount returns the active search mode's result count.
+func (a *AppUI) editorSearchResultCount() int {
+	switch a.FileSearchMode {
+	case "symbols":
+		return len(a.SymbolSearchHits)
+	case "content":
+		return len(a.ContentHits)
+	default:
+		return len(a.FileSearchHits)
+	}
+}
+
+// validateEditorSearchRegex checks regex syntax when regex mode is enabled.
+func (a *AppUI) validateEditorSearchRegex() string {
+	if !a.FileSearchRegex {
+		return ""
+	}
+	q := strings.TrimSpace(a.FileSearchQuery)
+	if q == "" {
+		return ""
+	}
+	pattern := q
+	if !a.FileSearchCase {
+		pattern = "(?i)" + pattern
+	}
+	if _, err := regexp.Compile(pattern); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 // renderFileSearch draws the Search side pane of the editor activity bar.
 func (a *AppUI) renderFileSearch(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 
-	ui.Row(c).Height(35).Padding(0, 12).Gap(6).AlignItems(ui.Center).
+	ui.Row(c).Height(36).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-		ui.Text(c, "SEARCH").FontSize(12).FontWeight(600).LetterSpacing(0.4)
+		ui.Text(c, "SEARCH").FontSize(11).FontWeight(600).LetterSpacing(0.6).TextColor(tc.TextMuted)
 		ui.Box(c).Grow(1)
-		count := len(a.FileSearchHits)
-		if a.FileSearchMode == "content" {
-			count = 0
-			for _, r := range a.ContentHits {
-				count++
-				_ = r
-			}
-		}
-		if count > 0 {
+		if count := a.editorSearchResultCount(); count > 0 {
 			ui.Text(c, fmt.Sprintf("%d results", count)).FontSize(10).TextColor(tc.TextMuted)
 		}
 		if a.FileSearchBusy {
@@ -78,43 +101,83 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 		}
 	})
 
-	// Mode segmented control: Files | Content. Empty/legacy state acts as
-	// Files so the pane always has an active mode.
+	// Mode segmented control: Files | Symbols | Content.
 	if a.FileSearchMode == "" {
 		a.FileSearchMode = "files"
 	}
-	ui.Row(c).Padding(6, 10, 2, 10).Gap(4).AlignItems(ui.Center).Children(func() {
-		for _, m := range []struct{ id, label string }{{"files", "Files"}, {"content", "Content"}} {
-			m := m
-			active := a.FileSearchMode == m.id
-			b := ui.Row(c.Key("fsmode-"+m.id)).Height(22).Radius(6).Padding(0, 10).AlignItems(ui.Center).Justify(ui.Center)
-			b.Children(func() {
-				ui.Text(c, m.label).FontSize(11)
-			})
-			if active {
-				b.Background(tc.Accent.Alpha(0.14)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
-			} else if b.Hovered() {
-				b.Background(tc.Text.Alpha(0.05))
+	ui.Row(c).Padding(6, 10, 4, 10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).Height(28).Radius(8).Padding(2).Gap(2).Background(tc.ToolbarControl).Children(func() {
+			for _, m := range []struct{ id, label, tip string }{
+				{"files", "Files", "Fuzzy search file & folder paths"},
+				{"symbols", "Symbols", "Search functions, structs, types & headings (⇧⌘O)"},
+				{"content", "Content", "Full-text / regex search across files (⇧⌘F)"},
+			} {
+				m := m
+				active := a.FileSearchMode == m.id
+				b := ui.Row(c.Key("fsmode-"+m.id)).Grow(1).Height(24).Radius(6).Padding(0, 6).
+					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(m.tip)
+				b.Children(func() {
+					col := tc.TextMuted
+					w := 500
+					if active {
+						col = tc.Text
+						w = 600
+					}
+					ui.Text(c, m.label).FontSize(11).FontWeight(w).TextColor(col).SingleLine()
+				})
+				if active {
+					b.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+				} else if b.Hovered() {
+					b.Background(tc.Text.Alpha(0.05))
+				}
+				if b.Clicked() {
+					a.FileSearchMode = m.id
+					a.ContentHitsAt = "" // re-run under the new mode
+					a.SymbolSearchAt = ""
+					a.FileSearchError = ""
+					a.runEditorSearch()
+				}
 			}
-			if b.Clicked() {
-				a.FileSearchMode = m.id
-				a.ContentHitsAt = "" // re-run under the new mode
-				a.runEditorSearch()
-			}
-		}
+		})
 	})
 
-	// Query row + VS Code "..." details toggle.
+	// Query row + clear button + VS Code "..." details toggle.
+	ph := "Search files... (⏎)"
+	switch a.FileSearchMode {
+	case "symbols":
+		ph = "Search symbols (func, type)... (⏎)"
+	case "content":
+		if a.FileSearchRegex {
+			ph = "Regex pattern... (e.g. func\\s+\\w+)"
+		} else {
+			ph = "Search in files... (⏎)"
+		}
+	}
 	ui.Row(c).Padding(4, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted)
-		in := ui.TextInput(c, &a.FileSearchQuery).Placeholder("Search in files... (⏎)").Grow(1)
-		if in.Changed() {
-			a.scheduleEditorSearch()
-		}
-		if in.Submitted() {
-			a.runEditorSearch()
-		}
-		detBtn := ui.Row(c.Key("fs-details-tog")).Size(22, 22).Radius(5).
+		ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
+			in := ui.TextInput(c.Key("fs-query-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1).FontSize(11.5)
+			if in.Changed() {
+				a.scheduleEditorSearch()
+			}
+			if in.Submitted() {
+				a.runEditorSearch()
+			}
+			if a.FileSearchQuery != "" {
+				clr := ui.Row(c.Key("fs-query-clear")).Size(16, 16).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+					Cursor(ui.CursorPointer).Tooltip("Clear search")
+				clr.Children(func() {
+					ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+				})
+				if clr.Clicked() {
+					a.FileSearchQuery = ""
+					a.FileSearchError = ""
+					a.runEditorSearch()
+				}
+			}
+		})
+		detBtn := ui.Row(c.Key("fs-details-tog")).Size(24, 24).Radius(6).
 			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 		if a.FileSearchDetailsOpen || a.FileSearchGlob != "" || a.FileSearchExclude != "" {
 			detBtn.Background(tc.Accent.Alpha(0.16)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.4))
@@ -129,6 +192,14 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 			a.FileSearchDetailsOpen = !a.FileSearchDetailsOpen
 		}
 	})
+
+	if a.FileSearchMode == "content" && a.FileSearchError != "" {
+		ui.Row(c.Key("fs-regex-error")).Margin(2, 10, 2, 10).Padding(5, 8).Radius(6).Gap(5).AlignItems(ui.Center).
+			Background(tc.Error.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35)).Children(func() {
+			ui.Icon(c, icons.TablerAlertTriangle).Width(12).Height(12).TextColor(tc.Error).Shrink(0)
+			ui.Text(c, "Invalid regex: "+a.FileSearchError).FontSize(10.5).TextColor(tc.Error).Grow(1)
+		})
+	}
 
 	// Options row (content mode): Aa | .* | ab toggles.
 	if a.FileSearchMode == "content" {
@@ -230,6 +301,10 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 	// Content mode results: grouped by file (RankedResult has Line+Content).
 	if a.FileSearchMode == "content" {
 		a.renderContentSearchResults(c, tc)
+		return
+	}
+	if a.FileSearchMode == "symbols" {
+		a.renderSymbolSearchResults(c, tc)
 		return
 	}
 
@@ -334,6 +409,7 @@ func (a *AppUI) runEditorSearchWithDelay(delay time.Duration) {
 		a.SymbolSearchHits = nil
 		a.ContentHitsAt = ""
 		a.SymbolSearchAt = ""
+		a.FileSearchError = ""
 		a.FileSearchBusy = false
 		return
 	}
@@ -345,11 +421,13 @@ func (a *AppUI) runEditorSearchWithDelay(delay time.Duration) {
 		a.SymbolSearchHits = nil
 		a.ContentHitsAt = ""
 		a.SymbolSearchAt = ""
+		a.FileSearchError = ""
 		a.FileSearchBusy = false
 		return
 	}
 
 	if a.FileSearchMode == "symbols" {
+		a.FileSearchError = ""
 		signature := fmt.Sprintf("symbols|%s|%s", ws.RootDir, query)
 		if signature == a.SymbolSearchAt {
 			a.FileSearchBusy = false
@@ -452,6 +530,18 @@ func (a *AppUI) runEditorSearchWithDelay(delay time.Duration) {
 		a.FileSearchBusy = false
 		return
 	}
+
+	if errMsg := a.validateEditorSearchRegex(); errMsg != "" {
+		a.FileSearchError = errMsg
+		a.ContentHits = nil
+		a.ContentHitsAt = ""
+		a.FileSearchBusy = false
+		if a.Window != nil {
+			a.Window.Invalidate()
+		}
+		return
+	}
+	a.FileSearchError = ""
 
 	signature := fmt.Sprintf("content|%s|%s|%v|%v|%v|%s|%s|%v", ws.RootDir, query, a.FileSearchCase, a.FileSearchRegex, a.FileSearchWholeWord, includeGlob, excludeGlob, useDefExcl)
 	if signature == a.ContentHitsAt {
@@ -836,10 +926,55 @@ func (a *AppUI) renderContentSearchResults(c *ui.Context, tc theme.ThemeColors) 
 	}).Grow(1)
 }
 
+// renderSymbolSearchResults lists workspace symbol matches (functions, structs, types, headings).
+func (a *AppUI) renderSymbolSearchResults(c *ui.Context, tc theme.ThemeColors) {
+	if len(a.SymbolSearchHits) == 0 {
+		ui.Column(c).Grow(1).Center().Gap(6).Padding(20).Children(func() {
+			ui.Icon(c, icons.TablerSymbol).Width(28).Height(28).TextColor(tc.IconMuted)
+			q := strings.TrimSpace(a.FileSearchQuery)
+			if q != "" && !a.FileSearchBusy {
+				ui.Text(c, "No symbols for \""+q+"\"").FontSize(12).TextColor(tc.TextMuted).MaxWidth(220)
+			} else if q == "" {
+				ui.Text(c, "Search workspace symbols").FontSize(12).TextColor(tc.TextMuted)
+				ui.Text(c, "Functions, structs, classes & headings").FontSize(11).TextColor(tc.TextMuted)
+			}
+		})
+		return
+	}
+
+	ui.Scroll(c.Key("fs-symbols-scroll")).Grow(1).Children(func() {
+		ui.Column(c).Padding(2, 6).Gap(2).Children(func() {
+			for i, sym := range a.SymbolSearchHits {
+				s := sym
+				row := ui.Row(c.Key(fmt.Sprintf("fs-sym-%d-%s-%d", i, s.Path, s.Line))).Height(26).Radius(5).
+					Padding(0, 8).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				row.Children(func() {
+					ui.Icon(c, icons.TablerSymbol).Width(12).Height(12).TextColor(tc.Accent).Shrink(0)
+					ui.Text(c, truncRunes(strings.TrimSpace(s.Content), 36)).FontSize(11).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+					ui.Text(c, fmt.Sprintf("%s:%d", filepath.Base(s.Path), s.Line)).FontSize(10).TextColor(tc.TextMuted).SingleLine()
+				})
+				if row.Hovered() {
+					row.Background(tc.Text.Alpha(0.05))
+				}
+				if row.Clicked() {
+					a.openSearchHitAtLine(s.Path, s.Line, a.FileSearchQuery)
+				}
+			}
+		})
+	})
+}
+
 // openSearchHitAtLine opens a file and jumps to the given line (1-based),
 // selecting the matched query's column range when found on that line.
 func (a *AppUI) openSearchHitAtLine(relPath string, line int, query string) {
-	full := a.Workspace.ResolveFullPath(relPath)
+	ws := a.activeExplorerWorkspace()
+	if ws == nil {
+		ws = a.Workspace
+	}
+	if ws == nil || a.Editor == nil {
+		return
+	}
+	full := ws.ResolveFullPath(relPath)
 	doc, err := a.Editor.OpenFile(full, relPath)
 	if err != nil || doc == nil {
 		desc := "file could not be opened"
@@ -890,5 +1025,7 @@ func (a *AppUI) openSearchHitAtLine(relPath string, line int, query string) {
 		doc.Editor.GoTo(mygoeditor.Pos{Line: lineIdx, Col: colStart})
 	}
 	a.SelectedFile = relPath
-	a.EditorPaneOpen = true
+	if a.Mode == ModeAgent {
+		a.EditorPaneOpen = true
+	}
 }

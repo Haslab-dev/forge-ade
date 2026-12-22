@@ -901,6 +901,15 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 									}
 									if group.ProjectName != "General" {
 										m.Separator()
+										if a.isProjectInRailShortcuts(group.ProjectName) {
+											if m.Item("Remove from Rail Shortcuts").Chosen() {
+												a.removeProjectFromRailShortcut(group.ProjectName)
+											}
+										} else {
+											if m.Item("Add to Rail Shortcuts").Chosen() {
+												a.addProjectToRailShortcut(group.ProjectName)
+											}
+										}
 										if m.Item("Change project icon…").Chosen() {
 											a.openProjectIconModal(group.ProjectName)
 										}
@@ -2239,90 +2248,57 @@ func (a *AppUI) isFolderExpanded(relPath string, depth int) bool {
 	return false // Folders default to collapsed
 }
 
-// renderFileTree renders the workspace file explorer: 35px header, filter
-// input, collapsible folders and file tree with Tabler vector icons and dirty badges.
+// renderFileTree renders the flattened CR-FORGE-UI-2026-02.1 Explorer content:
+// strictly the filter input (with inline Regex .* toggle + micro New File / Collapse All)
+// and the hierarchical file tree (the 4-tab bar sits right above it in editor_view.go).
 func (a *AppUI) renderFileTree(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
+	ws := a.activeExplorerWorkspace()
+	if ws == nil {
+		return
+	}
 
-	ui.Row(c).Height(35).Padding(0, 12).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-		ui.Text(c, "EXPLORER").FontSize(12).FontWeight(600).LetterSpacing(0.4)
-		ui.Box(c).Grow(1)
-		treeBtn := func(icon *ui.SVG, onPick func()) {
-			btn := ui.Row(c).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center)
-			btn.Children(func() {
-				ui.Icon(c, icon).Width(14).Height(14).TextColor(tc.IconMuted)
+	// Row 2 of the flattened 2-row Editor Left Sidebar: Filter input + inline .* toggle + micro actions.
+	ui.Row(c.Key("ft-v21-filter-row")).Padding(6, 8, 6, 8).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 6, 0, 8).Gap(5).AlignItems(ui.Center).
+			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
+			ui.TextInput(c.Key("ft-filter-input"), &ws.FilterQuery).Placeholder("Filter files...").Grow(1).FontSize(11.5)
+			regexBtn := ui.Row(c.Key("ft-inline-regex")).Height(18).Padding(0, 4).Radius(4).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Search content with Regex (⇧⌘F)")
+			if regexBtn.Hovered() {
+				regexBtn.Background(tc.Hover)
+			}
+			regexBtn.Children(func() {
+				ui.Text(c, ".*").FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 			})
-			if btn.Hovered() {
-				btn.Background(tc.Text.Alpha(0.05))
+			if regexBtn.Clicked() {
+				a.EditorActivity = ActivitySearch
+				a.FileSearchMode = "content"
+				a.FileSearchRegex = true
 			}
-			if btn.Clicked() {
-				onPick()
-			}
-		}
-		treeBtn(icons.TablerFilePlus, func() {
-			a.ShowNewFileModal = true
-			a.NewFileName = ""
-		})
-		treeBtn(icons.TablerFolderPlus, func() {
-			a.ShowNewFolderModal = true
-			a.NewFolderName = ""
-		})
-		treeBtn(icons.TablerChevronsDownUp, func() {
-			a.collapseAllExplorerFolders()
-		})
-		treeBtn(icons.TablerRefresh, func() {
-			ws := a.activeExplorerWorkspace()
-			if ws != nil {
-				if ws.IsRemote() {
-					wsRef := ws
-					go func() {
-						wsRef.Refresh()
-						a.runOnUI(func() {
-							a.explorerTreeVersion = 0
-							a.invalidateUI()
-						})
-					}()
-				} else {
-					ws.Refresh()
+			if ws.FilterQuery != "" {
+				clr := ui.Row(c.Key("ft-filter-clear")).Size(16, 16).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+					Cursor(ui.CursorPointer).Tooltip("Clear filter")
+				clr.Children(func() {
+					ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+				})
+				if clr.Clicked() {
+					ws.FilterQuery = ""
 				}
 			}
-			if a.Git != nil {
-				go a.Git.Refresh()
-			}
-			if a.Database != nil {
-				go a.Database.ScanDatabases()
-			}
 		})
-
-		if ws := a.activeExplorerWorkspace(); ws != nil && strings.HasPrefix(ws.RootDir, "ssh://") {
-			treeBtn(icons.TablerTerminal, func() {
-				a.openRemoteTerminalPath(ws.RootDir)
-			})
-			treeBtn(icons.TablerUpload, func() {
-				_, remPath, _, _ := parseSSHWorkspaceURI(ws.RootDir)
-				a.OpenRemoteFileUploader(remPath)
-			})
-			unplugBtn := ui.Row(c).Size(22, 22).Radius(4).AlignItems(ui.Center).Justify(ui.Center)
-			unplugBtn.Children(func() {
-				ui.Icon(c, icons.TablerUnplug).Width(14).Height(14).TextColor(tc.Error)
-			})
-			if unplugBtn.Hovered() {
-				unplugBtn.Background(tc.Error.Alpha(0.15))
-			}
-			if unplugBtn.Clicked() {
-				a.DisconnectSSH()
-			}
+		if IconButton(c.Key("ft-micro-newfile"), tc, icons.TablerFilePlus, 12).Tooltip("New File").Clicked() {
+			a.ShowNewFileModal = true
+			a.NewFileName = ""
+		}
+		if IconButton(c.Key("ft-micro-collapse"), tc, icons.TablerChevronsDownUp, 12).Tooltip("Collapse All Folders").Clicked() {
+			a.collapseAllExplorerFolders()
 		}
 	})
 
-	// Filter input
-	ui.Row(c).Padding(6, 10).Children(func() {
-		ui.TextInput(c, &a.Workspace.FilterQuery).Placeholder("Filter files...").Grow(1)
-	})
-
-	// Shared hierarchical explorer with context menus (also rendered by the
-	// right drawer's Files pane).
+	// ForgeADE v2: duplicate OPEN FILES section removed — open buffers live
+	// strictly in the flush-top Editor PaneTabBar.
 	a.renderExplorerTree(c, tc)
 }
 

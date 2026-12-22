@@ -602,54 +602,14 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 		return
 	}
 
-	ui.Row(c).Height(40).Padding(0, 12).Gap(6).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-		ui.Text(c, "Explorer").FontSize(12).FontWeight(600)
-		if strings.HasPrefix(ws.RootDir, "ssh://") {
-			Badge(c, tc, "SSH", tc.Accent)
-		}
-		ui.Box(c).Grow(1)
-		if IconButton(c, tc, icons.TablerFilePlus, 12).Clicked() {
-			a.ShowNewFileModal = true
-			a.NewFileName = ""
-		}
-		if IconButton(c, tc, icons.TablerFolderPlus, 12).Clicked() {
-			a.ShowNewFolderModal = true
-			a.NewFolderName = ""
-		}
-		if IconButton(c, tc, icons.TablerRefresh, 12).Clicked() {
-			if ws.IsRemote() {
-				wsRef := ws
-				go func() {
-					wsRef.Refresh()
-					a.runOnUI(func() {
-						a.explorerTreeVersion = 0
-						a.invalidateUI()
-					})
-				}()
-			} else {
-				ws.Refresh()
-			}
-			if a.Git != nil {
-				go a.Git.Refresh()
-			}
-		}
-		if IconButton(c, tc, icons.TablerChevronDown, 12).Clicked() {
-			a.collapseAllExplorerFolders()
-		}
-	})
-
-	// Workspace selector dropdown: switch between Active Workspaces and History
-	// Workspaces independently of the running Agent's workspace.
-	a.renderExplorerWorkspaceDropdown(c, tc, ws)
-
-	// Dedicated Remote SSH Quick Actions bar (discoverable 1-click Terminal, Upload, Disconnect)
+	// CR-03: Flattened Explorer header from 5 rows -> 2 rows.
+	// Dedicated Remote SSH Quick Actions bar only appears when connected via ssh://.
 	if strings.HasPrefix(ws.RootDir, "ssh://") {
 		a.renderRemoteExplorerActionBar(c, tc, ws)
 	}
 
-	// Segmented mode switcher: Files | Content | Symbols
-	ui.Row(c.Key("exp-search-modes")).Padding(4, 10, 4, 10).AlignItems(ui.Center).Children(func() {
+	// Row 1: Segmented mode switcher: Files | Content | Symbols
+	ui.Row(c.Key("exp-search-modes")).Padding(8, 10, 4, 10).AlignItems(ui.Center).Children(func() {
 		expMode := a.ExplorerSearchMode
 		if expMode == "" {
 			expMode = "files"
@@ -694,13 +654,20 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 
 	expMode := a.ExplorerSearchMode
 	if expMode == "" || expMode == "files" {
-		// Filter files & folders in Explorer tree (soft pill)
-		ui.Row(c).Padding(2, 10, 6, 10).Children(func() {
-			ui.Row(c).Grow(1).Height(30).Radius(9).Padding(0, 10).Gap(7).AlignItems(ui.Center).
+		// Row 2: Filter input with inline micro New File / Collapse All actions.
+		ui.Row(c).Padding(2, 10, 6, 10).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).Height(28).Radius(8).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 				Background(tc.ToolbarControl).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 				ui.TextInput(c.Key("exp-filter-input"), &ws.FilterQuery).Placeholder("Go to file…").Grow(1)
 			})
+			if IconButton(c.Key("exp-micro-newfile"), tc, icons.TablerFilePlus, 12).Tooltip("New File").Clicked() {
+				a.ShowNewFileModal = true
+				a.NewFileName = ""
+			}
+			if IconButton(c.Key("exp-micro-collapse"), tc, icons.TablerChevronDown, 12).Tooltip("Collapse All").Clicked() {
+				a.collapseAllExplorerFolders()
+			}
 		})
 		a.renderExplorerTree(c, tc)
 	} else {
@@ -709,17 +676,50 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 			ph := "Search content… (⏎)"
 			if expMode == "symbols" {
 				ph = "Search symbols… (⏎)"
+			} else if a.FileSearchRegex {
+				ph = "Regex pattern… (⏎)"
 			}
-			in := ui.TextInput(c.Key("exp-search-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1)
-			if in.Changed() {
-				a.FileSearchMode = expMode
-				a.scheduleEditorSearch()
-			}
-			if in.Submitted() {
-				a.FileSearchMode = expMode
-				a.runEditorSearch()
-			}
+			ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+				Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
+				in := ui.TextInput(c.Key("exp-search-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1).FontSize(11.5)
+				if in.Changed() {
+					a.FileSearchMode = expMode
+					a.scheduleEditorSearch()
+				}
+				if in.Submitted() {
+					a.FileSearchMode = expMode
+					a.runEditorSearch()
+				}
+				if a.FileSearchQuery != "" {
+					clr := ui.Row(c.Key("exp-search-clear")).Size(16, 16).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+						Cursor(ui.CursorPointer).Tooltip("Clear search")
+					clr.Children(func() {
+						ui.Icon(c, icons.TablerX).Width(10).Height(10).TextColor(tc.IconMuted)
+					})
+					if clr.Clicked() {
+						a.FileSearchQuery = ""
+						a.FileSearchError = ""
+						a.FileSearchMode = expMode
+						a.runEditorSearch()
+					}
+				}
+			})
 		})
+		if expMode == "content" {
+			ui.Row(c).Padding(0, 10, 4, 10).Gap(4).AlignItems(ui.Center).Children(func() {
+				a.renderSearchToggle(c, tc, "Aa", "Match case", &a.FileSearchCase)
+				a.renderSearchToggle(c, tc, ".*", "Regular expression", &a.FileSearchRegex)
+				a.renderSearchToggle(c, tc, "ab", "Match whole word", &a.FileSearchWholeWord)
+			})
+			if a.FileSearchError != "" {
+				ui.Row(c.Key("exp-regex-error")).Margin(0, 10, 4, 10).Padding(5, 8).Radius(6).Gap(5).AlignItems(ui.Center).
+					Background(tc.Error.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35)).Children(func() {
+					ui.Icon(c, icons.TablerAlertTriangle).Width(12).Height(12).TextColor(tc.Error).Shrink(0)
+					ui.Text(c, "Invalid regex: "+a.FileSearchError).FontSize(10.5).TextColor(tc.Error).Grow(1)
+				})
+			}
+		}
 		a.renderExplorerSearchResults(c, tc, expMode)
 	}
 }

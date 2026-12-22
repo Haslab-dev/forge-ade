@@ -33,45 +33,96 @@ func init() {
 }
 
 func (a *AppUI) resolveExternalTargetDir(targetPath string) string {
-	dir := targetPath
+	dir := strings.TrimSpace(targetPath)
 	if dir == "" && a.Workspace != nil {
 		dir = a.Workspace.RootDir
 	}
-	if dir == "" || strings.HasPrefix(dir, "ssh://") {
-		home, err := os.UserHomeDir()
-		if err == nil {
-			dir = home
+	if dir != "" && !strings.HasPrefix(dir, "ssh://") {
+		if fi, err := os.Stat(dir); err == nil {
+			if !fi.IsDir() {
+				dir = filepath.Dir(dir)
+			}
+			return dir
 		}
 	}
-	return dir
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home
+	}
+	return "/"
 }
 
 // openExternalTerminal opens the workspace folder in the OS terminal app.
 func (a *AppUI) openExternalTerminal(targetPath string) {
 	dir := a.resolveExternalTargetDir(targetPath)
 	if runtime.GOOS == "darwin" {
-		cmd := exec.Command("/usr/bin/open", "-a", "Terminal", dir)
-		if err := cmd.Start(); err != nil {
-			_ = exec.Command("/usr/bin/open", dir).Start()
-		}
+		go func(targetDir string) {
+			candidates := [][]string{
+				{"-a", "Terminal", targetDir},
+				{"-b", "com.apple.Terminal", targetDir},
+				{"-a", "iTerm", targetDir},
+				{"-a", "Ghostty", targetDir},
+				{"-a", "Warp", targetDir},
+				{"-a", "WezTerm", targetDir},
+				{"-a", "Alacritty", targetDir},
+				{"-a", "kitty", targetDir},
+			}
+			var lastErr error
+			for _, args := range candidates {
+				cmd := exec.Command("/usr/bin/open", args...)
+				out, err := cmd.CombinedOutput()
+				if err == nil {
+					return
+				}
+				msg := strings.TrimSpace(string(out))
+				if msg != "" {
+					lastErr = fmt.Errorf("%s: %w", msg, err)
+				} else {
+					lastErr = err
+				}
+			}
+			if lastErr != nil {
+				a.queueToast(ui.Toast{
+					Title:       "Could not open external terminal",
+					Description: lastErr.Error(),
+					Type:        "error",
+				})
+			}
+		}(dir)
 		return
 	}
 	if runtime.GOOS == "windows" {
-		cmd := exec.Command("cmd", "/c", "start", "wt", "-d", dir)
-		if err := cmd.Start(); err != nil {
-			_ = exec.Command("cmd", "/c", "start", "cmd", "/K", "cd", "/d", dir).Start()
-		}
+		go func(targetDir string) {
+			cmd := exec.Command("cmd", "/c", "start", "wt", "-d", targetDir)
+			if err := cmd.Run(); err != nil {
+				fallback := exec.Command("cmd", "/c", "start", "cmd", "/K", "cd", "/d", targetDir)
+				if ferr := fallback.Run(); ferr != nil {
+					a.queueToast(ui.Toast{
+						Title:       "Could not open external terminal",
+						Description: ferr.Error(),
+						Type:        "error",
+					})
+				}
+			}
+		}(dir)
 		return
 	}
-	for _, term := range []string{"x-terminal-emulator", "gnome-terminal", "konsole", "alacritty", "kitty", "xterm"} {
-		if path, err := exec.LookPath(term); err == nil {
-			cmd := exec.Command(path)
-			cmd.Dir = dir
-			if err := cmd.Start(); err == nil {
-				return
+	go func(targetDir string) {
+		for _, term := range []string{"x-terminal-emulator", "gnome-terminal", "konsole", "alacritty", "kitty", "xterm"} {
+			if path, err := exec.LookPath(term); err == nil {
+				cmd := exec.Command(path)
+				cmd.Dir = targetDir
+				if err := cmd.Start(); err == nil {
+					go func(c *exec.Cmd) { _ = c.Wait() }(cmd)
+					return
+				}
 			}
 		}
-	}
+		a.queueToast(ui.Toast{
+			Title:       "Could not open external terminal",
+			Description: "No supported terminal emulator found on PATH",
+			Type:        "error",
+		})
+	}(dir)
 }
 
 // openInFinder reveals the workspace folder in macOS Finder.
@@ -235,28 +286,23 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 		// Left cluster (ZCode navigation & context controls)
 		ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Clip().Children(func() {
 			if showToggleInHeader {
-				if IconButton(c, tc, icons.TablerPanelLeft, 15).Shrink(0).Clicked() {
+				toggleTip := "Toggle Sidebar (⌘B)"
+				if IconButton(c, tc, icons.TablerPanelLeft, 15).Shrink(0).Tooltip(toggleTip).Clicked() {
 					a.ShowLeftSidebar = !a.ShowLeftSidebar
-				}
-				if IconButton(c, tc, icons.TablerArrowLeft, 14).Shrink(0).Clicked() {
-					a.cycleAgentSession(-1)
-				}
-				if IconButton(c, tc, icons.TablerArrowRight, 14).Shrink(0).Clicked() {
-					a.cycleAgentSession(1)
 				}
 			}
 
 			// Project switcher button + active title (Zed style) - hidden in Agent mode
 			if a.Mode != ModeAgent {
 				projectBtn := ui.Row(c.Key("hdr-project")).Height(24).Radius(6).Padding(0, 6).Gap(5).
-					AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
+					AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).Tooltip("Switch Project (⌥⌘O)")
 				projectBtn.Children(func() {
 					icon := icons.TablerFolder
 					if a.Workspace != nil && strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
 						icon = icons.TablerServer
 					}
 					ui.Icon(c, icon).Width(14).Height(14).TextColor(tc.IconMuted)
-					ui.Text(c, projectName).FontSize(12).FontWeight(500).MaxWidth(110).SingleLine()
+					ui.Text(c, projectName).FontSize(12).FontWeight(500).MaxWidth(140).SingleLine()
 				})
 				if projectBtn.Hovered() {
 					projectBtn.Background(tc.ToolbarControlHover)
@@ -265,154 +311,16 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 					a.OpenProjectSwitcherModal()
 				}
 
-				ui.Text(c, title).FontSize(13).FontWeight(600).MaxWidth(260).MinWidth(0).SingleLine()
-			}
-
-			if a.Agent != nil && a.Agent.ActiveSession() != nil && a.Agent.ActiveSession().BotID != "" && a.Bots != nil {
-				compactBotHdr := a.prepareBotOrchestratorBSP(c) != nil
-				if activeBot := a.Bots.Get(a.Agent.ActiveSession().BotID); activeBot != nil {
-					newBotSess := ui.Row(c.Key("hdr-bot-new-session")).Height(26).Radius(7).Gap(4).
-						AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
-						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
-					if compactBotHdr {
-						newBotSess.Width(26)
-					} else {
-						newBotSess.Padding(0, 9)
-					}
-					newBotSess.Tooltip("New " + activeBot.Name + " session (with handoff summary)")
-					newBotSess.Children(func() {
-						ui.Icon(c, icons.TablerGitFork).Width(12).Height(12).TextColor(tc.Text)
-						if !compactBotHdr {
-							ui.Text(c, "New Session").FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine()
-						}
-					})
-					if newBotSess.Hovered() {
-						newBotSess.Background(tc.Text.Alpha(0.06))
-					}
-					if newBotSess.Clicked() {
-						a.newBotSessionWithHandoff(c, activeBot)
-					}
-				}
-				if entries := a.listBotSwarmEntries(a.Agent.ActiveSession().ID); len(entries) > 0 {
-					dismissedCnt := 0
-					for _, e := range entries {
-						if e.Dismissed {
-							dismissedCnt++
-						}
-					}
-					lbl := fmt.Sprintf("Swarms (%d)", len(entries))
-					if compactBotHdr {
-						lbl = fmt.Sprintf("%d", len(entries))
-					} else if dismissedCnt > 0 && dismissedCnt == len(entries) {
-						lbl = fmt.Sprintf("Show Swarms (%d)", len(entries))
-					}
-					swarmBtn := ui.Row(c.Key("hdr-bot-swarms")).Height(26).Radius(7).Padding(0, 8).Gap(5).
-						AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
-						Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
-					swarmBtn.Tooltip(fmt.Sprintf("Swarm workers (%d) — click to browse or restore", len(entries)))
-					swarmBtn.Children(func() {
-						ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.IconMuted)
-						ui.Text(c, lbl).FontSize(11).FontWeight(500).TextColor(tc.Text).SingleLine()
-					})
-					if swarmBtn.Hovered() {
-						swarmBtn.Background(tc.Text.Alpha(0.06))
-					}
-					swarmBtn.Menu(func(m *ui.Menu) {
-						openDoneCnt := 0
-						for _, e := range entries {
-							if !e.Dismissed && !e.IsRunning {
-								openDoneCnt++
-							}
-						}
-						if openDoneCnt > 0 {
-							if m.Item(fmt.Sprintf("Close All Done (%d)", openDoneCnt)).Chosen() {
-								if a.OrchestratorDismissedIDs == nil {
-									a.OrchestratorDismissedIDs = make(map[string]bool)
-								}
-								bsp := a.ensureOrchestratorBSP()
-								for _, e := range entries {
-									if !e.IsRunning {
-										a.OrchestratorDismissedIDs[e.ID] = true
-										bsp.RemoveWorker(e.ID)
-										if a.OrchestratorMaximizedID == e.ID {
-											a.OrchestratorMaximizedID = ""
-										}
-									}
-								}
-							}
-						}
-						if dismissedCnt > 0 {
-							showLbl := fmt.Sprintf("Show Latest 4 Swarms (of %d)", len(entries))
-							if len(entries) <= 4 {
-								showLbl = fmt.Sprintf("Show All Swarms (%d)", len(entries))
-							}
-							if m.Item(showLbl).Chosen() {
-								a.restoreAllSwarmPanes(a.Agent.ActiveSession().ID)
-							}
-						}
-						if dismissedCnt < len(entries) {
-							if m.Item("Minimize Swarms (Full Chat)").Chosen() {
-								if a.OrchestratorDismissedIDs == nil {
-									a.OrchestratorDismissedIDs = make(map[string]bool)
-								}
-								bsp := a.ensureOrchestratorBSP()
-								for _, e := range entries {
-									a.OrchestratorDismissedIDs[e.ID] = true
-									bsp.RemoveWorker(e.ID)
-								}
-								a.OrchestratorMaximizedID = ""
-							}
-						}
-						m.Separator()
-						for _, item := range entries {
-							e := item
-							stateTag := "done"
-							if e.IsRunning {
-								stateTag = "running"
-							}
-							itemLbl := fmt.Sprintf("%s · %s", e.Title, stateTag)
-							if e.Subtitle != "" {
-								itemLbl = fmt.Sprintf("%s (%s) · %s", e.Title, e.Subtitle, stateTag)
-							}
-							if m.Item(menuChecked(!e.Dismissed, itemLbl)).Chosen() {
-								if e.Dismissed {
-									a.restoreSwarmPane(e.ID)
-									a.OrchestratorHighlightedID = e.ID
-								} else {
-									if a.OrchestratorDismissedIDs == nil {
-										a.OrchestratorDismissedIDs = make(map[string]bool)
-									}
-									a.OrchestratorDismissedIDs[e.ID] = true
-									a.ensureOrchestratorBSP().RemoveWorker(e.ID)
-									if a.OrchestratorMaximizedID == e.ID {
-										a.OrchestratorMaximizedID = ""
-									}
-								}
-							}
-						}
-					})
+				if a.Mode != ModeEditor || (title != "" && title != projectName) {
+					ui.Text(c, title).FontSize(13).FontWeight(600).MaxWidth(260).MinWidth(0).SingleLine()
 				}
 			}
 
-			// One-click return pill when viewing Editor, Board, or Git Client
-			if a.Mode == ModeEditor || a.AgentViewMode == AgentViewBoard || a.AgentViewMode == AgentViewGit || a.AgentViewMode == AgentViewAutomations || a.IsGitClientOpen {
-				backPill := ui.Row(c.Key("hdr-back-chat")).Height(24).Radius(999).Padding(0, 9).Gap(4).
-					AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
-					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder)
-				backPill.Children(func() {
-					ui.Icon(c, icons.TablerArrowLeft).Width(12).Height(12).TextColor(tc.Text)
-					ui.Text(c, "Agent Chat").FontSize(11).FontWeight(500).SingleLine()
-				})
-				if backPill.Hovered() {
-					backPill.Background(tc.ToolbarControlHover)
-				}
-				if backPill.Clicked() {
-					a.setMode(ModeAgent)
-					a.IsGitClientOpen = false
-					a.AgentViewMode = AgentViewChat
-					a.ActiveTaskKind = "agent"
-				}
-			}
+			// CR-04: "New Session" and "Swarms (N)" text buttons removed from tab bar.
+			// Use "+" at end of tab strip (⌘N) and the "Delegated" tab badge in Side Tools Drawer.
+
+			// CR-FORGE-UI-2026-02.1: Removed redundant "← Agent Chat" pill (use Left Rail ⌘1)
+			// and removed prev/next session arrows.
 
 			// Orca-inspired multi-session closable tab strip in ModeAgent.
 			if a.Mode == ModeAgent && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
@@ -588,7 +496,29 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 			}
 		}
 
-		if !splitOpen {
+		// When split is active, always expose Split Layout presets (▦) + clear Close/Exit Split (×) on primary pane too!
+		if splitOpen {
+			splitActive := len(a.SplitSessionIDs) > 0 || a.AgentSplitSessionID != ""
+			splitBtn := ToggleIconButton(c.Key("hdr-split-presets-primary"), tc, icons.TablerLayoutGrid, 14, splitActive).
+				Shrink(0).Tooltip("Split Layout (1×1 / 1×2 / 3-Pane / 2×2 Grid)")
+			splitBtn.Menu(func(m *ui.Menu) {
+				if m.Item(menuChecked(false, "Single Pane (1×1)")).Chosen() {
+					a.applySplitPreset("")
+				}
+				if m.Item(menuChecked(a.SplitLayout == "side", "Side-by-Side (2 panes)")).Chosen() {
+					a.applySplitPreset("side")
+				}
+				if m.Item(menuChecked(a.SplitLayout == "three", "3-Pane Split")).Chosen() {
+					a.applySplitPreset("three")
+				}
+				if m.Item(menuChecked(a.SplitLayout == "grid", "2×2 Grid (4 panes)")).Chosen() {
+					a.applySplitPreset("grid")
+				}
+			})
+			if IconButton(c.Key("hdr-exit-split-primary"), tc, icons.TablerX, 13).Shrink(0).Tooltip("Exit Split View (Single Pane)").Clicked() {
+				a.applySplitPreset("")
+			}
+		} else {
 			a.renderGlobalHeaderTrailingControls(c, tc)
 		}
 	})
@@ -611,8 +541,85 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 		}
 	}
 
-	// Pure header: Finder / External Terminal moved to Right Sidebar Rail (and kept inside ⋯ menu).
-	// Only render zoom pill when non-100%, and keep a single subtle ⋯ overflow menu when outside Agent Chat.
+	// Quick shortcut actions to Changes & Notes floating drawers directly in Header.
+	if a.Mode == ModeAgent && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+		dirtyCnt, _, _ := a.gitDirtySummary()
+		changesActive := a.ShowRightDrawer && a.RightDrawerTab == RightTabChanges
+		changesBtn := ui.Box(c.Key("hdr-quick-changes")).Size(28, 28).Radius(7).Shrink(0).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+			Tooltip("Working Tree Changes")
+		if changesActive {
+			changesBtn.Background(tc.Active)
+		} else if changesBtn.Hovered() {
+			changesBtn.Background(tc.Hover)
+		}
+		changesBtn.Children(func() {
+			fg := tc.IconMuted
+			if changesActive || changesBtn.Hovered() {
+				fg = tc.Text
+			}
+			ui.Icon(c, icons.TablerGitBranch).Width(14).Height(14).TextColor(fg)
+			if dirtyCnt > 0 {
+				ui.Box(c).Absolute().Top(4).Right(4).Size(6, 6).Radius(3).Background(tc.Warn)
+			}
+		})
+		if changesBtn.Clicked() {
+			if changesActive {
+				a.ShowRightDrawer = false
+				a.RightDrawerMaximized = false
+			} else {
+				a.ShowRightDrawer = true
+				a.RightDrawerTab = RightTabChanges
+				a.pickDrawerPaneSingleton(RightTabChanges, "Changes")
+			}
+		}
+
+		notesActive := a.ShowRightDrawer && a.RightDrawerTab == RightTabNotes
+		notesBtn := ToggleIconButton(c.Key("hdr-quick-notes"), tc, icons.TablerFileText, 14, notesActive).
+			Shrink(0).Tooltip("Thread Notes")
+		if notesBtn.Clicked() {
+			if notesActive {
+				a.ShowRightDrawer = false
+				a.RightDrawerMaximized = false
+			} else {
+				a.ShowRightDrawer = true
+				a.RightDrawerTab = RightTabNotes
+				a.pickDrawerPaneSingleton(RightTabNotes, "Notes")
+			}
+		}
+	}
+
+	// Explicit 1-click Split Layout preset switcher (Side-by-Side / 3-Pane / 2×2 Grid)
+	if a.Mode == ModeAgent && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
+		splitActive := len(a.SplitSessionIDs) > 0 || a.AgentSplitSessionID != ""
+		splitBtn := ToggleIconButton(c.Key("hdr-split-presets"), tc, icons.TablerLayoutGrid, 14, splitActive).
+			Shrink(0).Tooltip("Split Layout (1×2 / 3-Pane / 2×2 Grid)")
+		splitBtn.Menu(func(m *ui.Menu) {
+			if m.Item(menuChecked(!splitActive, "Single Pane (1×1)")).Chosen() {
+				a.applySplitPreset("")
+			}
+			if m.Item(menuChecked(a.SplitLayout == "side" && splitActive, "Side-by-Side (2 panes)")).Chosen() {
+				a.applySplitPreset("side")
+			}
+			if m.Item(menuChecked(a.SplitLayout == "three", "3-Pane Split")).Chosen() {
+				a.applySplitPreset("three")
+			}
+			if m.Item(menuChecked(a.SplitLayout == "grid", "2×2 Grid (4 panes)")).Chosen() {
+				a.applySplitPreset("grid")
+			}
+		})
+	}
+
+	// Explicit 1-click Side Tools Drawer toggle (◨) always visible at top-right.
+	drawerBtn := ToggleIconButton(c.Key("hdr-side-tools-toggle"), tc, icons.TablerPanelRight, 15, a.ShowRightDrawer).
+		Shrink(0).Tooltip("Toggle Side Tools Drawer (⌘J)")
+	if drawerBtn.Clicked() {
+		a.ShowRightDrawer = !a.ShowRightDrawer
+		if !a.ShowRightDrawer {
+			a.RightDrawerMaximized = false
+		}
+	}
+
 	if a.Mode == ModeAgent && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
 		return
 	}
@@ -668,6 +675,13 @@ func (a *AppUI) renderGlobalHeaderTrailingControls(c *ui.Context, tc theme.Theme
 			} else {
 				a.RightDrawerMaximized = !a.RightDrawerMaximized
 			}
+		}
+		m.Separator()
+		if m.Item("Reveal in Finder").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Icon(menuIconFinder).Chosen() {
+			a.openInFinder("")
+		}
+		if m.Item("Open External Terminal").Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Icon(menuIconTerminal).Chosen() {
+			a.openExternalTerminal("")
 		}
 		m.Separator()
 		if m.Item("Keyboard Shortcuts…").Shortcut(ui.Cmd, ui.KeySlash).Chosen() {

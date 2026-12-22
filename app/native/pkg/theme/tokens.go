@@ -93,6 +93,33 @@ type ThemeColors struct {
 	DiffDeletionForeground ui.Color
 	FullAccess             ui.Color     // --full-access-accent #f97316
 	GraphColors            [10]ui.Color // --graph-c0..c9 commit-graph lanes
+
+	// ForgeADE v2 Tonal Surface, Hairline, Focus Ring & Semantic Tokens.
+	Gutter         ui.Color // --bg-gutter matte backdrop between panes
+	Rail           ui.Color // --bg-rail 56px Left Adaptive Rail
+	Pane           ui.Color // --bg-pane base tiling pane surface
+	PaneSubtle     ui.Color // --bg-pane-subtle docked sidebar / inactive tab bar
+	Elevated       ui.Color // --bg-elevated composer, card, popover, flyout, modal
+	Hover          ui.Color // --bg-hover subtle row/button hover overlay
+	Active         ui.Color // --bg-active active selection overlay
+	Scrim          ui.Color // --bg-scrim modal backdrop scrim
+	BorderSubtle   ui.Color // --border-subtle internal dividers
+	BorderStrong   ui.Color // --border-strong active input / hover edges
+	FocusPaneRing  ui.Color // --focus-pane-ring single active pane outline
+	FocusInputRing ui.Color // --focus-input-ring focused input ring
+	TextInverse    ui.Color // --text-inverse
+	Running        ui.Color // --sem-running cyan (active agent, focus, action links)
+	RunningBg      ui.Color // --sem-running-bg
+	Ok             ui.Color // --sem-ok emerald (connected, pass, diff add)
+	OkBg           ui.Color // --sem-ok-bg
+	Warn           ui.Color // --sem-warn amber (approval gate, full access, modified)
+	WarnBg         ui.Color // --sem-warn-bg
+	Danger         ui.Color // --sem-danger rose (error, diff del, destructive)
+	DangerBg       ui.Color // --sem-danger-bg
+	DiffAddBg      ui.Color // --diff-add-bg
+	DiffAddGutter  ui.Color // --diff-add-gutter
+	DiffDelBg      ui.Color // --diff-del-bg
+	DiffDelGutter  ui.Color // --diff-del-gutter
 }
 
 // forgePaletteLight returns the light appearance of one of the six built-in
@@ -100,91 +127,118 @@ type ThemeColors struct {
 // Forge Default's, exactly as in themePalettes.ts.
 
 func obsidianLight() ThemeColors {
-	// Graphite Light palette.
-	hairline := ui.Hex("#111113").Alpha(0.07)   // #11111312
-	sepStrong := ui.Hex("#111113").Alpha(0.12)  // #1111131f
-	fill1 := ui.Hex("#111113").Alpha(0.03)      // #11111308
-	fill2 := ui.Hex("#111113").Alpha(0.045)     // #1111130b
-	fill3 := ui.Hex("#111113").Alpha(0.055)     // #1111130e
-	fill4 := ui.Hex("#111113").Alpha(0.068)     // #11111311
-	accentBg := ui.Hex("#111113").Alpha(0.11)   // #1111131c
-	accentRing := ui.Hex("#111113").Alpha(0.20) // #11111333
-	text := ui.Hex("#111113")
+	// CR-09: ForgeADE v2.1 Warm Stone Light Mode palette.
+	hairline := ui.Hex("#1C1917").Alpha(0.09)  // --border-default
+	borderSub := ui.Hex("#1C1917").Alpha(0.06) // --border-subtle
+	sepStrong := ui.Hex("#1C1917").Alpha(0.18) // --border-strong
+	fill1 := ui.Hex("#1C1917").Alpha(0.03)
+	fill2 := ui.Hex("#1C1917").Alpha(0.045) // --bg-hover
+	fill3 := ui.Hex("#1C1917").Alpha(0.08)  // --bg-active
+	fill4 := ui.Hex("#1C1917").Alpha(0.10)
+	accentBg := ui.Hex("#0284C7").Alpha(0.12)
+	accentRing := ui.Hex("#0284C7").Alpha(0.40)
+	text := ui.Hex("#1C1917") // --text-primary (Warm Stone 900)
 	return ThemeColors{
-		Canvas: ui.Hex("#ffffff"), Chrome: ui.Hex("#f4f4f5"),
-		Toolbar: ui.Hex("#f4f4f5"), ToolbarForeground: text,
+		Canvas: ui.Hex("#FFFFFF"), Chrome: ui.Hex("#F5F5F4"),
+		Toolbar: ui.Hex("#FAFAF9"), ToolbarForeground: text,
 		ToolbarBorder: hairline, ToolbarControl: fill1,
-		ToolbarControlForeground: ui.Hex("#3f3f46"), ToolbarControlHover: fill2,
-		Surface: ui.Hex("#ffffff"), SurfaceRaised: ui.Hex("#ffffff"), SurfaceOverlay: ui.Hex("#ffffff"),
-		Text: text, TextMuted: ui.Hex("#5d5d66"),
+		ToolbarControlForeground: ui.Hex("#57534E"), ToolbarControlHover: fill2,
+		Surface: ui.Hex("#FFFFFF"), SurfaceRaised: ui.Hex("#FFFFFF"), SurfaceOverlay: ui.Hex("#FFFFFF"),
+		Text: text, TextMuted: ui.Hex("#57534E"),
 		Border: hairline, Input: sepStrong,
-		Focus: accentRing, Accent: text, AccentForeground: ui.Hex("#ffffff"),
-		Secondary: fill2, SecondaryForeground: ui.Hex("#3f3f46"),
-		Muted: ui.Hex("#f4f4f5"), MutedForeground: ui.Hex("#5d5d66"),
-		Placeholder: ui.Hex("#a1a1aa"), SecondaryLabel: ui.Hex("#65656d"), IconMuted: ui.Hex("#65656d"),
-		Error: ui.Hex("#cd2b31"), ErrorForeground: ui.Hex("#cd2b31"), ErrorSurface: ui.Hex("#e5484d").Alpha(0.11),
-		Warning: ui.Hex("#ad5700"), WarningForeground: ui.Hex("#ad5700"), WarningSurface: ui.Hex("#ffb224").Alpha(0.18),
-		Update: ui.Hex("#5e6ad2"), UpdateForeground: ui.Hex("#5e6ad2"), UpdateSurface: ui.Hex("#5e6ad2").Alpha(0.12),
+		Focus: accentRing, Accent: text, AccentForeground: ui.Hex("#FFFFFF"),
+		Secondary: fill2, SecondaryForeground: ui.Hex("#44403C"),
+		Muted: ui.Hex("#F5F5F4"), MutedForeground: ui.Hex("#57534E"),
+		Placeholder: ui.Hex("#78716C"), SecondaryLabel: ui.Hex("#57534E"), IconMuted: ui.Hex("#78716C"),
+		Error: ui.Hex("#E11D48"), ErrorForeground: ui.Hex("#BE123C"), ErrorSurface: ui.Hex("#F43F5E").Alpha(0.12),
+		Warning: ui.Hex("#D97706"), WarningForeground: ui.Hex("#B45309"), WarningSurface: ui.Hex("#F59E0B").Alpha(0.14),
+		Update: ui.Hex("#0284C7"), UpdateForeground: ui.Hex("#0369A1"), UpdateSurface: ui.Hex("#38BDF8").Alpha(0.14),
 		AccentSurface: accentBg, AccentSurfaceForeground: text,
-		MessageSurface: ui.Hex("#f1f1f2"), MessageForeground: text,
-		MessageAction: text, MessageActionForeground: ui.Hex("#ffffff"), MessageActionHover: ui.Hex("#3f3f46"),
-		CodeBackground: ui.Hex("#f9f9f9"), CodeForeground: ui.Hex("#3f3f46"),
+		MessageSurface: ui.Hex("#FAFAF9"), MessageForeground: text,
+		MessageAction: text, MessageActionForeground: ui.Hex("#FFFFFF"), MessageActionHover: ui.Hex("#44403C"),
+		CodeBackground: ui.Hex("#FAFAF9"), CodeForeground: ui.Hex("#292524"),
 		SearchMatchBackground: ok(0.915, 0.11, 85), SearchMatchForeground: ok(0.216164, 0.028283, 77.423),
 		SearchMatchActiveBackground: ok(0.774202, 0.151946, 74.331), SearchMatchActiveForeground: ok(0.216164, 0.028283, 77.423),
-		Sidebar: ui.Hex("#fafafb"), SidebarForeground: text,
-		SidebarMutedForeground: ui.Hex("#65656d"), SidebarControlSurface: fill1,
+		Sidebar: ui.Hex("#F5F5F4"), SidebarForeground: text,
+		SidebarMutedForeground: ui.Hex("#57534E"), SidebarControlSurface: fill1,
 		SidebarRowHover: fill2, SidebarRowActive: fill3,
 		SidebarRowSelected: fill4, SidebarBorder: hairline,
-		TerminalBackground: ui.Hex("#ffffff"), TerminalForeground: text,
-		TerminalCursor: ui.Hex("#303035").Alpha(0.55), TerminalSelection: ui.Hex("#111113").Alpha(0.14),
-		TerminalScrollbar: ui.Hex("#111113").Alpha(0.14), TerminalScrollbarHover: ui.Hex("#111113").Alpha(0.24),
-		Success: ui.Hex("#2b9a66"), SuccessForeground: ui.Hex("#136b44"),
-		DiffAdditionForeground: ui.Hex("#136b44"), DiffDeletionForeground: ui.Hex("#b8232a"),
+		TerminalBackground: ui.Hex("#FFFFFF"), TerminalForeground: text,
+		TerminalCursor: ui.Hex("#1C1917").Alpha(0.55), TerminalSelection: ui.Hex("#1C1917").Alpha(0.14),
+		TerminalScrollbar: ui.Hex("#1C1917").Alpha(0.14), TerminalScrollbarHover: ui.Hex("#1C1917").Alpha(0.24),
+		Success: ui.Hex("#16A34A"), SuccessForeground: ui.Hex("#15803D"),
+		DiffAdditionForeground: ui.Hex("#15803D"), DiffDeletionForeground: ui.Hex("#BE123C"),
+		Gutter: ui.Hex("#E7E5E4"), Rail: ui.Hex("#F5F5F4"),
+		Pane: ui.Hex("#FFFFFF"), PaneSubtle: ui.Hex("#FAFAF9"),
+		Elevated: ui.Hex("#FFFFFF"), Hover: fill2, Active: fill3,
+		Scrim:        ui.Hex("#1C1917").Alpha(0.42),
+		BorderSubtle: borderSub, BorderStrong: sepStrong,
+		FocusPaneRing: ui.Hex("#0284C7").Alpha(0.45), FocusInputRing: ui.Hex("#0284C7").Alpha(0.30),
+		TextInverse: ui.Hex("#F8FAFC"),
+		Running:     ui.Hex("#0284C7"), RunningBg: ui.Hex("#0EA5E9").Alpha(0.12),
+		Ok: ui.Hex("#16A34A"), OkBg: ui.Hex("#22C55E").Alpha(0.12),
+		Warn: ui.Hex("#D97706"), WarnBg: ui.Hex("#F59E0B").Alpha(0.13),
+		Danger: ui.Hex("#E11D48"), DangerBg: ui.Hex("#F43F5E").Alpha(0.12),
+		DiffAddBg: ui.Hex("#22C55E").Alpha(0.11), DiffAddGutter: ui.Hex("#22C55E").Alpha(0.25),
+		DiffDelBg: ui.Hex("#F43F5E").Alpha(0.11), DiffDelGutter: ui.Hex("#F43F5E").Alpha(0.25),
 	}
 }
 
 func obsidianDark() ThemeColors {
-	// Graphite Dark palette.
-	hairline := ui.Hex("#ebebeb").Alpha(0.07)   // #ebebeb12
-	sepStrong := ui.Hex("#ebebeb").Alpha(0.14)  // #ebebeb24
-	fill1 := ui.Hex("#ebebeb").Alpha(0.05)      // #ebebeb0d
-	fill2 := ui.Hex("#ebebeb").Alpha(0.08)      // #ebebeb14
-	fill3 := ui.Hex("#ebebeb").Alpha(0.10)      // #ebebeb1a
-	fill4 := ui.Hex("#ebebeb").Alpha(0.12)      // #ebebeb1f
-	accentBg := ui.Hex("#ebebeb").Alpha(0.16)   // #ebebeb29
-	accentRing := ui.Hex("#ebebeb").Alpha(0.40) // #ebebeb66
-	text := ui.Hex("#ebebeb")
+	// ForgeADE v2 Obsidian Slate dark palette (WCAG AA+ tonal layering).
+	hairline := ui.Hex("#FFFFFF").Alpha(0.09)  // --border-default
+	borderSub := ui.Hex("#FFFFFF").Alpha(0.06) // --border-subtle
+	sepStrong := ui.Hex("#FFFFFF").Alpha(0.16) // --border-strong
+	fill1 := ui.Hex("#FFFFFF").Alpha(0.04)
+	fill2 := ui.Hex("#FFFFFF").Alpha(0.045) // --bg-hover
+	fill3 := ui.Hex("#FFFFFF").Alpha(0.08)  // --bg-active
+	fill4 := ui.Hex("#FFFFFF").Alpha(0.12)
+	accentBg := ui.Hex("#38BDF8").Alpha(0.12)   // --sem-running-bg
+	accentRing := ui.Hex("#38BDF8").Alpha(0.45) // --focus-pane-ring
+	text := ui.Hex("#E6ECF5")                   // --text-primary
 	return ThemeColors{
-		Canvas: ui.Hex("#121212"), Chrome: ui.Hex("#121212"),
-		Toolbar: ui.Hex("#121212"), ToolbarForeground: text,
+		Canvas: ui.Hex("#10131A"), Chrome: ui.Hex("#080A0E"),
+		Toolbar: ui.Hex("#131720"), ToolbarForeground: text,
 		ToolbarBorder: hairline, ToolbarControl: fill1,
-		ToolbarControlForeground: ui.Hex("#d4d4d4"), ToolbarControlHover: fill2,
-		Surface: ui.Hex("#141414"), SurfaceRaised: ui.Hex("#1f1f1f"), SurfaceOverlay: ui.Hex("#232323"),
-		Text: text, TextMuted: ui.Hex("#adadad"),
+		ToolbarControlForeground: ui.Hex("#9BA7B8"), ToolbarControlHover: fill2,
+		Surface: ui.Hex("#10131A"), SurfaceRaised: ui.Hex("#171C26"), SurfaceOverlay: ui.Hex("#171C26"),
+		Text: text, TextMuted: ui.Hex("#9BA7B8"),
 		Border: hairline, Input: sepStrong,
-		Focus: accentRing, Accent: text, AccentForeground: ui.Hex("#171717"),
-		Secondary: fill2, SecondaryForeground: ui.Hex("#ebebeb"),
-		Muted: fill1, MutedForeground: ui.Hex("#adadad"),
-		Placeholder: ui.Hex("#6c6c6c"), SecondaryLabel: ui.Hex("#9b9b9b"), IconMuted: ui.Hex("#9b9b9b"),
-		Error: ui.Hex("#e5484d"), ErrorForeground: ui.Hex("#ff9592"), ErrorSurface: ui.Hex("#e5484d").Alpha(0.11),
-		Warning: ui.Hex("#ffb224"), WarningForeground: ui.Hex("#ffca16"), WarningSurface: ui.Hex("#ffb224").Alpha(0.18),
-		Update: ui.Hex("#7c85e3"), UpdateForeground: ui.Hex("#ffffff"), UpdateSurface: ui.Hex("#7c85e3").Alpha(0.16),
+		Focus: accentRing, Accent: text, AccentForeground: ui.Hex("#0B0E14"),
+		Secondary: fill2, SecondaryForeground: text,
+		Muted: ui.Hex("#131720"), MutedForeground: ui.Hex("#9BA7B8"),
+		Placeholder: ui.Hex("#647084"), SecondaryLabel: ui.Hex("#9BA7B8"), IconMuted: ui.Hex("#647084"),
+		Error: ui.Hex("#F43F5E"), ErrorForeground: ui.Hex("#FB7185"), ErrorSurface: ui.Hex("#F43F5E").Alpha(0.13),
+		Warning: ui.Hex("#F59E0B"), WarningForeground: ui.Hex("#FBBF24"), WarningSurface: ui.Hex("#F59E0B").Alpha(0.13),
+		Update: ui.Hex("#38BDF8"), UpdateForeground: ui.Hex("#0B0E14"), UpdateSurface: ui.Hex("#38BDF8").Alpha(0.12),
 		AccentSurface: accentBg, AccentSurfaceForeground: text,
-		MessageSurface: ui.Hex("#2c2c30"), MessageForeground: text,
-		MessageAction: text, MessageActionForeground: ui.Hex("#171717"), MessageActionHover: ui.Hex("#d4d4d4"),
-		CodeBackground: ui.Hex("#262626"), CodeForeground: ui.Hex("#ebebeb"),
+		MessageSurface: ui.Hex("#171C26"), MessageForeground: text,
+		MessageAction: text, MessageActionForeground: ui.Hex("#0B0E14"), MessageActionHover: ui.Hex("#CBD5E1"),
+		CodeBackground: ui.Hex("#0C0F14"), CodeForeground: text,
 		SearchMatchBackground: ok(0.55, 0.1, 85), SearchMatchForeground: ok(0.970151, 0, 0),
 		SearchMatchActiveBackground: ok(0.774202, 0.151946, 74.331), SearchMatchActiveForeground: ok(0.216164, 0.028283, 77.423),
-		// Deeper quiet sidebar frame (#0e0e0e)
-		Sidebar: ui.Hex("#0e0e0e"), SidebarForeground: text,
-		SidebarMutedForeground: ui.Hex("#9b9b9b"), SidebarControlSurface: fill1,
+		Sidebar: ui.Hex("#0C0F14"), SidebarForeground: text,
+		SidebarMutedForeground: ui.Hex("#9BA7B8"), SidebarControlSurface: fill1,
 		SidebarRowHover: fill2, SidebarRowActive: fill3,
 		SidebarRowSelected: fill4, SidebarBorder: hairline,
-		TerminalBackground: ui.Hex("#121212"), TerminalForeground: text,
-		TerminalCursor: ui.Hex("#ebebeb").Alpha(0.40), TerminalSelection: ui.Hex("#ebebeb").Alpha(0.20),
-		TerminalScrollbar: ui.Hex("#ebebeb").Alpha(0.12), TerminalScrollbarHover: ui.Hex("#ebebeb").Alpha(0.24),
-		Success: ui.Hex("#30a46c"), SuccessForeground: ui.Hex("#3dd68c"),
-		DiffAdditionForeground: ui.Hex("#3dd68c"), DiffDeletionForeground: ui.Hex("#ff9592"),
+		TerminalBackground: ui.Hex("#10131A"), TerminalForeground: text,
+		TerminalCursor: ui.Hex("#38BDF8").Alpha(0.75), TerminalSelection: ui.Hex("#38BDF8").Alpha(0.22),
+		TerminalScrollbar: ui.Hex("#FFFFFF").Alpha(0.12), TerminalScrollbarHover: ui.Hex("#FFFFFF").Alpha(0.24),
+		Success: ui.Hex("#22C55E"), SuccessForeground: ui.Hex("#4ADE80"),
+		DiffAdditionForeground: ui.Hex("#4ADE80"), DiffDeletionForeground: ui.Hex("#FB7185"),
+		Gutter: ui.Hex("#080A0E"), Rail: ui.Hex("#0C0F14"),
+		Pane: ui.Hex("#10131A"), PaneSubtle: ui.Hex("#131720"),
+		Elevated: ui.Hex("#171C26"), Hover: fill2, Active: fill3,
+		Scrim:        ui.Hex("#04060A").Alpha(0.62),
+		BorderSubtle: borderSub, BorderStrong: sepStrong,
+		FocusPaneRing: accentRing, FocusInputRing: ui.Hex("#38BDF8").Alpha(0.30),
+		TextInverse: ui.Hex("#0B0E14"),
+		Running:     ui.Hex("#38BDF8"), RunningBg: accentBg,
+		Ok: ui.Hex("#22C55E"), OkBg: ui.Hex("#22C55E").Alpha(0.13),
+		Warn: ui.Hex("#F59E0B"), WarnBg: ui.Hex("#F59E0B").Alpha(0.13),
+		Danger: ui.Hex("#F43F5E"), DangerBg: ui.Hex("#F43F5E").Alpha(0.13),
+		DiffAddBg: ui.Hex("#22C55E").Alpha(0.11), DiffAddGutter: ui.Hex("#22C55E").Alpha(0.25),
+		DiffDelBg: ui.Hex("#F43F5E").Alpha(0.11), DiffDelGutter: ui.Hex("#F43F5E").Alpha(0.25),
 	}
 }
 
@@ -568,6 +622,90 @@ func addSemanticExtras(tc *ThemeColors, dark bool) {
 	}
 	for i, hx := range graphHexes {
 		tc.GraphColors[i] = ui.Hex(hx)
+	}
+	// Populate ForgeADE v2 tonal/semantic defaults for palettes that don't set them explicitly.
+	if tc.Gutter.A == 0 {
+		if dark {
+			tc.Gutter = tc.Sidebar
+		} else {
+			tc.Gutter = tc.Border
+		}
+	}
+	if tc.Rail.A == 0 {
+		tc.Rail = tc.Sidebar
+	}
+	if tc.Pane.A == 0 {
+		tc.Pane = tc.Canvas
+	}
+	if tc.PaneSubtle.A == 0 {
+		tc.PaneSubtle = tc.Surface
+	}
+	if tc.Elevated.A == 0 {
+		tc.Elevated = tc.SurfaceRaised
+	}
+	if tc.Hover.A == 0 {
+		tc.Hover = tc.SidebarRowHover
+	}
+	if tc.Active.A == 0 {
+		tc.Active = tc.SidebarRowActive
+	}
+	if tc.Scrim.A == 0 {
+		if dark {
+			tc.Scrim = ui.Hex("#04060A").Alpha(0.62)
+		} else {
+			tc.Scrim = ui.Hex("#0F172A").Alpha(0.42)
+		}
+	}
+	if tc.BorderSubtle.A == 0 {
+		tc.BorderSubtle = tc.Border
+	}
+	if tc.BorderStrong.A == 0 {
+		tc.BorderStrong = tc.Input
+	}
+	if tc.FocusPaneRing.A == 0 {
+		tc.FocusPaneRing = tc.Focus
+	}
+	if tc.FocusInputRing.A == 0 {
+		tc.FocusInputRing = tc.Focus.Alpha(0.30)
+	}
+	if tc.TextInverse.A == 0 {
+		tc.TextInverse = tc.Canvas
+	}
+	if tc.Running.A == 0 {
+		tc.Running = tc.Info
+	}
+	if tc.RunningBg.A == 0 {
+		tc.RunningBg = tc.Running.Alpha(0.12)
+	}
+	if tc.Ok.A == 0 {
+		tc.Ok = tc.Success
+	}
+	if tc.OkBg.A == 0 {
+		tc.OkBg = tc.Ok.Alpha(0.13)
+	}
+	if tc.Warn.A == 0 {
+		tc.Warn = tc.Warning
+	}
+	if tc.WarnBg.A == 0 {
+		tc.WarnBg = tc.Warn.Alpha(0.13)
+	}
+	if tc.Danger.A == 0 {
+		tc.Danger = tc.Error
+	}
+	if tc.DangerBg.A == 0 {
+		tc.DangerBg = tc.Danger.Alpha(0.13)
+	}
+	if tc.DiffAddBg.A == 0 {
+		tc.DiffAddBg = tc.Ok.Alpha(0.11)
+	}
+	if tc.DiffAddGutter.A == 0 {
+		tc.DiffAddGutter = tc.Ok.Alpha(0.25)
+	}
+	if tc.DiffDelBg.A == 0 {
+		tc.DiffDelBg = tc.Danger.Alpha(0.11)
+	}
+	if tc.DiffDelGutter.A == 0 {
+		tc.DiffDelGutter = tc.Danger.Alpha(0.25)
 	}
 }
 

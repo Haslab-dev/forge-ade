@@ -1,8 +1,10 @@
 package watcher
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -117,5 +119,82 @@ func TestUnwatchDirStopsEvents(t *testing.T) {
 	}, 3*time.Second)
 	if !hasType(evs, events.FileCreated, filepath.Join(dir, "after-rewatch.txt")) {
 		t.Fatalf("expected events after re-watch, got %+v", evs)
+	}
+}
+
+func TestForgeAttachmentsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	attDir := filepath.Join(dir, ".forge", "attachments")
+	if err := os.MkdirAll(attDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	bus := events.NewBus()
+	w, err := New(bus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Start()
+	defer w.Stop()
+	if err := w.WatchDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+
+	shot := filepath.Join(attDir, "shot.png")
+	evs := collect(t, bus, func() {
+		_ = os.WriteFile(shot, []byte("png"), 0644)
+	}, 1200*time.Millisecond)
+	if hasType(evs, events.FileCreated, shot) || hasType(evs, events.FileChanged, shot) {
+		t.Fatalf(".forge/attachments event leaked through filters: %+v", evs)
+	}
+}
+
+func TestWatchManyFilesNoFDLeak(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 30; i++ {
+		sub := filepath.Join(dir, fmt.Sprintf("pkg-%02d", i))
+		if err := os.MkdirAll(sub, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for j := 0; j < 20; j++ {
+			f := filepath.Join(sub, fmt.Sprintf("file-%02d.go", j))
+			if err := os.WriteFile(f, []byte("package pkg\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	countFDs := func() int {
+		if runtime.GOOS == "windows" {
+			return 0
+		}
+		entries, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			return -1
+		}
+		return len(entries)
+	}
+
+	before := countFDs()
+	bus := events.NewBus()
+	w, err := New(bus)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for cycle := 0; cycle < 5; cycle++ {
+		w.Start()
+		if err := w.WatchDir(dir); err != nil {
+			t.Fatalf("cycle %d WatchDir: %v", cycle, err)
+		}
+		if err := w.UnwatchDir(dir); err != nil {
+			t.Fatalf("cycle %d UnwatchDir: %v", cycle, err)
+		}
+		w.Stop()
+	}
+
+	after := countFDs()
+	if before >= 0 && after >= 0 && after-before > 20 {
+		t.Fatalf("FD leak across watch cycles: before=%d after=%d (delta=%d)", before, after, after-before)
 	}
 }
