@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -63,6 +64,30 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 		}
 		sbOuter.Children(func() {
 			ui.Column(c).Fill().Background(tc.PaneSubtle).BorderWidth(0, 1, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
+				// Top cap aligned with macOS traffic lights (red/yellow/green) so tabs never overlap window buttons.
+				bar := c.TitleBar()
+				topPadLeft := float32(36)
+				if bar.Left > 0 {
+					topPadLeft = max(bar.Left-NavRailWidth+16, 36)
+				} else if runtime.GOOS == "darwin" {
+					topPadLeft = 36
+				}
+				ui.Row(c.Key("v2-ed-sb-topcap")).Height(WorkspaceTopBarHeight).Padding(0, 10, 0, topPadLeft).Gap(6).
+					AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).DragWindow().Children(func() {
+					ui.Text(c, "ForgeADE").FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+					colBtn := ui.Box(c.Key("v2-ed-sb-collapse")).Size(24, 24).Radius(6).
+						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Toggle Sidebar (⌘B)")
+					if colBtn.Hovered() {
+						colBtn.Background(tc.Hover)
+					}
+					colBtn.Children(func() {
+						ui.Icon(c, icons.TablerPanelLeft).Width(13).Height(13).TextColor(tc.TextMuted)
+					})
+					if colBtn.Clicked() {
+						a.ShowLeftSidebar = false
+					}
+				})
+
 				// Unified 4-tab sidebar header: Files | Git (N) | Symbols | Search
 				ui.Row(c.Key("v2-ed-sb-tabs")).Height(32).Padding(0, 8).Gap(10).AlignItems(ui.Center).
 					BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
@@ -165,7 +190,16 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 
 	// Clean VSCode-style flush tab bar (bottom hairline, vertical dividers, active tab blends into canvas).
-	ui.Row(c).Height(EditorTabBarHeight).Padding(0, 6).AlignItems(ui.Center).
+	leftPad := float32(6)
+	if !a.ShowLeftSidebar || a.IsGitClientOpen {
+		bar := c.TitleBar()
+		if bar.Left > 0 {
+			leftPad = max(bar.Left-NavRailWidth+16, 36)
+		} else if runtime.GOOS == "darwin" {
+			leftPad = 36
+		}
+	}
+	ui.Row(c).Height(EditorTabBarHeight).Padding(0, 6, 0, leftPad).AlignItems(ui.Center).
 		Background(tc.Sidebar).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 		ui.Box(c).Grow(1).Clip().Children(func() {
 			ui.ScrollHorizontal(c).FillWidth().Scrollbars(false).Children(func() {

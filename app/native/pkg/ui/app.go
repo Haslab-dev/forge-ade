@@ -4861,7 +4861,7 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 				if a.ShowLeftSidebar {
 					avail -= a.LeftSidebarWidth
 				}
-				if a.ShowRightDrawer {
+				if a.ShowRightDrawer && a.SideToolsPinned {
 					avail -= a.RightDrawerWidth
 				}
 				if avail > 0 {
@@ -4897,7 +4897,7 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 				if a.ShowLeftSidebar {
 					avail -= a.LeftSidebarWidth
 				}
-				if a.ShowRightDrawer {
+				if a.ShowRightDrawer && a.SideToolsPinned {
 					avail -= a.RightDrawerWidth
 				}
 			}

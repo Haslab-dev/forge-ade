@@ -293,10 +293,10 @@ func (a *AppUI) renderMultiSplitWorkspace(c *ui.Context, tc theme.ThemeColors, r
 	// Calculate approximate pane width for adaptive compact composer toolbars.
 	winW, _ := c.Size()
 	availW := winW - NavRailWidth
-	if a.ShowLeftSidebar {
+	if a.ShowLeftSidebar && a.Mode != ModeAgent {
 		availW -= a.LeftSidebarWidth
 	}
-	if a.ShowRightDrawer {
+	if a.ShowRightDrawer && a.SideToolsPinned {
 		availW -= a.RightDrawerWidth
 	}
 	if availW <= 0 {

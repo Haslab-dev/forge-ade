@@ -344,7 +344,93 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 			// Thin divider before Zone D
 			ui.Box(c).Width(24).Height(1).Background(tc.BorderSubtle).Margin(2, 0)
 
-			// Zone D: Pinned Utility Footer (Quota Donut Ring, SSH Health, Settings)
+			// Zone D: Pinned Utility Footer (Music Player, Quota Donut Ring, SSH Health, Settings)
+			if a.Engine != nil && a.Engine.MusicMgr != nil {
+				mgr := a.Engine.MusicMgr
+				snap := mgr.Snapshot()
+				isPlaying := snap.Playing && !snap.Paused
+				trackTitle := "Music Player"
+				if snap.CurrentIdx >= 0 && snap.CurrentIdx < len(snap.Tracks) {
+					trackTitle = snap.Tracks[snap.CurrentIdx].Title
+				}
+				ppTip := "Play Music"
+				ppIcon := icons.TablerPlayerPlay
+				ppColor := tc.TextMuted
+				if isPlaying {
+					ppTip = "Pause: " + trackTitle
+					ppIcon = icons.TablerPlayerPause
+					ppColor = tc.Accent
+				} else if len(snap.Tracks) > 0 {
+					ppTip = "Play: " + trackTitle
+				}
+
+				ui.Column(c.Key("v2-rail-music-box")).Width(36).Padding(2, 0).Gap(2).Radius(theme.RadiusCardV2).
+					AlignItems(ui.Center).Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+					ppBtn := ui.Box(c.Key("v2-rail-music-pp")).Size(30, 22).Radius(6).
+						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(ppTip)
+					if ppBtn.Hovered() {
+						ppBtn.Background(tc.Hover)
+					}
+					ppBtn.Children(func() {
+						ui.Icon(c, ppIcon).Width(12).Height(12).TextColor(ppColor)
+					})
+					if ppBtn.Clicked() {
+						if len(snap.Tracks) == 0 {
+							a.ShowMusicModal = true
+						} else {
+							_ = mgr.TogglePlayPause()
+						}
+					}
+
+					openTip := "Open Music Player"
+					if trackTitle != "Music Player" {
+						openTip = trackTitle + " — Open Player"
+					}
+					musBtn := ui.Box(c.Key("v2-rail-music-open")).Size(30, 22).Radius(6).
+						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(openTip)
+					if a.ShowMusicModal {
+						musBtn.Background(tc.Active)
+					} else if musBtn.Hovered() {
+						musBtn.Background(tc.Hover)
+					}
+					musBtn.Children(func() {
+						icCol := tc.TextMuted
+						if isPlaying || a.ShowMusicModal {
+							icCol = tc.Accent
+						}
+						ui.Icon(c, icons.TablerMusic).Width(12).Height(12).TextColor(icCol)
+						if isPlaying {
+							ui.Box(c).Absolute().Top(2).Right(4).Size(5, 5).Radius(3).Background(tc.Ok)
+						}
+					})
+					if musBtn.Clicked() {
+						a.ShowMusicModal = !a.ShowMusicModal
+					}
+					musBtn.ContextMenu(func(m *ui.Menu) {
+						lbl := "Play"
+						if isPlaying {
+							lbl = "Pause"
+						}
+						if m.Item(lbl).Chosen() {
+							if len(snap.Tracks) == 0 {
+								a.ShowMusicModal = true
+							} else {
+								_ = mgr.TogglePlayPause()
+							}
+						}
+						if len(snap.Tracks) > 1 {
+							if m.Item("Next Track").Chosen() {
+								_ = mgr.Next()
+							}
+						}
+						m.Separator()
+						if m.Item("Open Music Player").Chosen() {
+							a.ShowMusicModal = true
+						}
+					})
+				})
+			}
+
 			a.renderQuotaRingButton(c, tc)
 
 			connected, host := a.activeSSHHostStatus()

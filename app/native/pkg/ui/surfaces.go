@@ -623,10 +623,10 @@ func (a *AppUI) gitCenterPaneWidth(c *ui.Context) float32 {
 	if w <= 0 {
 		return 960
 	}
-	if a.ShowLeftSidebar {
+	if a.ShowLeftSidebar && a.Mode != ModeAgent {
 		w -= a.LeftSidebarWidth
 	}
-	if a.ShowRightDrawer {
+	if a.ShowRightDrawer && a.SideToolsPinned {
 		w -= a.RightDrawerWidth + 4
 	}
 	if w < 320 {

@@ -5738,10 +5738,10 @@ func (a *AppUI) chatColumnWidth(c *ui.Context) float32 {
 	if w <= 0 {
 		return 800
 	}
-	if a.ShowLeftSidebar {
+	if a.ShowLeftSidebar && a.Mode != ModeAgent {
 		w -= a.LeftSidebarWidth
 	}
-	if a.ShowRightDrawer {
+	if a.ShowRightDrawer && a.SideToolsPinned {
 		w -= a.RightDrawerWidth
 		w -= 4 // resize handle
 	}
