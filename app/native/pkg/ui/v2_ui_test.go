@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -109,6 +110,11 @@ func TestIsTaskSessionAndTimelineGrouping(t *testing.T) {
 		if isTaskSession(agent.BotTaskSummary{Title: trivial, Status: "completed"}, nil) {
 			t.Errorf("expected trivial chat %q to be filtered out", trivial)
 		}
+		// Regression: spawned bot tasks with ParentSessionID and NO tool calls must ALSO be rejected.
+		child := &agent.AgentSession{ParentSessionID: "home-bot", Title: trivial, Status: "completed"}
+		if isTaskSession(agent.BotTaskSummary{Title: trivial, Status: "completed"}, child) {
+			t.Errorf("expected trivial child session %q (with ParentSessionID, 0 tools) to be filtered out", trivial)
+		}
 	}
 	if !isTaskSession(agent.BotTaskSummary{Title: "Audit SSH reconnect", Status: "completed"}, nil) {
 		t.Fatal("expected real task title to be included")
@@ -118,6 +124,37 @@ func TestIsTaskSessionAndTimelineGrouping(t *testing.T) {
 	}
 	if !isTaskSession(agent.BotTaskSummary{Title: "hi", Status: "completed"}, withTools) {
 		t.Fatal("session with tool executions must always pass isTaskSession filter")
+	}
+	// Synthesized home-turn task (#turn-ID) with Steps passes even when sess is nil.
+	turnTask := agent.BotTaskSummary{
+		SessionID: "home-1#turn-4",
+		Title:     "hi",
+		Status:    "complete",
+		Steps:     []agent.BotTaskStep{{ID: "t1", Label: "bash", Status: "completed"}},
+	}
+	if !isTaskSession(turnTask, nil) {
+		t.Fatal("home-turn task with recorded Steps must pass isTaskSession filter")
+	}
+
+	// buildTaskInspectStepsForTurn extracts ONLY the targeted turn's prompt + tool steps.
+	home := &agent.AgentSession{
+		ID:            "home-1",
+		WorkspacePath: "/tmp/ws",
+		Messages: []*agent.ChatMessage{
+			{ID: 1, Role: "user", Text: "first question"},
+			{ID: 2, Role: "assistant", Text: "first reply"},
+			{ID: 3, Role: "user", Text: "check storage"},
+			{ID: 4, Role: "assistant", Text: "storage low", Tools: []*agent.ToolExecution{
+				{ID: "tool-1", ToolName: "bash", Command: "df -h", Output: "98% used", Status: "completed", DurationMs: 12},
+			}},
+		},
+	}
+	steps := buildTaskInspectStepsForTurn(home, 4)
+	if len(steps) != 2 || steps[0].Kind != "prompt" || steps[1].Kind != "tool" {
+		t.Fatalf("expected [prompt, tool] for turn 4, got %+v", steps)
+	}
+	if !strings.Contains(steps[1].Output, "$ df -h") || !strings.Contains(steps[1].Output, "98% used") {
+		t.Fatalf("expected command and output in step detail, got %q", steps[1].Output)
 	}
 
 	now := time.Now()

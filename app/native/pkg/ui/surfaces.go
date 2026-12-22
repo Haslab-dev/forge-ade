@@ -128,7 +128,7 @@ func (a *AppUI) renderBoardSurface(c *ui.Context) {
 			ui.Row(c).Width(210).Height(28).Radius(8).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 				Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
-				ui.TextInput(c, &a.BoardSearchQuery).Placeholder("Search tasks…").Grow(1)
+				ui.TextInputBase(c, &a.BoardSearchQuery).Placeholder("Search tasks…").Grow(1)
 			})
 
 			seg := ui.Row(c).Height(28).Radius(8).Background(tc.PaneSubtle).Gap(2).Padding(2).
@@ -1349,7 +1349,7 @@ func (a *AppUI) renderGitHistorySurface(c *ui.Context, tc theme.ThemeColors, gm 
 					ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
 					// Safe to bind: SearchQuery is only ever written from the
 					// render thread (this binding) — no goroutine touches it.
-					ui.TextInput(c, &gm.SearchQuery).Placeholder("Search commits by message, author, SHA...").Grow(1)
+					ui.TextInputBase(c, &gm.SearchQuery).Placeholder("Search commits by message, author, SHA...").Grow(1)
 				})
 			})
 			if len(snap.Commits) == 0 {

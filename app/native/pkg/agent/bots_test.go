@@ -109,6 +109,7 @@ func TestBotTemplatesTasksAndTurnStatus(t *testing.T) {
 		t.Fatalf("expected task linked to bot %s and parent %s, got bot=%s parent=%s", bot.ID, home.ID, taskSess.BotID, taskSess.ParentSessionID)
 	}
 	taskSess.Status = "running"
+	taskSess.UpdatedAt = now.Add(time.Second)
 	home.Status = "running"
 	home.Messages = []*ChatMessage{
 		{
@@ -228,6 +229,63 @@ func TestBuildBotTaskStepSummarizesJSONCommand(t *testing.T) {
 		t.Fatalf("expected concise Detail from JSON file_path, got %q", step.Detail)
 	}
 	if step.FullDetail != `{"file_path":"/tmp/blog-drafts/social.md","limit":50}` {
-		t.Fatalf("expected FullDetail to preserve full JSON, got %q", step.FullDetail)
+		t.Fatalf("expected FullDetail preserved, got %q", step.FullDetail)
+	}
+}
+
+func TestParseTurnTaskIDAndSendBotMessageMemory(t *testing.T) {
+	base, msgID, ok := ParseTurnTaskID("sess-42#turn-7")
+	if !ok || base != "sess-42" || msgID != 7 {
+		t.Fatalf("unexpected ParseTurnTaskID result: base=%q msgID=%d ok=%v", base, msgID, ok)
+	}
+	if b, id, ok := ParseTurnTaskID("sess-42"); ok || b != "sess-42" || id != 0 {
+		t.Fatalf("expected regular session ID to return ok=false, got base=%q id=%d ok=%v", b, id, ok)
+	}
+
+	dir := t.TempDir()
+	store := NewBotStore(dir)
+	bot := store.Create(BotProfile{
+		Name:      "Bewustein",
+		Role:      "Personal Assistant",
+		AgentID:   "agent-internal",
+		AgentType: "internal",
+	})
+	as := &AgentState{
+		workspacePath:   dir,
+		ActiveAgentID:   "agent-internal",
+		ActiveAgentType: "internal",
+	}
+
+	home1, err := as.SendBotMessage(store, bot, "hello there")
+	if err != nil {
+		t.Fatalf("first SendBotMessage failed: %v", err)
+	}
+	home2, err := as.SendBotMessage(store, bot, "what did i ask before?")
+	if err != nil {
+		t.Fatalf("second SendBotMessage failed: %v", err)
+	}
+	if home1.ID != home2.ID {
+		t.Fatalf("expected both turns to share persistent home session, got %s vs %s", home1.ID, home2.ID)
+	}
+
+	var userTexts []string
+	for _, m := range home1.Messages {
+		if m != nil && m.Role == "user" {
+			userTexts = append(userTexts, m.Text)
+		}
+	}
+	if len(userTexts) != 2 || userTexts[0] != "hello there" || userTexts[1] != "what did i ask before?" {
+		t.Fatalf("expected chained user messages in home session, got %+v", userTexts)
+	}
+
+	// Ensure SendBotMessage did NOT spawn isolated child worker sessions for normal chat.
+	childCount := 0
+	for _, s := range as.Sessions {
+		if s != nil && s.ParentSessionID == home1.ID {
+			childCount++
+		}
+	}
+	if childCount != 0 {
+		t.Fatalf("expected 0 isolated child task sessions for normal DM chat, got %d", childCount)
 	}
 }

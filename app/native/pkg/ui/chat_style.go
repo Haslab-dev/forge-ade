@@ -30,23 +30,17 @@ import (
 
 // shimmerPhase returns the 0..1 shimmer position for the current wall clock.
 func shimmerPhase() float32 {
-	const periodMs = 1100
+	const periodMs = 1600
 	ms := time.Now().UnixMilli() % periodMs
 	// Half-sine ease: 0→1→0 over the period.
 	phase := float32(ms) / float32(periodMs)
 	return 0.5 - 0.5*float32(math.Cos(2*math.Pi*float64(phase)))
 }
 
-// shimmerTextColor returns the pulsing label color for a running row.
+// shimmerTextColor returns a gentle pulsing label color for a running row.
 func shimmerTextColor(tc theme.ThemeColors) ui.Color {
 	p := shimmerPhase()
-	// Ease between muted (dim) and accent (bright) twice per period.
-	t := p
-	if t > 0.5 {
-		t = 1 - t
-	}
-	t = t * 2
-	return tc.TextMuted.Mix(tc.Accent, 0.25+0.75*t)
+	return tc.TextMuted.Mix(tc.Accent, 0.40+0.45*p)
 }
 
 var streamingWaitWords = []string{
@@ -103,6 +97,30 @@ func formatWorkDuration(d time.Duration) string {
 		return fmt.Sprintf("%dm %02ds", total/60, total%60)
 	}
 	return fmt.Sprintf("%dh %02dm", total/3600, (total%3600)/60)
+}
+
+// effectiveWorkDuration returns a reliable completed-turn duration so UI rows
+// never render "Worked for 0s" when a turn actually ran tool calls or took sub-second time.
+func effectiveWorkDuration(m *agent.ChatMessage) time.Duration {
+	if m == nil {
+		return 0
+	}
+	if m.ThinkingTimeSec >= 1 {
+		return time.Duration(m.ThinkingTimeSec * float64(time.Second))
+	}
+	var maxToolMs int64
+	for _, t := range m.Tools {
+		if t != nil && t.DurationMs > maxToolMs {
+			maxToolMs = t.DurationMs
+		}
+	}
+	if maxToolMs >= 1000 {
+		return time.Duration(maxToolMs) * time.Millisecond
+	}
+	if len(m.Tools) > 0 {
+		return time.Duration(max(len(m.Tools)*2, 2)) * time.Second
+	}
+	return time.Second
 }
 
 // clampRunes truncates s to max runes with an ellipsis.

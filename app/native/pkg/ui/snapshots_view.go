@@ -88,7 +88,7 @@ func (a *AppUI) renderSnapshotsModal(c *ui.Context) {
 			// Create snapshot bar
 			ui.Row(c).Padding(12, 18).Gap(8).AlignItems(ui.Center).
 				Background(tc.Canvas.Alpha(0.35)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
-				ui.TextInput(c.Key("snap-name-input"), &a.SnapshotDraftName).
+				ui.TextInputBase(c.Key("snap-name-input"), &a.SnapshotDraftName).
 					Placeholder("Snapshot label (optional)").Grow(1).Height(32).Padding(0, 10).
 					Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).FontSize(12.5)
 

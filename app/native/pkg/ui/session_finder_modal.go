@@ -129,7 +129,7 @@ func (a *AppUI) renderSessionFinderModal(c *ui.Context) {
 			ui.Row(c).Padding(12, 14).Gap(8).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(15).Height(15).TextColor(tc.Accent)
-				in := ui.TextInput(c, &a.SessionFinderQuery).
+				in := ui.TextInputBase(c, &a.SessionFinderQuery).
 					Placeholder("Jump to session by title, project, or model…").
 					Grow(1).AutoFocus()
 				if in.Submitted() {

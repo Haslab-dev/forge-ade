@@ -97,7 +97,7 @@ func zSearchPill(c *ui.Context, tc theme.ThemeColors, key string, query *string,
 		BorderWidth(1).BorderColor(tc.Border)
 	row.Children(func() {
 		ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
-		ui.TextInput(c, query).Placeholder(placeholder).Grow(1)
+		ui.TextInputBase(c, query).Placeholder(placeholder).Grow(1)
 	})
 	return row
 }

@@ -1177,7 +1177,7 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 					// Search Filter Input
 					ui.Row(c).Height(34).Padding(0, 8).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
 						ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
-						ui.TextInput(c, &a.SSHHostSearch).Placeholder("Search hosts...").Grow(1)
+						ui.TextInputBase(c, &a.SSHHostSearch).Placeholder("Search hosts...").Grow(1)
 						if a.SSHHostSearch != "" {
 							clrBtn := ui.Row(c.Key("clear-host-search")).Size(16, 16).Radius(8).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 							clrBtn.Children(func() {

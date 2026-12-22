@@ -243,13 +243,15 @@ type ChatMessage struct {
 	// emitting a harness protocol-state JSON blob (active_skills /
 	// active_system_prompts / plugin catalogs) that some ACP CLIs print to
 	// stdout — forge-ade parses these in-band; native must not show them.
-	SkipHarnessDumps bool         `json:"-"`
-	TotalSteps       int          // steps reported by agent:turn_end
-	Feedback         string       // "up" or "down" (user message feedback)
-	Model            string       `json:"model,omitempty"` // target agent/model label (e.g. for handoff)
-	Title            string       `json:"title,omitempty"` // switch header / card title (e.g. "old -> new")
-	TurnStartedAt    time.Time    `json:"-"`               // live elapsed while streaming
-	cachedSnapshot   *ChatMessage `json:"-"`
+	SkipHarnessDumps  bool         `json:"-"`
+	TotalSteps        int          // steps reported by agent:turn_end
+	Feedback          string       // "up" or "down" (user message feedback)
+	Model             string       `json:"model,omitempty"` // target agent/model label (e.g. for handoff)
+	Title             string       `json:"title,omitempty"` // switch header / card title (e.g. "old -> new")
+	SubagentSessionID string       `json:"subagentSessionId,omitempty"`
+	SubagentTitle     string       `json:"subagentTitle,omitempty"`
+	TurnStartedAt     time.Time    `json:"-"` // live elapsed while streaming
+	cachedSnapshot    *ChatMessage `json:"-"`
 }
 
 // appendTextBlockDeltaLocked appends a streamed delta to the timeline's
@@ -533,14 +535,26 @@ func (as *AgentState) SwitchSessionAgent(sessionID, targetAgentID, targetAgentNa
 
 	agentChanged = prevID != targetAgentID || prevType != targetAgentType
 	if !agentChanged {
+		modelChanged := targetModel != "" && targetModel != sess.Model
 		if targetModel != "" {
 			sess.Model = targetModel
 			if sess.ID == as.ActiveSessionID {
 				as.ActiveModel = targetModel
 			}
 		}
+		isACP := isACPAgentID(sess.AgentID, sess.AgentType)
 		updated = sess
 		as.mu.Unlock()
+		// Close live ACP process on model switch so the next turn launches with
+		// the newly chosen model instead of snapping back via syncACPSessionState.
+		if modelChanged && isACP {
+			if as.ACPMgr != nil {
+				_ = as.ACPMgr.CloseSession(sessionID)
+			}
+			if as.engine != nil && as.engine.ACPMgr != nil {
+				_ = as.engine.ACPMgr.CloseSession(sessionID)
+			}
+		}
 		goSave("SaveSessionToDisk", func() { as.SaveSessionToDisk(updated) })
 		return false
 	}
@@ -1306,7 +1320,14 @@ func lateAfterTurnEndLocked(s *AgentSession) bool {
 
 func (as *AgentState) emitRemoteEvent(evType events.EventType, data map[string]any) {
 	if as != nil && as.OnRemoteEvent != nil {
-		as.OnRemoteEvent(evType, data)
+		payload := make(map[string]any, len(data)+1)
+		for k, v := range data {
+			payload[k] = v
+		}
+		// Mark events originated by native AgentState so ACPManager's bus
+		// subscriber ignores them and never loops deltas/turn_end back in.
+		payload["fromNativeUI"] = true
+		as.OnRemoteEvent(evType, payload)
 	}
 }
 
@@ -1487,8 +1508,10 @@ func (as *AgentState) HandleToolEvent(ev ToolEvent) {
 				}
 			}
 		}
-		if existing == nil {
-			// Fall back to a matching in-flight tool of the same name.
+		if existing == nil && ev.ToolCallID == "" {
+			// Fall back to a matching in-flight tool of the same name ONLY
+			// when the event carries no ToolCallID; otherwise parallel tool
+			// calls with distinct IDs would hijack and flicker each other.
 			for _, t := range msg.Tools {
 				if t.Status == "running" && (ev.Name == "" || t.ToolName == ev.Name) {
 					existing = t
@@ -1499,7 +1522,7 @@ func (as *AgentState) HandleToolEvent(ev ToolEvent) {
 		if existing == nil {
 			id := ev.ToolCallID
 			if id == "" {
-				id = fmt.Sprintf("tool-%d", time.Now().UnixNano()%100000)
+				id = fmt.Sprintf("tool-%d-%d", msg.ID, len(msg.Tools)+1)
 			}
 			existing = &ToolExecution{
 				ID:          id,
@@ -1511,6 +1534,7 @@ func (as *AgentState) HandleToolEvent(ev ToolEvent) {
 			appendToolBlockLocked(msg, id)
 			msg.IsThinking = false
 		}
+		msg.cachedSnapshot = nil
 		if ev.Status == "running" {
 			msg.IsThinking = false
 		}
@@ -1567,7 +1591,9 @@ func (as *AgentState) HandleTurnStart(sessionID, prompt string) {
 			continue
 		}
 		msg := as.ensureStreamingMessage(s)
-		msg.TurnStartedAt = time.Now()
+		if msg.TurnStartedAt.IsZero() {
+			msg.TurnStartedAt = time.Now()
+		}
 		msg.IsThinking = true
 		// A reused message must not carry a stale expanded trace into the new
 		// turn: the Worked group always starts open-by-streaming, not by flag.
@@ -1657,6 +1683,13 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 		if s.ID != sessionID {
 			continue
 		}
+		if lateAfterTurnEndLocked(s) && info.Status != "running" {
+			// Ignore duplicate/straggler turn_end events when the session is
+			// already idle with a finalized assistant message so we never
+			// append phantom empty bubbles.
+			as.mu.Unlock()
+			return ""
+		}
 		msg := as.ensureStreamingMessage(s)
 		finalizeAssistantMessageLocked(msg, "done")
 		// Invalidate the transcript snapshot cache: Done/ShowTools are
@@ -1680,6 +1713,17 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 			msg.ThinkingTimeSec = time.Since(msg.TurnStartedAt).Seconds()
 		} else {
 			msg.ThinkingTimeSec = time.Since(msg.Timestamp).Seconds()
+		}
+		if msg.ThinkingTimeSec < 1 && len(msg.Tools) > 0 {
+			var maxMs int64
+			for _, t := range msg.Tools {
+				if t != nil && t.DurationMs > maxMs {
+					maxMs = t.DurationMs
+				}
+			}
+			if maxMs >= 1000 {
+				msg.ThinkingTimeSec = float64(maxMs) / 1000.0
+			}
 		}
 		if info.TotalSteps > 0 {
 			msg.TotalSteps = info.TotalSteps
@@ -2803,23 +2847,25 @@ type diskSessionRaw struct {
 }
 
 type diskMessageRaw struct {
-	ID              string            `json:"id"`
-	Role            string            `json:"role"`
-	Content         json.RawMessage   `json:"content"`
-	Text            string            `json:"text"`
-	Timestamp       json.RawMessage   `json:"timestamp"`
-	TurnTexts       map[string]string `json:"turnTexts"`
-	IsThinking      bool              `json:"isThinking"`
-	Thoughts        []string          `json:"thoughts"`
-	ThinkingTimeSec float64           `json:"thinkingTimeSec"`
-	TotalSteps      int               `json:"totalSteps"`
-	Feedback        string            `json:"feedback"`
-	Model           string            `json:"model"`
-	Title           string            `json:"title"`
-	Changes         []FileChange      `json:"changes"`
-	ToolExecutions  []ToolExecution   `json:"toolExecutions"`
-	Blocks          []MessageBlock    `json:"blocks"`
-	TextBlocks      []struct {
+	ID                string            `json:"id"`
+	Role              string            `json:"role"`
+	Content           json.RawMessage   `json:"content"`
+	Text              string            `json:"text"`
+	Timestamp         json.RawMessage   `json:"timestamp"`
+	TurnTexts         map[string]string `json:"turnTexts"`
+	IsThinking        bool              `json:"isThinking"`
+	Thoughts          []string          `json:"thoughts"`
+	ThinkingTimeSec   float64           `json:"thinkingTimeSec"`
+	TotalSteps        int               `json:"totalSteps"`
+	Feedback          string            `json:"feedback"`
+	Model             string            `json:"model"`
+	Title             string            `json:"title"`
+	SubagentSessionID string            `json:"subagentSessionId,omitempty"`
+	SubagentTitle     string            `json:"subagentTitle,omitempty"`
+	Changes           []FileChange      `json:"changes"`
+	ToolExecutions    []ToolExecution   `json:"toolExecutions"`
+	Blocks            []MessageBlock    `json:"blocks"`
+	TextBlocks        []struct {
 		Text string `json:"text"`
 	} `json:"textBlocks"`
 }
@@ -2907,9 +2953,63 @@ func extractMessageText(m diskMessageRaw) string {
 // LoadSessionsFromDisk reads persistent sessions from ~/.forge/sessions/ and ~/.forge-ade/sessions/.
 // convertDiskMessages maps persisted message rows into UI chat messages.
 // Returns the messages and the next free per-session message ID.
+// collapseRepeatedEchoText collapses text corrupted by the legacy event-bus
+// echo loop (e.g. the same sentence/paragraph repeated back-to-back 3+ times,
+// with or without newlines) down to a single clean copy.
+func collapseRepeatedEchoText(s string) string {
+	if len(s) < 60 {
+		return s
+	}
+	// Pass 1: collapse consecutive duplicate non-empty lines (e.g. paragraph echoes).
+	lines := strings.Split(s, "\n")
+	if len(lines) >= 3 {
+		out := make([]string, 0, len(lines))
+		lastNonEmpty := ""
+		for _, ln := range lines {
+			trim := strings.TrimSpace(ln)
+			if trim != "" && len(trim) >= 20 && trim == lastNonEmpty {
+				continue
+			}
+			out = append(out, ln)
+			if trim != "" {
+				lastNonEmpty = trim
+			}
+		}
+		if len(out) < len(lines) {
+			s = strings.Join(out, "\n")
+		}
+	}
+	// Pass 2: collapse inline back-to-back repeats (e.g. "Halo! ...?Halo! ...?").
+	probeLen := 20
+	if len(s) > probeLen*3 {
+		probe := s[:probeLen]
+		if idx := strings.Index(s[probeLen:], probe); idx >= 0 {
+			period := probeLen + idx
+			if period >= 16 && period <= len(s)/2 && s[:period] == s[period:2*period] {
+				unit := s[:period]
+				pos := 0
+				repeats := 0
+				for pos+period <= len(s) && s[pos:pos+period] == unit {
+					pos += period
+					repeats++
+				}
+				if repeats >= 2 {
+					return unit + s[pos:]
+				}
+			}
+		}
+	}
+	return s
+}
+
 func convertDiskMessages(diskMsgs []diskMessageRaw) ([]*ChatMessage, int) {
 	var msgs []*ChatMessage
 	msgID := 1
+	// Turn-scoped deduplication removes duplicate echo-loop cards written by
+	// older binaries (same assistant text or subset of already-seen tool IDs
+	// within the same user turn) without ever dropping real distinct turns.
+	seenToolIDs := make(map[string]bool)
+	seenTextIdx := make(map[string]int)
 	for _, m := range diskMsgs {
 		role := m.Role
 		if role == "agent" {
@@ -2917,9 +3017,57 @@ func convertDiskMessages(diskMsgs []diskMessageRaw) ([]*ChatMessage, int) {
 		}
 		// Clean raw tool tags and echoed task JSON, as forge-ade does
 		// for loaded sessions.
-		txt := cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(extractMessageText(m))))
+		txt := collapseRepeatedEchoText(cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(extractMessageText(m)))))
 		if txt == "" && len(m.ToolExecutions) == 0 && len(m.Thoughts) == 0 {
 			continue
+		}
+		if role == "user" {
+			clear(seenToolIDs)
+			clear(seenTextIdx)
+		} else if role == "assistant" {
+			trimmedTxt := strings.TrimSpace(txt)
+			allToolsSeen := len(m.ToolExecutions) > 0
+			for _, t := range m.ToolExecutions {
+				if t.ID == "" || !seenToolIDs[t.ID] {
+					allToolsSeen = false
+					break
+				}
+			}
+			// Drop duplicate empty tool-only echo cards whose tool IDs were already recorded.
+			if trimmedTxt == "" && allToolsSeen {
+				continue
+			}
+			// Drop duplicate identical assistant replies in the same turn, keeping the richer tool list.
+			if trimmedTxt != "" {
+				if prevIdx, ok := seenTextIdx[trimmedTxt]; ok {
+					prev := msgs[prevIdx]
+					if len(m.ToolExecutions) > len(prev.Tools) {
+						var upgraded []*ToolExecution
+						for _, t := range m.ToolExecutions {
+							tc := t
+							upgraded = append(upgraded, &tc)
+						}
+						prev.Tools = upgraded
+						var upBlocks []*MessageBlock
+						for _, b := range m.Blocks {
+							bc := b
+							if bc.Kind == "text" {
+								bc.Text = cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(bc.Text)))
+							}
+							upBlocks = append(upBlocks, &bc)
+						}
+						if len(upBlocks) > 0 {
+							prev.Blocks = upBlocks
+						}
+						for _, t := range m.ToolExecutions {
+							if t.ID != "" {
+								seenToolIDs[t.ID] = true
+							}
+						}
+					}
+					continue
+				}
+			}
 		}
 
 		var toolsList []*ToolExecution
@@ -2933,7 +3081,7 @@ func convertDiskMessages(diskMsgs []diskMessageRaw) ([]*ChatMessage, int) {
 			for _, b := range m.Blocks {
 				bCopy := b
 				if bCopy.Kind == "text" {
-					bCopy.Text = cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(bCopy.Text)))
+					bCopy.Text = collapseRepeatedEchoText(cleanTaskJSONBlocks(cleanRawToolTags(cleanHarnessDumps(bCopy.Text))))
 				}
 				blocks = append(blocks, &bCopy)
 			}
@@ -2960,22 +3108,34 @@ func convertDiskMessages(diskMsgs []diskMessageRaw) ([]*ChatMessage, int) {
 		}
 
 		msgs = append(msgs, &ChatMessage{
-			ID:              msgID,
-			Role:            role,
-			Text:            txt,
-			Done:            true,
-			Timestamp:       parseTimeRaw(m.Timestamp),
-			Thinking:        thinkingStr,
-			IsThinking:      m.IsThinking,
-			ThinkingTimeSec: thinkTime,
-			TotalSteps:      m.TotalSteps,
-			Feedback:        m.Feedback,
-			Model:           m.Model,
-			Title:           m.Title,
-			Tools:           toolsList,
-			Blocks:          blocks,
-			Changes:         changes,
+			ID:                msgID,
+			Role:              role,
+			Text:              txt,
+			Done:              true,
+			Timestamp:         parseTimeRaw(m.Timestamp),
+			Thinking:          thinkingStr,
+			IsThinking:        m.IsThinking,
+			ThinkingTimeSec:   thinkTime,
+			TotalSteps:        m.TotalSteps,
+			Feedback:          m.Feedback,
+			Model:             m.Model,
+			Title:             m.Title,
+			SubagentSessionID: m.SubagentSessionID,
+			SubagentTitle:     m.SubagentTitle,
+			Tools:             toolsList,
+			Blocks:            blocks,
+			Changes:           changes,
 		})
+		if role == "assistant" {
+			if trimmedTxt := strings.TrimSpace(txt); trimmedTxt != "" {
+				seenTextIdx[trimmedTxt] = len(msgs) - 1
+			}
+			for _, t := range toolsList {
+				if t != nil && t.ID != "" {
+					seenToolIDs[t.ID] = true
+				}
+			}
+		}
 		msgID++
 	}
 	return msgs, msgID
@@ -3226,6 +3386,12 @@ func (as *AgentState) SaveSessionToDisk(sess *AgentSession) {
 		}
 		if cp.Title != "" {
 			msgMap["title"] = cp.Title
+		}
+		if cp.SubagentSessionID != "" {
+			msgMap["subagentSessionId"] = cp.SubagentSessionID
+		}
+		if cp.SubagentTitle != "" {
+			msgMap["subagentTitle"] = cp.SubagentTitle
 		}
 		if len(cp.Changes) > 0 {
 			msgMap["changes"] = cp.Changes

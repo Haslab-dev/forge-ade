@@ -92,7 +92,7 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 							AlignItems(ui.Center).Background(tc.SidebarRowHover).
 							BorderWidth(1).BorderColor(tc.Focus.Alpha(0.5)).Children(func() {
 							ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.SidebarMutedForeground)
-							in := ui.TextInput(c, &a.Agent.SearchQuery).Placeholder("Search sessions...").Grow(1).AutoFocus()
+							in := ui.TextInputBase(c, &a.Agent.SearchQuery).Placeholder("Search sessions...").Grow(1).AutoFocus()
 							if in.Submitted() {
 								a.SidebarSearchOpen = false
 								a.Agent.SearchQuery = ""
@@ -1393,7 +1393,7 @@ func (a *AppUI) renderSidebarFileExplorer(c *ui.Context, tc theme.ThemeColors) {
 
 	// Search files
 	ui.Row(c).Padding(8, 10, 6, 10).Children(func() {
-		ui.TextInput(c, &a.Workspace.FilterQuery).Placeholder("Search files...").Grow(1)
+		ui.TextInputBase(c, &a.Workspace.FilterQuery).Placeholder("Search files...").Grow(1)
 	})
 
 	// Project header: name + external link, collapse-all, refresh
@@ -2263,7 +2263,7 @@ func (a *AppUI) renderFileTree(c *ui.Context) {
 		ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 6, 0, 8).Gap(5).AlignItems(ui.Center).
 			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
-			ui.TextInput(c.Key("ft-filter-input"), &ws.FilterQuery).Placeholder("Filter files...").Grow(1).FontSize(11.5)
+			ui.TextInputBase(c.Key("ft-filter-input"), &ws.FilterQuery).Placeholder("Filter files...").Grow(1).FontSize(11.5)
 			regexBtn := ui.Row(c.Key("ft-inline-regex")).Height(18).Padding(0, 4).Radius(4).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Search content with Regex (⇧⌘F)")
 			if regexBtn.Hovered() {

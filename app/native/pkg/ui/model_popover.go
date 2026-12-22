@@ -48,7 +48,7 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 				ui.Row(c).Padding(10, 12, 8, 12).Gap(8).AlignItems(ui.Center).
 					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
 					ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.TextMuted)
-					in := ui.TextInput(c.Key("model-pop-search"), &a.ModelSearchQuery).
+					in := ui.TextInputBase(c.Key("model-pop-search"), &a.ModelSearchQuery).
 						Placeholder("Filter models or providers...").Grow(1).FontSize(12.5)
 					in.AutoFocus()
 					closeBtn := ui.Row(c.Key("model-pop-close")).Size(22, 22).Radius(5).

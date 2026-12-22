@@ -194,7 +194,7 @@ func (a *AppUI) renderSettingsTabAntigravityQuota(c *ui.Context, tc theme.ThemeC
 						ui.Column(c).Gap(4).Children(func() {
 							ui.Text(c, "Profile Label (Optional)").FontSize(11).FontWeight(500).TextColor(tc.Text)
 							ui.Row(c).Height(32).Radius(6).Padding(0, 8).Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-								ui.TextInput(c, &sm.NewAccountLabel).Placeholder("e.g. Work, Personal Pro").Grow(1)
+								ui.TextInputBase(c, &sm.NewAccountLabel).Placeholder("e.g. Work, Personal Pro").Grow(1)
 							})
 						})
 
@@ -273,14 +273,14 @@ func (a *AppUI) renderSettingsTabAntigravityQuota(c *ui.Context, tc theme.ThemeC
 					ui.Column(c).Gap(4).Children(func() {
 						ui.Text(c, "Credentials JSON or Token").FontSize(11).FontWeight(500).TextColor(tc.Text)
 						ui.Row(c).Height(32).Radius(6).Padding(0, 8).Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-							ui.TextInput(c, &sm.NewAccountInput).Placeholder("Paste JSON from ~/.gemini/oauth_creds.json").Grow(1)
+							ui.TextInputBase(c, &sm.NewAccountInput).Placeholder("Paste JSON from ~/.gemini/oauth_creds.json").Grow(1)
 						})
 					})
 
 					ui.Column(c).Gap(4).Children(func() {
 						ui.Text(c, "Profile Label (Optional)").FontSize(11).FontWeight(500).TextColor(tc.Text)
 						ui.Row(c).Height(32).Radius(6).Padding(0, 8).Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-							ui.TextInput(c, &sm.NewAccountLabel).Placeholder("e.g. Work, Personal Pro").Grow(1)
+							ui.TextInputBase(c, &sm.NewAccountLabel).Placeholder("e.g. Work, Personal Pro").Grow(1)
 						})
 					})
 

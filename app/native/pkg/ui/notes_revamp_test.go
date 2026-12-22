@@ -24,7 +24,8 @@ func TestNotesRevampInlinePaneSelectableAndGrouped(t *testing.T) {
 		app.renderInlineNotesPane(c, tc)
 	}, 360, 720, ui.TesterOptions{Dark: true})
 
-	for _, want := range []string{"Notes", "PINNED", "OTHERS", "Pinned Plan", "Catatan Lain"} {
+	// Redundant second "Notes" title row was removed (drawer tab pill already says "Notes").
+	for _, want := range []string{"PINNED", "OTHERS", "Pinned Plan", "Catatan Lain"} {
 		if _, ok := tw.Find(want); !ok {
 			t.Fatalf("expected %q in revamped inline Notes pane", want)
 		}

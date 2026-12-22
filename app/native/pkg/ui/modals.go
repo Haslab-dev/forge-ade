@@ -390,7 +390,7 @@ func (a *AppUI) renderPaletteModal(c *ui.Context) {
 				} else if mode == palette.PaletteLine {
 					placeholder = "Go to line :42 or :42:7"
 				}
-				in := ui.TextInput(c, &pm.Query).Placeholder(placeholder).Grow(1).AutoFocus()
+				in := ui.TextInputBase(c, &pm.Query).Placeholder(placeholder).Grow(1).AutoFocus()
 				if in.Changed() {
 					pm.SelectedIndex = 0
 				}
@@ -970,7 +970,7 @@ func (a *AppUI) renderNewFileModal(c *ui.Context) {
 			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
 			Children(func() {
 				ui.Text(c, "Create New File").FontSize(14).FontWeight(600)
-				in := ui.TextInput(c, &a.NewFileName).Placeholder("filename.go (or path/to/file.ext)...").Grow(1).AutoFocus()
+				in := ui.TextInputBase(c, &a.NewFileName).Placeholder("filename.go (or path/to/file.ext)...").Grow(1).AutoFocus()
 				create := func() {
 					name := strings.TrimSpace(a.NewFileName)
 					if name == "" {
@@ -1016,7 +1016,7 @@ func (a *AppUI) renderNewFolderModal(c *ui.Context) {
 			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
 			Children(func() {
 				ui.Text(c, "Create New Folder").FontSize(14).FontWeight(600)
-				in := ui.TextInput(c, &a.NewFolderName).Placeholder("folder_name (or path/to/folder)...").Grow(1).AutoFocus()
+				in := ui.TextInputBase(c, &a.NewFolderName).Placeholder("folder_name (or path/to/folder)...").Grow(1).AutoFocus()
 				createFolder := func() {
 					name := strings.TrimSpace(a.NewFolderName)
 					if name == "" {
@@ -1197,7 +1197,7 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 				ui.Column(c).Background(tc.Surface.Alpha(0.25)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
 					ui.Row(c).Height(36).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, icons.TablerSearch).Width(14).Height(14).TextColor(tc.IconMuted)
-						in := ui.TextInput(c, &a.NewTaskSearchQuery).Placeholder("Filter agents by name, command, or protocol...").Grow(1).AutoFocus()
+						in := ui.TextInputBase(c, &a.NewTaskSearchQuery).Placeholder("Filter agents by name, command, or protocol...").Grow(1).AutoFocus()
 						if in.Submitted() {
 							wsPath := a.NewTaskWorkspacePath
 							if wsPath == "" {
@@ -1646,7 +1646,7 @@ func (a *AppUI) renderRenameModal(c *ui.Context) {
 			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
 			Children(func() {
 				ui.Text(c, "Rename Task").FontSize(14).FontWeight(600)
-				in := ui.TextInput(c, &a.RenameSessionTitle).Grow(1).AutoFocus()
+				in := ui.TextInputBase(c, &a.RenameSessionTitle).Grow(1).AutoFocus()
 				save := func() {
 					title := strings.TrimSpace(a.RenameSessionTitle)
 					if title == "" {
@@ -1702,7 +1702,7 @@ func (a *AppUI) renderBranchModal(c *ui.Context) {
 					}
 				})
 
-				in := ui.TextInput(c, &a.BranchSearchQuery).Placeholder("Search or create branch...").Grow(1).AutoFocus()
+				in := ui.TextInputBase(c, &a.BranchSearchQuery).Placeholder("Search or create branch...").Grow(1).AutoFocus()
 				query := strings.TrimSpace(a.BranchSearchQuery)
 				var snap git.GitSnapshot
 				if a.Git != nil {

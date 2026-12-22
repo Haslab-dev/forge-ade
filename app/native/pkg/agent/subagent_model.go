@@ -352,6 +352,44 @@ func (as *AgentState) notifyParentWorkerSettled(workerSessionID string) {
 		syncBoardTaskForWorker(workerWs, workerSessionID, workerName, workerBranch, "in_review", len(changedFiles))
 	}
 
+	// Meta Muse pattern: when a subagent belongs to a Bot's Home Chat, post ONE
+	// clean assistant summary message linked to the subagent session instead of
+	// injecting "## Background Worker Update" and triggering a noisy relay turn.
+	if parentSess.BotID != "" && parentSess.ParentSessionID == "" {
+		cleanSummary := strings.TrimSpace(summary)
+		if cleanSummary == "" {
+			if status == "failed" || status == "error" {
+				cleanSummary = fmt.Sprintf("Subagent **%s** stopped with status `%s`.", workerName, status)
+			} else {
+				cleanSummary = fmt.Sprintf("Subagent **%s** finished.", workerName)
+			}
+		}
+		if len(changedFiles) > 0 {
+			cleanSummary += fmt.Sprintf("\n\nChanged files: `%s`", strings.Join(changedFiles, "`, `"))
+		}
+		as.mu.Lock()
+		now := time.Now()
+		parentSess.Messages = append(parentSess.Messages, &ChatMessage{
+			ID:                nextMessageIDLocked(parentSess),
+			Role:              "assistant",
+			Text:              cleanSummary,
+			Done:              true,
+			Timestamp:         now,
+			SubagentSessionID: workerSessionID,
+			SubagentTitle:     workerName,
+		})
+		parentSess.UpdatedAt = now
+		if parentSess.ID == as.ActiveSessionID {
+			as.Messages = parentSess.Messages
+		}
+		as.mu.Unlock()
+		as.SaveSessionToDisk(parentSess)
+		if as.Invalidate != nil {
+			as.Invalidate()
+		}
+		return
+	}
+
 	// If parent is currently busy ("running"), leave the notice in WakeMailbox;
 	// HandleTurnDone will drain it when the parent's turn finishes.
 	if parentStatus == "running" {

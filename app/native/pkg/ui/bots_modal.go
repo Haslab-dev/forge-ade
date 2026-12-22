@@ -16,6 +16,11 @@ func (a *AppUI) OpenNewBotModal() {
 	a.NewBotRole = ""
 	a.NewBotPrompt = ""
 	a.NewBotLimitations = ""
+	a.NewBotAgentID = ""
+	a.NewBotAgentType = ""
+	a.NewBotProvider = ""
+	a.NewBotModel = ""
+	a.NewBotEffort = ""
 	a.NewBotAvatar = defaultBotAvatarPreset
 	a.ShowNewBotModal = true
 }
@@ -172,7 +177,46 @@ func (a *AppUI) renderNewBotModal(c *ui.Context) {
 					ui.Text(c, "Limitations & Guardrails (optional)").FontSize(11.5).FontWeight(600).TextColor(tc.TextMuted)
 					ui.TextAreaBase(c, &a.NewBotLimitations).Lines(2, 3).Placeholder("e.g. Do not push/merge, read-only investigation, stay within app/native/...").FillWidth()
 				})
-				ui.Text(c, "Harness & model are inherited automatically from the active parent chat.").FontSize(10.5).TextColor(tc.TextMuted)
+				ui.Row(c).Gap(8).Children(func() {
+					ui.Column(c).Grow(1).Gap(4).Children(func() {
+						ui.Text(c, "Provider (optional)").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+						ui.Row(c).Height(30).Padding(0, 9).Radius(7).AlignItems(ui.Center).
+							Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+							ui.TextInputBase(c.Key("nb-prov"), &a.NewBotProvider).Placeholder("Inherit").FillWidth().FontSize(12)
+						})
+					})
+					ui.Column(c).Grow(1).Gap(4).Children(func() {
+						ui.Text(c, "Model (optional)").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+						ui.Row(c).Height(30).Padding(0, 9).Radius(7).AlignItems(ui.Center).
+							Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+							ui.TextInputBase(c.Key("nb-model"), &a.NewBotModel).Placeholder("Inherit").FillWidth().FontSize(12)
+						})
+					})
+				})
+				ui.Column(c).Gap(4).Children(func() {
+					ui.Text(c, "Reasoning Effort").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+					ui.Row(c).Gap(5).Wrap().Children(func() {
+						for _, eo := range []struct {
+							val, label string
+						}{{"", "Inherit"}, {"low", "Low"}, {"medium", "Med"}, {"high", "High"}, {"xhigh", "XHigh"}} {
+							opt := eo
+							act := strings.EqualFold(a.NewBotEffort, opt.val)
+							p := ui.Row(c.Key("nb-eff-"+opt.label)).Height(24).Padding(0, 8).Radius(6).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
+							if act {
+								p.Background(tc.Accent.Alpha(0.16)).BorderColor(tc.Accent.Alpha(0.55))
+							} else {
+								p.Background(tc.SurfaceRaised).BorderColor(tc.Border)
+							}
+							p.Children(func() {
+								ui.Text(c, opt.label).FontSize(10.5).FontWeight(500).TextColor(tc.Text)
+							})
+							if p.Clicked() {
+								a.NewBotEffort = opt.val
+							}
+						}
+					})
+				})
 			})
 
 			ui.Row(c).Padding(12, 18).Gap(8).Justify(ui.End).AlignItems(ui.Center).
@@ -198,13 +242,18 @@ func (a *AppUI) renderNewBotModal(c *ui.Context) {
 						ws = a.Workspace.RootDir
 					}
 					bot := a.Bots.Create(agent.BotProfile{
-						Name:           strings.TrimSpace(a.NewBotName),
-						Role:           strings.TrimSpace(a.NewBotRole),
-						SystemPrompt:   strings.TrimSpace(a.NewBotPrompt),
-						Limitations:    strings.TrimSpace(a.NewBotLimitations),
-						Avatar:         a.NewBotAvatar,
-						WorkspacePath:  ws,
-						IsOrchestrator: a.NewBotIsOrchestrator,
+						Name:            strings.TrimSpace(a.NewBotName),
+						Role:            strings.TrimSpace(a.NewBotRole),
+						SystemPrompt:    strings.TrimSpace(a.NewBotPrompt),
+						Limitations:     strings.TrimSpace(a.NewBotLimitations),
+						AgentID:         strings.TrimSpace(a.NewBotAgentID),
+						AgentType:       strings.TrimSpace(a.NewBotAgentType),
+						Provider:        strings.TrimSpace(a.NewBotProvider),
+						Model:           strings.TrimSpace(a.NewBotModel),
+						ReasoningEffort: strings.TrimSpace(a.NewBotEffort),
+						Avatar:          a.NewBotAvatar,
+						WorkspacePath:   ws,
+						IsOrchestrator:  a.NewBotIsOrchestrator,
 					})
 					a.ShowNewBotModal = false
 					if bot != nil && a.Agent != nil {

@@ -666,7 +666,7 @@ func (a *AppUI) renderBrowserAutomationView(c *ui.Context, tc theme.ThemeColors,
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Grow(1)
 		urlBox.Children(func() {
 			ui.Icon(c, icons.TablerLock).Width(11).Height(11).TextColor(tc.IconMuted)
-			urlIn := ui.TextInput(c, &a.BrowserURLInput).Placeholder("localhost:3000 or https://...").Grow(1)
+			urlIn := ui.TextInputBase(c, &a.BrowserURLInput).Placeholder("localhost:3000 or https://...").Grow(1)
 			if urlIn.Submitted() {
 				a.navigateWebView(wv, a.BrowserURLInput)
 			}
@@ -1806,13 +1806,11 @@ func (a *AppUI) renderSubagentPane(c *ui.Context) {
 	}
 	_ = trivialSubs
 
-	ui.Row(c).Height(38).Padding(0, 12).Gap(6).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-		ui.Text(c, "Session").FontSize(11.5).TextColor(tc.TextMuted)
-		ui.Text(c, "/").FontSize(11.5).TextColor(tc.TextMuted.Alpha(0.6))
+	ui.Row(c).Height(36).Padding(0, 12).Gap(6).AlignItems(ui.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 		ui.Text(c, "Delegated").FontSize(12).FontWeight(600).TextColor(tc.Text)
-		if len(subs) > 0 {
-			Badge(c, tc, fmt.Sprintf("%d", len(subs)), tc.TextMuted)
+		if len(activeSubs)+len(endedSubs) > 0 {
+			Badge(c, tc, fmt.Sprintf("%d", len(activeSubs)+len(endedSubs)), tc.TextMuted)
 		}
 		ui.Box(c).Grow(1)
 		if IconButton(c, tc, icons.TablerRefresh, 12).Tooltip("Refresh delegated sessions").Clicked() && a.Window != nil {
@@ -2193,7 +2191,7 @@ func (a *AppUI) renderSubagentChatView(c *ui.Context, subs []subagentSnapshot, a
 		if !sub.isToolTrace {
 			ui.Row(c).Height(40).Padding(6, 8).Gap(6).AlignItems(ui.Center).
 				BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Background(tc.Surface).Children(func() {
-				input := ui.TextInput(c, &a.SubagentChatInput).Placeholder("Steer or message subagent...").Grow(1)
+				input := ui.TextInputBase(c, &a.SubagentChatInput).Placeholder("Steer or message subagent...").Grow(1)
 				sendAction := func() {
 					text := strings.TrimSpace(a.SubagentChatInput)
 					if text == "" {

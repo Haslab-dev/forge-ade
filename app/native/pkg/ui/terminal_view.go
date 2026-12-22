@@ -581,7 +581,7 @@ func (a *AppUI) renderTerminalHistoryModal(c *ui.Context) {
 			ui.Row(c).Height(32).Radius(8).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted)
-				ui.TextInput(c, &a.TerminalHistoryQuery).Placeholder("Search commands...").Grow(1).AutoFocus()
+				ui.TextInputBase(c, &a.TerminalHistoryQuery).Placeholder("Search commands...").Grow(1).AutoFocus()
 			})
 			cmds := readShellCommandHistory(200)
 			q := strings.ToLower(strings.TrimSpace(a.TerminalHistoryQuery))

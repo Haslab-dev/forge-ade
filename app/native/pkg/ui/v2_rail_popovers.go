@@ -338,8 +338,44 @@ func filterSessionsFuzzy(sessions []*agent.AgentSession, query string) []*agent.
 	return out
 }
 
-// renderSessionHistoryFlyout renders the 264px floating SessionHistoryFlyout (⌘H)
-// anchored to the right edge of the 56px Adaptive Rail.
+// renderSessionAgentIcon draws the internal ForgeADE icon or ACP provider icon for sess.
+func renderSessionAgentIcon(c *ui.Context, sess *agent.AgentSession, size float32) {
+	if sess == nil {
+		return
+	}
+	if sess.AgentType == "internal" || strings.Contains(strings.ToLower(sess.AgentID), "internal") {
+		ui.Icon(c, icons.ProviderForgeADE).Width(size).Height(size).Shrink(0)
+		return
+	}
+	lookup := strings.TrimSpace(sess.AgentID + " " + sess.Model)
+	if lookup != "" {
+		icons.RenderProviderIcon(c, lookup, size)
+	}
+}
+
+// sessionAgentBadgeLabel returns a short human-readable tag ("Internal", "ACP", or model hint).
+func sessionAgentBadgeLabel(sess *agent.AgentSession) string {
+	if sess == nil {
+		return ""
+	}
+	if sess.AgentType == "internal" || strings.Contains(strings.ToLower(sess.AgentID), "internal") {
+		return "Internal"
+	}
+	if sess.AgentType == "acp" {
+		return "ACP"
+	}
+	if m := shortModelLabel(sess.Model); m != "" {
+		return m
+	}
+	if sess.AgentID != "" {
+		return sess.AgentID
+	}
+	return ""
+}
+
+// renderSessionHistoryFlyout renders the 292px floating SessionHistoryFlyout (⌘H)
+// anchored to the right edge of the 56px Adaptive Rail, showing agent/ACP icon +
+// project name on every row.
 func (a *AppUI) renderSessionHistoryFlyout(c *ui.Context, tc theme.ThemeColors) {
 	if !a.ShowSessionHistoryFlyout || a.Agent == nil {
 		return
@@ -360,14 +396,14 @@ func (a *AppUI) renderSessionHistoryFlyout(c *ui.Context, tc theme.ThemeColors) 
 	}
 
 	ui.Column(c.Key("v2-session-flyout")).Absolute().Left(theme.RailWidthV2+8).Top(44).Bottom(24).
-		Width(264).Radius(theme.RadiusPopover).
+		Width(292).Radius(theme.RadiusPopover).
 		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).
 		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.48)).Clip().Children(func() {
-		// Search input header
+		// Search input header (borderless TextInputBase inside clean header row)
 		ui.Row(c).Height(40).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.TextMuted)
-			in := ui.TextInput(c, &a.SessionHistoryQuery).Placeholder("Search sessions... (⌘H)").Grow(1).AutoFocus()
+			in := ui.TextInputBase(c, &a.SessionHistoryQuery).Placeholder("Search sessions or projects...").Grow(1).AutoFocus()
 			if in.Submitted() && len(filtered) > 0 {
 				a.setMode(ModeAgent)
 				a.AgentViewMode = AgentViewChat
@@ -387,8 +423,11 @@ func (a *AppUI) renderSessionHistoryFlyout(c *ui.Context, tc theme.ThemeColors) 
 			for _, s := range list {
 				sess := s
 				isAct := a.Agent.ActiveSessionID == sess.ID
+				projName := resolveProjectName(sess.WorkspacePath)
+				agentTag := sessionAgentBadgeLabel(sess)
 				row := ui.Row(c.Key("fly-s-"+sess.ID)).Padding(7, 10).Gap(8).Margin(0, 4).Radius(theme.RadiusPillV2).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				row.Drag(paneSessionDrag{SessionID: sess.ID, SourcePane: "rail"})
 				if isAct {
 					row.Background(tc.Active)
 				} else if row.Hovered() {
@@ -404,10 +443,22 @@ func (a *AppUI) renderSessionHistoryFlyout(c *ui.Context, tc theme.ThemeColors) 
 						dot = tc.Danger
 					}
 					ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
+					renderSessionAgentIcon(c, sess, 13)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 						ui.Text(c, sess.Title).FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
+						meta := projName
+						if agentTag != "" {
+							if meta != "" {
+								meta += " · " + agentTag
+							} else {
+								meta = agentTag
+							}
+						}
 						if sess.WorktreeBranch != "" {
-							ui.Text(c, sess.WorktreeBranch).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
+							meta += " · " + sess.WorktreeBranch
+						}
+						if meta != "" {
+							ui.Text(c, meta).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 						}
 					})
 				})

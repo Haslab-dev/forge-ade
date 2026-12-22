@@ -59,6 +59,9 @@ func isSystemModelEcho(text string) bool {
 // only sessions with tool calls, file changes, scheduled triggers, subagents, or
 // substantive long-running prompts pass. Casual greetings never clutter timelines.
 func isTaskSession(t agent.BotTaskSummary, sess *agent.AgentSession) bool {
+	if len(t.Steps) > 0 || len(t.Changes) > 0 || len(t.PendingApprovals) > 0 {
+		return true
+	}
 	toolCount := 0
 	var firstUserPrompt string
 	var totalDurationMs int64
@@ -80,9 +83,6 @@ func isTaskSession(t agent.BotTaskSummary, sess *agent.AgentSession) bool {
 				firstUserPrompt = strings.TrimSpace(m.Text)
 			}
 		}
-		if sess.ParentSessionID != "" {
-			return true
-		}
 		if toolCount > 0 {
 			return true
 		}
@@ -93,12 +93,17 @@ func isTaskSession(t agent.BotTaskSummary, sess *agent.AgentSession) bool {
 	if t.Status == "running" || t.Status == "working" || t.Status == "needs_approval" || t.Status == "scheduled" {
 		return true
 	}
+	// Check BOTH prompt text and normalized title against trivial greetings so
+	// bot tasks spawned with ParentSessionID never bypass the filter.
+	title := strings.TrimSpace(t.Title)
+	if idx := strings.Index(title, ": "); idx >= 0 {
+		title = strings.TrimSpace(title[idx+2:])
+	}
+	if isTrivialGreeting(title) {
+		return false
+	}
 	prompt := firstUserPrompt
 	if prompt == "" {
-		title := strings.TrimSpace(t.Title)
-		if idx := strings.Index(title, ": "); idx >= 0 {
-			title = strings.TrimSpace(title[idx+2:])
-		}
 		prompt = title
 	}
 	if isTrivialGreeting(prompt) {
@@ -140,12 +145,38 @@ type taskInspectStep struct {
 }
 
 func buildTaskInspectSteps(sess *agent.AgentSession) []taskInspectStep {
+	return buildTaskInspectStepsForTurn(sess, 0)
+}
+
+func buildTaskInspectStepsForTurn(sess *agent.AgentSession, turnMsgID int) []taskInspectStep {
 	if sess == nil {
 		return nil
 	}
+	var msgs []*agent.ChatMessage
+	if turnMsgID > 0 {
+		var prevUser *agent.ChatMessage
+		for _, m := range sess.Messages {
+			if m == nil {
+				continue
+			}
+			if m.Role == "user" {
+				prevUser = m
+			}
+			if m.ID == turnMsgID {
+				if prevUser != nil && prevUser != m {
+					msgs = append(msgs, prevUser)
+				}
+				msgs = append(msgs, m)
+				break
+			}
+		}
+	} else {
+		msgs = sess.Messages
+	}
+
 	var steps []taskInspectStep
 	seq := 1
-	for _, m := range sess.Messages {
+	for _, m := range msgs {
 		if m == nil {
 			continue
 		}
@@ -159,9 +190,12 @@ func buildTaskInspectSteps(sess *agent.AgentSession) []taskInspectStep {
 			} else if tool.Status == "running" || tool.Status == "pending" {
 				st = "running"
 			}
+			cmd := strings.TrimSpace(tool.Command)
 			out := strings.TrimSpace(tool.Output)
-			if out == "" {
-				out = strings.TrimSpace(tool.Command)
+			if cmd != "" && out != "" && cmd != out {
+				out = "$ " + cmd + "\n\n" + out
+			} else if out == "" {
+				out = cmd
 			}
 			exitLbl := "Exit code 0"
 			if st == "failed" {
@@ -185,14 +219,26 @@ func buildTaskInspectSteps(sess *agent.AgentSession) []taskInspectStep {
 			})
 			seq++
 		}
-		if len(m.Tools) == 0 && strings.TrimSpace(m.Text) != "" && m.Role == "assistant" {
+		if len(m.Tools) == 0 && strings.TrimSpace(m.Text) != "" {
+			kind := "message"
+			prefix := "Reply"
+			exitLbl := "Completed"
+			if m.Role == "user" {
+				kind = "prompt"
+				prefix = "Prompt"
+				exitLbl = "Sent"
+			}
+			preview := truncateSimple(plainPreviewText(m.Text), 40)
+			if preview == "" {
+				preview = prefix
+			}
 			steps = append(steps, taskInspectStep{
 				ID:       fmt.Sprintf("step-%d", seq),
-				Kind:     "message",
-				Title:    truncateSimple(plainPreviewText(m.Text), 42),
+				Kind:     kind,
+				Title:    preview,
 				WorkDir:  sess.WorkspacePath,
 				Output:   strings.TrimSpace(m.Text),
-				ExitCode: "Completed",
+				ExitCode: exitLbl,
 				Status:   "done",
 			})
 			seq++
@@ -208,7 +254,8 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 		return
 	}
 	tc := a.ThemeMgr.Colors()
-	sess := a.findAgentSessionByID(a.TaskInspectSessionID)
+	baseID, turnMsgID, isTurn := agent.ParseTurnTaskID(a.TaskInspectSessionID)
+	sess := a.findAgentSessionByID(baseID)
 	winW, winH := c.Size()
 	modalW := float32(960)
 	if winW > 0 && winW*0.86 < modalW {
@@ -222,7 +269,7 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 		modalH = winH * 0.76
 	}
 
-	steps := buildTaskInspectSteps(sess)
+	steps := buildTaskInspectStepsForTurn(sess, turnMsgID)
 	if a.TaskInspectSelectedIdx < 0 || a.TaskInspectSelectedIdx >= len(steps) {
 		a.TaskInspectSelectedIdx = 0
 	}
@@ -234,11 +281,24 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 			title := "Task Inspection"
 			status := "complete"
 			if sess != nil {
-				if strings.TrimSpace(sess.Title) != "" {
+				if isTurn && len(steps) > 0 && steps[0].Kind == "prompt" {
+					title = steps[0].Title
+				} else if strings.TrimSpace(sess.Title) != "" {
 					title = sess.Title
 				}
-				if sess.Status != "" {
+				if sess.Status != "" && !isTurn {
 					status = sess.Status
+				}
+				if isTurn {
+					for _, st := range steps {
+						if st.Status == "running" {
+							status = "running"
+							break
+						}
+						if st.Status == "failed" {
+							status = "failed"
+						}
+					}
 				}
 			}
 			stCol := tc.Ok
@@ -261,24 +321,6 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 				})
 				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
 
-				if sess != nil {
-					splitBtn := ui.Row(c.Key("ti-open-split")).Height(26).Padding(0, 10).Radius(theme.RadiusPillV2).Gap(5).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.PaneSubtle).
-						BorderWidth(1).BorderColor(tc.Border)
-					splitBtn.Children(func() {
-						ui.Icon(c, icons.TablerColumns).Width(12).Height(12).TextColor(tc.Text)
-						ui.Text(c, "Open as Split Pane").FontSize(11).FontWeight(500).TextColor(tc.Text).NoWrap()
-					})
-					if splitBtn.Hovered() {
-						splitBtn.Background(tc.Hover)
-					}
-					if splitBtn.Clicked() {
-						a.ShowTaskInspectModal = false
-						a.setMode(ModeAgent)
-						a.AgentViewMode = AgentViewChat
-						a.AgentSplitSessionID = sess.ID
-					}
-				}
 				if IconButton(c.Key("ti-close"), tc, icons.TablerX, 15).Clicked() {
 					a.ShowTaskInspectModal = false
 				}
@@ -311,6 +353,8 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 									ic := icons.TablerTerminal
 									if st.Kind == "message" {
 										ic = icons.TablerBot
+									} else if st.Kind == "prompt" {
+										ic = icons.TablerUser
 									}
 									col := tc.Ok
 									if st.Status == "running" {

@@ -169,7 +169,7 @@ func (a *AppUI) renderThreadNotesModal(c *ui.Context) {
 				ui.Row(c).Grow(1).Height(30).Padding(0, 10).Gap(7).AlignItems(ui.Center).
 					Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Children(func() {
 					ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.TextMuted)
-					ui.TextInput(c.Key("notes-search-input"), &a.NoteSearchQuery).
+					ui.TextInputBase(c.Key("notes-search-input"), &a.NoteSearchQuery).
 						Placeholder("Search notes by title or content...").Grow(1).FontSize(12)
 				})
 				pasteNewBtn := ui.Row(c.Key("notes-paste-new")).Height(30).Padding(0, 10).Gap(5).
@@ -297,9 +297,11 @@ func (a *AppUI) renderKeepNoteComposer(c *ui.Context, tc theme.ThemeColors, as *
 			BorderWidth(1).BorderColor(border)
 		box.Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c.Key("note-title-input"), &a.NoteDraftTitle).
-					Placeholder("Title").Height(28).Padding(0, 8).Grow(1).
-					Radius(6).Background(tc.Surface.Alpha(0.7)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(12.5)
+				ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 8).AlignItems(ui.Center).
+					Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.TextInputBase(c.Key("note-title-input"), &a.NoteDraftTitle).
+						Placeholder("Title").Grow(1).FontSize(12.5)
+				})
 				pinBtn := ui.Row(c.Key("note-draft-pin")).Size(26, 26).Radius(6).
 					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				if a.NoteDraftPinned {
@@ -539,9 +541,11 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 					}
 				})
 			} else if detailMode == "split" {
-				ui.TextInput(c.Key("note-edit-title"), &a.NoteEditTitle).
-					Placeholder("Note title").Height(32).Padding(0, 10).
-					Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(13.5)
+				ui.Row(c).Height(34).Radius(7).Padding(0, 10).AlignItems(ui.Center).
+					Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.TextInputBase(c.Key("note-edit-title"), &a.NoteEditTitle).
+						Placeholder("Note title").Grow(1).FontSize(13.5)
+				})
 				ui.Row(c).Grow(1).Gap(10).Children(func() {
 					ui.TextAreaBase(c.Key("note-edit-body"), &a.NoteEditBody).Lines(9, 15).
 						Placeholder("Write your note (Markdown supported)...").Padding(10, 12).Grow(1).FillHeight().
@@ -556,9 +560,11 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 					})
 				})
 			} else {
-				ui.TextInput(c.Key("note-edit-title"), &a.NoteEditTitle).
-					Placeholder("Note title").Height(32).Padding(0, 10).
-					Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(13.5)
+				ui.Row(c).Height(34).Radius(7).Padding(0, 10).AlignItems(ui.Center).
+					Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.TextInputBase(c.Key("note-edit-title"), &a.NoteEditTitle).
+						Placeholder("Note title").Grow(1).FontSize(13.5)
+				})
 				ui.TextAreaBase(c.Key("note-edit-body"), &a.NoteEditBody).Lines(9, 15).
 					Placeholder("Write your note (Markdown supported)...").Padding(10, 12).Grow(1).
 					Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(12.5)

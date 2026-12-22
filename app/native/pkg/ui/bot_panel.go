@@ -419,6 +419,11 @@ func (a *AppUI) syncBotPersonaDraft(bot *agent.BotProfile) {
 	a.BotPersonaPrompt = bot.SystemPrompt
 	a.BotPersonaLimitations = bot.Limitations
 	a.BotPersonaWorkspace = bot.WorkspacePath
+	a.BotPersonaAgentID = bot.AgentID
+	a.BotPersonaAgentType = bot.AgentType
+	a.BotPersonaProvider = bot.Provider
+	a.BotPersonaModel = bot.Model
+	a.BotPersonaEffort = bot.ReasoningEffort
 }
 
 func (a *AppUI) renderBotPersonaTab(c *ui.Context, tc theme.ThemeColors, bot *agent.BotProfile) {
@@ -433,7 +438,20 @@ func (a *AppUI) renderBotPersonaTab(c *ui.Context, tc theme.ThemeColors, bot *ag
 		strings.TrimSpace(a.BotPersonaRole) != strings.TrimSpace(bot.Role) ||
 		strings.TrimSpace(a.BotPersonaPrompt) != strings.TrimSpace(bot.SystemPrompt) ||
 		strings.TrimSpace(a.BotPersonaLimitations) != strings.TrimSpace(bot.Limitations) ||
-		strings.TrimSpace(a.BotPersonaWorkspace) != strings.TrimSpace(bot.WorkspacePath)
+		strings.TrimSpace(a.BotPersonaWorkspace) != strings.TrimSpace(bot.WorkspacePath) ||
+		strings.TrimSpace(a.BotPersonaAgentID) != strings.TrimSpace(bot.AgentID) ||
+		strings.TrimSpace(a.BotPersonaAgentType) != strings.TrimSpace(bot.AgentType) ||
+		strings.TrimSpace(a.BotPersonaProvider) != strings.TrimSpace(bot.Provider) ||
+		strings.TrimSpace(a.BotPersonaModel) != strings.TrimSpace(bot.Model) ||
+		strings.TrimSpace(a.BotPersonaEffort) != strings.TrimSpace(bot.ReasoningEffort)
+
+	// Helper: single-border clean input wrapper using TextInputBase (no double border).
+	fieldBox := func(key string, ptr *string, placeholder string) {
+		ui.Row(c.Key(key)).Height(30).Padding(0, 9).Radius(7).AlignItems(ui.Center).
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+			ui.TextInputBase(c.Key(key+"-in"), ptr).Placeholder(placeholder).FillWidth().FontSize(12)
+		})
+	}
 
 	ui.Column(c).Gap(10).Children(func() {
 		infoCard := ui.Column(c).Padding(12, 12).Gap(10).Radius(9).
@@ -451,7 +469,7 @@ func (a *AppUI) renderBotPersonaTab(c *ui.Context, tc theme.ThemeColors, bot *ag
 				}
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
 					ui.Text(c, "Bot Name").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-					ui.TextInput(c, &a.BotPersonaName).Placeholder("Bot name").FillWidth()
+					fieldBox("bp-name", &a.BotPersonaName, "Bot name")
 				})
 			})
 
@@ -474,110 +492,279 @@ func (a *AppUI) renderBotPersonaTab(c *ui.Context, tc theme.ThemeColors, bot *ag
 
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "Role").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-				ui.TextInput(c, &a.BotPersonaRole).Placeholder("e.g. Bug triage & PR fixer").FillWidth()
+				fieldBox("bp-role", &a.BotPersonaRole, "e.g. Bug triage & PR fixer")
 			})
 
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "Persona & Instructions").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-				ui.TextAreaBase(c, &a.BotPersonaPrompt).Lines(4, 8).
-					Placeholder("How this bot thinks, communicates, and handles chats or tasks...").
-					FillWidth()
+				ui.Box(c).Padding(6, 8).Radius(7).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.TextAreaBase(c.Key("bp-prompt-ta"), &a.BotPersonaPrompt).Lines(3, 6).
+						Placeholder("How this bot thinks, communicates, and handles chats or tasks...").
+						FillWidth()
+				})
 			})
 
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "Limitations & Guardrails").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-				ui.TextAreaBase(c, &a.BotPersonaLimitations).Lines(3, 6).
-					Placeholder("e.g. Do not push/merge, read-only investigation, stay within app/native/...").
-					FillWidth()
+				ui.Box(c).Padding(6, 8).Radius(7).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+					ui.TextAreaBase(c.Key("bp-lim-ta"), &a.BotPersonaLimitations).Lines(2, 5).
+						Placeholder("e.g. Do not push/merge, read-only investigation...").
+						FillWidth()
+				})
 			})
 
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "Workspace Scope (optional)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-				ui.TextInput(c, &a.BotPersonaWorkspace).Placeholder("Inherit active workspace").FillWidth()
+				fieldBox("bp-ws", &a.BotPersonaWorkspace, "Inherit active workspace")
 			})
 
-			ui.Row(c).Padding(6, 8).Radius(6).Gap(6).AlignItems(ui.Center).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-				ui.Icon(c, icons.TablerBot).Width(12).Height(12).TextColor(tc.TextMuted)
-				ui.Text(c, "Harness & model follow the parent chat automatically.").FontSize(10.5).TextColor(tc.TextMuted)
-			})
+			// Runtime Configuration: Provider/ACP Harness, Model, Reasoning Effort
+			ui.Box(c).Height(1).FillWidth().Background(tc.BorderSubtle)
+			ui.Text(c, "RUNTIME & MODEL").FontSize(10).FontWeight(600).LetterSpacing(0.6).TextColor(tc.TextMuted)
 
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
-				pauseBtn := ui.Row(c.Key("bp-persona-pause-"+bot.ID)).Height(26).Radius(6).Padding(0, 9).Gap(4).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border)
-				pauseIcon := icons.TablerPlayerPause
-				pauseLbl := "Pause"
-				if bot.Paused {
-					pauseIcon = icons.TablerPlayerPlay
-					pauseLbl = "Resume"
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "Harness / ACP").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				harnessLabel := "Inherit parent chat"
+				if a.BotPersonaAgentID == "agent-internal" {
+					harnessLabel = "Internal · RakitKode"
+				} else if a.BotPersonaAgentID != "" {
+					harnessLabel = "ACP · " + strings.TrimPrefix(a.BotPersonaAgentID, "agent-")
 				}
-				pauseBtn.Children(func() {
-					ui.Icon(c, pauseIcon).Width(11).Height(11).TextColor(tc.TextMuted)
-					ui.Text(c, pauseLbl).FontSize(10.5).FontWeight(500).TextColor(tc.Text)
-				})
-				if pauseBtn.Clicked() && a.Bots != nil {
-					a.Bots.TogglePause(bot.ID)
-				}
-
-				delBtn := ui.Row(c.Key("bp-persona-del-"+bot.ID)).Height(26).Radius(6).Padding(0, 9).Gap(4).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Background(tc.Error.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35))
-				delBtn.Children(func() {
-					ui.Icon(c, icons.TablerTrash).Width(11).Height(11).TextColor(tc.Error)
-					ui.Text(c, "Delete").FontSize(10.5).FontWeight(500).TextColor(tc.Error)
-				})
-				if delBtn.Clicked() && a.Bots != nil {
-					a.Bots.Delete(bot.ID)
-					a.BotPersonaEditID = ""
-					a.BotDrawerSubTab = "tasks"
-					a.queueToast(ui.Toast{Title: "Bot Deleted", Description: bot.Name + " removed", Type: "info"})
-				}
-
-				ui.Box(c).Grow(1)
-
-				if dirty {
-					resetBtn := ui.Row(c.Key("bp-persona-reset-"+bot.ID)).Height(26).Radius(6).Padding(0, 10).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).
-						Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border)
-					resetBtn.Children(func() {
-						ui.Text(c, "Reset").FontSize(11).FontWeight(500).TextColor(tc.Text)
-					})
-					if resetBtn.Clicked() {
-						a.syncBotPersonaDraft(bot)
-					}
-				}
-
-				saveBtn := ui.Row(c.Key("bp-persona-save-"+bot.ID)).Height(26).Radius(6).Padding(0, 12).Gap(5).
+				hBtn := ui.Row(c.Key("bp-harness-btn")).Height(30).Padding(0, 10).Radius(7).
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				if dirty {
-					saveBtn.Background(tc.Accent)
-				} else {
-					saveBtn.Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border).Opacity(0.65)
-				}
-				saveBtn.Children(func() {
-					fg := tc.TextMuted
-					if dirty {
-						fg = tc.AccentForeground
-					}
-					ui.Text(c, "Save Persona").FontSize(11).FontWeight(600).TextColor(fg)
+				hBtn.Children(func() {
+					ui.Icon(c, icons.TablerBot).Width(12).Height(12).TextColor(tc.TextMuted)
+					ui.Box(c).Width(6)
+					ui.Text(c, harnessLabel).FontSize(12).TextColor(tc.Text).Grow(1).SingleLine()
+					ui.Icon(c, icons.TablerChevronDown).Width(12).Height(12).TextColor(tc.TextMuted)
 				})
-				if saveBtn.Clicked() && dirty && a.Bots != nil {
-					updated := a.Bots.UpdatePersona(
-						bot.ID,
-						a.BotPersonaName,
-						a.BotPersonaRole,
-						a.BotPersonaPrompt,
-						a.BotPersonaLimitations,
-						a.BotPersonaWorkspace,
-					)
-					if updated != nil {
-						a.syncBotPersonaDraft(updated)
-						if a.Agent != nil && updated.HomeSessionID != "" {
-							a.Agent.RenameSession(updated.HomeSessionID, updated.Name+" · Home")
-						}
-						a.queueToast(ui.Toast{Title: "Persona Saved", Description: updated.Name + " updated", Type: "success"})
+				hBtn.Menu(func(m *ui.Menu) {
+					if m.Item(menuChecked(a.BotPersonaAgentID == "", "Inherit parent chat")).Chosen() {
+						a.BotPersonaAgentID = ""
+						a.BotPersonaAgentType = ""
 					}
+					if m.Item(menuChecked(a.BotPersonaAgentID == "agent-internal", "Internal · RakitKode")).Chosen() {
+						a.BotPersonaAgentID = "agent-internal"
+						a.BotPersonaAgentType = "internal"
+					}
+					if a.Agent != nil {
+						for _, st := range a.Agent.SwarmEngineStatuses() {
+							if st.ID == "agent-internal" {
+								continue
+							}
+							s := st
+							lbl := "ACP · " + s.Name
+							if m.Item(menuChecked(a.BotPersonaAgentID == s.ID, lbl)).Chosen() {
+								a.BotPersonaAgentID = s.ID
+								a.BotPersonaAgentType = s.Type
+								if a.BotPersonaAgentType == "" {
+									a.BotPersonaAgentType = "acp"
+								}
+							}
+						}
+					}
+				})
+			})
+
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "Provider (optional, for Internal)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				fieldBox("bp-prov", &a.BotPersonaProvider, "Inherit (e.g. anthropic, openai, google, zai)")
+			})
+
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "Model (optional)").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				fieldBox("bp-model", &a.BotPersonaModel, "Inherit (e.g. gemini-helium-high, inadigital-flash)")
+			})
+
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "Reasoning Effort").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				ui.Row(c).Gap(4).Wrap().Children(func() {
+					effOpts := []struct {
+						val   string
+						label string
+					}{
+						{"", "Inherit"},
+						{"off", "Off"},
+						{"low", "Low"},
+						{"medium", "Med"},
+						{"high", "High"},
+						{"xhigh", "XHigh"},
+					}
+					for _, eo := range effOpts {
+						opt := eo
+						active := strings.EqualFold(a.BotPersonaEffort, opt.val)
+						pill := ui.Row(c.Key("bp-eff-"+opt.label)).Height(24).Padding(0, 8).Radius(6).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1)
+						if active {
+							pill.Background(tc.Accent.Alpha(0.16)).BorderColor(tc.Accent.Alpha(0.55))
+						} else {
+							pill.Background(tc.Surface).BorderColor(tc.Border)
+						}
+						pill.Children(func() {
+							col := tc.TextMuted
+							if active {
+								col = tc.Text
+							}
+							ui.Text(c, opt.label).FontSize(10.5).FontWeight(500).TextColor(col)
+						})
+						if pill.Clicked() {
+							a.BotPersonaEffort = opt.val
+						}
+					}
+				})
+			})
+
+			ui.Column(c).Gap(6).Padding(2, 0, 0, 0).FillWidth().Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
+					pauseBtn := ui.Row(c.Key("bp-persona-pause-"+bot.ID)).Height(26).Radius(6).Padding(0, 9).Gap(4).
+						Grow(1).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+						Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border)
+					pauseIcon := icons.TablerPlayerPause
+					pauseLbl := "Pause"
+					if bot.Paused {
+						pauseIcon = icons.TablerPlayerPlay
+						pauseLbl = "Resume"
+					}
+					pauseBtn.Children(func() {
+						ui.Icon(c, pauseIcon).Width(11).Height(11).TextColor(tc.TextMuted)
+						ui.Text(c, pauseLbl).FontSize(10.5).FontWeight(500).TextColor(tc.Text)
+					})
+					if pauseBtn.Clicked() && a.Bots != nil {
+						a.Bots.TogglePause(bot.ID)
+					}
+
+					delBtn := ui.Row(c.Key("bp-persona-del-"+bot.ID)).Height(26).Radius(6).Padding(0, 9).Gap(4).
+						Grow(1).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+						Background(tc.Error.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35))
+					delBtn.Children(func() {
+						ui.Icon(c, icons.TablerTrash).Width(11).Height(11).TextColor(tc.Error)
+						ui.Text(c, "Delete").FontSize(10.5).FontWeight(500).TextColor(tc.Error)
+					})
+					if delBtn.Clicked() && a.Bots != nil {
+						a.Bots.Delete(bot.ID)
+						a.BotPersonaEditID = ""
+						a.BotDrawerSubTab = "tasks"
+						a.queueToast(ui.Toast{Title: "Bot Deleted", Description: bot.Name + " removed", Type: "info"})
+					}
+				})
+
+				ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
+					if dirty {
+						resetBtn := ui.Row(c.Key("bp-persona-reset-"+bot.ID)).Height(28).Radius(6).Padding(0, 10).
+							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+							Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border)
+						resetBtn.Children(func() {
+							ui.Text(c, "Revert").FontSize(11).FontWeight(500).TextColor(tc.Text)
+						})
+						if resetBtn.Clicked() {
+							a.syncBotPersonaDraft(bot)
+						}
+					}
+
+					saveBtn := ui.Row(c.Key("bp-persona-save-"+bot.ID)).Height(28).Radius(6).Padding(0, 12).Gap(5).
+						Grow(1).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+					if dirty {
+						saveBtn.Background(tc.Accent)
+					} else {
+						saveBtn.Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border).Opacity(0.65)
+					}
+					saveBtn.Children(func() {
+						fg := tc.TextMuted
+						if dirty {
+							fg = tc.AccentForeground
+						}
+						ui.Text(c, "Save Bot").FontSize(11).FontWeight(600).TextColor(fg)
+					})
+					if saveBtn.Clicked() && dirty && a.Bots != nil {
+						updated := a.Bots.UpdateConfig(
+							bot.ID,
+							a.BotPersonaName,
+							a.BotPersonaRole,
+							a.BotPersonaPrompt,
+							a.BotPersonaLimitations,
+							a.BotPersonaWorkspace,
+							a.BotPersonaAgentID,
+							a.BotPersonaAgentType,
+							a.BotPersonaProvider,
+							a.BotPersonaModel,
+							a.BotPersonaEffort,
+						)
+						if updated != nil {
+							a.syncBotPersonaDraft(updated)
+							if a.Agent != nil && updated.HomeSessionID != "" {
+								a.Agent.RenameSession(updated.HomeSessionID, updated.Name+" · Home")
+								if home := a.findAgentSessionByID(updated.HomeSessionID); home != nil {
+									if updated.Provider != "" {
+										home.Provider = updated.Provider
+									}
+									if updated.ReasoningEffort != "" {
+										home.ReasoningEffort = agent.ReasoningEffort(updated.ReasoningEffort)
+									}
+									if updated.AgentID != "" || updated.Model != "" {
+										tAgent := updated.AgentID
+										tType := updated.AgentType
+										if tAgent == "" {
+											tAgent = home.AgentID
+											tType = home.AgentType
+										}
+										tModel := updated.Model
+										if tModel == "" {
+											tModel = home.Model
+										}
+										a.Agent.SwitchSessionAgent(home.ID, tAgent, tAgent, tType, tModel)
+									} else {
+										a.Agent.SaveSessionToDisk(home)
+									}
+								}
+							}
+							a.queueToast(ui.Toast{Title: "Bot Saved", Description: updated.Name + " updated", Type: "success"})
+						}
+					}
+				})
+			})
+		})
+
+		// Session Context Management Card (Compact & Reset Session)
+		msgCount := 0
+		if bot.HomeSessionID != "" {
+			if home := a.findAgentSessionByID(bot.HomeSessionID); home != nil {
+				msgCount = len(home.Messages)
+			}
+		}
+		ui.Column(c).Padding(12, 12).Gap(8).Radius(9).
+			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "SESSION CONTEXT").FontSize(10).FontWeight(600).LetterSpacing(0.6).TextColor(tc.TextMuted).Grow(1)
+				ui.Text(c, fmt.Sprintf("%d msgs", msgCount)).FontSize(10.5).TextColor(tc.TextMuted)
+			})
+			ui.Text(c, "Heavy tasks run in background subagents so chat stays light. Compact or reset if context grows large.").
+				FontSize(10.5).TextColor(tc.TextMuted)
+			ui.Row(c).Gap(6).Children(func() {
+				compactBtn := ui.Row(c.Key("bp-sess-compact-"+bot.ID)).Height(26).Padding(0, 10).Radius(6).Gap(5).
+					Grow(1).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border)
+				compactBtn.Children(func() {
+					ui.Icon(c, icons.TablerBolt).Width(11).Height(11).TextColor(tc.Text)
+					ui.Text(c, "Compact").FontSize(11).FontWeight(500).TextColor(tc.Text)
+				})
+				if compactBtn.Clicked() && a.Agent != nil {
+					if removed, err := a.Agent.CompactBotSession(a.Bots, bot); err != nil {
+						a.queueToast(ui.Toast{Title: "Compact", Description: err.Error(), Type: "info"})
+					} else {
+						a.queueToast(ui.Toast{Title: "Session Compacted", Description: fmt.Sprintf("Removed %d older messages.", removed), Type: "success"})
+					}
+				}
+
+				resetSessBtn := ui.Row(c.Key("bp-sess-reset-"+bot.ID)).Height(26).Padding(0, 10).Radius(6).Gap(5).
+					Grow(1).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+					Background(tc.Error.Alpha(0.1)).BorderWidth(1).BorderColor(tc.Error.Alpha(0.35))
+				resetSessBtn.Children(func() {
+					ui.Icon(c, icons.TablerRefresh).Width(11).Height(11).TextColor(tc.Error)
+					ui.Text(c, "Reset Session").FontSize(11).FontWeight(500).TextColor(tc.Error)
+				})
+				if resetSessBtn.Clicked() {
+					a.ShowBotResetConfirm = true
 				}
 			})
 		})

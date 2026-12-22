@@ -153,7 +153,7 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 						ui.Text(c, "From:").FontSize(12).FontWeight(600).TextColor(tc.TextMuted)
 						ui.Row(c).Width(130).Height(28).Radius(4).Padding(0, 8).Background(tc.Surface).
 							BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Children(func() {
-							ui.TextInput(c, &sm.UsageCustomStart).Placeholder("YYYY-MM-DD").Grow(1)
+							ui.TextInputBase(c, &sm.UsageCustomStart).Placeholder("YYYY-MM-DD").Grow(1)
 						})
 					})
 
@@ -161,7 +161,7 @@ func (a *AppUI) renderSettingsTabUsage(c *ui.Context, tc theme.ThemeColors, sm *
 						ui.Text(c, "To:").FontSize(12).FontWeight(600).TextColor(tc.TextMuted)
 						ui.Row(c).Width(130).Height(28).Radius(4).Padding(0, 8).Background(tc.Surface).
 							BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Children(func() {
-							ui.TextInput(c, &sm.UsageCustomEnd).Placeholder("YYYY-MM-DD").Grow(1)
+							ui.TextInputBase(c, &sm.UsageCustomEnd).Placeholder("YYYY-MM-DD").Grow(1)
 						})
 					})
 

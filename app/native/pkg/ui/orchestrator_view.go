@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -326,6 +327,10 @@ func (a *AppUI) shouldAutoCollapseWorker(id string, isRunning, needsApproval boo
 		delete(a.OrchestratorDoneAt, id)
 		return false
 	}
+	// Never auto-hide or flicker swarm panes inside standalone Bots Detailed view.
+	if a.Mode == ModeBots {
+		return false
+	}
 	if !a.OrchestratorAutoCollapseDone || a.OrchestratorManualPinned[id] {
 		return false
 	}
@@ -430,6 +435,21 @@ func (a *AppUI) prepareBotOrchestratorBSP(c *ui.Context) *orchBSPData {
 		ids = append(ids, id)
 	}
 
+	// Sort deterministically so Go map iteration never reshuffles/flickers BSP panes every frame.
+	sort.SliceStable(ids, func(i, j int) bool {
+		var ti, tj time.Time
+		if w := data.Workers[ids[i]]; w != nil {
+			ti = w.UpdatedAt
+		}
+		if w := data.Workers[ids[j]]; w != nil {
+			tj = w.UpdatedAt
+		}
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return ids[i] < ids[j]
+	})
+
 	data.OrderedIDs = append([]string(nil), ids...)
 	const maxSlidePanes = 4
 	if a.OrchestratorSlideOffset < 0 {
@@ -483,6 +503,73 @@ func (a *AppUI) renderBotOrchestratorBSPGrid(c *ui.Context, tc theme.ThemeColors
 	}
 	ui.Column(c.Key("orch-bsp-grid")).Grow(1).MinWidth(0).MinHeight(0).FillHeight().Clip().Padding(8).Gap(8).
 		Background(tc.Canvas).BorderWidth(0, 0, 0, 1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+		// Stable Sub-agents Action List header with explicit Open action per worker/subagent.
+		if len(data.OrderedIDs) > 0 && a.OrchestratorMaximizedID == "" {
+			ui.Column(c.Key("orch-action-list")).FillWidth().Padding(8, 10).Gap(5).Radius(theme.RadiusCardV2).
+				Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.Running)
+					ui.Text(c, fmt.Sprintf("SUB-AGENTS (%d)", len(data.OrderedIDs))).FontSize(10).FontWeight(700).
+						LetterSpacing(0.6).TextColor(tc.TextMuted).Grow(1)
+				})
+				maxRows := 6
+				if len(data.OrderedIDs) < maxRows {
+					maxRows = len(data.OrderedIDs)
+				}
+				for _, oid := range data.OrderedIDs[:maxRows] {
+					id := oid
+					name := id
+					status := "idle"
+					actionDesc := ""
+					if w := data.Workers[id]; w != nil {
+						if strings.TrimSpace(w.WorkerName) != "" {
+							name = strings.TrimSpace(w.WorkerName)
+						} else if strings.TrimSpace(w.Title) != "" {
+							name = strings.TrimSpace(w.Title)
+						}
+						status = w.Status
+						for j := len(w.Messages) - 1; j >= 0; j-- {
+							m := w.Messages[j]
+							if m != nil && len(m.Tools) > 0 && m.Tools[len(m.Tools)-1] != nil {
+								actionDesc = m.Tools[len(m.Tools)-1].ToolName
+								break
+							}
+						}
+					} else if sub, ok := data.Subagents[id]; ok {
+						name = sub.name
+						status = sub.state
+					}
+					dotCol := tc.Ok
+					if status == "running" || status == "working" || status == "streaming" {
+						dotCol = tc.Running
+					} else if status == "failed" || status == "error" {
+						dotCol = tc.Danger
+					}
+					ui.Row(c.Key("orch-act-"+id)).Padding(4, 6).Gap(7).Radius(theme.RadiusPillV2).
+						AlignItems(ui.Center).Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+						ui.Text(c, name).FontSize(11).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
+						if actionDesc != "" {
+							ui.Text(c, actionDesc).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted).MaxWidth(120).SingleLine()
+						}
+						openBtn := ui.Row(c.Key("orch-open-"+id)).Height(20).Padding(0, 8).Radius(5).
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.PaneSubtle).
+							BorderWidth(1).BorderColor(tc.Border)
+						if openBtn.Hovered() {
+							openBtn.Background(tc.Hover)
+						}
+						openBtn.Children(func() {
+							ui.Text(c, "Open").FontSize(10).FontWeight(600).TextColor(tc.Text)
+						})
+						if openBtn.Clicked() {
+							a.TaskInspectSessionID = id
+							a.TaskInspectSelectedIdx = 0
+							a.ShowTaskInspectModal = true
+						}
+					})
+				}
+			})
+		}
 		if len(data.OrderedIDs) > 4 && a.OrchestratorMaximizedID == "" {
 			total := len(data.OrderedIDs)
 			start := a.OrchestratorSlideOffset + 1
@@ -911,7 +998,7 @@ func (a *AppUI) renderOrchestratorSessionLeaf(c *ui.Context, tc theme.ThemeColor
 		}
 		ui.Box(c).Padding(6, 8).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				in := ui.TextInput(c.Key("orch-win-"+w.ID), &draft).Placeholder("Steer or reply to " + w.Title + "…").Grow(1)
+				in := ui.TextInputBase(c.Key("orch-win-"+w.ID), &draft).Placeholder("Steer or reply to " + w.Title + "…").Grow(1)
 				if in.Changed() {
 					a.OrchestratorWorkerInputs[w.ID] = draft
 				}

@@ -530,7 +530,7 @@ func (a *AppUI) renderCustomProjectModal(c *ui.Context) {
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "Project Name").FontSize(11).FontWeight(500).TextColor(tc.Text)
 				ui.Row(c).Height(32).Radius(6).Padding(0, 8).Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-					ui.TextInput(c, &a.CustomProjectNameInput).Placeholder("e.g. MyProject").Grow(1)
+					ui.TextInputBase(c, &a.CustomProjectNameInput).Placeholder("e.g. MyProject").Grow(1)
 				})
 			})
 

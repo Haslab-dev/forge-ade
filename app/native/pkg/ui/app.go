@@ -509,6 +509,9 @@ type AppUI struct {
 	NewBotIsOrchestrator   bool
 	NewBotAgentID          string
 	NewBotAgentType        string
+	NewBotProvider         string
+	NewBotModel            string
+	NewBotEffort           string
 	NewBotAvatar           string
 	ShowBotAvatarModal     bool
 	BotAvatarTargetID      string
@@ -519,6 +522,12 @@ type AppUI struct {
 	BotPersonaPrompt       string
 	BotPersonaLimitations  string
 	BotPersonaWorkspace    string
+	BotPersonaAgentID      string
+	BotPersonaAgentType    string
+	BotPersonaProvider     string
+	BotPersonaModel        string
+	BotPersonaEffort       string
+	ShowBotResetConfirm    bool
 	ShowBotTaskModal       bool
 	SelectedBotTaskID      string
 	SelectedBotTaskStepKey string
@@ -1261,27 +1270,6 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	}
 
 	appUI.Editor.WorkspaceDir = rootDir
-	if appUI.Agent != nil {
-		appUI.Agent.Bots = appUI.Bots
-		appUI.Agent.SafetyWhitelistForWorkspace = func(ws string) []string {
-			if appUI.Settings == nil {
-				return nil
-			}
-			return appUI.Settings.GetSafetyWhitelist(ws)
-		}
-		appUI.Agent.ReconcileBotSessions(appUI.Bots)
-		if appUI.Engine != nil {
-			appUI.Engine.RegisterInternalSwarmTools(appUI.Agent.NewSwarmBridge(appUI.Bots))
-		}
-		if appUI.Engine != nil && appUI.Engine.Bus != nil {
-			appUI.Agent.OnRemoteEvent = func(evType events.EventType, data map[string]any) {
-				appUI.Engine.Bus.Publish(events.Event{
-					Type: evType,
-					Data: data,
-				})
-			}
-		}
-	}
 	if appUI.Studio != nil {
 		appUI.Studio.SetOnChanged(func() {
 			if appUI.Window != nil {
@@ -1398,6 +1386,25 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		appUI.invalidateStreamingUI()
 	})
 	appUI.Agent.Theme = appUI.ThemeMgr
+	appUI.Agent.Bots = appUI.Bots
+	appUI.Agent.SafetyWhitelistForWorkspace = func(ws string) []string {
+		if appUI.Settings == nil {
+			return nil
+		}
+		return appUI.Settings.GetSafetyWhitelist(ws)
+	}
+	appUI.Agent.ReconcileBotSessions(appUI.Bots)
+	if appUI.Engine != nil {
+		appUI.Engine.RegisterInternalSwarmTools(appUI.Agent.NewSwarmBridge(appUI.Bots))
+	}
+	if appUI.Engine != nil && appUI.Engine.Bus != nil {
+		appUI.Agent.OnRemoteEvent = func(evType events.EventType, data map[string]any) {
+			appUI.Engine.Bus.Publish(events.Event{
+				Type: evType,
+				Data: data,
+			})
+		}
+	}
 	appUI.installRemoteSessionHooks()
 	appUI.Agent.PromptContextDecorator = func(sessionID, prompt string) string {
 		if appUI.Mode == ModeStudio {
@@ -4120,7 +4127,11 @@ func (a *AppUI) setMode(mode int) {
 	if prevMode == ModeAgent {
 		a.AgentWorkspacePath = curWs
 		if a.Agent != nil {
-			a.AgentActiveSessionID = a.Agent.SnapshotActiveSessionID()
+			if curID := a.Agent.SnapshotActiveSessionID(); curID != "" {
+				if curSess := a.Agent.FindSession(curID); curSess != nil && curSess.BotID == "" {
+					a.AgentActiveSessionID = curID
+				}
+			}
 		}
 	} else if prevMode == ModeEditor {
 		a.EditorWorkspacePath = curWs
@@ -4155,15 +4166,37 @@ func (a *AppUI) setMode(mode int) {
 			}
 			studioDir := studioForgeRoot()
 			if a.AgentActiveSessionID != "" {
-				if agSess := a.Agent.FindSession(a.AgentActiveSessionID); agSess != nil && (studioDir == "" || !sameWorkspacePath(agSess.WorkspacePath, studioDir)) {
+				if agSess := a.Agent.FindSession(a.AgentActiveSessionID); agSess != nil && agSess.BotID == "" && (studioDir == "" || !sameWorkspacePath(agSess.WorkspacePath, studioDir)) {
 					a.Agent.SelectSession(a.AgentActiveSessionID)
 				} else {
 					a.AgentActiveSessionID = ""
 				}
 			}
-			if a.AgentActiveSessionID == "" && studioDir != "" {
-				if cur := a.Agent.ActiveSession(); cur != nil && sameWorkspacePath(cur.WorkspacePath, studioDir) {
-					a.Agent.ClearActiveSession()
+			if a.AgentActiveSessionID == "" {
+				if cur := a.Agent.ActiveSession(); cur != nil && (cur.BotID != "" || (studioDir != "" && sameWorkspacePath(cur.WorkspacePath, studioDir))) {
+					// Never leak a Bot session into Agents mode: restore the most
+					// recent non-bot, non-studio agent session instead.
+					var fallback *agent.AgentSession
+					for _, s := range a.Agent.AllSessions() {
+						if s == nil || s.Archived || s.BotID != "" || s.ParentSessionID != "" {
+							continue
+						}
+						if studioDir != "" && sameWorkspacePath(s.WorkspacePath, studioDir) {
+							continue
+						}
+						if a.AgentWorkspacePath != "" && !sameWorkspacePath(s.WorkspacePath, a.AgentWorkspacePath) {
+							continue
+						}
+						if fallback == nil || s.UpdatedAt.After(fallback.UpdatedAt) {
+							fallback = s
+						}
+					}
+					if fallback != nil {
+						a.AgentActiveSessionID = fallback.ID
+						a.Agent.SelectSession(fallback.ID)
+					} else {
+						a.Agent.ClearActiveSession()
+					}
 				}
 			}
 		}
@@ -4908,27 +4941,28 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 				LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
 				a.renderRightDrawer(c)
 			} else {
-				// Floating overlay Side Tools Drawer (0px layout shift on main canvas).
+				// Floating rounded Side Tools Drawer positioned cleanly BELOW the 36px header.
+				topOffset := WorkspaceTopBarHeight + 8
 				rScrim := ui.Box(c.Key("right-drawer-scrim")).Absolute().
-					Left(0).Top(0).Right(0).Bottom(0).
-					Background(ui.RGBA(0, 0, 0, 0.14))
+					Left(0).Top(WorkspaceTopBarHeight).Right(0).Bottom(0).
+					Background(ui.RGBA(0, 0, 0, 0.10))
 				if rScrim.Clicked() {
 					a.ShowRightDrawer = false
 					a.RightDrawerMaximized = false
 				}
 				dW := a.RightDrawerWidth
-				if dW < 300 {
+				if dW < 320 {
 					dW = RightDrawerDefault
 				}
-				if winW, _ := c.Size(); winW > 0 && winW*0.6 < dW {
-					dW = winW * 0.6
+				if winW, _ := c.Size(); winW > 0 && winW*0.58 < dW {
+					dW = winW * 0.58
 				}
 				drawerTc := a.ThemeMgr.Colors()
 				ui.Box(c.Key("right-floating-drawer")).Absolute().
-					Right(0).Top(0).Bottom(0).Width(dW).
-					Background(drawerTc.Sidebar).
-					BorderWidth(0, 0, 0, 1).BorderColor(drawerTc.BorderStrong).
-					Shadow(-8, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Clip().
+					Right(10).Top(topOffset).Bottom(10).Width(dW).
+					Radius(14).Background(drawerTc.Elevated).
+					BorderWidth(1).BorderColor(drawerTc.BorderStrong).
+					Shadow(-6, 10, 32, 0, ui.RGBA(0, 0, 0, 0.30)).Clip().
 					Children(func() {
 						a.renderRightDrawer(c)
 					})

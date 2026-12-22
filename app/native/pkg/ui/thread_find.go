@@ -66,7 +66,7 @@ func (a *AppUI) renderThreadFindBar(c *ui.Context, tc theme.ThemeColors, as *age
 		var findIn ui.Element
 		searchBox.Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.TextMuted)
-			findIn = ui.TextInput(c, &a.ThreadFindQuery).Placeholder("Find in thread…").Grow(1)
+			findIn = ui.TextInputBase(c, &a.ThreadFindQuery).Placeholder("Find in thread…").Grow(1)
 		})
 		// Recompute matches whenever the query, active session, or transcript
 		// content changed. ThreadFindMsgCount stores a cheap content version

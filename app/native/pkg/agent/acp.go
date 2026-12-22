@@ -1065,9 +1065,17 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 		}
 	}
 
+	isFromNativeUI := func(e events.Event) bool {
+		if e.Data == nil {
+			return false
+		}
+		v, ok := e.Data["fromNativeUI"].(bool)
+		return ok && v
+	}
+
 	// Text streaming: {sessionId, delta, kind:"text"}
 	mgr.bus.Subscribe(events.AgentMessageDelta, func(e events.Event) {
-		if e.Data == nil {
+		if e.Data == nil || isFromNativeUI(e) {
 			return
 		}
 		sessionID := sessionKey(e.Data)
@@ -1089,7 +1097,7 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 
 	// Thinking: {sessionId, delta}
 	mgr.bus.Subscribe("agent:thinking_delta", func(e events.Event) {
-		if e.Data == nil {
+		if e.Data == nil || isFromNativeUI(e) {
 			return
 		}
 		sessionID := sessionKey(e.Data)
@@ -1106,7 +1114,7 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 	// Tool calls: start {tool_call_id, name, title?, args}; end {tool_call_id,
 	// name?, title?, args?, result, is_error}
 	handleTool := func(e events.Event, status string) {
-		if e.Data == nil {
+		if e.Data == nil || isFromNativeUI(e) {
 			return
 		}
 		ev := ToolEvent{
@@ -1143,7 +1151,7 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 
 	// Turn lifecycle
 	mgr.bus.Subscribe("agent:turn_start", func(e events.Event) {
-		if e.Data == nil {
+		if e.Data == nil || isFromNativeUI(e) {
 			return
 		}
 		sessionID := sessionKey(e.Data)
@@ -1157,7 +1165,7 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 		}
 	})
 	mgr.bus.Subscribe("agent:turn_end", func(e events.Event) {
-		if e.Data == nil {
+		if e.Data == nil || isFromNativeUI(e) {
 			return
 		}
 		sessionID := sessionKey(e.Data)
@@ -1193,7 +1201,7 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 	// engine instead emits {questions: [...]} for structured ask-tool
 	// questions (no requestId) — routed to OnQuestions.
 	askHandler := func(e events.Event) {
-		if e.Data == nil {
+		if e.Data == nil || isFromNativeUI(e) {
 			return
 		}
 		sessionID := sessionKey(e.Data)
@@ -1289,7 +1297,7 @@ func (mgr *ACPManager) subscribeToBusEvents() {
 
 	// Slash commands advertised by the agent: {commands: [{name, description}]}
 	mgr.bus.Subscribe("agent:available_commands", func(e events.Event) {
-		if e.Data == nil {
+		if e.Data == nil || isFromNativeUI(e) {
 			return
 		}
 		sessionID := sessionKey(e.Data)

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -287,11 +286,20 @@ func (a *AppUI) renderRailProjectHoverPopover(c *ui.Context, tc theme.ThemeColor
 							dot = tc.Running
 						}
 						ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
+						renderSessionAgentIcon(c, sess, 13)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 							ui.Text(c, sess.Title).FontSize(12).FontWeight(500).TextColor(tc.Text).SingleLine()
+							meta := sessionAgentBadgeLabel(sess)
 							if !sess.UpdatedAt.IsZero() {
-								ui.Text(c, fmt.Sprintf("%s", sess.UpdatedAt.Format("02 Jan 15:04"))).
-									FontSize(9.5).Font(theme.FontMono).TextColor(tc.TextMuted)
+								ts := sess.UpdatedAt.Format("02 Jan 15:04")
+								if meta != "" {
+									meta = meta + " · " + ts
+								} else {
+									meta = ts
+								}
+							}
+							if meta != "" {
+								ui.Text(c, meta).FontSize(9.5).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 							}
 						})
 					})

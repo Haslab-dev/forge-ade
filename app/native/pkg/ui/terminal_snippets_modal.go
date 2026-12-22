@@ -136,7 +136,7 @@ func (a *AppUI) renderTerminalSnippetsModal(c *ui.Context) {
 				ui.Row(c).Width(240).Height(28).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 					ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
-					ui.TextInput(c, &a.TerminalSnippetSearch).Placeholder("Filter snippets & commands…").Grow(1).FontSize(11)
+					ui.TextInputBase(c, &a.TerminalSnippetSearch).Placeholder("Filter snippets & commands…").Grow(1).FontSize(11)
 				})
 
 				if a.TerminalSnippetTab != "history" {

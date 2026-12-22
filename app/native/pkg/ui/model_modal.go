@@ -342,7 +342,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 			ui.Row(c).Height(44).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(15).Height(15).TextColor(tc.IconMuted)
-				in := ui.TextInput(c, &a.ModelSearchQuery).Placeholder("Search models, providers, or harnesses...").Grow(1).AutoFocus()
+				in := ui.TextInputBase(c, &a.ModelSearchQuery).Placeholder("Search models, providers, or harnesses...").Grow(1).AutoFocus()
 				if in.Submitted() && len(visibleModels) > 0 {
 					selectModel(visibleModels[0])
 				}
@@ -859,6 +859,25 @@ func (a *AppUI) applyModelSelection(harnessID, providerID, providerName, modelID
 				a.Agent.RecordModelChange(sessID, oldSessModel, modelID)
 			} else {
 				a.Agent.SaveSessionToDisk(sess)
+			}
+			// Keep a Bot's config synced when the user switches harness/model
+			// in its Home Chat composer (unless the bot explicitly pinned another).
+			if sess.BotID != "" && sess.ParentSessionID == "" && a.Bots != nil {
+				if bot := a.Bots.Get(sess.BotID); bot != nil {
+					if bot.AgentID != "" || bot.Model != "" || bot.Provider != "" {
+						eff := string(sess.ReasoningEffort)
+						if bot.ReasoningEffort != "" {
+							eff = bot.ReasoningEffort
+						}
+						a.Bots.UpdateConfig(
+							bot.ID, bot.Name, bot.Role, bot.SystemPrompt, bot.Limitations,
+							bot.WorkspacePath, sess.AgentID, sess.AgentType, sess.Provider, modelID, eff,
+						)
+						if a.BotPersonaEditID == bot.ID {
+							a.syncBotPersonaDraft(a.Bots.Get(bot.ID))
+						}
+					}
+				}
 			}
 		}
 	}

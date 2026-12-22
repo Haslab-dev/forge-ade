@@ -295,14 +295,14 @@ func (a *AppUI) renderGitPRsSurface(c *ui.Context, tc theme.ThemeColors, gm *git
 			BorderWidth(1, 0, 0, 0).BorderColor(tc.Border)
 		createForm.Children(func() {
 			ui.Text(c, "New "+singularPR(headerLabel)).FontSize(12).FontWeight(600)
-			ui.TextInput(c, &pp.CreateTitle).Placeholder("Title").Grow(1)
+			ui.TextInputBase(c, &pp.CreateTitle).Placeholder("Title").Grow(1)
 			ui.TextAreaBase(c.Key("pr-create-body"), &pp.CreateBody).Lines(2, 4).
 				Placeholder("Description").Padding(8, 10).
 				Radius(8).Background(tc.Canvas.Alpha(0.35)).BorderWidth(1).BorderColor(tc.Border).FontSize(12)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &pp.CreateBase).Placeholder("base branch").Grow(1)
+				ui.TextInputBase(c, &pp.CreateBase).Placeholder("base branch").Grow(1)
 				ui.Text(c, "←").FontSize(11).TextColor(tc.TextMuted)
-				ui.TextInput(c, &pp.CreateHead).Placeholder("head branch").Grow(1)
+				ui.TextInputBase(c, &pp.CreateHead).Placeholder("head branch").Grow(1)
 				draft := ui.Checkbox(c, &pp.CreateDraft, "Draft").FontSize(11)
 				_ = draft
 			})
@@ -903,8 +903,8 @@ func (a *AppUI) renderGitWorktreesSurface(c *ui.Context, tc theme.ThemeColors, g
 		form.Children(func() {
 			ui.Text(c, "New worktree").FontSize(12).FontWeight(600)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &wt.CreatePath).Placeholder("path (e.g. ../repo-feature)").Grow(1)
-				ui.TextInput(c, &wt.CreateBr).Placeholder("branch").Grow(1)
+				ui.TextInputBase(c, &wt.CreatePath).Placeholder("path (e.g. ../repo-feature)").Grow(1)
+				ui.TextInputBase(c, &wt.CreateBr).Placeholder("branch").Grow(1)
 			})
 			ui.Row(c).Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				newBr := ui.Checkbox(c, &wt.CreateNewBr, "create branch").FontSize(11)

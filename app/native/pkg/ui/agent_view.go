@@ -305,7 +305,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 				if !hasThinkingBlocks && (m.Thinking != "" || m.IsThinking) {
 					a.renderThinkingBlock(c, tc, sessionID, m)
 				}
-				work := ui.Column(c).Gap(6).Padding(0, 0, 0, 14).
+				work := ui.Column(c.Key(fmt.Sprintf("work-%d", m.ID))).Gap(6).Padding(0, 0, 0, 14).
 					BorderWidth(0, 0, 0, 1).BorderColor(tc.Border.Alpha(0.6))
 				work.Children(func() {
 					var toolByID map[string]*agent.ToolExecution
@@ -1373,18 +1373,12 @@ func (a *AppUI) renderWorkPill(c *ui.Context, tc theme.ThemeColors, sessionID st
 			label = fmt.Sprintf("Working for %s", formatWorkDuration(time.Since(m.TurnStartedAt)))
 		}
 	} else {
-		// forge-ade's workSecs: thought durations when known, otherwise an
-		// estimate of two seconds per tool run — never "0s".
-		durationSec := m.ThinkingTimeSec
-		if durationSec <= 0 {
-			durationSec = math.Max(float64(len(m.Tools))*2, 2)
-		}
-		label = fmt.Sprintf("Worked for %s", formatWorkDuration(time.Duration(durationSec*float64(time.Second))))
+		label = fmt.Sprintf("Worked for %s", formatWorkDuration(effectiveWorkDuration(m)))
 	}
 
 	open := m.ShowTools || running
 	// Orca-style ultra-minimal work summary line: "Worked for 32s >" + subtle hairline divider
-	header := ui.Row(c).Height(26).Radius(6).Padding(0, 4).Gap(6).AlignItems(ui.Center).
+	header := ui.Row(c.Key(fmt.Sprintf("workpill-%s-%d", sessionID, m.ID))).Height(26).Radius(6).Padding(0, 4).Gap(6).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Cursor(ui.CursorPointer)
 	header.Children(func() {
 		if running {
@@ -1713,15 +1707,18 @@ func (a *AppUI) renderToolRowEx(c *ui.Context, tc theme.ThemeColors, sessionID s
 		// ZCode ToolSummaryRow: family icon, kind label, content (filename
 		// bright + directory muted / mono command), diffstat, then the
 		// chevron trailing at the row's right edge, hidden until hover.
-		row := ui.Row(c).Height(rowHeight).Radius(6).Padding(0, 8).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		row := ui.Row(c.Key("tool-row-"+thisTool.ID)).Height(rowHeight).Radius(6).Padding(0, 8).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 		labelClicked := false
 		row.Children(func() {
 			if !nested {
-				if running {
-					ui.Spinner(c).Size(12, 12).Label("")
-				} else {
-					ui.Icon(c, v.Icon).Width(15).Height(15).TextColor(tc.IconMuted)
-				}
+				// Fixed 15x15 slot prevents 3px horizontal jump between Spinner (12) and Icon (15).
+				ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					if running {
+						ui.Spinner(c).Size(12, 12).Label("")
+					} else {
+						ui.Icon(c, v.Icon).Width(15).Height(15).TextColor(tc.IconMuted)
+					}
+				})
 			}
 			kindColor := tc.SecondaryLabel
 			if running {
@@ -2532,8 +2529,12 @@ func (a *AppUI) renderConsecutiveSummaryGroup(c *ui.Context, tc theme.ThemeColor
 		}
 		if (m == nil || !m.Done) && ch.tool.Status == "running" {
 			anyRunning = true
-			active = ch.tool
-			activeVisual = v
+			// Keep header pinned to the first running tool so parallel calls
+			// never swap the group title back and forth every frame.
+			if active == nil {
+				active = ch.tool
+				activeVisual = v
+			}
 		}
 	}
 
@@ -2544,7 +2545,7 @@ func (a *AppUI) renderConsecutiveSummaryGroup(c *ui.Context, tc theme.ThemeColor
 	ui.Column(c.Key("tgroup-" + groupKey)).FillWidth().Children(func() {
 		// ZCode ConsecutiveSummaryGroup header: "Explore · 1 search, 1 file"
 		// — kind word bright, noun counts muted, chevron trailing.
-		header := ui.Row(c).Height(30).Radius(6).Padding(0, 8).Gap(8).AlignItems(ui.Center)
+		header := ui.Row(c.Key("tgroup-hdr-"+groupKey)).Height(30).Radius(6).Padding(0, 8).Gap(8).AlignItems(ui.Center)
 		header.Children(func() {
 			ui.Icon(c, groupRepresentativeIcon(kindWord)).Width(15).Height(15).TextColor(tc.IconMuted)
 			if anyRunning && active != nil {
@@ -2585,7 +2586,7 @@ func (a *AppUI) renderConsecutiveSummaryGroup(c *ui.Context, tc theme.ThemeColor
 			// Long runs scroll inside a capped rail, like ZCode's
 			// max-h-[calc(16lh+30px)] container.
 			drawRail := func() {
-				rail := ui.Column(c).Padding(2, 0, 2, 16).Gap(2).
+				rail := ui.Column(c.Key("tgroup-rail-"+groupKey)).Padding(2, 0, 2, 16).Gap(2).
 					BorderWidth(0, 0, 0, 1).BorderColor(tc.Border.Alpha(0.5))
 				rail.Children(func() {
 					for _, ch := range children {

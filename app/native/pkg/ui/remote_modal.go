@@ -915,17 +915,17 @@ func (a *AppUI) renderRemoteVPSTab(c *ui.Context, tc theme.ThemeColors) {
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Row(c).Width(150).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
 					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-					ui.TextInput(c, &a.RemoteVPSNewName).Placeholder("Name (e.g. Prod VPS)").Grow(1)
+					ui.TextInputBase(c, &a.RemoteVPSNewName).Placeholder("Name (e.g. Prod VPS)").Grow(1)
 				})
 				if a.RemoteVPSNewKind == string(remote.EnvKindSSH) {
 					ui.Row(c).Grow(1).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
 						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-						ui.TextInput(c, &a.RemoteVPSNewHost).Placeholder("user@host (e.g. ubuntu@100.64.0.5)").Grow(1)
+						ui.TextInputBase(c, &a.RemoteVPSNewHost).Placeholder("user@host (e.g. ubuntu@100.64.0.5)").Grow(1)
 					})
 				} else {
 					ui.Row(c).Grow(1).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
 						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-						ui.TextInput(c, &a.RemoteVPSNewURL).Placeholder("https://vps.tailnet.ts.net").Grow(1)
+						ui.TextInputBase(c, &a.RemoteVPSNewURL).Placeholder("https://vps.tailnet.ts.net").Grow(1)
 					})
 				}
 			})

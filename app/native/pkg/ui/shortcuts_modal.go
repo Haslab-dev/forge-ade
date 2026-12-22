@@ -57,7 +57,7 @@ func (a *AppUI) renderShortcutsModal(c *ui.Context) {
 			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(14).Height(14).TextColor(tc.TextMuted)
-				in := ui.TextInput(c.Key("shortcuts-search"), &a.ShortcutsSearchQuery).
+				in := ui.TextInputBase(c.Key("shortcuts-search"), &a.ShortcutsSearchQuery).
 					Placeholder("Filter keyboard shortcuts...").Grow(1).FontSize(13)
 				in.AutoFocus()
 				closeBtn := ui.Row(c.Key("shortcuts-close")).Size(26, 26).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)

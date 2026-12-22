@@ -245,25 +245,23 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 		showToggleInHeader = false
 		leftPad = 14
 	} else if bar.Left > 0 {
-		// Clear macOS close/minimize/maximize traffic lights cleanly on the same Y baseline.
-		leftPad = max(bar.Left+14, 88)
+		// Strictly clear macOS red/yellow/green traffic lights (rail is 56px wide, buttons end around x=74px).
+		leftPad = max(bar.Left-NavRailWidth+16, 36)
 	} else if runtime.GOOS == "darwin" {
-		leftPad = 88
+		leftPad = 36
 	}
 
 	// Keep balanced breathing room so floating pill tabs never touch the sidebar edge.
 	if a.Mode == ModeAgent && a.ShowLeftSidebar && !a.IsGitClientOpen && a.AgentViewMode == AgentViewChat {
-		leftPad = 10
+		leftPad = 12
 	}
 
 	rightPad := float32(10)
-	if !(a.Mode == ModeAgent && a.ShowRightDrawer) {
-		if bar.Right > 0 {
-			rightPad = max(bar.Right+10, 135)
-		} else if bar.Left == 0 && (runtime.GOOS == "linux" || runtime.GOOS == "windows") {
-			// On Linux/Windows window buttons are on the right (minimize, maximize, close)
-			rightPad = 135
-		}
+	if bar.Right > 0 {
+		rightPad = max(bar.Right+10, 135)
+	} else if bar.Left == 0 && (runtime.GOOS == "linux" || runtime.GOOS == "windows") {
+		// On Linux/Windows window buttons are on the right (minimize, maximize, close)
+		rightPad = 135
 	}
 
 	hdrBg := tc.Chrome
@@ -283,8 +281,10 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 		hdrRow.DragWindow()
 	}
 	hdrRow.Children(func() {
-		// Left cluster (ZCode navigation & context controls)
-		ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Clip().Children(func() {
+		// Left cluster (ForgeADE brand label + navigation & context controls)
+		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
+			// Brand name in left header (safely after macOS traffic lights).
+			ui.Text(c, "ForgeADE").FontSize(12.5).FontWeight(700).LetterSpacing(-0.2).TextColor(tc.Text).Shrink(0).SingleLine()
 			if showToggleInHeader {
 				toggleTip := "Toggle Sidebar (⌘B)"
 				if IconButton(c, tc, icons.TablerPanelLeft, 15).Shrink(0).Tooltip(toggleTip).Clicked() {

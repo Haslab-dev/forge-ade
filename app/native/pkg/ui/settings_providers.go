@@ -828,7 +828,7 @@ func (a *AppUI) renderProviderDetailView(c *ui.Context, tc theme.ThemeColors, sm
 			ui.Row(c).Height(32).Radius(8).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 				Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
-				ui.TextInput(c, &sm.ModelSearchQuery).Placeholder("Search models (e.g. glm-4.7, glm-5, gpt, claude)...").Grow(1)
+				ui.TextInputBase(c, &sm.ModelSearchQuery).Placeholder("Search models (e.g. glm-4.7, glm-5, gpt, claude)...").Grow(1)
 			})
 
 			modelsList := selectedProfile.AvailableModels

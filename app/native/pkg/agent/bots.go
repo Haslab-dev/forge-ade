@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,20 +17,22 @@ import (
 // limitations/guardrails, and workspace scope. Harness/agent is inherited from
 // the parent chat unless explicitly overridden.
 type BotProfile struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Role           string    `json:"role"`
-	SystemPrompt   string    `json:"systemPrompt,omitempty"`
-	Limitations    string    `json:"limitations,omitempty"`
-	AgentID        string    `json:"agentId,omitempty"`
-	AgentType      string    `json:"agentType,omitempty"` // optional override; empty = inherit from parent chat
-	Model          string    `json:"model,omitempty"`
-	WorkspacePath  string    `json:"workspacePath,omitempty"`
-	HomeSessionID  string    `json:"homeSessionId,omitempty"`
-	Avatar         string    `json:"avatar,omitempty"`
-	Paused         bool      `json:"paused,omitempty"`
-	IsOrchestrator bool      `json:"isOrchestrator,omitempty"`
-	CreatedAt      time.Time `json:"createdAt"`
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	Role            string    `json:"role"`
+	SystemPrompt    string    `json:"systemPrompt,omitempty"`
+	Limitations     string    `json:"limitations,omitempty"`
+	AgentID         string    `json:"agentId,omitempty"`
+	AgentType       string    `json:"agentType,omitempty"`       // optional override; empty = inherit from parent chat
+	Provider        string    `json:"provider,omitempty"`        // optional provider override (for internal RakitKode)
+	Model           string    `json:"model,omitempty"`           // optional model override
+	ReasoningEffort string    `json:"reasoningEffort,omitempty"` // optional reasoning effort: off, low, medium, high, xhigh
+	WorkspacePath   string    `json:"workspacePath,omitempty"`
+	HomeSessionID   string    `json:"homeSessionId,omitempty"`
+	Avatar          string    `json:"avatar,omitempty"`
+	Paused          bool      `json:"paused,omitempty"`
+	IsOrchestrator  bool      `json:"isOrchestrator,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
 }
 
 // FormatPersonaInstructions formats the bot's identity, standing instructions,
@@ -334,15 +337,55 @@ func (st *BotStore) Delete(botID string) {
 	st.saveLocked()
 }
 
-// resolveBotHarnessLocked resolves the effective harness (agentID, agentType, model, provider)
+// UpdateConfig updates a bot's editable persona fields plus optional harness/ACP,
+// provider, model, and reasoning effort overrides. Empty override fields inherit
+// from the active/parent session.
+func (st *BotStore) UpdateConfig(botID, name, role, systemPrompt, limitations, workspacePath, agentID, agentType, provider, model, reasoningEffort string) *BotProfile {
+	if st == nil || botID == "" {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, b := range st.bots {
+		if b != nil && b.ID == botID {
+			if trimmed := strings.TrimSpace(name); trimmed != "" {
+				b.Name = trimmed
+			}
+			b.Role = strings.TrimSpace(role)
+			b.SystemPrompt = strings.TrimSpace(systemPrompt)
+			b.Limitations = strings.TrimSpace(limitations)
+			b.WorkspacePath = strings.TrimSpace(workspacePath)
+			b.AgentID = strings.TrimSpace(agentID)
+			b.AgentType = strings.TrimSpace(agentType)
+			if b.AgentID != "" && b.AgentType == "" {
+				if b.AgentID == "agent-internal" {
+					b.AgentType = "internal"
+				} else {
+					b.AgentType = "acp"
+				}
+			}
+			b.Provider = strings.TrimSpace(provider)
+			b.Model = strings.TrimSpace(model)
+			b.ReasoningEffort = strings.TrimSpace(reasoningEffort)
+			st.saveLocked()
+			cp := *b
+			return &cp
+		}
+	}
+	return nil
+}
+
+// resolveBotHarnessLocked resolves the effective harness (agentID, agentType, model, provider, effort)
 // for a bot: explicit bot override if set, otherwise inherited from parentSessionID (or the
 // current active session), falling back to ActiveAgentID / agent-internal.
 // Caller must hold as.mu.
-func (as *AgentState) resolveBotHarnessLocked(bot *BotProfile, parentSessionID string) (agentID, agentType, model, provider string) {
+func (as *AgentState) resolveBotHarnessLocked(bot *BotProfile, parentSessionID string) (agentID, agentType, model, provider string, effort ReasoningEffort) {
 	if bot != nil {
 		agentID = strings.TrimSpace(bot.AgentID)
 		agentType = strings.TrimSpace(bot.AgentType)
 		model = strings.TrimSpace(bot.Model)
+		provider = strings.TrimSpace(bot.Provider)
+		effort = ReasoningEffort(strings.TrimSpace(bot.ReasoningEffort))
 	}
 	var parent *AgentSession
 	if parentSessionID != "" {
@@ -369,7 +412,12 @@ func (as *AgentState) resolveBotHarnessLocked(bot *BotProfile, parentSessionID s
 		if model == "" {
 			model = parent.Model
 		}
-		provider = parent.Provider
+		if provider == "" {
+			provider = parent.Provider
+		}
+		if effort == "" {
+			effort = parent.ReasoningEffort
+		}
 	}
 	if agentID == "" {
 		agentID = as.ActiveAgentID
@@ -391,7 +439,10 @@ func (as *AgentState) resolveBotHarnessLocked(bot *BotProfile, parentSessionID s
 	if provider == "" {
 		provider = as.ActiveProvider
 	}
-	return agentID, agentType, model, provider
+	if effort == "" {
+		effort = as.ReasoningEffort
+	}
+	return agentID, agentType, model, provider, effort
 }
 
 // OpenBotHomeSession activates (or creates) the persistent Home Chat session
@@ -421,21 +472,22 @@ func (as *AgentState) OpenBotHomeSession(store *BotStore, bot *BotProfile) *Agen
 	if ws == "" {
 		ws = as.workspacePath
 	}
-	agentID, agentType, model, provider := as.resolveBotHarnessLocked(bot, "")
+	agentID, agentType, model, provider, effort := as.resolveBotHarnessLocked(bot, "")
 	sess := &AgentSession{
-		ID:            id,
-		Title:         bot.Name + " · Home",
-		Status:        "idle",
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		Model:         model,
-		Provider:      provider,
-		AgentID:       agentID,
-		AgentType:     agentType,
-		WorkspacePath: ws,
-		BotID:         bot.ID,
-		Tasks:         NewTaskManager(),
-		nextMsgID:     1,
+		ID:              id,
+		Title:           bot.Name + " · Home",
+		Status:          "idle",
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		Model:           model,
+		Provider:        provider,
+		ReasoningEffort: effort,
+		AgentID:         agentID,
+		AgentType:       agentType,
+		WorkspacePath:   ws,
+		BotID:           bot.ID,
+		Tasks:           NewTaskManager(),
+		nextMsgID:       1,
 	}
 	as.Sessions = append([]*AgentSession{sess}, as.Sessions...)
 	as.ActiveSessionID = id
@@ -461,7 +513,7 @@ func (as *AgentState) HandToBot(bot *BotProfile, sourceSessionID, goal string, a
 	}
 	nextSteps := bot.FormatPersonaInstructions()
 	as.mu.Lock()
-	targetAgentID, targetAgentType, targetModel, _ := as.resolveBotHarnessLocked(bot, sourceSessionID)
+	targetAgentID, targetAgentType, targetModel, _, _ := as.resolveBotHarnessLocked(bot, sourceSessionID)
 	as.mu.Unlock()
 	sess, err := as.ExecuteHandoff(HandoffRequest{
 		SourceSessionID: sourceSessionID,
@@ -517,21 +569,22 @@ func (as *AgentState) NewBotSessionWithHandoff(store *BotStore, bot *BotProfile,
 		if ws == "" {
 			ws = as.workspacePath
 		}
-		agentID, agentType, model, provider := as.resolveBotHarnessLocked(bot, sourceSessionID)
+		agentID, agentType, model, provider, effort := as.resolveBotHarnessLocked(bot, sourceSessionID)
 		sess = &AgentSession{
-			ID:            id,
-			Title:         bot.Name + " · Session " + now.Format("15:04"),
-			Status:        "idle",
-			CreatedAt:     now,
-			UpdatedAt:     now,
-			Model:         model,
-			Provider:      provider,
-			AgentID:       agentID,
-			AgentType:     agentType,
-			WorkspacePath: ws,
-			BotID:         bot.ID,
-			Tasks:         NewTaskManager(),
-			nextMsgID:     1,
+			ID:              id,
+			Title:           bot.Name + " · Session " + now.Format("15:04"),
+			Status:          "idle",
+			CreatedAt:       now,
+			UpdatedAt:       now,
+			Model:           model,
+			Provider:        provider,
+			ReasoningEffort: effort,
+			AgentID:         agentID,
+			AgentType:       agentType,
+			WorkspacePath:   ws,
+			BotID:           bot.ID,
+			Tasks:           NewTaskManager(),
+			nextMsgID:       1,
 		}
 		as.Sessions = append([]*AgentSession{sess}, as.Sessions...)
 		as.ActiveSessionID = id
@@ -702,6 +755,199 @@ type TurnProcessStatus struct {
 	BackgroundApprovals int
 }
 
+// ParseTurnTaskID splits a synthesized home-turn task ID ("<sessionID>#turn-<msgID>")
+// into its base session ID and assistant message ID. Returns ok=false for regular
+// child/subagent session IDs.
+func ParseTurnTaskID(id string) (sessionID string, msgID int, ok bool) {
+	idx := strings.LastIndex(id, "#turn-")
+	if idx <= 0 {
+		return id, 0, false
+	}
+	numStr := strings.TrimSpace(id[idx+len("#turn-"):])
+	n, err := strconv.Atoi(numStr)
+	if err != nil || n <= 0 {
+		return id, 0, false
+	}
+	return id[:idx], n, true
+}
+
+// SendBotMessage routes a Bot DM using the Meta Muse Smart Router:
+//   - BotRouteDirect: answers directly in the bot's persistent Home Chat
+//     session with full chained memory and zero spawned subagents.
+//   - BotRouteSubagent: spawns a dedicated background subagent worker session
+//     and posts a compact Subagent task card inside Home Chat so conversation
+//     context stays light and fast.
+func (as *AgentState) SendBotMessage(store *BotStore, bot *BotProfile, text string) (*AgentSession, error) {
+	if as == nil || bot == nil {
+		return nil, fmt.Errorf("bot is required")
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil, fmt.Errorf("message is required")
+	}
+	home := as.OpenBotHomeSession(store, bot)
+	if home == nil {
+		return nil, fmt.Errorf("could not open bot home session")
+	}
+
+	decision := RouteBotMessage(bot, trimmed)
+	now := time.Now()
+	as.mu.Lock()
+	// Only fill empty fields on home from bot overrides; never overwrite a
+	// model/harness/provider/effort the user explicitly switched in the composer.
+	if home.AgentID == "" {
+		if bAgent := strings.TrimSpace(bot.AgentID); bAgent != "" {
+			home.AgentID = bAgent
+			if strings.TrimSpace(bot.AgentType) != "" {
+				home.AgentType = strings.TrimSpace(bot.AgentType)
+			} else if bAgent == "agent-internal" {
+				home.AgentType = "internal"
+			} else {
+				home.AgentType = "acp"
+			}
+		}
+	}
+	if home.Provider == "" {
+		if bProv := strings.TrimSpace(bot.Provider); bProv != "" {
+			home.Provider = bProv
+		}
+	}
+	if home.Model == "" {
+		if bModel := strings.TrimSpace(bot.Model); bModel != "" {
+			home.Model = bModel
+		}
+	}
+	if home.ReasoningEffort == "" {
+		if bEff := strings.TrimSpace(bot.ReasoningEffort); bEff != "" {
+			home.ReasoningEffort = ReasoningEffort(bEff)
+		}
+	}
+	msg := &ChatMessage{
+		ID:        nextMessageIDLocked(home),
+		Role:      "user",
+		Text:      trimmed,
+		Done:      true,
+		Timestamp: now,
+	}
+	home.Messages = append(home.Messages, msg)
+	home.UpdatedAt = now
+	if as.ActiveSessionID == home.ID {
+		as.Messages = home.Messages
+	}
+	as.mu.Unlock()
+
+	if decision.Mode == BotRouteSubagent {
+		taskSess, err := as.SpawnBotTask(store, bot, decision.TaskTitle, trimmed, "", "", false)
+		if err == nil && taskSess != nil {
+			as.mu.Lock()
+			ack := &ChatMessage{
+				ID:                nextMessageIDLocked(home),
+				Role:              "assistant",
+				Text:              fmt.Sprintf("Working on **%s** in a background subagent. You can keep chatting here while it runs.", decision.TaskTitle),
+				Done:              true,
+				Timestamp:         time.Now(),
+				SubagentSessionID: taskSess.ID,
+				SubagentTitle:     decision.TaskTitle,
+			}
+			home.Messages = append(home.Messages, ack)
+			home.UpdatedAt = ack.Timestamp
+			if as.ActiveSessionID == home.ID {
+				as.Messages = home.Messages
+			}
+			as.mu.Unlock()
+			as.SaveSessionToDisk(home)
+			if as.Invalidate != nil {
+				as.Invalidate()
+			}
+			return home, nil
+		}
+	}
+
+	as.SaveSessionToDisk(home)
+	as.TriggerTurnForSession(home.ID, FormatDirectChatPrompt(bot, trimmed))
+	if as.Invalidate != nil {
+		as.Invalidate()
+	}
+	return home, nil
+}
+
+// CompactBotSession compacts the bot's active Home Chat session to shrink
+// context usage while preserving recent conversation turns.
+func (as *AgentState) CompactBotSession(store *BotStore, bot *BotProfile) (int, error) {
+	if as == nil || bot == nil {
+		return 0, fmt.Errorf("bot is required")
+	}
+	home := as.OpenBotHomeSession(store, bot)
+	if home == nil {
+		return 0, fmt.Errorf("could not open bot home session")
+	}
+	as.SelectSession(home.ID)
+	return as.CompactActiveSession()
+}
+
+// ResetBotSession clears the bot's Home Chat history by creating a brand-new
+// clean session (preserving the bot's harness/provider/model/effort config),
+// resetting remote conversation state and token usage to zero.
+func (as *AgentState) ResetBotSession(store *BotStore, bot *BotProfile) *AgentSession {
+	if as == nil || bot == nil {
+		return nil
+	}
+	oldHomeID := bot.HomeSessionID
+	if oldHomeID != "" {
+		if as.ACPMgr != nil {
+			_ = as.ACPMgr.CloseSession(oldHomeID)
+		}
+		if as.engine != nil && as.engine.ACPMgr != nil {
+			_ = as.engine.ACPMgr.CloseSession(oldHomeID)
+		}
+	}
+
+	now := time.Now()
+	as.mu.Lock()
+	id := as.nextSessionIDLocked()
+	ws := bot.WorkspacePath
+	if ws == "" {
+		ws = as.workspacePath
+	}
+	agentID, agentType, model, provider, effort := as.resolveBotHarnessLocked(bot, "")
+	fresh := &AgentSession{
+		ID:              id,
+		Title:           bot.Name + " · Home",
+		Status:          "idle",
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		Model:           model,
+		Provider:        provider,
+		ReasoningEffort: effort,
+		AgentID:         agentID,
+		AgentType:       agentType,
+		WorkspacePath:   ws,
+		BotID:           bot.ID,
+		Tasks:           NewTaskManager(),
+		nextMsgID:       1,
+	}
+	for _, s := range as.Sessions {
+		if s != nil && s.ID == oldHomeID {
+			s.Archived = true
+			break
+		}
+	}
+	as.Sessions = append([]*AgentSession{fresh}, as.Sessions...)
+	as.ActiveSessionID = id
+	as.syncActiveSession()
+	as.mu.Unlock()
+	as.applyPendingLLMModel()
+
+	if store != nil {
+		store.UpdateHomeSession(bot.ID, id)
+	}
+	as.SaveSessionToDisk(fresh)
+	if as.Invalidate != nil {
+		as.Invalidate()
+	}
+	return fresh
+}
+
 // SpawnBotTask launches a background task under bot using either the internal
 // RakitKode harness or an external ACP agent (with optional git worktree isolation).
 func (as *AgentState) SpawnBotTask(store *BotStore, bot *BotProfile, title, taskPrompt, agentID, agentType string, useWorktree bool) (*AgentSession, error) {
@@ -718,7 +964,7 @@ func (as *AgentState) SpawnBotTask(store *BotStore, bot *BotProfile, title, task
 		parentID = home.ID
 	}
 	as.mu.Lock()
-	resolvedID, resolvedType, resolvedModel, _ := as.resolveBotHarnessLocked(bot, parentID)
+	resolvedID, resolvedType, resolvedModel, resolvedProvider, resolvedEffort := as.resolveBotHarnessLocked(bot, parentID)
 	as.mu.Unlock()
 	if strings.TrimSpace(agentID) == "" {
 		agentID = resolvedID
@@ -763,6 +1009,12 @@ func (as *AgentState) SpawnBotTask(store *BotStore, bot *BotProfile, title, task
 		if s != nil && s.ID == rec.SessionID {
 			s.BotID = bot.ID
 			s.Title = workerName
+			if resolvedProvider != "" && s.Provider == "" {
+				s.Provider = resolvedProvider
+			}
+			if resolvedEffort != "" {
+				s.ReasoningEffort = resolvedEffort
+			}
 			taskSess = s
 			break
 		}

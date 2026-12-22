@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"runtime"
+	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -60,6 +61,50 @@ func (a *AppUI) renderBotsStandaloneScreen(c *ui.Context) {
 			a.renderBotsRightInspector(c, tc, bots, groups)
 		}
 	})
+	if a.ShowBotResetConfirm && a.Bots != nil {
+		if bot := a.Bots.Get(a.ActiveStandaloneBotID); bot != nil {
+			a.renderBotResetConfirmModal(c, tc, bot)
+		} else {
+			a.ShowBotResetConfirm = false
+		}
+	}
+}
+
+func (a *AppUI) renderBotResetConfirmModal(c *ui.Context, tc theme.ThemeColors, bot *agent.BotProfile) {
+	a.modal(c, &a.ShowBotResetConfirm, func() {
+		ui.Column(c.Key("bot-reset-confirm")).Width(380).Radius(theme.RadiusDialog).Padding(18).Gap(12).
+			Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icons.TablerRefresh).Width(16).Height(16).TextColor(tc.Error)
+				ui.Text(c, "Reset "+bot.Name+" session?").FontSize(14).FontWeight(600).TextColor(tc.Text)
+			})
+			ui.Text(c, "This clears all chat history in "+bot.Name+"'s active conversation and starts a fresh session with empty context. Completed subagent task logs stay preserved.").
+				FontSize(12).TextColor(tc.TextMuted)
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				cancel := ui.Row(c.Key("brc-cancel")).Height(28).Padding(0, 12).Radius(7).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border)
+				cancel.Children(func() {
+					ui.Text(c, "Cancel").FontSize(11.5).FontWeight(500).TextColor(tc.Text)
+				})
+				if cancel.Clicked() {
+					a.ShowBotResetConfirm = false
+				}
+				confirm := ui.Row(c.Key("brc-confirm")).Height(28).Padding(0, 12).Radius(7).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Error)
+				confirm.Children(func() {
+					ui.Text(c, "Reset Session").FontSize(11.5).FontWeight(600).TextColor(tc.AccentForeground)
+				})
+				if confirm.Clicked() {
+					a.ShowBotResetConfirm = false
+					if a.Agent != nil {
+						a.Agent.ResetBotSession(a.Bots, bot)
+						a.queueToast(ui.Toast{Title: "Session Reset", Description: bot.Name + " started a fresh conversation.", Type: "success"})
+					}
+				}
+			})
+		})
+	})
 }
 
 func (a *AppUI) botsPendingApprovalCount(groups []*agent.BotGroup, bots []*agent.BotProfile) int {
@@ -86,15 +131,15 @@ func (a *AppUI) botsPendingApprovalCount(groups []*agent.BotGroup, bots []*agent
 func (a *AppUI) renderBotsLeftSidebar(c *ui.Context, tc theme.ThemeColors, bots []*agent.BotProfile, groups []*agent.BotGroup) {
 	pending := a.botsPendingApprovalCount(groups, bots)
 
-	ui.Column(c.Key("bots-left-sb")).Width(240).FillHeight().Shrink(0).
-		Background(tc.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Children(func() {
+	ui.Column(c.Key("bots-left-sb")).Width(252).FillHeight().Shrink(0).
+		Background(tc.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(tc.SidebarBorder).Clip().Children(func() {
 		// CR-02: Safe top padding so macOS traffic lights (x < 78px, y < 36px) never touch "Bots" title.
 		bar := c.TitleBar()
-		topPadLeft := float32(28)
+		topPadLeft := float32(36)
 		if bar.Left > 0 {
-			topPadLeft = max(bar.Left-NavRailWidth+16, 28)
+			topPadLeft = max(bar.Left-NavRailWidth+16, 36)
 		} else if runtime.GOOS == "darwin" {
-			topPadLeft = 28
+			topPadLeft = 36
 		}
 		ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 12, 0, topPadLeft).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
 			ui.Text(c, "Bots").FontSize(13.5).FontWeight(600).TextColor(tc.SidebarForeground).Grow(1).SingleLine()
@@ -251,11 +296,8 @@ func (a *AppUI) renderBotsLeftSidebar(c *ui.Context, tc theme.ThemeColors, bots 
 							row.Background(tc.SidebarRowHover)
 						}
 						row.Children(func() {
-							// CR-06: Uniform monochrome role vector squircle in left Bot directory (avatars stay in profile header & chat).
-							ui.Box(c).Size(30, 30).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-								Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Shrink(0).Children(func() {
-								ui.Icon(c, icons.TablerBot).Width(15).Height(15).TextColor(tc.TextMuted)
-							})
+							// Restored real Bot avatar icon in left Bot directory.
+							a.renderBotAvatar(c, tc, b, 28, 7)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 								ui.Text(c, b.Name).FontSize(12.5).FontWeight(500).TextColor(tc.Text).SingleLine()
 								if b.Role != "" {
@@ -534,14 +576,48 @@ func (a *AppUI) renderBotsGroupView(c *ui.Context, tc theme.ThemeColors, g *agen
 func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent.BotProfile) {
 	var home *agent.AgentSession
 	if a.Agent != nil {
-		home = a.Agent.OpenBotHomeSession(a.Bots, bot)
+		if bot.HomeSessionID != "" {
+			home = a.findAgentSessionByID(bot.HomeSessionID)
+		}
+		if home == nil {
+			home = a.Agent.OpenBotHomeSession(a.Bots, bot)
+		}
 	}
 
-	ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 16).Gap(9).AlignItems(ui.Center).
+	ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 16).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).DragWindow().Children(func() {
 		a.renderBotAvatar(c, tc, bot, 22, 6)
 		ui.Text(c, bot.Name).FontSize(13).FontWeight(600).TextColor(tc.Text).SingleLine()
 		ui.Text(c, bot.Role).FontSize(11.5).TextColor(tc.TextMuted).Grow(1).SingleLine()
+		// Compact & Reset Session actions (Meta Muse lightweight context hygiene)
+		compactHdr := ui.Row(c.Key("bdm-hdr-compact")).Size(26, 26).Radius(6).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Compact session context")
+		if compactHdr.Hovered() {
+			compactHdr.Background(tc.Hover)
+		}
+		compactHdr.Children(func() {
+			ui.Icon(c, icons.TablerBolt).Width(13).Height(13).TextColor(tc.TextMuted)
+		})
+		if compactHdr.Clicked() && a.Agent != nil {
+			if removed, err := a.Agent.CompactBotSession(a.Bots, bot); err != nil {
+				a.queueToast(ui.Toast{Title: "Compact", Description: err.Error(), Type: "info"})
+			} else {
+				a.queueToast(ui.Toast{Title: "Session Compacted", Description: fmt.Sprintf("Removed %d older messages.", removed), Type: "success"})
+			}
+		}
+
+		resetHdr := ui.Row(c.Key("bdm-hdr-reset")).Size(26, 26).Radius(6).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Reset session (clear chat & start fresh)")
+		if resetHdr.Hovered() {
+			resetHdr.Background(tc.Hover)
+		}
+		resetHdr.Children(func() {
+			ui.Icon(c, icons.TablerRefresh).Width(13).Height(13).TextColor(tc.TextMuted)
+		})
+		if resetHdr.Clicked() {
+			a.ShowBotResetConfirm = true
+		}
+
 		a.renderBotsDetailToggle(c, tc)
 	})
 
@@ -564,9 +640,22 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 						})
 					}
 
-					// True chronological chat stream (oldest at top, newest at bottom).
-					// Pure conversation only: skip synthetic worker-spawn notices and
-					// Background Worker Update system prompts.
+					// Merge persistent home messages with any legacy orphaned child task replies,
+					// strictly sorted chronologically so user and assistant turns alternate properly.
+					type dmEntry struct {
+						role          string
+						text          string
+						timestamp     string
+						sortKey       int64
+						taskID        string
+						subagentTitle string
+						toolCount     int
+						msgID         int
+						running       bool
+						fromLegacy    bool
+					}
+					var entries []dmEntry
+					seenReplies := map[string]bool{}
 					for _, m := range msgs {
 						if m == nil {
 							continue
@@ -579,36 +668,188 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 							txt = agent.StripBotToolNoise(txt)
 							txt = stripWorkerLines(txt)
 						}
-						if txt == "" {
+						isRun := m.Role == "assistant" && !m.Done
+						toolCnt := len(m.Tools)
+						if txt == "" && !isRun && toolCnt == 0 && m.SubagentSessionID == "" {
 							continue
 						}
-						if m.Role == "user" {
-							ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+						ts := ""
+						var sk int64
+						if !m.Timestamp.IsZero() {
+							ts = m.Timestamp.Format("15:04")
+							sk = m.Timestamp.UnixNano()
+						}
+						if m.Role != "user" && txt != "" {
+							seenReplies[strings.TrimSpace(txt)] = true
+						}
+						taskID := m.SubagentSessionID
+						if taskID == "" && m.Role == "assistant" && home != nil && (toolCnt > 0 || len(m.Changes) > 0) {
+							taskID = fmt.Sprintf("%s#turn-%d", home.ID, m.ID)
+						}
+						entries = append(entries, dmEntry{
+							role:          m.Role,
+							text:          txt,
+							timestamp:     ts,
+							sortKey:       sk,
+							taskID:        taskID,
+							subagentTitle: m.SubagentTitle,
+							toolCount:     toolCnt,
+							msgID:         m.ID,
+							running:       isRun,
+						})
+					}
+					for _, tk := range tasks {
+						// Home-turn summaries are already represented by home.Messages above.
+						if _, _, isTurn := agent.ParseTurnTaskID(tk.SessionID); isTurn {
+							continue
+						}
+						var child *agent.AgentSession
+						if tk.SessionID != "" {
+							child = a.findAgentSessionByID(tk.SessionID)
+						}
+						replyText := strings.TrimSpace(agent.StripBotToolNoise(tk.Summary))
+						if replyText == "" && child != nil {
+							for j := len(child.Messages) - 1; j >= 0; j-- {
+								cm := child.Messages[j]
+								if cm != nil && cm.Role == "assistant" && strings.TrimSpace(cm.Text) != "" {
+									replyText = strings.TrimSpace(agent.StripBotToolNoise(cm.Text))
+									break
+								}
+							}
+						}
+						isRun := tk.Status == "running" || tk.Status == "working" || tk.Status == "streaming"
+						if replyText == "" && !isRun {
+							continue
+						}
+						if replyText != "" && seenReplies[replyText] {
+							continue
+						}
+						if replyText != "" {
+							seenReplies[replyText] = true
+						}
+						ts := ""
+						var sk int64
+						if !tk.UpdatedAt.IsZero() {
+							ts = tk.UpdatedAt.Format("15:04")
+							sk = tk.UpdatedAt.UnixNano()
+						}
+						entries = append(entries, dmEntry{
+							role:       "assistant",
+							text:       replyText,
+							timestamp:  ts,
+							sortKey:    sk,
+							taskID:     tk.SessionID,
+							toolCount:  len(tk.Steps),
+							running:    isRun,
+							fromLegacy: true,
+						})
+					}
+
+					sort.SliceStable(entries, func(i, j int) bool {
+						if entries[i].sortKey != entries[j].sortKey {
+							if entries[i].sortKey == 0 {
+								return true
+							}
+							if entries[j].sortKey == 0 {
+								return false
+							}
+							return entries[i].sortKey < entries[j].sortKey
+						}
+						if entries[i].msgID != entries[j].msgID && entries[i].msgID > 0 && entries[j].msgID > 0 {
+							return entries[i].msgID < entries[j].msgID
+						}
+						if entries[i].role != entries[j].role {
+							return entries[i].role == "user"
+						}
+						return false
+					})
+
+					for ei, ent := range entries {
+						if ent.role == "user" {
+							ui.Row(c.Key(fmt.Sprintf("bdm-u-%d", ei))).FillWidth().Justify(ui.End).Children(func() {
 								ui.Column(c).MaxWidth(520).Padding(10, 14).Radius(12).
-									Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-									ui.Text(c, txt).FontSize(13).TextColor(tc.Text)
+									Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+									ui.Text(c, ent.text).FontSize(13).TextColor(tc.Text)
 								})
 							})
 							continue
 						}
 						timeLbl := ""
-						if !m.Timestamp.IsZero() {
-							timeLbl = "  " + m.Timestamp.Format("15:04")
+						if ent.timestamp != "" {
+							timeLbl = "  " + ent.timestamp
 						}
-						ui.Row(c).Gap(10).AlignItems(ui.Start).FillWidth().Children(func() {
+						e := ent
+						ui.Row(c.Key(fmt.Sprintf("bdm-a-%d", ei))).Gap(10).AlignItems(ui.Start).FillWidth().Children(func() {
 							a.renderBotAvatar(c, tc, bot, 28, 7)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-								ui.Text(c, bot.Name+timeLbl).FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
-								// CR-06: Intercept raw ACP/CLI stderr and render structured Diagnostic Error Card.
-								if diag, ok := ParseDiagnosticError(txt); ok {
-									a.renderDiagnosticErrorCard(c, tc, fmt.Sprintf("bot-%s-%d", bot.ID, m.ID), diag)
-								} else if isSystemModelEcho(txt) {
-									ui.Box(c).Padding(3, 8).Radius(theme.RadiusPillV2).
-										Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
-										ui.Text(c, txt).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, bot.Name+timeLbl).FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
+									if e.running {
+										ui.Spinner(c).Size(10, 10).Label("")
+										ui.Text(c, "Thinking…").FontSize(10.5).TextColor(tc.Running)
+									}
+									if e.taskID != "" {
+										chipLbl := "Details"
+										if e.toolCount > 0 {
+											chipLbl = fmt.Sprintf("Subagent · %d steps", e.toolCount)
+										}
+										openChip := ui.Row(c.Key(fmt.Sprintf("bdm-tk-%d", ei))).Height(18).Padding(0, 6).Radius(4).
+											AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.PaneSubtle).
+											BorderWidth(1).BorderColor(tc.BorderSubtle)
+										openChip.Children(func() {
+											ui.Text(c, chipLbl).FontSize(9.5).TextColor(tc.TextMuted)
+										})
+										if openChip.Clicked() {
+											a.TaskInspectSessionID = e.taskID
+											a.TaskInspectSelectedIdx = 0
+											a.ShowTaskInspectModal = true
+										}
+									}
+								})
+								if e.text != "" {
+									if diag, ok := ParseDiagnosticError(e.text); ok {
+										a.renderDiagnosticErrorCard(c, tc, fmt.Sprintf("bot-%s-%d", bot.ID, ei), diag)
+									} else if isSystemModelEcho(e.text) {
+										ui.Box(c).Padding(3, 8).Radius(theme.RadiusPillV2).
+											Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+											ui.Text(c, e.text).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
+										})
+									} else {
+										a.renderBotsMarkdown(c, e.text)
+									}
+								}
+								// Compact Muse-style Subagent Task Card
+								if e.subagentTitle != "" && e.taskID != "" {
+									stLabel, stCol := "Subagent", tc.Running
+									if sub := a.findAgentSessionByID(e.taskID); sub != nil {
+										switch sub.Status {
+										case "running":
+											stLabel, stCol = "Running", tc.Running
+										case "completed", "done", "idle":
+											stLabel, stCol = "Complete", tc.Ok
+										case "failed", "error":
+											stLabel, stCol = "Failed", tc.Danger
+										}
+									}
+									card := ui.Row(c.Key(fmt.Sprintf("bdm-subcard-%d", ei))).Padding(8, 11).Gap(9).Radius(9).
+										Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).
+										AlignItems(ui.Center).Cursor(ui.CursorPointer)
+									if card.Hovered() {
+										card.Background(tc.Hover)
+									}
+									card.Children(func() {
+										ui.Box(c).Size(7, 7).Radius(4).Background(stCol)
+										ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+											ui.Text(c, e.subagentTitle).FontSize(12).FontWeight(600).TextColor(tc.Text).SingleLine()
+											ui.Text(c, stLabel+" · Click to inspect steps").FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+										})
+										ui.Icon(c, icons.TablerChevronRight).Width(13).Height(13).TextColor(tc.TextMuted)
 									})
-								} else {
-									a.renderBotsMarkdown(c, txt)
+									if card.Clicked() {
+										a.TaskInspectSessionID = e.taskID
+										a.TaskInspectSelectedIdx = 0
+										a.ShowTaskInspectModal = true
+									}
 								}
 							})
 						})
@@ -618,18 +859,13 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 				})
 			})
 
-			// CR-06: Removed repetitive hint text under composer (explained in Detailed toggle tooltip).
 			a.renderBotsComposer(c, tc, fmt.Sprintf("Message %s…", bot.Name), "",
 				func(text string) {
 					if a.Agent != nil {
-						if home != nil {
-							home.Messages = append(home.Messages, &agent.ChatMessage{
-								Role:      "user",
-								Text:      text,
-								Timestamp: home.UpdatedAt,
-							})
-						}
-						_, _ = a.Agent.SpawnBotTask(a.Bots, bot, bot.Name+": "+truncateSimple(text, 32), text, "", "", false)
+						// Meta Muse model: send directly into the bot's persistent Home Chat
+						// session so conversation history/memory is chained across turns.
+						// Real tool runs & subagents surface in the right Tasks timeline.
+						_, _ = a.Agent.SendBotMessage(a.Bots, bot, text)
 					}
 				})
 		})
@@ -704,9 +940,9 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placehol
 	compactToolbar := a.BotsDetailMode == "detailed" || (winW > 0 && winW < 1080)
 
 	ui.Column(c).Padding(8, 24, 14, 24).Gap(6).Children(func() {
-		ui.Column(c.Key("bots-composer-card")).Radius(16).Padding(12, 14, 10, 14).Gap(10).
-			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Input).Children(func() {
-			in := ui.TextInput(c.Key("bots-composer-in"), &a.BotsDraftText).Placeholder(placeholder).FillWidth()
+		ui.Column(c.Key("bots-composer-card")).Radius(theme.RadiusDialog).Padding(12, 14, 10, 14).Gap(8).
+			Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).Children(func() {
+			in := ui.TextInputBase(c.Key("bots-composer-in"), &a.BotsDraftText).Placeholder(placeholder).FillWidth().Padding(2, 0).FontSize(13)
 
 			// Full Agent/ACP-style toolbar row (auto-collapses to crisp icons when narrow)
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -936,7 +1172,8 @@ func (a *AppUI) renderBotsRightInspector(c *ui.Context, tc theme.ThemeColors, bo
 		Background(tc.Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(tc.SidebarBorder).Children(func() {
 		// If a Task Session record is selected, show its full tools & progress log here!
 		if a.BotsTaskRecordID != "" {
-			sess := a.findAgentSessionByID(a.BotsTaskRecordID)
+			baseID, turnMsgID, _ := agent.ParseTurnTaskID(a.BotsTaskRecordID)
+			sess := a.findAgentSessionByID(baseID)
 			ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.SidebarBorder).Children(func() {
 				ui.Text(c, "Task Session").FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
@@ -957,18 +1194,14 @@ func (a *AppUI) renderBotsRightInspector(c *ui.Context, tc theme.ThemeColors, bo
 						a.selectAgentSession(sess)
 					}
 					ui.Box(c).Height(1).FillWidth().Background(tc.Border)
-					ui.Text(c, fmt.Sprintf("Messages & tool calls (%d)", len(sess.Messages))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
-					for _, m := range sess.Messages {
-						if m == nil {
-							continue
-						}
-						txt := strings.TrimSpace(m.Text)
-						if txt == "" {
-							continue
-						}
+					steps := buildTaskInspectStepsForTurn(sess, turnMsgID)
+					ui.Text(c, fmt.Sprintf("Steps & tool calls (%d)", len(steps))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
+					for _, st := range steps {
 						ui.Column(c).Padding(8, 10).Radius(8).Background(tc.SurfaceRaised).Children(func() {
-							ui.Text(c, strings.ToUpper(m.Role)).FontSize(9.5).FontWeight(600).TextColor(tc.TextMuted)
-							ui.Text(c, truncateSimple(txt, 220)).FontSize(11.5).TextColor(tc.Text)
+							ui.Text(c, strings.ToUpper(st.Kind)+" · "+st.Title).FontSize(9.5).FontWeight(600).TextColor(tc.TextMuted)
+							if st.Output != "" {
+								ui.Text(c, truncateSimple(st.Output, 220)).FontSize(11.5).TextColor(tc.Text)
+							}
 						})
 					}
 				})
@@ -981,8 +1214,8 @@ func (a *AppUI) renderBotsRightInspector(c *ui.Context, tc theme.ThemeColors, bo
 		// status, 3-icon segmented tabs: Tasks / Approvals / Persona).
 		if a.BotsNavSection == "bot" {
 			if bot := a.Bots.Get(a.ActiveStandaloneBotID); bot != nil {
-				if a.Agent != nil {
-					if home := a.Agent.OpenBotHomeSession(a.Bots, bot); home != nil && a.Agent.ActiveSessionID != home.ID {
+				if a.Agent != nil && bot.HomeSessionID != "" {
+					if home := a.findAgentSessionByID(bot.HomeSessionID); home != nil && a.Agent.ActiveSessionID != home.ID {
 						a.Agent.SelectSession(home.ID)
 					}
 				}
@@ -1186,6 +1419,10 @@ func isBotSystemNoiseMessage(role, text string) bool {
 		if strings.HasPrefix(plain, "Noted") && strings.Contains(t, "session-") {
 			return true
 		}
+		// Suppress raw internal relay chatter containing "(session-XXXX)" IDs.
+		if strings.Contains(t, "(session-") && strings.Contains(strings.ToLower(t), "completed") {
+			return true
+		}
 	}
 	return false
 }
@@ -1220,9 +1457,10 @@ func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors
 	// Hard filter: drop casual greetings ("hi", "?", "thanks") without task/tool runs.
 	var tasks []agent.BotTaskSummary
 	for _, tk := range allTasks {
+		baseID, _, _ := agent.ParseTurnTaskID(tk.SessionID)
 		var sess *agent.AgentSession
-		if tk.SessionID != "" {
-			sess = a.findAgentSessionByID(tk.SessionID)
+		if baseID != "" && baseID == tk.SessionID {
+			sess = a.findAgentSessionByID(baseID)
 		}
 		if isTaskSession(tk, sess) {
 			tasks = append(tasks, tk)
@@ -1311,10 +1549,10 @@ func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors
 				})
 			default: // "tasks" (borderless grouped timeline)
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d task sessions", len(tasks))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted).Grow(1)
+					ui.Text(c, fmt.Sprintf("%d subagent tasks", len(tasks))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted).Grow(1)
 					newSess := ui.Row(c.Key("binsp-new-sess")).Height(22).Padding(0, 8).Radius(theme.RadiusPillV2).Gap(4).
 						Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).
-						Cursor(ui.CursorPointer).Tooltip("New session with handoff")
+						Cursor(ui.CursorPointer).Tooltip("New conversation thread with handoff")
 					newSess.Children(func() {
 						ui.Icon(c, icons.TablerPlus).Width(10).Height(10).TextColor(tc.Text)
 						ui.Text(c, "New").FontSize(10.5).FontWeight(500).TextColor(tc.Text)
@@ -1324,18 +1562,15 @@ func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors
 					}
 				})
 				if len(tasks) == 0 {
-					ui.Text(c, "No task executions yet. Casual chats are kept out of this timeline.").FontSize(11.5).TextColor(tc.TextMuted)
+					ui.Text(c, "No subagent tasks yet. Tasks appear here when "+bot.Name+" runs tools or spawns background subagents.").FontSize(11.5).TextColor(tc.TextMuted)
 					return
 				}
 
 				groupsOrder := []string{"SCHEDULED", "TODAY", "YESTERDAY", "OLDER"}
 				grouped := map[string][]agent.BotTaskSummary{}
+				now := a.timelineNow()
 				for _, tk := range tasks {
-					g := groupBotTimelineEntry(tk.Status, tk.UpdatedAt, tk.UpdatedAt)
-					if tk.Status != "scheduled" && !tk.UpdatedAt.IsZero() {
-						// Classify relative to current time
-						g = groupBotTimelineEntry(tk.Status, tk.UpdatedAt, a.timelineNow())
-					}
+					g := groupBotTimelineEntry(tk.Status, tk.UpdatedAt, now)
 					grouped[g] = append(grouped[g], tk)
 				}
 

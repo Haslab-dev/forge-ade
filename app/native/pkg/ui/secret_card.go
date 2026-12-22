@@ -68,11 +68,11 @@ func (a *AppUI) renderSecretIsolationCard(c *ui.Context, tc theme.ThemeColors, a
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Width(160).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
 				Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-				ui.TextInput(c, &a.SecretDraftVarName).Placeholder("ENV_VAR_NAME").Grow(1)
+				ui.TextInputBase(c, &a.SecretDraftVarName).Placeholder("ENV_VAR_NAME").Grow(1)
 			})
 			ui.Row(c).Grow(1).Height(30).Radius(7).Padding(0, 8).AlignItems(ui.Center).
 				Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-				ui.TextInput(c, &a.SecretDraftValue).Placeholder("Paste secret value...").Password().Grow(1).AutoFocus()
+				ui.TextInputBase(c, &a.SecretDraftValue).Placeholder("Paste secret value...").Password().Grow(1).AutoFocus()
 			})
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

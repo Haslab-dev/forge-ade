@@ -133,7 +133,7 @@ func (a *AppUI) renderProjectSwitcherModal(c *ui.Context) {
 			ui.Row(c).Padding(12, 14).Gap(10).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(16).Height(16).TextColor(tc.IconMuted)
-				in := ui.TextInput(c, &a.ProjectSwitcherQuery).Placeholder("Search projects...").Grow(1).AutoFocus()
+				in := ui.TextInputBase(c, &a.ProjectSwitcherQuery).Placeholder("Search projects...").Grow(1).AutoFocus()
 				if in.Submitted() && totalCount > 0 {
 					allEntries := append(append([]projectSwitcherEntry{}, thisWindow...), recentProjects...)
 					if a.projectSwitcherSelected >= 0 && a.projectSwitcherSelected < len(allEntries) {

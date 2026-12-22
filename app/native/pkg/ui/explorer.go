@@ -547,7 +547,7 @@ func (a *AppUI) renderRenameFileModal(c *ui.Context) {
 			Children(func() {
 				ui.Text(c, "Rename").FontSize(14).FontWeight(600)
 				ui.Text(c, a.RenameFileOldPath).FontSize(11).TextColor(tc.TextMuted).SingleLine()
-				in := ui.TextInput(c, &a.RenameFilePath).Grow(1).AutoFocus()
+				in := ui.TextInputBase(c, &a.RenameFilePath).Grow(1).AutoFocus()
 				save := func() {
 					if a.RenameFilePath == "" || a.RenameFilePath == a.RenameFileOldPath {
 						a.ShowRenameFileModal = false
@@ -659,7 +659,7 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 			ui.Row(c).Grow(1).Height(28).Radius(8).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 				Background(tc.ToolbarControl).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
-				ui.TextInput(c.Key("exp-filter-input"), &ws.FilterQuery).Placeholder("Go to file…").Grow(1)
+				ui.TextInputBase(c.Key("exp-filter-input"), &ws.FilterQuery).Placeholder("Go to file…").Grow(1)
 			})
 			if IconButton(c.Key("exp-micro-newfile"), tc, icons.TablerFilePlus, 12).Tooltip("New File").Clicked() {
 				a.ShowNewFileModal = true
@@ -682,7 +682,7 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 			ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 				Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
-				in := ui.TextInput(c.Key("exp-search-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1).FontSize(11.5)
+				in := ui.TextInputBase(c.Key("exp-search-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1).FontSize(11.5)
 				if in.Changed() {
 					a.FileSearchMode = expMode
 					a.scheduleEditorSearch()

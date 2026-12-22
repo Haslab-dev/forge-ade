@@ -157,7 +157,7 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 		ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
-			in := ui.TextInput(c.Key("fs-query-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1).FontSize(11.5)
+			in := ui.TextInputBase(c.Key("fs-query-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1).FontSize(11.5)
 			if in.Changed() {
 				a.scheduleEditorSearch()
 			}
