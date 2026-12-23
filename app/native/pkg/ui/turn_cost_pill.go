@@ -22,6 +22,9 @@ func formatCompactTokens(n int) string {
 // renderTurnCostPill renders a compact token & cost summary pill on the last
 // completed assistant message of a session, with click-to-expand breakdown.
 func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *agent.AgentSession, msg *agent.ChatMessage) {
+	if a.Mode == ModeStudio {
+		return
+	}
 	if sess == nil || msg == nil || msg.Role != "assistant" {
 		return
 	}

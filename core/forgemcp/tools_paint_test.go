@@ -67,4 +67,14 @@ func TestRegisterPaintToolsAndWorkflow(t *testing.T) {
 	if _, err := os.Stat(jpgOut); err != nil {
 		t.Fatalf("expected exported jpg: %v", err)
 	}
+
+	if err := pm.Active().SetLayerLocked("lineart", true); err != nil {
+		t.Fatalf("SetLayerLocked failed: %v", err)
+	}
+	if _, err := srv.handlers["forge_paint_create"](context.Background(), map[string]any{"width": 128, "height": 128}); err == nil {
+		t.Fatal("expected forge_paint_create to refuse destructive reset when locked layers exist")
+	}
+	if _, err := srv.handlers["forge_paint_create"](context.Background(), map[string]any{"width": 128, "height": 128, "force": true}); err != nil {
+		t.Fatalf("expected forced forge_paint_create to succeed, got %v", err)
+	}
 }

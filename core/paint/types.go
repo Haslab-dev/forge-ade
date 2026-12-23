@@ -55,6 +55,7 @@ type Layer struct {
 	ID          string       `json:"id"`
 	Name        string       `json:"name"`
 	Visible     bool         `json:"visible"`
+	Locked      bool         `json:"locked"`
 	Opacity     float64      `json:"opacity"` // 0..1
 	BlendMode   BlendMode    `json:"blendMode"`
 	ClipToBelow bool         `json:"clipToBelow"`
@@ -66,6 +67,7 @@ type LayerInfo struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
 	Visible     bool      `json:"visible"`
+	Locked      bool      `json:"locked"`
 	Opacity     float64   `json:"opacity"`
 	BlendMode   BlendMode `json:"blendMode"`
 	ClipToBelow bool      `json:"clipToBelow"`
@@ -93,4 +95,6 @@ type Canvas struct {
 	nextLayerSeq int
 	undoStack    []undoSnapshot
 	redoStack    []undoSnapshot
+	batchActive  bool
+	batchSaved   map[string]bool
 }

@@ -151,7 +151,7 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 			railBtn("editor", icons.TablerCode, "Code Editor (⌘4)", a.Mode == ModeEditor, nil, func() {
 				a.enterEditorModeFromRail()
 			})
-			railBtn("studio", icons.TablerPalette, "Studio Mode", a.Mode == ModeStudio, nil, func() {
+			railBtn("studio", icons.TablerPalette, "Studio Mode (⌘5)", a.Mode == ModeStudio, nil, func() {
 				a.setMode(ModeStudio)
 				a.IsGitClientOpen = false
 				a.EditorPaneOpen = false
@@ -351,66 +351,7 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 			// Thin divider before Zone D
 			ui.Box(c).Width(24).Height(1).Background(tc.BorderSubtle).Margin(2, 0)
 
-			// Zone D: Pinned Utility Footer (Compact Music Icon, Quota Donut Ring, SSH Health, Settings)
-			if a.Engine != nil && a.Engine.MusicMgr != nil {
-				mgr := a.Engine.MusicMgr
-				snap := mgr.Snapshot()
-				isPlaying := snap.Playing && !snap.Paused
-				trackTitle := "Music Player"
-				if snap.CurrentIdx >= 0 && snap.CurrentIdx < len(snap.Tracks) {
-					trackTitle = snap.Tracks[snap.CurrentIdx].Title
-				}
-				openTip := "Music Player (right-click for Play/Pause)"
-				if isPlaying {
-					openTip = "Playing: " + trackTitle + " (right-click for Pause)"
-				} else if trackTitle != "Music Player" {
-					openTip = trackTitle + " — Click to open, right-click to Play"
-				}
-				musBtn := ui.Box(c.Key("v2-rail-music-open")).Size(34, 32).Radius(theme.RadiusCardV2).
-					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(openTip)
-				if a.ShowMusicModal {
-					musBtn.Background(tc.Active)
-				} else if musBtn.Hovered() {
-					musBtn.Background(tc.Hover)
-				}
-				musBtn.Children(func() {
-					icCol := tc.TextMuted
-					if isPlaying || a.ShowMusicModal {
-						icCol = tc.Accent
-					}
-					ui.Icon(c, icons.TablerMusic).Width(15).Height(15).TextColor(icCol)
-					if isPlaying {
-						ui.Box(c).Absolute().Top(5).Right(6).Size(6, 6).Radius(3).
-							Background(tc.Ok).BorderWidth(1).BorderColor(tc.Rail)
-					}
-				})
-				if musBtn.Clicked() {
-					a.ShowMusicModal = !a.ShowMusicModal
-				}
-				musBtn.ContextMenu(func(m *ui.Menu) {
-					lbl := "Play"
-					if isPlaying {
-						lbl = "Pause"
-					}
-					if m.Item(lbl).Chosen() {
-						if len(snap.Tracks) == 0 {
-							a.ShowMusicModal = true
-						} else {
-							_ = mgr.TogglePlayPause()
-						}
-					}
-					if len(snap.Tracks) > 1 {
-						if m.Item("Next Track").Chosen() {
-							_ = mgr.Next()
-						}
-					}
-					m.Separator()
-					if m.Item("Open Music Player").Chosen() {
-						a.ShowMusicModal = true
-					}
-				})
-			}
-
+			// Zone D: Pinned Utility Footer (Quota Donut Ring, SSH Health, Settings)
 			a.renderQuotaRingButton(c, tc)
 
 			connected, host := a.activeSSHHostStatus()

@@ -2,11 +2,9 @@ package ui
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"math"
-	urlpkg "net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,7 +24,9 @@ import (
 	corestudio "github.com/hasdev/forge-ade/core/studio"
 )
 
-// renderStudioSurface is the top-level native UI surface for Studio Mode.
+// renderStudioSurface is the top-level native UI surface for Studio Mode v2
+// (CR-FORGE-STUDIO-2026-03): single 36px flush-top header + 3 surfaces:
+// Canvas | Paint | Vault. Legacy Image & Video Generators have been removed.
 func (a *AppUI) renderStudioSurface(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 
@@ -37,20 +37,57 @@ func (a *AppUI) renderStudioSurface(c *ui.Context) {
 		}
 		a.initStudioManager(ws)
 	}
-
+	st := a.studioV2()
 	project := a.Studio.ActiveProject()
 
-	ui.Column(c).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
-		// Main Studio Work Area
-		// - Image or Video Generator: 100% Pure Native Workflow Studio (Pipeline Builder + ComfyUI JSON Injection)
-		// - Presentation, Slides, Motion, or 2D/3D Sandbox: Pure Native GPU Canvas + Left Chat Agent
-		if project != nil && (project.Type == corestudio.ArtifactTypeImage || project.Type == corestudio.ArtifactTypeVideo) {
-			a.closeStudioWebView()
-			a.renderStudioNativeWorkflow(c, tc, project)
-		} else {
-			a.closeStudioNodeWebView()
-			a.renderStudioSplitAgentViewer(c, tc, project)
-		}
+	ui.Box(c.Key("studio-v2-root")).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
+		ui.Column(c).Fill().Children(func() {
+			// Single unified 36px flush-top Studio header (CR-S01 / CR-S02)
+			a.renderStudioHeaderV2(c, tc)
+
+			// Body adapts cleanly per sub-mode:
+			// - Vault: full gallery canvas (zero left AI chat sidebar)
+			// - Canvas / Paint: collapsible AI Co-Creator left panel + active creative surface
+			if st.SubMode == corestudio.SubModeVault {
+				a.closeStudioWebView()
+				a.renderStudioVaultSurface(c, tc)
+				return
+			}
+
+			minChatW, maxChatW := a.studioChatBounds(c)
+			if a.StudioLeftChatWidth <= 0 {
+				a.StudioLeftChatWidth = 300
+			}
+			a.StudioLeftChatWidth = min(max(a.StudioLeftChatWidth, minChatW), maxChatW)
+
+			ui.Row(c.Key("studio-v2-body")).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+				if !a.StudioChatCollapsed {
+					a.renderStudioChatPanel(c, tc, a.StudioLeftChatWidth)
+					RightResizeHandle(c, &a.StudioLeftChatWidth, minChatW, maxChatW, 300)
+				} else {
+					ui.Column(c.Key("studio-chat-reopen")).Width(36).FillHeight().Padding(8, 0).Gap(8).
+						Background(tc.PaneSubtle).BorderWidth(0, 1, 0, 0).BorderColor(tc.BorderSubtle).
+						AlignItems(ui.Center).Children(func() {
+						expandBtn := IconButton(c, tc, icons.TablerChevronRight, 14)
+						expandBtn.Tooltip("Show AI Co-Creator (⌘B)")
+						if expandBtn.Clicked() {
+							a.StudioChatCollapsed = false
+						}
+					})
+				}
+
+				if st.SubMode == corestudio.SubModePaint {
+					a.closeStudioWebView()
+					a.renderStudioPaintViewer(c, tc, project)
+				} else {
+					a.renderStudioCanvasSurface(c, tc, project)
+				}
+			})
+		})
+
+		// Overlay modals (contextual Export & New Artifact)
+		a.renderStudioExportModal(c, tc)
+		a.renderStudioNewArtifactModal(c, tc)
 	})
 }
 
@@ -138,9 +175,6 @@ func (a *AppUI) renderStudioHeader(c *ui.Context, tc theme.ThemeColors, project 
 				domainTab("tab-dom-motion", "Motion", corestudio.ArtifactTypeMotion, icons.TablerMovie)
 				domainTab("tab-dom-3d", "3D Sandbox", corestudio.ArtifactTypeCodeJS, icons.TablerRotate)
 				domainTab("tab-dom-paint", "Paint", corestudio.ArtifactTypePaint, icons.TablerBrush)
-				ui.Box(c).Size(1, 12).Background(tc.Border)
-				domainTab("tab-dom-image", "Image Studio", corestudio.ArtifactTypeImage, icons.TablerPhoto)
-				domainTab("tab-dom-video", "Video Studio", corestudio.ArtifactTypeVideo, icons.TablerSparkles)
 			})
 		})
 
@@ -248,10 +282,6 @@ func (a *AppUI) studioEnsureProjectForType(artType corestudio.ArtifactType) {
 		a.Studio.CreateProject("3D Torus Knot", "Three.js Realtime Sandbox", artType)
 	case corestudio.ArtifactTypePaint:
 		a.Studio.CreateProject("Paint Studio", "Layered AI Illustration Canvas", artType)
-	case corestudio.ArtifactTypeImage:
-		a.Studio.CreateProject("Image Node Workflow", "Visual Node Graph Workflow", artType)
-	case corestudio.ArtifactTypeVideo:
-		a.Studio.CreateProject("Video Node Workflow", "Video Latent Node Pipeline", artType)
 	}
 }
 
@@ -269,7 +299,6 @@ func (a *AppUI) clearStudioSpace(c *ui.Context) {
 	a.StudioSelectedSlideIdx = 0
 	a.StudioTimelineTime = 0
 	a.StudioTimelinePlaying = false
-	a.StudioGeneratedImagePath = ""
 	a.StudioViewMode = "canvas"
 	a.closeStudioWebView()
 
@@ -327,9 +356,12 @@ func (a *AppUI) studioChatBounds(c *ui.Context) (float32, float32) {
 	if a.ShowRightDrawer {
 		availableW -= a.RightDrawerWidth
 	}
-	minW, maxW := float32(320), float32(720)
-	if availableW > 0 && availableW*0.55 < maxW {
-		maxW = max(minW, availableW*0.55)
+	minW, maxW := float32(280), float32(460)
+	if a.StudioV2 != nil && (a.StudioV2.CanvasViewMode == "split" || a.StudioV2.ShowInspector) {
+		maxW = 360
+	}
+	if availableW > 0 && availableW*0.42 < maxW {
+		maxW = max(minW, availableW*0.42)
 	}
 	return minW, maxW
 }
@@ -538,8 +570,6 @@ func renderStudioEmptyState(c *ui.Context, tc theme.ThemeColors, a *AppUI) {
 			quick("motion", "Motion", corestudio.ArtifactTypeMotion, icons.TablerMovie)
 			quick("3d", "3D Sandbox", corestudio.ArtifactTypeCodeJS, icons.TablerRotate)
 			quick("paint", "Paint", corestudio.ArtifactTypePaint, icons.TablerBrush)
-			quick("image", "Image (Nodes)", corestudio.ArtifactTypeImage, icons.TablerPhoto)
-			quick("video", "Video (Nodes)", corestudio.ArtifactTypeVideo, icons.TablerSparkles)
 		})
 	})
 }
@@ -956,7 +986,6 @@ func (a *AppUI) renderStudioUnifiedCanvasViewer(c *ui.Context, tc theme.ThemeCol
 			reloadBtn.Tooltip("Reload viewer")
 			if reloadBtn.Clicked() {
 				a.closeStudioWebView()
-				a.closeStudioNodeWebView()
 				a.studioWebviewSynced = false
 			}
 
@@ -1116,659 +1145,6 @@ func (a *AppUI) renderStudioMotionViewer(c *ui.Context, tc theme.ThemeColors, pr
 // renderStudio3DSandboxViewer renders the interactive WebGL 3D sandbox (delegates to unified viewer).
 func (a *AppUI) renderStudio3DSandboxViewer(c *ui.Context, tc theme.ThemeColors, project *corestudio.StudioProject, data corestudio.ArtifactData) {
 	a.renderStudioUnifiedCanvasViewer(c, tc, project, data)
-}
-
-// renderStudioNodeGraph renders the Visual Node Graph Workflow for Image & Video Generator!
-func (a *AppUI) renderStudioNodeGraph(c *ui.Context, tc theme.ThemeColors, project *corestudio.StudioProject) {
-	cfg := corestudio.LoadStudioConfig()
-
-	// Ensure the interactive Node Graph WebView is initialized
-	a.ensureStudioNodeWebView(project)
-
-	ui.Column(c.Key("node-workflow-stage")).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
-		// Node Workflow Top Action Bar
-		ui.Row(c.Key("node-workflow-topbar")).Height(42).Padding(0, 16).Gap(10).AlignItems(ui.Center).
-			Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
-
-			ui.Icon(c, icons.TablerGitBranch).Width(14).Height(14).TextColor(tc.Accent)
-			ui.Text(c, "Visual Node Workflow").FontSize(12).FontWeight(700).TextColor(tc.Text)
-
-			pipelineLabel := "IMAGE PIPELINE"
-			if project != nil && project.Type == corestudio.ArtifactTypeVideo {
-				pipelineLabel = "VIDEO PIPELINE"
-			}
-			ui.Row(c).Padding(1, 6).Radius(4).Background(tc.Accent.Alpha(0.15)).Children(func() {
-				ui.Text(c, pipelineLabel).FontSize(9).FontWeight(700).TextColor(tc.Accent)
-			})
-
-			// Active API chip
-			endpoint := cfg.ImageEndpoint
-			if endpoint == "" {
-				endpoint = "Custom API"
-			}
-			apiChip := ui.Row(c).Padding(2, 6).Radius(4).Background(tc.ToolbarControl).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			apiChip.Children(func() {
-				ui.Row(c).Size(6, 6).Radius(3).Background(tc.Success)
-				ui.Text(c, "API: "+endpoint).FontSize(10).TextColor(tc.TextMuted).SingleLine()
-			})
-			apiChip.Tooltip("Configure API in Studio Settings")
-			if apiChip.Clicked() {
-				a.openSettings(settings.SettingsTabStudio)
-			}
-
-			ui.Box(c).Grow(1)
-
-			// Settings button
-			settingsBtn := ui.Row(c.Key("node-workflow-api-settings")).Height(26).Padding(0, 8).Radius(5).
-				Background(tc.ToolbarControl).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			settingsBtn.Children(func() {
-				ui.Icon(c, icons.TablerSettings).Width(11).Height(11).TextColor(tc.IconMuted)
-				ui.Text(c, "API Settings").FontSize(11).TextColor(tc.TextMuted)
-			})
-			if settingsBtn.Clicked() {
-				a.openSettings(settings.SettingsTabStudio)
-			}
-
-			// Primary Action: Queue Generation (⌘↵)
-			queueBtn := ui.Row(c.Key("btn-queue-prompt")).Height(28).Padding(0, 14).Radius(6).
-				Background(tc.Accent).AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer)
-			queueBtn.Children(func() {
-				if a.StudioIsGenerating {
-					ui.Spinner(c).Size(12, 12).Label("")
-					ui.Text(c, "Generating...").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
-				} else {
-					ui.Icon(c, icons.TablerSparkles).Width(13).Height(13).TextColor(tc.AccentForeground)
-					ui.Text(c, "Queue Generation (⌘↵)").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
-				}
-			})
-			if queueBtn.Clicked() && !a.StudioIsGenerating {
-				a.studioQueuePrompt()
-			}
-		})
-
-		// Generation Progress Bar (if executing)
-		if a.StudioIsGenerating {
-			ui.Row(c.Key("node-workflow-prog-bar")).Height(24).Padding(0, 16).Gap(8).AlignItems(ui.Center).
-				Background(tc.Accent.Alpha(0.1)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Accent.Alpha(0.2)).Children(func() {
-				ui.Spinner(c).Size(10, 10).Label("")
-				ui.Text(c, a.StudioGenerationStatus).FontSize(10).FontWeight(600).TextColor(tc.Accent)
-			})
-		}
-
-		// Node Graph Interactive Viewport
-		if a.StudioNodeWebView != nil && !a.StudioNodeWebView.IsDestroyed() {
-			ui.WebView(c, a.StudioNodeWebView).Grow(1).FillWidth()
-		} else {
-			a.renderStudioNodeFallbackStage(c, tc, project)
-		}
-	})
-}
-
-// renderStudioNodeFallbackStage renders the native fallback node canvas for headless environments or when WebView is unavailable.
-func (a *AppUI) renderStudioNodeFallbackStage(c *ui.Context, tc theme.ThemeColors, project *corestudio.StudioProject) {
-	cfg := corestudio.LoadStudioConfig()
-	// Node Graph Canvas with Nodes and Visual Connections
-	ui.ScrollBoth(c.Key("node-workflow-viewport")).Grow(1).Padding(24, 28).Children(func() {
-		ui.Row(c.Key("node-workflow-row")).Gap(14).AlignItems(ui.Start).Children(func() {
-
-			// -------------------------------------------------------------
-			// NODE 1: Text Prompt Node (CLIP Text Encode)
-			// -------------------------------------------------------------
-			ui.Column(c.Key("node-prompt-box")).Width(270).Radius(10).Background(tc.Surface).
-				BorderWidth(1).BorderColor(tc.Border).Padding(12, 14).Gap(8).
-				Shadow(0, 8, 20, 0, tc.Border.Alpha(0.4)).Children(func() {
-
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "1. CLIP Text Encode").FontSize(11).FontWeight(700).TextColor(tc.Text)
-					ui.Box(c).Grow(1)
-					// Port output indicator (Amber)
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Warning.Alpha(0.15)).Gap(3).AlignItems(ui.Center).Children(func() {
-						ui.Row(c).Size(6, 6).Radius(3).Background(tc.Warning)
-						ui.Text(c, "COND").FontSize(8).FontWeight(700).TextColor(tc.Warning)
-					})
-				})
-
-				ui.Text(c, "Positive Prompt").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
-				ui.TextInput(c, &a.StudioPositivePrompt).Placeholder("Describe your visual scene...").Grow(1)
-
-				ui.Text(c, "Negative Prompt").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
-				ui.TextInput(c, &a.StudioNegativePrompt).Placeholder("Artifacts to exclude...").Grow(1)
-
-				// Style Preset Chips
-				ui.Row(c).Wrap().Gap(4).Padding(4, 0, 0, 0).Children(func() {
-					preset := func(label, token string) {
-						pBtn := ui.Row(c.Key("preset-"+label)).Height(18).Padding(0, 6).Radius(4).
-							Background(tc.ToolbarControl).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-						pBtn.Children(func() {
-							ui.Text(c, label).FontSize(8).FontWeight(500).TextColor(tc.TextMuted)
-						})
-						if pBtn.Clicked() {
-							if a.StudioPositivePrompt == "" {
-								a.StudioPositivePrompt = token
-							} else {
-								a.StudioPositivePrompt += ", " + token
-							}
-						}
-					}
-					preset("Cinematic", "cinematic volumetric lighting 8k")
-					preset("Cyberpunk", "neon rain reflections cyberpunk")
-					preset("Photoreal", "photorealistic 35mm lens")
-					preset("Anime", "makoto shinkai style aesthetic")
-				})
-			})
-
-			// Cable 1 -> 2
-			ui.Column(c).Padding(80, 0, 0, 0).Gap(2).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Size(24, 2).Background(tc.Warning.Alpha(0.8))
-				ui.Icon(c, icons.TablerArrowRight).Width(12).Height(12).TextColor(tc.Warning)
-			})
-
-			// -------------------------------------------------------------
-			// NODE 2: Model & KSampler Parameters Node
-			// -------------------------------------------------------------
-			ui.Column(c.Key("node-model-box")).Width(250).Radius(10).Background(tc.Surface).
-				BorderWidth(1).BorderColor(tc.Border).Padding(12, 14).Gap(8).
-				Shadow(0, 8, 20, 0, tc.Border.Alpha(0.4)).Children(func() {
-
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "2. KSampler").FontSize(11).FontWeight(700).TextColor(tc.Text)
-					ui.Box(c).Grow(1)
-					// Port output indicator (Purple)
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Secondary.Alpha(0.15)).Gap(3).AlignItems(ui.Center).Children(func() {
-						ui.Row(c).Size(6, 6).Radius(3).Background(tc.Secondary)
-						ui.Text(c, "LATENT").FontSize(8).FontWeight(700).TextColor(tc.Secondary)
-					})
-				})
-
-				// Sampler selector pills
-				ui.Text(c, "Sampler").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
-				ui.Row(c).Gap(4).Children(func() {
-					sPill := func(name string) {
-						active := a.StudioSampler == name
-						btn := ui.Row(c.Key("sampler-"+name)).Height(20).Padding(0, 6).Radius(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-						if active {
-							btn.Background(tc.Accent)
-							ui.Text(c, name).FontSize(9).FontWeight(600).TextColor(tc.AccentForeground)
-						} else {
-							btn.Background(tc.ToolbarControl)
-							ui.Text(c, name).FontSize(9).TextColor(tc.TextMuted)
-						}
-						if btn.Clicked() {
-							a.StudioSampler = name
-						}
-					}
-					sPill("Euler a")
-					sPill("DPM++ 2M")
-					sPill("DDIM")
-				})
-
-				// Steps counter
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Steps:").FontSize(10).TextColor(tc.TextMuted).Width(60)
-					minusBtn := IconButton(c, tc, icons.TablerMinus, 10)
-					if minusBtn.Clicked() && a.StudioSteps > 5 {
-						a.StudioSteps -= 5
-					}
-					ui.Text(c, fmt.Sprintf("%d", a.StudioSteps)).FontSize(11).FontWeight(600).TextColor(tc.Text).Center()
-					plusBtn := IconButton(c, tc, icons.TablerPlus, 10)
-					if plusBtn.Clicked() && a.StudioSteps < 60 {
-						a.StudioSteps += 5
-					}
-				})
-
-				// Seed with Randomize button
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Seed:").FontSize(10).TextColor(tc.TextMuted).Width(60)
-					ui.Text(c, fmt.Sprintf("%d", a.StudioSeed)).FontSize(10).FontWeight(600).TextColor(tc.Text).SingleLine().Grow(1)
-					randBtn := ui.Row(c.Key("btn-rand-seed")).Height(18).Padding(0, 5).Radius(3).
-						Background(tc.ToolbarControl).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					randBtn.Children(func() {
-						ui.Icon(c, icons.TablerRefresh).Width(10).Height(10).TextColor(tc.IconMuted)
-					})
-					if randBtn.Clicked() {
-						a.StudioSeed = time.Now().UnixNano() % 10000000
-					}
-				})
-
-				// Aspect Ratio
-				ui.Text(c, "Aspect Ratio").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
-				ui.Row(c).Gap(4).Children(func() {
-					aspPill := func(name string) {
-						active := a.StudioAspectRatio == name
-						btn := ui.Row(c.Key("asp-"+name)).Height(20).Padding(0, 6).Radius(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-						if active {
-							btn.Background(tc.Accent)
-							ui.Text(c, name).FontSize(9).FontWeight(600).TextColor(tc.AccentForeground)
-						} else {
-							btn.Background(tc.ToolbarControl)
-							ui.Text(c, name).FontSize(9).TextColor(tc.TextMuted)
-						}
-						if btn.Clicked() {
-							a.StudioAspectRatio = name
-						}
-					}
-					aspPill("16:9")
-					aspPill("1:1")
-					aspPill("9:16")
-				})
-			})
-
-			// Cable 2 -> 3
-			ui.Column(c).Padding(80, 0, 0, 0).Gap(2).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Size(24, 2).Background(tc.Secondary.Alpha(0.8))
-				ui.Icon(c, icons.TablerArrowRight).Width(12).Height(12).TextColor(tc.Secondary)
-			})
-
-			// -------------------------------------------------------------
-			// NODE 3: Custom API Provider Node (From Settings)
-			// -------------------------------------------------------------
-			ui.Column(c.Key("node-api-box")).Width(250).Radius(10).Background(tc.Surface).
-				BorderWidth(1).BorderColor(tc.Border).Padding(12, 14).Gap(8).
-				Shadow(0, 8, 20, 0, tc.Border.Alpha(0.4)).Children(func() {
-
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "3. Custom API Engine").FontSize(11).FontWeight(700).TextColor(tc.Text)
-					ui.Box(c).Grow(1)
-					// Port output indicator (Cyan)
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Info.Alpha(0.15)).Gap(3).AlignItems(ui.Center).Children(func() {
-						ui.Row(c).Size(6, 6).Radius(3).Background(tc.Info)
-						ui.Text(c, "IMAGE").FontSize(8).FontWeight(700).TextColor(tc.Info)
-					})
-				})
-
-				ui.Text(c, "Endpoint URL").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
-				endpoint := cfg.ImageEndpoint
-				if endpoint == "" {
-					endpoint = "http://localhost:8000/v1/images/generations"
-				}
-				ui.Text(c, endpoint).FontSize(10).TextColor(tc.Text).SingleLine()
-
-				ui.Text(c, "Model").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
-				model := a.StudioModel
-				if model == "" {
-					model = cfg.ImageModel
-				}
-				if model == "" {
-					model = "flux-1-schnell"
-				}
-				ui.Text(c, model).FontSize(11).FontWeight(600).TextColor(tc.Accent)
-
-				ui.Row(c).Padding(2, 6).Radius(4).Background(tc.Success.Alpha(0.15)).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icons.TablerCircleCheck).Width(10).Height(10).TextColor(tc.Success)
-					ui.Text(c, "Ready / Connected").FontSize(10).FontWeight(600).TextColor(tc.Success)
-				})
-
-				// Configure in settings link
-				cfgLink := ui.Row(c.Key("link-comfy-settings")).Height(24).Padding(0, 6).Radius(4).
-					Background(tc.ToolbarControl).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				cfgLink.Children(func() {
-					ui.Icon(c, icons.TablerSettings).Width(11).Height(11).TextColor(tc.IconMuted)
-					ui.Text(c, "Edit API in Settings").FontSize(10).TextColor(tc.TextMuted)
-				})
-				if cfgLink.Clicked() {
-					a.openSettings(settings.SettingsTabStudio)
-				}
-			})
-
-			// Cable 3 -> 4
-			ui.Column(c).Padding(80, 0, 0, 0).Gap(2).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Size(24, 2).Background(tc.Info.Alpha(0.8))
-				ui.Icon(c, icons.TablerArrowRight).Width(12).Height(12).TextColor(tc.Info)
-			})
-
-			// -------------------------------------------------------------
-			// NODE 4: Result / Preview Node
-			// -------------------------------------------------------------
-			ui.Column(c.Key("node-preview-box")).Width(360).Radius(10).Background(tc.Surface).
-				BorderWidth(1).BorderColor(tc.Border).Padding(12, 14).Gap(10).
-				Shadow(0, 8, 20, 0, tc.Border.Alpha(0.4)).Children(func() {
-
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "4. Latent Decode & Image Preview").FontSize(11).FontWeight(700).TextColor(tc.Text)
-					ui.Box(c).Grow(1)
-					statusBadge := "Ready"
-					if a.StudioIsGenerating {
-						statusBadge = "Generating..."
-					}
-					ui.Row(c).Padding(1, 5).Radius(3).Background(tc.Accent.Alpha(0.15)).Children(func() {
-						ui.Text(c, statusBadge).FontSize(9).FontWeight(700).TextColor(tc.Accent)
-					})
-				})
-
-				// High-Resolution Preview Screen
-				previewBox := ui.Column(c).Height(240).Radius(8).Background(tc.Canvas).
-					BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Justify(ui.Center).Clip()
-
-				previewBox.Children(func() {
-					if a.StudioIsGenerating {
-						ui.Spinner(c).Size(24, 24).Label("Sampling latent tensor...")
-						ui.Box(c).Size(1, 8)
-						ui.Text(c, a.StudioGenerationStatus).FontSize(11).TextColor(tc.TextMuted)
-					} else if img, _, _, _ := a.getStudioPreviewImage(); img != nil {
-						ui.Image(c, img).Fit(ui.Contain).Grow(1)
-					} else {
-						ui.Icon(c, icons.TablerPhoto).Width(48).Height(48).TextColor(tc.Accent)
-						ui.Box(c).Size(1, 8)
-						ui.Text(c, "Ready to Render").FontSize(13).FontWeight(600).TextColor(tc.Text)
-						ui.Text(c, "Click 'Queue Generation (⌘↵)' to execute node workflow").FontSize(10).TextColor(tc.TextMuted)
-					}
-				})
-
-				// Action buttons
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					btn := ui.Row(c.Key("btn-preview-send-editor")).Height(26).Padding(0, 10).Radius(5).
-						Background(tc.Accent).AlignItems(ui.Center).Gap(4).Cursor(ui.CursorPointer)
-					btn.Children(func() {
-						ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.AccentForeground)
-						ui.Text(c, "Send to Editor (⌘⇧E)").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
-					})
-					if btn.Clicked() {
-						a.studioExportActive()
-					}
-
-					if a.StudioGeneratedImagePath != "" {
-						finderBtn := ui.Row(c.Key("btn-preview-finder")).Height(26).Padding(0, 8).Radius(5).
-							Background(tc.ToolbarControl).AlignItems(ui.Center).Gap(4).Cursor(ui.CursorPointer)
-						finderBtn.Children(func() {
-							ui.Icon(c, icons.TablerFolderOpen).Width(11).Height(11).TextColor(tc.IconMuted)
-							ui.Text(c, "Finder").FontSize(10).TextColor(tc.TextMuted)
-						})
-						if finderBtn.Clicked() {
-							mygo.Shell.ShowItemInFolder(a.StudioGeneratedImagePath)
-						}
-					}
-				})
-			})
-		})
-	})
-}
-
-// getStudioPreviewImage loads the active Studio asset through AppUI's bounded
-// LRU imageCache (CR-PERF-02) so textures/bitmaps are evicted automatically.
-func (a *AppUI) getStudioPreviewImage() (ui.ImageSource, int, int, string) {
-	if a.StudioGeneratedImagePath == "" {
-		return nil, 0, 0, ""
-	}
-	ci := a.getImageScaled(a.StudioGeneratedImagePath, 0)
-	if ci == nil || ci.src == nil {
-		return nil, 0, 0, ""
-	}
-	fmtLabel := "PNG"
-	if strings.HasSuffix(strings.ToLower(a.StudioGeneratedImagePath), ".svg") {
-		fmtLabel = "SVG"
-	}
-	return ci.src, ci.width, ci.height, fmtLabel
-}
-
-// studioQueuePrompt executes the active Native Studio Workflow (Pipeline Builder
-// or ComfyUI JSON Injection) asynchronously and updates preview, history, and logs.
-func (a *AppUI) studioQueuePrompt() {
-	if a.StudioIsGenerating {
-		return
-	}
-	a.StudioIsGenerating = true
-	a.StudioGenerationProgress = 0.05
-	a.StudioGenerationStatus = "Starting Native Workflow..."
-	a.StudioWorkflowError = ""
-	if a.Window != nil {
-		a.Window.Invalidate()
-	}
-
-	var proj *corestudio.StudioProject
-	if a.Studio != nil {
-		proj = a.Studio.ActiveProject()
-	}
-	wf := a.activeStudioWorkflow(proj)
-
-	// Keep prompt step synced if user updated StudioPositivePrompt directly (e.g. tests or shortcuts)
-	if wf != nil && wf.Mode == "pipeline" {
-		for i := range wf.Steps {
-			if wf.Steps[i].Type == corestudio.StepTypePrompt {
-				if a.StudioPositivePrompt != "" && wf.Steps[i].GetString("positive", "") == "" {
-					wf.Steps[i].SetParam("positive", a.StudioPositivePrompt)
-				}
-				if a.StudioNegativePrompt != "" && wf.Steps[i].GetString("negative", "") == "" {
-					wf.Steps[i].SetParam("negative", a.StudioNegativePrompt)
-				}
-			}
-		}
-	}
-
-	cfg := corestudio.LoadStudioConfig()
-	outDir := a.studioOutputsDir()
-	wfCopy := *wf
-
-	go func() {
-		res, err := corestudio.RunWorkflow(context.Background(), &wfCopy, corestudio.WorkflowRunOptions{
-			Config:    cfg,
-			OutputDir: outDir,
-			OnProgress: func(stepIdx, total int, status string, progress float32) {
-				a.runOnUI(func() {
-					a.StudioGenerationProgress = progress
-					a.StudioGenerationStatus = status
-					a.syncNodeWorkflowProgress(true, status, progress, "")
-				})
-				if a.Window != nil {
-					a.Window.Invalidate()
-				}
-			},
-		})
-
-		a.runOnUI(func() {
-			a.StudioIsGenerating = false
-			if err == nil && res != nil {
-				a.StudioGenerationProgress = 1.0
-				a.StudioGeneratedImagePath = res.FilePath
-				a.StudioGeneratedFormat = res.Format
-				a.StudioGeneratedWidth = res.Width
-				a.StudioGeneratedHeight = res.Height
-				a.StudioWorkflowIsVideoOutput = res.IsVideo
-				a.StudioWorkflowLogs = res.StepLogs
-				a.StudioWorkflowLastInjectedJSON = res.InjectedJSON
-				a.StudioGenerationStatus = fmt.Sprintf("Workflow Complete: %s (%dx%d)", filepath.Base(res.FilePath), res.Width, res.Height)
-				a.studioMediaScanAt = time.Time{} // refresh gallery cache
-				a.syncNodeWorkflowProgress(false, a.StudioGenerationStatus, 1.0, res.FilePath)
-
-				if a.Studio != nil {
-					activeProj := a.Studio.ActiveProject()
-					if activeProj != nil {
-						activeProj.AddVersion(a.StudioPositivePrompt, fmt.Sprintf("Workflow Run: %s", filepath.Base(res.FilePath)), corestudio.ArtifactData{
-							OutputAsset: filepath.Base(res.FilePath),
-							AspectRatio: a.StudioAspectRatio,
-						}, nil)
-					}
-				}
-			} else {
-				a.StudioGenerationProgress = 0
-				msg := "Workflow execution failed"
-				if err != nil {
-					msg = err.Error()
-				}
-				a.StudioGenerationStatus = msg
-				a.StudioWorkflowError = msg
-				a.syncNodeWorkflowProgress(false, msg, 0, "")
-			}
-		})
-
-		if a.Window != nil {
-			a.Window.Invalidate()
-		}
-	}()
-}
-
-func colorToCSS(col ui.Color) string {
-	if col.A == 255 {
-		return fmt.Sprintf("#%02x%02x%02x", col.R, col.G, col.B)
-	}
-	return fmt.Sprintf("rgba(%d, %d, %d, %.3f)", col.R, col.G, col.B, float32(col.A)/255.0)
-}
-
-func (a *AppUI) buildStudioNodeTheme() (*corestudio.NodeWorkflowTheme, string) {
-	if a.ThemeMgr == nil {
-		return nil, ""
-	}
-	tc := a.ThemeMgr.Colors()
-	key := a.ThemeMgr.Appearance + ":" + a.ThemeMgr.PaletteID
-	return &corestudio.NodeWorkflowTheme{
-		IsDark:              a.ThemeMgr.IsDark(),
-		BgApp:               colorToCSS(tc.Canvas),
-		BgSidebar:           colorToCSS(tc.Chrome),
-		BgPanel:             colorToCSS(tc.Surface),
-		BgCard:              colorToCSS(tc.SurfaceRaised),
-		BgInput:             colorToCSS(tc.Input),
-		HudBg:               colorToCSS(tc.Surface.Alpha(0.92)),
-		Border:              colorToCSS(tc.Border),
-		BorderStrong:        colorToCSS(tc.ToolbarBorder),
-		GridDot:             colorToCSS(tc.Text.Alpha(0.10)),
-		TextPrimary:         colorToCSS(tc.Text),
-		TextSecondary:       colorToCSS(tc.SecondaryLabel),
-		TextMuted:           colorToCSS(tc.TextMuted),
-		Accent:              colorToCSS(tc.Accent),
-		AccentFg:            colorToCSS(tc.AccentForeground),
-		AccentSoft:          colorToCSS(tc.Accent.Alpha(0.15)),
-		AccentGlow:          colorToCSS(tc.Accent.Alpha(0.35)),
-		ToolbarControl:      colorToCSS(tc.ToolbarControl),
-		ToolbarControlHover: colorToCSS(tc.ToolbarControlHover),
-		Success:             colorToCSS(tc.Success),
-		Warning:             colorToCSS(tc.Warning),
-		Error:               colorToCSS(tc.Error),
-		Info:                colorToCSS(tc.Info),
-		Secondary:           colorToCSS(tc.Secondary),
-	}, key
-}
-
-// ensureStudioNodeWebView initializes and attaches the interactive Visual Node Graph WebView.
-func (a *AppUI) ensureStudioNodeWebView(project *corestudio.StudioProject) {
-	if a.Window == nil || !mygo.WebViewAvailable() {
-		return
-	}
-	pipeline := "image"
-	if project != nil && project.Type == corestudio.ArtifactTypeVideo {
-		pipeline = "video"
-	}
-	nodeTheme, themeKey := a.buildStudioNodeTheme()
-	if a.StudioNodeWebView != nil && !a.StudioNodeWebView.IsDestroyed() {
-		if !strings.HasSuffix(a.StudioNodeWebViewURL, "#"+pipeline) {
-			baseURL := a.StudioNodeWebViewURL
-			if idx := strings.Index(baseURL, "#"); idx >= 0 {
-				baseURL = baseURL[:idx]
-			}
-			a.StudioNodeWebView.Page().Eval(fmt.Sprintf("if (typeof setPipeline === 'function') { setPipeline('%s'); }", pipeline))
-			a.StudioNodeWebViewURL = baseURL + "#" + pipeline
-		}
-		if themeKey != "" && a.studioNodeThemeKey != themeKey && nodeTheme != nil {
-			if b, err := json.Marshal(nodeTheme); err == nil {
-				a.StudioNodeWebView.Page().Eval(fmt.Sprintf("if (typeof applyTheme === 'function') { applyTheme(%s); }", string(b)))
-				a.studioNodeThemeKey = themeKey
-			}
-		}
-		return
-	}
-
-	htmlPath := a.ensureStudioNodeAssetFile(project, pipeline)
-	if htmlPath == "" {
-		return
-	}
-	url := "file://" + htmlPath + "#" + pipeline
-
-	bgHex := "#0c0d11"
-	if nodeTheme != nil && nodeTheme.BgApp != "" {
-		bgHex = nodeTheme.BgApp
-	}
-	wv, err := a.Window.NewWebView(mygo.WebViewOptions{
-		URL:             url,
-		BackgroundColor: bgHex,
-	})
-	if err == nil {
-		a.StudioNodeWebView = wv
-		a.StudioNodeWebViewURL = url
-		a.studioNodeThemeKey = themeKey
-
-		// Listen for IPC messages from webview via title changes
-		wv.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) {
-			if strings.HasPrefix(e.Title, "forgeade:") {
-				e.PreventDefault()
-				parts := strings.SplitN(e.Title, ":", 3)
-				if len(parts) >= 2 {
-					action := parts[1]
-					payloadRaw := ""
-					if len(parts) >= 3 {
-						payloadRaw, _ = urlpkg.QueryUnescape(parts[2])
-					}
-					a.handleNodeWebViewMessage(action, payloadRaw)
-				}
-			}
-		})
-	}
-}
-
-func (a *AppUI) handleNodeWebViewMessage(action, payloadRaw string) {
-	var filePath, fileName string
-	if payloadRaw != "" {
-		var payload struct {
-			PositivePrompt string  `json:"positivePrompt"`
-			NegativePrompt string  `json:"negativePrompt"`
-			Model          string  `json:"model"`
-			AspectRatio    string  `json:"aspectRatio"`
-			Steps          int     `json:"steps"`
-			CFGScale       float32 `json:"cfgScale"`
-			Seed           int64   `json:"seed"`
-			FilePath       string  `json:"filePath"`
-			FileName       string  `json:"fileName"`
-		}
-		if err := json.Unmarshal([]byte(payloadRaw), &payload); err == nil {
-			if payload.PositivePrompt != "" {
-				a.StudioPositivePrompt = payload.PositivePrompt
-			}
-			if payload.NegativePrompt != "" {
-				a.StudioNegativePrompt = payload.NegativePrompt
-			}
-			if payload.Model != "" {
-				a.StudioModel = payload.Model
-			}
-			if payload.AspectRatio != "" {
-				a.StudioAspectRatio = payload.AspectRatio
-			}
-			if payload.Steps > 0 {
-				a.StudioSteps = payload.Steps
-			}
-			if payload.CFGScale > 0 {
-				a.StudioCFGScale = payload.CFGScale
-			}
-			if payload.Seed != 0 {
-				a.StudioSeed = payload.Seed
-			}
-			filePath = payload.FilePath
-			fileName = payload.FileName
-		}
-	}
-	switch action {
-	case "queue_prompt", "queue_generation":
-		a.studioQueuePrompt()
-	case "open_settings":
-		a.openSettings(settings.SettingsTabStudio)
-	case "export_editor":
-		a.studioExportActive()
-	case "open_finder", "open_media_folder":
-		target := filePath
-		if target == "" {
-			target = a.StudioGeneratedImagePath
-		}
-		if target == "" {
-			target = a.studioOutputsDir()
-			_ = os.MkdirAll(target, 0755)
-		}
-		mygo.Shell.ShowItemInFolder(target)
-	case "download_media":
-		src := filePath
-		if src == "" {
-			src = a.StudioGeneratedImagePath
-		}
-		if src == "" {
-			return
-		}
-		go a.studioDownloadMediaFile(src, fileName)
-	}
 }
 
 func (a *AppUI) studioOutputsDir() string {
@@ -1983,167 +1359,6 @@ func (a *AppUI) closeStudioPreview() {
 	a.studioWebviewReload = true
 	a.closeStudioWebView()
 	a.invalidateUI()
-}
-
-func (a *AppUI) scanStudioMediaLibrary() []corestudio.MediaAsset {
-	if !a.studioMediaScanAt.IsZero() && time.Since(a.studioMediaScanAt) < 2*time.Second {
-		return a.studioMediaCache
-	}
-	a.studioMediaScanAt = time.Now()
-	type foundFile struct {
-		asset   corestudio.MediaAsset
-		modTime int64
-	}
-	var dirs []struct {
-		dir      string
-		forceRef bool
-	}
-	if a.Workspace != nil && a.Workspace.RootDir != "" {
-		dirs = append(dirs,
-			struct {
-				dir      string
-				forceRef bool
-			}{filepath.Join(a.Workspace.RootDir, ".forge", "studio", "outputs"), false},
-			struct {
-				dir      string
-				forceRef bool
-			}{filepath.Join(a.Workspace.RootDir, ".forge", "studio", "references"), true},
-		)
-	}
-	home, _ := os.UserHomeDir()
-	if home != "" {
-		dirs = append(dirs, struct {
-			dir      string
-			forceRef bool
-		}{filepath.Join(home, ".forge-ade", "studio_outputs"), false})
-	}
-
-	seenPath := map[string]bool{}
-	pngStems := map[string]bool{}
-	var collected []foundFile
-
-	for _, d := range dirs {
-		entries, err := os.ReadDir(d.dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			ext := strings.ToLower(filepath.Ext(e.Name()))
-			if ext == ".png" {
-				stem := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-				pngStems[filepath.Join(d.dir, stem)] = true
-			}
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			name := e.Name()
-			ext := strings.ToLower(filepath.Ext(name))
-			var kind string
-			switch ext {
-			case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg":
-				if ext == ".svg" && pngStems[filepath.Join(d.dir, strings.TrimSuffix(name, filepath.Ext(name)))] {
-					continue
-				}
-				kind = "image"
-			case ".mp4", ".mov", ".webm", ".m4v":
-				kind = "video"
-			default:
-				continue
-			}
-			if d.forceRef {
-				kind = "reference"
-			}
-			fullPath := filepath.Join(d.dir, name)
-			if seenPath[fullPath] {
-				continue
-			}
-			seenPath[fullPath] = true
-			var mod int64
-			if info, err := e.Info(); err == nil {
-				mod = info.ModTime().UnixNano()
-			}
-			collected = append(collected, foundFile{
-				asset: corestudio.MediaAsset{
-					ID:       fmt.Sprintf("disk-%d-%s", len(collected), name),
-					Type:     kind,
-					Title:    name,
-					URL:      "file://" + fullPath,
-					FilePath: fullPath,
-				},
-				modTime: mod,
-			})
-		}
-	}
-
-	sort.Slice(collected, func(i, j int) bool {
-		return collected[i].modTime > collected[j].modTime
-	})
-
-	out := make([]corestudio.MediaAsset, 0, len(collected))
-	for _, item := range collected {
-		out = append(out, item.asset)
-	}
-	a.studioMediaCache = out
-	return out
-}
-
-func (a *AppUI) ensureStudioNodeAssetFile(project *corestudio.StudioProject, pipeline string) string {
-	outDir := ""
-	if a.Workspace != nil && a.Workspace.RootDir != "" {
-		outDir = filepath.Join(a.Workspace.RootDir, ".forge", "studio")
-	} else {
-		home, _ := os.UserHomeDir()
-		outDir = filepath.Join(home, ".forge-ade", "studio_temp")
-	}
-	_ = os.MkdirAll(outDir, 0755)
-	filePath := filepath.Join(outDir, "nodegraph.html")
-
-	nodeTheme, _ := a.buildStudioNodeTheme()
-	state := corestudio.NodeWorkflowInitialState{
-		PipelineType:   pipeline,
-		PositivePrompt: a.StudioPositivePrompt,
-		NegativePrompt: a.StudioNegativePrompt,
-		Model:          a.StudioModel,
-		Steps:          a.StudioSteps,
-		CFGScale:       a.StudioCFGScale,
-		AspectRatio:    a.StudioAspectRatio,
-		ResultURL:      "",
-		MediaLibrary:   a.scanStudioMediaLibrary(),
-		Theme:          nodeTheme,
-	}
-	if a.StudioGeneratedImagePath != "" {
-		state.ResultURL = "file://" + a.StudioGeneratedImagePath
-	}
-	html := corestudio.GenerateNodeWorkflowHTML(pipeline, state)
-	_ = os.WriteFile(filePath, []byte(html), 0644)
-	return filePath
-}
-
-func (a *AppUI) syncNodeWorkflowProgress(isGen bool, status string, progress float32, resultPath string) {
-	if a.StudioNodeWebView == nil || a.StudioNodeWebView.IsDestroyed() {
-		return
-	}
-	resURL := ""
-	if resultPath != "" {
-		resURL = "file://" + resultPath
-	}
-	js := fmt.Sprintf("if (typeof setGenerationProgress === 'function') { setGenerationProgress(%t, %q, %f, %q, %q); }",
-		isGen, status, progress, resURL, resultPath)
-	a.StudioNodeWebView.Page().Eval(js)
-}
-
-func (a *AppUI) closeStudioNodeWebView() {
-	if a.StudioNodeWebView != nil && !a.StudioNodeWebView.IsDestroyed() {
-		a.StudioNodeWebView.Destroy()
-	}
-	a.StudioNodeWebView = nil
-	a.StudioNodeWebViewURL = ""
-	a.studioNodeThemeKey = ""
 }
 
 // renderStudioTimelineDock renders the contextual timeline dock for Video & Motion projects.
@@ -2379,6 +1594,39 @@ func (a *AppUI) studioImportAgentArtifacts(sessionID string) {
 	candidates := a.Agent.LastTurnWrittenFiles(sessionID)
 	for _, ch := range a.Agent.LastTurnChangedFiles(sessionID) {
 		candidates = append(candidates, ch.Path)
+	}
+
+	// Studio v2 Bundle-per-Artifact sync: if the agent created/updated a bundle
+	// under ~/.forge-ade/studio/artifacts/<art_id>/, rebuild index and auto-open it!
+	if st := a.studioV2(); st != nil && st.Store != nil {
+		storeArtifactsDir := filepath.Join(filepath.Clean(st.Store.Root()), "artifacts")
+		for _, path := range candidates {
+			resolved := a.studioResolveImportPath(sessionID, path)
+			resolved = append([]string{filepath.Clean(path)}, resolved...)
+			for _, cleaned := range resolved {
+				if !strings.HasPrefix(cleaned, storeArtifactsDir+string(os.PathSeparator)) {
+					continue
+				}
+				rel, err := filepath.Rel(storeArtifactsDir, cleaned)
+				if err != nil {
+					continue
+				}
+				parts := strings.Split(rel, string(os.PathSeparator))
+				if len(parts) > 0 && strings.HasPrefix(parts[0], "art_") {
+					artID := parts[0]
+					_ = st.Store.RebuildIndex()
+					if m := st.openArtifact(artID); m != nil {
+						a.studioWebviewReload = true
+						a.queueToast(ui.Toast{
+							Title:       "Opened " + m.Kind.DisplayLabel(),
+							Description: m.Title,
+							Type:        "success",
+						})
+						return
+					}
+				}
+			}
+		}
 	}
 
 	for _, path := range candidates {
@@ -3084,12 +2332,12 @@ func (a *AppUI) decorateStudioPrompt(sessionID, prompt string) string {
 	designSkillPath := filepath.Join(skillsRoot, "design")
 	iddsSkillPath := filepath.Join(skillsRoot, "idds")
 	b.WriteString(fmt.Sprintf("Active Design Skill: %s (Anti-Slop Design Studio, with %s override for Indonesian gov/enterprise UI).\n\n", designSkillPath, iddsSkillPath))
-	b.WriteString("STUDIO CORE CAPABILITIES & ENGINE STACKS (ALWAYS SAVE TO ~/.forge-ade/artifacts/):\n")
-	b.WriteString("1. Generate Image: Flux / Imagen / Visual Node API | Save under ~/.forge-ade/artifacts/images/ | Formats: PNG, WebP, SVG\n")
-	b.WriteString("2. Generate Video: Veo / Kling / Runway / Wan API | Save under ~/.forge-ade/artifacts/videos/ | Formats: MP4, WebM\n")
-	b.WriteString("3. Make Slides (PPT): HTML/CSS + PptxGenJS or Slidev | Save under ~/.forge-ade/artifacts/slides/ (e.g. slides-<topic>.html) | Formats: .pptx, PDF, Web\n")
-	b.WriteString("4. Make Motion Video + TTS: Remotion (React) + ElevenLabs or 60fps HTML5 canvas | Save under ~/.forge-ade/artifacts/motion/ (e.g. motion-<topic>.html) | Formats: HTML5, MP4\n")
-	b.WriteString("5. 2D & 3D in JS: Three.js / R3F, PixiJS, P5.js | Save under ~/.forge-ade/artifacts/3d/ (e.g. scene3d-<topic>.html) | Formats: Interactive Web, .glb, MP4\n\n")
+	b.WriteString("STUDIO CORE CAPABILITIES & ENGINE STACKS (BUNDLE-PER-ARTIFACT UNDER ~/.forge-ade/studio/):\n")
+	b.WriteString("1. Make Slides (PPT): HTML/CSS + PptxGenJS or Slidev | Formats: .pptx, PDF, Web\n")
+	b.WriteString("2. Make Motion Video + TTS: Deterministic HTML5/GSAP + window.ForgeMotion primitives + ElevenLabs | Skills: motion-engine, motion-brief, motion-media | Formats: HTML5, MP4, GIF\n")
+	b.WriteString("3. 2D & 3D in JS: Three.js / R3F, PixiJS, P5.js | Skill: motion-3d | Formats: Interactive Web, .glb\n")
+	b.WriteString("4. Paint Studio: Layered raster canvas using forge_paint_* tools (respect locked layers; NEVER reset canvas destructively)\n")
+	b.WriteString("5. LIVE PARAMETERS & DETERMINISTIC MOTION: Register 4–8 creative controls via window.forgeStudio.registerParams([...]). For Motion, use paused GSAP timelines bound to window.forgeStudio.onSeek(t => tl.seek(t)), window.ForgeMotion.{rise,fade,pop,blurIn,clipReveal,perWordRise,countUp,highlightSweep,underlineDraw,kenBurns,confettiBurst,prng,rp,idNumber}, zero repeat:-1, zero Math.random(), and zero Date.now().\n\n")
 
 	if isCanvasDomain {
 		if createNew {
@@ -3110,7 +2358,8 @@ func (a *AppUI) decorateStudioPrompt(sessionID, prompt string) string {
 
 	if a.Studio != nil {
 		if p := a.Studio.ActiveProject(); p != nil {
-			b.WriteString(fmt.Sprintf("ACTIVE STUDIO TARGET: %s (Type: %s)\n", p.Name, p.Type))
+			b.WriteString(fmt.Sprintf("ACTIVE STUDIO TARGET: %s (Type: %s)\n", p.Name, targetType))
+			b.WriteString("SINGLE-SOURCE STORAGE RULE: Save every new artifact ONLY under ~/.forge-ade/studio/artifacts/art_<slug>/ (with artifact.json, current/index.html, cover.png, versions/v1/) so Vault & Canvas open it automatically.\n")
 			switch p.Type {
 			case corestudio.ArtifactTypeSlides:
 				if suggestedPath != "" {
@@ -3201,14 +2450,18 @@ func (a *AppUI) renderStudioCodeView(c *ui.Context, tc theme.ThemeColors, assetP
 		code = string(raw)
 	}
 
-	ui.Column(c.Key("studio-code-view")).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
-		ui.Row(c).Height(34).Padding(0, 14).Gap(8).AlignItems(ui.Center).
+	ui.Column(c.Key("studio-code-view")).Grow(1).FillHeight().MinWidth(0).Clip().Background(tc.Canvas).Children(func() {
+		ui.Row(c).Height(34).Padding(0, 10).Gap(8).AlignItems(ui.Center).MinWidth(0).Clip().
 			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
-			ui.Text(c, assetPath).FontSize(11).TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine()
-			if truncated {
-				ui.Text(c, "Truncated at 256 KB").FontSize(10.5).TextColor(tc.Warning).SingleLine()
+			label := filepath.Base(assetPath)
+			if assetPath == "" {
+				label = "No file selected"
 			}
-			copyBtn := ui.Row(c.Key("studio-code-copy")).Height(24).Padding(0, 8).Gap(4).Radius(5).
+			ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tc.TextMuted).Grow(1).MinWidth(0).SingleLine().Tooltip(assetPath)
+			if truncated {
+				ui.Text(c, "256 KB max").FontSize(10).TextColor(tc.Warning).SingleLine().Shrink(0)
+			}
+			copyBtn := ui.Row(c.Key("studio-code-copy")).Height(24).Padding(0, 8).Gap(4).Radius(5).Shrink(0).
 				Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			copyBtn.Children(func() {
@@ -3224,8 +2477,8 @@ func (a *AppUI) renderStudioCodeView(c *ui.Context, tc theme.ThemeColors, assetP
 			}
 		})
 
-		ui.Scroll(c.Key("studio-code-scroll")).Grow(1).FillWidth().Padding(14, 16).Children(func() {
-			ui.Text(c, code).FontSize(12).TextColor(tc.Text)
+		ui.Scroll(c.Key("studio-code-scroll")).Grow(1).FillWidth().MinWidth(0).Padding(12, 14).Children(func() {
+			ui.Text(c, code).FontSize(11.5).Font("monospace").TextColor(tc.Text)
 		})
 	})
 }

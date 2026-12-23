@@ -27,9 +27,14 @@ func (s *Server) RegisterPaintTools(pm *paint.Manager) {
 				"width":    map[string]interface{}{"type": "integer", "description": "Canvas width in pixels (default 1024, max 2048)"},
 				"height":   map[string]interface{}{"type": "integer", "description": "Canvas height in pixels (default 1024, max 2048)"},
 				"bg_color": map[string]interface{}{"type": "string", "description": "Background hex color (default #FFFFFF)"},
+				"force":    map[string]interface{}{"type": "boolean", "description": "Explicitly confirm destructive reset even if layers are locked"},
 			},
 		},
 	}, func(ctx context.Context, args map[string]interface{}) (*ToolCallResult, error) {
+		force := boolFromArg(args, "force", false)
+		if existing := pm.Active(); existing != nil && existing.HasLockedLayers() && !force {
+			return nil, fmt.Errorf("canvas reset refused: locked layers exist (%s); unlock them or pass force=true after user confirmation", strings.Join(existing.LockedLayerIDs(), ", "))
+		}
 		w := clampPaintDim(intFromArg(args, "width", 1024))
 		h := clampPaintDim(intFromArg(args, "height", 1024))
 		bg := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
@@ -102,6 +107,7 @@ func (s *Server) RegisterPaintTools(pm *paint.Manager) {
 				"blend_mode":    map[string]interface{}{"type": "string"},
 				"clip_to_below": map[string]interface{}{"type": "boolean"},
 				"name":          map[string]interface{}{"type": "string"},
+				"locked":        map[string]interface{}{"type": "boolean"},
 			},
 			"required": []string{"layer"},
 		},
@@ -130,6 +136,11 @@ func (s *Server) RegisterPaintTools(pm *paint.Manager) {
 		}
 		if err := pm.Active().SetLayerProps(target, vis, op, mode, clip, name); err != nil {
 			return nil, err
+		}
+		if locked, ok := args["locked"].(bool); ok {
+			if err := pm.Active().SetLayerLocked(target, locked); err != nil {
+				return nil, err
+			}
 		}
 		return jsonPaintResult(map[string]any{"ok": true, "layers": pm.Active().ListLayers()}), nil
 	})

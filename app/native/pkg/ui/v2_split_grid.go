@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -524,7 +525,20 @@ func (a *AppUI) renderFullSplitChatPane(c *ui.Context, tc theme.ThemeColors, ses
 			padH = 12
 		}
 
-		ui.Scroll(c.Key("fsp-scroll-" + sess.ID)).Grow(1).FillWidth().Children(func() {
+		splitScrollKey := "split:" + sess.ID
+		if a.SplitScrollStates == nil {
+			a.SplitScrollStates = map[string]*ui.ScrollState{}
+		}
+		splitSS, ok := a.SplitScrollStates[sess.ID]
+		if !ok {
+			splitSS = &ui.ScrollState{Y: math.MaxFloat32}
+			a.SplitScrollStates[sess.ID] = splitSS
+		}
+		if a.shouldAutoScrollBot(splitScrollKey, splitSS, len(sess.Messages)) {
+			splitSS.Y = math.MaxFloat32
+		}
+
+		ui.Scroll(c.Key("fsp-scroll-" + sess.ID)).Grow(1).FillWidth().TrackScroll(splitSS).Children(func() {
 			ui.Column(c).FillWidth().Padding(14, padH, 12, padH).Gap(10).Children(func() {
 				if len(sess.Messages) == 0 {
 					ui.Column(c).Center().Padding(40, 16).Gap(4).Children(func() {
@@ -593,6 +607,7 @@ func (a *AppUI) renderFullSplitChatPane(c *ui.Context, tc theme.ThemeColors, ses
 				return
 			}
 			a.SplitInputs[sess.ID] = ""
+			a.requestBotScrollToEnd("split:" + sess.ID)
 			_ = a.Agent.MessageWorker(sess.ID, prompt)
 		}
 

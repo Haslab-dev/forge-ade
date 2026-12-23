@@ -96,6 +96,32 @@ func BuiltinSkills() []DesignSkill {
 			MotionRhythm: "spring(mass: 1, stiffness: 180, damping: 14)",
 		},
 		{
+			ID:          "deterministic-motion-engine",
+			Name:        "Motion Engine (Deterministic)",
+			Category:    "motion",
+			Description: "Deterministic frame-clock motion authoring: seekable primitives, role-based eases, hold formulas, and seeded PRNG.",
+			Enabled:     true,
+			Rules: []string{
+				"Every visible value is a function of timeline position: build GSAP paused and bind window.forgeStudio.onSeek(t => tl.seek(t)).",
+				"Zero repeat: -1, zero Math.random() (use ForgeMotion.prng(seed)), zero Date.now()/performance.now().",
+				"Role-based eases: land power3.out, launch power2.in, move power2.inOut, accent back.out(1.5), drift sine.inOut. Never scale from 0 (use 0.85).",
+				"Hold formula: max(1.2, 0.4 + 0.32 * words) seconds after text lands; last line holds >= 2s.",
+			},
+			MotionRhythm: "deterministic frame-clock (30/60fps), exit = 0.6 * entrance",
+		},
+		{
+			ID:          "video-brief-storyboard",
+			Name:        "Video Brief & Storyboard",
+			Category:    "deck",
+			Description: "Plan brief, hook, copy, facts, narration, and 3-6 beats before writing scenes.",
+			Enabled:     false,
+			Rules: []string{
+				"One video, one core message (at most 7 words).",
+				"First 3 seconds must show subject/ground at frame 0, readable by 0.1s, first motion by 0.3s.",
+				"Hard cut by default; vary soft transitions (never one transition type on every seam).",
+			},
+		},
+		{
 			ID:          "cyber-monochrome",
 			Name:        "Cyber Monochrome 3D",
 			Category:    "3d",

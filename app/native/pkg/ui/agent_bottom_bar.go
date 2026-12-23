@@ -119,15 +119,11 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 						surfaceLbl = strings.ToUpper(string(ap.Type[:1])) + string(ap.Type[1:])
 					}
 				}
-				endpointLbl := a.StudioModel
-				if strings.TrimSpace(endpointLbl) == "" {
-					endpointLbl = "Native"
-				}
+				endpointLbl := "Studio v2"
 				queueLbl := "Ready"
 				queueCol := tc.Success
-				if a.StudioIsGenerating {
-					queueLbl = "Generating…"
-					queueCol = tc.Accent
+				if a.StudioV2 != nil {
+					surfaceLbl = strings.ToUpper(string(a.StudioV2.SubMode[:1])) + string(a.StudioV2.SubMode[1:])
 				}
 				ui.Row(c.Key("bot-studio-status")).Height(18).Radius(5).Padding(0, 7).Gap(6).
 					AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {

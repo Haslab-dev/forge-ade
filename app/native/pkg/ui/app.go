@@ -182,6 +182,7 @@ type AppUI struct {
 	CLIMgr                    *agent.AgentCLIManager
 	Board                     *board.BoardManager
 	Studio                    *studio.StudioManager
+	StudioV2                  *StudioV2State
 	Mode                      int                       // ModeAgent, ModeEditor, ModeSettings, or ModeStudio
 	PrevMode                  int                       // Mode to restore when closing Settings
 	AgentWorkspacePath        string                    // Independent active workspace for Agent Mode
@@ -215,72 +216,43 @@ type AppUI struct {
 	StudioSelectedSlideIdx    int
 	StudioWebView             *mygo.WebView
 	StudioWebViewURL          string
-	StudioNodeWebView         *mygo.WebView
-	StudioNodeWebViewURL      string
-	studioNodeThemeKey        string
-	StudioPositivePrompt      string
-	StudioNegativePrompt      string
-	StudioModel               string
-	StudioSampler             string
-	StudioSteps               int
-	StudioCFGScale            float32
 
 	// Studio Paint state
-	paintCachedVersion             uint64
-	paintCachedImg                 ui.ImageSource
-	paintCachedBg                  bool
-	paintBrush                     paint.BrushType
-	paintSize                      float64
-	paintColorHex                  string
-	paintSymmetry                  bool
-	paintTransparentBg             bool
-	StudioSeed                     int64
-	StudioAspectRatio              string
-	StudioGeneratedImagePath       string
-	StudioGeneratedFormat          string
-	StudioGeneratedWidth           int
-	StudioGeneratedHeight          int
-	StudioIsGenerating             bool
-	StudioGenerationProgress       float32
-	StudioGenerationStatus         string
-	StudioImageWorkflow            *corestudio.WorkflowPipeline
-	StudioVideoWorkflow            *corestudio.WorkflowPipeline
-	StudioWorkflowJSONDraft        string
-	StudioWorkflowShowJSON         bool
-	StudioWorkflowLogs             []string
-	StudioWorkflowError            string
-	StudioWorkflowRightTab         string // "preview", "gallery", "logs"
-	StudioWorkflowLeftCollapsed    bool   // Collapse left presets sidebar for more preview space
-	StudioWorkflowIsVideoOutput    bool
-	StudioWorkflowLastInjectedJSON string
-	StudioWorkflowStepDrafts       map[string]string // transient string buffers for step TextInputs
-	ActiveTaskKind                 string            // "agent" or "cli"
-	ShowLeftSidebar                bool              // Left sidebar visibility
-	LeftSidebarView                string            // "tasks" (default) or "files" — forge-ade's leftSidebarView
-	SideFileTabs                   []string          // files opened in the right sidebar from the explorer
-	ActiveSideFile                 string
-	ShowBottomTerminal             bool    // Collapsible bottom terminal drawer (Editor Mode)
-	ShowAgentBottomTerminal        bool    // Collapsible bottom terminal drawer (Agent Mode)
-	BottomTerminalHeight           float32 // Resizable terminal height
-	ShowRightDrawer                bool    // Collapsible right side pane
-	RightDrawerMaximized           bool    // True full-width focus mode for active right-drawer pane (Editor, Changes, Preview, etc.)
-	HideRightEdgeRail              bool    // True Zen mode: hide the collapsed 40px right edge rail
-	HideMaxEditorFiles             bool    // Toggle left file-tree sidebar inside maximized Editor mode
-	MaxEditorSplit                 bool    // Side-by-side second file pane inside maximized Editor mode
-	MaxEditorSecondFile            string  // Secondary file path displayed in maximized Editor split
-	ShowAllDrawerLauncherTools     bool    // Expand secondary tools inside the compact Right Drawer launcher
-	RightDrawerWidth               float32 // Resizable right pane width
-	VoiceRec                       *voice.Recorder
-	NextPromptSuggestion           string  // Optional ghost follow-up draft suggested after a turn completes
-	awakeRelease                   func()  // Active keep-awake lease held while agent is streaming
-	AutomationDetailOpen           bool    // Show selected automation detail/runs view over the 2-column grid
-	SettingsShowAdvanced           bool    // Global "Show advanced" toggle inside Settings toolbar
-	KeybindingFilterQuery          string  // Live filter query in Settings → Shortcuts
-	KeybindingFilterMode           string  // "" (All) or "changed"
-	KeybindingConflictAction       string  // Conflicting action name when offering Replace vs Cancel
-	LeftSidebarWidth               float32 // Resizable left sidebar width
-	RightDrawerTab                 int     // RightTabChanges, RightTabTerminal, RightTabChat, etc.
-	RightTabByProject              map[string]int
+	paintCachedVersion         uint64
+	paintCachedImg             ui.ImageSource
+	paintCachedBg              bool
+	paintBrush                 paint.BrushType
+	paintSize                  float64
+	paintColorHex              string
+	paintSymmetry              bool
+	paintTransparentBg         bool
+	ActiveTaskKind             string   // "agent" or "cli"
+	ShowLeftSidebar            bool     // Left sidebar visibility
+	LeftSidebarView            string   // "tasks" (default) or "files" — forge-ade's leftSidebarView
+	SideFileTabs               []string // files opened in the right sidebar from the explorer
+	ActiveSideFile             string
+	ShowBottomTerminal         bool    // Collapsible bottom terminal drawer (Editor Mode)
+	ShowAgentBottomTerminal    bool    // Collapsible bottom terminal drawer (Agent Mode)
+	BottomTerminalHeight       float32 // Resizable terminal height
+	ShowRightDrawer            bool    // Collapsible right side pane
+	RightDrawerMaximized       bool    // True full-width focus mode for active right-drawer pane (Editor, Changes, Preview, etc.)
+	HideRightEdgeRail          bool    // True Zen mode: hide the collapsed 40px right edge rail
+	HideMaxEditorFiles         bool    // Toggle left file-tree sidebar inside maximized Editor mode
+	MaxEditorSplit             bool    // Side-by-side second file pane inside maximized Editor mode
+	MaxEditorSecondFile        string  // Secondary file path displayed in maximized Editor split
+	ShowAllDrawerLauncherTools bool    // Expand secondary tools inside the compact Right Drawer launcher
+	RightDrawerWidth           float32 // Resizable right pane width
+	VoiceRec                   *voice.Recorder
+	NextPromptSuggestion       string  // Optional ghost follow-up draft suggested after a turn completes
+	awakeRelease               func()  // Active keep-awake lease held while agent is streaming
+	AutomationDetailOpen       bool    // Show selected automation detail/runs view over the 2-column grid
+	SettingsShowAdvanced       bool    // Global "Show advanced" toggle inside Settings toolbar
+	KeybindingFilterQuery      string  // Live filter query in Settings → Shortcuts
+	KeybindingFilterMode       string  // "" (All) or "changed"
+	KeybindingConflictAction   string  // Conflicting action name when offering Replace vs Cancel
+	LeftSidebarWidth           float32 // Resizable left sidebar width
+	RightDrawerTab             int     // RightTabChanges, RightTabTerminal, RightTabChat, etc.
+	RightTabByProject          map[string]int
 	// DrawerTabs holds the OPEN drawer panes as tab instances (launcher
 	// tabs, terminal sessions, review, files… — duplicates allowed, ZCode
 	// style). RightDrawerTab mirrors the active entry.
@@ -374,7 +346,9 @@ type AppUI struct {
 	BotDMScrollStates       map[string]*ui.ScrollState
 	BotGroupScrollStates    map[string]*ui.ScrollState
 	BotPendingScrollEnd     map[string]bool
+	BotFollowEnd            map[string]bool
 	BotLastMessageCounts    map[string]int
+	SplitScrollStates       map[string]*ui.ScrollState
 	ModelPaletteTargetBotID string
 	agentSavedAgentID       string
 	agentSavedAgentType     string
@@ -566,7 +540,6 @@ type AppUI struct {
 	// Render-path performance caches (avoid per-frame os.Stat / os.ReadDir / allocs)
 	dirExistsCache    map[string]dirExistsEntry
 	studioMediaScanAt time.Time
-	studioMediaCache  []corestudio.MediaAsset
 	mdOptsThemeKey    string
 
 	// Right-drawer browser viewer tab (native web view) + pop-out window + subagent pane.
@@ -1198,16 +1171,8 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		StudioWorkspacePath:            studioRoot,
 		StudioViewMode:                 "canvas",
 		StudioActiveTab:                "assets",
-		StudioLeftChatWidth:            420,
+		StudioLeftChatWidth:            300,
 		studioAssetVer:                 make(map[string]int),
-		StudioPositivePrompt:           "Cyberpunk neon city street at dusk, cinematic volumetric fog, raytraced reflections, 8k octane render",
-		StudioNegativePrompt:           "blurry, low quality, artifacts, watermark",
-		StudioModel:                    "flux-1-schnell",
-		StudioSampler:                  "Euler a",
-		StudioSteps:                    25,
-		StudioCFGScale:                 7.5,
-		StudioSeed:                     4928172,
-		StudioAspectRatio:              "16:9",
 		Mode:                           ModeAgent,
 		activeDrawerMode:               ModeAgent,
 		AgentWorkspacePath:             rootDir,
@@ -1428,10 +1393,6 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 				appUI.studioEnsureProjectForType(corestudio.ArtifactTypeSlides)
 			case Intent3D:
 				appUI.studioEnsureProjectForType(corestudio.ArtifactTypeCodeJS)
-			case IntentImage:
-				appUI.studioEnsureProjectForType(corestudio.ArtifactTypeImage)
-			case IntentVideo:
-				appUI.studioEnsureProjectForType(corestudio.ArtifactTypeVideo)
 			}
 			return appUI.decorateStudioPrompt(sessionID, prompt)
 		}
@@ -1924,7 +1885,7 @@ func (a *AppUI) paletteCommands() []palette.PaletteCommand {
 				a.AgentChatCollapsed = !a.AgentChatCollapsed
 			}
 		}},
-		{ID: "studio-mode", Label: "Switch to Studio Mode", Detail: "Generative media & visual design environment", Shortcut: "⌘2", Run: func() { a.setMode(ModeStudio) }},
+		{ID: "studio-mode", Label: "Switch to Studio Mode", Detail: "Universal Creative Canvas, Paint Studio & Artifact Vault", Shortcut: "⌘5", Run: func() { a.setMode(ModeStudio) }},
 		{ID: "studio-export", Label: "Studio: Send to Editor", Detail: "Export active studio asset to editor workspace", Shortcut: "⌘⇧E", Run: func() { a.studioExportActive() }},
 		{ID: "studio-pin", Label: "Studio: Toggle Element Pinning", Detail: "Direct manipulation element selection", Shortcut: "V", Run: func() { a.studioTogglePinning() }},
 		{ID: "toggle-terminal", Label: "Toggle Terminal", Detail: "Bottom terminal drawer", Shortcut: "⌘`", Run: func() {
@@ -2542,8 +2503,11 @@ func (a *AppUI) View(c *ui.Context) {
 			a.AgentChatCollapsed = !a.AgentChatCollapsed
 		}
 	}
-	if a.Mode == ModeStudio && c.Shortcut(0, ui.KeyV) {
-		a.studioTogglePinning()
+	if cmdOrCtrl(ui.Key5) {
+		a.setMode(ModeStudio)
+	}
+	if a.Mode == ModeStudio {
+		a.handleStudioShortcuts(c)
 	}
 	if cmdOrCtrl(ui.KeyJ) {
 		a.ShowRightDrawer = !a.ShowRightDrawer
@@ -4168,7 +4132,6 @@ func (a *AppUI) setMode(mode int) {
 	// Clean up active webviews from previous mode to guarantee zero idle background processes
 	if prevMode == ModeStudio && mode != ModeStudio {
 		a.closeStudioWebView()
-		a.closeStudioNodeWebView()
 	}
 	if prevMode == ModeAgent && mode != ModeAgent {
 		a.closeDeckViewer()
@@ -4818,9 +4781,8 @@ func (a *AppUI) closeSettings() {
 func (a *AppUI) renderMainColumn(c *ui.Context) {
 	if a.Mode != ModeStudio {
 		// Enforce zero idle WebKit background processes when outside Studio Mode
-		if a.StudioWebView != nil || a.StudioNodeWebView != nil {
+		if a.StudioWebView != nil {
 			a.closeStudioWebView()
-			a.closeStudioNodeWebView()
 		}
 	}
 
@@ -4829,23 +4791,14 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 		return
 	}
 	if a.Mode == ModeStudio {
+		// CR-S01/CR-S02: Single flush-top 36px Studio Header (zero duplicate workspace header).
 		tc := a.ThemeMgr.Colors()
-		ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Stretch).Background(tc.Chrome).Children(func() {
+		ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Stretch).Background(tc.Canvas).Children(func() {
 			if a.ShowRightDrawer && a.RightDrawerMaximized {
 				a.renderRightDrawer(c)
 			} else {
-				ui.Column(c).Grow(1).FillHeight().Background(tc.Chrome).Children(func() {
-					a.renderWorkspaceHeader(c)
-
-					studioRow := ui.Row(c.Key("studio-rail-row")).Grow(1).AlignItems(ui.Stretch)
-					studioRow.Children(func() {
-						ui.Column(c).Grow(1).FillHeight().Padding(0).Children(func() {
-							ui.Column(c).Grow(1).Fill().Background(tc.Canvas).
-								BorderWidth(1, 0, 0, 0).BorderColor(tc.ToolbarBorder).Clip().Children(func() {
-								a.renderStudioSurface(c)
-							})
-						})
-					})
+				ui.Column(c).Grow(1).FillHeight().Background(tc.Canvas).Children(func() {
+					a.renderStudioSurface(c)
 				})
 
 				if a.ShowRightDrawer {

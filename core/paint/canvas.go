@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -155,6 +156,210 @@ func (c *Canvas) MoveLayer(idOrName string, delta int) error {
 	return nil
 }
 
+// SetLayerLocked toggles edit protection on a layer (blocks both manual & AI edits).
+func (c *Canvas) SetLayerLocked(idOrName string, locked bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	idx := c.findLayerIdxLocked(idOrName)
+	if idx < 0 {
+		return fmt.Errorf("layer %q not found", idOrName)
+	}
+	c.Layers[idx].Locked = locked
+	c.Version++
+	return nil
+}
+
+// HasLockedLayers returns true if any layer is currently locked.
+func (c *Canvas) HasLockedLayers() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, l := range c.Layers {
+		if l.Locked {
+			return true
+		}
+	}
+	return false
+}
+
+// LockedLayerIDs returns IDs of all locked layers.
+func (c *Canvas) LockedLayerIDs() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var ids []string
+	for _, l := range c.Layers {
+		if l.Locked {
+			ids = append(ids, l.ID)
+		}
+	}
+	return ids
+}
+
+// IsLayerLocked reports whether the specified (or active) layer is locked.
+func (c *Canvas) IsLayerLocked(idOrName string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	l := c.resolveLayerLocked(idOrName)
+	return l != nil && l.Locked
+}
+
+// BeginBatchUndo starts grouping subsequent mutations on each layer into a
+// single undo step (used so an entire AI paint turn reverts with one ⌘Z).
+func (c *Canvas) BeginBatchUndo() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.batchActive = true
+	c.batchSaved = map[string]bool{}
+}
+
+// EndBatchUndo ends batch undo grouping.
+func (c *Canvas) EndBatchUndo() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.batchActive = false
+	c.batchSaved = nil
+}
+
+// DuplicateLayer duplicates the specified (or active) layer above itself.
+func (c *Canvas) DuplicateLayer(idOrName string) (LayerInfo, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	src := c.resolveLayerLocked(idOrName)
+	if src == nil {
+		return LayerInfo{}, fmt.Errorf("layer %q not found", idOrName)
+	}
+	c.nextLayerSeq++
+	dup := &Layer{
+		ID:          fmt.Sprintf("layer-%d", c.nextLayerSeq),
+		Name:        src.Name + " Copy",
+		Visible:     src.Visible,
+		Locked:      false,
+		Opacity:     src.Opacity,
+		BlendMode:   src.BlendMode,
+		ClipToBelow: src.ClipToBelow,
+		Image:       cloneNRGBA(src.Image),
+	}
+	idx := c.findLayerIdxLocked(src.ID)
+	c.Layers = append(c.Layers, nil)
+	copy(c.Layers[idx+2:], c.Layers[idx+1:])
+	c.Layers[idx+1] = dup
+	c.ActiveLayerID = dup.ID
+	c.Version++
+	return layerToInfo(dup, c.ActiveLayerID), nil
+}
+
+// MergeDown flattens the specified (or active) layer into the layer directly below it.
+func (c *Canvas) MergeDown(idOrName string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	l := c.resolveLayerLocked(idOrName)
+	if l == nil {
+		return fmt.Errorf("layer %q not found", idOrName)
+	}
+	idx := c.findLayerIdxLocked(l.ID)
+	if idx <= 0 {
+		return fmt.Errorf("no layer below to merge into")
+	}
+	below := c.Layers[idx-1]
+	if below.Locked || l.Locked {
+		return fmt.Errorf("cannot merge locked layer")
+	}
+	c.pushUndoLocked(below)
+	blendLayer(below.Image, l.Image, below.Image, l.ClipToBelow, l.Opacity, l.BlendMode)
+	c.Layers = append(c.Layers[:idx], c.Layers[idx+1:]...)
+	c.ActiveLayerID = below.ID
+	c.Version++
+	return nil
+}
+
+// RenderLayerThumbnail renders a nearest-neighbor downscaled thumbnail of layerID.
+func (c *Canvas) RenderLayerThumbnail(idOrName string, size int) *image.NRGBA {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if size <= 0 {
+		size = 36
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	l := c.resolveLayerLocked(idOrName)
+	if l == nil || l.Image == nil {
+		return out
+	}
+	sw, sh := l.Image.Bounds().Dx(), l.Image.Bounds().Dy()
+	if sw <= 0 || sh <= 0 {
+		return out
+	}
+	for y := 0; y < size; y++ {
+		sy := y * sh / size
+		for x := 0; x < size; x++ {
+			sx := x * sw / size
+			offS := l.Image.PixOffset(sx, sy)
+			offD := out.PixOffset(x, y)
+			out.Pix[offD] = l.Image.Pix[offS]
+			out.Pix[offD+1] = l.Image.Pix[offS+1]
+			out.Pix[offD+2] = l.Image.Pix[offS+2]
+			out.Pix[offD+3] = l.Image.Pix[offS+3]
+		}
+	}
+	return out
+}
+
+// ResetWithLayers replaces the canvas dimensions and full layer stack atomically
+// (used when opening a Studio v2 Paint artifact bundle from Vault).
+func (c *Canvas) ResetWithLayers(width, height int, bg color.NRGBA, layers []*Layer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if width <= 0 {
+		width = 1024
+	}
+	if height <= 0 {
+		height = 1024
+	}
+	if bg.A == 0 {
+		bg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	}
+	c.Width = width
+	c.Height = height
+	c.BgColor = bg
+	c.Layers = layers
+	c.undoStack = nil
+	c.redoStack = nil
+	c.batchActive = false
+	c.batchSaved = nil
+	c.nextLayerSeq = len(layers)
+	if len(layers) > 0 {
+		c.ActiveLayerID = layers[len(layers)-1].ID
+	} else {
+		c.addLayerLocked("Layer 1", BlendNormal, 1.0, false)
+	}
+	c.Version++
+}
+
+// EncodeLayerPNG encodes a single layer's bitmap to PNG bytes.
+func (c *Canvas) EncodeLayerPNG(idOrName string) ([]byte, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	l := c.resolveLayerLocked(idOrName)
+	if l == nil || l.Image == nil {
+		return nil, fmt.Errorf("layer %q not found", idOrName)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, l.Image); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// DecodeNRGBA decodes PNG bytes into an *image.NRGBA matching target dimensions.
+func DecodeNRGBA(raw []byte) (*image.NRGBA, error) {
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	b := img.Bounds()
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+	return dst, nil
+}
+
 // ClearLayer clears all pixels on the specified (or active) layer.
 func (c *Canvas) ClearLayer(idOrName string) error {
 	c.mu.Lock()
@@ -162,6 +367,9 @@ func (c *Canvas) ClearLayer(idOrName string) error {
 	l := c.resolveLayerLocked(idOrName)
 	if l == nil {
 		return fmt.Errorf("no active layer")
+	}
+	if l.Locked {
+		return fmt.Errorf("layer %q is locked", l.Name)
 	}
 	c.pushUndoLocked(l)
 	clear(l.Image.Pix)
@@ -240,6 +448,15 @@ func (c *Canvas) Redo() bool {
 }
 
 func (c *Canvas) pushUndoLocked(l *Layer) {
+	if c.batchActive {
+		if c.batchSaved == nil {
+			c.batchSaved = map[string]bool{}
+		}
+		if c.batchSaved[l.ID] {
+			return
+		}
+		c.batchSaved[l.ID] = true
+	}
 	c.undoStack = append(c.undoStack, undoSnapshot{
 		layerID: l.ID,
 		img:     cloneNRGBA(l.Image),
@@ -280,6 +497,7 @@ func layerToInfo(l *Layer, activeID string) LayerInfo {
 		ID:          l.ID,
 		Name:        l.Name,
 		Visible:     l.Visible,
+		Locked:      l.Locked,
 		Opacity:     l.Opacity,
 		BlendMode:   l.BlendMode,
 		ClipToBelow: l.ClipToBelow,

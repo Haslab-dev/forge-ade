@@ -169,46 +169,6 @@ func TestStudioProjectsManagement(t *testing.T) {
 	}
 }
 
-func TestStudioNodeWorkflowQueuePrompt(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	eng := engine.NewEngine(dir)
-	app := NewAppUI(eng, dir)
-	defer app.Close()
-	app.setMode(ModeStudio)
-
-	// Create Image project
-	p := app.Studio.CreateProject("Image Node Workflow", "Visual Node Workflow", corestudio.ArtifactTypeImage)
-	if p == nil {
-		t.Fatal("expected created image project")
-	}
-
-	app.StudioPositivePrompt = "Cyberpunk street in rain, neon light reflections, 8k render"
-	app.StudioSteps = 20
-	app.StudioSeed = 42
-
-	// Queue prompt
-	app.studioQueuePrompt()
-
-	// Wait for goroutine generation to complete
-	deadline := time.Now().Add(3 * time.Second)
-	for app.StudioIsGenerating && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	if app.StudioIsGenerating {
-		t.Fatal("generation timed out")
-	}
-
-	if app.StudioGeneratedImagePath == "" {
-		t.Fatal("expected non-empty StudioGeneratedImagePath")
-	}
-
-	if _, err := os.Stat(app.StudioGeneratedImagePath); err != nil {
-		t.Fatalf("expected generated image file to exist: %v", err)
-	}
-}
-
 func TestStudioSplitAgentViewerChatWidth(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -258,19 +218,19 @@ func TestStudioHeaderLabelsInsideWideWindow(t *testing.T) {
 		t.Fatal("expected 'Send to Editor' to be removed from header")
 	}
 
-	// Studio surface & global mode dropdowns should be rendered cleanly without overflow
-	for _, label := range []string{"Canvas", "Studio"} {
+	// Studio v2 unified 36px header shows Canvas | Paint | Vault cleanly without overflow
+	for _, label := range []string{"Canvas", "Paint", "Vault"} {
 		rect, ok := tw.Find(label)
 		if !ok {
-			t.Fatalf("expected %q dropdown at 1024px width", label)
+			t.Fatalf("expected %q segmented tab at 1024px width", label)
 		}
 		if rect.X+rect.W > winW {
-			t.Fatalf("%q dropdown clipped: ends at %.0f > window %.0f", label, rect.X+rect.W, winW)
+			t.Fatalf("%q tab clipped: ends at %.0f > window %.0f", label, rect.X+rect.W, winW)
 		}
 	}
-	for _, hidden := range []string{"Image", "Video", "Agent", "Editor"} {
+	for _, hidden := range []string{"Image", "Video", "Image Studio", "Video Studio"} {
 		if _, ok := tw.Find(hidden); ok {
-			t.Fatalf("expected %q to live inside dropdown menu rather than inline in top bar", hidden)
+			t.Fatalf("legacy generator tab %q must not appear in Studio v2 header", hidden)
 		}
 	}
 	if _, ok := tw.Find("Slides"); ok {
@@ -371,14 +331,14 @@ func TestStudioChatPaneCollapse(t *testing.T) {
 	app := newStudioSlidesApp(t)
 
 	tw := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
-	if _, ok := tw.Find("Studio Agent"); !ok {
-		t.Fatal("expected chat pane visible when not collapsed")
+	if _, ok := tw.Find("AI Co-Creator"); !ok {
+		t.Fatal("expected AI Co-Creator chat pane visible when not collapsed")
 	}
 
 	app.StudioChatCollapsed = true
 	tw2 := ui.NewTesterWith(func(c *ui.Context) { app.View(c) }, 1280, 800, ui.TesterOptions{Dark: true})
-	if _, ok := tw2.Find("Studio Agent"); ok {
-		t.Fatal("expected chat pane hidden when collapsed")
+	if _, ok := tw2.Find("AI Co-Creator"); ok {
+		t.Fatal("expected AI Co-Creator chat pane hidden when collapsed")
 	}
 }
 
@@ -665,8 +625,11 @@ func TestStudioDecoratePrompt(t *testing.T) {
 	if !strings.Contains(decorated, filepath.Join("skills", "design")) {
 		t.Fatal("expected installed ~/.forge-ade/skills/design path in decorated prompt")
 	}
-	if !strings.Contains(decorated, "Generate Image") || !strings.Contains(decorated, "Make Motion Video") {
-		t.Fatal("expected 5 studio capabilities in prompt")
+	if strings.Contains(decorated, "Generate Image") || strings.Contains(decorated, "Generate Video") {
+		t.Fatal("legacy Image/Video generator capabilities must be removed from Studio prompt")
+	}
+	if !strings.Contains(decorated, "Make Motion Video") || !strings.Contains(decorated, "Paint Studio") || !strings.Contains(decorated, "window.forgeStudio.registerParams") {
+		t.Fatal("expected Studio v2 capabilities (Motion, Paint, Live Parameters Bridge) in prompt")
 	}
 	if !strings.Contains(decorated, "slides-") {
 		t.Fatal("expected unique slides target instruction in decorated prompt")
@@ -931,8 +894,8 @@ func TestCRUI01AndUX01ProjectInitialsAndStudioStatusBar(t *testing.T) {
 
 	app := newStudioSlidesApp(t)
 	tw := ui.NewTesterWith(func(c *ui.Context) { app.renderAgentBottomBar(c) }, 1280, 40, ui.TesterOptions{Dark: true})
-	if _, ok := tw.Find("Studio · Slides · flux-1-schnell · Ready"); !ok {
-		t.Fatal("expected Studio contextual status chip in Studio Mode bottom bar")
+	if _, ok := tw.Find("Studio · Slides · Studio v2 · Ready"); !ok {
+		t.Fatalf("expected Studio v2 contextual status chip in Studio Mode bottom bar, got texts=%v", tw.Texts())
 	}
 	if _, ok := tw.Find("Local"); ok {
 		t.Fatal("did not expect Local host chip in Studio Mode bottom bar")

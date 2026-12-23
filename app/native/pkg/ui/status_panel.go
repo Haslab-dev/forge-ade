@@ -85,6 +85,9 @@ func (a *AppUI) collectStatusData(sessionID string) statusData {
 // renderComposerStatusPills draws the centered ZCode-style pills ("In progress X/Y"
 // and "Active N") above the composer, along with whichever pill's popover is open.
 func (a *AppUI) renderComposerStatusPills(c *ui.Context, tc theme.ThemeColors, sess *agent.AgentSession) {
+	if a.Mode == ModeStudio {
+		return
+	}
 	sessionID := ""
 	if sess != nil {
 		sessionID = sess.ID

@@ -113,6 +113,9 @@ func (a *AppUI) syncKeepAwake(streaming bool) {
 
 // interactive worktree picker on Home/Launcher, or read-only checkout info in active chat.
 func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isHome bool) {
+	if a.Mode == ModeStudio {
+		return
+	}
 	root := a.activeWorkspaceRoot()
 	if root == "" {
 		return

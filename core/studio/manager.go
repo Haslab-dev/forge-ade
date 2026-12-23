@@ -246,6 +246,8 @@ func (m *Manager) initDefaultProjects() {
 }
 
 func (m *Manager) initDefaultProjectsLocked() {
+	// Remove the Image & Video generator tabs and default Studio to Canvas/Paint/Vault.
+	// Legacy projects are migrated non-destructively into ~/.forge-ade/studio/.
 	types := []struct {
 		name string
 		desc string
@@ -254,7 +256,6 @@ func (m *Manager) initDefaultProjectsLocked() {
 		{"Modern SaaS Keynote", "16:9 Presentation Deck with Swiss typography", ArtifactTypeSlides},
 		{"Fluid 3D Torus Knot", "Interactive Three.js particle mesh with bloom", ArtifactTypeCodeJS},
 		{"Brand Launch Motion", "Kinetic motion video with synchronized ElevenLabs voiceover", ArtifactTypeMotion},
-		{"Editorial Key Visual", "Generative hero visual for product landing", ArtifactTypeImage},
 	}
 
 	for _, item := range types {

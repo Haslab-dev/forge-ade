@@ -49,6 +49,9 @@ func (c *Canvas) DrawStroke(opts StrokeOpts, points []Point) error {
 	if l == nil {
 		return fmt.Errorf("no active layer")
 	}
+	if l.Locked {
+		return fmt.Errorf("layer %q is locked", l.Name)
+	}
 	c.pushUndoLocked(l)
 
 	c.drawStrokeOnLayerLocked(l.Image, opts, points)
@@ -81,7 +84,7 @@ func (c *Canvas) DrawStrokeSegment(opts StrokeOpts, points []Point) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	l := c.resolveLayerLocked("")
-	if l == nil {
+	if l == nil || l.Locked {
 		return
 	}
 	c.drawStrokeOnLayerLocked(l.Image, opts, points)
@@ -302,6 +305,9 @@ func (c *Canvas) DrawBezierFill(points []Point, fillColor color.NRGBA, symmetryX
 	if l == nil {
 		return fmt.Errorf("no active layer")
 	}
+	if l.Locked {
+		return fmt.Errorf("layer %q is locked", l.Name)
+	}
 	c.pushUndoLocked(l)
 
 	c.fillClosedSplineLocked(l.Image, points, fillColor)
@@ -402,6 +408,9 @@ func (c *Canvas) FloodFill(x, y int, fillColor color.NRGBA, tolerance uint8) err
 	if l == nil {
 		return fmt.Errorf("no active layer")
 	}
+	if l.Locked {
+		return fmt.Errorf("layer %q is locked", l.Name)
+	}
 	b := l.Image.Bounds()
 	if !image.Pt(x, y).In(b) {
 		return fmt.Errorf("seed point (%d,%d) out of bounds", x, y)
@@ -487,6 +496,9 @@ func (c *Canvas) DrawGradient(x1, y1, x2, y2 float64, c1, c2 color.NRGBA, radial
 	l := c.resolveLayerLocked("")
 	if l == nil {
 		return fmt.Errorf("no active layer")
+	}
+	if l.Locked {
+		return fmt.Errorf("layer %q is locked", l.Name)
 	}
 	c.pushUndoLocked(l)
 
@@ -617,6 +629,9 @@ func (c *Canvas) DrawEllipse(cx, cy, rx, ry float64, col color.NRGBA, fill bool,
 	l := c.resolveLayerLocked("")
 	if l == nil {
 		return fmt.Errorf("no active layer")
+	}
+	if l.Locked {
+		return fmt.Errorf("layer %q is locked", l.Name)
 	}
 	c.pushUndoLocked(l)
 
@@ -807,6 +822,9 @@ func (c *Canvas) BlurLayer(radius float64) error {
 	l := c.resolveLayerLocked("")
 	if l == nil {
 		return fmt.Errorf("no active layer")
+	}
+	if l.Locked {
+		return fmt.Errorf("layer %q is locked", l.Name)
 	}
 	c.pushUndoLocked(l)
 

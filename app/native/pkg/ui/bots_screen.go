@@ -1014,7 +1014,11 @@ func (a *AppUI) requestBotScrollToEnd(key string) {
 	if a.BotPendingScrollEnd == nil {
 		a.BotPendingScrollEnd = map[string]bool{}
 	}
+	if a.BotFollowEnd == nil {
+		a.BotFollowEnd = map[string]bool{}
+	}
 	a.BotPendingScrollEnd[key] = true
+	a.BotFollowEnd[key] = true
 	if a.Window != nil {
 		a.Window.Invalidate()
 	}
@@ -1024,19 +1028,34 @@ func (a *AppUI) shouldAutoScrollBot(key string, ss *ui.ScrollState, msgCount int
 	if a.BotLastMessageCounts == nil {
 		a.BotLastMessageCounts = map[string]int{}
 	}
+	if a.BotFollowEnd == nil {
+		a.BotFollowEnd = map[string]bool{}
+	}
 	prevCount, seen := a.BotLastMessageCounts[key]
 	a.BotLastMessageCounts[key] = msgCount
+
 	if a.BotPendingScrollEnd != nil && a.BotPendingScrollEnd[key] {
 		delete(a.BotPendingScrollEnd, key)
+		a.BotFollowEnd[key] = true
 		return true
 	}
 	if !seen {
+		a.BotFollowEnd[key] = true
 		return true
 	}
-	if msgCount > prevCount && ss != nil && ss.Y >= ss.MaxY-120 {
+	if msgCount > prevCount && a.BotFollowEnd[key] {
 		return true
 	}
-	return false
+	// Follow the streaming agent continuously while parked at the bottom;
+	// release immediately if the user scrolls upward away from the end.
+	if ss != nil && ss.MaxY > 0 {
+		if ss.Y >= ss.MaxY-24 {
+			a.BotFollowEnd[key] = true
+		} else {
+			a.BotFollowEnd[key] = false
+		}
+	}
+	return a.BotFollowEnd[key]
 }
 
 func (a *AppUI) renderBotModelChangeDivider(c *ui.Context, tc theme.ThemeColors, idx int, text string) {
@@ -1132,7 +1151,18 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, bot *age
 		ui.Column(c).Padding(8, 24, 14, 24).Gap(6).MaxWidth(808).FillWidth().Children(func() {
 			ui.Column(c.Key("bots-composer-card")).Radius(theme.RadiusDialog).Padding(12, 14, 10, 14).Gap(8).
 				Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).Children(func() {
-				in := ui.TextInputBase(c.Key("bots-composer-in"), &a.BotsDraftText).Placeholder(placeholder).FillWidth().Padding(2, 0).FontSize(13)
+				in := ui.TextAreaBase(c.Key("bots-composer-in"), &a.BotsDraftText).Lines(1, 8).Placeholder(placeholder).FillWidth().Padding(2, 0).FontSize(13)
+				in.OnTextKey(func(k ui.TextKey) bool {
+					if k.Key == ui.KeyEnter && k.Mods == 0 {
+						if txt := strings.TrimSpace(a.BotsDraftText); txt != "" {
+							a.BotsDraftText = ""
+							k.SetText("")
+							onSend(txt)
+						}
+						return true
+					}
+					return false // Shift+Enter inserts a newline
+				})
 
 				// Full Agent/ACP-style toolbar row (auto-collapses to crisp icons when narrow)
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -1265,7 +1295,7 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, bot *age
 					send.Children(func() {
 						ui.Icon(c, icons.TablerArrowUp).Width(14).Height(14).TextColor(tc.AccentForeground)
 					})
-					if (send.Clicked() || in.Submitted()) && strings.TrimSpace(a.BotsDraftText) != "" {
+					if send.Clicked() && strings.TrimSpace(a.BotsDraftText) != "" {
 						txt := strings.TrimSpace(a.BotsDraftText)
 						a.BotsDraftText = ""
 						onSend(txt)

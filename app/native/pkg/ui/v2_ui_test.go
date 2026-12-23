@@ -506,3 +506,48 @@ func TestBotAndAgentModelIndependenceAndModelChangeRecord(t *testing.T) {
 		t.Fatalf("expected ModelPaletteTargetBotID cleared on mode switch, got %q", app.ModelPaletteTargetBotID)
 	}
 }
+
+func TestShouldAutoScrollBotFollowsStreamingReply(t *testing.T) {
+	app := &AppUI{}
+	ss := &ui.ScrollState{}
+	key := "dm:bot-1"
+
+	// First view scrolls to bottom.
+	if !app.shouldAutoScrollBot(key, ss, 2) {
+		t.Fatal("expected initial view to scroll to end")
+	}
+
+	// Simulate user sending prompt "A" (user + empty assistant placeholder).
+	app.requestBotScrollToEnd(key)
+	ss.MaxY = 400
+	ss.Y = 400
+	if !app.shouldAutoScrollBot(key, ss, 3) {
+		t.Fatal("expected prompt send to scroll to end")
+	}
+
+	// Streaming reply grows the SAME assistant message (msgCount stays 3!).
+	// Because user stayed at the end, scroll must continue following.
+	if !app.shouldAutoScrollBot(key, ss, 3) {
+		t.Fatal("expected streaming reply with unchanged msgCount to keep following bottom")
+	}
+
+	// User manually scrolls up to read earlier messages -> stop auto-scrolling.
+	ss.MaxY = 900
+	ss.Y = 600
+	if app.shouldAutoScrollBot(key, ss, 3) {
+		t.Fatal("expected auto-scroll to stop when user scrolled up")
+	}
+
+	// User scrolls back near bottom -> resume following streaming reply.
+	ss.Y = 890
+	if !app.shouldAutoScrollBot(key, ss, 3) {
+		t.Fatal("expected auto-scroll to resume near bottom")
+	}
+
+	// Sending a new prompt while scrolled up forces follow back on.
+	ss.Y = 200
+	app.requestBotScrollToEnd(key)
+	if !app.shouldAutoScrollBot(key, ss, 4) {
+		t.Fatal("expected new prompt send to force scroll to end")
+	}
+}

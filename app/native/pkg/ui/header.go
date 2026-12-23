@@ -13,7 +13,6 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/agent"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
-	corestudio "github.com/hasdev/forge-ade/core/studio"
 )
 
 var (
@@ -330,56 +329,7 @@ func (a *AppUI) renderWorkspaceHeader(c *ui.Context) {
 				a.renderAgentHeaderTabStrip(c, tc)
 			}
 
-			// Studio Surface Dropdown in ModeStudio: Canvas / Paint / Image / Video
-			if a.Mode == ModeStudio {
-				var project *corestudio.StudioProject
-				if a.Studio != nil {
-					project = a.Studio.ActiveProject()
-				}
-				paintActive := project != nil && project.Type == corestudio.ArtifactTypePaint
-				imageActive := project != nil && project.Type == corestudio.ArtifactTypeImage
-				videoActive := project != nil && project.Type == corestudio.ArtifactTypeVideo
-				canvasActive := project == nil || (!paintActive && !imageActive && !videoActive)
-
-				surfLabel := "Canvas"
-				surfIcon := icons.TablerPresentation
-				if paintActive {
-					surfLabel = "Paint"
-					surfIcon = icons.TablerBrush
-				} else if imageActive {
-					surfLabel = "Image"
-					surfIcon = icons.TablerPhoto
-				} else if videoActive {
-					surfLabel = "Video"
-					surfIcon = icons.TablerSparkles
-				}
-
-				surfDrop := ui.Row(c.Key("hdr-studio-surface-dropdown")).Height(26).Padding(0, 9).Gap(5).Radius(7).Shrink(0).
-					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.ToolbarBorder).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				surfDrop.Children(func() {
-					ui.Icon(c, surfIcon).Width(13).Height(13).TextColor(tc.Accent)
-					ui.Text(c, surfLabel).FontSize(11.5).FontWeight(600).TextColor(tc.Text).SingleLine()
-					ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted)
-				})
-				if surfDrop.Hovered() {
-					surfDrop.Background(tc.ToolbarControlHover)
-				}
-				surfDrop.Menu(func(m *ui.Menu) {
-					if m.Item(menuChecked(canvasActive, "Canvas")).Chosen() {
-						a.studioEnsureCanvasProject()
-					}
-					if m.Item(menuChecked(paintActive, "Paint")).Chosen() {
-						a.studioEnsureProjectForType(corestudio.ArtifactTypePaint)
-					}
-					if m.Item(menuChecked(imageActive, "Image")).Chosen() {
-						a.studioEnsureProjectForType(corestudio.ArtifactTypeImage)
-					}
-					if m.Item(menuChecked(videoActive, "Video")).Chosen() {
-						a.studioEnsureProjectForType(corestudio.ArtifactTypeVideo)
-					}
-				})
-			}
+			// Studio v2 uses its own dedicated 36px flush-top studio_header.go.
 		})
 
 		// Live Agent Activity Pill when outside Chat (Editor, Board, Git, or CLI)

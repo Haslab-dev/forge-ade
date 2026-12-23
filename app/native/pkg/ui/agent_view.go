@@ -1301,6 +1301,7 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 						})
 					})
 					if jumpBtn.Clicked() {
+						as.ListState.FollowEnd = true
 						as.ListState.ScrollToEnd()
 					}
 				})

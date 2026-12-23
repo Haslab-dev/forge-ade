@@ -120,6 +120,9 @@ type ThemeColors struct {
 	DiffAddGutter  ui.Color // --diff-add-gutter
 	DiffDelBg      ui.Color // --diff-del-bg
 	DiffDelGutter  ui.Color // --diff-del-gutter
+	StudioMat      ui.Color // --bg-studio-mat neutral color-accurate viewport backdrop
+	StudioMatAlt   ui.Color // --bg-studio-mat-alt toggled contrast mat
+	HudBg          ui.Color // --bg-hud translucent floating HUD capsule surface
 }
 
 // forgePaletteLight returns the light appearance of one of the six built-in
@@ -181,6 +184,8 @@ func obsidianLight() ThemeColors {
 		Danger: ui.Hex("#E11D48"), DangerBg: ui.Hex("#F43F5E").Alpha(0.12),
 		DiffAddBg: ui.Hex("#22C55E").Alpha(0.11), DiffAddGutter: ui.Hex("#22C55E").Alpha(0.25),
 		DiffDelBg: ui.Hex("#F43F5E").Alpha(0.11), DiffDelGutter: ui.Hex("#F43F5E").Alpha(0.25),
+		StudioMat: ui.Hex("#EAE8E4"), StudioMatAlt: ui.Hex("#22262F"),
+		HudBg: ui.Hex("#FFFFFF").Alpha(0.90),
 	}
 }
 
@@ -239,6 +244,8 @@ func obsidianDark() ThemeColors {
 		Danger: ui.Hex("#F43F5E"), DangerBg: ui.Hex("#F43F5E").Alpha(0.13),
 		DiffAddBg: ui.Hex("#22C55E").Alpha(0.11), DiffAddGutter: ui.Hex("#22C55E").Alpha(0.25),
 		DiffDelBg: ui.Hex("#F43F5E").Alpha(0.11), DiffDelGutter: ui.Hex("#F43F5E").Alpha(0.25),
+		StudioMat: ui.Hex("#0D1016"), StudioMatAlt: ui.Hex("#1E222B"),
+		HudBg: ui.Hex("#171C26").Alpha(0.88),
 	}
 }
 
@@ -706,6 +713,18 @@ func addSemanticExtras(tc *ThemeColors, dark bool) {
 	}
 	if tc.DiffDelGutter.A == 0 {
 		tc.DiffDelGutter = tc.Danger.Alpha(0.25)
+	}
+	if tc.StudioMat.A == 0 {
+		if dark {
+			tc.StudioMat = ui.Hex("#0D1016")
+			tc.StudioMatAlt = ui.Hex("#1E222B")
+		} else {
+			tc.StudioMat = ui.Hex("#EAE8E4")
+			tc.StudioMatAlt = ui.Hex("#22262F")
+		}
+	}
+	if tc.HudBg.A == 0 {
+		tc.HudBg = tc.Elevated.Alpha(0.88)
 	}
 }
 
