@@ -38,10 +38,13 @@ func (a *AppUI) isProjectInRailShortcuts(projectName string) bool {
 	if containsFold(a.RailHiddenProjects, projectName) {
 		return false
 	}
+	if strings.EqualFold(projectName, "General") {
+		return true
+	}
 	if containsFold(a.RailPinnedProjects, projectName) {
 		return true
 	}
-	return projectName != "General"
+	return true
 }
 
 // addProjectToRailShortcut pins projectName to the left rail shortcuts and un-hides it.
@@ -92,9 +95,6 @@ func railProjectLatestTime(g *sidebarProjectGroup) time.Time {
 // projects sorted by session count descending then latest UpdatedAt descending.
 func (a *AppUI) collectRailProjectShortcuts() []*sidebarProjectGroup {
 	groups := a.sidebarProjectGroups()
-	if len(groups) == 0 {
-		return nil
-	}
 	byName := make(map[string]*sidebarProjectGroup, len(groups))
 	for _, g := range groups {
 		if g != nil && g.ProjectName != "" {
@@ -102,12 +102,23 @@ func (a *AppUI) collectRailProjectShortcuts() []*sidebarProjectGroup {
 		}
 	}
 
-	var pinned []*sidebarProjectGroup
+	var result []*sidebarProjectGroup
 	added := map[string]bool{}
+
+	// Always show "General" at the very top of shortcuts unless explicitly hidden.
+	if !containsFold(a.RailHiddenProjects, "General") {
+		genGroup := byName["general"]
+		if genGroup == nil {
+			genGroup = &sidebarProjectGroup{ProjectName: "General", FolderPath: ""}
+		}
+		result = append(result, genGroup)
+		added["general"] = true
+	}
+
 	for _, name := range a.RailPinnedProjects {
 		k := strings.ToLower(strings.TrimSpace(name))
 		if g, ok := byName[k]; ok && !containsFold(a.RailHiddenProjects, g.ProjectName) && !added[k] {
-			pinned = append(pinned, g)
+			result = append(result, g)
 			added[k] = true
 		}
 	}
@@ -119,9 +130,6 @@ func (a *AppUI) collectRailProjectShortcuts() []*sidebarProjectGroup {
 		}
 		k := strings.ToLower(g.ProjectName)
 		if added[k] || containsFold(a.RailHiddenProjects, g.ProjectName) {
-			continue
-		}
-		if g.ProjectName == "General" {
 			continue
 		}
 		if len(g.Sessions) == 0 && !g.IsCustom {
@@ -137,7 +145,7 @@ func (a *AppUI) collectRailProjectShortcuts() []*sidebarProjectGroup {
 		return railProjectLatestTime(auto[i]).After(railProjectLatestTime(auto[j]))
 	})
 
-	return append(pinned, auto...)
+	return append(result, auto...)
 }
 
 // openRailProject switches to the most recent non-archived session in g, or creates a new task.

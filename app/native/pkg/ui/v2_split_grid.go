@@ -769,7 +769,11 @@ func (a *AppUI) renderFullSplitChatPane(c *ui.Context, tc theme.ThemeColors, ses
 				dirtyFiles, adds, dels := a.gitDirtySummary()
 				branchLbl := sess.WorktreeBranch
 				if branchLbl == "" && a.Git != nil {
-					branchLbl = a.Git.Branch
+					snap := a.Git.Snapshot()
+					wsRoot := a.activeWorkspaceRoot()
+					if snap.RootDir == "" || wsRoot == "" || normalizeWorkspaceKey(snap.RootDir) == normalizeWorkspaceKey(wsRoot) {
+						branchLbl = snap.Branch
+					}
 				}
 				if branchLbl == "" {
 					branchLbl = "main"

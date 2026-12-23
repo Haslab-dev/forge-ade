@@ -4161,6 +4161,13 @@ func (a *AppUI) setMode(mode int) {
 		if normalizeWorkspaceKey(a.AgentWorkspacePath) != normalizeWorkspaceKey(curWs) {
 			a.switchWorkspaceForMode(a.AgentWorkspacePath, true, prevMode)
 		}
+		gitTarget := a.AgentWorkspacePath
+		if gitTarget == "" && a.Workspace != nil {
+			gitTarget = a.Workspace.RootDir
+		}
+		if a.Git != nil && gitTarget != "" && normalizeWorkspaceKey(a.Git.Snapshot().RootDir) != normalizeWorkspaceKey(gitTarget) {
+			a.Git.SetWorkspace(gitTarget)
+		}
 		if a.Agent != nil {
 			if a.AgentWorkspacePath != "" {
 				a.Agent.SetWorkspacePath(a.AgentWorkspacePath)
@@ -4205,9 +4212,8 @@ func (a *AppUI) setMode(mode int) {
 		if normalizeWorkspaceKey(a.EditorWorkspacePath) != normalizeWorkspaceKey(curWs) {
 			a.switchWorkspaceForMode(a.EditorWorkspacePath, true, prevMode)
 		}
-		if a.Git != nil && a.EditorWorkspacePath != "" {
+		if a.Git != nil && a.EditorWorkspacePath != "" && normalizeWorkspaceKey(a.Git.Snapshot().RootDir) != normalizeWorkspaceKey(a.EditorWorkspacePath) {
 			a.Git.SetWorkspace(a.EditorWorkspacePath)
-			a.Git.RefreshAsync()
 		}
 	} else if mode == ModeStudio {
 		studioDir := studioForgeRoot()

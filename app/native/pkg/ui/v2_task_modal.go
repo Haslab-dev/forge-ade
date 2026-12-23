@@ -255,7 +255,12 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 	}
 	tc := a.ThemeMgr.Colors()
 	baseID, turnMsgID, isTurn := agent.ParseTurnTaskID(a.TaskInspectSessionID)
-	sess := a.findAgentSessionByID(baseID)
+	var sess *agent.AgentSession
+	if a.Agent != nil {
+		sess = a.Agent.EnsureSessionHydrated(baseID)
+	} else {
+		sess = a.findAgentSessionByID(baseID)
+	}
 	winW, winH := c.Size()
 	modalW := float32(960)
 	if winW > 0 && winW*0.86 < modalW {

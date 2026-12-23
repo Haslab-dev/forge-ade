@@ -3141,6 +3141,27 @@ func convertDiskMessages(diskMsgs []diskMessageRaw) ([]*ChatMessage, int) {
 	return msgs, msgID
 }
 
+// EnsureSessionHydrated returns the session for id, lazily reading its
+// persisted messages from disk if it was loaded as a header-only stub.
+// Safe to call every frame: once hydrated, lazyUnloaded is false so it
+// performs only a fast locked slice lookup.
+func (as *AgentState) EnsureSessionHydrated(id string) *AgentSession {
+	if as == nil || id == "" {
+		return nil
+	}
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	for _, s := range as.Sessions {
+		if s != nil && s.ID == id {
+			if s.lazyUnloaded {
+				as.hydrateLazySessionLocked(s)
+			}
+			return s
+		}
+	}
+	return nil
+}
+
 // hydrateLazySessionLocked fills in messages for a header-only session by
 // reading its file from disk. Callers hold as.mu. A missing or corrupt
 // file leaves the transcript empty; the lazy flag is cleared either way so

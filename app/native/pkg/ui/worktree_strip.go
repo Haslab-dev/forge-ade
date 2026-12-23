@@ -126,7 +126,10 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 			}
 		}
 		if wtBranch == "" && a.Git != nil {
-			branch = a.Git.Branch
+			snap := a.Git.Snapshot()
+			if snap.RootDir == "" || normalizeWorkspaceKey(snap.RootDir) == normalizeWorkspaceKey(root) {
+				branch = snap.Branch
+			}
 		}
 		label := "Current checkout"
 		if wtBranch != "" {

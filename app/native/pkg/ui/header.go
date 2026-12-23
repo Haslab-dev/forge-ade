@@ -152,6 +152,9 @@ func (a *AppUI) gitDirtySummary() (files, additions, deletions int) {
 		return 0, 0, 0
 	}
 	snap := a.Git.Snapshot()
+	if snap.RootDir != "" && normalizeWorkspaceKey(snap.RootDir) != normalizeWorkspaceKey(a.Workspace.RootDir) {
+		return 0, 0, 0
+	}
 	files = len(snap.Conflicts) + len(snap.Staged) + len(snap.Unstaged) + len(snap.Untracked)
 	for _, f := range snap.Staged {
 		if f.Additions > 0 {

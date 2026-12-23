@@ -11,6 +11,8 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/accounts"
+	"github.com/hasdev/forge-ade/core/quota"
 )
 
 // sessionMonogram returns a crisp 2-character badge monogram (e.g. "RC", "BM")
@@ -51,23 +53,167 @@ func sessionMonogram(title string) string {
 	return strings.ToUpper(string(letters))
 }
 
-// criticalQuotaUsedPct computes the highest used percentage (0..100) across
-// active quota windows so the 28x28px rail donut ring reflects pressure at a glance.
-func (a *AppUI) criticalQuotaUsedPct() (usedPct float64, known bool) {
+// railProviderQuota holds one compact provider quota summary for the left rail & popover.
+type railProviderQuota struct {
+	ID      string
+	Name    string
+	UsedPct float64
+	Known   bool
+	Windows []railQuotaWindow
+}
+
+type railQuotaWindow struct {
+	Label  string
+	RemPct float64
+	Reset  string
+	Known  bool
+}
+
+// collectRailQuotas gathers live quota data across Antigravity (AGY), Z.AI / GLM,
+// Claude Code, and Codex so the left rail and popover reflect every configured provider.
+func (a *AppUI) collectRailQuotas() []railProviderQuota {
+	var out []railProviderQuota
+	now := time.Now()
+
+	// 1. Antigravity (AGY)
+	agy := railProviderQuota{ID: "agy", Name: "Antigravity"}
 	if a.QuotaData != nil {
-		if v, ok := a.QuotaData["quotaKnown"].(bool); ok && !v {
-			return 0, false
-		}
-		for _, key := range []string{"fiveHour", "weekly"} {
-			if m, ok := a.QuotaData[key].(map[string]interface{}); ok {
-				if rem, ok := m["remainingPercent"].(float64); ok && rem >= 0 && rem <= 100 {
-					u := 100.0 - rem
-					if !known || u > usedPct {
-						usedPct = u
-						known = true
+		known, _ := a.QuotaData["quotaKnown"].(bool)
+		var lastUpd int64
+		if a.Settings != nil {
+			if agyMgr := a.Settings.AntigravityAccountMgr(); agyMgr != nil {
+				for _, acc := range agyMgr.Accounts() {
+					if acc != nil && acc.IsActive {
+						lastUpd = acc.LastUpdated
+						break
 					}
 				}
 			}
+		}
+		for _, spec := range []struct{ key, lbl string }{
+			{"fiveHour", "5h Window"},
+			{"weekly", "Weekly"},
+		} {
+			if m, ok := a.QuotaData[spec.key].(map[string]interface{}); ok {
+				rem, okR := m["remainingPercent"].(float64)
+				rst, _ := m["resetsIn"].(string)
+				if lastUpd > 0 && rst != "" {
+					if live, elapsed := liveQuotaResetText(rst, lastUpd, now); live != "" {
+						rst = live
+						if elapsed {
+							rem = 100
+						}
+					}
+				}
+				if known && okR {
+					agy.Known = true
+					if u := 100 - rem; u > agy.UsedPct {
+						agy.UsedPct = u
+					}
+				}
+				agy.Windows = append(agy.Windows, railQuotaWindow{Label: spec.lbl, RemPct: rem, Reset: rst, Known: known && okR})
+			}
+		}
+	}
+	if agy.Known || len(agy.Windows) > 0 {
+		out = append(out, agy)
+	}
+
+	// 2. Z.AI / GLM Coding Plan
+	if a.Settings != nil && len(a.Settings.GLMQuotas) > 0 {
+		for _, res := range a.Settings.GLMQuotas {
+			if res == nil || !res.UpstreamOK || len(res.Limits) == 0 {
+				continue
+			}
+			name := strings.TrimSpace(res.ProviderName)
+			if name == "" {
+				name = "Z.AI / GLM"
+			}
+			item := railProviderQuota{ID: "glm-" + res.ProviderID, Name: name, Known: true}
+			for i, lim := range res.Limits {
+				used := lim.Percentage
+				if used < 0 {
+					used = 0
+				}
+				if used > 100 {
+					used = 100
+				}
+				if used > item.UsedPct {
+					item.UsedPct = used
+				}
+				lbl := quota.FormatGLMLimitLabel(lim, i)
+				rst := quota.FormatGLMResetCountdown(lim.NextResetTime, now)
+				item.Windows = append(item.Windows, railQuotaWindow{Label: lbl, RemPct: 100 - used, Reset: rst, Known: true})
+			}
+			out = append(out, item)
+		}
+	}
+
+	// 3. Accounts Manager providers (Z.AI API-key, Claude Code, Codex)
+	if a.Engine != nil && a.Engine.AccountsMgr != nil {
+		mgr := a.Engine.AccountsMgr
+		for _, spec := range []struct{ prov, name string }{
+			{accounts.ProviderZAI, "Z.AI"},
+			{accounts.ProviderClaude, "Claude"},
+			{accounts.ProviderCodex, "Codex"},
+		} {
+			accs := mgr.List(spec.prov)
+			if len(accs) == 0 {
+				continue
+			}
+			var best *accounts.Account
+			for i := range accs {
+				if accs[i].SignedIn && len(accs[i].UsageBars) > 0 {
+					best = &accs[i]
+					break
+				}
+			}
+			if best == nil {
+				// Skip duplicate Z.AI entry when Settings.GLMQuotas already shows it.
+				if spec.prov == accounts.ProviderZAI && a.Settings != nil && len(a.Settings.GLMQuotas) > 0 {
+					continue
+				}
+				for i := range accs {
+					if accs[i].SignedIn {
+						best = &accs[i]
+						break
+					}
+				}
+			}
+			if best == nil {
+				continue
+			}
+			pq := railProviderQuota{ID: spec.prov, Name: spec.name}
+			for _, bar := range best.UsageBars {
+				rem := bar.RemainingPct
+				if rem <= 0 && bar.UsedPct > 0 {
+					rem = 100 - bar.UsedPct
+				}
+				if rem < 0 {
+					rem = 0
+				}
+				if rem > 100 {
+					rem = 100
+				}
+				pq.Known = true
+				if u := 100 - rem; u > pq.UsedPct {
+					pq.UsedPct = u
+				}
+				pq.Windows = append(pq.Windows, railQuotaWindow{Label: bar.Label, RemPct: rem, Reset: bar.ResetText, Known: true})
+			}
+			out = append(out, pq)
+		}
+	}
+	return out
+}
+
+// criticalQuotaUsedPct computes the highest used percentage (0..100) across
+// all active providers so the 28x28px rail donut ring reflects pressure at a glance.
+func (a *AppUI) criticalQuotaUsedPct() (usedPct float64, known bool) {
+	for _, pq := range a.collectRailQuotas() {
+		if pq.Known && (!known || pq.UsedPct > usedPct) {
+			usedPct = pq.UsedPct
+			known = true
 		}
 	}
 	return usedPct, known
@@ -107,9 +253,25 @@ func (a *AppUI) activeSSHHostStatus() (connected bool, host string) {
 	return false, "Local"
 }
 
-// renderQuotaRingButton draws the 28x28px donut ring at the bottom of the 56px rail.
+// renderQuotaRingButton draws the single clean 28x28px donut ring at the bottom
+// of the left rail reflecting peak pressure across AGY, Z.AI/GLM, Claude, and Codex.
 func (a *AppUI) renderQuotaRingButton(c *ui.Context, tc theme.ThemeColors) {
-	usedPct, known := a.criticalQuotaUsedPct()
+	providers := a.collectRailQuotas()
+	var usedPct float64
+	known := false
+	var tipParts []string
+	for _, pq := range providers {
+		if pq.Known {
+			if !known || pq.UsedPct > usedPct {
+				usedPct = pq.UsedPct
+				known = true
+			}
+			tipParts = append(tipParts, fmt.Sprintf("%s: %.0f%% used", pq.Name, pq.UsedPct))
+		} else {
+			tipParts = append(tipParts, pq.Name+": connected")
+		}
+	}
+
 	ringColor := tc.Ok
 	if !known {
 		ringColor = tc.TextMuted
@@ -120,8 +282,8 @@ func (a *AppUI) renderQuotaRingButton(c *ui.Context, tc theme.ThemeColors) {
 	}
 
 	tip := "Quota & Accounts"
-	if known {
-		tip = fmt.Sprintf("Peak quota used: %.0f%% — Click for details", usedPct)
+	if len(tipParts) > 0 {
+		tip = strings.Join(tipParts, " · ") + " — Click for details"
 	}
 
 	btn := ui.Box(c.Key("v2-rail-quota-ring")).Size(34, 34).Radius(9).
@@ -165,24 +327,27 @@ func (a *AppUI) renderQuotaRingButton(c *ui.Context, tc theme.ThemeColors) {
 			a.ShowSSHPopover = false
 			a.ShowSessionHistoryFlyout = false
 			a.refreshQuotaAsync()
+			a.refreshAllGLMQuotasAsync()
 		}
 	}
 }
 
-// renderRailQuotaPopover renders the compact floating Quota & Account popover next to the rail footer.
+// renderRailQuotaPopover renders the multi-provider Quota & Account popover next to the rail footer.
 func (a *AppUI) renderRailQuotaPopover(c *ui.Context, tc theme.ThemeColors) {
 	if !a.ShowQuotaPopover {
 		return
 	}
+	providers := a.collectRailQuotas()
 	ui.Column(c.Key("v2-quota-popover")).Absolute().Left(theme.RailWidthV2+8).Bottom(16).
-		Width(280).Padding(12).Gap(10).Radius(theme.RadiusPopover).
+		Width(300).MaxHeight(480).Padding(12).Gap(10).Radius(theme.RadiusPopover).
 		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).
 		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, "Quota & Accounts").FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1)
-			ref := IconButton(c.Key("qp-ref"), tc, icons.TablerRefresh, 12).Tooltip("Force refresh quota")
+			ref := IconButton(c.Key("qp-ref"), tc, icons.TablerRefresh, 12).Tooltip("Force refresh all quotas")
 			if ref.Clicked() {
 				a.refreshQuotaForceAsync()
+				a.refreshAllGLMQuotasAsync()
 			}
 			cls := IconButton(c.Key("qp-cls"), tc, icons.TablerX, 12).Tooltip("Close")
 			if cls.Clicked() {
@@ -191,17 +356,17 @@ func (a *AppUI) renderRailQuotaPopover(c *ui.Context, tc theme.ThemeColors) {
 		})
 
 		meterRow := func(label string, remPct float64, known bool, reset string) {
-			ui.Column(c).Gap(3).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(tc.TextMuted).Grow(1)
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).Grow(1).SingleLine()
 					if known {
 						val := fmt.Sprintf("%.0f%% left", remPct)
 						if reset != "" && !strings.HasPrefix(reset, "Quota") {
 							val += " · " + reset
 						}
-						ui.Text(c, val).FontSize(10.5).Font(theme.FontMono).TextColor(tc.Text)
+						ui.Text(c, val).FontSize(10).Font(theme.FontMono).TextColor(tc.Text).Shrink(0)
 					} else {
-						ui.Text(c, "Unavailable").FontSize(10.5).TextColor(tc.TextMuted)
+						ui.Text(c, "Unavailable").FontSize(10).TextColor(tc.TextMuted)
 					}
 				})
 				ui.Box(c).FillWidth().Height(4).Radius(2).Background(tc.BorderSubtle).Clip().Children(func() {
@@ -219,25 +384,43 @@ func (a *AppUI) renderRailQuotaPopover(c *ui.Context, tc theme.ThemeColors) {
 			})
 		}
 
-		known := false
-		if a.QuotaData != nil {
-			if v, ok := a.QuotaData["quotaKnown"].(bool); ok {
-				known = v
-			}
-			if five, ok := a.QuotaData["fiveHour"].(map[string]interface{}); ok {
-				rem, okR := five["remainingPercent"].(float64)
-				rst, _ := five["resetsIn"].(string)
-				meterRow("5h Window", rem, known && okR, rst)
-			}
-			if weekly, ok := a.QuotaData["weekly"].(map[string]interface{}); ok {
-				rem, okR := weekly["remainingPercent"].(float64)
-				rst, _ := weekly["resetsIn"].(string)
-				meterRow("7d Window", rem, known && okR, rst)
-			}
-		} else {
-			meterRow("5h Window", 0, false, "")
-			meterRow("7d Window", 0, false, "")
-		}
+		ui.Scroll(c.Key("qp-scroll")).MaxHeight(360).FillWidth().Children(func() {
+			ui.Column(c).Gap(10).FillWidth().Children(func() {
+				if len(providers) == 0 {
+					meterRow("5h Window", 0, false, "")
+					meterRow("Weekly", 0, false, "")
+					return
+				}
+				for idx, pq := range providers {
+					if idx > 0 {
+						ui.Box(c).Height(1).FillWidth().Background(tc.BorderSubtle)
+					}
+					ui.Column(c.Key("qp-prov-" + pq.ID)).Gap(6).FillWidth().Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+							ui.Text(c, strings.ToUpper(pq.Name)).FontSize(9.5).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted).Grow(1).SingleLine()
+							if pq.Known {
+								col := tc.Ok
+								if pq.UsedPct > 90 {
+									col = tc.Danger
+								} else if pq.UsedPct >= 70 {
+									col = tc.Warn
+								}
+								ui.Text(c, fmt.Sprintf("%.0f%% peak used", pq.UsedPct)).FontSize(9.5).Font(theme.FontMono).TextColor(col)
+							} else {
+								ui.Text(c, "Signed in").FontSize(9.5).TextColor(tc.TextMuted)
+							}
+						})
+						if len(pq.Windows) == 0 {
+							ui.Text(c, "No live quota windows reported yet").FontSize(10).TextColor(tc.TextMuted)
+						} else {
+							for _, w := range pq.Windows {
+								meterRow(w.Label, w.RemPct, w.Known, w.Reset)
+							}
+						}
+					})
+				}
+			})
+		})
 
 		ui.Box(c).Height(1).FillWidth().Background(tc.BorderSubtle)
 		ui.Row(c).Gap(6).Children(func() {

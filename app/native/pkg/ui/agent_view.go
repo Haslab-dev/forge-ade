@@ -4408,7 +4408,10 @@ func (a *AppUI) renderLandingTray(c *ui.Context, tc theme.ThemeColors, projectNa
 		if a.Workspace != nil && a.Workspace.RootDir != "" && !strings.HasPrefix(a.Workspace.RootDir, "ssh://") && a.Git != nil {
 			// One locked snapshot per function: GitManager fields are written
 			// from background refresh goroutines.
-			branch = a.Git.Snapshot().Branch
+			snap := a.Git.Snapshot()
+			if snap.RootDir == "" || normalizeWorkspaceKey(snap.RootDir) == normalizeWorkspaceKey(a.Workspace.RootDir) {
+				branch = snap.Branch
+			}
 		}
 		if branch != "" {
 			dirtyFiles, _, _ := a.gitDirtySummary()

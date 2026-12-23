@@ -199,6 +199,35 @@ func TestLiveQuotaResetText(t *testing.T) {
 	}
 }
 
+func TestAgentModeRestoresGitWorkspaceFromEditor(t *testing.T) {
+	dirAgent := t.TempDir()
+	dirEditor := t.TempDir()
+	eng := engine.NewEngine(dirAgent)
+	app := NewAppUI(eng, dirAgent)
+	defer app.Close()
+
+	app.setMode(ModeAgent)
+	app.AgentWorkspacePath = dirAgent
+	app.setMode(ModeEditor)
+	app.switchEditorWorkspace(dirEditor)
+
+	if app.Git == nil || normalizeWorkspaceKey(app.Git.Snapshot().RootDir) != normalizeWorkspaceKey(dirEditor) {
+		t.Fatalf("expected Editor git root %q, got %q", dirEditor, app.Git.Snapshot().RootDir)
+	}
+
+	// Simulate stale mismatched snapshot on Agent workspace: gitDirtySummary must return 0.
+	app.Workspace.RootDir = dirAgent
+	if files, _, _ := app.gitDirtySummary(); files != 0 {
+		t.Fatalf("expected 0 dirty files when git snapshot root mismatches Agent workspace, got %d", files)
+	}
+
+	// Switching back to Agent Mode must restore a.Git back to dirAgent.
+	app.setMode(ModeAgent)
+	if normalizeWorkspaceKey(app.Git.Snapshot().RootDir) != normalizeWorkspaceKey(dirAgent) {
+		t.Fatalf("expected Agent mode to restore git root %q, got %q", dirAgent, app.Git.Snapshot().RootDir)
+	}
+}
+
 func TestSessionMonogramAndFuzzyFilter(t *testing.T) {
 	if got := sessionMonogram("Race Condition Fix"); got != "RC" {
 		t.Fatalf("got %q, want RC", got)

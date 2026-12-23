@@ -379,7 +379,9 @@ func (a *AppUI) renderBotsFloatingAvatar(c *ui.Context, tc theme.ThemeColors, ke
 		return
 	}
 	var clicked bool
-	ui.Row(c.Key("bots-float-bar-" + key)).Absolute().Top(10).Left(0).Right(0).Justify(ui.Center).Children(func() {
+	ui.Row(c.Key("bots-float-bar-"+key)).Absolute().Top(0).Left(0).Right(0).Height(66).
+		Padding(8, 0, 0, 0).Justify(ui.Center).AlignItems(ui.Start).
+		Background(tc.Canvas.Alpha(0.78)).Children(func() {
 		pill := ui.Column(c.Key("bots-float-av-" + key)).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Open " + name + " info & tasks")
 		pill.Children(func() {
@@ -605,7 +607,7 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 	var home *agent.AgentSession
 	if a.Agent != nil {
 		if bot.HomeSessionID != "" {
-			home = a.findAgentSessionByID(bot.HomeSessionID)
+			home = a.Agent.EnsureSessionHydrated(bot.HomeSessionID)
 		}
 		if home == nil {
 			home = a.Agent.OpenBotHomeSession(a.Bots, bot)
@@ -756,8 +758,8 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 									continue
 								}
 								var child *agent.AgentSession
-								if tk.SessionID != "" {
-									child = a.findAgentSessionByID(tk.SessionID)
+								if tk.SessionID != "" && a.Agent != nil {
+									child = a.Agent.EnsureSessionHydrated(tk.SessionID)
 								}
 								replyText := strings.TrimSpace(agent.StripBotToolNoise(tk.Summary))
 								if replyText == "" && child != nil {
@@ -1252,7 +1254,12 @@ func (a *AppUI) renderBotsRightInspector(c *ui.Context, tc theme.ThemeColors, bo
 		// If a Task Session record is selected, show its full tools & progress log here!
 		if a.BotsTaskRecordID != "" {
 			baseID, turnMsgID, _ := agent.ParseTurnTaskID(a.BotsTaskRecordID)
-			sess := a.findAgentSessionByID(baseID)
+			var sess *agent.AgentSession
+			if a.Agent != nil {
+				sess = a.Agent.EnsureSessionHydrated(baseID)
+			} else {
+				sess = a.findAgentSessionByID(baseID)
+			}
 			ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 12).Gap(6).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.SidebarBorder).Children(func() {
 				ui.Text(c, "Task Session").FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
@@ -1539,7 +1546,11 @@ func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors
 		baseID, _, _ := agent.ParseTurnTaskID(tk.SessionID)
 		var sess *agent.AgentSession
 		if baseID != "" && baseID == tk.SessionID {
-			sess = a.findAgentSessionByID(baseID)
+			if a.Agent != nil {
+				sess = a.Agent.EnsureSessionHydrated(baseID)
+			} else {
+				sess = a.findAgentSessionByID(baseID)
+			}
 		}
 		if isTaskSession(tk, sess) {
 			tasks = append(tasks, tk)
