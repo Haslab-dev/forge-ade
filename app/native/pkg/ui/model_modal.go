@@ -333,9 +333,9 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 	}
 
 	a.modal(c, &a.ShowModelPalette, func() {
-		// 580px unified popup card (solid Surface background, zero bleed-through)
-		ui.Column(c).Width(580).Height(480).Radius(16).
-			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
+		// Unified 640×500 Model & Harness Picker (solid Elevated surface, zero dual-modal split).
+		ui.Column(c).Width(640).Height(500).Radius(16).
+			Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).
 			Shadow(0, 24, 64, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
 
 			// 1. Search Bar Header
@@ -372,9 +372,9 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 
 			// 2. Main Two-Column Split Body
 			ui.Row(c).Grow(1).FillWidth().Children(func() {
-				// Left Rail: Harnesses List (150px)
-				ui.Column(c).Width(150).FillHeight().Background(tc.Surface.Alpha(0.35)).
-					BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Padding(8, 6).Gap(2).Children(func() {
+				// Left Rail: Harnesses List (176px)
+				ui.Column(c).Width(176).FillHeight().Background(tc.PaneSubtle).
+					BorderWidth(0, 1, 0, 0).BorderColor(tc.BorderSubtle).Padding(8, 8).Gap(2).Children(func() {
 					ui.Row(c).Padding(2, 6, 6, 6).Children(func() {
 						ui.Text(c, "HARNESSES").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.SidebarMutedForeground)
 					})
@@ -575,7 +575,69 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 										ui.Text(c, countStr).FontSize(9).FontWeight(500).TextColor(tc.TextMuted.Alpha(0.6))
 									})
 
-									// Rows for each model in this provider group
+									// Rows for each model in this group.
+									// For ACP harnesses (e.g. AGY), collapse -low/-medium/-high/-xhigh
+									// variants into one clean row with a tier chip; for Internal, keep
+									// models strictly under their Provider header.
+									if !isSearching && a.SelectedHarnessID != "agent-internal" {
+										rawIDs := make([]string, 0, len(thisGrp.Models))
+										for _, mm := range thisGrp.Models {
+											rawIDs = append(rawIDs, mm.ID)
+										}
+										activeBase, activeEff := splitModelEffort(a.Agent.ActiveModel)
+										if a.SelectedAgentModel != "" && a.SelectedHarnessID == a.Agent.ActiveAgentID {
+											activeBase, activeEff = splitModelEffort(a.SelectedAgentModel)
+										}
+										for _, tg := range groupPopoverModels(rawIDs) {
+											g := tg
+											isSel := a.SelectedHarnessID == a.Agent.ActiveAgentID && activeBase == g.base
+											row := ui.Row(c.Key("mod-grp-"+a.SelectedHarnessID+"-"+g.base)).Height(32).Radius(8).Padding(0, 10).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+											row.Children(func() {
+												icons.RenderProviderIcon(c, g.defaultID, 14)
+												ui.Text(c, g.display).FontSize(12).FontWeight(func() int {
+													if isSel {
+														return 600
+													}
+													return 500
+												}()).TextColor(tc.Text).Grow(1).SingleLine()
+												if len(g.efforts) > 1 {
+													chip := fmt.Sprintf("%d tiers", len(g.efforts))
+													if isSel && activeEff != "" {
+														chip = formatEffortLabel(activeEff)
+													}
+													ui.Row(c).Padding(1, 6).Radius(4).Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+														ui.Text(c, chip).FontSize(9.5).FontWeight(500).TextColor(tc.TextMuted)
+													})
+												}
+												if isSel {
+													ui.Icon(c, icons.TablerCheck).Width(13).Height(13).TextColor(tc.Accent)
+												}
+											})
+											if isSel {
+												row.Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
+											} else if row.Hovered() {
+												row.Background(tc.Hover)
+											}
+											if row.Clicked() {
+												targetID := g.defaultID
+												if activeEff != "" {
+													if match, ok := g.idByEffort[activeEff]; ok {
+														targetID = match
+													}
+												}
+												selectModel(ModelMetadata{
+													ID:          targetID,
+													DisplayName: targetID,
+													Provider:    thisGrp.Title,
+													ProviderID:  a.SelectedHarnessID,
+													ProviderKey: thisGrp.Icon,
+													HarnessID:   a.SelectedHarnessID,
+													HarnessName: thisGrp.HarnessName,
+												})
+											}
+										}
+										return
+									}
 									for _, model := range thisGrp.Models {
 										m := model
 										active := a.Agent.ActiveModel
@@ -583,7 +645,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 										if a.SelectedHarnessID == m.HarnessID {
 											if m.HarnessID == "agent-internal" {
 												isModelSelected = active != "" &&
-													(active == m.DisplayName || strings.HasPrefix(active, m.DisplayName+" "))
+													(active == m.DisplayName || active == m.ID || strings.HasPrefix(active, m.DisplayName+" "))
 												if a.Settings != nil && a.Settings.SelectedProviderID != "" && m.ProviderID != "" {
 													isModelSelected = isModelSelected && (m.ProviderID == a.Settings.SelectedProviderID || m.Provider == a.Settings.Provider)
 												}
@@ -593,7 +655,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 										}
 
 										rowKey := fmt.Sprintf("mod-row-%s-%s-%s", m.HarnessID, m.ProviderID, m.ID)
-										row := ui.Row(c.Key(rowKey)).Height(30).Radius(8).Padding(0, 8).Gap(8).AlignItems(ui.Center)
+										row := ui.Row(c.Key(rowKey)).Height(30).Radius(8).Padding(0, 10).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 										row.Children(func() {
 											icons.RenderProviderIcon(c, m.ProviderKey, 14)
 											ui.Text(c, m.DisplayName).FontSize(12).FontWeight(func() int {
@@ -610,7 +672,8 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 												})
 											}
 
-											if m.Provider != "" {
+											// Only show provider tag when searching across multiple groups.
+											if isSearching && m.Provider != "" {
 												ui.Text(c, m.Provider).FontSize(10).TextColor(tc.TextMuted)
 											}
 
@@ -622,7 +685,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 										if isModelSelected {
 											row.Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
 										} else if row.Hovered() {
-											row.Background(tc.Text.Alpha(0.04))
+											row.Background(tc.Hover)
 										}
 										if row.Clicked() {
 											selectModel(m)
@@ -662,10 +725,56 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 
 				ui.Box(c).Grow(1)
 
-				// Segmented Reasoning Effort Control — hidden for Antigravity/AGY
-				// where effort (-low / -medium / -high / -xhigh) is already part of each model ID.
+				// Segmented Reasoning Effort Control — works seamlessly for both
+				// Internal models and suffix-encoded ACP models (e.g. gemini-4-neon-high).
 				if modelEncodesEffort(a.SelectedHarnessID, "") {
-					ui.Text(c, "Effort encoded in model").FontSize(11).TextColor(tc.TextMuted)
+					curModel := a.Agent.ActiveModel
+					if a.SelectedAgentModel != "" && a.SelectedHarnessID == a.Agent.ActiveAgentID {
+						curModel = a.SelectedAgentModel
+					}
+					activeBase, activeEff := splitModelEffort(curModel)
+					var matchedGroup *modelGroup
+					for _, mg := range groupPopoverModels(a.modelsForHarness(a.SelectedHarnessID)) {
+						if mg.base == activeBase && len(mg.efforts) > 1 {
+							cp := mg
+							matchedGroup = &cp
+							break
+						}
+					}
+					if matchedGroup != nil {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "Reasoning").FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
+							seg := ui.Row(c).Height(24).Radius(6).Padding(2).Gap(2).Background(tc.Surface).
+								BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center)
+							seg.Children(func() {
+								for _, eff := range matchedGroup.efforts {
+									e := eff
+									isAct := activeEff == e
+									btn := ui.Row(c.Key("pal-eff-"+e)).Height(20).Radius(4).Padding(0, 7).
+										AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+									btn.Children(func() {
+										fg := tc.TextMuted
+										if isAct {
+											fg = tc.Canvas
+										}
+										ui.Text(c, formatEffortLabel(e)).FontSize(10).FontWeight(600).TextColor(fg)
+									})
+									if isAct {
+										btn.Background(tc.Text)
+									} else if btn.Hovered() {
+										btn.Background(tc.Hover)
+									}
+									if btn.Clicked() {
+										if targetID, ok := matchedGroup.idByEffort[e]; ok {
+											a.applyModelSelection(a.SelectedHarnessID, "", "", targetID)
+										}
+									}
+								}
+							})
+						})
+					} else {
+						ui.Text(c, "Effort encoded in model").FontSize(11).TextColor(tc.TextMuted)
+					}
 				} else {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "Reasoning").FontSize(11).FontWeight(500).TextColor(tc.TextMuted)

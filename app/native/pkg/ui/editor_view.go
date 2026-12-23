@@ -43,14 +43,9 @@ func (a *AppUI) renderEditorMixPane(c *ui.Context) {
 func (a *AppUI) renderEditorSurface(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 
-	// 1. Single Unified Project Sidebar (no duplicate 48px ActivityBar rail —
-	// the 56px Branded Adaptive Rail already hosts Files/Git/Search triggers).
+	// 1. Single Unified Project Sidebar (no duplicate ActivityBar or cramped mini Git pane —
+	// the full Git Client lives on the left rail Git button).
 	if a.ShowLeftSidebar && !a.IsGitClientOpen {
-		gitChanges := 0
-		if a.Git != nil {
-			gm := a.Git.Snapshot()
-			gitChanges = len(gm.Staged) + len(gm.Unstaged) + len(gm.Untracked)
-		}
 		sidebarW := a.LeftSidebarWidth
 		if sidebarW < 200 {
 			sidebarW = theme.SidebarWidthV2
@@ -58,13 +53,18 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 		if sidebarW > 480 {
 			sidebarW = 480
 		}
+		expRoot := ""
+		if expWs := a.activeExplorerWorkspace(); expWs != nil {
+			expRoot = expWs.RootDir
+		}
+		edProjName := resolveProjectName(expRoot)
 		sbOuter := ui.Box(c).Width(sidebarW).Shrink(0).FillHeight()
 		if a.glassBlurActive() {
 			sbOuter.Material(glass.Blur{Radius: 18})
 		}
 		sbOuter.Children(func() {
 			ui.Column(c).Fill().Background(tc.PaneSubtle).BorderWidth(0, 1, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
-				// Top cap aligned with macOS traffic lights (red/yellow/green) so tabs never overlap window buttons.
+				// Top cap aligned with macOS traffic lights + independent Editor/Git project selector.
 				bar := c.TitleBar()
 				topPadLeft := float32(36)
 				if bar.Left > 0 {
@@ -72,10 +72,24 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 				} else if runtime.GOOS == "darwin" {
 					topPadLeft = 36
 				}
-				ui.Row(c.Key("v2-ed-sb-topcap")).Height(WorkspaceTopBarHeight).Padding(0, 10, 0, topPadLeft).Gap(6).
+				ui.Row(c.Key("v2-ed-sb-topcap")).Height(WorkspaceTopBarHeight).Padding(0, 8, 0, topPadLeft).Gap(6).
 					AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).DragWindow().Children(func() {
-					ui.Text(c, "ForgeADE").FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
-					colBtn := ui.Box(c.Key("v2-ed-sb-collapse")).Size(24, 24).Radius(6).
+					projBtn := ui.Row(c.Key("v2-ed-proj-sel")).Height(24).Padding(0, 7).Gap(5).Radius(6).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Grow(1).MinWidth(0).
+						Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderSubtle).
+						Tooltip("Switch Editor & Git project independently")
+					if projBtn.Hovered() {
+						projBtn.Background(tc.Hover).BorderColor(tc.Border)
+					}
+					projBtn.Children(func() {
+						ui.Icon(c, icons.TablerFolder).Width(12).Height(12).TextColor(tc.Accent).Shrink(0)
+						ui.Text(c, edProjName).FontSize(11.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+						ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.TextMuted).Shrink(0)
+					})
+					if projBtn.Clicked() {
+						a.openEditorProjectSwitcher()
+					}
+					colBtn := ui.Box(c.Key("v2-ed-sb-collapse")).Size(24, 24).Radius(6).Shrink(0).
 						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Toggle Sidebar (⌘B)")
 					if colBtn.Hovered() {
 						colBtn.Background(tc.Hover)
@@ -88,8 +102,8 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 					}
 				})
 
-				// Unified 4-tab sidebar header: Files | Git (N) | Symbols | Search
-				ui.Row(c.Key("v2-ed-sb-tabs")).Height(32).Padding(0, 8).Gap(10).AlignItems(ui.Center).
+				// Clean 3-tab sidebar header: Files | Symbols | Search (redundant mini Git removed)
+				ui.Row(c.Key("v2-ed-sb-tabs")).Height(32).Padding(0, 10).Gap(14).AlignItems(ui.Center).
 					BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 					sbTab := func(key, label string, active bool, onClick func()) {
 						btn := ui.Row(c.Key("v2-edtab-" + key)).Height(32).AlignItems(ui.Center).Cursor(ui.CursorPointer)
@@ -101,26 +115,15 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 							fg = tc.Text
 						}
 						btn.Children(func() {
-							ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+							ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 						})
 						if btn.Clicked() {
 							onClick()
 						}
 					}
-					gitLbl := "Git"
-					if gitChanges > 0 {
-						gitLbl = fmt.Sprintf("Git (%d)", gitChanges)
-					}
-					sbTab("files", "Files", a.EditorActivity == ActivityExplorer, func() {
+					sbTab("files", "Files", a.EditorActivity == ActivityExplorer || a.EditorActivity == ActivityGit, func() {
 						a.EditorActivity = ActivityExplorer
 						a.EditorSidebarTab = "files"
-					})
-					sbTab("git", gitLbl, a.EditorActivity == ActivityGit, func() {
-						a.EditorActivity = ActivityGit
-						a.EditorSidebarTab = "git"
-						if a.Git != nil {
-							go a.Git.Refresh()
-						}
 					})
 					sbTab("symbols", "Symbols", a.EditorActivity == ActivitySearch && a.FileSearchMode == "symbols", func() {
 						a.EditorActivity = ActivitySearch
@@ -135,14 +138,12 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 				})
 
 				switch a.EditorActivity {
-				case ActivityExplorer:
-					a.renderFileTree(c)
 				case ActivitySearch:
 					a.renderFileSearch(c)
-				case ActivityGit:
-					a.renderGitPane(c)
 				case ActivityDatabase:
 					a.renderDatabasePane(c)
+				default:
+					a.renderFileTree(c)
 				}
 			})
 		})
@@ -1400,29 +1401,17 @@ func (a *AppUI) renderStatusBar(c *ui.Context) {
 			}
 		} else {
 			folderChip := ui.Row(c.Key("ed-st-folder")).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Tooltip("Toggle File Explorer (⇧⌘E)")
+				Cursor(ui.CursorPointer).Tooltip("Switch Editor & Git Project")
 			folderChip.Children(func() {
 				ui.Icon(c, icons.TablerFolder).Width(12).Height(12).TextColor(tc.IconMuted)
 				statusText(projectName)
+				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.TextMuted)
 			})
 			if folderChip.Hovered() {
 				folderChip.Background(tc.ToolbarControlHover)
 			}
 			if folderChip.Clicked() {
-				if a.Mode == ModeEditor {
-					if a.ShowLeftSidebar && a.EditorActivity == ActivityExplorer && !a.IsGitClientOpen {
-						a.ShowLeftSidebar = false
-					} else {
-						a.ShowLeftSidebar = true
-						a.IsGitClientOpen = false
-						a.EditorActivity = ActivityExplorer
-					}
-				} else if a.ShowRightDrawer && a.RightDrawerTab == RightTabFiles {
-					a.ShowRightDrawer = false
-				} else {
-					a.ShowRightDrawer = true
-					a.pickDrawerPaneSingleton(RightTabFiles, "Explorer")
-				}
+				a.openEditorProjectSwitcher()
 			}
 		}
 

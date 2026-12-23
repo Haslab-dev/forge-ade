@@ -103,6 +103,9 @@ func TestParseDiagnosticError(t *testing.T) {
 	if _, ok := ParseDiagnosticError("Everything compiled cleanly."); ok {
 		t.Fatal("normal assistant message must not trigger diagnostic card")
 	}
+	if _, ok := ParseDiagnosticError("Untuk **ACP Harness** (AGY, Claude, Codex): varian digabung jadi 1 baris bersih."); ok {
+		t.Fatal("normal prose mentioning ACP Harness and Claude must not trigger diagnostic card")
+	}
 }
 
 func TestIsTaskSessionAndTimelineGrouping(t *testing.T) {
@@ -169,6 +172,30 @@ func TestIsTaskSessionAndTimelineGrouping(t *testing.T) {
 	}
 	if got := groupBotTimelineEntry("completed", now.Add(-96*time.Hour), now); got != "OLDER" {
 		t.Fatalf("got %s, want OLDER", got)
+	}
+}
+
+func TestLiveQuotaResetText(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+
+	disp, elapsed := liveQuotaResetText("Refreshes in 2h 3m", now.Add(-3*time.Hour).Unix(), now)
+	if !elapsed || !strings.Contains(disp, "Ready") {
+		t.Fatalf("expected elapsed Ready state, got %q elapsed=%v", disp, elapsed)
+	}
+
+	disp, elapsed = liveQuotaResetText("Refreshes in 5d 4h", now.Add(-3*time.Hour).Unix(), now)
+	if elapsed || disp != "Refreshes in 5d 1h" {
+		t.Fatalf("got %q elapsed=%v, want %q", disp, elapsed, "Refreshes in 5d 1h")
+	}
+
+	disp, elapsed = liveQuotaResetText("Refreshes in 5d 11h", now.Add(-23*time.Hour).Unix(), now)
+	if elapsed || disp != "Refreshes in 4d 12h" {
+		t.Fatalf("got %q elapsed=%v, want %q", disp, elapsed, "Refreshes in 4d 12h")
+	}
+
+	disp, elapsed = liveQuotaResetText("Quota available", now.Add(-5*time.Hour).Unix(), now)
+	if elapsed || disp != "Quota available" {
+		t.Fatalf("got %q elapsed=%v, want Quota available", disp, elapsed)
 	}
 }
 

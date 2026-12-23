@@ -694,7 +694,11 @@ func (a *AppUI) renderFullSplitChatPane(c *ui.Context, tc theme.ThemeColors, ses
 					})
 					if modelBtn.Clicked() {
 						a.selectAgentSession(sess)
-						a.ShowModelPopover = true
+						a.ShowModelPalette = true
+						a.ModelSearchQuery = ""
+						if sess != nil && sess.AgentID != "" {
+							a.SelectedHarnessID = sess.AgentID
+						}
 					}
 
 					// Reasoning effort chip

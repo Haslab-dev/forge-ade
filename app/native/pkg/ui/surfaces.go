@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -40,15 +41,29 @@ func (a *AppUI) openBoardSurface() {
 	a.RefreshBoard()
 }
 
-// openGitClientSurface switches the agent area or editor to the git client.
+// openGitClientSurface switches the agent area or editor to the main full Git Client.
+// When launched from Agent Mode (e.g. composer branch pill), it targets Agent's active
+// repository; when launched from Editor Mode, it targets Editor's independent workspace.
 func (a *AppUI) openGitClientSurface() {
+	targetWs := ""
 	if a.Mode == ModeEditor {
 		a.IsGitClientOpen = true
+		targetWs = a.EditorWorkspacePath
+		if targetWs == "" && a.ExplorerWorkspace != nil {
+			targetWs = a.ExplorerWorkspace.RootDir
+		}
 	} else {
 		a.setMode(ModeAgent)
 		a.AgentViewMode = AgentViewGit
+		targetWs = a.AgentWorkspacePath
+		if targetWs == "" && a.Workspace != nil {
+			targetWs = a.Workspace.RootDir
+		}
 	}
 	if a.Git != nil {
+		if targetWs != "" {
+			a.Git.SetWorkspace(targetWs)
+		}
 		a.Git.RefreshAsync()
 	}
 	a.loadGitRemoteURL()
@@ -747,9 +762,39 @@ func (a *AppUI) renderGitClientSurface(c *ui.Context) {
 	}
 
 	ui.Column(c).Fill().Background(tc.Canvas).Children(func() {
-		// Row 1: Branch switcher + scrollable section tabs (+ remote ops when wide)
-		ui.Row(c).Height(46).Padding(0, 12).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
+		// Row 1: Traffic-light clearance + Independent Project Selector + Branch switcher + tabs
+		gcLeftPad := float32(12)
+		bar := c.TitleBar()
+		if bar.Left > 0 {
+			gcLeftPad = max(bar.Left-NavRailWidth+16, 36)
+		} else if runtime.GOOS == "darwin" {
+			gcLeftPad = 36
+		}
+		gitRepoDir := ""
+		if a.Mode == ModeEditor && a.EditorWorkspacePath != "" {
+			gitRepoDir = a.EditorWorkspacePath
+		} else if a.Workspace != nil {
+			gitRepoDir = a.Workspace.RootDir
+		}
+		gitProjName := resolveProjectName(gitRepoDir)
+
+		ui.Row(c).Height(46).Padding(0, 12, 0, gcLeftPad).Gap(8).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).DragWindow().Children(func() {
+			projPill := ui.Row(c.Key("gc-proj-sel")).Height(28).Radius(7).Padding(0, 9).Gap(5).AlignItems(ui.Center).Shrink(0).
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).
+				Tooltip("Switch Git / Editor Project: " + gitRepoDir)
+			projPill.Children(func() {
+				ui.Icon(c, icons.TablerFolder).Width(13).Height(13).TextColor(tc.TextMuted).Shrink(0)
+				ui.Text(c, gitProjName).FontSize(11.5).FontWeight(600).MaxWidth(110).SingleLine()
+				ui.Icon(c, icons.TablerChevronDown).Width(10).Height(10).TextColor(tc.IconMuted).Shrink(0)
+			})
+			if projPill.Hovered() {
+				projPill.Background(tc.SurfaceRaised)
+			}
+			if projPill.Clicked() {
+				a.openEditorProjectSwitcher()
+			}
+
 			if snap.Branch != "" {
 				branchPill := ui.Row(c).Height(28).Radius(7).Padding(0, 9).Gap(5).AlignItems(ui.Center).Shrink(0).
 					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer).Tooltip("Switch Git Branch: " + snap.Branch)
@@ -857,7 +902,8 @@ func (a *AppUI) renderGitClientSurface(c *ui.Context) {
 // renderGitChangesSurface renders a full-width two-column working-tree view:
 // file list + commit form on the left, wide diff viewer (Split/Unified) on the right.
 func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm *git.GitManager) {
-	if a.Workspace.RootDir == "" {
+	hasRepo := (a.Mode == ModeEditor && a.EditorWorkspacePath != "") || (a.Workspace != nil && a.Workspace.RootDir != "")
+	if !hasRepo {
 		ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
 			ui.Icon(c, icons.TablerFolder).Width(24).Height(24).TextColor(tc.IconMuted)
 			ui.Text(c, "No folder opened").FontSize(12.5).TextColor(tc.TextMuted)
@@ -1146,9 +1192,9 @@ func (a *AppUI) renderGitChangesSurface(c *ui.Context, tc theme.ThemeColors, gm 
 					if branchName == "" {
 						branchName = "main"
 					}
-					btnText := fmt.Sprintf("Commit (%s)", branchName)
-					if leftW < 260 {
-						btnText = "Commit"
+					btnText := "Commit"
+					if leftW >= 320 {
+						btnText = fmt.Sprintf("Commit (%s)", branchName)
 					}
 					cBtn := ui.Row(c.Key("gc-commit")).Height(28).Radius(6).Padding(0, 10).Gap(5).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Tooltip(fmt.Sprintf("Commit to %s", branchName))
 					if busy {

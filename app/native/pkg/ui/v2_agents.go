@@ -32,8 +32,8 @@ func ParseDiagnosticError(text string) (DiagnosticErrorInfo, bool) {
 	low := strings.ToLower(t)
 	isACP := strings.Contains(low, "stream-json agent") ||
 		strings.Contains(low, "failed to emit init") ||
-		strings.Contains(low, "acp harness") ||
-		strings.Contains(low, "acp error")
+		strings.Contains(low, "acp error:") ||
+		(strings.HasPrefix(low, "acp agent ") && strings.Contains(low, "error:"))
 	isAuth := strings.Contains(low, "authentication required") ||
 		strings.Contains(low, "not authenticated") ||
 		strings.Contains(low, "unauthorized") ||

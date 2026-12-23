@@ -4074,8 +4074,11 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				modelBtn.Background(tc.Text.Alpha(0.06))
 			}
 			if modelBtn.Clicked() {
-				a.ShowModelPopover = true
+				a.ShowModelPalette = true
 				a.ModelSearchQuery = ""
+				if a.Agent != nil && a.Agent.ActiveAgentID != "" {
+					a.SelectedHarnessID = a.Agent.ActiveAgentID
+				}
 			}
 			if !isSlim && armed == nil && suffixEff != "" {
 				// Separate Reasoning picker pill for suffix-encoded models (e.g. gemini-helium -> Low/Med/High/XHigh)

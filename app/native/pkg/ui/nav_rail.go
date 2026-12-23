@@ -306,12 +306,14 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 						}
 					}
 					// Removed redundant Folder icon in Editor rail (Files lives in Editor sidebar & ⌘B).
-					edBtn("git", icons.TablerGitBranch, "Git Changes (⇧⌘G)", a.ShowLeftSidebar && a.IsGitClientOpen, gitDirtyCount, func() {
+					edBtn("git", icons.TablerGitBranch, "Git Client (⇧⌘G)", a.IsGitClientOpen, gitDirtyCount, func() {
 						a.IsGitClientOpen = !a.IsGitClientOpen
-						a.EditorSidebarTab = "git"
-						a.ShowLeftSidebar = true
-						if a.IsGitClientOpen && a.Git != nil {
-							go a.Git.Refresh()
+						if a.IsGitClientOpen {
+							if a.Git != nil && a.EditorWorkspacePath != "" {
+								a.Git.SetWorkspace(a.EditorWorkspacePath)
+								a.Git.RefreshAsync()
+							}
+							a.loadGitRemoteURL()
 						}
 					})
 					edBtn("search", icons.TablerSearch, "Search (⇧⌘F)", a.ShowLeftSidebar && !a.IsGitClientOpen && a.EditorActivity == ActivitySearch, 0, func() {
@@ -486,6 +488,10 @@ func (a *AppUI) enterEditorModeFromRail() {
 	a.ShowRightDrawer = false
 	if a.EditorActivity != ActivitySearch && a.EditorActivity != ActivityDatabase {
 		a.EditorActivity = ActivityExplorer
+	}
+	if a.Git != nil && a.EditorWorkspacePath != "" {
+		a.Git.SetWorkspace(a.EditorWorkspacePath)
+		a.Git.RefreshAsync()
 	}
 	if a.EditorSidebarTab == "" {
 		a.EditorSidebarTab = "files"

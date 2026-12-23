@@ -67,12 +67,19 @@ func (a *AppUI) renderProjectSwitcherModal(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 
 	if c.Shortcut(0, ui.KeyEscape) {
+		a.ProjectSwitcherTarget = ""
 		a.ShowProjectSwitcherModal = false
 	}
 
 	q := strings.ToLower(strings.TrimSpace(a.ProjectSwitcherQuery))
 	current := ""
-	if a.Workspace != nil {
+	if a.ProjectSwitcherTarget == "editor" {
+		if a.EditorWorkspacePath != "" {
+			current = a.EditorWorkspacePath
+		} else if ws := a.activeExplorerWorkspace(); ws != nil {
+			current = ws.RootDir
+		}
+	} else if a.Workspace != nil {
 		current = a.Workspace.RootDir
 	}
 
@@ -112,7 +119,13 @@ func (a *AppUI) renderProjectSwitcherModal(c *ui.Context) {
 	}
 
 	activateEntry := func(entry projectSwitcherEntry) {
+		target := a.ProjectSwitcherTarget
+		a.ProjectSwitcherTarget = ""
 		a.ShowProjectSwitcherModal = false
+		if target == "editor" {
+			a.switchEditorWorkspace(entry.Path)
+			return
+		}
 		a.switchWorkspace(entry.Path)
 	}
 
@@ -268,8 +281,14 @@ func (a *AppUI) renderProjectSwitcherModal(c *ui.Context) {
 					localBtn.Background(tc.Text.Alpha(0.06))
 				}
 				if localBtn.Clicked() {
+					target := a.ProjectSwitcherTarget
+					a.ProjectSwitcherTarget = ""
 					a.ShowProjectSwitcherModal = false
-					a.openWorkspaceFolder()
+					if target == "editor" {
+						a.openExplorerFolder()
+					} else {
+						a.openWorkspaceFolder()
+					}
 				}
 
 				// Open Remote

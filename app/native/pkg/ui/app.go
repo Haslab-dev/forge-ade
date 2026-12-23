@@ -800,6 +800,7 @@ type AppUI struct {
 	RecentWorkspaces              []string // most-recent-first history of opened folders
 	OpenWorkspaces                []string // active workspaces open in this window ("This Window" group)
 	ShowProjectSwitcherModal      bool
+	ProjectSwitcherTarget         string // "" = current mode, "editor" = independent Editor/Git workspace, "agent" = Agent workspace
 	ProjectSwitcherQuery          string
 	projectSwitcherSelected       int
 	ShowSSHModal                  bool
@@ -1254,7 +1255,7 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		BotGroups:                      agent.NewBotGroupStore(""),
 		BotsNavSection:                 "group",
 		BotsDetailMode:                 "simple",
-		BotsInspectorOpen:              true,
+		BotsInspectorOpen:              false,
 		ImageFitMode:                   make(map[string]bool),
 		ImageBgStyle:                   make(map[string]string),
 		SVGViewMode:                    make(map[string]string),
@@ -4204,6 +4205,10 @@ func (a *AppUI) setMode(mode int) {
 		if normalizeWorkspaceKey(a.EditorWorkspacePath) != normalizeWorkspaceKey(curWs) {
 			a.switchWorkspaceForMode(a.EditorWorkspacePath, true, prevMode)
 		}
+		if a.Git != nil && a.EditorWorkspacePath != "" {
+			a.Git.SetWorkspace(a.EditorWorkspacePath)
+			a.Git.RefreshAsync()
+		}
 	} else if mode == ModeStudio {
 		studioDir := studioForgeRoot()
 		if studioDir != "" {
@@ -4694,6 +4699,37 @@ func (a *AppUI) switchExplorerWorkspace(dir string, pin bool) {
 	}
 }
 
+// openEditorProjectSwitcher opens the project switcher targeting ONLY Editor Mode
+// and the Git Client without touching Agent Mode's active workspace or chat session.
+func (a *AppUI) openEditorProjectSwitcher() {
+	a.ProjectSwitcherTarget = "editor"
+	a.ProjectSwitcherQuery = ""
+	a.projectSwitcherSelected = 0
+	a.ShowProjectSwitcherModal = true
+}
+
+// switchEditorWorkspace updates the independent Editor & Git Client workspace
+// without disturbing Agent Mode's active workspace or running chat sessions.
+func (a *AppUI) switchEditorWorkspace(dir string) {
+	rawDir := dir
+	if !strings.HasPrefix(rawDir, "ssh://") {
+		rawDir = agentsession.NormalizeWorkspacePath(dir)
+	}
+	if rawDir == "" {
+		return
+	}
+	a.EditorWorkspacePath = rawDir
+	a.switchExplorerWorkspace(rawDir, true)
+	if a.Git != nil {
+		a.Git.SetWorkspace(rawDir)
+		a.Git.RefreshAsync()
+	}
+	a.loadGitRemoteURL()
+	if a.Window != nil {
+		a.Window.Invalidate()
+	}
+}
+
 // openExplorerFolder opens a native folder picker for the Right Sidebar Explorer
 // and pins the selected folder as the Explorer/Editor workspace.
 func (a *AppUI) openExplorerFolder() {
@@ -4711,7 +4747,7 @@ func (a *AppUI) openExplorerFolder() {
 			return
 		}
 		a.runOnUI(func() {
-			a.switchExplorerWorkspace(paths[0], true)
+			a.switchEditorWorkspace(paths[0])
 		})
 	}()
 }

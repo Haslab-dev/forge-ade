@@ -521,7 +521,13 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 				}
 
 				if !hasQuota || q.Gemini5hReset != "" {
+					if hasQuota {
+						gemini5hReset, _ = liveQuotaResetText(gemini5hReset, acc.LastUpdated, time.Now())
+					}
 					renderQuotaProgressBar(c, tc, "5-Hour Window", gemini5h, gemini5hReset, hasQuota)
+				}
+				if hasQuota {
+					geminiWeeklyReset, _ = liveQuotaResetText(geminiWeeklyReset, acc.LastUpdated, time.Now())
 				}
 				renderQuotaProgressBar(c, tc, "Weekly Limit", geminiWeekly, geminiWeeklyReset, hasQuota)
 			})
@@ -548,9 +554,15 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 					}
 
 					if !hasQuota || q.Claude5hReset != "" {
+						if hasQuota {
+							claude5hReset, _ = liveQuotaResetText(claude5hReset, acc.LastUpdated, time.Now())
+						}
 						renderQuotaProgressBar(c, tc, "5-Hour Window", claude5h, claude5hReset, hasQuota)
 					}
 					if !hasQuota || q.ClaudeWeeklyReset != "" {
+						if hasQuota {
+							claudeWeeklyReset, _ = liveQuotaResetText(claudeWeeklyReset, acc.LastUpdated, time.Now())
+						}
 						renderQuotaProgressBar(c, tc, "Weekly Limit", claudeWeekly, claudeWeeklyReset, hasQuota)
 					}
 				})
@@ -571,7 +583,8 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 						ui.Text(c, "Reasoning & Coding").FontSize(10).TextColor(tc.TextMuted)
 					})
 
-					renderQuotaProgressBar(c, tc, "Weekly Quota", q.ArgonWeeklyPercent, q.ArgonWeeklyReset, true)
+					argonReset, _ := liveQuotaResetText(q.ArgonWeeklyReset, acc.LastUpdated, time.Now())
+					renderQuotaProgressBar(c, tc, "Weekly Quota", q.ArgonWeeklyPercent, argonReset, true)
 
 					if acc.IsActive {
 						modelPaletteBtn := ui.Row(c).Height(24).Radius(5).Padding(0, 8).Gap(4).AlignItems(ui.Center).

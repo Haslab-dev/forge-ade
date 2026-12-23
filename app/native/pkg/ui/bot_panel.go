@@ -457,37 +457,10 @@ func (a *AppUI) renderBotPersonaTab(c *ui.Context, tc theme.ThemeColors, bot *ag
 		infoCard := ui.Column(c).Padding(12, 12).Gap(10).Radius(9).
 			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 		infoCard.Children(func() {
-			// Icon / Avatar & Name
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				avBtn := ui.Box(c.Key("bp-persona-av-" + bot.ID)).Radius(12).Cursor(ui.CursorPointer)
-				avBtn.Tooltip("Change bot icon / avatar")
-				avBtn.Children(func() {
-					a.renderBotAvatar(c, tc, bot, 48, 12)
-				})
-				if avBtn.Clicked() {
-					a.OpenBotAvatarModal(bot.ID)
-				}
-				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					ui.Text(c, "Bot Name").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
-					fieldBox("bp-name", &a.BotPersonaName, "Bot name")
-				})
-			})
-
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				changeIconBtn := ui.Row(c.Key("bp-persona-icon-"+bot.ID)).Height(24).Radius(6).Padding(0, 9).Gap(5).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border)
-				changeIconBtn.Children(func() {
-					ui.Icon(c, icons.TablerPencil).Width(11).Height(11).TextColor(tc.TextMuted)
-					ui.Text(c, "Change Icon").FontSize(10.5).FontWeight(500).TextColor(tc.Text)
-				})
-				if changeIconBtn.Hovered() {
-					changeIconBtn.Background(tc.Text.Alpha(0.08))
-				}
-				if changeIconBtn.Clicked() {
-					a.OpenBotAvatarModal(bot.ID)
-				}
-				ui.Text(c, "Preset or custom image").FontSize(10.5).TextColor(tc.TextMuted)
+			// Name (Avatar & Change Icon live strictly in the centered profile header above)
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "Bot Name").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
+				fieldBox("bp-name", &a.BotPersonaName, "Bot name")
 			})
 
 			ui.Column(c).Gap(4).Children(func() {

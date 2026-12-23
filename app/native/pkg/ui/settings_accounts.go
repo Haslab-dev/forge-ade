@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -403,7 +404,7 @@ func (a *AppUI) renderMinimalAgyRow(c *ui.Context, tc theme.ThemeColors, sm *set
 					Label: "Claude Weekly", RemainingPct: q.ClaudeWeeklyPercent, ResetText: q.ClaudeWeeklyReset,
 				})
 			}
-			renderMinimalQuotaGrid(c, tc, acc.ID, bars)
+			renderMinimalQuotaGridAt(c, tc, acc.ID, bars, acc.LastUpdated)
 		}
 		if acc.StatusMessage != "" {
 			ui.Text(c, acc.StatusMessage).FontSize(10.5).TextColor(tc.Warning)
@@ -574,21 +575,127 @@ func (a *AppUI) renderMinimalGLMProfileRow(c *ui.Context, tc theme.ThemeColors, 
 }
 
 func renderMinimalQuotaGrid(c *ui.Context, tc theme.ThemeColors, prefix string, bars []accounts.UsageBar) {
+	renderMinimalQuotaGridAt(c, tc, prefix, bars, 0)
+}
+
+func renderMinimalQuotaGridAt(c *ui.Context, tc theme.ThemeColors, prefix string, bars []accounts.UsageBar, lastUpdatedUnix int64) {
 	if len(bars) == 0 {
 		return
 	}
+	now := time.Now()
 	ui.Row(c.Key("qgrid-" + prefix)).FillWidth().Gap(10).Children(func() {
 		for idx, b := range bars {
-			renderMinimalMeterCell(c, tc, fmt.Sprintf("%s-%d", prefix, idx), b)
+			renderMinimalMeterCellAt(c, tc, fmt.Sprintf("%s-%d", prefix, idx), b, lastUpdatedUnix, now)
 		}
 	})
 }
 
+// parseQuotaResetDuration extracts a duration from strings like
+// "Refreshes in 2h 3m", "Refreshes in 5d 11h", "resets in 6d 19h", or "45m".
+func parseQuotaResetDuration(raw string) (time.Duration, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || strings.Contains(s, "available") || strings.Contains(s, "ready") || strings.Contains(s, "refreshed") {
+		return 0, false
+	}
+	var total time.Duration
+	found := false
+	for i := 0; i < len(s); {
+		if s[i] < '0' || s[i] > '9' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		val, err := strconv.Atoi(s[i:j])
+		if err != nil {
+			i = j
+			continue
+		}
+		k := j
+		for k < len(s) && s[k] == ' ' {
+			k++
+		}
+		if k < len(s) {
+			switch s[k] {
+			case 'd':
+				total += time.Duration(val) * 24 * time.Hour
+				found = true
+			case 'h':
+				total += time.Duration(val) * time.Hour
+				found = true
+			case 'm':
+				total += time.Duration(val) * time.Minute
+				found = true
+			case 's':
+				total += time.Duration(val) * time.Second
+				found = true
+			}
+		}
+		i = j
+	}
+	return total, found
+}
+
+// formatLiveQuotaCountdown renders days+hours for weekly windows and hours+minutes for shorter windows.
+func formatLiveQuotaCountdown(d time.Duration) string {
+	if d <= 0 {
+		return "0m"
+	}
+	totalMin := int(d.Minutes())
+	days := totalMin / (24 * 60)
+	remMin := totalMin % (24 * 60)
+	hours := remMin / 60
+	mins := remMin % 60
+	if days > 0 {
+		return fmt.Sprintf("%dd %dh", days, hours)
+	}
+	if hours > 0 {
+		return fmt.Sprintf("%dh %dm", hours, mins)
+	}
+	if mins < 1 {
+		return "<1m"
+	}
+	return fmt.Sprintf("%dm", mins)
+}
+
+// liveQuotaResetText keeps reset countdowns ticking relative to when the quota
+// snapshot was last fetched, so inactive switched-away accounts show accurate
+// remaining time and highlight windows that have already reset.
+func liveQuotaResetText(rawReset string, lastUpdatedUnix int64, now time.Time) (display string, elapsed bool) {
+	rst := strings.TrimSpace(rawReset)
+	if rst == "" {
+		return "", false
+	}
+	if lastUpdatedUnix <= 0 {
+		return rst, false
+	}
+	dur, ok := parseQuotaResetDuration(rst)
+	if !ok {
+		return rst, false
+	}
+	remaining := time.Unix(lastUpdatedUnix, 0).Add(dur).Sub(now)
+	if remaining <= 0 {
+		return "Window reset · Ready to check", true
+	}
+	return "Refreshes in " + formatLiveQuotaCountdown(remaining), false
+}
+
 func renderMinimalMeterCell(c *ui.Context, tc theme.ThemeColors, key string, b accounts.UsageBar) {
+	renderMinimalMeterCellAt(c, tc, key, b, 0, time.Now())
+}
+
+func renderMinimalMeterCellAt(c *ui.Context, tc theme.ThemeColors, key string, b accounts.UsageBar, lastUpdatedUnix int64, now time.Time) {
+	rstDisplay, rstElapsed := liveQuotaResetText(b.ResetText, lastUpdatedUnix, now)
 	fillPct := b.UsedPct
 	col := tc.Accent
 	pctLabel := ""
-	if b.RemainingPct > 0 || (b.UsedPct == 0 && strings.Contains(strings.ToLower(b.Label), "remaining")) {
+	if rstElapsed {
+		fillPct = 100
+		col = tc.Success
+		pctLabel = "Ready"
+	} else if b.RemainingPct > 0 || (b.UsedPct == 0 && strings.Contains(strings.ToLower(b.Label), "remaining")) {
 		fillPct = b.RemainingPct
 		if fillPct <= 10 {
 			col = tc.Error
@@ -626,13 +733,17 @@ func renderMinimalMeterCell(c *ui.Context, tc theme.ThemeColors, key string, b a
 				ui.Box(c).FillHeight().WidthPercent(float32(fillPct)).Radius(2).Background(col)
 			}
 		})
-		if b.ResetText != "" {
-			rst := b.ResetText
+		if rstDisplay != "" {
+			rst := rstDisplay
 			low := strings.ToLower(rst)
-			if !strings.HasPrefix(low, "refresh") && !strings.HasPrefix(low, "reset") {
+			if !rstElapsed && !strings.HasPrefix(low, "refresh") && !strings.HasPrefix(low, "reset") {
 				rst = "Resets " + rst
 			}
-			ui.Text(c, rst).FontSize(9.5).TextColor(tc.TextMuted).SingleLine()
+			txtCol := tc.TextMuted
+			if rstElapsed {
+				txtCol = tc.Success
+			}
+			ui.Text(c, rst).FontSize(9.5).TextColor(txtCol).SingleLine()
 		}
 	})
 }
