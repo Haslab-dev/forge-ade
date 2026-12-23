@@ -100,6 +100,7 @@ func TestBotTemplatesTasksAndTurnStatus(t *testing.T) {
 		ActiveAgentID:   "agent-internal",
 		ActiveAgentType: "internal",
 	}
+	t.Cleanup(as.WaitForSaves)
 	home := as.OpenBotHomeSession(store, bot)
 	taskSess, err := as.SpawnBotTask(store, bot, "Fix login bug", "Investigate auth token refresh", "agent-claude", "acp", false)
 	if err != nil {
@@ -255,7 +256,7 @@ func TestParseTurnTaskIDAndSendBotMessageMemory(t *testing.T) {
 		ActiveAgentID:   "agent-internal",
 		ActiveAgentType: "internal",
 	}
-
+	t.Cleanup(as.WaitForSaves)
 	home1, err := as.SendBotMessage(store, bot, "hello there")
 	if err != nil {
 		t.Fatalf("first SendBotMessage failed: %v", err)
@@ -287,5 +288,64 @@ func TestParseTurnTaskIDAndSendBotMessageMemory(t *testing.T) {
 	}
 	if childCount != 0 {
 		t.Fatalf("expected 0 isolated child task sessions for normal DM chat, got %d", childCount)
+	}
+}
+
+func TestEnsureBotHomeSessionDoesNotHijackAgentSession(t *testing.T) {
+	dir := t.TempDir()
+	as := &AgentState{
+		workspacePath:   dir,
+		ActiveAgentID:   "agent-agy",
+		ActiveAgentType: "acp",
+		ActiveModel:     "gemini-4-hydrogen-high",
+		ReasoningEffort: EffortHigh,
+	}
+	t.Cleanup(as.WaitForSaves)
+
+	agentSess := as.NewSession("Main Agent")
+	as.Lock()
+	agentSess.AgentID = "agent-agy"
+	agentSess.AgentType = "acp"
+	agentSess.Model = "gemini-4-hydrogen-high"
+	agentSess.Provider = ""
+	as.ActiveAgentID = "agent-agy"
+	as.ActiveAgentType = "acp"
+	as.ActiveModel = "gemini-4-hydrogen-high"
+	as.ActiveProvider = ""
+	as.ReasoningEffort = EffortHigh
+	as.Unlock()
+
+	store := NewBotStore(dir)
+	bot := store.Create(BotProfile{
+		Name:            "Helper",
+		Role:            "Assistant",
+		SystemPrompt:    "Be concise",
+		WorkspacePath:   dir,
+		AgentID:         "agent-internal",
+		AgentType:       "internal",
+		Provider:        "prov-ina",
+		Model:           "inadigital-flash",
+		ReasoningEffort: "low",
+	})
+
+	home := as.EnsureBotHomeSession(store, bot)
+	if home == nil {
+		t.Fatal("expected bot home session")
+	}
+	if home.AgentID != "agent-internal" || home.Model != "inadigital-flash" || home.Provider != "prov-ina" {
+		t.Fatalf("unexpected bot home config: agent=%q model=%q prov=%q", home.AgentID, home.Model, home.Provider)
+	}
+	if as.SnapshotActiveSessionID() != agentSess.ID {
+		t.Fatalf("EnsureBotHomeSession hijacked ActiveSessionID: want %q got %q", agentSess.ID, as.SnapshotActiveSessionID())
+	}
+	if as.ActiveAgentID != "agent-agy" || as.ActiveModel != "gemini-4-hydrogen-high" || as.ReasoningEffort != EffortHigh {
+		t.Fatalf("EnsureBotHomeSession mutated global Agent fields: agent=%q model=%q effort=%q", as.ActiveAgentID, as.ActiveModel, as.ReasoningEffort)
+	}
+
+	if _, err := as.SendBotMessage(store, bot, "halo"); err != nil {
+		t.Fatalf("SendBotMessage failed: %v", err)
+	}
+	if as.SnapshotActiveSessionID() != agentSess.ID || as.ActiveAgentID != "agent-agy" || as.ActiveModel != "gemini-4-hydrogen-high" {
+		t.Fatalf("SendBotMessage leaked bot state into Agent Mode: sess=%q agent=%q model=%q", as.SnapshotActiveSessionID(), as.ActiveAgentID, as.ActiveModel)
 	}
 }

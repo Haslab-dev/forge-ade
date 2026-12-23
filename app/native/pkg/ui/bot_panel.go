@@ -668,6 +668,7 @@ func (a *AppUI) renderBotPersonaTab(c *ui.Context, tc theme.ThemeColors, bot *ag
 							if a.Agent != nil && updated.HomeSessionID != "" {
 								a.Agent.RenameSession(updated.HomeSessionID, updated.Name+" · Home")
 								if home := a.findAgentSessionByID(updated.HomeSessionID); home != nil {
+									oldModel := home.Model
 									if updated.Provider != "" {
 										home.Provider = updated.Provider
 									}
@@ -686,8 +687,11 @@ func (a *AppUI) renderBotPersonaTab(c *ui.Context, tc theme.ThemeColors, bot *ag
 											tModel = home.Model
 										}
 										a.Agent.SwitchSessionAgent(home.ID, tAgent, tAgent, tType, tModel)
+										if oldModel != "" && tModel != "" && oldModel != tModel {
+											a.Agent.RecordModelChange(home.ID, oldModel, tModel)
+										}
 									} else {
-										a.Agent.SaveSessionToDisk(home)
+										a.Agent.SaveSessionToDiskAsync(home)
 									}
 								}
 							}

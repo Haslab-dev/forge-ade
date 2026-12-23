@@ -83,6 +83,7 @@ func TestBotConfigPersistenceResetAndEchoLoopGuard(t *testing.T) {
 			}
 		},
 	}
+	t.Cleanup(as.WaitForSaves)
 
 	home := as.OpenBotHomeSession(reloaded, got)
 	if home.Provider != "zai" || home.Model != "glm-5.3-flash" || home.ReasoningEffort != EffortHigh {

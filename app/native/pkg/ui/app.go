@@ -365,15 +365,27 @@ type AppUI struct {
 	// Composer autocomplete state (slash commands / @-mentions): visibility
 	// derives from the composer text each frame; the dismissal latches hold
 	// the text at Esc time so editing re-opens the menu.
-	SlashSelected       int
-	SlashDismissedAt    string
-	MentionSelected     int
-	MentionDismissedAt  string
-	LastFollowSessionID string
-	mentionQueryCached  string
-	mentionMatchVersion uint64
-	mentionMatchRoot    string
-	mentionMatchCached  []composerSuggestion
+	SlashSelected           int
+	SlashDismissedAt        string
+	MentionSelected         int
+	MentionDismissedAt      string
+	LastFollowSessionID     string
+	PendingAgentScrollToEnd bool
+	BotDMScrollStates       map[string]*ui.ScrollState
+	BotGroupScrollStates    map[string]*ui.ScrollState
+	BotPendingScrollEnd     map[string]bool
+	BotLastMessageCounts    map[string]int
+	ModelPaletteTargetBotID string
+	agentSavedAgentID       string
+	agentSavedAgentType     string
+	agentSavedModel         string
+	agentSavedProvider      string
+	agentSavedEffort        agent.ReasoningEffort
+	hasAgentSavedModel      bool
+	mentionQueryCached      string
+	mentionMatchVersion     uint64
+	mentionMatchRoot        string
+	mentionMatchCached      []composerSuggestion
 
 	// Structured agent questions (ask tool): modal flag + custom-answer
 	// drafts keyed by questionDraftKey.
@@ -4133,6 +4145,12 @@ func (a *AppUI) setMode(mode int) {
 					a.AgentActiveSessionID = curID
 				}
 			}
+			a.agentSavedAgentID = a.Agent.ActiveAgentID
+			a.agentSavedAgentType = a.Agent.ActiveAgentType
+			a.agentSavedModel = a.Agent.ActiveModel
+			a.agentSavedProvider = a.Agent.ActiveProvider
+			a.agentSavedEffort = a.Agent.ReasoningEffort
+			a.hasAgentSavedModel = true
 		}
 	} else if prevMode == ModeEditor {
 		a.EditorWorkspacePath = curWs
@@ -4156,6 +4174,7 @@ func (a *AppUI) setMode(mode int) {
 		a.closeDeckViewer()
 	}
 	a.syncModeDrawerState(mode)
+	a.ModelPaletteTargetBotID = ""
 	a.Mode = mode
 	if mode == ModeAgent {
 		if normalizeWorkspaceKey(a.AgentWorkspacePath) != normalizeWorkspaceKey(curWs) {
@@ -4205,6 +4224,17 @@ func (a *AppUI) setMode(mode int) {
 					} else {
 						a.Agent.ClearActiveSession()
 					}
+				}
+				// Restore Agent Mode's own harness/model/provider/effort when
+				// landing on the empty New Task screen so Bot Mode never leaks in.
+				if a.AgentActiveSessionID == "" && a.hasAgentSavedModel {
+					a.Agent.Lock()
+					a.Agent.ActiveAgentID = a.agentSavedAgentID
+					a.Agent.ActiveAgentType = a.agentSavedAgentType
+					a.Agent.ActiveModel = a.agentSavedModel
+					a.Agent.ActiveProvider = a.agentSavedProvider
+					a.Agent.ReasoningEffort = a.agentSavedEffort
+					a.Agent.Unlock()
 				}
 			}
 		}

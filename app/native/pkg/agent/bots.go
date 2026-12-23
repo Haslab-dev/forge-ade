@@ -445,6 +445,60 @@ func (as *AgentState) resolveBotHarnessLocked(bot *BotProfile, parentSessionID s
 	return agentID, agentType, model, provider, effort
 }
 
+// EnsureBotHomeSession returns (or creates) the persistent Home Chat session
+// for bot WITHOUT touching AgentState.ActiveSessionID or any global Agent
+// harness/model/provider/effort fields. Use this in Bot Mode so bots remain
+// strictly independent from Agent Mode.
+func (as *AgentState) EnsureBotHomeSession(store *BotStore, bot *BotProfile) *AgentSession {
+	if as == nil || bot == nil {
+		return nil
+	}
+	as.mu.Lock()
+	if bot.HomeSessionID != "" {
+		for _, s := range as.Sessions {
+			if s != nil && s.ID == bot.HomeSessionID {
+				if s.lazyUnloaded {
+					as.hydrateLazySessionLocked(s)
+				}
+				as.mu.Unlock()
+				return s
+			}
+		}
+	}
+
+	now := time.Now()
+	id := as.nextSessionIDLocked()
+	ws := bot.WorkspacePath
+	if ws == "" {
+		ws = as.workspacePath
+	}
+	agentID, agentType, model, provider, effort := as.resolveBotHarnessLocked(bot, "")
+	sess := &AgentSession{
+		ID:              id,
+		Title:           bot.Name + " · Home",
+		Status:          "idle",
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		Model:           model,
+		Provider:        provider,
+		ReasoningEffort: effort,
+		AgentID:         agentID,
+		AgentType:       agentType,
+		WorkspacePath:   ws,
+		BotID:           bot.ID,
+		Tasks:           NewTaskManager(),
+		nextMsgID:       1,
+	}
+	as.Sessions = append([]*AgentSession{sess}, as.Sessions...)
+	as.mu.Unlock()
+
+	if store != nil {
+		store.UpdateHomeSession(bot.ID, id)
+	}
+	as.SaveSessionToDiskAsync(sess)
+	return sess
+}
+
 // OpenBotHomeSession activates (or creates) the persistent Home Chat session
 // for bot, tagging it with BotID.
 func (as *AgentState) OpenBotHomeSession(store *BotStore, bot *BotProfile) *AgentSession {
@@ -785,7 +839,7 @@ func (as *AgentState) SendBotMessage(store *BotStore, bot *BotProfile, text stri
 	if trimmed == "" {
 		return nil, fmt.Errorf("message is required")
 	}
-	home := as.OpenBotHomeSession(store, bot)
+	home := as.EnsureBotHomeSession(store, bot)
 	if home == nil {
 		return nil, fmt.Errorf("could not open bot home session")
 	}
@@ -855,7 +909,7 @@ func (as *AgentState) SendBotMessage(store *BotStore, bot *BotProfile, text stri
 				as.Messages = home.Messages
 			}
 			as.mu.Unlock()
-			as.SaveSessionToDisk(home)
+			as.SaveSessionToDiskAsync(home)
 			if as.Invalidate != nil {
 				as.Invalidate()
 			}
@@ -863,7 +917,7 @@ func (as *AgentState) SendBotMessage(store *BotStore, bot *BotProfile, text stri
 		}
 	}
 
-	as.SaveSessionToDisk(home)
+	as.SaveSessionToDiskAsync(home)
 	as.TriggerTurnForSession(home.ID, FormatDirectChatPrompt(bot, trimmed))
 	if as.Invalidate != nil {
 		as.Invalidate()
@@ -877,12 +931,11 @@ func (as *AgentState) CompactBotSession(store *BotStore, bot *BotProfile) (int, 
 	if as == nil || bot == nil {
 		return 0, fmt.Errorf("bot is required")
 	}
-	home := as.OpenBotHomeSession(store, bot)
+	home := as.EnsureBotHomeSession(store, bot)
 	if home == nil {
 		return 0, fmt.Errorf("could not open bot home session")
 	}
-	as.SelectSession(home.ID)
-	return as.CompactActiveSession()
+	return as.CompactSessionByID(home.ID)
 }
 
 // ResetBotSession clears the bot's Home Chat history by creating a brand-new
@@ -894,12 +947,14 @@ func (as *AgentState) ResetBotSession(store *BotStore, bot *BotProfile) *AgentSe
 	}
 	oldHomeID := bot.HomeSessionID
 	if oldHomeID != "" {
-		if as.ACPMgr != nil {
-			_ = as.ACPMgr.CloseSession(oldHomeID)
-		}
-		if as.engine != nil && as.engine.ACPMgr != nil {
-			_ = as.engine.ACPMgr.CloseSession(oldHomeID)
-		}
+		goSave("CloseBotACPSession", func() {
+			if as.ACPMgr != nil {
+				_ = as.ACPMgr.CloseSession(oldHomeID)
+			}
+			if as.engine != nil && as.engine.ACPMgr != nil {
+				_ = as.engine.ACPMgr.CloseSession(oldHomeID)
+			}
+		})
 	}
 
 	now := time.Now()
@@ -933,15 +988,21 @@ func (as *AgentState) ResetBotSession(store *BotStore, bot *BotProfile) *AgentSe
 		}
 	}
 	as.Sessions = append([]*AgentSession{fresh}, as.Sessions...)
-	as.ActiveSessionID = id
-	as.syncActiveSession()
+	needPendingApply := false
+	if as.ActiveSessionID == oldHomeID && oldHomeID != "" {
+		as.ActiveSessionID = id
+		as.syncActiveSession()
+		needPendingApply = true
+	}
 	as.mu.Unlock()
-	as.applyPendingLLMModel()
+	if needPendingApply {
+		as.applyPendingLLMModel()
+	}
 
 	if store != nil {
 		store.UpdateHomeSession(bot.ID, id)
 	}
-	as.SaveSessionToDisk(fresh)
+	as.SaveSessionToDiskAsync(fresh)
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
@@ -958,7 +1019,7 @@ func (as *AgentState) SpawnBotTask(store *BotStore, bot *BotProfile, title, task
 	if prompt == "" {
 		return nil, fmt.Errorf("task prompt is required")
 	}
-	home := as.OpenBotHomeSession(store, bot)
+	home := as.EnsureBotHomeSession(store, bot)
 	parentID := ""
 	if home != nil {
 		parentID = home.ID
@@ -1021,7 +1082,7 @@ func (as *AgentState) SpawnBotTask(store *BotStore, bot *BotProfile, title, task
 	}
 	as.mu.Unlock()
 	if taskSess != nil {
-		as.SaveSessionToDisk(taskSess)
+		as.SaveSessionToDiskAsync(taskSess)
 	}
 	if as.Invalidate != nil {
 		as.Invalidate()

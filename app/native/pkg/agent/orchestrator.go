@@ -545,12 +545,14 @@ func (as *AgentState) SpawnWorker(spec WorkerSpec) (*WorkerRecord, error) {
 	as.Sessions = append([]*AgentSession{workerSess}, as.Sessions...)
 	as.mu.Unlock()
 
-	as.SaveSessionToDisk(workerSess)
+	as.SaveSessionToDiskAsync(workerSess)
 	if parentSess != nil {
-		as.SaveSessionToDisk(parentSess)
+		as.SaveSessionToDiskAsync(parentSess)
 	}
 	if branch != "" {
-		syncBoardTaskForWorker(wsPath, id, name, branch, "in_progress", 0)
+		goSave("syncBoardTaskForWorker", func() {
+			syncBoardTaskForWorker(wsPath, id, name, branch, "in_progress", 0)
+		})
 	}
 	if spec.AutoStart {
 		as.TriggerTurnForSession(id, workerPrompt)

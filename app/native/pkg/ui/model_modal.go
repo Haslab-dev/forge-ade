@@ -46,6 +46,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 
 	if c.Shortcut(0, ui.KeyEscape) {
 		a.ShowModelPalette = false
+		a.ModelPaletteTargetBotID = ""
 		return
 	}
 
@@ -584,13 +585,20 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 										for _, mm := range thisGrp.Models {
 											rawIDs = append(rawIDs, mm.ID)
 										}
-										activeBase, activeEff := splitModelEffort(a.Agent.ActiveModel)
-										if a.SelectedAgentModel != "" && a.SelectedHarnessID == a.Agent.ActiveAgentID {
+										targetSess, _, isBot := a.targetModelPaletteSession()
+										curActiveModel := a.Agent.ActiveModel
+										curActiveAgentID := a.Agent.ActiveAgentID
+										if isBot && targetSess != nil {
+											curActiveModel = targetSess.Model
+											curActiveAgentID = targetSess.AgentID
+										}
+										activeBase, activeEff := splitModelEffort(curActiveModel)
+										if !isBot && a.SelectedAgentModel != "" && a.SelectedHarnessID == curActiveAgentID {
 											activeBase, activeEff = splitModelEffort(a.SelectedAgentModel)
 										}
 										for _, tg := range groupPopoverModels(rawIDs) {
 											g := tg
-											isSel := a.SelectedHarnessID == a.Agent.ActiveAgentID && activeBase == g.base
+											isSel := a.SelectedHarnessID == curActiveAgentID && activeBase == g.base
 											row := ui.Row(c.Key("mod-grp-"+a.SelectedHarnessID+"-"+g.base)).Height(32).Radius(8).Padding(0, 10).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 											row.Children(func() {
 												icons.RenderProviderIcon(c, g.defaultID, 14)
@@ -638,19 +646,32 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 										}
 										return
 									}
+									targetSess, _, isBot := a.targetModelPaletteSession()
+									curProvID := ""
+									if a.Settings != nil {
+										curProvID = a.Settings.SelectedProviderID
+									}
+									active := a.Agent.ActiveModel
+									if isBot && targetSess != nil {
+										active = targetSess.Model
+										curProvID = targetSess.Provider
+									}
 									for _, model := range thisGrp.Models {
 										m := model
-										active := a.Agent.ActiveModel
 										isModelSelected := false
 										if a.SelectedHarnessID == m.HarnessID {
 											if m.HarnessID == "agent-internal" {
 												isModelSelected = active != "" &&
 													(active == m.DisplayName || active == m.ID || strings.HasPrefix(active, m.DisplayName+" "))
-												if a.Settings != nil && a.Settings.SelectedProviderID != "" && m.ProviderID != "" {
-													isModelSelected = isModelSelected && (m.ProviderID == a.Settings.SelectedProviderID || m.Provider == a.Settings.Provider)
+												if curProvID != "" && m.ProviderID != "" {
+													if isBot {
+														isModelSelected = isModelSelected && (m.ProviderID == curProvID || m.Provider == curProvID)
+													} else {
+														isModelSelected = isModelSelected && (m.ProviderID == curProvID || (a.Settings != nil && m.Provider == a.Settings.Provider))
+													}
 												}
 											} else {
-												isModelSelected = (a.SelectedAgentModel == m.DisplayName || active == m.DisplayName)
+												isModelSelected = ((!isBot && a.SelectedAgentModel == m.DisplayName) || active == m.DisplayName)
 											}
 										}
 
@@ -728,8 +749,11 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 				// Segmented Reasoning Effort Control — works seamlessly for both
 				// Internal models and suffix-encoded ACP models (e.g. gemini-4-neon-high).
 				if modelEncodesEffort(a.SelectedHarnessID, "") {
+					targetSess, _, isBot := a.targetModelPaletteSession()
 					curModel := a.Agent.ActiveModel
-					if a.SelectedAgentModel != "" && a.SelectedHarnessID == a.Agent.ActiveAgentID {
+					if isBot && targetSess != nil {
+						curModel = targetSess.Model
+					} else if a.SelectedAgentModel != "" && a.SelectedHarnessID == a.Agent.ActiveAgentID {
 						curModel = a.SelectedAgentModel
 					}
 					activeBase, activeEff := splitModelEffort(curModel)
@@ -798,10 +822,15 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 						}
 						seg := ui.Row(c).Height(24).Radius(6).Padding(2).Gap(2).Background(tc.Surface).
 							BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center)
+						targetSess, targetBot, isBot := a.targetModelPaletteSession()
+						curEff := a.Agent.ReasoningEffort
+						if isBot && targetSess != nil && targetSess.ReasoningEffort != "" {
+							curEff = targetSess.ReasoningEffort
+						}
 						seg.Children(func() {
 							for _, ef := range efforts {
 								thisEf := ef
-								isEfActive := (a.Agent.ReasoningEffort == thisEf.ID)
+								isEfActive := (curEff == thisEf.ID)
 								btn := ui.Row(c.Key("effort-"+string(thisEf.ID))).Height(20).Radius(4).Padding(0, 6).
 									AlignItems(ui.Center).Justify(ui.Center)
 								btn.Children(func() {
@@ -818,7 +847,23 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 									btn.Background(tc.Text.Alpha(0.04))
 								}
 								if btn.Clicked() {
-									a.Agent.SetReasoningEffort(thisEf.ID)
+									if isBot && targetSess != nil {
+										a.Agent.Lock()
+										targetSess.ReasoningEffort = thisEf.ID
+										a.Agent.Unlock()
+										a.Agent.SaveSessionToDiskAsync(targetSess)
+										if targetBot != nil && a.Bots != nil {
+											a.Bots.UpdateConfig(
+												targetBot.ID, targetBot.Name, targetBot.Role, targetBot.SystemPrompt, targetBot.Limitations,
+												targetBot.WorkspacePath, targetBot.AgentID, targetBot.AgentType, targetBot.Provider, targetBot.Model, string(thisEf.ID),
+											)
+											if a.BotPersonaEditID == targetBot.ID {
+												a.syncBotPersonaDraft(a.Bots.Get(targetBot.ID))
+											}
+										}
+									} else {
+										a.Agent.SetReasoningEffort(thisEf.ID)
+									}
 									c.AddToast(ui.Toast{
 										Title:       "Reasoning Effort",
 										Description: fmt.Sprintf("Set reasoning effort to %s", thisEf.Label),
@@ -832,6 +877,9 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 			})
 		})
 	})
+	if !a.ShowModelPalette {
+		a.ModelPaletteTargetBotID = ""
+	}
 }
 
 func (a *AppUI) ensureAgyModelsFetchedAsync() {
@@ -888,13 +936,149 @@ func effortShortLabel(e agent.ReasoningEffort) string {
 	return string(e)
 }
 
+// targetModelPaletteSession resolves whether the model picker is currently
+// targeting an independent Bot Home session (in ModeBots) or the active Agent session.
+func (a *AppUI) targetModelPaletteSession() (sess *agent.AgentSession, bot *agent.BotProfile, isBot bool) {
+	if a.Mode == ModeBots || a.ModelPaletteTargetBotID != "" {
+		botID := a.ModelPaletteTargetBotID
+		if botID == "" {
+			botID = a.ActiveStandaloneBotID
+		}
+		if a.Bots != nil && botID != "" {
+			bot = a.Bots.Get(botID)
+			if bot != nil && a.Agent != nil {
+				sess = a.Agent.EnsureBotHomeSession(a.Bots, bot)
+				return sess, bot, true
+			}
+		}
+	}
+	if a.Agent != nil {
+		return a.Agent.ActiveSession(), nil, false
+	}
+	return nil, nil, false
+}
+
 // applyModelSelection updates the active harness, model, session, settings, and
 // LLMClient consistently for both the Model Palette (⌘M) and the bottom-bar Model Popover.
+// When targeting a Bot in ModeBots, ONLY that bot's Home session and BotProfile
+// are updated — Agent Mode's Active* fields and global Settings stay untouched.
 func (a *AppUI) applyModelSelection(harnessID, providerID, providerName, modelID string) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
 		return
 	}
+
+	targetSess, targetBot, isBot := a.targetModelPaletteSession()
+	if isBot && targetSess != nil {
+		if harnessID != "" {
+			a.SelectedHarnessID = harnessID
+		}
+		resolvedProv := providerID
+		if harnessID == "agent-internal" && a.Settings != nil {
+			for _, prof := range a.Settings.GetProfiles() {
+				if providerID != "" && prof.ID == providerID {
+					resolvedProv = prof.ID
+					break
+				}
+				if providerName != "" && (prof.Name == providerName || prof.ID == providerName) {
+					resolvedProv = prof.ID
+					break
+				}
+			}
+			if resolvedProv == "" {
+				for _, prof := range a.Settings.GetProfiles() {
+					matched := false
+					for _, am := range prof.AvailableModels {
+						if am == modelID {
+							matched = true
+							break
+						}
+					}
+					if !matched {
+						for _, sm := range prof.SelectedModels {
+							if sm == modelID {
+								matched = true
+								break
+							}
+						}
+					}
+					if matched {
+						resolvedProv = prof.ID
+						break
+					}
+				}
+			}
+		}
+		if resolvedProv == "" && harnessID == "agent-internal" {
+			resolvedProv = providerName
+		}
+
+		if a.Agent != nil {
+			a.Agent.Lock()
+			oldSessModel := targetSess.Model
+			sessID := targetSess.ID
+			a.Agent.Unlock()
+
+			if harnessID != "" {
+				targetType := "acp"
+				targetName := harnessID
+				if harnessID == "agent-internal" {
+					targetType = "internal"
+					targetName = "ForgeADE"
+				} else if a.ACPMgr != nil {
+					for _, ag := range a.ACPMgr.Agents {
+						if ag.ID == harnessID && ag.Name != "" {
+							targetName = ag.Name
+							break
+						}
+					}
+				}
+				a.Agent.SwitchSessionAgent(sessID, harnessID, targetName, targetType, modelID)
+			}
+
+			a.Agent.Lock()
+			targetSess.Model = modelID
+			if harnessID != "" {
+				targetSess.AgentID = harnessID
+				if harnessID == "agent-internal" {
+					targetSess.AgentType = "internal"
+				} else {
+					targetSess.AgentType = "acp"
+				}
+			}
+			if harnessID == "agent-internal" && resolvedProv != "" {
+				targetSess.Provider = resolvedProv
+			} else if harnessID != "" && harnessID != "agent-internal" {
+				targetSess.Provider = ""
+			}
+			effStr := string(targetSess.ReasoningEffort)
+			sAgentID := targetSess.AgentID
+			sAgentType := targetSess.AgentType
+			sProv := targetSess.Provider
+			a.Agent.Unlock()
+
+			if oldSessModel != "" && oldSessModel != modelID {
+				a.Agent.RecordModelChange(sessID, oldSessModel, modelID)
+			} else {
+				a.Agent.SaveSessionToDiskAsync(targetSess)
+			}
+
+			if targetBot != nil && a.Bots != nil {
+				if targetBot.ReasoningEffort != "" {
+					effStr = targetBot.ReasoningEffort
+				}
+				a.Bots.UpdateConfig(
+					targetBot.ID, targetBot.Name, targetBot.Role, targetBot.SystemPrompt, targetBot.Limitations,
+					targetBot.WorkspacePath, sAgentID, sAgentType, sProv, modelID, effStr,
+				)
+				if a.BotPersonaEditID == targetBot.ID {
+					a.syncBotPersonaDraft(a.Bots.Get(targetBot.ID))
+				}
+			}
+		}
+		return
+	}
+
 	a.SelectedAgentModel = modelID
 	if harnessID != "" {
 		a.SelectedHarnessID = harnessID
@@ -903,6 +1087,18 @@ func (a *AppUI) applyModelSelection(harnessID, providerID, providerName, modelID
 
 	if a.Agent != nil {
 		sess := a.Agent.ActiveSession()
+		// Capture the session's previous model BEFORE SwitchSessionAgent overwrites it.
+		var oldSessModel string
+		a.Agent.Lock()
+		prevModel := a.Agent.ActiveModel
+		if sess != nil {
+			oldSessModel = sess.Model
+			if oldSessModel == "" {
+				oldSessModel = prevModel
+			}
+		}
+		a.Agent.Unlock()
+
 		if sess != nil && harnessID != "" {
 			targetType := "acp"
 			targetName := harnessID
@@ -920,7 +1116,6 @@ func (a *AppUI) applyModelSelection(harnessID, providerID, providerName, modelID
 			a.Agent.SwitchSessionAgent(sess.ID, harnessID, targetName, targetType, modelID)
 		}
 		a.Agent.Lock()
-		prevModel := a.Agent.ActiveModel
 		a.Agent.ActiveModel = modelID
 		if harnessID != "" {
 			a.Agent.ActiveAgentID = harnessID
@@ -937,12 +1132,8 @@ func (a *AppUI) applyModelSelection(harnessID, providerID, providerName, modelID
 				a.Agent.ActiveProvider = providerName
 			}
 		}
-		var sessID, oldSessModel string
+		var sessID string
 		if sess != nil {
-			oldSessModel = sess.Model
-			if oldSessModel == "" {
-				oldSessModel = prevModel
-			}
 			sess.Model = modelID
 			if harnessID != "" {
 				sess.AgentID = harnessID
@@ -967,26 +1158,7 @@ func (a *AppUI) applyModelSelection(harnessID, providerID, providerName, modelID
 			if oldSessModel != "" && oldSessModel != modelID {
 				a.Agent.RecordModelChange(sessID, oldSessModel, modelID)
 			} else {
-				a.Agent.SaveSessionToDisk(sess)
-			}
-			// Keep a Bot's config synced when the user switches harness/model
-			// in its Home Chat composer (unless the bot explicitly pinned another).
-			if sess.BotID != "" && sess.ParentSessionID == "" && a.Bots != nil {
-				if bot := a.Bots.Get(sess.BotID); bot != nil {
-					if bot.AgentID != "" || bot.Model != "" || bot.Provider != "" {
-						eff := string(sess.ReasoningEffort)
-						if bot.ReasoningEffort != "" {
-							eff = bot.ReasoningEffort
-						}
-						a.Bots.UpdateConfig(
-							bot.ID, bot.Name, bot.Role, bot.SystemPrompt, bot.Limitations,
-							bot.WorkspacePath, sess.AgentID, sess.AgentType, sess.Provider, modelID, eff,
-						)
-						if a.BotPersonaEditID == bot.ID {
-							a.syncBotPersonaDraft(a.Bots.Get(bot.ID))
-						}
-					}
-				}
+				a.Agent.SaveSessionToDiskAsync(sess)
 			}
 		}
 	}

@@ -1061,6 +1061,11 @@ func (a *AppUI) renderAgentChat(c *ui.Context) {
 		as.ListState.FollowEnd = true
 		as.ListState.ScrollToEnd()
 	}
+	if a.PendingAgentScrollToEnd {
+		a.PendingAgentScrollToEnd = false
+		as.ListState.FollowEnd = true
+		as.ListState.ScrollToEnd()
+	}
 	as.ListState.FollowAnimation = &ui.Smooth
 
 	// The checkpoint restore action is honest only on the message the active
@@ -3731,7 +3736,9 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 						k.SetText("")
 						return true
 					}
+					a.PendingAgentScrollToEnd = true
 					as.ListState.FollowEnd = true
+					as.ListState.ScrollToEnd()
 					a.submitComposerWithHooks(c, as)
 					k.SetText("")
 					return true
@@ -4074,6 +4081,7 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 				modelBtn.Background(tc.Text.Alpha(0.06))
 			}
 			if modelBtn.Clicked() {
+				a.ModelPaletteTargetBotID = ""
 				a.ShowModelPalette = true
 				a.ModelSearchQuery = ""
 				if a.Agent != nil && a.Agent.ActiveAgentID != "" {
@@ -4227,7 +4235,9 @@ func (a *AppUI) renderComposerCard(c *ui.Context, tc theme.ThemeColors, isHome b
 					if sendBtn.Clicked() {
 						trimmed := strings.TrimSpace(as.InputText)
 						if !a.tryHandleSlashCommand(trimmed) {
+							a.PendingAgentScrollToEnd = true
 							as.ListState.FollowEnd = true
+							as.ListState.ScrollToEnd()
 							a.submitComposerWithHooks(c, as)
 						}
 					}

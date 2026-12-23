@@ -420,3 +420,89 @@ func TestRailProjectShortcutsAddRemoveUnlimited(t *testing.T) {
 		t.Fatalf("expected pinned project %q first, got %+v", first, rebuilt)
 	}
 }
+
+func TestBotAndAgentModelIndependenceAndModelChangeRecord(t *testing.T) {
+	dir := t.TempDir()
+	eng := engine.NewEngine(dir)
+	app := NewAppUI(eng, dir)
+	defer app.Close()
+	t.Cleanup(app.Agent.WaitForSaves)
+
+	// Configure Agent Mode session on ACP Gemini.
+	agentSess := app.Agent.NewSession("Agent Work")
+	app.Agent.Lock()
+	agentSess.AgentID = "agent-agy"
+	agentSess.AgentType = "acp"
+	agentSess.Model = "gemini-4-hydrogen-high"
+	agentSess.Provider = ""
+	app.Agent.ActiveAgentID = "agent-agy"
+	app.Agent.ActiveAgentType = "acp"
+	app.Agent.ActiveModel = "gemini-4-hydrogen-high"
+	app.Agent.ActiveProvider = ""
+	app.Agent.ReasoningEffort = agent.EffortHigh
+	app.Agent.Unlock()
+	app.Agent.SelectSession(agentSess.ID)
+	app.AgentActiveSessionID = agentSess.ID
+	if app.Settings != nil {
+		app.Settings.Model = "gemini-4-hydrogen-high"
+		app.Settings.SelectedProviderID = ""
+	}
+
+	// Switch to Bot Mode and select an independent internal model on the bot.
+	app.setMode(ModeBots)
+	bot := app.Bots.Create(agent.BotProfile{
+		Name:          "Bewustein",
+		Role:          "Assistant",
+		WorkspacePath: dir,
+		AgentID:       "agent-agy",
+		AgentType:     "acp",
+		Model:         "gemini-4-hydrogen-medium",
+	})
+	app.ActiveStandaloneBotID = bot.ID
+	app.BotsNavSection = "bot"
+	app.ModelPaletteTargetBotID = bot.ID
+
+	home := app.Agent.EnsureBotHomeSession(app.Bots, bot)
+	if home == nil {
+		t.Fatal("expected bot home session")
+	}
+
+	app.applyModelSelection("agent-internal", "prov-ina", "INA", "inadigital-flash")
+
+	// Bot home session & profile must reflect the new internal model and record a model-change entry.
+	if home.AgentID != "agent-internal" || home.AgentType != "internal" || home.Model != "inadigital-flash" || home.Provider != "prov-ina" {
+		t.Fatalf("expected bot home updated to internal model, got agent=%q type=%q model=%q prov=%q",
+			home.AgentID, home.AgentType, home.Model, home.Provider)
+	}
+	foundModelChange := false
+	for _, m := range home.Messages {
+		if m != nil && m.Role == "model-change" && m.Text == "gemini-4-hydrogen-medium\ninadigital-flash" {
+			foundModelChange = true
+			break
+		}
+	}
+	if !foundModelChange {
+		t.Fatalf("expected model-change divider recorded in bot home messages, got %+v", home.Messages)
+	}
+
+	// Agent Mode session, global Active* fields, and Settings must remain untouched!
+	if agentSess.AgentID != "agent-agy" || agentSess.Model != "gemini-4-hydrogen-high" {
+		t.Fatalf("bot model change mutated Agent session: agent=%q model=%q", agentSess.AgentID, agentSess.Model)
+	}
+	if app.Agent.ActiveAgentID != "agent-agy" || app.Agent.ActiveModel != "gemini-4-hydrogen-high" || app.Agent.ActiveProvider != "" {
+		t.Fatalf("bot model change leaked into Agent Active* fields: agent=%q model=%q prov=%q",
+			app.Agent.ActiveAgentID, app.Agent.ActiveModel, app.Agent.ActiveProvider)
+	}
+	if app.Settings != nil && (app.Settings.Model != "gemini-4-hydrogen-high" || app.Settings.SelectedProviderID != "") {
+		t.Fatalf("bot model change leaked into Settings: model=%q prov=%q", app.Settings.Model, app.Settings.SelectedProviderID)
+	}
+
+	// Returning to Agent Mode preserves Agent's ACP model.
+	app.setMode(ModeAgent)
+	if app.Agent.ActiveAgentID != "agent-agy" || app.Agent.ActiveModel != "gemini-4-hydrogen-high" {
+		t.Fatalf("returning to Agent Mode lost model: agent=%q model=%q", app.Agent.ActiveAgentID, app.Agent.ActiveModel)
+	}
+	if app.ModelPaletteTargetBotID != "" {
+		t.Fatalf("expected ModelPaletteTargetBotID cleared on mode switch, got %q", app.ModelPaletteTargetBotID)
+	}
+}

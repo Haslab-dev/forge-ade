@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"sort"
 	"strings"
@@ -435,8 +436,13 @@ func (a *AppUI) renderBotsGroupView(c *ui.Context, tc theme.ThemeColors, g *agen
 	})
 
 	// Summary-only message stream with Muse-style floating top avatar toggle
+	grpScrollKey := "grp:" + g.ID
+	grpSS := a.botGroupScrollState(g.ID)
+	if a.shouldAutoScrollBot(grpScrollKey, grpSS, len(g.Messages)) {
+		grpSS.Y = math.MaxFloat32
+	}
 	ui.Box(c).Grow(1).FillWidth().Clip().Children(func() {
-		ui.Scroll(c.Key("bots-grp-scroll-" + g.ID)).Fill().Children(func() {
+		ui.Scroll(c.Key("bots-grp-scroll-" + g.ID)).Fill().TrackScroll(grpSS).Children(func() {
 			topPad := float32(20)
 			if !a.BotsInspectorOpen {
 				topPad = 68
@@ -552,9 +558,10 @@ func (a *AppUI) renderBotsGroupView(c *ui.Context, tc theme.ThemeColors, g *agen
 	})
 
 	// Composer
-	a.renderBotsComposer(c, tc, fmt.Sprintf("Message %s · @ to ask someone", g.Name),
+	a.renderBotsComposer(c, tc, lead, nil, fmt.Sprintf("Message %s · @ to ask someone", g.Name),
 		fmt.Sprintf("%s picks who answers unless you @mention someone", leadName),
 		func(text string) {
+			a.requestBotScrollToEnd(grpScrollKey)
 			mentions := agent.ParseBotMentions(text, bots)
 			msg := agent.BotGroupMessage{
 				SenderKind: "user",
@@ -606,12 +613,7 @@ func (a *AppUI) renderBotsGroupView(c *ui.Context, tc theme.ThemeColors, g *agen
 func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent.BotProfile) {
 	var home *agent.AgentSession
 	if a.Agent != nil {
-		if bot.HomeSessionID != "" {
-			home = a.Agent.EnsureSessionHydrated(bot.HomeSessionID)
-		}
-		if home == nil {
-			home = a.Agent.OpenBotHomeSession(a.Bots, bot)
-		}
+		home = a.Agent.EnsureBotHomeSession(a.Bots, bot)
 	}
 
 	ui.Row(c).Height(WorkspaceTopBarHeight).Padding(0, 16).Gap(8).AlignItems(ui.Center).
@@ -653,9 +655,6 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 
 	var orchData *orchBSPData
 	if a.BotsDetailMode == "detailed" {
-		if home != nil && a.Agent != nil && a.Agent.ActiveSessionID != home.ID {
-			a.Agent.SelectSession(home.ID)
-		}
 		orchData = a.prepareBotOrchestratorBSP(c)
 	}
 
@@ -669,8 +668,17 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 						FontSize(11).TextColor(tc.TextMuted).SingleLine()
 				})
 			}
+			dmScrollKey := "dm:" + bot.ID
+			dmSS := a.botDMScrollState(bot.ID)
+			dmMsgCount := 0
+			if home != nil {
+				dmMsgCount = len(home.Messages)
+			}
+			if a.shouldAutoScrollBot(dmScrollKey, dmSS, dmMsgCount) {
+				dmSS.Y = math.MaxFloat32
+			}
 			ui.Box(c).Grow(1).FillWidth().Clip().Children(func() {
-				ui.Scroll(c.Key("bots-dm-scroll-" + bot.ID)).Fill().Children(func() {
+				ui.Scroll(c.Key("bots-dm-scroll-" + bot.ID)).Fill().TrackScroll(dmSS).Children(func() {
 					topPad := float32(20)
 					if !a.BotsInspectorOpen {
 						topPad = 68
@@ -714,7 +722,7 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 									continue
 								}
 								txt := strings.TrimSpace(m.Text)
-								if a.BotsDetailMode != "detailed" {
+								if a.BotsDetailMode != "detailed" && m.Role != "model-change" {
 									if isBotSystemNoiseMessage(m.Role, txt) {
 										continue
 									}
@@ -819,6 +827,10 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 							})
 
 							for ei, ent := range entries {
+								if ent.role == "model-change" {
+									a.renderBotModelChangeDivider(c, tc, ei, ent.text)
+									continue
+								}
 								if ent.role == "user" {
 									ui.Row(c.Key(fmt.Sprintf("bdm-u-%d", ei))).FillWidth().Justify(ui.End).Children(func() {
 										ui.Column(c).MaxWidth(520).Padding(10, 14).Radius(12).
@@ -940,8 +952,9 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 				a.renderBotsFloatingAvatar(c, tc, "dm-"+bot.ID, bot, bot.Name)
 			})
 
-			a.renderBotsComposer(c, tc, fmt.Sprintf("Message %s…", bot.Name), "",
+			a.renderBotsComposer(c, tc, bot, home, fmt.Sprintf("Message %s…", bot.Name), "",
 				func(text string) {
+					a.requestBotScrollToEnd(dmScrollKey)
 					if a.Agent != nil {
 						// Meta Muse model: send directly into the bot's persistent Home Chat
 						// session so conversation history/memory is chained across turns.
@@ -973,12 +986,110 @@ func (a *AppUI) renderBotsMarkdown(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(12.5).TextColor(tc.Text)
 }
 
-func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placeholder, hint string, onSend func(string)) {
-	// Resolve live agent/ACP configuration pills (Permission, Model, Reasoning Effort).
+func (a *AppUI) botDMScrollState(botID string) *ui.ScrollState {
+	if a.BotDMScrollStates == nil {
+		a.BotDMScrollStates = map[string]*ui.ScrollState{}
+	}
+	ss, ok := a.BotDMScrollStates[botID]
+	if !ok {
+		ss = &ui.ScrollState{Y: math.MaxFloat32}
+		a.BotDMScrollStates[botID] = ss
+	}
+	return ss
+}
+
+func (a *AppUI) botGroupScrollState(grpID string) *ui.ScrollState {
+	if a.BotGroupScrollStates == nil {
+		a.BotGroupScrollStates = map[string]*ui.ScrollState{}
+	}
+	ss, ok := a.BotGroupScrollStates[grpID]
+	if !ok {
+		ss = &ui.ScrollState{Y: math.MaxFloat32}
+		a.BotGroupScrollStates[grpID] = ss
+	}
+	return ss
+}
+
+func (a *AppUI) requestBotScrollToEnd(key string) {
+	if a.BotPendingScrollEnd == nil {
+		a.BotPendingScrollEnd = map[string]bool{}
+	}
+	a.BotPendingScrollEnd[key] = true
+	if a.Window != nil {
+		a.Window.Invalidate()
+	}
+}
+
+func (a *AppUI) shouldAutoScrollBot(key string, ss *ui.ScrollState, msgCount int) bool {
+	if a.BotLastMessageCounts == nil {
+		a.BotLastMessageCounts = map[string]int{}
+	}
+	prevCount, seen := a.BotLastMessageCounts[key]
+	a.BotLastMessageCounts[key] = msgCount
+	if a.BotPendingScrollEnd != nil && a.BotPendingScrollEnd[key] {
+		delete(a.BotPendingScrollEnd, key)
+		return true
+	}
+	if !seen {
+		return true
+	}
+	if msgCount > prevCount && ss != nil && ss.Y >= ss.MaxY-120 {
+		return true
+	}
+	return false
+}
+
+func (a *AppUI) renderBotModelChangeDivider(c *ui.Context, tc theme.ThemeColors, idx int, text string) {
+	parts := strings.SplitN(text, "\n", 2)
+	fromModel := strings.TrimSpace(parts[0])
+	toModel := ""
+	if len(parts) > 1 {
+		toModel = strings.TrimSpace(parts[1])
+	}
+	ui.Row(c.Key(fmt.Sprintf("bdm-mchg-%d", idx))).FillWidth().Padding(4, 8).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+		ui.Row(c).Height(24).Radius(999).Padding(0, 10).Gap(5).AlignItems(ui.Center).
+			Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+			ui.Icon(c, icons.TablerSparkles).Width(11).Height(11).TextColor(tc.Accent)
+			ui.Text(c, "Model changed").FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
+			if fromModel != "" {
+				ui.Text(c, shortModelName(fromModel)).FontSize(10.5).FontWeight(600).TextColor(tc.Text).SingleLine()
+				ui.Icon(c, icons.TablerArrowRight).Width(10).Height(10).TextColor(tc.IconMuted)
+			}
+			if toModel != "" {
+				ui.Text(c, shortModelName(toModel)).FontSize(10.5).FontWeight(600).TextColor(tc.Accent).SingleLine()
+			}
+		})
+		ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+	})
+}
+
+func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, bot *agent.BotProfile, home *agent.AgentSession, placeholder, hint string, onSend func(string)) {
+	// Resolve live bot-scoped configuration pills (independent from Agent Mode).
 	permLabel := "Auto"
 	permColor := tc.TextMuted
 	modelLabel := "Model"
 	effortLabel := "Med"
+	curEffort := agent.EffortMedium
+	curAgentID := ""
+	if home != nil {
+		curAgentID = strings.TrimSpace(home.AgentID)
+		if strings.TrimSpace(home.Model) != "" {
+			modelLabel = shortModelName(home.Model)
+		}
+		if home.ReasoningEffort != "" {
+			curEffort = home.ReasoningEffort
+		}
+	}
+	if curAgentID == "" && bot != nil {
+		curAgentID = strings.TrimSpace(bot.AgentID)
+	}
+	if modelLabel == "Model" && bot != nil && strings.TrimSpace(bot.Model) != "" {
+		modelLabel = shortModelName(bot.Model)
+	}
+	if home == nil && bot != nil && strings.TrimSpace(bot.ReasoningEffort) != "" {
+		curEffort = agent.ReasoningEffort(bot.ReasoningEffort)
+	}
 	if a.Agent != nil {
 		switch a.Agent.ExecutionMode {
 		case agent.ModeAsk:
@@ -990,17 +1101,20 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placehol
 		case agent.ModeBypass:
 			permLabel, permColor = "Full access", tc.Warning
 		}
-		if strings.TrimSpace(a.Agent.ActiveModel) != "" {
+		if curAgentID == "" && strings.TrimSpace(a.Agent.ActiveAgentID) != "" {
+			curAgentID = a.Agent.ActiveAgentID
+		}
+		if modelLabel == "Model" && strings.TrimSpace(a.Agent.ActiveModel) != "" {
 			modelLabel = shortModelName(a.Agent.ActiveModel)
 		}
-		switch a.Agent.ReasoningEffort {
-		case agent.EffortLow:
-			effortLabel = "Low"
-		case agent.EffortHigh:
-			effortLabel = "High"
-		default:
-			effortLabel = "Med"
-		}
+	}
+	switch curEffort {
+	case agent.EffortLow:
+		effortLabel = "Low"
+	case agent.EffortHigh:
+		effortLabel = "High"
+	default:
+		effortLabel = "Med"
 	}
 
 	// Adaptive icon-only composer pills based strictly on actual chat column width (not Detailed toggle).
@@ -1086,10 +1200,15 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placehol
 						}
 					})
 					if modelBtn.Clicked() {
+						if bot != nil {
+							a.ModelPaletteTargetBotID = bot.ID
+						} else {
+							a.ModelPaletteTargetBotID = ""
+						}
 						a.ShowModelPalette = true
 						a.ModelSearchQuery = ""
-						if a.Agent != nil && a.Agent.ActiveAgentID != "" {
-							a.SelectedHarnessID = a.Agent.ActiveAgentID
+						if curAgentID != "" {
+							a.SelectedHarnessID = curAgentID
 						}
 					}
 
@@ -1111,9 +1230,6 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placehol
 						}
 					})
 					effBtn.Menu(func(m *ui.Menu) {
-						if a.Agent == nil {
-							return
-						}
 						for _, lvl := range []struct {
 							id    agent.ReasoningEffort
 							label string
@@ -1123,8 +1239,22 @@ func (a *AppUI) renderBotsComposer(c *ui.Context, tc theme.ThemeColors, placehol
 							{agent.EffortHigh, "High"},
 						} {
 							l := lvl
-							if m.Item(menuChecked(a.Agent.ReasoningEffort == l.id, l.label)).Chosen() {
-								a.Agent.SetReasoningEffort(l.id)
+							if m.Item(menuChecked(curEffort == l.id, l.label)).Chosen() {
+								if home != nil && a.Agent != nil {
+									a.Agent.Lock()
+									home.ReasoningEffort = l.id
+									a.Agent.Unlock()
+									a.Agent.SaveSessionToDiskAsync(home)
+								}
+								if bot != nil && a.Bots != nil {
+									a.Bots.UpdateConfig(
+										bot.ID, bot.Name, bot.Role, bot.SystemPrompt, bot.Limitations,
+										bot.WorkspacePath, bot.AgentID, bot.AgentType, bot.Provider, bot.Model, string(l.id),
+									)
+									if a.BotPersonaEditID == bot.ID {
+										a.syncBotPersonaDraft(a.Bots.Get(bot.ID))
+									}
+								}
 							}
 						}
 					})
@@ -1300,11 +1430,6 @@ func (a *AppUI) renderBotsRightInspector(c *ui.Context, tc theme.ThemeColors, bo
 		// status, 3-icon segmented tabs: Tasks / Approvals / Persona).
 		if a.BotsNavSection == "bot" {
 			if bot := a.Bots.Get(a.ActiveStandaloneBotID); bot != nil {
-				if a.Agent != nil && bot.HomeSessionID != "" {
-					if home := a.findAgentSessionByID(bot.HomeSessionID); home != nil && a.Agent.ActiveSessionID != home.ID {
-						a.Agent.SelectSession(home.ID)
-					}
-				}
 				a.renderStandaloneBotInspector(c, tc, bot)
 				return
 			}

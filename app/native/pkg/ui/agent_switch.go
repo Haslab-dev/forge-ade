@@ -319,6 +319,9 @@ func (a *AppUI) submitComposerWithHooks(c *ui.Context, as *agent.AgentState) {
 				a.Engine.WorkspaceRoot = wsPath
 			}
 			as.SubmitMessage()
+			a.PendingAgentScrollToEnd = true
+			as.ListState.FollowEnd = true
+			as.ListState.ScrollToEnd()
 			if sess := as.ActiveSession(); sess != nil {
 				sess.WorkspacePath = wsPath
 				if branch != "" {
@@ -330,5 +333,8 @@ func (a *AppUI) submitComposerWithHooks(c *ui.Context, as *agent.AgentState) {
 		}
 	}
 	as.SubmitMessage()
+	a.PendingAgentScrollToEnd = true
+	as.ListState.FollowEnd = true
+	as.ListState.ScrollToEnd()
 	a.launchCompareTurnIfEnabled(rawPrompt, primaryModel)
 }

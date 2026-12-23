@@ -323,9 +323,18 @@ func setAssistantTextLocked(msg *ChatMessage, text string) {
 // result. Returns the number of removed messages.
 func (as *AgentState) CompactActiveSession() (int, error) {
 	as.mu.Lock()
+	activeID := as.ActiveSessionID
+	as.mu.Unlock()
+	return as.CompactSessionByID(activeID)
+}
+
+// CompactSessionByID compacts the given session ID without switching the active
+// session (used by Bot Mode so compacting a bot never hijacks Agent Mode).
+func (as *AgentState) CompactSessionByID(sessionID string) (int, error) {
+	as.mu.Lock()
 	var sess *AgentSession
 	for _, s := range as.Sessions {
-		if s != nil && s.ID == as.ActiveSessionID {
+		if s != nil && s.ID == sessionID {
 			sess = s
 			break
 		}
@@ -371,7 +380,7 @@ func (as *AgentState) CompactActiveSession() (int, error) {
 		}
 	}
 
-	goSave("SaveSessionToDisk", func() { as.SaveSessionToDisk(sess) })
+	as.SaveSessionToDiskAsync(sess)
 	if as.Invalidate != nil {
 		as.Invalidate()
 	}
@@ -683,6 +692,8 @@ type AgentSession struct {
 // AgentState tracks sessions, conversation history, streaming responses, and prompt composer.
 type AgentState struct {
 	mu                 sync.Mutex
+	diskWriteMu        sync.Mutex     // serializes snapshot+disk writes outside mu so async saves stay ordered
+	saveWG             sync.WaitGroup // tracks in-flight SaveSessionToDiskAsync calls for clean shutdown/tests
 	deletedIDs         map[string]bool
 	engine             *engine.Engine
 	Bots               *BotStore
@@ -1119,7 +1130,7 @@ func (as *AgentState) StreamingSnapshot() bool {
 			if s.Status != "running" && s.Status != "streaming" {
 				return false
 			}
-			if n := len(s.Messages); n > 0 && s.Messages[n-1] != nil && s.Messages[n-1].Role == "assistant" && s.Messages[n-1].Done {
+			if n := len(s.Messages); n > 0 && s.Messages[n-1] != nil && s.Messages[n-1].Role == "assistant" && s.Messages[n-1].Done && s.Messages[n-1].SubagentSessionID == "" {
 				return false
 			}
 			return true
@@ -3337,11 +3348,37 @@ func (as *AgentState) LoadSessionsFromDisk(workspacePath string) {
 	}
 }
 
+// SaveSessionToDiskAsync persists sess in the background so UI actions such
+// as sending messages or switching models never stall on JSON encoding or disk I/O.
+// Writes are serialized by diskWriteMu so older snapshots cannot overwrite newer ones.
+func (as *AgentState) SaveSessionToDiskAsync(sess *AgentSession) {
+	if as == nil || sess == nil {
+		return
+	}
+	as.saveWG.Add(1)
+	goSave("SaveSessionToDisk", func() {
+		defer as.saveWG.Done()
+		as.SaveSessionToDisk(sess)
+	})
+}
+
+// WaitForSaves waits for all in-flight SaveSessionToDiskAsync calls to finish.
+func (as *AgentState) WaitForSaves() {
+	if as == nil {
+		return
+	}
+	as.saveWG.Wait()
+}
+
 // SaveSessionToDisk writes the given session to ~/.forge/sessions/[project-name]/session-<id>.json.
 func (as *AgentState) SaveSessionToDisk(sess *AgentSession) {
 	if sess == nil {
 		return
 	}
+	// Hold diskWriteMu across snapshot+write (outside as.mu) so concurrent
+	// async saves never reorder and overwrite a newer transcript with an older one.
+	as.diskWriteMu.Lock()
+	defer as.diskWriteMu.Unlock()
 
 	// Snapshot everything the disk format needs under the state lock: turn
 	// goroutines mutate messages and tool structs in place, and the previous
@@ -4962,7 +4999,7 @@ func (as *AgentState) SubmitMessage() {
 	as.mu.Unlock()
 
 	if activeSess != nil {
-		as.SaveSessionToDisk(activeSess)
+		as.SaveSessionToDiskAsync(activeSess)
 	}
 	as.AppendPromptHistory(text)
 	as.WakeMailbox().ResetStreak(targetSessID)
@@ -5238,22 +5275,6 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 		return
 	}
 	sessWs := targetSess.WorkspacePath
-	as.mu.Unlock()
-
-	turnStartFiles := as.gitStatusPathsForWorkspace(sessWs)
-
-	as.mu.Lock()
-	targetSess = nil
-	for _, s := range as.Sessions {
-		if s.ID == targetSessID {
-			targetSess = s
-			break
-		}
-	}
-	if targetSess == nil {
-		as.mu.Unlock()
-		return
-	}
 
 	startTime := time.Now()
 
@@ -5304,7 +5325,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 		targetSess.Messages = append(targetSess.Messages, assistantMsg)
 	}
 	targetSess.Status = "running"
-	targetSess.turnStartFiles = turnStartFiles
+	targetSess.turnStartFiles = nil
 	if targetSess.ID == as.ActiveSessionID {
 		as.Messages = targetSess.Messages
 		as.IsStreaming = true
@@ -5350,6 +5371,13 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 			pendingCompact := targetSess.PendingCompactionContext
 			targetSess.PendingCompactionContext = ""
 			as.mu.Unlock()
+
+			// Snapshot dirty files off the UI thread before the agent begins editing.
+			if startFiles := as.gitStatusPathsForWorkspace(runWs); len(startFiles) > 0 {
+				as.mu.Lock()
+				targetSess.turnStartFiles = startFiles
+				as.mu.Unlock()
+			}
 
 			if as.SnapshotsEnabled() && as.engine != nil && as.engine.GitEngine != nil && runWs != "" {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -5481,6 +5509,11 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 					log.Printf("[agent] internal turn goroutine panicked (session %s): %v\n%s", targetSessID, r, debugStack())
 				}
 			}()
+			if startFiles := as.gitStatusPathsForWorkspace(sessWs); len(startFiles) > 0 {
+				as.mu.Lock()
+				targetSess.turnStartFiles = startFiles
+				as.mu.Unlock()
+			}
 			execPrompt := prompt
 			if as.PromptContextDecorator != nil {
 				execPrompt = as.PromptContextDecorator(targetSessID, execPrompt)
@@ -5514,6 +5547,7 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 	// 3. Fallback: raw LLMClient stream (no agent engine wired).
 	go func() {
 		turnCancelled := false
+		var turnStartFiles map[string]bool
 		// Declared first so it runs LAST: the finalization defer completes
 		// the message, then a panic is logged instead of killing the app
 		// (P1-6).
@@ -5624,6 +5658,9 @@ func (as *AgentState) triggerAgentTurnForSession(targetSessID, prompt string, at
 				as.triggerAgentTurnForSession(targetSessID, nextSteer)
 			}
 		}()
+
+		// Snapshot dirty files off the UI thread before the LLM stream begins.
+		turnStartFiles = as.gitStatusPathsForWorkspace(sessWs)
 
 		// 2. Execute via internal LLMClient
 		if as.engine != nil && as.engine.LLMClient != nil {
