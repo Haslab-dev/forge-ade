@@ -1,0 +1,198 @@
+namespace forge_ade_blood.core.git
+
+/// Single changed file entry from `git status --porcelain=v1`.
+@derive(Eq, Show)
+pub struct GitFileEntry {
+    path: str
+    index_status: str
+    worktree_status: str
+    staged: bool
+}
+
+/// Summary of repository status.
+@derive(Show)
+pub struct GitStatus {
+    branch: str = ""
+    dirty: bool = false
+    files: Vec<GitFileEntry> = []
+}
+
+/// Recent commit entry.
+@derive(Eq, Show)
+pub struct GitCommit {
+    hash: str
+    short_hash: str
+    author: str
+    date: str
+    subject: str
+}
+
+/// Git operations engine delegating to system `git` via `std.sys.Process`.
+@derive(Copy)
+pub struct GitEngine {}
+
+pub fn GitEngine.new() -> GitEngine {
+    GitEngine {}
+}
+
+priv fn run_git(repo_path: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    for a in args {
+        cmd.args.push(a.clone())
+    }
+    if !repo_path.is_empty() {
+        cmd.cwd = repo_path.clone()
+    }
+    let out = std.sys.Process.run_status(cmd)?
+    match out.status {
+        .Code { code } => {
+            if code == 0 {
+                out.stdout
+            } else {
+                let _msg = if !out.stderr.trim().is_empty() {
+                    out.stderr.trim()
+                } else {
+                    out.stdout.trim()
+                }
+                fail std.sys.IoError { path: "git", kind: .Other { code: code.to_i32() } }
+            }
+        }
+        _ => fail std.sys.IoError { path: "git", kind: .Other { code: 1 } },
+    }
+}
+
+/// Parse `git status --porcelain=v1 -b` output into a structured `GitStatus`.
+pub fn parse_status_porcelain(output: str) -> GitStatus {
+    let branch = ""
+    let files: Vec<GitFileEntry> = []
+    for line in output.lines() {
+        if line.is_empty() {
+            continue
+        }
+        if line.starts_with("## ") {
+            let head = line[3..line.len()].trim()
+            let dot_idx = head.find("...") catch { _ => head.len() }
+            branch = head[0..dot_idx].trim()
+            continue
+        }
+        if line.len() < 4 {
+            continue
+        }
+        let x = line[0..1].clone()
+        let y = line[1..2].clone()
+        let path = line[3..line.len()].trim()
+        let staged = x != " " && x != "?"
+        files.push(GitFileEntry {
+            path,
+            index_status: x,
+            worktree_status: y,
+            staged,
+        })
+    }
+    let dirty = !files.is_empty()
+    GitStatus { branch, dirty, files }
+}
+
+/// Parse `git log --format=%H%x1f%h%x1f%an%x1f%ad%x1f%s --date=short` lines.
+pub fn parse_commit_log(output: str) -> Vec<GitCommit> {
+    let commits: Vec<GitCommit> = []
+    for line in output.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        let parts = trimmed.split("\x1f")
+        if parts.len() >= 5 {
+            commits.push(GitCommit {
+                hash: parts[0].trim(),
+                short_hash: parts[1].trim(),
+                author: parts[2].trim(),
+                date: parts[3].trim(),
+                subject: parts[4].replace("\r", " ").replace("\n", " ").trim(),
+            })
+        }
+    }
+    commits
+}
+
+pub fn GitEngine.status(_g: GitEngine, repo_path: str) -> GitStatus needs { std.sys.Process } {
+    let raw = run_git(repo_path, ["status", "--porcelain=v1", "-b"]) catch {
+        _ => return GitStatus {},
+    }
+    parse_status_porcelain(raw)
+}
+
+pub fn GitEngine.staged_diff(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    run_git(repo_path, ["diff", "--cached"]) catch { _ => "" }
+}
+
+pub fn GitEngine.staged_diff_stat(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    run_git(repo_path, ["diff", "--cached", "--stat"]) catch { _ => "" }
+}
+
+pub fn GitEngine.working_tree_diff(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    run_git(repo_path, ["diff", "HEAD"]) catch {
+        _ => run_git(repo_path, ["diff"]) catch { _ => "" },
+    }
+}
+
+pub fn GitEngine.working_tree_diff_stat(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    run_git(repo_path, ["diff", "HEAD", "--stat"]) catch {
+        _ => run_git(repo_path, ["diff", "--stat"]) catch { _ => "" },
+    }
+}
+
+pub fn GitEngine.diff_file(_g: GitEngine, repo_path: str, file_path: str, staged: bool = false) -> str needs { std.sys.Process } {
+    if staged {
+        run_git(repo_path, ["diff", "--cached", "--", file_path.clone()]) catch { _ => "" }
+    } else {
+        run_git(repo_path, ["diff", "--", file_path.clone()]) catch { _ => "" }
+    }
+}
+
+pub fn GitEngine.stage_file(_g: GitEngine, repo_path: str, file_path: str) -> bool needs { std.sys.Process } {
+    let res = try { let _ = run_git(repo_path, ["add", "--", file_path.clone()])?; true } catch { _ => false }
+    res
+}
+
+pub fn GitEngine.unstage_file(_g: GitEngine, repo_path: str, file_path: str) -> bool needs { std.sys.Process } {
+    let res = try { let _ = run_git(repo_path, ["reset", "HEAD", "--", file_path.clone()])?; true } catch { _ => false }
+    res
+}
+
+pub fn GitEngine.stage_all(_g: GitEngine, repo_path: str) -> bool needs { std.sys.Process } {
+    let res = try { let _ = run_git(repo_path, ["add", "-A"])?; true } catch { _ => false }
+    res
+}
+
+pub fn GitEngine.commit(_g: GitEngine, repo_path: str, message: str) -> str needs { std.sys.Process } {
+    let msg = message.trim()
+    if msg.is_empty() {
+        return "commit message is empty"
+    }
+    let out = run_git(repo_path, ["commit", "-m", msg]) catch {
+        e => return "commit failed: $e",
+    }
+    out.trim()
+}
+
+pub fn GitEngine.recent_commits(_g: GitEngine, repo_path: str, limit: u64 = 20) -> Vec<GitCommit> needs { std.sys.Process } {
+    let raw = run_git(repo_path, ["log", "-n", "$limit", "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s", "--date=short"]) catch {
+        _ => return [],
+    }
+    parse_commit_log(raw)
+}
+
+pub fn GitEngine.branches(_g: GitEngine, repo_path: str) -> Vec<str> needs { std.sys.Process } {
+    let raw = run_git(repo_path, ["branch", "--format=%(refname:short)"]) catch {
+        _ => return [],
+    }
+    let out: Vec<str> = []
+    for line in raw.lines() {
+        let b = line.trim()
+        if !b.is_empty() {
+            out.push(b)
+        }
+    }
+    out
+}

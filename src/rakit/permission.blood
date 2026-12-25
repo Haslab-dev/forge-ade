@@ -1,0 +1,473 @@
+namespace forge_ade_blood.rakit.permission
+
+/// Collaboration mode for an agent session.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Mode {
+    Plan
+    Build
+    Edit
+    Yolo
+    Auto
+}
+
+pub fn Mode.as_str(m: Mode) -> str {
+    match m {
+        .Plan => "plan",
+        .Build => "build",
+        .Edit => "edit",
+        .Yolo => "yolo",
+        .Auto => "auto",
+    }
+}
+
+pub fn Mode.label(m: Mode) -> str {
+    match m {
+        .Plan => "Plan",
+        .Build => "Build",
+        .Edit => "Edit",
+        .Yolo => "Full Access",
+        .Auto => "Auto",
+    }
+}
+
+pub fn Mode.from_str(s: str) -> Mode {
+    let lower = s.trim()
+    if eq_ignore_case(lower, "plan") {
+        .Plan
+    } else if eq_ignore_case(lower, "edit") {
+        .Edit
+    } else if eq_ignore_case(lower, "yolo") || eq_ignore_case(lower, "full") || eq_ignore_case(lower, "full_access") {
+        .Yolo
+    } else if eq_ignore_case(lower, "auto") {
+        .Auto
+    } else {
+        .Build
+    }
+}
+
+/// Outcome of evaluating a permission check.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Action {
+    Allow
+    Deny
+    Ask
+}
+
+pub fn Action.as_str(a: Action) -> str {
+    match a {
+        .Allow => "allow",
+        .Deny => "deny",
+        .Ask => "ask",
+    }
+}
+
+/// Rule matching a tool and optionally a content subject (command, path, URL).
+@derive(Eq, Hash, Show, std.Json)
+pub struct Rule {
+    tool: str
+    pattern: str = ""
+}
+
+/// Parse `"Bash(git push:*)"` or `"Edit"` into a `Rule`.
+pub fn Rule.parse(raw: str) -> Rule {
+    let s = raw.trim()
+    let open = s.find("(") catch { _ => return Rule { tool: s, pattern: "" } }
+    if open == 0 || !s.ends_with(")") {
+        return Rule { tool: s, pattern: "" }
+    }
+    let tool = s[0..open].trim()
+    let pat = s[(open + 1)..(s.len() - 1)].clone()
+    Rule { tool, pattern: pat }
+}
+
+pub fn Rule.format(r: Rule) -> str {
+    if r.pattern.is_empty() {
+        r.tool.clone()
+    } else {
+        "${r.tool}(${r.pattern})"
+    }
+}
+
+/// Allow / deny / ask rule lists.
+@derive(std.Json)
+pub struct Ruleset {
+    allow: Vec<Rule> = []
+    deny: Vec<Rule> = []
+    ask: Vec<Rule> = []
+}
+
+/// Persisted permission settings file shape.
+@derive(std.Json)
+pub struct Settings {
+    mode: str = "build"
+    permissions: Ruleset = Ruleset {}
+    disallowed_tools: Vec<str> = []
+}
+
+/// Tool metadata consumed by the permission pipeline.
+pub struct ToolMeta {
+    name: str
+    read_only: bool = false
+    destructive: bool = false
+    needs_approval: bool = false
+    requires_user_interaction: bool = false
+    side_effect_scope: str = ""
+    is_mcp: bool = false
+}
+
+/// Per-session permission evaluation context.
+pub struct PermContext {
+    mode: Mode = .Build
+    plan_enabled: bool = false
+    rules: Ruleset = Ruleset {}
+    session_allow: Vec<Rule> = []
+    disallowed: Vec<str> = []
+}
+
+/// Result of `check(...)`.
+@derive(Eq, Show)
+pub struct Decision {
+    action: Action
+    message: str = ""
+    always_ask: bool = false
+}
+
+/// ASCII case-insensitive equality helper.
+pub fn eq_ignore_case(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        let ca = ascii_lower(a.byte(i))
+        let cb = ascii_lower(b.byte(i))
+        if ca != cb {
+            return false
+        }
+    }
+    true
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' {
+        b + 32
+    } else {
+        b
+    }
+}
+
+/// ASCII lowercase copy of a string.
+pub fn to_lower_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        out.push_byte(ascii_lower(s.byte(i)))
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+priv fn contains_ci(list: [str], target: str) -> bool {
+    for item in list {
+        if eq_ignore_case(item, target) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn tool_matches(rule_tool: str, tool: str) -> bool {
+    if eq_ignore_case(rule_tool, tool) {
+        return true
+    }
+    // An Edit rule also covers Write, matching RakitKode behaviour.
+    eq_ignore_case(rule_tool, "Edit") && eq_ignore_case(tool, "Write")
+}
+
+priv fn subject_of(input: Map<str, str>) -> str {
+    let keys: [str; 7] = ["command", "url", "file_path", "path", "pattern", "patch_text", "cmd"]
+    for k in keys {
+        if input.get_view(k) is .Some(v) {
+            if !v.is_empty() {
+                return v.to_owned()
+            }
+        }
+    }
+    ""
+}
+
+/// Wildcard glob matcher supporting `*` anywhere (no backtracking explosion).
+priv fn wildcard_match(pat: str, text: str) -> bool {
+    let pn = pat.len()
+    let tn = text.len()
+    loop (pi: u64 = 0, ti: u64 = 0, star_pi: Option<u64> = .None, star_ti: u64 = 0) {
+        if ti == tn {
+            // Remaining pattern chars must all be '*'.
+            let ok = loop (k: u64 = pi) {
+                if k == pn { break true }
+                if pat.byte(k) != '*' { break false }
+                continue(k + 1)
+            }
+            break ok
+        }
+        if pi < pn && pat.byte(pi) == text.byte(ti) {
+            continue(pi + 1, ti + 1, star_pi, star_ti)
+        }
+        if pi < pn && pat.byte(pi) == '*' {
+            continue(pi + 1, ti, .Some(pi), ti)
+        }
+        if star_pi is .Some(sp) {
+            let next_ti = star_ti + 1
+            continue(sp + 1, next_ti, .Some(sp), next_ti)
+        }
+        break false
+    }
+}
+
+/// Match a rule pattern against a command/path subject.
+/// Supports `:*` prefix rules, `**` path prefixes, `*` wildcards, and exact match.
+pub fn content_matches(rule: str, subject: str) -> bool {
+    if rule.ends_with(":*") {
+        let prefix = rule[0..(rule.len() - 2)].clone()
+        return subject == prefix
+            || subject.starts_with("${prefix} ")
+            || subject.starts_with("${prefix}\t")
+    }
+    if rule.ends_with("**") {
+        let raw_prefix = rule[0..(rule.len() - 2)].clone()
+        let prefix = if raw_prefix.ends_with("/") {
+            raw_prefix[0..(raw_prefix.len() - 1)].clone()
+        } else {
+            raw_prefix
+        }
+        return subject == prefix
+            || subject.starts_with("${prefix}/")
+            || subject.starts_with(prefix)
+    }
+    if rule.contains("*") {
+        return wildcard_match(rule, subject)
+    }
+    rule == subject
+}
+
+/// Return the first rule matching `tool` and `input`.
+pub fn match_rules(rules: [Rule], tool: str, input: Map<str, str>) -> Option<Rule> {
+    let subject = subject_of(input)
+    for r in rules {
+        if !tool_matches(r.tool, tool) {
+            continue
+        }
+        if r.pattern.is_empty() {
+            return .Some(r.clone())
+        }
+        if subject.is_empty() {
+            continue
+        }
+        if content_matches(r.pattern, subject) {
+            return .Some(r.clone())
+        }
+    }
+    .None
+}
+
+priv fn push_trimmed(mut parts: Vec<str>, mut cur: std.bytes.Bytes) {
+    let s = cur.to_str() catch { _ => "" }
+    let trimmed = s.trim()
+    if !trimmed.is_empty() {
+        parts.push(trimmed)
+    }
+    cur.clear()
+}
+
+/// Split a compound shell command along `&&`, `||`, `;`, `|`, `&`, and `\n`
+/// while respecting single quotes, double quotes, backticks, and escapes.
+pub fn split_shell_commands(cmd: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    let n = cmd.len()
+    let in_single = false
+    let in_double = false
+    let in_backtick = false
+    loop (i: u64 = 0, sgl: bool = in_single, dbl: bool = in_double, bt: bool = in_backtick) {
+        if i >= n { break }
+        let ch = cmd.byte(i)
+        if ch == '\\' && i + 1 < n && (dbl || !sgl) {
+            cur.push_byte(ch)
+            cur.push_byte(cmd.byte(i + 1))
+            continue(i + 2, sgl, dbl, bt)
+        }
+        if ch == '\'' && !dbl && !bt {
+            cur.push_byte(ch)
+            continue(i + 1, !sgl, dbl, bt)
+        }
+        if ch == '"' && !sgl && !bt {
+            cur.push_byte(ch)
+            continue(i + 1, sgl, !dbl, bt)
+        }
+        if ch == '`' && !sgl {
+            cur.push_byte(ch)
+            continue(i + 1, sgl, dbl, !bt)
+        }
+        if sgl || dbl || bt {
+            cur.push_byte(ch)
+            continue(i + 1, sgl, dbl, bt)
+        }
+        if i + 1 < n {
+            let next = cmd.byte(i + 1)
+            if (ch == '&' && next == '&') || (ch == '|' && next == '|') {
+                push_trimmed(mut parts, mut cur)
+                continue(i + 2, sgl, dbl, bt)
+            }
+        }
+        if ch == ';' || ch == '\n' || ch == '|' {
+            push_trimmed(mut parts, mut cur)
+            continue(i + 1, sgl, dbl, bt)
+        }
+        if ch == '&' {
+            if i > 0 && cmd.byte(i - 1) == '>' {
+                cur.push_byte(ch)
+                continue(i + 1, sgl, dbl, bt)
+            }
+            push_trimmed(mut parts, mut cur)
+            continue(i + 1, sgl, dbl, bt)
+        }
+        cur.push_byte(ch)
+        continue(i + 1, sgl, dbl, bt)
+    }
+    push_trimmed(mut parts, mut cur)
+    parts
+}
+
+priv fn check_compound_bash(sub_cmds: [str], meta: ToolMeta, ctx: PermContext) -> Decision {
+    let has_ask = false
+    let ask_msg = ""
+    for sub in sub_cmds {
+        let sub_input: Map<str, str> = Map.new()
+        sub_input.insert("command", sub.clone())
+        if match_rules(ctx.rules.deny, "bash", sub_input) is .Some(r) {
+            let formatted = r.format()
+            return Decision {
+                action: .Deny,
+                message: "denied by project rule (${formatted}): $sub",
+            }
+        }
+        if ctx.plan_enabled || ctx.mode == .Plan {
+            return Decision { action: .Deny, message: "plan mode allows read-only tools only" }
+        }
+        if ctx.mode == .Auto {
+            return Decision { action: .Deny, message: "mode.auto requires explicit approval" }
+        }
+        if ctx.mode == .Yolo {
+            continue
+        }
+        if match_rules(ctx.session_allow, "bash", sub_input) is .Some(_) {
+            continue
+        }
+        if match_rules(ctx.rules.ask, "bash", sub_input) is .Some(_) {
+            has_ask = true
+            if ask_msg.is_empty() {
+                ask_msg = "approval required for: $sub"
+            }
+            continue
+        }
+        if match_rules(ctx.rules.allow, "bash", sub_input) is .Some(_) {
+            continue
+        }
+        if meta.needs_approval || meta.destructive || meta.side_effect_scope == "workspace" {
+            has_ask = true
+            if ask_msg.is_empty() {
+                ask_msg = "approval required for: $sub"
+            }
+        }
+    }
+    if has_ask {
+        Decision { action: .Ask, message: ask_msg, always_ask: false }
+    } else {
+        Decision { action: .Allow }
+    }
+}
+
+priv fn is_edit_tool(tool: str) -> bool {
+    tool == "Write"
+        || tool == "Edit"
+        || tool == "MultiEdit"
+        || tool == "NotebookEdit"
+        || tool == "write"
+        || tool == "edit"
+        || tool == "multiedit"
+}
+
+/// Evaluate one tool call against the full RakitKode permission pipeline.
+pub fn check(tool: str, meta: ToolMeta, input: Map<str, str>, ctx: PermContext) -> Decision {
+    if tool == "EnterPlanMode" || tool == "enter_plan_mode" {
+        return Decision { action: .Allow }
+    }
+    if (tool == "ExitPlanMode" || tool == "exit_plan_mode") && !ctx.plan_enabled && ctx.mode != .Plan {
+        return Decision { action: .Deny, message: "plan mode not active" }
+    }
+    if contains_ci(ctx.disallowed, tool) {
+        return Decision { action: .Deny, message: "tool is disallowed" }
+    }
+    if eq_ignore_case(tool, "bash") {
+        let cmd = match input.get_view("command") {
+            .Some(v) => v.to_owned(),
+            .None => match input.get_view("cmd") {
+                .Some(v2) => v2.to_owned(),
+                .None => "",
+            },
+        }
+        let subs = split_shell_commands(cmd)
+        if subs.len() > 1 {
+            return check_compound_bash(subs, meta, ctx)
+        }
+    }
+    if match_rules(ctx.rules.deny, tool, input) is .Some(_) {
+        return Decision { action: .Deny, message: "denied by project rule" }
+    }
+    if meta.requires_user_interaction {
+        if tool == "ask" {
+            return Decision { action: .Allow }
+        }
+        if ctx.mode == .Auto {
+            return Decision { action: .Deny, message: "mode.auto requires explicit approval" }
+        }
+        return Decision { action: .Ask }
+    }
+    if ctx.plan_enabled || ctx.mode == .Plan {
+        if meta.read_only && !meta.destructive {
+            return Decision { action: .Allow }
+        }
+        if meta.side_effect_scope == "session" && !meta.destructive {
+            return Decision { action: .Allow }
+        }
+        if meta.is_mcp && !meta.destructive {
+            return Decision { action: .Allow }
+        }
+        return Decision { action: .Deny, message: "plan mode allows read-only tools only" }
+    }
+    if ctx.mode == .Yolo {
+        return Decision { action: .Allow }
+    }
+    if ctx.mode == .Auto {
+        if meta.read_only && !meta.destructive {
+            return Decision { action: .Allow }
+        }
+        return Decision { action: .Deny, message: "mode.auto requires explicit approval" }
+    }
+    if match_rules(ctx.session_allow, tool, input) is .Some(_) {
+        return Decision { action: .Allow }
+    }
+    if match_rules(ctx.rules.ask, tool, input) is .Some(_) {
+        return Decision { action: .Ask }
+    }
+    if match_rules(ctx.rules.allow, tool, input) is .Some(_) {
+        return Decision { action: .Allow }
+    }
+    if meta.read_only && !meta.destructive {
+        return Decision { action: .Allow }
+    }
+    if ctx.mode == .Edit && is_edit_tool(tool) {
+        return Decision { action: .Allow }
+    }
+    if meta.needs_approval || meta.destructive || meta.side_effect_scope == "workspace" {
+        return Decision { action: .Ask, always_ask: meta.needs_approval }
+    }
+    Decision { action: .Allow }
+}

@@ -1,0 +1,90 @@
+namespace forge_ade_blood.ui
+
+/// Mode Git: Changes, Stage/Unstage, AI Commit Msg, Commit, Recent Commits, Colored Unified Diff.
+pub fn draw_git_surface(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+    let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
+    let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, 0) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, 0) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.5, 1) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.5, 1) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(12.0, 1) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(12.0, 1) })
+    let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, 1) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 1) })
+    let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(12.0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, 0) })
+
+    v.col("git-surface", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.row("git-bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            chip_btn(mut v, "git-ref", "Refresh", "arrow.clockwise", false, pal, Msg.RefreshGit)
+            chip_btn(mut v, "git-stage-all", "Stage All", "plus.circle", false, pal, Msg.StageAll)
+            chip_btn(mut v, "git-ai-msg", "AI Commit Msg", "sparkles", true, pal, Msg.GenerateCommitMsg)
+            v.text("git-msg", s.git_status_msg, st_muted)
+        }
+        v.row("git-commit-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.field("git-cm-in", "Conventional commit message...", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetCommitDraft { value: val } })
+            primary_btn(mut v, "git-commit-btn", "Commit", "checkmark.circle", pal, Msg.Commit)
+        }
+        v.row("git-split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.scroll("git-files", ui.Box { w: .Fixed { pt: 330.0 }, h: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                v.text("gf-hdr", "CHANGES (${s.eng.git_status.files.len()})", st_muted)
+                for f in s.eng.git_status.files {
+                    let st_frow = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 6.0, pad: ui.Insets.xy(6.0, 4.0) })
+                    v.row("gf-${f.path}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_frow }) { mut v =>
+                        v.text("gf-st-${f.path}", "${f.index_status}${f.worktree_status}", if f.staged { st_ok } else { st_warn })
+                        v.row("gf-sel-${f.path}", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                            v.on_click(Msg.SelectGitFile { path: f.path.clone(), staged: f.staged })
+                            v.text("gf-pt-${f.path}", f.path, st_text)
+                        }
+                        if f.staged {
+                            chip_btn(mut v, "gf-un-${f.path}", "-", "", false, pal, Msg.UnstageFile { path: f.path.clone() })
+                        } else {
+                            chip_btn(mut v, "gf-ad-${f.path}", "+", "", false, pal, Msg.StageFile { path: f.path.clone() })
+                        }
+                    }
+                }
+                v.text("gc-hdr", "RECENT COMMITS", st_muted)
+                for c in s.commits {
+                    v.col("gc-${c.short_hash}", ui.Box { w: .Fill, gap: 1.0, pad: ui.Insets.xy(4.0, 3.0) }) { mut v =>
+                        v.text("gc-sub-${c.short_hash}", "${c.short_hash}  ${c.subject}", st_text)
+                        v.text("gc-meta-${c.short_hash}", "${c.author} · ${c.date}", st_muted)
+                    }
+                }
+            }
+            v.scroll("git-diff", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: st_card }) { mut v =>
+                if s.git_diff_text.trim().is_empty() {
+                    v.text("gd-empty", "Working tree diff is clean.", st_muted)
+                } else {
+                    let li: u64 = 0
+                    for line in s.git_diff_text.lines() {
+                        if li >= 240 { break }
+                        let st_line = if line.starts_with("+") && !line.starts_with("+++") {
+                            st_add
+                        } else if line.starts_with("-") && !line.starts_with("---") {
+                            st_del
+                        } else if line.starts_with("@@") {
+                            st_hunk
+                        } else {
+                            st_mono
+                        }
+                        v.text("gd-l-$li", line, st_line)
+                        li += 1
+                    }
+                }
+            }
+        }
+    }
+}

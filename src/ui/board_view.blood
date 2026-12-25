@@ -1,0 +1,166 @@
+namespace forge_ade_blood.ui
+
+priv fn status_icon_info(col_id: str) -> (str, u32) {
+    if col_id == "todo" {
+        ("circle", 0x71717A)
+    } else if col_id == "in_progress" {
+        ("bolt.fill", 0x2563EB)
+    } else if col_id == "in_review" {
+        ("shield", 0xD97706)
+    } else {
+        ("checkmark.circle", 0x16A34A)
+    }
+}
+
+priv fn uppercase_label(col_id: str) -> str {
+    if col_id == "todo" {
+        "TO DO"
+    } else if col_id == "in_progress" {
+        "IN PROGRESS"
+    } else if col_id == "in_review" {
+        "IN REVIEW"
+    } else {
+        "DONE"
+    }
+}
+
+priv fn task_matches_query(t: forge_ade_blood.core.board.Task, q: str) -> bool {
+    let n = forge_ade_blood.rakit.permission.to_lower_ascii(q.trim())
+    if n.is_empty() { return true }
+    forge_ade_blood.rakit.permission.to_lower_ascii(t.title).contains(n)
+        || forge_ade_blood.rakit.permission.to_lower_ascii(t.key).contains(n)
+}
+
+/// Mode Board (matching reference screenshot 21.47.57):
+/// Subheader with `N tasks`, search, `Kanban | List`, `+ New Task`, 4 bordered columns with empty state cards & `▷ Start`.
+pub fn draw_board_surface(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_sidebar = forge_ade_blood.core.theme.rgb(pal.sidebar)
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, 0) })
+    let st_col_hdr = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, 0) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, 0) })
+    let st_pill = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 999.0, pad: ui.Insets.xy(8.0, 2.0) })
+    let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
+    let st_col = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(10.0) })
+    let st_empty = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 22.0) })
+    let st_task = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(12.0) })
+    let st_search = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 5.0), font: ui.Font.sized(12.0, 0) })
+    let st_sep = v.style(ui.Style { bg: .Some(c_border) })
+
+    v.col("board-surface", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // Board Subheader Bar
+        v.row("bd-subhdr", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            v.row("bds-l", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                v.text("bds-t", "Board", st_hdr)
+                v.row("bds-cnt", ui.Box { w: .Hug, style: st_pill }) { mut v =>
+                    v.text("bds-ct", "● ${s.eng.board.tasks.len()} tasks", st_muted)
+                }
+            }
+            v.row("bds-r", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.field("bd-search", "Search tasks...", s.board_search, ui.FieldSpec { style: st_search, w: .Fixed { pt: 190.0 }, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetBoardSearch { value: val } })
+                v.row("bd-seg", ui.Box { w: .Hug, gap: 2.0, style: st_seg }) { mut v =>
+                    seg_tab(mut v, "bvm-k", "Kanban", s.board_view_mode == .Kanban, pal, Msg.SetBoardViewMode { view_mode: .Kanban })
+                    seg_tab(mut v, "bvm-l", "List", s.board_view_mode == .List, pal, Msg.SetBoardViewMode { view_mode: .List })
+                }
+                primary_btn(mut v, "bd-new-top", "New Task", "plus", pal, Msg.AddBoardTask)
+            }
+        }
+        v.rect("bd-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+
+        // Quick inline draft bar
+        v.row("bd-draft-bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+            v.field("bd-in", "Type a task title and click + New Task...", s.board_draft, ui.FieldSpec { style: st_search, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBoardDraft { value: val } })
+        }
+
+        if s.board_view_mode == .List {
+            v.scroll("bd-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                if s.eng.board.tasks.is_empty() {
+                    v.text("bdl-empty", "No tasks yet. Add one above.", st_muted)
+                } else {
+                    for t in s.eng.board.tasks {
+                        if !task_matches_query(t, s.board_search) { continue }
+                        v.row("bl-${t.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_task }) { mut v =>
+                            v.row("bll-${t.id}", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                                v.text("blk-${t.id}", t.key, st_muted)
+                                v.text("blt-${t.id}", t.title, st_text)
+                            }
+                            v.row("blr-${t.id}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("bls-${t.id}", uppercase_label(t.status), st_muted)
+                                chip_btn(mut v, "bl-go-${t.id}", "▷ Start", "", false, pal, Msg.StartBoardTask { id: t.id.clone() })
+                                chip_btn(mut v, "bl-rm-${t.id}", "×", "", false, pal, Msg.DeleteBoardTask { id: t.id.clone() })
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            v.row("board-cols", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.xy(16.0, 6.0) }) { mut v =>
+                for col_id in forge_ade_blood.core.board.BoardManager.all_columns() {
+                    let (icon_name, icon_hex) = status_icon_info(col_id)
+                    let ic_col = forge_ade_blood.core.theme.rgb(icon_hex)
+                    let all_tasks = s.eng.board.tasks_in_status(col_id)
+                    let tasks: Vec<forge_ade_blood.core.board.Task> = []
+                    for t in all_tasks {
+                        if task_matches_query(t, s.board_search) {
+                            tasks.push(t.clone())
+                        }
+                    }
+                    v.scroll("bcol-${col_id}", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: st_col }) { mut v =>
+                        v.row("bc-hdr-${col_id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                            v.row("bchl-${col_id}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.icon_styled("bci-${col_id}", icon_name, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.5, tint: .Color { color: ic_col }, overlay: false }, st_col_hdr)
+                                v.text("bct-${col_id}", uppercase_label(col_id), st_col_hdr)
+                            }
+                            v.row("bchr-${col_id}", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                v.row("bcc-${col_id}", ui.Box { w: .Hug, style: st_pill }) { mut v =>
+                                    v.text("bcct-${col_id}", "${tasks.len()}", st_col_hdr)
+                                }
+                            }
+                        }
+                        if tasks.is_empty() {
+                            v.col("be-${col_id}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_empty }) { mut v =>
+                                v.text("bet-${col_id}", "No active tasks", st_muted)
+                                chip_btn(mut v, "bea-${col_id}", "Add task", "plus", false, pal, Msg.AddBoardTask)
+                            }
+                        } else {
+                            for t in tasks {
+                                v.col("bt-${t.id}", ui.Box { w: .Fill, gap: 6.0, style: st_task }) { mut v =>
+                                    v.row("bt-top-${t.id}", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                                        v.text("bt-k-${t.id}", "● ${t.key}", st_muted)
+                                        chip_btn(mut v, "bt-rm-${t.id}", "×", "", false, pal, Msg.DeleteBoardTask { id: t.id.clone() })
+                                    }
+                                    v.text("bt-t-${t.id}", t.title, st_text)
+                                    v.row("bt-bot-${t.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                        let next_st = if col_id == "todo" {
+                                            "in_progress"
+                                        } else if col_id == "in_progress" {
+                                            "in_review"
+                                        } else {
+                                            "done"
+                                        }
+                                        if col_id != "done" {
+                                            chip_btn(mut v, "bt-mv-${t.id}", "Advance →", "", false, pal, Msg.MoveBoardTask { id: t.id.clone(), status: next_st })
+                                        } else {
+                                            v.text("bt-done-${t.id}", "Completed", st_muted)
+                                        }
+                                        chip_btn(mut v, "bt-st-${t.id}", "▷ Start", "", true, pal, Msg.StartBoardTask { id: t.id.clone() })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

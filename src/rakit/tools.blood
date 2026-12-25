@@ -1,0 +1,463 @@
+namespace forge_ade_blood.rakit.tools
+
+/// Todo item mirroring the agent session's task list.
+@derive(Eq, Show, std.Json)
+pub struct TodoItem {
+    id: str
+    title: str
+    status: str = "pending"
+    active_form: str = ""
+    phase: str = ""
+    blocker: str = ""
+}
+
+/// Structured question for the `ask` tool.
+@derive(std.Json)
+pub struct AskQuestion {
+    id: str
+    question: str
+    header: str = ""
+    options: Vec<str> = []
+    multi: bool = false
+    recommended: u64 = 0
+}
+
+/// Tool specification with deterministic order for prompt-cache stability.
+@derive(std.Json)
+pub struct ToolSpec {
+    name: str
+    description: str
+    parameters_json: str = "{\"type\":\"object\",\"properties\":{}}"
+    order: u64 = 0
+    cost: str = "cheap"
+    read_only: bool = false
+    destructive: bool = false
+    needs_approval: bool = false
+    requires_user_interaction: bool = false
+    side_effect_scope: str = ""
+    timeout_secs: u64 = 60
+    max_output_bytes: u64 = 65536
+    category: str = "core"
+    is_mcp: bool = false
+    server_name: str = ""
+}
+
+/// Convert a `ToolSpec` into `permission.ToolMeta`.
+pub fn ToolSpec.to_perm_meta(s: ToolSpec) -> forge_ade_blood.rakit.permission.ToolMeta {
+    forge_ade_blood.rakit.permission.ToolMeta {
+        name: s.name.clone(),
+        read_only: s.read_only,
+        destructive: s.destructive,
+        needs_approval: s.needs_approval,
+        requires_user_interaction: s.requires_user_interaction,
+        side_effect_scope: s.side_effect_scope.clone(),
+        is_mcp: s.is_mcp,
+    }
+}
+
+/// Result of executing one tool call.
+@derive(std.Json)
+pub struct ToolOutput {
+    tool: str
+    output: str
+    is_error: bool = false
+}
+
+/// Registry holding canonical tools and legacy aliases in deterministic order.
+pub struct Registry {
+    specs: Map<str, ToolSpec> = Map.new()
+    aliases: Map<str, str> = Map.new()
+    priv next_order: u64 = 1
+}
+
+pub fn Registry.new() -> Registry {
+    let r = Registry {
+        specs: Map.new(),
+        aliases: Map.new(),
+        next_order: 1,
+    }
+    r.register_core_tools()
+    r.register_legacy_aliases()
+    r
+}
+
+pub fn Registry.register(mut r: Registry, move spec: ToolSpec) {
+    let s = spec
+    if s.order == 0 {
+        s.order = r.next_order
+        r.next_order += 1
+    }
+    let name = s.name.clone()
+    r.specs.insert(name, move s)
+}
+
+priv fn Registry.register_core_tools(mut r: Registry) {
+    r.register(ToolSpec {
+        name: "read",
+        description: "Read the contents of a file or list a directory inside the workspace.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "filesystem",
+    })
+    r.register(ToolSpec {
+        name: "write",
+        description: "Create or overwrite a file with UTF-8 content.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}",
+        cost: "medium",
+        destructive: true,
+        needs_approval: true,
+        side_effect_scope: "workspace",
+        category: "filesystem",
+    })
+    r.register(ToolSpec {
+        name: "edit",
+        description: "Replace an exact text target inside an existing file.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old\":{\"type\":\"string\"},\"new\":{\"type\":\"string\"}},\"required\":[\"path\",\"old\",\"new\"]}",
+        cost: "medium",
+        destructive: true,
+        needs_approval: true,
+        side_effect_scope: "workspace",
+        category: "filesystem",
+    })
+    r.register(ToolSpec {
+        name: "bash",
+        description: "Execute a shell command in the workspace directory.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"]}",
+        cost: "high",
+        destructive: true,
+        needs_approval: true,
+        side_effect_scope: "workspace",
+        category: "terminal",
+    })
+    r.register(ToolSpec {
+        name: "search",
+        description: "Search workspace files for matching text lines.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "search",
+    })
+    r.register(ToolSpec {
+        name: "glob",
+        description: "Find files matching a path or filename pattern.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"}},\"required\":[\"pattern\"]}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "search",
+    })
+    r.register(ToolSpec {
+        name: "git_status",
+        description: "Show concise git status of the workspace.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{}}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "git",
+    })
+    r.register(ToolSpec {
+        name: "todo",
+        description: "Read or update the session todo/task checklist.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}}}",
+        cost: "cheap",
+        read_only: false,
+        side_effect_scope: "session",
+        category: "session",
+    })
+    r.register(ToolSpec {
+        name: "ask",
+        description: "Ask the user a clarifying question.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"question\":{\"type\":\"string\"}},\"required\":[\"question\"]}",
+        cost: "cheap",
+        requires_user_interaction: true,
+        side_effect_scope: "session",
+        category: "session",
+    })
+}
+
+priv fn Registry.register_legacy_aliases(mut r: Registry) {
+    r.aliases.insert("read_file", "read")
+    r.aliases.insert("view_file", "read")
+    r.aliases.insert("cat", "read")
+    r.aliases.insert("list_dir", "read")
+    r.aliases.insert("ls", "read")
+    r.aliases.insert("write_file", "write")
+    r.aliases.insert("create_file", "write")
+    r.aliases.insert("edit_file", "edit")
+    r.aliases.insert("replace_file_content", "edit")
+    r.aliases.insert("run_shell", "bash")
+    r.aliases.insert("exec", "bash")
+    r.aliases.insert("run_command", "bash")
+    r.aliases.insert("search_workspace", "search")
+    r.aliases.insert("rg", "search")
+    r.aliases.insert("grep", "search")
+    r.aliases.insert("ripgrep", "search")
+}
+
+/// Resolve a tool name or legacy alias to its canonical name.
+pub fn Registry.resolve_name(r: Registry, name: str) -> str {
+    match r.aliases.get_view(name) {
+        .Some(target) => target.to_owned(),
+        .None => name.clone(),
+    }
+}
+
+/// Look up a `ToolSpec` by canonical name or legacy alias.
+pub fn Registry.lookup(r: Registry, name: str) -> Option<ToolSpec> {
+    let canon = r.resolve_name(name)
+    r.specs.lookup(canon)
+}
+
+/// Return all registered tools sorted by deterministic `order` (prompt-cache safe).
+pub fn Registry.definitions(r: Registry) -> Vec<ToolSpec> {
+    let out: Vec<ToolSpec> = []
+    r.specs.for_each { _, spec =>
+        out.push(spec.clone())
+    }
+    out.sort_by { a, b => a.order.cmp(b.order) }
+    out
+}
+
+/// Execute a core tool against `workspace_dir`.
+pub fn Registry.execute(
+    r: Registry,
+    tool_name: str,
+    args: Map<str, str>,
+    workspace_dir: str,
+) -> ToolOutput needs { std.sys.Fs, std.sys.Process } {
+    let canon = r.resolve_name(tool_name)
+    if canon == "read" {
+        return exec_read(args, workspace_dir)
+    }
+    if canon == "write" {
+        return exec_write(args, workspace_dir)
+    }
+    if canon == "edit" {
+        return exec_edit(args, workspace_dir)
+    }
+    if canon == "bash" {
+        return exec_bash(args, workspace_dir)
+    }
+    if canon == "search" {
+        return exec_search(args, workspace_dir)
+    }
+    if canon == "glob" {
+        return exec_glob(args, workspace_dir)
+    }
+    if canon == "git_status" {
+        return exec_git_status(workspace_dir)
+    }
+    if canon == "todo" {
+        let title = args.lookup("title") ?? ""
+        return ToolOutput { tool: canon, output: "todo updated: $title" }
+    }
+    if canon == "ask" {
+        let q = args.lookup("question") ?? ""
+        return ToolOutput { tool: canon, output: "question pending user input: $q" }
+    }
+    ToolOutput { tool: canon, output: "unknown tool: $tool_name", is_error: true }
+}
+
+priv fn resolve_path(workspace_dir: str, raw: str) -> str {
+    let p = raw.trim()
+    if p.is_empty() {
+        return workspace_dir.clone()
+    }
+    if p.starts_with("/") || workspace_dir.is_empty() {
+        p
+    } else {
+        std.path.join(workspace_dir, p)
+    }
+}
+
+priv fn exec_read(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
+    let raw = args.lookup("path") ?? (args.lookup("file_path") ?? "")
+    let target = resolve_path(workspace_dir, raw)
+    if target.is_empty() || !(std.sys.Fs.exists(target) ?? false) {
+        return ToolOutput { tool: "read", output: "path not found: $target", is_error: true }
+    }
+    let st = std.sys.Fs.lstat(target) catch {
+        e => return ToolOutput { tool: "read", output: "stat failed: $e", is_error: true },
+    }
+    if st.kind is .Dir {
+        let entries = std.sys.Fs.list(target) catch {
+            e => return ToolOutput { tool: "read", output: "list failed: $e", is_error: true },
+        }
+        let lines: Vec<str> = []
+        for entry in entries {
+            let suffix = if entry.kind is .Dir { "/" } else { "" }
+            lines.push("${entry.name}${suffix}")
+        }
+        lines.sort()
+        return ToolOutput { tool: "read", output: std.text.join(lines, "\n") }
+    }
+    let text = std.sys.Fs.read_text(target) catch {
+        std.sys.IoError { path, .. } => return ToolOutput { tool: "read", output: "read failed: $path", is_error: true },
+        std.Malformed { .. } => return ToolOutput { tool: "read", output: "read failed: invalid UTF-8 in $target", is_error: true },
+    }
+    ToolOutput { tool: "read", output: text }
+}
+
+priv fn exec_write(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
+    let raw = args.lookup("path") ?? (args.lookup("file_path") ?? "")
+    if raw.trim().is_empty() {
+        return ToolOutput { tool: "write", output: "missing required parameter: path", is_error: true }
+    }
+    let content = args.lookup("content") ?? ""
+    let target = resolve_path(workspace_dir, raw)
+    if (try std.path.parent(target)) is .Ok(parent) {
+        std.sys.Fs.make_dir_all(parent) catch {
+            e => return ToolOutput { tool: "write", output: "mkdir failed: $e", is_error: true },
+        }
+    }
+    std.sys.write_text(target, content) catch {
+        e => return ToolOutput { tool: "write", output: "write failed: $e", is_error: true },
+    }
+    ToolOutput { tool: "write", output: "wrote ${content.len()} bytes to $target" }
+}
+
+priv fn exec_edit(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
+    let raw = args.lookup("path") ?? (args.lookup("file_path") ?? "")
+    let old_text = args.lookup("old") ?? (args.lookup("target") ?? "")
+    let new_text = args.lookup("new") ?? (args.lookup("replacement") ?? "")
+    if raw.trim().is_empty() || old_text.is_empty() {
+        return ToolOutput { tool: "edit", output: "missing required parameter: path or old", is_error: true }
+    }
+    let target = resolve_path(workspace_dir, raw)
+    let body = std.sys.Fs.read_text(target) catch {
+        std.sys.IoError { path, .. } => return ToolOutput { tool: "edit", output: "read failed: $path", is_error: true },
+        std.Malformed { .. } => return ToolOutput { tool: "edit", output: "read failed: invalid UTF-8 in $target", is_error: true },
+    }
+    if !body.contains(old_text) {
+        return ToolOutput { tool: "edit", output: "target text not found in $target", is_error: true }
+    }
+    let updated = body.replace(old_text, new_text)
+    std.sys.write_text(target, updated) catch {
+        e => return ToolOutput { tool: "edit", output: "write failed: $e", is_error: true },
+    }
+    ToolOutput { tool: "edit", output: "updated $target" }
+}
+
+priv fn exec_bash(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Process } {
+    let cmd_str = args.lookup("command") ?? (args.lookup("cmd") ?? "")
+    if cmd_str.trim().is_empty() {
+        return ToolOutput { tool: "bash", output: "missing required parameter: command", is_error: true }
+    }
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push(cmd_str)
+    if !workspace_dir.is_empty() {
+        cmd.cwd = workspace_dir.clone()
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => return ToolOutput { tool: "bash", output: "exec failed: $e", is_error: true },
+    }
+    let combined = out.stdout.clone()
+    if !out.stderr.is_empty() {
+        if !combined.is_empty() {
+            combined.push("\n")
+        }
+        combined.push(out.stderr)
+    }
+    let is_err = match out.status {
+        .Code { code } => code != 0,
+        _ => true,
+    }
+    ToolOutput { tool: "bash", output: combined, is_error: is_err }
+}
+
+priv fn exec_search(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
+    let query = args.lookup("query") ?? (args.lookup("pattern") ?? "")
+    if query.trim().is_empty() {
+        return ToolOutput { tool: "search", output: "missing required parameter: query", is_error: true }
+    }
+    let q = forge_ade_blood.rakit.permission.to_lower_ascii(query.trim())
+    let files = collect_files(workspace_dir, 300)
+    let hits: Vec<str> = []
+    for rel in files {
+        if hits.len() >= 100 {
+            break
+        }
+        let full = std.path.join(workspace_dir, rel)
+        let text = std.sys.Fs.read_text(full) catch { _ => continue }
+        let line_no: u64 = 0
+        for line in text.lines() {
+            line_no += 1
+            if forge_ade_blood.rakit.permission.to_lower_ascii(line).contains(q) {
+                hits.push("${rel}:${line_no}: ${line.trim()}")
+                if hits.len() >= 100 {
+                    break
+                }
+            }
+        }
+    }
+    if hits.is_empty() {
+        ToolOutput { tool: "search", output: "no matches found" }
+    } else {
+        ToolOutput { tool: "search", output: std.text.join(hits, "\n") }
+    }
+}
+
+priv fn exec_glob(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
+    let pat = args.lookup("pattern") ?? "*"
+    let files = collect_files(workspace_dir, 500)
+    let matched: Vec<str> = []
+    for rel in files {
+        if forge_ade_blood.rakit.permission.content_matches(pat, rel) || rel.contains(pat) {
+            matched.push(rel.clone())
+        }
+    }
+    matched.sort()
+    ToolOutput { tool: "glob", output: std.text.join(matched, "\n") }
+}
+
+priv fn exec_git_status(workspace_dir: str) -> ToolOutput needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.args.push("status")
+    cmd.args.push("--short")
+    cmd.args.push("--branch")
+    if !workspace_dir.is_empty() {
+        cmd.cwd = workspace_dir.clone()
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => return ToolOutput { tool: "git_status", output: "git status failed: $e", is_error: true },
+    }
+    ToolOutput { tool: "git_status", output: out.stdout.trim(), is_error: false }
+}
+
+priv fn collect_files(root: str, cap: u64) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if root.is_empty() || !(std.sys.Fs.exists(root) ?? false) {
+        return out
+    }
+    let queue: Vec<str> = [""]
+    loop (qi: u64 = 0) {
+        if qi >= queue.len() || out.len() >= cap {
+            break
+        }
+        let rel_dir = queue[qi].clone()
+        let abs_dir = if rel_dir.is_empty() { root.clone() } else { std.path.join(root, rel_dir) }
+        let entries = std.sys.Fs.list(abs_dir) catch {
+            _ => continue(qi + 1),
+        }
+        for e in entries {
+            if out.len() >= cap {
+                break
+            }
+            if e.name == ".git" || e.name == "node_modules" || e.name == "target" || e.name == ".blood" || e.name == "build" || e.name == "dist" {
+                continue
+            }
+            let child_rel = if rel_dir.is_empty() { e.name.clone() } else { "${rel_dir}/${e.name}" }
+            if e.kind is .Dir {
+                queue.push(child_rel)
+            } else {
+                out.push(child_rel)
+            }
+        }
+        continue(qi + 1)
+    }
+    out
+}

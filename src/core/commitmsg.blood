@@ -1,0 +1,100 @@
+namespace forge_ade_blood.core.commitmsg
+
+/// Build the commit-message generation prompt from diff & diffstat (matches `commitmsg.go`).
+pub fn build_prompt(diff: str, diff_stat: str) -> str {
+    if diff.len() <= 4000 {
+        "Changes summary:\n${diff_stat}\n\nDiff:\n${diff}"
+    } else {
+        let end = diff.floor_char_boundary(2000)
+        let sample = diff[0..end].clone()
+        "Changes summary of changed files:\n${diff_stat}\n\nPartial diff sample:\n${sample}\n...[staged diff truncated for token efficiency]"
+    }
+}
+
+/// Strip Markdown fences, headers, and table rows, keeping at most 2 non-empty lines.
+pub fn scrub(raw: str) -> str {
+    let s = raw.trim()
+    if s.starts_with("```markdown") {
+        s = s[11..s.len()].clone()
+    } else if s.starts_with("```git") {
+        s = s[6..s.len()].clone()
+    } else if s.starts_with("```") {
+        s = s[3..s.len()].clone()
+    }
+    if s.ends_with("```") {
+        s = s[0..(s.len() - 3)].clone()
+    }
+    let clean: Vec<str> = []
+    for line in s.trim().lines() {
+        let t = line.trim()
+        if t.is_empty()
+            || t.starts_with("#")
+            || t.starts_with("|")
+            || t.starts_with("---")
+            || t.starts_with("**")
+        {
+            continue
+        }
+        clean.push(t)
+        if clean.len() >= 2 {
+            break
+        }
+    }
+    if !clean.is_empty() {
+        std.text.join(clean, "\n")
+    } else {
+        raw.trim()
+    }
+}
+
+/// Deterministic fallback commit message when no LLM provider is configured.
+pub fn fallback_summary(status: forge_ade_blood.core.git.GitStatus) -> str {
+    if status.files.is_empty() {
+        return ""
+    }
+    if status.files.len() == 1 {
+        let f = status.files[0]
+        return "chore: update ${f.path}"
+    }
+    "chore: update ${status.files.len()} files"
+}
+
+/// Generate a commit message using the LLM client when configured, else fallback summary.
+pub fn generate(
+    git: forge_ade_blood.core.git.GitEngine,
+    llm: forge_ade_blood.rakit.llm.LLMClient,
+    repo_path: str,
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let staged = git.staged_diff(repo_path)
+    let diff = if !staged.trim().is_empty() { staged } else { git.working_tree_diff(repo_path) }
+    let stat = if !staged.trim().is_empty() { git.staged_diff_stat(repo_path) } else { git.working_tree_diff_stat(repo_path) }
+    if diff.trim().is_empty() {
+        return fallback_summary(git.status(repo_path))
+    }
+    let .Some(profile) = llm.active_profile() else {
+        return fallback_summary(git.status(repo_path))
+    }
+    let model = llm.active_model()
+    if model.is_empty() {
+        return fallback_summary(git.status(repo_path))
+    }
+    let messages: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
+        forge_ade_blood.rakit.llm.LLMMessage {
+            role: "system",
+            content: "CRITICAL: You are a Git commit message generator. Output ONLY a concise 1 to 2 line Git commit message following conventional commits format. NO explanations or markdown.",
+        },
+        forge_ade_blood.rakit.llm.LLMMessage {
+            role: "user",
+            content: build_prompt(diff, stat),
+        },
+    ]
+    let resp = llm.chat(profile, model, messages, 200) catch {
+        _ => return fallback_summary(git.status(repo_path)),
+    }
+    let cleaned = scrub(resp.content)
+    if cleaned.is_empty() {
+        fallback_summary(git.status(repo_path))
+    } else {
+        cleaned
+    }
+}

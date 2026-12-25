@@ -1,0 +1,348 @@
+namespace forge_ade_blood.rakit.agent
+
+/// Role filter matching RakitKode `agent/definitions.go`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum RoleFilter {
+    Orchestrator
+    Planning
+    Research
+    Coding
+    Reviewer
+    Testing
+    Custom
+}
+
+pub fn RoleFilter.as_str(r: RoleFilter) -> str {
+    match r {
+        .Orchestrator => "orchestrator",
+        .Planning => "planning",
+        .Research => "research",
+        .Coding => "coding",
+        .Reviewer => "reviewer",
+        .Testing => "testing",
+        .Custom => "custom",
+    }
+}
+
+pub fn RoleFilter.from_str(s: str) -> RoleFilter {
+    let lower = forge_ade_blood.rakit.permission.to_lower_ascii(s.trim())
+    if lower == "orchestrator" || lower == "lead" || lower == "master" || lower == "coordinator" {
+        .Orchestrator
+    } else if lower == "planning" || lower == "plan" || lower == "planner" || lower == "architect" {
+        .Planning
+    } else if lower == "research" || lower == "researcher" || lower == "explore" || lower == "explorer" {
+        .Research
+    } else if lower == "reviewer" || lower == "review" || lower == "auditor" || lower == "audit" {
+        .Reviewer
+    } else if lower == "testing" || lower == "test" || lower == "tester" || lower == "qa" || lower == "verify" {
+        .Testing
+    } else if lower == "custom" {
+        .Custom
+    } else {
+        .Coding
+    }
+}
+
+/// Lifecycle state of an agent session.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum SessionState {
+    Idle
+    Running
+    WaitingApproval
+    Error
+}
+
+pub fn SessionState.as_str(s: SessionState) -> str {
+    match s {
+        .Idle => "idle",
+        .Running => "running",
+        .WaitingApproval => "waiting_approval",
+        .Error => "error",
+    }
+}
+
+/// Single content block inside an `AgentMessage` (matches `agent/message.go`).
+@derive(std.Json)
+pub struct ContentBlock {
+    block_type: str
+    text: str = ""
+    tool_call_id: str = ""
+    name: str = ""
+    arguments_json: str = ""
+    is_error: bool = false
+}
+
+/// Block-based agent message.
+@derive(std.Json)
+pub struct AgentMessage {
+    id: str
+    role: str
+    blocks: Vec<ContentBlock> = []
+    timestamp_ns: u64 = 0
+}
+
+pub fn AgentMessage.text(m: AgentMessage) -> str {
+    let out = ""
+    for b in m.blocks {
+        if b.block_type == "text" {
+            out.push(b.text)
+        }
+    }
+    out
+}
+
+pub fn AgentMessage.thinking(m: AgentMessage) -> str {
+    let out = ""
+    for b in m.blocks {
+        if b.block_type == "thinking" {
+            out.push(b.text)
+        }
+    }
+    out
+}
+
+pub fn AgentMessage.user_text(id: str, content: str, ts_ns: u64 = 0) -> AgentMessage {
+    AgentMessage {
+        id: id.clone(),
+        role: "user",
+        blocks: [ContentBlock { block_type: "text", text: content.clone() }],
+        timestamp_ns: ts_ns,
+    }
+}
+
+pub fn AgentMessage.assistant_text(id: str, content: str, thinking: str = "", ts_ns: u64 = 0) -> AgentMessage {
+    let blocks: Vec<ContentBlock> = []
+    if !thinking.is_empty() {
+        blocks.push(ContentBlock { block_type: "thinking", text: thinking.clone() })
+    }
+    blocks.push(ContentBlock { block_type: "text", text: content.clone() })
+    AgentMessage { id: id.clone(), role: "assistant", blocks, timestamp_ns: ts_ns }
+}
+
+pub fn AgentMessage.assistant_with_blocks(id: str, move blocks: Vec<ContentBlock>, ts_ns: u64 = 0) -> AgentMessage {
+    AgentMessage { id: id.clone(), role: "assistant", blocks, timestamp_ns: ts_ns }
+}
+
+/// Pre-configured agent persona definition.
+@derive(std.Json)
+pub struct AgentDefinition {
+    id: str
+    name: str
+    description: str = ""
+    role: RoleFilter = .Coding
+    model: str = ""
+    prompt: str = ""
+    rules: str = ""
+    color: str = "accent"
+    builtin: bool = false
+    allow_bash: bool = true
+    read_only: bool = false
+    tools: Vec<str> = []
+    skills: Vec<str> = []
+}
+
+/// Multi-agent orchestration settings (matches `OrchestrationConfig` in RakitKode).
+@derive(std.Json)
+pub struct OrchestrationConfig {
+    enabled: bool = true
+    default_role: RoleFilter = .Orchestrator
+    max_concurrent: u64 = 4
+    max_depth: u64 = 3
+    auto_route: bool = true
+    default_subagent_tier: str = "auto"
+    parallel_exploration: bool = true
+}
+
+pub fn default_orchestration_config() -> OrchestrationConfig {
+    OrchestrationConfig {}
+}
+
+pub fn normalize_orchestration_config(cfg: OrchestrationConfig) -> OrchestrationConfig {
+    let mc = if cfg.max_concurrent == 0 {
+        4
+    } else if cfg.max_concurrent > 16 {
+        16
+    } else {
+        cfg.max_concurrent
+    }
+    let md = if cfg.max_depth == 0 {
+        3
+    } else if cfg.max_depth > 8 {
+        8
+    } else {
+        cfg.max_depth
+    }
+    let tier = forge_ade_blood.rakit.permission.to_lower_ascii(cfg.default_subagent_tier.trim())
+    let norm_tier = if tier == "weak" || tier == "strong" || tier == "inherit" || tier == "auto" {
+        tier
+    } else {
+        "auto"
+    }
+    OrchestrationConfig {
+        enabled: cfg.enabled,
+        default_role: cfg.default_role,
+        max_concurrent: mc,
+        max_depth: md,
+        auto_route: cfg.auto_route,
+        default_subagent_tier: norm_tier,
+        parallel_exploration: cfg.parallel_exploration,
+    }
+}
+
+/// Canonical built-in personas ported from RakitKode `builtinAgentDefs()`.
+pub fn builtin_agent_defs() -> Vec<AgentDefinition> {
+    [
+        AgentDefinition {
+            id: "orchestrator",
+            name: "Orchestrator Agent",
+            description: "Lead coordinator that decomposes multi-step goals and dispatches specialized personas to deliver verified solutions.",
+            role: .Orchestrator,
+            color: "accent",
+            builtin: true,
+            prompt: "You are the Master Orchestrator Agent. Analyze the user's objective, break non-trivial work into phases with todo, and delegate focused subtasks to specialized personas (research, planning, coding, reviewer, testing). Handle simple questions or tiny single-file edits directly. Synthesize findings and verify results before reporting back.",
+            rules: "Never duplicate work across sub-agents; pass clear file targets and constraints when delegating; verify modified code with tests before concluding.",
+            allow_bash: true,
+            read_only: false,
+            tools: ["filesystem", "terminal", "git", "web", "browser", "board"],
+            skills: ["grill-me", "to-spec", "implement"],
+        },
+        AgentDefinition {
+            id: "planning",
+            name: "Planning Agent",
+            description: "Decompose complex requirements, map dependencies, identify edge cases, and design step-by-step blueprints.",
+            role: .Planning,
+            color: "info",
+            builtin: true,
+            prompt: "You are a Principal Software Architect and Planning Persona. Inspect relevant files, interfaces, and callers strictly in read-only mode and produce a concrete, actionable implementation plan.",
+            rules: "Do not mutate workspace files; back every architectural claim with observed files and symbols.",
+            allow_bash: false,
+            read_only: true,
+            tools: ["filesystem", "git"],
+            skills: ["wayfinder", "to-tickets", "triage", "grill-me", "to-spec"],
+        },
+        AgentDefinition {
+            id: "research",
+            name: "Research Agent",
+            description: "Explore the codebase, trace symbols and dependencies, synthesize insights, and research documentation.",
+            role: .Research,
+            color: "info",
+            builtin: true,
+            prompt: "You are a high-signal Research & Exploration Persona. Trace symbol definitions, callers, configuration paths, and documentation rapidly and return a concise, factual summary.",
+            rules: "Read-only exploration; verify symbols directly in source files instead of guessing.",
+            allow_bash: true,
+            read_only: true,
+            tools: ["filesystem", "terminal", "web"],
+            skills: ["grill-me", "to-spec", "prototype"],
+        },
+        AgentDefinition {
+            id: "coding",
+            name: "Coding Agent",
+            description: "Write clean, production-ready code, implement features, fix bugs, run builds, and verify changes.",
+            role: .Coding,
+            color: "success",
+            builtin: true,
+            prompt: "You are a Senior Software Engineer Persona focused on surgical, idiomatic implementation. Inspect existing patterns first, apply minimal clean diffs, and run build/test checks.",
+            rules: "Preserve unrelated comments and behavior; run tests after edits before reporting completion.",
+            allow_bash: true,
+            read_only: false,
+            tools: ["filesystem", "terminal", "git", "web", "browser"],
+            skills: ["implement", "improve-codebase-architecture", "to-spec"],
+        },
+        AgentDefinition {
+            id: "reviewer",
+            name: "Review Agent",
+            description: "Inspect git diffs and pull requests for correctness, maintainability, and behavioral regressions.",
+            role: .Reviewer,
+            color: "warning",
+            builtin: true,
+            prompt: "You are a Staff Code Reviewer & Quality Auditor Persona. Critically review diffs, control flows, concurrency, error handling, edge cases, and adherence to project conventions.",
+            rules: "Do not modify code directly unless explicitly instructed; remain objective and evidence-driven.",
+            allow_bash: true,
+            read_only: true,
+            tools: ["filesystem", "terminal", "git"],
+            skills: ["grill-me", "improve-codebase-architecture"],
+        },
+        AgentDefinition {
+            id: "testing",
+            name: "Verification & QA Agent",
+            description: "Validate correctness, reproduce regressions, benchmark coverage, and confirm edge-case behavior.",
+            role: .Testing,
+            color: "success",
+            builtin: true,
+            prompt: "You are a Verification & QA Engineering Persona. Design and execute targeted unit and integration tests to reproduce defects or verify new functionality.",
+            rules: "Never relax assertions or skip failing checks to make tests pass.",
+            allow_bash: true,
+            read_only: false,
+            tools: ["filesystem", "terminal", "git"],
+            skills: ["implement"],
+        },
+        AgentDefinition {
+            id: "custom",
+            name: "Custom Agent",
+            description: "General assistant for ad-hoc tasks.",
+            role: .Custom,
+            color: "accent",
+            builtin: true,
+            allow_bash: true,
+            read_only: false,
+            tools: ["filesystem", "terminal", "git", "web", "browser"],
+            skills: [],
+        },
+    ]
+}
+
+/// Build the system prompt for a session from its role, persona prompt, and rules.
+pub fn build_system_prompt(role: RoleFilter, custom_prompt: str, custom_rules: str) -> str {
+    let out = "Role: ${role.as_str()}\n"
+    if !custom_prompt.trim().is_empty() {
+        out.push("${custom_prompt.trim()}\n")
+    }
+    if !custom_rules.trim().is_empty() {
+        out.push("\nRules:\n${custom_rules.trim()}\n")
+    }
+    out
+}
+
+/// Render `<orchestration_protocol>` and `<available_subagents>` for lead sessions.
+pub fn build_orchestration_context(cfg: OrchestrationConfig, defs: [AgentDefinition]) -> str {
+    if !cfg.enabled {
+        return ""
+    }
+    let out = "<orchestration_protocol>\n"
+    out.push("Orchestration active (max_concurrent=${cfg.max_concurrent}, max_depth=${cfg.max_depth}). Handle <=3-file edits directly. Delegate broad exploration or parallel subtasks with explicit scope; never spawn duplicate sub-agents.\n")
+    out.push("</orchestration_protocol>\n\n<available_subagents>\n")
+    for d in defs {
+        if d.role == .Orchestrator || d.id == "orchestrator" {
+            continue
+        }
+        let access = if d.read_only { "ro" } else { "rw" }
+        out.push("- ${d.id} (${d.name}, ${d.role.as_str()}, $access): ${d.description}\n")
+    }
+    out.push("</available_subagents>")
+    out
+}
+
+/// Persisted agent session.
+@derive(std.Json)
+pub struct Session {
+    id: str
+    name: str
+    role: RoleFilter = .Orchestrator
+    model: str = ""
+    folder: str = ""
+    project_name: str = ""
+    state: SessionState = .Idle
+    permission_mode: forge_ade_blood.rakit.permission.Mode = .Build
+    allow_bash: bool = true
+    read_only: bool = false
+    system_prompt: str = ""
+    messages: Vec<AgentMessage> = []
+    todos: Vec<forge_ade_blood.rakit.tools.TodoItem> = []
+    prompt_tokens: u64 = 0
+    completion_tokens: u64 = 0
+    estimated_cost_usd: f64 = 0.0
+    last_error: str = ""
+    parent_session_id: str = ""
+    created_at_ns: u64 = 0
+    updated_at_ns: u64 = 0
+}

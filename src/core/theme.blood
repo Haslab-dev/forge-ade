@@ -1,0 +1,347 @@
+namespace forge_ade_blood.core.theme
+
+// ForgeADE v2 Type Scale Tokens (from app/native/pkg/theme/theme.go).
+pub const TEXT_5XS: f32 = 7.0
+pub const TEXT_4XS: f32 = 8.0
+pub const TEXT_3XS: f32 = 10.0
+pub const TEXT_2XS: f32 = 11.0
+pub const TEXT_UI_XS: f32 = 12.0
+pub const TEXT_UI_SM: f32 = 13.0
+pub const TEXT_UI_BASE: f32 = 14.0
+pub const TEXT_UI_LG: f32 = 17.0
+pub const TEXT_UI_XL: f32 = 22.0
+pub const TEXT_UI_2XL: f32 = 26.0
+
+// ForgeADE v2 Spacing & Radius Tokens.
+pub const RADIUS_SM: f32 = 6.0
+pub const RADIUS_MD: f32 = 8.0
+pub const RADIUS_LG: f32 = 10.0
+pub const RADIUS_POPOVER: f32 = 12.0
+pub const RADIUS_XL: f32 = 14.0
+pub const RADIUS_DIALOG: f32 = 16.0
+pub const RADIUS_2XL: f32 = 18.0
+
+// ForgeADE v2 Geometry & Layout Constants.
+pub const RAIL_WIDTH_V2: f32 = 56.0
+pub const TOP_CAP_HEIGHT_V2: f32 = 36.0
+pub const PANE_TAB_BAR_HEIGHT_V2: f32 = 36.0
+pub const EDITOR_FOOTER_HEIGHT_V2: f32 = 24.0
+pub const GUTTER_WIDTH_V2: f32 = 6.0
+pub const SIDEBAR_WIDTH_V2: f32 = 248.0
+pub const DRAWER_WIDTH_V2: f32 = 344.0
+pub const DEFAULT_FONT_SIZE: f32 = 14.0
+
+/// Workspace surface mode (ForgeADE Dual-Surface architecture + all modes).
+@derive(Copy, Eq, Hash, Show)
+pub enum SurfaceMode {
+    Agent
+    Bots
+    Board
+    Editor
+    Studio
+    Git
+    Settings
+}
+
+pub fn SurfaceMode.label(m: SurfaceMode) -> str {
+    match m {
+        .Agent => "Agent AI",
+        .Bots => "Bots",
+        .Board => "Board",
+        .Editor => "Editor",
+        .Studio => "Studio",
+        .Git => "Source Control",
+        .Settings => "Settings",
+    }
+}
+
+/// Built-in palette identifiers matching ForgeADE `themePalettes.ts`.
+@derive(Copy, Eq, Hash, Show)
+pub enum PaletteId {
+    Obsidian
+    ForgeDefault
+    Blossom
+    Grove
+    Ocean
+    Ember
+    Iris
+    Glass
+}
+
+pub fn PaletteId.as_str(p: PaletteId) -> str {
+    match p {
+        .Obsidian => "obsidian",
+        .ForgeDefault => "forge-default",
+        .Blossom => "blossom",
+        .Grove => "grove",
+        .Ocean => "ocean",
+        .Ember => "ember",
+        .Iris => "iris",
+        .Glass => "glass",
+    }
+}
+
+pub fn PaletteId.display_name(p: PaletteId) -> str {
+    match p {
+        .Obsidian => "Obsidian",
+        .ForgeDefault => "ForgeADE",
+        .Blossom => "Blossom",
+        .Grove => "Grove",
+        .Ocean => "Ocean",
+        .Ember => "Ember",
+        .Iris => "Iris",
+        .Glass => "Glass",
+    }
+}
+
+/// Format `"Ln X, Col Y"` (1-based display).
+pub fn format_line_col(line: u64, col: u64) -> str {
+    "Ln ${line + 1}, Col ${col + 1}"
+}
+
+/// Abbreviate an absolute path relative to `root_dir`.
+pub fn shorten_path(full_path: str, root_dir: str) -> str {
+    if !root_dir.is_empty() && full_path.starts_with(root_dir) {
+        let rest = full_path[root_dir.len()..full_path.len()].clone()
+        let cleaned = if rest.starts_with("/") {
+            rest[1..rest.len()].clone()
+        } else {
+            rest
+        }
+        if cleaned.is_empty() {
+            return "."
+        }
+        return cleaned
+    }
+    full_path.clone()
+}
+
+/// Semantic hex palette matching `app/native/pkg/theme/tokens.go` verbatim.
+@derive(Copy, Show)
+pub struct ColorPalette {
+    canvas: u32
+    chrome: u32
+    rail: u32
+    sidebar: u32
+    toolbar: u32
+    pane: u32
+    pane_subtle: u32
+    elevated: u32
+    hover: u32
+    active: u32
+    border: u32
+    border_subtle: u32
+    border_strong: u32
+    text: u32
+    text_muted: u32
+    placeholder: u32
+    accent: u32
+    accent_bg: u32
+    accent_fg: u32
+    running: u32
+    ok: u32
+    warn: u32
+    danger: u32
+    danger_bg: u32
+    diff_add: u32
+    diff_del: u32
+    user_bubble: u32
+}
+
+/// ForgeADE v2 Obsidian Slate dark palette (exact hex values from `tokens.go`).
+pub fn obsidian_dark() -> ColorPalette {
+    ColorPalette {
+        canvas: 0x10131A,
+        chrome: 0x080A0E,
+        rail: 0x0C0F14,
+        sidebar: 0x0C0F14,
+        toolbar: 0x131720,
+        pane: 0x10131A,
+        pane_subtle: 0x131720,
+        elevated: 0x171C26,
+        hover: 0x1E2533,
+        active: 0x252E40,
+        border: 0x232A38,
+        border_subtle: 0x1B202C,
+        border_strong: 0x334155,
+        text: 0xE6ECF5,
+        text_muted: 0x9BA7B8,
+        placeholder: 0x647084,
+        accent: 0x38BDF8,
+        accent_bg: 0x162A3A,
+        accent_fg: 0x0B0E14,
+        running: 0x38BDF8,
+        ok: 0x22C55E,
+        warn: 0xF59E0B,
+        danger: 0xF43F5E,
+        danger_bg: 0x2D161E,
+        diff_add: 0x4ADE80,
+        diff_del: 0xFB7185,
+        user_bubble: 0x1B2230,
+    }
+}
+
+/// ForgeADE v2.1 Warm Stone light palette (matches original ForgeADE screenshot).
+pub fn obsidian_light() -> ColorPalette {
+    ColorPalette {
+        canvas: 0xFFFFFF,
+        chrome: 0xF4F4F6,
+        rail: 0xF4F4F6,
+        sidebar: 0xF8F8FA,
+        toolbar: 0xFAFAFC,
+        pane: 0xFFFFFF,
+        pane_subtle: 0xF8F8FA,
+        elevated: 0xFFFFFF,
+        hover: 0xECECEF,
+        active: 0xE4E4E9,
+        border: 0xE4E4E7,
+        border_subtle: 0xEDEDEF,
+        border_strong: 0xD4D4D8,
+        text: 0x18181B,
+        text_muted: 0x64646D,
+        placeholder: 0x8B8B96,
+        accent: 0x2563EB,
+        accent_bg: 0xEBF2FF,
+        accent_fg: 0xFFFFFF,
+        running: 0x2563EB,
+        ok: 0x16A34A,
+        warn: 0xD97706,
+        danger: 0xE11D48,
+        danger_bg: 0xFFF1F2,
+        diff_add: 0x15803D,
+        diff_del: 0xBE123C,
+        user_bubble: 0xF3F4F6,
+    }
+}
+
+/// Iris Light palette (subtle cool violet-indigo accent matching user's `ui-prefs.json`).
+pub fn iris_light() -> ColorPalette {
+    let base = obsidian_light()
+    ColorPalette {
+        accent: 0x4F46E5,
+        accent_bg: 0xEEF2FF,
+        running: 0x4F46E5,
+        ..base
+    }
+}
+
+/// Iris Dark palette.
+pub fn iris_dark() -> ColorPalette {
+    let base = obsidian_dark()
+    ColorPalette {
+        accent: 0x818CF8,
+        accent_bg: 0x1E1F3B,
+        running: 0x818CF8,
+        ..base
+    }
+}
+
+/// Ocean palette (sky/cyan).
+pub fn ocean_light() -> ColorPalette {
+    let base = obsidian_light()
+    ColorPalette {
+        accent: 0x0284C7,
+        accent_bg: 0xE0F2FE,
+        running: 0x0284C7,
+        ..base
+    }
+}
+
+/// Grove palette (emerald).
+pub fn grove_light() -> ColorPalette {
+    let base = obsidian_light()
+    ColorPalette {
+        accent: 0x059669,
+        accent_bg: 0xECFDF5,
+        running: 0x059669,
+        ..base
+    }
+}
+
+/// Ember palette (amber/orange).
+pub fn ember_light() -> ColorPalette {
+    let base = obsidian_light()
+    ColorPalette {
+        accent: 0xEA580C,
+        accent_bg: 0xFFF7ED,
+        running: 0xEA580C,
+        ..base
+    }
+}
+
+/// Blossom palette (rose).
+pub fn blossom_light() -> ColorPalette {
+    let base = obsidian_light()
+    ColorPalette {
+        accent: 0xE11D48,
+        accent_bg: 0xFFF1F2,
+        running: 0xE11D48,
+        ..base
+    }
+}
+
+pub fn PaletteId.from_str(s: str) -> PaletteId {
+    let l = forge_ade_blood.rakit.permission.to_lower_ascii(s.trim())
+    if l == "iris" {
+        .Iris
+    } else if l == "ocean" {
+        .Ocean
+    } else if l == "grove" {
+        .Grove
+    } else if l == "ember" {
+        .Ember
+    } else if l == "blossom" {
+        .Blossom
+    } else if l == "glass" {
+        .Glass
+    } else if l == "forge-default" {
+        .ForgeDefault
+    } else {
+        .Obsidian
+    }
+}
+
+/// Convert packed 0xRRGGBB into `ui.Color` (alpha = 1.0).
+pub fn rgb(hex: u32) -> ui.Color {
+    ui.Color.from_rgb(hex, 1.0)
+}
+
+/// Convert packed 0xRRGGBB + alpha byte into `ui.Color`.
+pub fn rgba(hex: u32, a: u8) -> ui.Color {
+    ui.Color.from_rgb(hex, a.to_f32() / 255.0)
+}
+
+/// Tracks active appearance, palette, font size, and glass preferences.
+pub struct ThemeManager {
+    dark: bool = false
+    palette: PaletteId = .Iris
+    font_size: f32 = DEFAULT_FONT_SIZE
+    chat_width: str = "wide"
+    diff_scheme: str = "classic"
+}
+
+pub fn ThemeManager.new() -> ThemeManager {
+    ThemeManager {}
+}
+
+pub fn ThemeManager.colors(tm: ThemeManager) -> ColorPalette {
+    if tm.dark {
+        match tm.palette {
+            .Iris => iris_dark(),
+            _ => obsidian_dark(),
+        }
+    } else {
+        match tm.palette {
+            .Iris => iris_light(),
+            .Ocean => ocean_light(),
+            .Grove => grove_light(),
+            .Ember => ember_light(),
+            .Blossom => blossom_light(),
+            _ => obsidian_light(),
+        }
+    }
+}
+
+pub fn ThemeManager.toggle_appearance(mut tm: ThemeManager) {
+    tm.dark = !tm.dark
+}

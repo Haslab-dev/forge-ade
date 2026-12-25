@@ -1,0 +1,11 @@
+# Build outputs, Blood cache, & local ForgeADE attachments
+build/
+.blood/
+.forge/
+
+# OS & editor files
+.DS_Store
+*.swp
+*.swo
+*.tmp
+*.log

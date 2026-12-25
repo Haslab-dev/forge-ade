@@ -1,0 +1,209 @@
+namespace forge_ade_blood.rakit.loop_detector
+
+pub const DEFAULT_LOOP_WINDOW_SIZE: u64 = 10
+pub const DEFAULT_LOOP_MAX_REPEATS: u64 = 4
+pub const DEFAULT_DOOM_LOOP_BLOCK_THRESHOLD: u64 = 3
+pub const DOOM_LOOP_MESSAGE: str = "Doom loop detected: the same tool was called repeatedly with identical arguments without making progress. Change your approach or arguments."
+
+pub const THRASH_CONSECUTIVE_FAILURES: u64 = 3
+pub const THRASH_REPEAT_COUNT: u64 = 3
+pub const THRASH_WARNING_TEXT: str = "Loop detected: delegate to a subagent or change approach."
+
+/// Observed tool execution signature stored in the sliding window.
+pub struct ToolExecutionSignature {
+    tool_name: str
+    input: str
+    output: str
+    hash: str
+}
+
+/// Result returned from `LoopDetector.record`.
+pub struct LoopCheck {
+    is_loop: bool
+    repeat_count: u64
+    tool_name: str = ""
+}
+
+/// Sliding-window + consecutive-input circuit breaker for runaway tool loops.
+pub struct LoopDetector {
+    window_size: u64
+    max_repeats: u64
+    window: Vec<ToolExecutionSignature> = []
+    has_loop: bool = false
+    loop_tool: str = ""
+    loop_count: u64 = 0
+    consecutive_input_hash: str = ""
+    consecutive_input_count: u64 = 0
+    consecutive_input_tool: str = ""
+}
+
+pub fn LoopDetector.new(window_size: u64 = DEFAULT_LOOP_WINDOW_SIZE, max_repeats: u64 = DEFAULT_LOOP_MAX_REPEATS) -> LoopDetector {
+    let ws = if window_size == 0 { DEFAULT_LOOP_WINDOW_SIZE } else { window_size }
+    let mr = if max_repeats == 0 { DEFAULT_LOOP_MAX_REPEATS } else { max_repeats }
+    LoopDetector {
+        window_size: ws,
+        max_repeats: mr,
+        window: Vec.with_capacity(ws),
+    }
+}
+
+/// Compute a stable hex digest for `(tool_name, input, output)`.
+pub fn compute_signature(tool_name: str, input: str, output: str) -> str {
+    let norm = input.trim()
+    let payload = std.bytes.Bytes.new()
+    payload.push_str(tool_name)
+    payload.push_byte(0)
+    payload.push_str(norm)
+    payload.push_byte(0)
+    payload.push_str(output)
+    payload.push_byte(0)
+    let digest: [u8; 32] = std.hash.blake3(payload.view_of())
+    forge_ade_blood.rakit.store.hex_encode(digest[..])
+}
+
+/// Compute a stable hex digest for `(tool_name, input)`.
+pub fn compute_input_hash(tool_name: str, input: str) -> str {
+    let norm = input.trim()
+    let payload = std.bytes.Bytes.new()
+    payload.push_str(tool_name)
+    payload.push_byte(0)
+    payload.push_str(norm)
+    let digest: [u8; 32] = std.hash.blake3(payload.view_of())
+    forge_ade_blood.rakit.store.hex_encode(digest[..])
+}
+
+/// Record one tool invocation and evaluate whether a loop has formed.
+pub fn LoopDetector.record(mut d: LoopDetector, tool_name: str, input: str, output: str) -> LoopCheck {
+    let hash = compute_signature(tool_name, input, output)
+    let input_hash = compute_input_hash(tool_name, input)
+
+    if input_hash == d.consecutive_input_hash {
+        d.consecutive_input_count += 1
+    } else {
+        d.consecutive_input_hash = input_hash
+        d.consecutive_input_count = 1
+        d.consecutive_input_tool = tool_name.clone()
+    }
+
+    if d.consecutive_input_count > d.max_repeats {
+        d.has_loop = true
+        d.loop_tool = tool_name.clone()
+        d.loop_count = d.consecutive_input_count
+        return LoopCheck {
+            is_loop: true,
+            repeat_count: d.consecutive_input_count,
+            tool_name: tool_name.clone(),
+        }
+    }
+
+    d.window.push(ToolExecutionSignature {
+        tool_name: tool_name.clone(),
+        input: input.clone(),
+        output: output.clone(),
+        hash,
+    })
+    if d.window.len() > d.window_size {
+        let start = d.window.len() - d.window_size
+        d.window = d.window.slice(start, d.window.len())
+    }
+
+    let counts: Map<str, u64> = Map.new()
+    let names: Map<str, str> = Map.new()
+    for entry in d.window {
+        let cur = counts.lookup(entry.hash) ?? 0
+        counts.insert(entry.hash.clone(), cur + 1)
+        names.insert(entry.hash.clone(), entry.tool_name.clone())
+    }
+
+    let max_count: u64 = 0
+    let max_tool = ""
+    counts.for_each { h, c =>
+        if c > max_count {
+            max_count = c
+            max_tool = names.lookup(h) ?? ""
+        }
+    }
+
+    if max_count > d.max_repeats {
+        d.has_loop = true
+        d.loop_tool = max_tool.clone()
+        d.loop_count = max_count
+        return LoopCheck { is_loop: true, repeat_count: max_count, tool_name: max_tool }
+    }
+
+    LoopCheck { is_loop: false, repeat_count: max_count, tool_name: "" }
+}
+
+/// Check before execution whether the exact same `(tool_name, input)` has
+/// already run consecutively `>= threshold - 1` times.
+pub fn LoopDetector.is_consecutive_doom_loop(d: LoopDetector, tool_name: str, input: str, threshold: u64 = DEFAULT_DOOM_LOOP_BLOCK_THRESHOLD) -> bool {
+    let eff = if threshold <= 1 { DEFAULT_DOOM_LOOP_BLOCK_THRESHOLD } else { threshold }
+    let ih = compute_input_hash(tool_name, input)
+    d.consecutive_input_hash == ih && d.consecutive_input_count >= eff - 1
+}
+
+pub fn LoopDetector.reset(mut d: LoopDetector) {
+    d.window.clear()
+    d.has_loop = false
+    d.loop_tool = ""
+    d.loop_count = 0
+    d.consecutive_input_hash = ""
+    d.consecutive_input_count = 0
+    d.consecutive_input_tool = ""
+}
+
+pub fn format_loop_warning(tool_name: str, repeat_count: u64) -> str {
+    "Agent circuit breaker triggered: tool '${tool_name}' was invoked with identical input and output ${repeat_count} times within recent steps without progress. Halting turn to prevent runaway token spend."
+}
+
+/// Per-session thrash alarm state (softer nudge than `LoopDetector`).
+pub struct ThrashState {
+    consecutive_failures: u64 = 0
+    last_sig: str = ""
+    sig_count: u64 = 0
+    pending: str = ""
+}
+
+pub fn ThrashState.new() -> ThrashState {
+    ThrashState {}
+}
+
+/// Ingest one tool result. Returns a warning once per episode, or `""` when healthy.
+pub fn ThrashState.record(mut t: ThrashState, tool: str, args: str, is_err: bool) -> str {
+    let sig = "${tool}\x00${args}"
+    if sig == t.last_sig {
+        t.sig_count += 1
+    } else {
+        t.last_sig = sig
+        t.sig_count = 1
+    }
+    if is_err {
+        t.consecutive_failures += 1
+    } else {
+        t.consecutive_failures = 0
+        t.pending = ""
+    }
+    if !t.pending.is_empty() {
+        return ""
+    }
+    if t.consecutive_failures >= THRASH_CONSECUTIVE_FAILURES {
+        t.pending = "${THRASH_WARNING_TEXT} (${t.consecutive_failures} consecutive tool failures — last failing tool: ${tool})."
+        return t.pending.clone()
+    }
+    if t.sig_count >= THRASH_REPEAT_COUNT {
+        t.pending = "${THRASH_WARNING_TEXT} (${tool} called ${t.sig_count}x with identical arguments)."
+        return t.pending.clone()
+    }
+    ""
+}
+
+pub fn ThrashState.take(mut t: ThrashState) -> str {
+    std.mem.take(mut t.pending)
+}
+
+pub fn ThrashState.reset(mut t: ThrashState) {
+    t.consecutive_failures = 0
+    t.last_sig = ""
+    t.sig_count = 0
+    t.pending = ""
+}

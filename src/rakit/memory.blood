@@ -1,0 +1,216 @@
+namespace forge_ade_blood.rakit.memory
+
+/// Persistent memory entry across agent turns (matches RakitKode `memory/memory.go`).
+@derive(Eq, Show, std.Json)
+pub struct Entry {
+    id: str
+    key: str
+    content: str
+    category: str = "project"
+    scope: str = "workspace"
+    created_at_ns: u64 = 0
+    updated_at_ns: u64 = 0
+}
+
+/// Manages workspace and global persistent memory (`memory.json` + `MEMORY.md`).
+pub struct Manager {
+    workspace_dir: str = ""
+    global_dir: str = ""
+    store_cfg: forge_ade_blood.rakit.store.StoreConfig = forge_ade_blood.rakit.store.StoreConfig {}
+    entries: Vec<Entry> = []
+}
+
+pub fn Manager.new(workspace_dir: str, global_dir: str = "") -> Manager {
+    Manager {
+        workspace_dir: workspace_dir.clone(),
+        global_dir: global_dir.clone(),
+        store_cfg: forge_ade_blood.rakit.store.StoreConfig.default(),
+        entries: [],
+    }
+}
+
+priv fn make_entry_id(key: str) -> str {
+    let lower = forge_ade_blood.rakit.permission.to_lower_ascii(key.trim())
+    lower.replace(" ", "-")
+}
+
+/// Load entries from `memory.json` (falling back to `MEMORY.md`).
+priv fn load_from_dir(dir: str, scope: str, mut entries: Vec<Entry>) needs { std.sys.Fs } {
+    if dir.is_empty() {
+        return
+    }
+    let json_path = std.path.join(dir, "memory.json")
+    if std.sys.Fs.exists(json_path) ?? false {
+        let raw = std.sys.Fs.read_text(json_path) catch { _ => return }
+        let list = std.json.decode<Vec<Entry>>(raw) catch { _ => return }
+        for e in move list {
+            let item = Entry {
+                id: if e.id.is_empty() { make_entry_id(e.key) } else { e.id },
+                key: e.key,
+                content: e.content,
+                category: if e.category.is_empty() { "project" } else { e.category },
+                scope: if e.scope.is_empty() { scope.clone() } else { e.scope },
+                created_at_ns: e.created_at_ns,
+                updated_at_ns: e.updated_at_ns,
+            }
+            upsert_local(mut entries, move item)
+        }
+        return
+    }
+    let md_path = std.path.join(dir, "MEMORY.md")
+    if std.sys.Fs.exists(md_path) ?? false {
+        let content = std.sys.Fs.read_text(md_path) catch { _ => return }
+        let trimmed = content.trim()
+        if !trimmed.is_empty() {
+            upsert_local(mut entries, Entry {
+                id: "${scope}-general",
+                key: "project_guidelines",
+                content: trimmed,
+                category: "project",
+                scope: scope.clone(),
+            })
+        }
+    }
+}
+
+priv fn upsert_local(mut entries: Vec<Entry>, move e: Entry) {
+    let n = entries.len()
+    for i in 0..n {
+        if entries[i].id == e.id {
+            entries[i] = e
+            return
+        }
+    }
+    entries.push(move e)
+}
+
+/// Reload both global and workspace memories from disk.
+pub fn Manager.reload(mut m: Manager) needs { std.sys.Env, std.sys.Fs } {
+    m.entries.clear()
+    let gdir = if !m.global_dir.is_empty() {
+        m.global_dir.clone()
+    } else {
+        forge_ade_blood.rakit.store.resolve_root_path(m.store_cfg)
+    }
+    load_from_dir(gdir, "global", mut m.entries)
+    if !m.workspace_dir.is_empty() {
+        load_from_dir(std.path.join(m.workspace_dir, ".forge"), "workspace", mut m.entries)
+        let proj = forge_ade_blood.rakit.store.project_dir(m.store_cfg, "memory", m.workspace_dir) catch { _ => "" }
+        if !proj.is_empty() {
+            load_from_dir(proj, "workspace", mut m.entries)
+        }
+    }
+}
+
+pub fn Manager.list(m: Manager) -> Vec<Entry> {
+    m.entries.clone()
+}
+
+pub fn Manager.search(m: Manager, query: str) -> Vec<Entry> {
+    let q = forge_ade_blood.rakit.permission.to_lower_ascii(query.trim())
+    if q.is_empty() {
+        return m.entries.clone()
+    }
+    let out: Vec<Entry> = []
+    for e in m.entries {
+        let lk = forge_ade_blood.rakit.permission.to_lower_ascii(e.key)
+        let lc = forge_ade_blood.rakit.permission.to_lower_ascii(e.content)
+        let lcat = forge_ade_blood.rakit.permission.to_lower_ascii(e.category)
+        if lk.contains(q) || lc.contains(q) || lcat.contains(q) {
+            out.push(e.clone())
+        }
+    }
+    out
+}
+
+/// Save or update a memory entry in-memory (and persist if disk helpers are called).
+pub fn Manager.save_entry(mut m: Manager, move e: Entry, now_ns: u64 = 0) {
+    if e.key.trim().is_empty() {
+        return
+    }
+    let id = if e.id.is_empty() { make_entry_id(e.key) } else { e.id }
+    let cat = if e.category.is_empty() { "project" } else { e.category }
+    let scope = if e.scope == "global" { "global" } else { "workspace" }
+    let created = if e.created_at_ns == 0 { now_ns } else { e.created_at_ns }
+    upsert_local(mut m.entries, Entry {
+        id,
+        key: e.key,
+        content: e.content,
+        category: cat,
+        scope,
+        created_at_ns: created,
+        updated_at_ns: now_ns,
+    })
+}
+
+/// Delete an entry by ID or key. Returns true if removed.
+pub fn Manager.delete_entry(mut m: Manager, id_or_key: str) -> bool {
+    let next: Vec<Entry> = []
+    let removed = false
+    for e in m.entries {
+        if !removed && (e.id == id_or_key || e.key == id_or_key) {
+            removed = true
+        } else {
+            next.push(e.clone())
+        }
+    }
+    m.entries = next
+    removed
+}
+
+/// Persist all entries of `scope` ("global" or "workspace") to `memory.json` and `MEMORY.md`.
+pub fn Manager.persist_scope(m: Manager, scope: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = if scope == "global" {
+        if !m.global_dir.is_empty() {
+            m.global_dir.clone()
+        } else {
+            forge_ade_blood.rakit.store.root(m.store_cfg)?
+        }
+    } else {
+        if m.workspace_dir.is_empty() {
+            return
+        }
+        forge_ade_blood.rakit.store.project_dir(m.store_cfg, "memory", m.workspace_dir)?
+    }
+    std.sys.Fs.make_dir_all(dir)?
+    let list: Vec<Entry> = []
+    for e in m.entries {
+        if e.scope == scope {
+            list.push(e.clone())
+        }
+    }
+    let json = std.json.encode<Vec<Entry>>(list)
+    std.sys.write_text(std.path.join(dir, "memory.json"), json)?
+
+    let md = "# Persistent Memory\n\nThis file is automatically maintained by ForgeADE agent memory harness.\n\n"
+    for e in list {
+        md.push("## ${e.key} (${e.category})\n${e.content}\n\n")
+    }
+    std.sys.write_text(std.path.join(dir, "MEMORY.md"), md)?
+}
+
+/// Render the `<project_memory>` prompt block, optionally bounded to `max_chars` (0 = unbounded).
+pub fn Manager.format_prompt(m: Manager, max_chars: u64 = 0) -> str {
+    if m.entries.is_empty() {
+        return ""
+    }
+    let sorted = m.entries.clone()
+    sorted.sort_by { a, b =>
+        if a.updated_at_ns != b.updated_at_ns {
+            b.updated_at_ns.cmp(a.updated_at_ns)
+        } else {
+            a.key.cmp(b.key)
+        }
+    }
+    let out = "\n<project_memory>\nThe following long-term memories and project conventions have been persisted across sessions:\n"
+    for e in sorted {
+        let line = "- [${e.category}] ${e.key}: ${e.content}\n"
+        if max_chars > 0 && out.len() + line.len() > max_chars {
+            out.push("- (more memories omitted)\n")
+            break
+        }
+        out.push(line)
+    }
+    out.push("</project_memory>\n")
+    out
+}

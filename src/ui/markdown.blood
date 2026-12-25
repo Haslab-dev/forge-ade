@@ -1,0 +1,168 @@
+namespace forge_ade_blood.ui.markdown
+
+/// Structured Markdown block parsed from assistant messages.
+@derive(Eq, Show)
+pub enum MdBlock {
+    Heading { level: u64, text: str }
+    Paragraph { text: str }
+    Quote { text: str }
+    Bullet { text: str }
+    Numbered { prefix: str, text: str }
+    CodeBlock { lang: str, code: str }
+    TableRow { cells: Vec<str> }
+    Rule
+}
+
+/// Convert `[label](url)` Markdown links into plain `label` text.
+priv fn strip_md_links(s: str) -> str {
+    let cur = s.clone()
+    loop (guard: u64 = 0) {
+        if guard >= 32 { break }
+        let ob = cur.find("[") catch { _ => break }
+        let mid = cur.find_from("](", ob + 1) catch { _ => break }
+        let cb = cur.find_from(")", mid + 2) catch { _ => break }
+        let before = cur[0..ob].clone()
+        let label = cur[(ob + 1)..mid].clone()
+        let after = cur[(cb + 1)..cur.len()].clone()
+        cur = "${before}${label}${after}"
+        continue(guard + 1)
+    }
+    cur
+}
+
+/// Strip inline Markdown delimiters (`[label](url)`, `**`, `__`, `*`, `` ` ``) for clean rich-text display.
+pub fn strip_inline_md(s: str) -> str {
+    let unlinked = strip_md_links(s)
+    let clean = unlinked.replace("**", "").replace("__", "").replace("`", "")
+    // Strip paired `*italic*` markers while preserving standalone ` * ` multiplication spaces
+    let out = ""
+    let bs = std.bytes.of_str(clean)
+    let n = bs.len()
+    for i in 0..n {
+        if bs[i] == 42u8 {
+            let prev_sp = i == 0 || bs[i - 1] == 32u8
+            let next_sp = i + 1 >= n || bs[i + 1] == 32u8
+            if prev_sp && next_sp {
+                out.push("*")
+            }
+            continue
+        }
+        let chunk = std.bytes.Bytes.new()
+        chunk.push_byte(bs[i])
+        out.push(chunk.to_str() catch { _ => "" })
+    }
+    out
+}
+
+/// Split `"1. **Title** — body"` into `(prefix, body)` if line begins with digits + `. `.
+priv fn parse_numbered(trimmed: str) -> Option<(str, str)> {
+    let dot_idx = trimmed.find(". ") catch { _ => return .None }
+    if dot_idx == 0 || dot_idx > 4 {
+        return .None
+    }
+    for i in 0..dot_idx {
+        let b = trimmed.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+    }
+    let prefix = trimmed[0..(dot_idx + 1)].clone()
+    let body = trimmed[(dot_idx + 2)..trimmed.len()].trim()
+    .Some((prefix, body))
+}
+
+/// Parse Markdown text into structured blocks (headings, lists, code fences, rules, paragraphs).
+pub fn parse_blocks(raw: str) -> Vec<MdBlock> {
+    let blocks: Vec<MdBlock> = []
+    let in_code = false
+    let code_lang = ""
+    let code_lines: Vec<str> = []
+
+    for line in raw.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("```") {
+            if in_code {
+                blocks.push(MdBlock.CodeBlock {
+                    lang: code_lang.clone(),
+                    code: std.text.join(code_lines, "\n"),
+                })
+                code_lines.clear()
+                code_lang = ""
+                in_code = false
+            } else {
+                code_lang = trimmed[3..trimmed.len()].trim()
+                in_code = true
+            }
+            continue
+        }
+        if in_code {
+            code_lines.push(line.clone())
+            continue
+        }
+        if trimmed.is_empty() {
+            continue
+        }
+        if trimmed == "---" || trimmed == "***" {
+            blocks.push(MdBlock.Rule)
+            continue
+        }
+        if trimmed.starts_with("> ") {
+            blocks.push(MdBlock.Quote { text: strip_inline_md(trimmed[2..trimmed.len()].trim()) })
+            continue
+        }
+        if trimmed.starts_with("|") && trimmed.ends_with("|") {
+            let inner = trimmed[1..(trimmed.len() - 1)].trim()
+            if inner.replace("-", "").replace("|", "").replace(":", "").trim().is_empty() {
+                continue
+            }
+            let cells: Vec<str> = []
+            for part in inner.split("|") {
+                cells.push(strip_inline_md(part.trim()))
+            }
+            blocks.push(MdBlock.TableRow { cells })
+            continue
+        }
+        if trimmed.starts_with("### ") {
+            blocks.push(MdBlock.Heading { level: 3, text: strip_inline_md(trimmed[4..trimmed.len()].trim()) })
+            continue
+        }
+        if trimmed.starts_with("## ") {
+            blocks.push(MdBlock.Heading { level: 2, text: strip_inline_md(trimmed[3..trimmed.len()].trim()) })
+            continue
+        }
+        if trimmed.starts_with("# ") {
+            blocks.push(MdBlock.Heading { level: 1, text: strip_inline_md(trimmed[2..trimmed.len()].trim()) })
+            continue
+        }
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            blocks.push(MdBlock.Bullet { text: strip_inline_md(trimmed[2..trimmed.len()].trim()) })
+            continue
+        }
+        if parse_numbered(trimmed) is .Some((prefix, body)) {
+            blocks.push(MdBlock.Numbered { prefix, text: strip_inline_md(body) })
+            continue
+        }
+        blocks.push(MdBlock.Paragraph { text: strip_inline_md(trimmed) })
+    }
+    if in_code && !code_lines.is_empty() {
+        blocks.push(MdBlock.CodeBlock {
+            lang: code_lang,
+            code: std.text.join(code_lines, "\n"),
+        })
+    }
+    blocks
+}
+
+/// Mask an API key so secrets are never shown in plaintext unless toggled open.
+pub fn mask_secret(secret: str) -> str {
+    let s = secret.trim()
+    if s.is_empty() {
+        return ""
+    }
+    if s.len() <= 8 {
+        return "••••••••"
+    }
+    let prefix = s[0..4].clone()
+    let suffix = s[(s.len() - 4)..s.len()].clone()
+    "${prefix}••••••••${suffix}"
+}

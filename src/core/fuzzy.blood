@@ -1,0 +1,36 @@
+namespace forge_ade_blood.core.fuzzy
+
+/// VS Code-style fuzzy matcher wrapper around Blood's `pkg/fuzzy` plus basename awareness
+/// (matching `app/native/pkg/fuzzy/fuzzy.go`).
+pub fn score_text(query: str, target: str) -> Option<i64> {
+    let q = query.trim()
+    if q.is_empty() {
+        return .Some(0)
+    }
+    let m = fuzzy.Matcher.new(.Insensitive)
+    m.score_only(q, target)
+}
+
+/// Basename-aware fuzzy path score (basename matches win ties outright).
+pub fn score_file_path(query: str, file_path: str) -> Option<i64> {
+    let q = query.trim()
+    if q.is_empty() {
+        return .Some(0)
+    }
+    let sep = loop (i: u64 = file_path.len(), found: Option<u64> = .None) {
+        if i == 0 { break found }
+        let idx = i - 1
+        let b = file_path.byte(idx)
+        if b == '/' || b == '\\' {
+            break .Some(idx)
+        }
+        continue(idx, found)
+    }
+    if sep is .Some(pos) {
+        let base = file_path[(pos + 1)..file_path.len()].clone()
+        if score_text(q, base) is .Some(base_score) {
+            return .Some(base_score + 60)
+        }
+    }
+    score_text(q, file_path)
+}

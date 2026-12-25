@@ -1,0 +1,345 @@
+namespace forge_ade_blood.ui
+
+/// Settings left-rail section tabs matching ForgeADE's Preferences layout.
+@derive(Copy, Eq, Hash, Show)
+pub enum SettingsSection {
+    General
+    Appearance
+    Shortcuts
+    Providers
+    AcpAgents
+    Accounts
+    Automations
+    Extensions
+    ToolsContext
+    Studio
+}
+
+pub fn SettingsSection.label(sec: SettingsSection) -> str {
+    match sec {
+        .General => "General",
+        .Appearance => "Appearance",
+        .Shortcuts => "Shortcuts",
+        .Providers => "Providers",
+        .AcpAgents => "ACP Agents",
+        .Accounts => "Accounts & Usage",
+        .Automations => "Automations",
+        .Extensions => "Extensions & MCP",
+        .ToolsContext => "Tools & Context",
+        .Studio => "Studio",
+    }
+}
+
+pub fn SettingsSection.icon(sec: SettingsSection) -> str {
+    match sec {
+        .General => "gearshape",
+        .Appearance => "paintpalette",
+        .Shortcuts => "keyboard",
+        .Providers => "cpu",
+        .AcpAgents => "bolt.horizontal.circle",
+        .Accounts => "person.circle",
+        .Automations => "clock",
+        .Extensions => "puzzlepiece",
+        .ToolsContext => "wrench.and.screwdriver",
+        .Studio => "sparkles",
+    }
+}
+
+/// Bots left-sidebar view mode.
+@derive(Copy, Eq, Hash, Show)
+pub enum BotsNavTab {
+    Chat
+    Today
+    Schedule
+    Activity
+}
+
+/// Editor left sidebar tabs.
+@derive(Copy, Eq, Hash, Show)
+pub enum EditorSidebarTab {
+    Files
+    Symbols
+    Search
+}
+
+/// Studio topbar tabs.
+@derive(Copy, Eq, Hash, Show)
+pub enum StudioTab {
+    Canvas
+    Paint
+    Vault
+}
+
+/// Studio preview layout mode.
+@derive(Copy, Eq, Hash, Show)
+pub enum StudioViewMode {
+    Preview
+    Split
+    Code
+}
+
+/// Board view toggle.
+@derive(Copy, Eq, Hash, Show)
+pub enum BoardViewMode {
+    Kanban
+    List
+}
+
+/// One simple paint dot/stroke mark on the Studio Paint canvas.
+@derive(Copy, Eq, Show)
+pub struct PaintMark {
+    x: f32
+    y: f32
+    color_hex: u32
+    radius: f32
+}
+
+/// Pending host side effect queued by the pure UI `update` callback and
+/// executed on the next `Runner.next` turn with full `std.sys.Host` access.
+@derive(Eq, Show)
+pub enum PendingAction {
+    None
+    OpenFile { rel_path: str }
+    SaveFile
+    SendPrompt
+    SendBotPrompt
+    LoadBotHistory { bot_id: str }
+    OpenDiskSession { session_id: str, title: str, workspace_path: str, agent_id: str }
+    NewSession { persona_id: str }
+    StartBotChat { bot_id: str }
+    StartBoardTask { task_id: str }
+    SwitchWorkspace { dir: str }
+    RefreshGit
+    StageFile { path: str }
+    UnstageFile { path: str }
+    StageAll
+    GenerateCommitMsg
+    Commit
+    SaveProvider
+    FetchModels
+    RevealInFinder
+    OpenExternalTerminal
+    RunTerminalCmd
+    RunEditorSearch
+    LoadStudioPreview { index: u64 }
+    OpenStudioExternal { path: str }
+    GenerateStudioArtifact
+    ProbeAcpClis
+    ReloadAll
+}
+
+/// UI messages emitted by controls in the ForgeADE Blood desktop window.
+@derive(Eq, Show)
+pub enum Msg {
+    Noop
+    CloseRequested
+    SetMode { mode: forge_ade_blood.core.theme.SurfaceMode }
+    SetPrevMode
+    SetSettingsSection { section: SettingsSection }
+    SetBotsNavTab { tab: BotsNavTab }
+    ToggleCreateBotModal
+    SetEditorTab { tab: EditorSidebarTab }
+    ToggleEditorDir { rel_path: str }
+    SetEditorSearchQuery { value: str }
+    RunEditorSearch
+    JumpToSearchHit { rel_path: str, line: u64 }
+    ToggleTerminal
+    SetTermCmdDraft { value: str }
+    RunTerminalCmd
+    ClearTerminal
+    SetStudioTab { tab: StudioTab }
+    SetStudioViewMode { view_mode: StudioViewMode }
+    SelectStudioAsset { index: u64 }
+    SetStudioVaultFilter { filter: str }
+    SetStudioPromptDraft { value: str }
+    GenerateStudioArtifact
+    OpenStudioExternal { path: str }
+    SetPaintColor { hex: u32 }
+    SetPaintBrush { px: f32 }
+    AddPaintPreset { kind: u8 }
+    ClearPaint
+    SetBoardViewMode { view_mode: BoardViewMode }
+    SetBoardSearch { value: str }
+    SetSettingsFilter { value: str }
+    SetEffort { effort: str }
+    CycleEffort
+    SetActiveDriver { driver_id: str }
+    SetAcpPermMode { mode: str }
+    ProbeAcpClis
+    ToggleThinking { msg_id: str }
+    ToggleToolBlock { block_key: str }
+    ToggleModelPicker
+    ToggleAcpPicker
+    ResumeAcpSession { acp_id: str }
+    OpenDiskSession { session_id: str, title: str, workspace_path: str, agent_id: str }
+    SelectBotGroup { group_id: str }
+    SetSidebarSearch { value: str }
+    ToggleSidebar
+    ToggleQuotaPopover
+    ToggleHeaderMenu
+    CloseOverlays
+    ToggleTheme
+    ToggleAutoSave
+    ToggleSnapshots
+    ToggleEditorRaw
+    ToggleShowApiKey
+    ToggleBotsDetail
+    SetPalette { palette: forge_ade_blood.core.theme.PaletteId }
+    SwitchWorkspace { dir: str }
+    SetFileFilter { value: str }
+    SelectFile { rel_path: str }
+    CloseEditorTab { rel_path: str }
+    SetEditorDraft { value: str }
+    SaveFile
+    SetPromptDraft { value: str }
+    SendPrompt
+    NewSession { persona_id: str }
+    SelectSession { session_id: str }
+    CloseSession { session_id: str }
+    CyclePersona
+    SetPermMode { mode: forge_ade_blood.rakit.permission.Mode }
+    CyclePermMode
+    SelectBot { bot_id: str }
+    StartBotChat { bot_id: str }
+    SetBotMsgDraft { value: str }
+    SendBotPrompt
+    SetBotNameDraft { value: str }
+    SetBotRoleDraft { value: str }
+    SetBotPromptDraft { value: str }
+    AddBot
+    RefreshGit
+    SelectGitFile { path: str, staged: bool }
+    StageFile { path: str }
+    UnstageFile { path: str }
+    StageAll
+    SetCommitDraft { value: str }
+    GenerateCommitMsg
+    Commit
+    SetBoardDraft { value: str }
+    AddBoardTask
+    MoveBoardTask { id: str, status: str }
+    StartBoardTask { id: str }
+    DeleteBoardTask { id: str }
+    SelectProfile { provider_id: str }
+    SelectModel { model_id: str }
+    SetProviderDraft { value: str }
+    SetBaseUrlDraft { value: str }
+    SetApiKeyDraft { value: str }
+    SetModelDraft { value: str }
+    PickProviderPreset { provider_id: str }
+    FetchModels
+    SaveProvider
+    SetMemKeyDraft { value: str }
+    SetMemContentDraft { value: str }
+    AddMemory
+    DeleteMemory { id: str }
+    RevealInFinder
+    OpenExternalTerminal
+    ReloadAll
+}
+
+/// Complete desktop application state (holds engine + view drafts).
+pub struct AppState {
+    eng: forge_ade_blood.core.engine.ForgeEngine
+    mode: forge_ade_blood.core.theme.SurfaceMode = .Agent
+    prev_mode: forge_ade_blood.core.theme.SurfaceMode = .Agent
+    settings_section: SettingsSection = .Providers
+    settings_filter: str = ""
+    bots_nav_tab: BotsNavTab = .Chat
+    show_create_bot_modal: bool = false
+    bot_msg_draft: str = ""
+    editor_tab: EditorSidebarTab = .Files
+    editor_open_tabs: Vec<str> = []
+    editor_expanded_dirs: Vec<str> = []
+    editor_search_query: str = ""
+    editor_search_hits: Vec<forge_ade_blood.core.workspace.FileSearchHit> = []
+    show_terminal: bool = false
+    term_cmd_draft: str = ""
+    term_output: str = ""
+    studio_tab: StudioTab = .Canvas
+    studio_view_mode: StudioViewMode = .Preview
+    studio_selected_idx: u64 = 0
+    studio_vault_filter: str = "All"
+    studio_prompt_draft: str = ""
+    studio_source_text: str = ""
+    studio_preview_w: u64 = 0
+    studio_preview_h: u64 = 0
+    studio_preview_rgba: Vec<u8> = []
+    studio_preview_tris: Vec<ui.engine.TriInst> = []
+    paint_color_hex: u32 = 0x5B5BD6
+    paint_brush_px: f32 = 6.0
+    paint_marks: Vec<PaintMark> = []
+    board_view_mode: BoardViewMode = .Kanban
+    board_search: str = ""
+    reasoning_effort: str = "High"
+    active_driver: str = "builtin"
+    acp_remote_session_id: str = ""
+    expanded_thinking: Vec<str> = []
+    expanded_tools: Vec<str> = []
+    sidebar_search: str = ""
+    show_sidebar: bool = true
+    show_model_picker: bool = false
+    show_acp_picker: bool = false
+    show_quota_popover: bool = false
+    show_header_menu: bool = false
+    show_api_key: bool = false
+    bots_detailed: bool = false
+    editor_raw_mode: bool = false
+    active_session_id: str = ""
+    active_bot_id: str = ""
+    active_group_id: str = ""
+    bot_sessions: Vec<forge_ade_blood.rakit.agent.Session> = []
+    bot_name_draft: str = ""
+    bot_role_draft: str = ""
+    bot_prompt_draft: str = ""
+    mem_key_draft: str = ""
+    mem_content_draft: str = ""
+    prompt_draft: str = ""
+    editor_path: str = ""
+    editor_draft: str = ""
+    editor_status: str = ""
+    git_selected_path: str = ""
+    git_diff_text: str = ""
+    commit_draft: str = ""
+    git_status_msg: str = ""
+    board_draft: str = ""
+    status_banner: str = "Ready"
+    pending: PendingAction = .None
+    commits: Vec<forge_ade_blood.core.git.GitCommit> = []
+}
+
+pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppState {
+    let active_sid = if !eng.rakit.agents.sessions.is_empty() {
+        eng.rakit.agents.sessions[0].id.clone()
+    } else {
+        ""
+    }
+    let active_bid = if !eng.bots.bots.is_empty() {
+        eng.bots.bots[0].id.clone()
+    } else {
+        ""
+    }
+    let active_model = eng.rakit.llm.active_model()
+    if !active_model.is_empty() {
+        eng.settings.draft_model = active_model
+    }
+    if !eng.rakit.llm.config.active_provider_id.is_empty() {
+        let pid = eng.rakit.llm.config.active_provider_id.clone()
+        eng.settings.draft_provider_id = pid.clone()
+        for p in eng.rakit.llm.config.profiles {
+            if p.id == pid {
+                eng.settings.draft_base_url = p.base_url.clone()
+                eng.settings.draft_api_key = p.api_key.clone()
+                break
+            }
+        }
+    }
+    AppState {
+        eng,
+        mode: .Agent,
+        prev_mode: .Agent,
+        show_sidebar: true,
+        active_session_id: active_sid,
+        active_bot_id: active_bid,
+    }
+}

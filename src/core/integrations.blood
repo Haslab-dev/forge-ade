@@ -1,0 +1,83 @@
+namespace forge_ade_blood.core.integrations
+
+/// Display-only scheduled automation entry from `~/.forge-ade/schedules.json`.
+@derive(Eq, Show)
+pub struct ScheduleItem {
+    id: str
+    session_id: str = ""
+    prompt: str = ""
+    status: str = "active"
+    next_run: str = ""
+    task_id: str = ""
+}
+
+/// Display-only MCP server metadata from `~/.forge-ade/mcp_servers.json`
+/// (intentionally omits `args` and `env` to avoid exposing inline credentials).
+@derive(Eq, Show)
+pub struct McpServerSummary {
+    name: str
+    command: str = ""
+    server_type: str = "local"
+    enabled: bool = true
+}
+
+/// Loads safe summaries for Automations & MCP Extensions views.
+pub struct IntegrationsManager {
+    data_dir: str = ""
+    schedules: Vec<ScheduleItem> = []
+    mcp_servers: Vec<McpServerSummary> = []
+}
+
+pub fn IntegrationsManager.new(data_dir: str = "") -> IntegrationsManager {
+    IntegrationsManager { data_dir: data_dir.clone() }
+}
+
+pub fn IntegrationsManager.load(mut m: IntegrationsManager) needs { std.sys.Fs } {
+    m.schedules.clear()
+    m.mcp_servers.clear()
+    if m.data_dir.is_empty() {
+        return
+    }
+    let sp = std.path.join(m.data_dir, "schedules.json")
+    if std.sys.Fs.exists(sp) ?? false {
+        let raw = std.sys.Fs.read_text(sp) catch { _ => "" }
+        let tr = raw.trim()
+        if tr.starts_with("[") {
+            let cur = std.json.Cursor.new(tr)
+            loop (i: u64 = 0) {
+                let it = cur.index(i) catch { _ => break }
+                let id = it.str_or("id", "") catch { _ => "" }
+                if id.is_empty() { continue(i + 1) }
+                m.schedules.push(ScheduleItem {
+                    id,
+                    session_id: it.str_or("session_id", "") catch { _ => "" },
+                    prompt: it.str_or("prompt", "") catch { _ => "" },
+                    status: it.str_or("status", "scheduled") catch { _ => "scheduled" },
+                    next_run: it.str_or("run_at", it.str_or("cron", "") catch { _ => "" }) catch { _ => "" },
+                    task_id: it.str_or("task_id", "") catch { _ => "" },
+                })
+                continue(i + 1)
+            }
+        }
+    }
+    let mp = std.path.join(m.data_dir, "mcp_servers.json")
+    if std.sys.Fs.exists(mp) ?? false {
+        let raw = std.sys.Fs.read_text(mp) catch { _ => "" }
+        let tr = raw.trim()
+        if tr.starts_with("[") {
+            let cur = std.json.Cursor.new(tr)
+            loop (i: u64 = 0) {
+                let it = cur.index(i) catch { _ => break }
+                let name = it.str_or("name", "") catch { _ => "" }
+                if name.is_empty() { continue(i + 1) }
+                m.mcp_servers.push(McpServerSummary {
+                    name,
+                    command: it.str_or("command", "") catch { _ => "" },
+                    server_type: it.str_or("type", "local") catch { _ => "local" },
+                    enabled: it.bool_or("enabled", true) catch { _ => true },
+                })
+                continue(i + 1)
+            }
+        }
+    }
+}

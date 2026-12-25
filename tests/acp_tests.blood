@@ -1,0 +1,95 @@
+namespace forge_ade_blood.tests.acp
+
+test "safety guardrails block destructive commands and paths outside workspace" {
+    let wl: Vec<str> = []
+    let v1 = forge_ade_blood.rakit.acp.check_destructive_action("/tmp/proj", "bash", "rm -rf /important", "", wl)
+    assert v1.blocked
+
+    let v2 = forge_ade_blood.rakit.acp.check_destructive_action("/tmp/proj", "bash", "git push --force origin main", "", wl)
+    assert v2.blocked
+
+    let v3 = forge_ade_blood.rakit.acp.check_destructive_action("/tmp/proj", "bash", "DROP TABLE users;", "", wl)
+    assert v3.blocked
+
+    let v4 = forge_ade_blood.rakit.acp.check_destructive_action("/tmp/proj", "write_file", "", "/etc/passwd", wl)
+    assert v4.blocked
+
+    let v5 = forge_ade_blood.rakit.acp.check_destructive_action("/tmp/proj", "write_file", "", "src/main.blood", wl)
+    assert !v5.blocked
+
+    let v6 = forge_ade_blood.rakit.acp.check_destructive_action("/tmp/proj", "bash", "git status", "", wl)
+    assert !v6.blocked
+
+    let wl2: Vec<str> = ["rm -rf /tmp/cache"]
+    let v7 = forge_ade_blood.rakit.acp.check_destructive_action("/tmp/proj", "bash", "rm -rf /tmp/cache", "", wl2)
+    assert !v7.blocked
+}
+
+test "parse_stream_json extracts init conversation id, deltas, thinking, tool calls, and usage" {
+    let ndjson = """
+    {"event":"init","conversationId":"conv-42"}
+    {"event":"thinking","text":"Checking repo"}
+    {"event":"delta","text":"Hello "}
+    {"event":"delta","text":"world"}
+    {"event":"tool_call","id":"t1","name":"read_file","title":"Read main.blood","status":"done"}
+    {"event":"result","usage":{"input_tokens":120,"output_tokens":30}}
+    """
+    let parsed = forge_ade_blood.rakit.acp.parse_stream_json(ndjson)
+    assert parsed.ok
+    assert parsed.remote_session_id == "conv-42"
+    assert parsed.thinking == "Checking repo"
+    assert parsed.text == "Hello world"
+    assert parsed.tool_calls.len() == 1
+    assert parsed.tool_calls[0].name == "read_file"
+    assert parsed.usage.input_tokens == 120
+    assert parsed.usage.output_tokens == 30
+    assert parsed.usage.total_tokens == 150
+}
+
+test "ACP JSON-RPC 2.0 request encoders emit valid envelopes" {
+    let init = forge_ade_blood.rakit.acp.encode_initialize_request(1)
+    assert init.contains("\"method\":\"initialize\"")
+    assert init.contains("\"protocolVersion\":2")
+
+    let sn = forge_ade_blood.rakit.acp.encode_session_new_request(2, "/tmp/work")
+    assert sn.contains("\"method\":\"session/new\"")
+    assert sn.contains("/tmp/work")
+
+    let sp = forge_ade_blood.rakit.acp.encode_session_prompt_request(3, "s1", "hi")
+    assert sp.contains("\"method\":\"session/prompt\"")
+    assert sp.contains("\"sessionId\":\"s1\"")
+
+    let sc = forge_ade_blood.rakit.acp.encode_session_cancel_notif("s1")
+    assert sc.contains("\"method\":\"session/cancel\"")
+}
+
+test "studio classifies images/videos accurately and workspace ignores .worktrees" {
+    assert forge_ade_blood.core.studio.classify_asset_kind("luxury-cruise-ship-3d.jpg", "Slides") == "Image"
+    assert forge_ade_blood.core.studio.classify_asset_kind("demo-slides.html", "Slides") == "Slides"
+    assert forge_ade_blood.core.studio.classify_asset_kind("clip.mp4", "Output") == "Video"
+    assert forge_ade_blood.core.workspace.is_ignored_dir(".worktrees")
+    assert forge_ade_blood.core.workspace.is_ignored_dir(".workspace")
+}
+
+test "workspace extract_symbols and build_tree_rows work cleanly" {
+    let src = "pub fn main() {}\npub struct Foo {}\nenum Bar { A }\n"
+    let syms = forge_ade_blood.core.workspace.extract_symbols("src/main.blood", src)
+    assert syms.len() == 3
+    assert syms[0].name == "main"
+    assert syms[1].name == "Foo"
+    assert syms[2].name == "Bar"
+
+    let files: Vec<forge_ade_blood.core.workspace.WorkspaceFile> = [
+        forge_ade_blood.core.workspace.WorkspaceFile { relative_path: "src/main.blood", full_path: "/r/src/main.blood", is_dir: false },
+        forge_ade_blood.core.workspace.WorkspaceFile { relative_path: "README.md", full_path: "/r/README.md", is_dir: false },
+    ]
+    let collapsed = forge_ade_blood.core.workspace.build_tree_rows(files, [], "", 50)
+    assert collapsed.len() == 2
+    assert collapsed[0].is_dir
+    assert collapsed[0].label == "src"
+    assert collapsed[1].label == "README.md"
+
+    let expanded = forge_ade_blood.core.workspace.build_tree_rows(files, ["src"], "", 50)
+    assert expanded.len() == 3
+    assert expanded[1].rel_path == "src/main.blood"
+}

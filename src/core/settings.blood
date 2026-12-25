@@ -1,0 +1,116 @@
+namespace forge_ade_blood.core.settings
+
+// Settings tab constants (matches app/native/pkg/settings/settings.go).
+pub const TAB_MODELS: u64 = 0
+pub const TAB_APPEARANCE: u64 = 1
+pub const TAB_AGENTS: u64 = 2
+pub const TAB_SHORTCUTS: u64 = 3
+pub const TAB_GENERAL: u64 = 4
+pub const TAB_MCP: u64 = 5
+pub const TAB_SKILLS: u64 = 6
+pub const TAB_MEMORY: u64 = 8
+pub const TAB_HOOKS: u64 = 14
+pub const TAB_ACCOUNTS: u64 = 21
+
+@derive(Eq, Show, std.Json)
+pub struct CustomSlashCommand {
+    name: str
+    description: str = ""
+    prompt: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HookConfigItem {
+    id: str
+    event: str
+    matcher: str = ""
+    command: str
+}
+
+@derive(std.Json)
+pub struct IntegrationLists {
+    custom_commands: Vec<CustomSlashCommand> = []
+    hooks: Vec<HookConfigItem> = []
+    last_settings_tab: u64 = 0
+    search_parallel_enabled: bool = false
+    search_exa_enabled: bool = false
+    search_ddg_enabled: bool = true
+}
+
+/// Manages ForgeADE settings, custom commands, hooks, and provider form drafts.
+pub struct SettingsManager {
+    data_dir: str = ""
+    active_tab: u64 = 0
+    auto_save: bool = true
+    enable_snapshots: bool = true
+    default_shell: str = "/bin/zsh"
+    integrations: IntegrationLists = IntegrationLists {}
+    // Draft fields for the Providers & Models UI form
+    draft_provider_id: str = "openai"
+    draft_base_url: str = "https://api.openai.com/v1"
+    draft_api_key: str = ""
+    draft_model: str = "gpt-4o"
+    status_msg: str = ""
+}
+
+pub fn SettingsManager.new(data_dir: str = "") -> SettingsManager {
+    SettingsManager { data_dir: data_dir.clone() }
+}
+
+priv fn SettingsManager.integrations_path(sm: SettingsManager) -> str {
+    std.path.join(sm.data_dir, "integrations.json")
+}
+
+pub fn SettingsManager.load(mut sm: SettingsManager) needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("SHELL") is .Some(sh) {
+        if !sh.trim().is_empty() {
+            sm.default_shell = sh.trim()
+        }
+    }
+    if sm.data_dir.is_empty() {
+        return
+    }
+    let path = sm.integrations_path()
+    if !(std.sys.Fs.exists(path) ?? false) {
+        return
+    }
+    let raw = std.sys.Fs.read_text(path) catch { _ => return }
+    if (try std.json.decode<IntegrationLists>(raw)) is .Ok(lists) {
+        sm.active_tab = lists.last_settings_tab
+        sm.integrations = lists
+    }
+}
+
+pub fn SettingsManager.save(sm: SettingsManager) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if sm.data_dir.is_empty() {
+        return
+    }
+    std.sys.Fs.make_dir_all(sm.data_dir)?
+    let payload = IntegrationLists {
+        custom_commands: sm.integrations.custom_commands.clone(),
+        hooks: sm.integrations.hooks.clone(),
+        last_settings_tab: sm.active_tab,
+        search_parallel_enabled: sm.integrations.search_parallel_enabled,
+        search_exa_enabled: sm.integrations.search_exa_enabled,
+        search_ddg_enabled: sm.integrations.search_ddg_enabled,
+    }
+    std.sys.write_text(sm.integrations_path(), std.json.encode<IntegrationLists>(payload))?
+}
+
+pub fn SettingsManager.add_command(mut sm: SettingsManager, name: str, description: str, prompt: str) {
+    sm.integrations.custom_commands.push(CustomSlashCommand {
+        name: name.trim(),
+        description: description.trim(),
+        prompt: prompt.trim(),
+    })
+}
+
+pub fn SettingsManager.add_hook(mut sm: SettingsManager, event: str, matcher: str, command: str) {
+    let id = "hook-${sm.integrations.hooks.len() + 1}"
+    sm.integrations.hooks.push(HookConfigItem {
+        id,
+        event: event.trim(),
+        matcher: matcher.trim(),
+        command: command.trim(),
+    })
+}

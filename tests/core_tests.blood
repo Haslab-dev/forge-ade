@@ -1,0 +1,127 @@
+namespace forge_ade_blood.tests.core
+
+test "theme tokens and helpers match ForgeADE v2" {
+    let dark = forge_ade_blood.core.theme.obsidian_dark()
+    let light = forge_ade_blood.core.theme.obsidian_light()
+    assert dark.canvas == 0x10131A
+    assert dark.accent == 0x38BDF8
+    assert light.canvas == 0xFFFFFF
+    assert light.accent == 0x2563EB
+    assert forge_ade_blood.core.theme.ocean_light().accent == 0x0284C7
+    assert forge_ade_blood.core.theme.iris_light().accent == 0x4F46E5
+    assert forge_ade_blood.core.theme.format_line_col(11, 3) == "Ln 12, Col 4"
+    assert forge_ade_blood.core.theme.shorten_path("/repo/src/main.blood", "/repo") == "src/main.blood"
+    assert forge_ade_blood.core.theme.shorten_path("/repo", "/repo") == "."
+}
+
+test "workspace filters and ignored directories" {
+    assert forge_ade_blood.core.workspace.is_ignored_dir(".git")
+    assert forge_ade_blood.core.workspace.is_ignored_dir("node_modules")
+    assert !forge_ade_blood.core.workspace.is_ignored_dir("src")
+    assert forge_ade_blood.core.workspace.is_binary_suffix("app.exe")
+    assert !forge_ade_blood.core.workspace.is_binary_suffix("main.blood")
+    assert forge_ade_blood.core.workspace.matches_search_filters("src/app.blood", ".blood", true)
+    assert !forge_ade_blood.core.workspace.matches_search_filters("node_modules/pkg/index.js", "", true)
+    assert !forge_ade_blood.core.workspace.matches_search_filters("src/app.go", ".blood", true)
+}
+
+test "git porcelain status and commit log parsing" {
+    let raw_status = "## main...origin/main\nM  src/main.blood\n M README.md\n?? notes.txt\n"
+    let st = forge_ade_blood.core.git.parse_status_porcelain(raw_status)
+    assert st.branch == "main"
+    assert st.dirty
+    assert st.files.len() == 3
+    assert st.files[0].staged
+    assert st.files[0].path == "src/main.blood"
+    assert !st.files[1].staged
+    assert !st.files[2].staged
+
+    let raw_log = "abcdef123456\x1fabcdef1\x1fAlice\x1f2026-12-25\x1ffeat: port to blood\n"
+    let commits = forge_ade_blood.core.git.parse_commit_log(raw_log)
+    assert commits.len() == 1
+    assert commits[0].short_hash == "abcdef1"
+    assert commits[0].author == "Alice"
+    assert commits[0].subject == "feat: port to blood"
+}
+
+test "board add, move, filter, delete" {
+    let bm = forge_ade_blood.core.board.BoardManager.new("")
+    let t1 = bm.add_task("Port RakitKode", "todo", "high", "/repo")
+    let t2 = bm.add_task("Build UI", "in_progress", "medium", "/repo")
+    assert t1.key == "ADE-1"
+    assert t2.key == "ADE-2"
+    assert bm.tasks_in_status("todo").len() == 1
+    assert bm.move_task(t1.id, "done")
+    assert bm.tasks_in_status("done").len() == 1
+    assert bm.tasks_in_status("todo").is_empty()
+    assert bm.delete_task(t2.key)
+    assert bm.tasks.len() == 1
+}
+
+test "commitmsg scrub and prompt builder" {
+    let raw = "```markdown\n# Heading\n**Bold**\nfeat(core): add Blood port\n\nPreserve RakitKode contracts.\n```"
+    let cleaned = forge_ade_blood.core.commitmsg.scrub(raw)
+    assert cleaned == "feat(core): add Blood port\nPreserve RakitKode contracts."
+    let p = forge_ade_blood.core.commitmsg.build_prompt("diff --git a/x b/x", "1 file changed")
+    assert p.contains("Changes summary:")
+    assert p.contains("diff --git")
+}
+
+test "fuzzy matcher prefers basename matches" {
+    let base_hit = forge_ade_blood.core.fuzzy.score_file_path("main", "src/deep/path/main.blood")
+    let dir_hit = forge_ade_blood.core.fuzzy.score_file_path("main", "main/deep/path/other.blood")
+    assert base_hit.is_some()
+    assert dir_hit.is_some()
+    let .Some(bs) = base_hit else { return }
+    let .Some(ds) = dir_hit else { return }
+    assert bs > ds
+}
+
+test "settings manager adds commands and hooks" {
+    let sm = forge_ade_blood.core.settings.SettingsManager.new("")
+    sm.add_command("review", "Review diff", "Inspect git diff carefully")
+    sm.add_hook("PreToolUse", "bash", "echo check")
+    assert sm.integrations.custom_commands.len() == 1
+    assert sm.integrations.hooks.len() == 1
+    assert sm.integrations.hooks[0].id == "hook-1"
+}
+
+test "tempdir checkpoint capture and restore" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-ckpt")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let ws = td.path()
+        let file = std.path.join(ws, "hello.txt")
+        std.sys.write_text(file, "v1")?
+        let cm = forge_ade_blood.rakit.checkpoint.Manager.new(std.path.join(ws, ".home"), ws, "s1")
+        let snap = cm.capture(1, ["hello.txt", "newfile.txt"], 1000)?
+        assert snap.files.len() == 2
+        std.sys.write_text(file, "v2")?
+        std.sys.write_text(std.path.join(ws, "newfile.txt"), "created")?
+        cm.restore(snap)?
+        assert std.sys.Fs.read_text(file)? == "v1"
+        assert !(std.sys.Fs.exists(std.path.join(ws, "newfile.txt"))?)
+    }
+}
+
+test "markdown parser handles headings, lists, code fences, and masking" {
+    let md = "# Title\n\n1. **Goal** — build cleanly\n- item one\n\n```blood\nfn hi() -> u64 { 1 }\n```\n\nplain **bold** `code`"
+    let blocks = forge_ade_blood.ui.markdown.parse_blocks(md)
+    assert blocks.len() == 5
+    assert blocks[0] is .Heading { level: 1, .. }
+    assert blocks[1] is .Numbered { .. }
+    assert blocks[2] is .Bullet { .. }
+    assert blocks[3] is .CodeBlock { .. }
+    assert blocks[4] is .Paragraph { .. }
+    assert forge_ade_blood.ui.markdown.strip_inline_md("**The goal** `ok`") == "The goal ok"
+    assert forge_ade_blood.ui.markdown.mask_secret("sk-1234567890abcd") == "sk-1••••••••abcd"
+    assert forge_ade_blood.ui.markdown.mask_secret("short") == "••••••••"
+}
+
+test "bots manager adds and finds bot profiles" {
+    let bm = forge_ade_blood.core.bots.BotsManager.new("")
+    let b = bm.add_bot("Release Bot", "devops", "Handle releases safely")
+    assert b.id == "bot-1"
+    assert bm.find_bot("bot-1").is_some()
+    assert bm.find_bot("missing").is_none()
+}

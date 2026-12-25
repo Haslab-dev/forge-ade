@@ -1,0 +1,130 @@
+namespace forge_ade_blood.rakit.checkpoint
+
+const MAX_FILE_BYTES: u64 = 10_485_760
+
+@derive(Eq, Show, std.Json)
+pub struct FileRecord {
+    path: str
+    existed: bool
+}
+
+@derive(std.Json)
+pub struct Snapshot {
+    turn: u64
+    created_at_ns: u64 = 0
+    git_commit: str = ""
+    files: Vec<FileRecord> = []
+}
+
+/// Captures restorable file snapshots before mutating tool batches (`/undo`, `/rewind`).
+pub struct Manager {
+    home: str
+    workspace: str
+    session_id: str
+}
+
+pub fn Manager.new(home: str, workspace: str, session_id: str) -> Manager {
+    Manager { home: home.clone(), workspace: workspace.clone(), session_id: session_id.clone() }
+}
+
+priv fn Manager.root(m: Manager) -> str {
+    std.path.join(std.path.join(std.path.join(m.home, "sessions"), m.session_id), "checkpoints")
+}
+
+priv fn pad4(n: u64) -> str {
+    let s = "$n"
+    if s.len() >= 4 {
+        return s
+    }
+    let out = std.bytes.Bytes.with_capacity(4)
+    for _ in 0..(4 - s.len()) {
+        out.push_byte('0')
+    }
+    out.push_str(s)
+    out.to_str() catch { _ => s }
+}
+
+priv fn Manager.turn_dir(m: Manager, turn: u64) -> str {
+    std.path.join(m.root(), pad4(turn))
+}
+
+priv fn Manager.files_dir(m: Manager, turn: u64) -> str {
+    std.path.join(m.turn_dir(turn), "files")
+}
+
+/// Resolve `p` relative to `m.workspace`, rejecting paths escaping the workspace.
+pub fn Manager.relative_safe(m: Manager, p: str) -> Option<str> {
+    let trimmed = p.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let norm_ws = std.path.normalize(m.workspace)
+    let abs = if trimmed.starts_with("/") {
+        std.path.normalize(trimmed)
+    } else {
+        std.path.normalize(std.path.join(norm_ws, trimmed))
+    }
+    let rel = std.path.relative(norm_ws, abs)
+    if rel == ".." || rel.starts_with("../") || rel.starts_with("/") {
+        return .None
+    }
+    .Some(rel)
+}
+
+/// Capture snapshots of the provided workspace paths for `turn`.
+pub fn Manager.capture(m: Manager, turn: u64, paths: [str], now_ns: u64 = 0) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fdir = m.files_dir(turn)
+    std.sys.Fs.make_dir_all(fdir)?
+    let seen: Set<str> = Set.new()
+    let records: Vec<FileRecord> = []
+    for p in paths {
+        let .Some(rel) = m.relative_safe(p) else { continue }
+        if !seen.insert(rel.clone()) {
+            continue
+        }
+        let src = std.path.join(m.workspace, rel)
+        let existed = false
+        if std.sys.Fs.exists(src)? {
+            let bytes = std.sys.Fs.read_regular_bounded(src, MAX_FILE_BYTES) catch { _ => std.bytes.Bytes.new() }
+            if bytes.len() <= MAX_FILE_BYTES {
+                let dst = std.path.join(fdir, rel)
+                if (try std.path.parent(dst)) is .Ok(parent) {
+                    std.sys.Fs.make_dir_all(parent)?
+                }
+                std.sys.Fs.write_atomic(dst, bytes.view_of())?
+                existed = true
+            }
+        }
+        records.push(FileRecord { path: rel, existed })
+    }
+    let snap = Snapshot { turn, created_at_ns: now_ns, git_commit: "", files: records }
+    let json = std.json.encode<Snapshot>(snap)
+    std.sys.write_text(std.path.join(m.turn_dir(turn), "snapshot.json"), json)?
+    snap
+}
+
+/// Load a previously captured snapshot for `turn`.
+pub fn Manager.load(m: Manager, turn: u64) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let raw = std.sys.Fs.read_text(std.path.join(m.turn_dir(turn), "snapshot.json"))?
+    std.json.decode<Snapshot>(raw)?
+}
+
+/// Restore workspace files recorded in `snap`.
+pub fn Manager.restore(m: Manager, snap: Snapshot) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fdir = m.files_dir(snap.turn)
+    for rec in snap.files {
+        let dst = std.path.join(m.workspace, rec.path)
+        if !rec.existed {
+            std.sys.Fs.remove_tree(dst) catch { _ => {} }
+            continue
+        }
+        let src = std.path.join(fdir, rec.path)
+        if std.sys.Fs.exists(src)? {
+            if (try std.path.parent(dst)) is .Ok(parent) {
+                std.sys.Fs.make_dir_all(parent)?
+            }
+            let data = std.sys.Fs.read(src)?
+            std.sys.Fs.write_atomic(dst, data.view_of())?
+        }
+    }
+}

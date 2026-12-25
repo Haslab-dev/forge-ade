@@ -1,0 +1,326 @@
+namespace forge_ade_blood.rakit.engine
+
+/// Tier-1 RakitKode composition root facade (mirrors `engine/engine.go`).
+/// Bundles Bus, LLMClient, Tools, Skills, Memory, Hooks, and AgentManager
+/// inside a single Blood package.
+pub struct RakitEngine {
+    home: str
+    workspace: str
+    bus: forge_ade_blood.rakit.events.EventBus
+    llm: forge_ade_blood.rakit.llm.LLMClient
+    tools: forge_ade_blood.rakit.tools.Registry
+    skills: forge_ade_blood.rakit.skills.Manager
+    memory: forge_ade_blood.rakit.memory.Manager
+    hooks: forge_ade_blood.rakit.hooks.Runner
+    agents: forge_ade_blood.rakit.agent.Manager
+    acp: forge_ade_blood.rakit.acp.AcpManager
+    loop_detector: forge_ade_blood.rakit.loop_detector.LoopDetector
+    thrash: forge_ade_blood.rakit.loop_detector.ThrashState
+}
+
+pub fn RakitEngine.new(home: str, workspace: str) -> RakitEngine {
+    let skills_dir = if home.is_empty() { "" } else { std.path.join(home, "skills") }
+    RakitEngine {
+        home: home.clone(),
+        workspace: workspace.clone(),
+        bus: forge_ade_blood.rakit.events.EventBus.new(),
+        llm: forge_ade_blood.rakit.llm.LLMClient.new(home.clone()),
+        tools: forge_ade_blood.rakit.tools.Registry.new(),
+        skills: forge_ade_blood.rakit.skills.Manager.new(skills_dir, workspace.clone()),
+        memory: forge_ade_blood.rakit.memory.Manager.new(workspace.clone(), home.clone()),
+        hooks: forge_ade_blood.rakit.hooks.Runner.new(workspace.clone()),
+        agents: forge_ade_blood.rakit.agent.Manager.new(home, workspace),
+        acp: forge_ade_blood.rakit.acp.AcpManager.new(home.clone()),
+        loop_detector: forge_ade_blood.rakit.loop_detector.LoopDetector.new(),
+        thrash: forge_ade_blood.rakit.loop_detector.ThrashState.new(),
+    }
+}
+
+/// Load persisted providers, sessions, memory, skills, and ACP CLI profiles from disk.
+pub fn RakitEngine.load(mut e: RakitEngine) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    e.llm.load()
+    e.agents.load()
+    e.acp.load()
+    e.memory.reload()
+    e.skills.reload()
+}
+
+/// Persist providers and sessions to disk.
+pub fn RakitEngine.save(e: RakitEngine) needs { std.sys.Fs } fails { std.sys.IoError } {
+    e.llm.save()?
+    e.agents.save()?
+}
+
+/// Execute a tool through the permission pipeline, lifecycle hooks, loop detector, and thrash alarm.
+pub fn RakitEngine.execute_tool_checked(
+    mut e: RakitEngine,
+    session_id: str,
+    tool_name: str,
+    args: Map<str, str>,
+    perm_mode: forge_ade_blood.rakit.permission.Mode,
+) -> forge_ade_blood.rakit.tools.ToolOutput needs { std.sys.Fs, std.sys.Process } {
+    let canon = e.tools.resolve_name(tool_name)
+    let .Some(spec) = e.tools.lookup(canon) else {
+        return forge_ade_blood.rakit.tools.ToolOutput {
+            tool: canon,
+            output: "unknown tool: $tool_name",
+            is_error: true,
+        }
+    }
+
+    // 1. Permission pipeline check
+    let perm_ctx = forge_ade_blood.rakit.permission.PermContext { mode: perm_mode }
+    let decision = forge_ade_blood.rakit.permission.check(canon, spec.to_perm_meta(), args, perm_ctx)
+    match decision.action {
+        .Deny => return forge_ade_blood.rakit.tools.ToolOutput {
+            tool: canon,
+            output: "permission denied: ${decision.message}",
+            is_error: true,
+        },
+        .Ask => return forge_ade_blood.rakit.tools.ToolOutput {
+            tool: canon,
+            output: "approval required for tool '$canon'",
+            is_error: true,
+        },
+        .Allow => {}
+    }
+
+    // 2. Doom-loop pre-check
+    let raw_args = args.lookup("command") ?? (args.lookup("path") ?? (args.lookup("query") ?? ""))
+    if e.loop_detector.is_consecutive_doom_loop(canon, raw_args) {
+        return forge_ade_blood.rakit.tools.ToolOutput {
+            tool: canon,
+            output: forge_ade_blood.rakit.loop_detector.DOOM_LOOP_MESSAGE,
+            is_error: true,
+        }
+    }
+
+    // 3. PreToolUse lifecycle hook
+    let pre = e.hooks.run(forge_ade_blood.rakit.hooks.PRE_TOOL_USE, canon, session_id)
+    if pre.blocked {
+        return forge_ade_blood.rakit.tools.ToolOutput {
+            tool: canon,
+            output: "blocked by hook: ${pre.reason}",
+            is_error: true,
+        }
+    }
+
+    // 4. Emit start, run tool, record loop/thrash, emit end
+    let ev_start = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TOOL_START, session_id)
+        .with_data("name", canon.clone())
+    e.bus.publish(move ev_start)
+
+    let out = e.tools.execute(canon, args, e.workspace)
+    let _ = e.loop_detector.record(canon, raw_args, out.output)
+    let warn = e.thrash.record(canon, raw_args, out.is_error)
+    if !warn.is_empty() {
+        let ev_warn = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_LOOP_WARNING, session_id)
+            .with_data("tool", canon.clone())
+            .with_data("warning", warn)
+        e.bus.publish(move ev_warn)
+    }
+
+    let ev_end = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TOOL_END, session_id)
+        .with_data("name", canon.clone())
+        .with_data("is_error", "${out.is_error}")
+    e.bus.publish(move ev_end)
+    let _ = e.hooks.run(forge_ade_blood.rakit.hooks.POST_TOOL_USE, canon, session_id)
+    out
+}
+
+/// Run a one-shot prompt (mirrors `rakit run "..."`).
+pub fn RakitEngine.run_prompt(
+    mut e: RakitEngine,
+    prompt: str,
+    model_override: str = "",
+    yolo: bool = false,
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let sess = e.agents.create_session("orchestrator", e.workspace, "CLI Run")
+    if !model_override.is_empty() {
+        e.agents.set_session_model(sess.id, model_override)
+    }
+    if yolo {
+        e.agents.set_session_mode(sess.id, .Yolo)
+    }
+    let extra = ""
+    let mem = e.memory.format_prompt(4000)
+    if !mem.is_empty() {
+        extra.push(mem)
+    }
+    let sk = e.skills.format_catalog()
+    if !sk.is_empty() {
+        extra.push("\n${sk}")
+    }
+    e.agents.send_message(sess.id, prompt, e.llm, mut e.bus, extra)
+}
+
+/// Build OpenAI `tools` JSON array from the registered RakitKode tools.
+pub fn RakitEngine.tools_openai_json(e: RakitEngine) -> str {
+    let defs = e.tools.definitions()
+    let buf = std.bytes.Bytes.new()
+    buf.push_byte('[')
+    for i in 0..defs.len() {
+        if i > 0 { buf.push_byte(',') }
+        let d = defs[i]
+        buf.push_str("{\"type\":\"function\",\"function\":{\"name\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, d.name)
+        buf.push_str(",\"description\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, d.description)
+        buf.push_str(",\"parameters\":")
+        let pj = if d.parameters_json.trim().is_empty() { "{\"type\":\"object\",\"properties\":{}}" } else { d.parameters_json.trim() }
+        buf.push_str(pj)
+        buf.push_str("}}")
+    }
+    buf.push_byte(']')
+    buf.to_str() catch { _ => "[]" }
+}
+
+/// Parse common flat string fields from a tool call's JSON arguments, normalizing common aliases.
+priv fn parse_tool_args_map(args_json: str) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    let tr = args_json.trim()
+    if !tr.starts_with("{") {
+        return m
+    }
+    let cur = std.json.Cursor.new(tr)
+    let keys: [str; 16] = [
+        "path", "file_path", "filePath", "TargetFile",
+        "content", "command", "cmd", "CommandLine",
+        "query", "pattern", "dir", "directory",
+        "old_str", "new_str", "old_string", "new_string",
+    ]
+    for k in keys {
+        let v = cur.str_or(k, "") catch { _ => "" }
+        if !v.is_empty() {
+            m.insert(k.clone(), v)
+        }
+    }
+    if m.lookup("path") is .None {
+        if m.lookup("file_path") is .Some(v) { m.insert("path", v) }
+        else if m.lookup("filePath") is .Some(v) { m.insert("path", v) }
+        else if m.lookup("TargetFile") is .Some(v) { m.insert("path", v) }
+    }
+    if m.lookup("command") is .None {
+        if m.lookup("cmd") is .Some(v) { m.insert("command", v) }
+        else if m.lookup("CommandLine") is .Some(v) { m.insert("command", v) }
+    }
+    if m.lookup("old_str") is .None {
+        if m.lookup("old_string") is .Some(v) { m.insert("old_str", v) }
+    }
+    if m.lookup("new_str") is .None {
+        if m.lookup("new_string") is .Some(v) { m.insert("new_str", v) }
+    }
+    if m.lookup("dir") is .None {
+        if m.lookup("directory") is .Some(v) { m.insert("dir", v) }
+    }
+    m
+}
+
+/// Execute an autonomous multi-step agent turn with automatic `tool_calls` execution
+/// and structured `ContentBlock` tool-call cards (guarded by permissions + ACP safety rules).
+pub fn RakitEngine.send_with_tools(
+    mut e: RakitEngine,
+    session_id: str,
+    prompt: str,
+    extra_context: str = "",
+    max_steps: u64 = 6,
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(idx) = e.agents.get_session_index(session_id) else {
+        return "session not found: $session_id"
+    }
+    let .Some(profile) = e.llm.active_profile() else {
+        return e.agents.send_message(session_id, prompt, e.llm, mut e.bus, extra_context)
+    }
+    let model = if !e.agents.sessions[idx].model.is_empty() {
+        e.agents.sessions[idx].model.clone()
+    } else {
+        e.llm.active_model()
+    }
+    if model.is_empty() {
+        return e.agents.send_message(session_id, prompt, e.llm, mut e.bus, extra_context)
+    }
+
+    e.agents.append_user_message(session_id, prompt)
+    e.agents.sessions[idx].state = .Running
+    e.agents.sessions[idx].last_error = ""
+    e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_START, session_id))
+
+    let perm_mode = e.agents.sessions[idx].permission_mode
+    let wire_msgs = e.agents.sessions[idx].to_llm_messages(extra_context)
+    let tools_json = e.tools_openai_json()
+    let tool_blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+    let final_text = ""
+    let final_think = ""
+
+    loop (step: u64 = 0) {
+        if step >= max_steps {
+            break
+        }
+        let resp = e.llm.chat(profile, model, wire_msgs, 4096, tools_json) catch {
+            err => {
+                let emsg = forge_ade_blood.rakit.llm.format_llm_error(err)
+                e.agents.sessions[idx].state = .Error
+                e.agents.sessions[idx].last_error = emsg.clone()
+                e.agents.append_assistant_message(session_id, "Error: $emsg")
+                return emsg
+            }
+        }
+        e.agents.sessions[idx].prompt_tokens += resp.usage.prompt_tokens
+        e.agents.sessions[idx].completion_tokens += resp.usage.completion_tokens
+        let tc_cost = forge_ade_blood.rakit.llm.estimate_cost(model, resp.usage.prompt_tokens, resp.usage.completion_tokens, resp.usage.cached_tokens)
+        e.agents.sessions[idx].estimated_cost_usd += tc_cost
+        if !resp.reasoning_content.is_empty() {
+            final_think.push(resp.reasoning_content)
+        }
+        if resp.tool_calls.is_empty() {
+            final_text = resp.content
+            break
+        }
+        wire_msgs.push(forge_ade_blood.rakit.llm.LLMMessage {
+            role: "assistant",
+            content: resp.content.clone(),
+            tool_calls: resp.tool_calls.clone(),
+        })
+        for tc in resp.tool_calls {
+            let amap = parse_tool_args_map(tc.function.arguments)
+            let cmd_txt = amap.lookup("command") ?? ""
+            let path_txt = amap.lookup("path") ?? ""
+            let verdict = forge_ade_blood.rakit.acp.check_destructive_action(e.workspace, tc.function.name, cmd_txt, path_txt, e.acp.safety_whitelist)
+            let tout = if verdict.blocked && perm_mode != .Yolo {
+                forge_ade_blood.rakit.tools.ToolOutput { tool: tc.function.name.clone(), output: verdict.reason, is_error: true }
+            } else {
+                e.execute_tool_checked(session_id, tc.function.name, amap, perm_mode)
+            }
+            let out_preview = if tout.output.len() > 1200 { tout.output[0..1200].clone() } else { tout.output.clone() }
+            tool_blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+                block_type: "tool_call",
+                tool_call_id: tc.id.clone(),
+                name: tc.function.name.clone(),
+                arguments_json: tc.function.arguments.clone(),
+                text: out_preview,
+                is_error: tout.is_error,
+            })
+            wire_msgs.push(forge_ade_blood.rakit.llm.LLMMessage {
+                role: "tool",
+                content: tout.output,
+                name: tc.function.name.clone(),
+                tool_call_id: tc.id.clone(),
+            })
+        }
+        continue(step + 1)
+    }
+
+    let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+    if !final_think.is_empty() {
+        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: final_think })
+    }
+    for tb in tool_blocks {
+        blocks.push(tb.clone())
+    }
+    blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: final_text.clone() })
+    e.agents.sessions[idx].state = .Idle
+    let mid = "msg-${e.agents.sessions[idx].messages.len() + 1}"
+    e.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks(mid, move blocks))
+    e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, session_id))
+    final_text
+}

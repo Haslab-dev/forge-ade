@@ -1,0 +1,123 @@
+namespace forge_ade_blood.rakit.hooks
+
+/// Lifecycle hook event names (matches RakitKode `hooks/hooks.go`).
+pub const PRE_TOOL_USE: str = "PreToolUse"
+pub const POST_TOOL_USE: str = "PostToolUse"
+pub const USER_PROMPT_SUBMIT: str = "UserPromptSubmit"
+pub const STOP: str = "Stop"
+pub const SESSION_START: str = "SessionStart"
+pub const SESSION_END: str = "SessionEnd"
+pub const PRE_COMPACT: str = "PreCompact"
+
+@derive(std.Json)
+pub struct Command {
+    hook_type: str = "command"
+    command: str
+    timeout_secs: u64 = 30
+}
+
+@derive(std.Json)
+pub struct Matcher {
+    matcher: str = ""
+    hooks: Vec<Command> = []
+}
+
+@derive(std.Json)
+pub struct HookEntry {
+    event: str
+    matcher: str = ""
+    command: str
+    timeout_secs: u64 = 30
+}
+
+@derive(std.Json)
+pub struct HookResult {
+    blocked: bool = false
+    reason: str = ""
+    output: str = ""
+    system_message: str = ""
+}
+
+/// Match a tool name against a pipe-separated pattern (e.g. `"Bash|Edit"`, `"*"`, `""`).
+pub fn match_tool(pattern: str, tool: str) -> bool {
+    let pat = pattern.trim()
+    if pat.is_empty() || pat == "*" {
+        return true
+    }
+    for alt in pat.split("|") {
+        let a = alt.trim()
+        if !a.is_empty() && forge_ade_blood.rakit.permission.content_matches(a, tool) {
+            return true
+        }
+    }
+    false
+}
+
+/// Runs configured lifecycle hooks for a workspace.
+pub struct Runner {
+    entries: Vec<HookEntry> = []
+    workspace: str = ""
+}
+
+pub fn Runner.new(workspace: str = "") -> Runner {
+    Runner { entries: [], workspace: workspace.clone() }
+}
+
+pub fn Runner.add(mut r: Runner, move entry: HookEntry) {
+    r.entries.push(move entry)
+}
+
+pub fn Runner.has(r: Runner, event: str) -> bool {
+    for e in r.entries {
+        if e.event == event {
+            return true
+        }
+    }
+    false
+}
+
+/// Execute matching hooks for `event` and `tool_name`.
+/// Exit code 2 blocks the action with stderr as reason (matching Claude Code / RakitKode).
+pub fn Runner.run(r: Runner, event: str, tool_name: str, session_id: str) -> HookResult needs { std.sys.Process } {
+    let result = HookResult {}
+    for e in r.entries {
+        if e.event != event {
+            continue
+        }
+        if !match_tool(e.matcher, tool_name) {
+            continue
+        }
+        let cmd = std.sys.command("sh")
+        cmd.args.push("-c")
+        cmd.args.push(e.command.clone())
+        if !r.workspace.is_empty() {
+            cmd.cwd = r.workspace.clone()
+        }
+        let out = std.sys.Process.run_status(cmd) catch {
+            _ => continue
+        }
+        let stdout_t = out.stdout.trim()
+        let stderr_t = out.stderr.trim()
+        if !stdout_t.is_empty() {
+            if !result.output.is_empty() {
+                result.output.push("\n")
+            }
+            result.output.push(stdout_t)
+        }
+        match out.status {
+            .Code { code } => {
+                if code == 2 {
+                    result.blocked = true
+                    result.reason = if !stderr_t.is_empty() {
+                        stderr_t
+                    } else {
+                        "blocked by hook (event=$event, tool=$tool_name, session=$session_id)"
+                    }
+                    return result
+                }
+            }
+            _ => {}
+        }
+    }
+    result
+}

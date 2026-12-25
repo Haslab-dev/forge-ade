@@ -1,0 +1,305 @@
+namespace forge_ade_blood.rakit.agent
+
+/// Manages agent sessions, definitions, orchestration config, permissions,
+/// loop/thrash alarms, and turn execution.
+pub struct Manager {
+    data_dir: str = ""
+    default_folder: str = ""
+    sessions: Vec<Session> = []
+    definitions: Vec<AgentDefinition> = []
+    orch_config: OrchestrationConfig = OrchestrationConfig {}
+    priv next_id: u64 = 1
+}
+
+pub fn Manager.new(data_dir: str = "", default_folder: str = "") -> Manager {
+    Manager {
+        data_dir: data_dir.clone(),
+        default_folder: default_folder.clone(),
+        sessions: [],
+        definitions: builtin_agent_defs(),
+        orch_config: default_orchestration_config(),
+        next_id: 1,
+    }
+}
+
+priv fn Manager.sessions_path(m: Manager) -> str {
+    std.path.join(m.data_dir, "agent_sessions.json")
+}
+
+priv fn Manager.orchestration_path(m: Manager) -> str {
+    std.path.join(m.data_dir, "forgeade.orchestration.json")
+}
+
+/// Load persisted sessions and orchestration settings if present.
+pub fn Manager.load(mut m: Manager) needs { std.sys.Fs } {
+    if m.data_dir.is_empty() {
+        return
+    }
+    let sp = m.sessions_path()
+    if std.sys.Fs.exists(sp) ?? false {
+        let raw = std.sys.Fs.read_text(sp) catch { _ => "" }
+        if !raw.is_empty() {
+            if (try std.json.decode<Vec<Session>>(raw)) is .Ok(list) {
+                m.sessions = list
+                m.next_id = m.sessions.len() + 1
+            }
+        }
+    }
+    let op = m.orchestration_path()
+    if std.sys.Fs.exists(op) ?? false {
+        let raw = std.sys.Fs.read_text(op) catch { _ => "" }
+        if !raw.is_empty() {
+            if (try std.json.decode<OrchestrationConfig>(raw)) is .Ok(cfg) {
+                m.orch_config = normalize_orchestration_config(cfg)
+            }
+        }
+    }
+}
+
+/// Persist sessions atomically to `agent_sessions.json`.
+pub fn Manager.save(m: Manager) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if m.data_dir.is_empty() {
+        return
+    }
+    std.sys.Fs.make_dir_all(m.data_dir)?
+    let sjson = std.json.encode<Vec<Session>>(m.sessions)
+    std.sys.write_text(m.sessions_path(), sjson)?
+    let ojson = std.json.encode<OrchestrationConfig>(m.orch_config)
+    std.sys.write_text(m.orchestration_path(), ojson)?
+}
+
+/// Look up an agent definition by ID, role name, or alias.
+pub fn Manager.find_definition(m: Manager, id_or_role: str) -> Option<AgentDefinition> {
+    let target = forge_ade_blood.rakit.permission.to_lower_ascii(id_or_role.trim())
+    for d in m.definitions {
+        if forge_ade_blood.rakit.permission.to_lower_ascii(d.id) == target {
+            return .Some(d.clone())
+        }
+    }
+    let role = RoleFilter.from_str(target)
+    for d in m.definitions {
+        if d.role == role {
+            return .Some(d.clone())
+        }
+    }
+    .None
+}
+
+/// Create a new session from a persona definition ID (defaults to `orchestrator`).
+pub fn Manager.create_session(
+    mut m: Manager,
+    def_id: str = "orchestrator",
+    folder: str = "",
+    name_override: str = "",
+) -> Session {
+    let def = m.find_definition(def_id) ?? builtin_agent_defs()[0].clone()
+    let id_num = m.next_id
+    m.next_id += 1
+    let sid = "sess-${id_num}"
+    let proj_folder = if folder.is_empty() { m.default_folder.clone() } else { folder.clone() }
+    let proj_name = leaf_name(proj_folder)
+    let title = if name_override.trim().is_empty() {
+        "${def.name} #${id_num}"
+    } else {
+        name_override.trim()
+    }
+    let sys = build_system_prompt(def.role, def.prompt, def.rules)
+    let orch_ctx = if def.role == .Orchestrator {
+        build_orchestration_context(m.orch_config, m.definitions)
+    } else {
+        ""
+    }
+    if !orch_ctx.is_empty() {
+        sys.push("\n${orch_ctx}\n")
+    }
+    let sess = Session {
+        id: sid,
+        name: title,
+        role: def.role,
+        model: def.model,
+        folder: proj_folder,
+        project_name: proj_name,
+        state: .Idle,
+        permission_mode: .Build,
+        allow_bash: def.allow_bash,
+        read_only: def.read_only,
+        system_prompt: sys,
+        messages: [],
+        todos: [],
+    }
+    m.sessions.push(sess.clone())
+    sess
+}
+
+priv fn leaf_name(path: str) -> str {
+    let clean = path.trim()
+    if clean.is_empty() {
+        return "workspace"
+    }
+    let parts = clean.split("/")
+    if parts.is_empty() {
+        return clean
+    }
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() && parts.len() >= 2 {
+        parts[parts.len() - 2].clone()
+    } else if last.is_empty() {
+        "workspace"
+    } else {
+        last
+    }
+}
+
+pub fn Manager.list_sessions(m: Manager) -> Vec<Session> {
+    m.sessions.clone()
+}
+
+pub fn Manager.get_session_index(m: Manager, session_id: str) -> Option<u64> {
+    for i in 0..m.sessions.len() {
+        if m.sessions[i].id == session_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn Manager.get_session(m: Manager, session_id: str) -> Option<Session> {
+    match m.get_session_index(session_id) {
+        .Some(i) => .Some(m.sessions[i].clone()),
+        .None => .None,
+    }
+}
+
+pub fn Manager.delete_session(mut m: Manager, session_id: str) -> bool {
+    let next: Vec<Session> = []
+    let removed = false
+    for s in m.sessions {
+        if !removed && s.id == session_id {
+            removed = true
+        } else {
+            next.push(s.clone())
+        }
+    }
+    m.sessions = next
+    removed
+}
+
+pub fn Manager.set_session_model(mut m: Manager, session_id: str, model: str) {
+    if m.get_session_index(session_id) is .Some(i) {
+        m.sessions[i].model = model.clone()
+    }
+}
+
+pub fn Manager.set_session_mode(mut m: Manager, session_id: str, mode: forge_ade_blood.rakit.permission.Mode) {
+    if m.get_session_index(session_id) is .Some(i) {
+        m.sessions[i].permission_mode = mode
+    }
+}
+
+pub fn Manager.append_user_message(mut m: Manager, session_id: str, text: str) {
+    if m.get_session_index(session_id) is .Some(i) {
+        let mid = "msg-${m.sessions[i].messages.len() + 1}"
+        m.sessions[i].messages.push(AgentMessage.user_text(mid, text))
+    }
+}
+
+pub fn Manager.append_assistant_message(mut m: Manager, session_id: str, text: str, thinking: str = "") {
+    if m.get_session_index(session_id) is .Some(i) {
+        let mid = "msg-${m.sessions[i].messages.len() + 1}"
+        m.sessions[i].messages.push(AgentMessage.assistant_text(mid, text, thinking))
+    }
+}
+
+/// Convert a session's message history into wire `LLMMessage` payloads.
+pub fn Session.to_llm_messages(s: Session, extra_context: str = "") -> Vec<forge_ade_blood.rakit.llm.LLMMessage> {
+    let out: Vec<forge_ade_blood.rakit.llm.LLMMessage> = []
+    let sys = s.system_prompt.clone()
+    if !extra_context.is_empty() {
+        sys.push("\n${extra_context}")
+    }
+    if !sys.trim().is_empty() {
+        out.push(forge_ade_blood.rakit.llm.LLMMessage {
+            role: "system",
+            content: sys,
+        })
+    }
+    for m in s.messages {
+        out.push(forge_ade_blood.rakit.llm.LLMMessage {
+            role: m.role.clone(),
+            content: m.text(),
+            reasoning_content: m.thinking(),
+        })
+    }
+    out
+}
+
+/// Execute one complete agent turn against `llm_client` and emit Tier-1 bus events.
+pub fn Manager.send_message(
+    mut m: Manager,
+    session_id: str,
+    prompt: str,
+    llm_client: forge_ade_blood.rakit.llm.LLMClient,
+    mut bus: forge_ade_blood.rakit.events.EventBus,
+    extra_context: str = "",
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(idx) = m.get_session_index(session_id) else {
+        return "session not found: $session_id"
+    }
+    m.append_user_message(session_id, prompt)
+    m.sessions[idx].state = .Running
+    m.sessions[idx].last_error = ""
+    bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_START, session_id))
+
+    let .Some(profile) = llm_client.active_profile() else {
+        let msg = "No LLM provider configured. Open Settings -> Providers or set OPENAI_API_KEY / ANTHROPIC_API_KEY / DEEPSEEK_API_KEY / ZHIPU_API_KEY."
+        m.sessions[idx].state = .Error
+        m.sessions[idx].last_error = msg.clone()
+        m.append_assistant_message(session_id, msg)
+        let ev = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, session_id).with_data("error", msg.clone())
+        bus.publish(move ev)
+        return msg
+    }
+
+    let model = if !m.sessions[idx].model.is_empty() {
+        m.sessions[idx].model.clone()
+    } else {
+        llm_client.active_model()
+    }
+    if model.is_empty() {
+        let msg = "No active model selected for provider '${profile.id}'. Set a model in Settings -> Providers."
+        m.sessions[idx].state = .Error
+        m.sessions[idx].last_error = msg.clone()
+        m.append_assistant_message(session_id, msg)
+        let ev = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, session_id).with_data("error", msg.clone())
+        bus.publish(move ev)
+        return msg
+    }
+
+    let wire_msgs = m.sessions[idx].to_llm_messages(extra_context)
+    let resp = llm_client.chat(profile, model, wire_msgs) catch {
+        err => {
+            let emsg = forge_ade_blood.rakit.llm.format_llm_error(err)
+            m.sessions[idx].state = .Error
+            m.sessions[idx].last_error = emsg.clone()
+            m.append_assistant_message(session_id, "Error: $emsg")
+            let ev = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, session_id).with_data("error", emsg.clone())
+            bus.publish(move ev)
+            return emsg
+        }
+    }
+
+    m.sessions[idx].prompt_tokens += resp.usage.prompt_tokens
+    m.sessions[idx].completion_tokens += resp.usage.completion_tokens
+    let turn_cost = forge_ade_blood.rakit.llm.estimate_cost(model, resp.usage.prompt_tokens, resp.usage.completion_tokens, resp.usage.cached_tokens)
+    m.sessions[idx].estimated_cost_usd += turn_cost
+    m.sessions[idx].state = .Idle
+    m.append_assistant_message(session_id, resp.content.clone(), resp.reasoning_content.clone())
+
+    let ev_usage = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_USAGE, session_id)
+        .with_data("prompt_tokens", "${resp.usage.prompt_tokens}")
+        .with_data("completion_tokens", "${resp.usage.completion_tokens}")
+    bus.publish(move ev_usage)
+    let ev_end = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, session_id).with_data("error", "")
+    bus.publish(move ev_end)
+    resp.content
+}

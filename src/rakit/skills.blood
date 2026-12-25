@@ -1,0 +1,215 @@
+namespace forge_ade_blood.rakit.skills
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum SkillScope {
+    Workspace
+    Global
+    Plugin
+    Custom
+}
+
+pub fn SkillScope.as_str(s: SkillScope) -> str {
+    match s {
+        .Workspace => "workspace",
+        .Global => "global",
+        .Plugin => "plugin",
+        .Custom => "custom",
+    }
+}
+
+/// Parsed Agent Skill (`SKILL.md` standard).
+@derive(std.Json)
+pub struct Skill {
+    name: str
+    description: str = ""
+    when_to_use: str = ""
+    allowed_tools: Vec<str> = []
+    version: str = ""
+    path: str = ""
+    body: str = ""
+    scope: str = "workspace"
+    scripts: Vec<str> = []
+}
+
+/// Parse YAML frontmatter value (stripping surrounding quotes).
+priv fn frontmatter_value(line: str, prefix: str) -> str {
+    let raw = line[prefix.len()..line.len()].trim()
+    if raw.len() >= 2 {
+        let first = raw.byte(0)
+        let last = raw.byte(raw.len() - 1)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            return raw[1..(raw.len() - 1)].clone()
+        }
+    }
+    raw
+}
+
+priv fn parse_list_value(raw: str) -> Vec<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return []
+    }
+    let inner = if trimmed.starts_with("[") && trimmed.ends_with("]") && trimmed.len() >= 2 {
+        trimmed[1..(trimmed.len() - 1)].clone()
+    } else {
+        trimmed
+    }
+    let out: Vec<str> = []
+    for part in inner.split(",") {
+        let p = part.trim()
+        let cleaned = if p.len() >= 2 && ((p.byte(0) == '"' && p.byte(p.len() - 1) == '"') || (p.byte(0) == '\'' && p.byte(p.len() - 1) == '\'')) {
+            p[1..(p.len() - 1)].clone()
+        } else {
+            p
+        }
+        if !cleaned.is_empty() {
+            out.push(cleaned)
+        }
+    }
+    out
+}
+
+/// Parse a `SKILL.md` document (YAML frontmatter + markdown body).
+pub fn parse_skill(default_name: str, path: str, content: str, scope: SkillScope) -> Skill {
+    let name = default_name.clone()
+    let desc = ""
+    let when_to_use = ""
+    let version = ""
+    let allowed_tools: Vec<str> = []
+    let body_lines: Vec<str> = []
+    let in_fm = false
+    let fm_count: u64 = 0
+
+    for line in content.lines() {
+        let trimmed = line.trim()
+        if trimmed == "---" && fm_count < 2 {
+            in_fm = !in_fm
+            fm_count += 1
+            continue
+        }
+        if in_fm {
+            if trimmed.starts_with("name:") {
+                name = frontmatter_value(trimmed, "name:")
+            } else if trimmed.starts_with("description:") {
+                desc = frontmatter_value(trimmed, "description:")
+            } else if trimmed.starts_with("when_to_use:") {
+                when_to_use = frontmatter_value(trimmed, "when_to_use:")
+            } else if trimmed.starts_with("when-to-use:") {
+                when_to_use = frontmatter_value(trimmed, "when-to-use:")
+            } else if trimmed.starts_with("version:") {
+                version = frontmatter_value(trimmed, "version:")
+            } else if trimmed.starts_with("allowed-tools:") {
+                allowed_tools = parse_list_value(frontmatter_value(trimmed, "allowed-tools:"))
+            } else if trimmed.starts_with("allowed_tools:") {
+                allowed_tools = parse_list_value(frontmatter_value(trimmed, "allowed_tools:"))
+            }
+        } else {
+            body_lines.push(line.clone())
+        }
+    }
+
+    let body = std.text.join(body_lines, "\n").trim()
+    Skill {
+        name,
+        description: desc,
+        when_to_use,
+        allowed_tools,
+        version,
+        path: path.clone(),
+        body,
+        scope: scope.as_str(),
+        scripts: [],
+    }
+}
+
+/// Discovers and manages skills across global, workspace, and plugin scopes.
+pub struct Manager {
+    global_dir: str = ""
+    workspace_dir: str = ""
+    skills: Map<str, Skill> = Map.new()
+}
+
+pub fn Manager.new(global_dir: str = "", workspace_dir: str = "") -> Manager {
+    Manager {
+        global_dir: global_dir.clone(),
+        workspace_dir: workspace_dir.clone(),
+        skills: Map.new(),
+    }
+}
+
+priv fn load_dir(dir: str, scope: SkillScope, mut out: Map<str, Skill>) needs { std.sys.Fs } {
+    if dir.is_empty() || !(std.sys.Fs.exists(dir) ?? false) {
+        return
+    }
+    let entries = std.sys.Fs.list(dir) catch { _ => return }
+    for entry in entries {
+        let full = std.path.join(dir, entry.name)
+        if entry.kind is .Dir {
+            let skill_file = std.path.join(full, "SKILL.md")
+            if std.sys.Fs.exists(skill_file) ?? false {
+                let raw = std.sys.Fs.read_text(skill_file) catch { _ => continue }
+                let sk = parse_skill(entry.name, skill_file, raw, scope)
+                let scripts_dir = std.path.join(full, "scripts")
+                if std.sys.Fs.exists(scripts_dir) ?? false {
+                    let sents = std.sys.Fs.list(scripts_dir) catch { _ => [] }
+                    for se in sents {
+                        if !(se.kind is .Dir) {
+                            sk.scripts.push(std.path.join(scripts_dir, se.name))
+                        }
+                    }
+                }
+                out.insert(sk.name.clone(), move sk)
+            }
+        } else if entry.name.ends_with(".md") && entry.name != "README.md" {
+            let stem = entry.name[0..(entry.name.len() - 3)].clone()
+            let raw = std.sys.Fs.read_text(full) catch { _ => continue }
+            let sk = parse_skill(stem, full, raw, scope)
+            out.insert(sk.name.clone(), move sk)
+        }
+    }
+}
+
+/// Reload skills from global and workspace roots (workspace overrides global).
+pub fn Manager.reload(mut m: Manager) needs { std.sys.Env, std.sys.Fs } {
+    m.skills = Map.new()
+    if !m.global_dir.is_empty() {
+        load_dir(m.global_dir, .Global, mut m.skills)
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        load_dir(std.path.join(home, ".agents/skills"), .Global, mut m.skills)
+        load_dir(std.path.join(home, ".claude/skills"), .Global, mut m.skills)
+        load_dir(std.path.join(home, ".dsh/skills"), .Global, mut m.skills)
+    }
+    if !m.workspace_dir.is_empty() {
+        load_dir(std.path.join(m.workspace_dir, ".forge/skills"), .Workspace, mut m.skills)
+        load_dir(std.path.join(m.workspace_dir, ".agents/skills"), .Workspace, mut m.skills)
+        load_dir(std.path.join(m.workspace_dir, ".dsh/skills"), .Workspace, mut m.skills)
+    }
+}
+
+pub fn Manager.list(m: Manager) -> Vec<Skill> {
+    let out: Vec<Skill> = []
+    m.skills.for_each { _, sk =>
+        out.push(sk.clone())
+    }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    out
+}
+
+pub fn Manager.get(m: Manager, name: str) -> Option<Skill> {
+    m.skills.lookup(name)
+}
+
+/// Format an XML-like skill catalog snippet for agent system prompts.
+pub fn Manager.format_catalog(m: Manager) -> str {
+    let list = m.list()
+    if list.is_empty() {
+        return ""
+    }
+    let out = "<available_skills>\n"
+    for sk in list {
+        out.push("- ${sk.name}: ${sk.description}\n")
+    }
+    out.push("</available_skills>\n")
+    out
+}

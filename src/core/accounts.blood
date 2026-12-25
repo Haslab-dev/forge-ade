@@ -1,0 +1,156 @@
+namespace forge_ade_blood.core.accounts
+
+/// Safe display-only account metadata loaded from `~/.forge-ade/antigravity_accounts.json`
+/// (intentionally omits all OAuth tokens/secrets).
+@derive(Eq, Show)
+pub struct AccountSummary {
+    id: str
+    email: str
+    label: str = ""
+    provider: str = "antigravity"
+    tier: str = ""
+    is_active: bool = false
+    status: str = "healthy"
+    quota_known: bool = false
+    gemini_5h_pct: u64 = 0
+    gemini_5h_reset: str = ""
+    gemini_weekly_pct: u64 = 0
+    gemini_weekly_reset: str = ""
+    claude_5h_pct: u64 = 0
+    claude_5h_reset: str = ""
+    claude_weekly_pct: u64 = 0
+    claude_weekly_reset: str = ""
+    available_models_count: u64 = 0
+}
+
+pub struct AccountsManager {
+    data_dir: str = ""
+    accounts: Vec<AccountSummary> = []
+}
+
+pub fn AccountsManager.new(data_dir: str = "") -> AccountsManager {
+    AccountsManager { data_dir: data_dir.clone() }
+}
+
+priv fn read_pct_u64(cur: std.json.Cursor, key: str) -> u64 {
+    let raw = cur.opt_field(key) catch { _ => return 0 }
+    if raw is .Some(v) {
+        let f = v.as_f64() catch { _ => -1.0 }
+        if f >= 0.0 {
+            let rounded = (f + 0.5).to_u64()
+            return if rounded > 100 { 100 } else { rounded }
+        }
+        let u = v.as_u64() catch { _ => 0 }
+        return if u > 100 { 100 } else { u }
+    }
+    0
+}
+
+priv fn count_arr(cur: std.json.Cursor, key: str) -> u64 {
+    let n: u64 = 0
+    if (cur.opt_field(key) catch { _ => .None }) is .Some(arr) {
+        loop (i: u64 = 0) {
+            let _ = arr.index(i) catch { _ => break }
+            n += 1
+            continue(i + 1)
+        }
+    }
+    n
+}
+
+pub fn AccountsManager.load(mut am: AccountsManager) needs { std.sys.Fs } {
+    am.accounts.clear()
+    if am.data_dir.is_empty() {
+        return
+    }
+    let path = std.path.join(am.data_dir, "antigravity_accounts.json")
+    if std.sys.Fs.exists(path) ?? false {
+        let raw = std.sys.Fs.read_text(path) catch { _ => "" }
+        let trimmed = raw.trim()
+        if trimmed.starts_with("[") {
+            let cur = std.json.Cursor.new(trimmed)
+            loop (i: u64 = 0) {
+                let item = cur.index(i) catch { _ => break }
+                let id = item.str_or("id", "") catch { _ => "" }
+                if id.is_empty() {
+                    continue(i + 1)
+                }
+                let email = item.str_or("email", id.clone()) catch { _ => id.clone() }
+                let label = item.str_or("label", "") catch { _ => "" }
+                let tier = item.str_or("tier", "") catch { _ => "" }
+                let is_active = item.bool_or("isActive", false) catch { _ => false }
+                let status = item.str_or("status", "ready") catch { _ => "ready" }
+                let models_n = count_arr(item, "availableModels")
+
+                let qk = false
+                let g5: u64 = 0
+                let g5r = ""
+                let gw: u64 = 0
+                let gwr = ""
+                let c5: u64 = 0
+                let c5r = ""
+                let cw: u64 = 0
+                let cwr = ""
+
+                if (item.opt_field("quota") catch { _ => .None }) is .Some(q) {
+                    qk = q.bool_or("quotaKnown", false) catch { _ => false }
+                    g5 = read_pct_u64(q, "gemini5hPercent")
+                    g5r = q.str_or("gemini5hReset", "") catch { _ => "" }
+                    gw = read_pct_u64(q, "geminiWeeklyPercent")
+                    gwr = q.str_or("geminiWeeklyReset", "") catch { _ => "" }
+                    c5 = read_pct_u64(q, "claude5hPercent")
+                    c5r = q.str_or("claude5hReset", "") catch { _ => "" }
+                    cw = read_pct_u64(q, "claudeWeeklyPercent")
+                    cwr = q.str_or("claudeWeeklyReset", "") catch { _ => "" }
+                }
+
+                am.accounts.push(AccountSummary {
+                    id,
+                    email,
+                    label,
+                    provider: "antigravity",
+                    tier,
+                    is_active,
+                    status,
+                    quota_known: qk,
+                    gemini_5h_pct: g5,
+                    gemini_5h_reset: g5r,
+                    gemini_weekly_pct: gw,
+                    gemini_weekly_reset: gwr,
+                    claude_5h_pct: c5,
+                    claude_5h_reset: c5r,
+                    claude_weekly_pct: cw,
+                    claude_weekly_reset: cwr,
+                    available_models_count: models_n,
+                })
+                continue(i + 1)
+            }
+        }
+    }
+}
+
+pub fn AccountsManager.active_count(am: AccountsManager) -> u64 {
+    let n: u64 = 0
+    for a in am.accounts {
+        if a.is_active { n += 1 }
+    }
+    if n == 0 && !am.accounts.is_empty() { 1 } else { n }
+}
+
+pub fn AccountsManager.active_account(am: AccountsManager) -> Option<AccountSummary> {
+    for a in am.accounts {
+        if a.is_active { return .Some(a.clone()) }
+    }
+    if !am.accounts.is_empty() {
+        return .Some(am.accounts[0].clone())
+    }
+    .None
+}
+
+pub fn AccountsManager.active_5h_pct(am: AccountsManager) -> u64 {
+    if am.active_account() is .Some(a) {
+        if a.quota_known { a.gemini_5h_pct } else { 100 }
+    } else {
+        100
+    }
+}

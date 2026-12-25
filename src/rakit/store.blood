@@ -1,0 +1,117 @@
+namespace forge_ade_blood.rakit.store
+
+/// Per-project storage root configuration (mirrors RakitKode's `store` package).
+/// Resolution order: `root_override`, then `$RAKIT_HOME`, then `$HOME/.rakit`.
+pub struct StoreConfig {
+    root_override: str = ""
+}
+
+pub fn StoreConfig.default() -> StoreConfig {
+    StoreConfig { root_override: "" }
+}
+
+pub fn StoreConfig.with_root(dir: str) -> StoreConfig {
+    StoreConfig { root_override: dir.clone() }
+}
+
+/// Encode raw bytes as lowercase hexadecimal.
+pub fn hex_encode(bytes: [u8]) -> str {
+    let hex_chars: str = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(bytes.len() * 2)
+    for b in bytes {
+        let hi = (b >> 4).to_u64()
+        let lo = (b & 0x0fu8).to_u64()
+        out.push_byte(hex_chars.byte(hi))
+        out.push_byte(hex_chars.byte(lo))
+    }
+    out.to_str() catch { _ => "" }
+}
+
+/// Hash UTF-8 text using BLAKE3 and return the first 8 hex characters.
+pub fn short_hash(text: str) -> str {
+    let digest: [u8; 32] = std.hash.blake3(text)
+    let prefix = digest[0..4]
+    hex_encode(prefix)
+}
+
+/// Hash UTF-8 text using BLAKE3 and return the full 64 hex characters.
+pub fn full_hash(text: str) -> str {
+    let digest: [u8; 32] = std.hash.blake3(text)
+    hex_encode(digest[..])
+}
+
+/// Trim trailing '/' and '\\' separators from a path string.
+priv fn trim_trailing_seps(p: str) -> str {
+    let trimmed = p.trim()
+    let end = loop (n: u64 = trimmed.len()) {
+        if n == 0 { break 0 }
+        let b = trimmed.byte(n - 1)
+        if b == '/' || b == '\\' {
+            continue(n - 1)
+        }
+        break n
+    }
+    if end == trimmed.len() {
+        trimmed
+    } else {
+        trimmed[0..end].clone()
+    }
+}
+
+/// Derive a stable, filesystem-safe per-project name: `<leaf>-<8-char hash>`.
+pub fn project_slug(workspace_path: str) -> str {
+    let clean = trim_trailing_seps(workspace_path)
+    if clean.is_empty() || clean == "." {
+        return "default"
+    }
+    let sep_idx = loop (i: u64 = clean.len(), found: Option<u64> = .None) {
+        if i == 0 { break found }
+        let idx = i - 1
+        let b = clean.byte(idx)
+        if b == '/' || b == '\\' {
+            break .Some(idx)
+        }
+        continue(idx, found)
+    }
+    let leaf = match sep_idx {
+        .Some(pos) => clean[(pos + 1)..clean.len()].clone(),
+        .None => clean.clone(),
+    }
+    let final_leaf = if leaf.is_empty() { "default" } else { leaf }
+    let h = short_hash(clean)
+    "${final_leaf}-${h}"
+}
+
+/// Resolve the storage root directory without creating it (pure helper for ForgeADE/RakitKode).
+pub fn resolve_root_path(cfg: StoreConfig) -> str needs { std.sys.Env } {
+    if !cfg.root_override.is_empty() {
+        return cfg.root_override.clone()
+    }
+    if std.sys.Env.var("RAKIT_HOME") is .Some(val) {
+        if !val.trim().is_empty() {
+            return val.trim()
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        if !home.trim().is_empty() {
+            return std.path.join(home, ".rakit")
+        }
+    }
+    ".rakit"
+}
+
+/// Resolve the storage root directory and ensure it exists.
+pub fn root(cfg: StoreConfig) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = resolve_root_path(cfg)
+    std.sys.Fs.make_dir_all(dir)?
+    dir
+}
+
+/// Resolve `<root>/<kind>/<slug>` and ensure it exists.
+pub fn project_dir(cfg: StoreConfig, kind: str, workspace_path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let r = root(cfg)?
+    let slug = project_slug(workspace_path)
+    let dir = std.path.join(std.path.join(r, kind), slug)
+    std.sys.Fs.make_dir_all(dir)?
+    dir
+}

@@ -1,0 +1,368 @@
+namespace forge_ade_blood.rakit.llm
+
+/// Chat message role in OpenAI-compatible and Anthropic payloads.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Role {
+    System
+    User
+    Assistant
+    Tool
+}
+
+pub fn Role.as_str(r: Role) -> str {
+    match r {
+        .System => "system",
+        .User => "user",
+        .Assistant => "assistant",
+        .Tool => "tool",
+    }
+}
+
+pub fn Role.from_str(s: str) -> Role {
+    if forge_ade_blood.rakit.permission.eq_ignore_case(s, "system") {
+        .System
+    } else if forge_ade_blood.rakit.permission.eq_ignore_case(s, "assistant") {
+        .Assistant
+    } else if forge_ade_blood.rakit.permission.eq_ignore_case(s, "tool") {
+        .Tool
+    } else {
+        .User
+    }
+}
+
+@derive(std.Json)
+pub struct ToolFunction {
+    name: str
+    arguments: str
+}
+
+@derive(std.Json)
+pub struct ToolCall {
+    id: str
+    call_type: str = "function"
+    function: ToolFunction
+}
+
+@derive(std.Json)
+pub struct LLMMessage {
+    role: str
+    content: str
+    reasoning_content: str = ""
+    name: str = ""
+    tool_call_id: str = ""
+    tool_calls: Vec<ToolCall> = []
+}
+
+@derive(std.Json)
+pub struct LLMUsage {
+    prompt_tokens: u64 = 0
+    completion_tokens: u64 = 0
+    total_tokens: u64 = 0
+    cached_tokens: u64 = 0
+}
+
+@derive(std.Json)
+pub struct LLMResponse {
+    content: str = ""
+    reasoning_content: str = ""
+    tool_calls: Vec<ToolCall> = []
+    usage: LLMUsage = LLMUsage {}
+    model: str = ""
+    finish_reason: str = ""
+}
+
+/// Provider profile persisted in `providers_config.json` (Tier-1 contract).
+@derive(std.Json)
+pub struct ProviderProfile {
+    id: str
+    name: str
+    protocol: str = "openai"
+    base_url: str = ""
+    api_key: str = ""
+    available_models: Vec<str> = []
+    selected_models: Vec<str> = []
+    enabled: bool = true
+}
+
+/// Full provider config file shape.
+@derive(std.Json)
+pub struct ProvidersConfig {
+    active_provider_id: str = ""
+    active_model: str = ""
+    profiles: Vec<ProviderProfile> = []
+}
+
+/// Provider-side error classification.
+@derive(Show)
+pub enum ProviderErrorKind {
+    Moderation { code: str, message: str }
+    RateLimit { message: str }
+    Auth { message: str }
+    Timeout { message: str }
+    Generic { code: str, message: str }
+}
+
+@derive(Show)
+pub struct LLMError {
+    kind: ProviderErrorKind
+}
+
+pub fn classify_provider_error(message: str, code: str) -> LLMError {
+    let msg = message.trim()
+    let c = code.trim()
+    if c == "1301" || c == "1302" {
+        return LLMError { kind: .Moderation { code: c, message: msg } }
+    }
+    let lower = forge_ade_blood.rakit.permission.to_lower_ascii(msg)
+    let mod_sigs: [str; 8] = [
+        "inappropriate content",
+        "content filter",
+        "content_filter",
+        "content policy",
+        "sensitive content",
+        "safety system",
+        "moderation",
+        "flagged",
+    ]
+    for sig in mod_sigs {
+        if lower.contains(sig) {
+            return LLMError { kind: .Moderation { code: c, message: msg } }
+        }
+    }
+    if c == "429" || lower.contains("rate limit") || lower.contains("too many requests") {
+        return LLMError { kind: .RateLimit { message: msg } }
+    }
+    if c == "401" || c == "403" || lower.contains("unauthorized") || lower.contains("invalid api key") {
+        return LLMError { kind: .Auth { message: msg } }
+    }
+    if lower.contains("timeout") || lower.contains("timed out") {
+        return LLMError { kind: .Timeout { message: msg } }
+    }
+    LLMError { kind: .Generic { code: c, message: msg } }
+}
+
+pub fn format_llm_error(err: LLMError) -> str {
+    match err.kind {
+        .Moderation { code, message } => {
+            if !code.is_empty() {
+                "provider rejected the request (content filter, code $code): $message"
+            } else {
+                "provider rejected the request (content filter): $message"
+            }
+        }
+        .RateLimit { message } => "rate limit exceeded: $message",
+        .Auth { message } => "authentication failed: $message",
+        .Timeout { message } => "stream idle timeout: $message",
+        .Generic { code, message } => {
+            if !code.is_empty() {
+                "provider error (code $code): $message"
+            } else {
+                "provider error: $message"
+            }
+        }
+    }
+}
+
+/// Supported primary LLM provider identifiers.
+pub fn supported_providers() -> Vec<str> {
+    ["openai", "anthropic", "gemini", "openrouter", "ollama", "deepseek", "zhipu"]
+}
+
+/// Default OpenAI-compatible base URL per provider.
+pub fn default_base_url(provider: str) -> str {
+    let p = forge_ade_blood.rakit.permission.to_lower_ascii(provider.trim())
+    if p == "openai" {
+        "https://api.openai.com/v1"
+    } else if p == "anthropic" {
+        "https://api.anthropic.com/v1"
+    } else if p == "gemini" {
+        "https://generativelanguage.googleapis.com/v1beta/openai"
+    } else if p == "deepseek" {
+        "https://api.deepseek.com/v1"
+    } else if p == "openrouter" {
+        "https://openrouter.ai/api/v1"
+    } else if p == "zhipu" || p == "glm" {
+        "https://open.bigmodel.cn/api/paas/v4"
+    } else if p == "ollama" {
+        "http://localhost:11434/v1"
+    } else {
+        ""
+    }
+}
+
+/// Standard environment variable holding a provider's API key.
+pub fn env_key_for_provider(provider: str) -> str {
+    let p = forge_ade_blood.rakit.permission.to_lower_ascii(provider.trim())
+    if p == "openai" {
+        "OPENAI_API_KEY"
+    } else if p == "anthropic" {
+        "ANTHROPIC_API_KEY"
+    } else if p == "gemini" {
+        "GEMINI_API_KEY"
+    } else if p == "deepseek" {
+        "DEEPSEEK_API_KEY"
+    } else if p == "openrouter" {
+        "OPENROUTER_API_KEY"
+    } else if p == "zhipu" || p == "glm" {
+        "ZHIPU_API_KEY"
+    } else {
+        ""
+    }
+}
+
+pub fn is_local_base_url(base_url: str) -> bool {
+    let lower = forge_ade_blood.rakit.permission.to_lower_ascii(base_url.trim())
+    lower.contains("localhost") || lower.contains("127.0.0.1") || lower.contains("[::1]")
+}
+
+/// Per-million token pricing in USD.
+@derive(Copy, Show)
+pub struct ModelPricing {
+    prompt_per_million: f64
+    completion_per_million: f64
+    cache_read_per_million: f64
+}
+
+/// Strip provider prefix (e.g. `"anthropic/claude-3-5-sonnet"` -> `"claude-3-5-sonnet"`).
+priv fn strip_model_prefix(lower: str) -> str {
+    let last_slash = loop (i: u64 = lower.len(), found: Option<u64> = .None) {
+        if i == 0 { break found }
+        let idx = i - 1
+        if lower.byte(idx) == '/' {
+            break .Some(idx)
+        }
+        continue(idx, found)
+    }
+    match last_slash {
+        .Some(pos) => lower[(pos + 1)..lower.len()].clone(),
+        .None => lower,
+    }
+}
+
+/// Look up pricing for a model ID (matches RakitKode `llm/cost.go`).
+pub fn find_pricing(model: str) -> ModelPricing {
+    let lower = forge_ade_blood.rakit.permission.to_lower_ascii(model)
+    if lower.contains(":free") || lower.ends_with("-free") {
+        return ModelPricing { prompt_per_million: 0.0, completion_per_million: 0.0, cache_read_per_million: 0.0 }
+    }
+    let m = strip_model_prefix(lower)
+    if m.contains("claude-3-7-sonnet") || m.contains("claude-3-5-sonnet") {
+        ModelPricing { prompt_per_million: 3.00, completion_per_million: 15.00, cache_read_per_million: 0.30 }
+    } else if m.contains("claude-3-5-haiku") {
+        ModelPricing { prompt_per_million: 0.80, completion_per_million: 4.00, cache_read_per_million: 0.08 }
+    } else if m.contains("claude-3-opus") {
+        ModelPricing { prompt_per_million: 15.00, completion_per_million: 75.00, cache_read_per_million: 1.50 }
+    } else if m.contains("gpt-4o-mini") {
+        ModelPricing { prompt_per_million: 0.15, completion_per_million: 0.60, cache_read_per_million: 0.075 }
+    } else if m.contains("gpt-4o") {
+        ModelPricing { prompt_per_million: 2.50, completion_per_million: 10.00, cache_read_per_million: 1.25 }
+    } else if m.contains("o1") {
+        ModelPricing { prompt_per_million: 15.00, completion_per_million: 60.00, cache_read_per_million: 7.50 }
+    } else if m.contains("o3-mini") {
+        ModelPricing { prompt_per_million: 1.10, completion_per_million: 4.40, cache_read_per_million: 0.55 }
+    } else if m.contains("deepseek-reasoner") {
+        ModelPricing { prompt_per_million: 0.55, completion_per_million: 2.19, cache_read_per_million: 0.14 }
+    } else if m.contains("deepseek") {
+        ModelPricing { prompt_per_million: 0.14, completion_per_million: 0.28, cache_read_per_million: 0.014 }
+    } else if m.contains("glm") {
+        ModelPricing { prompt_per_million: 0.10, completion_per_million: 0.40, cache_read_per_million: 0.02 }
+    } else if m.contains("gemini-2.0-flash") {
+        ModelPricing { prompt_per_million: 0.10, completion_per_million: 0.40, cache_read_per_million: 0.025 }
+    } else if m.contains("gemini-1.5-flash") {
+        ModelPricing { prompt_per_million: 0.075, completion_per_million: 0.30, cache_read_per_million: 0.01875 }
+    } else if m.contains("gemini-1.5-pro") {
+        ModelPricing { prompt_per_million: 1.25, completion_per_million: 5.00, cache_read_per_million: 0.3125 }
+    } else if m.contains("haiku") || m.contains("mini") || m.contains("flash") {
+        ModelPricing { prompt_per_million: 0.20, completion_per_million: 0.80, cache_read_per_million: 0.05 }
+    } else if m.contains("ollama") || m.contains("qwen") || m.contains("llama") || m.contains("mistral") || m.contains("local") {
+        ModelPricing { prompt_per_million: 0.0, completion_per_million: 0.0, cache_read_per_million: 0.0 }
+    } else {
+        ModelPricing { prompt_per_million: 1.50, completion_per_million: 6.00, cache_read_per_million: 0.375 }
+    }
+}
+
+/// Estimate USD cost for a turn given prompt, completion, and cached tokens.
+pub fn estimate_cost(model: str, prompt_tokens: u64, completion_tokens: u64, cache_read_tokens: u64 = 0) -> f64 {
+    let p = find_pricing(model)
+    let eff_prompt = if prompt_tokens > cache_read_tokens {
+        prompt_tokens - cache_read_tokens
+    } else {
+        0
+    }
+    let c1 = (eff_prompt.to_f64() / 1_000_000.0) * p.prompt_per_million
+    let c2 = (completion_tokens.to_f64() / 1_000_000.0) * p.completion_per_million
+    let c3 = (cache_read_tokens.to_f64() / 1_000_000.0) * p.cache_read_per_million
+    c1 + c2 + c3
+}
+
+/// Format a USD cost into a human-readable string (`$0.00`, `$0.0042`, `$1.25`).
+pub fn format_cost(cost: f64) -> str {
+    if cost <= 0.000001 {
+        return "$0.00"
+    }
+    if cost < 0.01 {
+        let ten_thousandths = (cost * 10000.0 + 0.5).to_u64()
+        let whole = ten_thousandths / 10000
+        let frac = ten_thousandths % 10000
+        let frac_s = pad_digits(frac, 4)
+        return "$$${whole}.${frac_s}"
+    }
+    let cents = (cost * 100.0 + 0.5).to_u64()
+    let whole = cents / 100
+    let frac = cents % 100
+    let frac_s = pad_digits(frac, 2)
+    "$$${whole}.${frac_s}"
+}
+
+priv fn pad_digits(val: u64, width: u64) -> str {
+    let raw = "$val"
+    if raw.len() >= width {
+        return raw
+    }
+    let out = std.bytes.Bytes.with_capacity(width)
+    for _ in 0..(width - raw.len()) {
+        out.push_byte('0')
+    }
+    out.push_str(raw)
+    out.to_str() catch { _ => raw }
+}
+
+/// Savings returned by `estimate_savings`.
+@derive(Copy, Show)
+pub struct CacheSavings {
+    savings_usd: f64
+    percent: f64
+}
+
+pub fn estimate_savings(model: str, prompt_tokens: u64, completion_tokens: u64, cache_read_tokens: u64) -> CacheSavings {
+    if cache_read_tokens == 0 {
+        return CacheSavings { savings_usd: 0.0, percent: 0.0 }
+    }
+    let p = find_pricing(model)
+    let gross = (prompt_tokens.to_f64() / 1_000_000.0) * p.prompt_per_million
+        + (completion_tokens.to_f64() / 1_000_000.0) * p.completion_per_million
+    let net = estimate_cost(model, prompt_tokens, completion_tokens, cache_read_tokens)
+    let savings = if gross > net { gross - net } else { 0.0 }
+    let pct = if gross > 0.0 { (savings / gross) * 100.0 } else { 0.0 }
+    CacheSavings { savings_usd: savings, percent: pct }
+}
+
+/// Best-known context window for a model (matches RakitKode `llm/models.go`).
+pub fn context_window_for(model: str) -> u64 {
+    let m = forge_ade_blood.rakit.permission.to_lower_ascii(model.trim())
+    if m.contains("gemini") || m.contains("gpt-5") || m.contains("gpt-4.1") || m.contains("codex") || m.contains("-1m") {
+        1_000_000
+    } else if m.contains("-512k") {
+        512_000
+    } else if m.contains("-256k") || m.contains("qwen3") || m.contains("qwen-max") || m.contains("qwen-plus") || m.contains("grok-4") {
+        256_000
+    } else if m.contains("claude") || m.contains("glm-5") || m.contains("glm-4.7") || m.contains("glm-4.6") || m.contains("o3") || m.contains("o4") || m.contains("o1") {
+        200_000
+    } else if m.contains("grok") {
+        131_072
+    } else if m.contains("glm") || m.contains("gpt-4o") || m.contains("gpt-4-turbo") || m.contains("deepseek") || m.contains("qwen") {
+        128_000
+    } else {
+        512_000
+    }
+}

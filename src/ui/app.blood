@@ -1,0 +1,1174 @@
+namespace forge_ade_blood.ui
+
+priv fn shell_decl(s: AppState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let theme_kind: ui.tokens.Theme = if s.eng.theme.dark { .Dark } else { .Light }
+    let spec = ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(1360.0, 860.0),
+            initial_origin: .None,
+            min: .Some(ui.app.Size.new(860.0, 540.0)),
+            toolbar: .Unified { sidebar_w: forge_ade_blood.core.theme.RAIL_WIDTH_V2 },
+            close: .Close,
+            visible: true,
+            tabbed: false,
+        },
+        theme: theme_kind,
+        motion: .Full,
+        screen_share_private: false,
+        capacity: 24576,
+    }
+    sh.window_with(ui.app.MAIN, "ForgeADE", spec)
+    sh.on_close(Msg.CloseRequested)
+    sh.on_quit(Msg.CloseRequested)
+}
+
+priv fn add_open_editor_tab(mut tabs: Vec<str>, rel_path: str) {
+    for t in tabs {
+        if t == rel_path { return }
+    }
+    tabs.push(rel_path.clone())
+}
+
+/// Convert decoded RGBA preview buffer into smooth Gouraud-shaded GPU triangles
+/// sized to `box_w x box_h` (sampled down to max 36x24 grid = <= 1728 tris).
+priv fn build_image_tris(img: forge_ade_blood.core.studio.DecodedImage, box_w: f32, box_h: f32) -> Vec<ui.engine.TriInst> {
+    let out: Vec<ui.engine.TriInst> = []
+    if img.w == 0 || img.h == 0 || img.rgba.len() < img.w * img.h * 4 {
+        return out
+    }
+    let gw: u64 = if img.w < 64 { img.w } else { 64 }
+    let gh: u64 = if img.h < 36 { img.h } else { 36 }
+    let cell_w = box_w / gw.to_f32()
+    let cell_h = box_h / gh.to_f32()
+    for gy in 0..gh {
+        for gx in 0..gw {
+            let sx = (gx * img.w) / gw
+            let sy = (gy * img.h) / gh
+            let p = (sy * img.w + sx) * 4
+            let r = img.rgba[p]
+            let g = img.rgba[p + 1]
+            let b = img.rgba[p + 2]
+            let hex = (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+            let col = forge_ade_blood.core.theme.rgb(hex)
+            let x0 = gx.to_f32() * cell_w
+            let y0 = gy.to_f32() * cell_h
+            let x1 = x0 + cell_w + 0.5
+            let y1 = y0 + cell_h + 0.5
+            out.push(ui.engine.tri_inst(x0, y0, x1, y0, x1, y1, col, col, col, 1.0, ui.engine.NO_CLIP, 0u32))
+            out.push(ui.engine.tri_inst(x0, y0, x1, y1, x0, y1, col, col, col, 1.0, ui.engine.NO_CLIP, 0u32))
+        }
+    }
+    out
+}
+
+priv fn toggle_string_in_vec(mut list: Vec<str>, item: str) {
+    let found = false
+    let next: Vec<str> = []
+    for x in list {
+        if x == item {
+            found = true
+        } else {
+            next.push(x.clone())
+        }
+    }
+    if !found {
+        next.push(item.clone())
+    }
+    list = next
+}
+
+/// Handle local slash commands inside Agent chat without calling an external LLM.
+priv fn try_slash_command(mut s: AppState, prompt: str) -> bool {
+    let tr = prompt.trim()
+    if !tr.starts_with("/") {
+        return false
+    }
+    let sid = s.active_session_id.clone()
+    let reply = ""
+    if tr == "/help" {
+        reply = "### Slash Commands\n- `/status` — Show workspace, git, provider, and ACP summary\n- `/acp` — List installed ACP CLI drivers (`agy`, `opencode`, etc.)\n- `/skills` — List discovered skills\n- `/clear` — Clear messages in the active session"
+    } else if tr == "/status" {
+        reply = "### Workspace Status\n- **Root:** `${s.eng.workspace_root}`\n- **Branch:** `${s.eng.git_status.branch}` (${s.eng.git_status.files.len()} changes)\n- **Files indexed:** ${s.eng.workspace.files.len()}\n- **Active driver:** `${s.active_driver}`\n- **Active model:** `${s.eng.rakit.llm.active_model()}`\n- **ACP CLIs:** ${s.eng.rakit.acp.installed_count()} installed"
+    } else if tr == "/acp" {
+        let lines = "### ACP CLI Drivers\n"
+        for p in s.eng.rakit.acp.profiles {
+            let st = if p.installed { "installed (${p.resolved_path})" } else { "missing" }
+            lines.push("- **${p.name}** (`${p.protocol}`): $st\n")
+        }
+        reply = lines
+    } else if tr == "/skills" {
+        let lines = "### Skills (${s.eng.rakit.skills.list().len()})\n"
+        let sks = s.eng.rakit.skills.list()
+        let cap = if sks.len() > 20 { 20 } else { sks.len() }
+        for i in 0..cap {
+            lines.push("- `${sks[i].name}` (${sks[i].scope})\n")
+        }
+        reply = lines
+    } else if tr == "/clear" {
+        if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+            s.eng.rakit.agents.sessions[idx].messages.clear()
+        }
+        s.status_banner = "Cleared session"
+        return true
+    } else {
+        return false
+    }
+    if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("u-${s.eng.rakit.agents.sessions[idx].messages.len() + 1}", tr))
+        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("a-${s.eng.rakit.agents.sessions[idx].messages.len() + 1}", reply))
+    }
+    true
+}
+
+/// Pure message handler (mutates UI state and queues host effects via `pending`).
+priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Noop => {}
+        .CloseRequested => cmds.quit(),
+        .SetMode { mode } => {
+            if mode == .Settings && s.mode != .Settings {
+                s.prev_mode = s.mode
+            }
+            s.mode = mode
+            s.show_quota_popover = false
+            s.show_header_menu = false
+            if mode == .Git {
+                s.pending = .RefreshGit
+            } else if mode == .Studio {
+                s.pending = .LoadStudioPreview { index: s.studio_selected_idx }
+            } else if mode == .Bots && !s.active_bot_id.is_empty() {
+                s.pending = .LoadBotHistory { bot_id: s.active_bot_id.clone() }
+            }
+        }
+        .SetPrevMode => {
+            s.mode = s.prev_mode
+            s.show_quota_popover = false
+            s.show_header_menu = false
+        }
+        .SetSettingsSection { section } => {
+            if s.mode != .Settings { s.prev_mode = s.mode }
+            s.settings_section = section
+            s.mode = .Settings
+            s.show_quota_popover = false
+            s.show_header_menu = false
+        }
+        .SetBotsNavTab { tab } => {
+            s.bots_nav_tab = tab
+            s.show_create_bot_modal = false
+        }
+        .ToggleCreateBotModal => s.show_create_bot_modal = !s.show_create_bot_modal,
+        .SetEditorTab { tab } => s.editor_tab = tab,
+        .ToggleEditorDir { rel_path } => toggle_string_in_vec(mut s.editor_expanded_dirs, rel_path),
+        .SetEditorSearchQuery { value } => s.editor_search_query = value,
+        .RunEditorSearch => s.pending = .RunEditorSearch,
+        .JumpToSearchHit { rel_path, line } => {
+            let _ = line
+            s.eng.workspace.selected_path = rel_path.clone()
+            s.editor_path = rel_path.clone()
+            add_open_editor_tab(mut s.editor_open_tabs, rel_path.clone())
+            s.editor_raw_mode = false
+            s.pending = .OpenFile { rel_path }
+        }
+        .ToggleTerminal => s.show_terminal = !s.show_terminal,
+        .SetTermCmdDraft { value } => s.term_cmd_draft = value,
+        .RunTerminalCmd => {
+            if !s.term_cmd_draft.trim().is_empty() {
+                s.pending = .RunTerminalCmd
+            }
+        }
+        .ClearTerminal => s.term_output = "",
+        .SetStudioTab { tab } => s.studio_tab = tab,
+        .SetStudioViewMode { view_mode } => s.studio_view_mode = view_mode,
+        .SelectStudioAsset { index } => {
+            s.studio_selected_idx = index
+            s.studio_tab = .Canvas
+            s.pending = .LoadStudioPreview { index }
+        }
+        .SetStudioVaultFilter { filter } => s.studio_vault_filter = filter,
+        .SetStudioPromptDraft { value } => s.studio_prompt_draft = value,
+        .GenerateStudioArtifact => {
+            if !s.studio_prompt_draft.trim().is_empty() {
+                s.pending = .GenerateStudioArtifact
+            }
+        }
+        .OpenStudioExternal { path } => s.pending = .OpenStudioExternal { path },
+        .SetPaintColor { hex } => s.paint_color_hex = hex,
+        .SetPaintBrush { px } => s.paint_brush_px = px,
+        .AddPaintPreset { kind } => {
+            let base_y = 90.0 + (s.paint_marks.len().to_f32() * 14.0)
+            if kind == 1u8 {
+                for i in 0..8 {
+                    s.paint_marks.push(PaintMark {
+                        x: 60.0 + i.to_f32() * 54.0,
+                        y: if base_y > 300.0 { 160.0 } else { base_y },
+                        color_hex: s.paint_color_hex,
+                        radius: s.paint_brush_px,
+                    })
+                }
+            } else {
+                for i in 0..6 {
+                    s.paint_marks.push(PaintMark {
+                        x: 180.0 + i.to_f32() * 34.0,
+                        y: 120.0 + (i % 3).to_f32() * 44.0,
+                        color_hex: s.paint_color_hex,
+                        radius: s.paint_brush_px + 2.0,
+                    })
+                }
+            }
+        }
+        .ClearPaint => s.paint_marks.clear(),
+        .SetBoardViewMode { view_mode } => s.board_view_mode = view_mode,
+        .SetBoardSearch { value } => s.board_search = value,
+        .SetSettingsFilter { value } => s.settings_filter = value,
+        .SetEffort { effort } => s.reasoning_effort = effort,
+        .CycleEffort => {
+            s.reasoning_effort = if s.reasoning_effort == "Low" {
+                "Medium"
+            } else if s.reasoning_effort == "Medium" {
+                "High"
+            } else {
+                "Low"
+            }
+        }
+        .SetActiveDriver { driver_id } => {
+            s.active_driver = driver_id.clone()
+            s.eng.rakit.acp.active_driver = driver_id.clone()
+            s.show_acp_picker = false
+            s.status_banner = "Driver: ${driver_short_label(driver_id)}"
+        }
+        .SetAcpPermMode { mode } => s.eng.rakit.acp.permission_mode = mode,
+        .ProbeAcpClis => s.pending = .ProbeAcpClis,
+        .ToggleThinking { msg_id } => toggle_string_in_vec(mut s.expanded_thinking, msg_id),
+        .ToggleToolBlock { block_key } => toggle_string_in_vec(mut s.expanded_tools, block_key),
+        .ToggleModelPicker => {
+            s.show_model_picker = !s.show_model_picker
+            s.show_acp_picker = false
+            s.show_quota_popover = false
+            s.show_header_menu = false
+        }
+        .ToggleAcpPicker => {
+            s.show_acp_picker = !s.show_acp_picker
+            s.show_model_picker = false
+            s.show_quota_popover = false
+            s.show_header_menu = false
+        }
+        .SetSidebarSearch { value } => s.sidebar_search = value,
+        .ResumeAcpSession { acp_id } => {
+            for asess in s.eng.rakit.acp.sessions {
+                if asess.id == acp_id {
+                    let drv = if asess.agent_id.contains("opencode") {
+                        "opencode"
+                    } else if asess.agent_id.contains("claude") {
+                        "claude-code"
+                    } else {
+                        "antigravity"
+                    }
+                    s.active_driver = drv.clone()
+                    s.eng.rakit.acp.active_driver = drv.clone()
+                    s.acp_remote_session_id = if !asess.remote_session_id.is_empty() { asess.remote_session_id.clone() } else { asess.id.clone() }
+                    let title = if !asess.title.trim().is_empty() { asess.title.trim() } else { workspace_leaf(asess.cwd) }
+                    s.pending = .OpenDiskSession {
+                        session_id: asess.id.clone(),
+                        title: "ACP · $title",
+                        workspace_path: asess.cwd.clone(),
+                        agent_id: drv,
+                    }
+                    break
+                }
+            }
+        }
+        .OpenDiskSession { session_id, title, workspace_path, agent_id } => {
+            s.pending = .OpenDiskSession { session_id, title, workspace_path, agent_id }
+        }
+        .SelectBotGroup { group_id } => {
+            s.active_group_id = group_id.clone()
+            s.bots_nav_tab = .Chat
+            for g in s.eng.bots.groups {
+                if g.id == group_id && !g.lead_bot_id.is_empty() {
+                    s.active_bot_id = g.lead_bot_id.clone()
+                    break
+                }
+            }
+        }
+        .ToggleSidebar => {
+            s.show_sidebar = !s.show_sidebar
+            s.show_header_menu = false
+        }
+        .ToggleQuotaPopover => {
+            s.show_quota_popover = !s.show_quota_popover
+            s.show_header_menu = false
+            s.show_model_picker = false
+            s.show_acp_picker = false
+        }
+        .ToggleHeaderMenu => {
+            s.show_header_menu = !s.show_header_menu
+            s.show_quota_popover = false
+            s.show_model_picker = false
+            s.show_acp_picker = false
+        }
+        .CloseOverlays => {
+            s.show_quota_popover = false
+            s.show_header_menu = false
+            s.show_model_picker = false
+            s.show_acp_picker = false
+        }
+        .ToggleTheme => s.eng.theme.toggle_appearance(),
+        .ToggleAutoSave => s.eng.settings.auto_save = !s.eng.settings.auto_save,
+        .ToggleSnapshots => s.eng.settings.enable_snapshots = !s.eng.settings.enable_snapshots,
+        .ToggleEditorRaw => s.editor_raw_mode = !s.editor_raw_mode,
+        .ToggleShowApiKey => s.show_api_key = !s.show_api_key,
+        .ToggleBotsDetail => s.bots_detailed = !s.bots_detailed,
+        .SetPalette { palette } => s.eng.theme.palette = palette,
+        .SwitchWorkspace { dir } => s.pending = .SwitchWorkspace { dir },
+        .SetFileFilter { value } => s.eng.workspace.filter_query = value,
+        .SelectFile { rel_path } => {
+            s.eng.workspace.selected_path = rel_path.clone()
+            s.editor_path = rel_path.clone()
+            add_open_editor_tab(mut s.editor_open_tabs, rel_path.clone())
+            s.editor_raw_mode = false
+            s.mode = .Editor
+            s.pending = .OpenFile { rel_path }
+        }
+        .CloseEditorTab { rel_path } => {
+            let next: Vec<str> = []
+            for t in s.editor_open_tabs {
+                if t != rel_path { next.push(t.clone()) }
+            }
+            s.editor_open_tabs = next
+            if s.editor_path == rel_path {
+                s.editor_path = if !s.editor_open_tabs.is_empty() {
+                    s.editor_open_tabs[0].clone()
+                } else {
+                    ""
+                }
+            }
+        }
+        .SetEditorDraft { value } => s.editor_draft = value,
+        .SaveFile => s.pending = .SaveFile,
+        .SetPromptDraft { value } => s.prompt_draft = value,
+        .SendPrompt => {
+            if !s.prompt_draft.trim().is_empty() {
+                s.pending = .SendPrompt
+            }
+        }
+        .NewSession { persona_id } => s.pending = .NewSession { persona_id },
+        .SelectSession { session_id } => {
+            s.active_session_id = session_id
+            s.mode = .Agent
+        }
+        .CloseSession { session_id } => {
+            if s.eng.rakit.agents.sessions.len() > 1 {
+                let _ = s.eng.rakit.agents.delete_session(session_id)
+                if s.active_session_id == session_id {
+                    s.active_session_id = s.eng.rakit.agents.sessions[0].id.clone()
+                }
+            }
+        }
+        .CyclePersona => {
+            if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+                let next_role: forge_ade_blood.rakit.agent.RoleFilter = match s.eng.rakit.agents.sessions[idx].role {
+                    .Orchestrator => .Coding,
+                    .Coding => .Planning,
+                    .Planning => .Research,
+                    .Research => .Reviewer,
+                    .Reviewer => .Testing,
+                    _ => .Orchestrator,
+                }
+                s.eng.rakit.agents.sessions[idx].role = next_role
+            }
+        }
+        .SetPermMode { mode } => {
+            if !s.active_session_id.is_empty() {
+                s.eng.rakit.agents.set_session_mode(s.active_session_id, mode)
+            }
+        }
+        .CyclePermMode => {
+            if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+                let next_mode: forge_ade_blood.rakit.permission.Mode = match s.eng.rakit.agents.sessions[idx].permission_mode {
+                    .Build => .Edit,
+                    .Edit => .Plan,
+                    .Plan => .Yolo,
+                    _ => .Build,
+                }
+                s.eng.rakit.agents.sessions[idx].permission_mode = next_mode
+            }
+        }
+        .SelectBot { bot_id } => {
+            s.active_bot_id = bot_id.clone()
+            s.active_group_id = ""
+            s.bots_nav_tab = .Chat
+            s.pending = .LoadBotHistory { bot_id }
+        }
+        .StartBotChat { bot_id } => s.pending = .StartBotChat { bot_id },
+        .SetBotMsgDraft { value } => s.bot_msg_draft = value,
+        .SendBotPrompt => {
+            if !s.bot_msg_draft.trim().is_empty() {
+                s.pending = .SendBotPrompt
+            }
+        }
+        .SetBotNameDraft { value } => s.bot_name_draft = value,
+        .SetBotRoleDraft { value } => s.bot_role_draft = value,
+        .SetBotPromptDraft { value } => s.bot_prompt_draft = value,
+        .AddBot => {
+            if !s.bot_name_draft.trim().is_empty() {
+                let b = s.eng.bots.add_bot(s.bot_name_draft, s.bot_role_draft, s.bot_prompt_draft)
+                s.active_bot_id = b.id.clone()
+                s.bot_name_draft = ""
+                s.bot_role_draft = ""
+                s.bot_prompt_draft = ""
+                s.show_create_bot_modal = false
+            }
+        }
+        .RefreshGit => s.pending = .RefreshGit,
+        .SelectGitFile { path, staged } => {
+            let _ = staged
+            s.git_selected_path = path
+            s.pending = .RefreshGit
+        }
+        .StageFile { path } => s.pending = .StageFile { path },
+        .UnstageFile { path } => s.pending = .UnstageFile { path },
+        .StageAll => s.pending = .StageAll,
+        .SetCommitDraft { value } => s.commit_draft = value,
+        .GenerateCommitMsg => s.pending = .GenerateCommitMsg,
+        .Commit => s.pending = .Commit,
+        .SetBoardDraft { value } => s.board_draft = value,
+        .AddBoardTask => {
+            if !s.board_draft.trim().is_empty() {
+                let _ = s.eng.board.add_task(s.board_draft, "todo", "medium", s.eng.workspace_root)
+                s.board_draft = ""
+            }
+        }
+        .MoveBoardTask { id, status } => {
+            let _ = s.eng.board.move_task(id, status)
+        }
+        .StartBoardTask { id } => s.pending = .StartBoardTask { task_id: id },
+        .DeleteBoardTask { id } => {
+            let _ = s.eng.board.delete_task(id)
+        }
+        .SelectProfile { provider_id } => {
+            s.eng.rakit.llm.config.active_provider_id = provider_id.clone()
+            s.eng.settings.draft_provider_id = provider_id.clone()
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id == provider_id {
+                    s.eng.settings.draft_base_url = p.base_url.clone()
+                    s.eng.settings.draft_api_key = p.api_key.clone()
+                    if !p.selected_models.is_empty() {
+                        s.eng.settings.draft_model = p.selected_models[0].clone()
+                        s.eng.rakit.llm.config.active_model = p.selected_models[0].clone()
+                    } else if !p.available_models.is_empty() {
+                        s.eng.settings.draft_model = p.available_models[0].clone()
+                        s.eng.rakit.llm.config.active_model = p.available_models[0].clone()
+                    }
+                    break
+                }
+            }
+        }
+        .SelectModel { model_id } => {
+            s.eng.settings.draft_model = model_id.clone()
+            s.eng.rakit.llm.config.active_model = model_id.clone()
+            if !s.active_session_id.is_empty() {
+                s.eng.rakit.agents.set_session_model(s.active_session_id, model_id.clone())
+            }
+            s.show_model_picker = false
+            s.status_banner = "Model: $model_id"
+        }
+        .SetProviderDraft { value } => s.eng.settings.draft_provider_id = value,
+        .SetBaseUrlDraft { value } => s.eng.settings.draft_base_url = value,
+        .SetApiKeyDraft { value } => s.eng.settings.draft_api_key = value,
+        .SetModelDraft { value } => s.eng.settings.draft_model = value,
+        .PickProviderPreset { provider_id } => {
+            s.eng.settings.draft_provider_id = provider_id.clone()
+            s.eng.settings.draft_base_url = forge_ade_blood.rakit.llm.default_base_url(provider_id)
+        }
+        .FetchModels => s.pending = .FetchModels,
+        .SaveProvider => s.pending = .SaveProvider,
+        .SetMemKeyDraft { value } => s.mem_key_draft = value,
+        .SetMemContentDraft { value } => s.mem_content_draft = value,
+        .AddMemory => {
+            if !s.mem_key_draft.trim().is_empty() && !s.mem_content_draft.trim().is_empty() {
+                s.eng.rakit.memory.save_entry(forge_ade_blood.rakit.memory.Entry {
+                    id: "",
+                    key: s.mem_key_draft.trim(),
+                    content: s.mem_content_draft.trim(),
+                    category: "project",
+                    scope: "workspace",
+                })
+                s.mem_key_draft = ""
+                s.mem_content_draft = ""
+            }
+        }
+        .DeleteMemory { id } => {
+            let _ = s.eng.rakit.memory.delete_entry(id)
+        }
+        .RevealInFinder => s.pending = .RevealInFinder,
+        .OpenExternalTerminal => s.pending = .OpenExternalTerminal,
+        .ReloadAll => s.pending = .ReloadAll,
+    }
+}
+
+priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let action = std.mem.replace(mut s.pending, .None)
+    match move action {
+        .None => return false,
+        .SwitchWorkspace { dir } => {
+            s.eng.switch_workspace(dir.clone())
+            s.editor_path = ""
+            s.editor_draft = ""
+            s.editor_open_tabs.clear()
+            s.editor_expanded_dirs.clear()
+            s.editor_search_hits.clear()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 15)
+        }
+        .OpenFile { rel_path } => {
+            let content = s.eng.workspace.read_file(rel_path) catch {
+                std.sys.IoError { path, .. } => {
+                    s.editor_status = "Failed to open $path"
+                    return true
+                }
+                std.Malformed { .. } => {
+                    s.editor_status = "Not UTF-8: $rel_path"
+                    return true
+                }
+            }
+            s.editor_draft = content
+            s.editor_status = "Opened"
+        }
+        .SaveFile => {
+            if s.editor_path.is_empty() { return true }
+            s.eng.workspace.write_file(s.editor_path, s.editor_draft) catch {
+                std.sys.IoError { path, .. } => {
+                    s.editor_status = "Save failed: $path"
+                    return true
+                }
+            }
+            s.editor_status = "Saved"
+        }
+        .RunEditorSearch => {
+            s.editor_search_hits = s.eng.workspace.search_files(forge_ade_blood.core.workspace.FileSearchOptions {
+                query: s.editor_search_query.clone(),
+                max_hits: 80,
+            })
+        }
+        .RunTerminalCmd => {
+            let cmd_text = std.mem.take(mut s.term_cmd_draft)
+            let safe_cmd = "cd '${s.eng.workspace_root}' && ${cmd_text}"
+            let cmd = std.sys.command("sh")
+            cmd.args.push("-c")
+            cmd.args.push(safe_cmd)
+            let res = std.sys.Process.run(cmd) catch {
+                std.sys.IoError { path, .. } => {
+                    s.term_output = "$$ ${cmd_text}\nIO error: ${path}"
+                    return true
+                }
+                std.sys.Nonzero { output } => {
+                    let body = if !output.stderr.trim().is_empty() { output.stderr } else { output.stdout }
+                    s.term_output = "$$ ${cmd_text}\n(exit ${output.status})\n${body}"
+                    return true
+                }
+            }
+            let so = res.stdout
+            let se = res.stderr
+            s.term_output = if !so.is_empty() && !se.is_empty() {
+                "$$ ${cmd_text}\n${so}\n${se}"
+            } else if !so.is_empty() {
+                "$$ ${cmd_text}\n${so}"
+            } else if !se.is_empty() {
+                "$$ ${cmd_text}\n${se}"
+            } else {
+                "$$ ${cmd_text}\n(ok)"
+            }
+        }
+        .LoadStudioPreview { index } => {
+            s.studio_preview_tris.clear()
+            s.studio_source_text = ""
+            if index < s.eng.studio.assets.len() {
+                let a = s.eng.studio.assets[index].clone()
+                if forge_ade_blood.core.studio.is_image_asset(a.kind, a.name) {
+                    if forge_ade_blood.core.studio.decode_image_preview(a.path, 320) is .Some(img) {
+                        s.studio_preview_w = img.w
+                        s.studio_preview_h = img.h
+                        s.studio_preview_tris = build_image_tris(img, 480.0, 270.0)
+                    }
+                } else {
+                    let raw = std.sys.Fs.read_text(a.path) catch { _ => "" }
+                    s.studio_source_text = raw
+                }
+            }
+        }
+        .OpenStudioExternal { path } => {
+            let cmd = std.sys.command("open")
+            cmd.args.push(path)
+            let _ = std.sys.Process.run_status(cmd) catch { _ => return true }
+        }
+        .GenerateStudioArtifact => {
+            let prompt = std.mem.take(mut s.studio_prompt_draft)
+            let out_dir = std.path.join(s.eng.data_dir, "studio_outputs")
+            let _ = std.sys.Fs.make_dir_all(out_dir) catch { _ => {} }
+            let slug = "generated-${s.eng.studio.assets.len() + 1}.html"
+            let out_path = std.path.join(out_dir, slug)
+            let sys = "Generate a single self-contained HTML artifact (dark theme, crisp typography) for this Studio request. Output HTML only."
+            let html = "<!-- Set an active LLM provider to generate live artifacts -->\n<html><body style='background:#0d1016;color:#e6ecf5;font-family:sans-serif;padding:40px'><h1>${prompt}</h1></body></html>"
+            if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                let msgs: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
+                    forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: sys },
+                    forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: prompt.clone() },
+                ]
+                let resp = s.eng.rakit.llm.chat(prof, s.eng.rakit.llm.active_model(), msgs, 4096) catch {
+                    e => {
+                        html = "<!-- Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)} -->\n<html><body><h1>${prompt}</h1></body></html>"
+                        forge_ade_blood.rakit.llm.LLMResponse {}
+                    }
+                }
+                if !resp.content.trim().is_empty() {
+                    html = resp.content
+                }
+            }
+            let _ = std.sys.write_text(out_path, html) catch { _ => {} }
+            s.eng.studio.load()
+            if !s.eng.studio.assets.is_empty() {
+                s.studio_selected_idx = s.eng.studio.assets.len() - 1
+                s.studio_source_text = html
+            }
+        }
+        .ProbeAcpClis => {
+            s.eng.rakit.acp.load()
+            let hs = s.eng.rakit.acp.probe_jsonrpc_handshake("antigravity", s.eng.workspace_root)
+            s.status_banner = if hs.ok {
+                "ACP OK: ${hs.agent_name} v${hs.agent_version}"
+            } else {
+                "ACP: ${s.eng.rakit.acp.installed_count()} CLIs installed"
+            }
+        }
+        .SendPrompt => {
+            let prompt = std.mem.take(mut s.prompt_draft)
+            if s.active_session_id.is_empty() {
+                let ns = s.eng.rakit.agents.create_session("orchestrator", s.eng.workspace_root, "Main Session")
+                s.active_session_id = ns.id.clone()
+            }
+            if try_slash_command(mut s, prompt) {
+                return true
+            }
+            if s.active_driver != "builtin" {
+                let turn = s.eng.rakit.acp.run_prompt(
+                    s.active_driver,
+                    s.eng.workspace_root,
+                    prompt,
+                    s.eng.rakit.llm.active_model(),
+                    s.reasoning_effort,
+                    s.acp_remote_session_id,
+                )
+                if !turn.remote_session_id.is_empty() {
+                    s.acp_remote_session_id = turn.remote_session_id.clone()
+                }
+                if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+                    let n = s.eng.rakit.agents.sessions[idx].messages.len()
+                    s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("acp-u-${n + 1}", prompt))
+                    let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+                    if !turn.thinking.is_empty() {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: turn.thinking.clone() })
+                    }
+                    for tc in turn.tool_calls {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+                            block_type: "tool_call",
+                            tool_call_id: tc.id.clone(),
+                            name: tc.name.clone(),
+                            arguments_json: tc.title.clone(),
+                            text: tc.output_preview.clone(),
+                            is_error: tc.status == "error",
+                        })
+                    }
+                    let reply = if turn.ok { turn.text } else { "Error: ${turn.error_msg}" }
+                    blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: reply })
+                    s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks("acp-a-${n + 2}", move blocks))
+                    s.eng.rakit.agents.sessions[idx].prompt_tokens += turn.usage.input_tokens
+                    s.eng.rakit.agents.sessions[idx].completion_tokens += turn.usage.output_tokens
+                }
+                s.status_banner = s.eng.rakit.acp.last_status.clone()
+                s.eng.rakit.acp.save_blood_sessions() catch { _ => {} }
+                s.eng.rakit.agents.save() catch { _ => {} }
+                return true
+            }
+            let extra = s.eng.rakit.memory.format_prompt(2500)
+            let _ = s.eng.rakit.send_with_tools(s.active_session_id, prompt, extra, 6)
+            s.eng.rakit.agents.save() catch { _ => {} }
+        }
+        .SendBotPrompt => {
+            let prompt = std.mem.take(mut s.bot_msg_draft)
+            if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
+                let b_idx: Option<u64> = .None
+                for i in 0..s.bot_sessions.len() {
+                    if (!b.home_session_id.is_empty() && s.bot_sessions[i].id == b.home_session_id) || s.bot_sessions[i].name == b.name {
+                        b_idx = .Some(i)
+                        break
+                    }
+                }
+                if b_idx is .None {
+                    let ws = if !b.workspace_path.is_empty() { b.workspace_path.clone() } else { s.eng.workspace_root.clone() }
+                    let sid = if !b.home_session_id.is_empty() { b.home_session_id.clone() } else { "bot-${b.id}" }
+                    s.bot_sessions.push(forge_ade_blood.rakit.agent.Session {
+                        id: sid,
+                        name: b.name.clone(),
+                        role: .Orchestrator,
+                        folder: ws,
+                        system_prompt: b.system_prompt.clone(),
+                        messages: [],
+                        todos: [],
+                    })
+                    b_idx = .Some(s.bot_sessions.len() - 1)
+                }
+                if b_idx is .Some(idx) {
+                    let n = s.bot_sessions[idx].messages.len()
+                    s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("bu-${n + 1}", prompt.clone()))
+                    let reply_text = ""
+                    if s.active_driver != "builtin" {
+                        let turn = s.eng.rakit.acp.run_prompt(s.active_driver, s.bot_sessions[idx].folder, prompt, s.eng.rakit.llm.active_model(), s.reasoning_effort, "")
+                        reply_text = if turn.ok { turn.text } else { "Error: ${turn.error_msg}" }
+                    } else if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                        let wire = s.bot_sessions[idx].to_llm_messages("")
+                        let resp = s.eng.rakit.llm.chat(prof, s.eng.rakit.llm.active_model(), wire, 4096) catch {
+                            e => forge_ade_blood.rakit.llm.LLMResponse { content: "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}" }
+                        }
+                        reply_text = resp.content
+                    } else {
+                        reply_text = "Error: No active provider configured."
+                    }
+                    s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("ba-${n + 2}", reply_text))
+                }
+            }
+        }
+        .LoadBotHistory { bot_id } => {
+            if s.eng.bots.find_bot(bot_id) is .Some(b) {
+                if b.home_session_id.is_empty() { return true }
+                for sess in s.bot_sessions {
+                    if (sess.id == b.home_session_id || sess.name == b.name) && !sess.messages.is_empty() {
+                        return true
+                    }
+                }
+                let msgs = forge_ade_blood.core.session_loader.load_session_messages(
+                    s.eng.data_dir,
+                    b.workspace_path,
+                    b.home_session_id,
+                    60,
+                )
+                if msgs.is_empty() { return true }
+                let found_idx: Option<u64> = .None
+                for i in 0..s.bot_sessions.len() {
+                    if s.bot_sessions[i].id == b.home_session_id || s.bot_sessions[i].name == b.name {
+                        found_idx = .Some(i)
+                        break
+                    }
+                }
+                if found_idx is .Some(idx) {
+                    s.bot_sessions[idx].messages = msgs
+                } else {
+                    let ws = if !b.workspace_path.is_empty() { b.workspace_path.clone() } else { s.eng.workspace_root.clone() }
+                    s.bot_sessions.push(forge_ade_blood.rakit.agent.Session {
+                        id: b.home_session_id.clone(),
+                        name: b.name.clone(),
+                        role: .Orchestrator,
+                        folder: ws,
+                        system_prompt: b.system_prompt.clone(),
+                        messages: msgs,
+                        todos: [],
+                    })
+                }
+            }
+        }
+        .OpenDiskSession { session_id, title, workspace_path, agent_id } => {
+            // Deduplicate: focus existing tab if already open
+            for sess in s.eng.rakit.agents.sessions {
+                if sess.id == session_id {
+                    s.active_session_id = sess.id.clone()
+                    s.mode = .Agent
+                    s.status_banner = "Opened: ${sess.name}"
+                    return true
+                }
+            }
+            let msgs = forge_ade_blood.core.session_loader.load_session_messages(
+                s.eng.data_dir,
+                workspace_path,
+                session_id,
+                60,
+            )
+            let ws = if !workspace_path.is_empty() { workspace_path.clone() } else { s.eng.workspace_root.clone() }
+            let ns = s.eng.rakit.agents.create_session("orchestrator", ws, title.clone())
+            if s.eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
+                s.eng.rakit.agents.sessions[idx].id = session_id.clone()
+                s.eng.rakit.agents.sessions[idx].messages = msgs
+            }
+            s.active_session_id = session_id
+            s.mode = .Agent
+            let _ = agent_id
+            s.status_banner = "Loaded: $title"
+        }
+        .NewSession { persona_id } => {
+            let ns = s.eng.rakit.agents.create_session(persona_id, s.eng.workspace_root, "")
+            s.active_session_id = ns.id.clone()
+            s.mode = .Agent
+        }
+        .StartBotChat { bot_id } => {
+            if s.eng.bots.find_bot(bot_id) is .Some(b) {
+                let ws = if !b.workspace_path.is_empty() { b.workspace_path.clone() } else { s.eng.workspace_root.clone() }
+                let target_sid = ""
+                for sess in s.eng.rakit.agents.sessions {
+                    if sess.name == b.name {
+                        target_sid = sess.id.clone()
+                        break
+                    }
+                }
+                if target_sid.is_empty() {
+                    let ns = s.eng.rakit.agents.create_session("orchestrator", ws, b.name)
+                    if s.eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
+                        if !b.system_prompt.is_empty() {
+                            s.eng.rakit.agents.sessions[idx].system_prompt = b.system_prompt.clone()
+                        }
+                    }
+                    target_sid = ns.id.clone()
+                }
+                s.active_session_id = target_sid
+                s.mode = .Agent
+            }
+        }
+        .StartBoardTask { task_id } => {
+            let found_key = ""
+            let found_title = ""
+            for t in s.eng.board.tasks {
+                if t.id == task_id {
+                    found_key = t.key.clone()
+                    found_title = t.title.clone()
+                    break
+                }
+            }
+            if !found_title.is_empty() {
+                let _ = s.eng.board.move_task(task_id, "in_progress")
+                let ns = s.eng.rakit.agents.create_session("coding", s.eng.workspace_root, "${found_key} ${found_title}")
+                s.active_session_id = ns.id.clone()
+                s.prompt_draft = "Work on task ${found_key}: ${found_title}"
+                s.mode = .Agent
+            }
+        }
+        .RefreshGit => {
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 15)
+            if !s.git_selected_path.is_empty() {
+                let d1 = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, false)
+                let d2 = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, true)
+                s.git_diff_text = if !d1.trim().is_empty() { d1 } else { d2 }
+            } else {
+                s.git_diff_text = s.eng.git.working_tree_diff(s.eng.workspace_root)
+            }
+            s.git_status_msg = "${s.eng.git_status.files.len()} changes"
+        }
+        .StageFile { path } => {
+            let _ = s.eng.git.stage_file(s.eng.workspace_root, path)
+            s.eng.refresh_git()
+        }
+        .UnstageFile { path } => {
+            let _ = s.eng.git.unstage_file(s.eng.workspace_root, path)
+            s.eng.refresh_git()
+        }
+        .StageAll => {
+            let _ = s.eng.git.stage_all(s.eng.workspace_root)
+            s.eng.refresh_git()
+        }
+        .GenerateCommitMsg => {
+            let msg = forge_ade_blood.core.commitmsg.generate(s.eng.git, s.eng.rakit.llm, s.eng.workspace_root)
+            if !msg.is_empty() { s.commit_draft = msg }
+        }
+        .Commit => {
+            let msg = std.mem.take(mut s.commit_draft)
+            s.git_status_msg = s.eng.git.commit(s.eng.workspace_root, msg)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 15)
+        }
+        .FetchModels => {
+            if s.eng.rakit.llm.active_profile() is .Some(profile) {
+                let models = s.eng.rakit.llm.fetch_models(profile) catch {
+                    err => {
+                        s.eng.settings.status_msg = forge_ade_blood.rakit.llm.format_llm_error(err)
+                        return true
+                    }
+                }
+                for i in 0..s.eng.rakit.llm.config.profiles.len() {
+                    if s.eng.rakit.llm.config.profiles[i].id == profile.id {
+                        s.eng.rakit.llm.config.profiles[i].available_models = models.clone()
+                        break
+                    }
+                }
+                s.eng.settings.status_msg = "Fetched ${models.len()} models"
+            }
+        }
+        .SaveProvider => {
+            let pid = s.eng.settings.draft_provider_id.trim()
+            if pid.is_empty() { return true }
+            let base = if !s.eng.settings.draft_base_url.trim().is_empty() {
+                s.eng.settings.draft_base_url.trim()
+            } else {
+                forge_ade_blood.rakit.llm.default_base_url(pid)
+            }
+            let model = s.eng.settings.draft_model.trim()
+            let models: Vec<str> = if model.is_empty() { [] } else { [model.clone()] }
+            s.eng.rakit.llm.upsert_profile(forge_ade_blood.rakit.llm.ProviderProfile {
+                id: pid.clone(),
+                name: pid.clone(),
+                protocol: if pid == "anthropic" { "anthropic" } else { "openai" },
+                base_url: base,
+                api_key: s.eng.settings.draft_api_key.trim(),
+                available_models: models.clone(),
+                selected_models: models,
+                enabled: true,
+            })
+            s.eng.rakit.llm.config.active_provider_id = pid.clone()
+            s.eng.rakit.llm.config.active_model = model.clone()
+            s.eng.save_all() catch { _ => {} }
+            s.eng.settings.status_msg = "Saved $pid / $model"
+        }
+        .RevealInFinder => {
+            let cmd = std.sys.command("open")
+            cmd.args.push(s.eng.workspace_root.clone())
+            let _ = std.sys.Process.run_status(cmd) catch { _ => return true }
+        }
+        .OpenExternalTerminal => {
+            let cmd = std.sys.command("open")
+            cmd.args.push("-a")
+            cmd.args.push("Terminal")
+            cmd.args.push(s.eng.workspace_root.clone())
+            let _ = std.sys.Process.run_status(cmd) catch { _ => return true }
+        }
+        .ReloadAll => {
+            s.eng.workspace.refresh()
+            s.eng.refresh_git()
+            s.eng.rakit.load()
+            s.eng.bots.load()
+            s.eng.studio.load()
+            s.eng.accounts.load()
+            s.eng.integrations.load()
+        }
+    }
+    true
+}
+
+priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
+    let pal = s.eng.theme.colors()
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_rail = forge_ade_blood.core.theme.rgb(pal.rail)
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_border_sub = forge_ade_blood.core.theme.rgb(pal.border_subtle)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+    let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
+
+    if s.mode == .Settings {
+        draw_settings_surface(s, mut v, pal)
+        return
+    }
+
+    let st_root = v.style(ui.Style { bg: .Some(c_canvas), color: .Some(c_text) })
+    let st_rail = v.style(ui.Style { bg: .Some(c_rail) })
+    let st_divider_v = v.style(ui.Style { bg: .Some(c_border_sub) })
+    let st_divider_h = v.style(ui.Style { bg: .Some(c_border) })
+    let st_topbar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets { left: 12.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true } })
+    let st_brand = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, 0) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, 0) })
+
+    let q_pct = s.eng.accounts.active_5h_pct()
+    let q_col = if q_pct < 25 { c_danger } else if q_pct < 50 { c_warn } else { c_ok }
+
+    v.stack("win-stack", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
+        // Global keyboard shortcuts (Cmd+1..5 modes, Cmd+B sidebar, Cmd+N new chat, Cmd+, settings)
+        v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Agent })
+        v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Bots })
+        v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Board })
+        v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Editor })
+        v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Studio })
+        v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods { cmd: true }, Msg.ToggleSidebar)
+        v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true }, Msg.NewSession { persona_id: "orchestrator" })
+        v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Settings })
+        v.row("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // 1. 4-Zone Branded Adaptive Left Rail (56px)
+            v.col("rail", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.RAIL_WIDTH_V2 }, h: .Fill, gap: 5.0, align: .Center, style: st_rail }) { mut v =>
+                v.rect("rail-top-cap", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 } })
+
+                let st_logo = v.style(ui.Style {
+                    bg: .Some(c_canvas),
+                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                    border: .Some(c_border),
+                    border_w: 1.0,
+                    radius: 9.0,
+                })
+                let st_logo_ic = v.style(ui.Style { color: .Some(c_accent) })
+                v.row("rail-logo", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_logo }) { mut v =>
+                    v.on_click(Msg.SetMode { mode: .Agent })
+                    v.icon_styled("rail-logo-ic", "sparkles", ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 14.0, tint: .Color { color: c_accent }, overlay: false }, st_logo_ic)
+                }
+
+                rail_icon_btn(mut v, "r-agent", "bolt.fill", s.mode == .Agent, pal, Msg.SetMode { mode: .Agent })
+                rail_icon_btn(mut v, "r-bots", "person.2", s.mode == .Bots, pal, Msg.SetMode { mode: .Bots })
+                rail_icon_btn(mut v, "r-board", "square.grid.2x2", s.mode == .Board, pal, Msg.SetMode { mode: .Board })
+                rail_icon_btn(mut v, "r-editor", "chevron.left.forwardslash.chevron.right", s.mode == .Editor, pal, Msg.SetMode { mode: .Editor })
+                rail_icon_btn(mut v, "r-studio", "paintpalette", s.mode == .Studio, pal, Msg.SetMode { mode: .Studio })
+
+                v.rect("rail-div-1", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 1.0 }, style: st_divider_h })
+
+                v.scroll("rail-projects", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    let cap = if s.eng.recent_workspaces.len() > 7 { 7 } else { s.eng.recent_workspaces.len() }
+                    for i in 0..cap {
+                        let wp = s.eng.recent_workspaces[i]
+                        let is_cur = wp == s.eng.workspace_root
+                        let mono = workspace_monogram(wp)
+                        let st_ws = v.style(ui.Style {
+                            bg: if is_cur { .Some(c_accent_bg) } else { .Some(c_canvas) },
+                            hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                            border: .Some(if is_cur { c_accent } else { c_border }),
+                            border_w: 1.0,
+                            radius: 8.0,
+                        })
+                        let st_mono = v.style(ui.Style { color: .Some(if is_cur { c_accent } else { c_text }), font: ui.Font.sized(11.0, 0) })
+                        v.row("r-ws-$i", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: st_ws }) { mut v =>
+                            v.on_click(Msg.SwitchWorkspace { dir: wp.clone() })
+                            v.text("r-ws-t-$i", mono, st_mono)
+                        }
+                    }
+                }
+
+                rail_icon_btn(mut v, "r-new", "plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+                let st_quota = v.style(ui.Style {
+                    bg: .Some(c_canvas),
+                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                    border: .Some(q_col),
+                    border_w: 1.8,
+                    radius: 999.0,
+                })
+                v.row("r-quota-badge", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: st_quota }) { mut v =>
+                    v.on_click(Msg.ToggleQuotaPopover)
+                    v.text("r-qb-tx", "${q_pct}", st_muted)
+                }
+                rail_icon_btn(mut v, "r-settings", "gearshape", false, pal, Msg.SetMode { mode: .Settings })
+                v.rect("rail-bot-pad", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 } })
+            }
+
+            v.rect("rail-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_divider_v })
+
+            // 2. Main Right Column (Unified Header + Content)
+            v.col("workspace-col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center, style: st_topbar }) { mut v =>
+                    v.rect("hdr-tl-pad", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 1.0 } })
+                    v.text("hdr-brand", if s.mode == .Agent { "ForgeADE" } else { s.mode.label() }, st_brand)
+                    hdr_icon_btn(mut v, "h-sb", "sidebar.left", s.show_sidebar, pal, Msg.ToggleSidebar)
+
+                    v.row("hdr-tabs", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                        if s.mode == .Agent {
+                            let tab_cap = if s.eng.rakit.agents.sessions.len() > 5 { 5 } else { s.eng.rakit.agents.sessions.len() }
+                            for ti in 0..tab_cap {
+                                let sess = s.eng.rakit.agents.sessions[ti]
+                                let is_act = sess.id == s.active_session_id
+                                let dot_col = match sess.state {
+                                    .Running => c_accent,
+                                    .Error => c_warn,
+                                    _ => c_ok,
+                                }
+                                let st_tab = v.style(ui.Style {
+                                    bg: if is_act { .Some(c_canvas) } else { .None },
+                                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                    border: if is_act { .Some(c_border) } else { .None },
+                                    border_w: if is_act { 1.0 } else { 0.0 },
+                                    radius: 999.0,
+                                    pad: ui.Insets.xy(10.0, 4.0),
+                                })
+                                let st_dot = v.style(ui.Style { bg: .Some(dot_col), radius: 999.0 })
+                                let st_tab_tx = v.style(ui.Style { color: .Some(if is_act { c_text } else { c_muted }), font: ui.Font.sized(11.8, 0) })
+                                let tlabel = if sess.name.len() > 18 { "${sess.name[0..17]}…" } else { sess.name.clone() }
+                                v.row("tab-${sess.id}", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_tab }) { mut v =>
+                                    v.on_click(Msg.SelectSession { session_id: sess.id.clone() })
+                                    v.rect("tab-dot-${sess.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
+                                    v.text("tab-tx-${sess.id}", tlabel, st_tab_tx)
+                                    if s.eng.rakit.agents.sessions.len() > 1 {
+                                        v.row("tab-x-${sess.id}", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                                            v.on_click(Msg.CloseSession { session_id: sess.id.clone() })
+                                            v.text("tab-xt-${sess.id}", "×", st_muted)
+                                        }
+                                    }
+                                }
+                            }
+                            hdr_icon_btn(mut v, "h-tab-plus", "plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+                        }
+                    }
+
+                    hdr_icon_btn(mut v, "h-more", "ellipsis", s.show_header_menu, pal, Msg.ToggleHeaderMenu)
+                    hdr_icon_btn(mut v, "h-git", "arrow.triangle.branch", s.mode == .Git, pal, Msg.SetMode { mode: .Git })
+                    hdr_icon_btn(mut v, "h-ed", "doc.text", s.mode == .Editor, pal, Msg.SetMode { mode: .Editor })
+                    hdr_icon_btn(mut v, "h-brd", "square.grid.2x2", s.mode == .Board, pal, Msg.SetMode { mode: .Board })
+                    hdr_icon_btn(mut v, "h-th", if s.eng.theme.dark { "sun.max" } else { "moon" }, false, pal, Msg.ToggleTheme)
+                }
+                v.rect("hdr-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_divider_h })
+
+                v.row("content-row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if s.show_sidebar && s.mode == .Agent {
+                        draw_agent_sidebar(s, mut v, pal)
+                        v.rect("ag-sb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_divider_v })
+                    }
+                    match s.mode {
+                        .Agent => draw_agent_surface(s, mut v, pal),
+                        .Bots => draw_bots_surface(s, mut v, pal),
+                        .Board => draw_board_surface(s, mut v, pal),
+                        .Editor => draw_editor_surface(s, mut v, pal),
+                        .Studio => draw_studio_surface(s, mut v, pal),
+                        .Git => draw_git_surface(s, mut v, pal),
+                        .Settings => draw_settings_surface(s, mut v, pal),
+                    }
+                }
+            }
+        }
+
+        // True Floating Overlay Layer (NEVER shifts underlying chat or sidebar!)
+        if s.show_quota_popover {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("ov-quota-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 66.0, top: 48.0, right: 16.0, bottom: 18.0, specified: true }, style: st_ov }) { mut v =>
+                v.on_click(Msg.CloseOverlays)
+                draw_quota_popover(s, mut v, pal)
+            }
+        }
+        if s.show_header_menu {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("ov-menu-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .End, pad: ui.Insets { left: 16.0, top: 44.0, right: 16.0, bottom: 16.0, specified: true }, style: st_ov }) { mut v =>
+                v.on_click(Msg.CloseOverlays)
+                draw_header_menu(s, mut v, pal)
+            }
+        }
+        if s.show_model_picker {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("ov-model-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 16.0, top: 48.0, right: 48.0, bottom: 120.0, specified: true }, style: st_ov }) { mut v =>
+                v.on_click(Msg.CloseOverlays)
+                draw_model_picker_popover(s, mut v, pal)
+            }
+        }
+        if s.show_acp_picker {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("ov-acp-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 320.0, top: 48.0, right: 16.0, bottom: 120.0, specified: true }, style: st_ov }) { mut v =>
+                v.on_click(Msg.CloseOverlays)
+                draw_acp_picker_popover(s, mut v, pal)
+            }
+        }
+    }
+}
+
+/// Launch the native ForgeADE Blood desktop window.
+pub fn run_desktop(workspace_root: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let data_dir = forge_ade_blood.core.engine.resolve_data_dir("")
+    let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, workspace_root)
+    eng.bootstrap()
+    let app_state = AppState.new(move eng)
+    let r: ui.app.Runner<ui.app.Main, Msg> = ui.app.Runner.open()
+    defer r.close()
+    while r.next(mut app_state, shell_decl, draw_app, update_state) {
+        if process_pending(mut app_state) {
+            r.invalidate_all()
+        }
+    }
+    0
+}

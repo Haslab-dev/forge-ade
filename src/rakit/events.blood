@@ -1,0 +1,172 @@
+namespace forge_ade_blood.rakit.events
+
+// RakitKode Tier-1 event name contract (matches events/bus.go verbatim).
+
+// Workspace events
+pub const WORKSPACE_OPENED: str = "workspace:opened"
+pub const WORKSPACE_CLOSED: str = "workspace:closed"
+pub const WORKSPACE_SAVED: str = "workspace:saved"
+pub const WORKSPACE_UPDATED: str = "workspace:updated"
+
+// File / Folder events
+pub const FILE_CREATED: str = "file:created"
+pub const FILE_CHANGED: str = "file:changed"
+pub const FILE_DELETED: str = "file:deleted"
+pub const FILE_RENAMED: str = "file:renamed"
+pub const FOLDER_ADDED: str = "folder:added"
+pub const FOLDER_REMOVED: str = "folder:removed"
+
+// Editor events
+pub const EDITOR_OPENED: str = "editor:opened"
+pub const EDITOR_CLOSED: str = "editor:closed"
+pub const EDITOR_MODIFIED: str = "editor:modified"
+pub const EDITOR_SAVED: str = "editor:saved"
+pub const EDITOR_CURSOR: str = "editor:cursor"
+
+// Git events
+pub const GIT_COMMIT: str = "git:commit"
+pub const GIT_BRANCH_CHANGE: str = "git:branch:change"
+pub const GIT_UPDATED: str = "git:updated"
+pub const GIT_FETCH: str = "git:fetch"
+pub const GIT_PUSH: str = "git:push"
+pub const GIT_PULL: str = "git:pull"
+
+// Terminal events
+pub const TERMINAL_OPENED: str = "terminal:opened"
+pub const TERMINAL_CLOSED: str = "terminal:closed"
+pub const TERMINAL_OUTPUT: str = "terminal:output"
+pub const TERMINAL_RESIZED: str = "terminal:resized"
+
+// Agent terminal sessions
+pub const AGENT_SESSION_UPDATED: str = "agentsession:updated"
+pub const AGENT_SESSION_DELETED: str = "agentsession:deleted"
+
+// AI / Agent events (Tier-1 contract)
+pub const AGENT_STARTED: str = "agent:started"
+pub const AGENT_STOPPED: str = "agent:stopped"
+pub const AGENT_OUTPUT: str = "agent:output"
+pub const AGENT_REFRESH: str = "agent:refresh"
+pub const AGENT_TURN_START: str = "agent:turn_start"
+pub const AGENT_TURN_END: str = "agent:turn_end"
+pub const AGENT_MESSAGE_START: str = "agent:message_start"
+pub const AGENT_MESSAGE_DELTA: str = "agent:message_delta"
+pub const AGENT_MESSAGE_END: str = "agent:message_end"
+pub const AGENT_THINKING_START: str = "agent:thinking_start"
+pub const AGENT_THINKING_DELTA: str = "agent:thinking_delta"
+pub const AGENT_THINKING_END: str = "agent:thinking_end"
+pub const AGENT_TOOL_START: str = "agent:tool_start"
+pub const AGENT_TOOL_DELTA: str = "agent:tool_delta"
+pub const AGENT_TOOL_END: str = "agent:tool_end"
+pub const AGENT_ASK: str = "agent:ask"
+pub const AGENT_TASK_UPDATE: str = "agent:task_update"
+pub const AGENT_SCHEDULE_UPDATE: str = "agent:schedule_update"
+pub const AGENT_UPDATED: str = "agent:updated"
+pub const AGENT_USAGE: str = "agent:usage"
+pub const AGENT_TOOL_PROGRESS: str = "agent:tool_progress"
+pub const AGENT_PERMISSION: str = "agent:permission_request"
+pub const AGENT_SUBAGENT_UPDATE: str = "agent:subagent_update"
+pub const AGENT_COMPACTION: str = "agent:compaction"
+pub const AGENT_TURN_RESUMED: str = "agent:turn_resumed"
+pub const AGENT_PLAN_UPDATE: str = "agent:plan_update"
+pub const AGENT_LOOP_WARNING: str = "agent:loop_warning"
+pub const AGENT_CONFIG_CHANGED: str = "agent:config:changed"
+
+// Autonomous goal events
+pub const AGENT_GOAL_EVALUATION: str = "agent:goal_evaluation"
+pub const AGENT_GOAL_CONTINUE: str = "agent:goal_continue"
+pub const AGENT_GOAL_MET: str = "agent:goal_met"
+
+// Search, layout, plugin, diagnostics, SSH
+pub const SEARCH_INDEX_UPDATED: str = "search:index:updated"
+pub const SEARCH_RESULTS: str = "search:results"
+pub const LAYOUT_CHANGED: str = "layout:changed"
+pub const PANEL_TOGGLED: str = "panel:toggled"
+pub const PLUGIN_LOADED: str = "plugin:loaded"
+pub const PLUGIN_UNLOADED: str = "plugin:unloaded"
+pub const DIAGNOSTICS_UPDATED: str = "diagnostics:updated"
+pub const SSH_HANDSHAKE: str = "ssh:handshake"
+pub const SSH_CONNECTED: str = "ssh:connected"
+pub const SSH_DISCONNECTED: str = "ssh:disconnected"
+pub const SSH_ERROR: str = "ssh:error"
+pub const AUTOMATION_FIRE: str = "automations:fire"
+
+/// Envelope for all events flowing through the ForgeADE / RakitKode bus.
+@derive(std.Json)
+pub struct Event {
+    event_type: str
+    session_id: str = ""
+    data: Map<str, str> = Map.new()
+}
+
+pub fn Event.new(event_type: str, session_id: str = "") -> Event {
+    let d: Map<str, str> = Map.new()
+    if !session_id.is_empty() {
+        d.insert("session_id", session_id.clone())
+    }
+    Event { event_type: event_type.clone(), session_id: session_id.clone(), data: d }
+}
+
+pub fn Event.with_data(move ev: Event, key: str, value: str) -> Event {
+    let next = ev
+    next.data.insert(key.clone(), value.clone())
+    next
+}
+
+pub fn Event.get(ev: Event, key: str) -> Option<str> {
+    ev.data.lookup(key)
+}
+
+/// Central in-process event bus (zero-RC, `std.Storable`).
+/// Keeps a bounded history of emitted events for UI/test inspection.
+pub struct EventBus {
+    history: Vec<Event> = []
+    max_history: u64 = 512
+}
+
+pub fn EventBus.new(max_history: u64 = 512) -> EventBus {
+    EventBus {
+        history: [],
+        max_history,
+    }
+}
+
+/// Publish an event: records it into bounded history.
+pub fn EventBus.publish(mut bus: EventBus, move ev: Event) {
+    if bus.max_history > 0 && bus.history.len() >= bus.max_history {
+        let drop_count = (bus.history.len() - bus.max_history) + 1
+        let trimmed: Vec<Event> = []
+        for i in drop_count..bus.history.len() {
+            trimmed.push(bus.history[i].clone())
+        }
+        bus.history = trimmed
+    }
+    bus.history.push(move ev)
+}
+
+/// Convenience helper for publishing an agent event with `session_id` pre-populated.
+pub fn EventBus.emit_agent(mut bus: EventBus, event_type: str, session_id: str, extra: Map<str, str>) {
+    let ev = Event.new(event_type, session_id)
+    extra.for_each { k, v =>
+        ev.data.insert(k.clone(), v.clone())
+    }
+    bus.publish(move ev)
+}
+
+/// Return recent events matching `event_type` (empty = all events), newest last.
+pub fn EventBus.recent(bus: EventBus, event_type: str = "", limit: u64 = 50) -> Vec<Event> {
+    let matched: Vec<Event> = []
+    for ev in bus.history {
+        if event_type.is_empty() || ev.event_type == event_type {
+            matched.push(ev.clone())
+        }
+    }
+    if matched.len() <= limit {
+        return matched
+    }
+    let start = matched.len() - limit
+    matched.slice(start, matched.len())
+}
+
+pub fn EventBus.clear_history(mut bus: EventBus) {
+    bus.history.clear()
+}

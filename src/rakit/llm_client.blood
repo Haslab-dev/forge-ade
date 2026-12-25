@@ -1,0 +1,506 @@
+namespace forge_ade_blood.rakit.llm
+
+/// Multi-provider LLM client with profile persistence (`providers_config.json`),
+/// OpenAI-compatible & Anthropic JSON wire encoding, response parsing, and
+/// live HTTPS requests via the system `curl` binary (using OS TLS trust store).
+pub struct LLMClient {
+    data_dir: str
+    config: ProvidersConfig
+    default_timeout_secs: u64 = 120
+}
+
+pub fn LLMClient.new(data_dir: str) -> LLMClient {
+    LLMClient {
+        data_dir: data_dir.clone(),
+        config: ProvidersConfig {},
+        default_timeout_secs: 120,
+    }
+}
+
+pub fn LLMClient.config_path(c: LLMClient) -> str {
+    std.path.join(c.data_dir, "providers_config.json")
+}
+
+pub fn LLMClient.profiles_path(c: LLMClient) -> str {
+    std.path.join(c.data_dir, "profiles.json")
+}
+
+/// Tolerantly decode a string array field from a JSON object cursor.
+priv fn read_str_array(cur: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let res: Result<(), u64> = try {
+        if cur.opt_field(key)? is .Some(arr) {
+            loop (i: u64 = 0) {
+                let item = arr.index(i) catch { _ => break }
+                let s = item.as_str() catch { _ => "" }
+                if !s.is_empty() {
+                    out.push(s)
+                }
+                continue(i + 1)
+            }
+        }
+        Result.Ok(())
+    } catch {
+        _ => Result.Err(0),
+    }
+    let _ = res
+    out
+}
+
+/// Parse Go ForgeADE/RakitKode `providers_config.json` (array of profile objects)
+/// or Blood's wrapped `ProvidersConfig` object.
+pub fn parse_providers_config(raw: str) -> ProvidersConfig {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return ProvidersConfig {}
+    }
+    // 1. Try wrapped ProvidersConfig object first if it starts with '{'.
+    if trimmed.starts_with("{") {
+        if (try std.json.decode<ProvidersConfig>(trimmed)) is .Ok(cfg) {
+            return cfg
+        }
+    }
+    // 2. Parse Go-compatible JSON array of provider profiles via Cursor.
+    let profiles: Vec<ProviderProfile> = []
+    if trimmed.starts_with("[") {
+        let cur = std.json.Cursor.new(trimmed)
+        loop (i: u64 = 0) {
+            let item = cur.index(i) catch { _ => break }
+            let id = item.str_or("id", "") catch { _ => "" }
+            if id.is_empty() {
+                continue(i + 1)
+            }
+            let name = item.str_or("name", id.clone()) catch { _ => id.clone() }
+            let default_proto = if id == "anthropic" { "anthropic" } else { "openai" }
+            let protocol = item.str_or("protocol", default_proto) catch { _ => default_proto }
+            let base_url = item.str_or("base_url", "") catch { _ => "" }
+            let api_key = item.str_or("api_key", "") catch { _ => "" }
+            let enabled = item.bool_or("enabled", true) catch { _ => true }
+            let avail = read_str_array(item, "available_models")
+            let sel = read_str_array(item, "selected_models")
+            profiles.push(ProviderProfile {
+                id,
+                name,
+                protocol,
+                base_url,
+                api_key,
+                available_models: avail,
+                selected_models: sel,
+                enabled,
+            })
+            continue(i + 1)
+        }
+    }
+    ProvidersConfig { profiles }
+}
+
+/// Load `providers_config.json` (array or wrapped object) and `profiles.json` if present.
+pub fn LLMClient.load(mut c: LLMClient) needs { std.sys.Fs } {
+    let path = c.config_path()
+    if std.sys.Fs.exists(path) ?? false {
+        let raw = std.sys.Fs.read_text(path) catch { _ => "" }
+        if !raw.trim().is_empty() {
+            c.config = parse_providers_config(raw)
+        }
+    }
+    // Load Go ForgeADE/RakitKode `profiles.json` for active provider & model.
+    let pp = c.profiles_path()
+    if std.sys.Fs.exists(pp) ?? false {
+        let praw = std.sys.Fs.read_text(pp) catch { _ => "" }
+        let cur = std.json.Cursor.new(praw.trim())
+        let pid = cur.str_or("provider_id", "") catch { _ => "" }
+        let model = cur.str_or("model", "") catch { _ => "" }
+        if !pid.is_empty() {
+            c.config.active_provider_id = pid
+        }
+        if !model.is_empty() {
+            c.config.active_model = model
+        }
+    }
+}
+
+/// Save current provider profiles atomically to `providers_config.json`
+/// in Go ForgeADE/RakitKode-compatible JSON array format, plus `profiles.json`.
+pub fn LLMClient.save(c: LLMClient) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !c.data_dir.is_empty() {
+        std.sys.Fs.make_dir_all(c.data_dir)?
+    }
+    let arr_json = std.json.encode<Vec<ProviderProfile>>(c.config.profiles)
+    std.sys.write_text(c.config_path(), arr_json)?
+    if !c.config.active_provider_id.is_empty() || !c.config.active_model.is_empty() {
+        let prof_buf = std.bytes.Bytes.new()
+        prof_buf.push_str("{\"provider_id\":")
+        push_json_string(mut prof_buf, c.config.active_provider_id)
+        prof_buf.push_str(",\"model\":")
+        push_json_string(mut prof_buf, c.config.active_model)
+        prof_buf.push_byte('}')
+        let pjson = prof_buf.to_str() catch { _ => "{}" }
+        std.sys.write_text(c.profiles_path(), pjson)?
+    }
+}
+
+/// Return the currently active provider profile, checking env keys if none saved.
+pub fn LLMClient.active_profile(c: LLMClient) -> Option<ProviderProfile> needs { std.sys.Env } {
+    if !c.config.active_provider_id.is_empty() {
+        for p in c.config.profiles {
+            if p.id == c.config.active_provider_id {
+                return .Some(p.clone())
+            }
+        }
+    }
+    for p in c.config.profiles {
+        if p.enabled && (!p.api_key.is_empty() || is_local_base_url(p.base_url)) {
+            return .Some(p.clone())
+        }
+    }
+    // Fallback: inspect standard provider environment variables (matches rakit CLI).
+    let providers = supported_providers()
+    for prov in providers {
+        let env_name = env_key_for_provider(prov)
+        if env_name.is_empty() {
+            continue
+        }
+        if std.sys.Env.var(env_name) is .Some(key) {
+            if !key.trim().is_empty() {
+                let protocol = if prov == "anthropic" { "anthropic" } else { "openai" }
+                return .Some(ProviderProfile {
+                    id: prov.clone(),
+                    name: prov.clone(),
+                    protocol,
+                    base_url: default_base_url(prov),
+                    api_key: key.trim(),
+                    enabled: true,
+                })
+            }
+        }
+    }
+    .None
+}
+
+/// Add or update a provider profile by ID.
+pub fn LLMClient.upsert_profile(mut c: LLMClient, move profile: ProviderProfile) {
+    let n = c.config.profiles.len()
+    for i in 0..n {
+        if c.config.profiles[i].id == profile.id {
+            c.config.profiles[i] = profile
+            return
+        }
+    }
+    c.config.profiles.push(move profile)
+}
+
+/// Delete a provider profile by ID. Returns true if removed.
+pub fn LLMClient.delete_profile(mut c: LLMClient, id: str) -> bool {
+    let n = c.config.profiles.len()
+    let found = false
+    let next: Vec<ProviderProfile> = []
+    for i in 0..n {
+        if c.config.profiles[i].id == id {
+            found = true
+        } else {
+            next.push(c.config.profiles[i].clone())
+        }
+    }
+    c.config.profiles = next
+    if c.config.active_provider_id == id {
+        c.config.active_provider_id = ""
+    }
+    found
+}
+
+/// Resolve the active model string (supports `"provider/model"` syntax).
+pub fn LLMClient.active_model(c: LLMClient) -> str {
+    if !c.config.active_model.is_empty() {
+        return c.config.active_model.clone()
+    }
+    for p in c.config.profiles {
+        if p.id == c.config.active_provider_id {
+            if !p.selected_models.is_empty() {
+                return p.selected_models[0].clone()
+            }
+            if !p.available_models.is_empty() {
+                return p.available_models[0].clone()
+            }
+        }
+    }
+    ""
+}
+
+pub fn LLMClient.has_provider(c: LLMClient) -> bool needs { std.sys.Env } {
+    c.active_profile().is_some()
+}
+
+/// Build an OpenAI-compatible `/chat/completions` JSON request body.
+pub fn encode_openai_request(model: str, messages: [LLMMessage], max_tokens: u64 = 4096, tools_json: str = "") -> str {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"model\":")
+    push_json_string(mut buf, model)
+    buf.push_str(",\"max_tokens\":")
+    buf.push_u64(max_tokens)
+    if !tools_json.trim().is_empty() {
+        buf.push_str(",\"tools\":")
+        buf.push_str(tools_json.trim())
+    }
+    buf.push_str(",\"messages\":[")
+    for i in 0..messages.len() {
+        if i > 0 {
+            buf.push_byte(',')
+        }
+        let m = messages[i]
+        buf.push_str("{\"role\":")
+        push_json_string(mut buf, m.role)
+        buf.push_str(",\"content\":")
+        push_json_string(mut buf, m.content)
+        if !m.tool_call_id.is_empty() {
+            buf.push_str(",\"tool_call_id\":")
+            push_json_string(mut buf, m.tool_call_id)
+        }
+        if !m.name.is_empty() {
+            buf.push_str(",\"name\":")
+            push_json_string(mut buf, m.name)
+        }
+        if !m.tool_calls.is_empty() {
+            buf.push_str(",\"tool_calls\":[")
+            for ti in 0..m.tool_calls.len() {
+                if ti > 0 { buf.push_byte(',') }
+                let tc = m.tool_calls[ti]
+                buf.push_str("{\"id\":")
+                push_json_string(mut buf, tc.id)
+                buf.push_str(",\"type\":\"function\",\"function\":{\"name\":")
+                push_json_string(mut buf, tc.function.name)
+                buf.push_str(",\"arguments\":")
+                push_json_string(mut buf, tc.function.arguments)
+                buf.push_str("}}")
+            }
+            buf.push_byte(']')
+        }
+        buf.push_byte('}')
+    }
+    buf.push_str("]}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Append a properly escaped JSON string literal using Blood's `std.json`.
+pub fn push_json_string(mut buf: std.bytes.Bytes, s: str) {
+    let encoded = std.json.encode<str>(s)
+    buf.push_str(encoded)
+}
+
+/// Parse an OpenAI-compatible `/chat/completions` JSON response into `LLMResponse`.
+pub fn parse_openai_response(body: str) -> LLMResponse fails { LLMError } {
+    let trimmed = body.trim()
+    if trimmed.is_empty() {
+        fail LLMError { kind: .Generic { code: "", message: "empty response body" } }
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    // Check top-level error object first.
+    let err_res: Result<LLMError, u64> = try {
+        let ec = cur.field("error")?
+        let emsg = ec.field("message")?.as_str() catch { _ => "unknown provider error" }
+        let ecode = ec.field("code")?.as_str() catch { _ => "" }
+        Result.Ok(classify_provider_error(emsg, ecode))
+    } catch {
+        _ => Result.Err(0)
+    }
+    if err_res is .Ok(lerr) {
+        fail lerr
+    }
+
+    let choices_res: Result<(str, str, str), u64> = try {
+        let choices = cur.field("choices")?
+        let first = choices.index(0)?
+        let msg = first.field("message")?
+        let content = msg.field("content")?.as_str() catch { _ => "" }
+        let reasoning = msg.field("reasoning_content")?.as_str() catch { _ => "" }
+        let finish = first.field("finish_reason")?.as_str() catch { _ => "" }
+        Result.Ok((content, reasoning, finish))
+    } catch {
+        _ => Result.Err(0)
+    }
+    let (content, reasoning, finish) = match choices_res {
+        .Ok(tuple) => tuple,
+        .Err(_) => fail LLMError { kind: .Generic { code: "", message: "invalid OpenAI response JSON" } },
+    }
+    let model = cur.field("model")?.as_str() catch { _ => "" }
+    let tool_calls = parse_tool_calls(trimmed)
+    let usage = parse_usage(trimmed)
+    LLMResponse {
+        content,
+        reasoning_content: reasoning,
+        tool_calls,
+        usage,
+        model,
+        finish_reason: finish,
+    }
+}
+
+/// Parse OpenAI-compatible `choices[0].message.tool_calls` array if present.
+priv fn parse_tool_calls(body: str) -> Vec<ToolCall> {
+    let out: Vec<ToolCall> = []
+    let res: Result<(), u64> = try {
+        let cur = std.json.Cursor.new(body)
+        let choices = cur.field("choices")?
+        let first = choices.index(0)?
+        let msg = first.field("message")?
+        if msg.opt_field("tool_calls")? is .Some(tcs) {
+            loop (i: u64 = 0) {
+                let tc = tcs.index(i) catch { _ => break }
+                let id = tc.str_or("id", "") catch { _ => "" }
+                let ctype = tc.str_or("type", "function") catch { _ => "function" }
+                if tc.opt_field("function")? is .Some(fn_cur) {
+                    let fname = fn_cur.str_or("name", "") catch { _ => "" }
+                    let fargs = fn_cur.str_or("arguments", "{}") catch { _ => "{}" }
+                    if !fname.is_empty() {
+                        out.push(ToolCall {
+                            id,
+                            call_type: ctype,
+                            function: ToolFunction { name: fname, arguments: fargs },
+                        })
+                    }
+                }
+                continue(i + 1)
+            }
+        }
+        Result.Ok(())
+    } catch {
+        _ => Result.Err(0),
+    }
+    let _ = res
+    out
+}
+
+priv fn parse_usage(body: str) -> LLMUsage {
+    let res: Result<LLMUsage, u64> = try {
+        let cur = std.json.Cursor.new(body)
+        let u = cur.field("usage")?
+        let pt = u.field("prompt_tokens")?.as_u64() catch { _ => 0 }
+        let ct = u.field("completion_tokens")?.as_u64() catch { _ => 0 }
+        let tt = u.field("total_tokens")?.as_u64() catch { _ => pt + ct }
+        Result.Ok(LLMUsage { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt, cached_tokens: 0 })
+    } catch {
+        _ => Result.Err(0)
+    }
+    match res {
+        .Ok(u) => u,
+        .Err(_) => LLMUsage {},
+    }
+}
+
+/// Extract model IDs from an OpenAI-compatible `/models` response body.
+pub fn parse_models_response(body: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    let res: Result<(), u64> = try {
+        let cur = std.json.Cursor.new(body)
+        let data = cur.field("data")?
+        loop (idx: u64 = 0) {
+            let item = data.index(idx) catch { _ => break }
+            let id = item.field("id")?.as_str() catch { _ => "" }
+            if !id.is_empty() {
+                ids.push(id)
+            }
+            continue(idx + 1)
+        }
+        Result.Ok(())
+    } catch {
+        _ => Result.Err(0)
+    }
+    let _ = res
+    ids.sort()
+    ids
+}
+
+/// Parse an SSE `data: ...` line, returning the JSON payload or `.None` for comments/DONE.
+pub fn parse_sse_line(line: str) -> Option<str> {
+    let trimmed = line.trim()
+    if !trimmed.starts_with("data:") {
+        return .None
+    }
+    let payload = trimmed[5..trimmed.len()].trim()
+    if payload.is_empty() || payload == "[DONE]" {
+        return .None
+    }
+    .Some(payload)
+}
+
+/// Strip trailing '/' from a base URL before appending an endpoint path.
+priv fn trim_slash(url: str) -> str {
+    let t = url.trim()
+    if t.ends_with("/") {
+        t[0..(t.len() - 1)].clone()
+    } else {
+        t
+    }
+}
+
+/// Fetch available model IDs from `profile`'s OpenAI-compatible `/models` endpoint.
+pub fn LLMClient.fetch_models(
+    c: LLMClient,
+    profile: ProviderProfile,
+) -> Vec<str> needs { std.sys.Process } fails { LLMError } {
+    let base = if !profile.base_url.is_empty() {
+        trim_slash(profile.base_url)
+    } else {
+        trim_slash(default_base_url(profile.id))
+    }
+    if base.is_empty() {
+        fail LLMError { kind: .Generic { code: "", message: "provider base URL is empty" } }
+    }
+    let url = "${base}/models"
+    let cmd = std.sys.command("curl")
+    cmd.args.push("-sS")
+    cmd.args.push("--max-time")
+    cmd.args.push("${c.default_timeout_secs}")
+    if !profile.api_key.is_empty() {
+        cmd.args.push("-H")
+        cmd.args.push("Authorization: Bearer ${profile.api_key}")
+    }
+    cmd.args.push(url)
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { path, .. } => fail LLMError { kind: .Generic { code: "", message: "curl failed ($path)" } },
+        std.sys.Nonzero { .. } => fail LLMError { kind: .Generic { code: "", message: "fetch models exited nonzero" } },
+    }
+    parse_models_response(out.stdout)
+}
+
+/// Execute a non-streaming chat completion request against `profile` using `curl`.
+pub fn LLMClient.chat(
+    c: LLMClient,
+    profile: ProviderProfile,
+    model: str,
+    messages: [LLMMessage],
+    max_tokens: u64 = 4096,
+    tools_json: str = "",
+) -> LLMResponse needs { std.sys.Process, std.sys.Fs } fails { LLMError } {
+    let base = if !profile.base_url.is_empty() {
+        trim_slash(profile.base_url)
+    } else {
+        trim_slash(default_base_url(profile.id))
+    }
+    if base.is_empty() {
+        fail LLMError { kind: .Generic { code: "", message: "provider base URL is empty" } }
+    }
+    let url = "${base}/chat/completions"
+    let payload = encode_openai_request(model, messages, max_tokens, tools_json)
+
+    let cmd = std.sys.command("curl")
+    cmd.args.push("-sS")
+    cmd.args.push("--max-time")
+    cmd.args.push("${c.default_timeout_secs}")
+    cmd.args.push("-X")
+    cmd.args.push("POST")
+    cmd.args.push("-H")
+    cmd.args.push("Content-Type: application/json")
+    if !profile.api_key.is_empty() {
+        cmd.args.push("-H")
+        cmd.args.push("Authorization: Bearer ${profile.api_key}")
+    }
+    cmd.args.push("-d")
+    cmd.args.push(payload)
+    cmd.args.push(url)
+
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { path, .. } => fail LLMError { kind: .Generic { code: "", message: "curl failed ($path)" } },
+        std.sys.Nonzero { .. } => fail LLMError { kind: .Generic { code: "", message: "curl exited nonzero" } },
+    }
+    parse_openai_response(out.stdout)?
+}

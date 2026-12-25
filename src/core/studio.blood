@@ -1,0 +1,193 @@
+namespace forge_ade_blood.core.studio
+
+/// Studio media/generation API configuration (`~/.forge-ade/studio_settings.json`).
+@derive(Eq, Show)
+pub struct StudioSettings {
+    image_provider: str = ""
+    image_endpoint: str = ""
+    image_model: str = ""
+    video_provider: str = ""
+    video_endpoint: str = ""
+    video_model: str = ""
+    tts_provider: str = ""
+    tts_endpoint: str = ""
+    tts_voice_id: str = ""
+    has_image_key: bool = false
+    has_video_key: bool = false
+    has_tts_key: bool = false
+}
+
+/// Discovered Studio artifact entry (`Image`, `Video`, `Slides`, `Motion`, `3D`, `Output`).
+@derive(Eq, Show)
+pub struct StudioAsset {
+    name: str
+    kind: str
+    path: str
+}
+
+/// Decoded RGBA8 preview image ready to upload to `ui.Window.upload_image`.
+pub struct DecodedImage {
+    w: u64 = 0
+    h: u64 = 0
+    rgba: Vec<u8> = []
+}
+
+/// Classify a Studio asset accurately by file extension before falling back to folder kind.
+pub fn classify_asset_kind(filename: str, folder_kind: str) -> str {
+    let lower = forge_ade_blood.rakit.permission.to_lower_ascii(filename)
+    if lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp") || lower.ends_with(".gif") || lower.ends_with(".bmp")
+        || lower.ends_with(".heic") || lower.ends_with(".svg") {
+        "Image"
+    } else if lower.ends_with(".mp4") || lower.ends_with(".mov") || lower.ends_with(".webm") {
+        "Video"
+    } else if lower.ends_with(".mp3") || lower.ends_with(".wav") || lower.ends_with(".m4a") {
+        "Audio"
+    } else {
+        folder_kind.clone()
+    }
+}
+
+pub fn is_image_asset(kind: str, name: str) -> bool {
+    kind == "Image" || classify_asset_kind(name, kind) == "Image"
+}
+
+/// Read little-endian u32 from byte slice.
+priv fn read_le_u32(bytes: [u8], off: u64) -> u64 {
+    if off + 4 > bytes.len() { return 0 }
+    bytes[off].to_u64()
+        | (bytes[off + 1].to_u64() << 8)
+        | (bytes[off + 2].to_u64() << 16)
+        | (bytes[off + 3].to_u64() << 24)
+}
+
+priv fn read_le_u16(bytes: [u8], off: u64) -> u64 {
+    if off + 2 > bytes.len() { return 0 }
+    bytes[off].to_u64() | (bytes[off + 1].to_u64() << 8)
+}
+
+/// Decode an image file on macOS via `/usr/bin/sips` -> temporary uncompressed BMP -> RGBA8 bytes.
+pub fn decode_image_preview(path: str, max_px: u64 = 512) -> Option<DecodedImage> needs { std.sys.Fs, std.sys.Process } {
+    if path.trim().is_empty() || !(std.sys.Fs.exists(path) ?? false) {
+        return .None
+    }
+    let tmp_bmp = "/tmp/forge_ade_blood_studio_preview.bmp"
+    let cmd = std.sys.command("/usr/bin/sips")
+    cmd.args.push("-s")
+    cmd.args.push("format")
+    cmd.args.push("bmp")
+    cmd.args.push("-Z")
+    cmd.args.push("${max_px}")
+    cmd.args.push(path.clone())
+    cmd.args.push("--out")
+    cmd.args.push(tmp_bmp.clone())
+    let _ = std.sys.Process.run(cmd) catch { _ => return .None }
+    if !(std.sys.Fs.exists(tmp_bmp) ?? false) {
+        return .None
+    }
+    let bytes = std.sys.Fs.read(tmp_bmp) catch { _ => return .None }
+    if bytes.len() < 54 || bytes[0] != 66u8 || bytes[1] != 77u8 {
+        return .None
+    }
+    let data_off = read_le_u32(bytes, 10)
+    let w = read_le_u32(bytes, 18)
+    let h_raw = read_le_u32(bytes, 22)
+    let top_down = h_raw >= 2147483648u64
+    let h = if top_down { 4294967296u64 - h_raw } else { h_raw }
+    let bpp = read_le_u16(bytes, 28)
+    if w == 0 || h == 0 || w > 1200 || h > 1200 || (bpp != 24 && bpp != 32) {
+        return .None
+    }
+    let ch = bpp / 8
+    let row_stride = ((w * ch + 3) / 4) * 4
+    let rgba: Vec<u8> = []
+    for y in 0..h {
+        let src_y = if top_down { y } else { h - 1 - y }
+        let row_off = data_off + src_y * row_stride
+        for x in 0..w {
+            let p = row_off + x * ch
+            if p + 3 <= bytes.len() {
+                let b = bytes[p]
+                let g = bytes[p + 1]
+                let r = bytes[p + 2]
+                let a = if ch == 4 && p + 4 <= bytes.len() { bytes[p + 3] } else { 255u8 }
+                rgba.push(r)
+                rgba.push(g)
+                rgba.push(b)
+                rgba.push(a)
+            } else {
+                rgba.push(0u8)
+                rgba.push(0u8)
+                rgba.push(0u8)
+                rgba.push(255u8)
+            }
+        }
+    }
+    .Some(DecodedImage { w, h, rgba })
+}
+
+/// Manages Studio settings & local output library.
+pub struct StudioManager {
+    data_dir: str = ""
+    settings: StudioSettings = StudioSettings {}
+    assets: Vec<StudioAsset> = []
+}
+
+pub fn StudioManager.new(data_dir: str = "") -> StudioManager {
+    StudioManager { data_dir: data_dir.clone() }
+}
+
+priv fn scan_kind_dir(data_dir: str, folder: str, kind: str, mut out: Vec<StudioAsset>) needs { std.sys.Fs } {
+    let dir = std.path.join(data_dir, folder)
+    if !(std.sys.Fs.exists(dir) ?? false) {
+        return
+    }
+    let entries = std.sys.Fs.list(dir) catch { _ => return }
+    for e in entries {
+        if e.name == ".DS_Store" {
+            continue
+        }
+        let detected = classify_asset_kind(e.name, kind)
+        out.push(StudioAsset {
+            name: e.name.clone(),
+            kind: detected,
+            path: std.path.join(dir, e.name),
+        })
+    }
+}
+
+pub fn StudioManager.load(mut sm: StudioManager) needs { std.sys.Fs } {
+    sm.assets.clear()
+    if sm.data_dir.is_empty() {
+        return
+    }
+    let sp = std.path.join(sm.data_dir, "studio_settings.json")
+    if std.sys.Fs.exists(sp) ?? false {
+        let raw = std.sys.Fs.read_text(sp) catch { _ => "" }
+        let trimmed = raw.trim()
+        if trimmed.starts_with("{") {
+            let cur = std.json.Cursor.new(trimmed)
+            let img_key = cur.str_or("imageApiKey", "") catch { _ => "" }
+            let vid_key = cur.str_or("videoApiKey", "") catch { _ => "" }
+            let tts_key = cur.str_or("ttsApiKey", "") catch { _ => "" }
+            sm.settings = StudioSettings {
+                image_provider: cur.str_or("imageProvider", "") catch { _ => "" },
+                image_endpoint: cur.str_or("imageEndpoint", "") catch { _ => "" },
+                image_model: cur.str_or("imageModel", "") catch { _ => "" },
+                video_provider: cur.str_or("videoProvider", "") catch { _ => "" },
+                video_endpoint: cur.str_or("videoEndpoint", "") catch { _ => "" },
+                video_model: cur.str_or("videoModel", "") catch { _ => "" },
+                tts_provider: cur.str_or("ttsProvider", "") catch { _ => "" },
+                tts_endpoint: cur.str_or("ttsEndpoint", "") catch { _ => "" },
+                tts_voice_id: cur.str_or("ttsVoiceId", "") catch { _ => "" },
+                has_image_key: !img_key.trim().is_empty(),
+                has_video_key: !vid_key.trim().is_empty(),
+                has_tts_key: !tts_key.trim().is_empty(),
+            }
+        }
+    }
+    scan_kind_dir(sm.data_dir, "slides", "Slides", mut sm.assets)
+    scan_kind_dir(sm.data_dir, "motion", "Motion", mut sm.assets)
+    scan_kind_dir(sm.data_dir, "3d", "3D", mut sm.assets)
+    scan_kind_dir(sm.data_dir, "studio_outputs", "Output", mut sm.assets)
+}

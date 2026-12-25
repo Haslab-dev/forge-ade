@@ -1,0 +1,262 @@
+namespace forge_ade_blood.cli
+
+/// Format CLI help text covering both ForgeADE desktop and RakitKode headless modes.
+pub fn usage() -> str {
+    let s = """
+    forge-ade-blood — Native AI Development Environment & RakitKode Engine (Blood port)
+
+    Usage:
+      forge-ade-blood [WORKSPACE]                       Launch native desktop GUI
+      forge-ade-blood run [flags] "<prompt>"            One-shot RakitKode agent turn
+      forge-ade-blood doctor [WORKSPACE]                Check providers, skills, memory, git
+      forge-ade-blood status [WORKSPACE]                Show workspace & git status summary
+      forge-ade-blood search <query> [WORKSPACE]        Search workspace files
+      forge-ade-blood sessions [WORKSPACE]              List persisted agent sessions
+      forge-ade-blood skills [WORKSPACE]                List discovered Agent Skills
+      forge-ade-blood memory [WORKSPACE]                List persisted memories
+      forge-ade-blood acp                               List ACP CLI drivers & session counts
+      forge-ade-blood accounts                          Show Antigravity quota summaries
+      forge-ade-blood --help | -h                       Show this help
+
+    Flags for `run`:
+      --model MODEL     Override active LLM model (e.g. gpt-4o, deepseek-chat)
+      --yolo            Auto-approve tool calls (trusted workspaces only)
+      --workspace DIR   Target workspace directory (default: ".")
+    """
+    s.push("\n")
+    s
+}
+
+/// Execute a headless CLI command. Returns `.Some(exit_code)` if handled, or `.None` to launch GUI.
+pub fn try_run(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.is_empty() {
+        return .None
+    }
+    let cmd = args[0].trim()
+    if cmd == "--help" || cmd == "-h" || cmd == "help" {
+        std.sys.Stdio.write_out(usage()) catch { _ => {} }
+        return .Some(0)
+    }
+    if cmd == "doctor" {
+        let ws = if args.len() >= 2 { args[1].clone() } else { "." }
+        return .Some(run_doctor(ws))
+    }
+    if cmd == "status" {
+        let ws = if args.len() >= 2 { args[1].clone() } else { "." }
+        return .Some(run_status(ws))
+    }
+    if cmd == "search" {
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: forge-ade-blood search <query> [WORKSPACE]")
+            return .Some(2)
+        }
+        let ws = if args.len() >= 3 { args[2].clone() } else { "." }
+        return .Some(run_search(args[1], ws))
+    }
+    if cmd == "sessions" {
+        let ws = if args.len() >= 2 { args[1].clone() } else { "." }
+        return .Some(run_sessions(ws))
+    }
+    if cmd == "skills" {
+        let ws = if args.len() >= 2 { args[1].clone() } else { "." }
+        return .Some(run_skills(ws))
+    }
+    if cmd == "memory" {
+        let ws = if args.len() >= 2 { args[1].clone() } else { "." }
+        return .Some(run_memory(ws))
+    }
+    if cmd == "acp" {
+        if args.len() >= 2 && args[1] == "handshake" {
+            let drv = if args.len() >= 3 { args[2].clone() } else { "antigravity" }
+            return .Some(run_acp_handshake(drv))
+        }
+        return .Some(run_acp())
+    }
+    if cmd == "accounts" {
+        return .Some(run_accounts())
+    }
+    if cmd == "run" {
+        return .Some(run_agent(args[1..args.len()]))
+    }
+    .None
+}
+
+priv fn bootstrap_engine(ws: str) -> forge_ade_blood.core.engine.ForgeEngine needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let data_dir = forge_ade_blood.core.engine.resolve_data_dir("")
+    let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, ws)
+    eng.bootstrap()
+    eng
+}
+
+priv fn run_doctor(ws: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(ws)
+    let prov = match eng.rakit.llm.active_profile() {
+        .Some(p) => "${p.id} (${p.base_url})",
+        .None => "none configured",
+    }
+    let model = eng.rakit.llm.active_model()
+    let model_disp = if model.is_empty() { "none" } else { model }
+    let out = "ForgeADE Blood Doctor\n"
+    out.push("  data_dir:   ${eng.data_dir}\n")
+    out.push("  workspace:  ${eng.workspace_root}\n")
+    out.push("  files:      ${eng.workspace.files.len()}\n")
+    out.push("  git_branch: ${eng.git_status.branch} (dirty=${eng.git_status.dirty})\n")
+    out.push("  provider:   ${prov}\n")
+    out.push("  model:      ${model_disp}\n")
+    out.push("  tools:      ${eng.rakit.tools.definitions().len()}\n")
+    out.push("  skills:     ${eng.rakit.skills.list().len()}\n")
+    out.push("  memories:   ${eng.rakit.memory.list().len()}\n")
+    out.push("  sessions:   ${eng.rakit.agents.list_sessions().len()}\n")
+    out.push("  personas:   ${eng.rakit.agents.definitions.len()}\n")
+    out.push("  acp_clis:   ${eng.rakit.acp.installed_count()} / ${eng.rakit.acp.profiles.len()} installed (${eng.rakit.acp.total_sessions_on_disk} sessions on disk)\n")
+    out.push("  accounts:   ${eng.accounts.accounts.len()} (active 5h quota: ${eng.accounts.active_5h_pct()}% left)\n")
+    out.push("  mcp:        ${eng.integrations.mcp_servers.len()} servers\n")
+    out.push("  schedules:  ${eng.integrations.schedules.len()}\n")
+    std.sys.Stdio.write_out(out) catch { _ => {} }
+    0
+}
+
+priv fn run_status(ws: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(ws)
+    let out = "Workspace: ${eng.workspace_root} (${eng.workspace.files.len()} files)\n"
+    out.push("Branch:    ${eng.git_status.branch}\n")
+    if eng.git_status.files.is_empty() {
+        out.push("Working tree clean\n")
+    } else {
+        for f in eng.git_status.files {
+            let tag = if f.staged { "staged" } else { "unstaged" }
+            out.push("  [${f.index_status}${f.worktree_status}] ${f.path} ($tag)\n")
+        }
+    }
+    std.sys.Stdio.write_out(out) catch { _ => {} }
+    0
+}
+
+priv fn run_search(query: str, ws: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(ws)
+    let hits = eng.workspace.search_files(forge_ade_blood.core.workspace.FileSearchOptions { query: query.clone() })
+    if hits.is_empty() {
+        std.sys.Stdio.write_out("no matches\n") catch { _ => {} }
+        return 0
+    }
+    let out = ""
+    for h in hits {
+        out.push("${h.path}:${h.line}: ${h.text}\n")
+    }
+    std.sys.Stdio.write_out(out) catch { _ => {} }
+    0
+}
+
+priv fn run_sessions(ws: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(ws)
+    let out = ""
+    for s in eng.rakit.agents.list_sessions() {
+        out.push("${s.id}\t${s.role.as_str()}\t${s.name} (${s.messages.len()} msgs)\n")
+    }
+    std.sys.Stdio.write_out(out) catch { _ => {} }
+    0
+}
+
+priv fn run_skills(ws: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(ws)
+    let list = eng.rakit.skills.list()
+    if list.is_empty() {
+        std.sys.Stdio.write_out("no skills discovered\n") catch { _ => {} }
+        return 0
+    }
+    let out = ""
+    for sk in list {
+        out.push("${sk.name}\t[${sk.scope}]\t${sk.description}\n")
+    }
+    std.sys.Stdio.write_out(out) catch { _ => {} }
+    0
+}
+
+priv fn run_memory(ws: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(ws)
+    let list = eng.rakit.memory.list()
+    if list.is_empty() {
+        std.sys.Stdio.write_out("no memories stored\n") catch { _ => {} }
+        return 0
+    }
+    let out = ""
+    for e in list {
+        out.push("[${e.scope}/${e.category}] ${e.key}: ${e.content}\n")
+    }
+    std.sys.Stdio.write_out(out) catch { _ => {} }
+    0
+}
+
+priv fn run_agent(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let model = ""
+    let yolo = false
+    let ws = "."
+    let prompt_parts: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= args.len() { break }
+        let a = args[i]
+        if a == "--yolo" {
+            yolo = true
+            continue(i + 1)
+        }
+        if a == "--model" && i + 1 < args.len() {
+            model = args[i + 1].clone()
+            continue(i + 2)
+        }
+        if a == "--workspace" && i + 1 < args.len() {
+            ws = args[i + 1].clone()
+            continue(i + 2)
+        }
+        prompt_parts.push(a.clone())
+        continue(i + 1)
+    }
+    let prompt = std.text.join(prompt_parts, " ").trim()
+    if prompt.is_empty() {
+        std.sys.Stdio.eprintln("usage: forge-ade-blood run [--model M] [--yolo] [--workspace DIR] \"<prompt>\"")
+        return 2
+    }
+    let eng = bootstrap_engine(ws)
+    let reply = eng.rakit.run_prompt(prompt, model, yolo)
+    eng.save_all() catch { _ => {} }
+    std.sys.Stdio.write_out("${reply}\n") catch { _ => {} }
+    0
+}
+
+priv fn run_acp() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(".")
+    let out = "ACP CLI Profiles (${eng.rakit.acp.installed_count()} / ${eng.rakit.acp.profiles.len()} installed)\n"
+    for p in eng.rakit.acp.profiles {
+        let st = if p.installed { "INSTALLED (${p.resolved_path})" } else { "missing (${p.executable})" }
+        out.push("  - ${p.name} [${p.id}] proto=${p.protocol}: $st\n")
+    }
+    out.push("ACP Sessions on disk: ${eng.rakit.acp.total_sessions_on_disk} (loaded ${eng.rakit.acp.sessions.len()} recent)\n")
+    std.sys.Stdio.write_out(out) catch { _ => {} }
+    0
+}
+
+priv fn run_acp_handshake(driver_id: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(".")
+    let hs = eng.rakit.acp.probe_jsonrpc_handshake(driver_id, eng.workspace_root)
+    if hs.ok {
+        let msg = "ACP Handshake OK: ${hs.agent_name} v${hs.agent_version} (protocol v${hs.protocol_version})\n"
+        std.sys.Stdio.write_out(msg) catch { _ => {} }
+        0
+    } else {
+        std.sys.Stdio.eprintln("ACP Handshake FAILED: ${hs.error_msg}")
+        1
+    }
+}
+
+priv fn run_accounts() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let eng = bootstrap_engine(".")
+    let out = "Antigravity Accounts (${eng.accounts.accounts.len()})\n"
+    for a in eng.accounts.accounts {
+        let act = if a.is_active { " [ACTIVE]" } else { "" }
+        out.push("  - ${a.email}${act} (${a.available_models_count} models)\n")
+        out.push("      Gemini 5h: ${a.gemini_5h_pct}% left (${a.gemini_5h_reset})\n")
+        out.push("      Gemini Weekly: ${a.gemini_weekly_pct}% left (${a.gemini_weekly_reset})\n")
+        out.push("      Claude 5h: ${a.claude_5h_pct}% | Weekly: ${a.claude_weekly_pct}%\n")
+    }
+    std.sys.Stdio.write_out(out) catch { _ => {} }
+    0
+}

@@ -1,0 +1,188 @@
+namespace forge_ade_blood.core.engine
+
+/// Resolve ForgeADE's data directory (`~/.forge-ade`, honoring `$FORGE_ADE_HOME`).
+pub fn resolve_data_dir(override_dir: str = "") -> str needs { std.sys.Env } {
+    if !override_dir.is_empty() {
+        return override_dir.clone()
+    }
+    if std.sys.Env.var("FORGE_ADE_HOME") is .Some(val) {
+        if !val.trim().is_empty() {
+            return val.trim()
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        if !home.trim().is_empty() {
+            return std.path.join(home, ".forge-ade")
+        }
+    }
+    ".forge-ade"
+}
+
+/// Top-level composition root uniting RakitKode + ForgeADE domain modules.
+pub struct ForgeEngine {
+    data_dir: str
+    workspace_root: str
+    recent_workspaces: Vec<str> = []
+    project_sessions: Vec<forge_ade_blood.core.session_loader.DiskSessionSummary> = []
+    show_left_sidebar: bool = true
+    rakit: forge_ade_blood.rakit.engine.RakitEngine
+    workspace: forge_ade_blood.core.workspace.WorkspaceState
+    git: forge_ade_blood.core.git.GitEngine
+    git_status: forge_ade_blood.core.git.GitStatus
+    board: forge_ade_blood.core.board.BoardManager
+    bots: forge_ade_blood.core.bots.BotsManager
+    studio: forge_ade_blood.core.studio.StudioManager
+    accounts: forge_ade_blood.core.accounts.AccountsManager
+    integrations: forge_ade_blood.core.integrations.IntegrationsManager
+    settings: forge_ade_blood.core.settings.SettingsManager
+    theme: forge_ade_blood.core.theme.ThemeManager
+}
+
+pub fn ForgeEngine.new(data_dir: str, workspace_root: str) -> ForgeEngine {
+    let rakit = forge_ade_blood.rakit.engine.RakitEngine.new(data_dir, workspace_root)
+    let ws = forge_ade_blood.core.workspace.WorkspaceState.new(workspace_root)
+    let g = forge_ade_blood.core.git.GitEngine.new()
+    let bm = forge_ade_blood.core.board.BoardManager.new(data_dir)
+    let bots_mgr = forge_ade_blood.core.bots.BotsManager.new(data_dir)
+    let studio_mgr = forge_ade_blood.core.studio.StudioManager.new(data_dir)
+    let accounts_mgr = forge_ade_blood.core.accounts.AccountsManager.new(data_dir)
+    let integ_mgr = forge_ade_blood.core.integrations.IntegrationsManager.new(data_dir)
+    let sm = forge_ade_blood.core.settings.SettingsManager.new(data_dir)
+    let tm = forge_ade_blood.core.theme.ThemeManager.new()
+    ForgeEngine {
+        data_dir: data_dir.clone(),
+        workspace_root: workspace_root.clone(),
+        recent_workspaces: [],
+        show_left_sidebar: true,
+        rakit,
+        workspace: ws,
+        git: g,
+        git_status: forge_ade_blood.core.git.GitStatus {},
+        board: bm,
+        bots: bots_mgr,
+        studio: studio_mgr,
+        accounts: accounts_mgr,
+        integrations: integ_mgr,
+        settings: sm,
+        theme: tm,
+    }
+}
+
+/// Check whether `dir` is `/` or the user's home directory (never auto-index `$HOME`).
+pub fn is_unsafe_auto_root(dir: str) -> bool needs { std.sys.Env } {
+    let d = dir.trim()
+    if d.is_empty() || d == "/" {
+        return true
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let h = home.trim()
+        if !h.is_empty() && (d == h || d == "${h}/") {
+            return true
+        }
+    }
+    false
+}
+
+/// Load `~/.forge-ade/recent-workspaces.json` (filtering out SSH URLs & missing paths).
+pub fn load_recent_workspaces(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if data_dir.is_empty() {
+        return out
+    }
+    let path = std.path.join(data_dir, "recent-workspaces.json")
+    if !(std.sys.Fs.exists(path) ?? false) {
+        return out
+    }
+    let raw = std.sys.Fs.read_text(path) catch { _ => return out }
+    let cur = std.json.Cursor.new(raw.trim())
+    loop (i: u64 = 0) {
+        let item = cur.index(i) catch { _ => break }
+        let s = item.as_str() catch { _ => "" }
+        if !s.is_empty() && !s.starts_with("ssh://") && !s.ends_with(".forge-ade") {
+            if std.sys.Fs.exists(s) ?? false {
+                out.push(s)
+            }
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+/// Load appearance, palette, and sidebar visibility from `~/.forge-ade/ui-prefs.json`.
+pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
+    if eng.data_dir.is_empty() {
+        return
+    }
+    let path = std.path.join(eng.data_dir, "ui-prefs.json")
+    if !(std.sys.Fs.exists(path) ?? false) {
+        return
+    }
+    let raw = std.sys.Fs.read_text(path) catch { _ => return }
+    let cur = std.json.Cursor.new(raw.trim())
+    let app = cur.str_or("appearance", "") catch { _ => "" }
+    if app == "light" {
+        eng.theme.dark = false
+    } else if app == "dark" {
+        eng.theme.dark = true
+    }
+    let pal = cur.str_or("palette_id", "") catch { _ => "" }
+    if !pal.is_empty() {
+        eng.theme.palette = forge_ade_blood.core.theme.PaletteId.from_str(pal)
+    }
+    let show_sb = cur.bool_or("show_left_sidebar", true) catch { _ => true }
+    eng.show_left_sidebar = show_sb
+}
+
+/// Switch active workspace live and refresh file index + git status.
+pub fn ForgeEngine.switch_workspace(mut eng: ForgeEngine, dir: str) needs { std.sys.Fs, std.sys.Process } {
+    eng.workspace_root = dir.clone()
+    eng.workspace = forge_ade_blood.core.workspace.WorkspaceState.new(dir)
+    eng.workspace.refresh()
+    eng.rakit.workspace = dir.clone()
+    eng.rakit.skills.workspace_dir = dir.clone()
+    eng.rakit.memory.workspace_dir = dir.clone()
+    eng.project_sessions = forge_ade_blood.core.session_loader.list_project_sessions(eng.data_dir, dir, 20)
+    eng.refresh_git()
+}
+
+/// Load persisted state, refresh workspace files, and snapshot git status.
+pub fn ForgeEngine.bootstrap(mut eng: ForgeEngine) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    eng.recent_workspaces = load_recent_workspaces(eng.data_dir)
+    eng.load_ui_prefs()
+    // Avoid scanning `/` or `$HOME` when launched from Finder / double-click.
+    if is_unsafe_auto_root(eng.workspace_root) && !eng.recent_workspaces.is_empty() {
+        eng.workspace_root = eng.recent_workspaces[0].clone()
+        eng.workspace = forge_ade_blood.core.workspace.WorkspaceState.new(eng.workspace_root)
+        eng.rakit.workspace = eng.workspace_root.clone()
+        eng.rakit.skills.workspace_dir = eng.workspace_root.clone()
+        eng.rakit.memory.workspace_dir = eng.workspace_root.clone()
+    }
+    eng.rakit.load()
+    eng.settings.load()
+    eng.board.load()
+    eng.bots.load()
+    eng.studio.load()
+    eng.accounts.load()
+    eng.integrations.load()
+    eng.project_sessions = forge_ade_blood.core.session_loader.list_project_sessions(eng.data_dir, eng.workspace_root, 20)
+    if !is_unsafe_auto_root(eng.workspace_root) {
+        eng.workspace.refresh()
+        eng.refresh_git()
+    }
+    if eng.rakit.agents.sessions.is_empty() {
+        let _ = eng.rakit.agents.create_session("orchestrator", eng.workspace_root, "Main Session")
+    }
+}
+
+pub fn ForgeEngine.refresh_git(mut eng: ForgeEngine) needs { std.sys.Process } {
+    let st = eng.git.status(eng.workspace_root)
+    eng.workspace.git_branch = st.branch.clone()
+    eng.workspace.git_dirty = st.dirty
+    eng.git_status = st
+}
+
+pub fn ForgeEngine.save_all(eng: ForgeEngine) needs { std.sys.Fs } fails { std.sys.IoError } {
+    eng.rakit.save()?
+    eng.settings.save()?
+    eng.board.save()?
+}

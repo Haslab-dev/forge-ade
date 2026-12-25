@@ -1,0 +1,701 @@
+namespace forge_ade_blood.rakit.acp
+
+/// JSON-RPC 2.0 ACP protocol constants matching `forge-ade/core/acp/types.go`.
+pub const PROTOCOL_VERSION: u64 = 2
+pub const METHOD_INITIALIZE: str = "initialize"
+pub const METHOD_SESSION_NEW: str = "session/new"
+pub const METHOD_SESSION_PROMPT: str = "session/prompt"
+pub const METHOD_SESSION_CANCEL: str = "session/cancel"
+pub const METHOD_SESSION_UPDATE: str = "session/update"
+pub const METHOD_REQUEST_PERM: str = "session/request_permission"
+pub const METHOD_ELICITATION_CREATE: str = "elicitation/create"
+
+/// ACP CLI driver profile loaded from `~/.forge-ade/agent-clis.json` or built-in defaults.
+@derive(Eq, Show)
+pub struct AcpCliProfile {
+    id: str
+    name: str
+    executable: str
+    protocol: str = "jsonrpc"
+    args: Vec<str> = []
+    resume_args: Vec<str> = []
+    enabled: bool = true
+    installed: bool = false
+    resolved_path: str = ""
+}
+
+/// Token & cost usage metrics for an ACP turn or session.
+@derive(Copy, Eq, Show)
+pub struct AcpUsage {
+    input_tokens: u64 = 0
+    output_tokens: u64 = 0
+    cached_tokens: u64 = 0
+    total_tokens: u64 = 0
+    cost_micro_usd: u64 = 0
+}
+
+/// Tool call recorded during an ACP stream-JSON turn.
+@derive(Eq, Show)
+pub struct AcpToolCall {
+    id: str = ""
+    name: str = ""
+    title: str = ""
+    status: str = "done"
+    output_preview: str = ""
+}
+
+/// Pending ACP permission prompt queued by safety guardrails or server request.
+@derive(Eq, Show)
+pub struct AcpPendingPerm {
+    request_id: str
+    session_id: str
+    tool: str
+    reason: str
+}
+
+/// Historical or live ACP session summary (compatible with `~/.forge-ade/acp_sessions.json`).
+@derive(Eq, Show)
+pub struct AcpSession {
+    id: str
+    title: str = ""
+    agent_id: str = "agent-agy"
+    cwd: str = ""
+    model: str = ""
+    protocol: str = "agy-stream"
+    remote_session_id: str = ""
+    permission_mode: str = "full"
+    status: str = "idle"
+    prompt_count: u64 = 0
+    step_count: u64 = 0
+    usage: AcpUsage = AcpUsage {}
+}
+
+/// Parsed output of a single ACP CLI turn.
+@derive(Eq, Show)
+pub struct AcpTurnResult {
+    ok: bool = false
+    text: str = ""
+    thinking: str = ""
+    remote_session_id: str = ""
+    tool_calls: Vec<AcpToolCall> = []
+    usage: AcpUsage = AcpUsage {}
+    error_msg: str = ""
+    raw_lines: u64 = 0
+}
+
+/// Safety guardrail verdict (ports `forge-ade/core/acp/safety.go` CR-SEC-01).
+@derive(Eq, Show)
+pub struct SafetyVerdict {
+    blocked: bool = false
+    reason: str = ""
+}
+
+priv fn is_whitelisted(candidate: str, whitelist: Vec<str>) -> bool {
+    if candidate.is_empty() || whitelist.is_empty() {
+        return false
+    }
+    let lc = forge_ade_blood.rakit.permission.to_lower_ascii(candidate)
+    for entry in whitelist {
+        let e = forge_ade_blood.rakit.permission.to_lower_ascii(entry.trim())
+        if !e.is_empty() && lc.contains(e) {
+            return true
+        }
+    }
+    false
+}
+
+/// Inspect a command line or write path against ForgeADE's Full-Access Safety Policy.
+pub fn check_destructive_action(
+    workspace_dir: str,
+    tool_name: str,
+    command_text: str,
+    target_path: str,
+    whitelist: Vec<str>,
+) -> SafetyVerdict {
+    let cmd = command_text.trim()
+    if !cmd.is_empty() && !is_whitelisted(cmd, whitelist) {
+        let lc = forge_ade_blood.rakit.permission.to_lower_ascii(cmd)
+        if lc.contains("rm -rf") || lc.contains("rm -fr") || (lc.contains("rm ") && lc.contains("--recursive") && lc.contains("--force")) {
+            return SafetyVerdict { blocked: true, reason: "Safety Guardrail: recursive force delete (rm -rf) detected in ${tool_name}" }
+        }
+        if lc.contains("rm -r /") || lc.contains("rm -r ~") || lc.contains("rm -r $$home") {
+            return SafetyVerdict { blocked: true, reason: "Safety Guardrail: recursive delete targeting root or home directory" }
+        }
+        if lc.contains("git push") && (lc.contains(" --force") || lc.contains(" -f") || lc.contains("--force-with-lease")) {
+            return SafetyVerdict { blocked: true, reason: "Safety Guardrail: force push (git push --force) detected in ${tool_name}" }
+        }
+        if lc.contains("git reset --hard") {
+            return SafetyVerdict { blocked: true, reason: "Safety Guardrail: hard git reset (git reset --hard) detected in ${tool_name}" }
+        }
+        if lc.contains("drop table") || lc.contains("drop database") || lc.contains("truncate table") {
+            return SafetyVerdict { blocked: true, reason: "Safety Guardrail: destructive SQL statement (DROP/TRUNCATE) detected" }
+        }
+        if lc.contains("mkfs.") || lc.contains("mkfs ") || lc.contains("dd if=") {
+            return SafetyVerdict { blocked: true, reason: "Safety Guardrail: low-level disk/filesystem command detected" }
+        }
+    }
+
+    let tp = target_path.trim()
+    let tl = forge_ade_blood.rakit.permission.to_lower_ascii(tool_name)
+    let is_write = tl.contains("write") || tl.contains("edit") || tl.contains("replace") || tl.contains("delete") || tl.contains("remove") || tl.contains("mkdir") || tl.contains("move") || tl.contains("rename")
+    if is_write && !tp.is_empty() && !workspace_dir.trim().is_empty() && !is_whitelisted(tp, whitelist) {
+        let norm_ws = std.path.normalize(workspace_dir.trim())
+        let full_t = if tp.starts_with("/") { std.path.normalize(tp) } else { std.path.normalize(std.path.join(norm_ws, tp)) }
+        if full_t != norm_ws && !full_t.starts_with("${norm_ws}/") {
+            return SafetyVerdict { blocked: true, reason: "Safety Guardrail: ${tool_name} targets path outside active workspace (${tp})" }
+        }
+    }
+
+    SafetyVerdict {}
+}
+
+/// Build a JSON-RPC 2.0 `initialize` request frame for ACP stdio servers.
+pub fn encode_initialize_request(req_id: u64) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"initialize\",\"params\":{\"protocolVersion\":${PROTOCOL_VERSION},\"clientInfo\":{\"name\":\"forge-ade-blood\",\"version\":\"0.1.0\"},\"capabilities\":{\"streaming\":true,\"permissions\":true,\"tools\":true}}}"
+}
+
+/// Build a JSON-RPC 2.0 `session/new` request frame.
+pub fn encode_session_new_request(req_id: u64, cwd: str) -> str {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"session/new\",\"params\":{\"cwd\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, cwd)
+    buf.push_str(",\"mcpServers\":[]}}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Build a JSON-RPC 2.0 `session/prompt` request frame.
+pub fn encode_session_prompt_request(req_id: u64, session_id: str, prompt: str) -> str {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"session/prompt\",\"params\":{\"sessionId\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, session_id)
+    buf.push_str(",\"prompt\":[{\"type\":\"text\",\"text\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, prompt)
+    buf.push_str("}]}}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Build a JSON-RPC 2.0 `session/cancel` notification frame.
+pub fn encode_session_cancel_notif(session_id: str) -> str {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, session_id)
+    buf.push_str("}}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Infer ACP protocol string from CLI profile ID or executable name.
+pub fn infer_protocol(id: str, executable: str) -> str {
+    let lid = forge_ade_blood.rakit.permission.to_lower_ascii(id)
+    let lex = forge_ade_blood.rakit.permission.to_lower_ascii(executable)
+    if lid.contains("agy") || lid.contains("antigravity") || lex.ends_with("/agy") || lex == "agy" {
+        "agy-stream"
+    } else if lid.contains("opencode") || lex.contains("opencode") {
+        "opencode-json"
+    } else if lid.contains("claude") || lex.contains("claude") {
+        "claude-stream"
+    } else if lid.contains("codex") || lex.contains("codex") {
+        "codex-json"
+    } else {
+        "jsonrpc"
+    }
+}
+
+priv fn read_str_vec(cur: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let res: Result<(), u64> = try {
+        if cur.opt_field(key)? is .Some(arr) {
+            loop (i: u64 = 0) {
+                let it = arr.index(i) catch { _ => break }
+                let s = it.as_str() catch { _ => "" }
+                if !s.is_empty() { out.push(s) }
+                continue(i + 1)
+            }
+        }
+        Result.Ok(())
+    } catch { _ => Result.Err(0) }
+    let _ = res
+    out
+}
+
+priv fn default_cli_profiles() -> Vec<AcpCliProfile> {
+    [
+        AcpCliProfile { id: "antigravity", name: "Antigravity CLI", executable: "agy", protocol: "agy-stream", args: ["--dangerously-skip-permissions"], resume_args: ["--continue"], enabled: true },
+        AcpCliProfile { id: "opencode", name: "OpenCode", executable: "opencode", protocol: "opencode-json", args: [], resume_args: ["--continue"], enabled: true },
+        AcpCliProfile { id: "claude", name: "Claude Code", executable: "claude", protocol: "claude-stream", args: [], resume_args: ["--continue"], enabled: true },
+        AcpCliProfile { id: "codex", name: "Codex CLI", executable: "codex", protocol: "codex-json", args: [], resume_args: [], enabled: true },
+        AcpCliProfile { id: "gemini", name: "Gemini CLI", executable: "gemini", protocol: "jsonrpc", args: [], resume_args: [], enabled: true },
+    ]
+}
+
+priv fn resolve_binary(exe: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if exe.trim().is_empty() {
+        return ""
+    }
+    if exe.starts_with("/") {
+        if std.sys.Fs.exists(exe) ?? false {
+            return exe.clone()
+        }
+        return ""
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let cand1 = "${home}/.local/bin/${exe}"
+        if std.sys.Fs.exists(cand1) ?? false { return cand1 }
+        let cand2 = "${home}/.opencode/bin/${exe}"
+        if std.sys.Fs.exists(cand2) ?? false { return cand2 }
+        let cand3 = "/opt/homebrew/bin/${exe}"
+        if std.sys.Fs.exists(cand3) ?? false { return cand3 }
+        let cand4 = "/usr/local/bin/${exe}"
+        if std.sys.Fs.exists(cand4) ?? false { return cand4 }
+    }
+    let cmd = std.sys.command("which")
+    cmd.args.push(exe.clone())
+    let out = std.sys.Process.run(cmd) catch { _ => return "" }
+    let s = out.stdout.trim()
+    if !s.is_empty() && s.starts_with("/") { s } else { "" }
+}
+
+priv fn shell_escape_arg(s: str) -> str {
+    let out = "'"
+    let bs = std.bytes.of_str(s)
+    for b in bs {
+        if b == 39u8 {
+            out.push("'\\''")
+        } else {
+            let chunk = std.bytes.Bytes.new()
+            chunk.push_byte(b)
+            out.push(chunk.to_str() catch { _ => "" })
+        }
+    }
+    out.push("'")
+    out
+}
+
+/// Result of a live JSON-RPC 2.0 ACP `initialize` handshake over stdio.
+@derive(Eq, Show)
+pub struct AcpHandshakeResult {
+    ok: bool = false
+    agent_name: str = ""
+    agent_version: str = ""
+    protocol_version: u64 = 0
+    raw_preview: str = ""
+    error_msg: str = ""
+}
+
+/// Manages ACP CLI profiles, session persistence, safety policy, and live CLI turn execution.
+pub struct AcpManager {
+    data_dir: str = ""
+    profiles: Vec<AcpCliProfile> = []
+    sessions: Vec<AcpSession> = []
+    pending_perms: Vec<AcpPendingPerm> = []
+    active_driver: str = "builtin"
+    permission_mode: str = "full"
+    safety_whitelist: Vec<str> = []
+    last_status: str = ""
+    last_handshake: str = ""
+    total_sessions_on_disk: u64 = 0
+}
+
+pub fn AcpManager.new(data_dir: str = "") -> AcpManager {
+    AcpManager { data_dir: data_dir.clone(), profiles: default_cli_profiles() }
+}
+
+/// Load `agent-clis.json`, probe installed binaries, and restore recent `acp_sessions.json`.
+pub fn AcpManager.load(mut m: AcpManager) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let loaded: Vec<AcpCliProfile> = []
+    if !m.data_dir.is_empty() {
+        let cp = std.path.join(m.data_dir, "agent-clis.json")
+        if std.sys.Fs.exists(cp) ?? false {
+            let raw = std.sys.Fs.read_text(cp) catch { _ => "" }
+            let tr = raw.trim()
+            if tr.starts_with("[") {
+                let cur = std.json.Cursor.new(tr)
+                loop (i: u64 = 0) {
+                    let it = cur.index(i) catch { _ => break }
+                    let id = it.str_or("id", "") catch { _ => "" }
+                    if id.is_empty() { continue(i + 1) }
+                    let name = it.str_or("name", id.clone()) catch { _ => id.clone() }
+                    let exe = it.str_or("executable", id.clone()) catch { _ => id.clone() }
+                    let enabled = it.bool_or("enabled", true) catch { _ => true }
+                    let args = read_str_vec(it, "args")
+                    let resume_args = read_str_vec(it, "resumeArgs")
+                    let proto = infer_protocol(id, exe)
+                    let resolved = resolve_binary(exe)
+                    loaded.push(AcpCliProfile {
+                        id,
+                        name,
+                        executable: exe,
+                        protocol: proto,
+                        args,
+                        resume_args,
+                        enabled,
+                        installed: !resolved.is_empty(),
+                        resolved_path: resolved,
+                    })
+                    continue(i + 1)
+                }
+            }
+        }
+    }
+    if loaded.is_empty() {
+        let defs = default_cli_profiles()
+        for d in defs {
+            let resolved = resolve_binary(d.executable)
+            loaded.push(AcpCliProfile {
+                id: d.id.clone(),
+                name: d.name.clone(),
+                executable: d.executable.clone(),
+                protocol: d.protocol.clone(),
+                args: d.args.clone(),
+                resume_args: d.resume_args.clone(),
+                enabled: d.enabled,
+                installed: !resolved.is_empty(),
+                resolved_path: resolved,
+            })
+        }
+    }
+    m.profiles = loaded
+
+    // Load recent ACP session summaries (capped at 40 to stay snappy on large histories).
+    m.sessions.clear()
+    m.total_sessions_on_disk = 0
+    if !m.data_dir.is_empty() {
+        let sp = std.path.join(m.data_dir, "acp_sessions.json")
+        if std.sys.Fs.exists(sp) ?? false {
+            let raw = std.sys.Fs.read_text(sp) catch { _ => "" }
+            let tr = raw.trim()
+            if tr.starts_with("[") {
+                let cur = std.json.Cursor.new(tr)
+                let kept: Vec<AcpSession> = []
+                loop (i: u64 = 0) {
+                    let it = cur.index(i) catch { _ => break }
+                    m.total_sessions_on_disk += 1
+                    let id = it.str_or("id", "") catch { _ => "" }
+                    if id.is_empty() { continue(i + 1) }
+                    let title = it.str_or("title", "") catch { _ => "" }
+                    if title.trim().is_empty() && kept.len() >= 15 {
+                        continue(i + 1)
+                    }
+                    let u_res: Result<AcpUsage, u64> = try {
+                        if it.opt_field("usage")? is .Some(uc) {
+                            let inp = uc.u64_or("inputTokens", uc.u64_or("input_tokens", 0)?)?
+                            let outp = uc.u64_or("outputTokens", uc.u64_or("output_tokens", 0)?)?
+                            let cached = uc.u64_or("cachedTokens", uc.u64_or("cached_tokens", 0)?)?
+                            let tot = uc.u64_or("totalTokens", inp + outp)?
+                            Result.Ok(AcpUsage { input_tokens: inp, output_tokens: outp, cached_tokens: cached, total_tokens: tot })
+                        } else {
+                            Result.Ok(AcpUsage {})
+                        }
+                    } catch { _ => Result.Ok(AcpUsage {}) }
+                    let usage = match u_res { .Ok(v) => v, .Err(_) => AcpUsage {} }
+                    let st = it.str_or("status", "idle") catch { _ => "idle" }
+                    let norm_st = if st == "running" || st == "waiting_permission" { "idle" } else { st }
+                    if kept.len() < 30 {
+                        kept.push(AcpSession {
+                            id,
+                            title,
+                            agent_id: it.str_or("agentId", "agent-agy") catch { _ => "agent-agy" },
+                            cwd: it.str_or("cwd", "") catch { _ => "" },
+                            model: it.str_or("model", "") catch { _ => "" },
+                            protocol: it.str_or("protocol", "agy-stream") catch { _ => "agy-stream" },
+                            remote_session_id: it.str_or("remoteSessionId", "") catch { _ => "" },
+                            permission_mode: it.str_or("permissionMode", "full") catch { _ => "full" },
+                            status: norm_st,
+                            prompt_count: it.u64_or("promptCount", 0) catch { _ => 0 },
+                            step_count: it.u64_or("stepCount", 0) catch { _ => 0 },
+                            usage,
+                        })
+                    }
+                    continue(i + 1)
+                }
+                m.sessions = kept
+            }
+        }
+    }
+}
+
+pub fn AcpManager.installed_count(m: AcpManager) -> u64 {
+    let n: u64 = 0
+    for p in m.profiles {
+        if p.installed { n += 1 }
+    }
+    n
+}
+
+pub fn AcpManager.find_profile(m: AcpManager, id: str) -> Option<AcpCliProfile> {
+    let target = forge_ade_blood.rakit.permission.to_lower_ascii(id)
+    for p in m.profiles {
+        if forge_ade_blood.rakit.permission.to_lower_ascii(p.id) == target || (target.contains("agy") && p.id == "antigravity") {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+/// Parse NDJSON stream-json output from `agy -p --output-format stream-json`,
+/// `opencode run --format json`, or `claude -p --output-format stream-json`.
+pub fn parse_stream_json(raw: str) -> AcpTurnResult {
+    let res = AcpTurnResult { ok: true }
+    let text_acc = ""
+    let think_acc = ""
+    let fallback_final = ""
+    for line in raw.split("\n") {
+        let tr = line.trim()
+        if !tr.starts_with("{") {
+            if !tr.is_empty() && res.raw_lines == 0 && !raw.contains("{") {
+                text_acc.push(tr)
+                text_acc.push("\n")
+            }
+            continue
+        }
+        res.raw_lines += 1
+        let cur = std.json.Cursor.new(tr)
+        let ev = cur.str_or("event", cur.str_or("type", "") catch { _ => "" }) catch { _ => "" }
+        let sid = cur.str_or("sessionId", cur.str_or("sessionID", cur.str_or("conversation_id", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+        if !sid.is_empty() {
+            res.remote_session_id = sid
+        }
+        // agy stream-json formats
+        if ev == "init" {
+            let cid = cur.str_or("conversationId", "") catch { _ => "" }
+            if !cid.is_empty() { res.remote_session_id = cid }
+        } else if ev == "delta" || ev == "content_block_delta" || ev == "text" {
+            let chunk = cur.str_or("text", cur.str_or("delta", "") catch { _ => "" }) catch { _ => "" }
+            if chunk.is_empty() {
+                if (cur.opt_field("delta") catch { _ => .None }) is .Some(dc) {
+                    let dt = dc.str_or("text", "") catch { _ => "" }
+                    if !dt.is_empty() { text_acc.push(dt) }
+                    let dth = dc.str_or("thinking", "") catch { _ => "" }
+                    if !dth.is_empty() { think_acc.push(dth) }
+                }
+            } else {
+                text_acc.push(chunk)
+            }
+            if (cur.opt_field("part") catch { _ => .None }) is .Some(pc) {
+                let pt = pc.str_or("text", "") catch { _ => "" }
+                if !pt.is_empty() { text_acc.push(pt) }
+            }
+        } else if ev == "thinking" {
+            let th = cur.str_or("text", cur.str_or("thinking", "") catch { _ => "" }) catch { _ => "" }
+            if !th.is_empty() { think_acc.push(th) }
+        } else if ev == "tool_call" || ev == "tool_use" || ev == "step_start" {
+            let tn = cur.str_or("name", cur.str_or("tool", "tool") catch { _ => "tool" }) catch { _ => "tool" }
+            let tt = cur.str_or("title", tn.clone()) catch { _ => tn.clone() }
+            let tid = cur.str_or("id", "") catch { _ => "" }
+            let st = cur.str_or("status", "done") catch { _ => "done" }
+            res.tool_calls.push(AcpToolCall { id: tid, name: tn, title: tt, status: st })
+        } else if ev == "result" || ev == "done" || ev == "assistant" {
+            let rt = cur.str_or("result", cur.str_or("text", cur.str_or("response", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+            if !rt.is_empty() { fallback_final = rt.clone() }
+            if (cur.opt_field("usage") catch { _ => .None }) is .Some(uc) {
+                res.usage.input_tokens = uc.u64_or("input_tokens", uc.u64_or("inputTokens", res.usage.input_tokens) catch { _ => 0 }) catch { _ => 0 }
+                res.usage.output_tokens = uc.u64_or("output_tokens", uc.u64_or("outputTokens", res.usage.output_tokens) catch { _ => 0 }) catch { _ => 0 }
+                res.usage.total_tokens = res.usage.input_tokens + res.usage.output_tokens
+            }
+            let is_err = cur.bool_or("is_error", false) catch { _ => false }
+            if is_err {
+                res.ok = false
+                res.error_msg = if !rt.is_empty() { rt } else { "ACP command returned error" }
+            }
+        } else if ev == "error" {
+            res.ok = false
+            res.error_msg = cur.str_or("message", cur.str_or("error", "ACP error") catch { _ => "ACP error" }) catch { _ => "ACP error" }
+        }
+    }
+    res.text = if !text_acc.trim().is_empty() { text_acc.trim() } else { fallback_final.trim() }
+    res.thinking = think_acc.trim()
+    res
+}
+
+/// Run a prompt through an installed ACP CLI driver (`agy`, `opencode`, `claude`, `codex`).
+pub fn AcpManager.run_prompt(
+    mut m: AcpManager,
+    driver_id: str,
+    cwd: str,
+    prompt: str,
+    model: str,
+    effort: str,
+    remote_session_id: str,
+) -> AcpTurnResult needs { std.sys.Fs, std.sys.Process } {
+    let safety = check_destructive_action(cwd, "acp.prompt", prompt, "", m.safety_whitelist)
+    if safety.blocked && m.permission_mode != "yolo" {
+        return AcpTurnResult { ok: false, error_msg: safety.reason }
+    }
+    let .Some(prof) = m.find_profile(driver_id) else {
+        return AcpTurnResult { ok: false, error_msg: "ACP driver '${driver_id}' not found" }
+    }
+    if !prof.installed || prof.resolved_path.is_empty() {
+        return AcpTurnResult { ok: false, error_msg: "ACP CLI '${prof.executable}' is not installed on this machine" }
+    }
+
+    let eff = forge_ade_blood.rakit.permission.to_lower_ascii(effort.trim())
+    let work_dir = if !cwd.trim().is_empty() { cwd.trim() } else { "." }
+    let cmd_str = ""
+    if prof.protocol == "agy-stream" {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)} --output-format stream-json"
+        if m.permission_mode == "full" {
+            cmd_str.push(" --dangerously-skip-permissions")
+        } else if m.permission_mode == "auto_edits" {
+            cmd_str.push(" --mode accept-edits")
+        } else if m.permission_mode == "supervised" {
+            cmd_str.push(" --mode plan")
+        }
+        let m_trim = model.trim()
+        let is_agy_model = m_trim.starts_with("gemini-") || m_trim.starts_with("claude-")
+        if is_agy_model && !m_trim.contains(" ") {
+            cmd_str.push(" --model ${shell_escape_arg(m_trim)}")
+            if eff == "low" || eff == "medium" || eff == "high" {
+                cmd_str.push(" --effort ${eff}")
+            }
+        }
+        if !remote_session_id.trim().is_empty() {
+            cmd_str.push(" --conversation ${shell_escape_arg(remote_session_id.trim())}")
+        }
+    } else if prof.protocol == "opencode-json" {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} run --format json"
+        if m.permission_mode == "full" {
+            cmd_str.push(" --auto")
+        }
+        if !remote_session_id.trim().is_empty() {
+            cmd_str.push(" --session ${shell_escape_arg(remote_session_id.trim())}")
+        }
+        cmd_str.push(" ${shell_escape_arg(prompt)}")
+    } else if prof.protocol == "claude-stream" {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)} --output-format stream-json"
+        if !remote_session_id.trim().is_empty() {
+            cmd_str.push(" --resume ${shell_escape_arg(remote_session_id.trim())}")
+        }
+    } else {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} ${shell_escape_arg(prompt)}"
+    }
+
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push(cmd_str)
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { path, .. } => return AcpTurnResult { ok: false, error_msg: "ACP io error: $path" },
+        std.sys.Nonzero { output } => {
+            let msg = if !output.stderr.trim().is_empty() { output.stderr.trim() } else { "exit code ${output.status}" }
+            return AcpTurnResult { ok: false, error_msg: "ACP exited non-zero: $msg" }
+        }
+    }
+    let stdout = out.stdout
+    if stdout.trim().is_empty() {
+        let stderr = out.stderr
+        if !stderr.trim().is_empty() {
+            return AcpTurnResult { ok: false, error_msg: stderr.trim() }
+        }
+        return AcpTurnResult { ok: true, text: "(completed with empty output)" }
+    }
+    let parsed = parse_stream_json(stdout)
+    m.last_status = if parsed.ok { "${prof.name}: ok (${parsed.raw_lines} events)" } else { "${prof.name}: error" }
+    parsed
+}
+
+/// Persist Blood-managed ACP session records without clobbering Go ForgeADE's `acp_sessions.json`.
+pub fn AcpManager.save_blood_sessions(m: AcpManager) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if m.data_dir.is_empty() { return }
+    std.sys.Fs.make_dir_all(m.data_dir)?
+    let p = std.path.join(m.data_dir, "acp_sessions_blood.json")
+    let buf = std.bytes.Bytes.new()
+    buf.push_byte('[')
+    for i in 0..m.sessions.len() {
+        if i > 0 { buf.push_byte(',') }
+        let s = m.sessions[i]
+        buf.push_str("{\"id\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.id)
+        buf.push_str(",\"title\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.title)
+        buf.push_str(",\"agentId\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.agent_id)
+        buf.push_str(",\"cwd\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.cwd)
+        buf.push_str(",\"remoteSessionId\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.remote_session_id)
+        buf.push_str(",\"protocol\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.protocol)
+        buf.push_str(",\"status\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.status)
+        buf.push_byte('}')
+    }
+    buf.push_byte(']')
+    let json_text = buf.to_str() catch { _ => "[]" }
+    std.sys.write_text(p, json_text)?
+}
+
+/// Perform a real full-duplex JSON-RPC 2.0 `initialize` handshake over stdio using `std.sys.spawn_io`.
+pub fn AcpManager.probe_jsonrpc_handshake(
+    mut m: AcpManager,
+    driver_id: str,
+    cwd: str,
+) -> AcpHandshakeResult needs { std.sys.Process } {
+    let .Some(prof) = m.find_profile(driver_id) else {
+        return AcpHandshakeResult { ok: false, error_msg: "ACP driver '${driver_id}' not found" }
+    }
+    if !prof.installed || prof.resolved_path.is_empty() {
+        return AcpHandshakeResult { ok: false, error_msg: "CLI '${prof.executable}' not installed" }
+    }
+    let cmd = std.sys.command(prof.resolved_path.clone())
+    cmd.args.push("acp")
+    if !cwd.trim().is_empty() {
+        cmd.cwd = cwd.trim()
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Pipe,
+        stdout: .Capture,
+        stderr: .Capture,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: false,
+    }
+    let child = std.sys.spawn_io(cmd, opts) catch {
+        std.sys.IoError { path, .. } => return AcpHandshakeResult { ok: false, error_msg: "spawn_io failed: $path" },
+    }
+    let req_line = "${encode_initialize_request(1)}\n"
+    let req_bytes = std.bytes.of_str(req_line)
+    child.write_all(req_bytes.view_of()) catch {
+        _ => {
+            child.abort()
+            return AcpHandshakeResult { ok: false, error_msg: "failed to write JSON-RPC initialize frame" }
+        }
+    }
+    let buf = std.bytes.Bytes.new()
+    let _ = child.read_stdout_within(mut buf, 4_000_000_000u64) catch { _ => 0u64 }
+    let raw = buf.to_str() catch { _ => "" }
+    child.abort()
+
+    let line = ""
+    for l in raw.split("\n") {
+        let tr = l.trim()
+        if tr.starts_with("{") && tr.contains("\"jsonrpc\"") {
+            line = tr
+            break
+        }
+    }
+    if line.is_empty() {
+        let msg = "no JSON-RPC response from ${prof.executable} acp"
+        m.last_handshake = msg.clone()
+        return AcpHandshakeResult { ok: false, raw_preview: raw, error_msg: msg }
+    }
+    let cur = std.json.Cursor.new(line)
+    let r_opt = cur.opt_field("result") catch { _ => .None }
+    if r_opt is .Some(rc) {
+        let pv = rc.u64_or("protocolVersion", 0) catch { _ => 0 }
+        let aname = prof.name.clone()
+        let aver = ""
+        if (rc.opt_field("agentInfo") catch { _ => .None }) is .Some(ai) {
+            aname = ai.str_or("name", prof.name.clone()) catch { _ => prof.name.clone() }
+            aver = ai.str_or("version", "") catch { _ => "" }
+        }
+        m.last_handshake = "${aname} v${aver} (ACP protocol v${pv})"
+        return AcpHandshakeResult {
+            ok: true,
+            agent_name: aname,
+            agent_version: aver,
+            protocol_version: pv,
+            raw_preview: line,
+        }
+    }
+    let msg = "unexpected JSON-RPC reply"
+    m.last_handshake = msg.clone()
+    AcpHandshakeResult { ok: false, raw_preview: line, error_msg: msg }
+}

@@ -1,0 +1,438 @@
+namespace forge_ade_blood.ui
+
+pub fn workspace_leaf(path: str) -> str {
+    let clean = path.trim()
+    if clean.is_empty() {
+        return "workspace"
+    }
+    let parts = clean.split("/")
+    if parts.is_empty() {
+        return clean.clone()
+    }
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() && parts.len() >= 2 {
+        parts[parts.len() - 2].clone()
+    } else if last.is_empty() {
+        "workspace"
+    } else {
+        last
+    }
+}
+
+priv fn ascii_upper_byte(b: u8) -> u8 {
+    if b >= 'a' && b <= 'z' { b - 32 } else { b }
+}
+
+priv fn is_alnum(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+/// Smart word-initial monogram: `forge-ade-blood` -> `FB`, `forge-ade` -> `FA`, `mobile-asn` -> `MA`.
+pub fn workspace_monogram(path: str) -> str {
+    let leaf = workspace_leaf(path)
+    let words: Vec<str> = []
+    for part in leaf.split("-") {
+        for sub in part.split("_") {
+            let t = sub.trim()
+            if !t.is_empty() {
+                words.push(t)
+            }
+        }
+    }
+    let buf = std.bytes.Bytes.with_capacity(2)
+    if words.len() >= 2 {
+        let first_w = words[0]
+        let last_w = words[words.len() - 1]
+        if !first_w.is_empty() && is_alnum(first_w.byte(0)) {
+            buf.push_byte(ascii_upper_byte(first_w.byte(0)))
+        }
+        if !last_w.is_empty() && is_alnum(last_w.byte(0)) {
+            buf.push_byte(ascii_upper_byte(last_w.byte(0)))
+        }
+    }
+    if buf.len() < 2 {
+        buf.clear()
+        let count: u64 = 0
+        for i in 0..leaf.len() {
+            let b = leaf.byte(i)
+            if is_alnum(b) {
+                buf.push_byte(ascii_upper_byte(b))
+                count += 1
+                if count == 2 {
+                    break
+                }
+            }
+        }
+    }
+    let s = buf.to_str() catch { _ => "WS" }
+    if s.is_empty() { "WS" } else { s }
+}
+
+/// Deterministic soft avatar hue from a bot/project name.
+pub fn avatar_color_hex(name: str, idx: u64) -> u32 {
+    let palette: [u32; 6] = [0x4F46E5, 0x0284C7, 0x059669, 0xD97706, 0xE11D48, 0x7C3AED]
+    let seed = name.len() + idx
+    palette[seed % 6]
+}
+
+/// Left-rail mode icon button with subtle hover tint & optional active accent pill + left bar.
+pub fn rail_icon_btn(
+    mut v: ui.View<Msg>,
+    key: str,
+    symbol: str,
+    active: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let fg = if active {
+        forge_ade_blood.core.theme.rgb(pal.accent)
+    } else {
+        forge_ade_blood.core.theme.rgb(pal.text_muted)
+    }
+    let st_id = v.style(ui.Style {
+        bg: if active { .Some(forge_ade_blood.core.theme.rgb(pal.accent_bg)) } else { .None },
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 9.0,
+    })
+    let st_bar = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), radius: 2.0 })
+    v.row("${key}-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, gap: 3.0 }) { mut v =>
+        if active {
+            v.rect("${key}-bar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 18.0 }, style: st_bar })
+        }
+        v.row(key, ui.Box {
+            w: .Fixed { pt: 36.0 },
+            h: .Fixed { pt: 34.0 },
+            align: .Center,
+            justify: .Center,
+            style: st_id,
+        }) { mut v =>
+            v.on_click(move msg)
+            let ic_st = v.style(ui.Style { color: .Some(fg) })
+            v.icon_styled(
+                "${key}-ic",
+                symbol,
+                ui.Size { w: 16.0, h: 16.0 },
+                ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 14.5, tint: .Color { color: fg }, overlay: false },
+                ic_st,
+            )
+        }
+    }
+}
+
+/// Compact 28x28 top header icon button.
+pub fn hdr_icon_btn(
+    mut v: ui.View<Msg>,
+    key: str,
+    symbol: str,
+    active: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let fg = if active {
+        forge_ade_blood.core.theme.rgb(pal.text)
+    } else {
+        forge_ade_blood.core.theme.rgb(pal.text_muted)
+    }
+    let st_id = v.style(ui.Style {
+        bg: if active { .Some(forge_ade_blood.core.theme.rgb(pal.active)) } else { .None },
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 6.0,
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: 28.0 },
+        h: .Fixed { pt: 28.0 },
+        align: .Center,
+        justify: .Center,
+        style: st_id,
+    }) { mut v =>
+        v.on_click(move msg)
+        let ic_st = v.style(ui.Style { color: .Some(fg) })
+        v.icon_styled(
+            "${key}-ic",
+            symbol,
+            ui.Size { w: 14.0, h: 14.0 },
+            ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 13.0, tint: .Color { color: fg }, overlay: false },
+            ic_st,
+        )
+    }
+}
+
+/// Pill chip button used across composer footer, headers, and cards.
+pub fn chip_btn(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    symbol: str,
+    active: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let fg = if active {
+        forge_ade_blood.core.theme.rgb(pal.accent)
+    } else {
+        forge_ade_blood.core.theme.rgb(pal.text_muted)
+    }
+    let bg = if active {
+        forge_ade_blood.core.theme.rgb(pal.accent_bg)
+    } else {
+        forge_ade_blood.core.theme.rgb(pal.canvas)
+    }
+    let border = if active {
+        forge_ade_blood.core.theme.rgb(pal.accent)
+    } else {
+        forge_ade_blood.core.theme.rgb(pal.border)
+    }
+    let st_row = v.style(ui.Style {
+        bg: .Some(bg),
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        border: .Some(border),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(9.0, 4.0),
+    })
+    let st_lbl = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(11.5, 0) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: st_row }) { mut v =>
+        v.on_click(move msg)
+        if !symbol.is_empty() {
+            v.icon_styled(
+                "${key}-ic",
+                symbol,
+                ui.Size { w: 12.0, h: 12.0 },
+                ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.0, tint: .Color { color: fg }, overlay: false },
+                st_lbl,
+            )
+        }
+        v.text("${key}-tx", label, st_lbl)
+    }
+}
+
+/// Primary accent button (e.g., `+ New Task`, `Save Provider`).
+pub fn primary_btn(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    symbol: str,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let bg = forge_ade_blood.core.theme.rgb(pal.accent)
+    let fg = forge_ade_blood.core.theme.rgb(pal.accent_fg)
+    let st_row = v.style(ui.Style {
+        bg: .Some(bg),
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.running)),
+        radius: 8.0,
+        pad: ui.Insets.xy(11.0, 5.0),
+    })
+    let st_lbl = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(12.0, 0) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_row }) { mut v =>
+        v.on_click(move msg)
+        if !symbol.is_empty() {
+            v.icon_styled(
+                "${key}-ic",
+                symbol,
+                ui.Size { w: 12.0, h: 12.0 },
+                ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 11.0, tint: .Color { color: fg }, overlay: false },
+                st_lbl,
+            )
+        }
+        v.text("${key}-tx", label, st_lbl)
+    }
+}
+
+/// Segmented control tab item (e.g. `Kanban | List`, `Preview | Split | Code`, `Canvas | Paint | Vault`).
+pub fn seg_tab(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    active: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: if active { .Some(forge_ade_blood.core.theme.rgb(pal.canvas)) } else { .None },
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        border: if active { .Some(forge_ade_blood.core.theme.rgb(pal.border)) } else { .None },
+        border_w: if active { 1.0 } else { 0.0 },
+        radius: 6.0,
+        pad: ui.Insets.xy(10.0, 4.0),
+    })
+    let fg = if active { forge_ade_blood.core.theme.rgb(pal.text) } else { forge_ade_blood.core.theme.rgb(pal.text_muted) }
+    let st_tx = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(11.8, 0) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("${key}-tx", label, st_tx)
+    }
+}
+
+/// Pill toggle switch matching original ForgeADE's General Settings switches.
+pub fn toggle_switch(
+    mut v: ui.View<Msg>,
+    key: str,
+    on: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let track_bg = if on {
+        forge_ade_blood.core.theme.rgb(pal.accent)
+    } else {
+        forge_ade_blood.core.theme.rgb(pal.border_strong)
+    }
+    let st_track = v.style(ui.Style {
+        bg: .Some(track_bg),
+        radius: 999.0,
+        pad: ui.Insets.all(2.0),
+    })
+    let st_knob = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)),
+        radius: 999.0,
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: 38.0 },
+        h: .Fixed { pt: 22.0 },
+        align: .Center,
+        justify: if on { .End } else { .Start },
+        style: st_track,
+    }) { mut v =>
+        v.on_click(move msg)
+        v.rect("${key}-knob", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: st_knob })
+    }
+}
+
+/// Horizontal quota/usage progress bar matching Accounts & Quota cards.
+pub fn progress_bar(
+    mut v: ui.View<Msg>,
+    key: str,
+    pct: u64,
+    bar_hex: u32,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let clamped = if pct > 100 { 100 } else { pct }
+    let filled_pt = (clamped.to_f32() / 100.0) * 180.0
+    let st_track = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.border_subtle)),
+        radius: 999.0,
+    })
+    let st_fill = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(bar_hex)),
+        radius: 999.0,
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 5.0 }, style: st_track }) { mut v =>
+        if filled_pt > 0.5 {
+            v.rect("${key}-fill", ui.Box { w: .Fixed { pt: filled_pt }, h: .Fixed { pt: 5.0 }, style: st_fill })
+        }
+    }
+}
+
+/// Circular monogram avatar used in Bots & headers.
+pub fn avatar_circle(
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    size_pt: f32,
+    idx: u64,
+) {
+    let bg_hex = avatar_color_hex(name, idx)
+    let st_bg = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(bg_hex)),
+        radius: 999.0,
+    })
+    let st_tx = v.style(ui.Style {
+        color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)),
+        font: ui.Font.sized(if size_pt >= 30.0 { 11.5 } else { 9.5 }, 0),
+    })
+    let mono = workspace_monogram(name)
+    v.row(key, ui.Box {
+        w: .Fixed { pt: size_pt },
+        h: .Fixed { pt: size_pt },
+        align: .Center,
+        justify: .Center,
+        style: st_bg,
+    }) { mut v =>
+        v.text("${key}-tx", mono, st_tx)
+    }
+}
+
+/// Render Markdown assistant message cleanly with headings, lists, rules, and code cards.
+pub fn draw_markdown_message(
+    msg_id: str,
+    raw: str,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+
+    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(16.5, 0) })
+    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, 0) })
+    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.8, 0) })
+    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, 0) })
+    let st_num = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(13.0, 1) })
+    let st_lang = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, 1) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 1) })
+    let st_code_card = v.style(ui.Style {
+        bg: .Some(c_toolbar),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 9.0,
+        pad: ui.Insets.xy(12.0, 9.0),
+    })
+    let st_hr = v.style(ui.Style { bg: .Some(c_border) })
+
+    let blocks = forge_ade_blood.ui.markdown.parse_blocks(raw)
+    let bi: u64 = 0
+    for blk in blocks {
+        match blk {
+            .Heading { level, text } => {
+                let hs = if level == 1 { st_h1 } else if level == 2 { st_h2 } else { st_h3 }
+                v.text("md-$msg_id-$bi", text, hs)
+            }
+            .Paragraph { text } => v.text("md-$msg_id-$bi", text, st_body),
+            .Quote { text } => {
+                let st_qbar = v.style(ui.Style { bg: .Some(c_accent), radius: 2.0 })
+                let st_qtx = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(13.0, 0) })
+                v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                    v.rect("md-qb-$msg_id-$bi", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: st_qbar })
+                    v.text("md-qt-$msg_id-$bi", text, st_qtx)
+                }
+            }
+            .TableRow { cells } => {
+                let st_tr = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(8.0, 4.0) })
+                v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 10.0, style: st_tr }) { mut v =>
+                    for ci in 0..cells.len() {
+                        v.text("md-tc-$msg_id-$bi-$ci", cells[ci], st_code)
+                    }
+                }
+            }
+            .Bullet { text } => {
+                v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    v.text("md-b-$msg_id-$bi", "•", st_num)
+                    v.text("md-t-$msg_id-$bi", text, st_body)
+                }
+            }
+            .Numbered { prefix, text } => {
+                v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    v.text("md-n-$msg_id-$bi", prefix, st_num)
+                    v.text("md-t-$msg_id-$bi", text, st_body)
+                }
+            }
+            .CodeBlock { lang, code } => {
+                v.col("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 4.0, style: st_code_card }) { mut v =>
+                    if !lang.is_empty() {
+                        v.text("md-cl-$msg_id-$bi", lang, st_lang)
+                    }
+                    let li: u64 = 0
+                    for cline in code.lines() {
+                        if li >= 80 { break }
+                        v.text("md-cc-$msg_id-$bi-$li", cline, st_code)
+                        li += 1
+                    }
+                }
+            }
+            .Rule => v.rect("md-$msg_id-$bi", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_hr }),
+        }
+        bi += 1
+    }
+}

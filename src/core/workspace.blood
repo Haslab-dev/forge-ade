@@ -1,0 +1,442 @@
+namespace forge_ade_blood.core.workspace
+
+/// Indexed file inside the active workspace.
+@derive(Eq, Show)
+pub struct WorkspaceFile {
+    relative_path: str
+    full_path: str
+    is_dir: bool = false
+    size: u64 = 0
+}
+
+/// One text-search hit across workspace files.
+@derive(Eq, Show)
+pub struct FileSearchHit {
+    path: str
+    line: u64
+    text: str
+}
+
+/// Options for filtered workspace content search.
+pub struct FileSearchOptions {
+    query: str
+    include_ext: str = ""
+    use_default_excludes: bool = true
+    match_case: bool = false
+    max_hits: u64 = 200
+}
+
+/// Directories skipped during workspace indexing (matches `workspace.go`).
+pub fn is_ignored_dir(name: str) -> bool {
+    name == ".git"
+        || name == ".forge"
+        || name == ".task"
+        || name == ".worktrees"
+        || name == ".workspace"
+        || name == ".history"
+        || name == ".pytest_cache"
+        || name == "__pycache__"
+        || name == ".blood"
+        || name == ".Trash"
+        || name == ".godot"
+        || name == ".husky"
+        || name == ".kilo"
+        || name == ".dart_tool"
+        || name == "node_modules"
+        || name == "dist"
+        || name == "build"
+        || name == ".next"
+        || name == ".cache"
+        || name == "target"
+        || name == "vendor"
+        || name == "Library"
+        || name == "Applications"
+        || name == "Mobile Documents"
+        || name == "CloudStorage"
+        || name == "Volumes"
+        || name == "Downloads"
+        || name == "Movies"
+        || name == "Music"
+        || name == "Pictures"
+}
+
+/// Dependency/build/cache directories excluded from search by default.
+pub fn is_default_search_exclude_dir(name: str) -> bool {
+    let lower = forge_ade_blood.rakit.permission.to_lower_ascii(name)
+    lower == "node_modules"
+        || lower == ".git"
+        || lower == ".hg"
+        || lower == ".svn"
+        || lower == ".blood"
+        || lower == "pods"
+        || lower == ".gradle"
+        || lower == "build"
+        || lower == "dist"
+        || lower == "out"
+        || lower == "target"
+        || lower == "vendor"
+        || lower == ".dart_tool"
+        || lower == ".pub-cache"
+        || lower == ".next"
+        || lower == ".nuxt"
+        || lower == ".output"
+        || lower == ".turbo"
+        || lower == ".cache"
+        || lower == ".venv"
+        || lower == "venv"
+        || lower == "__pycache__"
+        || lower == ".cargo"
+        || lower == "coverage"
+        || lower == "bin"
+        || lower == "obj"
+        || lower == ".idea"
+}
+
+/// Non-viewable binary suffixes skipped from explorer listings.
+pub fn is_binary_suffix(name: str) -> bool {
+    let lower = forge_ade_blood.rakit.permission.to_lower_ascii(name)
+    lower.ends_with(".exe")
+        || lower.ends_with(".so")
+        || lower.ends_with(".dylib")
+        || lower.ends_with(".dll")
+        || lower.ends_with(".bin")
+        || lower.ends_with(".tar.gz")
+        || lower.ends_with(".zip")
+        || lower.ends_with(".icns")
+        || lower.ends_with(".woff")
+        || lower.ends_with(".woff2")
+        || lower.ends_with(".ttf")
+        || lower.ends_with(".otf")
+        || lower.ends_with(".mp3")
+}
+
+/// Check whether `rel_path` passes default dependency excludes and optional extension filter.
+pub fn matches_search_filters(rel_path: str, include_ext: str, use_default_excludes: bool) -> bool {
+    if use_default_excludes {
+        for seg in rel_path.split("/") {
+            if !seg.is_empty() && is_default_search_exclude_dir(seg) {
+                return false
+            }
+        }
+    }
+    let ext = include_ext.trim()
+    if !ext.is_empty() && !rel_path.ends_with(ext) {
+        return false
+    }
+    true
+}
+
+/// Manages indexed files, selection, and filter query for a workspace root.
+pub struct WorkspaceState {
+    root_dir: str = ""
+    files: Vec<WorkspaceFile> = []
+    selected_path: str = ""
+    filter_query: str = ""
+    git_branch: str = ""
+    git_dirty: bool = false
+    version: u64 = 0
+}
+
+pub fn WorkspaceState.new(root_dir: str = "") -> WorkspaceState {
+    let clean = if root_dir == "/" { "" } else { root_dir.clone() }
+    WorkspaceState { root_dir: clean }
+}
+
+/// Breadth-first scan up to `max_files` across the workspace (matching `workspace.go`).
+pub fn WorkspaceState.refresh(mut ws: WorkspaceState, max_files: u64 = 800) needs { std.sys.Fs } {
+    ws.files.clear()
+    ws.version += 1
+    if ws.root_dir.is_empty() || !(std.sys.Fs.exists(ws.root_dir) ?? false) {
+        return
+    }
+    let queue: Vec<str> = [""]
+    let depths: Vec<u64> = [0]
+    let max_depth: u64 = 6
+    let per_dir_cap: u64 = 120
+
+    loop (qi: u64 = 0) {
+        if qi >= queue.len() || ws.files.len() >= max_files {
+            break
+        }
+        let rel_dir = queue[qi].clone()
+        let depth = depths[qi]
+        if depth > max_depth {
+            continue(qi + 1)
+        }
+        let abs_dir = if rel_dir.is_empty() {
+            ws.root_dir.clone()
+        } else {
+            std.path.join(ws.root_dir, rel_dir)
+        }
+        let entries = std.sys.Fs.list(abs_dir) catch {
+            _ => continue(qi + 1),
+        }
+        let added: u64 = 0
+        for e in entries {
+            if ws.files.len() >= max_files || added >= per_dir_cap {
+                break
+            }
+            if e.name == ".DS_Store" {
+                continue
+            }
+            let child_rel = if rel_dir.is_empty() {
+                e.name.clone()
+            } else {
+                "${rel_dir}/${e.name}"
+            }
+            let full = std.path.join(abs_dir, e.name)
+            if e.kind is .Dir {
+                if !is_ignored_dir(e.name) {
+                    queue.push(child_rel)
+                    depths.push(depth + 1)
+                }
+                continue
+            }
+            if is_binary_suffix(e.name) {
+                continue
+            }
+            ws.files.push(WorkspaceFile {
+                relative_path: child_rel,
+                full_path: full,
+                is_dir: false,
+                size: 0,
+            })
+            added += 1
+        }
+        continue(qi + 1)
+    }
+    ws.files.sort_by { a, b => a.relative_path.cmp(b.relative_path) }
+    if ws.selected_path.is_empty() && !ws.files.is_empty() {
+        ws.selected_path = ws.files[0].relative_path.clone()
+    }
+}
+
+/// Filter indexed files using ForgeADE's scored fuzzy matcher (or return all when empty).
+pub fn WorkspaceState.filtered_files(ws: WorkspaceState, query_override: str = "") -> Vec<WorkspaceFile> {
+    let q = if !query_override.is_empty() {
+        query_override.trim()
+    } else {
+        ws.filter_query.trim()
+    }
+    if q.is_empty() {
+        return ws.files.clone()
+    }
+    let scored: Vec<(i64, WorkspaceFile)> = []
+    for f in ws.files {
+        if forge_ade_blood.core.fuzzy.score_file_path(q, f.relative_path) is .Some(sc) {
+            scored.push((sc, f.clone()))
+        }
+    }
+    scored.sort_by { a, b => b.0.cmp(a.0) }
+    let out: Vec<WorkspaceFile> = []
+    for pair in move scored {
+        out.push(pair.1)
+    }
+    out
+}
+
+/// Resolve a relative workspace path to an absolute path (idempotent).
+pub fn WorkspaceState.resolve_full_path(ws: WorkspaceState, rel: str) -> str {
+    if rel.is_empty() {
+        return ws.root_dir.clone()
+    }
+    if rel.starts_with("/") || ws.root_dir.is_empty() {
+        std.path.normalize(rel)
+    } else {
+        std.path.join(ws.root_dir, rel)
+    }
+}
+
+/// Read the text of a workspace file by relative or absolute path.
+pub fn WorkspaceState.read_file(ws: WorkspaceState, rel_or_abs: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(ws.resolve_full_path(rel_or_abs))?
+}
+
+/// Save UTF-8 content to a workspace file.
+pub fn WorkspaceState.write_file(ws: WorkspaceState, rel_or_abs: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = ws.resolve_full_path(rel_or_abs)
+    if (try std.path.parent(full)) is .Ok(parent) {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    std.sys.write_text(full, content)?
+}
+
+/// Bounded content grep across indexed workspace files.
+pub fn WorkspaceState.search_files(ws: WorkspaceState, opts: FileSearchOptions) -> Vec<FileSearchHit> needs { std.sys.Fs } {
+    let q_raw = opts.query.trim()
+    if q_raw.is_empty() {
+        return []
+    }
+    let needle = if opts.match_case {
+        q_raw.clone()
+    } else {
+        forge_ade_blood.rakit.permission.to_lower_ascii(q_raw)
+    }
+    let max_hits = if opts.max_hits == 0 { 200 } else { opts.max_hits }
+    let hits: Vec<FileSearchHit> = []
+    for f in ws.files {
+        if hits.len() >= max_hits {
+            break
+        }
+        if f.is_dir || !matches_search_filters(f.relative_path, opts.include_ext, opts.use_default_excludes) {
+            continue
+        }
+        let body = std.sys.Fs.read_text(f.full_path) catch { _ => continue }
+        let line_no: u64 = 0
+        let per_file: u64 = 0
+        for line in body.lines() {
+            line_no += 1
+            let hay = if opts.match_case {
+                line.clone()
+            } else {
+                forge_ade_blood.rakit.permission.to_lower_ascii(line)
+            }
+            if hay.contains(needle) {
+                hits.push(FileSearchHit {
+                    path: f.relative_path.clone(),
+                    line: line_no,
+                    text: line.trim(),
+                })
+                per_file += 1
+                if hits.len() >= max_hits || per_file >= 20 {
+                    break
+                }
+            }
+        }
+    }
+    hits
+}
+
+/// Extracted outline symbol for Editor Symbols tab.
+@derive(Eq, Show)
+pub struct WorkspaceSymbol {
+    kind: str
+    name: str
+    line: u64
+}
+
+/// Extract lightweight top-level symbols from Go, Blood, Rust, JS/TS, Python, or YAML.
+pub fn extract_symbols(path: str, content: str) -> Vec<WorkspaceSymbol> {
+    let out: Vec<WorkspaceSymbol> = []
+    let is_yaml = path.ends_with(".yml") || path.ends_with(".yaml")
+    let line_no: u64 = 0
+    for line in content.lines() {
+        line_no += 1
+        if out.len() >= 120 { break }
+        let tr = line.trim()
+        if tr.is_empty() || tr.starts_with("//") || tr.starts_with("#") { continue }
+        if is_yaml {
+            if !line.starts_with(" ") && !line.starts_with("\t") && tr.contains(":") {
+                if (try tr.find(":")) is .Ok(idx) {
+                    let key = tr[0..idx].trim()
+                    if !key.is_empty() && !key.starts_with("-") {
+                        out.push(WorkspaceSymbol { kind: "key", name: key, line: line_no })
+                    }
+                }
+            }
+            continue
+        }
+        let prefixes: [(str, str); 8] = [
+            ("pub fn ", "fn"),
+            ("fn ", "fn"),
+            ("func ", "func"),
+            ("pub struct ", "struct"),
+            ("struct ", "struct"),
+            ("pub enum ", "enum"),
+            ("enum ", "enum"),
+            ("type ", "type"),
+        ]
+        for pi in 0..prefixes.len() {
+            let pfx = prefixes[pi].0
+            let kind = prefixes[pi].1
+            if tr.starts_with(pfx) {
+                let rest = tr[pfx.len()..tr.len()].trim()
+                let end = rest.len()
+                for sep in ["(", "{", "<", " ", ":"] {
+                    if (try rest.find(sep)) is .Ok(idx) {
+                        if idx < end { end = idx }
+                    }
+                }
+                let sym = rest[0..end].trim()
+                if !sym.is_empty() {
+                    out.push(WorkspaceSymbol { kind: kind.clone(), name: sym.clone(), line: line_no })
+                }
+                break
+            }
+        }
+    }
+    out
+}
+
+/// Flattened hierarchical tree entry for the Editor file explorer.
+@derive(Eq, Show)
+pub struct TreeRow {
+    label: str
+    rel_path: str
+    depth: u64
+    is_dir: bool
+    expanded: bool
+}
+
+priv fn has_str(list: Vec<str>, target: str) -> bool {
+    for it in list {
+        if it == target { return true }
+    }
+    false
+}
+
+/// Build a clean hierarchical file tree (folders collapsed by default unless in `expanded_dirs`).
+pub fn build_tree_rows(
+    files: Vec<WorkspaceFile>,
+    expanded_dirs: Vec<str>,
+    filter_query: str,
+    max_rows: u64 = 160,
+) -> Vec<TreeRow> {
+    let q = forge_ade_blood.rakit.permission.to_lower_ascii(filter_query.trim())
+    let out: Vec<TreeRow> = []
+    if !q.is_empty() {
+        for f in files {
+            if out.len() >= max_rows { break }
+            if f.is_dir { continue }
+            if forge_ade_blood.rakit.permission.to_lower_ascii(f.relative_path).contains(q) {
+                let parts = f.relative_path.split("/")
+                let leaf = if parts.is_empty() { f.relative_path.clone() } else { parts[parts.len() - 1].clone() }
+                out.push(TreeRow { label: leaf, rel_path: f.relative_path.clone(), depth: 0, is_dir: false, expanded: false })
+            }
+        }
+        return out
+    }
+
+    let seen_dirs: Vec<str> = []
+    let seen_files: Vec<str> = []
+    for f in files {
+        if f.relative_path.is_empty() { continue }
+        let parts = f.relative_path.split("/")
+        let parent_open = true
+        let prefix = ""
+        let last_idx = if parts.is_empty() { 0 } else { parts.len() - 1 }
+        for i in 0..parts.len() {
+            let seg = parts[i].clone()
+            if seg.is_empty() { continue }
+            prefix = if prefix.is_empty() { seg.clone() } else { "${prefix}/${seg}" }
+            let is_leaf_file = i == last_idx && !f.is_dir
+            if !parent_open { break }
+            if is_leaf_file {
+                if !has_str(seen_files, prefix) && out.len() < max_rows {
+                    seen_files.push(prefix.clone())
+                    out.push(TreeRow { label: seg, rel_path: prefix.clone(), depth: i, is_dir: false, expanded: false })
+                }
+            } else {
+                let exp = has_str(expanded_dirs, prefix)
+                if !has_str(seen_dirs, prefix) && out.len() < max_rows {
+                    seen_dirs.push(prefix.clone())
+                    out.push(TreeRow { label: seg, rel_path: prefix.clone(), depth: i, is_dir: true, expanded: exp })
+                }
+                if !exp {
+                    parent_open = false
+                }
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,264 @@
+namespace forge_ade_blood.ui
+
+priv fn is_yaml_key_line(t: str) -> bool {
+    !t.is_empty() && !t.starts_with("#") && !t.starts_with("-") && t.contains(":") && !t.contains("://")
+}
+
+/// Mode Editor:
+/// - Hierarchical collapsible folder tree (exact `rel_path` highlight, ignores `.worktrees`)
+/// - Working Symbols outline & repo-wide Search tab
+/// - Syntax-tinted line-numbered code viewer + Raw Edit + Save + AI Edit
+/// - Toggleable bottom Terminal panel executing live shell commands in workspace root
+pub fn draw_editor_surface(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_sidebar = forge_ade_blood.core.theme.rgb(pal.sidebar)
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+
+    let st_sb = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.all(8.0) })
+    let st_sep = v.style(ui.Style { bg: .Some(c_border) })
+    let st_tabbar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(8.0, 0.0) })
+    let st_footer = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(12.0, 0.0) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, 0) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
+    let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.2, 1) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.3, 1) })
+    let st_kw = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.3, 1) })
+    let st_cmt = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.3, 1) })
+    let st_str = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(12.3, 1) })
+    let st_key = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(12.3, 1) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 7.0, color: .Some(c_text), pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(12.0, 0) })
+    let st_ed_raw = v.style(ui.Style { bg: .Some(c_canvas), color: .Some(c_text), pad: ui.Insets.all(10.0), font: ui.Font.sized(12.5, 1) })
+    let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), radius: 7.0, pad: ui.Insets.all(2.0) })
+    let st_term_bg = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(0x111318)), pad: ui.Insets.all(10.0) })
+    let st_term_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xDCE4F0)), font: ui.Font.sized(11.8, 1) })
+    let st_term_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x8B95A7)), font: ui.Font.sized(11.2, 1) })
+
+    let lines = s.editor_draft.lines()
+    let is_yaml = s.editor_path.ends_with(".yml") || s.editor_path.ends_with(".yaml")
+
+    v.row("editor-root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // Left Explorer Sidebar (`Files | Symbols | Search`)
+        v.col("ed-sb", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 }, h: .Fill, gap: 6.0, style: st_sb }) { mut v =>
+            v.row("ed-sb-tabs", ui.Box { w: .Fill, gap: 2.0, style: st_seg }) { mut v =>
+                seg_tab(mut v, "est-f", "Files", s.editor_tab == .Files, pal, Msg.SetEditorTab { tab: .Files })
+                seg_tab(mut v, "est-s", "Symbols", s.editor_tab == .Symbols, pal, Msg.SetEditorTab { tab: .Symbols })
+                seg_tab(mut v, "est-q", "Search", s.editor_tab == .Search, pal, Msg.SetEditorTab { tab: .Search })
+            }
+
+            match s.editor_tab {
+                .Files => {
+                    v.field("ed-sb-filter", "Filter files...", s.eng.workspace.filter_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetFileFilter { value: val } })
+                    v.scroll("ed-files", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+                        let rows = forge_ade_blood.core.workspace.build_tree_rows(
+                            s.eng.workspace.files,
+                            s.editor_expanded_dirs,
+                            s.eng.workspace.filter_query,
+                            160,
+                        )
+                        for i in 0..rows.len() {
+                            let r = rows[i]
+                            let is_sel = !r.is_dir && r.rel_path == s.editor_path
+                            let indent = (r.depth.to_f32()) * 12.0 + 6.0
+                            let st_row = v.style(ui.Style {
+                                bg: if is_sel { .Some(c_accent_bg) } else { .None },
+                                hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                radius: 6.0,
+                                pad: ui.Insets { left: indent, top: 4.0, right: 6.0, bottom: 4.0, specified: true },
+                            })
+                            let st_tx = v.style(ui.Style { color: .Some(if is_sel { c_accent } else { c_text }), font: ui.Font.sized(12.0, 0) })
+                            v.row("ef-$i", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_row }) { mut v =>
+                                if r.is_dir {
+                                    v.on_click(Msg.ToggleEditorDir { rel_path: r.rel_path.clone() })
+                                    let chev = if r.expanded { "chevron.down" } else { "chevron.right" }
+                                    v.icon_styled("efd-$i", chev, ui.Size { w: 9.0, h: 9.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 8.5, tint: .Color { color: c_muted }, overlay: false }, st_muted)
+                                    v.icon_styled("eff-$i", if r.expanded { "folder.fill" } else { "folder" }, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.0, tint: .Color { color: c_accent }, overlay: false }, st_tx)
+                                } else {
+                                    v.on_click(Msg.SelectFile { rel_path: r.rel_path.clone() })
+                                    v.icon_styled("efi-$i", "doc.text", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.0, tint: .Color { color: if is_sel { c_accent } else { c_muted } }, overlay: false }, st_tx)
+                                }
+                                v.text("eft-$i", r.label, st_tx)
+                            }
+                        }
+                    }
+                }
+                .Symbols => {
+                    v.scroll("ed-syms", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+                        let syms = forge_ade_blood.core.workspace.extract_symbols(s.editor_path, s.editor_draft)
+                        if syms.is_empty() {
+                            v.text("esym-none", "No symbols found in open file.", st_muted)
+                        } else {
+                            for i in 0..syms.len() {
+                                let sym = syms[i]
+                                let st_sr = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 5.0, pad: ui.Insets.xy(6.0, 3.0) })
+                                v.row("esym-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sr }) { mut v =>
+                                    v.text("esyn-$i", "${sym.kind}  ${sym.name}", st_code)
+                                    v.text("esyl-$i", "${sym.line}", st_muted)
+                                }
+                            }
+                        }
+                    }
+                }
+                .Search => {
+                    v.row("es-bar", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                        v.field("es-in", "Search text...", s.editor_search_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetEditorSearchQuery { value: val } })
+                        chip_btn(mut v, "es-go", "Find", "magnifyingglass", true, pal, Msg.RunEditorSearch)
+                    }
+                    v.scroll("es-hits", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                        if s.editor_search_hits.is_empty() {
+                            v.text("es-none", "Enter a query and click Find to grep across the workspace.", st_muted)
+                        } else {
+                            let cap = if s.editor_search_hits.len() > 60 { 60 } else { s.editor_search_hits.len() }
+                            for i in 0..cap {
+                                let h = s.editor_search_hits[i]
+                                let st_hr = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 6.0, pad: ui.Insets.xy(6.0, 4.0) })
+                                v.col("esh-$i", ui.Box { w: .Fill, gap: 1.0, style: st_hr }) { mut v =>
+                                    v.on_click(Msg.JumpToSearchHit { rel_path: h.path.clone(), line: h.line })
+                                    v.text("eshp-$i", "${workspace_leaf(h.path)}:${h.line}", st_kw)
+                                    v.text("esht-$i", h.text, st_muted)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v.rect("ed-sb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
+
+        // Right Main Editor Pane
+        v.col("ed-main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Open File Tabs Bar
+            v.row("ed-tabs", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, justify: .SpaceBetween, align: .Center, style: st_tabbar }) { mut v =>
+                v.row("ed-tab-list", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    for tab_path in s.editor_open_tabs {
+                        let is_act = tab_path == s.editor_path
+                        let leaf = workspace_leaf(tab_path)
+                        let st_t = v.style(ui.Style {
+                            bg: if is_act { .Some(c_canvas) } else { .None },
+                            hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                            border: if is_act { .Some(c_border) } else { .None },
+                            border_w: if is_act { 1.0 } else { 0.0 },
+                            radius: 6.0,
+                            pad: ui.Insets.xy(10.0, 4.0),
+                        })
+                        v.row("et-${tab_path}", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_t }) { mut v =>
+                            v.on_click(Msg.SelectFile { rel_path: tab_path.clone() })
+                            v.text("ett-${tab_path}", leaf, if is_act { st_text } else { st_muted })
+                            v.row("etx-${tab_path}", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                                v.on_click(Msg.CloseEditorTab { rel_path: tab_path.clone() })
+                                v.text("etxt-${tab_path}", "×", st_muted)
+                            }
+                        }
+                    }
+                    if s.editor_open_tabs.is_empty() && !s.editor_path.is_empty() {
+                        v.text("et-only", workspace_leaf(s.editor_path), st_text)
+                    }
+                }
+                v.row("ed-tab-r", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    chip_btn(mut v, "ed-term", "Terminal", "terminal", s.show_terminal, pal, Msg.ToggleTerminal)
+                    chip_btn(mut v, "ed-mode", if s.editor_raw_mode { "Code View" } else { "Edit Raw" }, "pencil", s.editor_raw_mode, pal, Msg.ToggleEditorRaw)
+                    chip_btn(mut v, "ed-save", "Save", "square.and.arrow.down", false, pal, Msg.SaveFile)
+                    chip_btn(mut v, "ed-ai", "AI Edit", "sparkles", true, pal, Msg.SetMode { mode: .Agent })
+                }
+            }
+            v.rect("ed-tab-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+
+            // Breadcrumb bar
+            if !s.editor_path.is_empty() {
+                v.row("ed-bc", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    v.text("ed-bc-tx", "${workspace_leaf(s.eng.workspace_root)}  ›  ${s.editor_path}", st_muted)
+                    if !s.editor_status.is_empty() {
+                        v.text("ed-bc-st", s.editor_status, st_str)
+                    }
+                }
+            }
+
+            // Code Viewer or Raw Edit
+            if s.editor_raw_mode {
+                v.col("ed-raw", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.field("ed-input", "Edit file contents...", s.editor_draft, ui.FieldSpec { style: st_ed_raw, h: .Fill }, { move val => Msg.SetEditorDraft { value: val } })
+                }
+            } else {
+                v.scroll("ed-code-scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0, pad: ui.Insets.xy(6.0, 8.0) }) { mut v =>
+                    if s.editor_draft.is_empty() {
+                        v.col("ed-empty", ui.Box { w: .Fill, pad: ui.Insets.all(40.0), align: .Center }) { mut v =>
+                            v.text("ed-et", "Select a file from the explorer tree to view its source code.", st_muted)
+                        }
+                    } else {
+                        let cap = if lines.len() > 320 { 320 } else { lines.len() }
+                        for i in 0..cap {
+                            let line = lines[i]
+                            let t = line.trim()
+                            let st_ln = if t.starts_with("//") || t.starts_with("#") || t.starts_with("/*") {
+                                st_cmt
+                            } else if t.starts_with("pub ") || t.starts_with("priv ") || t.starts_with("fn ") || t.starts_with("func ") || t.starts_with("struct ") || t.starts_with("enum ") || t.starts_with("namespace ") || t.starts_with("package ") || t.starts_with("import ") || t.starts_with("@derive") || t.starts_with("return ") {
+                                st_kw
+                            } else if is_yaml && is_yaml_key_line(t) {
+                                st_key
+                            } else if t.contains("\"") {
+                                st_str
+                            } else {
+                                st_code
+                            }
+                            v.row("ed-row-$i", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
+                                v.row("ed-g-$i", ui.Box { w: .Fixed { pt: 42.0 }, justify: .End }) { mut v =>
+                                    v.text("ed-gn-$i", "${i + 1}", st_lnum)
+                                }
+                                let disp = if line.is_empty() { " " } else { line.clone() }
+                                v.text("ed-c-$i", disp, st_ln)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Optional Embedded Terminal Panel
+            if s.show_terminal {
+                v.rect("ed-trm-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+                v.col("ed-term-panel", ui.Box { w: .Fill, h: .Fixed { pt: 190.0 }, gap: 6.0, style: st_term_bg }) { mut v =>
+                    v.row("etp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("etp-t", "TERMINAL · ${workspace_leaf(s.eng.workspace_root)}", st_term_mu)
+                        v.row("etp-r", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                            chip_btn(mut v, "etp-clr", "Clear", "", false, pal, Msg.ClearTerminal)
+                            hdr_icon_btn(mut v, "etp-x", "xmark", false, pal, Msg.ToggleTerminal)
+                        }
+                    }
+                    v.scroll("etp-out", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        if s.term_output.is_empty() {
+                            v.text("etp-hint", "$ Run any shell command below (e.g. ls -la, git status, blood test).", st_term_mu)
+                        } else {
+                            let tlines = s.term_output.lines()
+                            let tcap = if tlines.len() > 80 { 80 } else { tlines.len() }
+                            for ti in 0..tcap {
+                                v.text("etp-l-$ti", tlines[ti], st_term_tx)
+                            }
+                        }
+                    }
+                    v.row("etp-in-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("etp-ps1", "$", st_str)
+                        v.field("etp-cmd", "Enter command...", s.term_cmd_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetTermCmdDraft { value: val } })
+                        primary_btn(mut v, "etp-run", "Run", "play.fill", pal, Msg.RunTerminalCmd)
+                    }
+                }
+            }
+
+            // Ultra-slim 24px Editor Status Footer
+            v.rect("ed-ft-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            v.row("ed-footer", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.EDITOR_FOOTER_HEIGHT_V2 }, justify: .SpaceBetween, align: .Center, style: st_footer }) { mut v =>
+                let left = if s.editor_path.is_empty() { workspace_leaf(s.eng.workspace_root) } else { "${workspace_leaf(s.eng.workspace_root)}  ·  ${s.editor_path}" }
+                v.text("ef-l", left, st_muted)
+                v.text("ef-r", "Ln 1, Col 1  ·  UTF-8  ·  ${lines.len()} lines  ·  ${s.eng.rakit.llm.active_model()}", st_muted)
+            }
+        }
+    }
+}

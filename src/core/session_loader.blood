@@ -1,0 +1,203 @@
+namespace forge_ade_blood.core.session_loader
+
+/// Lightweight summary of a persisted Go ForgeADE session under `~/.forge-ade/sessions/<project>/`.
+@derive(Eq, Show)
+pub struct DiskSessionSummary {
+    id: str
+    title: str
+    model: str = ""
+    agent_id: str = ""
+    bot_id: str = ""
+    workspace_path: str = ""
+    file_path: str = ""
+}
+
+priv fn leaf_slug(path: str) -> str {
+    let tr = path.trim()
+    if tr.is_empty() { return "" }
+    let parts = tr.split("/")
+    if parts.is_empty() { return tr }
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() && parts.len() >= 2 {
+        parts[parts.len() - 2].clone()
+    } else {
+        last
+    }
+}
+
+/// Locate `<session_id>.json` inside `~/.forge-ade/sessions/` (project subdir, root, or any project subdir).
+pub fn find_session_file(data_dir: str, workspace_path: str, session_id: str) -> Option<str> needs { std.sys.Fs } {
+    if data_dir.is_empty() || session_id.trim().is_empty() {
+        return .None
+    }
+    let sessions_root = std.path.join(data_dir, "sessions")
+    let fname = "${session_id.trim()}.json"
+
+    // 1. Check workspace project slug directory first
+    let slug = leaf_slug(workspace_path)
+    if !slug.is_empty() {
+        let cand = std.path.join(std.path.join(sessions_root, slug), fname)
+        if std.sys.Fs.exists(cand) ?? false {
+            return .Some(cand)
+        }
+    }
+
+    // 2. Check root `~/.forge-ade/sessions/<id>.json`
+    let root_cand = std.path.join(sessions_root, fname)
+    if std.sys.Fs.exists(root_cand) ?? false {
+        return .Some(root_cand)
+    }
+
+    // 3. Scan immediate project subdirectories under `~/.forge-ade/sessions/`
+    let entries = std.sys.Fs.list(sessions_root) catch { _ => return .None }
+    for e in entries {
+        if e.kind != .Dir { continue }
+        let cand = std.path.join(std.path.join(sessions_root, e.name), fname)
+        if std.sys.Fs.exists(cand) ?? false {
+            return .Some(cand)
+        }
+    }
+    .None
+}
+
+/// Parse Go ForgeADE session JSON (both string-content bot/project sessions and block-array UUID sessions).
+pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blood.rakit.agent.AgentMessage> {
+    let all: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+    let tr = raw.trim()
+    if !tr.starts_with("{") {
+        return all
+    }
+    let cur = std.json.Cursor.new(tr)
+    let msgs_opt = cur.opt_field("messages") catch { _ => .None }
+    let .Some(arr) = msgs_opt else {
+        return all
+    }
+    loop (i: u64 = 0) {
+        let it = arr.index(i) catch { _ => break }
+        let id = it.str_or("id", "disk-${i + 1}") catch { _ => "disk-${i + 1}" }
+        let role_raw = it.str_or("role", "assistant") catch { _ => "assistant" }
+        // Skip internal model-change markers
+        if role_raw == "model-change" {
+            continue(i + 1)
+        }
+        let role = if role_raw == "user" { "user" } else { "assistant" }
+        let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+
+        // Check optional top-level `thinking` string
+        let th = it.str_or("thinking", "") catch { _ => "" }
+        if !th.trim().is_empty() {
+            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: th })
+        }
+
+        // `content` can be either a plain string OR an array of typed blocks
+        let str_content = it.str_or("content", "") catch { _ => "" }
+        if !str_content.is_empty() {
+            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: str_content })
+        } else if (it.opt_field("content") catch { _ => .None }) is .Some(carr) {
+            loop (bi: u64 = 0) {
+                let blk = carr.index(bi) catch { _ => break }
+                let bt = blk.str_or("type", "text") catch { _ => "text" }
+                if bt == "thinking" {
+                    let btx = blk.str_or("thinking", blk.str_or("text", "") catch { _ => "" }) catch { _ => "" }
+                    if !btx.is_empty() {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: btx })
+                    }
+                } else if bt == "tool_use" || bt == "tool_call" {
+                    let tn = blk.str_or("name", "tool") catch { _ => "tool" }
+                    let tid = blk.str_or("id", "") catch { _ => "" }
+                    blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+                        block_type: "tool_call",
+                        tool_call_id: tid,
+                        name: tn,
+                        arguments_json: "",
+                        text: "",
+                        is_error: false,
+                    })
+                } else if bt == "text" {
+                    let btx = blk.str_or("text", "") catch { _ => "" }
+                    if !btx.is_empty() {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: btx })
+                    }
+                }
+                continue(bi + 1)
+            }
+        }
+
+        if !blocks.is_empty() {
+            all.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks(id, move blocks))
+            let last_idx = all.len() - 1
+            all[last_idx].role = role
+        }
+        continue(i + 1)
+    }
+
+    // Keep the most recent `max_msgs` messages so huge sessions stay snappy
+    if all.len() <= max_msgs {
+        return all
+    }
+    let trimmed: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+    let start = all.len() - max_msgs
+    for i in start..all.len() {
+        trimmed.push(all[i].clone())
+    }
+    trimmed
+}
+
+/// Load a session's persisted messages from `~/.forge-ade/sessions/`.
+pub fn load_session_messages(
+    data_dir: str,
+    workspace_path: str,
+    session_id: str,
+    max_msgs: u64 = 60,
+) -> Vec<forge_ade_blood.rakit.agent.AgentMessage> needs { std.sys.Fs } {
+    let .Some(path) = find_session_file(data_dir, workspace_path, session_id) else {
+        return []
+    }
+    let raw = std.sys.Fs.read_text(path) catch { _ => return [] }
+    parse_session_messages(raw, max_msgs)
+}
+
+/// List persisted Go ForgeADE sessions for the given workspace project slug.
+pub fn list_project_sessions(
+    data_dir: str,
+    workspace_path: str,
+    max_items: u64 = 20,
+) -> Vec<DiskSessionSummary> needs { std.sys.Fs } {
+    let out: Vec<DiskSessionSummary> = []
+    if data_dir.is_empty() { return out }
+    let slug = leaf_slug(workspace_path)
+    if slug.is_empty() { return out }
+    let dir = std.path.join(std.path.join(data_dir, "sessions"), slug)
+    if !(std.sys.Fs.exists(dir) ?? false) {
+        return out
+    }
+    let entries = std.sys.Fs.list(dir) catch { _ => return out }
+    for e in entries {
+        if out.len() >= max_items { break }
+        if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" {
+            continue
+        }
+        let full = std.path.join(dir, e.name)
+        let raw = std.sys.Fs.read_text(full) catch { _ => continue }
+        let tr = raw.trim()
+        if !tr.starts_with("{") { continue }
+        let cur = std.json.Cursor.new(tr)
+        let id = cur.str_or("id", e.name[0..(e.name.len() - 5)].clone()) catch { _ => "" }
+        if id.is_empty() { continue }
+        let title = cur.str_or("title", cur.str_or("name", id.clone()) catch { _ => id.clone() }) catch { _ => id.clone() }
+        let model = cur.str_or("model", "") catch { _ => "" }
+        let agent_id = cur.str_or("agentId", "") catch { _ => "" }
+        let bot_id = cur.str_or("botId", "") catch { _ => "" }
+        let ws = cur.str_or("workspacePath", cur.str_or("folder", workspace_path.clone()) catch { _ => workspace_path.clone() }) catch { _ => workspace_path.clone() }
+        out.push(DiskSessionSummary {
+            id,
+            title: if title.trim().is_empty() { id.clone() } else { title.trim() },
+            model,
+            agent_id,
+            bot_id,
+            workspace_path: ws,
+            file_path: full,
+        })
+    }
+    out
+}

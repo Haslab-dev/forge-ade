@@ -1,0 +1,138 @@
+namespace forge_ade_blood.core.bots
+
+/// Bot profile loaded from `~/.forge-ade/bots.json`.
+@derive(Eq, Show, std.Json)
+pub struct BotProfile {
+    id: str
+    name: str
+    role: str = ""
+    system_prompt: str = ""
+    workspace_path: str = ""
+    home_session_id: str = ""
+    avatar: str = ""
+}
+
+/// Bot group loaded from `~/.forge-ade/bot_groups.json`.
+@derive(Eq, Show, std.Json)
+pub struct BotGroup {
+    id: str
+    name: str
+    lead_bot_id: str = ""
+    member_bot_ids: Vec<str> = []
+    who_answers: str = ""
+    max_handoffs: u64 = 4
+}
+
+/// Manages Bots & Bot Groups matching Go ForgeADE's `~/.forge-ade/bots.json` layout.
+pub struct BotsManager {
+    data_dir: str = ""
+    bots: Vec<BotProfile> = []
+    groups: Vec<BotGroup> = []
+    priv next_seq: u64 = 1
+}
+
+pub fn BotsManager.new(data_dir: str = "") -> BotsManager {
+    BotsManager { data_dir: data_dir.clone() }
+}
+
+priv fn read_str_list(cur: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let res: Result<(), u64> = try {
+        if cur.opt_field(key)? is .Some(arr) {
+            loop (i: u64 = 0) {
+                let item = arr.index(i) catch { _ => break }
+                let s = item.as_str() catch { _ => "" }
+                if !s.is_empty() {
+                    out.push(s)
+                }
+                continue(i + 1)
+            }
+        }
+        Result.Ok(())
+    } catch {
+        _ => Result.Err(0),
+    }
+    let _ = res
+    out
+}
+
+pub fn BotsManager.load(mut bm: BotsManager) needs { std.sys.Fs } {
+    bm.bots.clear()
+    bm.groups.clear()
+    if bm.data_dir.is_empty() {
+        return
+    }
+    let bpath = std.path.join(bm.data_dir, "bots.json")
+    if std.sys.Fs.exists(bpath) ?? false {
+        let raw = std.sys.Fs.read_text(bpath) catch { _ => "" }
+        let trimmed = raw.trim()
+        if trimmed.starts_with("[") {
+            let cur = std.json.Cursor.new(trimmed)
+            loop (i: u64 = 0) {
+                let item = cur.index(i) catch { _ => break }
+                let id = item.str_or("id", "") catch { _ => "" }
+                if id.is_empty() {
+                    continue(i + 1)
+                }
+                bm.bots.push(BotProfile {
+                    id: id.clone(),
+                    name: item.str_or("name", id) catch { _ => "" },
+                    role: item.str_or("role", "") catch { _ => "" },
+                    system_prompt: item.str_or("systemPrompt", "") catch { _ => "" },
+                    workspace_path: item.str_or("workspacePath", "") catch { _ => "" },
+                    home_session_id: item.str_or("homeSessionId", "") catch { _ => "" },
+                    avatar: item.str_or("avatar", "") catch { _ => "" },
+                })
+                continue(i + 1)
+            }
+        }
+    }
+    bm.next_seq = bm.bots.len() + 1
+
+    let gpath = std.path.join(bm.data_dir, "bot_groups.json")
+    if std.sys.Fs.exists(gpath) ?? false {
+        let raw = std.sys.Fs.read_text(gpath) catch { _ => "" }
+        let trimmed = raw.trim()
+        if trimmed.starts_with("[") {
+            let cur = std.json.Cursor.new(trimmed)
+            loop (i: u64 = 0) {
+                let item = cur.index(i) catch { _ => break }
+                let id = item.str_or("id", "") catch { _ => "" }
+                if id.is_empty() {
+                    continue(i + 1)
+                }
+                bm.groups.push(BotGroup {
+                    id: id.clone(),
+                    name: item.str_or("name", id) catch { _ => "" },
+                    lead_bot_id: item.str_or("leadBotId", "") catch { _ => "" },
+                    member_bot_ids: read_str_list(item, "memberBotIds"),
+                    who_answers: item.str_or("whoAnswers", "") catch { _ => "" },
+                    max_handoffs: item.u64_or("maxHandoffs", 4) catch { _ => 4 },
+                })
+                continue(i + 1)
+            }
+        }
+    }
+}
+
+pub fn BotsManager.add_bot(mut bm: BotsManager, name: str, role: str, system_prompt: str) -> BotProfile {
+    let seq = bm.next_seq
+    bm.next_seq += 1
+    let b = BotProfile {
+        id: "bot-$seq",
+        name: name.trim(),
+        role: if role.trim().is_empty() { "assistant" } else { role.trim() },
+        system_prompt: system_prompt.trim(),
+    }
+    bm.bots.push(b.clone())
+    b
+}
+
+pub fn BotsManager.find_bot(bm: BotsManager, id: str) -> Option<BotProfile> {
+    for b in bm.bots {
+        if b.id == id {
+            return .Some(b.clone())
+        }
+    }
+    .None
+}

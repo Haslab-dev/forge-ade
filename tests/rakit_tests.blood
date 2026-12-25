@@ -1,0 +1,292 @@
+namespace forge_ade_blood.tests.rakit
+
+test "store project slug is deterministic and strips trailing slashes" {
+    let a = forge_ade_blood.rakit.store.project_slug("/Users/dev/forge-ade")
+    let b = forge_ade_blood.rakit.store.project_slug("/Users/dev/forge-ade/")
+    assert a == b
+    assert a.starts_with("forge-ade-")
+    assert a.len() == 18
+    assert forge_ade_blood.rakit.store.project_slug("") == "default"
+    assert forge_ade_blood.rakit.store.project_slug(".") == "default"
+}
+
+test "store hex encode and hash" {
+    let bytes: [u8; 3] = [0x0a, 0xff, 0x10]
+    assert forge_ade_blood.rakit.store.hex_encode(bytes[..]) == "0aff10"
+    let h1 = forge_ade_blood.rakit.store.short_hash("hello")
+    let h2 = forge_ade_blood.rakit.store.short_hash("hello")
+    let h3 = forge_ade_blood.rakit.store.short_hash("world")
+    assert h1 == h2
+    assert h1 != h3
+    assert h1.len() == 8
+}
+
+test "events bus publish, history filtering, and cap" {
+    let bus = forge_ade_blood.rakit.events.EventBus.new(3)
+    let e1 = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_START, "s1")
+    let e2 = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TOOL_START, "s1").with_data("name", "read")
+    let e3 = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TOOL_END, "s1")
+    let e4 = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, "s1")
+    bus.publish(move e1)
+    bus.publish(move e2)
+    bus.publish(move e3)
+    bus.publish(move e4)
+    assert bus.history.len() == 3
+    let tools = bus.recent(forge_ade_blood.rakit.events.AGENT_TOOL_START, 10)
+    assert tools.len() == 1
+    assert (tools[0].get("name") ?? "") == "read"
+    assert (tools[0].get("session_id") ?? "") == "s1"
+}
+
+test "permission rule parse and content match" {
+    let r = forge_ade_blood.rakit.permission.Rule.parse("Bash(git push:*)")
+    assert r.tool == "Bash"
+    assert r.pattern == "git push:*"
+    assert r.format() == "Bash(git push:*)"
+    assert forge_ade_blood.rakit.permission.content_matches("git push:*", "git push origin main")
+    assert !forge_ade_blood.rakit.permission.content_matches("git push:*", "git status")
+    assert forge_ade_blood.rakit.permission.content_matches("src/**", "src/main.blood")
+    assert forge_ade_blood.rakit.permission.content_matches("*.blood", "app.blood")
+}
+
+test "permission split shell commands respects quotes and operators" {
+    let parts = forge_ade_blood.rakit.permission.split_shell_commands("echo \"a && b\" && git status | grep foo; ls")
+    assert parts.len() == 4
+    assert parts[0] == "echo \"a && b\""
+    assert parts[1] == "git status"
+    assert parts[2] == "grep foo"
+    assert parts[3] == "ls"
+}
+
+test "permission pipeline enforces deny, plan, edit, yolo, compound bash" {
+    let bash_meta = forge_ade_blood.rakit.permission.ToolMeta {
+        name: "bash",
+        destructive: true,
+        needs_approval: true,
+        side_effect_scope: "workspace",
+    }
+    let read_meta = forge_ade_blood.rakit.permission.ToolMeta {
+        name: "read",
+        read_only: true,
+        side_effect_scope: "none",
+    }
+    let deny_rules = forge_ade_blood.rakit.permission.Ruleset {
+        deny: [forge_ade_blood.rakit.permission.Rule.parse("bash(rm -rf:*)")],
+    }
+    let args_ok: Map<str, str> = Map.new()
+    args_ok.insert("command", "ls -la")
+    let args_bad: Map<str, str> = Map.new()
+    args_bad.insert("command", "ls && rm -rf /")
+
+    let yolo_ctx = forge_ade_blood.rakit.permission.PermContext { mode: .Yolo, rules: deny_rules }
+    assert forge_ade_blood.rakit.permission.check("bash", bash_meta, args_ok, yolo_ctx).action == .Allow
+    assert forge_ade_blood.rakit.permission.check("bash", bash_meta, args_bad, yolo_ctx).action == .Deny
+
+    let plan_ctx = forge_ade_blood.rakit.permission.PermContext { mode: .Plan }
+    assert forge_ade_blood.rakit.permission.check("read", read_meta, Map.new(), plan_ctx).action == .Allow
+    assert forge_ade_blood.rakit.permission.check("bash", bash_meta, args_ok, plan_ctx).action == .Deny
+
+    let edit_ctx = forge_ade_blood.rakit.permission.PermContext { mode: .Edit }
+    let write_meta = forge_ade_blood.rakit.permission.ToolMeta { name: "write", destructive: true, needs_approval: true }
+    assert forge_ade_blood.rakit.permission.check("write", write_meta, Map.new(), edit_ctx).action == .Allow
+}
+
+test "loop detector catches repeated tool invocations and doom loops" {
+    let det = forge_ade_blood.rakit.loop_detector.LoopDetector.new(10, 3)
+    assert !det.record("bash", "cargo test", "fail").is_loop
+    assert !det.record("bash", "cargo test", "fail").is_loop
+    assert det.is_consecutive_doom_loop("bash", "cargo test", 3)
+    assert !det.record("bash", "cargo test", "fail").is_loop
+    let fourth = det.record("bash", "cargo test", "fail")
+    assert fourth.is_loop
+    assert fourth.repeat_count == 4
+    assert fourth.tool_name == "bash"
+    det.reset()
+    assert !det.has_loop
+}
+
+test "thrash state triggers once per episode and resets on success" {
+    let ts = forge_ade_blood.rakit.loop_detector.ThrashState.new()
+    assert ts.record("bash", "cmd", true) == ""
+    assert ts.record("bash", "cmd", true) == ""
+    let warn = ts.record("bash", "cmd", true)
+    assert warn.contains("Loop detected")
+    assert ts.record("bash", "cmd", true) == ""
+    assert ts.take().contains("Loop detected")
+    assert ts.record("read", "a.txt", false) == ""
+    assert ts.consecutive_failures == 0
+}
+
+test "llm pricing, cost, savings, context window, and moderation errors" {
+    let c = forge_ade_blood.rakit.llm.estimate_cost("gpt-4o", 1_000_000, 100_000, 0)
+    assert c > 3.49 && c < 3.51
+    assert forge_ade_blood.rakit.llm.format_cost(c) == "$3.50"
+    assert forge_ade_blood.rakit.llm.format_cost(0.0) == "$0.00"
+    let sav = forge_ade_blood.rakit.llm.estimate_savings("claude-3-5-sonnet", 1_000_000, 0, 500_000)
+    assert sav.savings_usd > 1.3 && sav.savings_usd < 1.4
+    assert forge_ade_blood.rakit.llm.context_window_for("gemini-2.0-flash") == 1_000_000
+    assert forge_ade_blood.rakit.llm.context_window_for("claude-3-5-sonnet") == 200_000
+    assert forge_ade_blood.rakit.llm.context_window_for("deepseek-chat") == 128_000
+
+    let err = forge_ade_blood.rakit.llm.classify_provider_error("blocked output", "1301")
+    assert err.kind is .Moderation { .. }
+    assert forge_ade_blood.rakit.llm.format_llm_error(err).contains("content filter")
+}
+
+test "llm request encode, response decode, models parse, and sse parse" {
+    let msgs: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
+        forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: "You are concise." },
+        forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: "hi" },
+    ]
+    let req = forge_ade_blood.rakit.llm.encode_openai_request("gpt-4o", msgs, 256)
+    assert req.contains("\"model\":\"gpt-4o\"")
+    assert req.contains("\"max_tokens\":256")
+
+    let resp_json = "{\"model\":\"gpt-4o\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"hello!\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}"
+    let resp = forge_ade_blood.rakit.llm.parse_openai_response(resp_json)?
+    assert resp.content == "hello!"
+    assert resp.model == "gpt-4o"
+    assert resp.usage.prompt_tokens == 10
+    assert resp.usage.completion_tokens == 5
+
+    let models = forge_ade_blood.rakit.llm.parse_models_response("{\"data\":[{\"id\":\"z-model\"},{\"id\":\"a-model\"}]}")
+    assert models.len() == 2
+    assert models[0] == "a-model"
+    assert models[1] == "z-model"
+
+    assert (forge_ade_blood.rakit.llm.parse_sse_line("data: {\"x\":1}") ?? "") == "{\"x\":1}"
+    assert forge_ade_blood.rakit.llm.parse_sse_line("data: [DONE]").is_none()
+    assert forge_ade_blood.rakit.llm.parse_sse_line(": keep-alive").is_none()
+}
+
+test "memory save, search, delete, and prompt budget" {
+    let mm = forge_ade_blood.rakit.memory.Manager.new("/tmp/ws", "/tmp/g")
+    mm.save_entry(forge_ade_blood.rakit.memory.Entry {
+        id: "",
+        key: "Build Command",
+        content: "Use blood test",
+        category: "rule",
+        scope: "workspace",
+    }, 100)
+    mm.save_entry(forge_ade_blood.rakit.memory.Entry {
+        id: "",
+        key: "Theme",
+        content: "Obsidian dark",
+        category: "preference",
+        scope: "global",
+    }, 200)
+    assert mm.list().len() == 2
+    assert mm.search("obsidian").len() == 1
+    let prompt = mm.format_prompt(0)
+    assert prompt.contains("<project_memory>")
+    assert prompt.contains("Build Command")
+    assert mm.delete_entry("build-command")
+    assert mm.list().len() == 1
+}
+
+test "skills frontmatter parsing" {
+    let raw = "---\nname: my-skill\ndescription: \"Does cool things\"\nversion: 1.2.0\nallowed-tools: [read, search]\n---\n\n# Instructions\nRun checks."
+    let sk = forge_ade_blood.rakit.skills.parse_skill("fallback", "/p/SKILL.md", raw, .Workspace)
+    assert sk.name == "my-skill"
+    assert sk.description == "Does cool things"
+    assert sk.version == "1.2.0"
+    assert sk.allowed_tools.len() == 2
+    assert sk.body.contains("Run checks.")
+}
+
+test "hooks tool matcher supports pipe alternatives and wildcards" {
+    assert forge_ade_blood.rakit.hooks.match_tool("", "bash")
+    assert forge_ade_blood.rakit.hooks.match_tool("*", "edit")
+    assert forge_ade_blood.rakit.hooks.match_tool("bash|edit", "edit")
+    assert !forge_ade_blood.rakit.hooks.match_tool("bash|edit", "read")
+}
+
+test "tools registry resolves aliases and keeps deterministic order" {
+    let reg = forge_ade_blood.rakit.tools.Registry.new()
+    assert reg.resolve_name("read_file") == "read"
+    assert reg.resolve_name("rg") == "search"
+    assert reg.resolve_name("run_command") == "bash"
+    let defs = reg.definitions()
+    assert defs.len() == 9
+    assert defs[0].name == "read"
+    assert defs[0].order < defs[1].order
+}
+
+test "agent definitions, orchestration context, and session lifecycle" {
+    let defs = forge_ade_blood.rakit.agent.builtin_agent_defs()
+    assert defs.len() == 7
+    let ctx = forge_ade_blood.rakit.agent.build_orchestration_context(
+        forge_ade_blood.rakit.agent.default_orchestration_config(),
+        defs,
+    )
+    assert ctx.contains("<orchestration_protocol>")
+    assert ctx.contains("research")
+    assert ctx.contains("coding")
+
+    let mgr = forge_ade_blood.rakit.agent.Manager.new("", "/tmp/demo")
+    let s = mgr.create_session("orchestrator", "/tmp/demo", "Test Session")
+    assert s.id == "sess-1"
+    assert s.name == "Test Session"
+    mgr.append_user_message(s.id, "hello")
+    mgr.append_assistant_message(s.id, "world", "thinking")
+    let loaded = mgr.get_session(s.id)
+    assert loaded.is_some()
+    let .Some(ls) = loaded else { return }
+    assert ls.messages.len() == 2
+    assert ls.messages[1].text() == "world"
+    assert ls.messages[1].thinking() == "thinking"
+    assert mgr.delete_session(s.id)
+    assert mgr.list_sessions().is_empty()
+}
+
+test "llm parses Go-compatible providers_config array and tool_calls" {
+    let go_json = "[{\"id\":\"deepseek\",\"name\":\"DeepSeek\",\"api_key\":\"sk-test\",\"base_url\":\"https://api.deepseek.com/v1\",\"enabled\":true,\"available_models\":[\"deepseek-chat\"],\"selected_models\":[\"deepseek-chat\"]}]"
+    let cfg = forge_ade_blood.rakit.llm.parse_providers_config(go_json)
+    assert cfg.profiles.len() == 1
+    assert cfg.profiles[0].id == "deepseek"
+    assert cfg.profiles[0].protocol == "openai"
+    assert cfg.profiles[0].selected_models.len() == 1
+    assert cfg.profiles[0].selected_models[0] == "deepseek-chat"
+
+    let tc_resp = "{\"model\":\"gpt-4o\",\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"main.blood\\\"}\"}}]}}]}"
+    let parsed = forge_ade_blood.rakit.llm.parse_openai_response(tc_resp)?
+    assert parsed.tool_calls.len() == 1
+    assert parsed.tool_calls[0].id == "call_1"
+    assert parsed.tool_calls[0].function.name == "read"
+}
+
+test "rakit engine executes tools with permission gating in TempDir" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-tools")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let ws = td.path()
+        let eng = forge_ade_blood.rakit.engine.RakitEngine.new(std.path.join(ws, ".home"), ws)
+
+        let w_args: Map<str, str> = Map.new()
+        w_args.insert("path", "note.txt")
+        w_args.insert("content", "hello blood")
+        let denied = eng.execute_tool_checked("s1", "write", w_args, .Plan)
+        assert denied.is_error
+        assert denied.output.contains("permission denied")
+
+        let ask_res = eng.execute_tool_checked("s1", "write", w_args, .Build)
+        assert ask_res.is_error
+        assert ask_res.output.contains("approval required")
+
+        let wrote = eng.execute_tool_checked("s1", "write", w_args, .Yolo)
+        assert !wrote.is_error
+
+        let e_args: Map<str, str> = Map.new()
+        e_args.insert("path", "note.txt")
+        e_args.insert("old", "blood")
+        e_args.insert("new", "forge")
+        let edited = eng.execute_tool_checked("s1", "edit", e_args, .Edit)
+        assert !edited.is_error
+
+        let r_args: Map<str, str> = Map.new()
+        r_args.insert("path", "note.txt")
+        let read_res = eng.execute_tool_checked("s1", "read_file", r_args, .Plan)
+        assert !read_res.is_error
+        assert read_res.output == "hello forge"
+    }
+}
