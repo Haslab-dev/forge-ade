@@ -46,7 +46,7 @@ import {
     load_project_groups, load_project_sessions, load_all_recent_sessions,
     load_bot_sessions, load_session_messages_rich,
     save_arca_session, save_arca_bot_session, load_recent_workspaces,
-    load_board_tasks, save_board_tasks, load_ag_accounts, load_studio_vault
+    board_tasks_mtime, load_board_tasks_full, save_board_tasks_full, load_ag_accounts, load_studio_vault
 } from "sessions"
 import {
     draw_left_rail, draw_top_bar, draw_sidebar_drawer,
@@ -56,9 +56,12 @@ import {
     draw_model_popover, draw_perm_popover, draw_workspace_popover
 } from "./widgets.arca"
 import {
-    draw_kanban_view, draw_studio_view, draw_quota_popover, draw_settings_modal,
+    draw_studio_view, draw_quota_popover, draw_settings_modal,
     draw_history_flyout, draw_project_flyout
 } from "./modes.arca"
+import {
+    kb_col_index, kb_matches_filter, draw_kanban_full, draw_kanban_detail_modal
+} from "./kanban_view.arca"
 import {
     bot_nav_w, bot_insp_w, draw_bot_left_nav, draw_bot_header,
     draw_bot_dashboard_view, draw_bot_right_inspector, draw_bot_reset_modal
@@ -364,9 +367,19 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
     refresh_workspace_files(workspace_dir, ws_files)
 
     let kb_ids = StringVec.new(); let kb_keys = StringVec.new(); let kb_titles = StringVec.new()
-    let kb_statuses = StringVec.new(); let kb_priorities = StringVec.new(); let kb_assignees = StringVec.new()
-    let _kbc = load_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
+    let kb_descs = StringVec.new(); let kb_statuses = StringVec.new(); let kb_priorities = StringVec.new(); let kb_assignees = StringVec.new()
+    let _kbc = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+    let mut kb_mtime: i64 = board_tasks_mtime(workspace_dir)
     let mut kb_new_task = ""
+    let mut kb_view_mode: i64 = 0        // 0=Kanban, 1=List
+    let mut kb_pri_filter: i64 = 0       // 0=All, 1=High, 2=Med, 3=Low
+    let mut kb_detail_idx: i64 = -1
+    let mut kb_ed_title = ""
+    let mut kb_ed_desc = ""
+    let mut kb_ed_status = "todo"
+    let mut kb_ed_pri = "medium"
+    let mut kb_ed_assignee = ""
+    let mut kb_ed_focus: i64 = 0
 
     let mut studio_sub: i64 = 1
     let mut studio_brush: i64 = 0
@@ -619,7 +632,13 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             let shown_buf = if ed_show_diff { ed_diff_cache } else { ed_content }
             ed_content_h = draw_editor_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, ed_scroll, ed_file_path, shown_buf, ed_dirty, ed_show_diff)
         } else if mode == 3 {
-            draw_kanban_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, path_basename(workspace_dir), kb_new_task, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
+            // Live real-time mtime auto-reload for `.forge/board_tasks.json`
+            let cur_mt = board_tasks_mtime(workspace_dir)
+            if cur_mt != kb_mtime && kb_detail_idx < 0 {
+                kb_mtime = cur_mt
+                let _kbr = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+            }
+            draw_kanban_full(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, path_basename(workspace_dir), kb_new_task, kb_view_mode, kb_pri_filter, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
         } else if mode == 4 {
             draw_studio_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, studio_sub, studio_brush, paint_x, paint_y, paint_c, vault_names, vault_paths)
         } else if mode == 1 && bot_view_tab >= 1 && bot_view_tab <= 3 {
@@ -683,6 +702,9 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         if quota_open { draw_quota_popover(win, wh, mx, my, ag_emails, ag_tiers, ag_actives) }
         if settings_open { draw_settings_modal(win, ww, wh, mx, my, settings_tab, prov_names, prov_urls, prov_keys, prov_models, active_prov, ag_emails, ag_tiers, ag_actives) }
         if bot_reset_open { draw_bot_reset_modal(win, ww, wh, mx, my, cur_bot_name) }
+        if kb_detail_idx >= 0 && kb_detail_idx < kb_keys.len() {
+            draw_kanban_detail_modal(win, ww, wh, mx, my, kb_keys.get(kb_detail_idx), kb_ed_title, kb_ed_desc, kb_ed_status, kb_ed_pri, kb_ed_assignee, kb_ed_focus)
+        }
 
         end_frame(win)
 
@@ -755,7 +777,12 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             if key == 53 {
                 settings_open = false; quota_open = false; popover_open = 0
                 history_flyout = false; proj_flyout_idx = -1; model_search = ""
-                bot_reset_open = false; prof_focus = 0
+                bot_reset_open = false; prof_focus = 0; kb_detail_idx = -1; kb_ed_focus = 0
+            } else if kb_detail_idx >= 0 && kb_ed_focus > 0 {
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if kb_ed_focus == 1 { kb_ed_title = text_apply_key(kb_ed_title, key, mods, txt, clip) }
+                else if kb_ed_focus == 2 { kb_ed_desc = text_apply_key(kb_ed_desc, key, mods, txt, clip) }
+                else if kb_ed_focus == 3 { kb_ed_assignee = text_apply_key(kb_ed_assignee, key, mods, txt, clip) }
             } else if is_cmd && key == 14 {
                 // Cmd+E: open History Search flyout
                 history_flyout = !history_flyout; proj_flyout_idx = -1; popover_open = 0
@@ -783,10 +810,11 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     if str_len(t) > 0 {
                         let next_num = kb_ids.len() + 1
                         kb_ids.push(`task-${unix_ms()}`); kb_keys.push(`ADE-${next_num}`)
-                        kb_titles.push(t); kb_statuses.push("todo")
+                        kb_titles.push(t); kb_descs.push(""); kb_statuses.push("todo")
                         kb_priorities.push("medium"); kb_assignees.push("Arca")
                         kb_new_task = ""
-                        let _ok = save_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
+                        let _ok = save_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+                        kb_mtime = board_tasks_mtime(workspace_dir)
                         status_msg = `Added ADE-${next_num}`
                     }
                 } else {
@@ -896,6 +924,84 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     status_msg = `Reset session for ${bot_names.get(active_bot)}`
                 } else {
                     bot_reset_open = false
+                }
+            }
+
+            // 0B. Kanban Task Detail Modal
+            if !handled && kb_detail_idx >= 0 && kb_detail_idx < kb_keys.len() {
+                handled = true
+                let mw = min_f64(540.0, ww - 64.0); let mh: f64 = 452.0
+                let mx0 = center_x(0.0, ww, mw); let my0 = center_y(0.0, wh, mh)
+                let fy = my0 + mh - 50.0
+                if !hit_rect(mx, my, mx0, my0, mw, mh) || hit_rect(mx, my, mx0 + mw - 78.0, my0 + 14.0, 60.0, 26.0) {
+                    kb_detail_idx = -1; kb_ed_focus = 0
+                } else if hit_rect(mx, my, mx0 + 20.0, my0 + 72.0, mw - 40.0, 32.0) {
+                    kb_ed_focus = 1
+                } else if hit_rect(mx, my, mx0 + 20.0, my0 + 132.0, mw - 40.0, 94.0) {
+                    kb_ed_focus = 2
+                } else if hit_rect(mx, my, mx0 + 296.0, my0 + 316.0, mw - 316.0, 28.0) {
+                    kb_ed_focus = 3
+                } else if my >= my0 + 256.0 && my <= my0 + 284.0 {
+                    let mut si: i64 = 0; let mut sx = mx0 + 20.0
+                    while si < 4 {
+                        if hit_rect(mx, my, sx, my0 + 256.0, 114.0, 28.0) {
+                            kb_ed_status = if si == 0 { "todo" } else if si == 1 { "in_progress" } else if si == 2 { "review" } else { "done" }
+                            break
+                        }
+                        sx = sx + 122.0; si = si + 1
+                    }
+                } else if my >= my0 + 316.0 && my <= my0 + 344.0 && mx < mx0 + 290.0 {
+                    let mut pi: i64 = 0; let mut px = mx0 + 20.0
+                    while pi < 3 {
+                        if hit_rect(mx, my, px, my0 + 316.0, 80.0, 28.0) {
+                            kb_ed_pri = if pi == 0 { "high" } else if pi == 1 { "medium" } else { "low" }
+                            break
+                        }
+                        px = px + 88.0; pi = pi + 1
+                    }
+                } else if hit_rect(mx, my, mx0 + 20.0, fy, 76.0, 32.0) {
+                    // Delete task
+                    let del_k = kb_keys.get(kb_detail_idx)
+                    let ni = StringVec.new(); let nk = StringVec.new(); let nt = StringVec.new(); let nd = StringVec.new()
+                    let ns = StringVec.new(); let np = StringVec.new(); let na = StringVec.new()
+                    let mut k: i64 = 0
+                    while k < kb_ids.len() {
+                        if k != kb_detail_idx {
+                            ni.push(kb_ids.get(k)); nk.push(kb_keys.get(k)); nt.push(kb_titles.get(k)); nd.push(kb_descs.get(k))
+                            ns.push(kb_statuses.get(k)); np.push(kb_priorities.get(k)); na.push(kb_assignees.get(k))
+                        }
+                        k = k + 1
+                    }
+                    kb_ids.clear(); kb_keys.clear(); kb_titles.clear(); kb_descs.clear(); kb_statuses.clear(); kb_priorities.clear(); kb_assignees.clear()
+                    let mut m: i64 = 0
+                    while m < ni.len() {
+                        kb_ids.push(ni.get(m)); kb_keys.push(nk.get(m)); kb_titles.push(nt.get(m)); kb_descs.push(nd.get(m))
+                        kb_statuses.push(ns.get(m)); kb_priorities.push(np.get(m)); kb_assignees.push(na.get(m)); m = m + 1
+                    }
+                    ni.free(); nk.free(); nt.free(); nd.free(); ns.free(); np.free(); na.free()
+                    let _ok = save_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+                    kb_mtime = board_tasks_mtime(workspace_dir)
+                    kb_detail_idx = -1; kb_ed_focus = 0; status_msg = `Deleted ${del_k}`
+                } else if hit_rect(mx, my, mx0 + mw - 248.0, fy, 144.0, 32.0) {
+                    // Dispatch to Agent Mode!
+                    let dkey = kb_keys.get(kb_detail_idx)
+                    let prompt_txt = `Work on Kanban task ${dkey}: ${kb_ed_title}. ${kb_ed_desc}`
+                    kb_statuses.set(kb_detail_idx, "in_progress")
+                    let _ok = save_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+                    kb_mtime = board_tasks_mtime(workspace_dir)
+                    kb_detail_idx = -1; kb_ed_focus = 0; mode = 0; input_text = prompt_txt
+                    status_msg = `Dispatched ${dkey} to Agent composer (press Enter to run)`
+                } else if hit_rect(mx, my, mx0 + mw - 94.0, fy, 74.0, 32.0) {
+                    // Save task changes
+                    kb_titles.set(kb_detail_idx, kb_ed_title)
+                    kb_descs.set(kb_detail_idx, kb_ed_desc)
+                    kb_statuses.set(kb_detail_idx, kb_ed_status)
+                    kb_priorities.set(kb_detail_idx, kb_ed_pri)
+                    kb_assignees.set(kb_detail_idx, kb_ed_assignee)
+                    let _ok = save_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+                    kb_mtime = board_tasks_mtime(workspace_dir)
+                    status_msg = `Saved ${kb_keys.get(kb_detail_idx)}`
+                    kb_detail_idx = -1; kb_ed_focus = 0
                 }
             }
 
@@ -1105,7 +1211,8 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                         if hit_rect(mx, my, px + 8.0, ry, pop_w - 16.0, 30.0) {
                             workspace_dir = workspaces.get(i); git_branch = detect_git_branch(workspace_dir)
                             refresh_workspace_files(workspace_dir, ws_files)
-                            let _kb = load_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
+                            let _kb = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+                            kb_mtime = board_tasks_mtime(workspace_dir)
                             let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
                             status_msg = `Workspace: ${path_basename(workspace_dir)}`; popover_open = 0; break
                         }
@@ -1131,7 +1238,8 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     status_msg = `Bot Mode · ${bot_names.get(active_bot)} (${bcnt} sessions)`
                 } else if hit_rect(mx, my, 10.0, 128.0, 36.0, 34.0) {
                     mode = 3; history_flyout = false; proj_flyout_idx = -1
-                    let _kb = load_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
+                    let _kb = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+                    kb_mtime = board_tasks_mtime(workspace_dir)
                     status_msg = `Kanban Board · ${kb_ids.len()} tasks`
                 } else if hit_rect(mx, my, 10.0, 168.0, 36.0, 34.0) {
                     mode = 2; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1; status_msg = "Editor Mode"
@@ -1575,37 +1683,69 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 }
             }
 
-            // 9. Kanban Clicks
+            // 9. Full Kanban Board Clicks (Kanban|List, Priority Filter, Quick-Advance `→`, Open Detail Modal)
             if !handled && mode == 3 {
                 handled = true
-                let btn_x = main_x + main_w - 88.0
-                if hit_rect(mx, my, btn_x, top_h + 11.0, 74.0, 30.0) {
+                let seg_x = main_x + 204.0
+                let btn_x = main_x + main_w - 84.0
+                if hit_rect(mx, my, seg_x + 3.0, top_h + 15.0, 56.0, 22.0) {
+                    kb_view_mode = 0
+                } else if hit_rect(mx, my, seg_x + 61.0, top_h + 15.0, 54.0, 22.0) {
+                    kb_view_mode = 1
+                } else if my >= top_h + 13.0 && my <= top_h + 39.0 && mx >= seg_x + 130.0 && mx < seg_x + 340.0 {
+                    let mut fi: i64 = 0; let mut fx = seg_x + 130.0
+                    while fi < 4 {
+                        if hit_rect(mx, my, fx, top_h + 13.0, 46.0, 26.0) { kb_pri_filter = fi; break }
+                        fx = fx + 52.0; fi = fi + 1
+                    }
+                } else if hit_rect(mx, my, btn_x, top_h + 11.0, 70.0, 30.0) {
                     let t = str_trim(kb_new_task)
                     if str_len(t) > 0 {
                         let next_num = kb_ids.len() + 1
                         kb_ids.push(`task-${unix_ms()}`); kb_keys.push(`ADE-${next_num}`)
-                        kb_titles.push(t); kb_statuses.push("todo")
+                        kb_titles.push(t); kb_descs.push(""); kb_statuses.push("todo")
                         kb_priorities.push("medium"); kb_assignees.push("Arca")
                         kb_new_task = ""
-                        let _ok = save_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
+                        let _ok = save_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+                        kb_mtime = board_tasks_mtime(workspace_dir)
                         status_msg = `Added ADE-${next_num}`
+                    }
+                } else if kb_view_mode == 1 {
+                    let pad: f64 = 20.0; let mut ry = top_h + 100.0; let mut i: i64 = 0
+                    while i < kb_titles.len() {
+                        if kb_matches_filter(kb_priorities.get(i), kb_pri_filter) {
+                            if hit_rect(mx, my, main_x + pad, ry, main_w - pad * 2.0, 40.0) {
+                                kb_detail_idx = i; kb_ed_title = kb_titles.get(i); kb_ed_desc = kb_descs.get(i)
+                                kb_ed_status = kb_statuses.get(i); kb_ed_pri = kb_priorities.get(i); kb_ed_assignee = kb_assignees.get(i); kb_ed_focus = 0
+                                break
+                            }
+                            ry = ry + 46.0
+                        }
+                        i = i + 1
                     }
                 } else {
                     let pad: f64 = 16.0; let gap: f64 = 12.0
                     let col_w_kb = max_f64(180.0, (main_w - pad * 2.0 - gap * 3.0) * 0.25)
                     let col_y = top_h + 66.0
-                    let mut c: i64 = 0; let mut cx = main_x + pad; let mut moved: bool = false
-                    while c < 4 && !moved {
+                    let mut c: i64 = 0; let mut cx = main_x + pad; let mut hit_card: bool = false
+                    while c < 4 && !hit_card {
                         let mut cy = col_y + 48.0; let mut i: i64 = 0
                         while i < kb_titles.len() {
-                            if status_col_idx(kb_statuses.get(i)) == c {
-                                if hit_rect(mx, my, cx + 10.0, cy, col_w_kb - 20.0, 84.0) {
+                            if kb_col_index(kb_statuses.get(i)) == c && kb_matches_filter(kb_priorities.get(i), kb_pri_filter) {
+                                if hit_rect(mx, my, cx + col_w_kb - 38.0, cy + 64.0, 22.0, 20.0) {
+                                    // Quick advance `→`
                                     let ns = next_kanban_status(kb_statuses.get(i))
                                     kb_statuses.set(i, ns)
-                                    let _ok = save_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
-                                    status_msg = `Moved ${kb_keys.get(i)} -> ${ns}`; moved = true; break
+                                    let _ok = save_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+                                    kb_mtime = board_tasks_mtime(workspace_dir)
+                                    status_msg = `Moved ${kb_keys.get(i)} -> ${ns}`; hit_card = true; break
+                                } else if hit_rect(mx, my, cx + 10.0, cy, col_w_kb - 20.0, 92.0) {
+                                    // Open Task Detail Modal
+                                    kb_detail_idx = i; kb_ed_title = kb_titles.get(i); kb_ed_desc = kb_descs.get(i)
+                                    kb_ed_status = kb_statuses.get(i); kb_ed_pri = kb_priorities.get(i); kb_ed_assignee = kb_assignees.get(i); kb_ed_focus = 0
+                                    hit_card = true; break
                                 }
-                                cy = cy + 94.0
+                                cy = cy + 102.0
                             }
                             i = i + 1
                         }

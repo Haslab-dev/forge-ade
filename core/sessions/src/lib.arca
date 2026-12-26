@@ -610,6 +610,76 @@ export fn load_recent_workspaces(out: StringVec) -> i64 {
     return out.len()
 }
 
+export fn board_tasks_mtime(ws_dir: string) -> i64 {
+    let p = `${ws_dir}/.forge/board_tasks.json`
+    if !fs_exists(p) { return 0 }
+    return fs_mtime(p)
+}
+
+export fn load_board_tasks_full(
+    ws_dir: string,
+    ids: StringVec, keys: StringVec, titles: StringVec, descs: StringVec,
+    statuses: StringVec, priorities: StringVec, assignees: StringVec
+) -> i64 {
+    ids.clear(); keys.clear(); titles.clear(); descs.clear()
+    statuses.clear(); priorities.clear(); assignees.clear()
+    arena_begin()
+    let p = `${ws_dir}/.forge/board_tasks.json`
+    if fs_exists(p) {
+        let raw = fs_read(p)
+        if json_is_array(raw) {
+            let n = json_array_len(raw)
+            let mut i: i64 = 0
+            while i < n {
+                let item = json_array_get(raw, i)
+                let title = str_trim(json_get(item, "title"))
+                if valid_str(title) {
+                    let mut id = str_trim(json_get(item, "id"))
+                    if !valid_str(id) { id = `task-${i}` }
+                    let mut key = str_trim(json_get(item, "key"))
+                    if !valid_str(key) { key = `ADE-${i + 1}` }
+                    let mut desc = str_trim(json_get(item, "description"))
+                    if !valid_str(desc) { desc = "" }
+                    let mut st = str_trim(json_get(item, "status"))
+                    if !valid_str(st) { st = "todo" }
+                    let mut pri = str_trim(json_get(item, "priority"))
+                    if !valid_str(pri) { pri = "medium" }
+                    let mut asg = str_trim(json_get(item, "assignee"))
+                    if !valid_str(asg) { asg = "Unassigned" }
+                    ids.push(id); keys.push(key); titles.push(title); descs.push(desc)
+                    statuses.push(st); priorities.push(pri); assignees.push(asg)
+                }
+                i = i + 1
+            }
+        }
+    }
+    arena_end()
+    return ids.len()
+}
+
+export fn save_board_tasks_full(
+    ws_dir: string,
+    ids: StringVec, keys: StringVec, titles: StringVec, descs: StringVec,
+    statuses: StringVec, priorities: StringVec, assignees: StringVec
+) -> bool {
+    arena_begin()
+    let dir = `${ws_dir}/.forge`
+    fs_mkdir_all(dir)
+    let p = `${dir}/board_tasks.json`
+    let mut doc = "[\n"
+    let n = ids.len()
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { doc = doc + ",\n" }
+        doc = doc + `  {"id":${json_quote(ids.get(i))},"key":${json_quote(keys.get(i))},"title":${json_quote(titles.get(i))},"description":${json_quote(descs.get(i))},"status":${json_quote(statuses.get(i))},"priority":${json_quote(priorities.get(i))},"assignee":${json_quote(assignees.get(i))}}`
+        i = i + 1
+    }
+    doc = doc + "\n]\n"
+    let ok = fs_write(p, doc) >= 0
+    arena_end()
+    return ok
+}
+
 export fn load_board_tasks(
     ws_dir: string,
     ids: StringVec, keys: StringVec, titles: StringVec,

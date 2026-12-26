@@ -1,0 +1,280 @@
+/// Full Kanban Board Mode (`.forge/board_tasks.json`) in Pure Arca:
+/// - `Kanban | List` switcher + Priority filter (`All | High | Med | Low`)
+/// - 4-column board (`TODO`, `IN PROGRESS`, `REVIEW`, `DONE`) with quick-advance (`→`)
+/// - Task Detail Drawer/Modal (editable Title, Description, Status, Priority, Assignee, `Dispatch to Agent`, Delete)
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_icon, draw_text, draw_text_wrapped
+} from "native"
+import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate } from "ui"
+import {
+    bg_rail, bg_sidebar, bg_card, bg_pill, bg_hover, bg_active, bg_modal, bg_backdrop,
+    border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
+    accent_green, accent_green_dim, accent_red, accent_amber,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import { icon_kanban } from "icons"
+import { StringVec } from "std/collections"
+import { len as str_len, eq as str_eq } from "std/string"
+
+export fn kb_col_index(st: string) -> i64 {
+    if str_eq(st, "in_progress") || str_eq(st, "doing") { return 1 }
+    if str_eq(st, "review") || str_eq(st, "testing") { return 2 }
+    if str_eq(st, "done") || str_eq(st, "completed") { return 3 }
+    return 0
+}
+
+fn col_name(idx: i64) -> string {
+    if idx == 0 { return "TODO" }
+    if idx == 1 { return "IN PROGRESS" }
+    if idx == 2 { return "REVIEW" }
+    return "DONE"
+}
+
+fn col_dot(idx: i64) -> i64 {
+    if idx == 0 { return text_muted() }
+    if idx == 1 { return accent_indigo() }
+    if idx == 2 { return accent_amber() }
+    return accent_green()
+}
+
+fn pri_color(pri: string) -> i64 {
+    if str_eq(pri, "high") || str_eq(pri, "urgent") { return accent_red() }
+    if str_eq(pri, "low") { return accent_cyan() }
+    return accent_orange()
+}
+
+export fn kb_matches_filter(pri: string, pri_filter: i64) -> bool {
+    if pri_filter == 0 { return true }
+    if pri_filter == 1 { return str_eq(pri, "high") || str_eq(pri, "urgent") }
+    if pri_filter == 2 { return str_eq(pri, "medium") }
+    return str_eq(pri, "low")
+}
+
+export fn draw_kanban_full(
+    win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64, ws_name: string, new_task_text: string,
+    view_mode: i64, pri_filter: i64,
+    keys: StringVec, titles: StringVec, descs: StringVec,
+    statuses: StringVec, priorities: StringVec, assignees: StringVec
+) needs { Ffi } {
+    let hdr_h: f64 = 52.0
+    push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
+    push_quad(win, main_x, view_y + hdr_h - 1.0, main_w, 1.0, 0.0, border_subtle())
+
+    draw_icon(win, icon_kanban(), main_x + 16.0, view_y + 18.0, 17.0, accent_indigo())
+    draw_text(win, `Board · ${text_truncate(ws_name, 18)}`, main_x + 39.0, view_y + 17.0, 14.0, face_semibold(), text_primary())
+
+    // Kanban | List segmented switcher
+    let seg_x = main_x + 204.0
+    push_quad_ex(win, seg_x, view_y + 12.0, 118.0, 28.0, 7.0, 1.0, bg_rail(), border_subtle())
+    push_quad(win, seg_x + 3.0, view_y + 15.0, 56.0, 22.0, 5.0, if view_mode == 0 { bg_active() } else { 0 })
+    draw_text(win, "Kanban", seg_x + 10.0, view_y + 19.0, 11.0, face_medium(), if view_mode == 0 { text_white() } else { text_muted() })
+    push_quad(win, seg_x + 61.0, view_y + 15.0, 54.0, 22.0, 5.0, if view_mode == 1 { bg_active() } else { 0 })
+    draw_text(win, "List", seg_x + 77.0, view_y + 19.0, 11.0, face_medium(), if view_mode == 1 { text_white() } else { text_muted() })
+
+    // Priority filter pills: All | High | Med | Low
+    let mut fi: i64 = 0
+    let mut fx = seg_x + 130.0
+    while fi < 4 {
+        let act = (fi == pri_filter)
+        let flbl = if fi == 0 { "All" } else if fi == 1 { "High" } else if fi == 2 { "Med" } else { "Low" }
+        let fw: f64 = 46.0
+        push_quad_ex(win, fx, view_y + 13.0, fw, 26.0, 6.0, 1.0, if act { bg_active() } else { bg_pill() }, if act { border_focus() } else { border_subtle() })
+        draw_text(win, flbl, fx + 10.0, view_y + 19.0, 10.5, face_medium(), if act { text_white() } else { text_muted() })
+        fx = fx + fw + 6.0
+        fi = fi + 1
+    }
+
+    // Quick Add Task inline input on right
+    let add_w: f64 = 220.0
+    let add_x = main_x + main_w - add_w - 92.0
+    push_quad_ex(win, add_x, view_y + 11.0, add_w, 30.0, 8.0, 1.0, bg_card(), if str_len(new_task_text) > 0 { border_focus() } else { border_card() })
+    if str_len(new_task_text) == 0 {
+        draw_text(win, "New task title + Enter...", add_x + 10.0, view_y + 19.0, 11.5, face_regular(), text_dim())
+    } else {
+        draw_text(win, text_truncate(`${new_task_text}|`, 26), add_x + 10.0, view_y + 19.0, 11.5, face_regular(), text_primary())
+    }
+    let btn_x = main_x + main_w - 84.0
+    let bhov = hit_rect(mx, my, btn_x, view_y + 11.0, 70.0, 30.0)
+    push_quad_ex(win, btn_x, view_y + 11.0, 70.0, 30.0, 8.0, 1.0, if bhov { accent_indigo() } else { bg_active() }, border_focus())
+    draw_text(win, "+ Add", btn_x + 16.0, view_y + 19.0, 12.0, face_semibold(), text_white())
+
+    let body_y = view_y + hdr_h + 14.0
+    let body_h = max_f64(160.0, view_h - hdr_h - 26.0)
+    let n = titles.len()
+
+    if view_mode == 1 {
+        // List View
+        let pad: f64 = 20.0
+        push_clip(win, main_x, body_y, main_w, body_h)
+        push_quad(win, main_x + pad, body_y, main_w - pad * 2.0, 28.0, 6.0, bg_sidebar())
+        draw_text(win, "KEY", main_x + pad + 14.0, body_y + 7.0, 10.5, face_semibold(), text_dim())
+        draw_text(win, "TITLE", main_x + pad + 92.0, body_y + 7.0, 10.5, face_semibold(), text_dim())
+        draw_text(win, "STATUS", main_x + main_w - pad - 240.0, body_y + 7.0, 10.5, face_semibold(), text_dim())
+        draw_text(win, "PRIORITY", main_x + main_w - pad - 140.0, body_y + 7.0, 10.5, face_semibold(), text_dim())
+        draw_text(win, "ASSIGNEE", main_x + main_w - pad - 68.0, body_y + 7.0, 10.5, face_semibold(), text_dim())
+
+        let mut ry = body_y + 34.0
+        let mut i: i64 = 0
+        while i < n && ry + 42.0 < body_y + body_h {
+            let pri = priorities.get(i)
+            if kb_matches_filter(pri, pri_filter) {
+                let hov = hit_rect(mx, my, main_x + pad, ry, main_w - pad * 2.0, 40.0)
+                push_quad_ex(win, main_x + pad, ry, main_w - pad * 2.0, 40.0, 8.0, 1.0, if hov { bg_hover() } else { bg_card() }, border_subtle())
+                draw_text(win, keys.get(i), main_x + pad + 14.0, ry + 12.0, 11.0, face_mono(), accent_cyan())
+                draw_text(win, text_truncate(titles.get(i), 54), main_x + pad + 92.0, ry + 12.0, 12.5, face_medium(), text_primary())
+                draw_text(win, statuses.get(i), main_x + main_w - pad - 240.0, ry + 12.0, 11.0, face_semibold(), col_dot(kb_col_index(statuses.get(i))))
+                draw_text(win, pri, main_x + main_w - pad - 140.0, ry + 12.0, 11.0, face_semibold(), pri_color(pri))
+                draw_text(win, text_truncate(assignees.get(i), 10), main_x + main_w - pad - 68.0, ry + 12.0, 11.0, face_regular(), text_muted())
+                ry = ry + 46.0
+            }
+            i = i + 1
+        }
+        pop_clip(win)
+        return
+    }
+
+    // 4-Column Kanban Grid
+    let pad: f64 = 16.0
+    let gap: f64 = 12.0
+    let col_w = max_f64(180.0, (main_w - pad * 2.0 - gap * 3.0) * 0.25)
+
+    let mut c: i64 = 0
+    let mut cx = main_x + pad
+    while c < 4 {
+        push_quad_ex(win, cx, body_y, col_w, body_h, 12.0, 1.0, bg_sidebar(), border_subtle())
+        push_quad(win, cx + 14.0, body_y + 16.0, 8.0, 8.0, 4.0, col_dot(c))
+        draw_text(win, col_name(c), cx + 28.0, body_y + 13.0, 11.5, face_semibold(), text_secondary())
+
+        let mut cnt: i64 = 0
+        let mut k: i64 = 0
+        while k < n {
+            if kb_col_index(statuses.get(k)) == c && kb_matches_filter(priorities.get(k), pri_filter) { cnt = cnt + 1 }
+            k = k + 1
+        }
+        push_quad(win, cx + col_w - 38.0, body_y + 10.0, 26.0, 19.0, 6.0, bg_pill())
+        draw_text(win, `${cnt}`, cx + col_w - 29.0, body_y + 13.0, 11.0, face_medium(), text_muted())
+        push_quad(win, cx + 12.0, body_y + 38.0, col_w - 24.0, 1.0, 0.0, border_subtle())
+
+        push_clip(win, cx + 4.0, body_y + 42.0, col_w - 8.0, body_h - 48.0)
+        let mut cy = body_y + 48.0
+        let mut i: i64 = 0
+        while i < n {
+            let pri = priorities.get(i)
+            if kb_col_index(statuses.get(i)) == c && kb_matches_filter(pri, pri_filter) {
+                let card_h: f64 = 92.0
+                let hov = hit_rect(mx, my, cx + 10.0, cy, col_w - 20.0, card_h)
+                push_quad_ex(win, cx + 10.0, cy, col_w - 20.0, card_h, 9.0, 1.0, if hov { bg_hover() } else { bg_card() }, if hov { border_focus() } else { border_card() })
+
+                draw_text(win, keys.get(i), cx + 20.0, cy + 10.0, 10.5, face_mono(), accent_cyan())
+                draw_text(win, pri, cx + col_w - 64.0, cy + 10.0, 10.5, face_semibold(), pri_color(pri))
+                draw_text(win, text_truncate(titles.get(i), 28), cx + 20.0, cy + 29.0, 12.5, face_medium(), text_primary())
+                let desc = descs.get(i)
+                if str_len(desc) > 0 {
+                    draw_text(win, text_truncate(desc, 32), cx + 20.0, cy + 49.0, 10.5, face_regular(), text_dim())
+                }
+                draw_text(win, text_truncate(assignees.get(i), 18), cx + 20.0, cy + 68.0, 10.5, face_regular(), text_muted())
+
+                // Quick advance `→` button on bottom-right of card
+                let adv_x = cx + col_w - 38.0
+                let ahov = hit_rect(mx, my, adv_x, cy + 64.0, 22.0, 20.0)
+                push_quad_ex(win, adv_x, cy + 64.0, 22.0, 20.0, 5.0, 1.0, if ahov { accent_indigo() } else { bg_pill() }, border_subtle())
+                draw_text(win, "→", adv_x + 5.0, cy + 66.5, 11.0, face_semibold(), text_white())
+
+                cy = cy + card_h + 10.0
+            }
+            i = i + 1
+        }
+        pop_clip(win)
+        cx = cx + col_w + gap
+        c = c + 1
+    }
+}
+
+// ─── Task Detail Drawer / Modal (Edit + Dispatch to Agent + Delete) ──────────
+
+export fn draw_kanban_detail_modal(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
+    key_str: string, title_str: string, desc_str: string,
+    status_str: string, pri_str: string, assignee_str: string, focus_field: i64
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let mw: f64 = min_f64(540.0, win_w - 64.0)
+    let mh: f64 = 452.0
+    let mx0 = center_x(0.0, win_w, mw)
+    let my0 = center_y(0.0, win_h, mh)
+
+    push_quad_ex(win, mx0, my0, mw, mh, 14.0, 1.0, bg_modal(), border_strong())
+    draw_text(win, `${key_str} · Task Details`, mx0 + 20.0, my0 + 18.0, 15.0, face_semibold(), text_white())
+
+    let close_x = mx0 + mw - 78.0
+    push_quad_ex(win, close_x, my0 + 14.0, 60.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, close_x, my0 + 14.0, 60.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "Close", close_x + 13.0, my0 + 20.0, 11.5, face_medium(), text_secondary())
+
+    // Title
+    draw_text(win, "Title", mx0 + 20.0, my0 + 54.0, 11.0, face_medium(), text_muted())
+    push_quad_ex(win, mx0 + 20.0, my0 + 72.0, mw - 40.0, 32.0, 7.0, 1.0, bg_card(), if focus_field == 1 { border_focus() } else { border_card() })
+    let td = if focus_field == 1 { `${title_str}|` } else { title_str }
+    draw_text(win, text_truncate(td, 60), mx0 + 30.0, my0 + 81.0, 12.5, face_regular(), text_primary())
+
+    // Description
+    draw_text(win, "Description", mx0 + 20.0, my0 + 114.0, 11.0, face_medium(), text_muted())
+    push_quad_ex(win, mx0 + 20.0, my0 + 132.0, mw - 40.0, 94.0, 7.0, 1.0, bg_card(), if focus_field == 2 { border_focus() } else { border_card() })
+    let dd = if focus_field == 2 { `${desc_str}|` } else if str_len(desc_str) == 0 { "Click to add task notes or acceptance criteria..." } else { desc_str }
+    push_clip(win, mx0 + 22.0, my0 + 134.0, mw - 44.0, 90.0)
+    let _dh = draw_text_wrapped(win, dd, mx0 + 30.0, my0 + 140.0, mw - 60.0, 12.0, face_regular(), 18.0, if str_len(desc_str) == 0 && focus_field != 2 { text_dim() } else { text_secondary() })
+    pop_clip(win)
+
+    // Status pills
+    draw_text(win, "Status", mx0 + 20.0, my0 + 238.0, 11.0, face_medium(), text_muted())
+    let mut si: i64 = 0
+    let mut sx = mx0 + 20.0
+    while si < 4 {
+        let sval = if si == 0 { "todo" } else if si == 1 { "in_progress" } else if si == 2 { "review" } else { "done" }
+        let act = str_eq(status_str, sval)
+        push_quad_ex(win, sx, my0 + 256.0, 114.0, 28.0, 7.0, 1.0, if act { bg_active() } else { bg_pill() }, if act { border_focus() } else { border_subtle() })
+        draw_text(win, col_name(si), sx + 14.0, my0 + 263.0, 11.0, face_semibold(), if act { text_white() } else { text_muted() })
+        sx = sx + 122.0
+        si = si + 1
+    }
+
+    // Priority pills + Assignee
+    draw_text(win, "Priority", mx0 + 20.0, my0 + 298.0, 11.0, face_medium(), text_muted())
+    let mut pi: i64 = 0
+    let mut px = mx0 + 20.0
+    while pi < 3 {
+        let pval = if pi == 0 { "high" } else if pi == 1 { "medium" } else { "low" }
+        let act = str_eq(pri_str, pval)
+        push_quad_ex(win, px, my0 + 316.0, 80.0, 28.0, 7.0, 1.0, if act { bg_active() } else { bg_pill() }, if act { border_focus() } else { border_subtle() })
+        draw_text(win, pval, px + 16.0, my0 + 323.0, 11.5, face_semibold(), pri_color(pval))
+        px = px + 88.0
+        pi = pi + 1
+    }
+
+    draw_text(win, "Assignee", mx0 + 296.0, my0 + 298.0, 11.0, face_medium(), text_muted())
+    push_quad_ex(win, mx0 + 296.0, my0 + 316.0, mw - 316.0, 28.0, 7.0, 1.0, bg_card(), if focus_field == 3 { border_focus() } else { border_card() })
+    let ad = if focus_field == 3 { `${assignee_str}|` } else { assignee_str }
+    draw_text(win, text_truncate(ad, 22), mx0 + 304.0, my0 + 323.0, 12.0, face_regular(), text_primary())
+
+    // Footer Buttons: Delete | Dispatch to Agent | Save
+    let fy = my0 + mh - 50.0
+    push_quad(win, mx0 + 20.0, fy - 12.0, mw - 40.0, 1.0, 0.0, border_subtle())
+
+    let del_hov = hit_rect(mx, my, mx0 + 20.0, fy, 76.0, 32.0)
+    push_quad_ex(win, mx0 + 20.0, fy, 76.0, 32.0, 7.0, 1.0, if del_hov { accent_red() } else { accent_orange_dim() }, accent_red())
+    draw_text(win, "Delete", mx0 + 37.0, fy + 9.0, 12.0, face_semibold(), text_white())
+
+    let disp_x = mx0 + mw - 248.0
+    let dhov = hit_rect(mx, my, disp_x, fy, 144.0, 32.0)
+    push_quad_ex(win, disp_x, fy, 144.0, 32.0, 7.0, 1.0, if dhov { accent_indigo() } else { accent_indigo_dim() }, border_focus())
+    draw_text(win, "Dispatch to Agent", disp_x + 14.0, fy + 9.0, 12.0, face_semibold(), text_white())
+
+    let sav_x = mx0 + mw - 94.0
+    let shov = hit_rect(mx, my, sav_x, fy, 74.0, 32.0)
+    push_quad_ex(win, sav_x, fy, 74.0, 32.0, 7.0, 1.0, if shov { accent_green() } else { accent_green_dim() }, accent_green())
+    draw_text(win, "Save", sav_x + 21.0, fy + 9.0, 12.0, face_semibold(), if shov { text_dark() } else { text_white() })
+}
