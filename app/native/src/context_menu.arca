@@ -1,0 +1,69 @@
+/// Floating Right-Click Context Menu for Left Rail & Sidebar in Pure Arca.
+
+import { push_quad, push_quad_ex, draw_text } from "native"
+import { hit_rect, popover_clamp_x, clamp_f64, text_truncate } from "ui"
+import {
+    bg_popover, bg_hover, border_subtle, border_strong,
+    accent_red, text_primary, text_dim,
+    face_medium, face_semibold
+} from "theme"
+import { StringVec } from "std/collections"
+import { len as str_len, starts_with as str_starts_with } from "std/string"
+
+export fn ctx_menu_rect_x(anchor_x: f64, win_w: f64) -> f64 {
+    return popover_clamp_x(anchor_x + 4.0, 212.0, win_w, 8.0)
+}
+
+export fn ctx_menu_rect_y(anchor_y: f64, item_cnt: i64, win_h: f64) -> f64 {
+    let mh = 34.0 + (1.0 * item_cnt) * 30.0 + 8.0
+    return clamp_f64(anchor_y, 44.0, win_h - mh - 32.0)
+}
+
+export fn draw_context_menu(
+    win: i64, win_w: f64, win_h: f64, anchor_x: f64, anchor_y: f64,
+    mx: f64, my: f64, title: string, items: StringVec
+) needs { Ffi } {
+    let n = items.len()
+    if n == 0 { return }
+    let mw: f64 = 212.0
+    let mh = 34.0 + (1.0 * n) * 30.0 + 8.0
+    let px = ctx_menu_rect_x(anchor_x, win_w)
+    let py = ctx_menu_rect_y(anchor_y, n, win_h)
+
+    push_quad(win, px - 2.0, py + 2.0, mw + 4.0, mh + 4.0, 12.0, 0x05050B99)
+    push_quad_ex(win, px, py, mw, mh, 10.0, 1.0, bg_popover(), border_strong())
+    draw_text(win, text_truncate(title, 26), px + 12.0, py + 9.0, 10.5, face_semibold(), text_dim())
+    push_quad(win, px + 8.0, py + 28.0, mw - 16.0, 1.0, 0.0, border_subtle())
+
+    let mut i: i64 = 0
+    let mut y = py + 34.0
+    while i < n {
+        let lbl = items.get(i)
+        let hov = hit_rect(mx, my, px + 6.0, y, mw - 12.0, 28.0)
+        if hov { push_quad(win, px + 6.0, y, mw - 12.0, 28.0, 6.0, bg_hover()) }
+        let is_del = str_starts_with(lbl, "Delete") || str_starts_with(lbl, "Hide")
+        let col = if is_del { accent_red() } else { text_primary() }
+        draw_text(win, lbl, px + 14.0, y + 7.0, 12.0, face_medium(), col)
+        y = y + 30.0
+        i = i + 1
+    }
+}
+
+export fn hit_test_context_menu(
+    win_w: f64, win_h: f64, anchor_x: f64, anchor_y: f64,
+    mx: f64, my: f64, items: StringVec
+) -> i64 {
+    let n = items.len()
+    if n == 0 { return -1 }
+    let mw: f64 = 212.0
+    let px = ctx_menu_rect_x(anchor_x, win_w)
+    let py = ctx_menu_rect_y(anchor_y, n, win_h)
+    let mut i: i64 = 0
+    let mut y = py + 34.0
+    while i < n {
+        if hit_rect(mx, my, px + 6.0, y, mw - 12.0, 28.0) { return i }
+        y = y + 30.0
+        i = i + 1
+    }
+    return -1
+}

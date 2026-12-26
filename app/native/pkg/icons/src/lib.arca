@@ -1,21 +1,54 @@
-/// ForgeADE Tabler SVG Icon Catalog in Pure Arca (`caps = []`).
+/// Full ForgeADE Tabler SVG Icon Catalog (48 vector icons) in Pure Arca (`caps = []`).
 
-export fn icon_bolt() -> i64       { return 0 }
-export fn icon_users() -> i64      { return 1 }
-export fn icon_code() -> i64       { return 2 }
-export fn icon_history() -> i64    { return 3 }
-export fn icon_plus() -> i64       { return 4 }
-export fn icon_settings() -> i64   { return 5 }
-export fn icon_arrow_up() -> i64   { return 6 }
-export fn icon_folder() -> i64     { return 7 }
-export fn icon_git_branch() -> i64 { return 8 }
-export fn icon_search() -> i64     { return 9 }
-export fn icon_floppy() -> i64     { return 10 }
-export fn icon_terminal() -> i64   { return 11 }
-export fn icon_kanban() -> i64     { return 12 }
-export fn icon_palette() -> i64    { return 13 }
-export fn icon_sparkles() -> i64   { return 14 }
-export fn icon_count() -> i64      { return 15 }
+export fn icon_bolt() -> i64          { return 0 }
+export fn icon_users() -> i64         { return 1 }
+export fn icon_code() -> i64          { return 2 }
+export fn icon_history() -> i64       { return 3 }
+export fn icon_plus() -> i64          { return 4 }
+export fn icon_settings() -> i64      { return 5 }
+export fn icon_arrow_up() -> i64      { return 6 }
+export fn icon_folder() -> i64        { return 7 }
+export fn icon_git_branch() -> i64    { return 8 }
+export fn icon_search() -> i64        { return 9 }
+export fn icon_floppy() -> i64        { return 10 }
+export fn icon_terminal() -> i64      { return 11 }
+export fn icon_kanban() -> i64        { return 12 }
+export fn icon_palette() -> i64       { return 13 }
+export fn icon_sparkles() -> i64      { return 14 }
+export fn icon_panel_left() -> i64    { return 15 }
+export fn icon_panel_right() -> i64   { return 16 }
+export fn icon_dots() -> i64          { return 17 }
+export fn icon_file_text() -> i64     { return 18 }
+export fn icon_file_code() -> i64     { return 19 }
+export fn icon_file() -> i64          { return 20 }
+export fn icon_file_diff() -> i64     { return 21 }
+export fn icon_layout_grid() -> i64   { return 22 }
+export fn icon_copy() -> i64          { return 23 }
+export fn icon_bookmark() -> i64      { return 24 }
+export fn icon_git_fork() -> i64      { return 25 }
+export fn icon_pin() -> i64           { return 26 }
+export fn icon_maximize() -> i64      { return 27 }
+export fn icon_trash() -> i64         { return 28 }
+export fn icon_refresh() -> i64       { return 29 }
+export fn icon_thumb_up() -> i64      { return 30 }
+export fn icon_thumb_down() -> i64    { return 31 }
+export fn icon_x() -> i64             { return 32 }
+export fn icon_check() -> i64         { return 33 }
+export fn icon_chevron_right() -> i64 { return 34 }
+export fn icon_chevron_down() -> i64  { return 35 }
+export fn icon_pencil() -> i64        { return 36 }
+export fn icon_external_link() -> i64 { return 37 }
+export fn icon_columns() -> i64       { return 38 }
+export fn icon_eye() -> i64           { return 39 }
+export fn icon_filter() -> i64        { return 40 }
+export fn icon_clock() -> i64         { return 41 }
+export fn icon_robot() -> i64         { return 42 }
+export fn icon_brain() -> i64         { return 43 }
+export fn icon_plug() -> i64          { return 44 }
+export fn icon_keyboard() -> i64      { return 45 }
+export fn icon_brush() -> i64         { return 46 }
+export fn icon_eraser() -> i64        { return 47 }
+export fn icon_count() -> i64         { return 48 }
 
 export fn icon_name(id: i64) -> string {
     if id == 0 { return "bolt" }
@@ -33,6 +66,39 @@ export fn icon_name(id: i64) -> string {
     if id == 12 { return "layout-kanban" }
     if id == 13 { return "palette" }
     if id == 14 { return "sparkles" }
+    if id == 15 { return "panel-left" }
+    if id == 16 { return "panel-right" }
+    if id == 17 { return "dots" }
+    if id == 18 { return "file-text" }
+    if id == 19 { return "file-code" }
+    if id == 20 { return "file" }
+    if id == 21 { return "file-diff" }
+    if id == 22 { return "layout-grid" }
+    if id == 23 { return "copy" }
+    if id == 24 { return "bookmark" }
+    if id == 25 { return "git-fork" }
+    if id == 26 { return "pin" }
+    if id == 27 { return "maximize" }
+    if id == 28 { return "trash" }
+    if id == 29 { return "refresh" }
+    if id == 30 { return "thumb-up" }
+    if id == 31 { return "thumb-down" }
+    if id == 32 { return "x" }
+    if id == 33 { return "check" }
+    if id == 34 { return "chevron-right" }
+    if id == 35 { return "chevron-down" }
+    if id == 36 { return "pencil" }
+    if id == 37 { return "external-link" }
+    if id == 38 { return "columns" }
+    if id == 39 { return "eye" }
+    if id == 40 { return "filter" }
+    if id == 41 { return "clock" }
+    if id == 42 { return "robot" }
+    if id == 43 { return "brain" }
+    if id == 44 { return "plug" }
+    if id == 45 { return "keyboard" }
+    if id == 46 { return "brush" }
+    if id == 47 { return "eraser" }
     return "bolt"
 }
 

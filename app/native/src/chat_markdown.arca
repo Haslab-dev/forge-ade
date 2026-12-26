@@ -14,7 +14,27 @@ import {
     face_regular, face_medium, face_semibold, face_mono
 } from "theme"
 import { draw_highlighted_line } from "./syntax.arca"
-import { len as str_len, split as str_split, split_count as str_split_count } from "std/string"
+import { len as str_len, sub as str_sub, find_from as str_find_from, replace as str_replace, split as str_split, split_count as str_split_count } from "std/string"
+
+/// Strip raw markdown `[label](url)` links down to crisp `label` and remove backtick wrappers.
+fn clean_md_inline(s: string) -> string {
+    let mut cur = str_replace(s, "`", "")
+    let mut guard: i64 = 0
+    while guard < 16 {
+        let lb = str_find_from(cur, "[", 0)
+        if lb < 0 { break }
+        let mid = str_find_from(cur, "](", lb + 1)
+        if mid < 0 { break }
+        let rb = str_find_from(cur, ")", mid + 2)
+        if rb < 0 { break }
+        let before = str_sub(cur, 0, lb)
+        let label = str_sub(cur, lb + 1, mid)
+        let after = str_sub(cur, rb + 1, str_len(cur))
+        cur = before + label + after
+        guard = guard + 1
+    }
+    return cur
+}
 
 fn measure_code_block_h(code: string) -> f64 {
     let n = str_split_count(code, "\n")
@@ -31,7 +51,8 @@ export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64
     let mut i: i64 = 0
     while i < n {
         let k = md.kind(i)
-        let txt = md.text(i)
+        let raw_txt = md.text(i)
+        let txt = if k == 4 { raw_txt } else { clean_md_inline(raw_txt) }
         if i > 0 { h = h + 6.0 }
         if k == 1 {
             h = h + max_f64(26.0, measure_text_wrapped(win, txt, text_w, 17.0, face_semibold(), 24.0)) + 2.0
@@ -69,7 +90,8 @@ export fn draw_markdown_content(
     let mut i: i64 = 0
     while i < n {
         let k = md.kind(i)
-        let txt = md.text(i)
+        let raw_txt = md.text(i)
+        let txt = if k == 4 { raw_txt } else { clean_md_inline(raw_txt) }
         if i > 0 { cy = cy + 6.0 }
 
         if k == 1 {
@@ -147,7 +169,8 @@ export fn hit_test_markdown_copy(
     let mut result = ""
     while i < n {
         let k = md.kind(i)
-        let txt = md.text(i)
+        let raw_txt = md.text(i)
+        let txt = if k == 4 { raw_txt } else { clean_md_inline(raw_txt) }
         if i > 0 { cy = cy + 6.0 }
         if k == 4 {
             let cbh = measure_code_block_h(txt)

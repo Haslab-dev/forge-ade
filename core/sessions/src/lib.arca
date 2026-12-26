@@ -3,7 +3,7 @@
 /// so raw multi-MB session JSONs are freed immediately after extracting clean Strings into `StringVec`.
 
 import { get as env_get } from "std/env"
-import { exists as fs_exists, is_dir as fs_is_dir, read as fs_read, write as fs_write, list_dir as fs_list_dir, modified_ms as fs_mtime, mkdir_all as fs_mkdir_all } from "std/fs"
+import { exists as fs_exists, is_dir as fs_is_dir, read as fs_read, write as fs_write, remove as fs_remove, list_dir as fs_list_dir, modified_ms as fs_mtime, mkdir_all as fs_mkdir_all } from "std/fs"
 import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
 import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, ends_with as str_ends_with, left as str_left, split as str_split, split_count as str_split_count, parse_i64, contains as str_contains } from "std/string"
 import { unix_ms } from "std/time"
@@ -800,4 +800,57 @@ export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) 
     }
     arena_end()
     return names.len()
+}
+
+/// Load custom project icon image paths from `~/.forge-ade/ui-prefs.json` matching `proj_names`.
+export fn load_project_icon_paths(proj_names: StringVec, icon_paths_out: StringVec) {
+    icon_paths_out.clear()
+    arena_begin()
+    let p = `${forge_home_dir()}/ui-prefs.json`
+    let raw = if fs_exists(p) { fs_read(p) } else { "" }
+    let picons = if str_len(raw) > 0 { json_get(raw, "project_icons") } else { "" }
+    let mut i: i64 = 0
+    while i < proj_names.len() {
+        let nm = proj_names.get(i)
+        let mut img = ""
+        if valid_str(picons) {
+            let entry = json_get(picons, nm)
+            if valid_str(entry) {
+                let ip = str_trim(json_get(entry, "image_path"))
+                if valid_str(ip) && fs_exists(ip) { img = ip }
+            }
+        }
+        icon_paths_out.push(img)
+        i = i + 1
+    }
+    arena_end()
+}
+
+/// Load scratchpad notes from `~/.forge-ade/arca_notes.md` (falls back to `~/.forge-ade/notes.json`).
+export fn load_workspace_notes() -> string {
+    let p = `${forge_home_dir()}/arca_notes.md`
+    if fs_exists(p) { return fs_read(p) }
+    return "# Workspace Notes\n\n- Click here to jot down architecture notes, prompts, or reminders.\n- Automatically saved to ~/.forge-ade/arca_notes.md.\n"
+}
+
+export fn save_workspace_notes(text: string) -> bool {
+    let p = `${forge_home_dir()}/arca_notes.md`
+    return fs_write(p, text) >= 0
+}
+
+/// Fork an existing session JSON file into a new timestamped copy.
+export fn fork_session_file(src_path: string) -> string {
+    if !fs_exists(src_path) { return "" }
+    arena_begin()
+    let raw = fs_read(src_path)
+    let dst = `${sessions_dir()}/arca_fork_${unix_ms()}.json`
+    let ok = fs_write(dst, raw) >= 0
+    let out = if ok { `${dst}` } else { "" }
+    arena_end()
+    return out
+}
+
+export fn delete_session_file(path: string) -> bool {
+    if !fs_exists(path) { return false }
+    return fs_remove(path) == 0
 }

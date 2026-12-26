@@ -7,7 +7,7 @@
 
 import {
     push_quad, push_quad_ex, push_clip, pop_clip,
-    draw_icon, draw_text, draw_text_wrapped, measure_text_wrapped, measure_text_width
+    draw_icon, draw_tex, draw_text, draw_text_wrapped, measure_text_wrapped, measure_text_width
 } from "native"
 import { hit_rect, center_x, min_f64, max_f64, text_truncate, popover_above_y, popover_clamp_x } from "ui"
 import {
@@ -22,14 +22,16 @@ import {
 } from "theme"
 import {
     icon_bolt, icon_users, icon_code, icon_history, icon_plus, icon_settings,
-    icon_arrow_up, icon_folder, icon_git_branch, icon_floppy, icon_kanban, icon_palette, icon_sparkles
+    icon_arrow_up, icon_folder, icon_git_branch, icon_floppy, icon_kanban, icon_palette, icon_sparkles,
+    icon_panel_left, icon_panel_right, icon_dots, icon_file_text, icon_layout_grid, icon_terminal,
+    icon_copy, icon_bookmark, icon_git_fork, icon_thumb_up, icon_thumb_down, icon_refresh, icon_x
 } from "icons"
 import { permission_label, effort_label } from "rakitkode"
 import { harness_count, harness_name, harness_glyph, harness_short, harness_model_count, harness_model_label } from "acp"
 import { draw_highlighted_line } from "./syntax.arca"
 import { measure_markdown_height, draw_markdown_content, hit_test_markdown_copy } from "./chat_markdown.arca"
 import { StringVec, Vec } from "std/collections"
-import { len as str_len, eq as str_eq, left as str_left, upper as str_upper, lower as str_lower, contains as str_contains, slice as str_slice, split as str_split, split_count as str_split_count, starts_with as str_starts_with, trim as str_trim, parse_i64 } from "std/string"
+import { len as str_len, eq as str_eq, left as str_left, sub as str_sub, upper as str_upper, lower as str_lower, contains as str_contains, slice as str_slice, split as str_split, split_count as str_split_count, starts_with as str_starts_with, trim as str_trim, parse_i64 } from "std/string"
 
 export fn proj_initials(name: string) -> string {
     let clean = if str_starts_with(name, ".") && str_len(name) > 1 { str_slice(name, 1) } else { name }
@@ -70,12 +72,13 @@ export fn bot_avatar_color(idx: i64) -> i64 {
     return accent_purple()
 }
 
-// ─── 1. Left Adaptive Rail (Exact ForgeADE v2 Layout + Project Shortcuts) ─────
+// ─── 1. Left Adaptive Rail (Real Project Logos + Active Project Highlight + Terminal) ─
 
 export fn draw_left_rail(
     win: i64, win_h: f64, mx: f64, my: f64,
     mode: i64, history_flyout: bool, proj_flyout_idx: i64, quota_open: bool, settings_open: bool,
-    proj_names: StringVec
+    term_open: bool, active_proj_name: string,
+    proj_names: StringVec, proj_texs: Vec
 ) needs { Ffi } {
     let rw = rail_width()
     let th = topbar_height()
@@ -90,45 +93,61 @@ export fn draw_left_rail(
 
     push_quad(win, 14.0, 250.0, 28.0, 1.0, 0.0, border_subtle())
 
-    // Floating History Flyout Trigger (Screenshot 7)
+    // Floating History Flyout Trigger
     draw_rail_btn(win, 260.0, icon_history(), history_flyout, hit_rect(mx, my, 10.0, 260.0, 36.0, 34.0))
 
-    // Project Shortcut Avatars -> click opens Floating Project Flyout (Screenshot 6)
+    // Project Shortcut Avatars (real project_icons textures + ACTIVE SESSION PROJECT HIGHLIGHT!)
     let mut py: f64 = 306.0
     let mut pi: i64 = 0
-    while pi < proj_names.len() && pi < 6 && py + 38.0 < win_h - 138.0 {
-        let active = (pi == proj_flyout_idx)
+    while pi < proj_names.len() && pi < 8 && py + 38.0 < win_h - 172.0 {
+        let pnm = proj_names.get(pi)
+        let is_active_proj = str_len(active_proj_name) > 0 && str_eq(str_lower(pnm), str_lower(active_proj_name))
+        let is_flyout = (pi == proj_flyout_idx)
         let hov = hit_rect(mx, my, 12.0, py, 32.0, 32.0)
-        if active { push_quad(win, 0.0, py + 6.0, 3.0, 20.0, 1.5, accent_cyan()) }
-        let bg = if active { bg_active() } else if hov { bg_hover() } else { bg_card() }
-        let brd = if active { border_focus() } else { border_card() }
-        push_quad_ex(win, 12.0, py, 32.0, 32.0, 8.0, 1.0, bg, brd)
-        let ini = proj_initials(proj_names.get(pi))
-        draw_text(win, ini, 19.0, py + 9.0, 11.0, face_semibold(), if active { text_white() } else { text_secondary() })
+        if is_active_proj {
+            push_quad(win, 0.0, py + 4.0, 3.5, 24.0, 1.75, accent_indigo())
+        } else if is_flyout {
+            push_quad(win, 0.0, py + 6.0, 3.0, 20.0, 1.5, accent_cyan())
+        }
+        let bg = if is_active_proj || is_flyout { bg_active() } else if hov { bg_hover() } else { bg_card() }
+        let brd = if is_active_proj { accent_indigo() } else if is_flyout { accent_cyan() } else { border_card() }
+        let bw: f64 = if is_active_proj { 1.8 } else { 1.0 }
+        push_quad_ex(win, 12.0, py, 32.0, 32.0, 8.0, bw, bg, brd)
+
+        let tid = if pi < proj_texs.len() { proj_texs.get(pi) } else { 0 }
+        if tid > 0 {
+            draw_tex(win, tid, 14.0, py + 2.0, 28.0, 28.0, 0xFFFFFFFF)
+        } else {
+            let ini = proj_initials(pnm)
+            draw_text(win, ini, 19.0, py + 9.0, 11.0, face_semibold(), if is_active_proj || is_flyout { text_white() } else { text_secondary() })
+        }
         py = py + 38.0
         pi = pi + 1
     }
 
-    // Bottom Pinned Controls: +, Quota Ring (84), Settings Gear
-    let new_y = win_h - 128.0
+    // Bottom Pinned Controls: +, Quota Ring (84), Terminal (>_), Settings Gear (matches Screenshot 1!)
+    let new_y = win_h - 166.0
     draw_rail_btn(win, new_y, icon_plus(), false, hit_rect(mx, my, 10.0, new_y, 36.0, 34.0))
 
-    let qy = win_h - 86.0
+    let qy = win_h - 124.0
     let qhov = hit_rect(mx, my, 12.0, qy, 32.0, 32.0)
     push_quad_ex(win, 12.0, qy, 32.0, 32.0, 16.0, 2.0, if qhov || quota_open { bg_active() } else { bg_card() }, if quota_open { accent_green() } else { accent_amber() })
     draw_text(win, "84", 20.5, qy + 9.5, 10.5, face_semibold(), text_white())
+
+    let ty_btn = win_h - 84.0
+    draw_rail_btn(win, ty_btn, icon_terminal(), term_open, hit_rect(mx, my, 10.0, ty_btn, 36.0, 34.0))
 
     let sy = win_h - 46.0
     draw_rail_btn(win, sy, icon_settings(), settings_open, hit_rect(mx, my, 10.0, sy, 36.0, 34.0))
 }
 
-// ─── 2. Seamless Flush-Top Header Bar (with Sidebar Toggle `[◧]` + Multi-Tab Bar) ─
+// ─── 2. Seamless Flush-Top Header Bar (Real Tabler Icons + Multi-Tab Bar + Right Controls) ─
 
 export fn draw_top_bar(
     win: i64, win_w: f64, mx: f64, my: f64,
-    mode: i64, harness: i64, drawer_open: bool,
-    session_title: string, workspace_name: string, streaming: bool,
-    tab_titles: StringVec, active_tab: i64
+    mode: i64, harness: i64, drawer_open: bool, right_drawer_open: bool,
+    changed_cnt: i64, session_title: string, workspace_name: string, streaming: bool,
+    tab_titles: StringVec, tab_kinds: StringVec, active_tab: i64
 ) needs { Ffi } {
     let th = topbar_height()
     push_quad(win, 0.0, 0.0, win_w, th, 0.0, bg_topbar())
@@ -136,79 +155,95 @@ export fn draw_top_bar(
 
     draw_text(win, "ForgeADE", 80.0, 11.0, 13.0, face_semibold(), text_primary())
 
-    // Sidebar Toggle Button right next to ForgeADE
+    // Left Sidebar Toggle Icon Button (real Tabler PanelLeft!)
     let sb_x: f64 = 152.0
     let sb_hov = hit_rect(mx, my, sb_x, 7.0, 26.0, 24.0)
-    push_quad_ex(win, sb_x, 7.0, 26.0, 24.0, 6.0, 1.0, if drawer_open { bg_active() } else if sb_hov { bg_hover() } else { bg_pill() }, border_subtle())
-    push_quad(win, sb_x + 5.0, 12.0, 5.0, 14.0, 1.5, if drawer_open { accent_indigo() } else { text_muted() })
-    push_quad(win, sb_x + 12.0, 12.0, 9.0, 14.0, 1.5, border_strong())
+    push_quad_ex(win, sb_x, 7.0, 26.0, 24.0, 6.0, 1.0, if drawer_open { bg_active() } else if sb_hov { bg_hover() } else { 0 }, if drawer_open { border_card() } else { 0 })
+    draw_icon(win, icon_panel_left(), sb_x + 5.0, 11.5, 15.0, if drawer_open { text_white() } else { text_muted() })
 
-    let ws_lbl = text_truncate(workspace_name, 22)
-    let ws_w = min_f64(210.0, max_f64(110.0, measure_text_width(ws_lbl, 11.5) + 38.0))
-    let ws_x = win_w - ws_w - 14.0
+    // Right Action Cluster (matches Screenshot 1 & 2: [...] [GitBranch] [Notes] [Grid] [PanelRight])
+    let r_panel_x = win_w - 38.0
+    let r_grid_x  = r_panel_x - 32.0
+    let r_note_x  = r_grid_x - 32.0
+    let r_git_x   = r_note_x - 32.0
+    let r_more_x  = r_git_x - 34.0
+
+    push_quad_ex(win, r_more_x, 7.0, 26.0, 24.0, 12.0, 1.0, if hit_rect(mx, my, r_more_x, 7.0, 26.0, 24.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_dots(), r_more_x + 5.5, 11.5, 15.0, text_secondary())
+
+    push_quad(win, r_git_x, 7.0, 26.0, 24.0, 6.0, if hit_rect(mx, my, r_git_x, 7.0, 26.0, 24.0) { bg_hover() } else { 0 })
+    draw_icon(win, icon_git_branch(), r_git_x + 5.5, 11.5, 15.0, text_secondary())
+    if changed_cnt > 0 { push_quad(win, r_git_x + 19.0, 9.0, 5.5, 5.5, 2.75, accent_orange()) }
+
+    push_quad(win, r_note_x, 7.0, 26.0, 24.0, 6.0, if hit_rect(mx, my, r_note_x, 7.0, 26.0, 24.0) { bg_hover() } else { 0 })
+    draw_icon(win, icon_file_text(), r_note_x + 5.5, 11.5, 15.0, text_secondary())
+
+    push_quad(win, r_grid_x, 7.0, 26.0, 24.0, 6.0, if hit_rect(mx, my, r_grid_x, 7.0, 26.0, 24.0) { bg_hover() } else { 0 })
+    draw_icon(win, icon_layout_grid(), r_grid_x + 5.5, 11.5, 15.0, text_secondary())
+
+    push_quad_ex(win, r_panel_x, 7.0, 26.0, 24.0, 6.0, 1.0, if right_drawer_open { bg_active() } else if hit_rect(mx, my, r_panel_x, 7.0, 26.0, 24.0) { bg_hover() } else { 0 }, if right_drawer_open { border_focus() } else { 0 })
+    draw_icon(win, icon_panel_right(), r_panel_x + 5.5, 11.5, 15.0, if right_drawer_open { text_white() } else { text_secondary() })
 
     let mut cur_x: f64 = 186.0
-    let max_tabs_x = ws_x - 42.0
+    let max_tabs_x = r_more_x - 36.0
     if mode == 0 && tab_titles.len() > 0 {
         let tn = tab_titles.len()
-        let show_n = if tn > 4 { 4 } else { tn }
+        let show_n = if tn > 6 { 6 } else { tn }
         let mut ti: i64 = 0
-        while ti < show_n && cur_x + 130.0 < max_tabs_x {
+        while ti < show_n && cur_x + 110.0 < max_tabs_x {
             let is_act = (ti == active_tab)
-            let lbl = text_truncate(tab_titles.get(ti), 20)
-            let tw = min_f64(195.0, max_f64(116.0, measure_text_width(lbl, 11.5) + 46.0))
+            let lbl = text_truncate(tab_titles.get(ti), 19)
+            let is_acp = if ti < tab_kinds.len() { str_eq(tab_kinds.get(ti), "ACP") } else { harness >= 1 }
+            let tw = min_f64(188.0, max_f64(114.0, measure_text_width(lbl, 11.5) + 52.0))
             let hov = hit_rect(mx, my, cur_x, 7.0, tw, 24.0)
-            let fill = if is_act { bg_active() } else if hov { bg_hover() } else { bg_pill() }
-            let brd = if is_act { border_focus() } else { border_subtle() }
-            push_quad_ex(win, cur_x, 7.0, tw, 24.0, 7.0, 1.0, fill, brd)
-            let dot_c = if is_act && streaming { accent_cyan() } else if harness >= 1 { accent_purple() } else { accent_indigo() }
-            push_quad(win, cur_x + 8.0, 15.5, 6.5, 6.5, 3.25, dot_c)
-            draw_text(win, lbl, cur_x + 19.0, 12.0, 11.5, face_medium(), if is_act { text_white() } else { text_secondary() })
+            let fill = if is_act { bg_active() } else if hov { bg_hover() } else { 0 }
+            let brd = if is_act { border_card() } else { 0 }
+            if is_act || hov { push_quad_ex(win, cur_x, 7.0, tw, 24.0, 12.0, 1.0, fill, brd) }
+            let dot_c = if is_act && streaming { accent_cyan() } else { accent_green() }
+            push_quad(win, cur_x + 9.0, 16.0, 5.5, 5.5, 2.75, dot_c)
+            draw_text(win, if is_acp { "Λ" } else { "F" }, cur_x + 19.0, 12.0, 11.0, face_semibold(), if is_acp { accent_purple() } else { text_white() })
+            draw_text(win, lbl, cur_x + 31.0, 12.0, 11.5, face_medium(), if is_act { text_white() } else { text_muted() })
             if show_n > 1 {
-                draw_text(win, "×", cur_x + tw - 15.0, 11.0, 12.0, face_medium(), text_dim())
+                draw_icon(win, icon_x(), cur_x + tw - 17.0, 13.0, 11.0, text_dim())
             }
-            cur_x = cur_x + tw + 6.0
+            cur_x = cur_x + tw + 4.0
             ti = ti + 1
         }
     } else {
         let label = text_truncate(session_title, 36)
         let pill_w = min_f64(310.0, max_f64(140.0, measure_text_width(label, 12.0) + 46.0))
-        push_quad_ex(win, cur_x, 7.0, pill_w, 24.0, 7.0, 1.0, bg_pill(), border_card())
+        push_quad_ex(win, cur_x, 7.0, pill_w, 24.0, 12.0, 1.0, bg_pill(), border_card())
         let dot_c = if streaming { accent_cyan() } else if harness >= 1 { accent_purple() } else if mode == 1 { accent_green() } else { accent_indigo() }
         push_quad(win, cur_x + 9.0, 15.5, 7.0, 7.0, 3.5, dot_c)
-        let prefix = if harness >= 1 && mode == 0 { `${harness_glyph(harness)} ` } else { "" }
-        draw_text(win, `${prefix}${label}`, cur_x + 22.0, 12.0, 12.0, face_medium(), text_primary())
+        draw_text(win, label, cur_x + 22.0, 12.0, 12.0, face_medium(), text_primary())
         cur_x = cur_x + pill_w + 8.0
     }
 
-    let new_hov = hit_rect(mx, my, cur_x, 7.0, 26.0, 24.0)
-    push_quad_ex(win, cur_x, 7.0, 26.0, 24.0, 7.0, 1.0, if new_hov { bg_hover() } else { bg_pill() }, border_subtle())
-    draw_icon(win, icon_plus(), cur_x + 6.0, 12.0, 14.0, text_secondary())
-
-    let ws_hov = hit_rect(mx, my, ws_x, 7.0, ws_w, 24.0)
-    push_quad_ex(win, ws_x, 7.0, ws_w, 24.0, 7.0, 1.0, if ws_hov { bg_hover() } else { bg_pill() }, border_subtle())
-    draw_icon(win, icon_folder(), ws_x + 8.0, 12.0, 14.0, accent_cyan())
-    draw_text(win, ws_lbl, ws_x + 27.0, 12.0, 11.5, face_medium(), text_secondary())
+    let new_hov = hit_rect(mx, my, cur_x, 7.0, 24.0, 24.0)
+    if new_hov { push_quad(win, cur_x, 7.0, 24.0, 24.0, 6.0, bg_hover()) }
+    draw_icon(win, icon_plus(), cur_x + 5.0, 12.0, 14.0, text_muted())
+    let _wsn = workspace_name
 }
 
-// ─── 3. Collapsible Left Sidebar Drawer (Grouped Projects / Bots+History / Files) ─
+// ─── 3. Floating Left Sidebar Drawer (Elevated Floating Card, Rounded 12px!) ─
 
 export fn draw_sidebar_drawer(
     win: i64, win_h: f64, mx: f64, my: f64,
     mode: i64, scroll_y: f64,
-    proj_names: StringVec, proj_counts: Vec, expanded_proj: i64,
+    proj_names: StringVec, proj_counts: Vec, proj_texs: Vec, expanded_proj: i64,
     exp_paths: StringVec, exp_titles: StringVec, exp_metas: StringVec, exp_kinds: StringVec, active_sess_path: string,
     bot_names: StringVec, bot_roles: StringVec, active_bot: i64,
     bot_sess_titles: StringVec, bot_sess_metas: StringVec, active_bot_sess: i64,
     ws_files: StringVec, active_file: string
 ) needs { Ffi } {
-    let rx = rail_width()
+    let rx = rail_width() + 8.0
     let dw = drawer_width()
-    let ty = topbar_height()
-    let bh = win_h - ty - statusbar_height()
+    let ty = topbar_height() + 8.0
+    let bh = max_f64(200.0, win_h - topbar_height() - statusbar_height() - 16.0)
 
-    push_quad(win, rx, ty, dw, bh, 0.0, bg_sidebar())
-    push_quad(win, rx + dw - 1.0, ty, 1.0, bh, 0.0, border_subtle())
+    // Floating elevation shadow + rounded card
+    push_quad(win, rx - 2.0, ty + 3.0, dw + 5.0, bh + 3.0, 14.0, 0x05050B99)
+    push_quad_ex(win, rx, ty, dw, bh, 12.0, 1.0, bg_modal(), border_strong())
 
     let hdr = if mode == 0 { "PROJECTS" } else if mode == 1 { "BOTS" } else { "WORKSPACE FILES" }
     draw_text(win, hdr, rx + 14.0, ty + 14.0, 10.5, face_semibold(), text_muted())
@@ -289,8 +324,13 @@ export fn draw_sidebar_drawer(
 
                 let chev = if is_exp { "▾" } else { "▸" }
                 draw_text(win, chev, rx + 14.0, y + 9.0, 11.0, face_medium(), text_muted())
-                push_quad(win, rx + 28.0, y + 6.0, 22.0, 22.0, 6.0, bot_avatar_color(i))
-                draw_text(win, proj_initials(proj_names.get(i)), rx + 31.5, y + 10.5, 9.5, face_semibold(), text_white())
+                let tid = if i < proj_texs.len() { proj_texs.get(i) } else { 0 }
+                if tid > 0 {
+                    draw_tex(win, tid, rx + 28.0, y + 6.0, 22.0, 22.0, 0xFFFFFFFF)
+                } else {
+                    push_quad(win, rx + 28.0, y + 6.0, 22.0, 22.0, 6.0, bot_avatar_color(i))
+                    draw_text(win, proj_initials(proj_names.get(i)), rx + 31.5, y + 10.5, 9.5, face_semibold(), text_white())
+                }
                 draw_text(win, text_truncate(proj_names.get(i), 17), rx + 58.0, y + 9.0, 12.5, face_semibold(), if is_exp { text_white() } else { text_primary() })
                 push_quad(win, rx + dw - 38.0, y + 8.0, 24.0, 18.0, 5.0, bg_pill())
                 draw_text(win, `${proj_counts.get(i)}`, rx + dw - 31.0, y + 10.5, 10.0, face_medium(), text_muted())
@@ -383,7 +423,7 @@ fn calc_msg_heights(
             extra = extra + dh + 24.0
         }
     }
-    return text_h + 52.0 + extra
+    return text_h + 74.0 + extra
 }
 
 /// Recompute cached per-message heights ONLY when session/width/expand changes (eliminates 100% CPU!).
@@ -631,6 +671,16 @@ export fn draw_chat_view(
                 } else {
                     let _mh = draw_markdown_content(win, content, bx + pad_x, body_y, text_w, mx, my)
                 }
+                // Crisp ForgeADE Message Action Footer Bar (Copy, Bookmark, Fork, Thumbs, Regenerate)
+                if !is_tool {
+                    let fy = screen_y + card_h - 24.0
+                    draw_icon(win, icon_copy(), bx + pad_x, fy + 2.0, 13.0, text_dim())
+                    draw_icon(win, icon_bookmark(), bx + pad_x + 22.0, fy + 2.0, 13.0, text_dim())
+                    draw_icon(win, icon_git_fork(), bx + pad_x + 44.0, fy + 2.0, 13.0, text_dim())
+                    draw_icon(win, icon_thumb_up(), bx + bw - 74.0, fy + 2.0, 13.0, text_dim())
+                    draw_icon(win, icon_thumb_down(), bx + bw - 52.0, fy + 2.0, 13.0, text_dim())
+                    draw_icon(win, icon_refresh(), bx + bw - 30.0, fy + 2.0, 13.0, text_dim())
+                }
             }
         }
         cur_y = cur_y + card_h + 12.0
@@ -669,11 +719,11 @@ export fn draw_review_bar(
     draw_text(win, "Accept All", acc_x + 12.0, bar_y + 10.0, 11.0, face_semibold(), if ahov { text_dark() } else { text_white() })
 }
 
-// ─── 5. Floating Bottom Composer Card (with `+` Attachment & Context Ring) ───
+// ─── 5. Floating Bottom Composer Card (with REAL Active Vertical Caret Cursor!) ─
 
 export fn draw_composer(
     win: i64, main_x: f64, main_w: f64, comp_y: f64, mx: f64, my: f64,
-    mode: i64, harness: i64, bot_name: string, input_text: string,
+    mode: i64, harness: i64, bot_name: string, input_text: string, input_cursor: i64,
     perm_mode: i64, active_label: string, effort_idx: i64, streaming: bool,
     attached_name: string, ctx_pct: i64
 ) needs { Ffi } {
@@ -686,19 +736,35 @@ export fn draw_composer(
 
     push_clip(win, col_x + 14.0, comp_y + 10.0, col_w - 28.0, 56.0)
     if str_len(input_text) == 0 {
+        // Active vertical cursor caret right at input origin even when empty!
+        push_quad(win, col_x + 16.0, comp_y + 13.0, 2.0, 17.0, 1.0, accent_cyan())
         let ph = if mode == 1 {
             `Message ${bot_name}... (Enter to send, @Bot to route)`
         } else if harness >= 1 {
             `Ask ${harness_name(harness)} ACP agent... (Enter to run in workspace)`
         } else {
-            "Ask ForgeADE anything... (Enter to send, /git, /diff, /ls, /read <path>)"
+            "Ask anything, @ files or / commands... (Enter to send)"
         }
-        draw_text(win, ph, col_x + 16.0, comp_y + 14.0, 13.5, face_regular(), text_dim())
+        draw_text(win, ph, col_x + 22.0, comp_y + 14.0, 13.5, face_regular(), text_dim())
     } else {
-        let disp = `${input_text}|`
-        let text_h = measure_text_wrapped(win, disp, col_w - 32.0, 13.5, face_regular(), 19.0)
+        let text_h = measure_text_wrapped(win, input_text, col_w - 32.0, 13.5, face_regular(), 19.0)
         let scroll_off = max_f64(0.0, text_h - 48.0)
-        let _ih = draw_text_wrapped(win, disp, col_x + 16.0, comp_y + 12.0 - scroll_off, col_w - 32.0, 13.5, face_regular(), 19.0, text_primary())
+        let _ih = draw_text_wrapped(win, input_text, col_x + 16.0, comp_y + 12.0 - scroll_off, col_w - 32.0, 13.5, face_regular(), 19.0, text_primary())
+
+        // Compute exact active caret position at `input_cursor` (supports multi-line & mid-line arrows!)
+        let mut cur = input_cursor
+        if cur < 0 { cur = 0 }
+        if cur > str_len(input_text) { cur = str_len(input_text) }
+        let before = str_sub(input_text, 0, cur)
+        let n_lines = str_split_count(before, "\n")
+        let last_line = str_split(before, "\n", n_lines - 1)
+        let line_w = measure_text_width(last_line, 13.5)
+        let wrap_w = max_f64(120.0, col_w - 32.0)
+        let wrap_rows = parse_i64(`${line_w / wrap_w}`)
+        let cx_off = line_w - (1.0 * wrap_rows) * wrap_w
+        let caret_x = col_x + 16.0 + cx_off
+        let caret_y = comp_y + 12.0 - scroll_off + (1.0 * (n_lines - 1 + wrap_rows)) * 19.0
+        push_quad(win, caret_x, caret_y, 2.0, 17.0, 1.0, accent_cyan())
     }
     pop_clip(win)
 

@@ -1,0 +1,195 @@
+/// Floating Right Sidebar Drawer (`File | Notes | Review | + | Pin | Expand | Close`)
+/// Matches Screenshot 2 of ForgeADE v2: elevated floating surface with syntax-highlighted
+/// file preview, workspace Notes scratchpad, and live Git Diff Review.
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_icon, draw_text, draw_text_wrapped, measure_text_width
+} from "native"
+import { hit_rect, min_f64, max_f64, text_truncate } from "ui"
+import {
+    bg_rail, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active, bg_modal,
+    border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
+    accent_green, accent_green_dim, accent_purple,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import {
+    icon_file_code, icon_file_text, icon_file_diff, icon_plus,
+    icon_pin, icon_maximize, icon_x, icon_refresh, icon_external_link
+} from "icons"
+import { draw_highlighted_line } from "./syntax.arca"
+import { len as str_len, starts_with as str_starts_with, split as str_split, split_count as str_split_count } from "std/string"
+
+export fn right_drawer_width(win_w: f64, expanded: bool) -> f64 {
+    if expanded { return min_f64(760.0, max_f64(420.0, win_w * 0.56)) }
+    return min_f64(500.0, max_f64(340.0, win_w * 0.36))
+}
+
+export fn draw_right_drawer(
+    win: i64, win_w: f64, top_h: f64, win_h: f64, st_h: f64,
+    mx: f64, my: f64, scroll_y: f64,
+    active_tab: i64, pinned: bool, expanded: bool,
+    file_name: string, file_path: string, file_content: string, show_diff: bool,
+    notes_text: string, notes_focused: bool,
+    review_diff: string, changed_cnt: i64
+) -> f64 needs { Ffi } {
+    let dw = right_drawer_width(win_w, expanded)
+    let margin: f64 = if pinned { 0.0 } else { 8.0 }
+    let x = win_w - dw - margin
+    let y = top_h + margin
+    let h = max_f64(220.0, win_h - top_h - st_h - margin * 2.0)
+    let rad: f64 = if pinned { 0.0 } else { 12.0 }
+
+    // Subtle floating shadow ring + elevated surface
+    if !pinned {
+        push_quad(win, x - 3.0, y + 3.0, dw + 6.0, h + 4.0, rad + 2.0, 0x05050B99)
+    }
+    push_quad_ex(win, x, y, dw, h, rad, 1.0, bg_modal(), if pinned { border_subtle() } else { border_strong() })
+
+    // Header Tab Strip (`38px`)
+    let hdr_h: f64 = 38.0
+    push_quad(win, x + 1.0, y + 1.0, dw - 2.0, hdr_h - 1.0, rad, bg_sidebar())
+    push_quad(win, x, y + hdr_h, dw, 1.0, 0.0, border_subtle())
+
+    // Tabs: File | Notes | Review | +
+    let mut tx = x + 10.0
+    let mut ti: i64 = 0
+    while ti < 3 {
+        let act = (ti == active_tab)
+        let lbl = if ti == 0 { "File" } else if ti == 1 { "Notes" } else { if changed_cnt > 0 { `Review (${changed_cnt})` } else { "Review" } }
+        let ico = if ti == 0 { icon_file_code() } else if ti == 1 { icon_file_text() } else { icon_file_diff() }
+        let tw = max_f64(70.0, measure_text_width(lbl, 11.5) + 34.0)
+        let hov = hit_rect(mx, my, tx, y + 6.0, tw, 26.0)
+        if act { push_quad_ex(win, tx, y + 6.0, tw, 26.0, 7.0, 1.0, bg_active(), border_focus()) }
+        else if hov { push_quad(win, tx, y + 6.0, tw, 26.0, 7.0, bg_hover()) }
+        draw_icon(win, ico, tx + 8.0, y + 12.5, 13.0, if act { accent_cyan() } else { text_muted() })
+        draw_text(win, lbl, tx + 25.0, y + 12.0, 11.5, face_medium(), if act { text_white() } else { text_secondary() })
+        tx = tx + tw + 6.0
+        ti = ti + 1
+    }
+
+    // `+` Open File button
+    let phov = hit_rect(mx, my, tx, y + 7.0, 24.0, 24.0)
+    push_quad_ex(win, tx, y + 7.0, 24.0, 24.0, 6.0, 1.0, if phov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_plus(), tx + 5.0, y + 12.0, 14.0, text_secondary())
+
+    // Right controls: Pin | Expand | Close
+    let cls_x = x + dw - 32.0
+    let exp_x = cls_x - 28.0
+    let pin_x = exp_x - 28.0
+
+    push_quad_ex(win, pin_x, y + 7.0, 24.0, 24.0, 6.0, 1.0, if pinned { bg_active() } else if hit_rect(mx, my, pin_x, y + 7.0, 24.0, 24.0) { bg_hover() } else { 0 }, if pinned { border_focus() } else { 0 })
+    draw_icon(win, icon_pin(), pin_x + 5.0, y + 12.0, 14.0, if pinned { accent_indigo() } else { text_muted() })
+
+    push_quad_ex(win, exp_x, y + 7.0, 24.0, 24.0, 6.0, 1.0, if expanded { bg_active() } else if hit_rect(mx, my, exp_x, y + 7.0, 24.0, 24.0) { bg_hover() } else { 0 }, if expanded { border_focus() } else { 0 })
+    draw_icon(win, icon_maximize(), exp_x + 5.0, y + 12.0, 14.0, if expanded { accent_cyan() } else { text_muted() })
+
+    push_quad(win, cls_x, y + 7.0, 24.0, 24.0, 6.0, if hit_rect(mx, my, cls_x, y + 7.0, 24.0, 24.0) { bg_hover() } else { 0 })
+    draw_icon(win, icon_x(), cls_x + 5.0, y + 12.0, 14.0, text_muted())
+
+    let body_y = y + hdr_h + 1.0
+    let foot_h: f64 = 30.0
+    let body_h = max_f64(120.0, h - hdr_h - foot_h - 2.0)
+
+    if active_tab == 0 {
+        // Sub-header pill showing active file name
+        let sub_h: f64 = 32.0
+        push_quad(win, x + 1.0, body_y, dw - 2.0, sub_h, 0.0, bg_rail())
+        push_quad(win, x, body_y + sub_h - 1.0, dw, 1.0, 0.0, border_subtle())
+        let fn_lbl = if str_len(file_name) > 0 { text_truncate(file_name, 26) } else { "No file open" }
+        let fw = min_f64(210.0, max_f64(90.0, measure_text_width(fn_lbl, 11.5) + 32.0))
+        push_quad_ex(win, x + 8.0, body_y + 4.0, fw, 24.0, 6.0, 1.0, bg_card(), border_card())
+        draw_icon(win, icon_file_code(), x + 14.0, body_y + 9.5, 13.0, accent_purple())
+        draw_text(win, fn_lbl, x + 31.0, body_y + 9.0, 11.0, face_mono(), text_primary())
+
+        let code_y = body_y + sub_h
+        let code_h = max_f64(80.0, body_h - sub_h)
+        push_clip(win, x + 1.0, code_y, dw - 2.0, code_h)
+        push_quad(win, x + 1.0, code_y, dw - 2.0, code_h, 0.0, bg_card_code())
+
+        let shown = if show_diff { review_diff } else { file_content }
+        let n = str_split_count(shown, "\n")
+        let line_h: f64 = 18.5
+        let mut cy = code_y + 8.0 - scroll_y
+        let mut total_h: f64 = 20.0
+        let mut i: i64 = 0
+        while i < n {
+            if cy + line_h >= code_y && cy <= code_y + code_h {
+                draw_text(win, `${i + 1}`, x + 12.0, cy, 10.5, face_mono(), text_dim())
+                let line = str_split(shown, "\n", i)
+                if show_diff {
+                    let mut lc = text_secondary()
+                    if str_starts_with(line, "+") { push_quad(win, x + 42.0, cy - 1.0, dw - 44.0, line_h, 0.0, accent_green_dim()); lc = accent_green() }
+                    else if str_starts_with(line, "-") { push_quad(win, x + 42.0, cy - 1.0, dw - 44.0, line_h, 0.0, accent_orange_dim()); lc = accent_orange() }
+                    else if str_starts_with(line, "@@") { lc = accent_cyan() }
+                    draw_text(win, line, x + 44.0, cy, 11.5, face_mono(), lc)
+                } else {
+                    draw_highlighted_line(win, line, x + 44.0, cy, 11.5)
+                }
+            }
+            cy = cy + line_h; total_h = total_h + line_h; i = i + 1
+        }
+        pop_clip(win)
+
+        // Bottom footer: path · Live | Diff | Open in Editor (matches Screenshot 2!)
+        let fy = y + h - foot_h
+        push_quad(win, x, fy, dw, 1.0, 0.0, border_subtle())
+        push_quad(win, x + 1.0, fy + 1.0, dw - 2.0, foot_h - 2.0, rad, bg_sidebar())
+        draw_text(win, text_truncate(file_path, 38), x + 10.0, fy + 8.5, 10.0, face_mono(), text_dim())
+        let ed_x = x + dw - 92.0
+        let df_x = ed_x - 40.0
+        draw_text(win, "Diff", df_x, fy + 8.5, 10.5, face_medium(), if show_diff { accent_cyan() } else { text_secondary() })
+        draw_text(win, "Open in Editor", ed_x, fy + 8.5, 10.5, face_medium(), accent_indigo())
+        return total_h
+    }
+
+    if active_tab == 1 {
+        // Notes Scratchpad
+        push_clip(win, x + 12.0, body_y + 10.0, dw - 24.0, body_h - 18.0)
+        draw_text(win, "WORKSPACE NOTES (CLICK TO EDIT)", x + 14.0, body_y + 12.0, 10.0, face_semibold(), text_dim())
+        push_quad_ex(win, x + 12.0, body_y + 32.0, dw - 24.0, body_h - 46.0, 8.0, 1.0, bg_card(), if notes_focused { border_focus() } else { border_card() })
+        let nd = if notes_focused { `${notes_text}|` } else { notes_text }
+        let _nh = draw_text_wrapped(win, nd, x + 22.0, body_y + 42.0, dw - 44.0, 12.5, face_regular(), 19.0, text_primary())
+        pop_clip(win)
+
+        let fy = y + h - foot_h
+        push_quad(win, x, fy, dw, 1.0, 0.0, border_subtle())
+        draw_text(win, "~/.forge-ade/arca_notes.md", x + 12.0, fy + 8.5, 10.0, face_mono(), text_dim())
+        let sv_x = x + dw - 84.0
+        push_quad_ex(win, sv_x, fy + 4.0, 74.0, 22.0, 5.0, 1.0, accent_indigo(), border_focus())
+        draw_text(win, "Save Note", sv_x + 11.0, fy + 8.5, 10.5, face_semibold(), text_white())
+        return 200.0
+    }
+
+    // Tab 2: Live Git Review
+    push_clip(win, x + 1.0, body_y, dw - 2.0, body_h)
+    push_quad(win, x + 1.0, body_y, dw - 2.0, body_h, 0.0, bg_card_code())
+    let n = str_split_count(review_diff, "\n")
+    let line_h: f64 = 18.5
+    let mut cy = body_y + 10.0 - scroll_y
+    let mut total_h: f64 = 20.0
+    let mut i: i64 = 0
+    while i < n {
+        if cy + line_h >= body_y && cy <= body_y + body_h {
+            let line = str_split(review_diff, "\n", i)
+            let mut lc = text_secondary()
+            if str_starts_with(line, "+") { push_quad(win, x + 6.0, cy - 1.0, dw - 12.0, line_h, 0.0, accent_green_dim()); lc = accent_green() }
+            else if str_starts_with(line, "-") { push_quad(win, x + 6.0, cy - 1.0, dw - 12.0, line_h, 0.0, accent_orange_dim()); lc = accent_orange() }
+            else if str_starts_with(line, "@@") || str_starts_with(line, "diff ") { lc = accent_cyan() }
+            draw_text(win, line, x + 12.0, cy, 11.5, face_mono(), lc)
+        }
+        cy = cy + line_h; total_h = total_h + line_h; i = i + 1
+    }
+    pop_clip(win)
+
+    let fy = y + h - foot_h
+    push_quad(win, x, fy, dw, 1.0, 0.0, border_subtle())
+    draw_text(win, `${changed_cnt} modified files`, x + 12.0, fy + 8.5, 10.5, face_medium(), text_muted())
+    let rf_x = x + dw - 76.0
+    push_quad_ex(win, rf_x, fy + 4.0, 66.0, 22.0, 5.0, 1.0, bg_pill(), border_subtle())
+    draw_icon(win, icon_refresh(), rf_x + 6.0, fy + 8.5, 12.0, accent_cyan())
+    draw_text(win, "Refresh", rf_x + 21.0, fy + 8.5, 10.0, face_medium(), text_primary())
+    return total_h
+}
