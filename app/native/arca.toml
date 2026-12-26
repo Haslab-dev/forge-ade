@@ -13,6 +13,7 @@ native = { path = "../../../../research/arca/pkg/native", caps = ["Ffi", "Fs", "
 rakitkode = { path = "../../core/rakitkode" }
 acp = { path = "../../core/acp" }
 automations = { path = "../../core/automations", caps = ["Fs", "Env"] }
+paint = { path = "../../core/paint" }
 sessions = { path = "../../core/sessions", caps = ["Fs", "Env"] }
 theme = { path = "pkg/theme" }
 icons = { path = "pkg/icons" }

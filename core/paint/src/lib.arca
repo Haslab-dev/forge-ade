@@ -1,0 +1,188 @@
+/// Pure sans-I/O Multi-Layer RGBA8 Paint Engine (`caps = []`) for ForgeADE Studio v2.
+/// Backed by `std/bytes` RGBA8 pixel primitives (`stamp_circle`, `flood_fill`, `blend_over`).
+/// Supports 4 layers, Brush/Airbrush/Eraser/Fill/Eyedropper, continuous stroke interpolation,
+/// and Undo/Redo snapshots.
+
+import { ByteBuf } from "std/bytes"
+import { StringVec } from "std/collections"
+import { eq as str_eq } from "std/string"
+
+export fn paint_w() -> i64 { return 800 }
+export fn paint_h() -> i64 { return 520 }
+
+export struct PaintDoc {
+    w: i64,
+    h: i64,
+    l0: ByteBuf,
+    l1: ByteBuf,
+    l2: ByteBuf,
+    l3: ByteBuf,
+    comp: ByteBuf,
+    undo0: ByteBuf,
+    redo0: ByteBuf,
+    has_undo: bool,
+    has_redo: bool,
+    active_layer: i64,
+    layer_count: i64,
+    names: StringVec,
+    vis: StringVec
+}
+
+export fn paint_doc_new() -> PaintDoc {
+    let w = paint_w()
+    let h = paint_h()
+    let sz = w * h * 4
+    let l0 = ByteBuf.alloc_zero(sz)
+    l0.fill_rgba(w, h, 0x14131FFF) // Dark studio canvas base
+    let l1 = ByteBuf.alloc_zero(sz)
+    let l2 = ByteBuf.alloc_zero(sz)
+    let l3 = ByteBuf.alloc_zero(sz)
+    let comp = ByteBuf.alloc_zero(sz)
+    let undo0 = ByteBuf.alloc_zero(sz)
+    let redo0 = ByteBuf.alloc_zero(sz)
+    let names = StringVec.new()
+    names.push("Background"); names.push("Sketch"); names.push("Ink"); names.push("Highlight")
+    let vis = StringVec.new()
+    vis.push("1"); vis.push("1"); vis.push("1"); vis.push("1")
+    comp.copy_from(l0)
+    PaintDoc {
+        w: w, h: h, l0: l0, l1: l1, l2: l2, l3: l3,
+        comp: comp, undo0: undo0, redo0: redo0,
+        has_undo: false, has_redo: false,
+        active_layer: 1, layer_count: 4, names: names, vis: vis
+    }
+}
+
+fn layer_buf(doc: PaintDoc, idx: i64) -> ByteBuf {
+    if idx == 0 { return doc.l0 }
+    if idx == 1 { return doc.l1 }
+    if idx == 2 { return doc.l2 }
+    doc.l3
+}
+
+fn abs_f64(v: f64) -> f64 {
+    if v < 0.0 { return -v }
+    return v
+}
+
+extend PaintDoc {
+    export fn layer_visible(self, idx: i64) -> bool {
+        if idx < 0 || idx >= self.vis.len() { return false }
+        return str_eq(self.vis.get(idx), "1")
+    }
+
+    export fn toggle_layer_vis(self, idx: i64) {
+        if idx < 0 || idx >= self.vis.len() { return }
+        let cur = self.vis.get(idx)
+        self.vis.set(idx, if str_eq(cur, "1") { "0" } else { "1" })
+    }
+
+    export fn set_active_layer(self, idx: i64) -> PaintDoc {
+        let mut nl = idx
+        if nl < 0 { nl = 0 }
+        if nl >= self.layer_count { nl = self.layer_count - 1 }
+        PaintDoc {
+            w: self.w, h: self.h, l0: self.l0, l1: self.l1, l2: self.l2, l3: self.l3,
+            comp: self.comp, undo0: self.undo0, redo0: self.redo0,
+            has_undo: self.has_undo, has_redo: self.has_redo,
+            active_layer: nl, layer_count: self.layer_count, names: self.names, vis: self.vis
+        }
+    }
+
+    export fn snapshot_undo(self) -> PaintDoc {
+        let cur = layer_buf(self, self.active_layer)
+        self.undo0.copy_from(cur)
+        PaintDoc {
+            w: self.w, h: self.h, l0: self.l0, l1: self.l1, l2: self.l2, l3: self.l3,
+            comp: self.comp, undo0: self.undo0, redo0: self.redo0,
+            has_undo: true, has_redo: false,
+            active_layer: self.active_layer, layer_count: self.layer_count, names: self.names, vis: self.vis
+        }
+    }
+
+    export fn undo(self) -> PaintDoc {
+        if !self.has_undo { return self }
+        let cur = layer_buf(self, self.active_layer)
+        self.redo0.copy_from(cur)
+        cur.copy_from(self.undo0)
+        PaintDoc {
+            w: self.w, h: self.h, l0: self.l0, l1: self.l1, l2: self.l2, l3: self.l3,
+            comp: self.comp, undo0: self.undo0, redo0: self.redo0,
+            has_undo: false, has_redo: true,
+            active_layer: self.active_layer, layer_count: self.layer_count, names: self.names, vis: self.vis
+        }
+    }
+
+    export fn redo(self) -> PaintDoc {
+        if !self.has_redo { return self }
+        let cur = layer_buf(self, self.active_layer)
+        self.undo0.copy_from(cur)
+        cur.copy_from(self.redo0)
+        PaintDoc {
+            w: self.w, h: self.h, l0: self.l0, l1: self.l1, l2: self.l2, l3: self.l3,
+            comp: self.comp, undo0: self.undo0, redo0: self.redo0,
+            has_undo: true, has_redo: false,
+            active_layer: self.active_layer, layer_count: self.layer_count, names: self.names, vis: self.vis
+        }
+    }
+
+    /// Interpolated continuous stroke from `(x0, y0)` to `(x1, y1)` on active layer.
+    /// `tool`: 0=Brush, 1=Airbrush, 2=Eraser
+    export fn stroke_segment(self, x0: f64, y0: f64, x1: f64, y1: f64, radius: f64, rgba: i64, tool: i64) {
+        let buf = layer_buf(self, self.active_layer)
+        let mode = if tool == 2 { 1 } else if tool == 1 { 2 } else { 0 }
+        let hardness = if tool == 1 { 0.15 } else { 0.72 }
+        let dx = x1 - x0
+        let dy = y1 - y0
+        let dist = abs_f64(dx) + abs_f64(dy)
+        let step = if radius * 0.35 > 1.5 { radius * 0.35 } else { 1.5 }
+        let mut steps: i64 = 1
+        if dist > step {
+            let mut s: f64 = dist / step
+            if s > 96.0 { s = 96.0 }
+            let mut k: i64 = 1
+            while (1.0 * k) < s { k = k + 1 }
+            steps = k
+        }
+        let mut i: i64 = 0
+        while i <= steps {
+            let t = (1.0 * i) / (1.0 * steps)
+            buf.stamp_circle(self.w, self.h, x0 + dx * t, y0 + dy * t, radius, rgba, hardness, mode)
+            i = i + 1
+        }
+    }
+
+    export fn flood_fill_at(self, x: i64, y: i64, rgba: i64) {
+        let buf = layer_buf(self, self.active_layer)
+        buf.flood_fill(self.w, self.h, x, y, rgba, 18)
+    }
+
+    export fn sample_color(self, x: i64, y: i64) -> i64 {
+        return self.comp.get_pixel_rgba(self.w, self.h, x, y)
+    }
+
+    export fn clear_active_layer(self) {
+        let buf = layer_buf(self, self.active_layer)
+        if self.active_layer == 0 {
+            buf.fill_rgba(self.w, self.h, 0x14131FFF)
+        } else {
+            buf.fill_rgba(self.w, self.h, 0x00000000)
+        }
+    }
+
+    /// Composite all visible layers into `self.comp` and return its raw pointer for GPU upload.
+    export fn composite_raw_ptr(self) -> i64 {
+        self.comp.fill_rgba(self.w, self.h, 0x100F18FF)
+        if self.layer_visible(0) { self.comp.blend_over(self.l0, self.w, self.h, 1.0, 0) }
+        if self.layer_visible(1) { self.comp.blend_over(self.l1, self.w, self.h, 1.0, 0) }
+        if self.layer_visible(2) { self.comp.blend_over(self.l2, self.w, self.h, 1.0, 0) }
+        if self.layer_visible(3) { self.comp.blend_over(self.l3, self.w, self.h, 1.0, 0) }
+        return self.comp.raw_ptr()
+    }
+
+    export fn free(self) {
+        self.l0.free(); self.l1.free(); self.l2.free(); self.l3.free()
+        self.comp.free(); self.undo0.free(); self.redo0.free()
+        self.names.free(); self.vis.free()
+    }
+}

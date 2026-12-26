@@ -1,0 +1,321 @@
+/// Studio Mode v2 in Pure Arca:
+/// - Canvas: Real Embedded macOS WKWebView HTML renderer (READ-ONLY for users, edited ONLY by Agents!)
+///           with `Preview | Split | Code (Read-Only)` + Slide/Camera JS bridge + Live File Watcher auto-reload
+/// - Paint:  Multi-layer RGBA8 GPU Texture Canvas (`core/paint` + `draw_tex`), Floating Tool Dock,
+///           Right Layers Panel, Undo/Redo, & real PNG Export (`save_png_bytes`)
+/// - Vault:  Asset Gallery with live image thumbnails (`tex_load_file` + `draw_tex`) & click-to-open HTML
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_icon, draw_text, draw_text_wrapped, draw_tex
+} from "native"
+import { hit_rect, min_f64, max_f64, text_truncate } from "ui"
+import {
+    bg_rail, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active, bg_modal,
+    border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
+    accent_green, accent_green_dim, accent_purple, accent_amber,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import { icon_palette, icon_sparkles, icon_folder } from "icons"
+import { PaintDoc } from "paint"
+import { draw_highlighted_line } from "./syntax.arca"
+import { StringVec, Vec } from "std/collections"
+import { len as str_len, eq as str_eq, ends_with as str_ends_with, split as str_split, split_count as str_split_count } from "std/string"
+
+export fn paint_swatch_rgba(idx: i64) -> i64 {
+    if idx == 0 { return 0x6366F1FF } // Indigo
+    if idx == 1 { return 0x38BDF8FF } // Cyan
+    if idx == 2 { return 0x22C55EFF } // Green
+    if idx == 3 { return 0xF97316FF } // Orange
+    if idx == 4 { return 0xC084FCFF } // Purple
+    if idx == 5 { return 0xEF4444FF } // Red
+    if idx == 6 { return 0xFBBF24FF } // Amber
+    return 0xF8FAFCFF                // White
+}
+
+export fn studio_starter_html() -> string {
+    return "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<title>ForgeADE Studio Canvas</title>\n<style>\n  * { box-sizing: border-box; margin: 0; padding: 0; }\n  body { background: #100F18; color: #F3F4F6; font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 36px; }\n  .hero { background: linear-gradient(135deg, #1E1D2A, #2D2847); border: 1px solid #313046; border-radius: 16px; padding: 32px; }\n  .badge { display: inline-block; padding: 4px 10px; border-radius: 99px; background: rgba(99,102,241,.2); color: #A5B4FC; font-size: 12px; font-weight: 600; margin-bottom: 14px; }\n  h1 { font-size: 28px; margin-bottom: 10px; }\n  p { color: #BABECE; line-height: 1.6; max-width: 640px; }\n  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 24px; }\n  .card { background: #171620; border: 1px solid #272638; border-radius: 12px; padding: 18px; }\n  .card h3 { font-size: 12px; color: #888DA2; text-transform: uppercase; letter-spacing: .06em; }\n  .card .val { font-size: 24px; font-weight: 700; margin-top: 8px; color: #38BDF8; }\n</style>\n</head>\n<body>\n  <div class=\"hero\">\n    <span class=\"badge\">ForgeADE Studio · Live WKWebView (Read-Only · Agent-Editable)</span>\n    <h1>Interactive Studio Canvas</h1>\n    <p>Ask the AI Co-Creator on the left to redesign this page, add interactive charts, Swiss slides, or animations. HTML is read-only for humans and updated automatically whenever the Agent writes to disk.</p>\n    <div class=\"grid\">\n      <div class=\"card\"><h3>Renderer</h3><div class=\"val\">Metal + WebKit</div></div>\n      <div class=\"card\"><h3>Memory Heap</h3><div class=\"val\">&lt; 20 MB</div></div>\n      <div class=\"card\"><h3>Idle CPU</h3><div class=\"val\">0.0%</div></div>\n    </div>\n  </div>\n</body>\n</html>\n"
+}
+
+export fn studio_side_w(side_open: bool) -> f64 {
+    if side_open { return 286.0 }
+    return 0.0
+}
+
+export fn draw_studio_full(
+    win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64,
+    sub_mode: i64, side_open: bool, canvas_view: i64,
+    html_path: string, html_src: string,
+    co_prompt: string, co_log: string,
+    pdoc: PaintDoc, paint_tex_id: i64,
+    paint_tool: i64, paint_color: i64, paint_size: i64,
+    vault_names: StringVec, vault_paths: StringVec, vault_texs: Vec
+) needs { Ffi } {
+    // 1. Studio Header Bar (44px)
+    let hdr_h: f64 = 44.0
+    push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
+    push_quad(win, main_x, view_y + hdr_h - 1.0, main_w, 1.0, 0.0, border_subtle())
+
+    // AI Co-Creator Sidebar Toggle `[✦]`
+    let tg_hov = hit_rect(mx, my, main_x + 12.0, view_y + 9.0, 28.0, 26.0)
+    push_quad_ex(win, main_x + 12.0, view_y + 9.0, 28.0, 26.0, 6.0, 1.0, if side_open { bg_active() } else if tg_hov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_sparkles(), main_x + 19.0, view_y + 15.0, 14.0, if side_open { accent_purple() } else { text_muted() })
+
+    draw_icon(win, icon_palette(), main_x + 48.0, view_y + 14.0, 16.0, accent_purple())
+    draw_text(win, "Studio v2", main_x + 70.0, view_y + 14.0, 13.5, face_semibold(), text_primary())
+
+    // Segmented switcher: Canvas | Paint | Vault
+    let sx = main_x + 152.0
+    push_quad_ex(win, sx, view_y + 8.0, 224.0, 28.0, 8.0, 1.0, bg_rail(), border_subtle())
+    push_quad(win, sx + 3.0, view_y + 11.0, 72.0, 22.0, 6.0, if sub_mode == 0 { bg_active() } else { 0 })
+    draw_text(win, "Canvas", sx + 17.0, view_y + 15.0, 11.5, face_medium(), if sub_mode == 0 { text_white() } else { text_muted() })
+    push_quad(win, sx + 76.0, view_y + 11.0, 72.0, 22.0, 6.0, if sub_mode == 1 { bg_active() } else { 0 })
+    draw_text(win, "Paint", sx + 97.0, view_y + 15.0, 11.5, face_medium(), if sub_mode == 1 { text_white() } else { text_muted() })
+    push_quad(win, sx + 149.0, view_y + 11.0, 72.0, 22.0, 6.0, if sub_mode == 2 { bg_active() } else { 0 })
+    draw_text(win, "Vault", sx + 170.0, view_y + 15.0, 11.5, face_medium(), if sub_mode == 2 { text_white() } else { text_muted() })
+
+    // Mode-specific Right Header Controls
+    if sub_mode == 0 {
+        // Canvas controls: [Preview | Split | Code] + [Reload] + [New HTML]
+        let cvx = main_x + main_w - 376.0
+        push_quad_ex(win, cvx, view_y + 8.0, 198.0, 28.0, 7.0, 1.0, bg_rail(), border_subtle())
+        push_quad(win, cvx + 3.0, view_y + 11.0, 64.0, 22.0, 5.0, if canvas_view == 0 { bg_active() } else { 0 })
+        draw_text(win, "Preview", cvx + 12.0, view_y + 15.0, 11.0, face_medium(), if canvas_view == 0 { text_white() } else { text_muted() })
+        push_quad(win, cvx + 68.0, view_y + 11.0, 56.0, 22.0, 5.0, if canvas_view == 1 { bg_active() } else { 0 })
+        draw_text(win, "Split", cvx + 83.0, view_y + 15.0, 11.0, face_medium(), if canvas_view == 1 { text_white() } else { text_muted() })
+        push_quad(win, cvx + 125.0, view_y + 11.0, 70.0, 22.0, 5.0, if canvas_view == 2 { bg_active() } else { 0 })
+        draw_text(win, "Code RO", cvx + 135.0, view_y + 15.0, 11.0, face_medium(), if canvas_view == 2 { text_white() } else { text_muted() })
+
+        let rlx = main_x + main_w - 168.0
+        push_quad_ex(win, rlx, view_y + 9.0, 66.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, rlx, view_y + 9.0, 66.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        draw_text(win, "Reload", rlx + 14.0, view_y + 15.0, 11.0, face_medium(), accent_cyan())
+
+        let nhx = main_x + main_w - 94.0
+        push_quad_ex(win, nhx, view_y + 9.0, 82.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, nhx, view_y + 9.0, 82.0, 26.0) { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "+ New HTML", nhx + 8.0, view_y + 15.0, 10.5, face_semibold(), text_white())
+    } else if sub_mode == 1 {
+        // Paint controls: Undo | Redo | Clear | Export PNG
+        let ex_x = main_x + main_w - 102.0
+        push_quad_ex(win, ex_x, view_y + 9.0, 90.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, ex_x, view_y + 9.0, 90.0, 26.0) { accent_green() } else { accent_green_dim() }, accent_green())
+        draw_text(win, "Export PNG", ex_x + 12.0, view_y + 15.0, 11.0, face_semibold(), text_white())
+
+        let cl_x = ex_x - 66.0
+        push_quad_ex(win, cl_x, view_y + 9.0, 58.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, cl_x, view_y + 9.0, 58.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        draw_text(win, "Clear", cl_x + 14.0, view_y + 15.0, 11.0, face_medium(), text_secondary())
+
+        let rd_x = cl_x - 60.0
+        push_quad_ex(win, rd_x, view_y + 9.0, 52.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, rd_x, view_y + 9.0, 52.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        draw_text(win, "Redo", rd_x + 11.0, view_y + 15.0, 11.0, face_medium(), if pdoc.has_redo { text_primary() } else { text_dim() })
+
+        let un_x = rd_x - 60.0
+        push_quad_ex(win, un_x, view_y + 9.0, 52.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, un_x, view_y + 9.0, 52.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        draw_text(win, "Undo", un_x + 11.0, view_y + 15.0, 11.0, face_medium(), if pdoc.has_undo { text_primary() } else { text_dim() })
+    }
+
+    let body_y = view_y + hdr_h
+    let body_h = max_f64(140.0, view_h - hdr_h)
+    let sw = studio_side_w(side_open)
+
+    // 2. Left Collapsible AI Co-Creator Panel (Agent-only HTML editor!)
+    if side_open {
+        push_quad(win, main_x, body_y, sw, body_h, 0.0, bg_sidebar())
+        push_quad(win, main_x + sw - 1.0, body_y, 1.0, body_h, 0.0, border_subtle())
+
+        draw_icon(win, icon_sparkles(), main_x + 14.0, body_y + 14.0, 15.0, accent_purple())
+        draw_text(win, "Studio AI Co-Creator", main_x + 34.0, body_y + 14.0, 12.5, face_semibold(), text_white())
+        push_quad_ex(win, main_x + 14.0, body_y + 38.0, sw - 28.0, 22.0, 5.0, 1.0, accent_indigo_dim(), border_focus())
+        draw_text(win, "HTML is Read-Only · Agent Edits Only", main_x + 22.0, body_y + 42.5, 10.0, face_semibold(), text_white())
+
+        let log_h = max_f64(80.0, body_h - 178.0)
+        push_clip(win, main_x + 12.0, body_y + 68.0, sw - 24.0, log_h)
+        let _lh = draw_text_wrapped(win, co_log, main_x + 14.0, body_y + 72.0, sw - 28.0, 11.5, face_regular(), 17.5, text_secondary())
+        pop_clip(win)
+
+        // Co-Creator Prompt Box at bottom
+        let py = body_y + body_h - 98.0
+        push_quad_ex(win, main_x + 12.0, py, sw - 24.0, 54.0, 8.0, 1.0, bg_card(), if str_len(co_prompt) > 0 { border_focus() } else { border_card() })
+        push_clip(win, main_x + 16.0, py + 4.0, sw - 32.0, 46.0)
+        if str_len(co_prompt) == 0 {
+            let _ph = draw_text_wrapped(win, "Ask Agent to edit Studio HTML + Enter...", main_x + 18.0, py + 8.0, sw - 36.0, 11.5, face_regular(), 16.5, text_dim())
+        } else {
+            let _ih = draw_text_wrapped(win, `${co_prompt}|`, main_x + 18.0, py + 8.0, sw - 36.0, 11.5, face_regular(), 16.5, text_primary())
+        }
+        pop_clip(win)
+
+        let sbtn_y = py + 60.0
+        let shov = hit_rect(mx, my, main_x + 12.0, sbtn_y, sw - 24.0, 28.0)
+        push_quad_ex(win, main_x + 12.0, sbtn_y, sw - 24.0, 28.0, 7.0, 1.0, if shov { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "Ask Agent to Update HTML", main_x + 56.0, sbtn_y + 7.0, 11.5, face_semibold(), text_white())
+    }
+
+    let work_x = main_x + sw
+    let work_w = max_f64(240.0, main_w - sw)
+
+    // 3A. CANVAS Sub-Mode (Embedded WKWebView + Read-Only HTML Code)
+    if sub_mode == 0 {
+        let info_h: f64 = 32.0
+        push_quad(win, work_x, body_y, work_w, info_h, 0.0, bg_rail())
+        push_quad(win, work_x, body_y + info_h - 1.0, work_w, 1.0, 0.0, border_subtle())
+        draw_text(win, text_truncate(html_path, 62), work_x + 12.0, body_y + 9.0, 11.0, face_mono(), text_muted())
+
+        // Slide / Camera JS Bridge controls on right of canvas sub-bar
+        let jx = work_x + work_w - 196.0
+        push_quad_ex(win, jx, body_y + 4.0, 56.0, 22.0, 5.0, 1.0, if hit_rect(mx, my, jx, body_y + 4.0, 56.0, 22.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        draw_text(win, "◀ Prev", jx + 8.0, body_y + 8.5, 10.0, face_medium(), text_secondary())
+        push_quad_ex(win, jx + 60.0, body_y + 4.0, 56.0, 22.0, 5.0, 1.0, if hit_rect(mx, my, jx + 60.0, body_y + 4.0, 56.0, 22.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        draw_text(win, "Next ▶", jx + 68.0, body_y + 8.5, 10.0, face_medium(), text_secondary())
+        push_quad_ex(win, jx + 120.0, body_y + 4.0, 66.0, 22.0, 5.0, 1.0, if hit_rect(mx, my, jx + 120.0, body_y + 4.0, 66.0, 22.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        draw_text(win, "Reset Cam", jx + 126.0, body_y + 8.5, 10.0, face_medium(), accent_cyan())
+
+        let stage_y = body_y + info_h
+        let stage_h = max_f64(120.0, body_h - info_h)
+
+        if canvas_view == 2 || canvas_view == 1 {
+            // Read-Only HTML Code Panel (full width in Code RO mode, right half in Split mode)
+            let cx = if canvas_view == 1 { work_x + work_w * 0.54 } else { work_x }
+            let cw = if canvas_view == 1 { work_w * 0.46 } else { work_w }
+            push_quad(win, cx, stage_y, cw, stage_h, 0.0, bg_card_code())
+            push_quad(win, cx, stage_y, 1.0, stage_h, 0.0, border_subtle())
+            push_clip(win, cx + 8.0, stage_y + 8.0, cw - 16.0, stage_h - 16.0)
+            let nl = str_split_count(html_src, "\n")
+            let mut li: i64 = 0
+            let mut ly = stage_y + 10.0
+            while li < nl && ly + 18.0 < stage_y + stage_h {
+                draw_text(win, `${li + 1}`, cx + 10.0, ly, 10.5, face_mono(), text_dim())
+                draw_highlighted_line(win, str_split(html_src, "\n", li), cx + 38.0, ly, 11.5)
+                ly = ly + 18.0
+                li = li + 1
+            }
+            pop_clip(win)
+        }
+        if canvas_view == 0 || canvas_view == 1 {
+            // Metal backdrop frame behind live embedded macOS WKWebView
+            let pw = if canvas_view == 1 { work_w * 0.54 } else { work_w }
+            push_quad_ex(win, work_x + 8.0, stage_y + 8.0, pw - 16.0, stage_h - 16.0, 10.0, 1.0, bg_card_code(), border_card())
+            draw_text(win, "Live Embedded WKWebView Surface", work_x + 22.0, stage_y + 20.0, 11.5, face_medium(), text_dim())
+        }
+        return
+    }
+
+    // 3B. PAINT Sub-Mode (Multi-Layer RGBA8 GPU Texture + Floating Dock + Right Layers Panel)
+    if sub_mode == 1 {
+        let lay_w: f64 = 228.0
+        let canvas_area_w = max_f64(240.0, work_w - lay_w)
+        let dock_h: f64 = 58.0
+
+        // Center GPU Paint Artboard
+        let art_x = work_x + 18.0
+        let art_y = body_y + 16.0
+        let art_w = max_f64(200.0, canvas_area_w - 36.0)
+        let art_h = max_f64(160.0, body_h - dock_h - 28.0)
+
+        push_quad_ex(win, art_x - 1.0, art_y - 1.0, art_w + 2.0, art_h + 2.0, 10.0, 1.0, bg_card_code(), border_strong())
+        if paint_tex_id > 0 {
+            draw_tex(win, paint_tex_id, art_x, art_y, art_w, art_h, 0xFFFFFFFF)
+        }
+
+        // Floating Bottom Tool Dock
+        let dock_w = min_f64(680.0, canvas_area_w - 28.0)
+        let dock_x = work_x + (canvas_area_w - dock_w) * 0.5
+        let dock_y = body_y + body_h - dock_h + 4.0
+        push_quad_ex(win, dock_x, dock_y, dock_w, 46.0, 12.0, 1.0, bg_modal(), border_strong())
+
+        // 5 Tools: Brush | Air | Erase | Fill | Pick
+        let mut ti: i64 = 0
+        let mut tx = dock_x + 10.0
+        while ti < 5 {
+            let act = (ti == paint_tool)
+            let tlbl = if ti == 0 { "Brush" } else if ti == 1 { "Air" } else if ti == 2 { "Erase" } else if ti == 3 { "Fill" } else { "Pick" }
+            let tw: f64 = 48.0
+            push_quad_ex(win, tx, dock_y + 9.0, tw, 28.0, 7.0, 1.0, if act { bg_active() } else { bg_pill() }, if act { border_focus() } else { border_subtle() })
+            draw_text(win, tlbl, tx + 8.0, dock_y + 16.0, 10.5, face_semibold(), if act { text_white() } else { text_secondary() })
+            tx = tx + tw + 5.0
+            ti = ti + 1
+        }
+
+        // Brush Size (- / val / +)
+        let sz_x = tx + 6.0
+        push_quad_ex(win, sz_x, dock_y + 10.0, 24.0, 26.0, 6.0, 1.0, bg_pill(), border_subtle())
+        draw_text(win, "-", sz_x + 9.0, dock_y + 15.0, 12.0, face_semibold(), text_primary())
+        draw_text(win, `${paint_size}px`, sz_x + 28.0, dock_y + 16.0, 10.5, face_mono(), accent_cyan())
+        push_quad_ex(win, sz_x + 62.0, dock_y + 10.0, 24.0, 26.0, 6.0, 1.0, bg_pill(), border_subtle())
+        draw_text(win, "+", sz_x + 70.0, dock_y + 15.0, 12.0, face_semibold(), text_primary())
+
+        // 8 Color Swatches
+        let mut ci: i64 = 0
+        let mut cx = sz_x + 98.0
+        while ci < 8 && cx + 22.0 < dock_x + dock_w - 8.0 {
+            let swc = paint_swatch_rgba(ci)
+            if swc == paint_color {
+                push_quad_ex(win, cx - 2.0, dock_y + 11.0, 24.0, 24.0, 12.0, 1.5, 0, text_white())
+            }
+            push_quad(win, cx, dock_y + 13.0, 20.0, 20.0, 10.0, swc)
+            cx = cx + 25.0
+            ci = ci + 1
+        }
+
+        // Right Layers Panel (`228px`)
+        let lx = work_x + canvas_area_w
+        push_quad(win, lx, body_y, lay_w, body_h, 0.0, bg_sidebar())
+        push_quad(win, lx, body_y, 1.0, body_h, 0.0, border_subtle())
+        draw_text(win, "LAYERS (RGBA8)", lx + 14.0, body_y + 14.0, 10.5, face_semibold(), text_dim())
+        push_quad(win, lx + 10.0, body_y + 36.0, lay_w - 20.0, 1.0, 0.0, border_subtle())
+
+        let mut li: i64 = pdoc.layer_count - 1
+        let mut ly = body_y + 44.0
+        while li >= 0 {
+            let act = (li == pdoc.active_layer)
+            let vis = pdoc.layer_visible(li)
+            let hov = hit_rect(mx, my, lx + 10.0, ly, lay_w - 20.0, 44.0)
+            push_quad_ex(win, lx + 10.0, ly, lay_w - 20.0, 44.0, 8.0, 1.0, if act { bg_active() } else if hov { bg_hover() } else { bg_card() }, if act { border_focus() } else { border_subtle() })
+
+            // Visibility eye toggle
+            push_quad_ex(win, lx + 18.0, ly + 11.0, 22.0, 22.0, 5.0, 1.0, if vis { accent_indigo_dim() } else { bg_rail() }, border_subtle())
+            draw_text(win, if vis { "●" } else { "○" }, lx + 24.5, ly + 15.0, 10.5, face_semibold(), if vis { accent_cyan() } else { text_dim() })
+
+            draw_text(win, pdoc.names.get(li), lx + 48.0, ly + 8.0, 12.0, face_semibold(), if act { text_white() } else { text_primary() })
+            draw_text(win, if li == 0 { "Base · 800×520" } else { "Transparent · 100%" }, lx + 48.0, ly + 25.0, 10.0, face_regular(), text_muted())
+            ly = ly + 50.0
+            li = li - 1
+        }
+        return
+    }
+
+    // 3C. VAULT Sub-Mode (Thumbnail Asset Gallery)
+    push_clip(win, work_x, body_y, work_w, body_h)
+    draw_text(win, "Studio Vault · Workspace & Generated Assets (Click HTML to preview)", work_x + 20.0, body_y + 16.0, 13.0, face_semibold(), text_primary())
+    let n = vault_names.len()
+    if n == 0 {
+        draw_text(win, "No studio assets found in .forge/studio or ~/.forge-ade/artifacts yet. Click + New HTML or Export PNG!", work_x + 20.0, body_y + 46.0, 12.0, face_regular(), text_muted())
+    } else {
+        let mut i: i64 = 0
+        let mut gx = work_x + 20.0
+        let mut gy = body_y + 48.0
+        while i < n && gy + 136.0 < body_y + body_h {
+            if gx + 208.0 > work_x + work_w - 16.0 {
+                gx = work_x + 20.0
+                gy = gy + 144.0
+            }
+            let hov = hit_rect(mx, my, gx, gy, 198.0, 132.0)
+            push_quad_ex(win, gx, gy, 198.0, 132.0, 10.0, 1.0, if hov { bg_hover() } else { bg_card() }, if hov { border_focus() } else { border_card() })
+            let tid = if i < vault_texs.len() { vault_texs.get(i) } else { 0 }
+            if tid > 0 {
+                draw_tex(win, tid, gx + 8.0, gy + 8.0, 182.0, 82.0, 0xFFFFFFFF)
+            } else {
+                push_quad(win, gx + 8.0, gy + 8.0, 182.0, 82.0, 7.0, bg_card_code())
+                let nm = vault_names.get(i)
+                let badge = if str_ends_with(nm, ".html") { "HTML · WKWebView" } else { "Studio Asset" }
+                draw_icon(win, icon_folder(), gx + 18.0, gy + 20.0, 18.0, accent_purple())
+                draw_text(win, badge, gx + 42.0, gy + 22.0, 11.0, face_semibold(), accent_cyan())
+            }
+            draw_text(win, text_truncate(vault_names.get(i), 22), gx + 10.0, gy + 98.0, 11.5, face_semibold(), text_primary())
+            draw_text(win, text_truncate(vault_paths.get(i), 26), gx + 10.0, gy + 114.0, 9.5, face_mono(), text_dim())
+            gx = gx + 210.0
+            i = i + 1
+        }
+    }
+    pop_clip(win)
+}

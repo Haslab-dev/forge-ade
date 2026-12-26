@@ -18,6 +18,8 @@ import {
     proc_stream_open, proc_stream_has_line, proc_stream_poll_line,
     proc_stream_status, proc_stream_close,
     pty_spawn, pty_read, pty_write, pty_close,
+    tex_create, tex_upload_bytes, tex_load_file, tex_destroy, save_png_bytes,
+    webview_attach, webview_set_frame, webview_set_visible, webview_load_file, webview_eval_js, webview_destroy,
     measure_text_width
 } from "native"
 import {
@@ -61,9 +63,15 @@ import {
     extract_symbols, strip_ansi_simple, draw_editor_sidebar, draw_editor_full
 } from "./editor_full.arca"
 import {
-    draw_studio_view, draw_quota_popover, draw_settings_modal,
+    draw_quota_popover, draw_settings_modal,
     draw_history_flyout, draw_project_flyout
 } from "./modes.arca"
+import {
+    paint_w, paint_h, PaintDoc, paint_doc_new
+} from "paint"
+import {
+    paint_swatch_rgba, studio_starter_html, studio_side_w, draw_studio_full
+} from "./studio_full.arca"
 import {
     kb_col_index, kb_matches_filter, draw_kanban_full, draw_kanban_detail_modal
 } from "./kanban_view.arca"
@@ -71,13 +79,13 @@ import {
     bot_nav_w, bot_insp_w, draw_bot_left_nav, draw_bot_header,
     draw_bot_dashboard_view, draw_bot_right_inspector, draw_bot_reset_modal
 } from "./bots_view.arca"
-import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file, is_dir as fs_is_dir } from "std/fs"
+import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file, is_dir as fs_is_dir, modified_ms as fs_mtime, mkdir_all as fs_mkdir_all } from "std/fs"
 import { current_dir as env_cwd } from "std/env"
 import { now_ms, unix_ms } from "std/time"
 import { StringVec, Vec, arena_begin, arena_end } from "std/collections"
 import {
     len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains,
-    starts_with as str_starts_with, left as str_left, slice as str_slice, rfind as str_rfind,
+    starts_with as str_starts_with, ends_with as str_ends_with, left as str_left, slice as str_slice, rfind as str_rfind,
     split as str_split, split_count as str_split_count, to_string as i64_to_str,
     parse_i64
 } from "std/string"
@@ -243,6 +251,27 @@ fn push_msg(
 
 fn clear_msgs(roles: StringVec, contents: StringVec, wsums: StringVec, wdets: StringVec, exp: StringVec) {
     roles.clear(); contents.clear(); wsums.clear(); wdets.clear(); exp.clear()
+}
+
+fn reload_vault_textures(win: i64, vpaths: StringVec, vtexs: Vec) needs { Ffi, Fs } {
+    let mut k: i64 = 0
+    while k < vtexs.len() {
+        let tid = vtexs.get(k)
+        if tid > 0 { tex_destroy(win, tid) }
+        k = k + 1
+    }
+    while vtexs.len() > 0 { let _p = vtexs.pop() }
+    let mut i: i64 = 0
+    while i < vpaths.len() {
+        let p = vpaths.get(i)
+        let pl = str_lower(p)
+        if (str_ends_with(pl, ".png") || str_ends_with(pl, ".jpg") || str_ends_with(pl, ".jpeg") || str_ends_with(pl, ".webp")) && i < 16 {
+            vtexs.push(tex_load_file(win, p))
+        } else {
+            vtexs.push(0)
+        }
+        i = i + 1
+    }
 }
 
 fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
@@ -414,10 +443,28 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let mut kb_ed_assignee = ""
     let mut kb_ed_focus: i64 = 0
 
-    let mut studio_sub: i64 = 1
-    let mut studio_brush: i64 = 0
-    let paint_x = Vec.new(); let paint_y = Vec.new(); let paint_c = Vec.new()
-    let vault_names = StringVec.new(); let vault_paths = StringVec.new()
+    let mut studio_sub: i64 = 0          // 0=Canvas (WKWebView), 1=Paint (RGBA8 GPU), 2=Vault
+    let mut studio_side_open: bool = true
+    let mut studio_canvas_view: i64 = 0  // 0=Preview, 1=Split, 2=Code RO
+    let mut studio_wv: i64 = 0
+    let mut studio_html_path = `${workspace_dir}/.forge/studio/canvas.html`
+    let mut studio_html_src = studio_starter_html()
+    let mut studio_html_mtime: i64 = 0
+    let mut studio_slide_idx: i64 = 0
+    let mut studio_co_prompt = ""
+    let mut studio_co_log = "Studio AI Co-Creator ready.\n\nHTML Canvas is strictly READ-ONLY for manual editing and updated automatically when an Agent edits the file.\n\nType a design instruction below and press Enter to ask the active Agent to update the HTML!"
+
+    let mut paint_doc = paint_doc_new()
+    let mut paint_tex_id: i64 = 0
+    let mut paint_tex_dirty: bool = true
+    let mut paint_tool: i64 = 0          // 0=Brush, 1=Airbrush, 2=Eraser, 3=Fill, 4=Eyedropper
+    let mut paint_color: i64 = paint_swatch_rgba(0)
+    let mut paint_size: i64 = 8
+    let mut paint_dragging: bool = false
+    let mut paint_last_x: f64 = 0.0
+    let mut paint_last_y: f64 = 0.0
+
+    let vault_names = StringVec.new(); let vault_paths = StringVec.new(); let vault_texs = Vec.new()
     let _vc = load_studio_vault(workspace_dir, vault_names, vault_paths)
 
     // Preload newest real ForgeADE session
@@ -723,7 +770,24 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             }
             draw_kanban_full(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, path_basename(workspace_dir), kb_new_task, kb_view_mode, kb_pri_filter, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
         } else if mode == 4 {
-            draw_studio_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, studio_sub, studio_brush, paint_x, paint_y, paint_c, vault_names, vault_paths)
+            if studio_sub == 1 {
+                if paint_tex_id == 0 {
+                    paint_tex_id = tex_create(win, paint_w(), paint_h())
+                    paint_tex_dirty = true
+                }
+                if paint_tex_dirty && paint_tex_id > 0 {
+                    let raw_p = paint_doc.composite_raw_ptr()
+                    let _ok = tex_upload_bytes(win, paint_tex_id, raw_p, paint_w(), paint_h())
+                    paint_tex_dirty = false
+                }
+            }
+            draw_studio_full(
+                win, main_x, main_w, top_h, wh - top_h - st_h, mx, my,
+                studio_sub, studio_side_open, studio_canvas_view,
+                studio_html_path, studio_html_src, studio_co_prompt, studio_co_log,
+                paint_doc, paint_tex_id, paint_tool, paint_color, paint_size,
+                vault_names, vault_paths, vault_texs
+            )
         } else if mode == 1 && bot_view_tab >= 1 && bot_view_tab <= 3 {
             draw_bot_dashboard_view(
                 win, main_x, top_h, main_w, wh - top_h - st_h, mx, my,
@@ -789,6 +853,43 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             draw_kanban_detail_modal(win, ww, wh, mx, my, kb_keys.get(kb_detail_idx), kb_ed_title, kb_ed_desc, kb_ed_status, kb_ed_pri, kb_ed_assignee, kb_ed_focus)
         }
 
+        // Synchronize Embedded macOS WKWebView (Studio Canvas) — strictly hidden when any overlay is open!
+        let any_overlay = settings_open || quota_open || popover_open != 0 || history_flyout || proj_flyout_idx >= 0 || bot_reset_open || kb_detail_idx >= 0
+        let show_wv = (mode == 4) && (studio_sub == 0) && (studio_canvas_view == 0 || studio_canvas_view == 1) && !any_overlay
+        if show_wv {
+            let sw_st = studio_side_w(studio_side_open)
+            let work_x_st = main_x + sw_st
+            let work_w_st = max_f64(240.0, main_w - sw_st)
+            let pw_st = if studio_canvas_view == 1 { work_w_st * 0.54 } else { work_w_st }
+            let wv_x = work_x_st + 9.0
+            let wv_y = top_h + 44.0 + 32.0 + 9.0
+            let wv_w = max_f64(120.0, pw_st - 18.0)
+            let wv_h = max_f64(120.0, wh - top_h - st_h - 44.0 - 32.0 - 18.0)
+
+            if !fs_exists(studio_html_path) {
+                fs_mkdir_all(`${workspace_dir}/.forge/studio`)
+                let _w = fs_write(studio_html_path, studio_starter_html())
+            }
+            let cur_hmt = fs_mtime(studio_html_path)
+            if studio_wv == 0 {
+                studio_wv = webview_attach(win, wv_x, wv_y, wv_w, wv_h)
+                studio_html_src = fs_read(studio_html_path)
+                studio_html_mtime = cur_hmt
+                let _ld = webview_load_file(studio_wv, studio_html_path)
+            } else {
+                webview_set_frame(win, studio_wv, wv_x, wv_y, wv_w, wv_h)
+                if cur_hmt != studio_html_mtime && cur_hmt > 0 {
+                    studio_html_mtime = cur_hmt
+                    studio_html_src = fs_read(studio_html_path)
+                    let _ld = webview_load_file(studio_wv, studio_html_path)
+                    studio_co_log = studio_co_log + "\n[Auto-Reload] Agent updated HTML on disk."
+                }
+            }
+            webview_set_visible(studio_wv, true)
+        } else if studio_wv > 0 {
+            webview_set_visible(studio_wv, false)
+        }
+
         end_frame(win)
 
         // 3. Block for Next Event (0.0% idle CPU)
@@ -797,17 +898,25 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
 
         if ev == 4 {
             mx = ev_x(win); my = ev_y(win)
+        } else if ev == 3 {
+            paint_dragging = false
         } else if ev == 8 {
             mx = ev_x(win); my = ev_y(win)
-            if mode == 4 && studio_sub != 2 {
-                let art_x = main_x + 270.0
-                let art_y = top_h + 64.0
-                let art_w = max_f64(240.0, main_w - 290.0)
-                let art_h = max_f64(200.0, wh - top_h - st_h - 84.0)
-                if hit_rect(mx, my, art_x, art_y, art_w, art_h) && paint_x.len() < 4000 {
-                    paint_x.push(parse_i64(`${mx - art_x}`))
-                    paint_y.push(parse_i64(`${my - art_y}`))
-                    paint_c.push(studio_brush)
+            if mode == 4 && studio_sub == 1 && paint_dragging && (paint_tool == 0 || paint_tool == 1 || paint_tool == 2) {
+                let sw_st = studio_side_w(studio_side_open)
+                let work_x_st = main_x + sw_st
+                let work_w_st = max_f64(240.0, main_w - sw_st)
+                let canvas_area_w = max_f64(240.0, work_w_st - 228.0)
+                let art_x = work_x_st + 18.0
+                let art_y = top_h + 60.0
+                let art_w = max_f64(200.0, canvas_area_w - 36.0)
+                let art_h = max_f64(160.0, wh - top_h - st_h - 44.0 - 58.0 - 28.0)
+                if hit_rect(mx, my, art_x, art_y, art_w, art_h) {
+                    let px = ((mx - art_x) / art_w) * (1.0 * paint_w())
+                    let py = ((my - art_y) / art_h) * (1.0 * paint_h())
+                    paint_doc.stroke_segment(paint_last_x, paint_last_y, px, py, 1.0 * paint_size, paint_color, paint_tool)
+                    paint_last_x = px; paint_last_y = py
+                    paint_tex_dirty = true
                 }
             }
         } else if ev == 5 {
@@ -900,6 +1009,36 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 active_sess_path = ""; active_bot_sess = -1; agy_conv_id = ""
                 session_id = i64_to_str(unix_ms()); session_title = "New Session"
                 chat_scroll = 0.0; status_msg = "Started new session"
+            } else if mode == 4 && !settings_open {
+                // Studio AI Co-Creator input (Agent-only HTML updates; Code view is strictly Read-Only!)
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if is_cmd && key == 6 && studio_sub == 1 {
+                    if has_mod(mods, 2) { paint_doc = paint_doc.redo() } else { paint_doc = paint_doc.undo() }
+                    paint_tex_dirty = true
+                } else if studio_side_open {
+                    if text_is_submit(key, mods) {
+                        let req = str_trim(studio_co_prompt)
+                        if str_len(req) > 0 && !is_streaming {
+                            studio_co_prompt = ""
+                            studio_co_log = studio_co_log + `\n\nYou: ${req}\nAgent: Updating ${path_basename(studio_html_path)}...`
+                            let agent_prompt = `Update the Studio HTML file at ${studio_html_path} directly on disk. Request: ${req}`
+                            if harness >= 1 {
+                                let cmd = build_acp_command(harness, harness_model_id(harness, active_agy), effort_idx, perm_mode, "", agent_prompt)
+                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", agent_prompt, "", "")
+                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "Editing Studio HTML...", "")
+                                agy_streamed_any = false; active_tool = ""; live_tool_count = 0
+                                proc_handle = proc_stream_open(workspace_dir, cmd)
+                                stream_start_ms = now_ms(); stream_tokens = 0
+                                status_msg = "Studio AI Co-Creator dispatched to Agent..."
+                            } else {
+                                mode = 0; input_text = agent_prompt
+                                status_msg = "Studio HTML edit loaded into Agent composer"
+                            }
+                        }
+                    } else {
+                        studio_co_prompt = text_apply_key(studio_co_prompt, key, mods, txt, clip)
+                    }
+                }
             } else if mode == 3 && !settings_open {
                 if text_is_submit(key, mods) {
                     let t = str_trim(kb_new_task)
@@ -1391,6 +1530,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 } else if hit_rect(mx, my, 10.0, 208.0, 36.0, 34.0) {
                     mode = 4; history_flyout = false; proj_flyout_idx = -1
                     let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
+                    if studio_sub == 2 { reload_vault_textures(win, vault_paths, vault_texs) }
                     status_msg = "Studio Mode v2"
                 } else if hit_rect(mx, my, 10.0, 260.0, 36.0, 34.0) {
                     // Toggle Floating History Flyout (uses cached hist_* — instant, 0 lag!)
@@ -1940,30 +2080,181 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 10. Studio v2 Clicks
-            if !handled && mode == 4 {
+            // 10. Studio v2 Clicks (Canvas WKWebView + Read-Only Code + Multi-Layer RGBA Paint + Vault)
+            if !handled && mode == 4 && my >= top_h && my < wh - st_h {
                 handled = true
-                let sx = main_x + 124.0
-                if hit_rect(mx, my, sx + 3.0, top_h + 11.0, 72.0, 22.0) { studio_sub = 0; status_msg = "Studio · Canvas" }
-                else if hit_rect(mx, my, sx + 76.0, top_h + 11.0, 72.0, 22.0) { studio_sub = 1; status_msg = "Studio · Paint" }
-                else if hit_rect(mx, my, sx + 149.0, top_h + 11.0, 72.0, 22.0) {
-                    studio_sub = 2
-                    let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
-                    status_msg = `Studio · Vault (${vault_names.len()} assets)`
-                } else if studio_sub != 2 && hit_rect(mx, my, main_x + main_w - 82.0, top_h + 9.0, 68.0, 26.0) {
-                    while paint_x.len() > 0 { let _a = paint_x.pop(); let _b = paint_y.pop(); let _c = paint_c.pop() }
-                    status_msg = "Cleared Studio canvas"
-                } else if studio_sub != 2 && my < top_h + 44.0 {
-                    let mut bi: i64 = 0; let mut bx = main_x + main_w - 260.0
-                    while bi < 6 {
-                        if hit_rect(mx, my, bx, top_h + 10.0, 24.0, 24.0) { studio_brush = bi; break }
-                        bx = bx + 28.0; bi = bi + 1
+                let body_y = top_h + 44.0
+                let body_h = max_f64(140.0, wh - top_h - st_h - 44.0)
+                let sw_st = studio_side_w(studio_side_open)
+                let work_x_st = main_x + sw_st
+                let work_w_st = max_f64(240.0, main_w - sw_st)
+                let sx = main_x + 152.0
+
+                if my < body_y {
+                    // Header clicks
+                    if hit_rect(mx, my, main_x + 12.0, top_h + 9.0, 28.0, 26.0) {
+                        studio_side_open = !studio_side_open
+                    } else if hit_rect(mx, my, sx + 3.0, top_h + 11.0, 72.0, 22.0) {
+                        studio_sub = 0; status_msg = "Studio · Canvas (Read-Only WKWebView)"
+                    } else if hit_rect(mx, my, sx + 76.0, top_h + 11.0, 72.0, 22.0) {
+                        studio_sub = 1; paint_tex_dirty = true; status_msg = "Studio · Paint (Multi-Layer RGBA8)"
+                    } else if hit_rect(mx, my, sx + 149.0, top_h + 11.0, 72.0, 22.0) {
+                        studio_sub = 2
+                        let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
+                        reload_vault_textures(win, vault_paths, vault_texs)
+                        status_msg = `Studio · Vault (${vault_names.len()} assets)`
+                    } else if studio_sub == 0 {
+                        let cvx = main_x + main_w - 376.0
+                        if hit_rect(mx, my, cvx + 3.0, top_h + 11.0, 64.0, 22.0) { studio_canvas_view = 0 }
+                        else if hit_rect(mx, my, cvx + 68.0, top_h + 11.0, 56.0, 22.0) { studio_canvas_view = 1 }
+                        else if hit_rect(mx, my, cvx + 125.0, top_h + 11.0, 70.0, 22.0) { studio_canvas_view = 2 }
+                        else if hit_rect(mx, my, main_x + main_w - 168.0, top_h + 9.0, 66.0, 26.0) {
+                            if fs_exists(studio_html_path) {
+                                studio_html_src = fs_read(studio_html_path)
+                                if studio_wv > 0 { let _r = webview_load_file(studio_wv, studio_html_path) }
+                                status_msg = "Reloaded Studio HTML"
+                            }
+                        } else if hit_rect(mx, my, main_x + main_w - 94.0, top_h + 9.0, 82.0, 26.0) {
+                            fs_mkdir_all(`${workspace_dir}/.forge/studio`)
+                            studio_html_path = `${workspace_dir}/.forge/studio/artifact_${unix_ms()}.html`
+                            studio_html_src = studio_starter_html()
+                            let _w = fs_write(studio_html_path, studio_html_src)
+                            studio_html_mtime = fs_mtime(studio_html_path)
+                            if studio_wv > 0 { let _r = webview_load_file(studio_wv, studio_html_path) }
+                            status_msg = `Created ${path_basename(studio_html_path)}`
+                        }
+                    } else if studio_sub == 1 {
+                        let ex_x = main_x + main_w - 102.0
+                        let cl_x = ex_x - 66.0; let rd_x = cl_x - 60.0; let un_x = rd_x - 60.0
+                        if hit_rect(mx, my, ex_x, top_h + 9.0, 90.0, 26.0) {
+                            fs_mkdir_all(`${workspace_dir}/.forge/studio`)
+                            let out_png = `${workspace_dir}/.forge/studio/paint_${unix_ms()}.png`
+                            let ok = save_png_bytes(out_png, paint_doc.composite_raw_ptr(), paint_w(), paint_h())
+                            status_msg = if ok { `Exported ${path_basename(out_png)}` } else { "PNG export failed" }
+                        } else if hit_rect(mx, my, cl_x, top_h + 9.0, 58.0, 26.0) {
+                            paint_doc = paint_doc.snapshot_undo(); paint_doc.clear_active_layer(); paint_tex_dirty = true
+                            status_msg = "Cleared active paint layer"
+                        } else if hit_rect(mx, my, rd_x, top_h + 9.0, 52.0, 26.0) {
+                            paint_doc = paint_doc.redo(); paint_tex_dirty = true
+                        } else if hit_rect(mx, my, un_x, top_h + 9.0, 52.0, 26.0) {
+                            paint_doc = paint_doc.undo(); paint_tex_dirty = true
+                        }
                     }
-                } else if studio_sub != 2 {
-                    let art_x = main_x + 270.0; let art_y = top_h + 64.0
-                    let art_w = max_f64(240.0, main_w - 290.0); let art_h = max_f64(200.0, wh - top_h - st_h - 84.0)
-                    if hit_rect(mx, my, art_x, art_y, art_w, art_h) && paint_x.len() < 4000 {
-                        paint_x.push(parse_i64(`${mx - art_x}`)); paint_y.push(parse_i64(`${my - art_y}`)); paint_c.push(studio_brush)
+                } else if studio_side_open && mx < work_x_st {
+                    // AI Co-Creator Send button click
+                    let sbtn_y = body_y + body_h - 38.0
+                    if hit_rect(mx, my, main_x + 12.0, sbtn_y, sw_st - 24.0, 28.0) {
+                        let req = str_trim(studio_co_prompt)
+                        if str_len(req) > 0 && !is_streaming {
+                            studio_co_prompt = ""
+                            studio_co_log = studio_co_log + `\n\nYou: ${req}\nAgent: Updating ${path_basename(studio_html_path)}...`
+                            let agent_prompt = `Update the Studio HTML file at ${studio_html_path} directly on disk. Request: ${req}`
+                            if harness >= 1 {
+                                let cmd = build_acp_command(harness, harness_model_id(harness, active_agy), effort_idx, perm_mode, "", agent_prompt)
+                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", agent_prompt, "", "")
+                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "Editing Studio HTML...", "")
+                                agy_streamed_any = false; active_tool = ""; live_tool_count = 0
+                                proc_handle = proc_stream_open(workspace_dir, cmd)
+                                stream_start_ms = now_ms(); stream_tokens = 0
+                                status_msg = "Studio AI Co-Creator dispatched to Agent..."
+                            } else {
+                                mode = 0; input_text = agent_prompt
+                            }
+                        }
+                    }
+                } else if studio_sub == 0 && my < body_y + 32.0 {
+                    // Canvas JS Bridge controls (Prev / Next / Reset Cam)
+                    let jx = work_x_st + work_w_st - 196.0
+                    if studio_wv > 0 {
+                        if hit_rect(mx, my, jx, body_y + 4.0, 56.0, 22.0) {
+                            if studio_slide_idx > 0 { studio_slide_idx = studio_slide_idx - 1 }
+                            webview_eval_js(studio_wv, `if(window.forgeStudio&&window.forgeStudio.setSlide)window.forgeStudio.setSlide(${studio_slide_idx});`)
+                        } else if hit_rect(mx, my, jx + 60.0, body_y + 4.0, 56.0, 22.0) {
+                            studio_slide_idx = studio_slide_idx + 1
+                            webview_eval_js(studio_wv, `if(window.forgeStudio&&window.forgeStudio.setSlide)window.forgeStudio.setSlide(${studio_slide_idx});`)
+                        } else if hit_rect(mx, my, jx + 120.0, body_y + 4.0, 66.0, 22.0) {
+                            webview_eval_js(studio_wv, "if(window.forgeStudio&&window.forgeStudio.resetCamera)window.forgeStudio.resetCamera();window.scrollTo(0,0);")
+                        }
+                    }
+                } else if studio_sub == 1 {
+                    // Paint Canvas, Floating Tool Dock & Right Layers Panel clicks
+                    let lay_w: f64 = 228.0
+                    let canvas_area_w = max_f64(240.0, work_w_st - lay_w)
+                    let dock_h: f64 = 58.0
+                    let art_x = work_x_st + 18.0; let art_y = body_y + 16.0
+                    let art_w = max_f64(200.0, canvas_area_w - 36.0)
+                    let art_h = max_f64(160.0, body_h - dock_h - 28.0)
+
+                    if mx >= work_x_st + canvas_area_w {
+                        // Right Layers panel
+                        let lx = work_x_st + canvas_area_w
+                        let mut li: i64 = paint_doc.layer_count - 1
+                        let mut ly = body_y + 44.0
+                        while li >= 0 {
+                            if hit_rect(mx, my, lx + 18.0, ly + 11.0, 22.0, 22.0) {
+                                paint_doc.toggle_layer_vis(li); paint_tex_dirty = true; break
+                            } else if hit_rect(mx, my, lx + 10.0, ly, lay_w - 20.0, 44.0) {
+                                paint_doc = paint_doc.set_active_layer(li)
+                                status_msg = `Active layer: ${paint_doc.names.get(li)}`; break
+                            }
+                            ly = ly + 50.0; li = li - 1
+                        }
+                    } else if my >= body_y + body_h - dock_h {
+                        // Floating Tool Dock
+                        let dock_w = min_f64(680.0, canvas_area_w - 28.0)
+                        let dock_x = work_x_st + (canvas_area_w - dock_w) * 0.5
+                        let dock_y = body_y + body_h - dock_h + 4.0
+                        let mut ti: i64 = 0; let mut tx = dock_x + 10.0
+                        while ti < 5 {
+                            if hit_rect(mx, my, tx, dock_y + 9.0, 48.0, 28.0) { paint_tool = ti; break }
+                            tx = tx + 53.0; ti = ti + 1
+                        }
+                        let sz_x = dock_x + 281.0
+                        if hit_rect(mx, my, sz_x, dock_y + 10.0, 24.0, 26.0) {
+                            if paint_size > 2 { paint_size = paint_size - 2 }
+                        } else if hit_rect(mx, my, sz_x + 62.0, dock_y + 10.0, 24.0, 26.0) {
+                            if paint_size < 48 { paint_size = paint_size + 2 }
+                        } else {
+                            let mut ci: i64 = 0; let mut cx = sz_x + 98.0
+                            while ci < 8 {
+                                if hit_rect(mx, my, cx - 2.0, dock_y + 11.0, 24.0, 24.0) { paint_color = paint_swatch_rgba(ci); break }
+                                cx = cx + 25.0; ci = ci + 1
+                            }
+                        }
+                    } else if hit_rect(mx, my, art_x, art_y, art_w, art_h) {
+                        // Direct RGBA8 Canvas Paint / Fill / Eyedropper
+                        let px = ((mx - art_x) / art_w) * (1.0 * paint_w())
+                        let py = ((my - art_y) / art_h) * (1.0 * paint_h())
+                        if paint_tool == 4 {
+                            let sampled = paint_doc.sample_color(parse_i64(`${px}`), parse_i64(`${py}`))
+                            if sampled != 0 { paint_color = sampled; status_msg = "Picked canvas color" }
+                        } else if paint_tool == 3 {
+                            paint_doc = paint_doc.snapshot_undo()
+                            paint_doc.flood_fill_at(parse_i64(`${px}`), parse_i64(`${py}`), paint_color)
+                            paint_tex_dirty = true
+                        } else {
+                            paint_doc = paint_doc.snapshot_undo()
+                            paint_doc.stroke_segment(px, py, px, py, 1.0 * paint_size, paint_color, paint_tool)
+                            paint_last_x = px; paint_last_y = py; paint_dragging = true
+                            paint_tex_dirty = true
+                        }
+                    }
+                } else if studio_sub == 2 {
+                    // Vault Asset Click -> open HTML in Canvas WKWebView!
+                    let mut i: i64 = 0; let mut gx = work_x_st + 20.0; let mut gy = body_y + 48.0
+                    while i < vault_names.len() {
+                        if gx + 208.0 > work_x_st + work_w_st - 16.0 { gx = work_x_st + 20.0; gy = gy + 144.0 }
+                        if hit_rect(mx, my, gx, gy, 198.0, 132.0) {
+                            let vp = vault_paths.get(i)
+                            if str_ends_with(str_lower(vp), ".html") {
+                                studio_html_path = vp; studio_html_src = fs_read(vp)
+                                studio_html_mtime = fs_mtime(vp); studio_sub = 0
+                                if studio_wv > 0 { let _ld = webview_load_file(studio_wv, vp) }
+                                status_msg = `Previewing ${vault_names.get(i)}`
+                            }
+                            break
+                        }
+                        gx = gx + 210.0; i = i + 1
                     }
                 }
             }
@@ -2214,6 +2505,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     if http_handle != 0 { http_stream_close(http_handle) }
     if proc_handle != 0 { proc_stream_close(proc_handle) }
     if term_fd >= 0 { pty_close(term_fd) }
+    if studio_wv > 0 { webview_destroy(studio_wv) }
+    if paint_tex_id > 0 { tex_destroy(win, paint_tex_id) }
+    paint_doc.free()
     ed_tb.free()
     window_close(win)
 }
