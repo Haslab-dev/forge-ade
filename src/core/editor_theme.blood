@@ -1,0 +1,70 @@
+namespace forge_ade_blood.core.editor_theme
+
+// Editor syntax highlighting & diff gutter color tokens ported 1:1 from
+// `../forge-ade/app/native/pkg/theme/editor_theme.go`.
+
+@derive(Copy, Eq)
+pub struct EditorSyntaxPalette {
+    pub bg: u32
+    pub gutter_bg: u32
+    pub gutter_fg: u32
+    pub line_highlight: u32
+    pub selection: u32
+    pub fg: u32
+    pub keyword: u32
+    pub string_lit: u32
+    pub comment: u32
+    pub type_name: u32
+    pub func_name: u32
+    pub number_lit: u32
+    pub operator: u32
+    pub diff_add: u32
+    pub diff_del: u32
+    pub diff_mod: u32
+}
+
+pub fn syntax_dark() -> EditorSyntaxPalette {
+    EditorSyntaxPalette {
+        bg: 0x10131A,
+        gutter_bg: 0x0C0F14,
+        gutter_fg: 0x647084,
+        line_highlight: 0x171C26,
+        selection: 0x25324A,
+        fg: 0xE6ECF5,
+        keyword: 0xC084FC,
+        string_lit: 0x4ADE80,
+        comment: 0x64748B,
+        type_name: 0x38BDF8,
+        func_name: 0x60A5FA,
+        number_lit: 0xFBBF24,
+        operator: 0x94A3B8,
+        diff_add: 0x22C55E,
+        diff_del: 0xF43F5E,
+        diff_mod: 0xF59E0B,
+    }
+}
+
+pub fn syntax_light() -> EditorSyntaxPalette {
+    EditorSyntaxPalette {
+        bg: 0xFFFFFF,
+        gutter_bg: 0xF7F7FA,
+        gutter_fg: 0x8E8E9E,
+        line_highlight: 0xF2F2F8,
+        selection: 0xDCDCF0,
+        fg: 0x18181B,
+        keyword: 0x7C3AED,
+        string_lit: 0x15803D,
+        comment: 0x71717A,
+        type_name: 0x0284C7,
+        func_name: 0x2563EB,
+        number_lit: 0xD97706,
+        operator: 0x52525B,
+        diff_add: 0x16A34A,
+        diff_del: 0xE11D48,
+        diff_mod: 0xD97706,
+    }
+}
+
+pub fn for_appearance(dark: bool) -> EditorSyntaxPalette {
+    if dark { syntax_dark() } else { syntax_light() }
+}

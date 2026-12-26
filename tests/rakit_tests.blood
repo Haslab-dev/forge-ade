@@ -288,5 +288,12 @@ test "rakit engine executes tools with permission gating in TempDir" {
         let read_res = eng.execute_tool_checked("s1", "read_file", r_args, .Plan)
         assert !read_res.is_error
         assert read_res.output == "hello forge"
+
+        // Undo the edit checkpoint back to "hello blood"
+        assert eng.checkpoint_turn == 2
+        let undo1 = eng.undo_last_checkpoint("s1")
+        assert undo1.contains("Restored checkpoint #2")
+        let read_after_undo = eng.execute_tool_checked("s1", "read_file", r_args, .Plan)
+        assert read_after_undo.output == "hello blood"
     }
 }

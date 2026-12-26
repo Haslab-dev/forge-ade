@@ -1,0 +1,42 @@
+namespace forge_ade_blood.core.settings_search
+
+// Settings search index ported from `../forge-ade/app/native/pkg/ui/settings_search.go`.
+
+pub struct SettingsSearchItem {
+    pub section: str
+    pub title: str
+    pub keywords: str
+}
+
+pub fn all_settings_items() -> Vec<SettingsSearchItem> {
+    [
+        SettingsSearchItem { section: "General", title: "Workspace & Startup", keywords: "workspace default folder startup" },
+        SettingsSearchItem { section: "Appearance", title: "Theme & Color Palette", keywords: "dark light iris obsidian palette font zoom" },
+        SettingsSearchItem { section: "Shortcuts", title: "Keyboard Shortcuts", keywords: "keybinding hotkey cmd shortcut remap" },
+        SettingsSearchItem { section: "Providers", title: "LLM Providers & API Keys", keywords: "openai anthropic gemini deepseek provider model api key" },
+        SettingsSearchItem { section: "ACP Agents", title: "External ACP CLI Drivers", keywords: "acp agy opencode claude codex cli" },
+        SettingsSearchItem { section: "Accounts & Usage", title: "Quota & Token Usage", keywords: "quota usage billing cost tokens account" },
+        SettingsSearchItem { section: "Automations", title: "Schedules & Cron Jobs", keywords: "cron schedule automation bot trigger" },
+        SettingsSearchItem { section: "Extensions & MCP", title: "MCP Servers & Skills", keywords: "mcp server skill extension plugin" },
+        SettingsSearchItem { section: "Tools & Context", title: "Permissions, Hooks & Memory", keywords: "permission yolo plan build hook memory checkpoint" },
+        SettingsSearchItem { section: "Studio", title: "Canvas, Paint & Export", keywords: "studio canvas paint vault export svg png" },
+    ]
+}
+
+pub fn search_settings(query: str) -> Vec<SettingsSearchItem> {
+    let q = query.trim().lower()
+    let all = all_settings_items()
+    if q.is_empty() {
+        return all
+    }
+    let out: Vec<SettingsSearchItem> = []
+    for item in all {
+        if item.section.lower().contains(q)
+            || item.title.lower().contains(q)
+            || item.keywords.lower().contains(q)
+        {
+            out.push(item.clone())
+        }
+    }
+    out
+}

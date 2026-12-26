@@ -1,0 +1,42 @@
+namespace forge_ade_blood.ui
+
+// Asset path resolver & PNG image loader for copied ForgeADE assets
+// (`assets/avatars/`, `assets/subagent_avatars/`, `assets/hero.png`, `assets/theme/appicon.png`).
+
+pub fn resolve_bot_avatar_path(bot_name: str, workspace_root: str) -> str {
+    let slug = bot_name.trim().lower().replace(" ", "_")
+    if workspace_root.is_empty() {
+        "assets/avatars/${slug}.png"
+    } else {
+        "${workspace_root}/assets/avatars/${slug}.png"
+    }
+}
+
+pub fn resolve_hero_image_path(workspace_root: str) -> str {
+    if workspace_root.is_empty() {
+        "assets/hero.png"
+    } else {
+        "${workspace_root}/assets/hero.png"
+    }
+}
+
+pub fn resolve_app_icon_path(workspace_root: str) -> str {
+    if workspace_root.is_empty() {
+        "assets/theme/appicon.png"
+    } else {
+        "${workspace_root}/assets/theme/appicon.png"
+    }
+}
+
+/// Decode a bot's PNG avatar into an RGBA pixel buffer (returns empty DecodedImage if missing).
+pub fn load_bot_avatar_rgba(
+    bot_name: str,
+    workspace_root: str,
+) -> forge_ade_blood.core.studio.DecodedImage needs { std.sys.Fs, std.sys.Process } {
+    let p = resolve_bot_avatar_path(bot_name, workspace_root)
+    let ok = std.sys.Fs.exists(p) catch { _ => false }
+    if !ok {
+        return forge_ade_blood.core.studio.DecodedImage {}
+    }
+    forge_ade_blood.core.studio.decode_image_preview(p, 64).unwrap_or(forge_ade_blood.core.studio.DecodedImage {})
+}

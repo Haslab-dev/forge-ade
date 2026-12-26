@@ -72,6 +72,22 @@ pub struct ContentBlock {
     is_error: bool = false
 }
 
+/// Format elapsed turn duration matching ForgeADE `turn_activity.go` (`Worked for 8s`, `Worked for 2m 25s`).
+pub fn format_worked_duration(ms: u64) -> str {
+    let secs = if ms < 1000 { 1 } else { ms / 1000 }
+    if secs < 60 {
+        "${secs}s"
+    } else {
+        let mins = secs / 60
+        let rem = secs % 60
+        if rem == 0 {
+            "${mins}m"
+        } else {
+            "${mins}m ${rem}s"
+        }
+    }
+}
+
 /// Block-based agent message.
 @derive(std.Json)
 pub struct AgentMessage {
@@ -79,6 +95,20 @@ pub struct AgentMessage {
     role: str
     blocks: Vec<ContentBlock> = []
     timestamp_ns: u64 = 0
+    duration_ms: u64 = 0
+}
+
+pub fn AgentMessage.worked_duration_str(m: AgentMessage) -> str {
+    if m.duration_ms > 0 {
+        return format_worked_duration(m.duration_ms)
+    }
+    // Fallback for historical disk sessions without duration_ms: estimate from blocks (min 1s)
+    let tc: u64 = 0
+    for b in m.blocks {
+        if b.block_type == "tool_call" { tc += 1 }
+    }
+    let est_ms = if tc > 0 { tc * 2500 } else { 2000 }
+    format_worked_duration(est_ms)
 }
 
 pub fn AgentMessage.text(m: AgentMessage) -> str {
@@ -89,6 +119,18 @@ pub fn AgentMessage.text(m: AgentMessage) -> str {
         }
     }
     out
+}
+
+/// Native-style session title from the first user prompt.
+pub fn title_from_prompt(prompt: str) -> str {
+    let t = prompt.trim().replace("\n", " ")
+    if t.is_empty() {
+        return "New task"
+    }
+    if t.len() > 48 {
+        return "${t[0..47]}…"
+    }
+    t
 }
 
 pub fn AgentMessage.thinking(m: AgentMessage) -> str {
@@ -343,6 +385,7 @@ pub struct Session {
     estimated_cost_usd: f64 = 0.0
     last_error: str = ""
     parent_session_id: str = ""
+    bot_id: str = ""
     created_at_ns: u64 = 0
     updated_at_ns: u64 = 0
 }

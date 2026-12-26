@@ -66,6 +66,44 @@ pub fn Manager.save(m: Manager) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text(m.sessions_path(), sjson)?
     let ojson = std.json.encode<OrchestrationConfig>(m.orch_config)
     std.sys.write_text(m.orchestration_path(), ojson)?
+    m.save_native_session_files()?
+}
+
+priv fn project_bucket(folder: str) -> str {
+    let leaf = folder.trim()
+    if leaf.is_empty() {
+        return "General"
+    }
+    let parts = leaf.split("/")
+    if parts.is_empty() {
+        return "General"
+    }
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() { "General" } else { last }
+}
+
+/// Write native `~/.forge-ade/sessions/<project>/<id>.json` plus `info.json`.
+pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if m.data_dir.is_empty() {
+        return
+    }
+    let root = std.path.join(m.data_dir, "sessions")
+    std.sys.Fs.make_dir_all(root)?
+    for sess in m.sessions {
+        if !sess.bot_id.trim().is_empty() { continue }
+        let bucket = project_bucket(if sess.folder.is_empty() { m.default_folder.clone() } else { sess.folder.clone() })
+        let dir = std.path.join(root, bucket)
+        std.sys.Fs.make_dir_all(dir)?
+        let path = std.path.join(dir, "${sess.id}.json")
+        // Do not clobber a richer native transcript with an empty in-memory shell.
+        if sess.messages.is_empty() && (std.sys.Fs.exists(path) ?? false) {
+            continue
+        }
+        let json = std.json.encode<Session>(sess)
+        std.sys.write_text(path, json)?
+        let info = "{\n  \"workspaceName\": \"${bucket}\",\n  \"projectPath\": \"${sess.folder}\",\n  \"projectName\": \"${bucket}\",\n  \"sessionCount\": ${m.sessions.len()}\n}\n"
+        std.sys.write_text(std.path.join(dir, "info.json"), info)?
+    }
 }
 
 /// Look up an agent definition by ID, role name, or alias.
@@ -99,7 +137,7 @@ pub fn Manager.create_session(
     let proj_folder = if folder.is_empty() { m.default_folder.clone() } else { folder.clone() }
     let proj_name = leaf_name(proj_folder)
     let title = if name_override.trim().is_empty() {
-        "${def.name} #${id_num}"
+        "New task"
     } else {
         name_override.trim()
     }

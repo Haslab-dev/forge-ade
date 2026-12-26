@@ -59,6 +59,10 @@ pub fn draw_editor_surface(
             match s.editor_tab {
                 .Files => {
                     v.field("ed-sb-filter", "Filter files...", s.eng.workspace.filter_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetFileFilter { value: val } })
+                    v.row("ed-new-row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                        v.field("ed-new-in", "New file (e.g. src/foo.blood)", s.new_file_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetNewFileDraft { value: val } })
+                        chip_btn(mut v, "ed-new-btn", "+", "", false, pal, Msg.CreateNewFile)
+                    }
                     v.scroll("ed-files", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
                         let rows = forge_ade_blood.core.workspace.build_tree_rows(
                             s.eng.workspace.files,
@@ -80,12 +84,11 @@ pub fn draw_editor_surface(
                             v.row("ef-$i", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_row }) { mut v =>
                                 if r.is_dir {
                                     v.on_click(Msg.ToggleEditorDir { rel_path: r.rel_path.clone() })
-                                    let chev = if r.expanded { "chevron.down" } else { "chevron.right" }
-                                    v.icon_styled("efd-$i", chev, ui.Size { w: 9.0, h: 9.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 8.5, tint: .Color { color: c_muted }, overlay: false }, st_muted)
-                                    v.icon_styled("eff-$i", if r.expanded { "folder.fill" } else { "folder" }, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.0, tint: .Color { color: c_accent }, overlay: false }, st_tx)
+                                    svg_icon(mut v, "efd-$i", if r.expanded { "chevron_down" } else { "chevron_right" }, 10.0, c_muted)
+                                    svg_icon(mut v, "eff-$i", "folder", 13.0, c_accent)
                                 } else {
                                     v.on_click(Msg.SelectFile { rel_path: r.rel_path.clone() })
-                                    v.icon_styled("efi-$i", "doc.text", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.0, tint: .Color { color: if is_sel { c_accent } else { c_muted } }, overlay: false }, st_tx)
+                                    lang_file_icon(mut v, "efi-$i", r.label, 13.0)
                                 }
                                 v.text("eft-$i", r.label, st_tx)
                             }
@@ -168,10 +171,35 @@ pub fn draw_editor_surface(
                     chip_btn(mut v, "ed-term", "Terminal", "terminal", s.show_terminal, pal, Msg.ToggleTerminal)
                     chip_btn(mut v, "ed-mode", if s.editor_raw_mode { "Code View" } else { "Edit Raw" }, "pencil", s.editor_raw_mode, pal, Msg.ToggleEditorRaw)
                     chip_btn(mut v, "ed-save", "Save", "square.and.arrow.down", false, pal, Msg.SaveFile)
-                    chip_btn(mut v, "ed-ai", "AI Edit", "sparkles", true, pal, Msg.SetMode { mode: .Agent })
+                    chip_btn(mut v, "ed-ai", "AI Edit (⌘I)", "sparkles", s.show_inline_ai, pal, Msg.ToggleInlineAi)
                 }
             }
             v.rect("ed-tab-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+
+            // Optional ⌘I Inline AI Bar (matches Go `inline_ai_bar.go`)
+            if s.show_inline_ai {
+                let st_ai_bar = v.style(ui.Style {
+                    bg: .Some(c_accent_bg),
+                    border: .Some(c_accent),
+                    border_w: 1.0,
+                    radius: 8.0,
+                    pad: ui.Insets.xy(10.0, 6.0),
+                })
+                v.col("ed-inline-ai", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
+                    v.row("ed-ai-inner", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_ai_bar }) { mut v =>
+                        v.icon_styled("ed-ai-ic", "sparkles", ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 12.0, tint: .Color { color: c_accent }, overlay: false }, st_text)
+                        v.field("ed-ai-in", "Ask AI to edit or explain ${workspace_leaf(s.editor_path)}...", s.inline_ai_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetInlineAiDraft { value: val } })
+                        primary_btn(mut v, "ed-ai-go", "Ask Agent", "arrow.up", pal, Msg.SubmitInlineAi)
+                        hdr_icon_btn(mut v, "ed-ai-x", "xmark", false, pal, Msg.ToggleInlineAi)
+                    }
+                    v.row("ed-ai-chips", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                        chip_btn(mut v, "ea-c1", "Add error handling", "", false, pal, Msg.SetInlineAiDraft { value: "Add error handling to this file" })
+                        chip_btn(mut v, "ea-c2", "Add docstring", "", false, pal, Msg.SetInlineAiDraft { value: "Add docstrings to public functions" })
+                        chip_btn(mut v, "ea-c3", "Refactor", "", false, pal, Msg.SetInlineAiDraft { value: "Refactor for clarity and simplicity" })
+                        chip_btn(mut v, "ea-c4", "Write tests", "", false, pal, Msg.SetInlineAiDraft { value: "Write unit tests for this file" })
+                    }
+                }
+            }
 
             // Breadcrumb bar
             if !s.editor_path.is_empty() {

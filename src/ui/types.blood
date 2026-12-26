@@ -20,11 +20,11 @@ pub fn SettingsSection.label(sec: SettingsSection) -> str {
         .General => "General",
         .Appearance => "Appearance",
         .Shortcuts => "Shortcuts",
-        .Providers => "Providers",
-        .AcpAgents => "ACP Agents",
+        .Providers => "Providers & Agents",
+        .AcpAgents => "ACP & CLIs",
         .Accounts => "Accounts & Usage",
         .Automations => "Automations",
-        .Extensions => "Extensions & MCP",
+        .Extensions => "Extensions",
         .ToolsContext => "Tools & Context",
         .Studio => "Studio",
     }
@@ -85,6 +85,37 @@ pub enum BoardViewMode {
     List
 }
 
+/// Right Action Drawer tabs (matches Go ForgeADE `drawer.go`).
+@derive(Copy, Eq, Hash, Show)
+pub enum RightDrawerTab {
+    Changes
+    Terminal
+    Files
+}
+
+/// Git Client surface tabs (matches Go ForgeADE `surfaces.go`).
+@derive(Copy, Eq, Hash, Show)
+pub enum GitTab {
+    Changes
+    History
+    Branches
+    Worktrees
+}
+
+/// Active centered modal dialog (matches Go ForgeADE modal suite).
+@derive(Copy, Eq, Hash, Show)
+pub enum ActiveModal {
+    None
+    CommandPalette
+    Shortcuts
+    NewTask
+    CreateGroup
+    Handoff
+    Worktrees
+    Rules
+    SshHosts
+}
+
 /// One simple paint dot/stroke mark on the Studio Paint canvas.
 @derive(Copy, Eq, Show)
 pub struct PaintMark {
@@ -99,6 +130,7 @@ pub struct PaintMark {
 @derive(Eq, Show)
 pub enum PendingAction {
     None
+    LaunchModeProcess { mode: forge_ade_blood.core.process.ProcessMode }
     OpenFile { rel_path: str }
     SaveFile
     SendPrompt
@@ -113,6 +145,12 @@ pub enum PendingAction {
     StageFile { path: str }
     UnstageFile { path: str }
     StageAll
+    UnstageAll
+    DiscardFile { path: str }
+    CheckoutBranch { branch: str }
+    UndoCheckpoint
+    SaveUiPrefs
+    CreateNewFile { rel_path: str }
     GenerateCommitMsg
     Commit
     SaveProvider
@@ -125,7 +163,13 @@ pub enum PendingAction {
     OpenStudioExternal { path: str }
     GenerateStudioArtifact
     ProbeAcpClis
+    LoadRulesFile
+    SaveRulesFile
+    PreviewDrawerFile { rel_path: str }
     ReloadAll
+    SaveBoard
+    SaveBots
+    ContinueTurn
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -169,15 +213,33 @@ pub enum Msg {
     ToggleThinking { msg_id: str }
     ToggleToolBlock { block_key: str }
     ToggleModelPicker
+    SetModelSearch { value: str }
     ToggleAcpPicker
     ResumeAcpSession { acp_id: str }
     OpenDiskSession { session_id: str, title: str, workspace_path: str, agent_id: str }
     SelectBotGroup { group_id: str }
     SetSidebarSearch { value: str }
     ToggleSidebar
+    ToggleHistoryFlyout
+    SetHistoryFlyoutQuery { value: str }
+    ToggleRailProjectPopover { dir: str }
     ToggleQuotaPopover
     ToggleHeaderMenu
     CloseOverlays
+    OpenModal { modal: ActiveModal }
+    SetPaletteQuery { value: str }
+    SetTaskPriority { priority: str }
+    SetTaskColumn { column: str }
+    CreateTaskFromModal { start_now: bool }
+    SetGroupNameDraft { value: str }
+    SetGroupLeadDraft { bot_id: str }
+    AddBotGroup
+    SetHandoffTarget { target: str }
+    SetHandoffNote { value: str }
+    ExecuteHandoff
+    SetRulesDraft { value: str }
+    SaveRulesFile
+    ToggleSidebarMore
     ToggleTheme
     ToggleAutoSave
     ToggleSnapshots
@@ -212,6 +274,11 @@ pub enum Msg {
     StageFile { path: str }
     UnstageFile { path: str }
     StageAll
+    UnstageAll
+    DiscardFile { path: str }
+    CheckoutBranch { branch: str }
+    SetNewFileDraft { value: str }
+    CreateNewFile
     SetCommitDraft { value: str }
     GenerateCommitMsg
     Commit
@@ -235,15 +302,37 @@ pub enum Msg {
     DeleteMemory { id: str }
     RevealInFinder
     OpenExternalTerminal
+    ToggleRightDrawer
+    SetRightDrawerTab { tab: RightDrawerTab }
+    SetDrawerFileFilter { value: str }
+    PreviewDrawerFile { rel_path: str }
+    RunDrawerTermCmd { cmd: str }
+    ToggleThreadFind
+    SetThreadFindQuery { value: str }
+    InsertComposerText { text: str }
+    UndoCheckpoint
+    SetGitTab { tab: GitTab }
+    ToggleInlineAi
+    SetInlineAiDraft { value: str }
+    SubmitInlineAi
     ReloadAll
 }
 
 /// Complete desktop application state (holds engine + view drafts).
+@derive(Copy, Eq, Hash, Show)
+pub enum AgentPane {
+    Chat
+    Board
+    Git
+    Automations
+}
+
 pub struct AppState {
     eng: forge_ade_blood.core.engine.ForgeEngine
     mode: forge_ade_blood.core.theme.SurfaceMode = .Agent
     prev_mode: forge_ade_blood.core.theme.SurfaceMode = .Agent
-    settings_section: SettingsSection = .Providers
+    agent_pane: AgentPane = .Chat
+    settings_section: SettingsSection = .General
     settings_filter: str = ""
     bots_nav_tab: BotsNavTab = .Chat
     show_create_bot_modal: bool = false
@@ -277,8 +366,37 @@ pub struct AppState {
     expanded_thinking: Vec<str> = []
     expanded_tools: Vec<str> = []
     sidebar_search: str = ""
+    sidebar_show_all: bool = false
+    active_modal: ActiveModal = .None
+    palette_query: str = ""
+    task_priority_draft: str = "medium"
+    mode_alive_agent: bool = false
+    mode_alive_bots: bool = false
+    mode_alive_editor: bool = false
+    mode_alive_studio: bool = false
+    task_column_draft: str = "todo"
+    group_name_draft: str = ""
+    group_lead_draft: str = ""
+    handoff_target: str = "coding"
+    handoff_note: str = ""
+    rules_draft: str = ""
+    rules_status: str = ""
     show_sidebar: bool = true
+    show_history_flyout: bool = false
+    history_flyout_query: str = ""
+    rail_project_popover_dir: str = ""
+    show_right_drawer: bool = false
+    right_drawer_tab: RightDrawerTab = .Changes
+    drawer_file_filter: str = ""
+    drawer_preview_path: str = ""
+    drawer_preview_text: str = ""
+    show_thread_find: bool = false
+    thread_find_query: str = ""
+    git_tab: GitTab = .Changes
+    show_inline_ai: bool = false
+    inline_ai_draft: str = ""
     show_model_picker: bool = false
+    model_search_query: str = ""
     show_acp_picker: bool = false
     show_quota_popover: bool = false
     show_header_menu: bool = false
@@ -286,6 +404,7 @@ pub struct AppState {
     bots_detailed: bool = false
     editor_raw_mode: bool = false
     active_session_id: str = ""
+    streaming_msg_id: str = ""
     active_bot_id: str = ""
     active_group_id: str = ""
     bot_sessions: Vec<forge_ade_blood.rakit.agent.Session> = []
@@ -298,10 +417,12 @@ pub struct AppState {
     editor_path: str = ""
     editor_draft: str = ""
     editor_status: str = ""
+    new_file_draft: str = ""
     git_selected_path: str = ""
     git_diff_text: str = ""
     commit_draft: str = ""
     git_status_msg: str = ""
+    git_branches: Vec<str> = []
     board_draft: str = ""
     status_banner: str = "Ready"
     pending: PendingAction = .None
@@ -309,10 +430,11 @@ pub struct AppState {
 }
 
 pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppState {
-    let active_sid = if !eng.rakit.agents.sessions.is_empty() {
-        eng.rakit.agents.sessions[0].id.clone()
-    } else {
-        ""
+    let active_sid = ""
+    for sess in eng.rakit.agents.sessions {
+        if eng.bots.owns_session(sess.id, sess.bot_id) { continue }
+        active_sid = sess.id.clone()
+        break
     }
     let active_bid = if !eng.bots.bots.is_empty() {
         eng.bots.bots[0].id.clone()
@@ -334,11 +456,12 @@ pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppSta
             }
         }
     }
+    let show_sb = eng.show_left_sidebar
     AppState {
         eng,
         mode: .Agent,
         prev_mode: .Agent,
-        show_sidebar: true,
+        show_sidebar: show_sb,
         active_session_id: active_sid,
         active_bot_id: active_bid,
     }

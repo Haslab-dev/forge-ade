@@ -72,15 +72,10 @@ pub fn draw_board_surface(
                     seg_tab(mut v, "bvm-k", "Kanban", s.board_view_mode == .Kanban, pal, Msg.SetBoardViewMode { view_mode: .Kanban })
                     seg_tab(mut v, "bvm-l", "List", s.board_view_mode == .List, pal, Msg.SetBoardViewMode { view_mode: .List })
                 }
-                primary_btn(mut v, "bd-new-top", "New Task", "plus", pal, Msg.AddBoardTask)
+                primary_btn(mut v, "bd-new-top", "New Task", "plus", pal, Msg.OpenModal { modal: .NewTask })
             }
         }
         v.rect("bd-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
-
-        // Quick inline draft bar
-        v.row("bd-draft-bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
-            v.field("bd-in", "Type a task title and click + New Task...", s.board_draft, ui.FieldSpec { style: st_search, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBoardDraft { value: val } })
-        }
 
         if s.board_view_mode == .List {
             v.scroll("bd-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(16.0) }) { mut v =>
@@ -91,6 +86,9 @@ pub fn draw_board_surface(
                         if !task_matches_query(t, s.board_search) { continue }
                         v.row("bl-${t.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_task }) { mut v =>
                             v.row("bll-${t.id}", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                                let p_hex = if t.priority == "urgent" { pal.danger } else if t.priority == "high" { pal.warn } else if t.priority == "medium" { pal.accent } else { pal.text_muted }
+                                let st_pdot = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(p_hex)), radius: 999.0 })
+                                v.rect("blp-${t.id}", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: st_pdot })
                                 v.text("blk-${t.id}", t.key, st_muted)
                                 v.text("blt-${t.id}", t.title, st_text)
                             }
@@ -130,7 +128,7 @@ pub fn draw_board_surface(
                         if tasks.is_empty() {
                             v.col("be-${col_id}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_empty }) { mut v =>
                                 v.text("bet-${col_id}", "No active tasks", st_muted)
-                                chip_btn(mut v, "bea-${col_id}", "Add task", "plus", false, pal, Msg.AddBoardTask)
+                                chip_btn(mut v, "bea-${col_id}", "Add task", "plus", false, pal, Msg.OpenModal { modal: .NewTask })
                             }
                         } else {
                             for t in tasks {

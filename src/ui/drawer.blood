@@ -1,0 +1,217 @@
+namespace forge_ade_blood.ui
+
+/// Collapsible Right Action Drawer (`DRAWER_WIDTH_V2 = 344px`) matching Go ForgeADE `drawer.go`.
+/// Houses pill tabs for `Changes` (live git status + diff + commit), `Terminal` (workspace shell + snippets),
+/// and `Files` (quick workspace file browser + preview + open in Editor).
+pub fn draw_right_drawer(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_sidebar = forge_ade_blood.core.theme.rgb(pal.sidebar)
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_border_sub = forge_ade_blood.core.theme.rgb(pal.border_subtle)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+    let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
+    let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
+
+    let st_drawer = v.style(ui.Style { bg: .Some(c_sidebar) })
+    let st_hdr = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(10.0, 0.0) })
+    let st_sep = v.style(ui.Style { bg: .Some(c_border_sub) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 0) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.3, 1) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.3, 1) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.3, 1) })
+    let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.3, 1) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.0, 1) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.0, 1) })
+    let st_field = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 7.0,
+        color: .Some(c_text),
+        pad: ui.Insets.xy(8.0, 5.0),
+        font: ui.Font.sized(11.8, 0),
+    })
+    let st_card = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.all(8.0),
+    })
+    let st_term_bg = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(0x111318)),
+        radius: 8.0,
+        pad: ui.Insets.all(10.0),
+    })
+    let st_term_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xDCE4F0)), font: ui.Font.sized(11.2, 1) })
+    let st_term_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x8B95A7)), font: ui.Font.sized(10.8, 1) })
+
+    v.col("right-drawer", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.DRAWER_WIDTH_V2 }, h: .Fill, style: st_drawer }) { mut v =>
+        // Pill tab strip header (38px, matches Go drawer.go)
+        v.row("rd-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, justify: .SpaceBetween, align: .Center, style: st_hdr }) { mut v =>
+            v.row("rd-tabs", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                let chg_lbl = if s.eng.git_status.files.is_empty() {
+                    "Changes"
+                } else {
+                    "Changes (${s.eng.git_status.files.len()})"
+                }
+                chip_btn(mut v, "rdt-chg", chg_lbl, "arrow.triangle.branch", s.right_drawer_tab == .Changes, pal, Msg.SetRightDrawerTab { tab: .Changes })
+                chip_btn(mut v, "rdt-trm", "Terminal", "terminal", s.right_drawer_tab == .Terminal, pal, Msg.SetRightDrawerTab { tab: .Terminal })
+                chip_btn(mut v, "rdt-fil", "Files", "doc.text", s.right_drawer_tab == .Files, pal, Msg.SetRightDrawerTab { tab: .Files })
+            }
+            hdr_icon_btn(mut v, "rd-close", "xmark", false, pal, Msg.ToggleRightDrawer)
+        }
+        v.rect("rd-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+
+        match s.right_drawer_tab {
+            .Changes => {
+                v.col("rd-chg", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                    v.row("rdc-act", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                        chip_btn(mut v, "rdc-ref", "Refresh", "arrow.clockwise", false, pal, Msg.RefreshGit)
+                        chip_btn(mut v, "rdc-sa", "Stage All", "plus.circle", false, pal, Msg.StageAll)
+                        chip_btn(mut v, "rdc-ai", "AI Msg", "sparkles", true, pal, Msg.GenerateCommitMsg)
+                    }
+                    v.row("rdc-cm", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                        v.field("rdc-in", "Commit message...", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetCommitDraft { value: val } })
+                        primary_btn(mut v, "rdc-go", "Commit", "", pal, Msg.Commit)
+                    }
+                    v.scroll("rdc-list", ui.Box { w: .Fill, h: .Fixed { pt: 190.0 }, gap: 3.0, style: st_card }) { mut v =>
+                        if s.eng.git_status.files.is_empty() {
+                            v.text("rdc-clean", "Working tree is clean.", st_muted)
+                        } else {
+                            for f in s.eng.git_status.files {
+                                let is_sel = f.path == s.git_selected_path
+                                let st_fr = v.style(ui.Style {
+                                    bg: if is_sel { .Some(c_accent_bg) } else { .None },
+                                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                    radius: 5.0,
+                                    pad: ui.Insets.xy(6.0, 3.0),
+                                })
+                                v.row("rdf-${f.path}", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_fr }) { mut v =>
+                                    v.text("rdfs-${f.path}", "${f.index_status}${f.worktree_status}", if f.staged { st_ok } else { st_warn })
+                                    v.row("rdfn-${f.path}", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                                        v.on_click(Msg.SelectGitFile { path: f.path.clone(), staged: f.staged })
+                                        v.text("rdfnt-${f.path}", f.path, st_text)
+                                    }
+                                    if f.staged {
+                                        chip_btn(mut v, "rdfu-${f.path}", "-", "", false, pal, Msg.UnstageFile { path: f.path.clone() })
+                                    } else {
+                                        chip_btn(mut v, "rdfa-${f.path}", "+", "", false, pal, Msg.StageFile { path: f.path.clone() })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    v.row("rdc-dh", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("rdc-dht", if s.git_selected_path.is_empty() { "DIFF PREVIEW" } else { s.git_selected_path.clone() }, st_muted)
+                        chip_btn(mut v, "rdc-full", "Full Git", "arrow.up.right", false, pal, Msg.SetMode { mode: .Git })
+                    }
+                    v.scroll("rdc-diff", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: st_card }) { mut v =>
+                        if s.git_diff_text.trim().is_empty() {
+                            v.text("rdcd-e", "Select a changed file to inspect diff.", st_muted)
+                        } else {
+                            let li: u64 = 0
+                            for line in s.git_diff_text.lines() {
+                                if li >= 120 { break }
+                                let st_l = if line.starts_with("+") && !line.starts_with("+++") {
+                                    st_add
+                                } else if line.starts_with("-") && !line.starts_with("---") {
+                                    st_del
+                                } else if line.starts_with("@@") {
+                                    st_hunk
+                                } else {
+                                    st_mono
+                                }
+                                v.text("rdcd-$li", line, st_l)
+                                li += 1
+                            }
+                        }
+                    }
+                }
+            }
+            .Terminal => {
+                v.col("rd-term", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                    v.row("rdt-snips", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                        chip_btn(mut v, "rdts-gs", "git status", "", false, pal, Msg.RunDrawerTermCmd { cmd: "git status -sb" })
+                        chip_btn(mut v, "rdts-bc", "blood check", "", false, pal, Msg.RunDrawerTermCmd { cmd: "blood check" })
+                        chip_btn(mut v, "rdts-clr", "Clear", "", false, pal, Msg.ClearTerminal)
+                    }
+                    v.scroll("rdt-out", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: st_term_bg }) { mut v =>
+                        if s.term_output.trim().is_empty() {
+                            v.text("rdto-e", "$ ${workspace_leaf(s.eng.workspace_root)} — ready.", st_term_mu)
+                        } else {
+                            let ti: u64 = 0
+                            for line in s.term_output.lines() {
+                                if ti >= 160 { break }
+                                v.text("rdto-$ti", line, st_term_tx)
+                                ti += 1
+                            }
+                        }
+                    }
+                    v.row("rdt-inrow", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.field("rdt-in", "Run shell command...", s.term_cmd_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetTermCmdDraft { value: val } })
+                        primary_btn(mut v, "rdt-run", "Run", "play.fill", pal, Msg.RunTerminalCmd)
+                    }
+                }
+            }
+            .Files => {
+                v.col("rd-files", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                    v.field("rdf-q", "Filter workspace files...", s.drawer_file_filter, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetDrawerFileFilter { value: val } })
+                    v.scroll("rdf-list", ui.Box { w: .Fill, h: .Fixed { pt: 210.0 }, gap: 2.0, style: st_card }) { mut v =>
+                        let q = forge_ade_blood.rakit.permission.to_lower_ascii(s.drawer_file_filter.trim())
+                        let shown: u64 = 0
+                        for fi in 0..s.eng.workspace.files.len() {
+                            let rel = s.eng.workspace.files[fi].relative_path
+                            if !q.is_empty() && !forge_ade_blood.rakit.permission.to_lower_ascii(rel).contains(q) {
+                                continue
+                            }
+                            if shown >= 50 { break }
+                            let is_sel = rel == s.drawer_preview_path
+                            let st_r = v.style(ui.Style {
+                                bg: if is_sel { .Some(c_accent_bg) } else { .None },
+                                hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                radius: 5.0,
+                                pad: ui.Insets.xy(6.0, 3.5),
+                            })
+                            v.row("rdfl-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_r }) { mut v =>
+                                v.on_click(Msg.PreviewDrawerFile { rel_path: rel.clone() })
+                                v.icon_styled("rdfli-$fi", "doc.text", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 10.5, tint: .Color { color: if is_sel { c_accent } else { c_muted } }, overlay: false }, st_text)
+                                v.text("rdflt-$fi", rel, st_text)
+                            }
+                            shown += 1
+                        }
+                    }
+                    if !s.drawer_preview_path.is_empty() {
+                        v.row("rdf-ph", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("rdf-pht", s.drawer_preview_path, st_muted)
+                            chip_btn(mut v, "rdf-ed", "Open Editor", "arrow.up.right", true, pal, Msg.SelectFile { rel_path: s.drawer_preview_path.clone() })
+                        }
+                    }
+                    v.scroll("rdf-prev", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: st_card }) { mut v =>
+                        if s.drawer_preview_text.is_empty() {
+                            v.text("rdfp-e", "Click a file above to preview.", st_muted)
+                        } else {
+                            let pi: u64 = 0
+                            for line in s.drawer_preview_text.lines() {
+                                if pi >= 120 { break }
+                                v.text("rdfp-$pi", line, st_mono)
+                                pi += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

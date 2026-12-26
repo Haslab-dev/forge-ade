@@ -1,0 +1,332 @@
+namespace forge_ade_blood.ui
+
+priv fn modal_matches(hay: str, q: str) -> bool {
+    let n = forge_ade_blood.rakit.permission.to_lower_ascii(q.trim())
+    if n.is_empty() { return true }
+    forge_ade_blood.rakit.permission.to_lower_ascii(hay).contains(n)
+}
+
+/// Render the active centered ForgeADE modal dialog on a frosted backdrop.
+pub fn draw_active_modal(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    if s.active_modal == .None { return }
+
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_sidebar = forge_ade_blood.core.theme.rgb(pal.sidebar)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+
+    let st_scrim = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x000000, 0.28)),
+        overlay: true,
+        blocks_input: true,
+        frost: 0.2,
+    })
+    let st_card = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 14.0,
+        pad: ui.Insets.all(18.0),
+        shadow_blur: 28.0,
+        shadow_dy: 10.0,
+        shadow_alpha: 0.22,
+    })
+    let st_sub = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, 0) })
+    let st_h = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, 0) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, 0) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.2, 0) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.2, 0) })
+    let st_acc = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.5, 0) })
+    let st_row = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(10.0, 6.5) })
+
+    v.col("modal-scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_scrim }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+
+        match s.active_modal {
+            .None => {}
+            .CommandPalette => {
+                v.col("m-cmdpal", ui.Box { w: .Fixed { pt: 540.0 }, h: .Fixed { pt: 440.0 }, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("cp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("cp-t", "Command Palette", st_h)
+                        hdr_icon_btn(mut v, "cp-x", "xmark", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("cp-q", "Type a command, mode, project, or modal...", s.palette_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetPaletteQuery { value: val } })
+                    v.scroll("cp-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        let q = s.palette_query
+                        if modal_matches("New Agent Session", q) {
+                            v.row("cpa-new", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.NewSession { persona_id: "orchestrator" })
+                                v.text("cpan-t", "New Agent Session", st_tx)
+                                v.text("cpan-k", "⌘N", st_mu)
+                            }
+                        }
+                        if modal_matches("Switch Model Provider", q) {
+                            v.row("cpa-mod", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.ToggleModelPicker)
+                                v.text("cpam-t", "Select Model & Provider", st_tx)
+                                v.text("cpam-k", "Picker", st_mu)
+                            }
+                        }
+                        if modal_matches("ACP Driver Antigravity OpenCode", q) {
+                            v.row("cpa-acp", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.ToggleAcpPicker)
+                                v.text("cpaa-t", "Switch ACP Driver (agy / opencode / claude)", st_tx)
+                                v.text("cpaa-k", "ACP", st_mu)
+                            }
+                        }
+                        if modal_matches("New Task Board", q) {
+                            v.row("cpa-tsk", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.OpenModal { modal: .NewTask })
+                                v.text("cpat-t", "Create New Board Task...", st_tx)
+                                v.text("cpat-k", "Modal", st_mu)
+                            }
+                        }
+                        if modal_matches("Session Handoff", q) {
+                            v.row("cpa-ho", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.OpenModal { modal: .Handoff })
+                                v.text("cpaho-t", "Hand Off Session to Persona / ACP...", st_tx)
+                                v.text("cpaho-k", "Handoff", st_mu)
+                            }
+                        }
+                        if modal_matches("Git Worktrees Manager", q) {
+                            v.row("cpa-wt", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.OpenModal { modal: .Worktrees })
+                                v.text("cpawt-t", "Git Worktree Manager (${s.eng.worktrees.len()})", st_tx)
+                                v.text("cpawt-k", "Git", st_mu)
+                            }
+                        }
+                        if modal_matches("Workspace Rules AGENTS.md", q) {
+                            v.row("cpa-rl", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.OpenModal { modal: .Rules })
+                                v.text("cparl-t", "Edit Workspace Rules (AGENTS.md)", st_tx)
+                                v.text("cparl-k", "Rules", st_mu)
+                            }
+                        }
+                        if modal_matches("SSH Remote Hosts", q) {
+                            v.row("cpa-ssh", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.OpenModal { modal: .SshHosts })
+                                v.text("cpassh-t", "SSH Remote Hosts (${s.eng.ssh_hosts.len()})", st_tx)
+                                v.text("cpassh-k", "SSH", st_mu)
+                            }
+                        }
+                        if modal_matches("Keyboard Shortcuts", q) {
+                            v.row("cpa-sc", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.OpenModal { modal: .Shortcuts })
+                                v.text("cpasc-t", "Keyboard Shortcuts", st_tx)
+                                v.text("cpasc-k", "⌘/", st_mu)
+                            }
+                        }
+                        if modal_matches("Toggle Right Action Drawer Changes Terminal Files", q) {
+                            v.row("cpa-rd", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.ToggleRightDrawer)
+                                v.text("cpard-t", "Toggle Right Action Drawer", st_tx)
+                                v.text("cpard-k", "⌘J", st_mu)
+                            }
+                        }
+                        if modal_matches("Find in Thread Search Chat", q) {
+                            v.row("cpa-tf", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.ToggleThreadFind)
+                                v.text("cpatf-t", "Find in Thread", st_tx)
+                                v.text("cpatf-k", "⌘F", st_mu)
+                            }
+                        }
+                        if modal_matches("Toggle Theme Light Dark", q) {
+                            v.row("cpa-th", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                v.on_click(Msg.ToggleTheme)
+                                v.text("cpath-t", if s.eng.theme.dark { "Switch to Light Mode" } else { "Switch to Dark Mode" }, st_tx)
+                                v.text("cpath-k", "Theme", st_mu)
+                            }
+                        }
+                        if !q.trim().is_empty() {
+                            let fshown: u64 = 0
+                            for fi in 0..s.eng.workspace.files.len() {
+                                let rel = s.eng.workspace.files[fi].relative_path
+                                if modal_matches(rel, q) {
+                                    if fshown >= 12 { break }
+                                    v.row("cpf-$fi", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                        v.on_click(Msg.SelectFile { rel_path: rel.clone() })
+                                        v.text("cpft-$fi", rel, st_tx)
+                                        v.text("cpfk-$fi", "File", st_mu)
+                                    }
+                                    fshown += 1
+                                }
+                            }
+                        }
+                        for wi in 0..s.eng.recent_workspaces.len() {
+                            let wp = s.eng.recent_workspaces[wi]
+                            let leaf = workspace_leaf(wp)
+                            if modal_matches("Project $leaf", q) {
+                                v.row("cpw-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                    v.on_click(Msg.SwitchWorkspace { dir: wp.clone() })
+                                    v.text("cpwt-$wi", "Switch Project: $leaf", st_tx)
+                                    v.text("cpwk-$wi", "Workspace", st_acc)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .Shortcuts => {
+                v.col("m-short", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("ms-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("ms-t", "Keyboard Shortcuts", st_h)
+                        hdr_icon_btn(mut v, "ms-x", "xmark", false, pal, Msg.CloseOverlays)
+                    }
+                    let items: [(str, str); 10] = [
+                        ("Command Palette", "⌘ K  /  ⌘ E"),
+                        ("Mode Agent", "⌘ 1"),
+                        ("Mode Bots", "⌘ 2"),
+                        ("Mode Board", "⌘ 3"),
+                        ("Mode Editor", "⌘ 4"),
+                        ("Mode Studio", "⌘ 5"),
+                        ("Toggle Sidebar", "⌘ B"),
+                        ("New Agent Session", "⌘ N"),
+                        ("Open Settings", "⌘ ,"),
+                        ("Send Prompt / Close Overlay", "Enter  /  Esc"),
+                    ]
+                    for it in items {
+                        v.row("msc-${it.0}", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_sub }) { mut v =>
+                            v.text("msct-${it.0}", it.0, st_tx)
+                            v.text("msck-${it.0}", it.1, st_acc)
+                        }
+                    }
+                }
+            }
+            .NewTask => {
+                v.col("m-task", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("mt-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("mt-t", "New Board Task", st_h)
+                        hdr_icon_btn(mut v, "mt-x", "xmark", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("mt-in", "Task title...", s.board_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBoardDraft { value: val } })
+                    v.row("mt-pri", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("mtp-l", "Priority:", st_mu)
+                        chip_btn(mut v, "mtp-lo", "Low", "", s.task_priority_draft == "low", pal, Msg.SetTaskPriority { priority: "low" })
+                        chip_btn(mut v, "mtp-md", "Medium", "", s.task_priority_draft == "medium", pal, Msg.SetTaskPriority { priority: "medium" })
+                        chip_btn(mut v, "mtp-hi", "High", "", s.task_priority_draft == "high", pal, Msg.SetTaskPriority { priority: "high" })
+                    }
+                    v.row("mt-col", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("mtc-l", "Column:", st_mu)
+                        chip_btn(mut v, "mtc-td", "To Do", "", s.task_column_draft == "todo", pal, Msg.SetTaskColumn { column: "todo" })
+                        chip_btn(mut v, "mtc-ip", "In Progress", "", s.task_column_draft == "in_progress", pal, Msg.SetTaskColumn { column: "in_progress" })
+                        chip_btn(mut v, "mtc-ir", "In Review", "", s.task_column_draft == "in_review", pal, Msg.SetTaskColumn { column: "in_review" })
+                    }
+                    v.row("mt-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "mt-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        chip_btn(mut v, "mt-add", "Create Task", "plus", false, pal, Msg.CreateTaskFromModal { start_now: false })
+                        primary_btn(mut v, "mt-go", "Create & Start", "bolt.fill", pal, Msg.CreateTaskFromModal { start_now: true })
+                    }
+                }
+            }
+            .CreateGroup => {
+                v.col("m-grp", ui.Box { w: .Fixed { pt: 460.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("mg-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("mg-t", "Create Bot Group", st_h)
+                        hdr_icon_btn(mut v, "mg-x", "xmark", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("mg-name", "Group name (e.g. Core Team)...", s.group_name_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetGroupNameDraft { value: val } })
+                    v.text("mg-ll", "Lead Bot:", st_mu)
+                    v.row("mg-leads", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        let cap = if s.eng.bots.bots.len() > 4 { 4 } else { s.eng.bots.bots.len() }
+                        for i in 0..cap {
+                            let b = s.eng.bots.bots[i]
+                            chip_btn(mut v, "mgl-${b.id}", b.name, "", s.group_lead_draft == b.id, pal, Msg.SetGroupLeadDraft { bot_id: b.id.clone() })
+                        }
+                    }
+                    v.row("mg-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "mg-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn(mut v, "mg-ok", "Create Group", "plus", pal, Msg.AddBotGroup)
+                    }
+                }
+            }
+            .Handoff => {
+                v.col("m-ho", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("mho-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("mho-t", "Session Handoff", st_h)
+                        hdr_icon_btn(mut v, "mho-x", "xmark", false, pal, Msg.CloseOverlays)
+                    }
+                    v.text("mho-d", "Transfer active session context to another persona.", st_mu)
+                    v.row("mho-tgs", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        let roles: [str; 5] = ["coding", "planning", "research", "reviewer", "testing"]
+                        for r in roles {
+                            chip_btn(mut v, "mhot-$r", r, "", s.handoff_target == r, pal, Msg.SetHandoffTarget { target: r.clone() })
+                        }
+                    }
+                    v.field("mho-note", "Handoff instructions...", s.handoff_note, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetHandoffNote { value: val } })
+                    v.row("mho-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "mho-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn(mut v, "mho-go", "Hand Off", "arrow.right.circle", pal, Msg.ExecuteHandoff)
+                    }
+                }
+            }
+            .Worktrees => {
+                v.col("m-wt", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("mwt-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("mwt-t", "Git Worktrees (${s.eng.worktrees.len()})", st_h)
+                        hdr_icon_btn(mut v, "mwt-x", "xmark", false, pal, Msg.CloseOverlays)
+                    }
+                    if s.eng.worktrees.is_empty() {
+                        v.text("mwt-none", "No git worktrees detected in this workspace.", st_mu)
+                    } else {
+                        for wi in 0..s.eng.worktrees.len() {
+                            let wt = s.eng.worktrees[wi]
+                            v.row("mwt-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sub }) { mut v =>
+                                v.col("mwtl-$wi", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("mwtb-$wi", "${wt.branch}  (${wt.head})", st_tx)
+                                    v.text("mwtp-$wi", wt.path, st_mu)
+                                }
+                                chip_btn(mut v, "mwts-$wi", "Open", "folder", false, pal, Msg.SwitchWorkspace { dir: wt.path.clone() })
+                            }
+                        }
+                    }
+                }
+            }
+            .Rules => {
+                v.col("m-rl", ui.Box { w: .Fixed { pt: 560.0 }, h: .Fixed { pt: 380.0 }, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("mrl-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("mrl-t", "Workspace Rules (AGENTS.md)", st_h)
+                        hdr_icon_btn(mut v, "mrl-x", "xmark", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("mrl-ed", "Workspace instructions for agents...", s.rules_draft, ui.FieldSpec { style: st_field, h: .Fill }, { move val => Msg.SetRulesDraft { value: val } })
+                    v.row("mrl-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("mrl-st", s.rules_status, st_ok)
+                        v.row("mrl-r", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                            chip_btn(mut v, "mrl-c", "Close", "", false, pal, Msg.CloseOverlays)
+                            primary_btn(mut v, "mrl-s", "Save Rules", "square.and.arrow.down", pal, Msg.SaveRulesFile)
+                        }
+                    }
+                }
+            }
+            .SshHosts => {
+                v.col("m-ssh", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("mssh-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("mssh-t", "SSH Remote Hosts (${s.eng.ssh_hosts.len()})", st_h)
+                        hdr_icon_btn(mut v, "mssh-x", "xmark", false, pal, Msg.CloseOverlays)
+                    }
+                    if s.eng.ssh_hosts.is_empty() {
+                        v.text("mssh-none", "No saved SSH hosts in ~/.forge-ade/ssh_saved_hosts.json.", st_mu)
+                    } else {
+                        for hi in 0..s.eng.ssh_hosts.len() {
+                            let h = s.eng.ssh_hosts[hi]
+                            v.row("mssh-$hi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sub }) { mut v =>
+                                v.col("msshl-$hi", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("msshn-$hi", h.label, st_tx)
+                                    v.text("msshd-$hi", "${h.user}@${h.host}:${h.port}", st_mu)
+                                }
+                                v.text("msshs-$hi", "Saved", st_ok)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

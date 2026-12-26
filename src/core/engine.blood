@@ -24,6 +24,11 @@ pub struct ForgeEngine {
     workspace_root: str
     recent_workspaces: Vec<str> = []
     project_sessions: Vec<forge_ade_blood.core.session_loader.DiskSessionSummary> = []
+    all_sessions: Vec<forge_ade_blood.core.session_loader.DiskSessionSummary> = []
+    project_counts: Map<str, u64> = Map.new()
+    total_local_sessions: u64 = 0
+    ssh_hosts: Vec<forge_ade_blood.core.session_loader.SshHostSummary> = []
+    worktrees: Vec<forge_ade_blood.core.session_loader.WorktreeEntry> = []
     show_left_sidebar: bool = true
     rakit: forge_ade_blood.rakit.engine.RakitEngine
     workspace: forge_ade_blood.core.workspace.WorkspaceState
@@ -43,6 +48,7 @@ pub fn ForgeEngine.new(data_dir: str, workspace_root: str) -> ForgeEngine {
     let ws = forge_ade_blood.core.workspace.WorkspaceState.new(workspace_root)
     let g = forge_ade_blood.core.git.GitEngine.new()
     let bm = forge_ade_blood.core.board.BoardManager.new(data_dir)
+    bm.bind_workspace(workspace_root, data_dir)
     let bots_mgr = forge_ade_blood.core.bots.BotsManager.new(data_dir)
     let studio_mgr = forge_ade_blood.core.studio.StudioManager.new(data_dir)
     let accounts_mgr = forge_ade_blood.core.accounts.AccountsManager.new(data_dir)
@@ -133,15 +139,119 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
     eng.show_left_sidebar = show_sb
 }
 
+priv fn replace_json_string_field(raw: str, key: str, value: str) -> str {
+    let needle = "\"${key}\""
+    let at = raw.find(needle) catch { _ => return raw.clone() }
+    let after = at + needle.len()
+    let colon = raw.find_from(":", after) catch { _ => return raw.clone() }
+    let q1 = raw.find_from("\"", colon) catch { _ => return raw.clone() }
+    let q2 = raw.find_from("\"", q1 + 1) catch { _ => return raw.clone() }
+    let head = raw[0..q1 + 1].clone()
+    let tail = raw[q2..raw.len()].clone()
+    "${head}${value}${tail}"
+}
+
+priv fn replace_json_bool_field(raw: str, key: str, value: bool) -> str {
+    let needle = "\"${key}\""
+    let at = raw.find(needle) catch { _ => return raw.clone() }
+    let after = at + needle.len()
+    let colon = raw.find_from(":", after) catch { _ => return raw.clone() }
+    let rest = raw[colon + 1..raw.len()].trim()
+    let lit = if value { "true" } else { "false" }
+    let skip = if rest.starts_with("true") { 4 } else if rest.starts_with("false") { 5 } else { return raw.clone() }
+    // Find the literal start in the original string.
+    let lit_at = raw.find_from(if rest.starts_with("true") { "true" } else { "false" }, colon) catch { _ => return raw.clone() }
+    let head = raw[0..lit_at].clone()
+    let tail = raw[lit_at + skip..raw.len()].clone()
+    "${head}${lit}${tail}"
+}
+
+priv fn insert_json_field(raw: str, field: str) -> str {
+    let tr = raw.trim()
+    if !tr.starts_with("{") {
+        return "{\n  ${field}\n}\n"
+    }
+    let close = tr.len() - 1
+    let body = tr[1..close].trim()
+    if body.is_empty() {
+        return "{\n  ${field}\n}\n"
+    }
+    "{\n  ${field},\n${body}\n}\n"
+}
+
+/// Persist appearance, palette, and sidebar visibility without dropping native keys.
+pub fn ForgeEngine.save_ui_prefs(eng: ForgeEngine) needs { std.sys.Fs } {
+    if eng.data_dir.is_empty() {
+        return
+    }
+    std.sys.Fs.make_dir_all(eng.data_dir) catch { _ => return }
+    let path = std.path.join(eng.data_dir, "ui-prefs.json")
+    let app = if eng.theme.dark { "dark" } else { "light" }
+    let pal = eng.theme.palette.as_str()
+    let existing = if std.sys.Fs.exists(path) ?? false {
+        std.sys.Fs.read_text(path) catch { _ => "" }
+    } else {
+        ""
+    }
+    let json = if existing.trim().starts_with("{") {
+        let with_app = if existing.contains("\"appearance\"") {
+            replace_json_string_field(existing, "appearance", app)
+        } else {
+            insert_json_field(existing, "\"appearance\": \"${app}\"")
+        }
+        let with_pal = if with_app.contains("\"palette_id\"") {
+            replace_json_string_field(with_app, "palette_id", pal)
+        } else {
+            insert_json_field(with_app, "\"palette_id\": \"${pal}\"")
+        }
+        if with_pal.contains("\"show_left_sidebar\"") {
+            replace_json_bool_field(with_pal, "show_left_sidebar", eng.show_left_sidebar)
+        } else {
+            let lit = if eng.show_left_sidebar { "true" } else { "false" }
+            insert_json_field(with_pal, "\"show_left_sidebar\": ${lit}")
+        }
+    } else {
+        let sb = if eng.show_left_sidebar { "true" } else { "false" }
+        "{\n  \"appearance\": \"${app}\",\n  \"palette_id\": \"${pal}\",\n  \"show_left_sidebar\": ${sb}\n}\n"
+    }
+    std.sys.write_text(path, json) catch { _ => {} }
+}
+
+/// Prepend `dir` to `recent_workspaces` (deduped, max 15) and persist `~/.forge-ade/recent-workspaces.json`.
+pub fn ForgeEngine.record_recent_workspace(mut eng: ForgeEngine, dir: str) needs { std.sys.Fs } {
+    let clean = dir.trim()
+    if clean.is_empty() || eng.data_dir.is_empty() {
+        return
+    }
+    let next: Vec<str> = [clean.clone()]
+    for w in eng.recent_workspaces {
+        if w != clean && next.len() < 15 {
+            next.push(w.clone())
+        }
+    }
+    eng.recent_workspaces = next
+    std.sys.Fs.make_dir_all(eng.data_dir) catch { _ => return }
+    let path = std.path.join(eng.data_dir, "recent-workspaces.json")
+    let json = std.json.encode<Vec<str>>(eng.recent_workspaces)
+    std.sys.write_text(path, json) catch { _ => {} }
+}
+
 /// Switch active workspace live and refresh file index + git status.
 pub fn ForgeEngine.switch_workspace(mut eng: ForgeEngine, dir: str) needs { std.sys.Fs, std.sys.Process } {
     eng.workspace_root = dir.clone()
+    eng.record_recent_workspace(dir)
+    eng.board.bind_workspace(dir, eng.data_dir)
+    eng.board.load()
     eng.workspace = forge_ade_blood.core.workspace.WorkspaceState.new(dir)
     eng.workspace.refresh()
     eng.rakit.workspace = dir.clone()
     eng.rakit.skills.workspace_dir = dir.clone()
     eng.rakit.memory.workspace_dir = dir.clone()
-    eng.project_sessions = forge_ade_blood.core.session_loader.list_project_sessions(eng.data_dir, dir, 20)
+    eng.project_sessions = forge_ade_blood.core.session_loader.agent_disk_sessions(
+        forge_ade_blood.core.session_loader.list_project_sessions(eng.data_dir, dir, 40),
+        eng.bots.clone(),
+    )
+    eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(dir)
     eng.refresh_git()
 }
 
@@ -159,12 +269,32 @@ pub fn ForgeEngine.bootstrap(mut eng: ForgeEngine) needs { std.sys.Env, std.sys.
     }
     eng.rakit.load()
     eng.settings.load()
+    eng.board.bind_workspace(eng.workspace_root, eng.data_dir)
     eng.board.load()
     eng.bots.load()
     eng.studio.load()
     eng.accounts.load()
     eng.integrations.load()
-    eng.project_sessions = forge_ade_blood.core.session_loader.list_project_sessions(eng.data_dir, eng.workspace_root, 20)
+    eng.ssh_hosts = forge_ade_blood.core.session_loader.load_ssh_hosts(eng.data_dir)
+    eng.project_counts = Map.new()
+    let tot: u64 = 0
+    for wp in eng.recent_workspaces {
+        let cnt = forge_ade_blood.core.session_loader.count_project_sessions(eng.data_dir, wp, eng.bots.clone())
+        eng.project_counts.insert(wp.clone(), cnt)
+        tot += cnt
+    }
+    eng.total_local_sessions = tot
+    eng.project_sessions = forge_ade_blood.core.session_loader.agent_disk_sessions(
+        forge_ade_blood.core.session_loader.list_project_sessions(eng.data_dir, eng.workspace_root, 40),
+        eng.bots.clone(),
+    )
+    eng.all_sessions = forge_ade_blood.core.session_loader.agent_disk_sessions(
+        forge_ade_blood.core.session_loader.list_all_sessions(eng.data_dir, 300),
+        eng.bots.clone(),
+    )
+    eng.hydrate_open_sessions()
+    eng.drop_bot_sessions_from_agent()
+    eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(eng.workspace_root)
     if !is_unsafe_auto_root(eng.workspace_root) {
         eng.workspace.refresh()
         eng.refresh_git()
@@ -172,6 +302,39 @@ pub fn ForgeEngine.bootstrap(mut eng: ForgeEngine) needs { std.sys.Env, std.sys.
     if eng.rakit.agents.sessions.is_empty() {
         let _ = eng.rakit.agents.create_session("orchestrator", eng.workspace_root, "Main Session")
     }
+}
+
+/// Open the newest native Agent disk sessions for this workspace so tabs and titles match history.
+pub fn ForgeEngine.hydrate_open_sessions(mut eng: ForgeEngine) needs { std.sys.Fs } {
+    let cap = if eng.project_sessions.len() > 6 { 6 } else { eng.project_sessions.len() }
+    for i in 0..cap {
+        let ds = eng.project_sessions[i]
+        if eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+        let exists = false
+        for sess in eng.rakit.agents.sessions {
+            if sess.id == ds.id { exists = true }
+        }
+        if exists { continue }
+        let msgs = forge_ade_blood.core.session_loader.load_session_messages(eng.data_dir, ds.workspace_path, ds.id, 60)
+        let ns = eng.rakit.agents.create_session("orchestrator", ds.workspace_path, ds.title)
+        if eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
+            eng.rakit.agents.sessions[idx].id = ds.id.clone()
+            eng.rakit.agents.sessions[idx].name = ds.title.clone()
+            eng.rakit.agents.sessions[idx].model = ds.model.clone()
+            eng.rakit.agents.sessions[idx].bot_id = ds.bot_id.clone()
+            eng.rakit.agents.sessions[idx].messages = msgs
+        }
+    }
+}
+
+/// Bot home sessions and bot chats stay in ModeBots, never in the Agent session list.
+pub fn ForgeEngine.drop_bot_sessions_from_agent(mut eng: ForgeEngine) {
+    let kept: Vec<forge_ade_blood.rakit.agent.Session> = []
+    for sess in eng.rakit.agents.sessions {
+        if eng.bots.owns_session(sess.id, sess.bot_id) { continue }
+        kept.push(sess.clone())
+    }
+    eng.rakit.agents.sessions = kept
 }
 
 pub fn ForgeEngine.refresh_git(mut eng: ForgeEngine) needs { std.sys.Process } {

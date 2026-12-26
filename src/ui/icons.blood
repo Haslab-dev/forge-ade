@@ -1,0 +1,167 @@
+namespace forge_ade_blood.ui
+
+// Crisp vector SVG icon renderer built directly on `pkg/ui` `v.canvas` (`ui.canvas.Pt` + `StrokeStyle`).
+// Renders geometric 24x24 viewBox stroke/fill primitives matching Tabler/Lucide icons
+// used in Go ForgeADE (`app/native/pkg/icons/icons.go` and `lang_icons.go`).
+
+priv struct VecSeg {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+    bold: bool = false
+}
+
+priv fn push_rect_segs(mut segs: Vec<VecSeg>, x: f32, y: f32, w: f32, h: f32) {
+    segs.push(VecSeg { x0: x, y0: y, x1: x + w, y1: y })
+    segs.push(VecSeg { x0: x + w, y0: y, x1: x + w, y1: y + h })
+    segs.push(VecSeg { x0: x + w, y0: y + h, x1: x, y1: y + h })
+    segs.push(VecSeg { x0: x, y0: y + h, x1: x, y1: y })
+}
+
+priv fn icon_segments(name: str, s: f32) -> Vec<VecSeg> {
+    let segs: Vec<VecSeg> = []
+    if name == "sparkles" || name == "brand" {
+        segs.push(VecSeg { x0: 12.0 * s, y0: 3.0 * s, x1: 14.5 * s, y1: 9.5 * s })
+        segs.push(VecSeg { x0: 14.5 * s, y0: 9.5 * s, x1: 21.0 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 21.0 * s, y0: 12.0 * s, x1: 14.5 * s, y1: 14.5 * s })
+        segs.push(VecSeg { x0: 14.5 * s, y0: 14.5 * s, x1: 12.0 * s, y1: 21.0 * s })
+        segs.push(VecSeg { x0: 12.0 * s, y0: 21.0 * s, x1: 9.5 * s, y1: 14.5 * s })
+        segs.push(VecSeg { x0: 9.5 * s, y0: 14.5 * s, x1: 3.0 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 3.0 * s, y0: 12.0 * s, x1: 9.5 * s, y1: 9.5 * s })
+        segs.push(VecSeg { x0: 9.5 * s, y0: 9.5 * s, x1: 12.0 * s, y1: 3.0 * s })
+        segs.push(VecSeg { x0: 18.0 * s, y0: 4.5 * s, x1: 19.5 * s, y1: 6.0 * s, bold: true })
+    } else if name == "agent" || name == "chat" || name == "message" {
+        push_rect_segs(mut segs, 3.5 * s, 4.5 * s, 17.0 * s, 12.5 * s)
+        segs.push(VecSeg { x0: 7.5 * s, y0: 17.0 * s, x1: 5.0 * s, y1: 20.5 * s })
+        segs.push(VecSeg { x0: 5.0 * s, y0: 20.5 * s, x1: 11.0 * s, y1: 17.0 * s })
+        segs.push(VecSeg { x0: 7.5 * s, y0: 9.5 * s, x1: 16.5 * s, y1: 9.5 * s })
+        segs.push(VecSeg { x0: 7.5 * s, y0: 13.0 * s, x1: 13.5 * s, y1: 13.0 * s })
+    } else if name == "bots" || name == "bot" {
+        segs.push(VecSeg { x0: 12.0 * s, y0: 3.5 * s, x1: 12.0 * s, y1: 7.0 * s })
+        push_rect_segs(mut segs, 4.5 * s, 7.0 * s, 15.0 * s, 12.5 * s)
+        segs.push(VecSeg { x0: 8.5 * s, y0: 12.0 * s, x1: 9.8 * s, y1: 12.0 * s, bold: true })
+        segs.push(VecSeg { x0: 14.2 * s, y0: 12.0 * s, x1: 15.5 * s, y1: 12.0 * s, bold: true })
+        segs.push(VecSeg { x0: 9.0 * s, y0: 16.0 * s, x1: 15.0 * s, y1: 16.0 * s })
+    } else if name == "board" || name == "kanban" {
+        push_rect_segs(mut segs, 3.5 * s, 4.5 * s, 4.5 * s, 15.0 * s)
+        push_rect_segs(mut segs, 9.75 * s, 4.5 * s, 4.5 * s, 10.5 * s)
+        push_rect_segs(mut segs, 16.0 * s, 4.5 * s, 4.5 * s, 13.0 * s)
+    } else if name == "editor" || name == "code" {
+        segs.push(VecSeg { x0: 8.5 * s, y0: 7.0 * s, x1: 3.5 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 3.5 * s, y0: 12.0 * s, x1: 8.5 * s, y1: 17.0 * s })
+        segs.push(VecSeg { x0: 15.5 * s, y0: 7.0 * s, x1: 20.5 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 20.5 * s, y0: 12.0 * s, x1: 15.5 * s, y1: 17.0 * s })
+        segs.push(VecSeg { x0: 13.5 * s, y0: 5.5 * s, x1: 10.5 * s, y1: 18.5 * s })
+    } else if name == "studio" || name == "palette" {
+        push_rect_segs(mut segs, 3.5 * s, 4.5 * s, 17.0 * s, 15.0 * s)
+        segs.push(VecSeg { x0: 5.5 * s, y0: 16.5 * s, x1: 10.0 * s, y1: 11.0 * s })
+        segs.push(VecSeg { x0: 10.0 * s, y0: 11.0 * s, x1: 13.5 * s, y1: 14.5 * s })
+        segs.push(VecSeg { x0: 13.5 * s, y0: 14.5 * s, x1: 16.5 * s, y1: 10.5 * s })
+        segs.push(VecSeg { x0: 16.5 * s, y0: 10.5 * s, x1: 19.0 * s, y1: 16.5 * s })
+        segs.push(VecSeg { x0: 8.0 * s, y0: 8.5 * s, x1: 9.2 * s, y1: 8.5 * s, bold: true })
+    } else if name == "git" || name == "branch" {
+        segs.push(VecSeg { x0: 7.0 * s, y0: 5.0 * s, x1: 7.0 * s, y1: 19.0 * s })
+        segs.push(VecSeg { x0: 17.0 * s, y0: 7.0 * s, x1: 17.0 * s, y1: 11.5 * s })
+        segs.push(VecSeg { x0: 17.0 * s, y0: 11.5 * s, x1: 7.0 * s, y1: 16.0 * s })
+        segs.push(VecSeg { x0: 6.5 * s, y0: 5.0 * s, x1: 7.8 * s, y1: 5.0 * s, bold: true })
+        segs.push(VecSeg { x0: 6.5 * s, y0: 19.0 * s, x1: 7.8 * s, y1: 19.0 * s, bold: true })
+        segs.push(VecSeg { x0: 16.5 * s, y0: 7.0 * s, x1: 17.8 * s, y1: 7.0 * s, bold: true })
+    } else if name == "settings" || name == "gear" {
+        push_rect_segs(mut segs, 6.5 * s, 6.5 * s, 11.0 * s, 11.0 * s)
+        segs.push(VecSeg { x0: 11.2 * s, y0: 12.0 * s, x1: 12.8 * s, y1: 12.0 * s, bold: true })
+        segs.push(VecSeg { x0: 12.0 * s, y0: 3.0 * s, x1: 12.0 * s, y1: 6.5 * s })
+        segs.push(VecSeg { x0: 12.0 * s, y0: 17.5 * s, x1: 12.0 * s, y1: 21.0 * s })
+        segs.push(VecSeg { x0: 3.0 * s, y0: 12.0 * s, x1: 6.5 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 17.5 * s, y0: 12.0 * s, x1: 21.0 * s, y1: 12.0 * s })
+    } else if name == "folder" {
+        push_rect_segs(mut segs, 3.5 * s, 6.5 * s, 17.0 * s, 12.5 * s)
+        segs.push(VecSeg { x0: 3.5 * s, y0: 6.5 * s, x1: 5.5 * s, y1: 4.5 * s })
+        segs.push(VecSeg { x0: 5.5 * s, y0: 4.5 * s, x1: 10.5 * s, y1: 4.5 * s })
+        segs.push(VecSeg { x0: 10.5 * s, y0: 4.5 * s, x1: 12.0 * s, y1: 6.5 * s })
+    } else if name == "file" {
+        push_rect_segs(mut segs, 5.5 * s, 3.5 * s, 13.0 * s, 17.0 * s)
+        segs.push(VecSeg { x0: 8.5 * s, y0: 9.5 * s, x1: 15.5 * s, y1: 9.5 * s })
+        segs.push(VecSeg { x0: 8.5 * s, y0: 13.5 * s, x1: 14.0 * s, y1: 13.5 * s })
+    } else if name == "terminal" || name == "bash" {
+        push_rect_segs(mut segs, 3.5 * s, 4.5 * s, 17.0 * s, 15.0 * s)
+        segs.push(VecSeg { x0: 7.0 * s, y0: 9.5 * s, x1: 10.5 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 10.5 * s, y0: 12.0 * s, x1: 7.0 * s, y1: 14.5 * s })
+        segs.push(VecSeg { x0: 12.0 * s, y0: 14.5 * s, x1: 16.5 * s, y1: 14.5 * s })
+    } else if name == "search" {
+        push_rect_segs(mut segs, 4.5 * s, 4.5 * s, 10.5 * s, 10.5 * s)
+        segs.push(VecSeg { x0: 14.5 * s, y0: 14.5 * s, x1: 19.5 * s, y1: 19.5 * s, bold: true })
+    } else if name == "check" {
+        segs.push(VecSeg { x0: 4.5 * s, y0: 12.5 * s, x1: 9.5 * s, y1: 17.5 * s })
+        segs.push(VecSeg { x0: 9.5 * s, y0: 17.5 * s, x1: 19.5 * s, y1: 6.5 * s })
+    } else if name == "close" || name == "x" {
+        segs.push(VecSeg { x0: 6.0 * s, y0: 6.0 * s, x1: 18.0 * s, y1: 18.0 * s })
+        segs.push(VecSeg { x0: 18.0 * s, y0: 6.0 * s, x1: 6.0 * s, y1: 18.0 * s })
+    } else if name == "plus" {
+        segs.push(VecSeg { x0: 12.0 * s, y0: 5.0 * s, x1: 12.0 * s, y1: 19.0 * s })
+        segs.push(VecSeg { x0: 5.0 * s, y0: 12.0 * s, x1: 19.0 * s, y1: 12.0 * s })
+    } else if name == "chevron_down" {
+        segs.push(VecSeg { x0: 6.0 * s, y0: 9.0 * s, x1: 12.0 * s, y1: 15.0 * s })
+        segs.push(VecSeg { x0: 12.0 * s, y0: 15.0 * s, x1: 18.0 * s, y1: 9.0 * s })
+    } else if name == "chevron_right" {
+        segs.push(VecSeg { x0: 9.0 * s, y0: 6.0 * s, x1: 15.0 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 15.0 * s, y0: 12.0 * s, x1: 9.0 * s, y1: 18.0 * s })
+    } else if name == "tool" || name == "wrench" {
+        segs.push(VecSeg { x0: 5.5 * s, y0: 18.5 * s, x1: 16.5 * s, y1: 7.5 * s, bold: true })
+        push_rect_segs(mut segs, 14.0 * s, 4.0 * s, 5.5 * s, 5.5 * s)
+    } else {
+        segs.push(VecSeg { x0: 12.0 * s, y0: 4.0 * s, x1: 20.0 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 20.0 * s, y0: 12.0 * s, x1: 12.0 * s, y1: 20.0 * s })
+        segs.push(VecSeg { x0: 12.0 * s, y0: 20.0 * s, x1: 4.0 * s, y1: 12.0 * s })
+        segs.push(VecSeg { x0: 4.0 * s, y0: 12.0 * s, x1: 12.0 * s, y1: 4.0 * s })
+    }
+    segs
+}
+
+/// Render a crisp vector SVG icon inside a `v.canvas` of `size x size`.
+pub fn svg_icon(mut v: ui.View<Msg>, key: str, name: str, size: f32, col: ui.Color) {
+    let s = size / 24.0
+    let t = if size <= 14.0 { 1.35 } else { 1.65 }
+    let st = ui.canvas.StrokeStyle { width: t, ink: col }
+    let st_dot = ui.canvas.StrokeStyle { width: t * 1.45, ink: col }
+    let segs = icon_segments(name, s)
+
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _t =>
+        for seg in segs {
+            let stroke = if seg.bold { st_dot } else { st }
+            c.line(ui.canvas.Pt.new(seg.x0, seg.y0), ui.canvas.Pt.new(seg.x1, seg.y1), stroke)
+        }
+    }
+}
+
+/// Determine language accent color hex for a filename (matches `lang_icons.go`).
+pub fn lang_color_hex(filename: str) -> u32 {
+    let f = filename.lower()
+    if f.ends_with(".blood") {
+        0xE11D48
+    } else if f.ends_with(".go") {
+        0x00ADD8
+    } else if f.ends_with(".ts") || f.ends_with(".tsx") {
+        0x3178C6
+    } else if f.ends_with(".js") || f.ends_with(".jsx") {
+        0xF7DF1E
+    } else if f.ends_with(".rs") {
+        0xDEA584
+    } else if f.ends_with(".py") {
+        0x3776AB
+    } else if f.ends_with(".json") {
+        0xF59E0B
+    } else if f.ends_with(".md") {
+        0x60A5FA
+    } else if f.ends_with(".svg") || f.ends_with(".png") || f.ends_with(".jpg") {
+        0xA855F7
+    } else {
+        0x9CA3AF
+    }
+}
+
+/// Render a file-type vector icon tinted with its language color.
+pub fn lang_file_icon(mut v: ui.View<Msg>, key: str, filename: str, size: f32) {
+    let col = forge_ade_blood.core.theme.rgb(lang_color_hex(filename))
+    svg_icon(mut v, key, "file", size, col)
+}

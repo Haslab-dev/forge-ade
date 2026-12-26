@@ -22,12 +22,22 @@ priv fn draw_model_grid(
     }
 }
 
+priv fn settings_matches(sec: SettingsSection, query: str) -> bool {
+    let q = forge_ade_blood.rakit.permission.to_lower_ascii(query.trim())
+    if q.is_empty() { return true }
+    forge_ade_blood.rakit.permission.to_lower_ascii(sec.label()).contains(q)
+}
+
 priv fn draw_settings_nav_item(
     sec: SettingsSection,
     active: SettingsSection,
+    filter: str,
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
+    if !settings_matches(sec, filter) {
+        return
+    }
     let is_act = sec == active
     let fg = if is_act { forge_ade_blood.core.theme.rgb(pal.text) } else { forge_ade_blood.core.theme.rgb(pal.text_muted) }
     let st_item = v.style(ui.Style {
@@ -93,20 +103,20 @@ pub fn draw_settings_surface(
                 v.field("pn-filter", "Filter settings...", s.settings_filter, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsFilter { value: val } })
 
                 v.text("pg-app", "App", st_grp)
-                draw_settings_nav_item(.General, s.settings_section, mut v, pal)
-                draw_settings_nav_item(.Appearance, s.settings_section, mut v, pal)
-                draw_settings_nav_item(.Shortcuts, s.settings_section, mut v, pal)
+                draw_settings_nav_item(.General, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(.Appearance, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(.Shortcuts, s.settings_section, s.settings_filter, mut v, pal)
 
                 v.text("pg-agents", "Agents", st_grp)
-                draw_settings_nav_item(.Providers, s.settings_section, mut v, pal)
-                draw_settings_nav_item(.AcpAgents, s.settings_section, mut v, pal)
-                draw_settings_nav_item(.Accounts, s.settings_section, mut v, pal)
-                draw_settings_nav_item(.Automations, s.settings_section, mut v, pal)
+                draw_settings_nav_item(.Providers, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(.AcpAgents, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(.Accounts, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(.Automations, s.settings_section, s.settings_filter, mut v, pal)
 
                 v.text("pg-ws", "Workspace", st_grp)
-                draw_settings_nav_item(.Extensions, s.settings_section, mut v, pal)
-                draw_settings_nav_item(.ToolsContext, s.settings_section, mut v, pal)
-                draw_settings_nav_item(.Studio, s.settings_section, mut v, pal)
+                draw_settings_nav_item(.Extensions, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(.ToolsContext, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(.Studio, s.settings_section, s.settings_filter, mut v, pal)
             }
             v.rect("prefs-vsep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
 

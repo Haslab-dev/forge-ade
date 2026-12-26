@@ -1,0 +1,135 @@
+namespace forge_ade_blood.ui
+
+// Native worked-group rows from `agent_view.go` / `turn_activity.go`:
+// "Worked for 1m 09s >", then grouped tool rows such as "Edit · 1 command, 2 edits".
+
+priv fn worked_in_list(list: Vec<str>, target: str) -> bool {
+    for id in list {
+        if id == target { return true }
+    }
+    false
+}
+
+priv fn tool_kind(name: str) -> str {
+    let l = forge_ade_blood.rakit.permission.to_lower_ascii(name)
+    if l.contains("bash") || l.contains("shell") || l.contains("exec") || l.contains("command") {
+        "Ran"
+    } else if l.contains("write") || l.contains("edit") || l.contains("patch") || l.contains("apply") {
+        "Edit"
+    } else if l.contains("search") || l.contains("grep") || l.contains("glob") || l.contains("find") || l.contains("read") || l.contains("list") {
+        "Explore"
+    } else {
+        "Tool"
+    }
+}
+
+priv fn tool_target(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
+    let raw = b.arguments_json.trim()
+    if raw.is_empty() || raw == "{}" {
+        return ""
+    }
+    if raw.starts_with("{") {
+        let cur = std.json.Cursor.new(raw)
+        let path = cur.str_or("path", cur.str_or("file_path", cur.str_or("TargetFile", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+        if !path.is_empty() { return path }
+        let cmd = cur.str_or("command", cur.str_or("cmd", "") catch { _ => "" }) catch { _ => "" }
+        if !cmd.is_empty() {
+            return if cmd.len() > 72 { "${cmd[0..71]}…" } else { cmd }
+        }
+        let q = cur.str_or("query", cur.str_or("pattern", "") catch { _ => "" }) catch { _ => "" }
+        if !q.is_empty() { return q }
+    }
+    if raw.len() > 72 { "${raw[0..71]}…" } else { raw }
+}
+
+priv fn count_kind(blocks: [forge_ade_blood.rakit.agent.ContentBlock], kind: str) -> u64 {
+    let n: u64 = 0
+    for b in blocks {
+        if b.block_type == "tool_call" && tool_kind(b.name) == kind {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Native tool-call list: group summary, then one row per tool with target path or command.
+pub fn draw_tool_call_blocks(
+    s: AppState,
+    msg_id: str,
+    blocks: [forge_ade_blood.rakit.agent.ContentBlock],
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
+    let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
+    let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
+    let st_name = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 0) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, 0) })
+    let st_mono = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.2, 1) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.2, 1) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.2, 1) })
+    let st_err = v.style(ui.Style { color: .Some(c_danger), font: ui.Font.sized(11.2, 0) })
+    let st_row = v.style(ui.Style {
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 6.0,
+        pad: ui.Insets.xy(4.0, 3.0),
+    })
+
+    let explore = count_kind(blocks, "Explore")
+    let edits = count_kind(blocks, "Edit")
+    let ran = count_kind(blocks, "Ran")
+    let tools = explore + edits + ran + count_kind(blocks, "Tool")
+    if tools == 0 {
+        return
+    }
+    let summary = if edits > 0 {
+        "Edit · ${ran} command, ${edits} edits"
+    } else if ran > 0 {
+        "Ran · ${ran} commands"
+    } else {
+        "Explore · ${explore} files"
+    }
+    v.row("tc-sum-${msg_id}", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
+        v.text("tc-sum-t-${msg_id}", summary, st_muted)
+    }
+
+    v.col("tc-list-${msg_id}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+        for bi in 0..blocks.len() {
+            let b = blocks[bi]
+            if b.block_type != "tool_call" { continue }
+            let bkey = "${msg_id}-tc-${bi}"
+            let open = worked_in_list(s.expanded_tools, bkey)
+            let kind = tool_kind(b.name)
+            let target = tool_target(b)
+            v.col("tc-${bkey}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.row("tch-${bkey}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_row }) { mut v =>
+                    v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone() })
+                    v.text("tck-${bkey}", kind, if b.is_error { st_err } else { st_name })
+                    if !target.is_empty() {
+                        v.text("tct-${bkey}", target, st_mono)
+                    } else {
+                        v.text("tcn-${bkey}", b.name, st_muted)
+                    }
+                    v.text("tcc-${bkey}", if open { "▾" } else { "›" }, st_muted)
+                }
+                if open && !b.text.trim().is_empty() {
+                    let li: u64 = 0
+                    for line in b.text.lines() {
+                        if li >= 24 { break }
+                        let st_l = if line.starts_with("+") && !line.starts_with("+++") {
+                            st_add
+                        } else if line.starts_with("-") && !line.starts_with("---") {
+                            st_del
+                        } else {
+                            st_mono
+                        }
+                        v.text("tco-${bkey}-$li", line, st_l)
+                        li += 1
+                    }
+                }
+            }
+        }
+    }
+}

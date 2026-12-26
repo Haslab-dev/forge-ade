@@ -29,7 +29,27 @@ pub const EDITOR_FOOTER_HEIGHT_V2: f32 = 24.0
 pub const GUTTER_WIDTH_V2: f32 = 6.0
 pub const SIDEBAR_WIDTH_V2: f32 = 248.0
 pub const DRAWER_WIDTH_V2: f32 = 344.0
+pub const SIDEBAR_MIN_V2: f32 = 220.0
+pub const SIDEBAR_MAX_V2: f32 = 420.0
+pub const DRAWER_MIN_V2: f32 = 280.0
+pub const DRAWER_MAX_V2: f32 = 750.0
+pub const CHAT_GUTTER_V2: f32 = 32.0
+pub const CHAT_LANE_COMFORT: f32 = 736.0
+pub const CHAT_LANE_WIDE: f32 = 928.0
+pub const COMPOSER_REST_V2: f32 = 40.0
+pub const SESSION_TAB_H_V2: f32 = 28.0
+pub const BRAND_SIZE_V2: f32 = 34.0
+pub const RAIL_TOP_CAP_V2: f32 = 40.0
+pub const BOTS_NAV_V2: f32 = 252.0
+pub const BOTS_INSPECTOR_V2: f32 = 292.0
+pub const SETTINGS_NAV_V2: f32 = 224.0
+pub const STUDIO_CHAT_V2: f32 = 300.0
+pub const STUDIO_FILMSTRIP_V2: f32 = 82.0
+pub const DRAWER_INSET_V2: f32 = 10.0
+pub const DRAWER_TOP_V2: f32 = 44.0
 pub const DEFAULT_FONT_SIZE: f32 = 14.0
+pub const FACE_GEIST: u8 = 16
+pub const FACE_GEIST_MONO: u8 = 17
 
 /// Workspace surface mode (ForgeADE Dual-Surface architecture + all modes).
 @derive(Copy, Eq, Hash, Show)
@@ -181,36 +201,36 @@ pub fn obsidian_dark() -> ColorPalette {
     }
 }
 
-/// ForgeADE v2.1 Warm Stone light palette (matches original ForgeADE screenshot).
+/// ForgeADE v2.1 Light palette (crisp cool lavender-slate matching ForgeADE native).
 pub fn obsidian_light() -> ColorPalette {
     ColorPalette {
-        canvas: 0xFFFFFF,
-        chrome: 0xF4F4F6,
-        rail: 0xF4F4F6,
-        sidebar: 0xF8F8FA,
-        toolbar: 0xFAFAFC,
+        canvas: 0xF7F7FA,
+        chrome: 0xEDEDF4,
+        rail: 0xEDEDF4,
+        sidebar: 0xEDEDF4,
+        toolbar: 0xF5F5FA,
         pane: 0xFFFFFF,
-        pane_subtle: 0xF8F8FA,
+        pane_subtle: 0xF7F7FA,
         elevated: 0xFFFFFF,
-        hover: 0xECECEF,
-        active: 0xE4E4E9,
-        border: 0xE4E4E7,
-        border_subtle: 0xEDEDEF,
-        border_strong: 0xD4D4D8,
+        hover: 0xE4E4F0,
+        active: 0xDCDCF0,
+        border: 0xE2E2EC,
+        border_subtle: 0xEAEAF2,
+        border_strong: 0xD1D1E0,
         text: 0x18181B,
-        text_muted: 0x64646D,
-        placeholder: 0x8B8B96,
-        accent: 0x2563EB,
-        accent_bg: 0xEBF2FF,
+        text_muted: 0x646473,
+        placeholder: 0x8E8E9E,
+        accent: 0x5B5CE6,
+        accent_bg: 0xE8E8FC,
         accent_fg: 0xFFFFFF,
-        running: 0x2563EB,
+        running: 0x5B5CE6,
         ok: 0x16A34A,
         warn: 0xD97706,
         danger: 0xE11D48,
         danger_bg: 0xFFF1F2,
         diff_add: 0x15803D,
         diff_del: 0xBE123C,
-        user_bubble: 0xF3F4F6,
+        user_bubble: 0xE3E1F8,
     }
 }
 
@@ -236,46 +256,52 @@ pub fn iris_dark() -> ColorPalette {
     }
 }
 
-/// Ocean palette (sky/cyan).
-pub fn ocean_light() -> ColorPalette {
+priv fn tint_light(accent: u32, accent_bg: u32) -> ColorPalette {
+    let base = obsidian_light()
+    ColorPalette { accent, accent_bg, running: accent, ..base }
+}
+
+priv fn tint_dark(accent: u32, accent_bg: u32) -> ColorPalette {
+    let base = obsidian_dark()
+    ColorPalette { accent, accent_bg, running: accent, ..base }
+}
+
+pub fn ocean_light() -> ColorPalette { tint_light(0x0284C7, 0xE0F2FE) }
+pub fn ocean_dark() -> ColorPalette { tint_dark(0x38BDF8, 0x0C2A3A) }
+pub fn grove_light() -> ColorPalette { tint_light(0x059669, 0xECFDF5) }
+pub fn grove_dark() -> ColorPalette { tint_dark(0x34D399, 0x0C2A22) }
+pub fn ember_light() -> ColorPalette { tint_light(0xEA580C, 0xFFF7ED) }
+pub fn ember_dark() -> ColorPalette { tint_dark(0xFB923C, 0x2A1A10) }
+pub fn blossom_light() -> ColorPalette { tint_light(0xE11D48, 0xFFF1F2) }
+pub fn blossom_dark() -> ColorPalette { tint_dark(0xFB7185, 0x2A1218) }
+
+pub fn forge_default_light() -> ColorPalette { tint_light(0x2563EB, 0xE4EEFC) }
+pub fn forge_default_dark() -> ColorPalette { tint_dark(0x60A5FA, 0x132033) }
+
+pub fn glass_light() -> ColorPalette {
     let base = obsidian_light()
     ColorPalette {
-        accent: 0x0284C7,
-        accent_bg: 0xE0F2FE,
-        running: 0x0284C7,
+        canvas: 0xF4F6FB,
+        chrome: 0xE8ECF4,
+        rail: 0xE8ECF4,
+        sidebar: 0xEEF1F7,
+        accent: 0x3B82F6,
+        accent_bg: 0xE0ECFF,
+        running: 0x3B82F6,
         ..base
     }
 }
 
-/// Grove palette (emerald).
-pub fn grove_light() -> ColorPalette {
-    let base = obsidian_light()
+pub fn glass_dark() -> ColorPalette {
+    let base = obsidian_dark()
     ColorPalette {
-        accent: 0x059669,
-        accent_bg: 0xECFDF5,
-        running: 0x059669,
-        ..base
-    }
-}
-
-/// Ember palette (amber/orange).
-pub fn ember_light() -> ColorPalette {
-    let base = obsidian_light()
-    ColorPalette {
-        accent: 0xEA580C,
-        accent_bg: 0xFFF7ED,
-        running: 0xEA580C,
-        ..base
-    }
-}
-
-/// Blossom palette (rose).
-pub fn blossom_light() -> ColorPalette {
-    let base = obsidian_light()
-    ColorPalette {
-        accent: 0xE11D48,
-        accent_bg: 0xFFF1F2,
-        running: 0xE11D48,
+        canvas: 0x0E1218,
+        chrome: 0x0A0D12,
+        rail: 0x0C1016,
+        sidebar: 0x10151D,
+        accent: 0x7DD3FC,
+        accent_bg: 0x163044,
+        running: 0x7DD3FC,
         ..base
     }
 }
@@ -328,7 +354,13 @@ pub fn ThemeManager.colors(tm: ThemeManager) -> ColorPalette {
     if tm.dark {
         match tm.palette {
             .Iris => iris_dark(),
-            _ => obsidian_dark(),
+            .Ocean => ocean_dark(),
+            .Grove => grove_dark(),
+            .Ember => ember_dark(),
+            .Blossom => blossom_dark(),
+            .Glass => glass_dark(),
+            .ForgeDefault => forge_default_dark(),
+            .Obsidian => obsidian_dark(),
         }
     } else {
         match tm.palette {
@@ -337,7 +369,9 @@ pub fn ThemeManager.colors(tm: ThemeManager) -> ColorPalette {
             .Grove => grove_light(),
             .Ember => ember_light(),
             .Blossom => blossom_light(),
-            _ => obsidian_light(),
+            .Glass => glass_light(),
+            .ForgeDefault => forge_default_light(),
+            .Obsidian => obsidian_light(),
         }
     }
 }

@@ -1,0 +1,77 @@
+namespace forge_ade_blood.core.bot_router
+
+// Multi-bot `@mention` parser & group chat router ported from
+// `../forge-ade/app/native/pkg/agent/bot_router.go`.
+
+priv fn is_mention_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+/// Extract lowercase `@botname` mentions from a group chat prompt.
+pub fn extract_mentions(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '@' {
+            let start = i + 1
+            let end = start
+            while end < text.len() && is_mention_char(text.byte(end)) {
+                end += 1
+            }
+            if end > start {
+                let name = text[start..end].lower()
+                let seen = false
+                for existing in out {
+                    if existing == name {
+                        seen = true
+                        break
+                    }
+                }
+                if !seen {
+                    out.push(name)
+                }
+            }
+            i = end
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+/// Resolve which bot IDs in a group should respond to `text`.
+/// If `@mentions` match one or more bots in the group, route only to those bots;
+/// otherwise broadcast to all members of the group.
+pub fn route_group_message(
+    bots: [forge_ade_blood.core.bots.BotProfile],
+    member_ids: [str],
+    text: str,
+) -> Vec<str> {
+    let mentions = extract_mentions(text)
+    let matched: Vec<str> = []
+    if !mentions.is_empty() {
+        for mid in member_ids {
+            for b in bots {
+                if b.id == mid {
+                    let bslug = b.name.trim().lower().replace(" ", "_")
+                    let bid_l = b.id.trim().lower()
+                    for m in mentions {
+                        if m == bslug || m == bid_l || bslug.starts_with(m) {
+                            matched.push(b.id.clone())
+                            break
+                        }
+                    }
+                    break
+                }
+            }
+        }
+    }
+    if !matched.is_empty() {
+        return matched
+    }
+    let all: Vec<str> = []
+    for mid in member_ids {
+        all.push(mid.clone())
+    }
+    all
+}

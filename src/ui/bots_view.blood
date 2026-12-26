@@ -54,7 +54,7 @@ pub fn draw_bots_surface(
 
     v.row("bots-root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // Left Bots Sidebar
-        v.col("bots-sb", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 }, h: .Fill, gap: 6.0, style: st_sb }) { mut v =>
+        v.col("bots-sb", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BOTS_NAV_V2 }, h: .Fill, gap: 6.0, style: st_sb }) { mut v =>
             let t_act = s.bots_nav_tab == .Today
             let s_act = s.bots_nav_tab == .Schedule
             let a_act = s.bots_nav_tab == .Activity
@@ -77,8 +77,8 @@ pub fn draw_bots_surface(
 
             v.scroll("bots-list-scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
                 v.row("bg-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
-                    v.text("bg-ht", "GROUPS", st_sec)
-                    v.text("bg-hc", "${s.eng.bots.groups.len()}", st_sec)
+                    v.text("bg-ht", "GROUPS (${s.eng.bots.groups.len()})", st_sec)
+                    hdr_icon_btn(mut v, "bg-plus", "plus", false, pal, Msg.OpenModal { modal: .CreateGroup })
                 }
                 for gi in 0..s.eng.bots.groups.len() {
                     let g = s.eng.bots.groups[gi]
@@ -228,7 +228,7 @@ pub fn draw_bots_surface(
                                         seg_tab(mut v, "bs-simp", "Simple", !s.bots_detailed, pal, Msg.ToggleBotsDetail)
                                         seg_tab(mut v, "bs-det", "Detailed", s.bots_detailed, pal, Msg.ToggleBotsDetail)
                                     }
-                                    primary_btn(mut v, "bt-go", "Open in Agent", "bolt.fill", pal, Msg.StartBotChat { bot_id: b.id.clone() })
+                                    primary_btn(mut v, "bt-go", "Open chat", "bubble.left", pal, Msg.StartBotChat { bot_id: b.id.clone() })
                                 }
                             }
                             v.rect("bt-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
@@ -257,8 +257,22 @@ pub fn draw_bots_surface(
                                                     }
                                                 }
                                             } else {
-                                                v.col("bm-a-${m.id}", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
-                                                    draw_tool_call_blocks(s, "b-${m.id}", m.blocks, mut v, pal)
+                                                let btc: u64 = 0
+                                                for blk in m.blocks {
+                                                    if blk.block_type == "tool_call" { btc += 1 }
+                                                }
+                                                v.col("bm-a-${m.id}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                                    v.row("bm-ah-${m.id}", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                                                        avatar_circle(mut v, "bm-aav-${m.id}", b.name, 20.0, 0)
+                                                        v.text("bm-an-${m.id}", b.name, st_text)
+                                                        v.text("bm-adur-${m.id}", "Worked for ${m.worked_duration_str()} ›", st_muted)
+                                                    }
+                                                    if !m.thinking().is_empty() {
+                                                        v.text("bm-th-${m.id}", m.thinking(), st_muted)
+                                                    }
+                                                    if btc > 0 {
+                                                        draw_tool_call_blocks(s, "b-${m.id}", m.blocks, mut v, pal)
+                                                    }
                                                     draw_markdown_message("b-${m.id}", m.text(), mut v, pal)
                                                 }
                                             }
@@ -297,6 +311,22 @@ pub fn draw_bots_surface(
                         .None => v.text("bot-none", "No bots loaded from ~/.forge-ade/bots.json. Click + to create one.", st_muted),
                     }
                 }
+            }
+        }
+        v.rect("bots-insp-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
+        v.col("bots-insp", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BOTS_INSPECTOR_V2 }, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: st_sb }) { mut v =>
+            v.text("bi-h", "Inspector", st_hdr)
+            if s.eng.bots.find_bot(s.active_bot_id) is .Some(ib) {
+                v.text("bi-name", ib.name, st_text)
+                v.text("bi-role", ib.role, st_muted)
+                v.text("bi-prompt", if ib.system_prompt.is_empty() { "No system prompt." } else { ib.system_prompt }, st_muted)
+                v.text("bi-home", if ib.home_session_id.is_empty() { "No home session" } else { ib.home_session_id }, st_sec)
+            } else {
+                v.text("bi-empty", "Select a bot to inspect members, routing, and routines.", st_muted)
+            }
+            v.text("bi-groups", "Groups (${s.eng.bots.groups.len()})", st_sec)
+            for g in s.eng.bots.groups {
+                v.text("bi-g-${g.id}", "${g.name} · ${g.member_bot_ids.len()} members", st_text)
             }
         }
     }

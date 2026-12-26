@@ -1,0 +1,31 @@
+namespace forge_ade_blood.core.notify
+
+// Desktop attention notifications & sound chimes ported from
+// `../forge-ade/app/native/pkg/ui/attention_notify.go`.
+
+/// Display a native macOS desktop notification banner.
+pub fn send_desktop_notification(title: str, message: str) -> bool needs { std.sys.Process } {
+    let safe_t = title.replace("\"", "'")
+    let safe_m = message.replace("\"", "'")
+    let script = "display notification \"${safe_m}\" with title \"${safe_t}\""
+    let cmd = std.sys.command("osascript")
+    cmd.args.push("-e")
+    cmd.args.push(script)
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+/// Play a sound file asynchronously via macOS `afplay` if it exists.
+pub fn play_sound_if_exists(path: str) needs { std.sys.Fs, std.sys.Process } {
+    let ok = std.sys.Fs.exists(path) catch { _ => false }
+    if !ok {
+        return
+    }
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("afplay \"${path}\" </dev/null >/dev/null 2>&1 &")
+    let _ = std.sys.Process.run_status(cmd) catch { _ => return }
+}

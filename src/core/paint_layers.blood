@@ -1,0 +1,70 @@
+namespace forge_ade_blood.core.paint_layers
+
+// Studio Paint Layers Stack & SVG Export ported from
+// `../forge-ade/app/native/pkg/ui/studio_paint_layers.go` and `studio_export_modal.go`.
+
+@derive(std.Json)
+pub struct PaintLayer {
+    pub id: str
+    pub name: str
+    pub visible: bool = true
+    pub opacity: f32 = 1.0
+    pub locked: bool = false
+}
+
+@derive(std.Json)
+pub struct PaintLayerStack {
+    pub layers: Vec<PaintLayer> = []
+    pub active_id: str = ""
+}
+
+pub fn PaintLayerStack.new() -> PaintLayerStack {
+    let base = PaintLayer { id: "layer-1", name: "Background", visible: true, opacity: 1.0, locked: false }
+    PaintLayerStack {
+        layers: [base],
+        active_id: "layer-1",
+    }
+}
+
+pub fn PaintLayerStack.add_layer(mut st: PaintLayerStack, name: str) -> str {
+    let id = "layer-${st.layers.len() + 1}"
+    st.layers.push(PaintLayer {
+        id: id.clone(),
+        name: name.clone(),
+        visible: true,
+        opacity: 1.0,
+        locked: false,
+    })
+    st.active_id = id.clone()
+    id
+}
+
+pub fn PaintLayerStack.toggle_visible(mut st: PaintLayerStack, id: str) {
+    for i in 0..st.layers.len() {
+        if st.layers[i].id == id {
+            st.layers[i].visible = !st.layers[i].visible
+            return
+        }
+    }
+}
+
+pub fn PaintLayerStack.remove_layer(mut st: PaintLayerStack, id: str) {
+    if st.layers.len() <= 1 {
+        return
+    }
+    let next: Vec<PaintLayer> = []
+    for l in st.layers {
+        if l.id != id {
+            next.push(l.clone())
+        }
+    }
+    st.layers = next
+    if st.active_id == id && !st.layers.is_empty() {
+        st.active_id = st.layers[0].id.clone()
+    }
+}
+
+/// Export a standalone SVG document for Studio canvas export.
+pub fn export_svg_document(width: u64, height: u64, bg_hex: str, title: str) -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${width}\" height=\"${height}\" viewBox=\"0 0 ${width} ${height}\"><title>${title}</title><rect width=\"100%\" height=\"100%\" fill=\"${bg_hex}\"/></svg>"
+}

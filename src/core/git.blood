@@ -165,6 +165,27 @@ pub fn GitEngine.stage_all(_g: GitEngine, repo_path: str) -> bool needs { std.sy
     res
 }
 
+pub fn GitEngine.unstage_all(_g: GitEngine, repo_path: str) -> bool needs { std.sys.Process } {
+    let res = try { let _ = run_git(repo_path, ["reset", "HEAD"])?; true } catch { _ => false }
+    res
+}
+
+pub fn GitEngine.discard_file(_g: GitEngine, repo_path: str, file_path: str) -> bool needs { std.sys.Process } {
+    let res = try { let _ = run_git(repo_path, ["checkout", "--", file_path.clone()])?; true } catch { _ => false }
+    res
+}
+
+pub fn GitEngine.checkout_branch(_g: GitEngine, repo_path: str, branch: str) -> str needs { std.sys.Process } {
+    let b = branch.trim()
+    if b.is_empty() {
+        return "branch name is empty"
+    }
+    let out = run_git(repo_path, ["checkout", b.clone()]) catch {
+        e => return "checkout failed: $e",
+    }
+    if out.trim().is_empty() { "Switched to branch '$b'" } else { out.trim() }
+}
+
 pub fn GitEngine.commit(_g: GitEngine, repo_path: str, message: str) -> str needs { std.sys.Process } {
     let msg = message.trim()
     if msg.is_empty() {

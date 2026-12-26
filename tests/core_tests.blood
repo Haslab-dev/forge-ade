@@ -5,10 +5,15 @@ test "theme tokens and helpers match ForgeADE v2" {
     let light = forge_ade_blood.core.theme.obsidian_light()
     assert dark.canvas == 0x10131A
     assert dark.accent == 0x38BDF8
-    assert light.canvas == 0xFFFFFF
-    assert light.accent == 0x2563EB
+    assert light.canvas == 0xF7F7FA
+    assert light.accent == 0x5B5CE6
     assert forge_ade_blood.core.theme.ocean_light().accent == 0x0284C7
     assert forge_ade_blood.core.theme.iris_light().accent == 0x4F46E5
+    assert forge_ade_blood.core.theme.DRAWER_WIDTH_V2 == 344.0
+    assert forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 == 248.0
+    assert forge_ade_blood.core.theme.RAIL_WIDTH_V2 == 56.0
+    assert forge_ade_blood.core.theme.glass_dark().accent == 0x7DD3FC
+    assert forge_ade_blood.core.theme.forge_default_light().accent == 0x2563EB
     assert forge_ade_blood.core.theme.format_line_col(11, 3) == "Ln 12, Col 4"
     assert forge_ade_blood.core.theme.shorten_path("/repo/src/main.blood", "/repo") == "src/main.blood"
     assert forge_ade_blood.core.theme.shorten_path("/repo", "/repo") == "."
@@ -42,6 +47,24 @@ test "git porcelain status and commit log parsing" {
     assert commits[0].short_hash == "abcdef1"
     assert commits[0].author == "Alice"
     assert commits[0].subject == "feat: port to blood"
+}
+
+test "board stores tasks under workspace .forge" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-board")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let ws = td.path()
+        let bm = forge_ade_blood.core.board.BoardManager.new("")
+        bm.bind_workspace(ws, "")
+        let _ = bm.add_task("Native path", "todo", "high", ws)
+        bm.save()?
+        let path = std.path.join(std.path.join(ws, ".forge"), "board_tasks.json")
+        assert std.sys.Fs.exists(path)?
+        let loaded = forge_ade_blood.core.board.BoardManager.new("")
+        loaded.bind_workspace(ws, "")
+        loaded.load()
+        assert loaded.tasks.len() == 1
+    }
 }
 
 test "board add, move, filter, delete" {
@@ -104,6 +127,20 @@ test "tempdir checkpoint capture and restore" {
     }
 }
 
+test "session title comes from the first prompt" {
+    assert forge_ade_blood.rakit.agent.title_from_prompt("  check status arc  ") == "check status arc"
+    assert forge_ade_blood.rakit.agent.title_from_prompt("") == "New task"
+}
+
+test "disk tool_call arguments keep the target path" {
+    let raw = "{\"messages\":[{\"id\":\"a1\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_call\",\"tool_call_id\":\"c1\",\"name\":\"read\",\"arguments\":{\"path\":\"src/ui/app.blood\"}}]}]}"
+    let msgs = forge_ade_blood.core.session_loader.parse_session_messages(raw, 10)
+    assert msgs.len() == 1
+    assert msgs[0].blocks.len() == 1
+    assert msgs[0].blocks[0].name == "read"
+    assert msgs[0].blocks[0].arguments_json == "src/ui/app.blood"
+}
+
 test "markdown parser handles headings, lists, code fences, and masking" {
     let md = "# Title\n\n1. **Goal** — build cleanly\n- item one\n\n```blood\nfn hi() -> u64 { 1 }\n```\n\nplain **bold** `code`"
     let blocks = forge_ade_blood.ui.markdown.parse_blocks(md)
@@ -124,4 +161,65 @@ test "bots manager adds and finds bot profiles" {
     assert b.id == "bot-1"
     assert bm.find_bot("bot-1").is_some()
     assert bm.find_bot("missing").is_none()
+}
+
+test "bot sessions stay out of agent mode" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-bot-sess")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let data = td.path()
+        let ws = std.path.join(data, "demo")
+        std.sys.Fs.make_dir_all(ws)?
+        std.sys.write_text(std.path.join(data, "bots.json"), "[{\"id\":\"bot-home\",\"name\":\"Saka\",\"homeSessionId\":\"session-home\"}]")?
+        let sess_dir = std.path.join(std.path.join(data, "sessions"), "demo")
+        std.sys.Fs.make_dir_all(sess_dir)?
+        std.sys.write_text(std.path.join(sess_dir, "session-agent.json"), "{\"id\":\"session-agent\",\"title\":\"Agent task\",\"workspacePath\":\"${ws}\"}")?
+        std.sys.write_text(std.path.join(sess_dir, "session-home.json"), "{\"id\":\"session-home\",\"title\":\"Saka · Home\",\"botId\":\"bot-home\",\"workspacePath\":\"${ws}\"}")?
+        std.sys.write_text(std.path.join(sess_dir, "session-bot-chat.json"), "{\"id\":\"session-bot-chat\",\"title\":\"Saka: hi\",\"botId\":\"bot-home\",\"workspacePath\":\"${ws}\"}")?
+        let bots = forge_ade_blood.core.bots.BotsManager.new(data)
+        bots.load()
+        assert bots.owns_session("session-home", "")
+        assert bots.owns_session("session-bot-chat", "bot-home")
+        assert !bots.owns_session("session-agent", "")
+        let listed = forge_ade_blood.core.session_loader.agent_disk_sessions(
+            forge_ade_blood.core.session_loader.list_project_sessions(data, ws, 20),
+            bots.clone(),
+        )
+        assert listed.len() == 1
+        assert listed[0].id == "session-agent"
+        assert forge_ade_blood.core.session_loader.count_project_sessions(data, ws, bots) == 1
+        assert forge_ade_blood.core.session_loader.load_session_bot_id(data, ws, "session-home") == "bot-home"
+    }
+}
+
+test "forge engine persists and reloads ui-prefs and recent workspaces" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-prefs")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let data_dir = td.path()
+        let ws = std.path.join(data_dir, "proj-a")
+        std.sys.Fs.make_dir_all(ws)?
+
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, ws)
+        eng.theme.dark = false
+        eng.theme.palette = .Ocean
+        eng.show_left_sidebar = false
+        std.sys.write_text(std.path.join(data_dir, "ui-prefs.json"), "{\n  \"appearance\": \"dark\",\n  \"palette_id\": \"iris\",\n  \"show_left_sidebar\": true,\n  \"chat_width\": \"wide\",\n  \"glass_enabled\": true\n}\n")?
+        eng.save_ui_prefs()
+        let saved = std.sys.Fs.read_text(std.path.join(data_dir, "ui-prefs.json"))?
+        assert saved.contains("\"chat_width\"")
+        assert saved.contains("\"glass_enabled\"")
+        assert saved.contains("\"palette_id\": \"ocean\"")
+        eng.record_recent_workspace(ws)
+
+        let eng2 = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, "")
+        eng2.load_ui_prefs()
+        assert !eng2.theme.dark
+        assert eng2.theme.palette == .Ocean
+        assert !eng2.show_left_sidebar
+
+        let recent = forge_ade_blood.core.engine.load_recent_workspaces(data_dir)
+        assert recent.len() == 1
+        assert recent[0] == ws
+    }
 }

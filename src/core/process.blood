@@ -1,0 +1,233 @@
+namespace forge_ade_blood.core.process
+
+/// Independent OS process modes for ForgeADE.
+/// Each mode runs in its own isolated process sharing ~/.forge-ade/.
+@derive(Copy, Eq, Hash, Show)
+pub enum ProcessMode {
+    Agent
+    Bots
+    Editor
+    Studio
+}
+
+pub fn ProcessMode.slug(m: ProcessMode) -> str {
+    match m {
+        .Agent => "agent",
+        .Bots => "bots",
+        .Editor => "editor",
+        .Studio => "studio",
+    }
+}
+
+pub fn ProcessMode.window_title(m: ProcessMode) -> str {
+    match m {
+        .Agent => "ForgeADE — Agent",
+        .Bots => "ForgeADE — Bots",
+        .Editor => "ForgeADE — Editor",
+        .Studio => "ForgeADE — Studio",
+    }
+}
+
+pub fn ProcessMode.from_str(raw: str) -> ProcessMode {
+    let s = raw.trim().lower()
+    if s == "bots" || s == "bot" {
+        .Bots
+    } else if s == "editor" || s == "code" {
+        .Editor
+    } else if s == "studio" {
+        .Studio
+    } else {
+        .Agent
+    }
+}
+
+pub struct LaunchConfig {
+    pub mode: ProcessMode = .Agent
+    pub workspace_root: str = ""
+    pub session_id: str = ""
+}
+
+/// Parse CLI arguments for GUI mode launch:
+///   forge-ade-blood [--mode=agent|bots|editor|studio] [--workspace=/path] [--session=id] [/path]
+pub fn parse_launch_args(args: [str]) -> LaunchConfig {
+    let cfg = LaunchConfig {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a.starts_with("--mode=") {
+            cfg.mode = ProcessMode.from_str(a[7..a.len()])
+        } else if a == "--mode" && i + 1 < args.len() {
+            i += 1
+            cfg.mode = ProcessMode.from_str(args[i])
+        } else if a.starts_with("--workspace=") {
+            cfg.workspace_root = a[12..a.len()].clone()
+        } else if a == "--workspace" && i + 1 < args.len() {
+            i += 1
+            cfg.workspace_root = args[i].clone()
+        } else if a.starts_with("--session=") {
+            cfg.session_id = a[10..a.len()].clone()
+        } else if a == "--session" && i + 1 < args.len() {
+            i += 1
+            cfg.session_id = args[i].clone()
+        } else if a == "--headless-render" || a == "--frames" || a == "--view" {
+            if i + 1 < args.len() {
+                i += 1
+            }
+        } else if a.starts_with("--headless-render=") || a.starts_with("--frames=") || a.starts_with("--view=") {
+            // Host and harness flags are not workspace paths.
+        } else if !a.starts_with("-") && cfg.workspace_root.is_empty() {
+            cfg.workspace_root = a.clone()
+        }
+        i += 1
+    }
+    cfg
+}
+
+pub struct ModeProcessStatus {
+    pub mode: ProcessMode = .Agent
+    pub alive: bool = false
+    pub pid: str = ""
+    pub workspace: str = ""
+    pub status: str = "idle"
+}
+
+pub fn run_dir(data_dir: str) -> str {
+    "${data_dir}/run"
+}
+
+pub fn state_file_path(data_dir: str, mode: ProcessMode) -> str {
+    "${run_dir(data_dir)}/mode-${mode.slug()}.state"
+}
+
+/// Get current OS process PID using POSIX `sh -c 'echo $PPID'`.
+pub fn current_pid() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("echo $$PPID")
+    let out = std.sys.Process.run_status(cmd) catch { _ => return "0" }
+    out.stdout.trim().clone()
+}
+
+/// Write live process state for this mode into ~/.forge-ade/run/mode-<slug>.state.
+pub fn write_mode_state(
+    data_dir: str,
+    mode: ProcessMode,
+    pid: str,
+    workspace: str,
+    status: str,
+) needs { std.sys.Fs } {
+    let dir = run_dir(data_dir)
+    std.sys.Fs.make_dir_all(dir) catch { _ => return }
+    let path = state_file_path(data_dir, mode)
+    let body = "pid=${pid}\nworkspace=${workspace}\nstatus=${status}\n"
+    std.sys.write_text(path, body) catch { _ => {} }
+}
+
+/// Remove mode state file on clean exit.
+pub fn clear_mode_state(data_dir: str, mode: ProcessMode) needs { std.sys.Fs } {
+    let path = state_file_path(data_dir, mode)
+    std.sys.Fs.remove(path) catch { _ => {} }
+}
+
+/// Check whether a PID is currently alive.
+pub fn is_pid_alive(pid: str) -> bool needs { std.sys.Process } {
+    let p = pid.trim()
+    if p.is_empty() || p == "0" {
+        return false
+    }
+    let cmd = std.sys.command("kill")
+    cmd.args.push("-0")
+    cmd.args.push(p)
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+/// Read another mode's live process status from ~/.forge-ade/run/mode-<slug>.state.
+pub fn read_mode_status(data_dir: str, mode: ProcessMode) -> ModeProcessStatus needs { std.sys.Fs, std.sys.Process } {
+    let st = ModeProcessStatus { mode: mode }
+    let path = state_file_path(data_dir, mode)
+    let raw = std.sys.Fs.read_text(path) catch { _ => return st }
+    for line in raw.split("\n") {
+        let t = line.trim()
+        if t.starts_with("pid=") {
+            st.pid = t[4..t.len()].trim().clone()
+        } else if t.starts_with("workspace=") {
+            st.workspace = t[10..t.len()].trim().clone()
+        } else if t.starts_with("status=") {
+            st.status = t[7..t.len()].trim().clone()
+        }
+    }
+    if !st.pid.is_empty() {
+        st.alive = is_pid_alive(st.pid)
+    }
+    st
+}
+
+/// Read live status for all 4 independent mode processes (Agent, Bots, Editor, Studio).
+pub fn read_all_mode_statuses(data_dir: str) -> Vec<ModeProcessStatus> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<ModeProcessStatus> = []
+    out.push(read_mode_status(data_dir, .Agent))
+    out.push(read_mode_status(data_dir, .Bots))
+    out.push(read_mode_status(data_dir, .Editor))
+    out.push(read_mode_status(data_dir, .Studio))
+    out
+}
+
+/// Resolve absolute executable path for spawning independent mode processes.
+pub fn resolve_binary_path(workspace: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("FORGE_ADE_BIN") is .Some(v) {
+        if !v.trim().is_empty() {
+            return v.trim().clone()
+        }
+    }
+    let candidates: Vec<str> = [
+        "./build/forge-ade-blood",
+        "${workspace}/build/forge-ade-blood",
+    ]
+    if std.sys.Env.var("HOME") is .Some(h) {
+        candidates.push("${h}/hasdev/personal/forge-ade-blood/build/forge-ade-blood")
+    }
+    for c in candidates {
+        let ok = std.sys.Fs.exists(c) catch { _ => false }
+        if ok {
+            return c.clone()
+        }
+    }
+    "./build/forge-ade-blood"
+}
+
+/// Focus an existing mode process window on macOS via System Events, or spawn a
+/// new independent OS process (`forge-ade-blood --mode=<slug> --workspace=<ws>`).
+pub fn launch_or_focus_mode(
+    data_dir: str,
+    mode: ProcessMode,
+    workspace: str,
+) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let st = read_mode_status(data_dir, mode)
+    if st.alive && !st.pid.is_empty() {
+        let script = "tell application \"System Events\" to set frontmost of (first process whose unix id is ${st.pid}) to true"
+        let cmd = std.sys.command("osascript")
+        cmd.args.push("-e")
+        cmd.args.push(script)
+        let _ = std.sys.Process.run_status(cmd) catch { _ => return true }
+        return true
+    }
+
+    let bin = resolve_binary_path(workspace)
+    let cmd_str = if workspace.is_empty() {
+        "nohup \"${bin}\" --mode=${mode.slug()} </dev/null >/dev/null 2>&1 &"
+    } else {
+        "nohup \"${bin}\" --mode=${mode.slug()} --workspace=\"${workspace}\" </dev/null >/dev/null 2>&1 &"
+    }
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push(cmd_str)
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}

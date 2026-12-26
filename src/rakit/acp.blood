@@ -541,9 +541,10 @@ pub fn AcpManager.run_prompt(
         }
         let m_trim = model.trim()
         let is_agy_model = m_trim.starts_with("gemini-") || m_trim.starts_with("claude-")
-        if is_agy_model && !m_trim.contains(" ") {
+            if is_agy_model && !m_trim.contains(" ") {
             cmd_str.push(" --model ${shell_escape_arg(m_trim)}")
-            if eff == "low" || eff == "medium" || eff == "high" {
+            let supports_effort = m_trim.contains("pro") || m_trim.contains("opus")
+            if supports_effort && (eff == "low" || eff == "medium" || eff == "high") {
                 cmd_str.push(" --effort ${eff}")
             }
         }
@@ -591,35 +592,162 @@ pub fn AcpManager.run_prompt(
     parsed
 }
 
-/// Persist Blood-managed ACP session records without clobbering Go ForgeADE's `acp_sessions.json`.
+/// Persist ACP session records to native `~/.forge-ade/acp_sessions.json`.
+/// Existing native objects are kept and updated by id so unknown fields survive.
 pub fn AcpManager.save_blood_sessions(m: AcpManager) needs { std.sys.Fs } fails { std.sys.IoError } {
     if m.data_dir.is_empty() { return }
     std.sys.Fs.make_dir_all(m.data_dir)?
-    let p = std.path.join(m.data_dir, "acp_sessions_blood.json")
+    let p = std.path.join(m.data_dir, "acp_sessions.json")
+    let existing = if std.sys.Fs.exists(p) ?? false { std.sys.Fs.read_text(p) catch { _ => "[]" } } else { "[]" }
+    let merged = merge_acp_sessions_json(existing, m.sessions)
+    std.sys.write_text(p, merged)?
+}
+
+priv fn acp_session_object(s: AcpSession) -> str {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"id\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, s.id)
+    buf.push_str(",\"title\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, s.title)
+    buf.push_str(",\"agentId\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, s.agent_id)
+    buf.push_str(",\"cwd\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, s.cwd)
+    buf.push_str(",\"remoteSessionId\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, s.remote_session_id)
+    buf.push_str(",\"protocol\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, s.protocol)
+    buf.push_str(",\"status\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, s.status)
+    buf.push_byte('}')
+    buf.to_str() catch { _ => "{}" }
+}
+
+priv fn replace_object_string_field(obj: str, key: str, value: str) -> str {
+    let needle = "\"${key}\""
+    let at = obj.find(needle) catch { _ => 0 }
+    if at == 0 && !obj.starts_with(needle) {
+        if obj.ends_with("}") {
+            let head = obj[0..obj.len() - 1].clone()
+            let buf = std.bytes.Bytes.new()
+            buf.push_str(",\"${key}\":")
+            forge_ade_blood.rakit.llm.push_json_string(mut buf, value)
+            let inserted = buf.to_str() catch { _ => "" }
+            return "${head}${inserted}}"
+        }
+        return obj.clone()
+    }
+    let colon = obj.find_from(":", at + needle.len()) catch { _ => return obj.clone() }
+    let q1 = obj.find_from("\"", colon) catch { _ => return obj.clone() }
+    let q2 = obj.find_from("\"", q1 + 1) catch { _ => return obj.clone() }
+    let head = obj[0..q1 + 1].clone()
+    let tail = obj[q2..obj.len()].clone()
+    let buf = std.bytes.Bytes.new()
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, value)
+    let encoded = buf.to_str() catch { _ => "\"\"" }
+    // encoded already includes quotes
+    let inner = if encoded.len() >= 2 { encoded[1..encoded.len() - 1].clone() } else { value.clone() }
+    "${head}${inner}${tail}"
+}
+
+/// Merge Blood ACP sessions into an existing native JSON array without dropping unknown fields.
+pub fn merge_acp_sessions_json(existing: str, sessions: [AcpSession]) -> str {
+    let tr = existing.trim()
+    if !tr.starts_with("[") {
+        let buf = std.bytes.Bytes.new()
+        buf.push_byte('[')
+        for i in 0..sessions.len() {
+            if i > 0 { buf.push_byte(',') }
+            buf.push_str(acp_session_object(sessions[i]))
+        }
+        buf.push_byte(']')
+        return buf.to_str() catch { _ => "[]" }
+    }
+    let cur = std.json.Cursor.new(tr)
+    let kept: Vec<str> = []
+    let seen: Vec<str> = []
+    loop (i: u64 = 0) {
+        let it = cur.index(i) catch { _ => break }
+        let id = it.str_or("id", "") catch { _ => "" }
+        let raw_obj = extract_json_array_object(tr, i)
+        let updated = raw_obj.clone()
+        for s in sessions {
+            if s.id == id {
+                updated = replace_object_string_field(updated, "title", s.title)
+                updated = replace_object_string_field(updated, "status", s.status)
+                updated = replace_object_string_field(updated, "agentId", s.agent_id)
+                seen.push(id.clone())
+                break
+            }
+        }
+        if !updated.is_empty() {
+            kept.push(updated)
+        }
+        continue(i + 1)
+    }
+    for s in sessions {
+        let already = false
+        for id in seen {
+            if id == s.id { already = true }
+        }
+        if !already && !s.id.is_empty() {
+            kept.push(acp_session_object(s))
+        }
+    }
     let buf = std.bytes.Bytes.new()
     buf.push_byte('[')
-    for i in 0..m.sessions.len() {
+    for i in 0..kept.len() {
         if i > 0 { buf.push_byte(',') }
-        let s = m.sessions[i]
-        buf.push_str("{\"id\":")
-        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.id)
-        buf.push_str(",\"title\":")
-        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.title)
-        buf.push_str(",\"agentId\":")
-        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.agent_id)
-        buf.push_str(",\"cwd\":")
-        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.cwd)
-        buf.push_str(",\"remoteSessionId\":")
-        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.remote_session_id)
-        buf.push_str(",\"protocol\":")
-        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.protocol)
-        buf.push_str(",\"status\":")
-        forge_ade_blood.rakit.llm.push_json_string(mut buf, s.status)
-        buf.push_byte('}')
+        buf.push_str(kept[i])
     }
     buf.push_byte(']')
-    let json_text = buf.to_str() catch { _ => "[]" }
-    std.sys.write_text(p, json_text)?
+    buf.to_str() catch { _ => "[]" }
+}
+
+priv fn extract_json_array_object(raw: str, index: u64) -> str {
+    let bytes_len = raw.len()
+    let depth_obj: i64 = 0
+    let depth_arr: i64 = 0
+    let start: u64 = 0
+    let found: u64 = 0
+    let in_str = false
+    let esc = false
+    let i: u64 = 0
+    while i < bytes_len {
+        let c = raw.byte(i)
+        if in_str {
+            if esc {
+                esc = false
+            } else if c == 92 { // backslash
+                esc = true
+            } else if c == 34 {
+                in_str = false
+            }
+        } else if c == 34 {
+            in_str = true
+        } else if c == 91 { // [
+            depth_arr += 1
+        } else if c == 93 {
+            depth_arr -= 1
+        } else if c == 123 { // {
+            if depth_arr == 1 && depth_obj == 0 {
+                if found == index {
+                    start = i
+                }
+            }
+            depth_obj += 1
+        } else if c == 125 {
+            depth_obj -= 1
+            if depth_arr == 1 && depth_obj == 0 {
+                if found == index {
+                    return raw[start..i + 1].clone()
+                }
+                found += 1
+            }
+        }
+        i += 1
+    }
+    ""
 }
 
 /// Perform a real full-duplex JSON-RPC 2.0 `initialize` handshake over stdio using `std.sys.spawn_io`.

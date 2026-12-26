@@ -1,0 +1,143 @@
+namespace forge_ade_blood.tests.process
+
+test "parse_launch_args supports --mode, --workspace, --session" {
+    let args: Vec<str> = [
+        "--mode=editor",
+        "--workspace=/tmp/my-repo",
+        "--session=sess-42",
+    ]
+    let cfg = forge_ade_blood.core.process.parse_launch_args(args)
+    assert(cfg.mode == .Editor)
+    assert(cfg.workspace_root == "/tmp/my-repo")
+    assert(cfg.session_id == "sess-42")
+}
+
+test "parse_launch_args defaults to Agent mode with positional workspace" {
+    let args: Vec<str> = ["/tmp/demo"]
+    let cfg = forge_ade_blood.core.process.parse_launch_args(args)
+    assert(cfg.mode == .Agent)
+    assert(cfg.workspace_root == "/tmp/demo")
+}
+
+test "write_mode_state and clear_mode_state manage ~/.forge-ade/run state file" {
+    provide { std.sys.Host } {
+        let data_dir = "/tmp/forge-ade-blood-proc-test"
+        forge_ade_blood.core.process.write_mode_state(data_dir, .Studio, "999999", "/tmp/ws", "running")
+        let path = forge_ade_blood.core.process.state_file_path(data_dir, .Studio)
+        let content = std.sys.Fs.read_text(path) catch { _ => "" }
+        assert(content.contains("pid=999999"))
+        assert(content.contains("workspace=/tmp/ws"))
+        assert(content.contains("status=running"))
+        forge_ade_blood.core.process.clear_mode_state(data_dir, .Studio)
+        let exists = std.sys.Fs.exists(path) catch { _ => false }
+        assert(!exists)
+    }
+}
+
+test "format_worked_duration formats seconds and minutes like ForgeADE" {
+    assert(forge_ade_blood.rakit.agent.format_worked_duration(450) == "1s")
+    assert(forge_ade_blood.rakit.agent.format_worked_duration(12000) == "12s")
+    assert(forge_ade_blood.rakit.agent.format_worked_duration(145000) == "2m 25s")
+    assert(forge_ade_blood.rakit.agent.format_worked_duration(565000) == "9m 25s")
+}
+
+test "read_all_mode_statuses returns all 4 independent modes" {
+    provide { std.sys.Host } {
+        let statuses = forge_ade_blood.core.process.read_all_mode_statuses("/tmp/forge-ade-blood-empty-dir")
+        assert(statuses.len() == 4)
+        assert(statuses[0].mode == .Agent)
+        assert(statuses[1].mode == .Bots)
+        assert(statuses[2].mode == .Editor)
+        assert(statuses[3].mode == .Studio)
+    }
+}
+
+test "editor_theme returns distinct light and dark palettes" {
+    let d = forge_ade_blood.core.editor_theme.for_appearance(true)
+    let l = forge_ade_blood.core.editor_theme.for_appearance(false)
+    assert(d.bg == 0x10131A)
+    assert(l.bg == 0xFFFFFF)
+    assert(d.keyword != l.keyword)
+}
+
+test "daemon pid lifecycle writes and clears ~/.forge-ade/run/daemon.pid" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge-ade-blood-daemon-test"
+        forge_ade_blood.core.daemon.write_pid(dir, "999998", "127.0.0.1:42115")
+        let st = forge_ade_blood.core.daemon.status(dir)
+        assert(st.pid == "999998")
+        assert(st.listen_addr == "127.0.0.1:42115")
+        forge_ade_blood.core.daemon.clear_pid(dir)
+        let st2 = forge_ade_blood.core.daemon.status(dir)
+        assert(st2.pid.is_empty())
+    }
+}
+
+test "lang_meta_for_file maps 40+ file types accurately" {
+    assert(forge_ade_blood.ui.lang_meta_for_file("main.blood").badge == "BL")
+    assert(forge_ade_blood.ui.lang_meta_for_file("server.go").badge == "GO")
+    assert(forge_ade_blood.ui.lang_meta_for_file("Dockerfile").badge == "DK")
+    assert(forge_ade_blood.ui.lang_meta_for_file("Makefile").badge == "MK")
+    assert(forge_ade_blood.ui.lang_meta_for_file("app.tsx").badge == "TX")
+}
+
+test "AgentMessage.worked_duration_str uses real duration_ms" {
+    let m = forge_ade_blood.rakit.agent.AgentMessage {
+        id: "m1",
+        role: "assistant",
+        duration_ms: 145000,
+    }
+    assert(m.worked_duration_str() == "2m 25s")
+}
+
+test "bot_router extracts @mentions and routes group messages" {
+    let mentions = forge_ade_blood.core.bot_router.extract_mentions("Hey @Ana and @Fatima please review")
+    assert(mentions.len() == 2)
+    assert(mentions[0] == "ana")
+    assert(mentions[1] == "fatima")
+    let bots: Vec<forge_ade_blood.core.bots.BotProfile> = [
+        forge_ade_blood.core.bots.BotProfile { id: "b1", name: "Ana", role: "Reviewer" },
+        forge_ade_blood.core.bots.BotProfile { id: "b2", name: "Fatima", role: "QA" },
+        forge_ade_blood.core.bots.BotProfile { id: "b3", name: "Saka", role: "STEM" },
+    ]
+    let members: Vec<str> = ["b1", "b2", "b3"]
+    let routed = forge_ade_blood.core.bot_router.route_group_message(bots, members, "@Ana check this PR")
+    assert(routed.len() == 1)
+    assert(routed[0] == "b1")
+    let broadcast = forge_ade_blood.core.bot_router.route_group_message(bots, members, "good morning team")
+    assert(broadcast.len() == 3)
+}
+
+test "editor_scope resolves sticky scope and in-file find/replace" {
+    let src = "namespace demo\n\npub fn compute(x: u64) -> u64 {\n    let y = x + 1\n    y * 2\n}\n"
+    let scope = forge_ade_blood.core.editor_scope.find_sticky_scope(src, 4)
+    assert(scope.starts_with("pub fn compute"))
+    let hits = forge_ade_blood.core.editor_scope.find_in_file(src, "compute")
+    assert(hits.len() == 1)
+    assert(hits[0] == 3)
+    let replaced = forge_ade_blood.core.editor_scope.replace_all_in_file(src, "compute", "calc")
+    assert(replaced.contains("pub fn calc"))
+}
+
+test "paint_layers manages stack and exports valid SVG" {
+    let st = forge_ade_blood.core.paint_layers.PaintLayerStack.new()
+    assert(st.layers.len() == 1)
+    let id2 = st.add_layer("Foreground")
+    assert(st.layers.len() == 2)
+    assert(st.active_id == id2)
+    st.toggle_visible(id2)
+    assert(!st.layers[1].visible)
+    st.remove_layer(id2)
+    assert(st.layers.len() == 1)
+    let svg = forge_ade_blood.core.paint_layers.export_svg_document(800, 600, "#0D1016", "Hero")
+    assert(svg.starts_with("<svg "))
+    assert(svg.contains("width=\"800\""))
+}
+
+test "settings_search filters across all 10 preferences sections" {
+    let all = forge_ade_blood.core.settings_search.search_settings("")
+    assert(all.len() == 10)
+    let mcp = forge_ade_blood.core.settings_search.search_settings("mcp")
+    assert(mcp.len() == 1)
+    assert(mcp[0].section == "Extensions & MCP")
+}

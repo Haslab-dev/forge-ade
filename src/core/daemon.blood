@@ -1,0 +1,41 @@
+namespace forge_ade_blood.core.daemon
+
+// Background daemon lifecycle & PID/state registry ported from `cmd/forge-ade/daemon.go`.
+// Stores daemon state under `~/.forge-ade/run/daemon.pid`.
+
+pub struct DaemonInfo {
+    pub running: bool = false
+    pub pid: str = ""
+    pub listen_addr: str = "127.0.0.1:42115"
+}
+
+pub fn pid_file(data_dir: str) -> str {
+    "${data_dir}/run/daemon.pid"
+}
+
+pub fn write_pid(data_dir: str, pid: str, listen_addr: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("${data_dir}/run") catch { _ => return }
+    let body = "pid=${pid}\nlisten=${listen_addr}\n"
+    std.sys.write_text(pid_file(data_dir), body) catch { _ => {} }
+}
+
+pub fn clear_pid(data_dir: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(pid_file(data_dir)) catch { _ => {} }
+}
+
+pub fn status(data_dir: str) -> DaemonInfo needs { std.sys.Fs, std.sys.Process } {
+    let info = DaemonInfo {}
+    let raw = std.sys.Fs.read_text(pid_file(data_dir)) catch { _ => return info }
+    for line in raw.split("\n") {
+        let t = line.trim()
+        if t.starts_with("pid=") {
+            info.pid = t[4..t.len()].trim().clone()
+        } else if t.starts_with("listen=") {
+            info.listen_addr = t[7..t.len()].trim().clone()
+        }
+    }
+    if !info.pid.is_empty() {
+        info.running = forge_ade_blood.core.process.is_pid_alive(info.pid)
+    }
+    info
+}

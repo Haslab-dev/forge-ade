@@ -60,6 +60,22 @@ pub fn find_session_file(data_dir: str, workspace_path: str, session_id: str) ->
     .None
 }
 
+priv fn tool_args_summary(blk: std.json.Cursor) -> str {
+    let raw = blk.str_or("arguments_json", blk.str_or("arguments", "") catch { _ => "" }) catch { _ => "" }
+    if !raw.is_empty() && !raw.starts_with("{") {
+        return raw
+    }
+    if (blk.opt_field("arguments") catch { _ => .None }) is .Some(args) {
+        let path = args.str_or("path", args.str_or("file_path", args.str_or("TargetFile", args.str_or("target_file", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+        if !path.is_empty() { return path }
+        let cmd = args.str_or("command", args.str_or("cmd", "") catch { _ => "" }) catch { _ => "" }
+        if !cmd.is_empty() { return cmd }
+        let q = args.str_or("query", args.str_or("pattern", "") catch { _ => "" }) catch { _ => "" }
+        if !q.is_empty() { return q }
+    }
+    raw
+}
+
 /// Parse Go ForgeADE session JSON (both string-content bot/project sessions and block-array UUID sessions).
 pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blood.rakit.agent.AgentMessage> {
     let all: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
@@ -104,15 +120,28 @@ pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blo
                     }
                 } else if bt == "tool_use" || bt == "tool_call" {
                     let tn = blk.str_or("name", "tool") catch { _ => "tool" }
-                    let tid = blk.str_or("id", "") catch { _ => "" }
+                    let tid = blk.str_or("tool_call_id", blk.str_or("id", "") catch { _ => "" }) catch { _ => "" }
                     blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
                         block_type: "tool_call",
                         tool_call_id: tid,
                         name: tn,
-                        arguments_json: "",
-                        text: "",
-                        is_error: false,
+                        arguments_json: tool_args_summary(blk),
+                        text: blk.str_or("output", blk.str_or("result", "") catch { _ => "" }) catch { _ => "" },
+                        is_error: blk.bool_or("is_error", false) catch { _ => false },
                     })
+                } else if bt == "tool_result" {
+                    let out = blk.str_or("content", blk.str_or("output", "") catch { _ => "" }) catch { _ => "" }
+                    let tid = blk.str_or("tool_call_id", "") catch { _ => "" }
+                    let attached = false
+                    for bi2 in 0..blocks.len() {
+                        if blocks[bi2].block_type == "tool_call" && (tid.is_empty() || blocks[bi2].tool_call_id == tid) && blocks[bi2].text.is_empty() {
+                            blocks[bi2].text = out.clone()
+                            attached = true
+                        }
+                    }
+                    if !attached && !out.is_empty() {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: out })
+                    }
                 } else if bt == "text" {
                     let btx = blk.str_or("text", "") catch { _ => "" }
                     if !btx.is_empty() {
@@ -143,6 +172,18 @@ pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blo
     trimmed
 }
 
+/// Read native `botId` from a persisted session file, if present.
+pub fn load_session_bot_id(data_dir: str, workspace_path: str, session_id: str) -> str needs { std.sys.Fs } {
+    let .Some(path) = find_session_file(data_dir, workspace_path, session_id) else {
+        return ""
+    }
+    let raw = std.sys.Fs.read_text(path) catch { _ => return "" }
+    let tr = raw.trim()
+    if !tr.starts_with("{") { return "" }
+    let cur = std.json.Cursor.new(tr)
+    cur.str_or("botId", "") catch { _ => "" }
+}
+
 /// Load a session's persisted messages from `~/.forge-ade/sessions/`.
 pub fn load_session_messages(
     data_dir: str,
@@ -157,6 +198,134 @@ pub fn load_session_messages(
     parse_session_messages(raw, max_msgs)
 }
 
+/// Count Agent-mode session files under `~/.forge-ade/sessions/<project-slug>/`.
+/// Bot-owned sessions (`botId` or a bot `homeSessionId`) stay out of Agent counts.
+pub fn count_project_sessions(
+    data_dir: str,
+    workspace_path: str,
+    bots: forge_ade_blood.core.bots.BotsManager,
+) -> u64 needs { std.sys.Fs } {
+    if data_dir.is_empty() { return 0 }
+    let slug = leaf_slug(workspace_path)
+    if slug.is_empty() { return 0 }
+    let dir = std.path.join(std.path.join(data_dir, "sessions"), slug)
+    if !(std.sys.Fs.exists(dir) ?? false) { return 0 }
+    let entries = std.sys.Fs.list(dir) catch { _ => return 0 }
+    let n: u64 = 0
+    for e in entries {
+        if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" {
+            continue
+        }
+        let full = std.path.join(dir, e.name)
+        let raw = std.sys.Fs.read_text(full) catch { _ => {
+            n += 1
+            continue
+        } }
+        let tr = raw.trim()
+        if !tr.starts_with("{") {
+            n += 1
+            continue
+        }
+        let cur = std.json.Cursor.new(tr)
+        let id = cur.str_or("id", e.name[0..(e.name.len() - 5)].clone()) catch { _ => e.name[0..(e.name.len() - 5)].clone() }
+        let bot_id = cur.str_or("botId", "") catch { _ => "" }
+        if bots.owns_session(id, bot_id) { continue }
+        n += 1
+    }
+    n
+}
+
+/// Keep only sessions that belong in Agent Mode.
+pub fn agent_disk_sessions(
+    items: Vec<DiskSessionSummary>,
+    bots: forge_ade_blood.core.bots.BotsManager,
+) -> Vec<DiskSessionSummary> {
+    let out: Vec<DiskSessionSummary> = []
+    for ds in items {
+        if bots.owns_session(ds.id, ds.bot_id) { continue }
+        out.push(ds.clone())
+    }
+    out
+}
+
+/// Display-only SSH host summary from `~/.forge-ade/ssh_saved_hosts.json`.
+@derive(Eq, Show)
+pub struct SshHostSummary {
+    id: str
+    label: str
+    host: str
+    user: str = ""
+    port: u64 = 22
+}
+
+/// Load saved SSH host metadata (display-only; omits credentials/keys).
+pub fn load_ssh_hosts(data_dir: str) -> Vec<SshHostSummary> needs { std.sys.Fs } {
+    let out: Vec<SshHostSummary> = []
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "ssh_saved_hosts.json")
+    if !(std.sys.Fs.exists(p) ?? false) { return out }
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let it = cur.index(i) catch { _ => break }
+        let host = it.str_or("host", it.str_or("hostname", "") catch { _ => "" }) catch { _ => "" }
+        if host.is_empty() { continue(i + 1) }
+        let id = it.str_or("id", host.clone()) catch { _ => host.clone() }
+        let label = it.str_or("name", it.str_or("label", host.clone()) catch { _ => host.clone() }) catch { _ => host.clone() }
+        let user = it.str_or("user", it.str_or("username", "") catch { _ => "" }) catch { _ => "" }
+        let port = it.u64_or("port", 22) catch { _ => 22 }
+        out.push(SshHostSummary { id, label, host, user, port })
+        continue(i + 1)
+    }
+    out
+}
+
+/// Git worktree entry parsed from `git worktree list --porcelain`.
+@derive(Eq, Show)
+pub struct WorktreeEntry {
+    path: str
+    branch: str = ""
+    head: str = ""
+}
+
+pub fn list_git_worktrees(workspace_root: str) -> Vec<WorktreeEntry> needs { std.sys.Process } {
+    let out: Vec<WorktreeEntry> = []
+    if workspace_root.trim().is_empty() { return out }
+    let cmd = std.sys.command("git")
+    cmd.args.push("-C")
+    cmd.args.push(workspace_root.clone())
+    cmd.args.push("worktree")
+    cmd.args.push("list")
+    cmd.args.push("--porcelain")
+    let res = std.sys.Process.run(cmd) catch { _ => return out }
+    let cur_path = ""
+    let cur_branch = ""
+    let cur_head = ""
+    for line in res.stdout.lines() {
+        let tr = line.trim()
+        if tr.starts_with("worktree ") {
+            if !cur_path.is_empty() {
+                out.push(WorktreeEntry { path: cur_path.clone(), branch: cur_branch.clone(), head: cur_head.clone() })
+            }
+            cur_path = tr[9..tr.len()].trim()
+            cur_branch = ""
+            cur_head = ""
+        } else if tr.starts_with("HEAD ") {
+            let h = tr[5..tr.len()].trim()
+            cur_head = if h.len() > 7 { h[0..7].clone() } else { h }
+        } else if tr.starts_with("branch ") {
+            let b = tr[7..tr.len()].trim()
+            cur_branch = if b.starts_with("refs/heads/") { b[11..b.len()].clone() } else { b }
+        }
+    }
+    if !cur_path.is_empty() {
+        out.push(WorktreeEntry { path: cur_path, branch: cur_branch, head: cur_head })
+    }
+    out
+}
+
 /// List persisted Go ForgeADE sessions for the given workspace project slug.
 pub fn list_project_sessions(
     data_dir: str,
@@ -167,28 +336,47 @@ pub fn list_project_sessions(
     if data_dir.is_empty() { return out }
     let slug = leaf_slug(workspace_path)
     if slug.is_empty() { return out }
-    let dir = std.path.join(std.path.join(data_dir, "sessions"), slug)
-    if !(std.sys.Fs.exists(dir) ?? false) {
-        return out
+    let sessions_root = std.path.join(data_dir, "sessions")
+    let dir = std.path.join(sessions_root, slug)
+    let entries: Vec<std.sys.DirEntry> = []
+    if std.sys.Fs.exists(dir) ?? false {
+        entries = std.sys.Fs.list(dir) catch { _ => [] }
     }
-    let entries = std.sys.Fs.list(dir) catch { _ => return out }
+    // Native also keeps some sessions as `~/.forge-ade/sessions/<id>.json`.
+    if std.sys.Fs.exists(sessions_root) ?? false {
+        let root_entries = std.sys.Fs.list(sessions_root) catch { _ => [] }
+        for re in root_entries {
+            if re.kind != .Dir {
+                entries.push(re.clone())
+            }
+        }
+    }
     for e in entries {
         if out.len() >= max_items { break }
         if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" {
             continue
         }
-        let full = std.path.join(dir, e.name)
+        let in_project = std.path.join(dir, e.name)
+        let full = if std.sys.Fs.exists(in_project) ?? false { in_project } else { std.path.join(sessions_root, e.name) }
         let raw = std.sys.Fs.read_text(full) catch { _ => continue }
         let tr = raw.trim()
         if !tr.starts_with("{") { continue }
         let cur = std.json.Cursor.new(tr)
         let id = cur.str_or("id", e.name[0..(e.name.len() - 5)].clone()) catch { _ => "" }
         if id.is_empty() { continue }
+        let already = false
+        for prev in out {
+            if prev.id == id { already = true }
+        }
+        if already { continue }
         let title = cur.str_or("title", cur.str_or("name", id.clone()) catch { _ => id.clone() }) catch { _ => id.clone() }
         let model = cur.str_or("model", "") catch { _ => "" }
         let agent_id = cur.str_or("agentId", "") catch { _ => "" }
         let bot_id = cur.str_or("botId", "") catch { _ => "" }
         let ws = cur.str_or("workspacePath", cur.str_or("folder", workspace_path.clone()) catch { _ => workspace_path.clone() }) catch { _ => workspace_path.clone() }
+        if !ws.is_empty() && ws != workspace_path && !ws.ends_with("/${slug}") {
+            continue
+        }
         out.push(DiskSessionSummary {
             id,
             title: if title.trim().is_empty() { id.clone() } else { title.trim() },
@@ -198,6 +386,96 @@ pub fn list_project_sessions(
             workspace_path: ws,
             file_path: full,
         })
+    }
+    out
+}
+
+/// List persisted Go ForgeADE sessions across ALL project subdirectories under
+/// `~/.forge-ade/sessions/` plus `~/.forge-ade/acp_sessions.json` (deduplicated by ID).
+pub fn list_all_sessions(
+    data_dir: str,
+    max_items: u64 = 300,
+) -> Vec<DiskSessionSummary> needs { std.sys.Fs } {
+    let out: Vec<DiskSessionSummary> = []
+    if data_dir.is_empty() { return out }
+
+    // 1. Load titled ACP sessions from `~/.forge-ade/acp_sessions.json` (skip untitled stubs)
+    let acp_path = std.path.join(data_dir, "acp_sessions.json")
+    if std.sys.Fs.exists(acp_path) ?? false {
+        let raw = std.sys.Fs.read_text(acp_path) catch { _ => "" }
+        let tr = raw.trim()
+        if tr.starts_with("[") {
+            let cur = std.json.Cursor.new(tr)
+            loop (i: u64 = 0) {
+                if out.len() >= max_items { break }
+                let it = cur.index(i) catch { _ => break }
+                let id = it.str_or("id", "") catch { _ => "" }
+                let title = it.str_or("title", it.str_or("name", "") catch { _ => "" }) catch { _ => "" }
+                if !id.is_empty() && !title.trim().is_empty() {
+                    let model = it.str_or("model", "") catch { _ => "" }
+                    let agent_id = it.str_or("agentId", "acp") catch { _ => "acp" }
+                    let ws = it.str_or("workspacePath", it.str_or("cwd", "") catch { _ => "" }) catch { _ => "" }
+                    out.push(DiskSessionSummary {
+                        id: id.clone(),
+                        title: title.trim(),
+                        model,
+                        agent_id: if agent_id.is_empty() { "acp" } else { agent_id },
+                        bot_id: "",
+                        workspace_path: ws,
+                        file_path: acp_path.clone(),
+                    })
+                }
+                continue(i + 1)
+            }
+        }
+    }
+
+    // 2. Scan all project subdirectories under `~/.forge-ade/sessions/`
+    let sessions_root = std.path.join(data_dir, "sessions")
+    if !(std.sys.Fs.exists(sessions_root) ?? false) {
+        return out
+    }
+    let dirs = std.sys.Fs.list(sessions_root) catch { _ => return out }
+    for d in dirs {
+        if out.len() >= max_items { break }
+        if d.kind != .Dir { continue }
+        let sub = std.path.join(sessions_root, d.name)
+        let files = std.sys.Fs.list(sub) catch { _ => continue }
+        let per_proj: u64 = 0
+        for e in files {
+            if out.len() >= max_items || per_proj >= 15 { break }
+            if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" {
+                continue
+            }
+            let full = std.path.join(sub, e.name)
+            let raw = std.sys.Fs.read_text(full) catch { _ => continue }
+            let tr = raw.trim()
+            if !tr.starts_with("{") { continue }
+            let cur = std.json.Cursor.new(tr)
+            let id = cur.str_or("id", e.name[0..(e.name.len() - 5)].clone()) catch { _ => "" }
+            if id.is_empty() { continue }
+            let dup = false
+            for ex in out {
+                if ex.id == id { dup = true; break }
+            }
+            if dup { continue }
+            let title = cur.str_or("title", cur.str_or("name", "") catch { _ => "" }) catch { _ => "" }
+            if title.trim().is_empty() { continue }
+            let model = cur.str_or("model", "") catch { _ => "" }
+            let agent_id = cur.str_or("agentId", "") catch { _ => "" }
+            let bot_id = cur.str_or("botId", "") catch { _ => "" }
+            let ws = cur.str_or("workspacePath", cur.str_or("folder", d.name.clone()) catch { _ => d.name.clone() }) catch { _ => d.name.clone() }
+            out.push(DiskSessionSummary {
+                id: id.clone(),
+                title: title.trim(),
+                model,
+                agent_id,
+                bot_id,
+                workspace_path: ws,
+                file_path: full,
+            })
+            per_proj += 1
+        }
     }
     out
 }

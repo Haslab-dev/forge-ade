@@ -1,0 +1,67 @@
+namespace forge_ade_blood.core.editor_scope
+
+// Editor Sticky Scope resolver & In-File Find/Replace engine ported from
+// `../forge-ade/app/native/pkg/ui/editor_sticky_scope.go` and `editor_search.go`.
+
+priv fn is_scope_header(trimmed: str) -> bool {
+    trimmed.starts_with("pub fn ")
+        || trimmed.starts_with("priv fn ")
+        || trimmed.starts_with("fn ")
+        || trimmed.starts_with("func ")
+        || trimmed.starts_with("pub struct ")
+        || trimmed.starts_with("struct ")
+        || trimmed.starts_with("pub enum ")
+        || trimmed.starts_with("enum ")
+        || trimmed.starts_with("class ")
+        || trimmed.starts_with("def ")
+        || trimmed.starts_with("namespace ")
+}
+
+/// Find the enclosing function/struct/enum/namespace header above `cursor_line` (0-indexed).
+pub fn find_sticky_scope(content: str, cursor_line: u64) -> str {
+    let lines: Vec<str> = []
+    for l in content.lines() {
+        lines.push(l.clone())
+    }
+    if lines.is_empty() {
+        return ""
+    }
+    let idx = if cursor_line >= lines.len() { lines.len() - 1 } else { cursor_line }
+    let i = idx
+    loop {
+        let t = lines[i].trim()
+        if is_scope_header(t) {
+            return t.clone()
+        }
+        if i == 0 {
+            break
+        }
+        i -= 1
+    }
+    ""
+}
+
+/// Return all 1-indexed line numbers containing `query` (case-insensitive).
+pub fn find_in_file(content: str, query: str) -> Vec<u64> {
+    let hits: Vec<u64> = []
+    let q = query.trim().lower()
+    if q.is_empty() {
+        return hits
+    }
+    let ln: u64 = 1
+    for l in content.lines() {
+        if l.lower().contains(q) {
+            hits.push(ln)
+        }
+        ln += 1
+    }
+    hits
+}
+
+/// Replace all exact occurrences of `query` with `replacement`.
+pub fn replace_all_in_file(content: str, query: str, replacement: str) -> str {
+    if query.is_empty() {
+        return content.clone()
+    }
+    content.replace(query, replacement)
+}

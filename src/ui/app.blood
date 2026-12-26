@@ -17,9 +17,74 @@ priv fn shell_decl(s: AppState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
         screen_share_private: false,
         capacity: 24576,
     }
-    sh.window_with(ui.app.MAIN, "ForgeADE", spec)
+    let title = match s.mode {
+        .Agent => "ForgeADE — Agent",
+        .Bots => "ForgeADE — Bots",
+        .Editor => "ForgeADE — Editor",
+        .Studio => "ForgeADE — Studio",
+        .Board => "ForgeADE — Board",
+        .Git => "ForgeADE — Git",
+        .Settings => "ForgeADE — Settings",
+    }
+    sh.window_with(ui.app.MAIN, title, spec)
     sh.on_close(Msg.CloseRequested)
     sh.on_quit(Msg.CloseRequested)
+}
+
+priv fn resolve_asset_path(workspace_root: str, rel: str) -> str needs { std.sys.Fs } {
+    if !workspace_root.is_empty() {
+        let cand = std.path.join(workspace_root, rel)
+        if std.sys.Fs.exists(cand) ?? false {
+            return cand
+        }
+    }
+    rel.clone()
+}
+
+priv fn disk_session_bot_id(s: AppState, session_id: str) -> str {
+    for ds in s.eng.project_sessions {
+        if ds.id == session_id { return ds.bot_id.clone() }
+    }
+    for ds in s.eng.all_sessions {
+        if ds.id == session_id { return ds.bot_id.clone() }
+    }
+    if s.eng.rakit.agents.get_session(session_id) is .Some(sess) {
+        return sess.bot_id.clone()
+    }
+    ""
+}
+
+priv fn session_is_bot_owned(s: AppState, session_id: str) -> bool {
+    s.eng.bots.owns_session(session_id, disk_session_bot_id(s, session_id))
+}
+
+priv fn last_agent_session_id(s: AppState) -> str {
+    let found = ""
+    for sess in s.eng.rakit.agents.sessions {
+        if s.eng.bots.owns_session(sess.id, sess.bot_id) { continue }
+        found = sess.id.clone()
+    }
+    found
+}
+
+priv fn ensure_agent_active_session(mut s: AppState) {
+    if s.active_session_id.is_empty() || session_is_bot_owned(s, s.active_session_id) {
+        s.active_session_id = last_agent_session_id(s)
+    }
+}
+
+priv fn route_bot_session(mut s: AppState, session_id: str, bot_id: str) -> bool {
+    if !s.eng.bots.owns_session(session_id, bot_id) {
+        return false
+    }
+    if !bot_id.is_empty() && s.eng.bots.find_bot(bot_id) is .Some(b) {
+        s.active_bot_id = b.id.clone()
+    } else if s.eng.bots.find_by_home_session_id(session_id) is .Some(b) {
+        s.active_bot_id = b.id.clone()
+    }
+    s.mode = .Bots
+    s.pending = .LoadBotHistory { bot_id: s.active_bot_id.clone() }
+    true
 }
 
 priv fn add_open_editor_tab(mut tabs: Vec<str>, rel_path: str) {
@@ -86,9 +151,9 @@ priv fn try_slash_command(mut s: AppState, prompt: str) -> bool {
     let sid = s.active_session_id.clone()
     let reply = ""
     if tr == "/help" {
-        reply = "### Slash Commands\n- `/status` — Show workspace, git, provider, and ACP summary\n- `/acp` — List installed ACP CLI drivers (`agy`, `opencode`, etc.)\n- `/skills` — List discovered skills\n- `/clear` — Clear messages in the active session"
+        reply = "### Slash Commands\n- `/status` — Show workspace, git, provider, and ACP summary\n- `/acp` — List installed ACP CLI drivers (`agy`, `opencode`, etc.)\n- `/skills` — List discovered skills\n- `/memory` — Show persistent memory entries\n- `/tools` — List registered RakitKode tools\n- `/cost` — Show session token usage and estimated cost\n- `/model <name>` — Switch active session model\n- `/mode <plan|build|edit|yolo|auto>` — Switch permission mode\n- `/compact` — Compact older messages in the active session\n- `/undo` — Restore the last file checkpoint captured by `write`/`edit`\n- `/clear` — Clear messages in the active session"
     } else if tr == "/status" {
-        reply = "### Workspace Status\n- **Root:** `${s.eng.workspace_root}`\n- **Branch:** `${s.eng.git_status.branch}` (${s.eng.git_status.files.len()} changes)\n- **Files indexed:** ${s.eng.workspace.files.len()}\n- **Active driver:** `${s.active_driver}`\n- **Active model:** `${s.eng.rakit.llm.active_model()}`\n- **ACP CLIs:** ${s.eng.rakit.acp.installed_count()} installed"
+        reply = "### Workspace Status\n- **Root:** `${s.eng.workspace_root}`\n- **Branch:** `${s.eng.git_status.branch}` (${s.eng.git_status.files.len()} changes)\n- **Files indexed:** ${s.eng.workspace.files.len()}\n- **Active driver:** `${s.active_driver}`\n- **Active model:** `${s.eng.rakit.llm.active_model()}`\n- **ACP CLIs:** ${s.eng.rakit.acp.installed_count()} installed\n- **Checkpoints:** ${s.eng.rakit.checkpoint_turn}"
     } else if tr == "/acp" {
         let lines = "### ACP CLI Drivers\n"
         for p in s.eng.rakit.acp.profiles {
@@ -104,6 +169,56 @@ priv fn try_slash_command(mut s: AppState, prompt: str) -> bool {
             lines.push("- `${sks[i].name}` (${sks[i].scope})\n")
         }
         reply = lines
+    } else if tr == "/memory" {
+        let mem = s.eng.rakit.memory.format_prompt(3000)
+        reply = if mem.is_empty() { "No persistent memory entries yet." } else { "### Persistent Memory\n$mem" }
+    } else if tr == "/tools" {
+        let defs = s.eng.rakit.tools.definitions()
+        let lines = "### Registered Tools (${defs.len()})\n"
+        for d in defs {
+            lines.push("- `${d.name}` (${d.category}) — ${d.description}\n")
+        }
+        reply = lines
+    } else if tr == "/cost" {
+        if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+            let ss = s.eng.rakit.agents.sessions[idx]
+            reply = "### Session Usage\n- **Prompt tokens:** ${ss.prompt_tokens}\n- **Completion tokens:** ${ss.completion_tokens}\n- **Estimated cost:** $${ss.estimated_cost_usd}"
+        } else {
+            reply = "No active session."
+        }
+    } else if tr == "/undo" || tr == "/rewind" {
+        s.pending = .UndoCheckpoint
+        return true
+    } else if tr == "/compact" {
+        if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+            let n = s.eng.rakit.agents.sessions[idx].messages.len()
+            if n > 4 {
+                let keep: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+                keep.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("compact-0", "[Compacted ${n - 4} earlier messages]"))
+                for i in (n - 4)..n {
+                    keep.push(s.eng.rakit.agents.sessions[idx].messages[i].clone())
+                }
+                s.eng.rakit.agents.sessions[idx].messages = keep
+                s.status_banner = "Compacted ${n - 4} messages"
+                return true
+            }
+            reply = "Session has only $n messages; nothing to compact."
+        } else {
+            reply = "No active session."
+        }
+    } else if tr.starts_with("/model ") {
+        let mname = tr[7..tr.len()].trim()
+        if !mname.is_empty() {
+            s.eng.rakit.agents.set_session_model(sid, mname.clone())
+            reply = "Switched active session model to `${mname}`."
+        } else {
+            reply = "Usage: `/model <model-id>`"
+        }
+    } else if tr.starts_with("/mode ") {
+        let mstr = tr[6..tr.len()].trim()
+        let pm = forge_ade_blood.rakit.permission.Mode.from_str(mstr)
+        s.eng.rakit.agents.set_session_mode(sid, pm)
+        reply = "Switched permission mode to `${pm.as_str()}`."
     } else if tr == "/clear" {
         if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
             s.eng.rakit.agents.sessions[idx].messages.clear()
@@ -126,12 +241,22 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Noop => {}
         .CloseRequested => cmds.quit(),
         .SetMode { mode } => {
+            s.show_quota_popover = false
+            s.show_header_menu = false
             if mode == .Settings && s.mode != .Settings {
                 s.prev_mode = s.mode
             }
             s.mode = mode
-            s.show_quota_popover = false
-            s.show_header_menu = false
+            if mode == .Board {
+                s.mode = .Agent
+                s.agent_pane = .Board
+            } else if mode == .Git {
+                s.mode = .Agent
+                s.agent_pane = .Git
+            } else if mode == .Agent {
+                s.agent_pane = .Chat
+                ensure_agent_active_session(mut s)
+            }
             if mode == .Git {
                 s.pending = .RefreshGit
             } else if mode == .Studio {
@@ -245,7 +370,11 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.show_acp_picker = false
             s.show_quota_popover = false
             s.show_header_menu = false
+            if !s.show_model_picker {
+                s.model_search_query = ""
+            }
         }
+        .SetModelSearch { value } => s.model_search_query = value,
         .ToggleAcpPicker => {
             s.show_acp_picker = !s.show_acp_picker
             s.show_model_picker = false
@@ -292,7 +421,34 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleSidebar => {
             s.show_sidebar = !s.show_sidebar
+            s.eng.show_left_sidebar = s.show_sidebar
+            s.pending = .SaveUiPrefs
             s.show_header_menu = false
+            if s.show_sidebar {
+                s.show_history_flyout = false
+                s.rail_project_popover_dir = ""
+            }
+        }
+        .ToggleHistoryFlyout => {
+            s.show_history_flyout = !s.show_history_flyout
+            if s.show_history_flyout {
+                s.rail_project_popover_dir = ""
+                s.show_sidebar = false
+                s.show_quota_popover = false
+                s.show_header_menu = false
+            }
+        }
+        .SetHistoryFlyoutQuery { value } => s.history_flyout_query = value,
+        .ToggleRailProjectPopover { dir } => {
+            if s.rail_project_popover_dir == dir {
+                s.rail_project_popover_dir = ""
+            } else {
+                s.rail_project_popover_dir = dir
+                s.show_history_flyout = false
+                s.show_sidebar = false
+                s.show_quota_popover = false
+                s.show_header_menu = false
+            }
         }
         .ToggleQuotaPopover => {
             s.show_quota_popover = !s.show_quota_popover
@@ -311,14 +467,79 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.show_header_menu = false
             s.show_model_picker = false
             s.show_acp_picker = false
+            s.show_history_flyout = false
+            s.rail_project_popover_dir = ""
+            s.active_modal = .None
         }
-        .ToggleTheme => s.eng.theme.toggle_appearance(),
+        .OpenModal { modal } => {
+            s.show_quota_popover = false
+            s.show_header_menu = false
+            s.show_model_picker = false
+            s.show_acp_picker = false
+            s.active_modal = modal
+            if modal == .Rules {
+                s.pending = .LoadRulesFile
+            }
+        }
+        .SetPaletteQuery { value } => s.palette_query = value,
+        .SetTaskPriority { priority } => s.task_priority_draft = priority,
+        .SetTaskColumn { column } => s.task_column_draft = column,
+        .CreateTaskFromModal { start_now } => {
+            if !s.board_draft.trim().is_empty() {
+                let t = s.eng.board.add_task(s.board_draft, s.task_column_draft, s.task_priority_draft, s.eng.workspace_root)
+                s.pending = .SaveBoard
+                s.board_draft = ""
+                s.active_modal = .None
+                if start_now {
+                    s.pending = .StartBoardTask { task_id: t.id.clone() }
+                }
+            }
+        }
+        .SetGroupNameDraft { value } => s.group_name_draft = value,
+        .SetGroupLeadDraft { bot_id } => s.group_lead_draft = bot_id,
+        .AddBotGroup => {
+            if !s.group_name_draft.trim().is_empty() {
+                let gid = "grp-${s.eng.bots.groups.len() + 1}"
+                s.eng.bots.groups.push(forge_ade_blood.core.bots.BotGroup {
+                    id: gid.clone(),
+                    name: s.group_name_draft.trim(),
+                    lead_bot_id: s.group_lead_draft.clone(),
+                    who_answers: "lead_only",
+                    max_handoffs: 3,
+                })
+                s.active_group_id = gid
+                s.group_name_draft = ""
+                s.active_modal = .None
+            }
+        }
+        .SetHandoffTarget { target } => s.handoff_target = target,
+        .SetHandoffNote { value } => s.handoff_note = value,
+        .ExecuteHandoff => {
+            let ns = s.eng.rakit.agents.create_session(s.handoff_target, s.eng.workspace_root, "Handoff · ${s.handoff_target}")
+            s.active_session_id = ns.id.clone()
+            if !s.handoff_note.trim().is_empty() {
+                s.prompt_draft = s.handoff_note.trim()
+                s.handoff_note = ""
+            }
+            s.active_modal = .None
+            s.mode = .Agent
+        }
+        .SetRulesDraft { value } => s.rules_draft = value,
+        .SaveRulesFile => s.pending = .SaveRulesFile,
+        .ToggleSidebarMore => s.sidebar_show_all = !s.sidebar_show_all,
+        .ToggleTheme => {
+            s.eng.theme.toggle_appearance()
+            s.pending = .SaveUiPrefs
+        }
         .ToggleAutoSave => s.eng.settings.auto_save = !s.eng.settings.auto_save,
         .ToggleSnapshots => s.eng.settings.enable_snapshots = !s.eng.settings.enable_snapshots,
         .ToggleEditorRaw => s.editor_raw_mode = !s.editor_raw_mode,
         .ToggleShowApiKey => s.show_api_key = !s.show_api_key,
         .ToggleBotsDetail => s.bots_detailed = !s.bots_detailed,
-        .SetPalette { palette } => s.eng.theme.palette = palette,
+        .SetPalette { palette } => {
+            s.eng.theme.palette = palette
+            s.pending = .SaveUiPrefs
+        }
         .SwitchWorkspace { dir } => s.pending = .SwitchWorkspace { dir },
         .SetFileFilter { value } => s.eng.workspace.filter_query = value,
         .SelectFile { rel_path } => {
@@ -348,19 +569,33 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetPromptDraft { value } => s.prompt_draft = value,
         .SendPrompt => {
             if !s.prompt_draft.trim().is_empty() {
-                s.pending = .SendPrompt
+                let prompt = s.prompt_draft.trim()
+                if s.active_session_id.is_empty() {
+                    s.pending = .SendPrompt
+                } else if prompt.starts_with("/") || s.active_driver != "builtin" {
+                    s.pending = .SendPrompt
+                } else {
+                    s.pending = .ContinueTurn
+                }
             }
         }
         .NewSession { persona_id } => s.pending = .NewSession { persona_id },
         .SelectSession { session_id } => {
+            if route_bot_session(mut s, session_id, disk_session_bot_id(s, session_id)) {
+                return
+            }
             s.active_session_id = session_id
             s.mode = .Agent
         }
         .CloseSession { session_id } => {
-            if s.eng.rakit.agents.sessions.len() > 1 {
+            let agent_n: u64 = 0
+            for sess in s.eng.rakit.agents.sessions {
+                if !s.eng.bots.owns_session(sess.id, sess.bot_id) { agent_n += 1 }
+            }
+            if agent_n > 1 {
                 let _ = s.eng.rakit.agents.delete_session(session_id)
                 if s.active_session_id == session_id {
-                    s.active_session_id = s.eng.rakit.agents.sessions[0].id.clone()
+                    s.active_session_id = last_agent_session_id(s)
                 }
             }
         }
@@ -412,6 +647,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .AddBot => {
             if !s.bot_name_draft.trim().is_empty() {
                 let b = s.eng.bots.add_bot(s.bot_name_draft, s.bot_role_draft, s.bot_prompt_draft)
+                s.pending = .SaveBots
                 s.active_bot_id = b.id.clone()
                 s.bot_name_draft = ""
                 s.bot_role_draft = ""
@@ -428,6 +664,17 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .StageFile { path } => s.pending = .StageFile { path },
         .UnstageFile { path } => s.pending = .UnstageFile { path },
         .StageAll => s.pending = .StageAll,
+        .UnstageAll => s.pending = .UnstageAll,
+        .DiscardFile { path } => s.pending = .DiscardFile { path },
+        .CheckoutBranch { branch } => s.pending = .CheckoutBranch { branch },
+        .SetNewFileDraft { value } => s.new_file_draft = value,
+        .CreateNewFile => {
+            let rel = s.new_file_draft.trim()
+            if !rel.is_empty() {
+                s.new_file_draft = ""
+                s.pending = .CreateNewFile { rel_path: rel }
+            }
+        }
         .SetCommitDraft { value } => s.commit_draft = value,
         .GenerateCommitMsg => s.pending = .GenerateCommitMsg,
         .Commit => s.pending = .Commit,
@@ -435,15 +682,18 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .AddBoardTask => {
             if !s.board_draft.trim().is_empty() {
                 let _ = s.eng.board.add_task(s.board_draft, "todo", "medium", s.eng.workspace_root)
+                s.pending = .SaveBoard
                 s.board_draft = ""
             }
         }
         .MoveBoardTask { id, status } => {
             let _ = s.eng.board.move_task(id, status)
+            s.pending = .SaveBoard
         }
         .StartBoardTask { id } => s.pending = .StartBoardTask { task_id: id },
         .DeleteBoardTask { id } => {
             let _ = s.eng.board.delete_task(id)
+            s.pending = .SaveBoard
         }
         .SelectProfile { provider_id } => {
             s.eng.rakit.llm.config.active_provider_id = provider_id.clone()
@@ -502,6 +752,61 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .RevealInFinder => s.pending = .RevealInFinder,
         .OpenExternalTerminal => s.pending = .OpenExternalTerminal,
+        .ToggleRightDrawer => {
+            s.show_right_drawer = !s.show_right_drawer
+            if s.show_right_drawer && s.right_drawer_tab == .Changes {
+                s.pending = .RefreshGit
+            }
+        }
+        .SetRightDrawerTab { tab } => {
+            s.right_drawer_tab = tab
+            s.show_right_drawer = true
+            if tab == .Changes {
+                s.pending = .RefreshGit
+            }
+        }
+        .SetDrawerFileFilter { value } => s.drawer_file_filter = value,
+        .PreviewDrawerFile { rel_path } => {
+            s.drawer_preview_path = rel_path.clone()
+            s.pending = .PreviewDrawerFile { rel_path }
+        }
+        .RunDrawerTermCmd { cmd } => {
+            s.term_cmd_draft = cmd
+            s.pending = .RunTerminalCmd
+        }
+        .ToggleThreadFind => {
+            s.show_thread_find = !s.show_thread_find
+            if !s.show_thread_find {
+                s.thread_find_query = ""
+            }
+        }
+        .SetThreadFindQuery { value } => s.thread_find_query = value,
+        .InsertComposerText { text } => {
+            s.prompt_draft = text
+        }
+        .UndoCheckpoint => s.pending = .UndoCheckpoint,
+        .SetGitTab { tab } => {
+            s.git_tab = tab
+            s.pending = .RefreshGit
+        }
+        .ToggleInlineAi => {
+            s.show_inline_ai = !s.show_inline_ai
+            if !s.show_inline_ai {
+                s.inline_ai_draft = ""
+            }
+        }
+        .SetInlineAiDraft { value } => s.inline_ai_draft = value,
+        .SubmitInlineAi => {
+            let q = s.inline_ai_draft.trim()
+            if !q.is_empty() {
+                let target = if s.editor_path.is_empty() { "the workspace" } else { "`${s.editor_path}`" }
+                s.prompt_draft = "In $target: $q"
+                s.inline_ai_draft = ""
+                s.show_inline_ai = false
+                s.mode = .Agent
+                s.pending = .SendPrompt
+            }
+        }
         .ReloadAll => s.pending = .ReloadAll,
     }
 }
@@ -510,6 +815,18 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
     let action = std.mem.replace(mut s.pending, .None)
     match move action {
         .None => return false,
+        .SaveUiPrefs => {
+            s.eng.save_ui_prefs()
+        }
+        .LaunchModeProcess { mode } => {
+            let ok = forge_ade_blood.core.process.launch_or_focus_mode(s.eng.data_dir, mode, s.eng.workspace_root)
+            refresh_mode_process_dots(mut s)
+            if ok {
+                s.status_banner = "Opened ${mode.window_title()} in independent process"
+            } else {
+                s.status_banner = "Failed to spawn ${mode.window_title()} process"
+            }
+        }
         .SwitchWorkspace { dir } => {
             s.eng.switch_workspace(dir.clone())
             s.editor_path = ""
@@ -639,10 +956,58 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                 "ACP: ${s.eng.rakit.acp.installed_count()} CLIs installed"
             }
         }
+        .LoadRulesFile => {
+            let rp = std.path.join(s.eng.workspace_root, "AGENTS.md")
+            s.rules_draft = std.sys.Fs.read_text(rp) catch { _ => "" }
+            s.rules_status = if s.rules_draft.is_empty() { "New AGENTS.md" } else { "Loaded AGENTS.md" }
+        }
+        .SaveRulesFile => {
+            let rp = std.path.join(s.eng.workspace_root, "AGENTS.md")
+            std.sys.write_text(rp, s.rules_draft) catch {
+                _ => {
+                    s.rules_status = "Failed to save AGENTS.md"
+                    return true
+                }
+            }
+            s.rules_status = "Saved AGENTS.md"
+        }
+        .ContinueTurn => {
+            if s.eng.rakit.turn_session.is_empty() {
+                let prompt = std.mem.take(mut s.prompt_draft)
+                if prompt.is_empty() {
+                    return true
+                }
+                if s.active_session_id.is_empty() {
+                    let ns = s.eng.rakit.agents.create_session("orchestrator", s.eng.workspace_root, "New task")
+                    s.active_session_id = ns.id.clone()
+                }
+                if s.active_driver != "builtin" {
+                    s.pending = .SendPrompt
+                    s.prompt_draft = prompt
+                    return true
+                }
+                let extra = s.eng.rakit.memory.format_prompt(2500)
+                s.eng.rakit.begin_turn(s.active_session_id, prompt, extra)
+                s.streaming_msg_id = s.eng.rakit.turn_msg_id.clone()
+                s.status_banner = "Working"
+                s.pending = .ContinueTurn
+                return true
+            }
+            let more = s.eng.rakit.step_turn()
+            if more {
+                s.pending = .ContinueTurn
+                s.status_banner = "Working"
+            } else {
+                s.eng.rakit.finish_turn()
+                s.streaming_msg_id = ""
+                s.status_banner = "Ready"
+                s.eng.rakit.agents.save() catch { _ => {} }
+            }
+        }
         .SendPrompt => {
             let prompt = std.mem.take(mut s.prompt_draft)
             if s.active_session_id.is_empty() {
-                let ns = s.eng.rakit.agents.create_session("orchestrator", s.eng.workspace_root, "Main Session")
+                let ns = s.eng.rakit.agents.create_session("orchestrator", s.eng.workspace_root, "New task")
                 s.active_session_id = ns.id.clone()
             }
             if try_slash_command(mut s, prompt) {
@@ -662,6 +1027,11 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                 }
                 if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
                     let n = s.eng.rakit.agents.sessions[idx].messages.len()
+                    let cur_name = s.eng.rakit.agents.sessions[idx].name.clone()
+                    if cur_name == "New task" || cur_name == "Main Session" || cur_name.starts_with("ACP") {
+                        s.eng.rakit.agents.sessions[idx].name = forge_ade_blood.rakit.agent.title_from_prompt(prompt)
+                    }
+                    s.eng.rakit.agents.sessions[idx].state = .Running
                     s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("acp-u-${n + 1}", prompt))
                     let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
                     if !turn.thinking.is_empty() {
@@ -679,6 +1049,7 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                     }
                     let reply = if turn.ok { turn.text } else { "Error: ${turn.error_msg}" }
                     blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: reply })
+                    s.eng.rakit.agents.sessions[idx].state = if turn.ok { .Idle } else { .Error }
                     s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks("acp-a-${n + 2}", move blocks))
                     s.eng.rakit.agents.sessions[idx].prompt_tokens += turn.usage.input_tokens
                     s.eng.rakit.agents.sessions[idx].completion_tokens += turn.usage.output_tokens
@@ -689,8 +1060,9 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                 return true
             }
             let extra = s.eng.rakit.memory.format_prompt(2500)
-            let _ = s.eng.rakit.send_with_tools(s.active_session_id, prompt, extra, 6)
-            s.eng.rakit.agents.save() catch { _ => {} }
+            s.eng.rakit.begin_turn(s.active_session_id, prompt, extra)
+            s.streaming_msg_id = s.eng.rakit.turn_msg_id.clone()
+            s.pending = .ContinueTurn
         }
         .SendBotPrompt => {
             let prompt = std.mem.take(mut s.bot_msg_draft)
@@ -733,6 +1105,9 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                         reply_text = "Error: No active provider configured."
                     }
                     s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("ba-${n + 2}", reply_text))
+                    if !b.home_session_id.is_empty() {
+                        s.eng.rakit.agents.save() catch { _ => {} }
+                    }
                 }
             }
         }
@@ -775,6 +1150,11 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
             }
         }
         .OpenDiskSession { session_id, title, workspace_path, agent_id } => {
+            let bot_id = forge_ade_blood.core.session_loader.load_session_bot_id(s.eng.data_dir, workspace_path, session_id)
+            if route_bot_session(mut s, session_id, bot_id) {
+                s.status_banner = "Bot session stays in Bots"
+                return true
+            }
             // Deduplicate: focus existing tab if already open
             for sess in s.eng.rakit.agents.sessions {
                 if sess.id == session_id {
@@ -794,9 +1174,12 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
             let ns = s.eng.rakit.agents.create_session("orchestrator", ws, title.clone())
             if s.eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
                 s.eng.rakit.agents.sessions[idx].id = session_id.clone()
+                s.eng.rakit.agents.sessions[idx].name = title.clone()
+                s.eng.rakit.agents.sessions[idx].bot_id = bot_id.clone()
                 s.eng.rakit.agents.sessions[idx].messages = msgs
             }
             s.active_session_id = session_id
+            s.agent_pane = .Chat
             s.mode = .Agent
             let _ = agent_id
             s.status_banner = "Loaded: $title"
@@ -808,25 +1191,9 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
         }
         .StartBotChat { bot_id } => {
             if s.eng.bots.find_bot(bot_id) is .Some(b) {
-                let ws = if !b.workspace_path.is_empty() { b.workspace_path.clone() } else { s.eng.workspace_root.clone() }
-                let target_sid = ""
-                for sess in s.eng.rakit.agents.sessions {
-                    if sess.name == b.name {
-                        target_sid = sess.id.clone()
-                        break
-                    }
-                }
-                if target_sid.is_empty() {
-                    let ns = s.eng.rakit.agents.create_session("orchestrator", ws, b.name)
-                    if s.eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
-                        if !b.system_prompt.is_empty() {
-                            s.eng.rakit.agents.sessions[idx].system_prompt = b.system_prompt.clone()
-                        }
-                    }
-                    target_sid = ns.id.clone()
-                }
-                s.active_session_id = target_sid
-                s.mode = .Agent
+                s.active_bot_id = b.id.clone()
+                s.mode = .Bots
+                s.pending = .LoadBotHistory { bot_id: b.id.clone() }
             }
         }
         .StartBoardTask { task_id } => {
@@ -841,6 +1208,7 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
             }
             if !found_title.is_empty() {
                 let _ = s.eng.board.move_task(task_id, "in_progress")
+                s.eng.board.save() catch { _ => {} }
                 let ns = s.eng.rakit.agents.create_session("coding", s.eng.workspace_root, "${found_key} ${found_title}")
                 s.active_session_id = ns.id.clone()
                 s.prompt_draft = "Work on task ${found_key}: ${found_title}"
@@ -850,6 +1218,7 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
         .RefreshGit => {
             s.eng.refresh_git()
             s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 15)
+            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
             if !s.git_selected_path.is_empty() {
                 let d1 = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, false)
                 let d2 = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, true)
@@ -870,6 +1239,48 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
         .StageAll => {
             let _ = s.eng.git.stage_all(s.eng.workspace_root)
             s.eng.refresh_git()
+        }
+        .UnstageAll => {
+            let _ = s.eng.git.unstage_all(s.eng.workspace_root)
+            s.eng.refresh_git()
+        }
+        .DiscardFile { path } => {
+            let _ = s.eng.git.discard_file(s.eng.workspace_root, path)
+            s.eng.refresh_git()
+        }
+        .CheckoutBranch { branch } => {
+            s.git_status_msg = s.eng.git.checkout_branch(s.eng.workspace_root, branch)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 15)
+            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+        }
+        .UndoCheckpoint => {
+            let res = s.eng.rakit.undo_last_checkpoint(s.active_session_id)
+            if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+                let n = s.eng.rakit.agents.sessions[idx].messages.len()
+                s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("undo-${n + 1}", res.clone()))
+            }
+            s.status_banner = res
+        }
+        .SaveBoard => {
+            s.eng.board.save() catch { _ => {} }
+        }
+        .SaveBots => {
+            s.eng.bots.save() catch { _ => {} }
+        }
+        .CreateNewFile { rel_path } => {
+            s.eng.workspace.write_file(rel_path.clone(), "") catch {
+                _ => {
+                    s.editor_status = "Create failed: $rel_path"
+                    return true
+                }
+            }
+            s.eng.workspace.refresh()
+            s.editor_path = rel_path.clone()
+            s.editor_draft = ""
+            add_open_editor_tab(mut s.editor_open_tabs, rel_path)
+            s.editor_raw_mode = true
+            s.editor_status = "Created"
         }
         .GenerateCommitMsg => {
             let msg = forge_ade_blood.core.commitmsg.generate(s.eng.git, s.eng.rakit.llm, s.eng.workspace_root)
@@ -935,6 +1346,10 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
             cmd.args.push(s.eng.workspace_root.clone())
             let _ = std.sys.Process.run_status(cmd) catch { _ => return true }
         }
+        .PreviewDrawerFile { rel_path } => {
+            s.drawer_preview_path = rel_path.clone()
+            s.drawer_preview_text = s.eng.workspace.read_file(rel_path) catch { _ => "(Unable to read file)" }
+        }
         .ReloadAll => {
             s.eng.workspace.refresh()
             s.eng.refresh_git()
@@ -989,131 +1404,43 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods { cmd: true }, Msg.ToggleSidebar)
         v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true }, Msg.NewSession { persona_id: "orchestrator" })
         v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, Msg.SetMode { mode: .Settings })
+        v.key(ui.KeyIn.Char { ch: 107u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .CommandPalette })
+        v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .CommandPalette })
+        v.key(ui.KeyIn.Char { ch: 47u32 }, ui.Mods { cmd: true }, Msg.OpenModal { modal: .Shortcuts })
+        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, Msg.ToggleThreadFind)
+        v.key(ui.KeyIn.Char { ch: 109u32 }, ui.Mods { cmd: true }, Msg.ToggleModelPicker)
+        v.key(ui.KeyIn.Char { ch: 106u32 }, ui.Mods { cmd: true }, Msg.ToggleRightDrawer)
+        v.key(ui.KeyIn.Char { ch: 105u32 }, ui.Mods { cmd: true }, Msg.ToggleInlineAi)
+        v.key(ui.KeyIn.Char { ch: 104u32 }, ui.Mods { cmd: true }, Msg.ToggleHistoryFlyout)
+        v.key(ui.KeyIn.Char { ch: 103u32 }, ui.Mods { cmd: true, shift: true }, Msg.SetMode { mode: .Git })
         v.row("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            // 1. 4-Zone Branded Adaptive Left Rail (56px)
-            v.col("rail", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.RAIL_WIDTH_V2 }, h: .Fill, gap: 5.0, align: .Center, style: st_rail }) { mut v =>
-                v.rect("rail-top-cap", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 } })
-
-                let st_logo = v.style(ui.Style {
-                    bg: .Some(c_canvas),
-                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                    border: .Some(c_border),
-                    border_w: 1.0,
-                    radius: 9.0,
-                })
-                let st_logo_ic = v.style(ui.Style { color: .Some(c_accent) })
-                v.row("rail-logo", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_logo }) { mut v =>
-                    v.on_click(Msg.SetMode { mode: .Agent })
-                    v.icon_styled("rail-logo-ic", "sparkles", ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 14.0, tint: .Color { color: c_accent }, overlay: false }, st_logo_ic)
-                }
-
-                rail_icon_btn(mut v, "r-agent", "bolt.fill", s.mode == .Agent, pal, Msg.SetMode { mode: .Agent })
-                rail_icon_btn(mut v, "r-bots", "person.2", s.mode == .Bots, pal, Msg.SetMode { mode: .Bots })
-                rail_icon_btn(mut v, "r-board", "square.grid.2x2", s.mode == .Board, pal, Msg.SetMode { mode: .Board })
-                rail_icon_btn(mut v, "r-editor", "chevron.left.forwardslash.chevron.right", s.mode == .Editor, pal, Msg.SetMode { mode: .Editor })
-                rail_icon_btn(mut v, "r-studio", "paintpalette", s.mode == .Studio, pal, Msg.SetMode { mode: .Studio })
-
-                v.rect("rail-div-1", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 1.0 }, style: st_divider_h })
-
-                v.scroll("rail-projects", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                    let cap = if s.eng.recent_workspaces.len() > 7 { 7 } else { s.eng.recent_workspaces.len() }
-                    for i in 0..cap {
-                        let wp = s.eng.recent_workspaces[i]
-                        let is_cur = wp == s.eng.workspace_root
-                        let mono = workspace_monogram(wp)
-                        let st_ws = v.style(ui.Style {
-                            bg: if is_cur { .Some(c_accent_bg) } else { .Some(c_canvas) },
-                            hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                            border: .Some(if is_cur { c_accent } else { c_border }),
-                            border_w: 1.0,
-                            radius: 8.0,
-                        })
-                        let st_mono = v.style(ui.Style { color: .Some(if is_cur { c_accent } else { c_text }), font: ui.Font.sized(11.0, 0) })
-                        v.row("r-ws-$i", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: st_ws }) { mut v =>
-                            v.on_click(Msg.SwitchWorkspace { dir: wp.clone() })
-                            v.text("r-ws-t-$i", mono, st_mono)
-                        }
-                    }
-                }
-
-                rail_icon_btn(mut v, "r-new", "plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
-                let st_quota = v.style(ui.Style {
-                    bg: .Some(c_canvas),
-                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                    border: .Some(q_col),
-                    border_w: 1.8,
-                    radius: 999.0,
-                })
-                v.row("r-quota-badge", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: st_quota }) { mut v =>
-                    v.on_click(Msg.ToggleQuotaPopover)
-                    v.text("r-qb-tx", "${q_pct}", st_muted)
-                }
-                rail_icon_btn(mut v, "r-settings", "gearshape", false, pal, Msg.SetMode { mode: .Settings })
-                v.rect("rail-bot-pad", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 } })
-            }
-
+            // 1. 4-Zone Branded Adaptive Left Rail (56px, topCap 40px on macOS)
+            // 1. 4-Zone Branded Adaptive Rail (56px, modularized in rail.blood)
+            draw_nav_rail(s, mut v, pal)
             v.rect("rail-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_divider_v })
 
+            // 1b. (Left Sidebar is now a true Floating Overlay Drawer below — 0px layout shift!)
+
             // 2. Main Right Column (Unified Header + Content)
-            v.col("workspace-col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center, style: st_topbar }) { mut v =>
-                    v.rect("hdr-tl-pad", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 1.0 } })
-                    v.text("hdr-brand", if s.mode == .Agent { "ForgeADE" } else { s.mode.label() }, st_brand)
-                    hdr_icon_btn(mut v, "h-sb", "sidebar.left", s.show_sidebar, pal, Msg.ToggleSidebar)
-
-                    v.row("hdr-tabs", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                        if s.mode == .Agent {
-                            let tab_cap = if s.eng.rakit.agents.sessions.len() > 5 { 5 } else { s.eng.rakit.agents.sessions.len() }
-                            for ti in 0..tab_cap {
-                                let sess = s.eng.rakit.agents.sessions[ti]
-                                let is_act = sess.id == s.active_session_id
-                                let dot_col = match sess.state {
-                                    .Running => c_accent,
-                                    .Error => c_warn,
-                                    _ => c_ok,
-                                }
-                                let st_tab = v.style(ui.Style {
-                                    bg: if is_act { .Some(c_canvas) } else { .None },
-                                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                                    border: if is_act { .Some(c_border) } else { .None },
-                                    border_w: if is_act { 1.0 } else { 0.0 },
-                                    radius: 999.0,
-                                    pad: ui.Insets.xy(10.0, 4.0),
-                                })
-                                let st_dot = v.style(ui.Style { bg: .Some(dot_col), radius: 999.0 })
-                                let st_tab_tx = v.style(ui.Style { color: .Some(if is_act { c_text } else { c_muted }), font: ui.Font.sized(11.8, 0) })
-                                let tlabel = if sess.name.len() > 18 { "${sess.name[0..17]}…" } else { sess.name.clone() }
-                                v.row("tab-${sess.id}", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_tab }) { mut v =>
-                                    v.on_click(Msg.SelectSession { session_id: sess.id.clone() })
-                                    v.rect("tab-dot-${sess.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
-                                    v.text("tab-tx-${sess.id}", tlabel, st_tab_tx)
-                                    if s.eng.rakit.agents.sessions.len() > 1 {
-                                        v.row("tab-x-${sess.id}", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                                            v.on_click(Msg.CloseSession { session_id: sess.id.clone() })
-                                            v.text("tab-xt-${sess.id}", "×", st_muted)
-                                        }
-                                    }
-                                }
-                            }
-                            hdr_icon_btn(mut v, "h-tab-plus", "plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
-                        }
-                    }
-
-                    hdr_icon_btn(mut v, "h-more", "ellipsis", s.show_header_menu, pal, Msg.ToggleHeaderMenu)
-                    hdr_icon_btn(mut v, "h-git", "arrow.triangle.branch", s.mode == .Git, pal, Msg.SetMode { mode: .Git })
-                    hdr_icon_btn(mut v, "h-ed", "doc.text", s.mode == .Editor, pal, Msg.SetMode { mode: .Editor })
-                    hdr_icon_btn(mut v, "h-brd", "square.grid.2x2", s.mode == .Board, pal, Msg.SetMode { mode: .Board })
-                    hdr_icon_btn(mut v, "h-th", if s.eng.theme.dark { "sun.max" } else { "moon" }, false, pal, Msg.ToggleTheme)
+            let is_seamless = s.mode == .Agent || s.mode == .Studio
+            let st_pane_bg = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.pane_subtle)) })
+            v.col("workspace-col", ui.Box { w: .Fill, h: .Fill, style: st_pane_bg }) { mut v =>
+                draw_unified_header(s, mut v, pal)
+                if !is_seamless {
+                    v.rect("hdr-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_divider_h })
                 }
-                v.rect("hdr-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_divider_h })
 
                 v.row("content-row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    if s.show_sidebar && s.mode == .Agent {
-                        draw_agent_sidebar(s, mut v, pal)
-                        v.rect("ag-sb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_divider_v })
-                    }
                     match s.mode {
-                        .Agent => draw_agent_surface(s, mut v, pal),
+                        .Agent => {
+                            if s.agent_pane == .Board {
+                                draw_board_surface(s, mut v, pal)
+                            } else if s.agent_pane == .Git {
+                                draw_git_surface(s, mut v, pal)
+                            } else {
+                                draw_agent_surface(s, mut v, pal)
+                            }
+                        }
                         .Bots => draw_bots_surface(s, mut v, pal),
                         .Board => draw_board_surface(s, mut v, pal),
                         .Editor => draw_editor_surface(s, mut v, pal),
@@ -1125,7 +1452,50 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
 
+        // Native right drawer is a floating overlay: Right 10 / Top 44 / Bottom 10, radius 14.
+        if s.show_right_drawer && s.mode == .Agent && s.agent_pane == .Chat {
+            let st_dr_scrim = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(0x000000, 0.10)),
+                overlay: true,
+                blocks_input: true,
+            })
+            v.row("ov-dr-scrim", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: forge_ade_blood.core.theme.DRAWER_TOP_V2, right: forge_ade_blood.core.theme.DRAWER_INSET_V2, bottom: forge_ade_blood.core.theme.DRAWER_INSET_V2, specified: true }, style: st_dr_scrim }) { mut v =>
+                v.col("ov-dr-dismiss", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.ToggleRightDrawer)
+                }
+                draw_right_drawer(s, mut v, pal)
+            }
+        }
+
         // True Floating Overlay Layer (NEVER shifts underlying chat or sidebar!)
+        if s.show_sidebar && s.mode == .Agent && s.agent_pane == .Chat {
+            let st_sb_scrim = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(0x000000, 0.14)),
+                overlay: true,
+                blocks_input: true,
+            })
+            v.row("ov-sb-scrim", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: forge_ade_blood.core.theme.RAIL_WIDTH_V2, top: 0.0, right: 0.0, bottom: 0.0, specified: true }, style: st_sb_scrim }) { mut v =>
+                draw_agent_sidebar(s, mut v, pal)
+                v.rect("ov-sb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_divider_h })
+                v.col("ov-sb-dismiss", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.ToggleSidebar)
+                }
+            }
+        }
+        if s.show_history_flyout {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("ov-hist-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 62.0, top: 44.0, right: 16.0, bottom: 20.0, specified: true }, style: st_ov }) { mut v =>
+                v.on_click(Msg.CloseOverlays)
+                draw_history_flyout(s, mut v, pal)
+            }
+        }
+        if !s.rail_project_popover_dir.is_empty() {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("ov-rproj-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Start, pad: ui.Insets { left: 62.0, top: 44.0, right: 16.0, bottom: 20.0, specified: true }, style: st_ov }) { mut v =>
+                v.on_click(Msg.CloseOverlays)
+                draw_rail_project_popover(s, mut v, pal)
+            }
+        }
         if s.show_quota_popover {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
             v.col("ov-quota-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 66.0, top: 48.0, right: 16.0, bottom: 18.0, specified: true }, style: st_ov }) { mut v =>
@@ -1141,9 +1511,13 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if s.show_model_picker {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
-            v.col("ov-model-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 16.0, top: 48.0, right: 48.0, bottom: 120.0, specified: true }, style: st_ov }) { mut v =>
-                v.on_click(Msg.CloseOverlays)
+            let st_ov = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(0x000000, 0.24)),
+                overlay: true,
+                blocks_input: true,
+            })
+            v.col("ov-model-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
                 draw_model_picker_popover(s, mut v, pal)
             }
         }
@@ -1154,21 +1528,89 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                 draw_acp_picker_popover(s, mut v, pal)
             }
         }
+        draw_active_modal(s, mut v, pal)
     }
 }
 
-/// Launch the native ForgeADE Blood desktop window.
-pub fn run_desktop(workspace_root: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+priv fn refresh_mode_process_dots(mut s: AppState) needs { std.sys.Fs, std.sys.Process } {
+    let statuses = forge_ade_blood.core.process.read_all_mode_statuses(s.eng.data_dir)
+    for st in statuses {
+        match st.mode {
+            .Agent => s.mode_alive_agent = st.alive,
+            .Bots => s.mode_alive_bots = st.alive,
+            .Editor => s.mode_alive_editor = st.alive,
+            .Studio => s.mode_alive_studio = st.alive,
+        }
+    }
+}
+
+/// Launch the native ForgeADE Blood desktop window in a specific independent process mode.
+pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let data_dir = forge_ade_blood.core.engine.resolve_data_dir("")
-    let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, workspace_root)
+    let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, cfg.workspace_root)
     eng.bootstrap()
     let app_state = AppState.new(move eng)
+    app_state.mode = match cfg.mode {
+        .Agent => .Agent,
+        .Bots => .Bots,
+        .Editor => .Editor,
+        .Studio => .Studio,
+    }
+    if std.sys.Env.var("FORGE_BLOOD_VIEW") is .Some(view) {
+        let vname = view.trim()
+        if vname == "bots" {
+            app_state.mode = .Bots
+        } else if vname == "editor" {
+            app_state.mode = .Editor
+        } else if vname == "studio" {
+            app_state.mode = .Studio
+        } else if vname == "settings" {
+            app_state.mode = .Settings
+        } else if vname == "board" {
+            app_state.mode = .Agent
+            app_state.agent_pane = .Board
+        } else if vname == "git" {
+            app_state.mode = .Agent
+            app_state.agent_pane = .Git
+        } else if vname == "agent-chat" || vname == "agent" {
+            app_state.mode = .Agent
+            app_state.agent_pane = .Chat
+        }
+    }
+    if !cfg.session_id.is_empty() {
+        app_state.active_session_id = cfg.session_id.clone()
+    } else {
+        app_state.active_session_id = last_agent_session_id(app_state)
+    }
+    if app_state.mode == .Agent {
+        ensure_agent_active_session(mut app_state)
+    }
+    if app_state.mode == .Bots && !app_state.active_bot_id.is_empty() {
+        app_state.pending = .LoadBotHistory { bot_id: app_state.active_bot_id.clone() }
+    }
+    let pid = forge_ade_blood.core.process.current_pid()
+    forge_ade_blood.core.process.write_mode_state(data_dir, cfg.mode, pid, app_state.eng.workspace_root, "idle")
+    refresh_mode_process_dots(mut app_state)
+    defer forge_ade_blood.core.process.clear_mode_state(data_dir, cfg.mode)
+
     let r: ui.app.Runner<ui.app.Main, Msg> = ui.app.Runner.open()
     defer r.close()
+    let geist = resolve_asset_path(app_state.eng.workspace_root, "assets/fonts/Geist-Variable.ttf")
+    let geist_mono = resolve_asset_path(app_state.eng.workspace_root, "assets/fonts/GeistMono-Variable.ttf")
+    r.font(forge_ade_blood.core.theme.FACE_GEIST, geist, 0u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO, geist_mono, 0u8)
     while r.next(mut app_state, shell_decl, draw_app, update_state) {
         if process_pending(mut app_state) {
             r.invalidate_all()
         }
     }
     0
+}
+
+/// Launch the native ForgeADE Blood desktop window (default Agent mode).
+pub fn run_desktop(workspace_root: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    run_desktop_mode(forge_ade_blood.core.process.LaunchConfig {
+        mode: .Agent,
+        workspace_root: workspace_root.clone(),
+    })
 }

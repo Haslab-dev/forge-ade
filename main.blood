@@ -6,11 +6,7 @@ pub fn main() -> u8 {
         if forge_ade_blood.cli.try_run(args) is .Some(code) {
             return code
         }
-        let ws = if args.len() > 0 && !args[0].starts_with("-") {
-            args[0].clone()
-        } else {
-            ""
-        }
-        forge_ade_blood.ui.run_desktop(ws)
+        let cfg = forge_ade_blood.core.process.parse_launch_args(args)
+        forge_ade_blood.ui.run_desktop_mode(cfg)
     }
 }

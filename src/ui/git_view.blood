@@ -1,12 +1,14 @@
 namespace forge_ade_blood.ui
 
-/// Mode Git: Changes, Stage/Unstage, AI Commit Msg, Commit, Recent Commits, Colored Unified Diff.
+/// Mode Git: Full 4-tab Source Control surface (`Changes | History | Branches | Worktrees`)
+/// matching Go ForgeADE `surfaces.go` & `git_pr_worktrees.go`.
 pub fn draw_git_surface(
     s: AppState,
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
     let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
     let c_border = forge_ade_blood.core.theme.rgb(pal.border)
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
@@ -15,6 +17,7 @@ pub fn draw_git_surface(
     let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
     let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
     let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
 
     let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, 0) })
     let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, 0) })
@@ -25,63 +28,171 @@ pub fn draw_git_surface(
     let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, 1) })
     let st_mono = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 1) })
     let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(12.0) })
+    let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
     let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, 0) })
 
+    let br_name = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
+    let graph_palette: [u32; 6] = [0x38BDF8, 0x22C55E, 0xF59E0B, 0xA855F7, 0xF43F5E, 0x14B8A6]
+
     v.col("git-surface", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
-        v.row("git-bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            chip_btn(mut v, "git-ref", "Refresh", "arrow.clockwise", false, pal, Msg.RefreshGit)
-            chip_btn(mut v, "git-stage-all", "Stage All", "plus.circle", false, pal, Msg.StageAll)
-            chip_btn(mut v, "git-ai-msg", "AI Commit Msg", "sparkles", true, pal, Msg.GenerateCommitMsg)
-            v.text("git-msg", s.git_status_msg, st_muted)
+        // Unified Git Client Toolbar with 4 Segmented Tabs
+        v.row("git-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+            v.row("git-bar-l", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.row("git-seg", ui.Box { w: .Hug, gap: 2.0, style: st_seg }) { mut v =>
+                    seg_tab(mut v, "gt-chg", "Changes (${s.eng.git_status.files.len()})", s.git_tab == .Changes, pal, Msg.SetGitTab { tab: .Changes })
+                    seg_tab(mut v, "gt-his", "History (${s.commits.len()})", s.git_tab == .History, pal, Msg.SetGitTab { tab: .History })
+                    seg_tab(mut v, "gt-br", "Branches (${s.git_branches.len()})", s.git_tab == .Branches, pal, Msg.SetGitTab { tab: .Branches })
+                    seg_tab(mut v, "gt-wt", "Worktrees (${s.eng.worktrees.len()})", s.git_tab == .Worktrees, pal, Msg.SetGitTab { tab: .Worktrees })
+                }
+                chip_btn(mut v, "git-cur-br", br_name, "arrow.triangle.branch", true, pal, Msg.SetGitTab { tab: .Branches })
+            }
+            v.row("git-bar-r", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                chip_btn(mut v, "git-ref", "Refresh", "arrow.clockwise", false, pal, Msg.RefreshGit)
+                chip_btn(mut v, "git-stage-all", "Stage All", "plus.circle", false, pal, Msg.StageAll)
+                chip_btn(mut v, "git-unstage-all", "Unstage All", "minus.circle", false, pal, Msg.UnstageAll)
+                chip_btn(mut v, "git-ai-msg", "AI Commit Msg", "sparkles", true, pal, Msg.GenerateCommitMsg)
+            }
         }
-        v.row("git-commit-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            v.field("git-cm-in", "Conventional commit message...", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetCommitDraft { value: val } })
-            primary_btn(mut v, "git-commit-btn", "Commit", "checkmark.circle", pal, Msg.Commit)
-        }
-        v.row("git-split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-            v.scroll("git-files", ui.Box { w: .Fixed { pt: 330.0 }, h: .Fill, gap: 6.0, style: st_card }) { mut v =>
-                v.text("gf-hdr", "CHANGES (${s.eng.git_status.files.len()})", st_muted)
-                for f in s.eng.git_status.files {
-                    let st_frow = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 6.0, pad: ui.Insets.xy(6.0, 4.0) })
-                    v.row("gf-${f.path}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_frow }) { mut v =>
-                        v.text("gf-st-${f.path}", "${f.index_status}${f.worktree_status}", if f.staged { st_ok } else { st_warn })
-                        v.row("gf-sel-${f.path}", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                            v.on_click(Msg.SelectGitFile { path: f.path.clone(), staged: f.staged })
-                            v.text("gf-pt-${f.path}", f.path, st_text)
-                        }
-                        if f.staged {
-                            chip_btn(mut v, "gf-un-${f.path}", "-", "", false, pal, Msg.UnstageFile { path: f.path.clone() })
+
+        match s.git_tab {
+            .Changes => {
+                v.row("git-commit-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.field("git-cm-in", "Conventional commit message...", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetCommitDraft { value: val } })
+                    primary_btn(mut v, "git-commit-btn", "Commit", "checkmark.circle", pal, Msg.Commit)
+                }
+                v.row("git-split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                    v.scroll("git-files", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                        v.text("gf-hdr", "CHANGES (${s.eng.git_status.files.len()})", st_muted)
+                        if s.eng.git_status.files.is_empty() {
+                            v.text("gf-clean", "Working tree is clean.", st_muted)
                         } else {
-                            chip_btn(mut v, "gf-ad-${f.path}", "+", "", false, pal, Msg.StageFile { path: f.path.clone() })
+                            for f in s.eng.git_status.files {
+                                let is_sel = f.path == s.git_selected_path
+                                let st_frow = v.style(ui.Style {
+                                    bg: if is_sel { .Some(c_accent_bg) } else { .None },
+                                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                    radius: 6.0,
+                                    pad: ui.Insets.xy(6.0, 4.0),
+                                })
+                                v.row("gf-${f.path}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_frow }) { mut v =>
+                                    v.text("gf-st-${f.path}", "${f.index_status}${f.worktree_status}", if f.staged { st_ok } else { st_warn })
+                                    v.row("gf-sel-${f.path}", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                                        v.on_click(Msg.SelectGitFile { path: f.path.clone(), staged: f.staged })
+                                        v.text("gf-pt-${f.path}", f.path, st_text)
+                                    }
+                                    if f.staged {
+                                        chip_btn(mut v, "gf-un-${f.path}", "-", "", false, pal, Msg.UnstageFile { path: f.path.clone() })
+                                    } else {
+                                        chip_btn(mut v, "gf-ad-${f.path}", "+", "", false, pal, Msg.StageFile { path: f.path.clone() })
+                                        if f.worktree_status != "?" {
+                                            chip_btn(mut v, "gf-ds-${f.path}", "x", "", false, pal, Msg.DiscardFile { path: f.path.clone() })
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-                v.text("gc-hdr", "RECENT COMMITS", st_muted)
-                for c in s.commits {
-                    v.col("gc-${c.short_hash}", ui.Box { w: .Fill, gap: 1.0, pad: ui.Insets.xy(4.0, 3.0) }) { mut v =>
-                        v.text("gc-sub-${c.short_hash}", "${c.short_hash}  ${c.subject}", st_text)
-                        v.text("gc-meta-${c.short_hash}", "${c.author} · ${c.date}", st_muted)
+                    v.scroll("git-diff", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: st_card }) { mut v =>
+                        if s.git_diff_text.trim().is_empty() {
+                            v.text("gd-empty", "Working tree diff is clean.", st_muted)
+                        } else {
+                            let li: u64 = 0
+                            for line in s.git_diff_text.lines() {
+                                if li >= 240 { break }
+                                let st_line = if line.starts_with("+") && !line.starts_with("+++") {
+                                    st_add
+                                } else if line.starts_with("-") && !line.starts_with("---") {
+                                    st_del
+                                } else if line.starts_with("@@") {
+                                    st_hunk
+                                } else {
+                                    st_mono
+                                }
+                                v.text("gd-l-$li", line, st_line)
+                                li += 1
+                            }
+                        }
                     }
                 }
             }
-            v.scroll("git-diff", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: st_card }) { mut v =>
-                if s.git_diff_text.trim().is_empty() {
-                    v.text("gd-empty", "Working tree diff is clean.", st_muted)
-                } else {
-                    let li: u64 = 0
-                    for line in s.git_diff_text.lines() {
-                        if li >= 240 { break }
-                        let st_line = if line.starts_with("+") && !line.starts_with("+++") {
-                            st_add
-                        } else if line.starts_with("-") && !line.starts_with("---") {
-                            st_del
-                        } else if line.starts_with("@@") {
-                            st_hunk
-                        } else {
-                            st_mono
+            .History => {
+                v.scroll("git-history", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                    v.text("gh-hdr", "COMMIT HISTORY (${s.commits.len()})", st_muted)
+                    if s.commits.is_empty() {
+                        v.text("gh-empty", "No commits found in this repository.", st_muted)
+                    } else {
+                        for ci in 0..s.commits.len() {
+                            let c = s.commits[ci]
+                            let lane_col = forge_ade_blood.core.theme.rgb(graph_palette[ci % 6])
+                            let st_dot = v.style(ui.Style { bg: .Some(lane_col), radius: 999.0 })
+                            let st_row = v.style(ui.Style {
+                                hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                radius: 7.0,
+                                pad: ui.Insets.xy(8.0, 6.0),
+                            })
+                            v.row("gh-${c.short_hash}", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: st_row }) { mut v =>
+                                v.rect("gh-d-$ci", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: st_dot })
+                                v.text("gh-h-$ci", c.short_hash, st_hunk)
+                                v.col("gh-m-$ci", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                    v.text("gh-s-$ci", c.subject, st_text)
+                                    v.text("gh-a-$ci", "${c.author} · ${c.date}", st_muted)
+                                }
+                            }
                         }
-                        v.text("gd-l-$li", line, st_line)
-                        li += 1
+                    }
+                }
+            }
+            .Branches => {
+                v.scroll("git-br-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                    v.text("gbr-hdr", "LOCAL BRANCHES (${s.git_branches.len()})", st_muted)
+                    if s.git_branches.is_empty() {
+                        v.text("gbr-empty", "No branches found.", st_muted)
+                    } else {
+                        for bi in 0..s.git_branches.len() {
+                            let b = s.git_branches[bi]
+                            let is_cur = b == s.eng.git_status.branch
+                            let st_row = v.style(ui.Style {
+                                bg: if is_cur { .Some(c_accent_bg) } else { .None },
+                                hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                radius: 7.0,
+                                pad: ui.Insets.xy(10.0, 7.0),
+                            })
+                            v.row("gbr-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                v.row("gbrl-$bi", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                    v.icon_styled("gbri-$bi", "arrow.triangle.branch", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.5, tint: .Color { color: if is_cur { c_accent } else { c_muted } }, overlay: false }, st_text)
+                                    v.text("gbrt-$bi", b, st_text)
+                                }
+                                if is_cur {
+                                    v.text("gbrc-$bi", "Current ✓", st_ok)
+                                } else {
+                                    chip_btn(mut v, "gbr-co-$bi", "Checkout", "", false, pal, Msg.CheckoutBranch { branch: b.clone() })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .Worktrees => {
+                v.scroll("git-wt-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                    v.text("gwt-hdr", "GIT WORKTREES (${s.eng.worktrees.len()})", st_muted)
+                    if s.eng.worktrees.is_empty() {
+                        v.text("gwt-empty", "No additional git worktrees detected.", st_muted)
+                    } else {
+                        for wi in 0..s.eng.worktrees.len() {
+                            let wt = s.eng.worktrees[wi]
+                            let st_row = v.style(ui.Style {
+                                hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                radius: 7.0,
+                                pad: ui.Insets.xy(10.0, 7.0),
+                            })
+                            v.row("gwt-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                v.col("gwtl-$wi", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("gwtp-$wi", wt.path, st_text)
+                                    v.text("gwtb-$wi", "${wt.branch} · ${wt.head}", st_muted)
+                                }
+                                chip_btn(mut v, "gwt-sw-$wi", "Open", "arrow.up.right", false, pal, Msg.SwitchWorkspace { dir: wt.path.clone() })
+                            }
+                        }
                     }
                 }
             }

@@ -13,8 +13,25 @@ pub enum MdBlock {
     Rule
 }
 
-/// Convert `[label](url)` Markdown links into plain `label` text.
+/// Keep `[label](url)` visible as `label (url)` so chat links stay readable and copyable.
 priv fn strip_md_links(s: str) -> str {
+    let cur = s.clone()
+    loop (guard: u64 = 0) {
+        if guard >= 32 { break }
+        let open = cur.find("[") catch { _ => break }
+        let mid = cur.find_from("](", open) catch { _ => break }
+        let close = cur.find_from(")", mid + 2) catch { _ => break }
+        let label = cur[open + 1..mid].clone()
+        let url = cur[mid + 2..close].clone()
+        let head = cur[0..open].clone()
+        let tail = cur[close + 1..cur.len()].clone()
+        cur = "${head}${label} (${url})${tail}"
+        continue(guard + 1)
+    }
+    cur
+}
+
+priv fn strip_md_links_plain(s: str) -> str {
     let cur = s.clone()
     loop (guard: u64 = 0) {
         if guard >= 32 { break }
@@ -30,28 +47,11 @@ priv fn strip_md_links(s: str) -> str {
     cur
 }
 
-/// Strip inline Markdown delimiters (`[label](url)`, `**`, `__`, `*`, `` ` ``) for clean rich-text display.
+/// Strip inline Markdown delimiters (`[label](url)`, `**`, `__`, `*`, `` ` ``) safely preserving UTF-8.
 pub fn strip_inline_md(s: str) -> str {
     let unlinked = strip_md_links(s)
     let clean = unlinked.replace("**", "").replace("__", "").replace("`", "")
-    // Strip paired `*italic*` markers while preserving standalone ` * ` multiplication spaces
-    let out = ""
-    let bs = std.bytes.of_str(clean)
-    let n = bs.len()
-    for i in 0..n {
-        if bs[i] == 42u8 {
-            let prev_sp = i == 0 || bs[i - 1] == 32u8
-            let next_sp = i + 1 >= n || bs[i + 1] == 32u8
-            if prev_sp && next_sp {
-                out.push("*")
-            }
-            continue
-        }
-        let chunk = std.bytes.Bytes.new()
-        chunk.push_byte(bs[i])
-        out.push(chunk.to_str() catch { _ => "" })
-    }
-    out
+    clean.replace(" * ", " __STAR__ ").replace("*", "").replace(" __STAR__ ", " * ")
 }
 
 /// Split `"1. **Title** — body"` into `(prefix, body)` if line begins with digits + `. `.

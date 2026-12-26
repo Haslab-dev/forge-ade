@@ -75,7 +75,7 @@ pub fn avatar_color_hex(name: str, idx: u64) -> u32 {
     palette[seed % 6]
 }
 
-/// Left-rail mode icon button with subtle hover tint & optional active accent pill + left bar.
+/// Left-rail mode icon button matching Go ForgeADE `nav_rail.go` (40x36, active `tc.Active` + `tc.Text` + flush left bar).
 pub fn rail_icon_btn(
     mut v: ui.View<Msg>,
     key: str,
@@ -85,23 +85,22 @@ pub fn rail_icon_btn(
     move msg: Msg,
 ) {
     let fg = if active {
-        forge_ade_blood.core.theme.rgb(pal.accent)
+        forge_ade_blood.core.theme.rgb(pal.text)
     } else {
         forge_ade_blood.core.theme.rgb(pal.text_muted)
     }
     let st_id = v.style(ui.Style {
-        bg: if active { .Some(forge_ade_blood.core.theme.rgb(pal.accent_bg)) } else { .None },
+        bg: if active { .Some(forge_ade_blood.core.theme.rgb(pal.active)) } else { .None },
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
         radius: 9.0,
     })
     let st_bar = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), radius: 2.0 })
-    v.row("${key}-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, gap: 3.0 }) { mut v =>
-        if active {
-            v.rect("${key}-bar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 18.0 }, style: st_bar })
-        }
+    let st_bar_empty = v.style(ui.Style {})
+    v.row("${key}-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.rect("${key}-bar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 20.0 }, style: if active { st_bar } else { st_bar_empty } })
         v.row(key, ui.Box {
-            w: .Fixed { pt: 36.0 },
-            h: .Fixed { pt: 34.0 },
+            w: .Fixed { pt: 40.0 },
+            h: .Fixed { pt: 36.0 },
             align: .Center,
             justify: .Center,
             style: st_id,
@@ -111,11 +110,63 @@ pub fn rail_icon_btn(
             v.icon_styled(
                 "${key}-ic",
                 symbol,
-                ui.Size { w: 16.0, h: 16.0 },
-                ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 14.5, tint: .Color { color: fg }, overlay: false },
+                ui.Size { w: 17.0, h: 17.0 },
+                ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 15.0, tint: .Color { color: fg }, overlay: false },
                 ic_st,
             )
         }
+        v.rect("${key}-bal", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 20.0 }, style: st_bar_empty })
+    }
+}
+
+/// Left-rail mode icon button with optional live cross-process status micro-dot (6x6).
+pub fn rail_icon_btn_dot(
+    mut v: ui.View<Msg>,
+    key: str,
+    symbol: str,
+    active: bool,
+    show_dot: bool,
+    dot_hex: u32,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let fg = if active {
+        forge_ade_blood.core.theme.rgb(pal.text)
+    } else {
+        forge_ade_blood.core.theme.rgb(pal.text_muted)
+    }
+    let st_id = v.style(ui.Style {
+        bg: if active { .Some(forge_ade_blood.core.theme.rgb(pal.active)) } else { .None },
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 9.0,
+    })
+    let st_bar = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), radius: 2.0 })
+    let st_bar_empty = v.style(ui.Style {})
+    let st_dot = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(dot_hex)), radius: 999.0 })
+    v.row("${key}-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.rect("${key}-bar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 20.0 }, style: if active { st_bar } else { st_bar_empty } })
+        v.row(key, ui.Box {
+            w: .Fixed { pt: 40.0 },
+            h: .Fixed { pt: 36.0 },
+            align: .Center,
+            justify: .Center,
+            gap: 2.0,
+            style: st_id,
+        }) { mut v =>
+            v.on_click(move msg)
+            let ic_st = v.style(ui.Style { color: .Some(fg) })
+            v.icon_styled(
+                "${key}-ic",
+                symbol,
+                ui.Size { w: 17.0, h: 17.0 },
+                ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 15.0, tint: .Color { color: fg }, overlay: false },
+                ic_st,
+            )
+            if show_dot && !active {
+                v.rect("${key}-dot", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: st_dot })
+            }
+        }
+        v.rect("${key}-bal", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 20.0 }, style: st_bar_empty })
     }
 }
 
@@ -324,6 +375,37 @@ pub fn progress_bar(
 }
 
 /// Circular monogram avatar used in Bots & headers.
+/// Soft pastel rounded-square project badge (2-letter monogram, matches Go ForgeADE sidebar).
+pub fn avatar_squircle(
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    size_pt: f32,
+    idx: u64,
+) {
+    let bgs: [u32; 6] = [0xE0E7FF, 0xE0F2FE, 0xDCFCE7, 0xFEF3C7, 0xFFE4E6, 0xF3E8FF]
+    let fgs: [u32; 6] = [0x4338CA, 0x0369A1, 0x15803D, 0xB45309, 0xBE123C, 0x7E22CE]
+    let slot = (name.len() + idx) % 6
+    let st_bg = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(bgs[slot])),
+        radius: 6.0,
+    })
+    let st_tx = v.style(ui.Style {
+        color: .Some(forge_ade_blood.core.theme.rgb(fgs[slot])),
+        font: ui.Font.sized(if size_pt >= 30.0 { 11.5 } else { 9.5 }, 0),
+    })
+    let mono = workspace_monogram(name)
+    v.row(key, ui.Box {
+        w: .Fixed { pt: size_pt },
+        h: .Fixed { pt: size_pt },
+        align: .Center,
+        justify: .Center,
+        style: st_bg,
+    }) { mut v =>
+        v.text("${key}-tx", mono, st_tx)
+    }
+}
+
 pub fn avatar_circle(
     mut v: ui.View<Msg>,
     key: str,
@@ -365,9 +447,9 @@ pub fn draw_markdown_message(
     let c_border = forge_ade_blood.core.theme.rgb(pal.border)
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
 
-    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(16.5, 0) })
-    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, 0) })
-    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.8, 0) })
+    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, 0), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(16.0, 0), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.5, 0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 1.0, specified: true } })
     let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, 0) })
     let st_num = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(13.0, 1) })
     let st_lang = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, 1) })
@@ -419,9 +501,50 @@ pub fn draw_markdown_message(
                 }
             }
             .CodeBlock { lang, code } => {
-                v.col("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 4.0, style: st_code_card }) { mut v =>
-                    if !lang.is_empty() {
-                        v.text("md-cl-$msg_id-$bi", lang, st_lang)
+                let raw_l = lang.trim().lower()
+                let is_sh = raw_l == "sh" || raw_l == "bash" || raw_l == "zsh" || raw_l == "shell"
+                let disp_lang = if raw_l.is_empty() { "CODE" } else { raw_l.upper() }
+                let line_cnt: u64 = 0
+                for _cl in code.lines() { line_cnt += 1 }
+                let line_lbl = if line_cnt == 1 { "1 line" } else { "${line_cnt} lines" }
+                let st_cb_hdr = v.style(ui.Style {
+                    bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)),
+                    border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+                    border_w: 1.0,
+                    radius: 6.0,
+                    pad: ui.Insets.xy(8.0, 4.0),
+                })
+                let st_lang_pill = v.style(ui.Style {
+                    bg: .Some(forge_ade_blood.core.theme.rgb(pal.pane)),
+                    border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+                    border_w: 1.0,
+                    radius: 4.0,
+                    pad: ui.Insets.xy(6.0, 1.5),
+                })
+                let st_run_pill = v.style(ui.Style {
+                    bg: .Some(forge_ade_blood.core.theme.rgb(pal.accent_bg)),
+                    border: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
+                    border_w: 1.0,
+                    radius: 5.0,
+                    pad: ui.Insets.xy(7.0, 2.0),
+                })
+                let st_run_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: ui.Font.sized(10.5, 0) })
+                v.col("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 6.0, style: st_code_card }) { mut v =>
+                    v.row("md-ch-$msg_id-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_cb_hdr }) { mut v =>
+                        v.row("md-clb-$msg_id-$bi", ui.Box { w: .Hug, style: st_lang_pill }) { mut v =>
+                            v.text("md-cl-$msg_id-$bi", disp_lang, st_lang)
+                        }
+                        v.row("md-cr-$msg_id-$bi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            v.text("md-cln-$msg_id-$bi", line_lbl, st_lang)
+                            if is_sh {
+                                v.row("md-crun-$msg_id-$bi", ui.Box { w: .Hug, style: st_run_pill }) { mut v =>
+                                    v.text("md-crunt-$msg_id-$bi", "▶ Run in Shell", st_run_tx)
+                                }
+                            }
+                            v.row("md-ccp-$msg_id-$bi", ui.Box { w: .Hug, style: st_lang_pill }) { mut v =>
+                                v.text("md-ccpt-$msg_id-$bi", "Copy", st_lang)
+                            }
+                        }
                     }
                     let li: u64 = 0
                     for cline in code.lines() {

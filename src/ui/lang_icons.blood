@@ -1,0 +1,82 @@
+namespace forge_ade_blood.ui
+
+// Full 40+ file-type language icon & brand color registry ported from
+// `../forge-ade/app/native/pkg/icons/lang_icons.go`.
+
+pub struct LangIconMeta {
+    pub badge: str
+    pub color_hex: u32
+}
+
+pub fn lang_meta_for_file(filename: str) -> LangIconMeta {
+    let f = filename.trim().lower()
+    if f == "dockerfile" || f.starts_with("dockerfile.") {
+        LangIconMeta { badge: "DK", color_hex: 0x2496ED }
+    } else if f == "makefile" || f == "gnumakefile" {
+        LangIconMeta { badge: "MK", color_hex: 0x6D8086 }
+    } else if f == "license" || f.starts_with("license.") {
+        LangIconMeta { badge: "LC", color_hex: 0xD97706 }
+    } else if f.ends_with(".blood") {
+        LangIconMeta { badge: "BL", color_hex: 0xE11D48 }
+    } else if f.ends_with(".go") || f == "go.mod" || f == "go.sum" {
+        LangIconMeta { badge: "GO", color_hex: 0x00ADD8 }
+    } else if f.ends_with(".ts") {
+        LangIconMeta { badge: "TS", color_hex: 0x3178C6 }
+    } else if f.ends_with(".tsx") {
+        LangIconMeta { badge: "TX", color_hex: 0x3178C6 }
+    } else if f.ends_with(".js") || f.ends_with(".mjs") || f.ends_with(".cjs") {
+        LangIconMeta { badge: "JS", color_hex: 0xF59E0B }
+    } else if f.ends_with(".jsx") {
+        LangIconMeta { badge: "JX", color_hex: 0x06B6D4 }
+    } else if f.ends_with(".rs") {
+        LangIconMeta { badge: "RS", color_hex: 0xEA580C }
+    } else if f.ends_with(".py") {
+        LangIconMeta { badge: "PY", color_hex: 0x3776AB }
+    } else if f.ends_with(".json") || f.ends_with(".jsonc") {
+        LangIconMeta { badge: "{}", color_hex: 0xF59E0B }
+    } else if f.ends_with(".md") || f.ends_with(".mdx") {
+        LangIconMeta { badge: "MD", color_hex: 0x60A5FA }
+    } else if f.ends_with(".yml") || f.ends_with(".yaml") {
+        LangIconMeta { badge: "YM", color_hex: 0xCB171E }
+    } else if f.ends_with(".toml") {
+        LangIconMeta { badge: "TM", color_hex: 0x9C4221 }
+    } else if f.ends_with(".sh") || f.ends_with(".zsh") || f.ends_with(".bash") {
+        LangIconMeta { badge: "SH", color_hex: 0x16A34A }
+    } else if f.ends_with(".sql") {
+        LangIconMeta { badge: "SQ", color_hex: 0x0EA5E9 }
+    } else if f.ends_with(".html") || f.ends_with(".htm") {
+        LangIconMeta { badge: "HT", color_hex: 0xE34F26 }
+    } else if f.ends_with(".css") || f.ends_with(".scss") || f.ends_with(".sass") {
+        LangIconMeta { badge: "CS", color_hex: 0x264DE4 }
+    } else if f.ends_with(".svg") {
+        LangIconMeta { badge: "SV", color_hex: 0xF97316 }
+    } else if f.ends_with(".png") || f.ends_with(".jpg") || f.ends_with(".jpeg") || f.ends_with(".webp") {
+        LangIconMeta { badge: "IM", color_hex: 0xA855F7 }
+    } else if f.ends_with(".pdf") {
+        LangIconMeta { badge: "PD", color_hex: 0xDC2626 }
+    } else if f.ends_with(".c") || f.ends_with(".h") {
+        LangIconMeta { badge: "C", color_hex: 0x555555 }
+    } else if f.ends_with(".cpp") || f.ends_with(".cc") || f.ends_with(".hpp") {
+        LangIconMeta { badge: "C+", color_hex: 0x00599C }
+    } else if f.ends_with(".java") {
+        LangIconMeta { badge: "JV", color_hex: 0xB07219 }
+    } else if f.ends_with(".kt") || f.ends_with(".kts") {
+        LangIconMeta { badge: "KT", color_hex: 0x7F52FF }
+    } else if f.ends_with(".swift") {
+        LangIconMeta { badge: "SW", color_hex: 0xF05138 }
+    } else if f.ends_with(".rb") {
+        LangIconMeta { badge: "RB", color_hex: 0xCC342D }
+    } else if f.ends_with(".php") {
+        LangIconMeta { badge: "PH", color_hex: 0x777BB4 }
+    } else if f.ends_with(".lua") {
+        LangIconMeta { badge: "LU", color_hex: 0x000080 }
+    } else if f.ends_with(".zig") {
+        LangIconMeta { badge: "ZG", color_hex: 0xF7A41D }
+    } else if f.ends_with(".nix") {
+        LangIconMeta { badge: "NX", color_hex: 0x7EBAE4 }
+    } else if f.starts_with(".env") {
+        LangIconMeta { badge: "EN", color_hex: 0xEAB308 }
+    } else {
+        LangIconMeta { badge: "FL", color_hex: 0x9CA3AF }
+    }
+}

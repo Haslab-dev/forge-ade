@@ -115,6 +115,17 @@ pub fn BotsManager.load(mut bm: BotsManager) needs { std.sys.Fs } {
     }
 }
 
+pub fn BotsManager.save(bm: BotsManager) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if bm.data_dir.is_empty() {
+        return
+    }
+    std.sys.Fs.make_dir_all(bm.data_dir)?
+    let bjson = std.json.encode<Vec<BotProfile>>(bm.bots)
+    std.sys.write_text(std.path.join(bm.data_dir, "bots.json"), bjson)?
+    let gjson = std.json.encode<Vec<BotGroup>>(bm.groups)
+    std.sys.write_text(std.path.join(bm.data_dir, "bot_groups.json"), gjson)?
+}
+
 pub fn BotsManager.add_bot(mut bm: BotsManager, name: str, role: str, system_prompt: str) -> BotProfile {
     let seq = bm.next_seq
     bm.next_seq += 1
@@ -135,4 +146,25 @@ pub fn BotsManager.find_bot(bm: BotsManager, id: str) -> Option<BotProfile> {
         }
     }
     .None
+}
+
+/// Native `FindByHomeSessionID`: a bot home session belongs only in ModeBots.
+pub fn BotsManager.find_by_home_session_id(bm: BotsManager, session_id: str) -> Option<BotProfile> {
+    if session_id.trim().is_empty() {
+        return .None
+    }
+    for b in bm.bots {
+        if b.home_session_id == session_id {
+            return .Some(b.clone())
+        }
+    }
+    .None
+}
+
+/// True when a session is bot-owned (`botId`) or is any bot's home session.
+pub fn BotsManager.owns_session(bm: BotsManager, session_id: str, bot_id: str) -> bool {
+    if !bot_id.trim().is_empty() {
+        return true
+    }
+    bm.find_by_home_session_id(session_id) is .Some(_)
 }

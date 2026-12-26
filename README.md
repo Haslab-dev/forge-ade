@@ -87,14 +87,27 @@ Reads the same `~/.forge-ade/` configuration layout as Go ForgeADE / RakitKode:
 - `integrations.json`, `agent_sessions.json`, `board_tasks.json`
 - Discovers `SKILL.md` bundles across `~/.agents/skills`, `~/.claude/skills`, `~/.dsh/skills`, and workspace `.forge/skills` / `.agents/skills` / `.dsh/skills`
 
-## Honest Port Scope vs Reference Go Repos
+## Port status
 
-The Go reference repositories total ~200k LOC (`forge-ade` ~147k LOC including ~79k LOC of MyGo views, `rakitkode` ~53k LOC). This port delivers a clean, fully compiling, tested, single-package Blood architecture covering the core RakitKode agent engine, ForgeADE domain layer, Go-compatible config loading, headless CLI, and native `pkg/ui` desktop shell (Agent AI, Editor, Git Client, Kanban Board, Settings).
+Native ForgeADE remains the source of truth. This Blood port is not yet 1:1.
 
-Advanced Go-only subsystems not yet ported include:
-- Multi-tab PTY terminal (`pkg/pty`/`pkg/vt` integration)
-- LSP client, Syntax-highlighted code editor & tree-sitter integration
-- Remote HTTP/WebSocket server, SSH/SFTP, and Tailscale pairing
-- ACP external CLI drivers (Claude Code / Codex / Antigravity / OpenCode)
-- MCP stdio/HTTP client bridge, Browser Use, Computer Use, Studio/Media viewers, and Accounts/Quota polling
-- Live SSE streaming token-by-token delivery and multi-step automatic `tool_calls` execution loop inside `send_message`
+Landed in the current pass:
+- Native geometry tokens, including drawer 344 and Bots 252/292
+- `ui-prefs.json` merge that keeps native keys
+- Board path `{workspace}/.forge/board_tasks.json` with UI save
+- ACP writes `acp_sessions.json` without dropping existing objects
+- Agent sessions also written under `~/.forge-ade/sessions/<project>/`
+- In-window mode switch; Board and Git open as Agent subviews
+- Settings full-screen, native catalog labels, working filter
+- Bots inspector column
+- Headless render harness: `tools/headless_views.sh`
+
+Still short of native parity:
+- Tabler raster icons, Geist measurement, and real image upload
+- MyGo-class editor, LSP, minimap, diff, inline AI
+- Live PTY terminal pane
+- WKWebView browser/PDF/deck/Studio canvas
+- MCP, computer use, remote, streaming SSE
+- Full Agent notes, split panes, and native modal set
+
+See `docs/PORT-INVENTORY.md`.

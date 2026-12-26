@@ -1,0 +1,100 @@
+namespace forge_ade_blood.ui
+
+// 4-Zone ForgeADE v2 Branded Adaptive Rail (56px) ported 1:1 from
+// `../forge-ade/app/native/pkg/ui/nav_rail.go`, `v2_rail_projects.go`, and `status_rail.go`.
+//
+//   Zone A: 40px macOS traffic-light cap + 34x34 Brand Squircle (⌘K)
+//   Zone B: Mode Switcher (Agent ⌘1, Bots ⌘2, Board ⌘3, Editor ⌘4, Studio ⌘5, History) + live process dots
+//   Zone C: Scrollable colored Project Badges (opens Rail Project Popover)
+//   Zone D: Pinned Utility Footer (+, Quota Donut Ring, Terminal, Settings)
+
+pub fn draw_nav_rail(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_rail = forge_ade_blood.core.theme.rgb(pal.rail)
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+
+    let st_rail = v.style(ui.Style { bg: .Some(c_rail) })
+    let st_divider_h = v.style(ui.Style { bg: .Some(c_border) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
+
+    let q_pct = s.eng.accounts.active_5h_pct()
+    let q_hex = if q_pct < 25 { pal.danger } else if q_pct < 50 { pal.warn } else { pal.ok }
+    let q_col = forge_ade_blood.core.theme.rgb(q_hex)
+
+    v.col("rail", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.RAIL_WIDTH_V2 }, h: .Fill, gap: 5.0, align: .Center, style: st_rail }) { mut v =>
+        // Zone A: macOS traffic light clearance + Brand Squircle (⌘K)
+        v.rect("rail-top-cap", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 } })
+
+        let st_logo = v.style(ui.Style {
+            bg: .Some(forge_ade_blood.core.theme.rgb(if s.eng.theme.dark { pal.accent_bg } else { 0xE4EEFC })),
+            hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+            border: .Some(forge_ade_blood.core.theme.rgb(if s.eng.theme.dark { pal.accent } else { 0xBFDBFE })),
+            border_w: 1.0,
+            radius: 9.0,
+        })
+        let c_brand_ic = forge_ade_blood.core.theme.rgb(if s.eng.theme.dark { pal.accent } else { 0x2563EB })
+        let st_logo_ic = v.style(ui.Style { color: .Some(c_brand_ic) })
+        v.row("rail-logo", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_logo }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .CommandPalette })
+            v.icon_styled("rail-logo-ic", "sparkles", ui.Size { w: 16.0, h: 16.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 15.0, tint: .Color { color: c_brand_ic }, overlay: false }, st_logo_ic)
+        }
+
+        // Zone B: Mode Switcher with live cross-process status dots
+        rail_icon_btn_dot(mut v, "r-agent", "bolt.fill", s.mode == .Agent && s.agent_pane == .Chat, s.mode_alive_agent, pal.ok, pal, Msg.SetMode { mode: .Agent })
+        rail_icon_btn_dot(mut v, "r-bots", "person.2", s.mode == .Bots, s.mode_alive_bots, pal.ok, pal, Msg.SetMode { mode: .Bots })
+        rail_icon_btn(mut v, "r-board", "rectangle.split.3x1", s.mode == .Agent && s.agent_pane == .Board, pal, Msg.SetMode { mode: .Board })
+        rail_icon_btn_dot(mut v, "r-editor", "chevron.left.forwardslash.chevron.right", s.mode == .Editor, s.mode_alive_editor, pal.ok, pal, Msg.SetMode { mode: .Editor })
+        rail_icon_btn_dot(mut v, "r-studio", "paintpalette", s.mode == .Studio, s.mode_alive_studio, pal.ok, pal, Msg.SetMode { mode: .Studio })
+        rail_icon_btn(mut v, "r-auto", "clock.arrow.circlepath", s.show_history_flyout, pal, Msg.ToggleHistoryFlyout)
+
+        v.rect("rail-div-1", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 1.0 }, style: st_divider_h })
+
+        // Zone C: Scrollable Colored Project Badges
+        v.scroll("rail-projects", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            let cap = if s.eng.recent_workspaces.len() > 7 { 7 } else { s.eng.recent_workspaces.len() }
+            for i in 0..cap {
+                let wp = s.eng.recent_workspaces[i]
+                let is_cur = wp == s.eng.workspace_root
+                let leaf = workspace_leaf(wp)
+                let p_hex = avatar_color_hex(leaf, i)
+                let st_ws_wrap = v.style(ui.Style {
+                    bg: .Some(if is_cur { forge_ade_blood.core.theme.rgb(pal.pane) } else { ui.Color.from_rgb(p_hex, 0.14) }),
+                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                    border: .Some(if is_cur { c_accent } else { ui.Color.from_rgb(p_hex, 0.35) }),
+                    border_w: if is_cur { 1.5 } else { 1.0 },
+                    radius: 8.0,
+                })
+                let st_ws_tx = v.style(ui.Style { color: .Some(if is_cur { c_accent } else { forge_ade_blood.core.theme.rgb(p_hex) }), font: ui.Font.sized(10.5, 0) })
+                v.row("r-ws-row-$i", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.row("r-ws-$i", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: st_ws_wrap }) { mut v =>
+                        v.on_click(Msg.ToggleRailProjectPopover { dir: wp.clone() })
+                        v.text("r-wst-$i", workspace_monogram(leaf), st_ws_tx)
+                    }
+                }
+            }
+        }
+
+        // Zone D: Pinned Utility Footer
+        rail_icon_btn(mut v, "r-new", "plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+        let st_quota = v.style(ui.Style {
+            bg: .Some(c_canvas),
+            hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+            border: .Some(q_col),
+            border_w: 1.8,
+            radius: 999.0,
+        })
+        v.row("r-quota-badge", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: st_quota }) { mut v =>
+            v.on_click(Msg.ToggleQuotaPopover)
+            v.text("r-qb-tx", "${q_pct}", st_muted)
+        }
+        rail_icon_btn(mut v, "r-term", "terminal", s.mode == .Editor && s.show_terminal, pal, Msg.ToggleTerminal)
+        rail_icon_btn(mut v, "r-settings", "gearshape", s.mode == .Settings, pal, Msg.SetMode { mode: .Settings })
+        v.rect("rail-bot-pad", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 } })
+    }
+}
