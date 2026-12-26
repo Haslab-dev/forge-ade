@@ -91,7 +91,7 @@ pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails 
     std.sys.Fs.make_dir_all(root)?
     for sess in m.sessions {
         if !sess.bot_id.trim().is_empty() { continue }
-        let bucket = project_bucket(if sess.folder.is_empty() { m.default_folder.clone() } else { sess.folder.clone() })
+        let bucket = project_bucket(sess.folder)
         let dir = std.path.join(root, bucket)
         std.sys.Fs.make_dir_all(dir)?
         let path = std.path.join(dir, "${sess.id}.json")
@@ -142,7 +142,8 @@ pub fn Manager.create_session(
     let id_num = m.next_id
     m.next_id += 1
     let sid = "sess-${id_num}"
-    let proj_folder = if folder.is_empty() { m.default_folder.clone() } else { folder.clone() }
+    // Empty folder is the General project. Do not inherit the previous workspace.
+    let proj_folder = folder.clone()
     let proj_name = leaf_name(proj_folder)
     let title = if name_override.trim().is_empty() {
         "New task"
@@ -180,7 +181,7 @@ pub fn Manager.create_session(
 priv fn leaf_name(path: str) -> str {
     let clean = path.trim()
     if clean.is_empty() {
-        return "workspace"
+        return "General"
     }
     let parts = clean.split("/")
     if parts.is_empty() {
@@ -190,7 +191,7 @@ priv fn leaf_name(path: str) -> str {
     if last.is_empty() && parts.len() >= 2 {
         parts[parts.len() - 2].clone()
     } else if last.is_empty() {
-        "workspace"
+        "General"
     } else {
         last
     }

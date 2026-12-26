@@ -56,7 +56,8 @@ pub fn draw_agent_sidebar(
         pad: ui.Insets.xy(6.0, 2.0),
     })
 
-    v.col("agent-sidebar", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 }, h: .Fill, gap: 8.0, style: st_sb }) { mut v =>
+    let sb_w = if s.eng.sidebar_width >= 220.0 { s.eng.sidebar_width } else { forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 }
+    v.col("agent-sidebar", ui.Box { w: .Fixed { pt: sb_w }, h: .Fill, gap: 8.0, style: st_sb }) { mut v =>
         // Top macOS traffic-light clearance row + Notifications & Sidebar toggle icons
         v.row("ag-sb-topcap", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, justify: .End, align: .Center, gap: 4.0 }) { mut v =>
             hdr_icon_btn(mut v, "ag-sb-bell", "bell", false, pal, Msg.OpenModal { modal: .CommandPalette })
@@ -115,14 +116,51 @@ pub fn draw_agent_sidebar(
             let st_sq_ge = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(0xEAB308)), radius: 6.0 })
             let st_sq_st = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(0xF97316)), radius: 6.0 })
             let st_sq_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)), font: ui.Font.sized(9.5, forge_ade_blood.core.theme.FACE_GEIST) })
+            let ge_expanded = project_expanded(s, "General") || s.eng.workspace_root.trim().is_empty() || !s.sidebar_search.trim().is_empty()
             v.row("ag-pin-ge", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pin }) { mut v =>
-                v.on_click(Msg.SetMode { mode: .Agent })
+                v.on_click(Msg.ToggleProject { name: "General" })
                 v.row("ag-pin-gel", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
-                    v.icon_styled("ag-pge-c", "chevron.right", ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 9.0, tint: .Color { color: c_muted }, overlay: false }, st_muted)
+                    v.text("ag-pge-c", if ge_expanded { "▾" } else { "▸" }, st_muted)
                     v.row("ag-pge-b", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: st_sq_ge }) { mut v =>
                         v.text("ag-pge-bt", "GE", st_sq_tx)
                     }
                     v.text("ag-pge-t", "General", st_text)
+                }
+                let gcnt = sidebar_project_count(s, "General")
+                if gcnt > 0 {
+                    v.text("ag-pge-cnt", "$gcnt", st_muted)
+                }
+            }
+            v.on_input({ move e =>
+                match e.kind {
+                    ui.InputKind.Down { button, .. } => {
+                        if button is .Right {
+                            ui.Reply.Send(Msg.OpenSidebarProjectMenu { name: "General", dir: "" })
+                        } else {
+                            ui.Reply.Pass
+                        }
+                    }
+                    _ => ui.Reply.Pass,
+                }
+            })
+            if ge_expanded {
+                let gshown: u64 = 0
+                let gtotal: u64 = 0
+                for ds in s.eng.all_sessions {
+                    if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+                    if workspace_leaf(ds.workspace_path) != "General" { continue }
+                    if !sidebar_matches_filter(ds.title, s.sidebar_search) { continue }
+                    gtotal += 1
+                    if !s.sidebar_show_all && gshown >= 8 && s.sidebar_search.trim().is_empty() { continue }
+                    gshown += 1
+                    draw_sidebar_session(s, mut v, pal, ds, st_text, st_muted)
+                }
+                if gtotal > gshown {
+                    let rem = gtotal - gshown
+                    v.row("ag-ge-more", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+                        v.on_click(Msg.ToggleSidebarMore)
+                        v.text("ag-ge-more-t", "Show $rem more", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) }))
+                    }
                 }
             }
             v.row("ag-pin-st", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pin }) { mut v =>
@@ -138,115 +176,65 @@ pub fn draw_agent_sidebar(
                     v.text("ag-pst-cnt", "${s.eng.studio.assets.len()}", st_muted)
                 }
             }
-            let cap = if s.eng.recent_workspaces.len() > 10 { 10 } else { s.eng.recent_workspaces.len() }
-            for i in 0..cap {
-                let wp = s.eng.recent_workspaces[i]
-                let is_cur = wp == s.eng.workspace_root
-                let leaf = workspace_leaf(wp)
-                if !is_cur && !sidebar_matches_filter(leaf, s.sidebar_search) { continue }
+            let projects = sidebar_project_names(s)
+            for i in 0..projects.len() {
+                let leaf = projects[i].clone()
+                let wp = sidebar_project_path(s, leaf)
+                let is_cur = leaf == workspace_leaf(s.eng.workspace_root)
+                let expanded = is_cur || project_expanded(s, leaf) || !s.sidebar_search.trim().is_empty()
+                if !sidebar_matches_filter(leaf, s.sidebar_search) && !expanded { continue }
                 let st_proj = v.style(ui.Style {
                     bg: if is_cur { .Some(c_pane) } else { .None },
                     hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                    border: if is_cur { .Some(c_border) } else { .None },
-                    border_w: if is_cur { 1.0 } else { 0.0 },
                     radius: 7.0,
                     pad: ui.Insets.xy(6.0, 5.0),
                 })
+                let pcnt = sidebar_project_count(s, leaf)
                 v.row("ag-p-$i", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 7.0, align: .Center, style: st_proj }) { mut v =>
-                    v.on_click(Msg.SwitchWorkspace { dir: wp.clone() })
+                    v.on_click(Msg.ToggleProject { name: leaf.clone() })
                     v.row("ag-pl-$i", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                        let chev = if is_cur { "chevron.down" } else { "chevron.right" }
-                        v.icon_styled("ag-pc-$i", chev, ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 9.0, tint: .Color { color: c_muted }, overlay: false }, st_muted)
-                        avatar_squircle(mut v, "ag-pa-$i", leaf, 20.0, i)
+                        v.text("ag-pc-$i", if expanded { "▾" } else { "▸" }, st_muted)
+                        let _ = draw_cached_icon(s, mut v, "ag-pa-$i", "proj-${leaf}", 18.0)
+                        if !icon_ready(s, "proj-${leaf}") {
+                            avatar_squircle(mut v, "ag-pf-$i", leaf, 18.0, i)
+                        }
                         v.text("ag-pn-$i", leaf, st_text)
                     }
-                    let pcnt = s.eng.project_counts.lookup(wp) ?? 0
                     if pcnt > 0 {
                         v.text("ag-pcnt-$i", "$pcnt", st_muted)
                     }
                 }
-                if is_cur {
-                    let agent_open_n: u64 = 0
-                    for open in s.eng.rakit.agents.sessions {
-                        if !s.eng.bots.owns_session(open.id, open.bot_id) { agent_open_n += 1 }
-                    }
-                    for sess in s.eng.rakit.agents.sessions {
-                        if s.eng.bots.owns_session(sess.id, sess.bot_id) { continue }
-                        if sess.folder != wp { continue }
-                        if !sidebar_matches_filter(sess.name, s.sidebar_search) { continue }
-                        let is_act = sess.id == s.active_session_id
-                        let st_srow = v.style(ui.Style {
-                            bg: if is_act { .Some(forge_ade_blood.core.theme.rgb(pal.hover)) } else { .None },
-                            hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                            radius: 6.0,
-                            pad: ui.Insets.xy(8.0, 4.0),
-                        })
-                        let st_stx = v.style(ui.Style {
-                            color: .Some(c_text),
-                            font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST),
-                        })
-                        let short_s = if sess.name.len() > 24 { "${sess.name[0..23]}…" } else { sess.name.clone() }
-                        let dot_col = if sess.state == .Running { c_accent } else { forge_ade_blood.core.theme.rgb(pal.ok) }
-                        let st_dot = v.style(ui.Style { bg: .Some(dot_col), radius: 999.0 })
-                        v.row("ag-s-${sess.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_srow }) { mut v =>
-                            v.row("ag-sl-${sess.id}", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                                v.on_click(Msg.SelectSession { session_id: sess.id.clone() })
-                                v.rect("ag-sd-${sess.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
-                                v.text("ag-st-${sess.id}", short_s, st_stx)
-                            }
-                            if !sess.model.is_empty() {
-                                let short_m = if sess.model.len() > 12 { "${sess.model[0..11]}…" } else { sess.model.clone() }
-                                v.text("ag-sm-${sess.id}", short_m, st_muted)
+                let menu_name = leaf.clone()
+                let menu_dir = wp.clone()
+                v.on_input({ move e =>
+                    match e.kind {
+                        ui.InputKind.Down { button, .. } => {
+                            if button is .Right {
+                                ui.Reply.Send(Msg.OpenSidebarProjectMenu { name: menu_name.clone(), dir: menu_dir.clone() })
+                            } else {
+                                ui.Reply.Pass
                             }
                         }
+                        _ => ui.Reply.Pass,
                     }
-                    let ds_shown: u64 = 0
-                    let ds_total: u64 = 0
-                    for ds in s.eng.project_sessions {
+                })
+                if expanded {
+                    let shown: u64 = 0
+                    let total: u64 = 0
+                    for ds in s.eng.all_sessions {
                         if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+                        if workspace_leaf(ds.workspace_path) != leaf && ds.workspace_path != wp { continue }
                         if !sidebar_matches_filter(ds.title, s.sidebar_search) { continue }
-                        let already_open = false
-                        for os in s.eng.rakit.agents.sessions {
-                            if os.id == ds.id { already_open = true; break }
-                        }
-                        if already_open { continue }
-                        ds_total += 1
-                        if !s.sidebar_show_all && ds_shown >= 6 && s.sidebar_search.trim().is_empty() { continue }
-                        ds_shown += 1
-                        let short_t = if ds.title.len() > 24 { "${ds.title[0..23]}…" } else { ds.title.clone() }
-                        let short_m = if ds.model.len() > 12 { "${ds.model[0..11]}…" } else { ds.model.clone() }
-                        let st_ds = v.style(ui.Style {
-                            hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                            radius: 6.0,
-                            pad: ui.Insets.xy(8.0, 4.0),
-                        })
-                        let st_ddot = v.style(ui.Style { bg: .Some(c_muted), radius: 999.0 })
-                        v.row("ag-ds-${ds.id}", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_ds }) { mut v =>
-                            v.on_click(Msg.OpenDiskSession {
-                                session_id: ds.id.clone(),
-                                title: ds.title.clone(),
-                                workspace_path: ds.workspace_path.clone(),
-                                agent_id: ds.agent_id.clone(),
-                            })
-                            v.row("ag-dsl-${ds.id}", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                                v.rect("ag-dsd-${ds.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_ddot })
-                                v.text("ag-dst-${ds.id}", short_t, st_text)
-                            }
-                            if !short_m.is_empty() {
-                                v.text("ag-dsm-${ds.id}", short_m, st_muted)
-                            }
-                        }
+                        total += 1
+                        if !s.sidebar_show_all && shown >= 8 && s.sidebar_search.trim().is_empty() { continue }
+                        shown += 1
+                        draw_sidebar_session(s, mut v, pal, ds, st_text, st_muted)
                     }
-                    if ds_total > ds_shown {
-                        let rem = ds_total - ds_shown
-                        v.row("ag-ds-more", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+                    if total > shown {
+                        let rem = total - shown
+                        v.row("ag-ds-more-$i", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
                             v.on_click(Msg.ToggleSidebarMore)
-                            v.text("ag-dsm-t", "Show $rem more ($rem remaining)", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) }))
-                        }
-                    } else if s.sidebar_show_all && ds_total > 6 {
-                        v.row("ag-ds-less", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
-                            v.on_click(Msg.ToggleSidebarMore)
-                            v.text("ag-dsl-t", "Show fewer", st_muted)
+                            v.text("ag-dsm-t-$i", "Show $rem more", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) }))
                         }
                     }
                 }
@@ -255,6 +243,102 @@ pub fn draw_agent_sidebar(
         v.row("ag-sb-foot", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
             chip_btn(mut v, "ag-add-proj", "Add project", "plus", false, pal, Msg.OpenModal { modal: .CommandPalette })
             hdr_icon_btn(mut v, "ag-sb-th", if s.eng.theme.dark { "sun.max" } else { "moon" }, false, pal, Msg.ToggleTheme)
+        }
+    }
+}
+
+priv fn icon_ready(s: AppState, key: str) -> bool {
+    for k in s.icon_keys {
+        if k == key { return true }
+    }
+    false
+}
+
+priv fn project_expanded(s: AppState, name: str) -> bool {
+    for p in s.expanded_projects {
+        if p == name { return true }
+    }
+    false
+}
+
+priv fn sidebar_project_names(s: AppState) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in s.eng.project_order {
+        if name == "General" || name == "Studio" { continue }
+        out.push(name.clone())
+    }
+    for wp in s.eng.recent_workspaces {
+        let leaf = workspace_leaf(wp)
+        let seen = false
+        for n in out {
+            if n == leaf { seen = true }
+        }
+        if !seen && !leaf.is_empty() { out.push(leaf) }
+    }
+    out
+}
+
+priv fn sidebar_project_path(s: AppState, leaf: str) -> str {
+    for wp in s.eng.recent_workspaces {
+        if workspace_leaf(wp) == leaf { return wp.clone() }
+    }
+    for ds in s.eng.all_sessions {
+        if workspace_leaf(ds.workspace_path) == leaf { return ds.workspace_path.clone() }
+    }
+    leaf.clone()
+}
+
+priv fn sidebar_project_count(s: AppState, leaf: str) -> u64 {
+    let n: u64 = 0
+    for ds in s.eng.all_sessions {
+        if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+        if workspace_leaf(ds.workspace_path) == leaf || (leaf == "General" && ds.workspace_path.trim().is_empty()) { n += 1 }
+    }
+    n
+}
+
+priv fn sidebar_date(updated: str) -> str {
+    if updated.len() >= 10 { updated[5..10].clone() } else { "" }
+}
+
+priv fn draw_sidebar_session(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    ds: forge_ade_blood.core.session_loader.DiskSessionSummary,
+    st_text: ui.StyleId,
+    st_muted: ui.StyleId,
+) {
+    let is_act = ds.id == s.active_session_id
+    let st_row = v.style(ui.Style {
+        bg: if is_act { .Some(forge_ade_blood.core.theme.rgb(pal.hover)) } else { .None },
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 6.0,
+        pad: ui.Insets.xy(8.0, 4.0),
+    })
+    let title = if ds.title.len() > 28 { "${ds.title[0..27]}…" } else { ds.title.clone() }
+    let model = model_display_name(ds.model)
+    let short_m = if model.len() > 16 { "${model[0..15]}…" } else { model }
+    let when = sidebar_date(ds.updated_at)
+    let icon = "agent-${forge_ade_blood.ui.provider.key_for(ds.agent_id, ds.model)}"
+    v.row("ag-ds-${ds.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_row }) { mut v =>
+        v.on_click(Msg.OpenDiskSession {
+            session_id: ds.id.clone(),
+            title: ds.title.clone(),
+            workspace_path: ds.workspace_path.clone(),
+            agent_id: ds.agent_id.clone(),
+        })
+        let _ = draw_cached_icon(s, mut v, "ag-dsi-${ds.id}", icon, 14.0)
+        v.col("ag-dsc-${ds.id}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            v.text("ag-dst-${ds.id}", title, st_text)
+            v.row("ag-dsm-${ds.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                if !short_m.is_empty() && short_m != "Select model" {
+                    v.text("ag-dsmo-${ds.id}", short_m, st_muted)
+                }
+                if !when.is_empty() {
+                    v.text("ag-dsw-${ds.id}", when, st_muted)
+                }
+            }
         }
     }
 }

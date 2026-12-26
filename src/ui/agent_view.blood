@@ -45,6 +45,96 @@ pub fn driver_short_label(driver_id: str) -> str {
 // `draw_tool_call_blocks` has been modularized into `src/ui/worked_group.blood` (Milestone 5).
 // `draw_agent_sidebar` has been modularized into `src/ui/sidebar.blood` (Milestone 3).
 
+priv fn draw_starter_card(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    key: str,
+    icon: str,
+    label: str,
+    desc: str,
+    prompt: str,
+) {
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let st_card = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(pal.pane, 0.75)),
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        border: .Some(ui.Color.from_rgb(pal.border, 0.75)),
+        border_w: 1.0,
+        radius: 12.0,
+        pad: ui.Insets.xy(13.0, 11.0),
+    })
+    let st_ic = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)),
+        radius: 8.0,
+    })
+    let st_lbl = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_desc = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center, style: st_card }) { mut v =>
+        v.on_click(Msg.InsertComposerText { text: prompt.clone() })
+        v.row("${key}-icw", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: st_ic }) { mut v =>
+            if !draw_cached_icon(s, mut v, "${key}-ic", icon, 15.0) {
+                v.icon_styled("${key}-fb", "sparkles", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 13.0, tint: .Color { color: c_accent }, overlay: false }, st_lbl)
+            }
+        }
+        v.col("${key}-tx", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("${key}-lb", label, st_lbl)
+            v.text("${key}-ds", desc, st_desc)
+        }
+    }
+}
+
+/// Native empty-session landing: "What should we do in <project>?" plus starter cards.
+pub fn draw_agent_home(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let project = workspace_leaf(s.eng.workspace_root)
+    let st_title = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(26.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_proj = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(26.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_spark = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(pal.accent, 0.12)),
+        border: .Some(ui.Color.from_rgb(pal.accent, 0.28)),
+        border_w: 1.0,
+        radius: 16.0,
+    })
+    v.col("agent-empty", ui.Box { w: .Fill, gap: 24.0, pad: ui.Insets.xy(8.0, 48.0), align: .Center }) { mut v =>
+        v.col("ae-head", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            v.row("ae-icon", ui.Box { w: .Fixed { pt: 54.0 }, h: .Fixed { pt: 54.0 }, align: .Center, justify: .Center, style: st_spark }) { mut v =>
+                if !draw_cached_icon(s, mut v, "ae-spark", "agent-spark", 30.0) {
+                    v.icon_styled("ae-ic", "sparkles", ui.Size { w: 26.0, h: 26.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 22.0, tint: .Color { color: c_accent }, overlay: false }, st_title)
+                }
+            }
+            v.row("ae-title-row", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("ae-title", "What should we do in", st_title)
+                let st_ws = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 6.0, pad: ui.Insets.xy(2.0, 0.0) })
+                v.row("ae-ws", ui.Box { w: .Hug, align: .Center, style: st_ws }) { mut v =>
+                    v.on_click(Msg.ToggleWorkspacePicker)
+                    v.text("ae-proj", "${project}?", st_proj)
+                }
+            }
+            v.text("ae-sub", "Explore code, edit files, run tools, or plan multi-step tasks.", st_sub)
+        }
+        v.col("ae-cards", ui.Box { w: .Fill, max_w: 768.0, gap: 10.0 }) { mut v =>
+            v.row("ae-r1", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                draw_starter_card(s, mut v, pal, "sg-arch", "starter-compass", "Explore architecture", "Map key packages, entry points & data flow", "Summarize the architecture of this repository, key packages, and entry points.")
+                draw_starter_card(s, mut v, pal, "sg-bug", "starter-bug", "Find & fix a bug", "Diagnose root cause and implement a clean fix", "Help me diagnose and fix an issue in the codebase: ")
+            }
+            v.row("ae-r2", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                draw_starter_card(s, mut v, pal, "sg-test", "starter-flask", "Run & improve tests", "Execute suite, fix failures & expand coverage", "Run the test suite, identify any failing or missing unit tests, and propose improvements.")
+                draw_starter_card(s, mut v, pal, "sg-git", "starter-git", "Review working tree", "Audit uncommitted git changes for edge cases", "Review uncommitted git changes in this workspace for bugs, edge cases, and style.")
+            }
+        }
+    }
+}
+
 /// Mode Agent main chat pane with Enter-to-send, structured Tool Call Cards,
 /// collapsible Thinking, and in-composer ACP & Model Selector popovers.
 pub fn draw_agent_surface(
@@ -66,11 +156,12 @@ pub fn draw_agent_surface(
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
     let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
 
-    let st_title = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_title = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(17.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_user = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_warn_tx = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_user_bubble = v.style(ui.Style { bg: .Some(c_bubble), radius: 12.0, pad: ui.Insets.xy(14.0, 9.0) })
+    let st_user_bubble = v.style(ui.Style { bg: .Some(c_bubble), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 10.0) })
     let st_asst_card = v.style(ui.Style {
         bg: .Some(c_canvas),
         border: .Some(c_border),
@@ -164,31 +255,12 @@ pub fn draw_agent_surface(
             }
         }
 
-        let lane = if s.eng.theme.chat_width == "comfortable" { forge_ade_blood.core.theme.CHAT_LANE_COMFORT } else { forge_ade_blood.core.theme.CHAT_LANE_WIDE }
+        let lane = if s.eng.theme.chat_width == "comfortable" { forge_ade_blood.core.theme.CHAT_LANE_COMFORT } else if s.eng.theme.chat_width == "full" { 1400.0 } else { forge_ade_blood.core.theme.CHAT_LANE_WIDE }
         v.scroll("msgs-scroll", ui.Box { w: .Fill, h: .Fill, max_w: lane, gap: 14.0, pad: ui.Insets.xy(forge_ade_blood.core.theme.CHAT_GUTTER_V2, 8.0) }) { mut v =>
             match s.eng.rakit.agents.get_session(s.active_session_id) {
                 .Some(sess) => {
                     if sess.messages.is_empty() {
-                        v.col("agent-empty", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(0.0, 72.0), align: .Center }) { mut v =>
-                            let st_spark = v.style(ui.Style { bg: .Some(c_accent_bg), radius: 14.0 })
-                            v.row("ae-icon", ui.Box { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 46.0 }, align: .Center, justify: .Center, style: st_spark }) { mut v =>
-                                v.icon_styled("ae-ic", "sparkles", ui.Size { w: 22.0, h: 22.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 20.0, tint: .Color { color: c_accent }, overlay: false }, st_title)
-                            }
-                            v.text("ae-title", "What should we build in ${workspace_leaf(s.eng.workspace_root)}?", st_title)
-                            let cur_model = if !sess.model.is_empty() { sess.model.clone() } else { s.eng.rakit.llm.active_model() }
-                            let mdisp = if cur_model.is_empty() { "no model selected" } else { cur_model }
-                            v.text("ae-sub", "Driver: ${driver_short_label(s.active_driver)} · Model: $mdisp · Press Enter to send", st_muted)
-                            v.row("ae-drivers", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                chip_btn(mut v, "ad-bi", "Built-in", "cpu", s.active_driver == "builtin", pal, Msg.SetActiveDriver { driver_id: "builtin" })
-                                let dshown: u64 = 0
-                                for prof in s.eng.rakit.acp.profiles {
-                                    if prof.installed && dshown < 3 {
-                                        chip_btn(mut v, "ad-${prof.id}", prof.name, "bolt.horizontal.circle", s.active_driver == prof.id, pal, Msg.SetActiveDriver { driver_id: prof.id.clone() })
-                                        dshown += 1
-                                    }
-                                }
-                            }
-                        }
+                        draw_agent_home(s, mut v, pal)
                     } else {
                         for m in sess.messages {
                             let txt = m.text()
@@ -198,7 +270,7 @@ pub fn draw_agent_surface(
                             if m.role == "user" {
                                 v.col("um-wrap-${m.id}", ui.Box { w: .Fill, gap: 4.0, align: .End }) { mut v =>
                                     v.col("um-bub-${m.id}", ui.Box { w: .Hug, max_w: 580.0, style: st_user_bubble }) { mut v =>
-                                        v.text("um-tx-${m.id}", txt, st_body)
+                                        v.text("um-tx-${m.id}", txt, st_user)
                                     }
                                     v.row("um-act-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                                         v.icon_styled("um-cp-${m.id}", "doc.on.doc", ui.Size { w: 11.5, h: 11.5 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 10.5, tint: .Color { color: c_muted }, overlay: false }, st_muted)
@@ -267,7 +339,11 @@ pub fn draw_agent_surface(
         }
 
         // Multi-File Review Bar above Composer (matches Go `review_bar.go` 1:1)
-        if !s.eng.git_status.files.is_empty() {
+        let home_empty = match s.eng.rakit.agents.get_session(s.active_session_id) {
+            .Some(hs) => hs.messages.is_empty(),
+            .None => false,
+        }
+        if !home_empty && !s.eng.git_status.files.is_empty() {
             let st_chg = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
                 border: .Some(c_border),
@@ -392,7 +468,7 @@ pub fn draw_agent_surface(
             font: ui.Font.sized(13.2, forge_ade_blood.core.theme.FACE_GEIST),
         })
         let br = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
-        let lane_c = if s.eng.theme.chat_width == "comfortable" { forge_ade_blood.core.theme.CHAT_LANE_COMFORT } else { forge_ade_blood.core.theme.CHAT_LANE_WIDE }
+        let lane_c = if s.eng.theme.chat_width == "comfortable" { forge_ade_blood.core.theme.CHAT_LANE_COMFORT } else if s.eng.theme.chat_width == "full" { 1400.0 } else { forge_ade_blood.core.theme.CHAT_LANE_WIDE }
         v.col("composer-card", ui.Box { w: .Fill, max_w: lane_c, gap: 8.0, style: st_comp_white }) { mut v =>
             v.field("prompt-in", "Ask anything, @ threads or files, $ skills, or / commands", s.prompt_draft, ui.FieldSpec { style: st_comp_in_clean, h: .Fixed { pt: 36.0 } }, { move val =>
                 Msg.SetPromptDraft { value: val }
@@ -1086,6 +1162,105 @@ pub fn draw_rail_project_popover(
             }
             if found == 0 {
                 v.text("rp-empty", "No recent sessions for $leaf.", st_sub)
+            }
+        }
+    }
+}
+
+priv fn context_menu_row(mut v: ui.View<Msg>, key: str, label: str, danger: bool, pal: forge_ade_blood.core.theme.ColorPalette, move msg: Msg) {
+    let c_text = if danger { forge_ade_blood.core.theme.rgb(pal.danger) } else { forge_ade_blood.core.theme.rgb(pal.text) }
+    let st_row = v.style(ui.Style {
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 7.0,
+        pad: ui.Insets.xy(10.0, 7.0),
+    })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    v.row(key, ui.Box { w: .Fill, align: .Center, style: st_row }) { mut v =>
+        v.on_click(move msg)
+        v.text("${key}-t", label, st_tx)
+    }
+}
+
+/// Right-click menu for rail shortcuts and sidebar projects.
+pub fn draw_project_context_menu(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let name = s.context_menu_name.clone()
+    let dir = s.context_menu_dir.clone()
+    let in_rail = s.eng.is_project_in_rail_shortcuts(name)
+    let st_card = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+        border_w: 1.0,
+        radius: 10.0,
+        pad: ui.Insets.all(6.0),
+        shadow_blur: 24.0,
+        shadow_dy: 8.0,
+        shadow_alpha: 0.28,
+        overlay: true,
+        blocks_input: true,
+    })
+    v.col("ctx-menu", ui.Box { w: .Fixed { pt: 228.0 }, gap: 2.0, style: st_card }) { mut v =>
+        context_menu_row(mut v, "ctx-new", "New task in ${name}", false, pal, Msg.NewTaskInProject { name: name.clone(), dir: dir.clone() })
+        if s.context_menu_kind == "rail" {
+            context_menu_row(mut v, "ctx-rm", "Remove from Shortcuts", true, pal, Msg.RemoveRailShortcut { name: name.clone() })
+        } else if name != "General" {
+            if in_rail {
+                context_menu_row(mut v, "ctx-rm", "Remove from Rail Shortcuts", true, pal, Msg.RemoveRailShortcut { name: name.clone() })
+            } else {
+                context_menu_row(mut v, "ctx-add", "Add to Rail Shortcuts", false, pal, Msg.AddRailShortcut { name: name.clone() })
+            }
+        }
+    }
+}
+
+/// Workspace switcher opened from the empty-session project name.
+pub fn draw_workspace_picker(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let st_card = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+        border_w: 1.0,
+        radius: 12.0,
+        pad: ui.Insets.all(8.0),
+        shadow_blur: 28.0,
+        shadow_dy: 10.0,
+        shadow_alpha: 0.32,
+        overlay: true,
+        blocks_input: true,
+    })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.4, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_row = v.style(ui.Style {
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 7.0,
+        pad: ui.Insets.xy(10.0, 7.0),
+    })
+    v.col("ws-pick", ui.Box { w: .Fixed { pt: 280.0 }, h: .Fixed { pt: 360.0 }, gap: 4.0, style: st_card }) { mut v =>
+        v.text("ws-pick-h", "Switch workspace", st_mu)
+        v.scroll("ws-pick-sc", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            let ge_on = s.eng.workspace_root.trim().is_empty()
+            v.row("ws-ge", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                v.on_click(Msg.NewTaskInProject { name: "General", dir: "" })
+                v.text("ws-ge-t", "General", st_tx)
+                if ge_on { v.text("ws-ge-c", "✓", st_tx) }
+            }
+            for i in 0..s.eng.recent_workspaces.len() {
+                let wp = s.eng.recent_workspaces[i].clone()
+                let leaf = workspace_leaf(wp)
+                let on = wp == s.eng.workspace_root
+                v.row("ws-p-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                    v.on_click(Msg.NewTaskInProject { name: leaf.clone(), dir: wp.clone() })
+                    v.text("ws-p-t-$i", leaf, st_tx)
+                    if on { v.text("ws-p-c-$i", "✓", st_tx) }
+                }
             }
         }
     }

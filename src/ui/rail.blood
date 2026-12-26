@@ -62,28 +62,45 @@ pub fn draw_nav_rail(
             if s.mode == .Bots || (s.mode == .Agent && s.agent_pane == .Board) {
                 hdr_icon_btn(mut v, "r-bots-panel", "sidebar.left", true, pal, Msg.ToggleSidebar)
             }
-            let cap = if s.mode == .Agent && s.agent_pane == .Chat {
-                if s.eng.recent_workspaces.len() > 7 { 7 } else { s.eng.recent_workspaces.len() }
-            } else {
-                0
-            }
-            for i in 0..cap {
-                let wp = s.eng.recent_workspaces[i]
-                let is_cur = wp == s.eng.workspace_root
-                let leaf = workspace_leaf(wp)
-                let p_hex = avatar_color_hex(leaf, i)
-                let st_ws_wrap = v.style(ui.Style {
-                    bg: .Some(if is_cur { forge_ade_blood.core.theme.rgb(pal.pane) } else { ui.Color.from_rgb(p_hex, 0.14) }),
-                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                    border: .Some(if is_cur { c_accent } else { ui.Color.from_rgb(p_hex, 0.35) }),
-                    border_w: if is_cur { 1.5 } else { 1.0 },
-                    radius: 8.0,
-                })
-                let st_ws_tx = v.style(ui.Style { color: .Some(if is_cur { c_accent } else { forge_ade_blood.core.theme.rgb(p_hex) }), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST) })
-                v.row("r-ws-row-$i", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
-                    v.row("r-ws-$i", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: st_ws_wrap }) { mut v =>
-                        v.on_click(Msg.ToggleRailProjectPopover { dir: wp.clone() })
-                        v.text("r-wst-$i", workspace_monogram(leaf), st_ws_tx)
+            if s.mode == .Agent && s.agent_pane == .Chat {
+                let shortcuts = s.eng.collect_rail_shortcuts()
+                for i in 0..shortcuts.len() {
+                    let sc = shortcuts[i]
+                    let is_cur = if sc.name == "General" {
+                        s.eng.workspace_root.trim().is_empty()
+                    } else {
+                        sc.path == s.eng.workspace_root || workspace_leaf(s.eng.workspace_root) == sc.name
+                    }
+                    let p_hex = avatar_color_hex(sc.name, i)
+                    let st_ws_wrap = v.style(ui.Style {
+                        bg: .Some(if is_cur { forge_ade_blood.core.theme.rgb(pal.pane) } else { ui.Color.from_rgb(p_hex, 0.14) }),
+                        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                        border: .Some(if is_cur { c_accent } else { ui.Color.from_rgb(p_hex, 0.35) }),
+                        border_w: if is_cur { 1.5 } else { 1.0 },
+                        radius: 9.0,
+                    })
+                    let st_ws_tx = v.style(ui.Style { color: .Some(if is_cur { c_accent } else { forge_ade_blood.core.theme.rgb(p_hex) }), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST_BOLD) })
+                    v.row("r-ws-row-$i", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center }) { mut v =>
+                        v.row("r-ws-$i", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_ws_wrap }) { mut v =>
+                            v.on_click(Msg.OpenRailProject { name: sc.name.clone(), dir: sc.path.clone() })
+                            if !draw_cached_icon(s, mut v, "r-wsi-$i", "proj-${sc.name}", 22.0) {
+                                v.text("r-wst-$i", workspace_monogram(sc.name), st_ws_tx)
+                            }
+                        }
+                        let menu_name = sc.name.clone()
+                        let menu_dir = sc.path.clone()
+                        v.on_input({ move e =>
+                            match e.kind {
+                                ui.InputKind.Down { button, .. } => {
+                                    if button is .Right {
+                                        ui.Reply.Send(Msg.OpenRailShortcutMenu { name: menu_name.clone(), dir: menu_dir.clone() })
+                                    } else {
+                                        ui.Reply.Pass
+                                    }
+                                }
+                                _ => ui.Reply.Pass,
+                            }
+                        })
                     }
                 }
             }

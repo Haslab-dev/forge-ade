@@ -7,13 +7,16 @@ test "theme tokens and helpers match ForgeADE v2" {
     assert dark.accent == 0x38BDF8
     assert light.canvas == 0xF7F7FA
     assert light.accent == 0x5B5CE6
-    assert forge_ade_blood.core.theme.ocean_light().accent == 0x0284C7
-    assert forge_ade_blood.core.theme.iris_light().accent == 0x4F46E5
+    assert forge_ade_blood.core.theme.ocean_light().accent == 0x2672AF
+    assert forge_ade_blood.core.theme.iris_light().accent == 0x7253B9
+    assert forge_ade_blood.core.theme.iris_dark().canvas == 0x1D1929
+    assert forge_ade_blood.core.theme.iris_dark().user_bubble == 0x4B3D72
+    assert forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD == 19
     assert forge_ade_blood.core.theme.DRAWER_WIDTH_V2 == 344.0
     assert forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 == 248.0
     assert forge_ade_blood.core.theme.RAIL_WIDTH_V2 == 56.0
     assert forge_ade_blood.core.theme.glass_dark().accent == 0x7DD3FC
-    assert forge_ade_blood.core.theme.forge_default_light().accent == 0x2563EB
+    assert forge_ade_blood.core.theme.forge_default_light().accent == 0x5B5CE6
     assert forge_ade_blood.core.theme.format_line_col(11, 3) == "Ln 12, Col 4"
     assert forge_ade_blood.core.theme.shorten_path("/repo/src/main.blood", "/repo") == "src/main.blood"
     assert forge_ade_blood.core.theme.shorten_path("/repo", "/repo") == "."
@@ -239,5 +242,57 @@ test "forge engine persists and reloads ui-prefs and recent workspaces" {
         let recent = forge_ade_blood.core.engine.load_recent_workspaces(data_dir)
         assert recent.len() == 1
         assert recent[0] == ws
+    }
+}
+
+test "rail shortcuts keep General first and persist hide or pin" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-rail")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let data_dir = td.path()
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, "")
+        let first = eng.collect_rail_shortcuts()
+        assert first.len() >= 1
+        assert first[0].name == "General"
+        assert eng.is_project_in_rail_shortcuts("General")
+        eng.remove_project_from_rail_shortcut("General")
+        assert !eng.is_project_in_rail_shortcuts("General")
+        let hidden = eng.collect_rail_shortcuts()
+        if hidden.len() > 0 {
+            assert hidden[0].name != "General"
+        }
+        eng.add_project_to_rail_shortcut("arca")
+        assert eng.is_project_in_rail_shortcuts("arca")
+        eng.save_ui_prefs()
+        let eng2 = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, "")
+        eng2.load_ui_prefs()
+        assert forge_ade_blood.core.engine.name_in_list(eng2.rail_hidden_projects, "General")
+        assert forge_ade_blood.core.engine.name_in_list(eng2.rail_pinned_projects, "arca")
+        eng2.add_project_to_rail_shortcut("General")
+        assert eng2.is_project_in_rail_shortcuts("General")
+        let restored = eng2.collect_rail_shortcuts()
+        assert restored[0].name == "General"
+    }
+}
+
+test "empty workspace lists General sessions" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-general")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let data_dir = td.path()
+        let dir = std.path.join(std.path.join(data_dir, "sessions"), "General")
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(std.path.join(dir, "session-g1.json"), "{\n  \"id\": \"session-g1\",\n  \"name\": \"hi\",\n  \"workspacePath\": \"\",\n  \"updatedAt\": \"2026-12-25T20:57:06+07:00\"\n}\n")?
+        let listed = forge_ade_blood.core.session_loader.list_project_sessions(data_dir, "", 10)
+        assert listed.len() == 1
+        assert listed[0].id == "session-g1"
+        assert listed[0].workspace_path == ""
+        assert forge_ade_blood.core.engine.project_name_for_path("") == "General"
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, "/tmp/proj")
+        eng.switch_workspace("")
+        assert eng.workspace_root == ""
+        let sess = eng.rakit.agents.create_session("orchestrator", "", "")
+        assert sess.folder == ""
+        assert sess.project_name == "General"
     }
 }

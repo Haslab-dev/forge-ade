@@ -32,6 +32,14 @@ priv fn shell_decl(s: AppState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 }
 
 priv fn resolve_asset_path(workspace_root: str, rel: str) -> str needs { std.sys.Fs } {
+    let local = rel.clone()
+    if std.sys.Fs.exists(local) ?? false {
+        return local
+    }
+    let beside_build = std.path.join("..", rel)
+    if std.sys.Fs.exists(beside_build) ?? false {
+        return beside_build
+    }
     if !workspace_root.is_empty() {
         let cand = std.path.join(workspace_root, rel)
         if std.sys.Fs.exists(cand) ?? false {
@@ -450,6 +458,34 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.show_header_menu = false
             }
         }
+        .OpenRailShortcutMenu { name, dir } => {
+            s.context_menu_kind = "rail"
+            s.context_menu_name = name
+            s.context_menu_dir = dir
+            s.show_workspace_picker = false
+            s.show_history_flyout = false
+            s.rail_project_popover_dir = ""
+        }
+        .OpenSidebarProjectMenu { name, dir } => {
+            s.context_menu_kind = "sidebar"
+            s.context_menu_name = name
+            s.context_menu_dir = dir
+            s.show_workspace_picker = false
+        }
+        .AddRailShortcut { name } => {
+            s.eng.add_project_to_rail_shortcut(name)
+            s.context_menu_kind = ""
+            s.pending = .SaveUiPrefs
+        }
+        .RemoveRailShortcut { name } => {
+            s.eng.remove_project_from_rail_shortcut(name)
+            s.context_menu_kind = ""
+            s.pending = .SaveUiPrefs
+        }
+        .ToggleWorkspacePicker => {
+            s.show_workspace_picker = !s.show_workspace_picker
+            s.context_menu_kind = ""
+        }
         .ToggleQuotaPopover => {
             s.show_quota_popover = !s.show_quota_popover
             s.show_header_menu = false
@@ -469,6 +505,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.show_acp_picker = false
             s.show_history_flyout = false
             s.rail_project_popover_dir = ""
+            s.context_menu_kind = ""
+            s.context_menu_name = ""
+            s.context_menu_dir = ""
+            s.show_workspace_picker = false
             s.active_modal = .None
         }
         .OpenModal { modal } => {
@@ -527,6 +567,20 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetRulesDraft { value } => s.rules_draft = value,
         .SaveRulesFile => s.pending = .SaveRulesFile,
         .ToggleSidebarMore => s.sidebar_show_all = !s.sidebar_show_all,
+        .ToggleProject { name } => {
+            let found = false
+            let next: Vec<str> = []
+            for p in s.expanded_projects {
+                if p == name { found = true } else { next.push(p.clone()) }
+            }
+            if !found { next.push(name.clone()) }
+            s.expanded_projects = next
+            if name == "General" {
+                s.pending = .SwitchWorkspace { dir: "" }
+                s.mode = .Agent
+                s.agent_pane = .Chat
+            }
+        }
         .ToggleTheme => {
             s.eng.theme.toggle_appearance()
             s.pending = .SaveUiPrefs
@@ -591,6 +645,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .NewSession { persona_id } => s.pending = .NewSession { persona_id },
+        .NewTaskInProject { name, dir } => {
+            s.context_menu_kind = ""
+            s.pending = .NewTaskInProject { name, dir }
+        }
+        .OpenRailProject { name, dir } => {
+            s.pending = .OpenRailProject { name, dir }
+        }
         .SelectSession { session_id } => {
             if route_bot_session(mut s, session_id, disk_session_bot_id(s, session_id)) {
                 return
@@ -991,7 +1052,42 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
             s.editor_open_tabs.clear()
             s.editor_expanded_dirs.clear()
             s.editor_search_hits.clear()
-            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 15)
+            s.commits = if s.eng.workspace_root.trim().is_empty() { [] } else { s.eng.git.recent_commits(s.eng.workspace_root, 15) }
+            s.show_workspace_picker = false
+        }
+        .NewTaskInProject { name, dir } => {
+            let target = if name == "General" { "" } else { dir.clone() }
+            if target != s.eng.workspace_root {
+                s.eng.switch_workspace(target.clone())
+            }
+            let ns = s.eng.rakit.agents.create_session("orchestrator", target, "")
+            s.active_session_id = ns.id.clone()
+            s.eng.remember_open_tab(ns.id)
+            s.mode = .Agent
+            s.agent_pane = .Chat
+            s.prompt_draft = ""
+            s.status_banner = "New task in ${if name.is_empty() { workspace_leaf(target) } else { name.clone() }}"
+        }
+        .OpenRailProject { name, dir } => {
+            let target = if name == "General" { "" } else { dir.clone() }
+            if target != s.eng.workspace_root {
+                s.eng.switch_workspace(target.clone())
+            }
+            s.mode = .Agent
+            s.agent_pane = .Chat
+            if s.eng.latest_session_for_project(name) is .Some(ds) {
+                s.pending = .OpenDiskSession {
+                    session_id: ds.id.clone(),
+                    title: ds.title.clone(),
+                    workspace_path: ds.workspace_path.clone(),
+                    agent_id: ds.agent_id.clone(),
+                }
+            } else {
+                let ns = s.eng.rakit.agents.create_session("orchestrator", target, "")
+                s.active_session_id = ns.id.clone()
+                s.eng.remember_open_tab(ns.id)
+                s.prompt_draft = ""
+            }
         }
         .OpenFile { rel_path } => {
             let content = s.eng.workspace.read_file(rel_path) catch {
@@ -1298,12 +1394,16 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
             }
         }
         .OpenDiskSession { session_id, title, workspace_path, agent_id } => {
-            let bot_id = forge_ade_blood.core.session_loader.load_session_bot_id(s.eng.data_dir, workspace_path, session_id)
+            let bot_id = disk_session_bot_id(s, session_id)
             if route_bot_session(mut s, session_id, bot_id) {
                 s.status_banner = "Bot session stays in Bots"
                 return true
             }
-            // Deduplicate: focus existing tab if already open
+            let target_ws = workspace_path.clone()
+            if target_ws != s.eng.workspace_root {
+                s.eng.switch_workspace(target_ws)
+            }
+            // Already hydrated sessions switch immediately. Disk reload only happens once.
             if s.eng.rakit.agents.get_session_index(session_id) is .Some(_) {
                 let _ = s.eng.refresh_session_from_disk(session_id)
                 s.active_session_id = session_id.clone()
@@ -1320,9 +1420,9 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                 s.eng.data_dir,
                 workspace_path,
                 session_id,
-                60,
+                48,
             )
-            let ws = if !workspace_path.is_empty() { workspace_path.clone() } else { s.eng.workspace_root.clone() }
+            let ws = workspace_path.clone()
             let ns = s.eng.rakit.agents.create_session("orchestrator", ws, title.clone())
             if s.eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
                 s.eng.rakit.agents.sessions[idx].id = session_id.clone()
@@ -1668,6 +1768,21 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                 draw_header_menu(s, mut v, pal)
             }
         }
+        if !s.context_menu_kind.is_empty() {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.08)) })
+            let pad_left = if s.context_menu_kind == "rail" { 62.0 } else { 72.0 }
+            v.col("ov-ctx-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: pad_left, top: 120.0, right: 16.0, bottom: 20.0, specified: true }, style: st_ov }) { mut v =>
+                v.on_click(Msg.CloseOverlays)
+                draw_project_context_menu(s, mut v, pal)
+            }
+        }
+        if s.show_workspace_picker {
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.12)) })
+            v.col("ov-ws-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: st_ov }) { mut v =>
+                v.on_click(Msg.CloseOverlays)
+                draw_workspace_picker(s, mut v, pal)
+            }
+        }
         if s.show_model_picker {
             let st_ov = v.style(ui.Style {
                 bg: .Some(ui.Color.from_rgb(0x000000, 0.24)),
@@ -1730,9 +1845,10 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         } else if vname == "git" {
             app_state.mode = .Agent
             app_state.agent_pane = .Git
-        } else if vname == "agent-chat" || vname == "agent" || vname == "history" {
+        } else if vname == "agent-chat" || vname == "agent" || vname == "history" || vname == "agent-new" || vname == "general" {
             app_state.mode = .Agent
             app_state.agent_pane = .Chat
+            app_state.show_sidebar = true
             if vname == "history" {
                 app_state.show_history_flyout = true
             }
@@ -1751,6 +1867,20 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     }
     if app_state.mode == .Agent {
         ensure_agent_active_session(mut app_state)
+    }
+    if std.sys.Env.var("FORGE_BLOOD_VIEW") is .Some(view) {
+        let vname = view.trim()
+        if vname == "agent-new" {
+            let ns = app_state.eng.rakit.agents.create_session("orchestrator", app_state.eng.workspace_root, "")
+            app_state.active_session_id = ns.id.clone()
+            app_state.prompt_draft = ""
+            app_state.show_sidebar = false
+        } else if vname == "general" {
+            app_state.eng.switch_workspace("")
+            let ns = app_state.eng.rakit.agents.create_session("orchestrator", "", "")
+            app_state.active_session_id = ns.id.clone()
+            app_state.show_sidebar = true
+        }
     }
     if app_state.eng.rakit.agents.get_session(app_state.active_session_id) is .Some(active) {
         if !active.agent_id.is_empty() {
@@ -1780,6 +1910,9 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     let geist = resolve_asset_path(app_state.eng.workspace_root, "assets/fonts/Geist-Variable.ttf")
     let geist_mono = resolve_asset_path(app_state.eng.workspace_root, "assets/fonts/GeistMono-Variable.ttf")
     r.font(forge_ade_blood.core.theme.FACE_GEIST, geist, 0u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, geist, 1u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, geist, 2u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD, geist, 3u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO, geist_mono, 0u8)
     while r.next(mut app_state, shell_decl, draw_app, update_state) {
         if !app_state.bot_avatars_ready && r.window_handle(ui.app.MAIN) != 0 {
@@ -1795,6 +1928,38 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 }
             }
             app_state.bot_avatars_ready = true
+            r.invalidate_all()
+        }
+        if !app_state.ui_icons_ready && r.window_handle(ui.app.MAIN) != 0 {
+            let host = r.window_handle(ui.app.MAIN)
+            let keys = ["forgeade", "antigravity", "gemini", "claude", "openai", "opencode", "cursor", "deepseek", "spark"]
+            for key in keys {
+                let markup = forge_ade_blood.ui.provider.svg_for(key).replace("currentColor", "#E8E4F2")
+                if (try svg.render(std.bytes.of_str(markup), 32, 32)) is .Ok(surf) {
+                    let raw = ui.WindowHost.image(host, 0u64, surf.pixels.view_of(), surf.width, surf.height)
+                    app_state.icon_keys.push("agent-${key}")
+                    app_state.icon_imgs.push(ui.ImageId { raw: raw.to_u32() })
+                }
+            }
+            let starters = ["Compass", "Bug", "Flask", "GitPullRequest"]
+            let starter_keys = ["starter-compass", "starter-bug", "starter-flask", "starter-git"]
+            for si in 0..starters.len() {
+                let markup = forge_ade_blood.ui.tabler.svg_for(starters[si]).replace("currentColor", "#C4B5FD")
+                if (try svg.render(std.bytes.of_str(markup), 32, 32)) is .Ok(surf) {
+                    let raw = ui.WindowHost.image(host, 0u64, surf.pixels.view_of(), surf.width, surf.height)
+                    app_state.icon_keys.push(starter_keys[si].clone())
+                    app_state.icon_imgs.push(ui.ImageId { raw: raw.to_u32() })
+                }
+            }
+            for i in 0..app_state.eng.project_icon_names.len() {
+                let path = app_state.eng.project_icon_paths[i].clone()
+                if forge_ade_blood.core.studio.decode_image_preview(path, 40) is .Some(img) {
+                    let raw = ui.WindowHost.image(host, 0u64, img.rgba.view_of(), img.w, img.h)
+                    app_state.icon_keys.push("proj-${app_state.eng.project_icon_names[i]}")
+                    app_state.icon_imgs.push(ui.ImageId { raw: raw.to_u32() })
+                }
+            }
+            app_state.ui_icons_ready = true
             r.invalidate_all()
         }
         if process_pending(mut app_state) {

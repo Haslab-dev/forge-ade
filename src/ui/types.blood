@@ -138,6 +138,8 @@ pub enum PendingAction {
     LoadBotHistory { bot_id: str }
     OpenDiskSession { session_id: str, title: str, workspace_path: str, agent_id: str }
     NewSession { persona_id: str }
+    NewTaskInProject { name: str, dir: str }
+    OpenRailProject { name: str, dir: str }
     StartBotChat { bot_id: str }
     StartBoardTask { task_id: str }
     SwitchWorkspace { dir: str }
@@ -223,6 +225,11 @@ pub enum Msg {
     ToggleHistoryFlyout
     SetHistoryFlyoutQuery { value: str }
     ToggleRailProjectPopover { dir: str }
+    OpenRailShortcutMenu { name: str, dir: str }
+    OpenSidebarProjectMenu { name: str, dir: str }
+    AddRailShortcut { name: str }
+    RemoveRailShortcut { name: str }
+    ToggleWorkspacePicker
     ToggleQuotaPopover
     ToggleHeaderMenu
     CloseOverlays
@@ -240,6 +247,7 @@ pub enum Msg {
     SetRulesDraft { value: str }
     SaveRulesFile
     ToggleSidebarMore
+    ToggleProject { name: str }
     ToggleTheme
     ToggleAutoSave
     ToggleSnapshots
@@ -256,6 +264,8 @@ pub enum Msg {
     SetPromptDraft { value: str }
     SendPrompt
     NewSession { persona_id: str }
+    NewTaskInProject { name: str, dir: str }
+    OpenRailProject { name: str, dir: str }
     SelectSession { session_id: str }
     CloseSession { session_id: str }
     CyclePersona
@@ -385,12 +395,16 @@ pub struct AppState {
     show_history_flyout: bool = false
     history_flyout_query: str = ""
     rail_project_popover_dir: str = ""
+    context_menu_kind: str = ""
+    context_menu_name: str = ""
+    context_menu_dir: str = ""
+    show_workspace_picker: bool = false
     show_right_drawer: bool = false
     right_drawer_tab: RightDrawerTab = .Changes
     drawer_file_filter: str = ""
     drawer_preview_path: str = ""
     drawer_preview_text: str = ""
-    show_thread_find: bool = true
+    show_thread_find: bool = false
     thread_find_query: str = ""
     git_tab: GitTab = .Changes
     show_inline_ai: bool = false
@@ -413,6 +427,10 @@ pub struct AppState {
     bot_avatar_ids: Vec<str> = []
     bot_avatar_imgs: Vec<ui.ImageId> = []
     bot_avatars_ready: bool = false
+    ui_icons_ready: bool = false
+    icon_keys: Vec<str> = []
+    icon_imgs: Vec<ui.ImageId> = []
+    expanded_projects: Vec<str> = []
     bot_name_draft: str = ""
     bot_role_draft: str = ""
     bot_prompt_draft: str = ""

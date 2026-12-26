@@ -18,14 +18,14 @@ pub fn draw_bots_surface(
     let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
     let c_accent_fg = forge_ade_blood.core.theme.rgb(pal.accent_fg)
-    let c_bubble = forge_ade_blood.core.theme.rgb(if s.eng.theme.dark { pal.user_bubble } else { 0xEAEAF8 })
+    let c_bubble = forge_ade_blood.core.theme.rgb(pal.user_bubble)
 
-    let st_sb = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.all(10.0) })
+    let st_sb = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.xy(8.0, 8.0) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border) })
-    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.2, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST_MEDIUM) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
     let st_user_bub = v.style(ui.Style { bg: .Some(c_bubble), radius: 12.0, pad: ui.Insets.xy(14.0, 9.0) })
     let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
@@ -54,7 +54,10 @@ pub fn draw_bots_surface(
 
     v.row("bots-root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // Left Bots Sidebar
-        v.col("bots-sb", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BOTS_NAV_V2 }, h: .Fill, gap: 6.0, style: st_sb }) { mut v =>
+        v.col("bots-sb", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BOTS_NAV_V2 }, h: .Fill, gap: 4.0, style: st_sb }) { mut v =>
+            v.row("bots-title", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets { left: 28.0, top: 0.0, right: 8.0, bottom: 0.0, specified: true } }) { mut v =>
+                v.text("bots-title-t", "Bots", st_hdr)
+            }
             let t_act = s.bots_nav_tab == .Today
             let s_act = s.bots_nav_tab == .Schedule
             let a_act = s.bots_nav_tab == .Activity

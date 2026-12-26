@@ -50,6 +50,10 @@ pub const DRAWER_TOP_V2: f32 = 44.0
 pub const DEFAULT_FONT_SIZE: f32 = 14.0
 pub const FACE_GEIST: u8 = 16
 pub const FACE_GEIST_MONO: u8 = 17
+pub const FACE_GEIST_MEDIUM: u8 = 18
+pub const FACE_GEIST_SEMIBOLD: u8 = 19
+pub const FACE_GEIST_BOLD: u8 = 20
+pub const CHAT_FONT_SIZE: f32 = 15.0
 
 /// Workspace surface mode (ForgeADE Dual-Surface architecture + all modes).
 @derive(Copy, Eq, Hash, Show)
@@ -234,49 +238,76 @@ pub fn obsidian_light() -> ColorPalette {
     }
 }
 
-/// Iris Light palette (subtle cool violet-indigo accent matching user's `ui-prefs.json`).
+priv fn palette_from(
+    canvas: u32, chrome: u32, sidebar: u32, toolbar: u32, elevated: u32, hover: u32,
+    border: u32, text: u32, muted: u32, placeholder: u32, accent: u32, accent_fg: u32,
+    bubble: u32, dark: bool,
+) -> ColorPalette {
+    ColorPalette {
+        canvas,
+        chrome,
+        rail: chrome,
+        sidebar,
+        toolbar,
+        pane: canvas,
+        pane_subtle: elevated,
+        elevated,
+        hover,
+        active: hover,
+        border,
+        border_subtle: border,
+        border_strong: border,
+        text,
+        text_muted: muted,
+        placeholder,
+        accent,
+        accent_bg: hover,
+        accent_fg,
+        running: accent,
+        ok: if dark { 0x34D399 } else { 0x059669 },
+        warn: if dark { 0xFBBF24 } else { 0xD97706 },
+        danger: if dark { 0xFB7185 } else { 0xE11D48 },
+        danger_bg: if dark { 0x3A1C28 } else { 0xFFF1F2 },
+        diff_add: if dark { 0x4ADE80 } else { 0x15803D },
+        diff_del: if dark { 0xFB7185 } else { 0xBE123C },
+        user_bubble: bubble,
+    }
+}
+
+/// Iris palettes converted from native `tokens.go` OKLCH roles.
 pub fn iris_light() -> ColorPalette {
-    let base = obsidian_light()
-    ColorPalette {
-        accent: 0x4F46E5,
-        accent_bg: 0xEEF2FF,
-        running: 0x4F46E5,
-        ..base
-    }
+    palette_from(0xF8F7F9, 0xF8F7F9, 0xEDEAF4, 0xF8F7F9, 0xF0EFF2, 0xDED8ED, 0xD5D0DB, 0x241523, 0x766C76, 0x736973, 0x7253B9, 0xFFFAFF, 0xE0D9EE, false)
 }
-
-/// Iris Dark palette.
 pub fn iris_dark() -> ColorPalette {
-    let base = obsidian_dark()
-    ColorPalette {
-        accent: 0x818CF8,
-        accent_bg: 0x1E1F3B,
-        running: 0x818CF8,
-        ..base
-    }
+    palette_from(0x1D1929, 0x1D1929, 0x272139, 0x1D1929, 0x383443, 0x352C4F, 0x4D4366, 0xFFFAFF, 0x8E8A95, 0xA29EA8, 0x9D7DF2, 0x241523, 0x4B3D72, true)
+}
+pub fn ocean_light() -> ColorPalette {
+    palette_from(0xF5F7F8, 0xF5F7F8, 0xE4ECF2, 0xF5F7F8, 0xEDEFF1, 0xCDDDEA, 0xCDD2D9, 0x241523, 0x746C75, 0x716972, 0x2672AF, 0xFFFAFF, 0xD0DFEB, false)
+}
+pub fn ocean_dark() -> ColorPalette {
+    palette_from(0x17212B, 0x17212B, 0x1E2D3B, 0x17212B, 0x333B45, 0x283E50, 0x3A4654, 0xFFFAFF, 0x8D8F97, 0xA4A4AC, 0x70B9EE, 0x241523, 0x375871, true)
+}
+pub fn grove_light() -> ColorPalette {
+    palette_from(0xF3F7F4, 0xF3F7F4, 0xE2EDE7, 0xF3F7F4, 0xECEFED, 0xCAE0D5, 0xCBD3D0, 0x241523, 0x746C73, 0x716971, 0x1B7D50, 0xFFFAFF, 0xCCE1D7, false)
+}
+pub fn grove_dark() -> ColorPalette {
+    palette_from(0x1B2821, 0x1B2821, 0x21362B, 0x1B2821, 0x36413C, 0x2A4938, 0x3A4A42, 0xFFFAFF, 0x919595, 0xA9ABAB, 0x69D69A, 0x241523, 0x37664D, true)
+}
+pub fn ember_light() -> ColorPalette {
+    palette_from(0xF9F7F5, 0xF9F7F5, 0xF3EAE5, 0xF9F7F5, 0xF1EFEE, 0xEAD8CF, 0xDAD0CE, 0x241523, 0x766C74, 0x736971, 0xAE552A, 0xFFFAFF, 0xEBDAD1, false)
+}
+pub fn ember_dark() -> ColorPalette {
+    palette_from(0x291E1A, 0x291E1A, 0x39281F, 0x291E1A, 0x433835, 0x4F3528, 0x4A3C38, 0xFFFAFF, 0x968E8F, 0xABA3A5, 0xF09A64, 0x241523, 0x704B34, true)
+}
+pub fn blossom_light() -> ColorPalette {
+    palette_from(0xFDF7FD, 0xFDF7FD, 0xF2E1F4, 0xFDF7FD, 0xFDFAFD, 0xF8E8F4, 0xE4D5E6, 0x501854, 0x8B5F90, 0x8B5F90, 0xDB2777, 0xFFFFFF, 0xF7DEF2, false)
+}
+pub fn blossom_dark() -> ColorPalette {
+    palette_from(0x0E080B, 0x120B0F, 0x110A0E, 0x120B0F, 0x21171C, 0x1F151A, 0x2A1D24, 0xF8F3F6, 0xA4929C, 0x6C5F66, 0xF63D6B, 0xFCFCFC, 0x170F13, true)
 }
 
-priv fn tint_light(accent: u32, accent_bg: u32) -> ColorPalette {
-    let base = obsidian_light()
-    ColorPalette { accent, accent_bg, running: accent, ..base }
-}
-
-priv fn tint_dark(accent: u32, accent_bg: u32) -> ColorPalette {
-    let base = obsidian_dark()
-    ColorPalette { accent, accent_bg, running: accent, ..base }
-}
-
-pub fn ocean_light() -> ColorPalette { tint_light(0x0284C7, 0xE0F2FE) }
-pub fn ocean_dark() -> ColorPalette { tint_dark(0x38BDF8, 0x0C2A3A) }
-pub fn grove_light() -> ColorPalette { tint_light(0x059669, 0xECFDF5) }
-pub fn grove_dark() -> ColorPalette { tint_dark(0x34D399, 0x0C2A22) }
-pub fn ember_light() -> ColorPalette { tint_light(0xEA580C, 0xFFF7ED) }
-pub fn ember_dark() -> ColorPalette { tint_dark(0xFB923C, 0x2A1A10) }
-pub fn blossom_light() -> ColorPalette { tint_light(0xE11D48, 0xFFF1F2) }
-pub fn blossom_dark() -> ColorPalette { tint_dark(0xFB7185, 0x2A1218) }
-
-pub fn forge_default_light() -> ColorPalette { tint_light(0x2563EB, 0xE4EEFC) }
-pub fn forge_default_dark() -> ColorPalette { tint_dark(0x60A5FA, 0x132033) }
+pub fn forge_default_light() -> ColorPalette { obsidian_light() }
+pub fn forge_default_dark() -> ColorPalette { obsidian_dark() }
 
 pub fn glass_light() -> ColorPalette {
     let base = obsidian_light()

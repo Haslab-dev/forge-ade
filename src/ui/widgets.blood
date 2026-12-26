@@ -3,7 +3,7 @@ namespace forge_ade_blood.ui
 pub fn workspace_leaf(path: str) -> str {
     let clean = path.trim()
     if clean.is_empty() {
-        return "workspace"
+        return "General"
     }
     let parts = clean.split("/")
     if parts.is_empty() {
@@ -13,7 +13,7 @@ pub fn workspace_leaf(path: str) -> str {
     if last.is_empty() && parts.len() >= 2 {
         parts[parts.len() - 2].clone()
     } else if last.is_empty() {
-        "workspace"
+        "General"
     } else {
         last
     }
@@ -374,6 +374,16 @@ pub fn progress_bar(
     }
 }
 
+pub fn draw_cached_icon(s: AppState, mut v: ui.View<Msg>, key: str, icon: str, size: f32) -> bool {
+    for i in 0..s.icon_keys.len() {
+        if s.icon_keys[i] == icon && i < s.icon_imgs.len() {
+            v.image(key, ui.Size { w: size, h: size }, s.icon_imgs[i])
+            return true
+        }
+    }
+    false
+}
+
 /// Circular monogram avatar used in Bots & headers.
 /// Soft pastel rounded-square project badge (2-letter monogram, matches Go ForgeADE sidebar).
 pub fn avatar_squircle(
@@ -466,13 +476,13 @@ pub fn draw_markdown_message(
     let c_border = forge_ade_blood.core.theme.rgb(pal.border)
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
 
-    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, forge_ade_blood.core.theme.FACE_GEIST), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } })
-    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(16.0, forge_ade_blood.core.theme.FACE_GEIST), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 2.0, specified: true } })
-    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.5, forge_ade_blood.core.theme.FACE_GEIST), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 1.0, specified: true } })
-    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(26.0, forge_ade_blood.core.theme.FACE_GEIST_BOLD), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(22.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(17.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 1.0, specified: true } })
+    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_num = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_lang = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_lang = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_code_card = v.style(ui.Style {
         bg: .Some(c_toolbar),
         border: .Some(c_border),

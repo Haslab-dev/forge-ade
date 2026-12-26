@@ -31,6 +31,12 @@ pub struct ForgeEngine {
     worktrees: Vec<forge_ade_blood.core.session_loader.WorktreeEntry> = []
     show_left_sidebar: bool = true
     agent_open_tabs: Vec<str> = []
+    project_order: Vec<str> = []
+    project_icon_names: Vec<str> = []
+    project_icon_paths: Vec<str> = []
+    rail_pinned_projects: Vec<str> = []
+    rail_hidden_projects: Vec<str> = []
+    sidebar_width: f32 = 248.0
     active_session_pref: str = ""
     active_agent_pref: str = ""
     today_stamp: str = ""
@@ -139,8 +145,40 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
     if !pal.is_empty() {
         eng.theme.palette = forge_ade_blood.core.theme.PaletteId.from_str(pal)
     }
+    let chat_w = cur.str_or("chat_width", "") catch { _ => "" }
+    if !chat_w.is_empty() {
+        eng.theme.chat_width = chat_w
+    }
     let show_sb = cur.bool_or("show_left_sidebar", true) catch { _ => true }
     eng.show_left_sidebar = show_sb
+    let sb_w = cur.f64_or("left_sidebar_width", 248.0) catch { _ => 248.0 }
+    if sb_w >= 220.0 && sb_w <= 420.0 {
+        eng.sidebar_width = sb_w.to_f32()
+    }
+    eng.project_order = []
+    if (cur.opt_field("project_order") catch { _ => .None }) is .Some(order) {
+        loop (i: u64 = 0) {
+            let it = order.index(i) catch { _ => break }
+            let name = it.as_str() catch { _ => "" }
+            if !name.trim().is_empty() { eng.project_order.push(name.trim()) }
+            continue(i + 1)
+        }
+    }
+    eng.project_icon_names = []
+    eng.project_icon_paths = []
+    if (cur.opt_field("project_icons") catch { _ => .None }) is .Some(icons) {
+        for name in eng.project_order {
+            if (icons.opt_field(name) catch { _ => .None }) is .Some(cfg) {
+                let path = cfg.str_or("image_path", "") catch { _ => "" }
+                if !path.is_empty() {
+                    eng.project_icon_names.push(name.clone())
+                    eng.project_icon_paths.push(path)
+                }
+            }
+        }
+    }
+    eng.rail_pinned_projects = load_str_array(cur, "rail_pinned_projects")
+    eng.rail_hidden_projects = load_str_array(cur, "rail_hidden_projects")
     eng.active_session_pref = cur.str_or("active_session_id", "") catch { _ => "" }
     eng.active_agent_pref = cur.str_or("active_agent_id", "") catch { _ => "" }
     eng.agent_open_tabs = []
@@ -154,6 +192,19 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
             continue(i + 1)
         }
     }
+}
+
+priv fn load_str_array(cur: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if (cur.opt_field(key) catch { _ => .None }) is .Some(arr) {
+        loop (i: u64 = 0) {
+            let it = arr.index(i) catch { _ => break }
+            let name = it.as_str() catch { _ => "" }
+            if !name.trim().is_empty() { out.push(name.trim()) }
+            continue(i + 1)
+        }
+    }
+    out
 }
 
 priv fn replace_json_string_field(raw: str, key: str, value: str) -> str {
@@ -181,6 +232,18 @@ priv fn replace_json_bool_field(raw: str, key: str, value: bool) -> str {
     let head = raw[0..lit_at].clone()
     let tail = raw[lit_at + skip..raw.len()].clone()
     "${head}${lit}${tail}"
+}
+
+priv fn replace_json_array_field(raw: str, key: str, array_json: str) -> str {
+    let needle = "\"${key}\""
+    let at = raw.find(needle) catch { _ => return raw.clone() }
+    let after = at + needle.len()
+    let colon = raw.find_from(":", after) catch { _ => return raw.clone() }
+    let lb = raw.find_from("[", colon) catch { _ => return raw.clone() }
+    let rb = raw.find_from("]", lb) catch { _ => return raw.clone() }
+    let head = raw[0..lb].clone()
+    let tail = raw[rb + 1..raw.len()].clone()
+    "${head}${array_json}${tail}"
 }
 
 priv fn insert_json_field(raw: str, field: str) -> str {
@@ -221,15 +284,29 @@ pub fn ForgeEngine.save_ui_prefs(eng: ForgeEngine) needs { std.sys.Fs } {
         } else {
             insert_json_field(with_app, "\"palette_id\": \"${pal}\"")
         }
-        if with_pal.contains("\"show_left_sidebar\"") {
+        let with_sb = if with_pal.contains("\"show_left_sidebar\"") {
             replace_json_bool_field(with_pal, "show_left_sidebar", eng.show_left_sidebar)
         } else {
             let lit = if eng.show_left_sidebar { "true" } else { "false" }
             insert_json_field(with_pal, "\"show_left_sidebar\": ${lit}")
         }
+        let pinned_json = std.json.encode<Vec<str>>(eng.rail_pinned_projects)
+        let hidden_json = std.json.encode<Vec<str>>(eng.rail_hidden_projects)
+        let with_pin = if with_sb.contains("\"rail_pinned_projects\"") {
+            replace_json_array_field(with_sb, "rail_pinned_projects", pinned_json)
+        } else {
+            insert_json_field(with_sb, "\"rail_pinned_projects\": ${pinned_json}")
+        }
+        if with_pin.contains("\"rail_hidden_projects\"") {
+            replace_json_array_field(with_pin, "rail_hidden_projects", hidden_json)
+        } else {
+            insert_json_field(with_pin, "\"rail_hidden_projects\": ${hidden_json}")
+        }
     } else {
         let sb = if eng.show_left_sidebar { "true" } else { "false" }
-        "{\n  \"appearance\": \"${app}\",\n  \"palette_id\": \"${pal}\",\n  \"show_left_sidebar\": ${sb}\n}\n"
+        let pinned_json = std.json.encode<Vec<str>>(eng.rail_pinned_projects)
+        let hidden_json = std.json.encode<Vec<str>>(eng.rail_hidden_projects)
+        "{\n  \"appearance\": \"${app}\",\n  \"palette_id\": \"${pal}\",\n  \"show_left_sidebar\": ${sb},\n  \"rail_pinned_projects\": ${pinned_json},\n  \"rail_hidden_projects\": ${hidden_json}\n}\n"
     }
     std.sys.write_text(path, json) catch { _ => {} }
 }
@@ -254,22 +331,36 @@ pub fn ForgeEngine.record_recent_workspace(mut eng: ForgeEngine, dir: str) needs
 }
 
 /// Switch active workspace live and refresh file index + git status.
+/// Empty `dir` is the General project: no git repo and no file index.
 pub fn ForgeEngine.switch_workspace(mut eng: ForgeEngine, dir: str) needs { std.sys.Fs, std.sys.Process } {
-    eng.workspace_root = dir.clone()
-    eng.record_recent_workspace(dir)
-    eng.board.bind_workspace(dir, eng.data_dir)
+    let clean = dir.trim()
+    eng.workspace_root = clean.clone()
+    if !clean.is_empty() {
+        eng.record_recent_workspace(clean)
+    }
+    eng.board.bind_workspace(clean, eng.data_dir)
     eng.board.load()
-    eng.workspace = forge_ade_blood.core.workspace.WorkspaceState.new(dir)
-    eng.workspace.refresh()
-    eng.rakit.workspace = dir.clone()
-    eng.rakit.skills.workspace_dir = dir.clone()
-    eng.rakit.memory.workspace_dir = dir.clone()
+    eng.workspace = forge_ade_blood.core.workspace.WorkspaceState.new(clean)
+    if !clean.is_empty() {
+        eng.workspace.refresh()
+    }
+    eng.rakit.workspace = clean.clone()
+    eng.rakit.skills.workspace_dir = clean.clone()
+    eng.rakit.memory.workspace_dir = clean.clone()
+    eng.rakit.agents.default_folder = clean.clone()
     eng.project_sessions = forge_ade_blood.core.session_loader.agent_disk_sessions(
-        forge_ade_blood.core.session_loader.list_project_sessions(eng.data_dir, dir, 40),
+        forge_ade_blood.core.session_loader.list_project_sessions(eng.data_dir, clean, 40),
         eng.bots.clone(),
     )
-    eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(dir)
-    eng.refresh_git()
+    if clean.is_empty() {
+        eng.worktrees = []
+        eng.git_status = forge_ade_blood.core.git.GitStatus {}
+        eng.workspace.git_branch = ""
+        eng.workspace.git_dirty = false
+    } else {
+        eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(clean)
+        eng.refresh_git()
+    }
 }
 
 /// Load persisted state, refresh workspace files, and snapshot git status.
@@ -338,14 +429,20 @@ priv fn messages_have_tools(msgs: [forge_ade_blood.rakit.agent.AgentMessage]) ->
 /// Reload a native on-disk transcript into an in-memory session.
 /// Blood's `agent_sessions.json` cache often keeps only answer text, which hides worked groups.
 pub fn ForgeEngine.refresh_session_from_disk(mut eng: ForgeEngine, session_id: str) -> bool needs { std.sys.Fs } {
+    if eng.rakit.agents.get_session_index(session_id) is .Some(ready) {
+        if !eng.rakit.agents.sessions[ready].messages.is_empty() && messages_have_tools(eng.rakit.agents.sessions[ready].messages) {
+            return true
+        }
+    }
     let .Some(ds) = forge_ade_blood.core.session_loader.load_session_summary(eng.data_dir, eng.workspace_root, session_id) else {
         return false
     }
     if eng.bots.owns_session(ds.id, ds.bot_id) { return false }
-    let msgs = forge_ade_blood.core.session_loader.load_session_messages(eng.data_dir, ds.workspace_path, ds.id, 80)
+    let msgs = forge_ade_blood.core.session_loader.load_session_messages(eng.data_dir, ds.workspace_path, ds.id, 48)
     if msgs.is_empty() { return false }
     if eng.rakit.agents.get_session_index(session_id) is .Some(idx) {
-        let keep_live = eng.rakit.agents.sessions[idx].state == .Running && eng.rakit.agents.sessions[idx].messages.len() > msgs.len()
+        let already = !eng.rakit.agents.sessions[idx].messages.is_empty()
+        let keep_live = already && (eng.rakit.agents.sessions[idx].state == .Running || messages_have_tools(eng.rakit.agents.sessions[idx].messages))
         if !keep_live {
             eng.rakit.agents.sessions[idx].messages = msgs
         }
@@ -425,10 +522,193 @@ pub fn ForgeEngine.drop_bot_sessions_from_agent(mut eng: ForgeEngine) {
 }
 
 pub fn ForgeEngine.refresh_git(mut eng: ForgeEngine) needs { std.sys.Process } {
+    if eng.workspace_root.trim().is_empty() {
+        eng.git_status = forge_ade_blood.core.git.GitStatus {}
+        eng.workspace.git_branch = ""
+        eng.workspace.git_dirty = false
+        return
+    }
     let st = eng.git.status(eng.workspace_root)
     eng.workspace.git_branch = st.branch.clone()
     eng.workspace.git_dirty = st.dirty
     eng.git_status = st
+}
+
+pub fn project_name_for_path(path: str) -> str {
+    let clean = path.trim()
+    if clean.is_empty() || clean == "General" {
+        return "General"
+    }
+    let parts = clean.split("/")
+    if parts.is_empty() { return clean.clone() }
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() && parts.len() >= 2 {
+        parts[parts.len() - 2].clone()
+    } else if last.is_empty() {
+        "General"
+    } else {
+        last
+    }
+}
+
+pub fn names_equal_fold(a: str, b: str) -> bool {
+    forge_ade_blood.rakit.permission.to_lower_ascii(a.trim()) == forge_ade_blood.rakit.permission.to_lower_ascii(b.trim())
+}
+
+pub fn name_in_list(list: Vec<str>, target: str) -> bool {
+    for s in list {
+        if names_equal_fold(s, target) { return true }
+    }
+    false
+}
+
+pub fn remove_name_fold(list: Vec<str>, target: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in list {
+        if !names_equal_fold(s, target) { out.push(s.clone()) }
+    }
+    out
+}
+
+/// Native rail contract: General is visible unless listed in `rail_hidden_projects`.
+pub fn ForgeEngine.is_project_in_rail_shortcuts(eng: ForgeEngine, project_name: str) -> bool {
+    if project_name.trim().is_empty() { return false }
+    !name_in_list(eng.rail_hidden_projects, project_name)
+}
+
+pub fn ForgeEngine.add_project_to_rail_shortcut(mut eng: ForgeEngine, project_name: str) {
+    let name = project_name.trim()
+    if name.is_empty() { return }
+    eng.rail_hidden_projects = remove_name_fold(eng.rail_hidden_projects, name)
+    if !name_in_list(eng.rail_pinned_projects, name) {
+        eng.rail_pinned_projects.push(name.clone())
+    }
+}
+
+pub fn ForgeEngine.remove_project_from_rail_shortcut(mut eng: ForgeEngine, project_name: str) {
+    let name = project_name.trim()
+    if name.is_empty() { return }
+    eng.rail_pinned_projects = remove_name_fold(eng.rail_pinned_projects, name)
+    if !name_in_list(eng.rail_hidden_projects, name) {
+        eng.rail_hidden_projects.push(name.clone())
+    }
+}
+
+pub struct RailShortcut {
+    name: str
+    path: str
+}
+
+priv fn shortcut_path_for(eng: ForgeEngine, name: str) -> str {
+    if names_equal_fold(name, "General") { return "" }
+    for wp in eng.recent_workspaces {
+        if names_equal_fold(project_name_for_path(wp), name) { return wp.clone() }
+    }
+    for ds in eng.all_sessions {
+        if names_equal_fold(project_name_for_path(ds.workspace_path), name) && !ds.workspace_path.trim().is_empty() {
+            return ds.workspace_path.clone()
+        }
+    }
+    name.clone()
+}
+
+priv fn shortcut_session_count(eng: ForgeEngine, name: str) -> u64 {
+    let n: u64 = 0
+    for ds in eng.all_sessions {
+        if eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+        if names_equal_fold(project_name_for_path(ds.workspace_path), name) { n += 1 }
+    }
+    n
+}
+
+priv fn shortcut_latest(eng: ForgeEngine, name: str) -> str {
+    let latest = ""
+    for ds in eng.all_sessions {
+        if eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+        if !names_equal_fold(project_name_for_path(ds.workspace_path), name) { continue }
+        if ds.updated_at > latest { latest = ds.updated_at.clone() }
+    }
+    latest
+}
+
+priv fn push_shortcut_name(mut names: Vec<str>, name: str) {
+    if name.trim().is_empty() || names_equal_fold(name, "Studio") { return }
+    if name_in_list(names, name) { return }
+    names.push(name.trim())
+}
+
+/// Rail shortcuts: General first, then pinned, then remaining projects by session count.
+pub fn ForgeEngine.collect_rail_shortcuts(eng: ForgeEngine) -> Vec<RailShortcut> {
+    let out: Vec<RailShortcut> = []
+    let added: Vec<str> = []
+    if !name_in_list(eng.rail_hidden_projects, "General") {
+        out.push(RailShortcut { name: "General", path: "" })
+        added.push("General")
+    }
+    for pinned in eng.rail_pinned_projects {
+        if name_in_list(eng.rail_hidden_projects, pinned) || name_in_list(added, pinned) { continue }
+        out.push(RailShortcut { name: pinned.clone(), path: shortcut_path_for(eng, pinned) })
+        added.push(pinned.clone())
+    }
+    let candidates: Vec<str> = []
+    for name in eng.project_order {
+        push_shortcut_name(mut candidates, name)
+    }
+    for wp in eng.recent_workspaces {
+        push_shortcut_name(mut candidates, project_name_for_path(wp))
+    }
+    for ds in eng.all_sessions {
+        if eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+        push_shortcut_name(mut candidates, project_name_for_path(ds.workspace_path))
+    }
+    let auto_names: Vec<str> = []
+    let auto_counts: Vec<u64> = []
+    let auto_latest: Vec<str> = []
+    for name in candidates {
+        if name_in_list(added, name) || name_in_list(eng.rail_hidden_projects, name) { continue }
+        let cnt = shortcut_session_count(eng, name)
+        if cnt == 0 { continue }
+        auto_names.push(name.clone())
+        auto_counts.push(cnt)
+        auto_latest.push(shortcut_latest(eng, name))
+    }
+    let i: u64 = 1
+    while i < auto_names.len() {
+        let j = i
+        while j > 0 {
+            let better = auto_counts[j] > auto_counts[j - 1] || (auto_counts[j] == auto_counts[j - 1] && auto_latest[j] > auto_latest[j - 1])
+            if !better { break }
+            let tn = auto_names[j].clone()
+            auto_names[j] = auto_names[j - 1].clone()
+            auto_names[j - 1] = tn
+            let tc = auto_counts[j]
+            auto_counts[j] = auto_counts[j - 1]
+            auto_counts[j - 1] = tc
+            let tl = auto_latest[j].clone()
+            auto_latest[j] = auto_latest[j - 1].clone()
+            auto_latest[j - 1] = tl
+            j -= 1
+        }
+        i += 1
+    }
+    for name in auto_names {
+        out.push(RailShortcut { name: name.clone(), path: shortcut_path_for(eng, name) })
+    }
+    out
+}
+
+pub fn ForgeEngine.latest_session_for_project(eng: ForgeEngine, name: str) -> Option<forge_ade_blood.core.session_loader.DiskSessionSummary> {
+    let found: Option<forge_ade_blood.core.session_loader.DiskSessionSummary> = .None
+    for ds in eng.all_sessions {
+        if eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+        if !names_equal_fold(project_name_for_path(ds.workspace_path), name) { continue }
+        if found is .Some(prev) {
+            if ds.updated_at > prev.updated_at { found = .Some(ds.clone()) }
+        } else {
+            found = .Some(ds.clone())
+        }
+    }
+    found
 }
 
 pub fn ForgeEngine.save_all(eng: ForgeEngine) needs { std.sys.Fs } fails { std.sys.IoError } {

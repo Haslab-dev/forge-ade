@@ -39,8 +39,8 @@ pub fn find_session_file(data_dir: str, workspace_path: str, session_id: str) ->
     let sessions_root = std.path.join(data_dir, "sessions")
     let fname = "${session_id.trim()}.json"
 
-    // 1. Check workspace project slug directory first
-    let slug = leaf_slug(workspace_path)
+    // 1. Check workspace project slug directory first. Empty path is General.
+    let slug = if workspace_path.trim().is_empty() { "General" } else { leaf_slug(workspace_path) }
     if !slug.is_empty() {
         let cand = std.path.join(std.path.join(sessions_root, slug), fname)
         if std.sys.Fs.exists(cand) ?? false {
@@ -84,6 +84,10 @@ priv fn tool_args_summary(blk: std.json.Cursor) -> str {
 
 priv fn cursor_text(c: std.json.Cursor) -> str {
     c.as_str() catch { _ => "" }
+}
+
+priv fn clip_tool_output(raw: str) -> str {
+    if raw.len() > 480 { "${raw[0..479]}…" } else { raw.clone() }
 }
 
 priv fn tool_arguments(tool: std.json.Cursor) -> str {
@@ -150,7 +154,7 @@ priv fn tool_block_from_exec(tool: std.json.Cursor) -> forge_ade_blood.rakit.age
         tool_call_id: tool.str_or("id", "") catch { _ => "" },
         name: tool.str_or("toolName", tool.str_or("name", "tool") catch { _ => "tool" }) catch { _ => "tool" },
         arguments_json: tool_arguments(tool),
-        text: tool.str_or("output", "") catch { _ => "" },
+        text: clip_tool_output(tool.str_or("output", "") catch { _ => "" }),
         is_error: st == "error" || st == "failed",
     }
 }
@@ -530,7 +534,7 @@ pub fn list_project_sessions(
 ) -> Vec<DiskSessionSummary> needs { std.sys.Fs } {
     let out: Vec<DiskSessionSummary> = []
     if data_dir.is_empty() { return out }
-    let slug = leaf_slug(workspace_path)
+    let slug = if workspace_path.trim().is_empty() { "General" } else { leaf_slug(workspace_path) }
     if slug.is_empty() { return out }
     let sessions_root = std.path.join(data_dir, "sessions")
     let dir = std.path.join(sessions_root, slug)
@@ -648,7 +652,7 @@ pub fn list_all_sessions(
             if dup { continue }
             let title = cur.str_or("title", cur.str_or("name", "") catch { _ => "" }) catch { _ => "" }
             if title.trim().is_empty() { continue }
-            let ws = cur.str_or("workspacePath", cur.str_or("folder", d.name.clone()) catch { _ => d.name.clone() }) catch { _ => d.name.clone() }
+            let ws = cur.str_or("workspacePath", cur.str_or("folder", if d.name == "General" { "" } else { d.name.clone() }) catch { _ => if d.name == "General" { "" } else { d.name.clone() } }) catch { _ => if d.name == "General" { "" } else { d.name.clone() } }
             out.push(summary_from_cursor(cur, id, full, ws))
             per_proj += 1
         }

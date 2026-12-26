@@ -20,7 +20,7 @@ pub fn draw_unified_header(
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)),
         pad: ui.Insets { left: 12.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true },
     })
-    let st_brand = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_brand = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
     let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
 
     let is_seamless = s.mode == .Agent || s.mode == .Studio
