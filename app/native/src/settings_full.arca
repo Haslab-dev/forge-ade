@@ -1,0 +1,276 @@
+/// Complete 9-Section Settings Screen (App / Agents / Workspace + Live Search)
+/// Mirrors `forge-ade/app/native/internal/ui/settings_screen.go` in Pure Arca.
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_text, draw_text_wrapped
+} from "native"
+import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate, fuzzy_score } from "ui"
+import {
+    bg_rail, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active,
+    bg_modal, bg_backdrop, border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_indigo_dim, accent_cyan, accent_orange,
+    accent_green, accent_purple, accent_amber,
+    text_primary, text_secondary, text_muted, text_dim, text_white,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import { harness_count, harness_name, harness_cli_bin } from "acp"
+import { permission_label, effort_label } from "rakitkode"
+import { StringVec, Vec } from "std/collections"
+import { len as str_len, eq as str_eq } from "std/string"
+
+export fn settings_section_count() -> i64 { return 9 }
+
+export fn settings_section_name(idx: i64) -> string {
+    if idx == 0 { return "General" }
+    if idx == 1 { return "Appearance" }
+    if idx == 2 { return "Shortcuts" }
+    if idx == 3 { return "Providers & Agents" }
+    if idx == 4 { return "Accounts & Usage" }
+    if idx == 5 { return "Automations" }
+    if idx == 6 { return "Extensions" }
+    if idx == 7 { return "Tools & Context" }
+    return "Studio"
+}
+
+fn settings_group_label(idx: i64) -> string {
+    if idx == 0 { return "APP" }
+    if idx == 3 { return "AGENTS" }
+    if idx == 6 { return "WORKSPACE" }
+    return ""
+}
+
+export fn draw_settings_full(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
+    active_sec: i64, search_q: string,
+    workspace_dir: string, active_harness: i64, active_prov: i64,
+    perm_mode: i64, effort_idx: i64,
+    cli_avail: Vec,
+    pnames: StringVec, purls: StringVec, pkeys: StringVec, pmodels: StringVec,
+    ag_emails: StringVec, ag_tiers: StringVec, ag_actives: StringVec,
+    sched_prompts: StringVec, sched_intervals: StringVec,
+    mcp_names: StringVec, mcp_cmds: StringVec, mcp_enableds: StringVec,
+    skills: StringVec, plugins: StringVec, memories: StringVec,
+    proj_cnt: i64, hist_cnt: i64, bot_cnt: i64
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let mw = min_f64(880.0, win_w - 56.0)
+    let mh = min_f64(590.0, win_h - 64.0)
+    let mx0 = center_x(0.0, win_w, mw)
+    let my0 = center_y(0.0, win_h, mh)
+
+    push_quad_ex(win, mx0, my0, mw, mh, 14.0, 1.0, bg_modal(), border_strong())
+
+    // Left Settings Navigation Rail (`220px`) with Live Search
+    let nav_w: f64 = 220.0
+    push_quad(win, mx0 + 1.0, my0 + 1.0, nav_w, mh - 2.0, 13.0, bg_sidebar())
+    push_quad(win, mx0 + nav_w, my0, 1.0, mh, 0.0, border_subtle())
+    draw_text(win, "Settings", mx0 + 18.0, my0 + 16.0, 15.0, face_semibold(), text_white())
+
+    // Live Filter Box
+    push_quad_ex(win, mx0 + 12.0, my0 + 44.0, nav_w - 24.0, 28.0, 7.0, 1.0, bg_card(), if str_len(search_q) > 0 { border_focus() } else { border_card() })
+    let sd = if str_len(search_q) == 0 { "Filter settings... (/)" } else { text_truncate(`${search_q}|`, 22) }
+    draw_text(win, sd, mx0 + 20.0, my0 + 51.0, 11.0, face_regular(), if str_len(search_q) == 0 { text_dim() } else { text_primary() })
+
+    let has_q = str_len(search_q) > 0
+    let mut i: i64 = 0
+    let mut ny = my0 + 82.0
+    while i < settings_section_count() {
+        let nm = settings_section_name(i)
+        if !has_q || fuzzy_score(search_q, nm) >= 0 {
+            let grp = settings_group_label(i)
+            if !has_q && str_len(grp) > 0 {
+                if i > 0 { ny = ny + 8.0 }
+                draw_text(win, grp, mx0 + 18.0, ny, 9.5, face_semibold(), text_dim())
+                ny = ny + 18.0
+            }
+            let act = (i == active_sec)
+            let hov = hit_rect(mx, my, mx0 + 10.0, ny, nav_w - 20.0, 30.0)
+            if act { push_quad_ex(win, mx0 + 10.0, ny, nav_w - 20.0, 30.0, 7.0, 1.0, bg_active(), border_focus()) }
+            else if hov { push_quad(win, mx0 + 10.0, ny, nav_w - 20.0, 30.0, 7.0, bg_hover()) }
+            draw_text(win, nm, mx0 + 20.0, ny + 7.5, 12.0, face_medium(), if act { text_white() } else { text_secondary() })
+            ny = ny + 33.0
+        }
+        i = i + 1
+    }
+
+    // Right Content Pane
+    let rx = mx0 + nav_w + 22.0
+    let rw = mw - nav_w - 42.0
+    let close_x = mx0 + mw - 82.0
+    let close_y = my0 + 14.0
+    push_quad_ex(win, close_x, close_y, 66.0, 28.0, 7.0, 1.0, if hit_rect(mx, my, close_x, close_y, 66.0, 28.0) { bg_hover() } else { bg_pill() }, border_card())
+    draw_text(win, "Close", close_x + 16.0, close_y + 7.5, 12.0, face_medium(), text_primary())
+
+    draw_text(win, settings_section_name(active_sec), rx, my0 + 18.0, 17.0, face_semibold(), text_white())
+    push_quad(win, rx, my0 + 48.0, rw, 1.0, 0.0, border_subtle())
+
+    let cy = my0 + 60.0
+    let ch = mh - 74.0
+    push_clip(win, rx, cy, rw, ch)
+
+    if active_sec == 0 {
+        // 0. General
+        push_quad_ex(win, rx, cy, rw, 64.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Active Workspace Directory", rx + 14.0, cy + 12.0, 12.5, face_semibold(), text_primary())
+        draw_text(win, text_truncate(workspace_dir, 66), rx + 14.0, cy + 34.0, 11.5, face_mono(), accent_cyan())
+
+        push_quad_ex(win, rx, cy + 74.0, rw, 64.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Default Agent Harness", rx + 14.0, cy + 86.0, 12.5, face_semibold(), text_primary())
+        draw_text(win, `${harness_name(active_harness)}  ·  Permission: ${permission_label(perm_mode)}  ·  Effort: ${effort_label(effort_idx)}`, rx + 14.0, cy + 108.0, 11.5, face_regular(), text_secondary())
+
+        push_quad_ex(win, rx, cy + 148.0, rw, 78.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Shared ~/.forge-ade Data Store", rx + 14.0, cy + 160.0, 12.5, face_semibold(), text_primary())
+        draw_text(win, `Projects: ${proj_cnt}   ·   Recent Sessions: ${hist_cnt}   ·   Configured Bots: ${bot_cnt}`, rx + 14.0, cy + 184.0, 11.5, face_regular(), accent_green())
+        draw_text(win, "100% Pure Arca Runtime · Zero C App Logic · Reclaimable Scratch Arena", rx + 14.0, cy + 202.0, 11.0, face_regular(), text_muted())
+    } else if active_sec == 1 {
+        // 1. Appearance
+        push_quad_ex(win, rx, cy, rw, 84.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Theme Palette", rx + 14.0, cy + 12.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "ForgeADE Dark (Obsidian #171620 · Indigo #6366F1 · Cyan #38BDF8)", rx + 14.0, cy + 34.0, 11.5, face_regular(), text_muted())
+        push_quad(win, rx + 14.0, cy + 56.0, 26.0, 16.0, 4.0, accent_indigo())
+        push_quad(win, rx + 46.0, cy + 56.0, 26.0, 16.0, 4.0, accent_cyan())
+        push_quad(win, rx + 78.0, cy + 56.0, 26.0, 16.0, 4.0, accent_purple())
+        push_quad(win, rx + 110.0, cy + 56.0, 26.0, 16.0, 4.0, accent_green())
+        push_quad(win, rx + 142.0, cy + 56.0, 26.0, 16.0, 4.0, accent_orange())
+
+        push_quad_ex(win, rx, cy + 96.0, rw, 78.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Unified Metal GPU Rendering", rx + 14.0, cy + 108.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "Double-buffered CAMetalLayer · CoreText Retina 2x R8 Atlas · Tabler SVG Vector Icons", rx + 14.0, cy + 132.0, 11.5, face_regular(), text_secondary())
+        draw_text(win, "Target telemetry: < 20 MB app heap · 0.0% idle CPU", rx + 14.0, cy + 150.0, 11.0, face_mono(), accent_green())
+    } else if active_sec == 2 {
+        // 2. Shortcuts
+        let mut ki: i64 = 0
+        let mut ky = cy
+        while ki < 8 {
+            let ks = if ki == 0 { "⌘ K" } else if ki == 1 { "⌘ N" } else if ki == 2 { "⌘ E" } else if ki == 3 { "⌘ J" } else if ki == 4 { "⌘ F" } else if ki == 5 { "⌘ S" } else if ki == 6 { "⌘ Z / ⇧⌘Z" } else { "Esc" }
+            let kd = if ki == 0 { "Open Command Palette" } else if ki == 1 { "New Session Tab" } else if ki == 2 { "Search History & Sessions" } else if ki == 3 { "Toggle Integrated PTY Terminal" } else if ki == 4 { "Find in Active Editor File" } else if ki == 5 { "Save Active File" } else if ki == 6 { "Undo / Redo (Editor & Studio Paint)" } else { "Close Modals / Popovers / Search" }
+            push_quad_ex(win, rx, ky, rw, 36.0, 7.0, 1.0, bg_card(), border_subtle())
+            draw_text(win, kd, rx + 14.0, ky + 10.0, 12.0, face_medium(), text_primary())
+            push_quad_ex(win, rx + rw - 102.0, ky + 6.0, 88.0, 24.0, 5.0, 1.0, bg_pill(), border_card())
+            draw_text(win, ks, rx + rw - 90.0, ky + 11.0, 11.0, face_mono(), accent_cyan())
+            ky = ky + 42.0
+            ki = ki + 1
+        }
+    } else if active_sec == 3 {
+        // 3. Providers & Agents (5 ACP Harnesses + Internal Providers)
+        draw_text(win, "ACP HARNESS CLIS", rx, cy, 10.5, face_semibold(), text_dim())
+        let mut hi: i64 = 0
+        let mut hx = rx
+        let hw = (rw - 24.0) * 0.2
+        while hi < harness_count() {
+            let av = if hi == 0 { true } else if hi < cli_avail.len() { cli_avail.get(hi) == 1 } else { false }
+            push_quad_ex(win, hx, cy + 20.0, hw, 54.0, 8.0, 1.0, bg_card(), if hi == active_harness { border_focus() } else { border_subtle() })
+            push_quad(win, hx + 10.0, cy + 32.0, 7.0, 7.0, 3.5, if av { accent_green() } else { text_dim() })
+            draw_text(win, text_truncate(harness_name(hi), 13), hx + 22.0, cy + 29.0, 11.0, face_semibold(), text_primary())
+            let sub = if hi == 0 { "Built-in" } else if av { `${harness_cli_bin(hi)} OK` } else { "Not found" }
+            draw_text(win, sub, hx + 10.0, cy + 50.0, 10.0, face_mono(), if av { accent_cyan() } else { text_dim() })
+            hx = hx + hw + 6.0
+            hi = hi + 1
+        }
+
+        draw_text(win, "INTERNAL LLM PROVIDERS (CLICK TO ACTIVATE)", rx, cy + 90.0, 10.5, face_semibold(), text_dim())
+        let mut pi: i64 = 0
+        let mut ry = cy + 112.0
+        while pi < pmodels.len() && pi < 7 {
+            let act = (pi == active_prov && active_harness == 0)
+            let hov = hit_rect(mx, my, rx, ry, rw, 46.0)
+            push_quad_ex(win, rx, ry, rw, 46.0, 8.0, 1.0, if act { bg_active() } else if hov { bg_hover() } else { bg_card() }, if act { border_focus() } else { border_subtle() })
+            draw_text(win, `${pnames.get(pi)} · ${pmodels.get(pi)}`, rx + 14.0, ry + 7.0, 12.0, face_semibold(), if act { text_white() } else { text_primary() })
+            draw_text(win, text_truncate(purls.get(pi), 50), rx + 14.0, ry + 25.0, 10.5, face_mono(), text_muted())
+            let hk = str_len(pkeys.get(pi)) > 0
+            draw_text(win, if hk { "API Key OK" } else { "Local" }, rx + rw - 82.0, ry + 15.0, 11.0, face_semibold(), if hk { accent_green() } else { accent_cyan() })
+            ry = ry + 52.0
+            pi = pi + 1
+        }
+    } else if active_sec == 4 {
+        // 4. Accounts & Usage
+        draw_text(win, `ANTIGRAVITY ACCOUNTS (${ag_emails.len()}) · ~/.forge-ade/antigravity_accounts.json`, rx, cy, 10.5, face_semibold(), text_dim())
+        let mut ai: i64 = 0
+        let mut ry = cy + 24.0
+        while ai < ag_emails.len() && ai < 6 {
+            push_quad_ex(win, rx, ry, rw, 62.0, 9.0, 1.0, bg_card(), border_card())
+            push_quad(win, rx + 14.0, ry + 18.0, 8.0, 8.0, 4.0, accent_green())
+            draw_text(win, ag_emails.get(ai), rx + 28.0, ry + 13.0, 13.0, face_semibold(), text_primary())
+            draw_text(win, `${ag_tiers.get(ai)} · ${ag_actives.get(ai)}`, rx + 28.0, ry + 34.0, 11.0, face_regular(), accent_cyan())
+            push_quad(win, rx + rw - 130.0, ry + 26.0, 110.0, 5.0, 2.5, bg_rail())
+            push_quad(win, rx + rw - 130.0, ry + 26.0, 88.0, 5.0, 2.5, accent_green())
+            ry = ry + 70.0
+            ai = ai + 1
+        }
+    } else if active_sec == 5 {
+        // 5. Automations
+        draw_text(win, `SCHEDULED ROUTINES (${sched_prompts.len()}) · ~/.forge-ade/schedules.json`, rx, cy, 10.5, face_semibold(), text_dim())
+        let mut si: i64 = 0
+        let mut ry = cy + 24.0
+        while si < sched_prompts.len() && si < 7 {
+            push_quad_ex(win, rx, ry, rw, 52.0, 8.0, 1.0, bg_card(), border_subtle())
+            draw_text(win, text_truncate(sched_prompts.get(si), 62), rx + 14.0, ry + 9.0, 12.0, face_medium(), text_primary())
+            draw_text(win, sched_intervals.get(si), rx + 14.0, ry + 29.0, 10.5, face_mono(), accent_cyan())
+            ry = ry + 58.0
+            si = si + 1
+        }
+    } else if active_sec == 6 {
+        // 6. Extensions (MCP Servers + Skills + Plugins)
+        draw_text(win, `MCP SERVERS (${mcp_names.len()}) · ~/.forge-ade/mcp_servers.json`, rx, cy, 10.5, face_semibold(), text_dim())
+        let mut mi: i64 = 0
+        let mut ry = cy + 22.0
+        while mi < mcp_names.len() && mi < 5 {
+            let en = str_eq(mcp_enableds.get(mi), "1")
+            push_quad_ex(win, rx, ry, rw, 36.0, 7.0, 1.0, bg_card(), border_subtle())
+            push_quad(win, rx + 12.0, ry + 14.0, 7.0, 7.0, 3.5, if en { accent_green() } else { text_dim() })
+            draw_text(win, mcp_names.get(mi), rx + 26.0, ry + 10.0, 12.0, face_semibold(), text_primary())
+            draw_text(win, mcp_cmds.get(mi), rx + rw - 110.0, ry + 10.0, 11.0, face_mono(), text_muted())
+            ry = ry + 42.0
+            mi = mi + 1
+        }
+        ry = ry + 10.0
+        draw_text(win, `INSTALLED SKILLS (${skills.len()})`, rx, ry, 10.5, face_semibold(), text_dim())
+        let mut sk_line = ""
+        let mut ski: i64 = 0
+        while ski < skills.len() && ski < 12 {
+            if ski > 0 { sk_line = sk_line + " · " }
+            sk_line = sk_line + skills.get(ski)
+            ski = ski + 1
+        }
+        let _sh = draw_text_wrapped(win, if str_len(sk_line) > 0 { sk_line } else { "None" }, rx, ry + 20.0, rw, 11.5, face_mono(), 18.0, accent_purple())
+
+        draw_text(win, `INSTALLED PLUGINS (${plugins.len()})`, rx, ry + 78.0, 10.5, face_semibold(), text_dim())
+        let mut pl_line = ""
+        let mut pli: i64 = 0
+        while pli < plugins.len() && pli < 12 {
+            if pli > 0 { pl_line = pl_line + " · " }
+            pl_line = pl_line + plugins.get(pli)
+            pli = pli + 1
+        }
+        let _ph = draw_text_wrapped(win, if str_len(pl_line) > 0 { pl_line } else { "None" }, rx, ry + 98.0, rw, 11.5, face_mono(), 18.0, accent_cyan())
+    } else if active_sec == 7 {
+        // 7. Tools & Context
+        push_quad_ex(win, rx, cy, rw, 84.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Built-in Workspace Slash Tools", rx + 14.0, cy + 12.0, 12.5, face_semibold(), text_primary())
+        draw_text(win, "/git   ·   /diff   ·   /ls   ·   /read <path>", rx + 14.0, cy + 36.0, 12.0, face_mono(), accent_cyan())
+        draw_text(win, "Capability Security: Explicit arca.toml host grants verified by arca pkg audit.", rx + 14.0, cy + 58.0, 11.0, face_regular(), accent_green())
+
+        draw_text(win, `MEMORY FILES (${memories.len()}) · ~/.forge-ade/memory/`, rx, cy + 102.0, 10.5, face_semibold(), text_dim())
+        let mut mi: i64 = 0
+        let mut ry = cy + 124.0
+        while mi < memories.len() && mi < 8 {
+            push_quad_ex(win, rx, ry, rw, 32.0, 6.0, 1.0, bg_card(), border_subtle())
+            draw_text(win, memories.get(mi), rx + 12.0, ry + 8.0, 11.5, face_mono(), text_secondary())
+            ry = ry + 36.0
+            mi = mi + 1
+        }
+    } else {
+        // 8. Studio
+        push_quad_ex(win, rx, cy, rw, 88.0, 9.0, 1.0, bg_card(), border_focus())
+        draw_text(win, "Studio Canvas HTML Policy", rx + 14.0, cy + 12.0, 13.0, face_semibold(), text_white())
+        draw_text(win, "Mode: Read-Only for Users · Edited ONLY by Agents (AI Co-Creator)", rx + 14.0, cy + 36.0, 12.0, face_medium(), accent_green())
+        draw_text(win, "Embedded WKWebView auto-reloads immediately when Agent writes updated HTML to disk.", rx + 14.0, cy + 58.0, 11.0, face_regular(), text_muted())
+
+        push_quad_ex(win, rx, cy + 102.0, rw, 78.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Studio Paint Engine", rx + 14.0, cy + 114.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "4-Layer RGBA8 800×520 GPU Texture Canvas · Brush / Airbrush / Eraser / Flood Fill / Eyedropper", rx + 14.0, cy + 138.0, 11.5, face_regular(), text_secondary())
+        draw_text(win, "PNG Export Directory: <workspace>/.forge/studio/", rx + 14.0, cy + 158.0, 11.0, face_mono(), accent_cyan())
+    }
+    pop_clip(win)
+}

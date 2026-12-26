@@ -28,6 +28,20 @@ export struct PaintDoc {
     vis: StringVec
 }
 
+export fn paint_doc_empty() -> PaintDoc {
+    let z = ByteBuf.alloc_zero(0)
+    let names = StringVec.new()
+    names.push("Background"); names.push("Sketch"); names.push("Ink"); names.push("Highlight")
+    let vis = StringVec.new()
+    vis.push("1"); vis.push("1"); vis.push("1"); vis.push("1")
+    PaintDoc {
+        w: 0, h: 0, l0: z, l1: ByteBuf.alloc_zero(0), l2: ByteBuf.alloc_zero(0), l3: ByteBuf.alloc_zero(0),
+        comp: ByteBuf.alloc_zero(0), undo0: ByteBuf.alloc_zero(0), redo0: ByteBuf.alloc_zero(0),
+        has_undo: false, has_redo: false,
+        active_layer: 1, layer_count: 4, names: names, vis: vis
+    }
+}
+
 export fn paint_doc_new() -> PaintDoc {
     let w = paint_w()
     let h = paint_h()

@@ -1,0 +1,90 @@
+/// `⌘K` Fuzzy Command Palette & Floating Toast Notifications in Pure Arca.
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_text, measure_text_width
+} from "native"
+import { hit_rect, center_x, min_f64, text_truncate, fuzzy_score } from "ui"
+import {
+    bg_modal, bg_card, bg_pill, bg_hover, bg_active, bg_backdrop,
+    border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_cyan, accent_green, accent_purple,
+    text_primary, text_secondary, text_muted, text_dim, text_white,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import { len as str_len } from "std/string"
+
+export fn palette_cmd_count() -> i64 { return 12 }
+
+export fn palette_cmd_label(idx: i64) -> string {
+    if idx == 0 { return "Switch to Agent Mode" }
+    if idx == 1 { return "Switch to Bot Mode (3-Column)" }
+    if idx == 2 { return "Switch to Kanban Board" }
+    if idx == 3 { return "Switch to Code Editor" }
+    if idx == 4 { return "Switch to Studio v2 (Canvas / Paint / Vault)" }
+    if idx == 5 { return "New Session Tab" }
+    if idx == 6 { return "Toggle Integrated PTY Terminal" }
+    if idx == 7 { return "Open History & Session Search" }
+    if idx == 8 { return "Open Settings (9 Sections)" }
+    if idx == 9 { return "Toggle Sidebar Drawer" }
+    if idx == 10 { return "Switch Harness: Antigravity (AGY) ACP" }
+    return "Switch Harness: ForgeADE Internal"
+}
+
+export fn palette_cmd_hint(idx: i64) -> string {
+    if idx == 5 { return "⌘N" }
+    if idx == 6 { return "⌘J" }
+    if idx == 7 { return "⌘E" }
+    if idx == 8 { return "⚙" }
+    return "Mode"
+}
+
+export fn draw_command_palette(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
+    query: string, sel_idx: i64
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let pw = min_f64(540.0, win_w - 64.0)
+    let ph: f64 = 380.0
+    let px = center_x(0.0, win_w, pw)
+    let py: f64 = 96.0
+
+    push_quad_ex(win, px, py, pw, ph, 14.0, 1.0, bg_modal(), border_strong())
+    push_quad_ex(win, px + 14.0, py + 14.0, pw - 28.0, 36.0, 9.0, 1.0, bg_card(), border_focus())
+    let qd = if str_len(query) == 0 { "Type a command (Agent, Bot, Kanban, Terminal, Settings...)" } else { text_truncate(`${query}|`, 52) }
+    draw_text(win, qd, px + 24.0, py + 24.0, 13.0, face_regular(), if str_len(query) == 0 { text_dim() } else { text_white() })
+    push_quad(win, px + 12.0, py + 60.0, pw - 24.0, 1.0, 0.0, border_subtle())
+
+    push_clip(win, px + 8.0, py + 66.0, pw - 16.0, ph - 76.0)
+    let mut i: i64 = 0
+    let mut shown: i64 = 0
+    let mut y = py + 68.0
+    while i < palette_cmd_count() && shown < 8 {
+        let lbl = palette_cmd_label(i)
+        if str_len(query) == 0 || fuzzy_score(query, lbl) >= 0 {
+            let act = (shown == sel_idx)
+            let hov = hit_rect(mx, my, px + 12.0, y, pw - 24.0, 34.0)
+            if act { push_quad_ex(win, px + 12.0, y, pw - 24.0, 34.0, 8.0, 1.0, bg_active(), border_focus()) }
+            else if hov { push_quad(win, px + 12.0, y, pw - 24.0, 34.0, 8.0, bg_hover()) }
+            draw_text(win, lbl, px + 24.0, y + 9.0, 12.5, face_medium(), if act { text_white() } else { text_primary() })
+            let hint = palette_cmd_hint(i)
+            let hw = measure_text_width(hint, 10.5)
+            draw_text(win, hint, px + pw - hw - 26.0, y + 10.5, 10.5, face_mono(), accent_cyan())
+            y = y + 37.0
+            shown = shown + 1
+        }
+        i = i + 1
+    }
+    pop_clip(win)
+}
+
+export fn draw_toast_banner(win: i64, win_w: f64, win_h: f64, msg: string) needs { Ffi } {
+    if str_len(msg) == 0 { return }
+    let t = text_truncate(msg, 48)
+    let tw = min_f64(360.0, measure_text_width(t, 12.0) + 36.0)
+    let tx = win_w - tw - 18.0
+    let ty = win_h - 68.0
+    push_quad_ex(win, tx, ty, tw, 34.0, 9.0, 1.0, bg_modal(), border_focus())
+    push_quad(win, tx + 11.0, ty + 13.0, 8.0, 8.0, 4.0, accent_green())
+    draw_text(win, t, tx + 25.0, ty + 10.0, 12.0, face_medium(), text_white())
+}
