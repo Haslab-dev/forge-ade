@@ -27,7 +27,7 @@ import {
 import { permission_label, agy_model_count, agy_model_label, effort_label } from "rakitkode"
 import { draw_highlighted_line } from "./syntax.arca"
 import { StringVec, Vec } from "std/collections"
-import { len as str_len, eq as str_eq, left as str_left, upper as str_upper, slice as str_slice, split as str_split, split_count as str_split_count, starts_with as str_starts_with, trim as str_trim } from "std/string"
+import { len as str_len, eq as str_eq, left as str_left, upper as str_upper, slice as str_slice, split as str_split, split_count as str_split_count, starts_with as str_starts_with, trim as str_trim, parse_i64 } from "std/string"
 
 export fn proj_initials(name: string) -> string {
     let clean = if str_starts_with(name, ".") && str_len(name) > 1 { str_slice(name, 1) } else { name }
@@ -341,10 +341,13 @@ fn calc_msg_heights(
     return text_h + 52.0 + extra
 }
 
-export fn measure_chat_height(
+/// Recompute cached per-message heights ONLY when session/width/expand changes (eliminates 100% CPU!).
+export fn rebuild_chat_heights(
     win: i64, main_w: f64, roles: StringVec, contents: StringVec,
-    work_sums: StringVec, work_dets: StringVec, expanded: StringVec
+    work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
+    heights_out: Vec
 ) -> f64 needs { Ffi } {
+    while heights_out.len() > 0 { let _p = heights_out.pop() }
     let n = roles.len()
     if n == 0 { return 0.0 }
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
@@ -353,33 +356,68 @@ export fn measure_chat_height(
     while i < n {
         let is_exp = str_eq(expanded.get(i), "1")
         let h = calc_msg_heights(win, col_w, roles.get(i), contents.get(i), work_sums.get(i), work_dets.get(i), is_exp)
-        cur_y = cur_y + h + 12.0
+        let hi = parse_i64(`${h + 0.99}`)
+        heights_out.push(hi)
+        cur_y = cur_y + (1.0 * hi) + 12.0
         i = i + 1
     }
     return cur_y + 16.0
 }
 
-/// Hit-test whether `(mx, my)` clicked a collapsible `Worked for Xs` bar. Returns message index or -1.
+/// Fast O(1) total height sum from cached `heights` (zero CoreText calls!).
+export fn sum_chat_heights(heights: Vec) -> f64 {
+    let n = heights.len()
+    if n == 0 { return 0.0 }
+    let mut cur_y: f64 = 16.0
+    let mut i: i64 = 0
+    while i < n {
+        cur_y = cur_y + (1.0 * heights.get(i)) + 12.0
+        i = i + 1
+    }
+    return cur_y + 16.0
+}
+
+/// Update ONLY the last message's cached height during live streaming (O(1) CoreText!).
+export fn update_last_chat_height(
+    win: i64, main_w: f64, roles: StringVec, contents: StringVec,
+    work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
+    heights: Vec
+) -> f64 needs { Ffi } {
+    let n = roles.len()
+    if n == 0 { return 0.0 }
+    if heights.len() != n {
+        return rebuild_chat_heights(win, main_w, roles, contents, work_sums, work_dets, expanded, heights)
+    }
+    let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
+    let last = n - 1
+    let is_exp = str_eq(expanded.get(last), "1")
+    let h = calc_msg_heights(win, col_w, roles.get(last), contents.get(last), work_sums.get(last), work_dets.get(last), is_exp)
+    let _old = heights.pop()
+    heights.push(parse_i64(`${h + 0.99}`))
+    return sum_chat_heights(heights)
+}
+
+/// O(N) integer hit-test using cached `heights` (zero CoreText calls!).
 export fn hit_test_worked_bar(
-    win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
-    roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec
-) -> i64 needs { Ffi } {
+    roles: StringVec, work_sums: StringVec, heights: Vec
+) -> i64 {
     if my < view_y || my > view_y + view_h { return -1 }
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let col_x = center_x(main_x, main_w, col_w)
     let mut cur_y: f64 = 16.0
-    let n = roles.len()
+    let n = heights.len()
     let mut i: i64 = 0
     while i < n {
-        let role = roles.get(i)
-        let wsum = work_sums.get(i)
-        let is_exp = str_eq(expanded.get(i), "1")
-        let card_h = calc_msg_heights(win, col_w, role, contents.get(i), wsum, work_dets.get(i), is_exp)
+        let card_h: f64 = 1.0 * heights.get(i)
         let screen_y = view_y + cur_y - scroll_y
-        if !str_eq(role, "user") && str_len(wsum) > 0 {
-            if hit_rect(mx, my, col_x + 14.0, screen_y + 32.0, col_w - 28.0, 28.0) {
-                return i
+        if screen_y > view_y + view_h { return -1 }
+        if screen_y + card_h >= view_y {
+            if !str_eq(roles.get(i), "user") && str_len(work_sums.get(i)) > 0 {
+                if hit_rect(mx, my, col_x + 14.0, screen_y + 32.0, col_w - 28.0, 28.0) {
+                    return i
+                }
             }
         }
         cur_y = cur_y + card_h + 12.0
@@ -393,7 +431,8 @@ export fn draw_chat_view(
     mx: f64, my: f64, scroll_y: f64,
     mode: i64, harness: i64, bot_name: string, bot_role: string, bot_prompt: string,
     active_model: string, streaming: bool, active_tool: string,
-    roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec
+    roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
+    heights: Vec
 ) needs { Ffi } {
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let col_x = center_x(main_x, main_w, col_w)
@@ -450,25 +489,25 @@ export fn draw_chat_view(
     let mut cur_y: f64 = 16.0
     let pad_x: f64 = 16.0
     let mut i: i64 = 0
-    while i < msg_count {
-        let role = roles.get(i)
-        let content = contents.get(i)
-        let wsum = work_sums.get(i)
-        let wdet = work_dets.get(i)
-        let is_exp = str_eq(expanded.get(i), "1")
-        let is_user = str_eq(role, "user")
-        let is_tool = str_eq(role, "tool")
-        let bw = if is_user { col_w * 0.72 } else { col_w }
-        let bx = if is_user { col_x + col_w - bw } else { col_x }
-        let text_w = bw - pad_x * 2.0
-        let face = if is_tool { face_mono() } else { face_regular() }
-        let fsize = if is_tool { 12.0 } else { 13.5 }
-        let lh = if is_tool { 18.5 } else { 21.0 }
-
-        let card_h = calc_msg_heights(win, col_w, role, content, wsum, wdet, is_exp)
+    while i < msg_count && i < heights.len() {
+        let card_h: f64 = 1.0 * heights.get(i)
         let screen_y = view_y + cur_y - scroll_y
+        if screen_y > view_y + view_h + 20.0 { break }
+        if screen_y + card_h >= view_y - 20.0 {
+            let role = roles.get(i)
+            let content = contents.get(i)
+            let wsum = work_sums.get(i)
+            let wdet = work_dets.get(i)
+            let is_exp = str_eq(expanded.get(i), "1")
+            let is_user = str_eq(role, "user")
+            let is_tool = str_eq(role, "tool")
+            let bw = if is_user { col_w * 0.72 } else { col_w }
+            let bx = if is_user { col_x + col_w - bw } else { col_x }
+            let text_w = bw - pad_x * 2.0
+            let face = if is_tool { face_mono() } else { face_regular() }
+            let fsize = if is_tool { 12.0 } else { 13.5 }
+            let lh = if is_tool { 18.5 } else { 21.0 }
 
-        if screen_y + card_h >= view_y - 20.0 && screen_y <= view_y + view_h + 20.0 {
             if is_user {
                 push_quad_ex(win, bx, screen_y, bw, card_h, 12.0, 1.0, bg_card_user(), border_strong())
                 let _uh = draw_text_wrapped(win, content, bx + pad_x, screen_y + 13.0, text_w, fsize, face, lh, text_white())
@@ -489,7 +528,6 @@ export fn draw_chat_view(
                 }
 
                 let mut body_y = screen_y + 34.0
-                // Collapsible "Worked for Xs · N tool calls" bar (Screenshots 4 & 8!)
                 if str_len(wsum) > 0 {
                     let bar_hov = hit_rect(mx, my, bx + 14.0, screen_y + 32.0, bw - 28.0, 28.0)
                     push_quad_ex(win, bx + 14.0, screen_y + 32.0, bw - 28.0, 26.0, 7.0, 1.0, if bar_hov || is_exp { bg_hover() } else { bg_pill() }, border_subtle())

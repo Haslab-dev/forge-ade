@@ -43,7 +43,7 @@ import {
 } from "sessions"
 import {
     draw_left_rail, draw_top_bar, draw_sidebar_drawer,
-    measure_chat_height, hit_test_worked_bar, draw_chat_view,
+    rebuild_chat_heights, sum_chat_heights, update_last_chat_height, hit_test_worked_bar, draw_chat_view,
     draw_composer, draw_editor_view, draw_status_bar,
     draw_model_popover, draw_perm_popover, draw_workspace_popover
 } from "./widgets.arca"
@@ -54,7 +54,7 @@ import {
 import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file } from "std/fs"
 import { current_dir as env_cwd } from "std/env"
 import { now_ms, unix_ms } from "std/time"
-import { StringVec, Vec } from "std/collections"
+import { StringVec, Vec, arena_begin, arena_end } from "std/collections"
 import {
     len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains,
     starts_with as str_starts_with, slice as str_slice, rfind as str_rfind,
@@ -200,7 +200,9 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
 
     let prov_ids = StringVec.new(); let prov_names = StringVec.new()
     let prov_urls = StringVec.new(); let prov_keys = StringVec.new(); let prov_models = StringVec.new()
+    arena_begin()
     let _pm_cnt = parse_providers_json(fs_read(providers_config_path()), prov_ids, prov_names, prov_urls, prov_keys, prov_models)
+    arena_end()
     if prov_models.len() == 0 {
         prov_ids.push("local-ollama"); prov_names.push("Ollama")
         prov_urls.push("http://127.0.0.1:11434"); prov_keys.push(""); prov_models.push("qwen2.5-coder:7b")
@@ -208,7 +210,9 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
 
     let bot_ids = StringVec.new(); let bot_names = StringVec.new(); let bot_roles = StringVec.new()
     let bot_prompts = StringVec.new(); let bot_ws = StringVec.new(); let bot_home_sess = StringVec.new()
+    arena_begin()
     let _bot_cnt = parse_bots_json(fs_read(bots_config_path()), bot_ids, bot_names, bot_roles, bot_prompts, bot_ws, bot_home_sess)
+    arena_end()
     if bot_names.len() == 0 {
         bot_ids.push("default"); bot_names.push("RakitKode"); bot_roles.push("Pure Arca Coding Agent")
         bot_prompts.push("You are RakitKode, a concise systems programming assistant.")
@@ -234,6 +238,10 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
     let msg_wdets = StringVec.new()
     let msg_exp_tmp = Vec.new()
     let msg_expanded = StringVec.new()
+    let msg_heights = Vec.new()
+    let mut heights_dirty: bool = true
+    let mut last_height_dirty: bool = false
+    let mut cached_chat_w: f64 = 0.0
 
     // ─── Application State ───────────────────────────────────────────────────
     let mut mode: i64 = 0                // 0=Agent, 1=Bot, 2=Editor, 3=Kanban, 4=Studio
@@ -285,7 +293,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         active_sess_path = hist_paths.get(0)
         session_title = hist_titles.get(0)
         let _ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-        sync_expanded_vec(msg_exp_tmp, msg_expanded)
+        sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
     }
 
     let mut input_text = ""
@@ -336,6 +344,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                         if last_idx >= 0 {
                             msg_contents.append(last_idx, delta)
                             stream_tokens = stream_tokens + 1
+                            last_height_dirty = true
                             scroll_to_bottom = true
                         }
                     }
@@ -364,6 +373,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     if last_idx >= 0 && elapsed >= 1000 {
                         msg_wsums.set(last_idx, `Worked for ${elapsed / 1000}s · ${stream_tokens} chunks`)
                         msg_wdets.set(last_idx, `Model: ${prov_models.get(active_prov)}\nSpeed: ${last_tps} tok/s`)
+                        last_height_dirty = true
                     }
                     status_msg = `Completed (${stream_tokens} chunks · ${last_tps} tok/s)`
                     if mode == 1 {
@@ -401,6 +411,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                         msg_contents.append(last_idx, delta)
                         agy_streamed_any = true
                         stream_tokens = stream_tokens + 1
+                        last_height_dirty = true
                         scroll_to_bottom = true
                     }
                 }
@@ -432,6 +443,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     if str_len(msg_wdets.get(li)) == 0 {
                         msg_wdets.set(li, `AGY ACP (${agy_model_label(active_agy)}) completed in ${elapsed}ms.`)
                     }
+                    last_height_dirty = true
                 }
                 active_tool = ""
                 status_msg = `AGY ACP done (${elapsed}ms)`
@@ -498,7 +510,17 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         } else if mode == 4 {
             draw_studio_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, studio_sub, studio_brush, paint_x, paint_y, paint_c, vault_names, vault_paths)
         } else {
-            chat_content_h = measure_chat_height(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+            if heights_dirty || main_w != cached_chat_w || msg_heights.len() != msg_roles.len() {
+                chat_content_h = rebuild_chat_heights(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights)
+                cached_chat_w = main_w
+                heights_dirty = false
+                last_height_dirty = false
+            } else if last_height_dirty {
+                chat_content_h = update_last_chat_height(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights)
+                last_height_dirty = false
+            } else {
+                chat_content_h = sum_chat_heights(msg_heights)
+            }
             if scroll_to_bottom {
                 chat_scroll = max_f64(0.0, chat_content_h - chat_view_h)
                 scroll_to_bottom = false
@@ -509,7 +531,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 win, main_x, main_w, chat_view_y, chat_view_h,
                 mx, my, chat_scroll, mode, harness, cur_bot_name, cur_bot_role, cur_bot_prompt,
                 active_model_disp, is_streaming, active_tool,
-                msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded
+                msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights
             )
             draw_composer(win, main_x, main_w, comp_y, mx, my, mode, harness, cur_bot_name, input_text, perm_mode, active_model_disp, effort_idx, is_streaming)
         }
@@ -734,7 +756,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                                             if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
                                             mode = 0; active_sess_path = hist_paths.get(i); session_title = t; agy_conv_id = ""
                                             let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                            sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                            sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
                                             chat_scroll = 0.0; history_flyout = false
                                             status_msg = `Loaded "${text_truncate(t, 28)}" (${ld} msgs)`
                                             picked = true
@@ -780,7 +802,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                                 }
                                 mode = 0; active_sess_path = pfly_paths.get(i); session_title = pfly_titles.get(i); agy_conv_id = ""
                                 let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
                                 chat_scroll = 0.0; proj_flyout_idx = -1
                                 status_msg = `Loaded "${text_truncate(session_title, 28)}" (${ld} msgs)`
                                 break
@@ -887,7 +909,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     if bcnt > 0 {
                         active_bot_sess = 0; session_title = bot_sess_titles.get(0)
                         let _ld = load_session_messages_rich(bot_sess_paths.get(0), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                        sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                        sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
                     }
                     status_msg = `Bot Mode · ${bot_names.get(active_bot)} (${bcnt} sessions)`
                 } else if hit_rect(mx, my, 10.0, 128.0, 36.0, 34.0) {
@@ -901,12 +923,11 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
                     status_msg = "Studio Mode v2"
                 } else if hit_rect(mx, my, 10.0, 260.0, 36.0, 34.0) {
-                    // Toggle Floating History Flyout (Screenshot 7)
+                    // Toggle Floating History Flyout (uses cached hist_* — instant, 0 lag!)
                     history_flyout = !history_flyout
                     proj_flyout_idx = -1; quota_open = false; popover_open = 0
                     if history_flyout {
                         history_search = ""; history_scroll = 0.0
-                        let _hc = load_all_recent_sessions(hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, 45)
                     }
                 } else if hit_rect(mx, my, 10.0, wh - 128.0, 36.0, 34.0) {
                     if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
@@ -997,7 +1018,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                                     active_sess_path = exp_paths.get(si)
                                     session_title = exp_titles.get(si); agy_conv_id = ""
                                     let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                    sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                    sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
                                     chat_scroll = 0.0
                                     status_msg = `Loaded "${text_truncate(session_title, 28)}" (${ld} msgs)`
                                     clicked = true
@@ -1024,7 +1045,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                                 if bcnt > 0 {
                                     active_bot_sess = 0; session_title = bot_sess_titles.get(0)
                                     let lm = load_session_messages_rich(bot_sess_paths.get(0), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                    sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                    sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
                                     status_msg = `Bot: ${bot_names.get(i)} · loaded ${lm} msgs`
                                 } else {
                                     active_bot_sess = -1; clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
@@ -1046,7 +1067,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                             if hit_rect(mx, my, rw + 8.0, by, drawer_width() - 16.0, 44.0) {
                                 active_bot_sess = bi; session_title = bot_sess_titles.get(bi)
                                 let lm = load_session_messages_rich(bot_sess_paths.get(bi), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
                                 chat_scroll = 0.0; status_msg = `Loaded bot chat (${lm} msgs)`; break
                             }
                             by = by + 48.0; bi = bi + 1
@@ -1160,12 +1181,13 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             // 12. Chat Collapsible `Worked for Xs` Toggle + Composer Clicks
             if !handled && (mode == 0 || mode == 1) {
                 let worked_idx = hit_test_worked_bar(
-                    win, main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
-                    msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded
+                    main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
+                    msg_roles, msg_wsums, msg_heights
                 )
                 if worked_idx >= 0 {
                     let cur = msg_expanded.get(worked_idx)
                     msg_expanded.set(worked_idx, if str_eq(cur, "1") { "0" } else { "1" })
+                    heights_dirty = true
                     handled = true
                 }
             }
