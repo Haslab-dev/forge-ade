@@ -1,5 +1,6 @@
 build/
 .arca/
+.forge/
 *.o
 .DS_Store
 .tmp_*
