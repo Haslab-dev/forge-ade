@@ -397,12 +397,12 @@ export fn draw_settings_modal(
     }
 }
 
-// ─── 5. Floating History Flyout (Screenshot 7: TODAY / HISTORY + Search) ─────
+// ─── 5. Floating History Flyout (6-Session Pagination + Search) ──────────────
 
 export fn draw_history_flyout(
     win: i64, win_h: f64, mx: f64, my: f64, scroll_y: f64, search_q: string,
     paths: StringVec, titles: StringVec, projs: StringVec, kinds: StringVec, is_today: Vec,
-    active_path: string
+    show_limit: i64, active_path: string
 ) needs { Ffi } {
     let px: f64 = 64.0
     let py: f64 = 44.0
@@ -412,7 +412,7 @@ export fn draw_history_flyout(
     push_quad_ex(win, px, py, pw, ph, 12.0, 1.0, bg_popover(), border_strong())
 
     // Search input at top of flyout
-    push_quad_ex(win, px + 10.0, py + 10.0, pw - 20.0, 32.0, 8.0, 1.0, bg_card(), if str_len(search_q) > 0 { border_focus() } else { border_card() })
+    push_quad_ex(win, px + 10.0, py + 10.0, pw - 20.0, 32.0, 16.0, 1.0, bg_card(), if str_len(search_q) > 0 { border_focus() } else { border_card() })
     draw_icon(win, icon_search(), px + 18.0, py + 19.0, 14.0, text_muted())
     if str_len(search_q) == 0 {
         draw_text(win, "Search sessions or projects...", px + 38.0, py + 19.0, 12.0, face_regular(), text_dim())
@@ -428,6 +428,9 @@ export fn draw_history_flyout(
     let qlow = str_lower(search_q)
     let has_q = str_len(qlow) > 0
     let n = titles.len()
+    let cap = if has_q { n } else { show_limit }
+    let mut shown: i64 = 0
+    let mut total_match: i64 = 0
     let mut y = list_y + 4.0 - scroll_y
     let mut shown_today_hdr: bool = false
     let mut shown_hist_hdr: bool = false
@@ -439,22 +442,26 @@ export fn draw_history_flyout(
             let t = titles.get(i)
             let pr = projs.get(i)
             if !has_q || str_contains(str_lower(t), qlow) || str_contains(str_lower(pr), qlow) {
-                if !shown_today_hdr {
-                    draw_text(win, "TODAY", px + 14.0, y + 2.0, 10.0, face_semibold(), text_dim())
-                    y = y + 22.0
-                    shown_today_hdr = true
+                total_match = total_match + 1
+                if shown < cap {
+                    if !shown_today_hdr {
+                        draw_text(win, "TODAY", px + 14.0, y + 2.0, 10.0, face_semibold(), text_dim())
+                        y = y + 22.0
+                        shown_today_hdr = true
+                    }
+                    if y + 50.0 >= list_y && y <= list_y + list_h {
+                        let act = str_eq(paths.get(i), active_path)
+                        let hov = hit_rect(mx, my, px + 8.0, y, pw - 16.0, 46.0) && my >= list_y && my <= list_y + list_h
+                        if act { push_quad_ex(win, px + 8.0, y, pw - 16.0, 46.0, 8.0, 1.0, bg_active(), border_focus()) }
+                        else if hov { push_quad(win, px + 8.0, y, pw - 16.0, 46.0, 8.0, bg_hover()) }
+                        let is_acp = str_eq(kinds.get(i), "ACP")
+                        draw_text(win, if is_acp { "Λ" } else { "F" }, px + 16.0, y + 9.0, 12.0, face_semibold(), if is_acp { accent_purple() } else { accent_cyan() })
+                        draw_text(win, text_truncate(t, 28), px + 34.0, y + 7.0, 12.0, face_medium(), if act { text_white() } else { text_primary() })
+                        draw_text(win, `${pr} · ${kinds.get(i)}`, px + 34.0, y + 26.0, 10.5, face_regular(), text_muted())
+                    }
+                    y = y + 50.0
+                    shown = shown + 1
                 }
-                if y + 50.0 >= list_y && y <= list_y + list_h {
-                    let act = str_eq(paths.get(i), active_path)
-                    let hov = hit_rect(mx, my, px + 8.0, y, pw - 16.0, 46.0) && my >= list_y && my <= list_y + list_h
-                    if act { push_quad_ex(win, px + 8.0, y, pw - 16.0, 46.0, 8.0, 1.0, bg_active(), border_focus()) }
-                    else if hov { push_quad(win, px + 8.0, y, pw - 16.0, 46.0, 8.0, bg_hover()) }
-                    let is_acp = str_eq(kinds.get(i), "ACP")
-                    draw_text(win, if is_acp { "Λ" } else { "F" }, px + 16.0, y + 9.0, 12.0, face_semibold(), if is_acp { accent_purple() } else { accent_cyan() })
-                    draw_text(win, text_truncate(t, 28), px + 34.0, y + 7.0, 12.0, face_medium(), if act { text_white() } else { text_primary() })
-                    draw_text(win, `${pr} · ${kinds.get(i)}`, px + 34.0, y + 26.0, 10.5, face_regular(), text_muted())
-                }
-                y = y + 50.0
             }
         }
         i = i + 1
@@ -467,36 +474,48 @@ export fn draw_history_flyout(
             let t = titles.get(i)
             let pr = projs.get(i)
             if !has_q || str_contains(str_lower(t), qlow) || str_contains(str_lower(pr), qlow) {
-                if !shown_hist_hdr {
-                    if shown_today_hdr { y = y + 6.0 }
-                    draw_text(win, "HISTORY", px + 14.0, y + 2.0, 10.0, face_semibold(), text_dim())
-                    y = y + 22.0
-                    shown_hist_hdr = true
+                total_match = total_match + 1
+                if shown < cap {
+                    if !shown_hist_hdr {
+                        if shown_today_hdr { y = y + 6.0 }
+                        draw_text(win, "HISTORY", px + 14.0, y + 2.0, 10.0, face_semibold(), text_dim())
+                        y = y + 22.0
+                        shown_hist_hdr = true
+                    }
+                    if y + 50.0 >= list_y && y <= list_y + list_h {
+                        let act = str_eq(paths.get(i), active_path)
+                        let hov = hit_rect(mx, my, px + 8.0, y, pw - 16.0, 46.0) && my >= list_y && my <= list_y + list_h
+                        if act { push_quad_ex(win, px + 8.0, y, pw - 16.0, 46.0, 8.0, 1.0, bg_active(), border_focus()) }
+                        else if hov { push_quad(win, px + 8.0, y, pw - 16.0, 46.0, 8.0, bg_hover()) }
+                        let is_acp = str_eq(kinds.get(i), "ACP")
+                        draw_text(win, if is_acp { "Λ" } else { "F" }, px + 16.0, y + 9.0, 12.0, face_semibold(), if is_acp { accent_purple() } else { accent_cyan() })
+                        draw_text(win, text_truncate(t, 28), px + 34.0, y + 7.0, 12.0, face_medium(), if act { text_white() } else { text_primary() })
+                        draw_text(win, `${pr} · ${kinds.get(i)}`, px + 34.0, y + 26.0, 10.5, face_regular(), text_muted())
+                    }
+                    y = y + 50.0
+                    shown = shown + 1
                 }
-                if y + 50.0 >= list_y && y <= list_y + list_h {
-                    let act = str_eq(paths.get(i), active_path)
-                    let hov = hit_rect(mx, my, px + 8.0, y, pw - 16.0, 46.0) && my >= list_y && my <= list_y + list_h
-                    if act { push_quad_ex(win, px + 8.0, y, pw - 16.0, 46.0, 8.0, 1.0, bg_active(), border_focus()) }
-                    else if hov { push_quad(win, px + 8.0, y, pw - 16.0, 46.0, 8.0, bg_hover()) }
-                    let is_acp = str_eq(kinds.get(i), "ACP")
-                    draw_text(win, if is_acp { "Λ" } else { "F" }, px + 16.0, y + 9.0, 12.0, face_semibold(), if is_acp { accent_purple() } else { accent_cyan() })
-                    draw_text(win, text_truncate(t, 28), px + 34.0, y + 7.0, 12.0, face_medium(), if act { text_white() } else { text_primary() })
-                    draw_text(win, `${pr} · ${kinds.get(i)}`, px + 34.0, y + 26.0, 10.5, face_regular(), text_muted())
-                }
-                y = y + 50.0
             }
         }
         i = i + 1
     }
+
+    if total_match > shown {
+        let rem = total_match - shown
+        let step = if rem > 6 { 6 } else { rem }
+        let vhov = hit_rect(mx, my, px + 10.0, y + 4.0, pw - 20.0, 30.0)
+        push_quad_ex(win, px + 10.0, y + 4.0, pw - 20.0, 30.0, 7.0, 1.0, if vhov { bg_hover() } else { bg_card() }, border_subtle())
+        draw_text(win, `View more (+${step}) · ${rem} remaining`, px + 32.0, y + 11.5, 11.5, face_medium(), accent_cyan())
+    }
     pop_clip(win)
 }
 
-// ─── 6. Floating Project Shortcut Flyout (Screenshot 6) ──────────────────────
+// ─── 6. Floating Project Shortcut Flyout (6-Session Pagination) ──────────────
 
 export fn draw_project_flyout(
     win: i64, win_h: f64, anchor_y: f64, mx: f64, my: f64, scroll_y: f64,
     proj_name: string, paths: StringVec, titles: StringVec, metas: StringVec, kinds: StringVec,
-    active_path: string
+    show_limit: i64, active_path: string
 ) needs { Ffi } {
     let px: f64 = 64.0
     let pw: f64 = 278.0
@@ -516,9 +535,10 @@ export fn draw_project_flyout(
     push_clip(win, px + 2.0, list_y, pw - 4.0, list_h)
 
     let n = titles.len()
+    let cap = if n > show_limit { show_limit } else { n }
     let mut i: i64 = 0
     let mut y = list_y + 4.0 - scroll_y
-    while i < n {
+    while i < cap {
         if y + 48.0 >= list_y && y <= list_y + list_h {
             let act = str_eq(paths.get(i), active_path)
             let hov = hit_rect(mx, my, px + 8.0, y, pw - 16.0, 44.0) && my >= list_y && my <= list_y + list_h
@@ -531,6 +551,13 @@ export fn draw_project_flyout(
         }
         y = y + 48.0
         i = i + 1
+    }
+    if n > cap {
+        let rem = n - cap
+        let step = if rem > 6 { 6 } else { rem }
+        let vhov = hit_rect(mx, my, px + 10.0, y + 2.0, pw - 20.0, 28.0)
+        push_quad_ex(win, px + 10.0, y + 2.0, pw - 20.0, 28.0, 7.0, 1.0, if vhov { bg_hover() } else { bg_card() }, border_subtle())
+        draw_text(win, `View more (+${step}) · ${rem} left`, px + 34.0, y + 9.0, 11.0, face_medium(), accent_cyan())
     }
     pop_clip(win)
 }

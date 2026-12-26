@@ -37,7 +37,80 @@ fn fmt_seconds(sec: i64) -> string {
     return `${m}m ${s}s`
 }
 
-/// Extract main text, collapsible `work_summary`, and `work_detail` from a session message JSON object.
+fn fmt_rel_time(mtime_ms: i64, now_ms: i64) -> string {
+    let diff = (now_ms - mtime_ms) / 1000
+    if diff < 60 { return "now" }
+    if diff < 3600 { return `${diff / 60}m` }
+    if diff < 86400 { return `${diff / 3600}h` }
+    let days = diff / 86400
+    if days < 30 { return `${days}d` }
+    return `${days / 30}mo`
+}
+
+fn path_leaf(p: string) -> string {
+    let n = str_split_count(p, "/")
+    if n <= 1 { return p }
+    return str_split(p, "/", n - 1)
+}
+
+fn path_parent_short(p: string) -> string {
+    let n = str_split_count(p, "/")
+    if n <= 2 { return "" }
+    let p1 = str_split(p, "/", n - 2)
+    if n >= 4 {
+        let p2 = str_split(p, "/", n - 3)
+        return `${p2}/${p1}`
+    }
+    return p1
+}
+
+fn clean_pipe(s: string) -> string {
+    let mut out = str_trim(s)
+    // Strip newlines/pipes so structured row stays single-line
+    let n = str_split_count(out, "\n")
+    if n > 1 { out = str_trim(str_split(out, "\n", 0)) }
+    let pn = str_split_count(out, "|")
+    if pn > 1 { out = str_trim(str_split(out, "|", 0)) }
+    return out
+}
+
+fn extract_tool_target(tname: string, cmd_raw: string) -> string {
+    let mut target = ""
+    if str_starts_with(cmd_raw, "{") {
+        let p1 = str_trim(json_get(cmd_raw, "Path"))
+        let p2 = str_trim(json_get(cmd_raw, "file_path"))
+        let p3 = str_trim(json_get(cmd_raw, "path"))
+        let c1 = str_trim(json_get(cmd_raw, "CommandLine"))
+        let c2 = str_trim(json_get(cmd_raw, "command"))
+        let q1 = str_trim(json_get(cmd_raw, "query"))
+        let q2 = str_trim(json_get(cmd_raw, "pattern"))
+        let r1 = str_trim(json_get(cmd_raw, "Role"))
+        if valid_str(p1) { target = p1 }
+        else if valid_str(p2) { target = p2 }
+        else if valid_str(p3) { target = p3 }
+        else if valid_str(c1) { target = c1 }
+        else if valid_str(c2) { target = c2 }
+        else if valid_str(q1) { target = q1 }
+        else if valid_str(q2) { target = q2 }
+        else if valid_str(r1) { target = r1 }
+    }
+    if str_len(target) == 0 && valid_str(cmd_raw) && !str_starts_with(cmd_raw, "{") {
+        target = cmd_raw
+    }
+    let _tn = tname
+    return clean_pipe(target)
+}
+
+fn classify_tool_kind(tname: string) -> string {
+    if str_eq(tname, "read_file") || str_eq(tname, "Read") || str_eq(tname, "view_file") { return "Read" }
+    if str_eq(tname, "edit_file") || str_eq(tname, "Edit") || str_eq(tname, "write_file") || str_eq(tname, "Write") || str_eq(tname, "replace_file_content") { return "Edit" }
+    if str_eq(tname, "run_command") || str_eq(tname, "Bash") || str_eq(tname, "bash") || str_eq(tname, "exec") { return "Run" }
+    if str_eq(tname, "search_web") || str_eq(tname, "Grep") || str_eq(tname, "Glob") || str_eq(tname, "grep") || str_eq(tname, "find_by_name") { return "Search" }
+    if str_eq(tname, "invoke_subagent") || str_eq(tname, "swarm") || str_eq(tname, "Task") { return "Agent" }
+    return tname
+}
+
+/// Extract main text, collapsible `work_summary`, and structured `work_detail` from a session message JSON object.
 /// Called inside an active `arena_begin()` scope; results are deep-copied into `StringVec`.
 fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_out: StringVec) {
     let mut content = str_trim(json_get(item, "content"))
@@ -46,6 +119,7 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
     let mut work_det = ""
     let mut tool_cnt: i64 = 0
     let mut think_cnt: i64 = 0
+    let mut edit_cnt: i64 = 0
 
     if json_is_array(content) {
         let cn = json_array_len(content)
@@ -60,12 +134,14 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
                 acc = acc + ptext
             } else if str_eq(ptype, "thinking") && valid_str(ptext) {
                 think_cnt = think_cnt + 1
-                work_det = work_det + `Thought:\n${str_left(ptext, 320)}\n\n`
+                work_det = work_det + `THINK|Thought|${str_left(clean_pipe(ptext), 140)}||0\n`
             } else if str_eq(ptype, "tool_use") {
                 let tn = str_trim(json_get(part, "name"))
                 if valid_str(tn) {
                     tool_cnt = tool_cnt + 1
-                    work_det = work_det + `• Tool: ${tn}\n`
+                    let kind = classify_tool_kind(tn)
+                    if str_eq(kind, "Edit") { edit_cnt = edit_cnt + 1 }
+                    work_det = work_det + `TOOL|${kind}|ok|${tn}||0\n`
                 }
             }
             ci = ci + 1
@@ -85,10 +161,20 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
             let cmd = str_trim(json_get(t, "command"))
             if valid_str(tname) {
                 tool_cnt = tool_cnt + 1
-                let mark = if str_eq(tstat, "error") { "✗" } else { "✓" }
-                let dur_str = if dur_ms > 0 { ` (${dur_ms}ms)` } else { "" }
-                let snippet = if valid_str(cmd) { ` — ${str_left(cmd, 84)}` } else { "" }
-                work_det = work_det + `${mark} ${tname}${dur_str}${snippet}\n`
+                let kind = classify_tool_kind(tname)
+                if str_eq(kind, "Edit") { edit_cnt = edit_cnt + 1 }
+                let st = if str_eq(tstat, "error") || str_eq(tstat, "failed") { "fail" } else { "ok" }
+                let raw_target = extract_tool_target(tname, cmd)
+                let mut leaf = raw_target
+                let mut sub_dir = ""
+                if (str_eq(kind, "Read") || str_eq(kind, "Edit")) && str_contains(raw_target, "/") {
+                    leaf = path_leaf(raw_target)
+                    sub_dir = path_parent_short(raw_target)
+                } else {
+                    leaf = str_left(raw_target, 74)
+                }
+                if str_len(leaf) == 0 { leaf = tname }
+                work_det = work_det + `TOOL|${kind}|${st}|${leaf}|${sub_dir}|${dur_ms}\n`
             }
             ti = ti + 1
         }
@@ -109,12 +195,13 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
                 text_acc = text_acc + btext
             } else if str_eq(btype, "thinking") && valid_str(btext) {
                 think_cnt = think_cnt + 1
-                work_det = work_det + `Thought:\n${str_left(btext, 320)}\n\n`
+                work_det = work_det + `THINK|Thought|${str_left(clean_pipe(btext), 140)}||0\n`
             } else if str_eq(btype, "tool_use") {
                 let tn = str_trim(json_get(blk, "name"))
                 if valid_str(tn) && tool_cnt == 0 {
                     tool_cnt = tool_cnt + 1
-                    work_det = work_det + `• Tool: ${tn}\n`
+                    let kind = classify_tool_kind(tn)
+                    work_det = work_det + `TOOL|${kind}|ok|${tn}||0\n`
                 }
             }
             bi = bi + 1
@@ -122,20 +209,46 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
         if str_len(content) == 0 { content = str_trim(text_acc) }
     }
 
+    // Check structured file changes array on message
+    let chgs = json_get(item, "changes")
+    let mut chg_files: i64 = 0
+    let mut chg_add: i64 = 0
+    let mut chg_del: i64 = 0
+    if json_is_array(chgs) {
+        chg_files = json_array_len(chgs)
+        let mut ci: i64 = 0
+        while ci < chg_files {
+            let co = json_array_get(chgs, ci)
+            chg_add = chg_add + parse_i64(str_trim(json_get(co, "additions")))
+            chg_del = chg_del + parse_i64(str_trim(json_get(co, "deletions")))
+            ci = ci + 1
+        }
+    } else if edit_cnt > 0 {
+        chg_files = edit_cnt
+    }
+    if chg_files > 0 {
+        work_det = work_det + `FILES|${chg_files}|${chg_add}|${chg_del}|0\n`
+    }
+
     let think_sec = parse_i64(str_trim(json_get(item, "thinkingTimeSec")))
     let dur_ms2 = parse_i64(str_trim(json_get(item, "duration_ms")))
     let sec = if think_sec > 0 { think_sec } else if dur_ms2 >= 1000 { dur_ms2 / 1000 } else { 0 }
+    let ts_raw = str_trim(json_get(item, "timestamp"))
+    let ts_str = if valid_str(ts_raw) && str_len(ts_raw) >= 16 { str_left(ts_raw, 16) } else { "" }
+
     let mut summary = ""
     if sec > 0 || tool_cnt > 0 || think_cnt > 0 {
         let time_part = if sec > 0 { `Worked for ${fmt_seconds(sec)}` } else { "Worked" }
+        let mut count_part = ""
         if tool_cnt > 0 {
             let unit = if tool_cnt == 1 { "tool call" } else { "tool calls" }
-            summary = `${time_part} · ${tool_cnt} ${unit}`
+            count_part = `${tool_cnt} ${unit}`
         } else {
-            summary = `${time_part} · thinking`
+            count_part = "thinking"
         }
+        summary = `${time_part}|${count_part}|${ts_str}`
         if str_len(str_trim(work_det)) == 0 {
-            work_det = `Reasoning & execution completed (${summary}).`
+            work_det = `THINK|Thought|Reasoning & execution completed (${time_part})||0`
         }
     }
 
@@ -268,6 +381,7 @@ export fn load_project_sessions(
     }
     arena_end()
 
+    let now_ms = unix_ms()
     let used = StringMap.new()
     let total = all_p.len()
     while paths_out.len() < max_count && used.len() < total {
@@ -284,6 +398,7 @@ export fn load_project_sessions(
         }
         if best < 0 { break }
         let bp = all_p.get(best)
+        let bmt = all_mt.get(best)
         used.set(bp, "1")
 
         arena_begin()
@@ -297,11 +412,10 @@ export fn load_project_sessions(
             let atype = str_trim(json_get(raw, "agentType"))
             let aid = str_trim(json_get(raw, "agentId"))
             let kind = if str_eq(atype, "acp") || str_eq(aid, "agent-agy") { "ACP" } else { "Internal" }
-            let model = str_trim(json_get(raw, "model"))
-            let meta = if valid_str(model) { `${kind} · ${str_left(model, 20)}` } else { kind }
+            let rel = fmt_rel_time(bmt, now_ms)
             paths_out.push(bp)
             titles_out.push(title)
-            metas_out.push(meta)
+            metas_out.push(rel)
             kinds_out.push(kind)
         }
         arena_end()

@@ -20,6 +20,7 @@ import {
     icon_pin, icon_maximize, icon_x, icon_refresh, icon_external_link
 } from "icons"
 import { draw_highlighted_line } from "./syntax.arca"
+import { draw_thin_scrollbar } from "./widgets.arca"
 import { len as str_len, starts_with as str_starts_with, split as str_split, split_count as str_split_count } from "std/string"
 
 export fn right_drawer_width(win_w: f64, expanded: bool) -> f64 {
@@ -131,6 +132,7 @@ export fn draw_right_drawer(
             }
             cy = cy + line_h; total_h = total_h + line_h; i = i + 1
         }
+        draw_thin_scrollbar(win, x + dw - 2.0, code_y, code_h, scroll_y, total_h)
         pop_clip(win)
 
         // Bottom footer: path · Live | Diff | Open in Editor (matches Screenshot 2!)
@@ -182,6 +184,7 @@ export fn draw_right_drawer(
         }
         cy = cy + line_h; total_h = total_h + line_h; i = i + 1
     }
+    draw_thin_scrollbar(win, x + dw - 2.0, body_y, body_h, scroll_y, total_h)
     pop_clip(win)
 
     let fy = y + h - foot_h

@@ -15,11 +15,16 @@ export fn bg_card_user() -> i64   { return rgba(45, 40, 71, 255) }    // #2D2847
 export fn bg_card_code() -> i64   { return rgba(16, 15, 24, 255) }    // #100F18
 export fn bg_composer() -> i64    { return rgba(30, 29, 42, 255) }    // #1E1D2A
 export fn bg_pill() -> i64        { return rgba(36, 35, 54, 255) }    // #242336
+export fn bg_inline_code() -> i64 { return rgba(40, 39, 58, 255) }    // #28273A crisp inline code pill
 export fn bg_hover() -> i64       { return rgba(43, 41, 63, 255) }    // #2B293F
 export fn bg_active() -> i64      { return rgba(48, 46, 74, 255) }    // #302E4A
 export fn bg_modal() -> i64       { return rgba(26, 25, 38, 255) }    // #1A1926
 export fn bg_popover() -> i64     { return rgba(28, 27, 41, 255) }    // #1C1B29
 export fn bg_backdrop() -> i64    { return rgba(8, 8, 14, 175) }      // Translucent overlay
+export fn bg_scrollbar() -> i64   { return rgba(136, 141, 162, 72) }  // Subtle 4px scrollbar thumb
+export fn bg_diff_add() -> i64    { return rgba(34, 197, 94, 28) }
+export fn bg_diff_del() -> i64    { return rgba(239, 68, 68, 28) }
+export fn bg_diff_hunk() -> i64   { return rgba(99, 102, 241, 28) }
 
 // ─── Borders ─────────────────────────────────────────────────────────────────
 export fn border_subtle() -> i64  { return rgba(39, 38, 56, 255) }    // #272638
@@ -54,11 +59,13 @@ export fn text_dim() -> i64       { return rgba(96, 100, 122, 255) }  // #60647A
 export fn text_white() -> i64     { return rgba(255, 255, 255, 255) }
 export fn text_dark() -> i64      { return rgba(19, 18, 27, 255) }
 
-// ─── Font Faces (matches pkg/native CoreText faces) ──────────────────────────
+// ─── Font Faces (matches pkg/native CoreText Geist Variable faces) ───────────
 export fn face_regular() -> i64   { return 0 }
 export fn face_medium() -> i64    { return 1 }
 export fn face_semibold() -> i64  { return 2 }
 export fn face_mono() -> i64      { return 3 }
+export fn face_bold() -> i64      { return 4 }
+export fn face_mono_med() -> i64  { return 5 }
 
 // ─── Layout Metrics ──────────────────────────────────────────────────────────
 export fn rail_width() -> f64     { return 56.0 }

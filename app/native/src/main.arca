@@ -9,7 +9,7 @@
 
 import {
     metal_available, window_open, win_width, win_height,
-    begin_frame, end_frame, load_svg_icon, poll_event,
+    begin_frame, end_frame, register_font, load_svg_icon, poll_event,
     ev_x, ev_y, ev_dy, ev_key, ev_mods, ev_text, window_close,
     clipboard_read, clipboard_write, open_file_dialog_path, exec_capture,
     scratch_begin, scratch_end,
@@ -55,12 +55,18 @@ import {
     load_project_icon_paths, load_workspace_notes, save_workspace_notes, fork_session_file, delete_session_file
 } from "sessions"
 import {
-    draw_left_rail, draw_top_bar, draw_sidebar_drawer,
+    draw_left_rail, draw_top_bar, draw_sidebar_drawer, sidebar_projects_hit_test,
     rebuild_chat_heights, sum_chat_heights, update_last_chat_height, hit_test_worked_bar,
-    hit_test_chat_code_copy, draw_chat_view, draw_review_bar,
+    hit_test_chat_footer, hit_test_chat_code_copy, draw_chat_view, draw_review_bar,
     draw_composer, draw_status_bar,
     draw_model_popover, draw_perm_popover, draw_workspace_popover
 } from "./widgets.arca"
+import {
+    git_refresh_all, git_load_file_diff, git_load_commit_diff,
+    git_stage_file, git_unstage_file, git_discard_file, git_stage_all, git_unstage_all,
+    git_commit, git_checkout, git_create_branch, git_remote_op,
+    draw_git_client, git_client_hit_test
+} from "./git_client.arca"
 import {
     extract_symbols, strip_ansi_simple, draw_editor_sidebar, draw_editor_full
 } from "./editor_full.arca"
@@ -107,6 +113,22 @@ fn path_basename(p: string) -> string {
     let idx = str_rfind(p, "/")
     if idx < 0 || idx + 1 >= n { return p }
     return str_slice(p, idx + 1)
+}
+
+fn load_all_fonts() needs { Ffi, Fs } {
+    let f1a = "assets/fonts/Geist-Variable.ttf"
+    let f1b = "app/native/assets/fonts/Geist-Variable.ttf"
+    let f1c = "/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/fonts/Geist-Variable.ttf"
+    if fs_exists(f1a) { let _ok = register_font(f1a) }
+    else if fs_exists(f1b) { let _ok = register_font(f1b) }
+    else if fs_exists(f1c) { let _ok = register_font(f1c) }
+
+    let f2a = "assets/fonts/GeistMono-Variable.ttf"
+    let f2b = "app/native/assets/fonts/GeistMono-Variable.ttf"
+    let f2c = "/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/fonts/GeistMono-Variable.ttf"
+    if fs_exists(f2a) { let _ok = register_font(f2a) }
+    else if fs_exists(f2b) { let _ok = register_font(f2b) }
+    else if fs_exists(f2c) { let _ok = register_font(f2c) }
 }
 
 fn load_all_icons(win: i64) needs { Ffi, Fs } {
@@ -319,6 +341,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     if !metal_available() { println("Metal GPU not available."); return }
     let win = window_open("ForgeADE · Arca", 1380, 860)
     if win == 0 { println("Failed to open Metal window."); return }
+    load_all_fonts()
     load_all_icons(win)
 
     // ─── Shared `~/.forge-ade` Stores ────────────────────────────────────────
@@ -334,8 +357,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let exp_metas = StringVec.new()
     let exp_kinds = StringVec.new()
     let mut expanded_proj: i64 = if proj_cnt > 0 { 0 } else { -1 }
+    let mut exp_show_limit: i64 = 6
     if expanded_proj >= 0 {
-        let _ec = load_project_sessions(proj_names.get(0), exp_paths, exp_titles, exp_metas, exp_kinds, 25)
+        let _ec = load_project_sessions(proj_names.get(0), exp_paths, exp_titles, exp_metas, exp_kinds, 48)
     }
 
     // Floating History Flyout store (ALL recent sessions across projects, TODAY vs HISTORY)
@@ -344,13 +368,35 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let hist_projs = StringVec.new()
     let hist_kinds = StringVec.new()
     let hist_today = Vec.new()
-    let hist_cnt = load_all_recent_sessions(hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, 45)
+    let hist_cnt = load_all_recent_sessions(hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, 60)
+    let mut hist_show_limit: i64 = 6
 
     // Floating Project Shortcut Flyout store
     let pfly_paths = StringVec.new()
     let pfly_titles = StringVec.new()
     let pfly_metas = StringVec.new()
     let pfly_kinds = StringVec.new()
+    let mut pfly_show_limit: i64 = 6
+
+    // Full Pixel-Perfect Git Client State (`Changes | Branches | History`)
+    let mut git_client_open: bool = false
+    let mut git_sub_tab: i64 = 0
+    let mut git_list_scroll: f64 = 0.0
+    let mut git_diff_scroll: f64 = 0.0
+    let mut git_diff_content_h: f64 = 200.0
+    let git_staged_p = StringVec.new(); let git_staged_c = StringVec.new()
+    let git_unstaged_p = StringVec.new(); let git_unstaged_c = StringVec.new()
+    let git_branches = StringVec.new()
+    let git_chashes = StringVec.new(); let git_cauthors = StringVec.new()
+    let git_ctimes = StringVec.new(); let git_cmsgs = StringVec.new()
+    let mut git_sel_path = ""
+    let mut git_sel_staged: bool = false
+    let mut git_sel_commit = ""
+    let mut git_commit_msg = ""
+    let mut git_commit_focused: bool = false
+    let mut git_new_branch = ""
+    let mut git_branch_focused: bool = false
+    let mut git_diff_text = "Select a modified file on the left to inspect its diff."
 
     let prov_ids = StringVec.new(); let prov_names = StringVec.new()
     let prov_urls = StringVec.new(); let prov_keys = StringVec.new(); let prov_models = StringVec.new()
@@ -665,8 +711,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     last_tps = compute_tps(stream_tokens, elapsed)
                     let last_idx = msg_wsums.len() - 1
                     if last_idx >= 0 && elapsed >= 1000 {
-                        msg_wsums.set(last_idx, `Worked for ${elapsed / 1000}s · ${stream_tokens} chunks`)
-                        msg_wdets.set(last_idx, `Model: ${prov_models.get(active_prov)}\nSpeed: ${last_tps} tok/s`)
+                        msg_wsums.set(last_idx, `Worked for ${elapsed / 1000}s|${stream_tokens} chunks|`)
+                        msg_wdets.set(last_idx, `THINK|Thought|Model: ${prov_models.get(active_prov)} · Speed: ${last_tps} tok/s||0`)
                         last_height_dirty = true
                     }
                     status_msg = `Completed (${stream_tokens} chunks · ${last_tps} tok/s)`
@@ -696,7 +742,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     new_tool = tn
                     live_tool_count = live_tool_count + 1
                     let li = msg_wdets.len() - 1
-                    if li >= 0 { msg_wdets.append(li, `• ${tn}\n`) }
+                    if li >= 0 { msg_wdets.append(li, `TOOL|Run|ok|${tn}||0\n`) }
                 }
                 let delta = extract_acp_delta(harness, line, agy_streamed_any)
                 if str_len(delta) > 0 {
@@ -720,12 +766,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             if str_len(persist_tool) > 0 {
                 active_tool = str_trim(persist_tool)
                 let li = msg_wsums.len() - 1
-                if li >= 0 { msg_wsums.set(li, `Worked for ${elapsed_sec}s · ${live_tool_count} tool calls`) }
+                if li >= 0 { msg_wsums.set(li, `Worked for ${elapsed_sec}s|${live_tool_count} tool calls|`) }
                 status_msg = `${harness_name(harness)} tool: ${active_tool}`
             } else if drained > 0 {
                 let li = msg_wsums.len() - 1
                 if li >= 0 && (elapsed_sec > 0 || live_tool_count > 0) {
-                    msg_wsums.set(li, `Worked for ${elapsed_sec}s · ${live_tool_count} tool calls`)
+                    msg_wsums.set(li, `Worked for ${elapsed_sec}s|${live_tool_count} tool calls|`)
                 }
                 status_msg = `${harness_name(harness)} streaming ${h_lbl}...`
             }
@@ -734,9 +780,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 let li = msg_wsums.len() - 1
                 if li >= 0 {
                     let s_sec = if elapsed >= 1000 { elapsed / 1000 } else { 1 }
-                    msg_wsums.set(li, `Worked for ${s_sec}s · ${live_tool_count} tool calls`)
+                    msg_wsums.set(li, `Worked for ${s_sec}s|${live_tool_count} tool calls|`)
                     if str_len(msg_wdets.get(li)) == 0 {
-                        msg_wdets.set(li, `${harness_name(harness)} (${h_lbl}) completed in ${elapsed}ms.`)
+                        msg_wdets.set(li, `THINK|Thought|${harness_name(harness)} (${h_lbl}) completed in ${elapsed}ms.||0`)
                     }
                     last_height_dirty = true
                 }
@@ -876,6 +922,18 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 bot_view_tab, bot_new_job, bot_names, sched_prompts, sched_intervals, sched_enableds,
                 bg_cmds, bg_cwds, bg_statuses, kb_titles, kb_statuses
             )
+        } else if mode == 0 && git_client_open {
+            git_diff_content_h = draw_git_client(
+                win, main_x, main_w, top_h, wh - top_h - st_h, mx, my,
+                git_list_scroll, git_diff_scroll,
+                path_basename(workspace_dir), git_branch, git_sub_tab,
+                git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c,
+                git_sel_path, git_sel_staged,
+                git_commit_msg, git_commit_focused,
+                git_branches, git_new_branch, git_branch_focused,
+                git_chashes, git_cauthors, git_ctimes, git_cmsgs,
+                git_sel_commit, git_diff_text
+            )
         } else {
             if mode == 1 {
                 let bh_title = if bot_view_tab == 4 && active_grp < grp_names.len() { `# ${grp_names.get(active_grp)}` } else { cur_bot_name }
@@ -918,7 +976,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             draw_sidebar_drawer(
                 win, wh, mx, my, mode, sidebar_scroll,
                 proj_names, proj_counts, proj_texs, expanded_proj,
-                exp_paths, exp_titles, exp_metas, exp_kinds, active_sess_path,
+                exp_paths, exp_titles, exp_metas, exp_kinds, exp_show_limit, active_sess_path,
                 bot_names, bot_roles, active_bot,
                 bot_sess_titles, bot_sess_metas, active_bot_sess,
                 ws_files, ed_file_name
@@ -935,9 +993,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
         let col_x = center_x(main_x, main_w, col_w)
         if history_flyout {
-            draw_history_flyout(win, wh, mx, my, history_scroll, history_search, hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, active_sess_path)
+            draw_history_flyout(win, wh, mx, my, history_scroll, history_search, hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, hist_show_limit, active_sess_path)
         } else if proj_flyout_idx >= 0 && proj_flyout_idx < proj_names.len() {
-            draw_project_flyout(win, wh, proj_flyout_y, mx, my, proj_flyout_scroll, proj_names.get(proj_flyout_idx), pfly_paths, pfly_titles, pfly_metas, pfly_kinds, active_sess_path)
+            draw_project_flyout(win, wh, proj_flyout_y, mx, my, proj_flyout_scroll, proj_names.get(proj_flyout_idx), pfly_paths, pfly_titles, pfly_metas, pfly_kinds, pfly_show_limit, active_sess_path)
         }
         if popover_open == 1 {
             draw_model_popover(win, ww, wh, col_x + col_w - 280.0, comp_y + 70.0, mx, my, popover_scroll, model_search, harness, active_prov, active_agy, effort_idx, cli_avail, prov_names, prov_models)
@@ -1036,49 +1094,51 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
         } else if ev == 5 {
+            // Precision 1:1 macOS trackpad & wheel scrolling (delta already normalized in native_metal.m!)
             mx = ev_x(win); my = ev_y(win)
             let dy = ev_dy(win)
             if history_flyout && hit_rect(mx, my, 64.0, 44.0, 282.0, wh - 80.0) {
-                let mut th_h: f64 = 60.0
-                let mut hi: i64 = 0
-                while hi < hist_titles.len() { th_h = th_h + 50.0; hi = hi + 1 }
-                history_scroll = scroll_apply(history_scroll, dy, 16.0, th_h, wh - 140.0)
+                let shown_h = if hist_titles.len() > hist_show_limit { hist_show_limit } else { hist_titles.len() }
+                let th_h = 100.0 + (1.0 * shown_h) * 50.0
+                history_scroll = scroll_apply(history_scroll, dy, 1.0, th_h, wh - 140.0)
             } else if proj_flyout_idx >= 0 && hit_rect(mx, my, 64.0, 48.0, 278.0, wh - 80.0) {
-                let mut pf_h: f64 = 16.0
-                let mut pi: i64 = 0
-                while pi < pfly_titles.len() { pf_h = pf_h + 48.0; pi = pi + 1 }
-                proj_flyout_scroll = scroll_apply(proj_flyout_scroll, dy, 16.0, pf_h, 300.0)
+                let shown_p = if pfly_titles.len() > pfly_show_limit { pfly_show_limit } else { pfly_titles.len() }
+                let pf_h = 56.0 + (1.0 * shown_p) * 48.0
+                proj_flyout_scroll = scroll_apply(proj_flyout_scroll, dy, 1.0, pf_h, 300.0)
             } else if popover_open == 1 && harness == 0 {
-                let mut total_ph: f64 = 0.0
-                let mut pi: i64 = 0
-                while pi < prov_models.len() { total_ph = total_ph + 38.0; pi = pi + 1 }
-                popover_scroll = scroll_apply(popover_scroll, dy, 12.0, total_ph, 250.0)
+                let total_ph = (1.0 * prov_models.len()) * 38.0
+                popover_scroll = scroll_apply(popover_scroll, dy, 1.0, total_ph, 250.0)
             } else if mode == 1 && mx >= rw && mx < main_x {
                 let bnav_h = 140.0 + (1.0 * grp_names.len()) * 42.0 + (1.0 * bot_names.len()) * 48.0 + (1.0 * bot_sess_titles.len()) * 44.0
-                bot_nav_scroll = scroll_apply(bot_nav_scroll, dy, 16.0, bnav_h, wh - top_h - st_h - 120.0)
+                bot_nav_scroll = scroll_apply(bot_nav_scroll, dy, 1.0, bnav_h, wh - top_h - st_h - 120.0)
             } else if mode == 0 && right_drawer_open && mx >= ww - right_drawer_width(ww, right_drawer_expanded) - 16.0 {
-                right_drawer_scroll = scroll_apply(right_drawer_scroll, dy, 16.0, right_drawer_content_h, wh - top_h - st_h - 110.0)
+                right_drawer_scroll = scroll_apply(right_drawer_scroll, dy, 1.0, right_drawer_content_h, wh - top_h - st_h - 110.0)
             } else if show_drawer && mx >= rw && mx < rw + drawer_width() + 16.0 {
                 let mut sh_total: f64 = 24.0
                 if mode == 0 {
-                    let mut pi: i64 = 0
-                    while pi < proj_names.len() { sh_total = sh_total + 38.0; pi = pi + 1 }
+                    sh_total = sh_total + (1.0 * proj_names.len()) * 34.0
                     if expanded_proj >= 0 {
-                        let mut si: i64 = 0
-                        while si < exp_titles.len() { sh_total = sh_total + 42.0; si = si + 1 }
+                        let sn = if exp_titles.len() > exp_show_limit { exp_show_limit } else { exp_titles.len() }
+                        sh_total = sh_total + (1.0 * sn) * 32.0 + 34.0
                     }
                 } else if mode == 1 {
-                    let mut bi: i64 = 0
-                    while bi < bot_sess_titles.len() { sh_total = sh_total + 48.0; bi = bi + 1 }
+                    sh_total = sh_total + (1.0 * bot_sess_titles.len()) * 48.0
                 } else {
-                    let mut fi: i64 = 0
-                    while fi < ws_files.len() { sh_total = sh_total + 32.0; fi = fi + 1 }
+                    sh_total = sh_total + (1.0 * ws_files.len()) * 32.0
                 }
-                sidebar_scroll = scroll_apply(sidebar_scroll, dy, 16.0, sh_total, wh - top_h - st_h - 60.0)
+                sidebar_scroll = scroll_apply(sidebar_scroll, dy, 1.0, sh_total, wh - top_h - st_h - 124.0)
+            } else if mode == 0 && git_client_open {
+                let split_x = if git_sub_tab == 0 { main_x + min_f64(310.0, max_f64(240.0, main_w * 0.30)) } else if git_sub_tab == 2 { main_x + min_f64(380.0, max_f64(260.0, main_w * 0.36)) } else { main_x + main_w }
+                if mx < split_x {
+                    let lh = if git_sub_tab == 0 { 80.0 + (1.0 * (git_staged_p.len() + git_unstaged_p.len())) * 30.0 } else if git_sub_tab == 1 { 40.0 + (1.0 * git_branches.len()) * 38.0 } else { 20.0 + (1.0 * git_chashes.len()) * 52.0 }
+                    git_list_scroll = scroll_apply(git_list_scroll, dy, 1.0, lh, wh - top_h - st_h - 160.0)
+                } else {
+                    git_diff_scroll = scroll_apply(git_diff_scroll, dy, 1.0, git_diff_content_h, wh - top_h - st_h - 84.0)
+                }
             } else if mode == 2 {
-                ed_scroll = scroll_apply(ed_scroll, dy, 16.0, ed_content_h, wh - top_h - st_h - 40.0)
+                ed_scroll = scroll_apply(ed_scroll, dy, 1.0, ed_content_h, wh - top_h - st_h - 40.0)
             } else if mode == 0 || mode == 1 {
-                chat_scroll = scroll_apply(chat_scroll, dy, 18.0, chat_content_h, chat_view_h)
+                chat_scroll = scroll_apply(chat_scroll, dy, 1.0, chat_content_h, chat_view_h)
             }
         } else if ev == 6 {
             let key = ev_key(win); let mods = ev_mods(win); let txt = ev_text(win)
@@ -1090,6 +1150,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 bot_reset_open = false; prof_focus = 0; kb_detail_idx = -1; kb_ed_focus = 0
                 ed_find_open = false; term_focused = false; ed_git_focus = false
                 palette_open = false; settings_search = ""; ctx_open = false; notes_focused = false
+                git_commit_focused = false; git_branch_focused = false; git_client_open = false
             } else if is_cmd && key == 40 {
                 // Cmd+K: Toggle Command Palette!
                 palette_open = !palette_open; palette_q = ""; palette_sel = 0
@@ -1297,6 +1358,28 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
                     bot_new_job = text_apply_key(bot_new_job, key, mods, txt, clip)
                 }
+            } else if mode == 0 && git_client_open && (git_commit_focused || git_branch_focused) && !settings_open {
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if git_commit_focused {
+                    if text_is_submit(key, mods) {
+                        let out = git_commit(workspace_dir, git_commit_msg)
+                        git_commit_msg = ""; git_commit_focused = false
+                        git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                        review_changed_cnt = git_staged_p.len() + git_unstaged_p.len()
+                        toast_msg = text_truncate(out, 48); toast_until_ms = now_ms() + 3000
+                    } else {
+                        git_commit_msg = text_apply_key(git_commit_msg, key, mods, txt, clip)
+                    }
+                } else if git_branch_focused {
+                    if text_is_submit(key, mods) {
+                        let out = git_create_branch(workspace_dir, git_new_branch)
+                        git_new_branch = ""; git_branch_focused = false
+                        git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                        toast_msg = text_truncate(out, 48); toast_until_ms = now_ms() + 3000
+                    } else {
+                        git_new_branch = text_apply_key(git_new_branch, key, mods, txt, clip)
+                    }
+                }
             } else if mode == 0 && right_drawer_open && right_drawer_tab == 1 && notes_focused && !settings_open {
                 let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
                 if key == 36 || key == 76 { notes_text = notes_text + "\n" }
@@ -1416,41 +1499,29 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     ctx_items.push("Open Settings")
                 }
             } else if show_drawer && mode == 0 && hit_rect(mx, my, rw + 8.0, top_h + 8.0, drawer_width(), wh - top_h - st_h - 16.0) {
-                let sbx = rw + 8.0; let sby = top_h + 52.0
-                let mut i: i64 = 0; let mut y = sby + 4.0 - sidebar_scroll; let mut hit_sb: bool = false
-                while i < proj_names.len() && !hit_sb {
-                    let is_exp = (i == expanded_proj)
-                    if hit_rect(mx, my, sbx + 8.0, y, drawer_width() - 16.0, 34.0) {
-                        ctx_open = true; ctx_x = mx; ctx_y = my; ctx_kind = 1
-                        ctx_target_idx = i; ctx_target_name = proj_names.get(i); ctx_target_path = proj_ws.get(i)
-                        ctx_title = `Project · ${ctx_target_name}`
-                        ctx_items.push("New Session in Project")
-                        ctx_items.push("Open in Editor")
-                        ctx_items.push("Open Kanban Board")
-                        ctx_items.push("Switch Workspace")
-                        ctx_items.push("Copy Project Path")
-                        hit_sb = true
+                let sb_hit = sidebar_projects_hit_test(wh, mx, my, sidebar_scroll, proj_names, expanded_proj, exp_titles.len(), exp_show_limit)
+                if sb_hit >= 2000 && sb_hit < 3000 {
+                    let i = sb_hit - 2000
+                    ctx_open = true; ctx_x = mx; ctx_y = my; ctx_kind = 1
+                    ctx_target_idx = i; ctx_target_name = proj_names.get(i); ctx_target_path = proj_ws.get(i)
+                    ctx_title = `Project · ${ctx_target_name}`
+                    ctx_items.push("New Session in Project")
+                    ctx_items.push("Open in Editor")
+                    ctx_items.push("Open Kanban Board")
+                    ctx_items.push("Switch Workspace")
+                    ctx_items.push("Copy Project Path")
+                } else if sb_hit >= 3000 {
+                    let si = sb_hit - 3000
+                    if si < exp_titles.len() {
+                        ctx_open = true; ctx_x = mx; ctx_y = my; ctx_kind = 2
+                        ctx_target_idx = si; ctx_target_path = exp_paths.get(si); ctx_target_name = exp_titles.get(si)
+                        ctx_title = text_truncate(ctx_target_name, 22)
+                        ctx_items.push("Open in New Tab")
+                        ctx_items.push("Fork Session")
+                        ctx_items.push("Copy Session Title")
+                        ctx_items.push("Copy Session Path")
+                        ctx_items.push("Delete Session")
                     }
-                    y = y + 38.0
-                    if is_exp && !hit_sb {
-                        let mut si: i64 = 0
-                        while si < exp_titles.len() && !hit_sb {
-                            if hit_rect(mx, my, sbx + 16.0, y, drawer_width() - 24.0, 38.0) {
-                                ctx_open = true; ctx_x = mx; ctx_y = my; ctx_kind = 2
-                                ctx_target_idx = si; ctx_target_path = exp_paths.get(si); ctx_target_name = exp_titles.get(si)
-                                ctx_title = text_truncate(ctx_target_name, 22)
-                                ctx_items.push("Open in New Tab")
-                                ctx_items.push("Fork Session")
-                                ctx_items.push("Copy Session Title")
-                                ctx_items.push("Copy Session Path")
-                                ctx_items.push("Delete Session")
-                                hit_sb = true
-                            }
-                            y = y + 42.0; si = si + 1
-                        }
-                        y = y + 4.0
-                    }
-                    i = i + 1
                 }
             }
         } else if ev == 2 {
@@ -1733,6 +1804,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         let qlow = str_lower(history_search)
                         let has_q = str_len(qlow) > 0
                         let n = hist_titles.len()
+                        let cap = if has_q { n } else { hist_show_limit }
+                        let mut shown_c: i64 = 0
+                        let mut total_m: i64 = 0
                         let mut y = list_y + 4.0 - history_scroll
                         let mut pass: i64 = 0
                         let mut picked: bool = false
@@ -1744,40 +1818,46 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                 if hist_today.get(i) == target_td {
                                     let t = hist_titles.get(i); let pr = hist_projs.get(i)
                                     if !has_q || str_contains(str_lower(t), qlow) || str_contains(str_lower(pr), qlow) {
-                                        if !hdr_shown {
-                                            if pass == 1 && y > list_y + 4.0 - history_scroll { y = y + 6.0 }
-                                            y = y + 22.0; hdr_shown = true
-                                        }
-                                        if hit_rect(mx, my, px + 8.0, y, pw - 16.0, 46.0) {
-                                            if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
-                                            if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
-                                            mode = 0; active_sess_path = hist_paths.get(i); session_title = t; agy_conv_id = ""
-                                            active_proj_name = pr
-                                            // Open in NEW TAB (or focus existing tab!)
-                                            let mut ftab: i64 = -1; let mut tk: i64 = 0
-                                            while tk < tab_paths.len() {
-                                                if str_eq(tab_paths.get(tk), active_sess_path) { ftab = tk; break }
-                                                tk = tk + 1
+                                        total_m = total_m + 1
+                                        if shown_c < cap {
+                                            if !hdr_shown {
+                                                if pass == 1 && y > list_y + 4.0 - history_scroll { y = y + 6.0 }
+                                                y = y + 22.0; hdr_shown = true
                                             }
-                                            if ftab >= 0 { active_tab = ftab }
-                                            else if tab_titles.len() < 6 {
-                                                tab_paths.push(active_sess_path); tab_titles.push(t); tab_projs.push(pr); tab_kinds.push(hist_kinds.get(i))
-                                                active_tab = tab_titles.len() - 1
-                                            } else {
-                                                tab_paths.set(active_tab, active_sess_path); tab_titles.set(active_tab, t); tab_projs.set(active_tab, pr); tab_kinds.set(active_tab, hist_kinds.get(i))
+                                            if hit_rect(mx, my, px + 8.0, y, pw - 16.0, 46.0) {
+                                                if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
+                                                if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
+                                                mode = 0; git_client_open = false; active_sess_path = hist_paths.get(i); session_title = t; agy_conv_id = ""
+                                                active_proj_name = pr
+                                                let mut ftab: i64 = -1; let mut tk: i64 = 0
+                                                while tk < tab_paths.len() {
+                                                    if str_eq(tab_paths.get(tk), active_sess_path) { ftab = tk; break }
+                                                    tk = tk + 1
+                                                }
+                                                if ftab >= 0 { active_tab = ftab }
+                                                else if tab_titles.len() < 6 {
+                                                    tab_paths.push(active_sess_path); tab_titles.push(t); tab_projs.push(pr); tab_kinds.push(hist_kinds.get(i))
+                                                    active_tab = tab_titles.len() - 1
+                                                } else {
+                                                    tab_paths.set(active_tab, active_sess_path); tab_titles.set(active_tab, t); tab_projs.set(active_tab, pr); tab_kinds.set(active_tab, hist_kinds.get(i))
+                                                }
+                                                let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                                sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
+                                                chat_scroll = 0.0; history_flyout = false
+                                                status_msg = `Opened "${text_truncate(t, 28)}" in tab (${ld} msgs)`
+                                                picked = true
                                             }
-                                            let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                            sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
-                                            chat_scroll = 0.0; history_flyout = false
-                                            status_msg = `Opened "${text_truncate(t, 28)}" in tab (${ld} msgs)`
-                                            picked = true
+                                            y = y + 50.0
+                                            shown_c = shown_c + 1
                                         }
-                                        y = y + 50.0
                                     }
                                 }
                                 i = i + 1
                             }
                             pass = pass + 1
+                        }
+                        if !picked && total_m > shown_c && hit_rect(mx, my, px + 10.0, y + 4.0, pw - 20.0, 30.0) {
+                            hist_show_limit = hist_show_limit + 6
                         }
                     }
                 } else if mx >= rw {
@@ -1802,8 +1882,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         session_title = `New · ${proj_names.get(proj_flyout_idx)}`
                         proj_flyout_idx = -1; chat_scroll = 0.0
                     } else if my >= py + 44.0 {
-                        let mut i: i64 = 0; let mut y = py + 48.0 - proj_flyout_scroll
-                        while i < pfly_titles.len() {
+                        let pcap = if pfly_titles.len() > pfly_show_limit { pfly_show_limit } else { pfly_titles.len() }
+                        let mut i: i64 = 0; let mut y = py + 48.0 - proj_flyout_scroll; let mut p_hit: bool = false
+                        while i < pcap {
                             if hit_rect(mx, my, px + 8.0, y, pw - 16.0, 44.0) {
                                 if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
                                 if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
@@ -1811,9 +1892,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                 if str_len(wsp) > 0 && fs_exists(wsp) {
                                     workspace_dir = wsp; git_branch = detect_git_branch(wsp); refresh_workspace_files(wsp, ws_files)
                                 }
-                                mode = 0; active_sess_path = pfly_paths.get(i); session_title = pfly_titles.get(i); agy_conv_id = ""
+                                mode = 0; git_client_open = false; active_sess_path = pfly_paths.get(i); session_title = pfly_titles.get(i); agy_conv_id = ""
                                 active_proj_name = proj_names.get(proj_flyout_idx)
-                                // Open in NEW TAB (or focus existing tab!)
                                 let mut ftab: i64 = -1; let mut tk: i64 = 0
                                 while tk < tab_paths.len() {
                                     if str_eq(tab_paths.get(tk), active_sess_path) { ftab = tk; break }
@@ -1830,9 +1910,13 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                 sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
                                 chat_scroll = 0.0; proj_flyout_idx = -1
                                 status_msg = `Opened "${text_truncate(session_title, 28)}" in tab (${ld} msgs)`
+                                p_hit = true
                                 break
                             }
                             y = y + 48.0; i = i + 1
+                        }
+                        if !p_hit && pfly_titles.len() > pcap && hit_rect(mx, my, px + 10.0, y + 2.0, pw - 20.0, 28.0) {
+                            pfly_show_limit = pfly_show_limit + 6
                         }
                     }
                 } else if mx >= rw {
@@ -1946,7 +2030,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             if !handled && mx < rw {
                 handled = true
                 if hit_rect(mx, my, 10.0, 48.0, 36.0, 34.0) {
-                    mode = 0; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1; status_msg = "Agent Mode"
+                    mode = 0; git_client_open = false; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1; status_msg = "Agent Mode"
                 } else if hit_rect(mx, my, 10.0, 88.0, 36.0, 34.0) {
                     mode = 1; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1
                     prof_name = bot_names.get(active_bot); prof_role = bot_roles.get(active_bot); prof_prompt = bot_prompts.get(active_bot); prof_focus = 0
@@ -1974,7 +2058,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     history_flyout = !history_flyout
                     proj_flyout_idx = -1; quota_open = false; popover_open = 0
                     if history_flyout {
-                        history_search = ""; history_scroll = 0.0
+                        history_search = ""; history_scroll = 0.0; hist_show_limit = 6
                     }
                 } else if hit_rect(mx, my, 10.0, wh - 166.0, 36.0, 34.0) {
                     if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
@@ -2005,8 +2089,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             if proj_flyout_idx == pi {
                                 proj_flyout_idx = -1
                             } else {
-                                proj_flyout_idx = pi; proj_flyout_y = py; proj_flyout_scroll = 0.0
-                                let _pc = load_project_sessions(proj_names.get(pi), pfly_paths, pfly_titles, pfly_metas, pfly_kinds, 25)
+                                proj_flyout_idx = pi; proj_flyout_y = py; proj_flyout_scroll = 0.0; pfly_show_limit = 6
+                                let _pc = load_project_sessions(proj_names.get(pi), pfly_paths, pfly_titles, pfly_metas, pfly_kinds, 48)
                             }
                             break
                         }
@@ -2033,9 +2117,25 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 } else if hit_rect(mx, my, r_note_x, 7.0, 26.0, 24.0) {
                     right_drawer_open = true; right_drawer_tab = 1; notes_focused = true
                 } else if hit_rect(mx, my, r_git_x, 7.0, 26.0, 24.0) {
-                    right_drawer_open = true; right_drawer_tab = 2
-                    let d = str_trim(exec_capture(`git -C "${workspace_dir}" diff 2>&1`))
-                    ed_diff_cache = if str_len(d) == 0 { "Working tree clean — no unstaged diff." } else { d }
+                    // Toggle Full Pixel-Perfect Git Client (`Changes | Branches | History`)!
+                    mode = 0
+                    git_client_open = !git_client_open
+                    if git_client_open {
+                        git_list_scroll = 0.0; git_diff_scroll = 0.0; git_commit_focused = false; git_branch_focused = false
+                        git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                        review_changed_cnt = git_staged_p.len() + git_unstaged_p.len()
+                        if git_unstaged_p.len() > 0 {
+                            git_sel_path = git_unstaged_p.get(0); git_sel_staged = false
+                            git_diff_text = git_load_file_diff(workspace_dir, git_sel_path, false, git_unstaged_c.get(0))
+                        } else if git_staged_p.len() > 0 {
+                            git_sel_path = git_staged_p.get(0); git_sel_staged = true
+                            git_diff_text = git_load_file_diff(workspace_dir, git_sel_path, true, git_staged_c.get(0))
+                        } else if git_chashes.len() > 0 {
+                            git_sel_path = ""; git_sel_commit = git_chashes.get(0)
+                            git_diff_text = git_load_commit_diff(workspace_dir, git_sel_commit)
+                        }
+                        status_msg = `Git Client · ${git_branch} (${review_changed_cnt} changes)`
+                    }
                 } else if hit_rect(mx, my, r_more_x, 7.0, 26.0, 24.0) {
                     popover_open = if popover_open == 3 { 0 } else { 3 }
                 } else if mode == 0 && tab_titles.len() > 0 {
@@ -2074,7 +2174,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             active_sess_path = tab_paths.get(active_tab)
                             session_title = tab_titles.get(active_tab)
                             active_proj_name = tab_projs.get(active_tab)
-                            agy_conv_id = ""
+                            agy_conv_id = ""; git_client_open = false
                             if str_len(active_sess_path) > 0 {
                                 let _ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
                                 sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
@@ -2182,77 +2282,72 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 if hit_rect(mx, my, sbx, sby, drawer_width(), sbh) {
                 handled = true
                 let list_y = sby + 44.0
-                if mode == 0 && my >= list_y {
-                    // Check Projects Sidebar Footer: Search ⌘E + Add Project
-                    let fy = sby + sbh - 38.0
-                    if my >= fy - 4.0 {
-                        if hit_rect(mx, my, sbx + 10.0, fy + 2.0, 108.0, 28.0) {
-                            history_flyout = true; history_search = ""; history_scroll = 0.0
-                        } else if hit_rect(mx, my, sbx + 124.0, fy + 2.0, drawer_width() - 134.0, 28.0) {
-                            let picked = str_trim(open_file_dialog_path("Pick a file in Project Folder"))
-                            if str_len(picked) > 0 {
-                                let idx = str_rfind(picked, "/")
-                                let dir = if idx > 0 { str_left(picked, idx) } else { picked }
-                                workspace_dir = dir; git_branch = detect_git_branch(dir); refresh_workspace_files(dir, ws_files)
-                                review_changed_cnt = count_git_changes(dir); review_dismissed = false
-                                status_msg = `Switched project: ${path_basename(dir)}`
+                if mode == 0 {
+                    let sb_hit = sidebar_projects_hit_test(wh, mx, my, sidebar_scroll, proj_names, expanded_proj, exp_titles.len(), exp_show_limit)
+                    if sb_hit == 1000 {
+                        history_flyout = true; history_search = ""; history_scroll = 0.0; hist_show_limit = 6; drawer_open = false
+                    } else if sb_hit == 1001 {
+                        if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
+                        if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
+                        clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                        active_sess_path = ""; agy_conv_id = ""; session_id = i64_to_str(unix_ms()); session_title = "New Session"
+                        git_client_open = false; drawer_open = false
+                        if tab_titles.len() < 6 {
+                            tab_paths.push(""); tab_titles.push("New Session"); tab_projs.push(active_proj_name); tab_kinds.push("ACP"); active_tab = tab_titles.len() - 1
+                        }
+                        chat_scroll = 0.0; status_msg = "Opened new session tab"
+                    } else if sb_hit == 1004 {
+                        let picked = str_trim(open_file_dialog_path("Pick a file in Project Folder"))
+                        if str_len(picked) > 0 {
+                            let idx = str_rfind(picked, "/")
+                            let dir = if idx > 0 { str_left(picked, idx) } else { picked }
+                            workspace_dir = dir; git_branch = detect_git_branch(dir); refresh_workspace_files(dir, ws_files)
+                            review_changed_cnt = count_git_changes(dir); review_dismissed = false
+                            status_msg = `Switched project: ${path_basename(dir)}`
+                        }
+                    } else if sb_hit == 1002 {
+                        exp_show_limit = exp_show_limit + 6
+                    } else if sb_hit == 1003 {
+                        exp_show_limit = 6; sidebar_scroll = 0.0
+                    } else if sb_hit >= 2000 && sb_hit < 3000 {
+                        let i = sb_hit - 2000
+                        if i == expanded_proj {
+                            expanded_proj = -1
+                        } else {
+                            expanded_proj = i; exp_show_limit = 6
+                            let _ec = load_project_sessions(proj_names.get(i), exp_paths, exp_titles, exp_metas, exp_kinds, 48)
+                            let wsp = proj_ws.get(i)
+                            if str_len(wsp) > 0 && fs_exists(wsp) {
+                                workspace_dir = wsp; git_branch = detect_git_branch(wsp); refresh_workspace_files(wsp, ws_files)
+                                review_changed_cnt = count_git_changes(wsp); review_dismissed = false
                             }
                         }
-                    } else {
-                    let mut i: i64 = 0
-                    let mut y = list_y + 4.0 - sidebar_scroll
-                    let mut clicked: bool = false
-                    while i < proj_names.len() && !clicked {
-                        let is_exp = (i == expanded_proj)
-                        if hit_rect(mx, my, sbx + 8.0, y, drawer_width() - 16.0, 34.0) {
-                            if is_exp {
-                                expanded_proj = -1
+                    } else if sb_hit >= 3000 {
+                        let si = sb_hit - 3000
+                        if si < exp_titles.len() {
+                            if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
+                            if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
+                            git_client_open = false
+                            active_sess_path = exp_paths.get(si)
+                            session_title = exp_titles.get(si); agy_conv_id = ""
+                            if expanded_proj >= 0 && expanded_proj < proj_names.len() { active_proj_name = proj_names.get(expanded_proj) }
+                            let mut ftab: i64 = -1; let mut tk: i64 = 0
+                            while tk < tab_paths.len() {
+                                if str_eq(tab_paths.get(tk), active_sess_path) { ftab = tk; break }
+                                tk = tk + 1
+                            }
+                            if ftab >= 0 { active_tab = ftab }
+                            else if tab_titles.len() < 6 {
+                                tab_paths.push(active_sess_path); tab_titles.push(session_title); tab_projs.push(active_proj_name); tab_kinds.push(exp_kinds.get(si))
+                                active_tab = tab_titles.len() - 1
                             } else {
-                                expanded_proj = i
-                                let _ec = load_project_sessions(proj_names.get(i), exp_paths, exp_titles, exp_metas, exp_kinds, 25)
-                                let wsp = proj_ws.get(i)
-                                if str_len(wsp) > 0 && fs_exists(wsp) {
-                                    workspace_dir = wsp; git_branch = detect_git_branch(wsp); refresh_workspace_files(wsp, ws_files)
-                                    review_changed_cnt = count_git_changes(wsp); review_dismissed = false
-                                }
+                                tab_paths.set(active_tab, active_sess_path); tab_titles.set(active_tab, session_title); tab_projs.set(active_tab, active_proj_name); tab_kinds.set(active_tab, exp_kinds.get(si))
                             }
-                            clicked = true
+                            let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                            sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
+                            chat_scroll = 0.0; drawer_open = false
+                            status_msg = `Opened "${text_truncate(session_title, 28)}" in tab (${ld} msgs)`
                         }
-                        y = y + 38.0
-                        if is_exp && !clicked {
-                            let mut si: i64 = 0
-                            while si < exp_titles.len() && !clicked {
-                                if hit_rect(mx, my, sbx + 16.0, y, drawer_width() - 24.0, 38.0) {
-                                    if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
-                                    if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
-                                    active_sess_path = exp_paths.get(si)
-                                    session_title = exp_titles.get(si); agy_conv_id = ""
-                                    active_proj_name = proj_names.get(i)
-                                    // Open in NEW TAB (or focus existing tab!)
-                                    let mut ftab: i64 = -1; let mut tk: i64 = 0
-                                    while tk < tab_paths.len() {
-                                        if str_eq(tab_paths.get(tk), active_sess_path) { ftab = tk; break }
-                                        tk = tk + 1
-                                    }
-                                    if ftab >= 0 { active_tab = ftab }
-                                    else if tab_titles.len() < 6 {
-                                        tab_paths.push(active_sess_path); tab_titles.push(session_title); tab_projs.push(active_proj_name); tab_kinds.push(exp_kinds.get(si))
-                                        active_tab = tab_titles.len() - 1
-                                    } else {
-                                        tab_paths.set(active_tab, active_sess_path); tab_titles.set(active_tab, session_title); tab_projs.set(active_tab, active_proj_name); tab_kinds.set(active_tab, exp_kinds.get(si))
-                                    }
-                                    let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                    sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
-                                    chat_scroll = 0.0; drawer_open = false
-                                    status_msg = `Opened "${text_truncate(session_title, 28)}" in tab (${ld} msgs)`
-                                    clicked = true
-                                }
-                                y = y + 42.0; si = si + 1
-                            }
-                            y = y + 4.0
-                        }
-                        i = i + 1
-                    }
                     }
                 } else if mode == 2 {
                     let dw_ed = drawer_width()
@@ -2894,7 +2989,98 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 12. Chat Collapsible `Worked for Xs` Toggle, Markdown Code Copy, Review Bar & Composer Clicks
+            // 11B. Full Pixel-Perfect Git Client Clicks (`Changes | Branches | History`)
+            if !handled && mode == 0 && git_client_open && my >= top_h && my < wh - st_h {
+                handled = true
+                let gh = git_client_hit_test(
+                    main_x, main_w, top_h, wh - top_h - st_h, mx, my, git_list_scroll,
+                    git_branch, git_sub_tab, git_staged_p.len(), git_unstaged_p.len(), git_branches.len(), git_chashes.len()
+                )
+                git_commit_focused = (gh == 32)
+                git_branch_focused = (gh == 34)
+                if gh >= 10 && gh <= 12 {
+                    git_sub_tab = gh - 10; git_list_scroll = 0.0; git_diff_scroll = 0.0
+                    if git_sub_tab == 2 && git_chashes.len() > 0 {
+                        git_sel_commit = git_chashes.get(0)
+                        git_diff_text = git_load_commit_diff(workspace_dir, git_sel_commit)
+                    }
+                } else if gh == 20 || gh == 21 || gh == 22 {
+                    let op = if gh == 20 { "fetch" } else if gh == 21 { "pull" } else { "push" }
+                    let out = git_remote_op(workspace_dir, op)
+                    git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                    toast_msg = if str_len(out) > 0 { text_truncate(out, 48) } else { `git ${op} completed` }
+                    toast_until_ms = now_ms() + 3000
+                } else if gh == 23 {
+                    git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                    review_changed_cnt = git_staged_p.len() + git_unstaged_p.len()
+                    toast_msg = "Refreshed Git status"; toast_until_ms = now_ms() + 2000
+                } else if gh == 24 {
+                    git_client_open = false
+                } else if gh == 30 {
+                    git_unstage_all(workspace_dir)
+                    git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                } else if gh == 31 {
+                    git_stage_all(workspace_dir)
+                    git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                } else if gh == 33 {
+                    let out = git_commit(workspace_dir, git_commit_msg)
+                    git_commit_msg = ""; git_commit_focused = false
+                    git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                    review_changed_cnt = git_staged_p.len() + git_unstaged_p.len()
+                    toast_msg = text_truncate(out, 48); toast_until_ms = now_ms() + 3000
+                } else if gh == 35 {
+                    let out = git_create_branch(workspace_dir, git_new_branch)
+                    git_new_branch = ""; git_branch_focused = false
+                    git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                    toast_msg = text_truncate(out, 48); toast_until_ms = now_ms() + 3000
+                } else if gh >= 1000 && gh < 2000 {
+                    let idx = gh - 1000
+                    if idx < git_staged_p.len() {
+                        git_sel_path = git_staged_p.get(idx); git_sel_staged = true; git_diff_scroll = 0.0
+                        git_diff_text = git_load_file_diff(workspace_dir, git_sel_path, true, git_staged_c.get(idx))
+                    }
+                } else if gh >= 2000 && gh < 3000 {
+                    let idx = gh - 2000
+                    if idx < git_staged_p.len() {
+                        git_unstage_file(workspace_dir, git_staged_p.get(idx))
+                        git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                    }
+                } else if gh >= 3000 && gh < 4000 {
+                    let idx = gh - 3000
+                    if idx < git_unstaged_p.len() {
+                        git_sel_path = git_unstaged_p.get(idx); git_sel_staged = false; git_diff_scroll = 0.0
+                        git_diff_text = git_load_file_diff(workspace_dir, git_sel_path, false, git_unstaged_c.get(idx))
+                    }
+                } else if gh >= 4000 && gh < 5000 {
+                    let idx = gh - 4000
+                    if idx < git_unstaged_p.len() {
+                        git_stage_file(workspace_dir, git_unstaged_p.get(idx))
+                        git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                    }
+                } else if gh >= 5000 && gh < 6000 {
+                    let idx = gh - 5000
+                    if idx < git_unstaged_p.len() {
+                        git_discard_file(workspace_dir, git_unstaged_p.get(idx), git_unstaged_c.get(idx))
+                        git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                        review_changed_cnt = git_staged_p.len() + git_unstaged_p.len()
+                    }
+                } else if gh >= 6000 && gh < 7000 {
+                    let idx = gh - 6000
+                    if idx < git_branches.len() {
+                        let out = git_checkout(workspace_dir, git_branches.get(idx))
+                        git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                        toast_msg = text_truncate(out, 48); toast_until_ms = now_ms() + 3000
+                    }
+                } else if gh >= 7000 {
+                    let idx = gh - 7000
+                    if idx < git_chashes.len() {
+                        git_sel_commit = git_chashes.get(idx); git_diff_scroll = 0.0
+                        git_diff_text = git_load_commit_diff(workspace_dir, git_sel_commit)
+                    }
+                }
+            }
+
+            // 12. Chat Collapsible `Worked for Xs` Toggle, Message Footer Actions, Markdown Code Copy, Review Bar & Composer Clicks
             if !handled && (mode == 0 || mode == 1) {
                 let worked_idx = hit_test_worked_bar(
                     main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
@@ -2906,15 +3092,47 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     heights_dirty = true
                     handled = true
                 } else {
-                    let copied = hit_test_chat_code_copy(
-                        win, main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
-                        msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights
+                    let foot_hit = hit_test_chat_footer(
+                        main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
+                        msg_roles, msg_heights
                     )
-                    if str_len(copied) > 0 {
-                        let _ok = clipboard_write(copied)
-                        status_msg = "Copied code block to clipboard"
-                        toast_msg = "Copied code block to clipboard"; toast_until_ms = now_ms() + 2600
+                    if foot_hit >= 0 {
+                        let mi = foot_hit / 10
+                        let act = foot_hit % 10
+                        if act == 1 && mi < msg_contents.len() {
+                            let _ok = clipboard_write(msg_contents.get(mi))
+                            toast_msg = "Copied response to clipboard"; toast_until_ms = now_ms() + 2400
+                        } else if act == 2 && mi < msg_contents.len() {
+                            notes_text = notes_text + `\n\n---\n${text_truncate(msg_contents.get(mi), 420)}`
+                            let _ok = save_workspace_notes(notes_text)
+                            toast_msg = "Bookmarked snippet to Notes"; toast_until_ms = now_ms() + 2400
+                        } else if act == 3 && str_len(active_sess_path) > 0 {
+                            let fk = fork_session_file(active_sess_path)
+                            if str_len(fk) > 0 && tab_titles.len() < 6 {
+                                active_sess_path = fk; session_title = `Fork · ${session_title}`
+                                tab_paths.push(fk); tab_titles.push(session_title); tab_projs.push(active_proj_name); tab_kinds.push("ACP"); active_tab = tab_titles.len() - 1
+                                toast_msg = "Forked session into new tab"; toast_until_ms = now_ms() + 2600
+                            }
+                        } else if act == 5 {
+                            toast_msg = "Rated response helpful"; toast_until_ms = now_ms() + 2200
+                        } else if act == 6 {
+                            toast_msg = "Feedback noted"; toast_until_ms = now_ms() + 2200
+                        } else if act == 7 && mi > 0 && mi - 1 < msg_contents.len() {
+                            input_text = msg_contents.get(mi - 1); input_cursor = str_len(input_text)
+                            toast_msg = "Loaded prompt into composer"; toast_until_ms = now_ms() + 2200
+                        }
                         handled = true
+                    } else {
+                        let copied = hit_test_chat_code_copy(
+                            win, main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
+                            msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights
+                        )
+                        if str_len(copied) > 0 {
+                            let _ok = clipboard_write(copied)
+                            status_msg = "Copied code block to clipboard"
+                            toast_msg = "Copied code block to clipboard"; toast_until_ms = now_ms() + 2600
+                            handled = true
+                        }
                     }
                 }
             }
