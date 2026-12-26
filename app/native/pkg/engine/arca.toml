@@ -1,0 +1,10 @@
+[package]
+name = "forge_engine"
+version = "0.2027.01"
+arca = "0.2027.01"
+edition = "2026"
+caps = []
+test_caps = []
+
+[dependencies]
+rakitkode = { path = "../../../../core/rakitkode" }

@@ -1,0 +1,246 @@
+/// Pure-Arca Shared `~/.forge-ade` Session & Workspace Store (`caps = ["Fs", "Env"]`).
+/// Reads real ForgeADE sessions (`~/.forge-ade/sessions/*.json`), providers, bots,
+/// and recent workspaces; saves Arca-created sessions as `arca_<id>.json`.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, modified_ms as fs_mtime, mkdir_all as fs_mkdir_all } from "std/fs"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
+import { len as str_len, eq as str_eq, trim as str_trim, ends_with as str_ends_with, split as str_split, split_count as str_split_count, to_string as i64_to_str } from "std/string"
+import { StringVec, StringMap, Vec } from "std/collections"
+
+export fn forge_home_dir() -> string {
+    let home = env_get("HOME")
+    if str_len(home) == 0 { return ".forge-ade" }
+    return `${home}/.forge-ade`
+}
+
+export fn providers_config_path() -> string {
+    return `${forge_home_dir()}/providers_config.json`
+}
+
+export fn bots_config_path() -> string {
+    return `${forge_home_dir()}/bots.json`
+}
+
+export fn recent_workspaces_path() -> string {
+    return `${forge_home_dir()}/recent-workspaces.json`
+}
+
+export fn sessions_dir() -> string {
+    return `${forge_home_dir()}/sessions`
+}
+
+/// Load up to `max_count` most recently modified ForgeADE sessions sorted newest-first.
+export fn load_recent_sessions(
+    paths_out: StringVec,
+    titles_out: StringVec,
+    metas_out: StringVec,
+    max_count: i64
+) -> i64 {
+    paths_out.clear()
+    titles_out.clear()
+    metas_out.clear()
+
+    let dir = sessions_dir()
+    if !fs_exists(dir) { return 0 }
+    let listing = fs_list_dir(dir)
+    if str_len(listing) == 0 { return 0 }
+
+    let all_paths = StringVec.new()
+    let all_names = StringVec.new()
+    let all_mtimes = Vec.new()
+
+    let n = str_split_count(listing, "\n")
+    let mut i: i64 = 0
+    while i < n {
+        let fname = str_trim(str_split(listing, "\n", i))
+        if str_len(fname) > 5 && str_ends_with(fname, ".json") && !str_eq(fname, "info.json") {
+            let full = `${dir}/${fname}`
+            let mt = fs_mtime(full)
+            all_paths.push(full)
+            all_names.push(fname)
+            all_mtimes.push(mt)
+        }
+        i = i + 1
+    }
+
+    let total = all_paths.len()
+    let used = StringMap.new()
+    let mut picked: i64 = 0
+    while picked < max_count && picked < total {
+        let mut best_idx: i64 = -1
+        let mut best_mt: i64 = -1
+        let mut j: i64 = 0
+        while j < total {
+            let p = all_paths.get(j)
+            if !used.contains(p) {
+                let mt = all_mtimes.get(j)
+                if best_idx == -1 || mt > best_mt {
+                    best_mt = mt
+                    best_idx = j
+                }
+            }
+            j = j + 1
+        }
+        if best_idx < 0 { break }
+        let bp = all_paths.get(best_idx)
+        let bn = all_names.get(best_idx)
+        used.set(bp, "1")
+
+        let raw = fs_read(bp)
+        let mut title = str_trim(json_get(raw, "name"))
+        if str_len(title) == 0 {
+            title = str_trim(json_get(raw, "title"))
+        }
+        if str_len(title) == 0 {
+            title = bn
+        }
+        let proj = str_trim(json_get(raw, "project_name"))
+        let msgs_json = json_get(raw, "messages")
+        let mut msg_cnt: i64 = 0
+        if json_is_array(msgs_json) {
+            msg_cnt = json_array_len(msgs_json)
+        }
+        let mut meta = `${msg_cnt} msgs`
+        if str_len(proj) > 0 && !str_eq(proj, ".") {
+            meta = `${proj} · ${msg_cnt} msgs`
+        }
+
+        paths_out.push(bp)
+        titles_out.push(title)
+        metas_out.push(meta)
+        picked = picked + 1
+    }
+
+    all_paths.free()
+    all_names.free()
+    all_mtimes.free()
+    used.free()
+    return picked
+}
+
+/// Load messages (`role`, `content`) from both ForgeADE v1 (`content`) and v2 (`blocks`) sessions.
+export fn load_session_messages(path: string, roles_out: StringVec, contents_out: StringVec) -> i64 {
+    roles_out.clear()
+    contents_out.clear()
+    if !fs_exists(path) { return 0 }
+    let raw = fs_read(path)
+    if str_len(raw) == 0 { return 0 }
+    let msgs = json_get(raw, "messages")
+    if !json_is_array(msgs) { return 0 }
+
+    let n = json_array_len(msgs)
+    let mut i: i64 = 0
+    let mut loaded: i64 = 0
+    while i < n {
+        let item = json_array_get(msgs, i)
+        let role = str_trim(json_get(item, "role"))
+        let mut content = str_trim(json_get(item, "content"))
+        if json_is_array(content) {
+            let cn = json_array_len(content)
+            let mut ci: i64 = 0
+            let mut acc = ""
+            while ci < cn {
+                let part = json_array_get(content, ci)
+                let ptype = str_trim(json_get(part, "type"))
+                let ptext = str_trim(json_get(part, "text"))
+                if (str_eq(ptype, "text") || str_len(ptype) == 0) && str_len(ptext) > 0 {
+                    if str_len(acc) > 0 { acc = acc + "\n\n" }
+                    acc = acc + ptext
+                } else if str_eq(ptype, "tool_use") {
+                    let tn = str_trim(json_get(part, "name"))
+                    if str_len(tn) > 0 {
+                        if str_len(acc) > 0 { acc = acc + "\n" }
+                        acc = acc + `[Tool: ${tn}]`
+                    }
+                }
+                ci = ci + 1
+            }
+            content = str_trim(acc)
+        }
+        if str_len(content) == 0 {
+            let blocks = json_get(item, "blocks")
+            if json_is_array(blocks) {
+                let bn = json_array_len(blocks)
+                let mut bi: i64 = 0
+                let mut text_acc = ""
+                while bi < bn {
+                    let blk = json_array_get(blocks, bi)
+                    let btype = str_trim(json_get(blk, "block_type"))
+                    let btext = str_trim(json_get(blk, "text"))
+                    if (str_eq(btype, "text") || str_len(btype) == 0) && str_len(btext) > 0 {
+                        if str_len(text_acc) > 0 { text_acc = text_acc + "\n\n" }
+                        text_acc = text_acc + btext
+                    } else if str_eq(btype, "tool_use") {
+                        let tname = str_trim(json_get(blk, "name"))
+                        if str_len(tname) > 0 {
+                            if str_len(text_acc) > 0 { text_acc = text_acc + "\n" }
+                            text_acc = text_acc + `[Tool: ${tname}]`
+                        }
+                    }
+                    bi = bi + 1
+                }
+                content = str_trim(text_acc)
+            }
+        }
+        if str_len(role) > 0 && str_len(content) > 0 {
+            roles_out.push(role)
+            contents_out.push(content)
+            loaded = loaded + 1
+        }
+        i = i + 1
+    }
+    return loaded
+}
+
+/// Save an Arca-originated session safely as `~/.forge-ade/sessions/arca_<id>.json`.
+export fn save_arca_session(
+    session_id: string,
+    title: string,
+    model: string,
+    project: string,
+    roles: StringVec,
+    contents: StringVec
+) -> bool {
+    let dir = sessions_dir()
+    fs_mkdir_all(dir)
+    let path = `${dir}/arca_${session_id}.json`
+
+    let mut msgs_json = "["
+    let n = roles.len()
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { msgs_json = msgs_json + "," }
+        let r = json_quote(roles.get(i))
+        let c = json_quote(contents.get(i))
+        msgs_json = msgs_json + `{"id":"m-${i}","role":${r},"content":${c}}`
+        i = i + 1
+    }
+    msgs_json = msgs_json + "]"
+
+    let sid = json_quote(`arca_${session_id}`)
+    let nm = json_quote(title)
+    let md = json_quote(model)
+    let pj = json_quote(project)
+    let doc = `{"id":${sid},"name":${nm},"model":${md},"project_name":${pj},"messages":${msgs_json}}`
+    return fs_write(path, doc) >= 0
+}
+
+/// Load recent workspace directory paths from `~/.forge-ade/recent-workspaces.json`.
+export fn load_recent_workspaces(out: StringVec) -> i64 {
+    out.clear()
+    let p = recent_workspaces_path()
+    if !fs_exists(p) { return 0 }
+    let raw = fs_read(p)
+    if !json_is_array(raw) { return 0 }
+    let n = json_array_len(raw)
+    let mut i: i64 = 0
+    while i < n {
+        let ws = str_trim(json_array_get(raw, i))
+        if str_len(ws) > 0 {
+            out.push(ws)
+        }
+        i = i + 1
+    }
+    return out.len()
+}

@@ -1,0 +1,16 @@
+[package]
+name = "forge-ade"
+version = "0.2027.01"
+arca = "0.2027.01"
+edition = "2026"
+caps = ["Ffi", "Fs", "Net", "Env", "Process", "Tty", "Stdio"]
+test_caps = []
+allow_ffi = true
+
+[dependencies]
+ui = { path = "../../../../research/arca/pkg/ui" }
+native = { path = "../../../../research/arca/pkg/native", caps = ["Ffi", "Fs", "Net", "Process", "Tty", "Stdio"], allow_ffi = true }
+rakitkode = { path = "../../core/rakitkode" }
+sessions = { path = "../../core/sessions", caps = ["Fs", "Env"] }
+theme = { path = "pkg/theme" }
+icons = { path = "pkg/icons" }

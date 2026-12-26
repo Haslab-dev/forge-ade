@@ -1,0 +1,5 @@
+build/
+.arca/
+*.o
+.DS_Store
+.tmp_*

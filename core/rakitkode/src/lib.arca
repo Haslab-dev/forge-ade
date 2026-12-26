@@ -1,0 +1,271 @@
+/// Pure sans-I/O RakitKode Internal Agent Engine (`caps = []`).
+/// Parses real `~/.forge-ade/providers_config.json` & `bots.json`, builds OpenAI/Ollama
+/// streaming payloads, decodes SSE/NDJSON deltas, and tracks TPS & permissions.
+
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
+import { len as str_len, eq as str_eq, trim as str_trim, contains as str_contains, starts_with as str_starts_with, ends_with as str_ends_with, left as str_left, slice as str_slice } from "std/string"
+import { StringVec } from "std/collections"
+
+/// Mode constants: 0 = Agent, 1 = Bot, 2 = Editor.
+export fn mode_name(mode: i64) -> string {
+    if mode == 0 { return "Agent" }
+    if mode == 1 { return "Bot" }
+    if mode == 2 { return "Editor" }
+    return "Agent"
+}
+
+/// Permission mode label (0=Full access, 1=Auto-Edit, 2=Ask, 3=Plan).
+export fn permission_label(perm: i64) -> string {
+    if perm == 0 { return "Full access" }
+    if perm == 1 { return "Auto-Edit" }
+    if perm == 2 { return "Ask" }
+    if perm == 3 { return "Plan" }
+    return "Full access"
+}
+
+/// Route a prompt to a default provider (`pandu-micro` local vs cloud).
+export fn route_provider(mode: i64, local_only: bool) -> string {
+    if local_only { return "ollama/pandu-micro" }
+    if mode == 0 { return "anthropic/claude-sonnet" }
+    if mode == 1 { return "gemini/flash" }
+    return "openai/codex"
+}
+
+/// Format a session history entry for the Left Rail history list.
+export fn format_session_entry(id: i64, mode: i64, title: string, turns: i64) -> string {
+    let m = mode_name(mode)
+    return `[#${id} ${m}] ${title} (${turns} turns)`
+}
+
+/// Format a streaming chat token delta event (SSE / UI stream chunk).
+export fn format_stream_chunk(session_id: i64, seq: i64, token: string) -> string {
+    return `{"type":"delta","session":${session_id},"seq":${seq},"text":"${token}"}`
+}
+
+/// Compute tokens-per-second (TPS) telemetry from `tokens` and `elapsed_ms`.
+export fn compute_tps(tokens: i64, elapsed_ms: i64) -> i64 {
+    if elapsed_ms <= 0 { return 0 }
+    return (tokens * 1000) / elapsed_ms
+}
+
+fn extract_model_id(entry: string) -> string {
+    let trimmed = str_trim(entry)
+    if str_len(trimmed) == 0 { return "" }
+    if str_starts_with(trimmed, "{") {
+        let id = str_trim(json_get(trimmed, "id"))
+        if str_len(id) > 0 { return id }
+        return str_trim(json_get(trimmed, "name"))
+    }
+    return trimmed
+}
+
+/// Parse `~/.forge-ade/providers_config.json` into selectable provider+model rows.
+export fn parse_providers_json(
+    raw: string,
+    ids_out: StringVec,
+    names_out: StringVec,
+    urls_out: StringVec,
+    keys_out: StringVec,
+    models_out: StringVec
+) -> i64 {
+    ids_out.clear()
+    names_out.clear()
+    urls_out.clear()
+    keys_out.clear()
+    models_out.clear()
+
+    if !json_is_array(raw) { return 0 }
+    let n = json_array_len(raw)
+    let mut i: i64 = 0
+    while i < n {
+        let item = json_array_get(raw, i)
+        let enabled = str_trim(json_get(item, "enabled"))
+        let base_url = str_trim(json_get(item, "base_url"))
+        if !str_eq(enabled, "false") && str_len(base_url) > 0 {
+            let pid = str_trim(json_get(item, "id"))
+            let mut pname = str_trim(json_get(item, "name"))
+            if str_len(pname) == 0 { pname = pid }
+            let api_key = str_trim(json_get(item, "api_key"))
+
+            let sel = json_get(item, "selected_models")
+            let mut added_for_provider: i64 = 0
+            if json_is_array(sel) {
+                let sn = json_array_len(sel)
+                let mut j: i64 = 0
+                while j < sn && j < 12 {
+                    let mid = extract_model_id(json_array_get(sel, j))
+                    if str_len(mid) > 0 {
+                        ids_out.push(pid)
+                        names_out.push(pname)
+                        urls_out.push(base_url)
+                        keys_out.push(api_key)
+                        models_out.push(mid)
+                        added_for_provider = added_for_provider + 1
+                    }
+                    j = j + 1
+                }
+            }
+            if added_for_provider == 0 {
+                let avail = json_get(item, "available_models")
+                if json_is_array(avail) {
+                    let an = json_array_len(avail)
+                    let mut j: i64 = 0
+                    while j < an && j < 4 {
+                        let mid = extract_model_id(json_array_get(avail, j))
+                        if str_len(mid) > 0 {
+                            ids_out.push(pid)
+                            names_out.push(pname)
+                            urls_out.push(base_url)
+                            keys_out.push(api_key)
+                            models_out.push(mid)
+                            added_for_provider = added_for_provider + 1
+                        }
+                        j = j + 1
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return models_out.len()
+}
+
+/// Parse `~/.forge-ade/bots.json` into parallel bot metadata vectors.
+export fn parse_bots_json(
+    raw: string,
+    ids_out: StringVec,
+    names_out: StringVec,
+    roles_out: StringVec,
+    prompts_out: StringVec,
+    workspaces_out: StringVec
+) -> i64 {
+    ids_out.clear()
+    names_out.clear()
+    roles_out.clear()
+    prompts_out.clear()
+    workspaces_out.clear()
+
+    if !json_is_array(raw) { return 0 }
+    let n = json_array_len(raw)
+    let mut i: i64 = 0
+    while i < n {
+        let item = json_array_get(raw, i)
+        let name = str_trim(json_get(item, "name"))
+        if str_len(name) > 0 {
+            ids_out.push(str_trim(json_get(item, "id")))
+            names_out.push(name)
+            let mut role = str_trim(json_get(item, "role"))
+            if str_len(role) == 0 { role = "AI Assistant" }
+            roles_out.push(role)
+            prompts_out.push(str_trim(json_get(item, "systemPrompt")))
+            workspaces_out.push(str_trim(json_get(item, "workspacePath")))
+        }
+        i = i + 1
+    }
+    return names_out.len()
+}
+
+/// Build the full streaming chat completions URL from a provider's `base_url`.
+export fn build_chat_endpoint(base_url: string) -> string {
+    let mut url = str_trim(base_url)
+    let n = str_len(url)
+    if n > 1 && str_ends_with(url, "/") {
+        url = str_left(url, n - 1)
+    }
+    if str_ends_with(url, "/chat/completions") || str_ends_with(url, "/api/chat") {
+        return url
+    }
+    if str_contains(url, "11434") && !str_contains(url, "/v1") {
+        if str_ends_with(url, "/api") { return `${url}/chat` }
+        return `${url}/api/chat`
+    }
+    return `${url}/chat/completions`
+}
+
+/// Format an HTTP Authorization header value from an API key.
+export fn build_auth_header(api_key: string) -> string {
+    let k = str_trim(api_key)
+    if str_len(k) == 0 { return "" }
+    if str_starts_with(k, "Bearer ") { return k }
+    return `Bearer ${k}`
+}
+
+/// Build a streaming OpenAI/Ollama chat JSON payload from conversation history.
+export fn build_chat_payload(
+    model: string,
+    system_prompt: string,
+    roles: StringVec,
+    contents: StringVec
+) -> string {
+    let mut msgs = "["
+    let mut count: i64 = 0
+    let sp = str_trim(system_prompt)
+    if str_len(sp) > 0 {
+        msgs = msgs + `{"role":"system","content":${json_quote(sp)}}`
+        count = count + 1
+    }
+    let total = roles.len()
+    let mut start: i64 = 0
+    if total > 20 { start = total - 20 }
+    let mut i: i64 = start
+    while i < total {
+        let r = roles.get(i)
+        let c = contents.get(i)
+        if str_len(c) > 0 && (str_eq(r, "user") || str_eq(r, "assistant") || str_eq(r, "system")) {
+            if count > 0 { msgs = msgs + "," }
+            msgs = msgs + `{"role":${json_quote(r)},"content":${json_quote(c)}}`
+            count = count + 1
+        }
+        i = i + 1
+    }
+    msgs = msgs + "]"
+    return `{"model":${json_quote(model)},"stream":true,"messages":${msgs}}`
+}
+
+/// True when an SSE/NDJSON line signals stream completion.
+export fn is_stream_done(line: string) -> bool {
+    let t = str_trim(line)
+    if str_eq(t, "data: [DONE]") || str_eq(t, "data:[DONE]") || str_eq(t, "[DONE]") {
+        return true
+    }
+    if str_starts_with(t, "{") && str_eq(str_trim(json_get(t, "done")), "true") {
+        return true
+    }
+    return false
+}
+
+/// Extract text delta from one OpenAI SSE (`data: {...}`) or Ollama NDJSON line.
+export fn extract_stream_delta(line: string) -> string {
+    let mut t = str_trim(line)
+    if str_len(t) == 0 { return "" }
+    if str_starts_with(t, "data:") {
+        t = str_trim(str_slice(t, 5))
+    }
+    if str_len(t) == 0 || str_eq(t, "[DONE]") || !str_starts_with(t, "{") {
+        return ""
+    }
+    // OpenAI streaming format: choices[0].delta.content
+    let choices = json_get(t, "choices")
+    if json_is_array(choices) && json_array_len(choices) > 0 {
+        let c0 = json_array_get(choices, 0)
+        let delta = json_get(c0, "delta")
+        if str_len(delta) > 0 {
+            let content = json_get(delta, "content")
+            if str_len(content) > 0 { return content }
+        }
+        let msg = json_get(c0, "message")
+        if str_len(msg) > 0 {
+            let content = json_get(msg, "content")
+            if str_len(content) > 0 { return content }
+        }
+    }
+    // Ollama NDJSON streaming format: message.content or response
+    let omsg = json_get(t, "message")
+    if str_len(omsg) > 0 {
+        let content = json_get(omsg, "content")
+        if str_len(content) > 0 { return content }
+    }
+    let resp = json_get(t, "response")
+    if str_len(resp) > 0 { return resp }
+    return ""
+}

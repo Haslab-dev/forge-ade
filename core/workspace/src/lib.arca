@@ -1,0 +1,5 @@
+/// Pure sans-I/O ForgeADE Workspace & Session History Manager (`caps = []`).
+
+export fn workspace_summary(name: string, active_mode: string, sessions: i64) -> string {
+    return `workspace="${name}" mode="${active_mode}" sessions=${sessions}`
+}

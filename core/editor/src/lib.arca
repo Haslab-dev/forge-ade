@@ -1,0 +1,10 @@
+/// Pure sans-I/O ForgeADE Editor & Unified Diff Core (`caps = []`).
+
+export fn status_line(file_path: string, line: i64, col: i64, modified: bool) -> string {
+    if modified { return `${file_path} [+] Ln ${line}, Col ${col}` }
+    return `${file_path} Ln ${line}, Col ${col}`
+}
+
+export fn diff_hunk(old_line: i64, new_line: i64) -> string {
+    return `@@ -${old_line},1 +${new_line},1 @@`
+}

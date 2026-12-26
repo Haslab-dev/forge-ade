@@ -1,0 +1,833 @@
+/// ForgeADE · RakitKode — Pure-Arca Native Desktop Application (Unified Metal GPU).
+/// Zero C/Obj-C application logic: 100% pure Arca built on `pkg/native` + `pkg/ui` + `core/*`.
+
+import {
+    metal_available, window_open, win_width, win_height,
+    begin_frame, end_frame, load_svg_icon, poll_event,
+    ev_x, ev_y, ev_dy, ev_key, ev_mods, ev_text, window_close,
+    clipboard_read, open_file_dialog_path, exec_capture,
+    http_stream_open, http_stream_has_line, http_stream_poll_line,
+    http_stream_status, http_stream_error, http_stream_close,
+    measure_text_width
+} from "native"
+import {
+    hit_rect, center_x, center_y, min_f64, max_f64,
+    scroll_clamp, scroll_apply, popover_above_y, popover_clamp_x,
+    has_mod, text_is_submit, text_apply_key, editor_apply_key, text_truncate
+} from "ui"
+import {
+    bg_canvas, rail_width, drawer_width, topbar_height, statusbar_height, composer_height
+} from "theme"
+import { icon_count, icon_name } from "icons"
+import {
+    parse_providers_json, parse_bots_json, build_chat_endpoint,
+    build_auth_header, build_chat_payload, extract_stream_delta,
+    is_stream_done, compute_tps
+} from "rakitkode"
+import {
+    providers_config_path, bots_config_path,
+    load_recent_sessions, load_session_messages, save_arca_session, load_recent_workspaces
+} from "sessions"
+import {
+    draw_left_rail, draw_top_bar, draw_sidebar_drawer, measure_chat_height, draw_chat_view,
+    draw_composer, draw_editor_view, draw_status_bar,
+    draw_model_popover, draw_perm_popover, draw_workspace_popover, draw_settings_modal
+} from "./widgets.arca"
+import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file } from "std/fs"
+import { current_dir as env_cwd } from "std/env"
+import { now_ms, unix_ms } from "std/time"
+import { StringVec } from "std/collections"
+import {
+    len as str_len, eq as str_eq, trim as str_trim,
+    starts_with as str_starts_with, slice as str_slice, rfind as str_rfind,
+    split as str_split, split_count as str_split_count, to_string as i64_to_str
+} from "std/string"
+
+fn path_basename(p: string) -> string {
+    let n = str_len(p)
+    if n == 0 { return "workspace" }
+    let idx = str_rfind(p, "/")
+    if idx < 0 || idx + 1 >= n { return p }
+    return str_slice(p, idx + 1)
+}
+
+fn load_all_icons(win: i64) needs { Ffi, Fs } {
+    let n = icon_count()
+    let mut i: i64 = 0
+    while i < n {
+        let nm = icon_name(i)
+        let p1 = `assets/icons/${nm}.svg`
+        let p2 = `app/native/assets/icons/${nm}.svg`
+        let p3 = `/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/icons/${nm}.svg`
+        if fs_exists(p1) {
+            let _ok = load_svg_icon(win, i, p1)
+        } else if fs_exists(p2) {
+            let _ok = load_svg_icon(win, i, p2)
+        } else if fs_exists(p3) {
+            let _ok = load_svg_icon(win, i, p3)
+        }
+        i = i + 1
+    }
+}
+
+fn refresh_workspace_files(ws_dir: string, out: StringVec) {
+    out.clear()
+    let listing = fs_list_dir(ws_dir)
+    if str_len(listing) == 0 { return }
+    let n = str_split_count(listing, "\n")
+    let mut i: i64 = 0
+    while i < n && out.len() < 120 {
+        let name = str_trim(str_split(listing, "\n", i))
+        if str_len(name) > 0 && !str_starts_with(name, ".") {
+            let full = `${ws_dir}/${name}`
+            if fs_is_file(full) {
+                out.push(name)
+            }
+        }
+        i = i + 1
+    }
+}
+
+fn detect_git_branch(ws_dir: string) -> string needs { Process } {
+    let out = str_trim(exec_capture(`git -C "${ws_dir}" rev-parse --abbrev-ref HEAD 2>/dev/null`))
+    if str_len(out) == 0 { return "no-git" }
+    return out
+}
+
+fn run_slash_tool(cmd: string, ws_dir: string) -> string needs { Process, Fs } {
+    let t = str_trim(cmd)
+    if str_eq(t, "/git") {
+        let out = str_trim(exec_capture(`git -C "${ws_dir}" status -sb 2>&1`))
+        if str_len(out) == 0 { return "Working tree clean." }
+        return `$ git status -sb\n${out}`
+    }
+    if str_eq(t, "/diff") {
+        let out = str_trim(exec_capture(`git -C "${ws_dir}" diff --stat 2>&1`))
+        if str_len(out) == 0 { return "No unstaged changes." }
+        return `$ git diff --stat\n${out}`
+    }
+    if str_eq(t, "/ls") {
+        let out = fs_list_dir(ws_dir)
+        if str_len(out) == 0 { return `(empty directory: ${ws_dir})` }
+        return `$ ls ${ws_dir}\n${out}`
+    }
+    if str_starts_with(t, "/read ") {
+        let target = str_trim(str_slice(t, 6))
+        let full = if str_starts_with(target, "/") { target } else { `${ws_dir}/${target}` }
+        if !fs_exists(full) { return `File not found: ${full}` }
+        let body = fs_read(full)
+        return `// ${full}\n${text_truncate(body, 2800)}`
+    }
+    return ""
+}
+
+fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
+    if !metal_available() {
+        println("Metal GPU not available on this host.")
+        return
+    }
+
+    let win = window_open("ForgeADE · Arca", 1360, 860)
+    if win == 0 {
+        println("Failed to open Metal window.")
+        return
+    }
+    load_all_icons(win)
+
+    // ─── Shared `~/.forge-ade` Data Stores ───────────────────────────────────
+    let sess_paths = StringVec.new()
+    let sess_titles = StringVec.new()
+    let sess_metas = StringVec.new()
+    let sess_count = load_recent_sessions(sess_paths, sess_titles, sess_metas, 35)
+
+    let prov_ids = StringVec.new()
+    let prov_names = StringVec.new()
+    let prov_urls = StringVec.new()
+    let prov_keys = StringVec.new()
+    let prov_models = StringVec.new()
+    let _pm_cnt = parse_providers_json(
+        fs_read(providers_config_path()),
+        prov_ids, prov_names, prov_urls, prov_keys, prov_models
+    )
+    if prov_models.len() == 0 {
+        prov_ids.push("local-ollama")
+        prov_names.push("Ollama")
+        prov_urls.push("http://127.0.0.1:11434")
+        prov_keys.push("")
+        prov_models.push("qwen2.5-coder:7b")
+    }
+
+    let bot_ids = StringVec.new()
+    let bot_names = StringVec.new()
+    let bot_roles = StringVec.new()
+    let bot_prompts = StringVec.new()
+    let bot_ws = StringVec.new()
+    let _bot_cnt = parse_bots_json(
+        fs_read(bots_config_path()),
+        bot_ids, bot_names, bot_roles, bot_prompts, bot_ws
+    )
+    if bot_names.len() == 0 {
+        bot_ids.push("default")
+        bot_names.push("RakitKode")
+        bot_roles.push("Pure Arca Coding Agent")
+        bot_prompts.push("You are RakitKode, a concise and accurate systems programming assistant.")
+        bot_ws.push("")
+    }
+
+    let workspaces = StringVec.new()
+    let _ws_cnt = load_recent_workspaces(workspaces)
+
+    // Active conversation messages
+    let msg_roles = StringVec.new()
+    let msg_contents = StringVec.new()
+
+    // ─── Application State ───────────────────────────────────────────────────
+    let mut mode: i64 = 0                // 0 = Agent, 1 = Bot, 2 = Editor
+    let mut drawer_open: bool = true
+    let mut settings_open: bool = false
+    let mut popover_open: i64 = 0        // 0=none, 1=model, 2=perm, 3=workspace
+
+    let mut active_sess: i64 = -1
+    let mut session_id = i64_to_str(unix_ms())
+    let mut session_title = "New Session"
+    let mut active_prov: i64 = 0
+    let mut active_bot: i64 = 0
+    let mut perm_mode: i64 = 0           // 0=Full access, 1=Auto-Edit, 2=Ask, 3=Plan
+
+    let mut workspace_dir = env_cwd()
+    if str_len(workspace_dir) <= 1 && workspaces.len() > 0 {
+        workspace_dir = workspaces.get(0)
+    }
+    let mut git_branch = detect_git_branch(workspace_dir)
+    let ws_files = StringVec.new()
+    refresh_workspace_files(workspace_dir, ws_files)
+
+    // Preload newest real ForgeADE session if available
+    if sess_count > 0 {
+        active_sess = 0
+        session_title = sess_titles.get(0)
+        let _loaded = load_session_messages(sess_paths.get(0), msg_roles, msg_contents)
+    }
+
+    let mut input_text = ""
+    let mut chat_scroll: f64 = 0.0
+    let mut chat_content_h: f64 = 0.0
+    let mut scroll_to_bottom: bool = false
+    let mut sidebar_scroll: f64 = 0.0
+    let mut popover_scroll: f64 = 0.0
+
+    // Streaming HTTP state
+    let mut stream_handle: i64 = 0
+    let mut stream_start_ms: i64 = 0
+    let mut stream_tokens: i64 = 0
+    let mut last_tps: i64 = 0
+    let mut status_msg = `Loaded ${sess_count} sessions · ${prov_models.len()} models · ${bot_names.len()} bots`
+
+    // Editor state
+    let mut ed_file_path = ""
+    let mut ed_file_name = ""
+    let mut ed_content = "// Select a file from the left sidebar or click Open... to edit.\n"
+    let mut ed_dirty: bool = false
+    let mut ed_show_diff: bool = false
+    let mut ed_diff_cache = ""
+    let mut ed_scroll: f64 = 0.0
+    let mut ed_content_h: f64 = 200.0
+    if ws_files.len() > 0 {
+        ed_file_name = ws_files.get(0)
+        ed_file_path = `${workspace_dir}/${ed_file_name}`
+        ed_content = fs_read(ed_file_path)
+    }
+
+    let mut mx: f64 = 0.0
+    let mut my: f64 = 0.0
+    let mut running: bool = true
+
+    // ─── Main Event-Driven Metal Render Loop ─────────────────────────────────
+    while running {
+        // 1. Drain any incoming async HTTP stream lines (non-blocking)
+        if stream_handle != 0 {
+            let mut drained: i64 = 0
+            while http_stream_has_line(stream_handle) && drained < 64 {
+                let line = http_stream_poll_line(stream_handle)
+                if !is_stream_done(line) {
+                    let delta = extract_stream_delta(line)
+                    if str_len(delta) > 0 {
+                        let last_idx = msg_contents.len() - 1
+                        if last_idx >= 0 {
+                            let cur = msg_contents.get(last_idx)
+                            msg_contents.set(last_idx, cur + delta)
+                            stream_tokens = stream_tokens + 1
+                            let elapsed = now_ms() - stream_start_ms
+                            last_tps = compute_tps(stream_tokens, elapsed)
+                            status_msg = `Streaming ${prov_models.get(active_prov)}...`
+                            scroll_to_bottom = true
+                        }
+                    }
+                }
+                drained = drained + 1
+            }
+
+            let st = http_stream_status(stream_handle)
+            if st != 0 && !http_stream_has_line(stream_handle) {
+                let err_txt = str_trim(http_stream_error(stream_handle))
+                if str_len(err_txt) > 0 {
+                    let last_idx = msg_contents.len() - 1
+                    if last_idx >= 0 {
+                        let cur = msg_contents.get(last_idx)
+                        if str_len(cur) == 0 {
+                            msg_contents.set(last_idx, `Stream error: ${err_txt}`)
+                        } else {
+                            msg_contents.set(last_idx, `${cur}\n\n[Error: ${err_txt}]`)
+                        }
+                    }
+                    status_msg = `Error: ${text_truncate(err_txt, 54)}`
+                } else {
+                    let elapsed = now_ms() - stream_start_ms
+                    last_tps = compute_tps(stream_tokens, elapsed)
+                    status_msg = `Completed (${stream_tokens} chunks · ${last_tps} tok/s)`
+                    let _saved = save_arca_session(
+                        session_id, session_title, prov_models.get(active_prov),
+                        path_basename(workspace_dir), msg_roles, msg_contents
+                    )
+                }
+                http_stream_close(stream_handle)
+                stream_handle = 0
+            }
+        }
+
+        // 2. Render Frame inside ONE Unified Metal Pass
+        let ww = win_width(win)
+        let wh = win_height(win)
+        let rw = rail_width()
+        let dw = if drawer_open { drawer_width() } else { 0.0 }
+        let main_x = rw + dw
+        let main_w = max_f64(320.0, ww - main_x)
+        let top_h = topbar_height()
+        let st_h = statusbar_height()
+        let comp_h = composer_height()
+        let comp_y = wh - st_h - comp_h - 10.0
+        let chat_view_y = top_h + 4.0
+        let chat_view_h = max_f64(120.0, comp_y - chat_view_y - 8.0)
+
+        let active_p_name = prov_names.get(active_prov)
+        let active_p_model = prov_models.get(active_prov)
+        let cur_bot_name = bot_names.get(active_bot)
+        let cur_bot_role = bot_roles.get(active_bot)
+        let cur_bot_prompt = bot_prompts.get(active_bot)
+        let header_title = if mode == 1 {
+            `${cur_bot_name} · ${cur_bot_role}`
+        } else if mode == 2 {
+            if str_len(ed_file_name) > 0 { ed_file_name } else { "Code Editor" }
+        } else {
+            session_title
+        }
+
+        begin_frame(win, bg_canvas())
+
+        draw_left_rail(win, wh, mx, my, mode, drawer_open, settings_open)
+        draw_top_bar(win, ww, mx, my, mode, header_title, path_basename(workspace_dir), stream_handle != 0)
+
+        if drawer_open {
+            draw_sidebar_drawer(
+                win, wh, mx, my, mode, sidebar_scroll,
+                sess_titles, sess_metas, active_sess,
+                bot_names, bot_roles, active_bot,
+                ws_files, ed_file_name
+            )
+        }
+
+        if mode == 2 {
+            let shown_buf = if ed_show_diff { ed_diff_cache } else { ed_content }
+            ed_content_h = draw_editor_view(
+                win, main_x, main_w, top_h, wh - top_h - st_h,
+                mx, my, ed_scroll, ed_file_path, shown_buf, ed_dirty, ed_show_diff
+            )
+        } else {
+            chat_content_h = measure_chat_height(win, main_w, msg_roles, msg_contents)
+            if scroll_to_bottom {
+                chat_scroll = max_f64(0.0, chat_content_h - chat_view_h)
+                scroll_to_bottom = false
+            } else {
+                chat_scroll = scroll_clamp(chat_scroll, chat_content_h, chat_view_h)
+            }
+            let _ch = draw_chat_view(
+                win, main_x, main_w, chat_view_y, chat_view_h,
+                mx, my, chat_scroll, mode, cur_bot_name, cur_bot_role, cur_bot_prompt,
+                active_p_model, stream_handle != 0, msg_roles, msg_contents
+            )
+            draw_composer(
+                win, main_x, main_w, comp_y, mx, my,
+                mode, cur_bot_name, input_text, perm_mode,
+                active_p_name, active_p_model, stream_handle != 0
+            )
+        }
+
+        draw_status_bar(win, ww, wh, git_branch, status_msg, last_tps, stream_handle != 0)
+
+        // Floating overlays drawn LAST in painter's order
+        let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
+        let col_x = center_x(main_x, main_w, col_w)
+        if popover_open == 1 {
+            draw_model_popover(win, ww, wh, col_x + 134.0, comp_y + 70.0, mx, my, popover_scroll, prov_names, prov_models, active_prov)
+        } else if popover_open == 2 {
+            draw_perm_popover(win, ww, wh, col_x + 12.0, comp_y + 70.0, mx, my, perm_mode)
+        } else if popover_open == 3 {
+            draw_workspace_popover(win, ww, mx, my, workspaces, workspace_dir)
+        }
+        if settings_open {
+            draw_settings_modal(win, ww, wh, mx, my, prov_names, prov_urls, prov_keys, prov_models, active_prov)
+        }
+
+        end_frame(win)
+
+        // 3. Block for next OS / HTTP Wakeup Event (0% idle CPU!)
+        let ev = poll_event(win)
+        if ev == 1 {
+            running = false
+            break
+        }
+        if ev == 4 {
+            mx = ev_x(win)
+            my = ev_y(win)
+        } else if ev == 5 {
+            mx = ev_x(win)
+            my = ev_y(win)
+            let dy = ev_dy(win)
+            if popover_open == 1 {
+                let mut total_ph: f64 = 0.0
+                let mut pi: i64 = 0
+                while pi < prov_models.len() { total_ph = total_ph + 38.0; pi = pi + 1 }
+                popover_scroll = scroll_apply(popover_scroll, dy, 12.0, total_ph, 304.0)
+            } else if drawer_open && mx >= rw && mx < main_x {
+                let item_cnt = if mode == 0 { sess_titles.len() } else if mode == 1 { bot_names.len() } else { ws_files.len() }
+                let row_h = if mode == 0 { 52.0 } else if mode == 1 { 58.0 } else { 32.0 }
+                let mut sh_total: f64 = 16.0
+                let mut si: i64 = 0
+                while si < item_cnt { sh_total = sh_total + row_h; si = si + 1 }
+                sidebar_scroll = scroll_apply(sidebar_scroll, dy, 14.0, sh_total, wh - top_h - st_h - 48.0)
+            } else if mode == 2 {
+                ed_scroll = scroll_apply(ed_scroll, dy, 16.0, ed_content_h, wh - top_h - st_h - 40.0)
+            } else {
+                chat_scroll = scroll_apply(chat_scroll, dy, 18.0, chat_content_h, chat_view_h)
+            }
+        } else if ev == 6 {
+            let key = ev_key(win)
+            let mods = ev_mods(win)
+            let txt = ev_text(win)
+            let is_cmd = has_mod(mods, 1)
+
+            if key == 53 {
+                settings_open = false
+                popover_open = 0
+            } else if is_cmd && key == 45 {
+                // Cmd+N: New Session
+                if stream_handle != 0 { http_stream_close(stream_handle); stream_handle = 0 }
+                msg_roles.clear()
+                msg_contents.clear()
+                active_sess = -1
+                session_id = i64_to_str(unix_ms())
+                session_title = "New Session"
+                chat_scroll = 0.0
+                status_msg = "Started new session"
+            } else if mode == 2 && !settings_open {
+                if is_cmd && key == 1 && str_len(ed_file_path) > 0 && !ed_show_diff {
+                    if fs_write(ed_file_path, ed_content) >= 0 {
+                        ed_dirty = false
+                        status_msg = `Saved ${ed_file_name}`
+                    } else {
+                        status_msg = `Failed to save ${ed_file_name}`
+                    }
+                } else if !ed_show_diff {
+                    let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                    let next_ed = editor_apply_key(ed_content, key, mods, txt, clip)
+                    if !str_eq(next_ed, ed_content) {
+                        ed_content = next_ed
+                        ed_dirty = true
+                    }
+                }
+            } else if !settings_open {
+                if text_is_submit(key, mods) {
+                    let prompt = str_trim(input_text)
+                    if str_len(prompt) > 0 && stream_handle == 0 {
+                        input_text = ""
+                        popover_open = 0
+                        if msg_roles.len() == 0 {
+                            session_title = text_truncate(prompt, 36)
+                        }
+                        msg_roles.push("user")
+                        msg_contents.push(prompt)
+
+                        let tool_out = run_slash_tool(prompt, workspace_dir)
+                        if str_len(tool_out) > 0 {
+                            msg_roles.push("tool")
+                            msg_contents.push(tool_out)
+                            status_msg = `Executed ${text_truncate(prompt, 28)}`
+                            scroll_to_bottom = true
+                        } else {
+                            let sys_p = if mode == 1 {
+                                bot_prompts.get(active_bot)
+                            } else {
+                                `You are ForgeADE / RakitKode, an expert systems & software engineer working in ${workspace_dir}. Be concise and accurate.`
+                            }
+                            let endpoint = build_chat_endpoint(prov_urls.get(active_prov))
+                            let auth = build_auth_header(prov_keys.get(active_prov))
+                            let body = build_chat_payload(prov_models.get(active_prov), sys_p, msg_roles, msg_contents)
+                            msg_roles.push("assistant")
+                            msg_contents.push("")
+                            stream_handle = http_stream_open(endpoint, auth, body)
+                            stream_start_ms = now_ms()
+                            stream_tokens = 0
+                            status_msg = `Connecting to ${prov_names.get(active_prov)}...`
+                            scroll_to_bottom = true
+                        }
+                    }
+                } else {
+                    let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                    input_text = text_apply_key(input_text, key, mods, txt, clip)
+                }
+            }
+        } else if ev == 2 {
+            // Left Mouse Down
+            mx = ev_x(win)
+            my = ev_y(win)
+            let mut handled: bool = false
+
+            // 1. Settings Modal (highest z-index)
+            if settings_open {
+                handled = true
+                let mw = min_f64(640.0, ww - 64.0)
+                let mh = min_f64(480.0, wh - 80.0)
+                let mx0 = center_x(0.0, ww, mw)
+                let my0 = center_y(0.0, wh, mh)
+                if !hit_rect(mx, my, mx0, my0, mw, mh) || hit_rect(mx, my, mx0 + mw - 88.0, my0 + 14.0, 70.0, 28.0) {
+                    settings_open = false
+                } else {
+                    let max_show = if prov_models.len() > 7 { 7 } else { prov_models.len() }
+                    let mut i: i64 = 0
+                    let mut ry = my0 + 92.0
+                    while i < max_show {
+                        if hit_rect(mx, my, mx0 + 18.0, ry, mw - 36.0, 44.0) {
+                            active_prov = i
+                            status_msg = `Switched model to ${prov_names.get(i)} · ${prov_models.get(i)}`
+                            settings_open = false
+                            break
+                        }
+                        ry = ry + 50.0
+                        i = i + 1
+                    }
+                }
+            }
+
+            // 2. Popovers
+            if !handled && popover_open == 1 {
+                handled = true
+                let pop_w: f64 = 360.0
+                let n = prov_models.len()
+                let max_rows = if n > 8 { 8 } else if n < 1 { 1 } else { n }
+                let mut rows_h: f64 = 0.0
+                let mut rc: i64 = 0
+                while rc < max_rows { rows_h = rows_h + 38.0; rc = rc + 1 }
+                let pop_h = 50.0 + rows_h
+                let px = popover_clamp_x(col_x + 134.0, pop_w, ww, 12.0)
+                let py = popover_above_y(comp_y + 70.0, pop_h, wh, 46.0)
+                if hit_rect(mx, my, px, py, pop_w, pop_h) {
+                    let mut i: i64 = 0
+                    let mut y = py + 40.0 - popover_scroll
+                    while i < n {
+                        if hit_rect(mx, my, px + 8.0, y, pop_w - 16.0, 34.0) && my >= py + 38.0 {
+                            active_prov = i
+                            status_msg = `Model: ${prov_names.get(i)} · ${prov_models.get(i)}`
+                            popover_open = 0
+                            break
+                        }
+                        y = y + 38.0
+                        i = i + 1
+                    }
+                } else {
+                    popover_open = 0
+                }
+            } else if !handled && popover_open == 2 {
+                handled = true
+                let pop_w: f64 = 230.0
+                let pop_h: f64 = 186.0
+                let px = popover_clamp_x(col_x + 12.0, pop_w, ww, 12.0)
+                let py = popover_above_y(comp_y + 70.0, pop_h, wh, 46.0)
+                if hit_rect(mx, my, px, py, pop_w, pop_h) {
+                    let mut i: i64 = 0
+                    let mut ry = py + 36.0
+                    while i < 4 {
+                        if hit_rect(mx, my, px + 8.0, ry, pop_w - 16.0, 32.0) {
+                            perm_mode = i
+                            popover_open = 0
+                            break
+                        }
+                        ry = ry + 35.0
+                        i = i + 1
+                    }
+                } else {
+                    popover_open = 0
+                }
+            } else if !handled && popover_open == 3 {
+                handled = true
+                let n = workspaces.len()
+                let rows = if n > 8 { 8 } else if n < 1 { 1 } else { n }
+                let mut rows_h: f64 = 0.0
+                let mut rc: i64 = 0
+                while rc < rows { rows_h = rows_h + 34.0; rc = rc + 1 }
+                let pop_w: f64 = 340.0
+                let pop_h = 48.0 + rows_h
+                let px = ww - pop_w - 14.0
+                let py = top_h + 6.0
+                if hit_rect(mx, my, px, py, pop_w, pop_h) {
+                    let mut i: i64 = 0
+                    let mut ry = py + 36.0
+                    while i < rows && i < n {
+                        if hit_rect(mx, my, px + 8.0, ry, pop_w - 16.0, 30.0) {
+                            workspace_dir = workspaces.get(i)
+                            git_branch = detect_git_branch(workspace_dir)
+                            refresh_workspace_files(workspace_dir, ws_files)
+                            status_msg = `Workspace: ${path_basename(workspace_dir)}`
+                            popover_open = 0
+                            break
+                        }
+                        ry = ry + 34.0
+                        i = i + 1
+                    }
+                } else {
+                    popover_open = 0
+                }
+            }
+
+            // 3. Left Rail Clicks
+            if !handled && mx < rw {
+                handled = true
+                if hit_rect(mx, my, 10.0, 52.0, 36.0, 36.0) {
+                    mode = 0; sidebar_scroll = 0.0; status_msg = "Agent Mode"
+                } else if hit_rect(mx, my, 10.0, 96.0, 36.0, 36.0) {
+                    mode = 1; sidebar_scroll = 0.0; status_msg = `Bot Mode · ${bot_names.get(active_bot)}`
+                } else if hit_rect(mx, my, 10.0, 140.0, 36.0, 36.0) {
+                    mode = 2; sidebar_scroll = 0.0; status_msg = "Editor Mode"
+                } else if hit_rect(mx, my, 10.0, 200.0, 36.0, 36.0) {
+                    drawer_open = !drawer_open
+                } else if hit_rect(mx, my, 10.0, 244.0, 36.0, 36.0) {
+                    if stream_handle != 0 { http_stream_close(stream_handle); stream_handle = 0 }
+                    msg_roles.clear()
+                    msg_contents.clear()
+                    active_sess = -1
+                    session_id = i64_to_str(unix_ms())
+                    session_title = "New Session"
+                    chat_scroll = 0.0
+                    status_msg = "Started new session"
+                } else if hit_rect(mx, my, 10.0, wh - 48.0, 36.0, 36.0) {
+                    settings_open = !settings_open
+                }
+            }
+
+            // 4. Top Bar Clicks
+            if !handled && my < top_h {
+                handled = true
+                let ws_lbl = text_truncate(path_basename(workspace_dir), 22)
+                let ws_w = min_f64(210.0, max_f64(110.0, measure_text_width(ws_lbl, 11.5) + 38.0))
+                let ws_x = ww - ws_w - 14.0
+                if hit_rect(mx, my, ws_x, 7.0, ws_w, 24.0) {
+                    popover_open = if popover_open == 3 { 0 } else { 3 }
+                } else {
+                    let lbl = text_truncate(header_title, 34)
+                    let pill_w = min_f64(290.0, max_f64(130.0, measure_text_width(lbl, 12.0) + 28.0))
+                    let new_x = 208.0 + pill_w + 8.0
+                    if hit_rect(mx, my, new_x, 7.0, 26.0, 24.0) {
+                        if stream_handle != 0 { http_stream_close(stream_handle); stream_handle = 0 }
+                        msg_roles.clear()
+                        msg_contents.clear()
+                        active_sess = -1
+                        session_id = i64_to_str(unix_ms())
+                        session_title = "New Session"
+                        chat_scroll = 0.0
+                        status_msg = "Started new session"
+                    }
+                }
+            }
+
+            // 5. Sidebar Drawer Clicks
+            if !handled && drawer_open && mx >= rw && mx < main_x && my >= top_h + 44.0 && my < wh - st_h {
+                handled = true
+                let list_y = top_h + 44.0
+                if mode == 0 {
+                    let n = sess_titles.len()
+                    let mut i: i64 = 0
+                    let mut y = list_y + 4.0 - sidebar_scroll
+                    while i < n {
+                        if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 48.0) {
+                            if stream_handle != 0 { http_stream_close(stream_handle); stream_handle = 0 }
+                            active_sess = i
+                            session_title = sess_titles.get(i)
+                            let loaded = load_session_messages(sess_paths.get(i), msg_roles, msg_contents)
+                            chat_scroll = 0.0
+                            status_msg = `Loaded "${text_truncate(session_title, 28)}" (${loaded} msgs)`
+                            break
+                        }
+                        y = y + 52.0
+                        i = i + 1
+                    }
+                } else if mode == 1 {
+                    let n = bot_names.len()
+                    let mut i: i64 = 0
+                    let mut y = list_y + 4.0 - sidebar_scroll
+                    while i < n {
+                        if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 54.0) {
+                            active_bot = i
+                            msg_roles.clear()
+                            msg_contents.clear()
+                            session_id = i64_to_str(unix_ms())
+                            session_title = bot_names.get(i)
+                            let bws = bot_ws.get(i)
+                            if str_len(bws) > 0 && fs_exists(bws) {
+                                workspace_dir = bws
+                                git_branch = detect_git_branch(workspace_dir)
+                                refresh_workspace_files(workspace_dir, ws_files)
+                            }
+                            chat_scroll = 0.0
+                            status_msg = `Active Bot: ${bot_names.get(i)} (${bot_roles.get(i)})`
+                            break
+                        }
+                        y = y + 58.0
+                        i = i + 1
+                    }
+                } else {
+                    let n = ws_files.len()
+                    let mut i: i64 = 0
+                    let mut y = list_y + 4.0 - sidebar_scroll
+                    while i < n {
+                        if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 30.0) {
+                            ed_file_name = ws_files.get(i)
+                            ed_file_path = `${workspace_dir}/${ed_file_name}`
+                            ed_content = fs_read(ed_file_path)
+                            ed_dirty = false
+                            ed_show_diff = false
+                            ed_scroll = 0.0
+                            status_msg = `Opened ${ed_file_name}`
+                            break
+                        }
+                        y = y + 32.0
+                        i = i + 1
+                    }
+                }
+            }
+
+            // 6. Editor Toolbar Clicks
+            if !handled && mode == 2 && my >= top_h && my < top_h + 40.0 {
+                handled = true
+                let bx_diff = main_x + main_w - 94.0
+                let bx_save = bx_diff - 92.0
+                let bx_open = bx_save - 94.0
+                if hit_rect(mx, my, bx_open, top_h + 7.0, 86.0, 26.0) {
+                    let chosen = str_trim(open_file_dialog_path("Open File in ForgeADE"))
+                    if str_len(chosen) > 0 && fs_exists(chosen) {
+                        ed_file_path = chosen
+                        ed_file_name = path_basename(chosen)
+                        ed_content = fs_read(chosen)
+                        ed_dirty = false
+                        ed_show_diff = false
+                        ed_scroll = 0.0
+                        status_msg = `Opened ${ed_file_name}`
+                    }
+                } else if hit_rect(mx, my, bx_save, top_h + 7.0, 84.0, 26.0) {
+                    if str_len(ed_file_path) > 0 && !ed_show_diff {
+                        if fs_write(ed_file_path, ed_content) >= 0 {
+                            ed_dirty = false
+                            status_msg = `Saved ${ed_file_name}`
+                        } else {
+                            status_msg = `Failed to save ${ed_file_name}`
+                        }
+                    }
+                } else if hit_rect(mx, my, bx_diff, top_h + 7.0, 82.0, 26.0) {
+                    ed_show_diff = !ed_show_diff
+                    ed_scroll = 0.0
+                    if ed_show_diff {
+                        let d = str_trim(exec_capture(`git -C "${workspace_dir}" diff 2>&1`))
+                        ed_diff_cache = if str_len(d) == 0 { "No uncommitted git diff in workspace." } else { d }
+                        status_msg = "Showing git diff"
+                    } else {
+                        status_msg = `Editing ${ed_file_name}`
+                    }
+                }
+            }
+
+            // 7. Composer & Welcome Quick-Action Clicks (Agent & Bot Modes)
+            if !handled && mode != 2 {
+                let bar_y = comp_y + 70.0
+                let px = col_x + 12.0
+                let pw: f64 = 114.0
+                let mpx = px + pw + 8.0
+                let mlbl = text_truncate(`${active_p_name} · ${active_p_model}`, 34)
+                let mpw = min_f64(310.0, max_f64(150.0, measure_text_width(mlbl, 11.5) + 32.0))
+                let sx = col_x + col_w - 42.0
+                let sy = bar_y + 3.0
+
+                if hit_rect(mx, my, px, bar_y + 4.0, pw, 28.0) {
+                    popover_open = if popover_open == 2 { 0 } else { 2 }
+                } else if hit_rect(mx, my, mpx, bar_y + 4.0, mpw, 28.0) {
+                    popover_scroll = 0.0
+                    popover_open = if popover_open == 1 { 0 } else { 1 }
+                } else if hit_rect(mx, my, sx, sy, 30.0, 30.0) {
+                    if stream_handle != 0 {
+                        http_stream_close(stream_handle)
+                        stream_handle = 0
+                        status_msg = "Stopped streaming"
+                    } else {
+                        let prompt = str_trim(input_text)
+                        if str_len(prompt) > 0 {
+                            input_text = ""
+                            if msg_roles.len() == 0 { session_title = text_truncate(prompt, 36) }
+                            msg_roles.push("user")
+                            msg_contents.push(prompt)
+                            let tool_out = run_slash_tool(prompt, workspace_dir)
+                            if str_len(tool_out) > 0 {
+                                msg_roles.push("tool")
+                                msg_contents.push(tool_out)
+                                status_msg = `Executed ${text_truncate(prompt, 28)}`
+                            } else {
+                                let sys_p = if mode == 1 {
+                                    bot_prompts.get(active_bot)
+                                } else {
+                                    `You are ForgeADE / RakitKode working in ${workspace_dir}. Be concise and accurate.`
+                                }
+                                let endpoint = build_chat_endpoint(prov_urls.get(active_prov))
+                                let auth = build_auth_header(prov_keys.get(active_prov))
+                                let body = build_chat_payload(prov_models.get(active_prov), sys_p, msg_roles, msg_contents)
+                                msg_roles.push("assistant")
+                                msg_contents.push("")
+                                stream_handle = http_stream_open(endpoint, auth, body)
+                                stream_start_ms = now_ms()
+                                stream_tokens = 0
+                                status_msg = `Connecting to ${prov_names.get(active_prov)}...`
+                            }
+                            scroll_to_bottom = true
+                        }
+                    }
+                } else if msg_roles.len() == 0 && mode == 0 {
+                    // Welcome hero 3 quick-action chips
+                    let hy = chat_view_y + max_f64(32.0, (chat_view_h - 260.0) * 0.35)
+                    let chip_w = min_f64(196.0, (col_w - 24.0) / 3.0)
+                    let total_w = chip_w * 3.0 + 20.0
+                    let cx0 = center_x(col_x, col_w, total_w)
+                    let cy = hy + 134.0
+                    if hit_rect(mx, my, cx0, cy, chip_w, 56.0) {
+                        msg_roles.push("user"); msg_contents.push("/git")
+                        msg_roles.push("tool"); msg_contents.push(run_slash_tool("/git", workspace_dir))
+                        session_title = "Git Status"
+                    } else if hit_rect(mx, my, cx0 + chip_w + 10.0, cy, chip_w, 56.0) {
+                        msg_roles.push("user"); msg_contents.push("/ls")
+                        msg_roles.push("tool"); msg_contents.push(run_slash_tool("/ls", workspace_dir))
+                        session_title = "Workspace Files"
+                    } else if hit_rect(mx, my, cx0 + (chip_w + 10.0) * 2.0, cy, chip_w, 56.0) {
+                        input_text = "Summarize this workspace and suggest next steps."
+                    }
+                }
+            }
+        }
+    }
+
+    if stream_handle != 0 { http_stream_close(stream_handle) }
+    window_close(win)
+}

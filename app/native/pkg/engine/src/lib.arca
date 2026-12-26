@@ -1,0 +1,13 @@
+/// ForgeADE Composition Root in pure Arca (`caps = []`).
+/// Mirrors `forge-ade/app/native/pkg/engine/managers.go`.
+
+export fn mode_title(mode: i64) -> string {
+    if mode == 0 { return "Agent Mode" }
+    if mode == 1 { return "Bot Mode" }
+    return "Editor Mode"
+}
+
+export fn session_header(mode: i64, session_idx: i64) -> string {
+    let m = mode_title(mode)
+    return `● ${m}  •  Session #${session_idx + 1}  •  RakitKode (Pure Arca)`
+}

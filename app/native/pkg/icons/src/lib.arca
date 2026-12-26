@@ -1,0 +1,35 @@
+/// ForgeADE Tabler SVG Icon Catalog in Pure Arca (`caps = []`).
+
+export fn icon_bolt() -> i64       { return 0 }
+export fn icon_users() -> i64      { return 1 }
+export fn icon_code() -> i64       { return 2 }
+export fn icon_history() -> i64    { return 3 }
+export fn icon_plus() -> i64       { return 4 }
+export fn icon_settings() -> i64   { return 5 }
+export fn icon_arrow_up() -> i64   { return 6 }
+export fn icon_folder() -> i64     { return 7 }
+export fn icon_git_branch() -> i64 { return 8 }
+export fn icon_search() -> i64     { return 9 }
+export fn icon_floppy() -> i64     { return 10 }
+export fn icon_terminal() -> i64   { return 11 }
+export fn icon_count() -> i64      { return 12 }
+
+export fn icon_name(id: i64) -> string {
+    if id == 0 { return "bolt" }
+    if id == 1 { return "users" }
+    if id == 2 { return "code" }
+    if id == 3 { return "history" }
+    if id == 4 { return "plus" }
+    if id == 5 { return "settings" }
+    if id == 6 { return "arrow-up" }
+    if id == 7 { return "folder" }
+    if id == 8 { return "git-branch" }
+    if id == 9 { return "search" }
+    if id == 10 { return "device-floppy" }
+    if id == 11 { return "terminal-2" }
+    return "bolt"
+}
+
+export fn icon_path(name: string) -> string {
+    return `assets/icons/${name}.svg`
+}

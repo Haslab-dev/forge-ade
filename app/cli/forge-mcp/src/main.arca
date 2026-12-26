@@ -1,0 +1,25 @@
+/// ForgeMCP — Live Stdio Model Context Protocol Server written in Arca.
+
+extern fn forge_mcp_read_line_kind() -> i64
+extern fn forge_mcp_write_line(s: string)
+
+fn main() -> i32 {
+    let mut id = 1
+    while true {
+        let kind = forge_mcp_read_line_kind()
+        if kind == 0 {
+            return 0
+        }
+        if kind == 1 {
+            forge_mcp_write_line(`{"jsonrpc":"2.0","id":${id},"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"forge-mcp-arca","version":"0.2027.01"}}}`)
+        } else if kind == 2 {
+            forge_mcp_write_line(`{"jsonrpc":"2.0","id":${id},"result":{"tools":[{"name":"workspace_info","description":"Active ForgeADE-Arca workspace & mode"},{"name":"session_history","description":"List recent Agent & Bot sessions"},{"name":"git_status","description":"Show Git branch & modified files"}]}}`)
+        } else if kind == 3 {
+            forge_mcp_write_line(`{"jsonrpc":"2.0","id":${id},"result":{"content":[{"type":"text","text":"workspace=forge-ade-arca mode=Agent sessions=4 engine=rakitkode-arca"}]}}`)
+        } else {
+            forge_mcp_write_line(`{"jsonrpc":"2.0","id":${id},"error":{"code":-32601,"message":"Method not found"}}`)
+        }
+        id += 1
+    }
+    return 0
+}

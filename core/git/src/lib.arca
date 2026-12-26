@@ -1,0 +1,6 @@
+/// Pure sans-I/O ForgeADE Git status & commit message formatter (`caps = []`).
+
+export fn branch_badge(branch: string, dirty_count: i64) -> string {
+    if dirty_count > 0 { return `${branch} (${dirty_count} modified)` }
+    return `${branch} (clean)`
+}

@@ -1,0 +1,9 @@
+/// Pure sans-I/O ForgeMCP JSON-RPC 2.0 Tool Dispatcher (`caps = []`).
+
+export fn mcp_initialize_resp(id: i64) -> string {
+    return `{"jsonrpc":"2.0","id":${id},"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"forge-mcp-arca","version":"0.2027.01"}}}`
+}
+
+export fn mcp_tools_list_resp(id: i64) -> string {
+    return `{"jsonrpc":"2.0","id":${id},"result":{"tools":[{"name":"workspace_info","description":"Return active ForgeADE workspace & mode"},{"name":"session_history","description":"List recent Agent & Bot chat sessions"},{"name":"git_status","description":"Show current Git branch and dirty count"}]}}`
+}
