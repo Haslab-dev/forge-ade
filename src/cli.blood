@@ -151,7 +151,13 @@ priv fn run_sessions(ws: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let eng = bootstrap_engine(ws)
     let out = ""
     for s in eng.rakit.agents.list_sessions() {
-        out.push("${s.id}\t${s.role.as_str()}\t${s.name} (${s.messages.len()} msgs)\n")
+        let tools: u64 = 0
+        for m in s.messages {
+            for b in m.blocks {
+                if b.block_type == "tool_call" { tools += 1 }
+            }
+        }
+        out.push("${s.id}\t${s.role.as_str()}\t${s.name} (${s.messages.len()} msgs, ${tools} tools)\n")
     }
     std.sys.Stdio.write_out(out) catch { _ => {} }
     0

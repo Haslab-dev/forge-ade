@@ -23,6 +23,8 @@ pub struct RakitEngine {
     turn_started_ms: u64 = 0
     turn_wire: Vec<forge_ade_blood.rakit.llm.LLMMessage> = []
     turn_extra: str = ""
+    stream_started: bool = false
+    stream_text: str = ""
 }
 
 pub fn RakitEngine.new(home: str, workspace: str) -> RakitEngine {
@@ -312,13 +314,34 @@ pub fn RakitEngine.send_with_tools(
 /// Start a visible turn: user bubble, running assistant placeholder, and a prompt-derived title.
 pub fn RakitEngine.begin_turn(mut e: RakitEngine, session_id: str, prompt: str, extra_context: str = "") needs { std.sys.Process } {
     let .Some(idx) = e.agents.get_session_index(session_id) else { return }
-    e.agents.append_user_message(session_id, prompt)
+    let already = false
+    let reuse_assistant = false
+    let existing_mid = ""
+    if !e.agents.sessions[idx].messages.is_empty() {
+        let last_i = e.agents.sessions[idx].messages.len() - 1
+        let last = e.agents.sessions[idx].messages[last_i]
+        if last.role == "user" && last.text() == prompt {
+            already = true
+        } else if last.role == "assistant" && last.text().trim().is_empty() && last_i > 0 {
+            let prev = e.agents.sessions[idx].messages[last_i - 1]
+            if prev.role == "user" && prev.text() == prompt {
+                already = true
+                reuse_assistant = true
+                existing_mid = last.id.clone()
+            }
+        }
+    }
+    if !already {
+        e.agents.append_user_message(session_id, prompt)
+    }
     let name = e.agents.sessions[idx].name
     if name == "New task" || name == "Main Session" || name.starts_with("Orchestrator Agent") {
         e.agents.sessions[idx].name = forge_ade_blood.rakit.agent.title_from_prompt(prompt)
     }
-    let mid = "stream-${e.agents.sessions[idx].messages.len() + 1}"
-    e.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text(mid, ""))
+    let mid = if reuse_assistant { existing_mid } else { "stream-${e.agents.sessions[idx].messages.len() + 1}" }
+    if !reuse_assistant {
+        e.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text(mid, ""))
+    }
     e.agents.sessions[idx].state = .Running
     e.agents.sessions[idx].last_error = ""
     e.turn_session = session_id.clone()
@@ -327,6 +350,8 @@ pub fn RakitEngine.begin_turn(mut e: RakitEngine, session_id: str, prompt: str, 
     e.turn_started_ms = now_epoch_ms()
     e.turn_extra = extra_context.clone()
     e.turn_wire = e.agents.sessions[idx].to_llm_messages(extra_context)
+    e.stream_started = false
+    e.stream_text = ""
     e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_START, session_id))
 }
 
@@ -347,12 +372,35 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
     }
     let tools_json = e.tools_openai_json()
     let perm_mode = e.agents.sessions[idx].permission_mode
-    let resp = e.llm.chat(profile, model, e.turn_wire, 4096, tools_json) catch {
-        err => {
-            e.finish_turn_error(forge_ade_blood.rakit.llm.format_llm_error(err))
-            return false
+    if !e.stream_started {
+        e.llm.start_stream(profile, model, e.turn_wire, 4096, tools_json) catch {
+            _ => {}
+        }
+        e.stream_started = true
+        return true
+    }
+    let polled = e.llm.poll_stream()
+    if !polled.done {
+        let msg_idx_live = e.assistant_msg_index(idx)
+        if msg_idx_live is .Some(mi) && polled.content.len() > e.stream_text.len() {
+            e.stream_text = polled.content.clone()
+            let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() })
+            e.agents.sessions[idx].messages[mi].blocks = blocks
+        }
+        return true
+    }
+    let resp = if !polled.content.is_empty() || !polled.tool_calls.is_empty() {
+        polled
+    } else {
+        e.llm.chat(profile, model, e.turn_wire, 4096, tools_json) catch {
+            err => {
+                e.finish_turn_error(forge_ade_blood.rakit.llm.format_llm_error(err))
+                return false
+            }
         }
     }
+    e.stream_started = false
     e.agents.sessions[idx].prompt_tokens += resp.usage.prompt_tokens
     e.agents.sessions[idx].completion_tokens += resp.usage.completion_tokens
     e.turn_step += 1
@@ -362,7 +410,12 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
     }
     if resp.tool_calls.is_empty() {
         if msg_idx is .Some(mi) {
-            e.agents.sessions[idx].messages[mi].blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: resp.content.clone() })
+            let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+            if !resp.reasoning_content.is_empty() {
+                blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: resp.reasoning_content.clone() })
+            }
+            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: resp.content.clone() })
+            e.agents.sessions[idx].messages[mi].blocks = blocks
         }
         return false
     }

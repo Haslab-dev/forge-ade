@@ -241,7 +241,7 @@ pub fn chip_btn(
         radius: 999.0,
         pad: ui.Insets.xy(9.0, 4.0),
     })
-    let st_lbl = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(11.5, 0) })
+    let st_lbl = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: st_row }) { mut v =>
         v.on_click(move msg)
         if !symbol.is_empty() {
@@ -274,7 +274,7 @@ pub fn primary_btn(
         radius: 8.0,
         pad: ui.Insets.xy(11.0, 5.0),
     })
-    let st_lbl = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(12.0, 0) })
+    let st_lbl = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_row }) { mut v =>
         v.on_click(move msg)
         if !symbol.is_empty() {
@@ -308,7 +308,7 @@ pub fn seg_tab(
         pad: ui.Insets.xy(10.0, 4.0),
     })
     let fg = if active { forge_ade_blood.core.theme.rgb(pal.text) } else { forge_ade_blood.core.theme.rgb(pal.text_muted) }
-    let st_tx = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(11.8, 0) })
+    let st_tx = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(11.8, forge_ade_blood.core.theme.FACE_GEIST) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)
         v.text("${key}-tx", label, st_tx)
@@ -392,7 +392,7 @@ pub fn avatar_squircle(
     })
     let st_tx = v.style(ui.Style {
         color: .Some(forge_ade_blood.core.theme.rgb(fgs[slot])),
-        font: ui.Font.sized(if size_pt >= 30.0 { 11.5 } else { 9.5 }, 0),
+        font: ui.Font.sized(if size_pt >= 30.0 { 11.5 } else { 9.5 }, forge_ade_blood.core.theme.FACE_GEIST),
     })
     let mono = workspace_monogram(name)
     v.row(key, ui.Box {
@@ -420,7 +420,7 @@ pub fn avatar_circle(
     })
     let st_tx = v.style(ui.Style {
         color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)),
-        font: ui.Font.sized(if size_pt >= 30.0 { 11.5 } else { 9.5 }, 0),
+        font: ui.Font.sized(if size_pt >= 30.0 { 11.5 } else { 9.5 }, forge_ade_blood.core.theme.FACE_GEIST),
     })
     let mono = workspace_monogram(name)
     v.row(key, ui.Box {
@@ -432,6 +432,25 @@ pub fn avatar_circle(
     }) { mut v =>
         v.text("${key}-tx", mono, st_tx)
     }
+}
+
+/// Native bot avatar: the same PNG ForgeADE stores on the bot profile.
+pub fn draw_bot_avatar(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    key: str,
+    bot_id: str,
+    name: str,
+    size_pt: f32,
+    idx: u64,
+) {
+    for i in 0..s.bot_avatar_ids.len() {
+        if s.bot_avatar_ids[i] == bot_id && i < s.bot_avatar_imgs.len() && !s.bot_avatar_imgs[i].is_none() {
+            v.image(key, ui.Size { w: size_pt, h: size_pt }, s.bot_avatar_imgs[i])
+            return
+        }
+    }
+    avatar_circle(mut v, key, name, size_pt, idx)
 }
 
 /// Render Markdown assistant message cleanly with headings, lists, rules, and code cards.
@@ -447,13 +466,13 @@ pub fn draw_markdown_message(
     let c_border = forge_ade_blood.core.theme.rgb(pal.border)
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
 
-    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, 0), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } })
-    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(16.0, 0), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 2.0, specified: true } })
-    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.5, 0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 1.0, specified: true } })
-    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, 0) })
-    let st_num = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(13.0, 1) })
-    let st_lang = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, 1) })
-    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 1) })
+    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, forge_ade_blood.core.theme.FACE_GEIST), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(16.0, forge_ade_blood.core.theme.FACE_GEIST), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.5, forge_ade_blood.core.theme.FACE_GEIST), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 1.0, specified: true } })
+    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_num = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_lang = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_code_card = v.style(ui.Style {
         bg: .Some(c_toolbar),
         border: .Some(c_border),
@@ -474,7 +493,7 @@ pub fn draw_markdown_message(
             .Paragraph { text } => v.text("md-$msg_id-$bi", text, st_body),
             .Quote { text } => {
                 let st_qbar = v.style(ui.Style { bg: .Some(c_accent), radius: 2.0 })
-                let st_qtx = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(13.0, 0) })
+                let st_qtx = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
                 v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                     v.rect("md-qb-$msg_id-$bi", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: st_qbar })
                     v.text("md-qt-$msg_id-$bi", text, st_qtx)
@@ -528,7 +547,7 @@ pub fn draw_markdown_message(
                     radius: 5.0,
                     pad: ui.Insets.xy(7.0, 2.0),
                 })
-                let st_run_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: ui.Font.sized(10.5, 0) })
+                let st_run_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST) })
                 v.col("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 6.0, style: st_code_card }) { mut v =>
                     v.row("md-ch-$msg_id-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_cb_hdr }) { mut v =>
                         v.row("md-clb-$msg_id-$bi", ui.Box { w: .Hug, style: st_lang_pill }) { mut v =>

@@ -43,11 +43,11 @@ pub fn draw_agent_sidebar(
         bg: .Some(c_pane),
         color: .Some(c_text),
         pad: ui.Insets.xy(4.0, 4.0),
-        font: ui.Font.sized(12.0, 0),
+        font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST),
     })
-    let st_hdr = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.2, 0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, 0) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_pill = v.style(ui.Style {
         bg: .Some(c_pane),
         border: .Some(c_border),
@@ -95,7 +95,7 @@ pub fn draw_agent_sidebar(
                 pad: ui.Insets.xy(10.0, 5.0),
             })
             let st_attn_dot = v.style(ui.Style { bg: .Some(c_warn), radius: 999.0 })
-            let st_attn_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.5, 0) })
+            let st_attn_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
             v.row("ag-attn", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_attn }) { mut v =>
                 v.rect("ag-attn-d", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_attn_dot })
                 v.text("ag-attn-t", "Needs Attention ($attn_cnt)", st_attn_tx)
@@ -114,7 +114,7 @@ pub fn draw_agent_sidebar(
             let st_pin = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(6.0, 4.5) })
             let st_sq_ge = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(0xEAB308)), radius: 6.0 })
             let st_sq_st = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(0xF97316)), radius: 6.0 })
-            let st_sq_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)), font: ui.Font.sized(9.5, 0) })
+            let st_sq_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)), font: ui.Font.sized(9.5, forge_ade_blood.core.theme.FACE_GEIST) })
             v.row("ag-pin-ge", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pin }) { mut v =>
                 v.on_click(Msg.SetMode { mode: .Agent })
                 v.row("ag-pin-gel", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
@@ -176,27 +176,27 @@ pub fn draw_agent_sidebar(
                         if !sidebar_matches_filter(sess.name, s.sidebar_search) { continue }
                         let is_act = sess.id == s.active_session_id
                         let st_srow = v.style(ui.Style {
-                            bg: if is_act { .Some(c_accent_bg) } else { .None },
+                            bg: if is_act { .Some(forge_ade_blood.core.theme.rgb(pal.hover)) } else { .None },
                             hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                            radius: 7.0,
-                            pad: ui.Insets.xy(10.0, 5.5),
+                            radius: 6.0,
+                            pad: ui.Insets.xy(8.0, 4.0),
                         })
                         let st_stx = v.style(ui.Style {
-                            color: .Some(if is_act { c_accent } else { c_text }),
-                            font: ui.Font.sized(12.0, 0),
+                            color: .Some(c_text),
+                            font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST),
                         })
-                        let short_s = if sess.name.len() > 22 { "${sess.name[0..21]}…" } else { sess.name.clone() }
+                        let short_s = if sess.name.len() > 24 { "${sess.name[0..23]}…" } else { sess.name.clone() }
+                        let dot_col = if sess.state == .Running { c_accent } else { forge_ade_blood.core.theme.rgb(pal.ok) }
+                        let st_dot = v.style(ui.Style { bg: .Some(dot_col), radius: 999.0 })
                         v.row("ag-s-${sess.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_srow }) { mut v =>
-                            v.row("ag-sl-${sess.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            v.row("ag-sl-${sess.id}", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
                                 v.on_click(Msg.SelectSession { session_id: sess.id.clone() })
-                                v.icon_styled("ag-si-${sess.id}", "sparkles", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 10.0, tint: .Color { color: if is_act { c_accent } else { c_muted } }, overlay: false }, st_stx)
+                                v.rect("ag-sd-${sess.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
                                 v.text("ag-st-${sess.id}", short_s, st_stx)
                             }
-                            if agent_open_n > 1 {
-                                v.row("ag-sx-${sess.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 0.0) }) { mut v =>
-                                    v.on_click(Msg.CloseSession { session_id: sess.id.clone() })
-                                    v.text("ag-sxt-${sess.id}", "×", st_muted)
-                                }
+                            if !sess.model.is_empty() {
+                                let short_m = if sess.model.len() > 12 { "${sess.model[0..11]}…" } else { sess.model.clone() }
+                                v.text("ag-sm-${sess.id}", short_m, st_muted)
                             }
                         }
                     }
@@ -213,13 +213,14 @@ pub fn draw_agent_sidebar(
                         ds_total += 1
                         if !s.sidebar_show_all && ds_shown >= 6 && s.sidebar_search.trim().is_empty() { continue }
                         ds_shown += 1
-                        let short_t = if ds.title.len() > 17 { "${ds.title[0..16]}…" } else { ds.title.clone() }
-                        let short_m = if ds.model.len() > 11 { "${ds.model[0..10]}…" } else { ds.model.clone() }
+                        let short_t = if ds.title.len() > 24 { "${ds.title[0..23]}…" } else { ds.title.clone() }
+                        let short_m = if ds.model.len() > 12 { "${ds.model[0..11]}…" } else { ds.model.clone() }
                         let st_ds = v.style(ui.Style {
                             hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
                             radius: 6.0,
-                            pad: ui.Insets.xy(8.0, 4.5),
+                            pad: ui.Insets.xy(8.0, 4.0),
                         })
+                        let st_ddot = v.style(ui.Style { bg: .Some(c_muted), radius: 999.0 })
                         v.row("ag-ds-${ds.id}", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_ds }) { mut v =>
                             v.on_click(Msg.OpenDiskSession {
                                 session_id: ds.id.clone(),
@@ -227,8 +228,8 @@ pub fn draw_agent_sidebar(
                                 workspace_path: ds.workspace_path.clone(),
                                 agent_id: ds.agent_id.clone(),
                             })
-                            v.row("ag-dsl-${ds.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                                v.icon_styled("ag-dsi-${ds.id}", "chevron.up", ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 9.5, tint: .Color { color: c_accent }, overlay: false }, st_muted)
+                            v.row("ag-dsl-${ds.id}", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                                v.rect("ag-dsd-${ds.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_ddot })
                                 v.text("ag-dst-${ds.id}", short_t, st_text)
                             }
                             if !short_m.is_empty() {
@@ -240,7 +241,7 @@ pub fn draw_agent_sidebar(
                         let rem = ds_total - ds_shown
                         v.row("ag-ds-more", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
                             v.on_click(Msg.ToggleSidebarMore)
-                            v.text("ag-dsm-t", "Show $rem more ($rem remaining)", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.0, 0) }))
+                            v.text("ag-dsm-t", "Show $rem more ($rem remaining)", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) }))
                         }
                     } else if s.sidebar_show_all && ds_total > 6 {
                         v.row("ag-ds-less", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>

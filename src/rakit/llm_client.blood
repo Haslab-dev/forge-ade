@@ -237,6 +237,7 @@ pub fn encode_openai_request(model: str, messages: [LLMMessage], max_tokens: u64
     push_json_string(mut buf, model)
     buf.push_str(",\"max_tokens\":")
     buf.push_u64(max_tokens)
+    buf.push_str(",\"stream\":false")
     if !tools_json.trim().is_empty() {
         buf.push_str(",\"tools\":")
         buf.push_str(tools_json.trim())
@@ -460,6 +461,60 @@ pub fn LLMClient.fetch_models(
         std.sys.Nonzero { .. } => fail LLMError { kind: .Generic { code: "", message: "fetch models exited nonzero" } },
     }
     parse_models_response(out.stdout)
+}
+
+priv fn stream_out_path() -> str { "/tmp/forge-ade-blood-stream.out" }
+priv fn stream_req_path() -> str { "/tmp/forge-ade-blood-stream.req" }
+priv fn stream_done_path() -> str { "/tmp/forge-ade-blood-stream.done" }
+
+/// Start a background SSE completion so the UI can paint tokens as they arrive.
+pub fn LLMClient.start_stream(
+    c: LLMClient,
+    profile: ProviderProfile,
+    model: str,
+    messages: [LLMMessage],
+    max_tokens: u64 = 4096,
+    tools_json: str = "",
+) needs { std.sys.Fs, std.sys.Process } fails { LLMError } {
+    let base = if !profile.base_url.is_empty() { trim_slash(profile.base_url) } else { trim_slash(default_base_url(profile.id)) }
+    if base.is_empty() {
+        fail LLMError { kind: .Generic { code: "", message: "provider base URL is empty" } }
+    }
+    let payload = encode_openai_request(model, messages, max_tokens, tools_json).replace("\"stream\":false", "\"stream\":true")
+    std.sys.write_text(stream_req_path(), payload) catch { _ => fail LLMError { kind: .Generic { code: "", message: "cannot write stream request" } } }
+    std.sys.write_text(stream_out_path(), "") catch { _ => {} }
+    std.sys.Fs.remove(stream_done_path()) catch { _ => {} }
+    let auth = if profile.api_key.is_empty() { "" } else { "-H \"Authorization: Bearer ${profile.api_key}\"" }
+    let script = "curl -sS -N --max-time ${c.default_timeout_secs} -X POST -H \"Content-Type: application/json\" $auth -d @${stream_req_path()} \"${base}/chat/completions\" > ${stream_out_path()}; echo $? > ${stream_done_path()}"
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("${script} &")
+    let _ = std.sys.Process.run(cmd) catch { _ => fail LLMError { kind: .Generic { code: "", message: "cannot start stream" } } }
+}
+
+/// Read SSE chunks written so far and return the text accumulated to date.
+pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(stream_out_path()) catch { _ => "" }
+    let content = ""
+    let reasoning = ""
+    for line in raw.lines() {
+        let tr = line.trim()
+        if !tr.starts_with("data:") { continue }
+        let payload = tr[5..tr.len()].trim()
+        if payload == "[DONE]" { continue }
+        if !payload.starts_with("{") { continue }
+        let cur = std.json.Cursor.new(payload)
+        if (cur.opt_field("choices") catch { _ => .None }) is .Some(choices) {
+            let ch = choices.index(0) catch { _ => continue }
+            if (ch.opt_field("delta") catch { _ => .None }) is .Some(delta) {
+                content.push(delta.str_or("content", "") catch { _ => "" })
+                reasoning.push(delta.str_or("reasoning_content", delta.str_or("reasoning", "") catch { _ => "" }) catch { _ => "" })
+            }
+        }
+    }
+    let done = std.sys.Fs.exists(stream_done_path()) ?? false
+    let _ = c
+    LLMResponse { content, reasoning_content: reasoning, done }
 }
 
 /// Execute a non-streaming chat completion request against `profile` using `curl`.

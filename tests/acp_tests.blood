@@ -46,6 +46,25 @@ test "parse_stream_json extracts init conversation id, deltas, thinking, tool ca
     assert parsed.usage.total_tokens == 150
 }
 
+test "agy step_update stream paints text deltas and tool rows" {
+    let ndjson = """
+    {"event":"init","conversation_id":"conv-agy"}
+    {"event":"step_update","step_update":{"conversation_id":"conv-agy","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo hi"}}}}
+    {"event":"step_update","step_update":{"conversation_id":"conv-agy","step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo hi"},"output":"hi"}}}
+    {"event":"step_update","step_update":{"conversation_id":"conv-agy","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"hi\\n"}}
+    {"event":"result","result":{"conversation_id":"conv-agy","status":"SUCCESS","response":"hi\\n","usage":{"inputTokens":10,"outputTokens":2}}}
+    """
+    let parsed = forge_ade_blood.rakit.acp.parse_stream_json(ndjson)
+    assert parsed.ok
+    assert parsed.remote_session_id == "conv-agy"
+    assert parsed.text == "hi"
+    assert parsed.tool_calls.len() == 1
+    assert parsed.tool_calls[0].name == "run_command"
+    assert parsed.tool_calls[0].title == "echo hi"
+    assert parsed.tool_calls[0].status == "completed"
+    assert parsed.usage.input_tokens == 10
+}
+
 test "ACP JSON-RPC 2.0 request encoders emit valid envelopes" {
     let init = forge_ade_blood.rakit.acp.encode_initialize_request(1)
     assert init.contains("\"method\":\"initialize\"")

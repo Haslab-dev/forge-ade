@@ -13,6 +13,19 @@ priv fn str_matches_filter(hay: str, q: str) -> bool {
     forge_ade_blood.rakit.permission.to_lower_ascii(hay).contains(n)
 }
 
+pub fn model_display_name(model_id: str) -> str {
+    let m = model_id.trim()
+    if m.is_empty() { return "Select model" }
+    if m == "gemini-4-neon-low" || m == "gemini-4-neon" { return "Gemini 4 Neon" }
+    if m.starts_with("gemini-4-neon") { return "Gemini 4 Neon" }
+    m
+}
+
+pub fn effort_display_name(effort: str) -> str {
+    let e = forge_ade_blood.rakit.permission.to_lower_ascii(effort.trim())
+    if e == "low" { "Low" } else if e == "medium" || e == "med" { "Med" } else if e == "high" { "High" } else if effort.trim().is_empty() { "Med" } else { effort.trim() }
+}
+
 pub fn driver_short_label(driver_id: str) -> str {
     if driver_id == "builtin" || driver_id.is_empty() {
         "Built-in"
@@ -53,10 +66,10 @@ pub fn draw_agent_surface(
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
     let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
 
-    let st_title = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, 0) })
-    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.3, 0) })
-    let st_warn_tx = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.3, 0) })
+    let st_title = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_body = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_warn_tx = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_user_bubble = v.style(ui.Style { bg: .Some(c_bubble), radius: 12.0, pad: ui.Insets.xy(14.0, 9.0) })
     let st_asst_card = v.style(ui.Style {
         bg: .Some(c_canvas),
@@ -73,7 +86,7 @@ pub fn draw_agent_surface(
         radius: 10.0,
         pad: ui.Insets.xy(14.0, 10.0),
     })
-    let st_err_tx = v.style(ui.Style { color: .Some(c_danger), font: ui.Font.sized(12.2, 0) })
+    let st_err_tx = v.style(ui.Style { color: .Some(c_danger), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_composer = v.style(ui.Style {
         bg: .Some(c_toolbar),
         border: .Some(c_border),
@@ -88,7 +101,7 @@ pub fn draw_agent_surface(
         bg: .Some(c_toolbar),
         color: .Some(c_text),
         pad: ui.Insets.xy(4.0, 4.0),
-        font: ui.Font.sized(13.2, 0),
+        font: ui.Font.sized(13.2, forge_ade_blood.core.theme.FACE_GEIST),
     })
     let st_send = v.style(ui.Style {
         bg: .Some(c_text),
@@ -131,7 +144,7 @@ pub fn draw_agent_surface(
                 radius: 7.0,
                 color: .Some(c_text),
                 pad: ui.Insets.xy(8.0, 4.0),
-                font: ui.Font.sized(12.0, 0),
+                font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST),
             })
             let match_cnt: u64 = 0
             if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(ss) && !s.thread_find_query.trim().is_empty() {
@@ -206,34 +219,32 @@ pub fn draw_agent_surface(
                                     if blk.block_type == "tool_call" { tc_count += 1 }
                                 }
                                 let running = sess.state == .Running && m.id == s.streaming_msg_id
-                                let expanded = is_in_list(s.expanded_thinking, m.id) || running
-                                v.col("am-wrap-${m.id}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                let expanded = running || is_in_list(s.expanded_thinking, m.id)
+                                v.col("am-wrap-${m.id}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                                     if !th.is_empty() || tc_count > 0 || running {
                                         let dur_str = m.worked_duration_str()
                                         let w_lbl = if running {
-                                            "Working ›"
-                                        } else if expanded {
-                                            "Worked for ${dur_str} ▾"
+                                            "Working"
                                         } else {
-                                            "Worked for ${dur_str} ›"
+                                            "Worked for ${dur_str}"
                                         }
                                         let st_worked = v.style(ui.Style {
                                             hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
                                             radius: 6.0,
-                                            pad: ui.Insets.xy(2.0, 3.0),
+                                            pad: ui.Insets.xy(4.0, 3.0),
                                         })
-                                        v.row("am-wrk-${m.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_worked }) { mut v =>
+                                        let st_work_lbl = v.style(ui.Style {
+                                            color: .Some(if running { c_accent } else { c_muted }),
+                                            font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST),
+                                        })
+                                        v.row("am-wrk-${m.id}", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: st_worked }) { mut v =>
                                             v.on_click(Msg.ToggleThinking { msg_id: m.id.clone() })
-                                            v.text("am-wrk-h-${m.id}", w_lbl, st_muted)
+                                            v.text("am-wrk-h-${m.id}", w_lbl, st_work_lbl)
+                                            v.text("am-wrk-c-${m.id}", if expanded { "▾" } else { "›" }, st_muted)
                                         }
                                         if expanded {
                                             if !th.is_empty() {
-                                                let st_th = v.style(ui.Style {
-                                                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                                                    radius: 6.0,
-                                                    pad: ui.Insets.xy(2.0, 2.0),
-                                                })
-                                                v.col("am-th-${m.id}", ui.Box { w: .Fill, gap: 4.0, style: st_th }) { mut v =>
+                                                v.col("am-th-${m.id}", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
                                                     v.text("am-th-h-${m.id}", if running { "Thinking" } else { "Thought" }, st_muted)
                                                     v.text("am-th-b-${m.id}", th, st_muted)
                                                 }
@@ -265,13 +276,13 @@ pub fn draw_agent_surface(
                 pad: ui.Insets.xy(10.0, 6.0),
             })
             let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
-            let st_chg_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.5, 0) })
+            let st_chg_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
             let st_accept = v.style(ui.Style {
                 bg: .Some(c_ok),
                 radius: 6.0,
                 pad: ui.Insets.xy(11.0, 5.0),
             })
-            let st_accept_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)), font: ui.Font.sized(11.2, 0) })
+            let st_accept_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
             let first_file = workspace_leaf(s.eng.git_status.files[0].path)
             let fc = s.eng.git_status.files.len()
             let fc_lbl = if fc == 1 { "1 file changed" } else { "$fc files changed" }
@@ -378,7 +389,7 @@ pub fn draw_agent_surface(
             bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
             color: .Some(c_text),
             pad: ui.Insets.xy(2.0, 4.0),
-            font: ui.Font.sized(13.2, 0),
+            font: ui.Font.sized(13.2, forge_ade_blood.core.theme.FACE_GEIST),
         })
         let br = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
         let lane_c = if s.eng.theme.chat_width == "comfortable" { forge_ade_blood.core.theme.CHAT_LANE_COMFORT } else { forge_ade_blood.core.theme.CHAT_LANE_WIDE }
@@ -403,10 +414,11 @@ pub fn draw_agent_surface(
                         .None => forge_ade_blood.rakit.permission.Mode.Build,
                     }
                     let is_yolo = cur_perm == .Yolo
+                    let perm_lbl = if is_yolo { "Full access" } else { cur_perm.label() }
                     v.row("cp-perm", ui.Box { w: .Hug, gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }) { mut v =>
                         v.on_click(Msg.CyclePermMode)
                         v.icon_styled("cp-pi", "shield", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.0, tint: .Color { color: if is_yolo { c_warn } else { c_muted } }, overlay: false }, if is_yolo { st_warn_tx } else { st_muted })
-                        v.text("cp-pt", "${cur_perm.label()} ▾", if is_yolo { st_warn_tx } else { st_muted })
+                        v.text("cp-pt", perm_lbl, if is_yolo { st_warn_tx } else { st_muted })
                     }
                 }
                 v.row("comp-right", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -429,20 +441,27 @@ pub fn draw_agent_surface(
                         v.rect("cp-ctx-r", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: st_ctx_ring })
                         v.text("cp-ctx-t", "${ctx_pct}%", st_muted)
                     }
-                    let act_model = s.eng.rakit.llm.active_model()
-                    let mdisp = if act_model.is_empty() { "Select model ▾" } else { "${act_model} ▾" }
+                    let act_model = match s.eng.rakit.agents.get_session(s.active_session_id) {
+                        .Some(ss) => if !ss.model.is_empty() { ss.model.clone() } else { s.eng.rakit.llm.active_model() },
+                        .None => s.eng.rakit.llm.active_model(),
+                    }
+                    let mdisp = model_display_name(act_model)
                     let st_mbtn = v.style(ui.Style {
                         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
                         radius: 7.0,
                         pad: ui.Insets.xy(7.0, 4.0),
                     })
-                    let st_mtx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 0) })
+                    let st_mtx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
                     v.row("cp-model", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_mbtn }) { mut v =>
                         v.on_click(Msg.ToggleModelPicker)
                         v.icon_styled("cp-mi", "sparkles", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 11.5, tint: .Color { color: c_accent }, overlay: false }, st_mtx)
                         v.text("cp-mt", mdisp, st_mtx)
                     }
-                    chip_btn(mut v, "cp-effort", "${s.reasoning_effort} ▾", "", false, pal, Msg.CycleEffort)
+                    let effort_lbl = match s.eng.rakit.agents.get_session(s.active_session_id) {
+                        .Some(ss) => effort_display_name(if ss.reasoning_effort.is_empty() { s.reasoning_effort.clone() } else { ss.reasoning_effort.clone() }),
+                        .None => effort_display_name(s.reasoning_effort),
+                    }
+                    chip_btn(mut v, "cp-effort", effort_lbl, "", false, pal, Msg.CycleEffort)
                     hdr_icon_btn(mut v, "cp-mic", "mic", false, pal, Msg.Noop)
                     v.row("comp-send", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_send }) { mut v =>
                         v.on_click(Msg.SendPrompt)
@@ -502,12 +521,12 @@ pub fn draw_model_picker_popover(
         bg: .Some(c_pane),
         color: .Some(c_text),
         pad: ui.Insets.xy(6.0, 4.0),
-        font: ui.Font.sized(13.0, 0),
+        font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST),
     })
-    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.0, 0) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, 0) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.0, 0) })
+    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let cur_model = s.eng.rakit.llm.active_model()
 
     v.col("model-pop", ui.Box { w: .Fixed { pt: 640.0 }, h: .Fixed { pt: 500.0 }, style: st_modal }) { mut v =>
@@ -527,16 +546,16 @@ pub fn draw_model_picker_popover(
                 let is_bi = s.active_driver == "builtin"
                 v.row("mph-bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { bg: if is_bi { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0) }) }) { mut v =>
                     v.on_click(Msg.SetActiveDriver { driver_id: "builtin" })
-                    v.text("mph-bit", "ForgeADE Internal", if is_bi { v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, 0) }) } else { st_tx })
-                    if is_bi { v.text("mph-bid", "●", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(9.0, 0) })) }
+                    v.text("mph-bit", "ForgeADE Internal", if is_bi { v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) }) } else { st_tx })
+                    if is_bi { v.text("mph-bid", "●", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(9.0, forge_ade_blood.core.theme.FACE_GEIST) })) }
                 }
                 for prof in s.eng.rakit.acp.profiles {
                     if !prof.installed { continue }
                     let is_d = s.active_driver == prof.id
                     v.row("mph-${prof.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { bg: if is_d { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0) }) }) { mut v =>
                         v.on_click(Msg.SetActiveDriver { driver_id: prof.id.clone() })
-                        v.text("mpht-${prof.id}", prof.name, if is_d { v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, 0) }) } else { st_tx })
-                        if is_d { v.text("mphd-${prof.id}", "●", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(9.0, 0) })) }
+                        v.text("mpht-${prof.id}", prof.name, if is_d { v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) }) } else { st_tx })
+                        if is_d { v.text("mphd-${prof.id}", "●", v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(9.0, forge_ade_blood.core.theme.FACE_GEIST) })) }
                     }
                 }
                 v.text("mp-pl", "PROVIDERS", st_sec)
@@ -544,7 +563,7 @@ pub fn draw_model_picker_popover(
                     let is_p = p.id == s.eng.rakit.llm.config.active_provider_id
                     v.row("mpp-${p.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { bg: if is_p { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0) }) }) { mut v =>
                         v.on_click(Msg.SelectProfile { provider_id: p.id.clone() })
-                        v.text("mppt-${p.id}", p.name, if is_p { v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, 0) }) } else { st_tx })
+                        v.text("mppt-${p.id}", p.name, if is_p { v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) }) } else { st_tx })
                     }
                 }
             }
@@ -593,7 +612,7 @@ pub fn draw_model_picker_popover(
                             radius: 8.0,
                             pad: ui.Insets.xy(10.0, 7.0),
                         })
-                        let st_m = v.style(ui.Style { color: .Some(if is_act { c_accent } else { c_text }), font: ui.Font.sized(12.2, 0) })
+                        let st_m = v.style(ui.Style { color: .Some(if is_act { c_accent } else { c_text }), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
                         v.row("mpm-$mi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
                             v.on_click(Msg.SelectModel { model_id: mid.clone() })
                             v.row("mpml-$mi", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
@@ -627,7 +646,7 @@ pub fn draw_model_picker_popover(
                         radius: 6.0,
                         pad: ui.Insets.xy(8.0, 3.5),
                     })
-                    let st_lvt = v.style(ui.Style { color: .Some(if is_lv { c_pane } else { c_muted }), font: ui.Font.sized(11.0, 0) })
+                    let st_lvt = v.style(ui.Style { color: .Some(if is_lv { c_pane } else { c_muted }), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
                     v.row("mplv-$li", ui.Box { w: .Hug, style: st_lv }) { mut v =>
                         v.on_click(Msg.SetEffort { effort: lv.clone() })
                         v.text("mplvt-$li", lv, st_lvt)
@@ -664,10 +683,10 @@ pub fn draw_acp_picker_popover(
         overlay: true,
         blocks_input: true,
     })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, 0) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 0) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, 0) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(10.8, 0) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(10.8, forge_ade_blood.core.theme.FACE_GEIST) })
 
     v.col("acp-pop", ui.Box { w: .Fixed { pt: 320.0 }, h: .Hug, gap: 6.0, style: st_card }) { mut v =>
         v.row("ap-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -731,10 +750,10 @@ pub fn draw_quota_popover(
         overlay: true,
         blocks_input: true,
     })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, 0) })
-    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.0, 0) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.5, 0) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, 0) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, forge_ade_blood.core.theme.FACE_GEIST) })
 
     v.col("quota-pop", ui.Box { w: .Fixed { pt: 280.0 }, h: .Hug, gap: 7.0, style: st_card }) { mut v =>
         v.row("qp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -799,7 +818,7 @@ pub fn draw_header_menu(
         radius: 6.0,
         pad: ui.Insets.xy(10.0, 6.0),
     })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, 0) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_div = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.border_subtle)) })
 
     v.col("hdr-menu", ui.Box { w: .Fixed { pt: 236.0 }, h: .Hug, gap: 2.0, style: st_menu }) { mut v =>
@@ -867,78 +886,138 @@ pub fn draw_history_flyout(
     let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
 
     let st_card = v.style(ui.Style {
-        bg: .Some(c_canvas),
-        border: .Some(c_border),
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
         border_w: 1.0,
         radius: 12.0,
-        pad: ui.Insets.all(10.0),
-        shadow_blur: 24.0,
-        shadow_dy: 8.0,
-        shadow_alpha: 0.18,
+        pad: ui.Insets.xy(0.0, 0.0),
+        shadow_blur: 32.0,
+        shadow_dy: 12.0,
+        shadow_alpha: 0.48,
         overlay: true,
         blocks_input: true,
     })
     let st_in = v.style(ui.Style {
-        bg: .Some(c_toolbar),
-        border: .Some(c_border),
-        border_w: 1.0,
-        radius: 8.0,
         color: .Some(c_text),
-        pad: ui.Insets.xy(10.0, 6.0),
-        font: ui.Font.sized(12.2, 0),
+        pad: ui.Insets.xy(2.0, 4.0),
+        font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST),
     })
-    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.0, 0) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, 0) })
-    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, 0) })
+    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_rule = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.border_subtle)) })
 
-    v.col("hist-flyout", ui.Box { w: .Fixed { pt: 290.0 }, h: .Fill, gap: 8.0, style: st_card }) { mut v =>
-        v.row("hf-top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-            v.field("hf-q", "Search sessions or projects...", s.history_flyout_query, ui.FieldSpec { style: st_in, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetHistoryFlyoutQuery { value: val } })
+    v.col("hist-flyout", ui.Box { w: .Fixed { pt: 292.0 }, h: .Fill, gap: 0.0, style: st_card }) { mut v =>
+        v.row("hf-top", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            svg_icon(mut v, "hf-si", "search", 13.0, c_muted)
+            v.field("hf-q", "Search sessions or projects...", s.history_flyout_query, ui.FieldSpec { style: st_in, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetHistoryFlyoutQuery { value: val } })
             hdr_icon_btn(mut v, "hf-x", "xmark", false, pal, Msg.CloseOverlays)
         }
-        v.scroll("hf-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+        v.rect("hf-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_rule })
+        v.scroll("hf-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
             let q = s.history_flyout_query
-            v.text("hf-s1", "ACTIVE", st_sec)
-            for sess in s.eng.rakit.agents.sessions {
-                if s.eng.bots.owns_session(sess.id, sess.bot_id) { continue }
-                if !str_matches_filter(sess.name, q) { continue }
-                let is_act = sess.id == s.active_session_id
-                let st_r = v.style(ui.Style {
-                    bg: if is_act { .Some(c_accent_bg) } else { .None },
-                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                    radius: 8.0,
-                    pad: ui.Insets.xy(10.0, 7.0),
-                })
-                let title = if sess.name.len() > 30 { "${sess.name[0..29]}..." } else { sess.name.clone() }
-                v.col("hfa-${sess.id}", ui.Box { w: .Fill, gap: 2.0, style: st_r }) { mut v =>
-                    v.on_click(Msg.SelectSession { session_id: sess.id.clone() })
-                    v.text("hfat-${sess.id}", title, if is_act { v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.2, 0) }) } else { st_tx })
-                    v.text("hfas-${sess.id}", "${workspace_leaf(sess.folder)} · Internal", st_sub)
-                }
+            let active_n: u64 = 0
+            let today_n: u64 = 0
+            let hist_n: u64 = 0
+            for ds in s.eng.all_sessions {
+                if !history_row_visible(s, ds, q) { continue }
+                let bucket = history_bucket(s, ds)
+                if bucket == "ACTIVE" { active_n += 1 }
+                else if bucket == "TODAY" { today_n += 1 }
+                else { hist_n += 1 }
             }
-            if !s.eng.all_sessions.is_empty() {
-                v.text("hf-s2", "HISTORY (${s.eng.all_sessions.len()})", st_sec)
-                let shown: u64 = 0
-                for di in 0..s.eng.all_sessions.len() {
-                    let ds = s.eng.all_sessions[di]
-                    if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
-                    if !str_matches_filter(ds.title, q) && !str_matches_filter(ds.workspace_path, q) { continue }
-                    if shown >= 30 { break }
-                    let st_r = v.style(ui.Style {
-                        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                        radius: 8.0,
-                        pad: ui.Insets.xy(10.0, 6.5),
-                    })
-                    let title = if ds.title.len() > 30 { "${ds.title[0..29]}..." } else { ds.title.clone() }
-                    let kind = if ds.agent_id.is_empty() { "Internal" } else { "ACP" }
-                    v.col("hfd-$di", ui.Box { w: .Fill, gap: 2.0, style: st_r }) { mut v =>
-                        v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
-                        v.text("hfdt-$di", title, st_tx)
-                        v.text("hfds-$di", "${workspace_leaf(ds.workspace_path)} · $kind", st_sub)
+            if active_n > 0 {
+                v.text("hf-active", "ACTIVE", st_sec)
+                for ds in s.eng.all_sessions {
+                    if history_row_visible(s, ds, q) && history_bucket(s, ds) == "ACTIVE" {
+                        draw_history_row(s, mut v, pal, ds, st_tx, st_sub)
                     }
-                    shown += 1
                 }
             }
+            if today_n > 0 {
+                v.text("hf-today", "TODAY", st_sec)
+                for ds in s.eng.all_sessions {
+                    if history_row_visible(s, ds, q) && history_bucket(s, ds) == "TODAY" {
+                        draw_history_row(s, mut v, pal, ds, st_tx, st_sub)
+                    }
+                }
+            }
+            if hist_n > 0 {
+                v.text("hf-hist", "HISTORY", st_sec)
+                for ds in s.eng.all_sessions {
+                    if history_row_visible(s, ds, q) && history_bucket(s, ds) == "HISTORY" {
+                        draw_history_row(s, mut v, pal, ds, st_tx, st_sub)
+                    }
+                }
+            }
+            if active_n == 0 && today_n == 0 && hist_n == 0 {
+                v.text("hf-empty", "No matching sessions", st_sub)
+            }
+        }
+    }
+}
+
+priv fn history_row_visible(s: AppState, ds: forge_ade_blood.core.session_loader.DiskSessionSummary, q: str) -> bool {
+    if s.eng.bots.owns_session(ds.id, ds.bot_id) { return false }
+    str_matches_filter(ds.title, q) || str_matches_filter(ds.workspace_path, q)
+}
+
+priv fn history_bucket(s: AppState, ds: forge_ade_blood.core.session_loader.DiskSessionSummary) -> str {
+    let st = forge_ade_blood.rakit.permission.to_lower_ascii(ds.status)
+    if st == "running" || st == "working" || st == "streaming" { return "ACTIVE" }
+    if s.eng.rakit.agents.get_session(ds.id) is .Some(live) {
+        if live.state == .Running { return "ACTIVE" }
+    }
+    if !s.eng.today_stamp.is_empty() && ds.updated_at.starts_with(s.eng.today_stamp) { return "TODAY" }
+    "HISTORY"
+}
+
+priv fn history_agent_tag(ds: forge_ade_blood.core.session_loader.DiskSessionSummary) -> str {
+    let kind = forge_ade_blood.rakit.permission.to_lower_ascii(ds.agent_type)
+    let aid = forge_ade_blood.rakit.permission.to_lower_ascii(ds.agent_id)
+    if kind == "internal" || aid.contains("internal") || ds.agent_id.is_empty() {
+        "Internal"
+    } else if kind == "acp" || aid.contains("agy") || aid.contains("acp") || aid.contains("claude") || aid.contains("opencode") {
+        "ACP"
+    } else if !ds.model.is_empty() {
+        model_display_name(ds.model)
+    } else {
+        ds.agent_id.clone()
+    }
+}
+
+priv fn draw_history_row(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    ds: forge_ade_blood.core.session_loader.DiskSessionSummary,
+    st_tx: ui.StyleId,
+    st_sub: ui.StyleId,
+) {
+    let is_act = ds.id == s.active_session_id
+    let st_r = v.style(ui.Style {
+        bg: if is_act { .Some(forge_ade_blood.core.theme.rgb(pal.accent_bg)) } else { .None },
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 999.0,
+        pad: ui.Insets.xy(10.0, 7.0),
+    })
+    let title = if ds.title.len() > 34 { "${ds.title[0..33]}…" } else { ds.title.clone() }
+    let kind = history_agent_tag(ds)
+    let leaf = workspace_leaf(ds.workspace_path)
+    let meta = if leaf.is_empty() { kind.clone() } else { "${leaf} · ${kind}" }
+    let running = history_bucket(s, ds) == "ACTIVE"
+    let st_dot = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(if running { pal.ok } else { pal.text_muted })),
+        radius: 999.0,
+    })
+    let icon = if kind == "Internal" { "sparkles" } else { "agent" }
+    v.row("hfd-${ds.id}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_r }) { mut v =>
+        v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
+        v.rect("hfdd-${ds.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
+        svg_icon(mut v, "hfdi-${ds.id}", icon, 13.0, forge_ade_blood.core.theme.rgb(pal.text_muted))
+        v.col("hfdc-${ds.id}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            v.text("hfdt-${ds.id}", title, st_tx)
+            v.text("hfds-${ds.id}", meta, st_sub)
         }
     }
 }
@@ -968,9 +1047,9 @@ pub fn draw_rail_project_popover(
         overlay: true,
         blocks_input: true,
     })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.8, 0) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 0) })
-    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, 0) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.8, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_row = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
         radius: 7.0,

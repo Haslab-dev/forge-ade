@@ -77,14 +77,14 @@ pub fn format_worked_duration(ms: u64) -> str {
     let secs = if ms < 1000 { 1 } else { ms / 1000 }
     if secs < 60 {
         "${secs}s"
-    } else {
+    } else if secs < 3600 {
         let mins = secs / 60
         let rem = secs % 60
-        if rem == 0 {
-            "${mins}m"
-        } else {
-            "${mins}m ${rem}s"
-        }
+        if rem < 10 { "${mins}m 0${rem}s" } else { "${mins}m ${rem}s" }
+    } else {
+        let hrs = secs / 3600
+        let mins = (secs % 3600) / 60
+        if mins < 10 { "${hrs}h 0${mins}m" } else { "${hrs}h ${mins}m" }
     }
 }
 
@@ -386,6 +386,9 @@ pub struct Session {
     last_error: str = ""
     parent_session_id: str = ""
     bot_id: str = ""
+    reasoning_effort: str = ""
+    remote_session_id: str = ""
+    agent_id: str = ""
     created_at_ns: u64 = 0
     updated_at_ns: u64 = 0
 }

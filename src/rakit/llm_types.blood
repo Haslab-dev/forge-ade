@@ -69,6 +69,7 @@ pub struct LLMResponse {
     usage: LLMUsage = LLMUsage {}
     model: str = ""
     finish_reason: str = ""
+    done: bool = true
 }
 
 /// Provider profile persisted in `providers_config.json` (Tier-1 contract).

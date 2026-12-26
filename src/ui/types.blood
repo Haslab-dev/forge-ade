@@ -390,7 +390,7 @@ pub struct AppState {
     drawer_file_filter: str = ""
     drawer_preview_path: str = ""
     drawer_preview_text: str = ""
-    show_thread_find: bool = false
+    show_thread_find: bool = true
     thread_find_query: str = ""
     git_tab: GitTab = .Changes
     show_inline_ai: bool = false
@@ -405,9 +405,14 @@ pub struct AppState {
     editor_raw_mode: bool = false
     active_session_id: str = ""
     streaming_msg_id: str = ""
+    bot_stream_index: u64 = 0
+    bot_stream_active: bool = false
     active_bot_id: str = ""
     active_group_id: str = ""
     bot_sessions: Vec<forge_ade_blood.rakit.agent.Session> = []
+    bot_avatar_ids: Vec<str> = []
+    bot_avatar_imgs: Vec<ui.ImageId> = []
+    bot_avatars_ready: bool = false
     bot_name_draft: str = ""
     bot_role_draft: str = ""
     bot_prompt_draft: str = ""

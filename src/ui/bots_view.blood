@@ -22,10 +22,10 @@ pub fn draw_bots_surface(
 
     let st_sb = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.all(10.0) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border) })
-    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.2, 0) })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.0, 0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
+    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
     let st_user_bub = v.style(ui.Style { bg: .Some(c_bubble), radius: 12.0, pad: ui.Insets.xy(14.0, 9.0) })
     let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
@@ -36,9 +36,9 @@ pub fn draw_bots_surface(
         radius: 14.0,
         pad: ui.Insets.xy(12.0, 10.0),
     })
-    let st_cfield = v.style(ui.Style { bg: .Some(c_toolbar), color: .Some(c_text), pad: ui.Insets.xy(4.0, 4.0), font: ui.Font.sized(13.0, 0) })
+    let st_cfield = v.style(ui.Style { bg: .Some(c_toolbar), color: .Some(c_text), pad: ui.Insets.xy(4.0, 4.0), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_send = v.style(ui.Style { bg: .Some(c_accent), radius: 999.0 })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 5.0), font: ui.Font.sized(12.0, 0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 5.0), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_modal = v.style(ui.Style {
         bg: .Some(c_canvas),
         border: .Some(c_border),
@@ -110,7 +110,7 @@ pub fn draw_bots_surface(
                     })
                     v.row("bot-${b.id}", ui.Box { w: .Fill, gap: 9.0, align: .Center, style: st_br }) { mut v =>
                         v.on_click(Msg.SelectBot { bot_id: b.id.clone() })
-                        avatar_circle(mut v, "ba-${b.id}", b.name, 28.0, bi)
+                        draw_bot_avatar(s, mut v, "ba-${b.id}", b.id, b.name, 28.0, bi)
                         v.col("bc-${b.id}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                             v.text("bn-${b.id}", b.name, st_text)
                             if !b.role.is_empty() {
@@ -219,7 +219,7 @@ pub fn draw_bots_surface(
                             // Bot Top Subheader
                             v.row("bot-top", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                                 v.row("bt-l", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
-                                    avatar_circle(mut v, "bt-av", b.name, 26.0, 0)
+                                    draw_bot_avatar(s, mut v, "bt-av", b.id, b.name, 26.0, 0)
                                     v.text("bt-name", b.name, st_hdr)
                                     v.text("bt-role", b.role, st_muted)
                                 }
@@ -228,7 +228,6 @@ pub fn draw_bots_surface(
                                         seg_tab(mut v, "bs-simp", "Simple", !s.bots_detailed, pal, Msg.ToggleBotsDetail)
                                         seg_tab(mut v, "bs-det", "Detailed", s.bots_detailed, pal, Msg.ToggleBotsDetail)
                                     }
-                                    primary_btn(mut v, "bt-go", "Open chat", "bubble.left", pal, Msg.StartBotChat { bot_id: b.id.clone() })
                                 }
                             }
                             v.rect("bt-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
@@ -249,7 +248,9 @@ pub fn draw_bots_surface(
                                 for sess in s.bot_sessions {
                                     if sess.name == b.name || (!b.home_session_id.is_empty() && sess.id == b.home_session_id) {
                                         found_msgs = !sess.messages.is_empty()
-                                        for m in sess.messages {
+                                        let msg_start = if sess.messages.len() > 40 { sess.messages.len() - 40 } else { 0 }
+                                        for mi in msg_start..sess.messages.len() {
+                                            let m = sess.messages[mi]
                                             if m.role == "user" {
                                                 v.row("bm-u-${m.id}", ui.Box { w: .Fill, justify: .End }) { mut v =>
                                                     v.col("bm-ub-${m.id}", ui.Box { w: .Hug, max_w: 540.0, style: st_user_bub }) { mut v =>
@@ -257,23 +258,16 @@ pub fn draw_bots_surface(
                                                     }
                                                 }
                                             } else {
-                                                let btc: u64 = 0
-                                                for blk in m.blocks {
-                                                    if blk.block_type == "tool_call" { btc += 1 }
-                                                }
                                                 v.col("bm-a-${m.id}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                                                     v.row("bm-ah-${m.id}", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                                                        avatar_circle(mut v, "bm-aav-${m.id}", b.name, 20.0, 0)
-                                                        v.text("bm-an-${m.id}", b.name, st_text)
-                                                        v.text("bm-adur-${m.id}", "Worked for ${m.worked_duration_str()} ›", st_muted)
+                                                        draw_bot_avatar(s, mut v, "bm-aav-${m.id}", b.id, b.name, 28.0, 0)
+                                                        v.text("bm-an-${m.id}", b.name, st_muted)
                                                     }
-                                                    if !m.thinking().is_empty() {
-                                                        v.text("bm-th-${m.id}", m.thinking(), st_muted)
+                                                    if m.text().trim().is_empty() && sess.state == .Running {
+                                                        v.text("bm-wk-${m.id}", "Working", st_muted)
+                                                    } else {
+                                                        draw_markdown_message("b-${m.id}", m.text(), mut v, pal)
                                                     }
-                                                    if btc > 0 {
-                                                        draw_tool_call_blocks(s, "b-${m.id}", m.blocks, mut v, pal)
-                                                    }
-                                                    draw_markdown_message("b-${m.id}", m.text(), mut v, pal)
                                                 }
                                             }
                                         }
@@ -296,9 +290,16 @@ pub fn draw_bots_surface(
                                     v.field("bot-in", "Message ${b.name} (Enter to send)...", s.bot_msg_draft, ui.FieldSpec { style: st_cfield, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBotMsgDraft { value: val } })
                                     v.row("bot-cb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                         v.row("bot-cl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                            chip_btn(mut v, "bc-drv", "${driver_short_label(s.active_driver)} ▾", "bolt.horizontal.circle", s.show_acp_picker || s.active_driver != "builtin", pal, Msg.ToggleAcpPicker)
-                                            let bm = s.eng.rakit.llm.active_model()
-                                            chip_btn(mut v, "bc-mod", if bm.is_empty() { "Select model ▾" } else { "${bm} ▾" }, "sparkles", s.show_model_picker, pal, Msg.ToggleModelPicker)
+                                            v.text("bc-perm", "Full access", st_muted)
+                                            let bm = ""
+                                            for bs in s.bot_sessions {
+                                                if bs.id == b.home_session_id || bs.name == b.name {
+                                                    bm = bs.model.clone()
+                                                }
+                                            }
+                                            if bm.is_empty() { bm = s.eng.rakit.llm.active_model() }
+                                            chip_btn(mut v, "bc-mod", model_display_name(bm), "sparkles", s.show_model_picker, pal, Msg.ToggleModelPicker)
+                                            chip_btn(mut v, "bc-eff", "Med", "", false, pal, Msg.CycleEffort)
                                         }
                                         v.row("bot-send", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st_send }) { mut v =>
                                             v.on_click(Msg.SendBotPrompt)
@@ -311,22 +312,6 @@ pub fn draw_bots_surface(
                         .None => v.text("bot-none", "No bots loaded from ~/.forge-ade/bots.json. Click + to create one.", st_muted),
                     }
                 }
-            }
-        }
-        v.rect("bots-insp-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
-        v.col("bots-insp", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BOTS_INSPECTOR_V2 }, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: st_sb }) { mut v =>
-            v.text("bi-h", "Inspector", st_hdr)
-            if s.eng.bots.find_bot(s.active_bot_id) is .Some(ib) {
-                v.text("bi-name", ib.name, st_text)
-                v.text("bi-role", ib.role, st_muted)
-                v.text("bi-prompt", if ib.system_prompt.is_empty() { "No system prompt." } else { ib.system_prompt }, st_muted)
-                v.text("bi-home", if ib.home_session_id.is_empty() { "No home session" } else { ib.home_session_id }, st_sec)
-            } else {
-                v.text("bi-empty", "Select a bot to inspect members, routing, and routines.", st_muted)
-            }
-            v.text("bi-groups", "Groups (${s.eng.bots.groups.len()})", st_sec)
-            for g in s.eng.bots.groups {
-                v.text("bi-g-${g.id}", "${g.name} · ${g.member_bot_ids.len()} members", st_text)
             }
         }
     }

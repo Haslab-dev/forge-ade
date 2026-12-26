@@ -25,14 +25,14 @@ pub fn draw_right_drawer(
     let st_drawer = v.style(ui.Style { bg: .Some(c_sidebar) })
     let st_hdr = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(10.0, 0.0) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border_sub) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
-    let st_mono = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.3, 1) })
-    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.3, 1) })
-    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.3, 1) })
-    let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.3, 1) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.0, 1) })
-    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.0, 1) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
         border: .Some(c_border),
@@ -40,7 +40,7 @@ pub fn draw_right_drawer(
         radius: 7.0,
         color: .Some(c_text),
         pad: ui.Insets.xy(8.0, 5.0),
-        font: ui.Font.sized(11.8, 0),
+        font: ui.Font.sized(11.8, forge_ade_blood.core.theme.FACE_GEIST),
     })
     let st_card = v.style(ui.Style {
         bg: .Some(c_canvas),
@@ -54,8 +54,8 @@ pub fn draw_right_drawer(
         radius: 8.0,
         pad: ui.Insets.all(10.0),
     })
-    let st_term_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xDCE4F0)), font: ui.Font.sized(11.2, 1) })
-    let st_term_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x8B95A7)), font: ui.Font.sized(10.8, 1) })
+    let st_term_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xDCE4F0)), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_term_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x8B95A7)), font: ui.Font.sized(10.8, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
 
     v.col("right-drawer", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.DRAWER_WIDTH_V2 }, h: .Fill, style: st_drawer }) { mut v =>
         // Pill tab strip header (38px, matches Go drawer.go)

@@ -570,9 +570,20 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SendPrompt => {
             if !s.prompt_draft.trim().is_empty() {
                 let prompt = s.prompt_draft.trim()
+                if !prompt.starts_with("/") && !s.active_session_id.is_empty() {
+                    if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+                        let n = s.eng.rakit.agents.sessions[idx].messages.len()
+                        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("u-${n + 1}", prompt.clone()))
+                        let mid = "stream-${n + 2}"
+                        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text(mid, ""))
+                        s.streaming_msg_id = mid
+                        s.eng.rakit.agents.sessions[idx].state = .Running
+                        s.status_banner = "Working"
+                    }
+                }
                 if s.active_session_id.is_empty() {
                     s.pending = .SendPrompt
-                } else if prompt.starts_with("/") || s.active_driver != "builtin" {
+                } else if prompt.starts_with("/") {
                     s.pending = .SendPrompt
                 } else {
                     s.pending = .ContinueTurn
@@ -584,7 +595,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if route_bot_session(mut s, session_id, disk_session_bot_id(s, session_id)) {
                 return
             }
-            s.active_session_id = session_id
+            s.active_session_id = session_id.clone()
+            s.eng.remember_open_tab(session_id)
             s.mode = .Agent
         }
         .CloseSession { session_id } => {
@@ -594,8 +606,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if agent_n > 1 {
                 let _ = s.eng.rakit.agents.delete_session(session_id)
+                s.eng.forget_open_tab(session_id)
                 if s.active_session_id == session_id {
-                    s.active_session_id = last_agent_session_id(s)
+                    s.active_session_id = if !s.eng.agent_open_tabs.is_empty() {
+                        s.eng.agent_open_tabs[s.eng.agent_open_tabs.len() - 1].clone()
+                    } else {
+                        last_agent_session_id(s)
+                    }
                 }
             }
         }
@@ -638,6 +655,19 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetBotMsgDraft { value } => s.bot_msg_draft = value,
         .SendBotPrompt => {
             if !s.bot_msg_draft.trim().is_empty() {
+                let prompt = s.bot_msg_draft.trim()
+                if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
+                    for i in 0..s.bot_sessions.len() {
+                        if (!b.home_session_id.is_empty() && s.bot_sessions[i].id == b.home_session_id) || s.bot_sessions[i].name == b.name {
+                            let n = s.bot_sessions[i].messages.len()
+                            s.bot_sessions[i].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("bu-${n + 1}", prompt.clone()))
+                            s.bot_sessions[i].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("ba-${n + 2}", ""))
+                            s.bot_sessions[i].state = .Running
+                            break
+                        }
+                    }
+                }
+                s.status_banner = "Working"
                 s.pending = .SendBotPrompt
             }
         }
@@ -811,6 +841,133 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+priv fn driver_from_agent_id(agent_id: str) -> str {
+    let id = forge_ade_blood.rakit.permission.to_lower_ascii(agent_id.trim())
+    if id.is_empty() || id.contains("internal") || id == "builtin" {
+        "builtin"
+    } else if id.contains("opencode") {
+        "opencode"
+    } else if id.contains("claude") {
+        "claude"
+    } else if id.contains("codex") {
+        "codex"
+    } else {
+        "antigravity"
+    }
+}
+
+priv fn acp_blocks(turn: forge_ade_blood.rakit.acp.AcpTurnResult) -> Vec<forge_ade_blood.rakit.agent.ContentBlock> {
+    let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+    if !turn.thinking.is_empty() {
+        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: turn.thinking.clone() })
+    }
+    for tc in turn.tool_calls {
+        blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+            block_type: "tool_call",
+            tool_call_id: tc.id.clone(),
+            name: tc.name.clone(),
+            arguments_json: tc.title.clone(),
+            text: tc.output_preview.clone(),
+            is_error: tc.status == "error" || tc.status == "failed",
+        })
+    }
+    if !turn.text.trim().is_empty() {
+        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: turn.text.clone() })
+    }
+    blocks
+}
+
+priv fn apply_acp_progress(mut s: AppState, turn: forge_ade_blood.rakit.acp.AcpTurnResult) {
+    if !turn.remote_session_id.is_empty() {
+        s.acp_remote_session_id = turn.remote_session_id.clone()
+    }
+    let blocks = acp_blocks(turn)
+    if s.bot_stream_active {
+        if s.bot_stream_index < s.bot_sessions.len() && !s.bot_sessions[s.bot_stream_index].messages.is_empty() {
+            let mi = s.bot_sessions[s.bot_stream_index].messages.len() - 1
+            if s.bot_sessions[s.bot_stream_index].messages[mi].role == "assistant" {
+                s.bot_sessions[s.bot_stream_index].messages[mi].blocks = blocks
+            }
+        }
+        return
+    }
+    if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+        if !s.streaming_msg_id.is_empty() {
+            for mi in 0..s.eng.rakit.agents.sessions[idx].messages.len() {
+                if s.eng.rakit.agents.sessions[idx].messages[mi].id == s.streaming_msg_id {
+                    s.eng.rakit.agents.sessions[idx].messages[mi].blocks = blocks.clone()
+                    break
+                }
+            }
+        }
+        s.eng.rakit.agents.sessions[idx].state = .Running
+    }
+}
+
+priv fn finish_acp_progress(mut s: AppState, turn: forge_ade_blood.rakit.acp.AcpTurnResult) needs { std.sys.Fs } {
+    apply_acp_progress(mut s, turn)
+    let reply_error = !turn.ok
+    if s.bot_stream_active {
+        if s.bot_stream_index < s.bot_sessions.len() && !s.bot_sessions[s.bot_stream_index].messages.is_empty() {
+            let mi = s.bot_sessions[s.bot_stream_index].messages.len() - 1
+            if reply_error {
+                s.bot_sessions[s.bot_stream_index].messages[mi].blocks = [
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Error: ${turn.error_msg}" },
+                ]
+            }
+            s.bot_sessions[s.bot_stream_index].state = if turn.ok { .Idle } else { .Error }
+        }
+        s.bot_stream_active = false
+        s.status_banner = if turn.ok { "Ready" } else { "Error" }
+        return
+    }
+    if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+        if reply_error && !s.streaming_msg_id.is_empty() {
+            for mi in 0..s.eng.rakit.agents.sessions[idx].messages.len() {
+                if s.eng.rakit.agents.sessions[idx].messages[mi].id == s.streaming_msg_id {
+                    s.eng.rakit.agents.sessions[idx].messages[mi].blocks = [
+                        forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Error: ${turn.error_msg}" },
+                    ]
+                    break
+                }
+            }
+        }
+        s.eng.rakit.agents.sessions[idx].state = if turn.ok { .Idle } else { .Error }
+        s.eng.rakit.agents.sessions[idx].prompt_tokens += turn.usage.input_tokens
+        s.eng.rakit.agents.sessions[idx].completion_tokens += turn.usage.output_tokens
+        if !turn.remote_session_id.is_empty() {
+            s.eng.rakit.agents.sessions[idx].remote_session_id = turn.remote_session_id.clone()
+        }
+    }
+    s.streaming_msg_id = ""
+    s.status_banner = if turn.ok { "Ready" } else { s.eng.rakit.acp.last_status.clone() }
+    s.eng.rakit.acp.save_blood_sessions() catch { _ => {} }
+    s.eng.rakit.agents.save() catch { _ => {} }
+}
+
+priv fn start_acp_turn(mut s: AppState, prompt: str, bot: bool) needs { std.sys.Fs, std.sys.Process } {
+    let cwd = if bot && s.bot_stream_index < s.bot_sessions.len() {
+        s.bot_sessions[s.bot_stream_index].folder.clone()
+    } else {
+        s.eng.workspace_root.clone()
+    }
+    let model = if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(sess) && !sess.model.is_empty() {
+        sess.model.clone()
+    } else {
+        s.eng.rakit.llm.active_model()
+    }
+    let remote = if bot { "" } else { s.acp_remote_session_id.clone() }
+    s.bot_stream_active = bot
+    let started = s.eng.rakit.acp.start_prompt(s.active_driver, cwd, prompt, model, s.reasoning_effort, remote)
+    if !started {
+        let fail = forge_ade_blood.rakit.acp.AcpTurnResult { ok: false, error_msg: s.eng.rakit.acp.last_status.clone(), done: true }
+        finish_acp_progress(mut s, fail)
+        return
+    }
+    s.status_banner = "Working"
+    s.pending = .ContinueTurn
+}
+
 priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let action = std.mem.replace(mut s.pending, .None)
     match move action {
@@ -972,6 +1129,17 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
             s.rules_status = "Saved AGENTS.md"
         }
         .ContinueTurn => {
+            if s.eng.rakit.acp.stream_active {
+                let polled = s.eng.rakit.acp.poll_prompt()
+                apply_acp_progress(mut s, polled)
+                if !polled.done {
+                    s.pending = .ContinueTurn
+                    s.status_banner = "Working"
+                } else {
+                    finish_acp_progress(mut s, polled)
+                }
+                return true
+            }
             if s.eng.rakit.turn_session.is_empty() {
                 let prompt = std.mem.take(mut s.prompt_draft)
                 if prompt.is_empty() {
@@ -982,8 +1150,7 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                     s.active_session_id = ns.id.clone()
                 }
                 if s.active_driver != "builtin" {
-                    s.pending = .SendPrompt
-                    s.prompt_draft = prompt
+                    start_acp_turn(mut s, prompt, false)
                     return true
                 }
                 let extra = s.eng.rakit.memory.format_prompt(2500)
@@ -1014,49 +1181,7 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                 return true
             }
             if s.active_driver != "builtin" {
-                let turn = s.eng.rakit.acp.run_prompt(
-                    s.active_driver,
-                    s.eng.workspace_root,
-                    prompt,
-                    s.eng.rakit.llm.active_model(),
-                    s.reasoning_effort,
-                    s.acp_remote_session_id,
-                )
-                if !turn.remote_session_id.is_empty() {
-                    s.acp_remote_session_id = turn.remote_session_id.clone()
-                }
-                if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
-                    let n = s.eng.rakit.agents.sessions[idx].messages.len()
-                    let cur_name = s.eng.rakit.agents.sessions[idx].name.clone()
-                    if cur_name == "New task" || cur_name == "Main Session" || cur_name.starts_with("ACP") {
-                        s.eng.rakit.agents.sessions[idx].name = forge_ade_blood.rakit.agent.title_from_prompt(prompt)
-                    }
-                    s.eng.rakit.agents.sessions[idx].state = .Running
-                    s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("acp-u-${n + 1}", prompt))
-                    let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
-                    if !turn.thinking.is_empty() {
-                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: turn.thinking.clone() })
-                    }
-                    for tc in turn.tool_calls {
-                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
-                            block_type: "tool_call",
-                            tool_call_id: tc.id.clone(),
-                            name: tc.name.clone(),
-                            arguments_json: tc.title.clone(),
-                            text: tc.output_preview.clone(),
-                            is_error: tc.status == "error",
-                        })
-                    }
-                    let reply = if turn.ok { turn.text } else { "Error: ${turn.error_msg}" }
-                    blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: reply })
-                    s.eng.rakit.agents.sessions[idx].state = if turn.ok { .Idle } else { .Error }
-                    s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks("acp-a-${n + 2}", move blocks))
-                    s.eng.rakit.agents.sessions[idx].prompt_tokens += turn.usage.input_tokens
-                    s.eng.rakit.agents.sessions[idx].completion_tokens += turn.usage.output_tokens
-                }
-                s.status_banner = s.eng.rakit.acp.last_status.clone()
-                s.eng.rakit.acp.save_blood_sessions() catch { _ => {} }
-                s.eng.rakit.agents.save() catch { _ => {} }
+                start_acp_turn(mut s, prompt, false)
                 return true
             }
             let extra = s.eng.rakit.memory.format_prompt(2500)
@@ -1089,24 +1214,39 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                     b_idx = .Some(s.bot_sessions.len() - 1)
                 }
                 if b_idx is .Some(idx) {
-                    let n = s.bot_sessions[idx].messages.len()
-                    s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("bu-${n + 1}", prompt.clone()))
-                    let reply_text = ""
-                    if s.active_driver != "builtin" {
-                        let turn = s.eng.rakit.acp.run_prompt(s.active_driver, s.bot_sessions[idx].folder, prompt, s.eng.rakit.llm.active_model(), s.reasoning_effort, "")
-                        reply_text = if turn.ok { turn.text } else { "Error: ${turn.error_msg}" }
-                    } else if s.eng.rakit.llm.active_profile() is .Some(prof) {
-                        let wire = s.bot_sessions[idx].to_llm_messages("")
-                        let resp = s.eng.rakit.llm.chat(prof, s.eng.rakit.llm.active_model(), wire, 4096) catch {
-                            e => forge_ade_blood.rakit.llm.LLMResponse { content: "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}" }
+                    let has_user = false
+                    if !s.bot_sessions[idx].messages.is_empty() {
+                        let last = s.bot_sessions[idx].messages[s.bot_sessions[idx].messages.len() - 1]
+                        if last.role == "assistant" && s.bot_sessions[idx].messages.len() >= 2 {
+                            let prev = s.bot_sessions[idx].messages[s.bot_sessions[idx].messages.len() - 2]
+                            if prev.role == "user" && prev.text() == prompt { has_user = true }
                         }
-                        reply_text = resp.content
-                    } else {
-                        reply_text = "Error: No active provider configured."
                     }
-                    s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("ba-${n + 2}", reply_text))
-                    if !b.home_session_id.is_empty() {
-                        s.eng.rakit.agents.save() catch { _ => {} }
+                    if !has_user {
+                        let n = s.bot_sessions[idx].messages.len()
+                        s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("bu-${n + 1}", prompt.clone()))
+                        s.bot_sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("ba-${n + 2}", ""))
+                    }
+                    s.bot_stream_index = idx
+                    if s.active_driver == "builtin" {
+                        let reply_text = ""
+                        if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                            let wire = s.bot_sessions[idx].to_llm_messages("")
+                            let resp = s.eng.rakit.llm.chat(prof, s.eng.rakit.llm.active_model(), wire, 4096) catch {
+                                e => forge_ade_blood.rakit.llm.LLMResponse { content: "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}" }
+                            }
+                            reply_text = resp.content
+                        } else {
+                            reply_text = "Error: No active provider configured."
+                        }
+                        let mi = s.bot_sessions[idx].messages.len() - 1
+                        s.bot_sessions[idx].messages[mi].blocks = [
+                            forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: reply_text },
+                        ]
+                        s.bot_sessions[idx].state = .Idle
+                        s.status_banner = "Ready"
+                    } else {
+                        start_acp_turn(mut s, prompt, true)
                     }
                 }
             }
@@ -1119,11 +1259,12 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                         return true
                     }
                 }
-                let msgs = forge_ade_blood.core.session_loader.load_session_messages(
+                let msgs = forge_ade_blood.core.session_loader.load_bot_dm_messages(
                     s.eng.data_dir,
-                    b.workspace_path,
+                    b.id,
                     b.home_session_id,
-                    60,
+                    b.workspace_path,
+                    80,
                 )
                 if msgs.is_empty() { return true }
                 let found_idx: Option<u64> = .None
@@ -1133,8 +1274,14 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                         break
                     }
                 }
+                let home_model = if forge_ade_blood.core.session_loader.load_session_summary(s.eng.data_dir, b.workspace_path, b.home_session_id) is .Some(sum) {
+                    sum.model.clone()
+                } else {
+                    ""
+                }
                 if found_idx is .Some(idx) {
                     s.bot_sessions[idx].messages = msgs
+                    if !home_model.is_empty() { s.bot_sessions[idx].model = home_model.clone() }
                 } else {
                     let ws = if !b.workspace_path.is_empty() { b.workspace_path.clone() } else { s.eng.workspace_root.clone() }
                     s.bot_sessions.push(forge_ade_blood.rakit.agent.Session {
@@ -1142,6 +1289,7 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                         name: b.name.clone(),
                         role: .Orchestrator,
                         folder: ws,
+                        model: home_model,
                         system_prompt: b.system_prompt.clone(),
                         messages: msgs,
                         todos: [],
@@ -1156,13 +1304,17 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                 return true
             }
             // Deduplicate: focus existing tab if already open
-            for sess in s.eng.rakit.agents.sessions {
-                if sess.id == session_id {
-                    s.active_session_id = sess.id.clone()
-                    s.mode = .Agent
-                    s.status_banner = "Opened: ${sess.name}"
-                    return true
+            if s.eng.rakit.agents.get_session_index(session_id) is .Some(_) {
+                let _ = s.eng.refresh_session_from_disk(session_id)
+                s.active_session_id = session_id.clone()
+                if s.eng.rakit.agents.get_session(session_id) is .Some(live) {
+                    s.acp_remote_session_id = live.remote_session_id.clone()
+                    s.active_driver = driver_from_agent_id(live.agent_id)
+                    s.status_banner = "Opened: ${live.name}"
                 }
+                s.eng.remember_open_tab(session_id)
+                s.mode = .Agent
+                return true
             }
             let msgs = forge_ade_blood.core.session_loader.load_session_messages(
                 s.eng.data_dir,
@@ -1176,17 +1328,23 @@ priv fn process_pending(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs
                 s.eng.rakit.agents.sessions[idx].id = session_id.clone()
                 s.eng.rakit.agents.sessions[idx].name = title.clone()
                 s.eng.rakit.agents.sessions[idx].bot_id = bot_id.clone()
+                s.eng.rakit.agents.sessions[idx].agent_id = agent_id.clone()
                 s.eng.rakit.agents.sessions[idx].messages = msgs
             }
-            s.active_session_id = session_id
+            s.active_driver = driver_from_agent_id(agent_id)
+            if s.eng.rakit.agents.get_session(session_id) is .Some(live) {
+                s.acp_remote_session_id = live.remote_session_id.clone()
+            }
+            s.active_session_id = session_id.clone()
+            s.eng.remember_open_tab(session_id)
             s.agent_pane = .Chat
             s.mode = .Agent
-            let _ = agent_id
             s.status_banner = "Loaded: $title"
         }
         .NewSession { persona_id } => {
             let ns = s.eng.rakit.agents.create_session(persona_id, s.eng.workspace_root, "")
             s.active_session_id = ns.id.clone()
+            s.eng.remember_open_tab(ns.id)
             s.mode = .Agent
         }
         .StartBotChat { bot_id } => {
@@ -1388,8 +1546,8 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
     let st_divider_v = v.style(ui.Style { bg: .Some(c_border_sub) })
     let st_divider_h = v.style(ui.Style { bg: .Some(c_border) })
     let st_topbar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets { left: 12.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true } })
-    let st_brand = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, 0) })
+    let st_brand = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, forge_ade_blood.core.theme.FACE_GEIST) })
 
     let q_pct = s.eng.accounts.active_5h_pct()
     let q_col = if q_pct < 25 { c_danger } else if q_pct < 50 { c_warn } else { c_ok }
@@ -1572,18 +1730,42 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         } else if vname == "git" {
             app_state.mode = .Agent
             app_state.agent_pane = .Git
-        } else if vname == "agent-chat" || vname == "agent" {
+        } else if vname == "agent-chat" || vname == "agent" || vname == "history" {
             app_state.mode = .Agent
             app_state.agent_pane = .Chat
+            if vname == "history" {
+                app_state.show_history_flyout = true
+            }
         }
     }
     if !cfg.session_id.is_empty() {
         app_state.active_session_id = cfg.session_id.clone()
+        app_state.eng.remember_open_tab(cfg.session_id)
+    } else if !app_state.eng.active_session_pref.is_empty() && !session_is_bot_owned(app_state, app_state.eng.active_session_pref) {
+        app_state.active_session_id = app_state.eng.active_session_pref.clone()
+        app_state.eng.remember_open_tab(app_state.active_session_id)
+    } else if !app_state.eng.agent_open_tabs.is_empty() {
+        app_state.active_session_id = app_state.eng.agent_open_tabs[app_state.eng.agent_open_tabs.len() - 1].clone()
     } else {
         app_state.active_session_id = last_agent_session_id(app_state)
     }
     if app_state.mode == .Agent {
         ensure_agent_active_session(mut app_state)
+    }
+    if app_state.eng.rakit.agents.get_session(app_state.active_session_id) is .Some(active) {
+        if !active.agent_id.is_empty() {
+            app_state.active_driver = driver_from_agent_id(active.agent_id)
+        } else if !app_state.eng.active_agent_pref.is_empty() {
+            app_state.active_driver = driver_from_agent_id(app_state.eng.active_agent_pref)
+        }
+        app_state.acp_remote_session_id = active.remote_session_id.clone()
+        app_state.eng.rakit.acp.active_driver = app_state.active_driver.clone()
+        if !active.model.is_empty() {
+            app_state.reasoning_effort = if active.reasoning_effort.is_empty() { app_state.reasoning_effort.clone() } else { active.reasoning_effort.clone() }
+        }
+    } else if !app_state.eng.active_agent_pref.is_empty() {
+        app_state.active_driver = driver_from_agent_id(app_state.eng.active_agent_pref)
+        app_state.eng.rakit.acp.active_driver = app_state.active_driver.clone()
     }
     if app_state.mode == .Bots && !app_state.active_bot_id.is_empty() {
         app_state.pending = .LoadBotHistory { bot_id: app_state.active_bot_id.clone() }
@@ -1600,6 +1782,21 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     r.font(forge_ade_blood.core.theme.FACE_GEIST, geist, 0u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO, geist_mono, 0u8)
     while r.next(mut app_state, shell_decl, draw_app, update_state) {
+        if !app_state.bot_avatars_ready && r.window_handle(ui.app.MAIN) != 0 {
+            let host = r.window_handle(ui.app.MAIN)
+            for b in app_state.eng.bots.bots {
+                let file = if b.avatar.trim().is_empty() { "" } else { b.avatar.trim() }
+                if file.is_empty() { continue }
+                let path = resolve_asset_path(app_state.eng.workspace_root, "assets/avatars/${file}")
+                if forge_ade_blood.core.studio.decode_image_preview(path, 64) is .Some(img) {
+                    let raw = ui.WindowHost.image(host, 0u64, img.rgba.view_of(), img.w, img.h)
+                    app_state.bot_avatar_ids.push(b.id.clone())
+                    app_state.bot_avatar_imgs.push(ui.ImageId { raw: raw.to_u32() })
+                }
+            }
+            app_state.bot_avatars_ready = true
+            r.invalidate_all()
+        }
         if process_pending(mut app_state) {
             r.invalidate_all()
         }

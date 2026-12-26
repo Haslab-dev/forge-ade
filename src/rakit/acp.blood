@@ -81,6 +81,7 @@ pub struct AcpTurnResult {
     usage: AcpUsage = AcpUsage {}
     error_msg: str = ""
     raw_lines: u64 = 0
+    done: bool = true
 }
 
 /// Safety guardrail verdict (ports `forge-ade/core/acp/safety.go` CR-SEC-01).
@@ -293,6 +294,7 @@ pub struct AcpManager {
     last_status: str = ""
     last_handshake: str = ""
     total_sessions_on_disk: u64 = 0
+    stream_active: bool = false
 }
 
 pub fn AcpManager.new(data_dir: str = "") -> AcpManager {
@@ -431,6 +433,28 @@ pub fn AcpManager.find_profile(m: AcpManager, id: str) -> Option<AcpCliProfile> 
     .None
 }
 
+priv fn upsert_tool(mut res: AcpTurnResult, move call: AcpToolCall) {
+    for i in 0..res.tool_calls.len() {
+        if !call.id.is_empty() && res.tool_calls[i].id == call.id {
+            res.tool_calls[i] = call.clone()
+            return
+        }
+    }
+    res.tool_calls.push(move call)
+}
+
+priv fn tool_args_from_info(info: std.json.Cursor) -> str {
+    if (info.opt_field("parameters") catch { _ => .None }) is .Some(params) {
+        let cmd = params.str_or("CommandLine", params.str_or("command", "") catch { _ => "" }) catch { _ => "" }
+        if !cmd.is_empty() { return cmd }
+        let path = params.str_or("Path", params.str_or("path", params.str_or("TargetFile", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+        if !path.is_empty() { return path }
+        let title = params.str_or("title", params.str_or("Title", "") catch { _ => "" }) catch { _ => "" }
+        if !title.is_empty() { return title }
+    }
+    info.str_or("name", "") catch { _ => "" }
+}
+
 /// Parse NDJSON stream-json output from `agy -p --output-format stream-json`,
 /// `opencode run --format json`, or `claude -p --output-format stream-json`.
 pub fn parse_stream_json(raw: str) -> AcpTurnResult {
@@ -454,10 +478,45 @@ pub fn parse_stream_json(raw: str) -> AcpTurnResult {
         if !sid.is_empty() {
             res.remote_session_id = sid
         }
-        // agy stream-json formats
+        // agy stream-json: init / step_update / result
         if ev == "init" {
-            let cid = cur.str_or("conversationId", "") catch { _ => "" }
+            let cid = cur.str_or("conversation_id", cur.str_or("conversationId", "") catch { _ => "" }) catch { _ => "" }
             if !cid.is_empty() { res.remote_session_id = cid }
+        } else if ev == "step_update" {
+            if (cur.opt_field("step_update") catch { _ => .None }) is .Some(step) {
+                let cid = step.str_or("conversation_id", "") catch { _ => "" }
+                if !cid.is_empty() { res.remote_session_id = cid }
+                let kind = step.str_or("step_type", "") catch { _ => "" }
+                let delta = step.str_or("text_delta", "") catch { _ => "" }
+                if kind == "agent_response" && !delta.is_empty() {
+                    text_acc.push(delta)
+                } else if (kind == "thinking" || kind == "agent_thinking") && !delta.is_empty() {
+                    think_acc.push(delta)
+                } else if kind == "tool" {
+                    let tn = step.str_or("tool_name", "tool") catch { _ => "tool" }
+                    let state = step.str_or("state", "") catch { _ => "" }
+                    let idx = step.u64_or("step_index", 0) catch { _ => 0 }
+                    let tid = "agy-step-${idx}"
+                    let title = tn.clone()
+                    let output = ""
+                    if (step.opt_field("tool_info") catch { _ => .None }) is .Some(info) {
+                        let args = tool_args_from_info(info)
+                        if !args.is_empty() { title = args }
+                        output = info.str_or("output", "") catch { _ => "" }
+                    }
+                    let st = if state == "DONE" { "completed" } else { "running" }
+                    let replaced = false
+                    for ti in 0..res.tool_calls.len() {
+                        if res.tool_calls[ti].id == tid {
+                            res.tool_calls[ti] = AcpToolCall { id: tid.clone(), name: tn.clone(), title: title.clone(), status: st.clone(), output_preview: output.clone() }
+                            replaced = true
+                        }
+                    }
+                    if !replaced {
+                        res.tool_calls.push(AcpToolCall { id: tid, name: tn, title, status: st, output_preview: output })
+                    }
+                }
+            }
         } else if ev == "delta" || ev == "content_block_delta" || ev == "text" {
             let chunk = cur.str_or("text", cur.str_or("delta", "") catch { _ => "" }) catch { _ => "" }
             if chunk.is_empty() {
@@ -486,6 +545,22 @@ pub fn parse_stream_json(raw: str) -> AcpTurnResult {
         } else if ev == "result" || ev == "done" || ev == "assistant" {
             let rt = cur.str_or("result", cur.str_or("text", cur.str_or("response", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
             if !rt.is_empty() { fallback_final = rt.clone() }
+            if (cur.opt_field("result") catch { _ => .None }) is .Some(robj) {
+                let nested = robj.str_or("response", robj.str_or("text", "") catch { _ => "" }) catch { _ => "" }
+                if !nested.is_empty() { fallback_final = nested.clone() }
+                let cid = robj.str_or("conversation_id", "") catch { _ => "" }
+                if !cid.is_empty() { res.remote_session_id = cid }
+                let status = robj.str_or("status", "") catch { _ => "" }
+                if status == "ERROR" || status == "FAILED" {
+                    res.ok = false
+                    res.error_msg = if !nested.is_empty() { nested.clone() } else { "ACP command returned error" }
+                }
+                if (robj.opt_field("usage") catch { _ => .None }) is .Some(uc) {
+                    res.usage.input_tokens = uc.u64_or("input_tokens", uc.u64_or("inputTokens", res.usage.input_tokens) catch { _ => 0 }) catch { _ => 0 }
+                    res.usage.output_tokens = uc.u64_or("output_tokens", uc.u64_or("outputTokens", res.usage.output_tokens) catch { _ => 0 }) catch { _ => 0 }
+                    res.usage.total_tokens = res.usage.input_tokens + res.usage.output_tokens
+                }
+            }
             if (cur.opt_field("usage") catch { _ => .None }) is .Some(uc) {
                 res.usage.input_tokens = uc.u64_or("input_tokens", uc.u64_or("inputTokens", res.usage.input_tokens) catch { _ => 0 }) catch { _ => 0 }
                 res.usage.output_tokens = uc.u64_or("output_tokens", uc.u64_or("outputTokens", res.usage.output_tokens) catch { _ => 0 }) catch { _ => 0 }
@@ -589,6 +664,129 @@ pub fn AcpManager.run_prompt(
     }
     let parsed = parse_stream_json(stdout)
     m.last_status = if parsed.ok { "${prof.name}: ok (${parsed.raw_lines} events)" } else { "${prof.name}: error" }
+    parsed
+}
+
+priv fn acp_stream_out() -> str { "/tmp/forge-ade-blood-acp.out" }
+priv fn acp_stream_err() -> str { "/tmp/forge-ade-blood-acp.err" }
+priv fn acp_stream_done() -> str { "/tmp/forge-ade-blood-acp.done" }
+
+/// Build the same CLI invocation `run_prompt` uses, without waiting for it.
+priv fn AcpManager.prompt_command(
+    m: AcpManager,
+    driver_id: str,
+    cwd: str,
+    prompt: str,
+    model: str,
+    effort: str,
+    remote_session_id: str,
+) -> str {
+    let .Some(prof) = m.find_profile(driver_id) else { return "" }
+    if !prof.installed || prof.resolved_path.is_empty() { return "" }
+    let eff = forge_ade_blood.rakit.permission.to_lower_ascii(effort.trim())
+    let work_dir = if !cwd.trim().is_empty() { cwd.trim() } else { "." }
+    let cmd_str = ""
+    if prof.protocol == "agy-stream" {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)} --output-format stream-json"
+        if m.permission_mode == "full" {
+            cmd_str.push(" --dangerously-skip-permissions")
+        } else if m.permission_mode == "auto_edits" {
+            cmd_str.push(" --mode accept-edits")
+        } else if m.permission_mode == "supervised" {
+            cmd_str.push(" --mode plan")
+        }
+        let m_trim = model.trim()
+        let is_agy_model = m_trim.starts_with("gemini-") || m_trim.starts_with("claude-")
+        if is_agy_model && !m_trim.contains(" ") {
+            cmd_str.push(" --model ${shell_escape_arg(m_trim)}")
+            let supports_effort = m_trim.contains("pro") || m_trim.contains("opus")
+            if supports_effort && (eff == "low" || eff == "medium" || eff == "high") {
+                cmd_str.push(" --effort ${eff}")
+            }
+        }
+        if !remote_session_id.trim().is_empty() {
+            cmd_str.push(" --conversation ${shell_escape_arg(remote_session_id.trim())}")
+        }
+    } else if prof.protocol == "opencode-json" {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} run --format json"
+        if m.permission_mode == "full" { cmd_str.push(" --auto") }
+        if !remote_session_id.trim().is_empty() {
+            cmd_str.push(" --session ${shell_escape_arg(remote_session_id.trim())}")
+        }
+        cmd_str.push(" ${shell_escape_arg(prompt)}")
+    } else if prof.protocol == "claude-stream" {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)} --output-format stream-json"
+        if !remote_session_id.trim().is_empty() {
+            cmd_str.push(" --resume ${shell_escape_arg(remote_session_id.trim())}")
+        }
+    } else {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} ${shell_escape_arg(prompt)}"
+    }
+    cmd_str
+}
+
+/// Start an ACP turn in the background so the chat can paint tokens and tool rows as they arrive.
+pub fn AcpManager.start_prompt(
+    mut m: AcpManager,
+    driver_id: str,
+    cwd: str,
+    prompt: str,
+    model: str,
+    effort: str,
+    remote_session_id: str,
+) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let safety = check_destructive_action(cwd, "acp.prompt", prompt, "", m.safety_whitelist)
+    if safety.blocked && m.permission_mode != "yolo" {
+        m.last_status = safety.reason
+        return false
+    }
+    let cmd_str = m.prompt_command(driver_id, cwd, prompt, model, effort, remote_session_id)
+    if cmd_str.is_empty() {
+        m.last_status = "ACP driver '${driver_id}' is not available"
+        return false
+    }
+    std.sys.write_text(acp_stream_out(), "") catch { _ => {} }
+    std.sys.write_text(acp_stream_err(), "") catch { _ => {} }
+    std.sys.Fs.remove(acp_stream_done()) catch { _ => {} }
+    let script = "${cmd_str} > ${acp_stream_out()} 2> ${acp_stream_err()}; echo $? > ${acp_stream_done()}"
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("${script} &")
+    let started = std.sys.Process.run(cmd) catch { _ => {
+        m.last_status = "cannot start ACP stream"
+        return false
+    } }
+    let _ = started
+    m.stream_active = true
+    m.last_status = "Working"
+    true
+}
+
+/// Read ACP stream-json written so far. `done` is true once the CLI exits.
+pub fn AcpManager.poll_prompt(mut m: AcpManager) -> AcpTurnResult needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(acp_stream_out()) catch { _ => "" }
+    let parsed = parse_stream_json(raw)
+    let finished = std.sys.Fs.exists(acp_stream_done()) ?? false
+    parsed.done = finished
+    if finished {
+        m.stream_active = false
+        if !parsed.ok {
+            m.last_status = if parsed.error_msg.is_empty() { "ACP error" } else { parsed.error_msg.clone() }
+        } else if parsed.text.trim().is_empty() && parsed.tool_calls.is_empty() {
+            let err = std.sys.Fs.read_text(acp_stream_err()) catch { _ => "" }
+            if !err.trim().is_empty() {
+                parsed.ok = false
+                parsed.error_msg = err.trim()
+                m.last_status = parsed.error_msg.clone()
+            } else {
+                m.last_status = "Ready"
+            }
+        } else {
+            m.last_status = "Ready"
+        }
+    } else {
+        m.last_status = "Working"
+    }
     parsed
 }
 

@@ -39,12 +39,12 @@ pub fn draw_active_modal(
         shadow_alpha: 0.22,
     })
     let st_sub = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 7.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, 0) })
-    let st_h = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, 0) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, 0) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.2, 0) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.2, 0) })
-    let st_acc = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.5, 0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_h = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_acc = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_row = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(10.0, 6.5) })
 
     v.col("modal-scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_scrim }) { mut v =>

@@ -36,7 +36,7 @@ pub fn Mode.from_str(s: str) -> Mode {
         .Plan
     } else if eq_ignore_case(lower, "edit") {
         .Edit
-    } else if eq_ignore_case(lower, "yolo") || eq_ignore_case(lower, "full") || eq_ignore_case(lower, "full_access") {
+    } else if eq_ignore_case(lower, "yolo") || eq_ignore_case(lower, "full") || eq_ignore_case(lower, "full_access") || eq_ignore_case(lower, "bypass") {
         .Yolo
     } else if eq_ignore_case(lower, "auto") {
         .Auto

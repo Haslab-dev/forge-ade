@@ -20,8 +20,8 @@ pub fn draw_unified_header(
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)),
         pad: ui.Insets { left: 12.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true },
     })
-    let st_brand = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
+    let st_brand = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
 
     let is_seamless = s.mode == .Agent || s.mode == .Studio
     let st_hdr_bg = if is_seamless {
@@ -38,12 +38,14 @@ pub fn draw_unified_header(
         v.row("hdr-tabs", ui.Box { w: .Fill, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
             if s.mode == .Agent {
                 let agent_ids: Vec<str> = []
-                for open in s.eng.rakit.agents.sessions {
-                    if s.eng.bots.owns_session(open.id, open.bot_id) { continue }
-                    agent_ids.push(open.id.clone())
+                for tab_id in s.eng.agent_open_tabs {
+                    if s.eng.bots.owns_session(tab_id, disk_session_bot_id(s, tab_id)) { continue }
+                    if s.eng.rakit.agents.get_session(tab_id) is .Some(_) {
+                        agent_ids.push(tab_id.clone())
+                    }
                 }
                 let tab_n = agent_ids.len()
-                let tab_start = if tab_n > 6 { tab_n - 6 } else { 0 }
+                let tab_start = if tab_n > 8 { tab_n - 8 } else { 0 }
                 if tab_n == 0 {
                     let st_empty = v.style(ui.Style {
                         bg: .Some(forge_ade_blood.core.theme.rgb(pal.pane)),
@@ -52,7 +54,7 @@ pub fn draw_unified_header(
                         radius: 999.0,
                         pad: ui.Insets.xy(12.0, 4.0),
                     })
-                    let st_empty_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 0) })
+                    let st_empty_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
                     v.row("hdr-tab-empty", ui.Box { w: .Hug, h: .Fixed { pt: forge_ade_blood.core.theme.SESSION_TAB_H_V2 }, gap: 7.0, align: .Center, style: st_empty }) { mut v =>
                         v.text("hdr-tab-empty-tx", "New task", st_empty_tx)
                     }
@@ -74,27 +76,21 @@ pub fn draw_unified_header(
                         pad: ui.Insets.xy(10.0, 4.0),
                     })
                     let st_dot = v.style(ui.Style { bg: .Some(dot_col), radius: 999.0 })
-                    let st_tab_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 0) })
+                    let st_tab_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
                     let tlabel = if sess.name.len() > 18 { "${sess.name[0..17]}…" } else { sess.name.clone() }
                     v.row("tab-${sess.id}", ui.Box { w: .Hug, min_w: 88.0, h: .Fixed { pt: forge_ade_blood.core.theme.SESSION_TAB_H_V2 }, gap: 6.0, align: .Center, style: st_tab }) { mut v =>
                         v.on_click(Msg.SelectSession { session_id: sess.id.clone() })
                         v.rect("tab-dot-${sess.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
                         v.text("tab-tx-${sess.id}", tlabel, st_tab_tx)
-                        if tab_n > 1 {
-                            v.row("tab-x-${sess.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                                v.on_click(Msg.CloseSession { session_id: sess.id.clone() })
-                                v.text("tab-xt-${sess.id}", "×", st_muted)
-                            }
+                        v.row("tab-x-${sess.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                            v.on_click(Msg.CloseSession { session_id: sess.id.clone() })
+                            v.text("tab-xt-${sess.id}", "×", st_muted)
                         }
                     }
                 }
-                hdr_icon_btn(mut v, "h-tab-plus", "plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
             }
         }
 
-        if s.mode == .Agent {
-            hdr_icon_btn(mut v, "h-find", "magnifyingglass", s.show_thread_find, pal, Msg.ToggleThreadFind)
-        }
         hdr_icon_btn(mut v, "h-more", "ellipsis", s.show_header_menu, pal, Msg.ToggleHeaderMenu)
         if !s.eng.git_status.files.is_empty() {
             chip_btn(mut v, "h-git-b", "${s.eng.git_status.files.len()}", "arrow.triangle.branch", s.mode == .Git, pal, Msg.SetMode { mode: .Git })

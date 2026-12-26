@@ -7,9 +7,15 @@ pub struct DiskSessionSummary {
     title: str
     model: str = ""
     agent_id: str = ""
+    agent_type: str = ""
     bot_id: str = ""
     workspace_path: str = ""
     file_path: str = ""
+    execution_mode: str = ""
+    reasoning_level: str = ""
+    updated_at: str = ""
+    status: str = ""
+    remote_session_id: str = ""
 }
 
 priv fn leaf_slug(path: str) -> str {
@@ -76,6 +82,108 @@ priv fn tool_args_summary(blk: std.json.Cursor) -> str {
     raw
 }
 
+priv fn cursor_text(c: std.json.Cursor) -> str {
+    c.as_str() catch { _ => "" }
+}
+
+priv fn tool_arguments(tool: std.json.Cursor) -> str {
+    let cmd = tool.str_or("command", "") catch { _ => "" }
+    if !cmd.is_empty() { return cmd }
+    if (tool.opt_field("arguments") catch { _ => .None }) is .Some(args) {
+        let path = args.str_or("path", args.str_or("Path", args.str_or("file_path", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+        if !path.is_empty() { return path }
+        let cmd = args.str_or("CommandLine", args.str_or("command", "") catch { _ => "" }) catch { _ => "" }
+        if !cmd.is_empty() { return cmd }
+    }
+    tool_args_summary(tool)
+}
+
+priv fn read_updated_at(cur: std.json.Cursor) -> str {
+    let s = cur.str_or("updatedAt", "") catch { _ => "" }
+    if !s.is_empty() { return s }
+    let n = cur.u64_or("updatedAt", 0) catch { _ => 0 }
+    if n == 0 { "" } else { "${n}" }
+}
+
+priv fn summary_from_cursor(cur: std.json.Cursor, id: str, file_path: str, workspace_fallback: str) -> DiskSessionSummary {
+    let title = cur.str_or("title", cur.str_or("name", id.clone()) catch { _ => id.clone() }) catch { _ => id.clone() }
+    DiskSessionSummary {
+        id: id.clone(),
+        title: if title.trim().is_empty() { id.clone() } else { title.trim() },
+        model: cur.str_or("model", "") catch { _ => "" },
+        agent_id: cur.str_or("agentId", "") catch { _ => "" },
+        agent_type: cur.str_or("agentType", "") catch { _ => "" },
+        bot_id: cur.str_or("botId", "") catch { _ => "" },
+        workspace_path: cur.str_or("workspacePath", cur.str_or("folder", workspace_fallback.clone()) catch { _ => workspace_fallback.clone() }) catch { _ => workspace_fallback.clone() },
+        file_path: file_path.clone(),
+        execution_mode: cur.str_or("executionMode", "") catch { _ => "" },
+        reasoning_level: cur.str_or("reasoningLevel", "") catch { _ => "" },
+        updated_at: read_updated_at(cur),
+        status: cur.str_or("status", "") catch { _ => "" },
+        remote_session_id: cur.str_or("remoteSessionId", "") catch { _ => "" },
+    }
+}
+
+/// Newest `updated_at` first. Empty stamps sink to the end.
+pub fn sort_sessions_newest(move items: Vec<DiskSessionSummary>) -> Vec<DiskSessionSummary> {
+    let out = items
+    let i: u64 = 1
+    while i < out.len() {
+        let j = i
+        while j > 0 {
+            let newer = out[j].updated_at > out[j - 1].updated_at
+            if !newer { break }
+            let tmp = out[j].clone()
+            out[j] = out[j - 1].clone()
+            out[j - 1] = tmp
+            j -= 1
+        }
+        i += 1
+    }
+    move out
+}
+
+priv fn tool_block_from_exec(tool: std.json.Cursor) -> forge_ade_blood.rakit.agent.ContentBlock {
+    let st = tool.str_or("status", "") catch { _ => "" }
+    forge_ade_blood.rakit.agent.ContentBlock {
+        block_type: "tool_call",
+        tool_call_id: tool.str_or("id", "") catch { _ => "" },
+        name: tool.str_or("toolName", tool.str_or("name", "tool") catch { _ => "tool" }) catch { _ => "tool" },
+        arguments_json: tool_arguments(tool),
+        text: tool.str_or("output", "") catch { _ => "" },
+        is_error: st == "error" || st == "failed",
+    }
+}
+
+priv fn message_duration_ms(it: std.json.Cursor) -> u64 {
+    let secs = it.f64_or("thinkingTimeSec", 0.0) catch { _ => 0.0 }
+    if secs >= 1.0 {
+        return (secs * 1000.0).to_u64()
+    }
+    let max_ms: u64 = 0
+    if (it.opt_field("toolExecutions") catch { _ => .None }) is .Some(tools) {
+        loop (ti: u64 = 0) {
+            let tool = tools.index(ti) catch { _ => break }
+            let ms = tool.u64_or("durationMs", 0) catch { _ => 0 }
+            if ms > max_ms { max_ms = ms }
+            continue(ti + 1)
+        }
+    }
+    max_ms
+}
+
+priv fn find_tool_exec(tools: std.json.Cursor, tool_id: str) -> Option<std.json.Cursor> {
+    loop (ti: u64 = 0) {
+        let tool = tools.index(ti) catch { _ => break }
+        let id = tool.str_or("id", "") catch { _ => "" }
+        if !tool_id.is_empty() && id == tool_id {
+            return .Some(tool)
+        }
+        continue(ti + 1)
+    }
+    .None
+}
+
 /// Parse Go ForgeADE session JSON (both string-content bot/project sessions and block-array UUID sessions).
 pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blood.rakit.agent.AgentMessage> {
     let all: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
@@ -98,6 +206,49 @@ pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blo
         }
         let role = if role_raw == "user" { "user" } else { "assistant" }
         let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+        let timeline = false
+
+        // Native agent turns store the visible timeline on `blocks` (`kind`: tool/text/thinking)
+        // and the tool payloads on `toolExecutions`. Prefer that order so the worked group
+        // renders above the final answer, matching ForgeADE.
+        if (it.opt_field("blocks") catch { _ => .None }) is .Some(barr) {
+            let tools_opt = it.opt_field("toolExecutions") catch { _ => .None }
+            loop (bi: u64 = 0) {
+                let blk = barr.index(bi) catch { _ => break }
+                let kind = blk.str_or("kind", blk.str_or("type", "") catch { _ => "" }) catch { _ => "" }
+                if kind == "tool" || kind == "tool_call" || kind == "tool_use" {
+                    let tid = blk.str_or("toolId", blk.str_or("tool_call_id", blk.str_or("id", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
+                    if tools_opt is .Some(tools) {
+                        if find_tool_exec(tools, tid) is .Some(tool) {
+                            blocks.push(tool_block_from_exec(tool))
+                            timeline = true
+                        }
+                    } else {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+                            block_type: "tool_call",
+                            tool_call_id: tid,
+                            name: blk.str_or("toolName", blk.str_or("name", "tool") catch { _ => "tool" }) catch { _ => "tool" },
+                            arguments_json: blk.str_or("command", "") catch { _ => "" },
+                            text: blk.str_or("text", blk.str_or("output", "") catch { _ => "" }) catch { _ => "" },
+                        })
+                        timeline = true
+                    }
+                } else if kind == "thinking" {
+                    let btx = blk.str_or("text", blk.str_or("thinking", "") catch { _ => "" }) catch { _ => "" }
+                    if !btx.is_empty() {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: btx })
+                        timeline = true
+                    }
+                } else if kind == "text" || kind.is_empty() {
+                    let btx = blk.str_or("text", "") catch { _ => "" }
+                    if !btx.is_empty() {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: btx })
+                        timeline = true
+                    }
+                }
+                continue(bi + 1)
+            }
+        }
 
         // Check optional top-level `thinking` string
         let th = it.str_or("thinking", "") catch { _ => "" }
@@ -107,7 +258,9 @@ pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blo
 
         // `content` can be either a plain string OR an array of typed blocks
         let str_content = it.str_or("content", "") catch { _ => "" }
-        if !str_content.is_empty() {
+        if timeline {
+            // Timeline already carries the answer text.
+        } else if !str_content.is_empty() {
             blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: str_content })
         } else if (it.opt_field("content") catch { _ => .None }) is .Some(carr) {
             loop (bi: u64 = 0) {
@@ -152,10 +305,53 @@ pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blo
             }
         }
 
+        // Native ForgeADE stores tool runs on `toolExecutions`, not inside `content`.
+        if !timeline {
+            if (it.opt_field("toolExecutions") catch { _ => .None }) is .Some(tools) {
+                loop (ti: u64 = 0) {
+                    let tool = tools.index(ti) catch { _ => break }
+                    blocks.push(tool_block_from_exec(tool))
+                    continue(ti + 1)
+                }
+            }
+        }
+
+        // Blood-saved sessions keep `blocks` with `block_type`.
+        if blocks.is_empty() {
+            if (it.opt_field("blocks") catch { _ => .None }) is .Some(barr) {
+                loop (bi: u64 = 0) {
+                    let blk = barr.index(bi) catch { _ => break }
+                    let bt = blk.str_or("block_type", blk.str_or("kind", blk.str_or("type", "text") catch { _ => "text" }) catch { _ => "text" }) catch { _ => "text" }
+                    if bt == "tool" || bt == "tool_call" || bt == "tool_use" {
+                        blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+                            block_type: "tool_call",
+                            tool_call_id: blk.str_or("tool_call_id", blk.str_or("toolId", "") catch { _ => "" }) catch { _ => "" },
+                            name: blk.str_or("name", blk.str_or("toolName", "tool") catch { _ => "tool" }) catch { _ => "tool" },
+                            arguments_json: blk.str_or("arguments_json", blk.str_or("command", "") catch { _ => "" }) catch { _ => "" },
+                            text: blk.str_or("text", blk.str_or("output", "") catch { _ => "" }) catch { _ => "" },
+                            is_error: blk.bool_or("is_error", false) catch { _ => false },
+                        })
+                    } else if bt == "thinking" {
+                        let btx = blk.str_or("text", blk.str_or("thinking", "") catch { _ => "" }) catch { _ => "" }
+                        if !btx.is_empty() {
+                            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: btx })
+                        }
+                    } else {
+                        let btx = blk.str_or("text", "") catch { _ => "" }
+                        if !btx.is_empty() {
+                            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: btx })
+                        }
+                    }
+                    continue(bi + 1)
+                }
+            }
+        }
+
         if !blocks.is_empty() {
             all.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks(id, move blocks))
             let last_idx = all.len() - 1
             all[last_idx].role = role
+            all[last_idx].duration_ms = message_duration_ms(it)
         }
         continue(i + 1)
     }
@@ -369,25 +565,13 @@ pub fn list_project_sessions(
             if prev.id == id { already = true }
         }
         if already { continue }
-        let title = cur.str_or("title", cur.str_or("name", id.clone()) catch { _ => id.clone() }) catch { _ => id.clone() }
-        let model = cur.str_or("model", "") catch { _ => "" }
-        let agent_id = cur.str_or("agentId", "") catch { _ => "" }
-        let bot_id = cur.str_or("botId", "") catch { _ => "" }
         let ws = cur.str_or("workspacePath", cur.str_or("folder", workspace_path.clone()) catch { _ => workspace_path.clone() }) catch { _ => workspace_path.clone() }
         if !ws.is_empty() && ws != workspace_path && !ws.ends_with("/${slug}") {
             continue
         }
-        out.push(DiskSessionSummary {
-            id,
-            title: if title.trim().is_empty() { id.clone() } else { title.trim() },
-            model,
-            agent_id,
-            bot_id,
-            workspace_path: ws,
-            file_path: full,
-        })
+        out.push(summary_from_cursor(cur, id, full, ws))
     }
-    out
+    sort_sessions_newest(move out)
 }
 
 /// List persisted Go ForgeADE sessions across ALL project subdirectories under
@@ -418,11 +602,14 @@ pub fn list_all_sessions(
                     out.push(DiskSessionSummary {
                         id: id.clone(),
                         title: title.trim(),
-                        model,
+                        model: it.str_or("model", "") catch { _ => "" },
                         agent_id: if agent_id.is_empty() { "acp" } else { agent_id },
-                        bot_id: "",
+                        agent_type: "acp",
                         workspace_path: ws,
                         file_path: acp_path.clone(),
+                        updated_at: read_updated_at(it),
+                        status: it.str_or("status", "") catch { _ => "" },
+                        remote_session_id: it.str_or("remoteSessionId", "") catch { _ => "" },
                     })
                 }
                 continue(i + 1)
@@ -443,7 +630,7 @@ pub fn list_all_sessions(
         let files = std.sys.Fs.list(sub) catch { _ => continue }
         let per_proj: u64 = 0
         for e in files {
-            if out.len() >= max_items || per_proj >= 15 { break }
+            if out.len() >= max_items || per_proj >= 40 { break }
             if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" {
                 continue
             }
@@ -461,21 +648,171 @@ pub fn list_all_sessions(
             if dup { continue }
             let title = cur.str_or("title", cur.str_or("name", "") catch { _ => "" }) catch { _ => "" }
             if title.trim().is_empty() { continue }
-            let model = cur.str_or("model", "") catch { _ => "" }
-            let agent_id = cur.str_or("agentId", "") catch { _ => "" }
-            let bot_id = cur.str_or("botId", "") catch { _ => "" }
             let ws = cur.str_or("workspacePath", cur.str_or("folder", d.name.clone()) catch { _ => d.name.clone() }) catch { _ => d.name.clone() }
-            out.push(DiskSessionSummary {
-                id: id.clone(),
-                title: title.trim(),
-                model,
-                agent_id,
-                bot_id,
-                workspace_path: ws,
-                file_path: full,
-            })
+            out.push(summary_from_cursor(cur, id, full, ws))
             per_proj += 1
         }
     }
-    out
+    sort_sessions_newest(move out)
+}
+
+/// Pull the last assistant/agent text without materializing a huge transcript.
+priv fn last_assistant_reply_raw(raw: str) -> str {
+    let tr = raw.trim()
+    if !tr.starts_with("{") { return "" }
+    let cur = std.json.Cursor.new(tr)
+    let .Some(arr) = (cur.opt_field("messages") catch { _ => .None }) else { return "" }
+    let found = ""
+    loop (i: u64 = 0) {
+        let it = arr.index(i) catch { _ => break }
+        let role = it.str_or("role", "") catch { _ => "" }
+        if role == "user" || role == "model-change" || role == "tool" {
+            continue(i + 1)
+        }
+        let text = it.str_or("content", "") catch { _ => "" }
+        if !text.trim().is_empty() {
+            found = text
+        } else if (it.opt_field("content") catch { _ => .None }) is .Some(carr) {
+            loop (bi: u64 = 0) {
+                let blk = carr.index(bi) catch { _ => break }
+                let bt = blk.str_or("type", "text") catch { _ => "text" }
+                if bt == "text" {
+                    let btx = blk.str_or("text", "") catch { _ => "" }
+                    if !btx.trim().is_empty() { found = btx }
+                }
+                continue(bi + 1)
+            }
+        }
+        continue(i + 1)
+    }
+    found
+}
+
+priv fn last_assistant_text(msgs: Vec<forge_ade_blood.rakit.agent.AgentMessage>) -> str {
+    let found = ""
+    for m in msgs {
+        if m.role != "user" && !m.text().trim().is_empty() {
+            found = m.text()
+        }
+    }
+    found
+}
+
+priv fn text_already_seen(msgs: Vec<forge_ade_blood.rakit.agent.AgentMessage>, text: str) -> bool {
+    let needle = text.trim()
+    if needle.is_empty() { return true }
+    for m in msgs {
+        if m.text().trim() == needle { return true }
+    }
+    false
+}
+
+/// Load a bot DM the way native ModeBots does: home transcript plus legacy
+/// replies from other sessions that still carry this bot's `botId`.
+pub fn load_bot_dm_messages(
+    data_dir: str,
+    bot_id: str,
+    home_session_id: str,
+    workspace_path: str,
+    max_msgs: u64 = 60,
+) -> Vec<forge_ade_blood.rakit.agent.AgentMessage> needs { std.sys.Fs } {
+    let out = if home_session_id.trim().is_empty() {
+        []
+    } else {
+        load_session_messages(data_dir, workspace_path, home_session_id, max_msgs)
+    }
+    if data_dir.is_empty() || bot_id.trim().is_empty() {
+        return out
+    }
+    let sessions_root = std.path.join(data_dir, "sessions")
+    if !(std.sys.Fs.exists(sessions_root) ?? false) {
+        return out
+    }
+    let replies_at: Vec<str> = []
+    let replies_tx: Vec<str> = []
+    let replies_id: Vec<str> = []
+    let dirs = std.sys.Fs.list(sessions_root) catch { _ => return out }
+    for d in dirs {
+        if d.kind == .Dir {
+            let sub = std.path.join(sessions_root, d.name)
+            let files = std.sys.Fs.list(sub) catch { _ => continue }
+            for e in files {
+                if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" { continue }
+                let full = std.path.join(sub, e.name)
+                let raw = std.sys.Fs.read_text(full) catch { _ => continue }
+                if raw.len() > 750000 { continue }
+                let tr = raw.trim()
+                if !tr.starts_with("{") { continue }
+                let cur = std.json.Cursor.new(tr)
+                let id = cur.str_or("id", "") catch { _ => "" }
+                let bid = cur.str_or("botId", "") catch { _ => "" }
+                if id.is_empty() || id == home_session_id || bid != bot_id { continue }
+                if cur.bool_or("archived", false) catch { _ => false } { continue }
+                let reply = last_assistant_reply_raw(raw)
+                if reply.trim().is_empty() || text_already_seen(out, reply) { continue }
+                let updated = cur.str_or("updatedAt", "") catch { _ => "" }
+                replies_at.push(updated)
+                replies_tx.push(reply)
+                replies_id.push(id)
+            }
+        } else if d.name.ends_with(".json") && d.name != "info.json" {
+            let full = std.path.join(sessions_root, d.name)
+            let raw = std.sys.Fs.read_text(full) catch { _ => continue }
+            let tr = raw.trim()
+            if !tr.starts_with("{") { continue }
+            let cur = std.json.Cursor.new(tr)
+            let id = cur.str_or("id", "") catch { _ => "" }
+            let bid = cur.str_or("botId", "") catch { _ => "" }
+            if id.is_empty() || id == home_session_id || bid != bot_id { continue }
+            let reply = last_assistant_reply_raw(raw)
+            if reply.trim().is_empty() || text_already_seen(out, reply) { continue }
+            replies_at.push(cur.str_or("updatedAt", "") catch { _ => "" })
+            replies_tx.push(reply)
+            replies_id.push(id)
+        }
+    }
+    // Insertion-sort legacy replies by updatedAt so the DM reads chronologically.
+    for i in 1..replies_at.len() {
+        let j = i
+        loop {
+            if j == 0 { break }
+            if replies_at[j - 1] <= replies_at[j] { break }
+            let at = replies_at[j].clone()
+            let tx = replies_tx[j].clone()
+            let id = replies_id[j].clone()
+            replies_at[j] = replies_at[j - 1].clone()
+            replies_tx[j] = replies_tx[j - 1].clone()
+            replies_id[j] = replies_id[j - 1].clone()
+            replies_at[j - 1] = at
+            replies_tx[j - 1] = tx
+            replies_id[j - 1] = id
+            j -= 1
+        }
+    }
+    for i in 0..replies_tx.len() {
+        if text_already_seen(out, replies_tx[i]) { continue }
+        out.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("bot-legacy-${replies_id[i]}", replies_tx[i].clone()))
+    }
+    if out.len() <= max_msgs {
+        return out
+    }
+    let trimmed: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+    let start = out.len() - max_msgs
+    for i in start..out.len() {
+        trimmed.push(out[i].clone())
+    }
+    trimmed
+}
+
+/// Read one persisted session summary by id.
+pub fn load_session_summary(data_dir: str, workspace_path: str, session_id: str) -> Option<DiskSessionSummary> needs { std.sys.Fs } {
+    let .Some(path) = find_session_file(data_dir, workspace_path, session_id) else {
+        return .None
+    }
+    let raw = std.sys.Fs.read_text(path) catch { _ => return .None }
+    let tr = raw.trim()
+    if !tr.starts_with("{") { return .None }
+    let cur = std.json.Cursor.new(tr)
+    let id = cur.str_or("id", session_id.clone()) catch { _ => session_id.clone() }
+    .Some(summary_from_cursor(cur, id, path, workspace_path))
 }

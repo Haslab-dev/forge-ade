@@ -99,6 +99,14 @@ pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails 
         if sess.messages.is_empty() && (std.sys.Fs.exists(path) ?? false) {
             continue
         }
+        // Native sessions keep `toolExecutions` / `content`. Never replace that file
+        // with the Blood in-memory shape, or worked groups disappear on reload.
+        if std.sys.Fs.exists(path) ?? false {
+            let existing = std.sys.Fs.read_text(path) catch { _ => "" }
+            if existing.contains("\"toolExecutions\"") || existing.contains("\"content\"") {
+                continue
+            }
+        }
         let json = std.json.encode<Session>(sess)
         std.sys.write_text(path, json)?
         let info = "{\n  \"workspaceName\": \"${bucket}\",\n  \"projectPath\": \"${sess.folder}\",\n  \"projectName\": \"${bucket}\",\n  \"sessionCount\": ${m.sessions.len()}\n}\n"

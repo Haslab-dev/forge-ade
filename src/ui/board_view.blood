@@ -45,16 +45,16 @@ pub fn draw_board_surface(
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
 
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, 0) })
-    let st_col_hdr = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, 0) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_col_hdr = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_pill = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 999.0, pad: ui.Insets.xy(8.0, 2.0) })
     let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
     let st_col = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(10.0) })
     let st_empty = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 22.0) })
     let st_task = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(12.0) })
-    let st_search = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 5.0), font: ui.Font.sized(12.0, 0) })
+    let st_search = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 5.0), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border) })
 
     v.col("board-surface", ui.Box { w: .Fill, h: .Fill }) { mut v =>

@@ -30,6 +30,10 @@ pub struct ForgeEngine {
     ssh_hosts: Vec<forge_ade_blood.core.session_loader.SshHostSummary> = []
     worktrees: Vec<forge_ade_blood.core.session_loader.WorktreeEntry> = []
     show_left_sidebar: bool = true
+    agent_open_tabs: Vec<str> = []
+    active_session_pref: str = ""
+    active_agent_pref: str = ""
+    today_stamp: str = ""
     rakit: forge_ade_blood.rakit.engine.RakitEngine
     workspace: forge_ade_blood.core.workspace.WorkspaceState
     git: forge_ade_blood.core.git.GitEngine
@@ -137,6 +141,19 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
     }
     let show_sb = cur.bool_or("show_left_sidebar", true) catch { _ => true }
     eng.show_left_sidebar = show_sb
+    eng.active_session_pref = cur.str_or("active_session_id", "") catch { _ => "" }
+    eng.active_agent_pref = cur.str_or("active_agent_id", "") catch { _ => "" }
+    eng.agent_open_tabs = []
+    if (cur.opt_field("agent_open_tabs") catch { _ => .None }) is .Some(arr) {
+        loop (i: u64 = 0) {
+            let it = arr.index(i) catch { _ => break }
+            let id = it.as_str() catch { _ => "" }
+            if !id.trim().is_empty() {
+                eng.agent_open_tabs.push(id.trim())
+            }
+            continue(i + 1)
+        }
+    }
 }
 
 priv fn replace_json_string_field(raw: str, key: str, value: str) -> str {
@@ -259,6 +276,11 @@ pub fn ForgeEngine.switch_workspace(mut eng: ForgeEngine, dir: str) needs { std.
 pub fn ForgeEngine.bootstrap(mut eng: ForgeEngine) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     eng.recent_workspaces = load_recent_workspaces(eng.data_dir)
     eng.load_ui_prefs()
+    let date_cmd = std.sys.command("date")
+    date_cmd.args.push("+%Y-%m-%d")
+    if (try std.sys.Process.run_status(date_cmd)) is .Ok(date_out) {
+        eng.today_stamp = date_out.stdout.trim()
+    }
     // Avoid scanning `/` or `$HOME` when launched from Finder / double-click.
     if is_unsafe_auto_root(eng.workspace_root) && !eng.recent_workspaces.is_empty() {
         eng.workspace_root = eng.recent_workspaces[0].clone()
@@ -304,27 +326,92 @@ pub fn ForgeEngine.bootstrap(mut eng: ForgeEngine) needs { std.sys.Env, std.sys.
     }
 }
 
-/// Open the newest native Agent disk sessions for this workspace so tabs and titles match history.
-pub fn ForgeEngine.hydrate_open_sessions(mut eng: ForgeEngine) needs { std.sys.Fs } {
-    let cap = if eng.project_sessions.len() > 6 { 6 } else { eng.project_sessions.len() }
-    for i in 0..cap {
-        let ds = eng.project_sessions[i]
-        if eng.bots.owns_session(ds.id, ds.bot_id) { continue }
-        let exists = false
-        for sess in eng.rakit.agents.sessions {
-            if sess.id == ds.id { exists = true }
-        }
-        if exists { continue }
-        let msgs = forge_ade_blood.core.session_loader.load_session_messages(eng.data_dir, ds.workspace_path, ds.id, 60)
-        let ns = eng.rakit.agents.create_session("orchestrator", ds.workspace_path, ds.title)
-        if eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
-            eng.rakit.agents.sessions[idx].id = ds.id.clone()
-            eng.rakit.agents.sessions[idx].name = ds.title.clone()
-            eng.rakit.agents.sessions[idx].model = ds.model.clone()
-            eng.rakit.agents.sessions[idx].bot_id = ds.bot_id.clone()
-            eng.rakit.agents.sessions[idx].messages = msgs
+priv fn messages_have_tools(msgs: [forge_ade_blood.rakit.agent.AgentMessage]) -> bool {
+    for m in msgs {
+        for b in m.blocks {
+            if b.block_type == "tool_call" { return true }
         }
     }
+    false
+}
+
+/// Reload a native on-disk transcript into an in-memory session.
+/// Blood's `agent_sessions.json` cache often keeps only answer text, which hides worked groups.
+pub fn ForgeEngine.refresh_session_from_disk(mut eng: ForgeEngine, session_id: str) -> bool needs { std.sys.Fs } {
+    let .Some(ds) = forge_ade_blood.core.session_loader.load_session_summary(eng.data_dir, eng.workspace_root, session_id) else {
+        return false
+    }
+    if eng.bots.owns_session(ds.id, ds.bot_id) { return false }
+    let msgs = forge_ade_blood.core.session_loader.load_session_messages(eng.data_dir, ds.workspace_path, ds.id, 80)
+    if msgs.is_empty() { return false }
+    if eng.rakit.agents.get_session_index(session_id) is .Some(idx) {
+        let keep_live = eng.rakit.agents.sessions[idx].state == .Running && eng.rakit.agents.sessions[idx].messages.len() > msgs.len()
+        if !keep_live {
+            eng.rakit.agents.sessions[idx].messages = msgs
+        }
+        eng.rakit.agents.sessions[idx].name = ds.title.clone()
+        eng.rakit.agents.sessions[idx].model = ds.model.clone()
+        eng.rakit.agents.sessions[idx].bot_id = ds.bot_id.clone()
+        eng.rakit.agents.sessions[idx].agent_id = ds.agent_id.clone()
+        eng.rakit.agents.sessions[idx].remote_session_id = ds.remote_session_id.clone()
+        eng.rakit.agents.sessions[idx].permission_mode = forge_ade_blood.rakit.permission.Mode.from_str(ds.execution_mode)
+        eng.rakit.agents.sessions[idx].reasoning_effort = ds.reasoning_level.clone()
+        if !ds.workspace_path.is_empty() {
+            eng.rakit.agents.sessions[idx].folder = ds.workspace_path.clone()
+        }
+        return true
+    }
+    let folder = if ds.workspace_path.is_empty() { eng.workspace_root.clone() } else { ds.workspace_path.clone() }
+    let ns = eng.rakit.agents.create_session("orchestrator", folder, ds.title)
+    if eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
+        eng.rakit.agents.sessions[idx].id = ds.id.clone()
+        eng.rakit.agents.sessions[idx].name = ds.title.clone()
+        eng.rakit.agents.sessions[idx].model = ds.model.clone()
+        eng.rakit.agents.sessions[idx].bot_id = ds.bot_id.clone()
+        eng.rakit.agents.sessions[idx].agent_id = ds.agent_id.clone()
+        eng.rakit.agents.sessions[idx].remote_session_id = ds.remote_session_id.clone()
+        eng.rakit.agents.sessions[idx].permission_mode = forge_ade_blood.rakit.permission.Mode.from_str(ds.execution_mode)
+        eng.rakit.agents.sessions[idx].reasoning_effort = ds.reasoning_level.clone()
+        eng.rakit.agents.sessions[idx].messages = msgs
+    }
+    true
+}
+
+/// Open native `agent_open_tabs` only. History stays in the sidebar, matching ForgeADE.
+pub fn ForgeEngine.hydrate_open_sessions(mut eng: ForgeEngine) needs { std.sys.Fs } {
+    for tab_id in eng.agent_open_tabs {
+        if eng.bots.owns_session(tab_id, "") { continue }
+        let exists = false
+        let stale = false
+        for sess in eng.rakit.agents.sessions {
+            if sess.id == tab_id {
+                exists = true
+                if !messages_have_tools(sess.messages) { stale = true }
+            }
+        }
+        if exists && !stale {
+            // Still refresh metadata and native tool timeline when the disk file is richer.
+            let _ = eng.refresh_session_from_disk(tab_id)
+            continue
+        }
+        let _ = eng.refresh_session_from_disk(tab_id)
+    }
+}
+
+pub fn ForgeEngine.remember_open_tab(mut eng: ForgeEngine, session_id: str) {
+    if session_id.trim().is_empty() { return }
+    for id in eng.agent_open_tabs {
+        if id == session_id { return }
+    }
+    eng.agent_open_tabs.push(session_id.clone())
+}
+
+pub fn ForgeEngine.forget_open_tab(mut eng: ForgeEngine, session_id: str) {
+    let next: Vec<str> = []
+    for id in eng.agent_open_tabs {
+        if id != session_id { next.push(id.clone()) }
+    }
+    eng.agent_open_tabs = next
 }
 
 /// Bot home sessions and bot chats stay in ModeBots, never in the Agent session list.

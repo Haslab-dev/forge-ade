@@ -46,7 +46,7 @@ priv fn draw_settings_nav_item(
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 6.5),
     })
-    let st_tx = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(12.5, 0) })
+    let st_tx = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
     v.row("sn-${sec.label()}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_item }) { mut v =>
         v.on_click(Msg.SetSettingsSection { section: sec })
         v.icon_styled("sni-${sec.label()}", sec.icon(), ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 12.0, tint: .Color { color: fg }, overlay: false }, st_tx)
@@ -74,16 +74,16 @@ pub fn draw_settings_surface(
     let st_topbar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(14.0, 0.0) })
     let st_nav = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.all(12.0) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border) })
-    let st_grp = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, 0) })
-    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, 0) })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.0, 0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.8, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, 0) })
-    let st_accent = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, 0) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(12.0, 0) })
+    let st_grp = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.8, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_accent = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
     let st_subcard = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(12.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, 0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
 
     v.col("prefs-root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // Preferences Header (`← Back  Preferences > Section  ×`)

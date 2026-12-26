@@ -19,17 +19,17 @@ pub fn draw_git_surface(
     let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
 
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, 0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, 0) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.5, 1) })
-    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.5, 1) })
-    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(12.0, 1) })
-    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(12.0, 1) })
-    let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, 1) })
-    let st_mono = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, 1) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(12.0) })
     let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, 0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
 
     let br_name = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
     let graph_palette: [u32; 6] = [0x38BDF8, 0x22C55E, 0xF59E0B, 0xA855F7, 0xF43F5E, 0x14B8A6]
