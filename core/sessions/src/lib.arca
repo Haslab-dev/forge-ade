@@ -1,14 +1,15 @@
 /// Pure-Arca Shared `~/.forge-ade` Store (`caps = ["Fs", "Env"]`):
-/// - Unified Agent + ACP sessions (`agent_sessions.json` + `sessions/*.json`)
-/// - Per-Bot session history (`arca_bot_<bot_id>_*.json` + `homeSessionId`)
-/// - Live Kanban Board tasks (`<workspace>/.forge/board_tasks.json`)
-/// - Antigravity Accounts & Quota (`~/.forge-ade/antigravity_accounts.json`)
-/// - Studio Vault assets (`<workspace>/.forge/studio` & `~/.forge-ade/artifacts`)
+/// - Scans real ForgeADE v2 project subdirectories (`~/.forge-ade/sessions/<project>/*.json`)
+/// - Loads grouped Projects (`General`, `forge-ade`, `mobile-asn`, `arca`, etc.)
+/// - Loads ALL real per-Bot sessions (`homeSessionId` + `botId` across subdirs + `arca_bot_*`)
+/// - Extracts collapsible `Worked for Xs · N tool calls` (thinkingTimeSec + toolExecutions + thinking/tool blocks)
+/// - Live Kanban Board (`.forge/board_tasks.json`), Antigravity Accounts, Studio Vault.
 
 import { get as env_get } from "std/env"
-import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, modified_ms as fs_mtime, mkdir_all as fs_mkdir_all } from "std/fs"
+import { exists as fs_exists, is_dir as fs_is_dir, read as fs_read, write as fs_write, list_dir as fs_list_dir, modified_ms as fs_mtime, mkdir_all as fs_mkdir_all } from "std/fs"
 import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
-import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, ends_with as str_ends_with, slice as str_slice, split as str_split, split_count as str_split_count } from "std/string"
+import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, ends_with as str_ends_with, slice as str_slice, left as str_left, split as str_split, split_count as str_split_count, parse_i64, lower as str_lower, contains as str_contains } from "std/string"
+import { unix_ms } from "std/time"
 import { StringVec, StringMap, Vec } from "std/collections"
 
 export fn forge_home_dir() -> string {
@@ -28,10 +29,28 @@ fn valid_str(s: string) -> bool {
     return str_len(s) > 0 && !str_eq(s, "null")
 }
 
-/// Extract readable text from a single session message JSON object (supports v1 string, Anthropic array, v2 blocks).
-fn extract_msg_content(item: string) -> string {
+fn is_uuid_like(name: string) -> bool {
+    // Skip UUID-named raw subdirectories (36 chars with '-') when grouping human projects
+    return str_len(name) == 36 && str_contains(name, "-")
+}
+
+fn fmt_seconds(sec: i64) -> string {
+    if sec < 60 { return `${sec}s` }
+    let m = sec / 60
+    let s = sec % 60
+    return `${m}m ${s}s`
+}
+
+/// Extract main text, collapsible `work_summary`, and `work_detail` from a session message JSON object.
+fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_out: StringVec) {
     let mut content = str_trim(json_get(item, "content"))
     if str_eq(content, "null") { content = "" }
+
+    let mut work_det = ""
+    let mut tool_cnt: i64 = 0
+    let mut think_cnt: i64 = 0
+
+    // 1. Extract Anthropic array `content` if applicable
     if json_is_array(content) {
         let cn = json_array_len(content)
         let mut ci: i64 = 0
@@ -43,159 +62,354 @@ fn extract_msg_content(item: string) -> string {
             if (str_eq(ptype, "text") || str_len(ptype) == 0) && valid_str(ptext) {
                 if str_len(acc) > 0 { acc = acc + "\n\n" }
                 acc = acc + ptext
+            } else if str_eq(ptype, "thinking") && valid_str(ptext) {
+                think_cnt = think_cnt + 1
+                work_det = work_det + `Thought:\n${str_left(ptext, 320)}\n\n`
             } else if str_eq(ptype, "tool_use") {
                 let tn = str_trim(json_get(part, "name"))
                 if valid_str(tn) {
-                    if str_len(acc) > 0 { acc = acc + "\n" }
-                    acc = acc + `[Tool: ${tn}]`
+                    tool_cnt = tool_cnt + 1
+                    work_det = work_det + `• Tool: ${tn}\n`
                 }
             }
             ci = ci + 1
         }
         content = str_trim(acc)
     }
-    if str_len(content) == 0 {
-        let blocks = json_get(item, "blocks")
-        if json_is_array(blocks) {
-            let bn = json_array_len(blocks)
-            let mut bi: i64 = 0
-            let mut text_acc = ""
-            while bi < bn {
-                let blk = json_array_get(blocks, bi)
-                let btype = str_trim(json_get(blk, "block_type"))
-                let btext = str_trim(json_get(blk, "text"))
-                if (str_eq(btype, "text") || str_len(btype) == 0) && valid_str(btext) {
-                    if str_len(text_acc) > 0 { text_acc = text_acc + "\n\n" }
-                    text_acc = text_acc + btext
-                } else if str_eq(btype, "tool_use") {
-                    let tname = str_trim(json_get(blk, "name"))
-                    if valid_str(tname) {
-                        if str_len(text_acc) > 0 { text_acc = text_acc + "\n" }
-                        text_acc = text_acc + `[Tool: ${tname}]`
-                    }
-                }
-                bi = bi + 1
+
+    // 2. Extract ForgeADE v2 `toolExecutions` array (camelCase)
+    let tex = json_get(item, "toolExecutions")
+    if json_is_array(tex) {
+        let tn = json_array_len(tex)
+        let mut ti: i64 = 0
+        while ti < tn {
+            let t = json_array_get(tex, ti)
+            let tname = str_trim(json_get(t, "toolName"))
+            let tstat = str_trim(json_get(t, "status"))
+            let dur_ms = parse_i64(str_trim(json_get(t, "durationMs")))
+            let cmd = str_trim(json_get(t, "command"))
+            if valid_str(tname) {
+                tool_cnt = tool_cnt + 1
+                let mark = if str_eq(tstat, "error") { "✗" } else { "✓" }
+                let dur_str = if dur_ms > 0 { ` (${dur_ms}ms)` } else { "" }
+                let snippet = if valid_str(cmd) { ` — ${str_left(cmd, 84)}` } else { "" }
+                work_det = work_det + `${mark} ${tname}${dur_str}${snippet}\n`
             }
+            ti = ti + 1
+        }
+    }
+
+    // 3. Extract `blocks` (ForgeADE v2 `kind` or `block_type`)
+    let blocks = json_get(item, "blocks")
+    if json_is_array(blocks) {
+        let bn = json_array_len(blocks)
+        let mut bi: i64 = 0
+        let mut text_acc = ""
+        while bi < bn {
+            let blk = json_array_get(blocks, bi)
+            let mut btype = str_trim(json_get(blk, "kind"))
+            if !valid_str(btype) { btype = str_trim(json_get(blk, "block_type")) }
+            let btext = str_trim(json_get(blk, "text"))
+            if (str_eq(btype, "text") || str_len(btype) == 0) && valid_str(btext) {
+                if str_len(text_acc) > 0 { text_acc = text_acc + "\n\n" }
+                text_acc = text_acc + btext
+            } else if str_eq(btype, "thinking") && valid_str(btext) {
+                think_cnt = think_cnt + 1
+                work_det = work_det + `Thought:\n${str_left(btext, 320)}\n\n`
+            } else if str_eq(btype, "tool_use") {
+                let tn = str_trim(json_get(blk, "name"))
+                if valid_str(tn) && tool_cnt == 0 {
+                    tool_cnt = tool_cnt + 1
+                    work_det = work_det + `• Tool: ${tn}\n`
+                }
+            }
+            bi = bi + 1
+        }
+        if str_len(content) == 0 {
             content = str_trim(text_acc)
         }
     }
-    return content
+
+    // 4. Build "Worked for Xs · N tool calls" summary if thinkingTimeSec / tools / thinking exist
+    let think_sec = parse_i64(str_trim(json_get(item, "thinkingTimeSec")))
+    let dur_ms2 = parse_i64(str_trim(json_get(item, "duration_ms")))
+    let sec = if think_sec > 0 { think_sec } else if dur_ms2 >= 1000 { dur_ms2 / 1000 } else { 0 }
+    let mut summary = ""
+    if sec > 0 || tool_cnt > 0 || think_cnt > 0 {
+        let time_part = if sec > 0 { `Worked for ${fmt_seconds(sec)}` } else { "Worked" }
+        if tool_cnt > 0 {
+            let unit = if tool_cnt == 1 { "tool call" } else { "tool calls" }
+            summary = `${time_part} · ${tool_cnt} ${unit}`
+        } else {
+            summary = `${time_part} · thinking`
+        }
+        if str_len(str_trim(work_det)) == 0 {
+            work_det = `Reasoning & execution completed (${summary}).`
+        }
+    }
+
+    text_out.push(content)
+    sum_out.push(summary)
+    det_out.push(str_trim(work_det))
 }
 
-/// Load unified recent sessions (both `~/.forge-ade/agent_sessions.json` ACP/Internal AND `~/.forge-ade/sessions/*.json`).
-export fn load_recent_sessions(
+/// Discover real ForgeADE project groups under `~/.forge-ade/sessions/<project>/`, sorted by latest activity.
+export fn load_project_groups(
+    names_out: StringVec,
+    counts_out: Vec,
+    ws_paths_out: StringVec,
+    max_projects: i64
+) -> i64 {
+    names_out.clear()
+    while counts_out.len() > 0 { let _p = counts_out.pop() }
+    ws_paths_out.clear()
+
+    let dir = sessions_dir()
+    if !fs_exists(dir) { return 0 }
+    let listing = fs_list_dir(dir)
+    if str_len(listing) == 0 { return 0 }
+
+    let cand_names = StringVec.new()
+    let cand_counts = Vec.new()
+    let cand_mtimes = Vec.new()
+    let cand_ws = StringVec.new()
+
+    let n = str_split_count(listing, "\n")
+    let mut i: i64 = 0
+    while i < n {
+        let sub = str_trim(str_split(listing, "\n", i))
+        if str_len(sub) > 0 && !str_starts_with(sub, ".") && !is_uuid_like(sub) {
+            let sp = `${dir}/${sub}`
+            if fs_is_dir(sp) {
+                let files = fs_list_dir(sp)
+                let fn_cnt = str_split_count(files, "\n")
+                let mut j: i64 = 0
+                let mut valid_cnt: i64 = 0
+                let mut max_mt: i64 = 0
+                let mut sample_path = ""
+                while j < fn_cnt {
+                    let f = str_trim(str_split(files, "\n", j))
+                    if str_len(f) > 5 && str_ends_with(f, ".json") && !str_eq(f, "info.json") {
+                        let full = `${sp}/${f}`
+                        let mt = fs_mtime(full)
+                        valid_cnt = valid_cnt + 1
+                        if mt > max_mt {
+                            max_mt = mt
+                            sample_path = full
+                        }
+                    }
+                    j = j + 1
+                }
+                if valid_cnt > 0 {
+                    let mut wsp = ""
+                    if str_len(sample_path) > 0 {
+                        let raw = fs_read(sample_path)
+                        let wp = str_trim(json_get(raw, "workspacePath"))
+                        if valid_str(wp) { wsp = wp }
+                    }
+                    cand_names.push(sub)
+                    cand_counts.push(valid_cnt)
+                    cand_mtimes.push(max_mt)
+                    cand_ws.push(wsp)
+                }
+            }
+        }
+        i = i + 1
+    }
+
+    // Sort top `max_projects` by newest `max_mt` descending
+    let used = StringMap.new()
+    let total = cand_names.len()
+    while names_out.len() < max_projects && used.len() < total {
+        let mut best: i64 = -1
+        let mut best_mt: i64 = -1
+        let mut k: i64 = 0
+        while k < total {
+            let nm = cand_names.get(k)
+            if !used.contains(nm) {
+                let mt = cand_mtimes.get(k)
+                if best == -1 || mt > best_mt {
+                    best_mt = mt
+                    best = k
+                }
+            }
+            k = k + 1
+        }
+        if best < 0 { break }
+        let bnm = cand_names.get(best)
+        used.set(bnm, "1")
+        names_out.push(bnm)
+        counts_out.push(cand_counts.get(best))
+        ws_paths_out.push(cand_ws.get(best))
+    }
+
+    cand_names.free(); cand_counts.free(); cand_mtimes.free(); cand_ws.free(); used.free()
+    return names_out.len()
+}
+
+/// Load sessions belonging to ONE project (`~/.forge-ade/sessions/<project>/*.json`), newest-first, skipping bot sessions.
+export fn load_project_sessions(
+    project: string,
     paths_out: StringVec,
     titles_out: StringVec,
     metas_out: StringVec,
     kinds_out: StringVec,
     max_count: i64
 ) -> i64 {
-    paths_out.clear()
-    titles_out.clear()
-    metas_out.clear()
-    kinds_out.clear()
+    paths_out.clear(); titles_out.clear(); metas_out.clear(); kinds_out.clear()
+    let sp = `${sessions_dir()}/${project}`
+    if !fs_exists(sp) { return 0 }
+    let listing = fs_list_dir(sp)
+    if str_len(listing) == 0 { return 0 }
 
-    // 1. First load live ForgeADE `agent_sessions.json` (includes active AGY ACP sessions!)
-    let ag_p = agent_sessions_path()
-    if fs_exists(ag_p) {
-        let raw = fs_read(ag_p)
-        if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = n - 1
-            while i >= 0 && paths_out.len() < 15 {
-                let item = json_array_get(raw, i)
-                let sid = str_trim(json_get(item, "id"))
-                let mut nm = str_trim(json_get(item, "name"))
-                if !valid_str(nm) { nm = sid }
-                let aid = str_trim(json_get(item, "agent_id"))
-                let proj = str_trim(json_get(item, "project_name"))
-                let msgs = json_get(item, "messages")
-                let mcnt = if json_is_array(msgs) { json_array_len(msgs) } else { 0 }
-                if valid_str(sid) && mcnt > 0 {
-                    let kind = if str_eq(aid, "agent-agy") || str_starts_with(nm, "ACP") { "ACP" } else { "Internal" }
-                    let mut meta = `${kind} · ${mcnt} msgs`
-                    if valid_str(proj) && !str_eq(proj, ".") {
-                        meta = `${proj} · ${kind} · ${mcnt} msgs`
-                    }
-                    paths_out.push(`agent_json:${sid}`)
-                    titles_out.push(nm)
-                    metas_out.push(meta)
-                    kinds_out.push(kind)
-                }
-                i = i - 1
-            }
-        }
-    }
-
-    // 2. Then load newest `~/.forge-ade/sessions/*.json` (skipping bot-only files for clean Agent list)
-    let dir = sessions_dir()
-    if !fs_exists(dir) { return paths_out.len() }
-    let listing = fs_list_dir(dir)
-    if str_len(listing) == 0 { return paths_out.len() }
-
-    let all_paths = StringVec.new()
-    let all_names = StringVec.new()
-    let all_mtimes = Vec.new()
+    let all_p = StringVec.new()
+    let all_mt = Vec.new()
     let n = str_split_count(listing, "\n")
     let mut i: i64 = 0
     while i < n {
-        let fname = str_trim(str_split(listing, "\n", i))
-        if str_len(fname) > 5 && str_ends_with(fname, ".json") && !str_eq(fname, "info.json") && !str_starts_with(fname, "arca_bot_") {
-            let full = `${dir}/${fname}`
-            all_paths.push(full)
-            all_names.push(fname)
-            all_mtimes.push(fs_mtime(full))
+        let f = str_trim(str_split(listing, "\n", i))
+        if str_len(f) > 5 && str_ends_with(f, ".json") && !str_eq(f, "info.json") {
+            let full = `${sp}/${f}`
+            all_p.push(full)
+            all_mt.push(fs_mtime(full))
         }
         i = i + 1
     }
 
-    let total = all_paths.len()
     let used = StringMap.new()
+    let total = all_p.len()
     while paths_out.len() < max_count && used.len() < total {
-        let mut best_idx: i64 = -1
+        let mut best: i64 = -1
         let mut best_mt: i64 = -1
-        let mut j: i64 = 0
-        while j < total {
-            let p = all_paths.get(j)
+        let mut k: i64 = 0
+        while k < total {
+            let p = all_p.get(k)
             if !used.contains(p) {
-                let mt = all_mtimes.get(j)
-                if best_idx == -1 || mt > best_mt {
-                    best_mt = mt
-                    best_idx = j
-                }
+                let mt = all_mt.get(k)
+                if best == -1 || mt > best_mt { best_mt = mt; best = k }
             }
-            j = j + 1
+            k = k + 1
         }
-        if best_idx < 0 { break }
-        let bp = all_paths.get(best_idx)
-        let bn = all_names.get(best_idx)
+        if best < 0 { break }
+        let bp = all_p.get(best)
         used.set(bp, "1")
-
         let raw = fs_read(bp)
-        let mut title = str_trim(json_get(raw, "name"))
-        if !valid_str(title) { title = str_trim(json_get(raw, "title")) }
-        if !valid_str(title) { title = bn }
-        let proj = str_trim(json_get(raw, "project_name"))
-        let msgs_json = json_get(raw, "messages")
-        let msg_cnt = if json_is_array(msgs_json) { json_array_len(msgs_json) } else { 0 }
-        let mut meta = `${msg_cnt} msgs`
-        if valid_str(proj) && !str_eq(proj, ".") {
-            meta = `${proj} · ${msg_cnt} msgs`
+        let bid = str_trim(json_get(raw, "botId"))
+        let bid2 = str_trim(json_get(raw, "bot_id"))
+        if !valid_str(bid) && !valid_str(bid2) {
+            let mut title = str_trim(json_get(raw, "title"))
+            if !valid_str(title) { title = str_trim(json_get(raw, "name")) }
+            if !valid_str(title) { title = "Untitled Session" }
+            let atype = str_trim(json_get(raw, "agentType"))
+            let aid = str_trim(json_get(raw, "agentId"))
+            let kind = if str_eq(atype, "acp") || str_eq(aid, "agent-agy") { "ACP" } else { "Internal" }
+            let model = str_trim(json_get(raw, "model"))
+            let meta = if valid_str(model) { `${kind} · ${str_left(model, 20)}` } else { kind }
+            paths_out.push(bp)
+            titles_out.push(title)
+            metas_out.push(meta)
+            kinds_out.push(kind)
         }
-        paths_out.push(bp)
-        titles_out.push(title)
-        metas_out.push(meta)
-        kinds_out.push("Internal")
     }
-
-    all_paths.free()
-    all_names.free()
-    all_mtimes.free()
-    used.free()
+    all_p.free(); all_mt.free(); used.free()
     return paths_out.len()
 }
 
-/// Load per-Bot session history (`arca_bot_<bot_id>_*.json`, `<homeSessionId>.json`, and `agent_sessions.json`).
+/// Load unified recent sessions across ALL project subdirectories (for Floating History Flyout, TODAY vs HISTORY).
+export fn load_all_recent_sessions(
+    paths_out: StringVec,
+    titles_out: StringVec,
+    projs_out: StringVec,
+    kinds_out: StringVec,
+    is_today_out: Vec,
+    max_count: i64
+) -> i64 {
+    paths_out.clear(); titles_out.clear(); projs_out.clear(); kinds_out.clear()
+    while is_today_out.len() > 0 { let _p = is_today_out.pop() }
+
+    let dir = sessions_dir()
+    if !fs_exists(dir) { return 0 }
+    let top_list = fs_list_dir(dir)
+    if str_len(top_list) == 0 { return 0 }
+
+    let all_p = StringVec.new()
+    let all_proj = StringVec.new()
+    let all_mt = Vec.new()
+
+    let n = str_split_count(top_list, "\n")
+    let mut i: i64 = 0
+    while i < n {
+        let entry = str_trim(str_split(top_list, "\n", i))
+        if str_len(entry) > 0 && !str_starts_with(entry, ".") && !is_uuid_like(entry) {
+            let full = `${dir}/${entry}`
+            if fs_is_dir(full) {
+                let sub_list = fs_list_dir(full)
+                let sn = str_split_count(sub_list, "\n")
+                let mut j: i64 = 0
+                while j < sn {
+                    let f = str_trim(str_split(sub_list, "\n", j))
+                    if str_len(f) > 5 && str_ends_with(f, ".json") && !str_eq(f, "info.json") {
+                        let fp = `${full}/${f}`
+                        all_p.push(fp)
+                        all_proj.push(entry)
+                        all_mt.push(fs_mtime(fp))
+                    }
+                    j = j + 1
+                }
+            } else if str_starts_with(entry, "arca_") && !str_starts_with(entry, "arca_bot_") && str_ends_with(entry, ".json") {
+                all_p.push(full)
+                all_proj.push("Arca")
+                all_mt.push(fs_mtime(full))
+            }
+        }
+        i = i + 1
+    }
+
+    let cutoff_ms = unix_ms() - 86400000
+    let used = StringMap.new()
+    let total = all_p.len()
+    while paths_out.len() < max_count && used.len() < total {
+        let mut best: i64 = -1
+        let mut best_mt: i64 = -1
+        let mut k: i64 = 0
+        while k < total {
+            let p = all_p.get(k)
+            if !used.contains(p) {
+                let mt = all_mt.get(k)
+                if best == -1 || mt > best_mt { best_mt = mt; best = k }
+            }
+            k = k + 1
+        }
+        if best < 0 { break }
+        let bp = all_p.get(best)
+        let bproj = all_proj.get(best)
+        let bmt = all_mt.get(best)
+        used.set(bp, "1")
+
+        let raw = fs_read(bp)
+        let bid = str_trim(json_get(raw, "botId"))
+        let bid2 = str_trim(json_get(raw, "bot_id"))
+        if !valid_str(bid) && !valid_str(bid2) {
+            let mut title = str_trim(json_get(raw, "title"))
+            if !valid_str(title) { title = str_trim(json_get(raw, "name")) }
+            if valid_str(title) {
+                let atype = str_trim(json_get(raw, "agentType"))
+                let aid = str_trim(json_get(raw, "agentId"))
+                let kind = if str_eq(atype, "acp") || str_eq(aid, "agent-agy") { "ACP" } else { "Internal" }
+                paths_out.push(bp)
+                titles_out.push(title)
+                projs_out.push(bproj)
+                kinds_out.push(kind)
+                is_today_out.push(if bmt >= cutoff_ms { 1 } else { 0 })
+            }
+        }
+    }
+
+    all_p.free(); all_proj.free(); all_mt.free(); used.free()
+    return paths_out.len()
+}
+
+/// Load ALL real sessions for a specific Bot across `~/.forge-ade/sessions/<project>/` AND `arca_bot_<bot_id>_*.json`!
 export fn load_bot_sessions(
     bot_id: string,
     home_sess_id: string,
@@ -203,107 +417,130 @@ export fn load_bot_sessions(
     titles_out: StringVec,
     metas_out: StringVec
 ) -> i64 {
-    paths_out.clear()
-    titles_out.clear()
-    metas_out.clear()
+    paths_out.clear(); titles_out.clear(); metas_out.clear()
 
-    // Check `agent_sessions.json` for sessions tagged with this `bot_id` or `home_sess_id`
-    let ag_p = agent_sessions_path()
-    if fs_exists(ag_p) {
-        let raw = fs_read(ag_p)
-        if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = n - 1
-            while i >= 0 {
-                let item = json_array_get(raw, i)
-                let sid = str_trim(json_get(item, "id"))
-                let sbid = str_trim(json_get(item, "bot_id"))
-                if (str_len(bot_id) > 0 && str_eq(sbid, bot_id)) || (str_len(home_sess_id) > 0 && str_eq(sid, home_sess_id)) {
-                    let mut nm = str_trim(json_get(item, "name"))
-                    if !valid_str(nm) { nm = "Bot Home Session" }
-                    let msgs = json_get(item, "messages")
-                    let cnt = if json_is_array(msgs) { json_array_len(msgs) } else { 0 }
-                    paths_out.push(`agent_json:${sid}`)
-                    titles_out.push(nm)
-                    metas_out.push(`${cnt} msgs`)
-                }
-                i = i - 1
-            }
-        }
-    }
-
-    // Check `~/.forge-ade/sessions/` for `arca_bot_<bot_id>_*.json` or `<home_sess_id>.json`
     let dir = sessions_dir()
-    if !fs_exists(dir) { return paths_out.len() }
-    let listing = fs_list_dir(dir)
-    if str_len(listing) == 0 { return paths_out.len() }
-    let prefix = `arca_bot_${bot_id}_`
+    if !fs_exists(dir) { return 0 }
     let home_fname = if str_len(home_sess_id) > 0 { `${home_sess_id}.json` } else { "" }
+    let bot_prefix = `arca_bot_${bot_id}_`
 
-    let n = str_split_count(listing, "\n")
-    let mut i: i64 = n - 1
-    while i >= 0 {
-        let fname = str_trim(str_split(listing, "\n", i))
-        if (str_starts_with(fname, prefix) && str_ends_with(fname, ".json")) || (str_len(home_fname) > 0 && str_eq(fname, home_fname)) {
-            let full = `${dir}/${fname}`
-            let raw = fs_read(full)
-            let mut nm = str_trim(json_get(raw, "name"))
-            if !valid_str(nm) { nm = fname }
-            let msgs = json_get(raw, "messages")
-            let cnt = if json_is_array(msgs) { json_array_len(msgs) } else { 0 }
-            paths_out.push(full)
-            titles_out.push(nm)
-            metas_out.push(`${cnt} msgs`)
-        }
-        i = i - 1
-    }
-    return paths_out.len()
-}
-
-/// Load messages (`role`, `content`) from either `agent_json:<id>` or a file path.
-export fn load_session_messages(source: string, roles_out: StringVec, contents_out: StringVec) -> i64 {
-    roles_out.clear()
-    contents_out.clear()
-    let mut msgs = ""
-
-    if str_starts_with(source, "agent_json:") {
-        let target_id = str_slice(source, 11)
-        let ag_p = agent_sessions_path()
-        if !fs_exists(ag_p) { return 0 }
-        let raw = fs_read(ag_p)
-        if !json_is_array(raw) { return 0 }
-        let n = json_array_len(raw)
-        let mut i: i64 = 0
-        while i < n {
-            let item = json_array_get(raw, i)
-            if str_eq(str_trim(json_get(item, "id")), target_id) {
-                msgs = json_get(item, "messages")
-                break
-            }
-            i = i + 1
-        }
-    } else {
-        if !fs_exists(source) { return 0 }
-        let raw = fs_read(source)
-        if str_len(raw) == 0 { return 0 }
-        msgs = json_get(raw, "messages")
-    }
-
-    if !json_is_array(msgs) { return 0 }
-    let n = json_array_len(msgs)
+    let cand_p = StringVec.new()
+    let cand_mt = Vec.new()
+    let top_list = fs_list_dir(dir)
+    let n = str_split_count(top_list, "\n")
     let mut i: i64 = 0
-    let mut loaded: i64 = 0
     while i < n {
-        let item = json_array_get(msgs, i)
-        let role = str_trim(json_get(item, "role"))
-        let content = extract_msg_content(item)
-        if valid_str(role) && str_len(content) > 0 {
-            roles_out.push(role)
-            contents_out.push(content)
-            loaded = loaded + 1
+        let entry = str_trim(str_split(top_list, "\n", i))
+        if str_len(entry) > 0 && !str_starts_with(entry, ".") && !is_uuid_like(entry) {
+            let full = `${dir}/${entry}`
+            if fs_is_dir(full) {
+                // Fast check: direct `<homeSessionId>.json` in this project subdir
+                if str_len(home_fname) > 0 {
+                    let hf = `${full}/${home_fname}`
+                    if fs_exists(hf) {
+                        cand_p.push(hf)
+                        cand_mt.push(fs_mtime(hf))
+                    }
+                }
+                // Also scan any `arca_bot_<bot_id>_*.json` or sessions with matching `botId`
+                let sub_list = fs_list_dir(full)
+                let sn = str_split_count(sub_list, "\n")
+                let mut j: i64 = 0
+                while j < sn {
+                    let f = str_trim(str_split(sub_list, "\n", j))
+                    if str_len(f) > 5 && str_ends_with(f, ".json") && !str_eq(f, "info.json") && !str_eq(f, home_fname) {
+                        let fp = `${full}/${f}`
+                        if str_starts_with(f, bot_prefix) {
+                            cand_p.push(fp); cand_mt.push(fs_mtime(fp))
+                        }
+                    }
+                    j = j + 1
+                }
+            } else if str_starts_with(entry, bot_prefix) && str_ends_with(entry, ".json") {
+                cand_p.push(full); cand_mt.push(fs_mtime(full))
+            }
         }
         i = i + 1
     }
+
+    // Sort newest first
+    let used = StringMap.new()
+    let total = cand_p.len()
+    while used.len() < total {
+        let mut best: i64 = -1
+        let mut best_mt: i64 = -1
+        let mut k: i64 = 0
+        while k < total {
+            let p = cand_p.get(k)
+            if !used.contains(p) {
+                let mt = cand_mt.get(k)
+                if best == -1 || mt > best_mt { best_mt = mt; best = k }
+            }
+            k = k + 1
+        }
+        if best < 0 { break }
+        let bp = cand_p.get(best)
+        used.set(bp, "1")
+        let raw = fs_read(bp)
+        let mut title = str_trim(json_get(raw, "title"))
+        if !valid_str(title) { title = str_trim(json_get(raw, "name")) }
+        if !valid_str(title) { title = "Bot Home Session" }
+        let msgs = json_get(raw, "messages")
+        let cnt = if json_is_array(msgs) { json_array_len(msgs) } else { 0 }
+        paths_out.push(bp)
+        titles_out.push(title)
+        metas_out.push(`${cnt} msgs`)
+    }
+
+    cand_p.free(); cand_mt.free(); used.free()
+    return paths_out.len()
+}
+
+/// Load rich messages (`role`, `content`, `work_summary`, `work_detail`) from any ForgeADE session JSON file.
+export fn load_session_messages_rich(
+    path: string,
+    roles_out: StringVec,
+    contents_out: StringVec,
+    work_sum_out: StringVec,
+    work_det_out: StringVec,
+    expanded_out: Vec
+) -> i64 {
+    roles_out.clear(); contents_out.clear(); work_sum_out.clear(); work_det_out.clear()
+    while expanded_out.len() > 0 { let _p = expanded_out.pop() }
+    if !fs_exists(path) { return 0 }
+    let raw = fs_read(path)
+    if str_len(raw) == 0 { return 0 }
+    let msgs = json_get(raw, "messages")
+    if !json_is_array(msgs) { return 0 }
+
+    let n = json_array_len(msgs)
+    let mut i: i64 = 0
+    let mut loaded: i64 = 0
+    let tmp_t = StringVec.new()
+    let tmp_s = StringVec.new()
+    let tmp_d = StringVec.new()
+    while i < n {
+        let item = json_array_get(msgs, i)
+        let role = str_trim(json_get(item, "role"))
+        if valid_str(role) && !str_eq(role, "system") {
+            tmp_t.clear(); tmp_s.clear(); tmp_d.clear()
+            extract_msg_parts(item, tmp_t, tmp_s, tmp_d)
+            let txt = tmp_t.get(0)
+            let wsum = tmp_s.get(0)
+            let wdet = tmp_d.get(0)
+            if str_len(txt) > 0 || str_len(wsum) > 0 {
+                let norm_role = if str_eq(role, "agent") { "assistant" } else { role }
+                roles_out.push(norm_role)
+                contents_out.push(if str_len(txt) > 0 { txt } else { "(Tool execution step)" })
+                work_sum_out.push(wsum)
+                work_det_out.push(wdet)
+                expanded_out.push(0) // Collapsed by default!
+                loaded = loaded + 1
+            }
+        }
+        i = i + 1
+    }
+    tmp_t.free(); tmp_s.free(); tmp_d.free()
     return loaded
 }
 
@@ -327,7 +564,7 @@ export fn save_arca_session(
         i = i + 1
     }
     msgs_json = msgs_json + "]"
-    let doc = `{"id":${json_quote(`arca_${session_id}`)},"name":${json_quote(title)},"model":${json_quote(model)},"project_name":${json_quote(project)},"messages":${msgs_json}}`
+    let doc = `{"id":${json_quote(`arca_${session_id}`)},"title":${json_quote(title)},"model":${json_quote(model)},"project_name":${json_quote(project)},"messages":${msgs_json}}`
     return fs_write(path, doc) >= 0
 }
 
@@ -352,7 +589,7 @@ export fn save_arca_bot_session(
         i = i + 1
     }
     msgs_json = msgs_json + "]"
-    let doc = `{"id":${json_quote(`arca_bot_${bot_id}_${session_id}`)},"bot_id":${json_quote(bot_id)},"name":${json_quote(title)},"model":${json_quote(model)},"project_name":${json_quote(project)},"messages":${msgs_json}}`
+    let doc = `{"id":${json_quote(`arca_bot_${bot_id}_${session_id}`)},"botId":${json_quote(bot_id)},"title":${json_quote(title)},"model":${json_quote(model)},"project_name":${json_quote(project)},"messages":${msgs_json}}`
     return fs_write(path, doc) >= 0
 }
 
@@ -372,20 +609,12 @@ export fn load_recent_workspaces(out: StringVec) -> i64 {
     return out.len()
 }
 
-// ─── Kanban Board Store (`<workspace>/.forge/board_tasks.json`) ──────────────
-
 export fn load_board_tasks(
     ws_dir: string,
-    ids: StringVec,
-    keys: StringVec,
-    titles: StringVec,
-    statuses: StringVec,
-    priorities: StringVec,
-    assignees: StringVec
+    ids: StringVec, keys: StringVec, titles: StringVec,
+    statuses: StringVec, priorities: StringVec, assignees: StringVec
 ) -> i64 {
-    ids.clear(); keys.clear(); titles.clear()
-    statuses.clear(); priorities.clear(); assignees.clear()
-
+    ids.clear(); keys.clear(); titles.clear(); statuses.clear(); priorities.clear(); assignees.clear()
     let p = `${ws_dir}/.forge/board_tasks.json`
     if !fs_exists(p) { return 0 }
     let raw = fs_read(p)
@@ -406,12 +635,8 @@ export fn load_board_tasks(
             if !valid_str(pri) { pri = "medium" }
             let mut asg = str_trim(json_get(item, "assignee"))
             if !valid_str(asg) { asg = "Unassigned" }
-            ids.push(id)
-            keys.push(key)
-            titles.push(title)
-            statuses.push(st)
-            priorities.push(pri)
-            assignees.push(asg)
+            ids.push(id); keys.push(key); titles.push(title)
+            statuses.push(st); priorities.push(pri); assignees.push(asg)
         }
         i = i + 1
     }
@@ -420,12 +645,8 @@ export fn load_board_tasks(
 
 export fn save_board_tasks(
     ws_dir: string,
-    ids: StringVec,
-    keys: StringVec,
-    titles: StringVec,
-    statuses: StringVec,
-    priorities: StringVec,
-    assignees: StringVec
+    ids: StringVec, keys: StringVec, titles: StringVec,
+    statuses: StringVec, priorities: StringVec, assignees: StringVec
 ) -> bool {
     let dir = `${ws_dir}/.forge`
     fs_mkdir_all(dir)
@@ -442,13 +663,8 @@ export fn save_board_tasks(
     return fs_write(p, doc) >= 0
 }
 
-// ─── Antigravity Accounts & Quota (`~/.forge-ade/antigravity_accounts.json`) ─
-
 export fn load_ag_accounts(
-    emails: StringVec,
-    tiers: StringVec,
-    actives: StringVec,
-    statuses: StringVec
+    emails: StringVec, tiers: StringVec, actives: StringVec, statuses: StringVec
 ) -> i64 {
     emails.clear(); tiers.clear(); actives.clear(); statuses.clear()
     let p = ag_accounts_path()
@@ -466,8 +682,7 @@ export fn load_ag_accounts(
             let act = str_trim(json_get(item, "isActive"))
             let mut st = str_trim(json_get(item, "status"))
             if !valid_str(st) { st = "Ready" }
-            emails.push(email)
-            tiers.push(tier)
+            emails.push(email); tiers.push(tier)
             actives.push(if str_eq(act, "true") { "Active" } else { "Standby" })
             statuses.push(st)
         }
@@ -475,8 +690,6 @@ export fn load_ag_accounts(
     }
     return emails.len()
 }
-
-// ─── Studio Vault Asset Scanner ──────────────────────────────────────────────
 
 export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) -> i64 {
     names.clear(); paths.clear()
@@ -487,10 +700,7 @@ export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) 
         let mut i: i64 = 0
         while i < n && names.len() < 30 {
             let f = str_trim(str_split(listing, "\n", i))
-            if str_len(f) > 0 && !str_starts_with(f, ".") {
-                names.push(f)
-                paths.push(`${d1}/${f}`)
-            }
+            if str_len(f) > 0 && !str_starts_with(f, ".") { names.push(f); paths.push(`${d1}/${f}`) }
             i = i + 1
         }
     }
@@ -501,10 +711,7 @@ export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) 
         let mut i: i64 = 0
         while i < n && names.len() < 40 {
             let f = str_trim(str_split(listing, "\n", i))
-            if str_len(f) > 0 && !str_starts_with(f, ".") {
-                names.push(f)
-                paths.push(`${d2}/${f}`)
-            }
+            if str_len(f) > 0 && !str_starts_with(f, ".") { names.push(f); paths.push(`${d2}/${f}`) }
             i = i + 1
         }
     }

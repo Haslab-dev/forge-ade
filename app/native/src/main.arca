@@ -1,7 +1,11 @@
 /// ForgeADE v2 · RakitKode + Antigravity (AGY) ACP — Pure-Arca Native Desktop App.
 /// Zero C/Obj-C application logic: 100% pure Arca built on `pkg/native` + `pkg/ui` + `core/*`.
-/// Modes: Agent (Internal + AGY ACP), Bot (with per-bot history), Kanban (.forge/board_tasks.json),
-///        Editor (syntax highlighting + diff), Studio v2 (Canvas | Paint | Vault).
+/// Features:
+/// - Grouped Projects Sidebar (`~/.forge-ade/sessions/<project>/*.json`) + `[◧]` toggle
+/// - Floating History Flyout (live search, TODAY / HISTORY) & Floating Project Shortcut Flyouts
+/// - Collapsible `Worked for Xs · N tool calls` Thinking/Tools group in every assistant message
+/// - Real Per-Bot Session History across `~/.forge-ade/sessions/<project>/<homeSessionId>.json`
+/// - Agent (ForgeADE Internal + Google Antigravity AGY ACP), Bot, Kanban, Syntax Editor, Studio v2
 
 import {
     metal_available, window_open, win_width, win_height,
@@ -32,24 +36,27 @@ import {
 } from "rakitkode"
 import {
     providers_config_path, bots_config_path,
-    load_recent_sessions, load_bot_sessions, load_session_messages,
+    load_project_groups, load_project_sessions, load_all_recent_sessions,
+    load_bot_sessions, load_session_messages_rich,
     save_arca_session, save_arca_bot_session, load_recent_workspaces,
     load_board_tasks, save_board_tasks, load_ag_accounts, load_studio_vault
 } from "sessions"
 import {
-    draw_left_rail, draw_top_bar, draw_sidebar_drawer, measure_chat_height, draw_chat_view,
+    draw_left_rail, draw_top_bar, draw_sidebar_drawer,
+    measure_chat_height, hit_test_worked_bar, draw_chat_view,
     draw_composer, draw_editor_view, draw_status_bar,
     draw_model_popover, draw_perm_popover, draw_workspace_popover
 } from "./widgets.arca"
 import {
-    draw_kanban_view, draw_studio_view, draw_quota_popover, draw_settings_modal
+    draw_kanban_view, draw_studio_view, draw_quota_popover, draw_settings_modal,
+    draw_history_flyout, draw_project_flyout
 } from "./modes.arca"
 import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file } from "std/fs"
 import { current_dir as env_cwd } from "std/env"
 import { now_ms, unix_ms } from "std/time"
 import { StringVec, Vec } from "std/collections"
 import {
-    len as str_len, eq as str_eq, trim as str_trim,
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains,
     starts_with as str_starts_with, slice as str_slice, rfind as str_rfind,
     split as str_split, split_count as str_split_count, to_string as i64_to_str,
     parse_i64
@@ -71,13 +78,9 @@ fn load_all_icons(win: i64) needs { Ffi, Fs } {
         let p1 = `assets/icons/${nm}.svg`
         let p2 = `app/native/assets/icons/${nm}.svg`
         let p3 = `/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/icons/${nm}.svg`
-        if fs_exists(p1) {
-            let _ok = load_svg_icon(win, i, p1)
-        } else if fs_exists(p2) {
-            let _ok = load_svg_icon(win, i, p2)
-        } else if fs_exists(p3) {
-            let _ok = load_svg_icon(win, i, p3)
-        }
+        if fs_exists(p1) { let _ok = load_svg_icon(win, i, p1) }
+        else if fs_exists(p2) { let _ok = load_svg_icon(win, i, p2) }
+        else if fs_exists(p3) { let _ok = load_svg_icon(win, i, p3) }
         i = i + 1
     }
 }
@@ -91,8 +94,7 @@ fn refresh_workspace_files(ws_dir: string, out: StringVec) {
     while i < n && out.len() < 120 {
         let name = str_trim(str_split(listing, "\n", i))
         if str_len(name) > 0 && !str_starts_with(name, ".") {
-            let full = `${ws_dir}/${name}`
-            if fs_is_file(full) { out.push(name) }
+            if fs_is_file(`${ws_dir}/${name}`) { out.push(name) }
         }
         i = i + 1
     }
@@ -108,25 +110,21 @@ fn run_slash_tool(cmd: string, ws_dir: string) -> string needs { Process, Fs } {
     let t = str_trim(cmd)
     if str_eq(t, "/git") {
         let out = str_trim(exec_capture(`git -C "${ws_dir}" status -sb 2>&1`))
-        if str_len(out) == 0 { return "Working tree clean." }
-        return `$ git status -sb\n${out}`
+        return if str_len(out) == 0 { "Working tree clean." } else { `$ git status -sb\n${out}` }
     }
     if str_eq(t, "/diff") {
         let out = str_trim(exec_capture(`git -C "${ws_dir}" diff --stat 2>&1`))
-        if str_len(out) == 0 { return "No unstaged changes." }
-        return `$ git diff --stat\n${out}`
+        return if str_len(out) == 0 { "No unstaged changes." } else { `$ git diff --stat\n${out}` }
     }
     if str_eq(t, "/ls") {
         let out = fs_list_dir(ws_dir)
-        if str_len(out) == 0 { return `(empty directory: ${ws_dir})` }
-        return `$ ls ${ws_dir}\n${out}`
+        return if str_len(out) == 0 { `(empty directory: ${ws_dir})` } else { `$ ls ${ws_dir}\n${out}` }
     }
     if str_starts_with(t, "/read ") {
         let target = str_trim(str_slice(t, 6))
         let full = if str_starts_with(target, "/") { target } else { `${ws_dir}/${target}` }
         if !fs_exists(full) { return `File not found: ${full}` }
-        let body = fs_read(full)
-        return `// ${full}\n${text_truncate(body, 2800)}`
+        return `// ${full}\n${text_truncate(fs_read(full), 2800)}`
     }
     return ""
 }
@@ -145,50 +143,72 @@ fn status_col_idx(st: string) -> i64 {
     return 0
 }
 
-fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
-    if !metal_available() {
-        println("Metal GPU not available on this host.")
-        return
+fn sync_expanded_vec(src: Vec, dst: StringVec) {
+    dst.clear()
+    let mut i: i64 = 0
+    while i < src.len() {
+        dst.push(if src.get(i) == 1 { "1" } else { "0" })
+        i = i + 1
     }
+}
 
+fn push_msg(
+    roles: StringVec, contents: StringVec, wsums: StringVec, wdets: StringVec, exp: StringVec,
+    role: string, content: string, wsum: string, wdet: string
+) {
+    roles.push(role); contents.push(content); wsums.push(wsum); wdets.push(wdet); exp.push("0")
+}
+
+fn clear_msgs(roles: StringVec, contents: StringVec, wsums: StringVec, wdets: StringVec, exp: StringVec) {
+    roles.clear(); contents.clear(); wsums.clear(); wdets.clear(); exp.clear()
+}
+
+fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
+    if !metal_available() { println("Metal GPU not available."); return }
     let win = window_open("ForgeADE · Arca", 1380, 860)
-    if win == 0 {
-        println("Failed to open Metal window.")
-        return
-    }
+    if win == 0 { println("Failed to open Metal window."); return }
     load_all_icons(win)
 
-    // ─── Shared `~/.forge-ade` Data Stores ───────────────────────────────────
-    let sess_paths = StringVec.new()
-    let sess_titles = StringVec.new()
-    let sess_metas = StringVec.new()
-    let sess_kinds = StringVec.new()
-    let sess_count = load_recent_sessions(sess_paths, sess_titles, sess_metas, sess_kinds, 35)
+    // ─── Shared `~/.forge-ade` Stores ────────────────────────────────────────
+    let proj_names = StringVec.new()
+    let proj_counts = Vec.new()
+    let proj_ws = StringVec.new()
+    let proj_cnt = load_project_groups(proj_names, proj_counts, proj_ws, 16)
 
-    let prov_ids = StringVec.new()
-    let prov_names = StringVec.new()
-    let prov_urls = StringVec.new()
-    let prov_keys = StringVec.new()
-    let prov_models = StringVec.new()
-    let _pm_cnt = parse_providers_json(
-        fs_read(providers_config_path()),
-        prov_ids, prov_names, prov_urls, prov_keys, prov_models
-    )
+    let exp_paths = StringVec.new()
+    let exp_titles = StringVec.new()
+    let exp_metas = StringVec.new()
+    let exp_kinds = StringVec.new()
+    let mut expanded_proj: i64 = if proj_cnt > 0 { 0 } else { -1 }
+    if expanded_proj >= 0 {
+        let _ec = load_project_sessions(proj_names.get(0), exp_paths, exp_titles, exp_metas, exp_kinds, 25)
+    }
+
+    // Floating History Flyout store (ALL recent sessions across projects, TODAY vs HISTORY)
+    let hist_paths = StringVec.new()
+    let hist_titles = StringVec.new()
+    let hist_projs = StringVec.new()
+    let hist_kinds = StringVec.new()
+    let hist_today = Vec.new()
+    let hist_cnt = load_all_recent_sessions(hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, 45)
+
+    // Floating Project Shortcut Flyout store
+    let pfly_paths = StringVec.new()
+    let pfly_titles = StringVec.new()
+    let pfly_metas = StringVec.new()
+    let pfly_kinds = StringVec.new()
+
+    let prov_ids = StringVec.new(); let prov_names = StringVec.new()
+    let prov_urls = StringVec.new(); let prov_keys = StringVec.new(); let prov_models = StringVec.new()
+    let _pm_cnt = parse_providers_json(fs_read(providers_config_path()), prov_ids, prov_names, prov_urls, prov_keys, prov_models)
     if prov_models.len() == 0 {
         prov_ids.push("local-ollama"); prov_names.push("Ollama")
         prov_urls.push("http://127.0.0.1:11434"); prov_keys.push(""); prov_models.push("qwen2.5-coder:7b")
     }
 
-    let bot_ids = StringVec.new()
-    let bot_names = StringVec.new()
-    let bot_roles = StringVec.new()
-    let bot_prompts = StringVec.new()
-    let bot_ws = StringVec.new()
-    let bot_home_sess = StringVec.new()
-    let _bot_cnt = parse_bots_json(
-        fs_read(bots_config_path()),
-        bot_ids, bot_names, bot_roles, bot_prompts, bot_ws, bot_home_sess
-    )
+    let bot_ids = StringVec.new(); let bot_names = StringVec.new(); let bot_roles = StringVec.new()
+    let bot_prompts = StringVec.new(); let bot_ws = StringVec.new(); let bot_home_sess = StringVec.new()
+    let _bot_cnt = parse_bots_json(fs_read(bots_config_path()), bot_ids, bot_names, bot_roles, bot_prompts, bot_ws, bot_home_sess)
     if bot_names.len() == 0 {
         bot_ids.push("default"); bot_names.push("RakitKode"); bot_roles.push("Pure Arca Coding Agent")
         bot_prompts.push("You are RakitKode, a concise systems programming assistant.")
@@ -203,31 +223,40 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
     let workspaces = StringVec.new()
     let _ws_cnt = load_recent_workspaces(workspaces)
 
-    let ag_emails = StringVec.new()
-    let ag_tiers = StringVec.new()
-    let ag_actives = StringVec.new()
-    let ag_statuses = StringVec.new()
+    let ag_emails = StringVec.new(); let ag_tiers = StringVec.new()
+    let ag_actives = StringVec.new(); let ag_statuses = StringVec.new()
     let _ag_cnt = load_ag_accounts(ag_emails, ag_tiers, ag_actives, ag_statuses)
 
-    // Active conversation messages
+    // Active conversation messages + collapsible Worked-for state
     let msg_roles = StringVec.new()
     let msg_contents = StringVec.new()
+    let msg_wsums = StringVec.new()
+    let msg_wdets = StringVec.new()
+    let msg_exp_tmp = Vec.new()
+    let msg_expanded = StringVec.new()
 
     // ─── Application State ───────────────────────────────────────────────────
     let mut mode: i64 = 0                // 0=Agent, 1=Bot, 2=Editor, 3=Kanban, 4=Studio
-    let mut harness: i64 = 1             // 0=ForgeADE Internal, 1=Google Antigravity (AGY ACP)
-    let mut active_agy: i64 = 0          // 0=Gemini 4 Neon
+    let mut harness: i64 = 1             // 0=Internal, 1=AGY ACP
+    let mut active_agy: i64 = 0
     let mut active_prov: i64 = 0
-    let mut effort_idx: i64 = 2          // 2=High
-    let mut perm_mode: i64 = 0           // 0=Full access
+    let mut effort_idx: i64 = 2          // High
+    let mut perm_mode: i64 = 0           // Full access
 
     let mut drawer_open: bool = true
+    let mut history_flyout: bool = false
+    let mut history_search = ""
+    let mut history_scroll: f64 = 0.0
+    let mut proj_flyout_idx: i64 = -1
+    let mut proj_flyout_y: f64 = 306.0
+    let mut proj_flyout_scroll: f64 = 0.0
+
     let mut quota_open: bool = false
     let mut settings_open: bool = false
-    let mut settings_tab: i64 = 0        // 0=Providers, 1=Accounts & Quota
+    let mut settings_tab: i64 = 0
     let mut popover_open: i64 = 0        // 0=none, 1=model/harness, 2=perm, 3=workspace
 
-    let mut active_sess: i64 = -1
+    let mut active_sess_path = ""
     let mut active_bot: i64 = 0
     let mut active_bot_sess: i64 = -1
     let mut session_id = i64_to_str(unix_ms())
@@ -235,38 +264,28 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
     let mut session_title = "New Session"
 
     let mut workspace_dir = env_cwd()
-    if str_len(workspace_dir) <= 1 && workspaces.len() > 0 {
-        workspace_dir = workspaces.get(0)
-    }
+    if str_len(workspace_dir) <= 1 && workspaces.len() > 0 { workspace_dir = workspaces.get(0) }
     let mut git_branch = detect_git_branch(workspace_dir)
     let ws_files = StringVec.new()
     refresh_workspace_files(workspace_dir, ws_files)
 
-    // Kanban Board data
-    let kb_ids = StringVec.new()
-    let kb_keys = StringVec.new()
-    let kb_titles = StringVec.new()
-    let kb_statuses = StringVec.new()
-    let kb_priorities = StringVec.new()
-    let kb_assignees = StringVec.new()
+    let kb_ids = StringVec.new(); let kb_keys = StringVec.new(); let kb_titles = StringVec.new()
+    let kb_statuses = StringVec.new(); let kb_priorities = StringVec.new(); let kb_assignees = StringVec.new()
     let _kbc = load_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
     let mut kb_new_task = ""
 
-    // Studio v2 data
-    let mut studio_sub: i64 = 1          // 0=Canvas, 1=Paint, 2=Vault
+    let mut studio_sub: i64 = 1
     let mut studio_brush: i64 = 0
-    let paint_x = Vec.new()
-    let paint_y = Vec.new()
-    let paint_c = Vec.new()
-    let vault_names = StringVec.new()
-    let vault_paths = StringVec.new()
+    let paint_x = Vec.new(); let paint_y = Vec.new(); let paint_c = Vec.new()
+    let vault_names = StringVec.new(); let vault_paths = StringVec.new()
     let _vc = load_studio_vault(workspace_dir, vault_names, vault_paths)
 
-    // Preload newest real session
-    if sess_count > 0 {
-        active_sess = 0
-        session_title = sess_titles.get(0)
-        let _loaded = load_session_messages(sess_paths.get(0), msg_roles, msg_contents)
+    // Preload newest real ForgeADE session
+    if hist_cnt > 0 {
+        active_sess_path = hist_paths.get(0)
+        session_title = hist_titles.get(0)
+        let _ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+        sync_expanded_vec(msg_exp_tmp, msg_expanded)
     }
 
     let mut input_text = ""
@@ -276,17 +295,16 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
     let mut sidebar_scroll: f64 = 0.0
     let mut popover_scroll: f64 = 0.0
 
-    // Async Streaming State (either HTTP SSE or AGY ACP Process Stream)
     let mut http_handle: i64 = 0
     let mut proc_handle: i64 = 0
     let mut agy_streamed_any: bool = false
     let mut active_tool = ""
+    let mut live_tool_count: i64 = 0
     let mut stream_start_ms: i64 = 0
     let mut stream_tokens: i64 = 0
     let mut last_tps: i64 = 0
-    let mut status_msg = `Loaded ${sess_count} sessions · ${prov_models.len()} internal + 6 AGY ACP models · ${bot_names.len()} bots`
+    let mut status_msg = `${proj_cnt} projects · ${hist_cnt} recent sessions · ${bot_names.len()} bots`
 
-    // Editor state
     let mut ed_file_path = ""
     let mut ed_file_name = ""
     let mut ed_content = "// Select a file from the left sidebar or click Open... to edit.\n"
@@ -296,8 +314,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
     let mut ed_scroll: f64 = 0.0
     let mut ed_content_h: f64 = 200.0
     if ws_files.len() > 0 {
-        ed_file_name = ws_files.get(0)
-        ed_file_path = `${workspace_dir}/${ed_file_name}`
+        ed_file_name = ws_files.get(0); ed_file_path = `${workspace_dir}/${ed_file_name}`
         ed_content = fs_read(ed_file_path)
     }
 
@@ -305,9 +322,8 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
     let mut my: f64 = 0.0
     let mut running: bool = true
 
-    // ─── Main Event-Driven Metal Render Loop ─────────────────────────────────
     while running {
-        // 1A. Drain Async HTTP SSE / Ollama Stream (inside scratch arena -> ZERO leak!)
+        // 1A. Drain Async HTTP SSE / Ollama Stream (inside scratch arena -> ZERO leak)
         if http_handle != 0 {
             scratch_begin()
             let mut drained: i64 = 0
@@ -332,22 +348,23 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 last_tps = compute_tps(stream_tokens, elapsed)
                 status_msg = `Streaming ${prov_models.get(active_prov)}...`
             }
-            let st = http_stream_status(http_handle)
-            if st != 0 && !http_stream_has_line(http_handle) {
+            if http_stream_status(http_handle) != 0 && !http_stream_has_line(http_handle) {
                 let err_txt = str_trim(http_stream_error(http_handle))
                 if str_len(err_txt) > 0 {
                     let last_idx = msg_contents.len() - 1
                     if last_idx >= 0 {
-                        if str_len(msg_contents.get(last_idx)) == 0 {
-                            msg_contents.set(last_idx, `Stream error: ${err_txt}`)
-                        } else {
-                            msg_contents.append(last_idx, `\n\n[Error: ${err_txt}]`)
-                        }
+                        if str_len(msg_contents.get(last_idx)) == 0 { msg_contents.set(last_idx, `Stream error: ${err_txt}`) }
+                        else { msg_contents.append(last_idx, `\n\n[Error: ${err_txt}]`) }
                     }
                     status_msg = `Error: ${text_truncate(err_txt, 54)}`
                 } else {
                     let elapsed = now_ms() - stream_start_ms
                     last_tps = compute_tps(stream_tokens, elapsed)
+                    let last_idx = msg_wsums.len() - 1
+                    if last_idx >= 0 && elapsed >= 1000 {
+                        msg_wsums.set(last_idx, `Worked for ${elapsed / 1000}s · ${stream_tokens} chunks`)
+                        msg_wdets.set(last_idx, `Model: ${prov_models.get(active_prov)}\nSpeed: ${last_tps} tok/s`)
+                    }
                     status_msg = `Completed (${stream_tokens} chunks · ${last_tps} tok/s)`
                     if mode == 1 {
                         let _s = save_arca_bot_session(bot_ids.get(active_bot), session_id, session_title, prov_models.get(active_prov), path_basename(workspace_dir), msg_roles, msg_contents)
@@ -356,12 +373,11 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                         let _s = save_arca_session(session_id, session_title, prov_models.get(active_prov), path_basename(workspace_dir), msg_roles, msg_contents)
                     }
                 }
-                http_stream_close(http_handle)
-                http_handle = 0
+                http_stream_close(http_handle); http_handle = 0
             }
         }
 
-        // 1B. Drain Async Google Antigravity (`agy`) ACP Process Stream (ZERO leak!)
+        // 1B. Drain Async AGY ACP Stream (grouping live tools into collapsible Worked-for group!)
         if proc_handle != 0 {
             let mut new_cid = ""
             let mut new_tool = ""
@@ -372,7 +388,12 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 let cid = extract_agy_conv_id(line)
                 if str_len(cid) > 0 { new_cid = cid }
                 let tn = extract_agy_tool(line)
-                if str_len(tn) > 0 { new_tool = tn }
+                if str_len(tn) > 0 {
+                    new_tool = tn
+                    live_tool_count = live_tool_count + 1
+                    let li = msg_wdets.len() - 1
+                    if li >= 0 { msg_wdets.append(li, `• ${tn}\n`) }
+                }
                 let delta = extract_agy_delta(line, agy_streamed_any)
                 if str_len(delta) > 0 {
                     let last_idx = msg_contents.len() - 1
@@ -385,26 +406,33 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 }
                 drained = drained + 1
             }
-            // Copy persistent strings out before scratch_end!
             let persist_cid = if str_len(new_cid) > 0 { `${new_cid}` } else { "" }
             let persist_tool = if str_len(new_tool) > 0 { `${new_tool}` } else { "" }
             scratch_end()
-            if str_len(persist_cid) > 0 {
-                // Re-allocate outside scratch arena so it persists across frames
-                agy_conv_id = str_trim(persist_cid)
-            }
+            if str_len(persist_cid) > 0 { agy_conv_id = str_trim(persist_cid) }
+            let elapsed_sec = (now_ms() - stream_start_ms) / 1000
             if str_len(persist_tool) > 0 {
                 active_tool = str_trim(persist_tool)
+                let li = msg_wsums.len() - 1
+                if li >= 0 { msg_wsums.set(li, `Worked for ${elapsed_sec}s · ${live_tool_count} tool calls`) }
                 status_msg = `AGY ACP tool: ${active_tool}`
             } else if drained > 0 {
-                let elapsed = now_ms() - stream_start_ms
-                last_tps = compute_tps(stream_tokens, elapsed)
+                let li = msg_wsums.len() - 1
+                if li >= 0 && (elapsed_sec > 0 || live_tool_count > 0) {
+                    msg_wsums.set(li, `Worked for ${elapsed_sec}s · ${live_tool_count} tool calls`)
+                }
                 status_msg = `AGY ACP streaming ${agy_model_label(active_agy)}...`
             }
-            let pst = proc_stream_status(proc_handle)
-            if pst != 0 && !proc_stream_has_line(proc_handle) {
+            if proc_stream_status(proc_handle) != 0 && !proc_stream_has_line(proc_handle) {
                 let elapsed = now_ms() - stream_start_ms
-                last_tps = compute_tps(stream_tokens, elapsed)
+                let li = msg_wsums.len() - 1
+                if li >= 0 {
+                    let s_sec = if elapsed >= 1000 { elapsed / 1000 } else { 1 }
+                    msg_wsums.set(li, `Worked for ${s_sec}s · ${live_tool_count} tool calls`)
+                    if str_len(msg_wdets.get(li)) == 0 {
+                        msg_wdets.set(li, `AGY ACP (${agy_model_label(active_agy)}) completed in ${elapsed}ms.`)
+                    }
+                }
                 active_tool = ""
                 status_msg = `AGY ACP done (${elapsed}ms)`
                 if mode == 1 {
@@ -413,12 +441,11 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 } else {
                     let _s = save_arca_session(session_id, session_title, agy_model_label(active_agy), path_basename(workspace_dir), msg_roles, msg_contents)
                 }
-                proc_stream_close(proc_handle)
-                proc_handle = 0
+                proc_stream_close(proc_handle); proc_handle = 0
             }
         }
 
-        // 2. Render Frame inside ONE Unified Metal Pass (Frame Scratch Arena auto-active!)
+        // 2. Render Frame inside ONE Unified Metal Pass
         let ww = win_width(win)
         let wh = win_height(win)
         let rw = rail_width()
@@ -441,27 +468,22 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         let cur_bot_role = bot_roles.get(active_bot)
         let cur_bot_prompt = bot_prompts.get(active_bot)
 
-        let header_title = if mode == 1 {
-            `${cur_bot_name} · ${cur_bot_role}`
-        } else if mode == 2 {
-            if str_len(ed_file_name) > 0 { ed_file_name } else { "Code Editor" }
-        } else if mode == 3 {
-            `Kanban · ${path_basename(workspace_dir)}`
-        } else if mode == 4 {
-            "Studio v2"
-        } else {
-            session_title
-        }
+        let header_title = if mode == 1 { `${cur_bot_name} · ${cur_bot_role}` }
+            else if mode == 2 { if str_len(ed_file_name) > 0 { ed_file_name } else { "Code Editor" } }
+            else if mode == 3 { `Kanban · ${path_basename(workspace_dir)}` }
+            else if mode == 4 { "Studio v2" }
+            else { session_title }
 
         begin_frame(win, bg_canvas())
 
-        draw_top_bar(win, ww, mx, my, mode, harness, header_title, path_basename(workspace_dir), is_streaming)
-        draw_left_rail(win, wh, mx, my, mode, drawer_open, quota_open, settings_open, workspaces, workspace_dir)
+        draw_top_bar(win, ww, mx, my, mode, harness, drawer_open, header_title, path_basename(workspace_dir), is_streaming)
+        draw_left_rail(win, wh, mx, my, mode, history_flyout, proj_flyout_idx, quota_open, settings_open, proj_names)
 
         if show_drawer {
             draw_sidebar_drawer(
                 win, wh, mx, my, mode, sidebar_scroll,
-                sess_titles, sess_metas, sess_kinds, active_sess,
+                proj_names, proj_counts, expanded_proj,
+                exp_paths, exp_titles, exp_metas, exp_kinds, active_sess_path,
                 bot_names, bot_roles, active_bot,
                 bot_sess_titles, bot_sess_metas, active_bot_sess,
                 ws_files, ed_file_name
@@ -470,24 +492,13 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
 
         if mode == 2 {
             let shown_buf = if ed_show_diff { ed_diff_cache } else { ed_content }
-            ed_content_h = draw_editor_view(
-                win, main_x, main_w, top_h, wh - top_h - st_h,
-                mx, my, ed_scroll, ed_file_path, shown_buf, ed_dirty, ed_show_diff
-            )
+            ed_content_h = draw_editor_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, ed_scroll, ed_file_path, shown_buf, ed_dirty, ed_show_diff)
         } else if mode == 3 {
-            draw_kanban_view(
-                win, main_x, main_w, top_h, wh - top_h - st_h,
-                mx, my, path_basename(workspace_dir), kb_new_task,
-                kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees
-            )
+            draw_kanban_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, path_basename(workspace_dir), kb_new_task, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
         } else if mode == 4 {
-            draw_studio_view(
-                win, main_x, main_w, top_h, wh - top_h - st_h,
-                mx, my, studio_sub, studio_brush,
-                paint_x, paint_y, paint_c, vault_names, vault_paths
-            )
+            draw_studio_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, studio_sub, studio_brush, paint_x, paint_y, paint_c, vault_names, vault_paths)
         } else {
-            chat_content_h = measure_chat_height(win, main_w, msg_roles, msg_contents)
+            chat_content_h = measure_chat_height(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
             if scroll_to_bottom {
                 chat_scroll = max_f64(0.0, chat_content_h - chat_view_h)
                 scroll_to_bottom = false
@@ -497,20 +508,22 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             draw_chat_view(
                 win, main_x, main_w, chat_view_y, chat_view_h,
                 mx, my, chat_scroll, mode, harness, cur_bot_name, cur_bot_role, cur_bot_prompt,
-                active_model_disp, is_streaming, active_tool, msg_roles, msg_contents
+                active_model_disp, is_streaming, active_tool,
+                msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded
             )
-            draw_composer(
-                win, main_x, main_w, comp_y, mx, my,
-                mode, harness, cur_bot_name, input_text, perm_mode,
-                active_model_disp, effort_idx, is_streaming
-            )
+            draw_composer(win, main_x, main_w, comp_y, mx, my, mode, harness, cur_bot_name, input_text, perm_mode, active_model_disp, effort_idx, is_streaming)
         }
 
         draw_status_bar(win, ww, wh, git_branch, harness, status_msg, last_tps, is_streaming)
 
-        // Floating overlays drawn LAST in painter's order
+        // Floating Overlays (Painter's Order Top Layer!)
         let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
         let col_x = center_x(main_x, main_w, col_w)
+        if history_flyout {
+            draw_history_flyout(win, wh, mx, my, history_scroll, history_search, hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, active_sess_path)
+        } else if proj_flyout_idx >= 0 && proj_flyout_idx < proj_names.len() {
+            draw_project_flyout(win, wh, proj_flyout_y, mx, my, proj_flyout_scroll, proj_names.get(proj_flyout_idx), pfly_paths, pfly_titles, pfly_metas, pfly_kinds, active_sess_path)
+        }
         if popover_open == 1 {
             draw_model_popover(win, ww, wh, col_x + col_w - 280.0, comp_y + 70.0, mx, my, popover_scroll, harness, active_prov, active_agy, effort_idx, prov_names, prov_models)
         } else if popover_open == 2 {
@@ -518,23 +531,18 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         } else if popover_open == 3 {
             draw_workspace_popover(win, ww, mx, my, workspaces, workspace_dir)
         }
-        if quota_open {
-            draw_quota_popover(win, wh, mx, my, ag_emails, ag_tiers, ag_actives)
-        }
-        if settings_open {
-            draw_settings_modal(win, ww, wh, mx, my, settings_tab, prov_names, prov_urls, prov_keys, prov_models, active_prov, ag_emails, ag_tiers, ag_actives)
-        }
+        if quota_open { draw_quota_popover(win, wh, mx, my, ag_emails, ag_tiers, ag_actives) }
+        if settings_open { draw_settings_modal(win, ww, wh, mx, my, settings_tab, prov_names, prov_urls, prov_keys, prov_models, active_prov, ag_emails, ag_tiers, ag_actives) }
 
         end_frame(win)
 
-        // 3. Block for next OS / HTTP / ACP Event (0.0% idle CPU!)
+        // 3. Block for Next Event (0.0% idle CPU)
         let ev = poll_event(win)
         if ev == 1 { running = false; break }
 
         if ev == 4 {
             mx = ev_x(win); my = ev_y(win)
         } else if ev == 8 {
-            // Left Mouse Dragged (Studio Canvas / Paint live strokes!)
             mx = ev_x(win); my = ev_y(win)
             if mode == 4 && studio_sub != 2 {
                 let art_x = main_x + 270.0
@@ -542,63 +550,81 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 let art_w = max_f64(240.0, main_w - 290.0)
                 let art_h = max_f64(200.0, wh - top_h - st_h - 84.0)
                 if hit_rect(mx, my, art_x, art_y, art_w, art_h) && paint_x.len() < 4000 {
-                    let rx_i = parse_i64(`${mx - art_x}`)
-                    let ry_i = parse_i64(`${my - art_y}`)
-                    paint_x.push(rx_i)
-                    paint_y.push(ry_i)
+                    paint_x.push(parse_i64(`${mx - art_x}`))
+                    paint_y.push(parse_i64(`${my - art_y}`))
                     paint_c.push(studio_brush)
                 }
             }
         } else if ev == 5 {
             mx = ev_x(win); my = ev_y(win)
             let dy = ev_dy(win)
-            if popover_open == 1 && harness == 0 {
+            if history_flyout && hit_rect(mx, my, 64.0, 44.0, 282.0, wh - 80.0) {
+                let mut th_h: f64 = 60.0
+                let mut hi: i64 = 0
+                while hi < hist_titles.len() { th_h = th_h + 50.0; hi = hi + 1 }
+                history_scroll = scroll_apply(history_scroll, dy, 16.0, th_h, wh - 140.0)
+            } else if proj_flyout_idx >= 0 && hit_rect(mx, my, 64.0, 48.0, 278.0, wh - 80.0) {
+                let mut pf_h: f64 = 16.0
+                let mut pi: i64 = 0
+                while pi < pfly_titles.len() { pf_h = pf_h + 48.0; pi = pi + 1 }
+                proj_flyout_scroll = scroll_apply(proj_flyout_scroll, dy, 16.0, pf_h, 300.0)
+            } else if popover_open == 1 && harness == 0 {
                 let mut total_ph: f64 = 0.0
                 let mut pi: i64 = 0
                 while pi < prov_models.len() { total_ph = total_ph + 38.0; pi = pi + 1 }
                 popover_scroll = scroll_apply(popover_scroll, dy, 12.0, total_ph, 250.0)
             } else if show_drawer && mx >= rw && mx < main_x {
-                let item_cnt = if mode == 0 { sess_titles.len() } else if mode == 1 { bot_sess_titles.len() } else { ws_files.len() }
-                let row_h = if mode == 0 { 52.0 } else if mode == 1 { 48.0 } else { 32.0 }
-                let mut sh_total: f64 = 16.0
-                let mut si: i64 = 0
-                while si < item_cnt { sh_total = sh_total + row_h; si = si + 1 }
-                sidebar_scroll = scroll_apply(sidebar_scroll, dy, 14.0, sh_total, wh - top_h - st_h - 60.0)
+                let mut sh_total: f64 = 24.0
+                if mode == 0 {
+                    let mut pi: i64 = 0
+                    while pi < proj_names.len() { sh_total = sh_total + 38.0; pi = pi + 1 }
+                    if expanded_proj >= 0 {
+                        let mut si: i64 = 0
+                        while si < exp_titles.len() { sh_total = sh_total + 42.0; si = si + 1 }
+                    }
+                } else if mode == 1 {
+                    let mut bi: i64 = 0
+                    while bi < bot_sess_titles.len() { sh_total = sh_total + 48.0; bi = bi + 1 }
+                } else {
+                    let mut fi: i64 = 0
+                    while fi < ws_files.len() { sh_total = sh_total + 32.0; fi = fi + 1 }
+                }
+                sidebar_scroll = scroll_apply(sidebar_scroll, dy, 16.0, sh_total, wh - top_h - st_h - 60.0)
             } else if mode == 2 {
                 ed_scroll = scroll_apply(ed_scroll, dy, 16.0, ed_content_h, wh - top_h - st_h - 40.0)
             } else if mode == 0 || mode == 1 {
                 chat_scroll = scroll_apply(chat_scroll, dy, 18.0, chat_content_h, chat_view_h)
             }
         } else if ev == 6 {
-            let key = ev_key(win)
-            let mods = ev_mods(win)
-            let txt = ev_text(win)
+            let key = ev_key(win); let mods = ev_mods(win); let txt = ev_text(win)
             let is_cmd = has_mod(mods, 1)
 
             if key == 53 {
                 settings_open = false; quota_open = false; popover_open = 0
+                history_flyout = false; proj_flyout_idx = -1
+            } else if history_flyout {
+                // Live search inside Floating History Flyout!
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                history_search = text_apply_key(history_search, key, mods, txt, clip)
+                history_scroll = 0.0
             } else if is_cmd && key == 45 {
                 if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
                 if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
-                msg_roles.clear(); msg_contents.clear()
-                active_sess = -1; active_bot_sess = -1; agy_conv_id = ""
+                clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                active_sess_path = ""; active_bot_sess = -1; agy_conv_id = ""
                 session_id = i64_to_str(unix_ms()); session_title = "New Session"
                 chat_scroll = 0.0; status_msg = "Started new session"
             } else if mode == 3 && !settings_open {
-                // Kanban Mode: quick add new task
                 if text_is_submit(key, mods) {
                     let t = str_trim(kb_new_task)
                     if str_len(t) > 0 {
                         let next_num = kb_ids.len() + 1
-                        kb_ids.push(`task-${unix_ms()}`)
-                        kb_keys.push(`ADE-${next_num}`)
-                        kb_titles.push(t)
-                        kb_statuses.push("todo")
-                        kb_priorities.push("medium")
-                        kb_assignees.push("Arca")
+                        kb_ids.push(`task-${unix_ms()}`); kb_keys.push(`ADE-${next_num}`)
+                        kb_titles.push(t); kb_statuses.push("todo")
+                        kb_priorities.push("medium"); kb_assignees.push("Arca")
                         kb_new_task = ""
                         let _ok = save_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
-                        status_msg = `Added ADE-${next_num} to .forge/board_tasks.json`
+                        status_msg = `Added ADE-${next_num}`
                     }
                 } else {
                     let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
@@ -606,9 +632,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 }
             } else if mode == 2 && !settings_open {
                 if is_cmd && key == 1 && str_len(ed_file_path) > 0 && !ed_show_diff {
-                    if fs_write(ed_file_path, ed_content) >= 0 {
-                        ed_dirty = false; status_msg = `Saved ${ed_file_name}`
-                    } else { status_msg = `Failed to save ${ed_file_name}` }
+                    if fs_write(ed_file_path, ed_content) >= 0 { ed_dirty = false; status_msg = `Saved ${ed_file_name}` }
                 } else if !ed_show_diff {
                     let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
                     let next_ed = editor_apply_key(ed_content, key, mods, txt, clip)
@@ -620,31 +644,26 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     if str_len(prompt) > 0 && !is_streaming {
                         input_text = ""; popover_open = 0
                         if msg_roles.len() == 0 { session_title = text_truncate(prompt, 36) }
-                        msg_roles.push("user"); msg_contents.push(prompt)
+                        push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", prompt, "", "")
                         let tool_out = run_slash_tool(prompt, workspace_dir)
                         if str_len(tool_out) > 0 {
-                            msg_roles.push("tool"); msg_contents.push(tool_out)
+                            push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "tool", tool_out, "", "")
                             status_msg = `Executed ${text_truncate(prompt, 28)}`
                             scroll_to_bottom = true
                         } else if harness == 1 && mode == 0 {
-                            // Real Google Antigravity (AGY) ACP Stream!
                             let cmd = build_agy_command(agy_model_id(active_agy), effort_idx, perm_mode, agy_conv_id, prompt)
-                            msg_roles.push("assistant"); msg_contents.push("")
-                            agy_streamed_any = false; active_tool = ""
+                            push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "Working...", "")
+                            agy_streamed_any = false; active_tool = ""; live_tool_count = 0
                             proc_handle = proc_stream_open(workspace_dir, cmd)
                             stream_start_ms = now_ms(); stream_tokens = 0
                             status_msg = `Running AGY ACP (${agy_model_label(active_agy)})...`
                             scroll_to_bottom = true
                         } else {
-                            let sys_p = if mode == 1 {
-                                bot_prompts.get(active_bot)
-                            } else {
-                                `You are ForgeADE / RakitKode working in ${workspace_dir}. Be concise and accurate.`
-                            }
+                            let sys_p = if mode == 1 { bot_prompts.get(active_bot) } else { `You are ForgeADE / RakitKode working in ${workspace_dir}. Be concise and accurate.` }
                             let endpoint = build_chat_endpoint(prov_urls.get(active_prov))
                             let auth = build_auth_header(prov_keys.get(active_prov))
                             let body = build_chat_payload(prov_models.get(active_prov), sys_p, msg_roles, msg_contents)
-                            msg_roles.push("assistant"); msg_contents.push("")
+                            push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "", "")
                             http_handle = http_stream_open(endpoint, auth, body)
                             stream_start_ms = now_ms(); stream_tokens = 0
                             status_msg = `Connecting to ${prov_names.get(active_prov)}...`
@@ -669,108 +688,168 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 let my0 = center_y(0.0, wh, mh)
                 if !hit_rect(mx, my, mx0, my0, mw, mh) || hit_rect(mx, my, mx0 + mw - 84.0, my0 + 14.0, 68.0, 28.0) {
                     settings_open = false
-                } else if hit_rect(mx, my, mx0 + 10.0, my0 + 54.0, 166.0, 32.0) {
-                    settings_tab = 0
-                } else if hit_rect(mx, my, mx0 + 10.0, my0 + 92.0, 166.0, 32.0) {
-                    settings_tab = 1
-                } else if settings_tab == 0 {
-                    let rx = mx0 + 206.0
-                    let rrw = mw - 224.0
+                } else if hit_rect(mx, my, mx0 + 10.0, my0 + 54.0, 166.0, 32.0) { settings_tab = 0 }
+                else if hit_rect(mx, my, mx0 + 10.0, my0 + 92.0, 166.0, 32.0) { settings_tab = 1 }
+                else if settings_tab == 0 {
+                    let rx = mx0 + 206.0; let rrw = mw - 224.0
                     let max_show = if prov_models.len() > 7 { 7 } else { prov_models.len() }
-                    let mut i: i64 = 0
-                    let mut ry = my0 + 74.0
+                    let mut i: i64 = 0; let mut ry = my0 + 74.0
                     while i < max_show {
                         if hit_rect(mx, my, rx, ry, rrw, 48.0) {
-                            harness = 0; active_prov = i
-                            status_msg = `Model: ${prov_names.get(i)} · ${prov_models.get(i)}`
-                            settings_open = false; break
+                            harness = 0; active_prov = i; settings_open = false
+                            status_msg = `Model: ${prov_names.get(i)} · ${prov_models.get(i)}`; break
                         }
                         ry = ry + 56.0; i = i + 1
                     }
                 }
             }
 
-            // 2. Quota Popover
-            if !handled && quota_open {
-                handled = true
-                let px: f64 = 66.0
-                let pop_w: f64 = 300.0
-                let pop_h: f64 = 290.0
-                let py = max_f64(48.0, wh - pop_h - 38.0)
-                if hit_rect(mx, my, px + 14.0, py + pop_h - 42.0, pop_w - 28.0, 30.0) {
-                    quota_open = false; settings_tab = 1; settings_open = true
-                } else if !hit_rect(mx, my, px, py, pop_w, pop_h) {
-                    quota_open = false
+            // 2. Floating History Flyout Clicks (Screenshot 7)
+            if !handled && history_flyout {
+                let px: f64 = 64.0; let py: f64 = 44.0; let pw: f64 = 282.0; let ph = max_f64(260.0, wh - 80.0)
+                if hit_rect(mx, my, px, py, pw, ph) {
+                    handled = true
+                    let list_y = py + 54.0
+                    if my >= list_y {
+                        let qlow = str_lower(history_search)
+                        let has_q = str_len(qlow) > 0
+                        let n = hist_titles.len()
+                        let mut y = list_y + 4.0 - history_scroll
+                        let mut pass: i64 = 0
+                        let mut picked: bool = false
+                        while pass < 2 && !picked {
+                            let target_td = if pass == 0 { 1 } else { 0 }
+                            let mut hdr_shown: bool = false
+                            let mut i: i64 = 0
+                            while i < n && !picked {
+                                if hist_today.get(i) == target_td {
+                                    let t = hist_titles.get(i); let pr = hist_projs.get(i)
+                                    if !has_q || str_contains(str_lower(t), qlow) || str_contains(str_lower(pr), qlow) {
+                                        if !hdr_shown {
+                                            if pass == 1 && y > list_y + 4.0 - history_scroll { y = y + 6.0 }
+                                            y = y + 22.0; hdr_shown = true
+                                        }
+                                        if hit_rect(mx, my, px + 8.0, y, pw - 16.0, 46.0) {
+                                            if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
+                                            if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
+                                            mode = 0; active_sess_path = hist_paths.get(i); session_title = t; agy_conv_id = ""
+                                            let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                            sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                            chat_scroll = 0.0; history_flyout = false
+                                            status_msg = `Loaded "${text_truncate(t, 28)}" (${ld} msgs)`
+                                            picked = true
+                                        }
+                                        y = y + 50.0
+                                    }
+                                }
+                                i = i + 1
+                            }
+                            pass = pass + 1
+                        }
+                    }
+                } else if mx >= rw {
+                    history_flyout = false
                 }
             }
 
-            // 3. Popovers (Model/Harness 2-pane, Perm, Workspace)
+            // 3. Floating Project Shortcut Flyout Clicks (Screenshot 6)
+            if !handled && proj_flyout_idx >= 0 {
+                let px: f64 = 64.0; let pw: f64 = 278.0; let ph = min_f64(370.0, wh - 100.0)
+                let py = max_f64(48.0, min_f64(proj_flyout_y - 24.0, wh - ph - 36.0))
+                if hit_rect(mx, my, px, py, pw, ph) {
+                    handled = true
+                    if hit_rect(mx, my, px + pw - 34.0, py + 9.0, 24.0, 24.0) {
+                        // + New session in this project
+                        let wsp = proj_ws.get(proj_flyout_idx)
+                        if str_len(wsp) > 0 && fs_exists(wsp) {
+                            workspace_dir = wsp; git_branch = detect_git_branch(wsp); refresh_workspace_files(wsp, ws_files)
+                        }
+                        mode = 0; clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                        active_sess_path = ""; agy_conv_id = ""; session_id = i64_to_str(unix_ms())
+                        session_title = `New · ${proj_names.get(proj_flyout_idx)}`
+                        proj_flyout_idx = -1; chat_scroll = 0.0
+                    } else if my >= py + 44.0 {
+                        let mut i: i64 = 0; let mut y = py + 48.0 - proj_flyout_scroll
+                        while i < pfly_titles.len() {
+                            if hit_rect(mx, my, px + 8.0, y, pw - 16.0, 44.0) {
+                                if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
+                                if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
+                                let wsp = proj_ws.get(proj_flyout_idx)
+                                if str_len(wsp) > 0 && fs_exists(wsp) {
+                                    workspace_dir = wsp; git_branch = detect_git_branch(wsp); refresh_workspace_files(wsp, ws_files)
+                                }
+                                mode = 0; active_sess_path = pfly_paths.get(i); session_title = pfly_titles.get(i); agy_conv_id = ""
+                                let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                chat_scroll = 0.0; proj_flyout_idx = -1
+                                status_msg = `Loaded "${text_truncate(session_title, 28)}" (${ld} msgs)`
+                                break
+                            }
+                            y = y + 48.0; i = i + 1
+                        }
+                    }
+                } else if mx >= rw {
+                    proj_flyout_idx = -1
+                }
+            }
+
+            // 4. Quota Popover
+            if !handled && quota_open {
+                handled = true
+                let px: f64 = 66.0; let pop_w: f64 = 300.0; let pop_h: f64 = 290.0
+                let py = max_f64(48.0, wh - pop_h - 38.0)
+                if hit_rect(mx, my, px + 14.0, py + pop_h - 42.0, pop_w - 28.0, 30.0) {
+                    quota_open = false; settings_tab = 1; settings_open = true
+                } else if !hit_rect(mx, my, px, py, pop_w, pop_h) { quota_open = false }
+            }
+
+            // 5. Popovers (Model/Harness 2-pane, Perm, Workspace)
             if !handled && popover_open == 1 {
                 handled = true
-                let pop_w: f64 = 520.0
-                let pop_h: f64 = 360.0
+                let pop_w: f64 = 520.0; let pop_h: f64 = 360.0
                 let px = popover_clamp_x(col_x + col_w - 440.0, pop_w, ww, 12.0)
                 let py = popover_above_y(comp_y + 70.0, pop_h, wh, 46.0)
                 if hit_rect(mx, my, px, py, pop_w, pop_h) {
-                    // Left Harness Switcher
-                    if hit_rect(mx, my, px + 8.0, py + 68.0, 170.0, 34.0) {
-                        harness = 0; popover_scroll = 0.0
-                    } else if hit_rect(mx, my, px + 8.0, py + 108.0, 170.0, 34.0) {
-                        harness = 1
-                    } else if my >= py + pop_h - 40.0 {
-                        // Reasoning Effort Buttons
-                        let mut ei: i64 = 0
-                        let mut ex = px + pop_w - 180.0
+                    if hit_rect(mx, my, px + 8.0, py + 68.0, 170.0, 34.0) { harness = 0; popover_scroll = 0.0 }
+                    else if hit_rect(mx, my, px + 8.0, py + 108.0, 170.0, 34.0) { harness = 1 }
+                    else if my >= py + pop_h - 40.0 {
+                        let mut ei: i64 = 0; let mut ex = px + pop_w - 180.0
                         while ei < 4 {
-                            if hit_rect(mx, my, ex, py + pop_h - 32.0, 40.0, 24.0) {
-                                effort_idx = ei; break
-                            }
+                            if hit_rect(mx, my, ex, py + pop_h - 32.0, 40.0, 24.0) { effort_idx = ei; break }
                             ex = ex + 43.0; ei = ei + 1
                         }
                     } else {
-                        // Right Model List
-                        let rx = px + 196.0
-                        let rrw = pop_w - 206.0
+                        let rx = px + 196.0; let rrw = pop_w - 206.0
                         if harness == 1 {
-                            let mut i: i64 = 0
-                            let mut y = py + 68.0
+                            let mut i: i64 = 0; let mut y = py + 68.0
                             while i < agy_model_count() {
                                 if hit_rect(mx, my, rx, y, rrw, 36.0) {
                                     active_agy = i; popover_open = 0
-                                    status_msg = `Harness: AGY ACP · ${agy_model_label(i)}`
-                                    break
+                                    status_msg = `Harness: AGY ACP · ${agy_model_label(i)}`; break
                                 }
                                 y = y + 40.0; i = i + 1
                             }
                         } else {
-                            let mut i: i64 = 0
-                            let mut y = py + 68.0 - popover_scroll
+                            let mut i: i64 = 0; let mut y = py + 68.0 - popover_scroll
                             while i < prov_models.len() {
                                 if hit_rect(mx, my, rx, y, rrw, 34.0) && my >= py + 66.0 {
                                     active_prov = i; popover_open = 0
-                                    status_msg = `Harness: Internal · ${prov_names.get(i)} · ${prov_models.get(i)}`
-                                    break
+                                    status_msg = `Harness: Internal · ${prov_names.get(i)} · ${prov_models.get(i)}`; break
                                 }
                                 y = y + 38.0; i = i + 1
                             }
                         }
                     }
-                } else {
-                    popover_open = 0
-                }
+                } else { popover_open = 0 }
             } else if !handled && popover_open == 2 {
                 handled = true
-                let pop_w: f64 = 230.0
-                let pop_h: f64 = 186.0
+                let pop_w: f64 = 230.0; let pop_h: f64 = 186.0
                 let px = popover_clamp_x(col_x + 12.0, pop_w, ww, 12.0)
                 let py = popover_above_y(comp_y + 70.0, pop_h, wh, 46.0)
                 if hit_rect(mx, my, px, py, pop_w, pop_h) {
-                    let mut i: i64 = 0
-                    let mut ry = py + 36.0
+                    let mut i: i64 = 0; let mut ry = py + 36.0
                     while i < 4 {
-                        if hit_rect(mx, my, px + 8.0, ry, pop_w - 16.0, 32.0) {
-                            perm_mode = i; popover_open = 0; break
-                        }
+                        if hit_rect(mx, my, px + 8.0, ry, pop_w - 16.0, 32.0) { perm_mode = i; popover_open = 0; break }
                         ry = ry + 35.0; i = i + 1
                     }
                 } else { popover_open = 0 }
@@ -778,106 +857,113 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 handled = true
                 let n = workspaces.len()
                 let rows = if n > 8 { 8 } else if n < 1 { 1 } else { n }
-                let mut rows_h: f64 = 0.0
-                let mut rc: i64 = 0
+                let mut rows_h: f64 = 0.0; let mut rc: i64 = 0
                 while rc < rows { rows_h = rows_h + 34.0; rc = rc + 1 }
-                let pop_w: f64 = 340.0
-                let pop_h = 48.0 + rows_h
-                let px = ww - pop_w - 14.0
-                let py = top_h + 6.0
+                let pop_w: f64 = 340.0; let pop_h = 48.0 + rows_h
+                let px = ww - pop_w - 14.0; let py = top_h + 6.0
                 if hit_rect(mx, my, px, py, pop_w, pop_h) {
-                    let mut i: i64 = 0
-                    let mut ry = py + 36.0
+                    let mut i: i64 = 0; let mut ry = py + 36.0
                     while i < rows && i < n {
                         if hit_rect(mx, my, px + 8.0, ry, pop_w - 16.0, 30.0) {
-                            workspace_dir = workspaces.get(i)
-                            git_branch = detect_git_branch(workspace_dir)
+                            workspace_dir = workspaces.get(i); git_branch = detect_git_branch(workspace_dir)
                             refresh_workspace_files(workspace_dir, ws_files)
                             let _kb = load_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
                             let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
-                            status_msg = `Workspace: ${path_basename(workspace_dir)}`
-                            popover_open = 0; break
+                            status_msg = `Workspace: ${path_basename(workspace_dir)}`; popover_open = 0; break
                         }
                         ry = ry + 34.0; i = i + 1
                     }
                 } else { popover_open = 0 }
             }
 
-            // 4. Left Rail Clicks
+            // 6. Left Rail Clicks
             if !handled && mx < rw {
                 handled = true
                 if hit_rect(mx, my, 10.0, 48.0, 36.0, 34.0) {
-                    mode = 0; sidebar_scroll = 0.0; status_msg = "Agent Mode"
+                    mode = 0; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1; status_msg = "Agent Mode"
                 } else if hit_rect(mx, my, 10.0, 88.0, 36.0, 34.0) {
-                    mode = 1; sidebar_scroll = 0.0
-                    let _rb = load_bot_sessions(bot_ids.get(active_bot), bot_home_sess.get(active_bot), bot_sess_paths, bot_sess_titles, bot_sess_metas)
-                    status_msg = `Bot Mode · ${bot_names.get(active_bot)} (${bot_sess_titles.len()} saved chats)`
+                    mode = 1; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1
+                    let bcnt = load_bot_sessions(bot_ids.get(active_bot), bot_home_sess.get(active_bot), bot_sess_paths, bot_sess_titles, bot_sess_metas)
+                    if bcnt > 0 {
+                        active_bot_sess = 0; session_title = bot_sess_titles.get(0)
+                        let _ld = load_session_messages_rich(bot_sess_paths.get(0), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                        sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                    }
+                    status_msg = `Bot Mode · ${bot_names.get(active_bot)} (${bcnt} sessions)`
                 } else if hit_rect(mx, my, 10.0, 128.0, 36.0, 34.0) {
-                    mode = 3
+                    mode = 3; history_flyout = false; proj_flyout_idx = -1
                     let _kb = load_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
                     status_msg = `Kanban Board · ${kb_ids.len()} tasks`
                 } else if hit_rect(mx, my, 10.0, 168.0, 36.0, 34.0) {
-                    mode = 2; sidebar_scroll = 0.0; status_msg = "Editor Mode (Syntax Highlighting)"
+                    mode = 2; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1; status_msg = "Editor Mode"
                 } else if hit_rect(mx, my, 10.0, 208.0, 36.0, 34.0) {
-                    mode = 4
+                    mode = 4; history_flyout = false; proj_flyout_idx = -1
                     let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
                     status_msg = "Studio Mode v2"
                 } else if hit_rect(mx, my, 10.0, 260.0, 36.0, 34.0) {
-                    drawer_open = !drawer_open
+                    // Toggle Floating History Flyout (Screenshot 7)
+                    history_flyout = !history_flyout
+                    proj_flyout_idx = -1; quota_open = false; popover_open = 0
+                    if history_flyout {
+                        history_search = ""; history_scroll = 0.0
+                        let _hc = load_all_recent_sessions(hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, 45)
+                    }
                 } else if hit_rect(mx, my, 10.0, wh - 128.0, 36.0, 34.0) {
                     if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
                     if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
-                    msg_roles.clear(); msg_contents.clear()
-                    active_sess = -1; active_bot_sess = -1; agy_conv_id = ""
+                    clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                    active_sess_path = ""; active_bot_sess = -1; agy_conv_id = ""
                     session_id = i64_to_str(unix_ms()); session_title = "New Session"
                     chat_scroll = 0.0; status_msg = "Started new session"
                 } else if hit_rect(mx, my, 12.0, wh - 86.0, 32.0, 32.0) {
-                    quota_open = !quota_open; popover_open = 0
+                    quota_open = !quota_open; history_flyout = false; proj_flyout_idx = -1; popover_open = 0
                 } else if hit_rect(mx, my, 10.0, wh - 46.0, 36.0, 34.0) {
-                    settings_open = !settings_open; quota_open = false; popover_open = 0
+                    settings_open = !settings_open; quota_open = false; history_flyout = false; proj_flyout_idx = -1; popover_open = 0
                 } else {
-                    // Project Quick-Switch Avatars on rail
-                    let mut py: f64 = 306.0
-                    let mut wi: i64 = 0
-                    while wi < workspaces.len() && wi < 4 && py + 40.0 < wh - 140.0 {
+                    // Project Shortcut Avatars -> open Floating Project Sessions Flyout (Screenshot 6)
+                    let mut py: f64 = 306.0; let mut pi: i64 = 0
+                    while pi < proj_names.len() && pi < 6 && py + 38.0 < wh - 138.0 {
                         if hit_rect(mx, my, 12.0, py, 32.0, 32.0) {
-                            workspace_dir = workspaces.get(wi)
-                            git_branch = detect_git_branch(workspace_dir)
-                            refresh_workspace_files(workspace_dir, ws_files)
-                            let _kb = load_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
-                            let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
-                            status_msg = `Switched workspace: ${path_basename(workspace_dir)}`
+                            history_flyout = false; quota_open = false; popover_open = 0
+                            if proj_flyout_idx == pi {
+                                proj_flyout_idx = -1
+                            } else {
+                                proj_flyout_idx = pi; proj_flyout_y = py; proj_flyout_scroll = 0.0
+                                let _pc = load_project_sessions(proj_names.get(pi), pfly_paths, pfly_titles, pfly_metas, pfly_kinds, 25)
+                            }
                             break
                         }
-                        py = py + 40.0; wi = wi + 1
+                        py = py + 38.0; pi = pi + 1
                     }
                 }
             }
 
-            // 5. Top Bar Clicks
+            // 7. Top Bar Clicks (including `[◧]` Sidebar Toggle!)
             if !handled && my < top_h {
                 handled = true
                 let ws_lbl = text_truncate(path_basename(workspace_dir), 22)
                 let ws_w = min_f64(210.0, max_f64(110.0, measure_text_width(ws_lbl, 11.5) + 38.0))
                 let ws_x = ww - ws_w - 14.0
-                if hit_rect(mx, my, ws_x, 7.0, ws_w, 24.0) {
+                if hit_rect(mx, my, 152.0, 7.0, 26.0, 24.0) {
+                    drawer_open = !drawer_open
+                } else if hit_rect(mx, my, ws_x, 7.0, ws_w, 24.0) {
                     popover_open = if popover_open == 3 { 0 } else { 3 }
                 } else {
                     let lbl = text_truncate(header_title, 36)
                     let pill_w = min_f64(310.0, max_f64(140.0, measure_text_width(lbl, 12.0) + 46.0))
-                    let new_x = 160.0 + pill_w + 8.0
+                    let new_x = 186.0 + pill_w + 8.0
                     if hit_rect(mx, my, new_x, 7.0, 26.0, 24.0) {
                         if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
                         if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
-                        msg_roles.clear(); msg_contents.clear()
-                        active_sess = -1; active_bot_sess = -1; agy_conv_id = ""
+                        clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                        active_sess_path = ""; active_bot_sess = -1; agy_conv_id = ""
                         session_id = i64_to_str(unix_ms()); session_title = "New Session"
                         chat_scroll = 0.0; status_msg = "Started new session"
                     }
                 }
             }
 
-            // 6. Sidebar Drawer Clicks
+            // 8. Sidebar Drawer Clicks (Grouped Projects / Bots+History / Files)
             if !handled && show_drawer && mx >= rw && mx < main_x && my >= top_h + 44.0 && my < wh - st_h {
                 handled = true
                 let list_y = top_h + 44.0
@@ -885,88 +971,101 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 if mode == 0 {
                     let mut i: i64 = 0
                     let mut y = list_y + 4.0 - sidebar_scroll
-                    while i < sess_titles.len() {
-                        if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 48.0) {
-                            if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
-                            if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
-                            active_sess = i; agy_conv_id = ""
-                            session_title = sess_titles.get(i)
-                            let loaded = load_session_messages(sess_paths.get(i), msg_roles, msg_contents)
-                            chat_scroll = 0.0
-                            status_msg = `Loaded "${text_truncate(session_title, 28)}" (${loaded} msgs)`
-                            break
+                    let mut clicked: bool = false
+                    while i < proj_names.len() && !clicked {
+                        let is_exp = (i == expanded_proj)
+                        if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 34.0) {
+                            if is_exp {
+                                expanded_proj = -1
+                            } else {
+                                expanded_proj = i
+                                let _ec = load_project_sessions(proj_names.get(i), exp_paths, exp_titles, exp_metas, exp_kinds, 25)
+                                let wsp = proj_ws.get(i)
+                                if str_len(wsp) > 0 && fs_exists(wsp) {
+                                    workspace_dir = wsp; git_branch = detect_git_branch(wsp); refresh_workspace_files(wsp, ws_files)
+                                }
+                            }
+                            clicked = true
                         }
-                        y = y + 52.0; i = i + 1
+                        y = y + 38.0
+                        if is_exp && !clicked {
+                            let mut si: i64 = 0
+                            while si < exp_titles.len() && !clicked {
+                                if hit_rect(mx, my, rw + 16.0, y, drawer_width() - 24.0, 38.0) {
+                                    if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
+                                    if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
+                                    active_sess_path = exp_paths.get(si)
+                                    session_title = exp_titles.get(si); agy_conv_id = ""
+                                    let ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                    sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                    chat_scroll = 0.0
+                                    status_msg = `Loaded "${text_truncate(session_title, 28)}" (${ld} msgs)`
+                                    clicked = true
+                                }
+                                y = y + 42.0; si = si + 1
+                            }
+                            y = y + 4.0
+                        }
+                        i = i + 1
                     }
                 } else if mode == 1 {
                     let bots_h = min_f64(360.0, list_h * 0.56)
                     let hy = list_y + bots_h + 6.0
                     if my < list_y + bots_h {
-                        let mut i: i64 = 0
-                        let mut y = list_y + 4.0
+                        let mut i: i64 = 0; let mut y = list_y + 4.0
                         while i < bot_names.len() {
                             if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 48.0) {
                                 active_bot = i; sidebar_scroll = 0.0
                                 let bcnt = load_bot_sessions(bot_ids.get(i), bot_home_sess.get(i), bot_sess_paths, bot_sess_titles, bot_sess_metas)
                                 let bws = bot_ws.get(i)
                                 if str_len(bws) > 0 && fs_exists(bws) {
-                                    workspace_dir = bws
-                                    git_branch = detect_git_branch(workspace_dir)
-                                    refresh_workspace_files(workspace_dir, ws_files)
+                                    workspace_dir = bws; git_branch = detect_git_branch(bws); refresh_workspace_files(bws, ws_files)
                                 }
                                 if bcnt > 0 {
-                                    active_bot_sess = 0
-                                    session_title = bot_sess_titles.get(0)
-                                    let _lm = load_session_messages(bot_sess_paths.get(0), msg_roles, msg_contents)
+                                    active_bot_sess = 0; session_title = bot_sess_titles.get(0)
+                                    let lm = load_session_messages_rich(bot_sess_paths.get(0), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                    sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                    status_msg = `Bot: ${bot_names.get(i)} · loaded ${lm} msgs`
                                 } else {
-                                    active_bot_sess = -1; msg_roles.clear(); msg_contents.clear()
+                                    active_bot_sess = -1; clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
                                     session_id = i64_to_str(unix_ms()); session_title = bot_names.get(i)
+                                    status_msg = `Bot: ${bot_names.get(i)} (new chat)`
                                 }
-                                chat_scroll = 0.0
-                                status_msg = `Bot: ${bot_names.get(i)} (${bcnt} sessions)`
-                                break
+                                chat_scroll = 0.0; break
                             }
                             y = y + 50.0; i = i + 1
                         }
                     } else if hit_rect(mx, my, rw + drawer_width() - 62.0, hy + 6.0, 50.0, 20.0) {
-                        // + New Bot Chat
-                        active_bot_sess = -1; msg_roles.clear(); msg_contents.clear()
+                        active_bot_sess = -1; clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
                         session_id = i64_to_str(unix_ms()); session_title = `${bot_names.get(active_bot)} Chat`
                         chat_scroll = 0.0; status_msg = `New chat with ${bot_names.get(active_bot)}`
                     } else {
                         let bsy = hy + 32.0
-                        let mut bi: i64 = 0
-                        let mut by = bsy + 2.0 - sidebar_scroll
+                        let mut bi: i64 = 0; let mut by = bsy + 2.0 - sidebar_scroll
                         while bi < bot_sess_titles.len() {
                             if hit_rect(mx, my, rw + 8.0, by, drawer_width() - 16.0, 44.0) {
-                                active_bot_sess = bi
-                                session_title = bot_sess_titles.get(bi)
-                                let lm = load_session_messages(bot_sess_paths.get(bi), msg_roles, msg_contents)
-                                chat_scroll = 0.0
-                                status_msg = `Loaded bot chat (${lm} msgs)`
-                                break
+                                active_bot_sess = bi; session_title = bot_sess_titles.get(bi)
+                                let lm = load_session_messages_rich(bot_sess_paths.get(bi), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                sync_expanded_vec(msg_exp_tmp, msg_expanded)
+                                chat_scroll = 0.0; status_msg = `Loaded bot chat (${lm} msgs)`; break
                             }
                             by = by + 48.0; bi = bi + 1
                         }
                     }
                 } else if mode == 2 {
-                    let mut i: i64 = 0
-                    let mut y = list_y + 4.0 - sidebar_scroll
+                    let mut i: i64 = 0; let mut y = list_y + 4.0 - sidebar_scroll
                     while i < ws_files.len() {
                         if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 30.0) {
-                            ed_file_name = ws_files.get(i)
-                            ed_file_path = `${workspace_dir}/${ed_file_name}`
-                            ed_content = fs_read(ed_file_path)
-                            ed_dirty = false; ed_show_diff = false; ed_scroll = 0.0
-                            status_msg = `Opened ${ed_file_name}`
-                            break
+                            ed_file_name = ws_files.get(i); ed_file_path = `${workspace_dir}/${ed_file_name}`
+                            ed_content = fs_read(ed_file_path); ed_dirty = false; ed_show_diff = false; ed_scroll = 0.0
+                            status_msg = `Opened ${ed_file_name}`; break
                         }
                         y = y + 32.0; i = i + 1
                     }
                 }
             }
 
-            // 7. Kanban Board Clicks (Add Task + Click Card to Advance Status)
+            // 9. Kanban Clicks
             if !handled && mode == 3 {
                 handled = true
                 let btn_x = main_x + main_w - 88.0
@@ -982,24 +1081,19 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                         status_msg = `Added ADE-${next_num}`
                     }
                 } else {
-                    let pad: f64 = 16.0
-                    let gap: f64 = 12.0
+                    let pad: f64 = 16.0; let gap: f64 = 12.0
                     let col_w_kb = max_f64(180.0, (main_w - pad * 2.0 - gap * 3.0) * 0.25)
                     let col_y = top_h + 66.0
-                    let mut c: i64 = 0
-                    let mut cx = main_x + pad
-                    let mut moved: bool = false
+                    let mut c: i64 = 0; let mut cx = main_x + pad; let mut moved: bool = false
                     while c < 4 && !moved {
-                        let mut cy = col_y + 48.0
-                        let mut i: i64 = 0
+                        let mut cy = col_y + 48.0; let mut i: i64 = 0
                         while i < kb_titles.len() {
                             if status_col_idx(kb_statuses.get(i)) == c {
                                 if hit_rect(mx, my, cx + 10.0, cy, col_w_kb - 20.0, 84.0) {
                                     let ns = next_kanban_status(kb_statuses.get(i))
                                     kb_statuses.set(i, ns)
                                     let _ok = save_board_tasks(workspace_dir, kb_ids, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
-                                    status_msg = `Moved ${kb_keys.get(i)} -> ${ns}`
-                                    moved = true; break
+                                    status_msg = `Moved ${kb_keys.get(i)} -> ${ns}`; moved = true; break
                                 }
                                 cy = cy + 94.0
                             }
@@ -1010,15 +1104,13 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 }
             }
 
-            // 8. Studio v2 Clicks (Canvas | Paint | Vault + Brush Colors + Clear + Paint Tap)
+            // 10. Studio v2 Clicks
             if !handled && mode == 4 {
                 handled = true
                 let sx = main_x + 124.0
-                if hit_rect(mx, my, sx + 3.0, top_h + 11.0, 72.0, 22.0) {
-                    studio_sub = 0; status_msg = "Studio · Canvas"
-                } else if hit_rect(mx, my, sx + 76.0, top_h + 11.0, 72.0, 22.0) {
-                    studio_sub = 1; status_msg = "Studio · Paint (drag to sketch)"
-                } else if hit_rect(mx, my, sx + 149.0, top_h + 11.0, 72.0, 22.0) {
+                if hit_rect(mx, my, sx + 3.0, top_h + 11.0, 72.0, 22.0) { studio_sub = 0; status_msg = "Studio · Canvas" }
+                else if hit_rect(mx, my, sx + 76.0, top_h + 11.0, 72.0, 22.0) { studio_sub = 1; status_msg = "Studio · Paint" }
+                else if hit_rect(mx, my, sx + 149.0, top_h + 11.0, 72.0, 22.0) {
                     studio_sub = 2
                     let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
                     status_msg = `Studio · Vault (${vault_names.len()} assets)`
@@ -1026,33 +1118,24 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     while paint_x.len() > 0 { let _a = paint_x.pop(); let _b = paint_y.pop(); let _c = paint_c.pop() }
                     status_msg = "Cleared Studio canvas"
                 } else if studio_sub != 2 && my < top_h + 44.0 {
-                    let mut bi: i64 = 0
-                    let mut bx = main_x + main_w - 260.0
+                    let mut bi: i64 = 0; let mut bx = main_x + main_w - 260.0
                     while bi < 6 {
-                        if hit_rect(mx, my, bx, top_h + 10.0, 24.0, 24.0) {
-                            studio_brush = bi; break
-                        }
+                        if hit_rect(mx, my, bx, top_h + 10.0, 24.0, 24.0) { studio_brush = bi; break }
                         bx = bx + 28.0; bi = bi + 1
                     }
                 } else if studio_sub != 2 {
-                    let art_x = main_x + 270.0
-                    let art_y = top_h + 64.0
-                    let art_w = max_f64(240.0, main_w - 290.0)
-                    let art_h = max_f64(200.0, wh - top_h - st_h - 84.0)
+                    let art_x = main_x + 270.0; let art_y = top_h + 64.0
+                    let art_w = max_f64(240.0, main_w - 290.0); let art_h = max_f64(200.0, wh - top_h - st_h - 84.0)
                     if hit_rect(mx, my, art_x, art_y, art_w, art_h) && paint_x.len() < 4000 {
-                        paint_x.push(parse_i64(`${mx - art_x}`))
-                        paint_y.push(parse_i64(`${my - art_y}`))
-                        paint_c.push(studio_brush)
+                        paint_x.push(parse_i64(`${mx - art_x}`)); paint_y.push(parse_i64(`${my - art_y}`)); paint_c.push(studio_brush)
                     }
                 }
             }
 
-            // 9. Editor Toolbar Clicks
+            // 11. Editor Toolbar Clicks
             if !handled && mode == 2 && my >= top_h && my < top_h + 40.0 {
                 handled = true
-                let bx_diff = main_x + main_w - 94.0
-                let bx_save = bx_diff - 92.0
-                let bx_open = bx_save - 94.0
+                let bx_diff = main_x + main_w - 94.0; let bx_save = bx_diff - 92.0; let bx_open = bx_save - 94.0
                 if hit_rect(mx, my, bx_open, top_h + 7.0, 86.0, 26.0) {
                     let chosen = str_trim(open_file_dialog_path("Open File in ForgeADE"))
                     if str_len(chosen) > 0 && fs_exists(chosen) {
@@ -1074,15 +1157,24 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 }
             }
 
-            // 10. Composer & Welcome Quick-Action Clicks (Agent & Bot Modes)
+            // 12. Chat Collapsible `Worked for Xs` Toggle + Composer Clicks
+            if !handled && (mode == 0 || mode == 1) {
+                let worked_idx = hit_test_worked_bar(
+                    win, main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
+                    msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded
+                )
+                if worked_idx >= 0 {
+                    let cur = msg_expanded.get(worked_idx)
+                    msg_expanded.set(worked_idx, if str_eq(cur, "1") { "0" } else { "1" })
+                    handled = true
+                }
+            }
+
             if !handled && (mode == 0 || mode == 1) {
                 let bar_y = comp_y + 70.0
-                let px = col_x + 12.0
-                let pw: f64 = 114.0
-                let sx = col_x + col_w - 42.0
-                let sy = bar_y + 3.0
-                let ef_w: f64 = 66.0
-                let ef_x = sx - ef_w - 8.0
+                let px = col_x + 12.0; let pw: f64 = 114.0
+                let sx = col_x + col_w - 42.0; let sy = bar_y + 3.0
+                let ef_w: f64 = 66.0; let ef_x = sx - ef_w - 8.0
                 let mlbl = text_truncate(active_model_disp, 28)
                 let mpw = min_f64(260.0, max_f64(140.0, measure_text_width(mlbl, 11.5) + 42.0))
                 let mpx = ef_x - mpw - 8.0
@@ -1090,8 +1182,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 if hit_rect(mx, my, px, bar_y + 4.0, pw, 28.0) {
                     popover_open = if popover_open == 2 { 0 } else { 2 }
                 } else if hit_rect(mx, my, mpx, bar_y + 4.0, mpw, 28.0) {
-                    popover_scroll = 0.0
-                    popover_open = if popover_open == 1 { 0 } else { 1 }
+                    popover_scroll = 0.0; popover_open = if popover_open == 1 { 0 } else { 1 }
                 } else if hit_rect(mx, my, ef_x, bar_y + 4.0, ef_w, 28.0) {
                     effort_idx = (effort_idx + 1) % 4
                 } else if hit_rect(mx, my, sx, sy, 30.0, 30.0) {
@@ -1104,28 +1195,24 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                         if str_len(prompt) > 0 {
                             input_text = ""
                             if msg_roles.len() == 0 { session_title = text_truncate(prompt, 36) }
-                            msg_roles.push("user"); msg_contents.push(prompt)
+                            push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", prompt, "", "")
                             let tool_out = run_slash_tool(prompt, workspace_dir)
                             if str_len(tool_out) > 0 {
-                                msg_roles.push("tool"); msg_contents.push(tool_out)
+                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "tool", tool_out, "", "")
                                 status_msg = `Executed ${text_truncate(prompt, 28)}`
                             } else if harness == 1 && mode == 0 {
                                 let cmd = build_agy_command(agy_model_id(active_agy), effort_idx, perm_mode, agy_conv_id, prompt)
-                                msg_roles.push("assistant"); msg_contents.push("")
-                                agy_streamed_any = false; active_tool = ""
+                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "Working...", "")
+                                agy_streamed_any = false; active_tool = ""; live_tool_count = 0
                                 proc_handle = proc_stream_open(workspace_dir, cmd)
                                 stream_start_ms = now_ms(); stream_tokens = 0
                                 status_msg = `Running AGY ACP (${agy_model_label(active_agy)})...`
                             } else {
-                                let sys_p = if mode == 1 {
-                                    bot_prompts.get(active_bot)
-                                } else {
-                                    `You are ForgeADE / RakitKode working in ${workspace_dir}. Be concise and accurate.`
-                                }
+                                let sys_p = if mode == 1 { bot_prompts.get(active_bot) } else { `You are ForgeADE / RakitKode working in ${workspace_dir}. Be concise and accurate.` }
                                 let endpoint = build_chat_endpoint(prov_urls.get(active_prov))
                                 let auth = build_auth_header(prov_keys.get(active_prov))
                                 let body = build_chat_payload(prov_models.get(active_prov), sys_p, msg_roles, msg_contents)
-                                msg_roles.push("assistant"); msg_contents.push("")
+                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "", "")
                                 http_handle = http_stream_open(endpoint, auth, body)
                                 stream_start_ms = now_ms(); stream_tokens = 0
                                 status_msg = `Connecting to ${prov_names.get(active_prov)}...`
@@ -1140,16 +1227,15 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     let cx0 = center_x(col_x, col_w, total_w)
                     let cy = hy + 128.0
                     if hit_rect(mx, my, cx0, cy, chip_w, 56.0) {
-                        msg_roles.push("user"); msg_contents.push("/git")
-                        msg_roles.push("tool"); msg_contents.push(run_slash_tool("/git", workspace_dir))
+                        push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", "/git", "", "")
+                        push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "tool", run_slash_tool("/git", workspace_dir), "", "")
                         session_title = "Git Status"; scroll_to_bottom = true
                     } else if hit_rect(mx, my, cx0 + chip_w + 10.0, cy, chip_w, 56.0) {
-                        msg_roles.push("user"); msg_contents.push("/ls")
-                        msg_roles.push("tool"); msg_contents.push(run_slash_tool("/ls", workspace_dir))
+                        push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", "/ls", "", "")
+                        push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "tool", run_slash_tool("/ls", workspace_dir), "", "")
                         session_title = "Workspace Files"; scroll_to_bottom = true
                     } else if hit_rect(mx, my, cx0 + (chip_w + 10.0) * 2.0, cy, chip_w, 56.0) {
-                        harness = 1
-                        input_text = "Check the status of this repository and summarize key files."
+                        harness = 1; input_text = "Check the status of this repository and summarize key files."
                     }
                 }
             }

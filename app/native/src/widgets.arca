@@ -1,8 +1,7 @@
 /// ForgeADE v2 Pure-Arca GPU Widget Library (Matches Real ForgeADE Screenshots).
-/// Includes:
-/// - Left Adaptive Rail (Agent, Bot, Kanban, Editor, Studio, History, Project Avatars, +, Quota Ring, Settings)
-/// - Sidebar Drawer (Agent ACP+Internal History, Bot List + Bot Session History, Workspace Files)
-/// - Real ForgeADE Chat View (right-aligned purple user bubbles, Assistant cards, tool step badge)
+/// - Left Adaptive Rail (Agent, Bot, Kanban, Editor, Studio, Floating History, Project Shortcut Avatars, +, Quota Ring, Settings)
+/// - Grouped Projects Sidebar (`PROJECTS` -> expandable project groups + nested sessions; Bot list + Bot History; Files)
+/// - Real ForgeADE Chat View with Collapsible `Worked for Xs · N tool calls` Thinking/Tools Group!
 /// - 2-Pane Harness & Model Popover (ForgeADE Internal + Google Antigravity AGY + Reasoning Effort)
 /// - Syntax-Highlighted Editor View (`syntax.arca`)
 
@@ -27,13 +26,12 @@ import {
 } from "icons"
 import { permission_label, agy_model_count, agy_model_label, effort_label } from "rakitkode"
 import { draw_highlighted_line } from "./syntax.arca"
-import { StringVec } from "std/collections"
-import { len as str_len, eq as str_eq, left as str_left, upper as str_upper, rfind as str_rfind, slice as str_slice, split as str_split, split_count as str_split_count, starts_with as str_starts_with, trim as str_trim } from "std/string"
+import { StringVec, Vec } from "std/collections"
+import { len as str_len, eq as str_eq, left as str_left, upper as str_upper, slice as str_slice, split as str_split, split_count as str_split_count, starts_with as str_starts_with, trim as str_trim } from "std/string"
 
-fn ws_initials(ws_path: string) -> string {
-    let idx = str_rfind(ws_path, "/")
-    let base = if idx >= 0 && idx + 1 < str_len(ws_path) { str_slice(ws_path, idx + 1) } else { ws_path }
-    return str_upper(str_left(base, 2))
+export fn proj_initials(name: string) -> string {
+    let clean = if str_starts_with(name, ".") && str_len(name) > 1 { str_slice(name, 1) } else { name }
+    return str_upper(str_left(clean, 2))
 }
 
 export fn draw_rail_btn(
@@ -70,19 +68,18 @@ export fn bot_avatar_color(idx: i64) -> i64 {
     return accent_purple()
 }
 
-// ─── 1. Left Adaptive Rail (Exact ForgeADE v2 Layout) ────────────────────────
+// ─── 1. Left Adaptive Rail (Exact ForgeADE v2 Layout + Project Shortcuts) ─────
 
 export fn draw_left_rail(
     win: i64, win_h: f64, mx: f64, my: f64,
-    mode: i64, drawer_open: bool, quota_open: bool, settings_open: bool,
-    workspaces: StringVec, active_ws: string
+    mode: i64, history_flyout: bool, proj_flyout_idx: i64, quota_open: bool, settings_open: bool,
+    proj_names: StringVec
 ) needs { Ffi } {
     let rw = rail_width()
     let th = topbar_height()
     push_quad(win, 0.0, th, rw, win_h - th, 0.0, bg_rail())
     push_quad(win, rw - 1.0, th, 1.0, win_h - th, 0.0, border_subtle())
 
-    // 5 Core Modes: Agent, Bot, Kanban, Editor, Studio
     draw_rail_btn(win, 48.0,  icon_bolt(),    mode == 0, hit_rect(mx, my, 10.0, 48.0,  36.0, 34.0))
     draw_rail_btn(win, 88.0,  icon_users(),   mode == 1, hit_rect(mx, my, 10.0, 88.0,  36.0, 34.0))
     draw_rail_btn(win, 128.0, icon_kanban(),  mode == 3, hit_rect(mx, my, 10.0, 128.0, 36.0, 34.0))
@@ -91,47 +88,44 @@ export fn draw_left_rail(
 
     push_quad(win, 14.0, 250.0, 28.0, 1.0, 0.0, border_subtle())
 
-    // History Drawer Toggle
-    draw_rail_btn(win, 260.0, icon_history(), drawer_open, hit_rect(mx, my, 10.0, 260.0, 36.0, 34.0))
+    // Floating History Flyout Trigger (Screenshot 7)
+    draw_rail_btn(win, 260.0, icon_history(), history_flyout, hit_rect(mx, my, 10.0, 260.0, 36.0, 34.0))
 
-    // Project Quick-Switch Avatars (up to 4 workspaces, only when window has vertical room)
+    // Project Shortcut Avatars -> click opens Floating Project Flyout (Screenshot 6)
     let mut py: f64 = 306.0
-    let mut wi: i64 = 0
-    while wi < workspaces.len() && wi < 4 && py + 40.0 < win_h - 140.0 {
-        let wsp = workspaces.get(wi)
-        let active = str_eq(wsp, active_ws)
+    let mut pi: i64 = 0
+    while pi < proj_names.len() && pi < 6 && py + 38.0 < win_h - 138.0 {
+        let active = (pi == proj_flyout_idx)
         let hov = hit_rect(mx, my, 12.0, py, 32.0, 32.0)
-        if active {
-            push_quad(win, 0.0, py + 6.0, 3.0, 20.0, 1.5, accent_cyan())
-        }
+        if active { push_quad(win, 0.0, py + 6.0, 3.0, 20.0, 1.5, accent_cyan()) }
         let bg = if active { bg_active() } else if hov { bg_hover() } else { bg_card() }
         let brd = if active { border_focus() } else { border_card() }
         push_quad_ex(win, 12.0, py, 32.0, 32.0, 8.0, 1.0, bg, brd)
-        let ini = ws_initials(wsp)
+        let ini = proj_initials(proj_names.get(pi))
         draw_text(win, ini, 19.0, py + 9.0, 11.0, face_semibold(), if active { text_white() } else { text_secondary() })
-        py = py + 40.0
-        wi = wi + 1
+        py = py + 38.0
+        pi = pi + 1
     }
 
-    // Bottom Pinned Controls: + New Session, Quota Ring (84), Settings Gear
+    // Bottom Pinned Controls: +, Quota Ring (84), Settings Gear
     let new_y = win_h - 128.0
     draw_rail_btn(win, new_y, icon_plus(), false, hit_rect(mx, my, 10.0, new_y, 36.0, 34.0))
 
     let qy = win_h - 86.0
     let qhov = hit_rect(mx, my, 12.0, qy, 32.0, 32.0)
-    let qbrd = if quota_open { accent_green() } else { accent_amber() }
-    push_quad_ex(win, 12.0, qy, 32.0, 32.0, 16.0, 2.0, if qhov || quota_open { bg_active() } else { bg_card() }, qbrd)
+    push_quad_ex(win, 12.0, qy, 32.0, 32.0, 16.0, 2.0, if qhov || quota_open { bg_active() } else { bg_card() }, if quota_open { accent_green() } else { accent_amber() })
     draw_text(win, "84", 20.5, qy + 9.5, 10.5, face_semibold(), text_white())
 
     let sy = win_h - 46.0
     draw_rail_btn(win, sy, icon_settings(), settings_open, hit_rect(mx, my, 10.0, sy, 36.0, 34.0))
 }
 
-// ─── 2. Seamless Flush-Top Header Bar (38px) ─────────────────────────────────
+// ─── 2. Seamless Flush-Top Header Bar (with Sidebar Toggle `[◧]`) ───────────
 
 export fn draw_top_bar(
     win: i64, win_w: f64, mx: f64, my: f64,
-    mode: i64, harness: i64, session_title: string, workspace_name: string, streaming: bool
+    mode: i64, harness: i64, drawer_open: bool,
+    session_title: string, workspace_name: string, streaming: bool
 ) needs { Ffi } {
     let th = topbar_height()
     push_quad(win, 0.0, 0.0, win_w, th, 0.0, bg_topbar())
@@ -139,7 +133,14 @@ export fn draw_top_bar(
 
     draw_text(win, "ForgeADE", 80.0, 11.0, 13.0, face_semibold(), text_primary())
 
-    let pill_x: f64 = 160.0
+    // Sidebar Toggle Button right next to ForgeADE (Screenshot 4)
+    let sb_x: f64 = 152.0
+    let sb_hov = hit_rect(mx, my, sb_x, 7.0, 26.0, 24.0)
+    push_quad_ex(win, sb_x, 7.0, 26.0, 24.0, 6.0, 1.0, if drawer_open { bg_active() } else if sb_hov { bg_hover() } else { bg_pill() }, border_subtle())
+    push_quad(win, sb_x + 5.0, 12.0, 5.0, 14.0, 1.5, if drawer_open { accent_indigo() } else { text_muted() })
+    push_quad(win, sb_x + 12.0, 12.0, 9.0, 14.0, 1.5, border_strong())
+
+    let pill_x: f64 = 186.0
     let label = text_truncate(session_title, 36)
     let pill_w = min_f64(310.0, max_f64(140.0, measure_text_width(label, 12.0) + 46.0))
     push_quad_ex(win, pill_x, 7.0, pill_w, 24.0, 7.0, 1.0, bg_pill(), border_card())
@@ -153,7 +154,6 @@ export fn draw_top_bar(
     push_quad_ex(win, new_x, 7.0, 26.0, 24.0, 7.0, 1.0, if new_hov { bg_hover() } else { bg_pill() }, border_subtle())
     draw_icon(win, icon_plus(), new_x + 6.0, 12.0, 14.0, text_secondary())
 
-    // Right: Harness badge + Workspace pill
     let ws_lbl = text_truncate(workspace_name, 22)
     let ws_w = min_f64(210.0, max_f64(110.0, measure_text_width(ws_lbl, 11.5) + 38.0))
     let ws_x = win_w - ws_w - 14.0
@@ -163,12 +163,13 @@ export fn draw_top_bar(
     draw_text(win, ws_lbl, ws_x + 27.0, 12.0, 11.5, face_medium(), text_secondary())
 }
 
-// ─── 3. Collapsible Left Sidebar Drawer (Sessions / Bots+History / Files) ────
+// ─── 3. Collapsible Left Sidebar Drawer (Grouped Projects / Bots+History / Files) ─
 
 export fn draw_sidebar_drawer(
     win: i64, win_h: f64, mx: f64, my: f64,
     mode: i64, scroll_y: f64,
-    sess_titles: StringVec, sess_metas: StringVec, sess_kinds: StringVec, active_sess: i64,
+    proj_names: StringVec, proj_counts: Vec, expanded_proj: i64,
+    exp_paths: StringVec, exp_titles: StringVec, exp_metas: StringVec, exp_kinds: StringVec, active_sess_path: string,
     bot_names: StringVec, bot_roles: StringVec, active_bot: i64,
     bot_sess_titles: StringVec, bot_sess_metas: StringVec, active_bot_sess: i64,
     ws_files: StringVec, active_file: string
@@ -181,10 +182,10 @@ export fn draw_sidebar_drawer(
     push_quad(win, rx, ty, dw, bh, 0.0, bg_sidebar())
     push_quad(win, rx + dw - 1.0, ty, 1.0, bh, 0.0, border_subtle())
 
-    let hdr = if mode == 0 { "SESSIONS (ACP & INTERNAL)" } else if mode == 1 { "BOTS" } else { "WORKSPACE FILES" }
+    let hdr = if mode == 0 { "PROJECTS" } else if mode == 1 { "BOTS" } else { "WORKSPACE FILES" }
     draw_text(win, hdr, rx + 14.0, ty + 14.0, 10.5, face_semibold(), text_muted())
 
-    let cnt = if mode == 0 { sess_titles.len() } else if mode == 1 { bot_names.len() } else { ws_files.len() }
+    let cnt = if mode == 0 { proj_names.len() } else if mode == 1 { bot_names.len() } else { ws_files.len() }
     push_quad(win, rx + dw - 40.0, ty + 11.0, 28.0, 18.0, 5.0, bg_pill())
     draw_text(win, `${cnt}`, rx + dw - 32.0, ty + 13.5, 10.5, face_medium(), text_muted())
     push_quad(win, rx + 12.0, ty + 38.0, dw - 24.0, 1.0, 0.0, border_subtle())
@@ -193,7 +194,6 @@ export fn draw_sidebar_drawer(
     let list_h = bh - 48.0
 
     if mode == 1 {
-        // Split Bot Drawer: Top half = Bots list, Bottom half = Selected Bot's Session History!
         let bots_h = min_f64(360.0, list_h * 0.56)
         push_clip(win, rx, list_y, dw - 1.0, bots_h)
         let n = bot_names.len()
@@ -202,11 +202,8 @@ export fn draw_sidebar_drawer(
         while i < n {
             let active = (i == active_bot)
             let hov = hit_rect(mx, my, rx + 8.0, y, dw - 16.0, 48.0) && my >= list_y && my <= list_y + bots_h
-            if active {
-                push_quad_ex(win, rx + 8.0, y, dw - 16.0, 48.0, 8.0, 1.0, bg_active(), border_card())
-            } else if hov {
-                push_quad(win, rx + 8.0, y, dw - 16.0, 48.0, 8.0, bg_hover())
-            }
+            if active { push_quad_ex(win, rx + 8.0, y, dw - 16.0, 48.0, 8.0, 1.0, bg_active(), border_card()) }
+            else if hov { push_quad(win, rx + 8.0, y, dw - 16.0, 48.0, 8.0, bg_hover()) }
             let nm = bot_names.get(i)
             push_quad(win, rx + 16.0, y + 10.0, 28.0, 28.0, 14.0, bot_avatar_color(i))
             draw_text(win, str_left(nm, 1), rx + 25.5, y + 16.5, 12.0, face_semibold(), text_white())
@@ -217,7 +214,6 @@ export fn draw_sidebar_drawer(
         }
         pop_clip(win)
 
-        // Bot Session History Section
         let hy = list_y + bots_h + 6.0
         push_quad(win, rx + 12.0, hy, dw - 24.0, 1.0, 0.0, border_subtle())
         draw_text(win, "BOT HISTORY", rx + 14.0, hy + 10.0, 10.5, face_semibold(), text_muted())
@@ -231,18 +227,14 @@ export fn draw_sidebar_drawer(
         let bn = bot_sess_titles.len()
         if bn == 0 {
             draw_text(win, "No saved chats for this bot yet.", rx + 16.0, bsy + 8.0, 11.0, face_regular(), text_dim())
-            draw_text(win, "Send a message to create history.", rx + 16.0, bsy + 26.0, 11.0, face_regular(), text_dim())
         } else {
             let mut bi: i64 = 0
             let mut by = bsy + 2.0 - scroll_y
             while bi < bn {
                 let active = (bi == active_bot_sess)
                 let hov = hit_rect(mx, my, rx + 8.0, by, dw - 16.0, 44.0) && my >= bsy
-                if active {
-                    push_quad_ex(win, rx + 8.0, by, dw - 16.0, 44.0, 7.0, 1.0, bg_active(), border_focus())
-                } else if hov {
-                    push_quad(win, rx + 8.0, by, dw - 16.0, 44.0, 7.0, bg_hover())
-                }
+                if active { push_quad_ex(win, rx + 8.0, by, dw - 16.0, 44.0, 7.0, 1.0, bg_active(), border_focus()) }
+                else if hov { push_quad(win, rx + 8.0, by, dw - 16.0, 44.0, 7.0, bg_hover()) }
                 draw_text(win, text_truncate(bot_sess_titles.get(bi), 26), rx + 16.0, by + 6.0, 12.0, face_medium(), if active { text_white() } else { text_primary() })
                 draw_text(win, bot_sess_metas.get(bi), rx + 16.0, by + 24.0, 10.5, face_regular(), text_muted())
                 by = by + 48.0
@@ -255,27 +247,50 @@ export fn draw_sidebar_drawer(
 
     push_clip(win, rx, list_y, dw - 1.0, list_h)
     if mode == 0 {
-        let n = sess_titles.len()
+        // Real ForgeADE v2 Grouped Projects Tree (Screenshot 5)
+        let pn = proj_names.len()
         let mut i: i64 = 0
         let mut y = list_y + 4.0 - scroll_y
-        while i < n {
-            if y + 52.0 >= list_y && y <= list_y + list_h {
-                let active = (i == active_sess)
-                let hov = hit_rect(mx, my, rx + 8.0, y, dw - 16.0, 48.0) && my >= list_y && my <= list_y + list_h
-                if active {
-                    push_quad_ex(win, rx + 8.0, y, dw - 16.0, 48.0, 8.0, 1.0, bg_active(), border_card())
-                    push_quad(win, rx + 8.0, y + 10.0, 3.0, 28.0, 1.5, accent_indigo())
-                } else if hov {
-                    push_quad(win, rx + 8.0, y, dw - 16.0, 48.0, 8.0, bg_hover())
-                }
-                let is_acp = str_eq(sess_kinds.get(i), "ACP")
-                let glyph = if is_acp { "Λ" } else { "F" }
-                let gc = if is_acp { accent_purple() } else { accent_cyan() }
-                draw_text(win, glyph, rx + 16.0, y + 9.0, 12.0, face_semibold(), gc)
-                draw_text(win, text_truncate(sess_titles.get(i), 24), rx + 32.0, y + 8.0, 12.0, face_medium(), if active { text_white() } else { text_primary() })
-                draw_text(win, text_truncate(sess_metas.get(i), 28), rx + 32.0, y + 27.0, 10.5, face_regular(), text_muted())
+        while i < pn {
+            let is_exp = (i == expanded_proj)
+            if y + 36.0 >= list_y && y <= list_y + list_h {
+                let hov = hit_rect(mx, my, rx + 8.0, y, dw - 16.0, 34.0) && my >= list_y && my <= list_y + list_h
+                if is_exp { push_quad(win, rx + 8.0, y, dw - 16.0, 34.0, 7.0, bg_card()) }
+                else if hov { push_quad(win, rx + 8.0, y, dw - 16.0, 34.0, 7.0, bg_hover()) }
+
+                let chev = if is_exp { "▾" } else { "▸" }
+                draw_text(win, chev, rx + 14.0, y + 9.0, 11.0, face_medium(), text_muted())
+                push_quad(win, rx + 28.0, y + 6.0, 22.0, 22.0, 6.0, bot_avatar_color(i))
+                draw_text(win, proj_initials(proj_names.get(i)), rx + 31.5, y + 10.5, 9.5, face_semibold(), text_white())
+                draw_text(win, text_truncate(proj_names.get(i), 17), rx + 58.0, y + 9.0, 12.5, face_semibold(), if is_exp { text_white() } else { text_primary() })
+                push_quad(win, rx + dw - 38.0, y + 8.0, 24.0, 18.0, 5.0, bg_pill())
+                draw_text(win, `${proj_counts.get(i)}`, rx + dw - 31.0, y + 10.5, 10.0, face_medium(), text_muted())
             }
-            y = y + 52.0
+            y = y + 38.0
+
+            // Nested sessions for the expanded project
+            if is_exp {
+                let mut si: i64 = 0
+                while si < exp_titles.len() {
+                    if y + 40.0 >= list_y && y <= list_y + list_h {
+                        let sact = str_eq(exp_paths.get(si), active_sess_path)
+                        let shov = hit_rect(mx, my, rx + 16.0, y, dw - 24.0, 38.0) && my >= list_y && my <= list_y + list_h
+                        if sact {
+                            push_quad_ex(win, rx + 16.0, y, dw - 24.0, 38.0, 7.0, 1.0, bg_active(), border_focus())
+                            push_quad(win, rx + 16.0, y + 7.0, 3.0, 24.0, 1.5, accent_indigo())
+                        } else if shov {
+                            push_quad(win, rx + 16.0, y, dw - 24.0, 38.0, 7.0, bg_hover())
+                        }
+                        let is_acp = str_eq(exp_kinds.get(si), "ACP")
+                        draw_text(win, if is_acp { "Λ" } else { "F" }, rx + 24.0, y + 7.0, 11.5, face_semibold(), if is_acp { accent_purple() } else { accent_cyan() })
+                        draw_text(win, text_truncate(exp_titles.get(si), 23), rx + 39.0, y + 5.0, 11.5, face_medium(), if sact { text_white() } else { text_primary() })
+                        draw_text(win, text_truncate(exp_metas.get(si), 26), rx + 39.0, y + 21.0, 10.0, face_regular(), text_muted())
+                    }
+                    y = y + 42.0
+                    si = si + 1
+                }
+                y = y + 4.0
+            }
             i = i + 1
         }
     } else {
@@ -287,11 +302,8 @@ export fn draw_sidebar_drawer(
                 let fname = ws_files.get(i)
                 let active = str_eq(fname, active_file)
                 let hov = hit_rect(mx, my, rx + 8.0, y, dw - 16.0, 30.0) && my >= list_y && my <= list_y + list_h
-                if active {
-                    push_quad_ex(win, rx + 8.0, y, dw - 16.0, 30.0, 6.0, 1.0, bg_active(), border_card())
-                } else if hov {
-                    push_quad(win, rx + 8.0, y, dw - 16.0, 30.0, 6.0, bg_hover())
-                }
+                if active { push_quad_ex(win, rx + 8.0, y, dw - 16.0, 30.0, 6.0, 1.0, bg_active(), border_card()) }
+                else if hov { push_quad(win, rx + 8.0, y, dw - 16.0, 30.0, 6.0, bg_hover()) }
                 draw_icon(win, icon_code(), rx + 16.0, y + 8.0, 14.0, if active { accent_cyan() } else { text_muted() })
                 draw_text(win, text_truncate(fname, 25), rx + 36.0, y + 8.0, 12.0, face_mono(), if active { text_white() } else { text_secondary() })
             }
@@ -302,31 +314,78 @@ export fn draw_sidebar_drawer(
     pop_clip(win)
 }
 
-// ─── 4. Centered ForgeADE v2 Chat View ───────────────────────────────────────
+// ─── 4. Centered Chat View with Collapsible `Worked for Xs` Group ────────────
+
+fn calc_msg_heights(
+    win: i64, col_w: f64, role: string, content: string,
+    wsum: string, wdet: string, expanded: bool
+) -> f64 needs { Ffi } {
+    let is_user = str_eq(role, "user")
+    let is_tool = str_eq(role, "tool")
+    let bw = if is_user { col_w * 0.72 } else { col_w }
+    let text_w = bw - 32.0
+    let face = if is_tool { face_mono() } else { face_regular() }
+    let fsize = if is_tool { 12.0 } else { 13.5 }
+    let lh = if is_tool { 18.5 } else { 21.0 }
+    let text_h = max_f64(lh, measure_text_wrapped(win, content, text_w, fsize, face, lh))
+    if is_user { return text_h + 26.0 }
+
+    let mut extra: f64 = 0.0
+    if str_len(wsum) > 0 {
+        extra = extra + 34.0
+        if expanded && str_len(wdet) > 0 {
+            let dh = max_f64(18.0, measure_text_wrapped(win, wdet, text_w - 20.0, 11.5, face_mono(), 17.5))
+            extra = extra + dh + 24.0
+        }
+    }
+    return text_h + 52.0 + extra
+}
 
 export fn measure_chat_height(
-    win: i64, main_w: f64, roles: StringVec, contents: StringVec
+    win: i64, main_w: f64, roles: StringVec, contents: StringVec,
+    work_sums: StringVec, work_dets: StringVec, expanded: StringVec
 ) -> f64 needs { Ffi } {
-    let msg_count = roles.len()
-    if msg_count == 0 { return 0.0 }
+    let n = roles.len()
+    if n == 0 { return 0.0 }
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let mut cur_y: f64 = 16.0
     let mut i: i64 = 0
-    while i < msg_count {
-        let role = roles.get(i)
-        let is_user = str_eq(role, "user")
-        let is_tool = str_eq(role, "tool")
-        let bw = if is_user { col_w * 0.72 } else { col_w }
-        let text_w = bw - 32.0
-        let face = if is_tool { face_mono() } else { face_regular() }
-        let fsize = if is_tool { 12.0 } else { 13.5 }
-        let lh = if is_tool { 18.5 } else { 21.0 }
-        let text_h = max_f64(lh, measure_text_wrapped(win, contents.get(i), text_w, fsize, face, lh))
-        let pad_h = if is_user { 26.0 } else { 54.0 }
-        cur_y = cur_y + text_h + pad_h + 12.0
+    while i < n {
+        let is_exp = str_eq(expanded.get(i), "1")
+        let h = calc_msg_heights(win, col_w, roles.get(i), contents.get(i), work_sums.get(i), work_dets.get(i), is_exp)
+        cur_y = cur_y + h + 12.0
         i = i + 1
     }
     return cur_y + 16.0
+}
+
+/// Hit-test whether `(mx, my)` clicked a collapsible `Worked for Xs` bar. Returns message index or -1.
+export fn hit_test_worked_bar(
+    win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64, scroll_y: f64,
+    roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec
+) -> i64 needs { Ffi } {
+    if my < view_y || my > view_y + view_h { return -1 }
+    let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
+    let col_x = center_x(main_x, main_w, col_w)
+    let mut cur_y: f64 = 16.0
+    let n = roles.len()
+    let mut i: i64 = 0
+    while i < n {
+        let role = roles.get(i)
+        let wsum = work_sums.get(i)
+        let is_exp = str_eq(expanded.get(i), "1")
+        let card_h = calc_msg_heights(win, col_w, role, contents.get(i), wsum, work_dets.get(i), is_exp)
+        let screen_y = view_y + cur_y - scroll_y
+        if !str_eq(role, "user") && str_len(wsum) > 0 {
+            if hit_rect(mx, my, col_x + 14.0, screen_y + 32.0, col_w - 28.0, 28.0) {
+                return i
+            }
+        }
+        cur_y = cur_y + card_h + 12.0
+        i = i + 1
+    }
+    return -1
 }
 
 export fn draw_chat_view(
@@ -334,7 +393,7 @@ export fn draw_chat_view(
     mx: f64, my: f64, scroll_y: f64,
     mode: i64, harness: i64, bot_name: string, bot_role: string, bot_prompt: string,
     active_model: string, streaming: bool, active_tool: string,
-    roles: StringVec, contents: StringVec
+    roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec
 ) needs { Ffi } {
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let col_x = center_x(main_x, main_w, col_w)
@@ -394,6 +453,9 @@ export fn draw_chat_view(
     while i < msg_count {
         let role = roles.get(i)
         let content = contents.get(i)
+        let wsum = work_sums.get(i)
+        let wdet = work_dets.get(i)
+        let is_exp = str_eq(expanded.get(i), "1")
         let is_user = str_eq(role, "user")
         let is_tool = str_eq(role, "tool")
         let bw = if is_user { col_w * 0.72 } else { col_w }
@@ -403,14 +465,11 @@ export fn draw_chat_view(
         let fsize = if is_tool { 12.0 } else { 13.5 }
         let lh = if is_tool { 18.5 } else { 21.0 }
 
-        let text_h = max_f64(lh, measure_text_wrapped(win, content, text_w, fsize, face, lh))
-        let pad_h = if is_user { 26.0 } else { 54.0 }
-        let card_h = text_h + pad_h
+        let card_h = calc_msg_heights(win, col_w, role, content, wsum, wdet, is_exp)
         let screen_y = view_y + cur_y - scroll_y
 
         if screen_y + card_h >= view_y - 20.0 && screen_y <= view_y + view_h + 20.0 {
             if is_user {
-                // Real ForgeADE right-aligned purple bubble (#2D2847)
                 push_quad_ex(win, bx, screen_y, bw, card_h, 12.0, 1.0, bg_card_user(), border_strong())
                 let _uh = draw_text_wrapped(win, content, bx + pad_x, screen_y + 13.0, text_w, fsize, face, lh, text_white())
             } else {
@@ -418,17 +477,33 @@ export fn draw_chat_view(
                 push_quad_ex(win, bx, screen_y, bw, card_h, 12.0, 1.0, fill, border_subtle())
                 let badge = if is_tool { "Tool Output" } else if mode == 1 { bot_name } else if harness == 1 { "Antigravity (AGY)" } else { "ForgeADE" }
                 let badge_c = if is_tool { accent_orange() } else if harness == 1 { accent_purple() } else { accent_indigo() }
-                draw_text(win, badge, bx + pad_x, screen_y + 12.0, 11.5, face_semibold(), badge_c)
+                draw_text(win, badge, bx + pad_x, screen_y + 11.0, 11.5, face_semibold(), badge_c)
                 if !is_tool {
                     let bw_txt = measure_text_width(badge, 11.5)
-                    draw_text(win, `· ${text_truncate(active_model, 32)}`, bx + pad_x + bw_txt + 8.0, screen_y + 12.0, 11.0, face_regular(), text_dim())
+                    draw_text(win, `· ${text_truncate(active_model, 32)}`, bx + pad_x + bw_txt + 8.0, screen_y + 11.0, 11.0, face_regular(), text_dim())
                 }
                 if streaming && i == msg_count - 1 {
                     let st_txt = if str_len(active_tool) > 0 { `● tool: ${active_tool}` } else { "● streaming..." }
                     let sw = measure_text_width(st_txt, 11.0)
-                    draw_text(win, st_txt, bx + bw - sw - 14.0, screen_y + 12.0, 11.0, face_medium(), accent_cyan())
+                    draw_text(win, st_txt, bx + bw - sw - 14.0, screen_y + 11.0, 11.0, face_medium(), accent_cyan())
                 }
-                let _ah = draw_text_wrapped(win, content, bx + pad_x, screen_y + 34.0, text_w, fsize, face, lh, text_primary())
+
+                let mut body_y = screen_y + 34.0
+                // Collapsible "Worked for Xs · N tool calls" bar (Screenshots 4 & 8!)
+                if str_len(wsum) > 0 {
+                    let bar_hov = hit_rect(mx, my, bx + 14.0, screen_y + 32.0, bw - 28.0, 28.0)
+                    push_quad_ex(win, bx + 14.0, screen_y + 32.0, bw - 28.0, 26.0, 7.0, 1.0, if bar_hov || is_exp { bg_hover() } else { bg_pill() }, border_subtle())
+                    let arrow = if is_exp { "▾" } else { "▸" }
+                    draw_text(win, `${arrow}  ${wsum}`, bx + 24.0, screen_y + 38.0, 11.5, face_medium(), if is_exp { text_white() } else { text_secondary() })
+                    body_y = screen_y + 66.0
+                    if is_exp && str_len(wdet) > 0 {
+                        let dh = max_f64(18.0, measure_text_wrapped(win, wdet, text_w - 20.0, 11.5, face_mono(), 17.5))
+                        push_quad_ex(win, bx + 14.0, body_y, bw - 28.0, dh + 16.0, 8.0, 1.0, bg_card_code(), border_subtle())
+                        let _dh = draw_text_wrapped(win, wdet, bx + 24.0, body_y + 8.0, text_w - 20.0, 11.5, face_mono(), 17.5, text_secondary())
+                        body_y = body_y + dh + 24.0
+                    }
+                }
+                let _ah = draw_text_wrapped(win, content, bx + pad_x, body_y, text_w, fsize, face, lh, text_primary())
             }
         }
         cur_y = cur_y + card_h + 12.0
@@ -437,7 +512,7 @@ export fn draw_chat_view(
     pop_clip(win)
 }
 
-// ─── 5. Floating Bottom Composer Card (Screenshot 4) ─────────────────────────
+// ─── 5. Floating Bottom Composer Card ────────────────────────────────────────
 
 export fn draw_composer(
     win: i64, main_x: f64, main_w: f64, comp_y: f64, mx: f64, my: f64,
@@ -472,7 +547,6 @@ export fn draw_composer(
     let bar_y = comp_y + 70.0
     push_quad(win, col_x + 12.0, bar_y - 4.0, col_w - 24.0, 1.0, 0.0, border_subtle())
 
-    // Left: Permission pill
     let px = col_x + 12.0
     let pw: f64 = 114.0
     let phov = hit_rect(mx, my, px, bar_y + 4.0, pw, 28.0)
@@ -480,7 +554,6 @@ export fn draw_composer(
     push_quad(win, px + 10.0, bar_y + 14.5, 7.0, 7.0, 3.5, perm_dot_color(perm_mode))
     draw_text(win, `${permission_label(perm_mode)} ▾`, px + 22.0, bar_y + 11.0, 11.5, face_medium(), text_primary())
 
-    // Right side (matching Screenshot 4): Harness+Model pill, Effort pill, circular white Send button
     let sx = col_x + col_w - 42.0
     let sy = bar_y + 3.0
     let ef_w: f64 = 66.0
@@ -587,7 +660,7 @@ export fn draw_editor_view(
     return total_h
 }
 
-// ─── 7. Slim Bottom Status Bar (26px) ────────────────────────────────────────
+// ─── 7. Slim Bottom Status Bar ───────────────────────────────────────────────
 
 export fn draw_status_bar(
     win: i64, win_w: f64, win_h: f64,
@@ -611,7 +684,7 @@ export fn draw_status_bar(
     draw_text(win, right_lbl, win_w - rw - 14.0, sy + 6.5, 11.0, face_medium(), text_dim())
 }
 
-// ─── 8. Real ForgeADE 2-Pane Harness & Model Popover (Screenshot 5) ──────────
+// ─── 8. 2-Pane Harness & Model Popover + Perm + Workspace ────────────────────
 
 export fn draw_model_popover(
     win: i64, win_w: f64, win_h: f64, anchor_x: f64, anchor_y: f64,
@@ -630,7 +703,6 @@ export fn draw_model_popover(
     push_quad(win, px, py + 38.0, pop_w, 1.0, 0.0, border_subtle())
     push_quad(win, px + left_w, py + 38.0, 1.0, pop_h - 78.0, 0.0, border_subtle())
 
-    // Left Pane: HARNESSES
     draw_text(win, "HARNESSES", px + 14.0, py + 48.0, 10.0, face_semibold(), text_dim())
 
     let h0_act = (active_harness == 0)
@@ -643,59 +715,44 @@ export fn draw_model_popover(
     push_quad_ex(win, px + 8.0, py + 108.0, left_w - 16.0, 34.0, 7.0, 1.0, if h1_act { bg_active() } else if h1_hov { bg_hover() } else { 0 }, if h1_act { border_focus() } else { 0 })
     draw_text(win, "✦  Antigravity (AGY)", px + 16.0, py + 117.5, 12.0, face_medium(), if h1_act { accent_purple() } else { text_secondary() })
 
-    // Right Pane: Models for active harness
     let rx = px + left_w + 10.0
     let rw = pop_w - left_w - 20.0
     let list_y = py + 66.0
     let list_h = pop_h - 110.0
-    let rhdr = if active_harness == 1 { "GOOGLE ANTIGRAVITY (AGY ACP)" } else { "FORGEADE INTERNAL PROVIDERS" }
-    draw_text(win, rhdr, rx + 6.0, py + 48.0, 10.0, face_semibold(), if active_harness == 1 { accent_purple() } else { accent_cyan() })
+    draw_text(win, if active_harness == 1 { "GOOGLE ANTIGRAVITY (AGY ACP)" } else { "FORGEADE INTERNAL PROVIDERS" }, rx + 6.0, py + 48.0, 10.0, face_semibold(), if active_harness == 1 { accent_purple() } else { accent_cyan() })
 
     push_clip(win, rx, list_y, rw, list_h)
     if active_harness == 1 {
-        let n = agy_model_count()
         let mut i: i64 = 0
         let mut y = list_y + 2.0
-        while i < n {
+        while i < agy_model_count() {
             let active = (i == active_agy)
             let hov = hit_rect(mx, my, rx, y, rw, 36.0) && my >= list_y
-            if active {
-                push_quad_ex(win, rx, y, rw, 36.0, 7.0, 1.0, bg_active(), border_focus())
-            } else if hov {
-                push_quad(win, rx, y, rw, 36.0, 7.0, bg_hover())
-            }
+            if active { push_quad_ex(win, rx, y, rw, 36.0, 7.0, 1.0, bg_active(), border_focus()) }
+            else if hov { push_quad(win, rx, y, rw, 36.0, 7.0, bg_hover()) }
             draw_text(win, `✦  ${agy_model_label(i)}`, rx + 12.0, y + 10.0, 12.0, face_medium(), if active { text_white() } else { text_primary() })
-            if active {
-                draw_text(win, "✓", rx + rw - 24.0, y + 10.0, 12.0, face_semibold(), accent_indigo())
-            }
-            y = y + 40.0
-            i = i + 1
+            if active { draw_text(win, "✓", rx + rw - 24.0, y + 10.0, 12.0, face_semibold(), accent_indigo()) }
+            y = y + 40.0; i = i + 1
         }
     } else {
-        let n = pmodels.len()
         let mut i: i64 = 0
         let mut y = list_y + 2.0 - scroll_y
-        while i < n {
+        while i < pmodels.len() {
             if y + 36.0 >= list_y && y <= list_y + list_h {
                 let active = (i == active_prov)
                 let hov = hit_rect(mx, my, rx, y, rw, 34.0) && my >= list_y && my <= list_y + list_h
-                if active {
-                    push_quad_ex(win, rx, y, rw, 34.0, 7.0, 1.0, bg_active(), border_focus())
-                } else if hov {
-                    push_quad(win, rx, y, rw, 34.0, 7.0, bg_hover())
-                }
+                if active { push_quad_ex(win, rx, y, rw, 34.0, 7.0, 1.0, bg_active(), border_focus()) }
+                else if hov { push_quad(win, rx, y, rw, 34.0, 7.0, bg_hover()) }
                 draw_text(win, text_truncate(pmodels.get(i), 24), rx + 10.0, y + 9.0, 12.0, face_medium(), if active { text_white() } else { text_primary() })
                 let prov = text_truncate(pnames.get(i), 14)
                 let pw = measure_text_width(prov, 10.5)
                 draw_text(win, prov, rx + rw - pw - 10.0, y + 10.0, 10.5, face_regular(), accent_cyan())
             }
-            y = y + 38.0
-            i = i + 1
+            y = y + 38.0; i = i + 1
         }
     }
     pop_clip(win)
 
-    // Bottom Strip: ACP Status + Reasoning Effort Selector (Low | Med | High | XHigh)
     let bot_y = py + pop_h - 40.0
     push_quad(win, px, bot_y, pop_w, 1.0, 0.0, border_subtle())
     push_quad(win, px + 14.0, bot_y + 17.0, 6.0, 6.0, 3.0, accent_green())
@@ -708,8 +765,7 @@ export fn draw_model_popover(
         let eact = (ei == effort_idx)
         push_quad_ex(win, ex, bot_y + 8.0, 40.0, 24.0, 6.0, 1.0, if eact { text_white() } else { bg_card() }, border_subtle())
         draw_text(win, effort_label(ei), ex + 6.0, bot_y + 13.5, 10.5, face_semibold(), if eact { text_dark() } else { text_secondary() })
-        ex = ex + 43.0
-        ei = ei + 1
+        ex = ex + 43.0; ei = ei + 1
     }
 }
 
@@ -730,15 +786,11 @@ export fn draw_perm_popover(
     while i < 4 {
         let active = (i == active_perm)
         let hov = hit_rect(mx, my, px + 8.0, ry, pop_w - 16.0, 32.0)
-        if active {
-            push_quad_ex(win, px + 8.0, ry, pop_w - 16.0, 32.0, 7.0, 1.0, bg_active(), border_focus())
-        } else if hov {
-            push_quad(win, px + 8.0, ry, pop_w - 16.0, 32.0, 7.0, bg_hover())
-        }
+        if active { push_quad_ex(win, px + 8.0, ry, pop_w - 16.0, 32.0, 7.0, 1.0, bg_active(), border_focus()) }
+        else if hov { push_quad(win, px + 8.0, ry, pop_w - 16.0, 32.0, 7.0, bg_hover()) }
         push_quad(win, px + 18.0, ry + 12.5, 7.0, 7.0, 3.5, perm_dot_color(i))
         draw_text(win, permission_label(i), px + 32.0, ry + 9.0, 12.5, face_medium(), if active { text_white() } else { text_primary() })
-        ry = ry + 35.0
-        i = i + 1
+        ry = ry + 35.0; i = i + 1
     }
 }
 
@@ -765,13 +817,9 @@ export fn draw_workspace_popover(
         let ws = workspaces.get(i)
         let active = str_eq(ws, active_ws)
         let hov = hit_rect(mx, my, px + 8.0, ry, pop_w - 16.0, 30.0)
-        if active {
-            push_quad_ex(win, px + 8.0, ry, pop_w - 16.0, 30.0, 7.0, 1.0, bg_active(), border_focus())
-        } else if hov {
-            push_quad(win, px + 8.0, ry, pop_w - 16.0, 30.0, 7.0, bg_hover())
-        }
+        if active { push_quad_ex(win, px + 8.0, ry, pop_w - 16.0, 30.0, 7.0, 1.0, bg_active(), border_focus()) }
+        else if hov { push_quad(win, px + 8.0, ry, pop_w - 16.0, 30.0, 7.0, bg_hover()) }
         draw_text(win, text_truncate(ws, 44), px + 16.0, ry + 8.0, 11.5, face_mono(), if active { text_white() } else { text_secondary() })
-        ry = ry + 34.0
-        i = i + 1
+        ry = ry + 34.0; i = i + 1
     }
 }
