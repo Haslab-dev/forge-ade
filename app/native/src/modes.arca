@@ -1,0 +1,398 @@
+/// ForgeADE v2 Additional Modes & Overlays in Pure Arca:
+/// - Kanban Board Mode (`.forge/board_tasks.json`, 4 columns, click-to-advance + add task)
+/// - Studio Mode v2 (`Canvas | Paint | Vault`, AI Co-Creator + interactive Metal GPU Paint)
+/// - Quota & Accounts Popover (`~/.forge-ade/antigravity_accounts.json`)
+/// - Multi-Tab Preferences Modal (`Providers & Agents` | `Accounts & Usage`)
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_icon, draw_text, draw_text_wrapped, measure_text_width
+} from "native"
+import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate } from "ui"
+import {
+    bg_canvas, bg_rail, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active,
+    bg_modal, bg_popover, bg_backdrop, border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
+    accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
+    face_regular, face_medium, face_semibold, face_mono, topbar_height
+} from "theme"
+import { icon_kanban, icon_palette, icon_plus, icon_sparkles, icon_folder } from "icons"
+import { StringVec, Vec } from "std/collections"
+import { len as str_len, eq as str_eq } from "std/string"
+
+// ─── 1. Kanban Board Mode (`.forge/board_tasks.json`) ────────────────────────
+
+fn status_col_index(st: string) -> i64 {
+    if str_eq(st, "in_progress") || str_eq(st, "doing") { return 1 }
+    if str_eq(st, "review") || str_eq(st, "testing") { return 2 }
+    if str_eq(st, "done") || str_eq(st, "completed") { return 3 }
+    return 0
+}
+
+fn col_header_name(idx: i64) -> string {
+    if idx == 0 { return "TODO" }
+    if idx == 1 { return "IN PROGRESS" }
+    if idx == 2 { return "REVIEW" }
+    return "DONE"
+}
+
+fn col_accent(idx: i64) -> i64 {
+    if idx == 0 { return text_muted() }
+    if idx == 1 { return accent_indigo() }
+    if idx == 2 { return accent_amber() }
+    return accent_green()
+}
+
+fn priority_color(pri: string) -> i64 {
+    if str_eq(pri, "high") || str_eq(pri, "urgent") { return accent_red() }
+    if str_eq(pri, "low") { return accent_cyan() }
+    return accent_orange()
+}
+
+export fn draw_kanban_view(
+    win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64, ws_name: string, new_task_text: string,
+    keys: StringVec, titles: StringVec, statuses: StringVec,
+    priorities: StringVec, assignees: StringVec
+) needs { Ffi } {
+    // Board Header Bar
+    let hdr_h: f64 = 52.0
+    push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
+    push_quad(win, main_x, view_y + hdr_h - 1.0, main_w, 1.0, 0.0, border_subtle())
+
+    draw_icon(win, icon_kanban(), main_x + 18.0, view_y + 18.0, 17.0, accent_indigo())
+    draw_text(win, `Kanban Board · ${ws_name}`, main_x + 42.0, view_y + 17.0, 14.5, face_semibold(), text_primary())
+    draw_text(win, ".forge/board_tasks.json · click any card to advance status", main_x + 250.0, view_y + 19.0, 11.5, face_regular(), text_dim())
+
+    // Quick Add Task inline input on right
+    let add_w: f64 = 250.0
+    let add_x = main_x + main_w - add_w - 98.0
+    push_quad_ex(win, add_x, view_y + 11.0, add_w, 30.0, 8.0, 1.0, bg_card(), if str_len(new_task_text) > 0 { border_focus() } else { border_card() })
+    if str_len(new_task_text) == 0 {
+        draw_text(win, "Type new task title + Enter...", add_x + 10.0, view_y + 19.0, 11.5, face_regular(), text_dim())
+    } else {
+        draw_text(win, text_truncate(`${new_task_text}|`, 32), add_x + 10.0, view_y + 19.0, 11.5, face_regular(), text_primary())
+    }
+    let btn_x = main_x + main_w - 88.0
+    let bhov = hit_rect(mx, my, btn_x, view_y + 11.0, 74.0, 30.0)
+    push_quad_ex(win, btn_x, view_y + 11.0, 74.0, 30.0, 8.0, 1.0, if bhov { accent_indigo() } else { bg_active() }, border_focus())
+    draw_text(win, "+ Add", btn_x + 18.0, view_y + 19.0, 12.0, face_semibold(), text_white())
+
+    // 4 Columns
+    let pad: f64 = 16.0
+    let gap: f64 = 12.0
+    let col_w = max_f64(180.0, (main_w - pad * 2.0 - gap * 3.0) * 0.25)
+    let col_y = view_y + hdr_h + 14.0
+    let col_h = max_f64(160.0, view_h - hdr_h - 28.0)
+
+    let n = titles.len()
+    let mut c: i64 = 0
+    let mut cx = main_x + pad
+    while c < 4 {
+        push_quad_ex(win, cx, col_y, col_w, col_h, 12.0, 1.0, bg_sidebar(), border_subtle())
+        push_quad(win, cx + 14.0, col_y + 16.0, 8.0, 8.0, 4.0, col_accent(c))
+        draw_text(win, col_header_name(c), cx + 28.0, col_y + 13.0, 11.5, face_semibold(), text_secondary())
+
+        // Count tasks in this column
+        let mut cnt: i64 = 0
+        let mut k: i64 = 0
+        while k < n {
+            if status_col_index(statuses.get(k)) == c { cnt = cnt + 1 }
+            k = k + 1
+        }
+        push_quad(win, cx + col_w - 38.0, col_y + 10.0, 26.0, 19.0, 6.0, bg_pill())
+        draw_text(win, `${cnt}`, cx + col_w - 29.0, col_y + 13.0, 11.0, face_medium(), text_muted())
+        push_quad(win, cx + 12.0, col_y + 38.0, col_w - 24.0, 1.0, 0.0, border_subtle())
+
+        // Draw cards in this column
+        push_clip(win, cx + 4.0, col_y + 42.0, col_w - 8.0, col_h - 48.0)
+        let mut cy = col_y + 48.0
+        let mut i: i64 = 0
+        while i < n {
+            if status_col_index(statuses.get(i)) == c {
+                let card_h: f64 = 84.0
+                let hov = hit_rect(mx, my, cx + 10.0, cy, col_w - 20.0, card_h)
+                let fill = if hov { bg_hover() } else { bg_card() }
+                let brd = if hov { border_focus() } else { border_card() }
+                push_quad_ex(win, cx + 10.0, cy, col_w - 20.0, card_h, 9.0, 1.0, fill, brd)
+
+                draw_text(win, keys.get(i), cx + 20.0, cy + 10.0, 10.5, face_mono(), accent_cyan())
+                let pri = priorities.get(i)
+                draw_text(win, pri, cx + col_w - 64.0, cy + 10.0, 10.5, face_semibold(), priority_color(pri))
+                draw_text(win, text_truncate(titles.get(i), 28), cx + 20.0, cy + 30.0, 12.5, face_medium(), text_primary())
+                draw_text(win, text_truncate(assignees.get(i), 22), cx + 20.0, cy + 56.0, 10.5, face_regular(), text_muted())
+
+                cy = cy + card_h + 10.0
+            }
+            i = i + 1
+        }
+        pop_clip(win)
+
+        cx = cx + col_w + gap
+        c = c + 1
+    }
+}
+
+// ─── 2. Studio Mode v2 (`Canvas | Paint | Vault`) ────────────────────────────
+
+export fn brush_palette_color(idx: i64) -> i64 {
+    if idx == 0 { return accent_indigo() }
+    if idx == 1 { return accent_cyan() }
+    if idx == 2 { return accent_green() }
+    if idx == 3 { return accent_orange() }
+    if idx == 4 { return accent_purple() }
+    return text_white()
+}
+
+export fn draw_studio_view(
+    win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64, sub_mode: i64, brush_color_idx: i64,
+    paint_x: Vec, paint_y: Vec, paint_c: Vec,
+    vault_names: StringVec, vault_paths: StringVec
+) needs { Ffi } {
+    // Studio v2 Sub-mode Header (`Canvas | Paint | Vault`)
+    let hdr_h: f64 = 44.0
+    push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
+    push_quad(win, main_x, view_y + hdr_h - 1.0, main_w, 1.0, 0.0, border_subtle())
+
+    draw_icon(win, icon_palette(), main_x + 16.0, view_y + 14.0, 16.0, accent_purple())
+    draw_text(win, "Studio v2", main_x + 38.0, view_y + 14.0, 13.5, face_semibold(), text_primary())
+
+    // Segmented switcher: Canvas | Paint | Vault
+    let sx = main_x + 124.0
+    push_quad_ex(win, sx, view_y + 8.0, 224.0, 28.0, 8.0, 1.0, bg_rail(), border_subtle())
+
+    let c_act = (sub_mode == 0)
+    push_quad(win, sx + 3.0, view_y + 11.0, 72.0, 22.0, 6.0, if c_act { bg_active() } else { 0 })
+    draw_text(win, "Canvas", sx + 17.0, view_y + 15.0, 11.5, face_medium(), if c_act { text_white() } else { text_muted() })
+
+    let p_act = (sub_mode == 1)
+    push_quad(win, sx + 76.0, view_y + 11.0, 72.0, 22.0, 6.0, if p_act { bg_active() } else { 0 })
+    draw_text(win, "Paint", sx + 97.0, view_y + 15.0, 11.5, face_medium(), if p_act { text_white() } else { text_muted() })
+
+    let v_act = (sub_mode == 2)
+    push_quad(win, sx + 149.0, view_y + 11.0, 72.0, 22.0, 6.0, if v_act { bg_active() } else { 0 })
+    draw_text(win, "Vault", sx + 170.0, view_y + 15.0, 11.5, face_medium(), if v_act { text_white() } else { text_muted() })
+
+    // Brush Swatches + Clear button on right (for Paint / Canvas)
+    if sub_mode != 2 {
+        let mut bi: i64 = 0
+        let mut bx = main_x + main_w - 260.0
+        while bi < 6 {
+            let sel = (bi == brush_color_idx)
+            if sel {
+                push_quad_ex(win, bx - 2.0, view_y + 10.0, 24.0, 24.0, 12.0, 1.5, 0, text_white())
+            }
+            push_quad(win, bx, view_y + 12.0, 20.0, 20.0, 10.0, brush_palette_color(bi))
+            bx = bx + 28.0
+            bi = bi + 1
+        }
+        let clx = main_x + main_w - 82.0
+        let chov = hit_rect(mx, my, clx, view_y + 9.0, 68.0, 26.0)
+        push_quad_ex(win, clx, view_y + 9.0, 68.0, 26.0, 6.0, 1.0, if chov { bg_hover() } else { bg_pill() }, border_subtle())
+        draw_text(win, "Clear", clx + 17.0, view_y + 15.0, 11.5, face_medium(), text_secondary())
+    }
+
+    let body_y = view_y + hdr_h
+    let body_h = max_f64(120.0, view_h - hdr_h)
+
+    if sub_mode == 2 {
+        // Vault Asset Gallery
+        push_clip(win, main_x, body_y, main_w, body_h)
+        draw_text(win, "Studio Vault · Workspace Artifacts & Generated Assets", main_x + 20.0, body_y + 16.0, 13.0, face_semibold(), text_primary())
+        let n = vault_names.len()
+        if n == 0 {
+            draw_text(win, "No studio assets found in .forge/studio or ~/.forge-ade/artifacts yet.", main_x + 20.0, body_y + 46.0, 12.0, face_regular(), text_muted())
+        } else {
+            let mut i: i64 = 0
+            let mut gx = main_x + 20.0
+            let mut gy = body_y + 48.0
+            while i < n {
+                if gx + 210.0 > main_x + main_w - 16.0 {
+                    gx = main_x + 20.0
+                    gy = gy + 92.0
+                }
+                push_quad_ex(win, gx, gy, 200.0, 78.0, 10.0, 1.0, bg_card(), border_card())
+                draw_icon(win, icon_folder(), gx + 12.0, gy + 14.0, 16.0, accent_purple())
+                draw_text(win, text_truncate(vault_names.get(i), 20), gx + 34.0, gy + 14.0, 12.0, face_semibold(), text_primary())
+                draw_text(win, text_truncate(vault_paths.get(i), 26), gx + 12.0, gy + 44.0, 10.5, face_mono(), text_muted())
+                gx = gx + 212.0
+                i = i + 1
+            }
+        }
+        pop_clip(win)
+        return
+    }
+
+    // Canvas & Paint: Left AI Co-Creator Info Panel + Interactive Metal GPU Drawing Canvas
+    let side_w: f64 = 250.0
+    push_quad(win, main_x, body_y, side_w, body_h, 0.0, bg_sidebar())
+    push_quad(win, main_x + side_w - 1.0, body_y, 1.0, body_h, 0.0, border_subtle())
+    draw_icon(win, icon_sparkles(), main_x + 14.0, body_y + 16.0, 15.0, accent_indigo())
+    draw_text(win, "AI Co-Creator", main_x + 36.0, body_y + 16.0, 12.5, face_semibold(), text_primary())
+    let desc = if sub_mode == 1 {
+        "Paint Surface: Click & drag on the GPU canvas to sketch freely. Switch colors in the top bar."
+    } else {
+        "Canvas Surface: Interactive 16-column design & motion artboard. Click & drag to annotate."
+    }
+    let _dh = draw_text_wrapped(win, desc, main_x + 14.0, body_y + 44.0, side_w - 28.0, 11.5, face_regular(), 17.5, text_muted())
+    draw_text(win, `GPU Strokes: ${paint_x.len()}`, main_x + 14.0, body_y + 120.0, 11.5, face_mono(), accent_cyan())
+
+    // Artboard Canvas Area
+    let art_x = main_x + side_w + 20.0
+    let art_y = body_y + 20.0
+    let art_w = max_f64(240.0, main_w - side_w - 40.0)
+    let art_h = max_f64(200.0, body_h - 40.0)
+    push_quad_ex(win, art_x, art_y, art_w, art_h, 12.0, 1.0, bg_card_code(), border_card())
+
+    push_clip(win, art_x + 1.0, art_y + 1.0, art_w - 2.0, art_h - 2.0)
+    // Subtle design grid dots / guides
+    if sub_mode == 0 {
+        let mut gx = art_x + 48.0
+        while gx < art_x + art_w {
+            push_quad(win, gx, art_y, 1.0, art_h, 0.0, border_subtle())
+            gx = gx + 64.0
+        }
+        draw_text(win, "ForgeADE Studio Artboard (16:9 · Metal GPU)", art_x + 18.0, art_y + 16.0, 12.0, face_medium(), text_dim())
+    }
+    // Render live Metal GPU paint dabs
+    let pn = paint_x.len()
+    let mut pi: i64 = 0
+    while pi < pn {
+        let px = art_x + (paint_x.get(pi) * 1.0)
+        let py = art_y + (paint_y.get(pi) * 1.0)
+        let pc = brush_palette_color(paint_c.get(pi))
+        push_quad(win, px - 5.0, py - 5.0, 10.0, 10.0, 5.0, pc)
+        pi = pi + 1
+    }
+    pop_clip(win)
+}
+
+// ─── 3. Quota & Accounts Popover (Screenshot 8) ──────────────────────────────
+
+export fn draw_quota_popover(
+    win: i64, win_h: f64, mx: f64, my: f64,
+    ag_emails: StringVec, ag_tiers: StringVec, ag_actives: StringVec
+) needs { Ffi } {
+    let px: f64 = 66.0
+    let pop_w: f64 = 300.0
+    let pop_h: f64 = 290.0
+    let py = max_f64(48.0, win_h - pop_h - 38.0)
+
+    push_quad_ex(win, px, py, pop_w, pop_h, 12.0, 1.0, bg_popover(), border_strong())
+    draw_text(win, "Quota & Accounts", px + 14.0, py + 13.0, 13.0, face_semibold(), text_primary())
+    push_quad(win, px + 12.0, py + 38.0, pop_w - 24.0, 1.0, 0.0, border_subtle())
+
+    draw_text(win, "ANTIGRAVITY (AGY)", px + 14.0, py + 48.0, 10.5, face_semibold(), text_muted())
+    draw_text(win, `${ag_emails.len()} accounts`, px + pop_w - 80.0, py + 48.0, 10.5, face_medium(), accent_amber())
+
+    // Quota progress bars
+    draw_text(win, "5h Window", px + 14.0, py + 70.0, 11.5, face_regular(), text_secondary())
+    draw_text(win, "Ready", px + pop_w - 54.0, py + 70.0, 11.0, face_semibold(), accent_green())
+    push_quad(win, px + 14.0, py + 89.0, pop_w - 28.0, 4.0, 2.0, bg_card())
+    push_quad(win, px + 14.0, py + 89.0, (pop_w - 28.0) * 0.78, 4.0, 2.0, accent_green())
+
+    draw_text(win, "Weekly Quota", px + 14.0, py + 104.0, 11.5, face_regular(), text_secondary())
+    draw_text(win, "Active", px + pop_w - 54.0, py + 104.0, 11.0, face_semibold(), accent_cyan())
+    push_quad(win, px + 14.0, py + 123.0, pop_w - 28.0, 4.0, 2.0, bg_card())
+    push_quad(win, px + 14.0, py + 123.0, (pop_w - 28.0) * 0.62, 4.0, 2.0, accent_cyan())
+
+    push_quad(win, px + 12.0, py + 140.0, pop_w - 24.0, 1.0, 0.0, border_subtle())
+    draw_text(win, "CONNECTED ACCOUNTS", px + 14.0, py + 150.0, 10.5, face_semibold(), text_muted())
+
+    let mut i: i64 = 0
+    let mut ry = py + 170.0
+    while i < ag_emails.len() && i < 3 {
+        draw_text(win, text_truncate(ag_emails.get(i), 25), px + 14.0, ry, 11.5, face_regular(), text_primary())
+        draw_text(win, ag_tiers.get(i), px + pop_w - 52.0, ry, 10.5, face_semibold(), accent_indigo())
+        ry = ry + 22.0
+        i = i + 1
+    }
+
+    let bhov = hit_rect(mx, my, px + 14.0, py + pop_h - 42.0, pop_w - 28.0, 30.0)
+    push_quad_ex(win, px + 14.0, py + pop_h - 42.0, pop_w - 28.0, 30.0, 8.0, 1.0, if bhov { bg_hover() } else { bg_card() }, border_card())
+    draw_text(win, "Usage & Accounts", px + 92.0, py + pop_h - 34.0, 12.0, face_medium(), text_primary())
+}
+
+// ─── 4. Multi-Tab Preferences Modal (Screenshot 9) ───────────────────────────
+
+export fn draw_settings_modal(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64, settings_tab: i64,
+    pnames: StringVec, purls: StringVec, pkeys: StringVec, pmodels: StringVec, active_idx: i64,
+    ag_emails: StringVec, ag_tiers: StringVec, ag_actives: StringVec
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let mw: f64 = min_f64(760.0, win_w - 64.0)
+    let mh: f64 = min_f64(520.0, win_h - 80.0)
+    let mx0 = center_x(0.0, win_w, mw)
+    let my0 = center_y(0.0, win_h, mh)
+
+    push_quad_ex(win, mx0, my0, mw, mh, 14.0, 1.0, bg_modal(), border_strong())
+
+    // Left Preferences Sidebar (Screenshot 9)
+    let nav_w: f64 = 186.0
+    push_quad(win, mx0 + 1.0, my0 + 1.0, nav_w, mh - 2.0, 13.0, bg_sidebar())
+    push_quad(win, mx0 + nav_w, my0, 1.0, mh, 0.0, border_subtle())
+    draw_text(win, "Preferences", mx0 + 18.0, my0 + 18.0, 14.0, face_semibold(), text_primary())
+
+    let t0_act = (settings_tab == 0)
+    push_quad(win, mx0 + 10.0, my0 + 54.0, nav_w - 20.0, 32.0, 7.0, if t0_act { bg_active() } else { 0 })
+    draw_text(win, "Providers & Agents", mx0 + 20.0, my0 + 63.0, 12.0, face_medium(), if t0_act { text_white() } else { text_secondary() })
+
+    let t1_act = (settings_tab == 1)
+    push_quad(win, mx0 + 10.0, my0 + 92.0, nav_w - 20.0, 32.0, 7.0, if t1_act { bg_active() } else { 0 })
+    draw_text(win, "Accounts & Quota", mx0 + 20.0, my0 + 101.0, 12.0, face_medium(), if t1_act { text_white() } else { text_secondary() })
+
+    // Right Content Pane
+    let rx = mx0 + nav_w + 20.0
+    let rw = mw - nav_w - 38.0
+    let close_x = mx0 + mw - 84.0
+    let close_y = my0 + 14.0
+    let chov = hit_rect(mx, my, close_x, close_y, 68.0, 28.0)
+    push_quad_ex(win, close_x, close_y, 68.0, 28.0, 7.0, 1.0, if chov { bg_hover() } else { bg_pill() }, border_card())
+    draw_text(win, "Close", close_x + 17.0, close_y + 7.5, 12.0, face_medium(), text_primary())
+
+    if settings_tab == 1 {
+        draw_text(win, "Accounts & Quota", rx, my0 + 18.0, 16.0, face_semibold(), text_primary())
+        draw_text(win, "Shared ~/.forge-ade/antigravity_accounts.json · Antigravity ACP", rx, my0 + 42.0, 11.5, face_regular(), text_muted())
+
+        let mut i: i64 = 0
+        let mut ry = my0 + 74.0
+        while i < ag_emails.len() && i < 5 {
+            push_quad_ex(win, rx, ry, rw, 66.0, 10.0, 1.0, bg_card(), border_card())
+            push_quad(win, rx + 14.0, ry + 18.0, 8.0, 8.0, 4.0, accent_green())
+            draw_text(win, ag_emails.get(i), rx + 28.0, ry + 14.0, 13.0, face_semibold(), text_primary())
+            draw_text(win, `${ag_tiers.get(i)} · ${ag_actives.get(i)}`, rx + 28.0, ry + 36.0, 11.5, face_regular(), accent_cyan())
+            push_quad(win, rx + rw - 130.0, ry + 26.0, 110.0, 5.0, 2.5, bg_rail())
+            push_quad(win, rx + rw - 130.0, ry + 26.0, 86.0, 5.0, 2.5, accent_green())
+            ry = ry + 76.0
+            i = i + 1
+        }
+    } else {
+        draw_text(win, "Providers & Internal Models", rx, my0 + 18.0, 16.0, face_semibold(), text_primary())
+        draw_text(win, "Shared ~/.forge-ade/providers_config.json (click to activate)", rx, my0 + 42.0, 11.5, face_regular(), text_muted())
+
+        let n = pmodels.len()
+        let max_show = if n > 7 { 7 } else { n }
+        let mut i: i64 = 0
+        let mut ry = my0 + 74.0
+        while i < max_show {
+            let active = (i == active_idx)
+            let hov = hit_rect(mx, my, rx, ry, rw, 48.0)
+            if active {
+                push_quad_ex(win, rx, ry, rw, 48.0, 8.0, 1.0, bg_active(), border_focus())
+            } else if hov {
+                push_quad_ex(win, rx, ry, rw, 48.0, 8.0, 1.0, bg_hover(), border_subtle())
+            } else {
+                push_quad_ex(win, rx, ry, rw, 48.0, 8.0, 1.0, bg_card(), border_subtle())
+            }
+            draw_text(win, `${pnames.get(i)} · ${pmodels.get(i)}`, rx + 14.0, ry + 8.0, 12.5, face_semibold(), if active { text_white() } else { text_primary() })
+            draw_text(win, text_truncate(purls.get(i), 48), rx + 14.0, ry + 27.0, 11.0, face_mono(), text_muted())
+            let has_key = str_len(pkeys.get(i)) > 0
+            draw_text(win, if has_key { "API Key OK" } else { "Local" }, rx + rw - 82.0, ry + 16.0, 11.0, face_semibold(), if has_key { accent_green() } else { accent_cyan() })
+            ry = ry + 56.0
+            i = i + 1
+        }
+    }
+}

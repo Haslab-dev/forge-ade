@@ -1,0 +1,121 @@
+/// Pure-Arca Syntax Highlighter for ForgeADE Editor Mode.
+/// Tokenizes Arca / Go / Rust / JS / TS / JSON lines and renders colored segments
+/// via Metal GPU `draw_text_advance` (zero heap leak via Frame Scratch Arena).
+
+import { draw_text_advance } from "native"
+import {
+    text_primary, syn_keyword, syn_string, syn_comment, syn_number, syn_type, face_mono
+} from "theme"
+import { len as str_len, eq as str_eq, sub as str_sub, slice as str_slice, starts_with as str_starts_with, trim as str_trim } from "std/string"
+
+fn is_ident_char(ch: string) -> bool {
+    if str_len(ch) != 1 { return false }
+    if str_eq(ch, "_") { return true }
+    let c = ch
+    if str_eq(c, "a") || str_eq(c, "b") || str_eq(c, "c") || str_eq(c, "d") || str_eq(c, "e") || str_eq(c, "f") || str_eq(c, "g") || str_eq(c, "h") || str_eq(c, "i") || str_eq(c, "j") || str_eq(c, "k") || str_eq(c, "l") || str_eq(c, "m") { return true }
+    if str_eq(c, "n") || str_eq(c, "o") || str_eq(c, "p") || str_eq(c, "q") || str_eq(c, "r") || str_eq(c, "s") || str_eq(c, "t") || str_eq(c, "u") || str_eq(c, "v") || str_eq(c, "w") || str_eq(c, "x") || str_eq(c, "y") || str_eq(c, "z") { return true }
+    if str_eq(c, "A") || str_eq(c, "B") || str_eq(c, "C") || str_eq(c, "D") || str_eq(c, "E") || str_eq(c, "F") || str_eq(c, "G") || str_eq(c, "H") || str_eq(c, "I") || str_eq(c, "J") || str_eq(c, "K") || str_eq(c, "L") || str_eq(c, "M") { return true }
+    if str_eq(c, "N") || str_eq(c, "O") || str_eq(c, "P") || str_eq(c, "Q") || str_eq(c, "R") || str_eq(c, "S") || str_eq(c, "T") || str_eq(c, "U") || str_eq(c, "V") || str_eq(c, "W") || str_eq(c, "X") || str_eq(c, "Y") || str_eq(c, "Z") { return true }
+    if str_eq(c, "0") || str_eq(c, "1") || str_eq(c, "2") || str_eq(c, "3") || str_eq(c, "4") || str_eq(c, "5") || str_eq(c, "6") || str_eq(c, "7") || str_eq(c, "8") || str_eq(c, "9") { return true }
+    return false
+}
+
+fn is_digit_char(c: string) -> bool {
+    return str_eq(c, "0") || str_eq(c, "1") || str_eq(c, "2") || str_eq(c, "3") || str_eq(c, "4") || str_eq(c, "5") || str_eq(c, "6") || str_eq(c, "7") || str_eq(c, "8") || str_eq(c, "9")
+}
+
+fn is_keyword(w: string) -> bool {
+    if str_eq(w, "fn") || str_eq(w, "let") || str_eq(w, "mut") || str_eq(w, "return") || str_eq(w, "if") || str_eq(w, "else") || str_eq(w, "while") || str_eq(w, "for") { return true }
+    if str_eq(w, "import") || str_eq(w, "export") || str_eq(w, "from") || str_eq(w, "struct") || str_eq(w, "enum") || str_eq(w, "match") || str_eq(w, "break") || str_eq(w, "continue") { return true }
+    if str_eq(w, "extern") || str_eq(w, "extend") || str_eq(w, "needs") || str_eq(w, "true") || str_eq(w, "false") || str_eq(w, "pub") || str_eq(w, "use") || str_eq(w, "mod") { return true }
+    if str_eq(w, "func") || str_eq(w, "package") || str_eq(w, "type") || str_eq(w, "const") || str_eq(w, "var") || str_eq(w, "defer") || str_eq(w, "go") || str_eq(w, "range") || str_eq(w, "switch") || str_eq(w, "case") { return true }
+    if str_eq(w, "async") || str_eq(w, "await") || str_eq(w, "class") || str_eq(w, "def") || str_eq(w, "self") || str_eq(w, "impl") || str_eq(w, "trait") || str_eq(w, "null") || str_eq(w, "nil") { return true }
+    return false
+}
+
+fn is_type_or_builtin(w: string) -> bool {
+    if str_eq(w, "i64") || str_eq(w, "i32") || str_eq(w, "f64") || str_eq(w, "f32") || str_eq(w, "bool") || str_eq(w, "string") || str_eq(w, "void") { return true }
+    if str_eq(w, "int") || str_eq(w, "int64") || str_eq(w, "float64") || str_eq(w, "error") || str_eq(w, "byte") || str_eq(w, "usize") || str_eq(w, "String") { return true }
+    if str_eq(w, "StringVec") || str_eq(w, "StringMap") || str_eq(w, "Vec") || str_eq(w, "HashMap") || str_eq(w, "println") || str_eq(w, "print") { return true }
+    if str_eq(w, "Ffi") || str_eq(w, "Fs") || str_eq(w, "Net") || str_eq(w, "Process") || str_eq(w, "Env") || str_eq(w, "Stdio") { return true }
+    return false
+}
+
+/// Draw one syntax-highlighted code line at `(x, y)` using monospaced CoreText.
+export fn draw_highlighted_line(win: i64, line: string, x: f64, y: f64, size: f64) needs { Ffi } {
+    let n = str_len(line)
+    if n == 0 { return }
+    let trimmed = str_trim(line)
+    if str_starts_with(trimmed, "//") || str_starts_with(trimmed, "#") {
+        let _adv = draw_text_advance(win, line, x, y, size, face_mono(), syn_comment())
+        return
+    }
+
+    let mut cx = x
+    let mut i: i64 = 0
+    while i < n {
+        let ch = str_sub(line, i, i + 1)
+
+        // Inline `//` comment to end of line
+        if str_eq(ch, "/") && i + 1 < n && str_eq(str_sub(line, i + 1, i + 2), "/") {
+            let rest = str_slice(line, i)
+            let _a = draw_text_advance(win, rest, cx, y, size, face_mono(), syn_comment())
+            return
+        }
+
+        // String literal (`"`, `` ` ``, `'`)
+        if str_eq(ch, "\"") || str_eq(ch, "`") || str_eq(ch, "'") {
+            let quote = ch
+            let mut j = i + 1
+            while j < n {
+                let c2 = str_sub(line, j, j + 1)
+                if str_eq(c2, "\\") && j + 1 < n {
+                    j = j + 2
+                } else if str_eq(c2, quote) {
+                    j = j + 1
+                    break
+                } else {
+                    j = j + 1
+                }
+            }
+            let tok = str_sub(line, i, j)
+            cx = cx + draw_text_advance(win, tok, cx, y, size, face_mono(), syn_string())
+            i = j
+        } else if is_digit_char(ch) {
+            let mut j = i + 1
+            while j < n {
+                let c2 = str_sub(line, j, j + 1)
+                if is_digit_char(c2) || str_eq(c2, ".") || str_eq(c2, "x") {
+                    j = j + 1
+                } else {
+                    break
+                }
+            }
+            let tok = str_sub(line, i, j)
+            cx = cx + draw_text_advance(win, tok, cx, y, size, face_mono(), syn_number())
+            i = j
+        } else if is_ident_char(ch) {
+            let mut j = i + 1
+            while j < n && is_ident_char(str_sub(line, j, j + 1)) {
+                j = j + 1
+            }
+            let tok = str_sub(line, i, j)
+            let col = if is_keyword(tok) { syn_keyword() } else if is_type_or_builtin(tok) { syn_type() } else { text_primary() }
+            cx = cx + draw_text_advance(win, tok, cx, y, size, face_mono(), col)
+            i = j
+        } else {
+            // Batch consecutive non-ident/non-quote/non-digit characters for fast rendering
+            let mut j = i + 1
+            while j < n {
+                let c2 = str_sub(line, j, j + 1)
+                if is_ident_char(c2) || str_eq(c2, "\"") || str_eq(c2, "`") || str_eq(c2, "'") || str_eq(c2, "/") {
+                    break
+                }
+                j = j + 1
+            }
+            let tok = str_sub(line, i, j)
+            cx = cx + draw_text_advance(win, tok, cx, y, size, face_mono(), text_primary())
+            i = j
+        }
+    }
+}

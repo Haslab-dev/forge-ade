@@ -12,7 +12,10 @@ export fn icon_git_branch() -> i64 { return 8 }
 export fn icon_search() -> i64     { return 9 }
 export fn icon_floppy() -> i64     { return 10 }
 export fn icon_terminal() -> i64   { return 11 }
-export fn icon_count() -> i64      { return 12 }
+export fn icon_kanban() -> i64     { return 12 }
+export fn icon_palette() -> i64    { return 13 }
+export fn icon_sparkles() -> i64   { return 14 }
+export fn icon_count() -> i64      { return 15 }
 
 export fn icon_name(id: i64) -> string {
     if id == 0 { return "bolt" }
@@ -27,6 +30,9 @@ export fn icon_name(id: i64) -> string {
     if id == 9 { return "search" }
     if id == 10 { return "device-floppy" }
     if id == 11 { return "terminal-2" }
+    if id == 12 { return "layout-kanban" }
+    if id == 13 { return "palette" }
+    if id == 14 { return "sparkles" }
     return "bolt"
 }
 

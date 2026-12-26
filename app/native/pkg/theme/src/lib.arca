@@ -11,7 +11,7 @@ export fn bg_rail() -> i64        { return rgba(19, 18, 27, 255) }    // #13121B
 export fn bg_sidebar() -> i64     { return rgba(21, 20, 30, 255) }    // #15141E
 export fn bg_topbar() -> i64      { return rgba(19, 18, 27, 255) }    // #13121B seamless with rail & macOS traffic lights
 export fn bg_card() -> i64        { return rgba(30, 29, 42, 255) }    // #1E1D2A
-export fn bg_card_user() -> i64   { return rgba(36, 35, 54, 255) }    // #242336
+export fn bg_card_user() -> i64   { return rgba(45, 40, 71, 255) }    // #2D2847 ForgeADE purple user bubble
 export fn bg_card_code() -> i64   { return rgba(16, 15, 24, 255) }    // #100F18
 export fn bg_composer() -> i64    { return rgba(30, 29, 42, 255) }    // #1E1D2A
 export fn bg_pill() -> i64        { return rgba(36, 35, 54, 255) }    // #242336
@@ -36,6 +36,15 @@ export fn accent_orange_dim() -> i64 { return rgba(249, 115, 22, 42) }
 export fn accent_green() -> i64   { return rgba(34, 197, 94, 255) }   // #22C55E
 export fn accent_green_dim() -> i64 { return rgba(34, 197, 94, 42) }
 export fn accent_red() -> i64     { return rgba(239, 68, 68, 255) }   // #EF4444
+export fn accent_purple() -> i64  { return rgba(192, 132, 252, 255) } // #C084FC
+export fn accent_amber() -> i64   { return rgba(251, 191, 36, 255) }  // #FBBF24
+
+// ─── Syntax Highlighter Tokens ───────────────────────────────────────────────
+export fn syn_keyword() -> i64    { return rgba(192, 132, 252, 255) } // #C084FC
+export fn syn_string() -> i64     { return rgba(52, 211, 153, 255) }  // #34D399
+export fn syn_comment() -> i64    { return rgba(106, 112, 137, 255) } // #6A7089
+export fn syn_number() -> i64     { return rgba(251, 146, 60, 255) }  // #FB923C
+export fn syn_type() -> i64       { return rgba(56, 189, 248, 255) }  // #38BDF8
 
 // ─── Typography Colors ───────────────────────────────────────────────────────
 export fn text_primary() -> i64   { return rgba(243, 244, 246, 255) } // #F3F4F6
