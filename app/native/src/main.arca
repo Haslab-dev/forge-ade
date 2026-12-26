@@ -39,6 +39,9 @@ import {
     build_acp_command, extract_acp_conv_id, extract_acp_delta, extract_acp_tool
 } from "acp"
 import {
+    load_bot_groups, load_background_jobs, load_schedules, save_schedules, save_bots_config
+} from "automations"
+import {
     providers_config_path, bots_config_path,
     load_project_groups, load_project_sessions, load_all_recent_sessions,
     load_bot_sessions, load_session_messages_rich,
@@ -56,6 +59,10 @@ import {
     draw_kanban_view, draw_studio_view, draw_quota_popover, draw_settings_modal,
     draw_history_flyout, draw_project_flyout
 } from "./modes.arca"
+import {
+    bot_nav_w, bot_insp_w, draw_bot_left_nav, draw_bot_header,
+    draw_bot_dashboard_view, draw_bot_right_inspector, draw_bot_reset_modal
+} from "./bots_view.arca"
 import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file } from "std/fs"
 import { current_dir as env_cwd } from "std/env"
 import { now_ms, unix_ms } from "std/time"
@@ -262,6 +269,34 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
     let bot_sess_titles = StringVec.new()
     let bot_sess_metas = StringVec.new()
     let _bs0 = load_bot_sessions(bot_ids.get(0), bot_home_sess.get(0), bot_sess_paths, bot_sess_titles, bot_sess_metas)
+
+    let grp_ids = StringVec.new(); let grp_names = StringVec.new()
+    let grp_leads = StringVec.new(); let grp_policies = StringVec.new()
+    let _grp_cnt = load_bot_groups(grp_ids, grp_names, grp_leads, grp_policies)
+
+    let bg_ids = StringVec.new(); let bg_cmds = StringVec.new()
+    let bg_cwds = StringVec.new(); let bg_statuses = StringVec.new()
+    let _bg_cnt = load_background_jobs(bg_ids, bg_cmds, bg_cwds, bg_statuses)
+
+    let sched_ids = StringVec.new(); let sched_prompts = StringVec.new()
+    let sched_intervals = StringVec.new(); let sched_enableds = StringVec.new()
+    let _sched_cnt = load_schedules(sched_ids, sched_prompts, sched_intervals, sched_enableds)
+
+    let appr_titles = StringVec.new(); let appr_descs = StringVec.new()
+    appr_titles.push("Workspace Shell Access"); appr_descs.push("Allow bot to execute git status / read files")
+
+    let mut bot_view_tab: i64 = 0        // 0=Bot Chat, 1=Today, 2=Schedule, 3=Activity, 4=Group Chat
+    let mut active_grp: i64 = 0
+    let mut bot_detailed: bool = false
+    let mut bot_insp_open: bool = true
+    let mut bot_insp_tab: i64 = 0        // 0=Tasks, 1=Jobs, 2=Approvals, 3=Profile
+    let mut bot_reset_open: bool = false
+    let mut bot_nav_scroll: f64 = 0.0
+    let mut bot_new_job = ""
+    let mut prof_name = bot_names.get(0)
+    let mut prof_role = bot_roles.get(0)
+    let mut prof_prompt = bot_prompts.get(0)
+    let mut prof_focus: i64 = 0          // 0=none, 1=name, 2=role, 3=prompt
 
     let workspaces = StringVec.new()
     let _ws_cnt = load_recent_workspaces(workspaces)
@@ -518,18 +553,20 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         let ww = win_width(win)
         let wh = win_height(win)
         let rw = rail_width()
-        let show_drawer = drawer_open && (mode == 0 || mode == 1 || mode == 2)
-        let dw = if show_drawer { drawer_width() } else { 0.0 }
+        let show_drawer = drawer_open && (mode == 0 || mode == 2)
+        let dw = if show_drawer { drawer_width() } else if mode == 1 { bot_nav_w() } else { 0.0 }
+        let right_insp_w = if mode == 1 && bot_insp_open { bot_insp_w() } else { 0.0 }
         let main_x = rw + dw
-        let main_w = max_f64(320.0, ww - main_x)
+        let main_w = max_f64(320.0, ww - main_x - right_insp_w)
         let top_h = topbar_height()
         let st_h = statusbar_height()
         let comp_h = composer_height()
         let show_review = (mode == 0) && review_changed_cnt > 0 && !review_dismissed
         let review_h: f64 = if show_review { 40.0 } else { 0.0 }
+        let bot_hdr_h: f64 = if mode == 1 && (bot_view_tab == 0 || bot_view_tab == 4) { 46.0 } else { 0.0 }
         let comp_y = wh - st_h - comp_h - 10.0
         let review_y = comp_y - 38.0
-        let chat_view_y = top_h + 4.0
+        let chat_view_y = top_h + bot_hdr_h + 4.0
         let chat_view_h = max_f64(120.0, comp_y - review_h - chat_view_y - 8.0)
         let is_streaming = (http_handle != 0) || (proc_handle != 0)
 
@@ -562,6 +599,22 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             )
         }
 
+        if mode == 1 {
+            draw_bot_left_nav(
+                win, rw, top_h, wh - top_h - st_h, mx, my, bot_nav_scroll,
+                bot_view_tab, active_grp, active_bot, active_bot_sess,
+                grp_names, grp_policies, bot_names, bot_roles, bot_sess_titles, bot_sess_metas
+            )
+            if bot_insp_open {
+                draw_bot_right_inspector(
+                    win, main_x + main_w, top_h, wh - top_h - st_h, mx, my,
+                    bot_insp_tab, kb_keys, kb_titles, kb_statuses,
+                    sched_prompts, sched_intervals, sched_enableds,
+                    appr_titles, appr_descs, prof_name, prof_role, prof_prompt, prof_focus
+                )
+            }
+        }
+
         if mode == 2 {
             let shown_buf = if ed_show_diff { ed_diff_cache } else { ed_content }
             ed_content_h = draw_editor_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, ed_scroll, ed_file_path, shown_buf, ed_dirty, ed_show_diff)
@@ -569,7 +622,18 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             draw_kanban_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, path_basename(workspace_dir), kb_new_task, kb_keys, kb_titles, kb_statuses, kb_priorities, kb_assignees)
         } else if mode == 4 {
             draw_studio_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, studio_sub, studio_brush, paint_x, paint_y, paint_c, vault_names, vault_paths)
+        } else if mode == 1 && bot_view_tab >= 1 && bot_view_tab <= 3 {
+            draw_bot_dashboard_view(
+                win, main_x, top_h, main_w, wh - top_h - st_h, mx, my,
+                bot_view_tab, bot_new_job, bot_names, sched_prompts, sched_intervals, sched_enableds,
+                bg_cmds, bg_cwds, bg_statuses, kb_titles, kb_statuses
+            )
         } else {
+            if mode == 1 {
+                let bh_title = if bot_view_tab == 4 && active_grp < grp_names.len() { `# ${grp_names.get(active_grp)}` } else { cur_bot_name }
+                let bh_sub = if bot_view_tab == 4 && active_grp < grp_policies.len() { grp_policies.get(active_grp) } else { cur_bot_role }
+                draw_bot_header(win, main_x, top_h, main_w, mx, my, active_bot, bh_title, bh_sub, bot_detailed, bot_insp_open)
+            }
             if heights_dirty || main_w != cached_chat_w || msg_heights.len() != msg_roles.len() {
                 chat_content_h = rebuild_chat_heights(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights)
                 cached_chat_w = main_w
@@ -618,6 +682,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         }
         if quota_open { draw_quota_popover(win, wh, mx, my, ag_emails, ag_tiers, ag_actives) }
         if settings_open { draw_settings_modal(win, ww, wh, mx, my, settings_tab, prov_names, prov_urls, prov_keys, prov_models, active_prov, ag_emails, ag_tiers, ag_actives) }
+        if bot_reset_open { draw_bot_reset_modal(win, ww, wh, mx, my, cur_bot_name) }
 
         end_frame(win)
 
@@ -658,6 +723,9 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 let mut pi: i64 = 0
                 while pi < prov_models.len() { total_ph = total_ph + 38.0; pi = pi + 1 }
                 popover_scroll = scroll_apply(popover_scroll, dy, 12.0, total_ph, 250.0)
+            } else if mode == 1 && mx >= rw && mx < main_x {
+                let bnav_h = 140.0 + (1.0 * grp_names.len()) * 42.0 + (1.0 * bot_names.len()) * 48.0 + (1.0 * bot_sess_titles.len()) * 44.0
+                bot_nav_scroll = scroll_apply(bot_nav_scroll, dy, 16.0, bnav_h, wh - top_h - st_h - 120.0)
             } else if show_drawer && mx >= rw && mx < main_x {
                 let mut sh_total: f64 = 24.0
                 if mode == 0 {
@@ -687,6 +755,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             if key == 53 {
                 settings_open = false; quota_open = false; popover_open = 0
                 history_flyout = false; proj_flyout_idx = -1; model_search = ""
+                bot_reset_open = false; prof_focus = 0
             } else if is_cmd && key == 14 {
                 // Cmd+E: open History Search flyout
                 history_flyout = !history_flyout; proj_flyout_idx = -1; popover_open = 0
@@ -732,6 +801,25 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     let next_ed = editor_apply_key(ed_content, key, mods, txt, clip)
                     if !str_eq(next_ed, ed_content) { ed_content = next_ed; ed_dirty = true }
                 }
+            } else if mode == 1 && bot_insp_open && bot_insp_tab == 3 && prof_focus > 0 && !settings_open {
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if prof_focus == 1 { prof_name = text_apply_key(prof_name, key, mods, txt, clip) }
+                else if prof_focus == 2 { prof_role = text_apply_key(prof_role, key, mods, txt, clip) }
+                else if prof_focus == 3 { prof_prompt = text_apply_key(prof_prompt, key, mods, txt, clip) }
+            } else if mode == 1 && bot_view_tab == 2 && !settings_open {
+                if text_is_submit(key, mods) {
+                    let jt = str_trim(bot_new_job)
+                    if str_len(jt) > 0 {
+                        sched_ids.push(`sched-${unix_ms()}`)
+                        sched_prompts.push(jt); sched_intervals.push("Every 30m"); sched_enableds.push("1")
+                        bot_new_job = ""
+                        let _ok = save_schedules(sched_ids, sched_prompts, sched_intervals, sched_enableds)
+                        status_msg = "Added scheduled job to schedules.json"
+                    }
+                } else {
+                    let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                    bot_new_job = text_apply_key(bot_new_job, key, mods, txt, clip)
+                }
             } else if (mode == 0 || mode == 1) && !settings_open {
                 if text_is_submit(key, mods) {
                     let prompt = str_trim(input_text)
@@ -742,6 +830,18 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                             let att_body = text_truncate(fs_read(attached_path), 2400)
                             full_prompt = `${prompt}\n\n[Attached file: ${attached_path}]\n\`\`\`\n${att_body}\n\`\`\``
                             attached_path = ""; attached_name = ""
+                        }
+                        // @BotName routing in Bot Mode!
+                        if mode == 1 && str_starts_with(prompt, "@") {
+                            let mut bi: i64 = 0
+                            while bi < bot_names.len() {
+                                let tag = `@${str_lower(bot_names.get(bi))}`
+                                if str_starts_with(str_lower(prompt), tag) {
+                                    active_bot = bi; prof_name = bot_names.get(bi); prof_role = bot_roles.get(bi); prof_prompt = bot_prompts.get(bi)
+                                    break
+                                }
+                                bi = bi + 1
+                            }
                         }
                         if msg_roles.len() == 0 {
                             session_title = text_truncate(prompt, 36)
@@ -782,8 +882,25 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             mx = ev_x(win); my = ev_y(win)
             let mut handled: bool = false
 
+            // 0. Bot Reset Session Confirmation Modal
+            if bot_reset_open {
+                handled = true
+                let mw: f64 = 380.0; let mh: f64 = 164.0
+                let mx0 = center_x(0.0, ww, mw); let my0 = center_y(0.0, wh, mh)
+                let cy = my0 + mh - 46.0
+                if hit_rect(mx, my, mx0 + mw - 98.0, cy, 78.0, 30.0) {
+                    clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                    active_bot_sess = -1; session_id = i64_to_str(unix_ms())
+                    session_title = `${bot_names.get(active_bot)} Chat`
+                    heights_dirty = true; chat_scroll = 0.0; bot_reset_open = false
+                    status_msg = `Reset session for ${bot_names.get(active_bot)}`
+                } else {
+                    bot_reset_open = false
+                }
+            }
+
             // 1. Settings Modal
-            if settings_open {
+            if !handled && settings_open {
                 handled = true
                 let mw = min_f64(760.0, ww - 64.0)
                 let mh = min_f64(520.0, wh - 80.0)
@@ -1004,6 +1121,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     mode = 0; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1; status_msg = "Agent Mode"
                 } else if hit_rect(mx, my, 10.0, 88.0, 36.0, 34.0) {
                     mode = 1; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1
+                    prof_name = bot_names.get(active_bot); prof_role = bot_roles.get(active_bot); prof_prompt = bot_prompts.get(active_bot); prof_focus = 0
                     let bcnt = load_bot_sessions(bot_ids.get(active_bot), bot_home_sess.get(active_bot), bot_sess_paths, bot_sess_titles, bot_sess_metas)
                     if bcnt > 0 {
                         active_bot_sess = 0; session_title = bot_sess_titles.get(0)
@@ -1264,6 +1382,199 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 }
             }
 
+            // 8B. Standalone 3-Column Bot Mode Clicks (Left Nav + Header + Dashboard + Right Inspector)
+            if !handled && mode == 1 && my >= top_h && my < wh - st_h {
+                // Left Bot Nav Column
+                if mx >= rw && mx < main_x {
+                    handled = true
+                    let bw = bot_nav_w()
+                    let mut cy = top_h + 10.0
+                    let mut nav_hit: bool = false
+                    let mut ni: i64 = 0
+                    while ni < 3 {
+                        if hit_rect(mx, my, rw + 8.0, cy, bw - 16.0, 30.0) {
+                            bot_view_tab = ni + 1; prof_focus = 0; nav_hit = true
+                            if bot_view_tab == 2 { let _s = load_schedules(sched_ids, sched_prompts, sched_intervals, sched_enableds) }
+                            else if bot_view_tab == 3 { let _b = load_background_jobs(bg_ids, bg_cmds, bg_cwds, bg_statuses) }
+                            break
+                        }
+                        cy = cy + 34.0; ni = ni + 1
+                    }
+                    if !nav_hit {
+                        let list_y = top_h + 122.0
+                        let mut y = list_y + 2.0 - bot_nav_scroll
+                        y = y + 20.0 // GROUPS header
+                        let mut gi: i64 = 0
+                        while gi < grp_names.len() && !nav_hit {
+                            if hit_rect(mx, my, rw + 8.0, y, bw - 16.0, 38.0) {
+                                bot_view_tab = 4; active_grp = gi; prof_focus = 0; nav_hit = true
+                                status_msg = `Bot Group: #${grp_names.get(gi)}`
+                            }
+                            y = y + 42.0; gi = gi + 1
+                        }
+                        if !nav_hit {
+                            y = y + 6.0
+                            if hit_rect(mx, my, rw + bw - 66.0, y, 54.0, 20.0) {
+                                // + Bot: create new bot and persist to bots.json
+                                let bid = `bot-${unix_ms()}`
+                                let bnm = `Bot ${bot_names.len() + 1}`
+                                bot_ids.push(bid); bot_names.push(bnm); bot_roles.push("Custom Assistant")
+                                bot_prompts.push("You are a helpful specialist assistant."); bot_ws.push(workspace_dir); bot_home_sess.push("")
+                                active_bot = bot_names.len() - 1; bot_view_tab = 0; bot_insp_open = true; bot_insp_tab = 3
+                                prof_name = bnm; prof_role = "Custom Assistant"; prof_prompt = "You are a helpful specialist assistant."; prof_focus = 1
+                                let _ok = save_bots_config(bot_ids, bot_names, bot_roles, bot_prompts, bot_ws, bot_home_sess)
+                                status_msg = `Created ${bnm} (edit Profile on right)`
+                                nav_hit = true
+                            }
+                            y = y + 24.0
+                        }
+                        let mut bi: i64 = 0
+                        while bi < bot_names.len() && !nav_hit {
+                            if hit_rect(mx, my, rw + 8.0, y, bw - 16.0, 44.0) {
+                                active_bot = bi; bot_view_tab = 0; prof_focus = 0
+                                prof_name = bot_names.get(bi); prof_role = bot_roles.get(bi); prof_prompt = bot_prompts.get(bi)
+                                let bcnt = load_bot_sessions(bot_ids.get(bi), bot_home_sess.get(bi), bot_sess_paths, bot_sess_titles, bot_sess_metas)
+                                if bcnt > 0 {
+                                    active_bot_sess = 0; session_title = bot_sess_titles.get(0)
+                                    let lm = load_session_messages_rich(bot_sess_paths.get(0), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                    sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
+                                    status_msg = `Bot: ${bot_names.get(bi)} (${lm} msgs)`
+                                } else {
+                                    active_bot_sess = -1; clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                                    session_id = i64_to_str(unix_ms()); session_title = bot_names.get(bi)
+                                    status_msg = `Bot: ${bot_names.get(bi)} (new chat)`
+                                }
+                                chat_scroll = 0.0; nav_hit = true
+                            }
+                            y = y + 48.0; bi = bi + 1
+                        }
+                        if !nav_hit {
+                            y = y + 8.0
+                            if hit_rect(mx, my, rw + bw - 66.0, y + 1.0, 54.0, 20.0) {
+                                active_bot_sess = -1; bot_view_tab = 0
+                                clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                                session_id = i64_to_str(unix_ms()); session_title = `${bot_names.get(active_bot)} Chat`
+                                chat_scroll = 0.0; nav_hit = true; status_msg = `New chat with ${bot_names.get(active_bot)}`
+                            }
+                            y = y + 26.0
+                        }
+                        let mut si: i64 = 0
+                        while si < bot_sess_titles.len() && !nav_hit {
+                            if hit_rect(mx, my, rw + 8.0, y, bw - 16.0, 40.0) {
+                                active_bot_sess = si; bot_view_tab = 0; session_title = bot_sess_titles.get(si)
+                                let lm = load_session_messages_rich(bot_sess_paths.get(si), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
+                                chat_scroll = 0.0; nav_hit = true; status_msg = `Loaded bot chat (${lm} msgs)`
+                            }
+                            y = y + 44.0; si = si + 1
+                        }
+                    }
+                } else if bot_insp_open && mx >= main_x + main_w {
+                    // Right Bot Inspector (`Tasks | Jobs | Approvals | Profile`)
+                    handled = true
+                    let ix = main_x + main_w; let iw = bot_insp_w()
+                    let tw = (iw - 16.0) * 0.25
+                    if my < top_h + 42.0 {
+                        let mut ti: i64 = 0
+                        while ti < 4 {
+                            if hit_rect(mx, my, ix + 8.0 + (1.0 * ti) * tw, top_h + 8.0, tw - 2.0, 28.0) {
+                                bot_insp_tab = ti; prof_focus = 0; break
+                            }
+                            ti = ti + 1
+                        }
+                    } else if bot_insp_tab == 1 {
+                        // Jobs Run Now
+                        let mut i: i64 = 0; let mut ry = top_h + 72.0
+                        while i < sched_prompts.len() && i < 10 {
+                            if hit_rect(mx, my, ix + iw - 66.0, ry + 26.0, 48.0, 20.0) {
+                                bot_view_tab = 0; input_text = sched_prompts.get(i)
+                                status_msg = "Loaded job prompt into Bot composer (press Enter to run)"; break
+                            }
+                            ry = ry + 60.0; i = i + 1
+                        }
+                    } else if bot_insp_tab == 2 {
+                        // Approvals Approve / Deny
+                        let mut i: i64 = 0; let mut ry = top_h + 72.0
+                        while i < appr_titles.len() {
+                            if hit_rect(mx, my, ix + 18.0, ry + 48.0, 80.0, 22.0) || hit_rect(mx, my, ix + 106.0, ry + 48.0, 68.0, 22.0) {
+                                let approved = hit_rect(mx, my, ix + 18.0, ry + 48.0, 80.0, 22.0)
+                                let lbl = appr_titles.get(i)
+                                let nt = StringVec.new(); let nd = StringVec.new()
+                                let mut k: i64 = 0
+                                while k < appr_titles.len() {
+                                    if k != i { nt.push(appr_titles.get(k)); nd.push(appr_descs.get(k)) }
+                                    k = k + 1
+                                }
+                                appr_titles.clear(); appr_descs.clear()
+                                let mut m: i64 = 0
+                                while m < nt.len() { appr_titles.push(nt.get(m)); appr_descs.push(nd.get(m)); m = m + 1 }
+                                nt.free(); nd.free()
+                                status_msg = if approved { `Approved: ${lbl}` } else { `Denied: ${lbl}` }
+                                break
+                            }
+                            ry = ry + 86.0; i = i + 1
+                        }
+                    } else if bot_insp_tab == 3 {
+                        // Profile field focus & Save Profile
+                        let body_y = top_h + 50.0
+                        let body_h = max_f64(120.0, wh - top_h - st_h - 56.0)
+                        let sp_h = max_f64(140.0, body_h - 210.0)
+                        let save_y = body_y + 160.0 + sp_h
+                        if hit_rect(mx, my, ix + 12.0, body_y + 39.0, iw - 24.0, 30.0) { prof_focus = 1 }
+                        else if hit_rect(mx, my, ix + 12.0, body_y + 95.0, iw - 24.0, 30.0) { prof_focus = 2 }
+                        else if hit_rect(mx, my, ix + 12.0, body_y + 151.0, iw - 24.0, sp_h) { prof_focus = 3 }
+                        else if hit_rect(mx, my, ix + 12.0, save_y, iw - 24.0, 32.0) {
+                            bot_names.set(active_bot, prof_name)
+                            bot_roles.set(active_bot, prof_role)
+                            bot_prompts.set(active_bot, prof_prompt)
+                            prof_focus = 0
+                            let _ok = save_bots_config(bot_ids, bot_names, bot_roles, bot_prompts, bot_ws, bot_home_sess)
+                            status_msg = `Saved ${prof_name} profile to ~/.forge-ade/bots.json`
+                        } else { prof_focus = 0 }
+                    }
+                } else if (bot_view_tab == 0 || bot_view_tab == 4) && my < top_h + 46.0 {
+                    // Center Bot Header buttons: Simple | Detailed, Reset, Inspector toggle
+                    handled = true
+                    let insp_x = main_x + main_w - 38.0
+                    let rst_x = insp_x - 62.0
+                    let seg_x = rst_x - 134.0
+                    if hit_rect(mx, my, insp_x, top_h + 10.0, 26.0, 26.0) { bot_insp_open = !bot_insp_open }
+                    else if hit_rect(mx, my, rst_x, top_h + 10.0, 54.0, 26.0) { bot_reset_open = true }
+                    else if hit_rect(mx, my, seg_x + 3.0, top_h + 13.0, 58.0, 20.0) { bot_detailed = false; status_msg = "Bot Mode: Simple view" }
+                    else if hit_rect(mx, my, seg_x + 63.0, top_h + 13.0, 60.0, 20.0) { bot_detailed = true; status_msg = "Bot Mode: Detailed view" }
+                } else if bot_view_tab == 2 {
+                    // Schedule Dashboard Clicks (+ Add Job, Toggle, Run Now)
+                    handled = true
+                    let pad: f64 = 24.0
+                    let add_y = top_h + 74.0
+                    let add_w = max_f64(180.0, main_w - pad * 2.0 - 96.0)
+                    if hit_rect(mx, my, main_x + pad + add_w + 8.0, add_y, 88.0, 32.0) {
+                        let jt = str_trim(bot_new_job)
+                        if str_len(jt) > 0 {
+                            sched_ids.push(`sched-${unix_ms()}`)
+                            sched_prompts.push(jt); sched_intervals.push("Every 30m"); sched_enableds.push("1")
+                            bot_new_job = ""
+                            let _ok = save_schedules(sched_ids, sched_prompts, sched_intervals, sched_enableds)
+                            status_msg = "Added scheduled job"
+                        }
+                    } else {
+                        let mut i: i64 = 0; let mut ry = top_h + 122.0
+                        while i < sched_prompts.len() {
+                            if hit_rect(mx, my, main_x + pad + 12.0, ry + 15.0, 38.0, 24.0) {
+                                let cur = sched_enableds.get(i)
+                                sched_enableds.set(i, if str_eq(cur, "1") { "0" } else { "1" })
+                                let _ok = save_schedules(sched_ids, sched_prompts, sched_intervals, sched_enableds)
+                                status_msg = "Toggled scheduled job"; break
+                            } else if hit_rect(mx, my, main_x + main_w - pad - 86.0, ry + 15.0, 74.0, 28.0) {
+                                bot_view_tab = 0; input_text = sched_prompts.get(i)
+                                status_msg = "Loaded job prompt into Bot composer"; break
+                            }
+                            ry = ry + 66.0; i = i + 1
+                        }
+                    }
+                }
+            }
+
             // 9. Kanban Clicks
             if !handled && mode == 3 {
                 handled = true
@@ -1442,7 +1753,19 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                                 full_prompt = `${prompt}\n\n[Attached file: ${attached_path}]\n\`\`\`\n${att_body}\n\`\`\``
                                 attached_path = ""; attached_name = ""
                             }
-                            if msg_roles.len() == 0 {
+                            // @BotName routing in Bot Mode!
+                        if mode == 1 && str_starts_with(prompt, "@") {
+                            let mut bi: i64 = 0
+                            while bi < bot_names.len() {
+                                let tag = `@${str_lower(bot_names.get(bi))}`
+                                if str_starts_with(str_lower(prompt), tag) {
+                                    active_bot = bi; prof_name = bot_names.get(bi); prof_role = bot_roles.get(bi); prof_prompt = bot_prompts.get(bi)
+                                    break
+                                }
+                                bi = bi + 1
+                            }
+                        }
+                        if msg_roles.len() == 0 {
                                 session_title = text_truncate(prompt, 36)
                                 if active_tab >= 0 && active_tab < tab_titles.len() { tab_titles.set(active_tab, session_title) }
                             }

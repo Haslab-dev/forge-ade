@@ -1,0 +1,404 @@
+/// Standalone 3-Column Bot Mode + Right Bot Inspector (`Tasks | Jobs | Approvals | Profile`)
+/// Mirrors `forge-ade/app/native/internal/ui/bots_screen.go` & `bot_panel.go` in Pure Arca.
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_text, draw_text_wrapped, measure_text_width
+} from "native"
+import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate } from "ui"
+import {
+    bg_canvas, bg_rail, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active,
+    bg_modal, bg_backdrop, border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
+    accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import { bot_avatar_color } from "./widgets.arca"
+import { StringVec } from "std/collections"
+import { len as str_len, eq as str_eq, left as str_left } from "std/string"
+
+export fn bot_nav_w() -> f64 { return 244.0 }
+export fn bot_insp_w() -> f64 { return 304.0 }
+
+// ─── 1. Left Bot Navigation Column (`Today`, `Schedule`, `Activity`, `Groups`, `Bots`, `History`) ───
+
+export fn draw_bot_left_nav(
+    win: i64, x: f64, y0: f64, h: f64, mx: f64, my: f64, scroll_y: f64,
+    bot_view_tab: i64, active_grp: i64, active_bot: i64, active_bot_sess: i64,
+    grp_names: StringVec, grp_policies: StringVec,
+    bot_names: StringVec, bot_roles: StringVec,
+    bot_sess_titles: StringVec, bot_sess_metas: StringVec
+) needs { Ffi } {
+    let w = bot_nav_w()
+    push_quad(win, x, y0, w, h, 0.0, bg_sidebar())
+    push_quad(win, x + w - 1.0, y0, 1.0, h, 0.0, border_subtle())
+
+    // Top 3 Workspace Views: Today, Schedule, Activity
+    let mut cy = y0 + 10.0
+    let mut ni: i64 = 0
+    while ni < 3 {
+        let tid = ni + 1 // 1=Today, 2=Schedule, 3=Activity
+        let act = (bot_view_tab == tid)
+        let hov = hit_rect(mx, my, x + 8.0, cy, w - 16.0, 30.0)
+        if act { push_quad_ex(win, x + 8.0, cy, w - 16.0, 30.0, 7.0, 1.0, bg_active(), border_focus()) }
+        else if hov { push_quad(win, x + 8.0, cy, w - 16.0, 30.0, 7.0, bg_hover()) }
+        let lbl = if ni == 0 { "☀  Today" } else if ni == 1 { "⏱  Schedule" } else { "⚡  Activity" }
+        draw_text(win, lbl, x + 16.0, cy + 7.5, 12.0, face_medium(), if act { text_white() } else { text_secondary() })
+        cy = cy + 34.0
+        ni = ni + 1
+    }
+
+    push_quad(win, x + 12.0, cy + 2.0, w - 24.0, 1.0, 0.0, border_subtle())
+    cy = cy + 10.0
+
+    // Scrollable Groups + Bots + Bot History
+    let list_y = cy
+    let list_h = max_f64(120.0, y0 + h - list_y - 6.0)
+    push_clip(win, x, list_y, w - 1.0, list_h)
+
+    let mut y = list_y + 2.0 - scroll_y
+
+    // GROUPS section
+    draw_text(win, `GROUPS (${grp_names.len()})`, x + 14.0, y, 10.0, face_semibold(), text_dim())
+    y = y + 20.0
+    let mut gi: i64 = 0
+    while gi < grp_names.len() {
+        let act = (bot_view_tab == 4 && gi == active_grp)
+        let hov = hit_rect(mx, my, x + 8.0, y, w - 16.0, 38.0) && my >= list_y
+        if act { push_quad_ex(win, x + 8.0, y, w - 16.0, 38.0, 7.0, 1.0, bg_active(), border_focus()) }
+        else if hov { push_quad(win, x + 8.0, y, w - 16.0, 38.0, 7.0, bg_hover()) }
+        push_quad(win, x + 14.0, y + 7.0, 24.0, 24.0, 6.0, accent_purple())
+        draw_text(win, "#", x + 22.0, y + 11.5, 12.0, face_semibold(), text_white())
+        draw_text(win, text_truncate(grp_names.get(gi), 18), x + 46.0, y + 5.0, 12.0, face_semibold(), if act { text_white() } else { text_primary() })
+        draw_text(win, text_truncate(grp_policies.get(gi), 22), x + 46.0, y + 21.0, 10.0, face_regular(), text_muted())
+        y = y + 42.0
+        gi = gi + 1
+    }
+
+    // BOTS section
+    y = y + 6.0
+    draw_text(win, `BOTS (${bot_names.len()})`, x + 14.0, y + 3.0, 10.0, face_semibold(), text_dim())
+    let nbhov = hit_rect(mx, my, x + w - 66.0, y, 54.0, 20.0) && my >= list_y
+    push_quad_ex(win, x + w - 66.0, y, 54.0, 20.0, 5.0, 1.0, if nbhov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "+ Bot", x + w - 55.0, y + 3.0, 10.5, face_medium(), accent_cyan())
+    y = y + 24.0
+
+    let mut bi: i64 = 0
+    while bi < bot_names.len() {
+        let act = (bot_view_tab == 0 && bi == active_bot)
+        let hov = hit_rect(mx, my, x + 8.0, y, w - 16.0, 44.0) && my >= list_y
+        if act { push_quad_ex(win, x + 8.0, y, w - 16.0, 44.0, 7.0, 1.0, bg_active(), border_card()) }
+        else if hov { push_quad(win, x + 8.0, y, w - 16.0, 44.0, 7.0, bg_hover()) }
+        let nm = bot_names.get(bi)
+        push_quad(win, x + 14.0, y + 9.0, 26.0, 26.0, 13.0, bot_avatar_color(bi))
+        draw_text(win, str_left(nm, 1), x + 23.0, y + 14.5, 11.5, face_semibold(), text_white())
+        draw_text(win, text_truncate(nm, 19), x + 48.0, y + 7.0, 12.0, face_semibold(), if act { text_white() } else { text_primary() })
+        draw_text(win, text_truncate(bot_roles.get(bi), 23), x + 48.0, y + 24.0, 10.0, face_regular(), text_muted())
+        y = y + 48.0
+        bi = bi + 1
+    }
+
+    // BOT SESSIONS history section
+    y = y + 8.0
+    push_quad(win, x + 12.0, y - 4.0, w - 24.0, 1.0, 0.0, border_subtle())
+    draw_text(win, "BOT SESSIONS", x + 14.0, y + 4.0, 10.0, face_semibold(), text_dim())
+    let nshov = hit_rect(mx, my, x + w - 66.0, y + 1.0, 54.0, 20.0) && my >= list_y
+    push_quad_ex(win, x + w - 66.0, y + 1.0, 54.0, 20.0, 5.0, 1.0, if nshov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "+ New", x + w - 56.0, y + 4.0, 10.5, face_medium(), accent_green())
+    y = y + 26.0
+
+    if bot_sess_titles.len() == 0 {
+        draw_text(win, "No saved bot sessions yet.", x + 14.0, y + 4.0, 11.0, face_regular(), text_dim())
+    } else {
+        let mut si: i64 = 0
+        while si < bot_sess_titles.len() {
+            let act = (si == active_bot_sess)
+            let hov = hit_rect(mx, my, x + 8.0, y, w - 16.0, 40.0) && my >= list_y
+            if act { push_quad_ex(win, x + 8.0, y, w - 16.0, 40.0, 7.0, 1.0, bg_active(), border_focus()) }
+            else if hov { push_quad(win, x + 8.0, y, w - 16.0, 40.0, 7.0, bg_hover()) }
+            draw_text(win, text_truncate(bot_sess_titles.get(si), 24), x + 14.0, y + 5.0, 11.5, face_medium(), if act { text_white() } else { text_primary() })
+            draw_text(win, bot_sess_metas.get(si), x + 14.0, y + 22.0, 10.0, face_regular(), text_muted())
+            y = y + 44.0
+            si = si + 1
+        }
+    }
+    pop_clip(win)
+}
+
+// ─── 2. Center Bot Header (`Simple | Detailed`, `Reset`, Inspector Toggle) ───
+
+export fn draw_bot_header(
+    win: i64, x: f64, y: f64, w: f64, mx: f64, my: f64,
+    bot_idx: i64, title: string, subtitle: string,
+    detailed_mode: bool, insp_open: bool
+) needs { Ffi } {
+    push_quad(win, x, y, w, 46.0, 0.0, bg_modal())
+    push_quad(win, x, y + 45.0, w, 1.0, 0.0, border_subtle())
+
+    push_quad(win, x + 14.0, y + 9.0, 28.0, 28.0, 14.0, bot_avatar_color(bot_idx))
+    draw_text(win, str_left(title, 1), x + 23.5, y + 15.5, 12.0, face_semibold(), text_white())
+    draw_text(win, text_truncate(title, 26), x + 50.0, y + 8.0, 13.0, face_semibold(), text_primary())
+    draw_text(win, text_truncate(subtitle, 36), x + 50.0, y + 25.0, 10.5, face_regular(), text_muted())
+
+    // Right controls: [Simple | Detailed]  [Reset]  [◨]
+    let insp_x = x + w - 38.0
+    let ihov = hit_rect(mx, my, insp_x, y + 10.0, 26.0, 26.0)
+    push_quad_ex(win, insp_x, y + 10.0, 26.0, 26.0, 6.0, 1.0, if insp_open { bg_active() } else if ihov { bg_hover() } else { bg_pill() }, border_subtle())
+    push_quad(win, insp_x + 5.0, y + 15.0, 9.0, 16.0, 1.5, border_strong())
+    push_quad(win, insp_x + 16.0, y + 15.0, 5.0, 16.0, 1.5, if insp_open { accent_indigo() } else { text_muted() })
+
+    let rst_x = insp_x - 62.0
+    let rhov = hit_rect(mx, my, rst_x, y + 10.0, 54.0, 26.0)
+    push_quad_ex(win, rst_x, y + 10.0, 54.0, 26.0, 6.0, 1.0, if rhov { accent_orange_dim() } else { bg_pill() }, border_subtle())
+    draw_text(win, "Reset", rst_x + 11.0, y + 16.0, 11.0, face_medium(), accent_orange())
+
+    let seg_x = rst_x - 134.0
+    push_quad_ex(win, seg_x, y + 10.0, 126.0, 26.0, 7.0, 1.0, bg_rail(), border_subtle())
+    push_quad(win, seg_x + 3.0, y + 13.0, 58.0, 20.0, 5.0, if !detailed_mode { bg_active() } else { 0 })
+    draw_text(win, "Simple", seg_x + 13.0, y + 16.5, 10.5, face_medium(), if !detailed_mode { text_white() } else { text_muted() })
+    push_quad(win, seg_x + 63.0, y + 13.0, 60.0, 20.0, 5.0, if detailed_mode { bg_active() } else { 0 })
+    draw_text(win, "Detailed", seg_x + 71.0, y + 16.5, 10.5, face_medium(), if detailed_mode { text_white() } else { text_muted() })
+}
+
+// ─── 3. Center Non-Chat Views (`Today`, `Schedule`, `Activity`) ──────────────
+
+export fn draw_bot_dashboard_view(
+    win: i64, x: f64, y: f64, w: f64, h: f64, mx: f64, my: f64,
+    bot_view_tab: i64, new_job_text: string,
+    bot_names: StringVec, sched_prompts: StringVec, sched_intervals: StringVec, sched_enableds: StringVec,
+    bg_cmds: StringVec, bg_cwds: StringVec, bg_statuses: StringVec,
+    kb_titles: StringVec, kb_statuses: StringVec
+) needs { Ffi } {
+    push_clip(win, x, y, w, h)
+    let pad: f64 = 24.0
+
+    if bot_view_tab == 1 {
+        // TODAY Dashboard
+        draw_text(win, "Today · Bot Command Center", x + pad, y + 20.0, 18.0, face_semibold(), text_white())
+        draw_text(win, "Live overview of configured bots, scheduled routines, background runs, and workspace tasks.", x + pad, y + 46.0, 12.0, face_regular(), text_muted())
+
+        let cw = max_f64(140.0, (w - pad * 2.0 - 24.0) / 3.0)
+        push_quad_ex(win, x + pad, y + 78.0, cw, 82.0, 10.0, 1.0, bg_card(), border_card())
+        draw_text(win, "ACTIVE BOTS", x + pad + 14.0, y + 92.0, 10.0, face_semibold(), text_muted())
+        draw_text(win, `${bot_names.len()}`, x + pad + 14.0, y + 114.0, 24.0, face_semibold(), accent_indigo())
+
+        push_quad_ex(win, x + pad + cw + 12.0, y + 78.0, cw, 82.0, 10.0, 1.0, bg_card(), border_card())
+        draw_text(win, "SCHEDULED JOBS", x + pad + cw + 26.0, y + 92.0, 10.0, face_semibold(), text_muted())
+        draw_text(win, `${sched_prompts.len()}`, x + pad + cw + 26.0, y + 114.0, 24.0, face_semibold(), accent_cyan())
+
+        push_quad_ex(win, x + pad + (cw + 12.0) * 2.0, y + 78.0, cw, 82.0, 10.0, 1.0, bg_card(), border_card())
+        draw_text(win, "BOARD TASKS", x + pad + (cw + 12.0) * 2.0 + 14.0, y + 92.0, 10.0, face_semibold(), text_muted())
+        draw_text(win, `${kb_titles.len()}`, x + pad + (cw + 12.0) * 2.0 + 14.0, y + 114.0, 24.0, face_semibold(), accent_green())
+
+        draw_text(win, "RECENT WORKSPACE TASKS", x + pad, y + 182.0, 11.0, face_semibold(), text_dim())
+        let mut i: i64 = 0
+        let mut ry = y + 206.0
+        while i < kb_titles.len() && i < 8 && ry + 42.0 < y + h {
+            push_quad_ex(win, x + pad, ry, w - pad * 2.0, 38.0, 8.0, 1.0, bg_card(), border_subtle())
+            draw_text(win, text_truncate(kb_titles.get(i), 56), x + pad + 14.0, ry + 11.0, 12.5, face_medium(), text_primary())
+            draw_text(win, kb_statuses.get(i), x + w - pad - 86.0, ry + 11.0, 11.0, face_semibold(), accent_cyan())
+            ry = ry + 44.0
+            i = i + 1
+        }
+    } else if bot_view_tab == 2 {
+        // SCHEDULE Manager (`~/.forge-ade/schedules.json`)
+        draw_text(win, "Scheduled Jobs & Routines", x + pad, y + 20.0, 18.0, face_semibold(), text_white())
+        draw_text(win, "Shared ~/.forge-ade/schedules.json · Click toggle to enable/disable or Run Now", x + pad, y + 46.0, 12.0, face_regular(), text_muted())
+
+        // Add Job Bar
+        let add_y = y + 74.0
+        let add_w = max_f64(180.0, w - pad * 2.0 - 96.0)
+        push_quad_ex(win, x + pad, add_y, add_w, 32.0, 8.0, 1.0, bg_card(), if str_len(new_job_text) > 0 { border_focus() } else { border_card() })
+        if str_len(new_job_text) == 0 {
+            draw_text(win, "Type new recurring job prompt + Enter...", x + pad + 12.0, add_y + 9.0, 12.0, face_regular(), text_dim())
+        } else {
+            draw_text(win, text_truncate(`${new_job_text}|`, 58), x + pad + 12.0, add_y + 9.0, 12.0, face_regular(), text_primary())
+        }
+        let btn_x = x + pad + add_w + 8.0
+        let bhov = hit_rect(mx, my, btn_x, add_y, 88.0, 32.0)
+        push_quad_ex(win, btn_x, add_y, 88.0, 32.0, 8.0, 1.0, if bhov { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "+ Add Job", btn_x + 14.0, add_y + 9.0, 11.5, face_semibold(), text_white())
+
+        let mut i: i64 = 0
+        let mut ry = y + 122.0
+        while i < sched_prompts.len() && ry + 64.0 < y + h {
+            let en = str_eq(sched_enableds.get(i), "1")
+            push_quad_ex(win, x + pad, ry, w - pad * 2.0, 58.0, 9.0, 1.0, bg_card(), border_card())
+            // Enable toggle pill
+            let tx = x + pad + 12.0
+            push_quad(win, tx, ry + 19.0, 34.0, 18.0, 9.0, if en { accent_green() } else { bg_pill() })
+            push_quad(win, if en { tx + 18.0 } else { tx + 2.0 }, ry + 21.0, 14.0, 14.0, 7.0, text_white())
+
+            draw_text(win, text_truncate(sched_prompts.get(i), 54), x + pad + 56.0, ry + 11.0, 12.5, face_medium(), text_primary())
+            draw_text(win, sched_intervals.get(i), x + pad + 56.0, ry + 33.0, 10.5, face_mono(), accent_cyan())
+
+            let rx = x + w - pad - 86.0
+            let rhov = hit_rect(mx, my, rx, ry + 15.0, 74.0, 28.0)
+            push_quad_ex(win, rx, ry + 15.0, 74.0, 28.0, 7.0, 1.0, if rhov { bg_hover() } else { bg_pill() }, border_subtle())
+            draw_text(win, "Run Now", rx + 12.0, ry + 22.0, 11.0, face_medium(), accent_green())
+
+            ry = ry + 66.0
+            i = i + 1
+        }
+    } else {
+        // ACTIVITY Log (`~/.forge-ade/background_tasks.json`)
+        draw_text(win, "Bot & Background Activity", x + pad, y + 20.0, 18.0, face_semibold(), text_white())
+        draw_text(win, "Live log from ~/.forge-ade/background_tasks.json", x + pad, y + 46.0, 12.0, face_regular(), text_muted())
+
+        let mut i: i64 = 0
+        let mut ry = y + 76.0
+        while i < bg_cmds.len() && ry + 56.0 < y + h {
+            push_quad_ex(win, x + pad, ry, w - pad * 2.0, 50.0, 8.0, 1.0, bg_card(), border_subtle())
+            draw_text(win, text_truncate(bg_cmds.get(i), 62), x + pad + 14.0, ry + 9.0, 12.0, face_mono(), text_primary())
+            draw_text(win, text_truncate(bg_cwds.get(i), 54), x + pad + 14.0, ry + 29.0, 10.5, face_regular(), text_muted())
+            let st = bg_statuses.get(i)
+            let sc = if str_eq(st, "running") { accent_cyan() } else if str_eq(st, "completed") || str_eq(st, "done") { accent_green() } else { accent_amber() }
+            draw_text(win, st, x + w - pad - 76.0, ry + 18.0, 11.0, face_semibold(), sc)
+            ry = ry + 56.0
+            i = i + 1
+        }
+    }
+    pop_clip(win)
+}
+
+// ─── 4. Right Collapsible Bot Inspector (`Tasks | Jobs | Approvals | Profile`) ─
+
+export fn draw_bot_right_inspector(
+    win: i64, x: f64, y0: f64, h: f64, mx: f64, my: f64,
+    insp_tab: i64,
+    kb_keys: StringVec, kb_titles: StringVec, kb_statuses: StringVec,
+    sched_prompts: StringVec, sched_intervals: StringVec, sched_enableds: StringVec,
+    appr_titles: StringVec, appr_descs: StringVec,
+    prof_name: string, prof_role: string, prof_prompt: string, prof_focus: i64
+) needs { Ffi } {
+    let w = bot_insp_w()
+    push_quad(win, x, y0, w, h, 0.0, bg_sidebar())
+    push_quad(win, x, y0, 1.0, h, 0.0, border_subtle())
+
+    // 4 Inspector Tabs: Tasks | Jobs | Approvals | Profile
+    let tw = (w - 16.0) * 0.25
+    let mut ti: i64 = 0
+    while ti < 4 {
+        let tx = x + 8.0 + (1.0 * ti) * tw
+        let act = (ti == insp_tab)
+        let hov = hit_rect(mx, my, tx, y0 + 8.0, tw - 2.0, 28.0)
+        if act { push_quad_ex(win, tx, y0 + 8.0, tw - 2.0, 28.0, 6.0, 1.0, bg_active(), border_focus()) }
+        else if hov { push_quad(win, tx, y0 + 8.0, tw - 2.0, 28.0, 6.0, bg_hover()) }
+        let lbl = if ti == 0 { "Tasks" } else if ti == 1 { "Jobs" } else if ti == 2 { "Appr" } else { "Profile" }
+        draw_text(win, lbl, tx + 11.0, y0 + 15.0, 11.0, face_semibold(), if act { text_white() } else { text_muted() })
+        ti = ti + 1
+    }
+    push_quad(win, x + 8.0, y0 + 42.0, w - 16.0, 1.0, 0.0, border_subtle())
+
+    let body_y = y0 + 50.0
+    let body_h = max_f64(120.0, h - 56.0)
+    push_clip(win, x + 2.0, body_y, w - 4.0, body_h)
+
+    if insp_tab == 0 {
+        // Tasks tab
+        draw_text(win, `WORKSPACE TASKS (${kb_titles.len()})`, x + 14.0, body_y, 10.0, face_semibold(), text_dim())
+        let mut i: i64 = 0
+        let mut ry = body_y + 22.0
+        while i < kb_titles.len() && i < 12 && ry + 48.0 < y0 + h {
+            push_quad_ex(win, x + 10.0, ry, w - 20.0, 44.0, 7.0, 1.0, bg_card(), border_subtle())
+            draw_text(win, kb_keys.get(i), x + 18.0, ry + 6.0, 10.0, face_mono(), accent_cyan())
+            draw_text(win, kb_statuses.get(i), x + w - 76.0, ry + 6.0, 10.0, face_semibold(), accent_indigo())
+            draw_text(win, text_truncate(kb_titles.get(i), 32), x + 18.0, ry + 23.0, 11.5, face_medium(), text_primary())
+            ry = ry + 50.0
+            i = i + 1
+        }
+    } else if insp_tab == 1 {
+        // Jobs / Routines tab
+        draw_text(win, `ROUTINES (${sched_prompts.len()})`, x + 14.0, body_y, 10.0, face_semibold(), text_dim())
+        let mut i: i64 = 0
+        let mut ry = body_y + 22.0
+        while i < sched_prompts.len() && i < 10 && ry + 58.0 < y0 + h {
+            let en = str_eq(sched_enableds.get(i), "1")
+            push_quad_ex(win, x + 10.0, ry, w - 20.0, 54.0, 7.0, 1.0, bg_card(), border_subtle())
+            push_quad(win, x + 18.0, ry + 12.0, 7.0, 7.0, 3.5, if en { accent_green() } else { text_dim() })
+            draw_text(win, text_truncate(sched_prompts.get(i), 28), x + 30.0, ry + 8.0, 11.5, face_medium(), text_primary())
+            draw_text(win, sched_intervals.get(i), x + 18.0, ry + 30.0, 10.0, face_mono(), text_muted())
+            let rhov = hit_rect(mx, my, x + w - 66.0, ry + 26.0, 48.0, 20.0)
+            push_quad_ex(win, x + w - 66.0, ry + 26.0, 48.0, 20.0, 5.0, 1.0, if rhov { bg_hover() } else { bg_pill() }, border_subtle())
+            draw_text(win, "Run", x + w - 53.0, ry + 29.0, 10.5, face_semibold(), accent_green())
+            ry = ry + 60.0
+            i = i + 1
+        }
+    } else if insp_tab == 2 {
+        // Approvals tab
+        draw_text(win, `PENDING APPROVALS (${appr_titles.len()})`, x + 14.0, body_y, 10.0, face_semibold(), text_dim())
+        if appr_titles.len() == 0 {
+            draw_text(win, "No pending tool approvals.", x + 14.0, body_y + 26.0, 11.5, face_regular(), text_muted())
+        } else {
+            let mut i: i64 = 0
+            let mut ry = body_y + 22.0
+            while i < appr_titles.len() && ry + 84.0 < y0 + h {
+                push_quad_ex(win, x + 10.0, ry, w - 20.0, 78.0, 8.0, 1.0, bg_card(), border_card())
+                draw_text(win, text_truncate(appr_titles.get(i), 30), x + 18.0, ry + 9.0, 12.0, face_semibold(), text_primary())
+                draw_text(win, text_truncate(appr_descs.get(i), 34), x + 18.0, ry + 27.0, 10.5, face_regular(), text_muted())
+                let ahov = hit_rect(mx, my, x + 18.0, ry + 48.0, 80.0, 22.0)
+                push_quad_ex(win, x + 18.0, ry + 48.0, 80.0, 22.0, 5.0, 1.0, if ahov { accent_green() } else { accent_green_dim() }, accent_green())
+                draw_text(win, "Approve", x + 34.0, ry + 52.0, 10.5, face_semibold(), if ahov { text_dark() } else { text_white() })
+                let dhov = hit_rect(mx, my, x + 106.0, ry + 48.0, 68.0, 22.0)
+                push_quad_ex(win, x + 106.0, ry + 48.0, 68.0, 22.0, 5.0, 1.0, if dhov { accent_orange_dim() } else { bg_pill() }, border_subtle())
+                draw_text(win, "Deny", x + 124.0, ry + 52.0, 10.5, face_medium(), accent_orange())
+                ry = ry + 86.0
+                i = i + 1
+            }
+        }
+    } else {
+        // Profile / Persona Editor (saves directly to `~/.forge-ade/bots.json`!)
+        draw_text(win, "BOT PERSONA (CLICK FIELD TO EDIT)", x + 14.0, body_y, 10.0, face_semibold(), text_dim())
+
+        draw_text(win, "Name", x + 14.0, body_y + 22.0, 11.0, face_medium(), text_muted())
+        push_quad_ex(win, x + 12.0, body_y + 39.0, w - 24.0, 30.0, 7.0, 1.0, bg_card(), if prof_focus == 1 { border_focus() } else { border_card() })
+        let nm_d = if prof_focus == 1 { `${prof_name}|` } else { prof_name }
+        draw_text(win, text_truncate(nm_d, 30), x + 20.0, body_y + 47.0, 12.0, face_regular(), text_primary())
+
+        draw_text(win, "Role", x + 14.0, body_y + 78.0, 11.0, face_medium(), text_muted())
+        push_quad_ex(win, x + 12.0, body_y + 95.0, w - 24.0, 30.0, 7.0, 1.0, bg_card(), if prof_focus == 2 { border_focus() } else { border_card() })
+        let rl_d = if prof_focus == 2 { `${prof_role}|` } else { prof_role }
+        draw_text(win, text_truncate(rl_d, 30), x + 20.0, body_y + 103.0, 12.0, face_regular(), text_primary())
+
+        draw_text(win, "System Prompt", x + 14.0, body_y + 134.0, 11.0, face_medium(), text_muted())
+        let sp_h = max_f64(140.0, body_h - 210.0)
+        push_quad_ex(win, x + 12.0, body_y + 151.0, w - 24.0, sp_h, 7.0, 1.0, bg_card(), if prof_focus == 3 { border_focus() } else { border_card() })
+        let sp_d = if prof_focus == 3 { `${prof_prompt}|` } else { prof_prompt }
+        push_clip(win, x + 14.0, body_y + 153.0, w - 28.0, sp_h - 4.0)
+        let _sh = draw_text_wrapped(win, text_truncate(sp_d, 600), x + 20.0, body_y + 159.0, w - 40.0, 11.5, face_regular(), 17.5, text_secondary())
+        pop_clip(win)
+
+        let save_y = body_y + 160.0 + sp_h
+        let shov = hit_rect(mx, my, x + 12.0, save_y, w - 24.0, 32.0)
+        push_quad_ex(win, x + 12.0, save_y, w - 24.0, 32.0, 8.0, 1.0, if shov { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "Save Profile to bots.json", x + 64.0, save_y + 9.0, 12.0, face_semibold(), text_white())
+    }
+    pop_clip(win)
+}
+
+// ─── 5. Bot Reset Session Confirmation Modal ─────────────────────────────────
+
+export fn draw_bot_reset_modal(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64, bot_name: string
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let mw: f64 = 380.0
+    let mh: f64 = 164.0
+    let mx0 = center_x(0.0, win_w, mw)
+    let my0 = center_y(0.0, win_h, mh)
+    push_quad_ex(win, mx0, my0, mw, mh, 12.0, 1.0, bg_modal(), border_strong())
+    draw_text(win, `Reset ${bot_name} Session?`, mx0 + 20.0, my0 + 20.0, 14.5, face_semibold(), text_white())
+    let _dh = draw_text_wrapped(win, "This clears the active bot conversation view and starts a fresh session thread.", mx0 + 20.0, my0 + 48.0, mw - 40.0, 12.0, face_regular(), 18.0, text_secondary())
+
+    let cx = mx0 + mw - 186.0
+    let cy = my0 + mh - 46.0
+    let chov = hit_rect(mx, my, cx, cy, 78.0, 30.0)
+    push_quad_ex(win, cx, cy, 78.0, 30.0, 7.0, 1.0, if chov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "Cancel", cx + 18.0, cy + 8.0, 12.0, face_medium(), text_secondary())
+
+    let rx = mx0 + mw - 98.0
+    let rhov = hit_rect(mx, my, rx, cy, 78.0, 30.0)
+    push_quad_ex(win, rx, cy, 78.0, 30.0, 7.0, 1.0, if rhov { accent_red() } else { accent_orange_dim() }, accent_red())
+    draw_text(win, "Reset", rx + 21.0, cy + 8.0, 12.0, face_semibold(), text_white())
+}

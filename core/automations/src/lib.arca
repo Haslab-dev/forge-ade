@@ -1,0 +1,208 @@
+/// Pure-Arca Shared `~/.forge-ade` Automations, Bot Groups, Jobs, Schedules & Extensions Store
+/// (`caps = ["Fs", "Env"]`, zero-leak via `arena_begin/end`).
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir } from "std/fs"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
+import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, split as str_split, split_count as str_split_count, left as str_left } from "std/string"
+import { unix_ms } from "std/time"
+import { StringVec, arena_begin, arena_end } from "std/collections"
+
+fn home_dir() -> string {
+    let h = env_get("HOME")
+    if str_len(h) == 0 { return ".forge-ade" }
+    return `${h}/.forge-ade`
+}
+
+fn ok_str(s: string) -> bool {
+    return str_len(s) > 0 && !str_eq(s, "null")
+}
+
+/// Load `~/.forge-ade/bot_groups.json`.
+export fn load_bot_groups(
+    ids: StringVec, names: StringVec, leads: StringVec, policies: StringVec
+) -> i64 {
+    ids.clear(); names.clear(); leads.clear(); policies.clear()
+    arena_begin()
+    let p = `${home_dir()}/bot_groups.json`
+    if fs_exists(p) {
+        let raw = fs_read(p)
+        if json_is_array(raw) {
+            let n = json_array_len(raw)
+            let mut i: i64 = 0
+            while i < n {
+                let it = json_array_get(raw, i)
+                let nm = str_trim(json_get(it, "name"))
+                if ok_str(nm) {
+                    ids.push(str_trim(json_get(it, "id")))
+                    names.push(nm)
+                    leads.push(str_trim(json_get(it, "leadBotId")))
+                    let who = str_trim(json_get(it, "whoAnswers"))
+                    let bef = str_trim(json_get(it, "beforeAct"))
+                    policies.push(`${if ok_str(who) { who } else { "lead" }} · ${if ok_str(bef) { bef } else { "ask" }}`)
+                }
+                i = i + 1
+            }
+        }
+    }
+    arena_end()
+    return names.len()
+}
+
+/// Load `~/.forge-ade/background_tasks.json` (Bot/Agent activity log).
+export fn load_background_jobs(
+    ids: StringVec, cmds: StringVec, cwds: StringVec, statuses: StringVec
+) -> i64 {
+    ids.clear(); cmds.clear(); cwds.clear(); statuses.clear()
+    arena_begin()
+    let p = `${home_dir()}/background_tasks.json`
+    if fs_exists(p) {
+        let raw = fs_read(p)
+        if json_is_array(raw) {
+            let n = json_array_len(raw)
+            let mut start: i64 = 0
+            if n > 30 { start = n - 30 }
+            let mut i: i64 = n - 1
+            while i >= start {
+                let it = json_array_get(raw, i)
+                let cmd = str_trim(json_get(it, "command"))
+                if ok_str(cmd) {
+                    ids.push(str_trim(json_get(it, "id")))
+                    cmds.push(str_left(cmd, 120))
+                    let cwd = str_trim(json_get(it, "cwd"))
+                    cwds.push(if ok_str(cwd) { cwd } else { "~" })
+                    let st = str_trim(json_get(it, "status"))
+                    statuses.push(if ok_str(st) { st } else { "done" })
+                }
+                i = i - 1
+            }
+        }
+    }
+    arena_end()
+    return cmds.len()
+}
+
+/// Load `~/.forge-ade/schedules.json` (Recurring Bot Jobs / Routines).
+export fn load_schedules(
+    ids: StringVec, prompts: StringVec, intervals: StringVec, enableds: StringVec
+) -> i64 {
+    ids.clear(); prompts.clear(); intervals.clear(); enableds.clear()
+    arena_begin()
+    let p = `${home_dir()}/schedules.json`
+    if fs_exists(p) {
+        let raw = fs_read(p)
+        if json_is_array(raw) {
+            let n = json_array_len(raw)
+            let mut i: i64 = 0
+            while i < n {
+                let it = json_array_get(raw, i)
+                let pr = str_trim(json_get(it, "prompt"))
+                if ok_str(pr) {
+                    let mut id = str_trim(json_get(it, "id"))
+                    if !ok_str(id) { id = `sched-${i}` }
+                    let mut iv = str_trim(json_get(it, "cron"))
+                    if !ok_str(iv) { iv = str_trim(json_get(it, "interval")) }
+                    if !ok_str(iv) { iv = "Every 15m" }
+                    let en = str_trim(json_get(it, "enabled"))
+                    ids.push(id)
+                    prompts.push(pr)
+                    intervals.push(iv)
+                    enableds.push(if str_eq(en, "false") { "0" } else { "1" })
+                }
+                i = i + 1
+            }
+        }
+    }
+    arena_end()
+    return prompts.len()
+}
+
+/// Save schedules back to `~/.forge-ade/schedules.json`.
+export fn save_schedules(
+    ids: StringVec, prompts: StringVec, intervals: StringVec, enableds: StringVec
+) -> bool {
+    arena_begin()
+    let p = `${home_dir()}/schedules.json`
+    let mut doc = "[\n"
+    let n = ids.len()
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { doc = doc + ",\n" }
+        let en = if str_eq(enableds.get(i), "0") { "false" } else { "true" }
+        doc = doc + `  {"id":${json_quote(ids.get(i))},"prompt":${json_quote(prompts.get(i))},"interval":${json_quote(intervals.get(i))},"enabled":${en}}`
+        i = i + 1
+    }
+    doc = doc + "\n]\n"
+    let ok = fs_write(p, doc) >= 0
+    arena_end()
+    return ok
+}
+
+/// Persist all bots back to `~/.forge-ade/bots.json` (used after editing Profile or creating a Bot).
+export fn save_bots_config(
+    ids: StringVec, names: StringVec, roles: StringVec,
+    prompts: StringVec, workspaces: StringVec, home_sessions: StringVec
+) -> bool {
+    arena_begin()
+    let p = `${home_dir()}/bots.json`
+    let mut doc = "[\n"
+    let n = ids.len()
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { doc = doc + ",\n" }
+        let bid = if str_len(ids.get(i)) > 0 { ids.get(i) } else { `bot-${unix_ms()}-${i}` }
+        doc = doc + `  {"id":${json_quote(bid)},"name":${json_quote(names.get(i))},"role":${json_quote(roles.get(i))},"systemPrompt":${json_quote(prompts.get(i))},"workspacePath":${json_quote(workspaces.get(i))},"homeSessionId":${json_quote(home_sessions.get(i))}}`
+        i = i + 1
+    }
+    doc = doc + "\n]\n"
+    let ok = fs_write(p, doc) >= 0
+    arena_end()
+    return ok
+}
+
+/// Load `~/.forge-ade/mcp_servers.json` for Settings -> Extensions.
+export fn load_mcp_servers(names: StringVec, cmds: StringVec, enableds: StringVec) -> i64 {
+    names.clear(); cmds.clear(); enableds.clear()
+    arena_begin()
+    let p = `${home_dir()}/mcp_servers.json`
+    if fs_exists(p) {
+        let raw = fs_read(p)
+        if json_is_array(raw) {
+            let n = json_array_len(raw)
+            let mut i: i64 = 0
+            while i < n {
+                let it = json_array_get(raw, i)
+                let nm = str_trim(json_get(it, "name"))
+                if ok_str(nm) {
+                    let cmd = str_trim(json_get(it, "command"))
+                    let en = str_trim(json_get(it, "enabled"))
+                    names.push(nm)
+                    cmds.push(if ok_str(cmd) { cmd } else { "stdio" })
+                    enableds.push(if str_eq(en, "false") { "0" } else { "1" })
+                }
+                i = i + 1
+            }
+        }
+    }
+    arena_end()
+    return names.len()
+}
+
+/// Load directory names from `~/.forge-ade/<subdir>` (`skills`, `plugins`, `memory`).
+export fn load_forge_subdir(subdir: string, out: StringVec) -> i64 {
+    out.clear()
+    arena_begin()
+    let d = `${home_dir()}/${subdir}`
+    if fs_exists(d) {
+        let listing = fs_list_dir(d)
+        let n = str_split_count(listing, "\n")
+        let mut i: i64 = 0
+        while i < n && out.len() < 80 {
+            let e = str_trim(str_split(listing, "\n", i))
+            if str_len(e) > 0 && !str_starts_with(e, ".") { out.push(e) }
+            i = i + 1
+        }
+    }
+    arena_end()
+    return out.len()
+}
