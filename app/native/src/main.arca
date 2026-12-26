@@ -17,13 +17,15 @@ import {
     http_stream_status, http_stream_error, http_stream_close,
     proc_stream_open, proc_stream_has_line, proc_stream_poll_line,
     proc_stream_status, proc_stream_close,
+    pty_spawn, pty_read, pty_write, pty_close,
     measure_text_width
 } from "native"
 import {
     hit_rect, center_x, center_y, min_f64, max_f64,
     scroll_clamp, scroll_apply, popover_above_y, popover_clamp_x,
-    has_mod, text_is_submit, text_apply_key, editor_apply_key, text_truncate
+    has_mod, text_is_submit, text_apply_key, text_truncate
 } from "ui"
+import { TextBuffer, text_buffer_from } from "ui/text_buffer"
 import {
     bg_canvas, rail_width, drawer_width, topbar_height, statusbar_height, composer_height
 } from "theme"
@@ -52,9 +54,12 @@ import {
     draw_left_rail, draw_top_bar, draw_sidebar_drawer,
     rebuild_chat_heights, sum_chat_heights, update_last_chat_height, hit_test_worked_bar,
     hit_test_chat_code_copy, draw_chat_view, draw_review_bar,
-    draw_composer, draw_editor_view, draw_status_bar,
+    draw_composer, draw_status_bar,
     draw_model_popover, draw_perm_popover, draw_workspace_popover
 } from "./widgets.arca"
+import {
+    extract_symbols, strip_ansi_simple, draw_editor_sidebar, draw_editor_full
+} from "./editor_full.arca"
 import {
     draw_studio_view, draw_quota_popover, draw_settings_modal,
     draw_history_flyout, draw_project_flyout
@@ -66,7 +71,7 @@ import {
     bot_nav_w, bot_insp_w, draw_bot_left_nav, draw_bot_header,
     draw_bot_dashboard_view, draw_bot_right_inspector, draw_bot_reset_modal
 } from "./bots_view.arca"
-import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file } from "std/fs"
+import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file, is_dir as fs_is_dir } from "std/fs"
 import { current_dir as env_cwd } from "std/env"
 import { now_ms, unix_ms } from "std/time"
 import { StringVec, Vec, arena_begin, arena_end } from "std/collections"
@@ -106,11 +111,39 @@ fn refresh_workspace_files(ws_dir: string, out: StringVec) {
     if str_len(listing) == 0 { return }
     let n = str_split_count(listing, "\n")
     let mut i: i64 = 0
-    while i < n && out.len() < 120 {
+    while i < n && out.len() < 140 {
         let name = str_trim(str_split(listing, "\n", i))
-        if str_len(name) > 0 && !str_starts_with(name, ".") {
-            if fs_is_file(`${ws_dir}/${name}`) { out.push(name) }
+        if str_len(name) > 0 && !str_starts_with(name, ".") && !str_eq(name, "node_modules") && !str_eq(name, "target") && !str_eq(name, "build") {
+            let full = `${ws_dir}/${name}`
+            if fs_is_dir(full) {
+                out.push(`▸ ${name}`)
+                let sub = fs_list_dir(full)
+                let sn = str_split_count(sub, "\n")
+                let mut j: i64 = 0
+                while j < sn && j < 20 && out.len() < 150 {
+                    let sf = str_trim(str_split(sub, "\n", j))
+                    if str_len(sf) > 0 && !str_starts_with(sf, ".") && fs_is_file(`${full}/${sf}`) {
+                        out.push(`${name}/${sf}`)
+                    }
+                    j = j + 1
+                }
+            } else if fs_is_file(full) {
+                out.push(name)
+            }
         }
+        i = i + 1
+    }
+}
+
+fn refresh_git_status_list(ws_dir: string, out: StringVec) needs { Process } {
+    out.clear()
+    let raw = str_trim(exec_capture(`git -C "${ws_dir}" status --porcelain 2>/dev/null`))
+    if str_len(raw) == 0 { return }
+    let n = str_split_count(raw, "\n")
+    let mut i: i64 = 0
+    while i < n && i < 60 {
+        let ln = str_trim(str_split(raw, "\n", i))
+        if str_len(ln) > 0 { out.push(ln) }
         i = i + 1
     }
 }
@@ -212,7 +245,7 @@ fn clear_msgs(roles: StringVec, contents: StringVec, wsums: StringVec, wdets: St
     roles.clear(); contents.clear(); wsums.clear(); wdets.clear(); exp.clear()
 }
 
-fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
+fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     if !metal_available() { println("Metal GPU not available."); return }
     let win = window_open("ForgeADE · Arca", 1380, 860)
     if win == 0 { println("Failed to open Metal window."); return }
@@ -417,15 +450,43 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
 
     let mut ed_file_path = ""
     let mut ed_file_name = ""
-    let mut ed_content = "// Select a file from the left sidebar or click Open... to edit.\n"
-    let mut ed_dirty: bool = false
+    let mut ed_tb = text_buffer_from("// Select a file from the left sidebar or click Open to edit.\n")
+    let ed_tab_paths = StringVec.new()
+    let ed_tab_names = StringVec.new()
+    let mut active_ed_tab: i64 = 0
+    let mut ed_side_tab: i64 = 0         // 0=Files, 1=Symbols, 2=Search, 3=Git
+    let ed_sym_names = StringVec.new(); let ed_sym_lines = Vec.new()
+    let mut ed_search_q = ""
+    let ed_search_hits = StringVec.new()
+    let ed_git_files = StringVec.new()
+    let mut ed_git_msg = ""
+    let mut ed_git_focus: bool = false
+    let mut ed_find_open: bool = false
+    let mut ed_find_q = ""
     let mut ed_show_diff: bool = false
     let mut ed_diff_cache = ""
     let mut ed_scroll: f64 = 0.0
     let mut ed_content_h: f64 = 200.0
-    if ws_files.len() > 0 {
-        ed_file_name = ws_files.get(0); ed_file_path = `${workspace_dir}/${ed_file_name}`
-        ed_content = fs_read(ed_file_path)
+    let mut term_open: bool = false
+    let mut term_fd: i64 = -1
+    let mut term_buf = "ForgeADE Integrated PTY Terminal ready.\n"
+    let mut term_input = ""
+    let mut term_focused: bool = false
+
+    let mut init_fi: i64 = 0
+    while init_fi < ws_files.len() {
+        let cand = ws_files.get(init_fi)
+        if !str_starts_with(cand, "▸ ") {
+            ed_file_name = cand; ed_file_path = `${workspace_dir}/${cand}`
+            ed_tb.free(); ed_tb = text_buffer_from(fs_read(ed_file_path))
+            ed_tab_paths.push(ed_file_path); ed_tab_names.push(path_basename(cand)); active_ed_tab = 0
+            extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+            break
+        }
+        init_fi = init_fi + 1
+    }
+    if ed_tab_names.len() == 0 {
+        ed_tab_paths.push(""); ed_tab_names.push("Untitled")
     }
 
     let mut mx: f64 = 0.0
@@ -562,6 +623,19 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
             }
         }
 
+        // 1C. Non-blocking PTY Terminal Output Drain
+        if term_open && term_fd >= 0 {
+            scratch_begin()
+            let chunk = pty_read(term_fd)
+            if str_len(chunk) > 0 {
+                let cleaned = strip_ansi_simple(chunk)
+                let combined = term_buf + cleaned
+                let clen = str_len(combined)
+                term_buf = if clen > 4000 { str_slice(combined, clen - 4000) } else { `${combined}` }
+            }
+            scratch_end()
+        }
+
         // 2. Render Frame inside ONE Unified Metal Pass
         let ww = win_width(win)
         let wh = win_height(win)
@@ -601,7 +675,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         draw_top_bar(win, ww, mx, my, mode, harness, drawer_open, header_title, path_basename(workspace_dir), is_streaming, tab_titles, active_tab)
         draw_left_rail(win, wh, mx, my, mode, history_flyout, proj_flyout_idx, quota_open, settings_open, proj_names)
 
-        if show_drawer {
+        if show_drawer && mode == 0 {
             draw_sidebar_drawer(
                 win, wh, mx, my, mode, sidebar_scroll,
                 proj_names, proj_counts, expanded_proj,
@@ -609,6 +683,12 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 bot_names, bot_roles, active_bot,
                 bot_sess_titles, bot_sess_metas, active_bot_sess,
                 ws_files, ed_file_name
+            )
+        } else if show_drawer && mode == 2 {
+            draw_editor_sidebar(
+                win, rw, top_h, drawer_width(), wh - top_h - st_h, mx, my, sidebar_scroll,
+                ed_side_tab, ws_files, ed_file_name, ed_sym_names, ed_sym_lines,
+                ed_search_q, ed_search_hits, ed_git_files, ed_git_msg, ed_git_focus
             )
         }
 
@@ -629,8 +709,11 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
         }
 
         if mode == 2 {
-            let shown_buf = if ed_show_diff { ed_diff_cache } else { ed_content }
-            ed_content_h = draw_editor_view(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, ed_scroll, ed_file_path, shown_buf, ed_dirty, ed_show_diff)
+            ed_content_h = draw_editor_full(
+                win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, ed_scroll,
+                ed_tab_names, active_ed_tab, ed_tb, ed_show_diff, ed_diff_cache,
+                ed_find_open, ed_find_q, term_open, term_buf, term_input, term_focused
+            )
         } else if mode == 3 {
             // Live real-time mtime auto-reload for `.forge/board_tasks.json`
             let cur_mt = board_tasks_mtime(workspace_dir)
@@ -778,6 +861,19 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 settings_open = false; quota_open = false; popover_open = 0
                 history_flyout = false; proj_flyout_idx = -1; model_search = ""
                 bot_reset_open = false; prof_focus = 0; kb_detail_idx = -1; kb_ed_focus = 0
+                ed_find_open = false; term_focused = false; ed_git_focus = false
+            } else if is_cmd && key == 38 {
+                // Cmd+J: toggle integrated PTY Terminal in Editor Mode
+                if mode != 2 { mode = 2 }
+                term_open = !term_open
+                term_focused = term_open
+                if term_open && term_fd < 0 {
+                    term_fd = pty_spawn("/bin/zsh", 100, 14)
+                    if term_fd >= 0 {
+                        let _w = pty_write(term_fd, `cd "${workspace_dir}"\n`)
+                        status_msg = "PTY Terminal spawned (/bin/zsh)"
+                    }
+                }
             } else if kb_detail_idx >= 0 && kb_ed_focus > 0 {
                 let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
                 if kb_ed_focus == 1 { kb_ed_title = text_apply_key(kb_ed_title, key, mods, txt, clip) }
@@ -822,12 +918,61 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                     kb_new_task = text_apply_key(kb_new_task, key, mods, txt, clip)
                 }
             } else if mode == 2 && !settings_open {
-                if is_cmd && key == 1 && str_len(ed_file_path) > 0 && !ed_show_diff {
-                    if fs_write(ed_file_path, ed_content) >= 0 { ed_dirty = false; status_msg = `Saved ${ed_file_name}` }
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if is_cmd && key == 3 {
+                    ed_find_open = !ed_find_open; term_focused = false; ed_git_focus = false
+                } else if is_cmd && key == 1 && str_len(ed_file_path) > 0 && !ed_show_diff {
+                    if fs_write(ed_file_path, ed_tb.to_text()) >= 0 {
+                        ed_tb = TextBuffer { lines: ed_tb.lines, cursor_line: ed_tb.cursor_line, cursor_col: ed_tb.cursor_col, dirty: false, undo_stack: ed_tb.undo_stack, redo_stack: ed_tb.redo_stack }
+                        extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                        status_msg = `Saved ${ed_file_name}`
+                    }
+                } else if term_open && term_focused {
+                    if text_is_submit(key, mods) {
+                        if term_fd >= 0 { let _w = pty_write(term_fd, `${term_input}\n`) }
+                        term_buf = term_buf + `$ ${term_input}\n`
+                        term_input = ""
+                    } else {
+                        term_input = text_apply_key(term_input, key, mods, txt, clip)
+                    }
+                } else if ed_find_open {
+                    if text_is_submit(key, mods) {
+                        let hit_l = ed_tb.find_line(ed_find_q, ed_tb.cursor_line + 1)
+                        if hit_l >= 0 {
+                            ed_tb = ed_tb.set_cursor(hit_l, 0)
+                            ed_scroll = max_f64(0.0, (1.0 * hit_l) * 19.5 - 80.0)
+                            status_msg = `Found "${ed_find_q}" at line ${hit_l + 1}`
+                        } else {
+                            status_msg = `No matches for "${ed_find_q}"`
+                        }
+                    } else {
+                        ed_find_q = text_apply_key(ed_find_q, key, mods, txt, clip)
+                    }
+                } else if ed_side_tab == 2 && show_drawer {
+                    if text_is_submit(key, mods) {
+                        ed_search_hits.clear()
+                        let q = str_trim(ed_search_q)
+                        if str_len(q) > 0 {
+                            let res = str_trim(exec_capture(`grep -rn --exclude-dir=.git --exclude-dir=target --exclude-dir=build --exclude-dir=node_modules "${q}" "${workspace_dir}" 2>/dev/null | head -n 40`))
+                            let n = str_split_count(res, "\n")
+                            let mut si: i64 = 0
+                            while si < n {
+                                let ln = str_trim(str_split(res, "\n", si))
+                                if str_len(ln) > 0 {
+                                    let rel = if str_starts_with(ln, workspace_dir) { str_slice(ln, str_len(workspace_dir) + 1) } else { ln }
+                                    ed_search_hits.push(rel)
+                                }
+                                si = si + 1
+                            }
+                            status_msg = `Search "${q}": ${ed_search_hits.len()} hits`
+                        }
+                    } else {
+                        ed_search_q = text_apply_key(ed_search_q, key, mods, txt, clip)
+                    }
+                } else if ed_side_tab == 3 && ed_git_focus {
+                    ed_git_msg = text_apply_key(ed_git_msg, key, mods, txt, clip)
                 } else if !ed_show_diff {
-                    let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
-                    let next_ed = editor_apply_key(ed_content, key, mods, txt, clip)
-                    if !str_eq(next_ed, ed_content) { ed_content = next_ed; ed_dirty = true }
+                    ed_tb = ed_tb.apply_key(key, mods, txt, clip)
                 }
             } else if mode == 1 && bot_insp_open && bot_insp_tab == 3 && prof_focus > 0 && !settings_open {
                 let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
@@ -1367,12 +1512,11 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 }
             }
 
-            // 8. Sidebar Drawer Clicks (Grouped Projects / Bots+History / Files)
-            if !handled && show_drawer && mx >= rw && mx < main_x && my >= top_h + 44.0 && my < wh - st_h {
+            // 8. Sidebar Drawer Clicks (Grouped Projects / Editor Sidebar: Files|Symbols|Search|Git)
+            if !handled && show_drawer && mx >= rw && mx < main_x && my >= top_h && my < wh - st_h {
                 handled = true
                 let list_y = top_h + 44.0
-                let list_h = wh - top_h - st_h - 48.0
-                if mode == 0 {
+                if mode == 0 && my >= list_y {
                     // Check Projects Sidebar Footer: Search ⌘E + Add Project
                     let fy = wh - st_h - 38.0
                     if my >= fy - 4.0 {
@@ -1433,59 +1577,101 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                         i = i + 1
                     }
                     }
-                } else if mode == 1 {
-                    let bots_h = min_f64(360.0, list_h * 0.56)
-                    let hy = list_y + bots_h + 6.0
-                    if my < list_y + bots_h {
-                        let mut i: i64 = 0; let mut y = list_y + 4.0
-                        while i < bot_names.len() {
-                            if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 48.0) {
-                                active_bot = i; sidebar_scroll = 0.0
-                                let bcnt = load_bot_sessions(bot_ids.get(i), bot_home_sess.get(i), bot_sess_paths, bot_sess_titles, bot_sess_metas)
-                                let bws = bot_ws.get(i)
-                                if str_len(bws) > 0 && fs_exists(bws) {
-                                    workspace_dir = bws; git_branch = detect_git_branch(bws); refresh_workspace_files(bws, ws_files)
-                                }
-                                if bcnt > 0 {
-                                    active_bot_sess = 0; session_title = bot_sess_titles.get(0)
-                                    let lm = load_session_messages_rich(bot_sess_paths.get(0), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                    sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
-                                    status_msg = `Bot: ${bot_names.get(i)} · loaded ${lm} msgs`
-                                } else {
-                                    active_bot_sess = -1; clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
-                                    session_id = i64_to_str(unix_ms()); session_title = bot_names.get(i)
-                                    status_msg = `Bot: ${bot_names.get(i)} (new chat)`
-                                }
-                                chat_scroll = 0.0; break
-                            }
-                            y = y + 50.0; i = i + 1
-                        }
-                    } else if hit_rect(mx, my, rw + drawer_width() - 62.0, hy + 6.0, 50.0, 20.0) {
-                        active_bot_sess = -1; clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
-                        session_id = i64_to_str(unix_ms()); session_title = `${bot_names.get(active_bot)} Chat`
-                        chat_scroll = 0.0; status_msg = `New chat with ${bot_names.get(active_bot)}`
-                    } else {
-                        let bsy = hy + 32.0
-                        let mut bi: i64 = 0; let mut by = bsy + 2.0 - sidebar_scroll
-                        while bi < bot_sess_titles.len() {
-                            if hit_rect(mx, my, rw + 8.0, by, drawer_width() - 16.0, 44.0) {
-                                active_bot_sess = bi; session_title = bot_sess_titles.get(bi)
-                                let lm = load_session_messages_rich(bot_sess_paths.get(bi), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
-                                chat_scroll = 0.0; status_msg = `Loaded bot chat (${lm} msgs)`; break
-                            }
-                            by = by + 48.0; bi = bi + 1
-                        }
-                    }
                 } else if mode == 2 {
-                    let mut i: i64 = 0; let mut y = list_y + 4.0 - sidebar_scroll
-                    while i < ws_files.len() {
-                        if hit_rect(mx, my, rw + 8.0, y, drawer_width() - 16.0, 30.0) {
-                            ed_file_name = ws_files.get(i); ed_file_path = `${workspace_dir}/${ed_file_name}`
-                            ed_content = fs_read(ed_file_path); ed_dirty = false; ed_show_diff = false; ed_scroll = 0.0
-                            status_msg = `Opened ${ed_file_name}`; break
+                    let dw_ed = drawer_width()
+                    let tw = (dw_ed - 16.0) * 0.25
+                    if my < top_h + 40.0 {
+                        let mut ti: i64 = 0
+                        while ti < 4 {
+                            if hit_rect(mx, my, rw + 8.0 + (1.0 * ti) * tw, top_h + 8.0, tw - 2.0, 26.0) {
+                                ed_side_tab = ti; sidebar_scroll = 0.0; ed_git_focus = false
+                                if ti == 1 { extract_symbols(ed_tb, ed_sym_names, ed_sym_lines) }
+                                else if ti == 3 { refresh_git_status_list(workspace_dir, ed_git_files) }
+                                break
+                            }
+                            ti = ti + 1
                         }
-                        y = y + 32.0; i = i + 1
+                    } else if ed_side_tab == 0 {
+                        let mut i: i64 = 0; let mut y = top_h + 48.0 - sidebar_scroll
+                        while i < ws_files.len() {
+                            if hit_rect(mx, my, rw + 8.0, y, dw_ed - 16.0, 28.0) {
+                                let fnm = ws_files.get(i)
+                                if !str_starts_with(fnm, "▸ ") {
+                                    ed_file_name = fnm; ed_file_path = `${workspace_dir}/${fnm}`
+                                    ed_tb.free(); ed_tb = text_buffer_from(fs_read(ed_file_path))
+                                    ed_show_diff = false; ed_scroll = 0.0; term_focused = false
+                                    extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                                    let mut found_t: i64 = -1; let mut k: i64 = 0
+                                    while k < ed_tab_paths.len() {
+                                        if str_eq(ed_tab_paths.get(k), ed_file_path) { found_t = k; break }
+                                        k = k + 1
+                                    }
+                                    if found_t >= 0 { active_ed_tab = found_t }
+                                    else if ed_tab_paths.len() < 6 {
+                                        ed_tab_paths.push(ed_file_path); ed_tab_names.push(path_basename(fnm)); active_ed_tab = ed_tab_paths.len() - 1
+                                    } else {
+                                        ed_tab_paths.set(active_ed_tab, ed_file_path); ed_tab_names.set(active_ed_tab, path_basename(fnm))
+                                    }
+                                    status_msg = `Opened ${fnm}`
+                                }
+                                break
+                            }
+                            y = y + 30.0; i = i + 1
+                        }
+                    } else if ed_side_tab == 1 {
+                        let mut i: i64 = 0; let mut y = top_h + 48.0 - sidebar_scroll
+                        while i < ed_sym_names.len() {
+                            if hit_rect(mx, my, rw + 8.0, y, dw_ed - 16.0, 30.0) {
+                                let target_l = ed_sym_lines.get(i)
+                                ed_tb = ed_tb.set_cursor(target_l, 0)
+                                ed_scroll = max_f64(0.0, (1.0 * target_l) * 19.5 - 60.0)
+                                ed_show_diff = false; term_focused = false
+                                status_msg = `Jumped to line ${target_l + 1}`; break
+                            }
+                            y = y + 32.0; i = i + 1
+                        }
+                    } else if ed_side_tab == 2 && my >= top_h + 82.0 {
+                        let mut i: i64 = 0; let mut y = top_h + 82.0 - sidebar_scroll
+                        while i < ed_search_hits.len() {
+                            if hit_rect(mx, my, rw + 8.0, y, dw_ed - 16.0, 30.0) {
+                                let hit = ed_search_hits.get(i)
+                                let fpart = str_split(hit, ":", 0)
+                                let lnum = parse_i64(str_split(hit, ":", 1))
+                                let full = `${workspace_dir}/${fpart}`
+                                if fs_exists(full) {
+                                    ed_file_name = fpart; ed_file_path = full
+                                    ed_tb.free(); ed_tb = text_buffer_from(fs_read(full))
+                                    let tl = if lnum > 0 { lnum - 1 } else { 0 }
+                                    ed_tb = ed_tb.set_cursor(tl, 0)
+                                    ed_scroll = max_f64(0.0, (1.0 * tl) * 19.5 - 60.0)
+                                    ed_show_diff = false; term_focused = false
+                                    extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                                    status_msg = `Opened ${fpart}:${lnum}`
+                                }
+                                break
+                            }
+                            y = y + 32.0; i = i + 1
+                        }
+                    } else if ed_side_tab == 3 {
+                        let ly0 = top_h + 46.0
+                        if hit_rect(mx, my, rw + 10.0, ly0, dw_ed - 20.0, 28.0) {
+                            ed_git_focus = true; term_focused = false
+                        } else if hit_rect(mx, my, rw + 10.0, ly0 + 34.0, 108.0, 26.0) {
+                            let _s = exec_capture(`git -C "${workspace_dir}" add -A 2>&1`)
+                            refresh_git_status_list(workspace_dir, ed_git_files)
+                            status_msg = "Staged all changes"
+                        } else if hit_rect(mx, my, rw + 124.0, ly0 + 34.0, dw_ed - 134.0, 26.0) {
+                            let cm = str_trim(ed_git_msg)
+                            if str_len(cm) > 0 {
+                                let _c = exec_capture(`git -C "${workspace_dir}" commit -m "${cm}" 2>&1`)
+                                ed_git_msg = ""; ed_git_focus = false
+                                refresh_git_status_list(workspace_dir, ed_git_files)
+                                review_changed_cnt = count_git_changes(workspace_dir)
+                                status_msg = `Committed: ${text_truncate(cm, 32)}`
+                            } else {
+                                status_msg = "Enter a commit message first"
+                            }
+                        }
                     }
                 }
             }
@@ -1782,28 +1968,97 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
                 }
             }
 
-            // 11. Editor Toolbar Clicks
-            if !handled && mode == 2 && my >= top_h && my < top_h + 40.0 {
+            // 11. Full Multi-Tab Editor, Caret Placement & PTY Terminal Clicks
+            if !handled && mode == 2 && my >= top_h && my < wh - st_h {
                 handled = true
-                let bx_diff = main_x + main_w - 94.0; let bx_save = bx_diff - 92.0; let bx_open = bx_save - 94.0
-                if hit_rect(mx, my, bx_open, top_h + 7.0, 86.0, 26.0) {
-                    let chosen = str_trim(open_file_dialog_path("Open File in ForgeADE"))
-                    if str_len(chosen) > 0 && fs_exists(chosen) {
-                        ed_file_path = chosen; ed_file_name = path_basename(chosen)
-                        ed_content = fs_read(chosen); ed_dirty = false; ed_show_diff = false; ed_scroll = 0.0
-                        status_msg = `Opened ${ed_file_name}`
+                let bx_term = main_x + main_w - 82.0
+                let bx_diff = bx_term - 78.0
+                let bx_save = bx_diff - 76.0
+                let bx_open = bx_save - 78.0
+                let term_h: f64 = if term_open { 206.0 } else { 0.0 }
+                let code_y = top_h + 40.0
+                let code_h = max_f64(120.0, wh - top_h - st_h - 40.0 - term_h)
+
+                if my < code_y {
+                    if hit_rect(mx, my, bx_open, top_h + 7.0, 72.0, 26.0) {
+                        let chosen = str_trim(open_file_dialog_path("Open File in ForgeADE"))
+                        if str_len(chosen) > 0 && fs_exists(chosen) {
+                            ed_file_path = chosen; ed_file_name = path_basename(chosen)
+                            ed_tb.free(); ed_tb = text_buffer_from(fs_read(chosen))
+                            ed_show_diff = false; ed_scroll = 0.0; term_focused = false
+                            extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                            if ed_tab_paths.len() < 6 {
+                                ed_tab_paths.push(chosen); ed_tab_names.push(ed_file_name); active_ed_tab = ed_tab_paths.len() - 1
+                            }
+                            status_msg = `Opened ${ed_file_name}`
+                        }
+                    } else if hit_rect(mx, my, bx_save, top_h + 7.0, 70.0, 26.0) {
+                        if str_len(ed_file_path) > 0 && !ed_show_diff {
+                            if fs_write(ed_file_path, ed_tb.to_text()) >= 0 {
+                                ed_tb = TextBuffer { lines: ed_tb.lines, cursor_line: ed_tb.cursor_line, cursor_col: ed_tb.cursor_col, dirty: false, undo_stack: ed_tb.undo_stack, redo_stack: ed_tb.redo_stack }
+                                extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                                status_msg = `Saved ${ed_file_name}`
+                            }
+                        }
+                    } else if hit_rect(mx, my, bx_diff, top_h + 7.0, 72.0, 26.0) {
+                        ed_show_diff = !ed_show_diff; ed_scroll = 0.0
+                        if ed_show_diff {
+                            let d = str_trim(exec_capture(`git -C "${workspace_dir}" diff 2>&1`))
+                            ed_diff_cache = if str_len(d) == 0 { "No uncommitted git diff in workspace." } else { d }
+                            status_msg = "Showing git diff"
+                        } else { status_msg = `Editing ${ed_file_name}` }
+                    } else if hit_rect(mx, my, bx_term, top_h + 7.0, 72.0, 26.0) {
+                        term_open = !term_open; term_focused = term_open
+                        if term_open && term_fd < 0 {
+                            term_fd = pty_spawn("/bin/zsh", 100, 14)
+                            if term_fd >= 0 { let _w = pty_write(term_fd, `cd "${workspace_dir}"\n`) }
+                        }
+                    } else {
+                        let mut tx = main_x + 10.0; let mut ti: i64 = 0
+                        while ti < ed_tab_names.len() && tx + 90.0 < bx_open - 10.0 {
+                            let nm = text_truncate(ed_tab_names.get(ti), 18)
+                            let tw = min_f64(160.0, max_f64(88.0, measure_text_width(nm, 11.0) + 34.0))
+                            if hit_rect(mx, my, tx, top_h + 7.0, tw, 26.0) {
+                                if ed_tab_names.len() > 1 && mx >= tx + tw - 18.0 {
+                                    let np = StringVec.new(); let nn = StringVec.new()
+                                    let mut k: i64 = 0
+                                    while k < ed_tab_names.len() {
+                                        if k != ti { np.push(ed_tab_paths.get(k)); nn.push(ed_tab_names.get(k)) }
+                                        k = k + 1
+                                    }
+                                    ed_tab_paths.clear(); ed_tab_names.clear()
+                                    let mut m: i64 = 0
+                                    while m < np.len() { ed_tab_paths.push(np.get(m)); ed_tab_names.push(nn.get(m)); m = m + 1 }
+                                    np.free(); nn.free()
+                                    if active_ed_tab >= ed_tab_names.len() { active_ed_tab = ed_tab_names.len() - 1 }
+                                } else {
+                                    active_ed_tab = ti
+                                }
+                                let p = ed_tab_paths.get(active_ed_tab)
+                                if str_len(p) > 0 && fs_exists(p) {
+                                    ed_file_path = p; ed_file_name = ed_tab_names.get(active_ed_tab)
+                                    ed_tb.free(); ed_tb = text_buffer_from(fs_read(p))
+                                    extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                                }
+                                break
+                            }
+                            tx = tx + tw + 5.0; ti = ti + 1
+                        }
                     }
-                } else if hit_rect(mx, my, bx_save, top_h + 7.0, 84.0, 26.0) {
-                    if str_len(ed_file_path) > 0 && !ed_show_diff {
-                        if fs_write(ed_file_path, ed_content) >= 0 { ed_dirty = false; status_msg = `Saved ${ed_file_name}` }
+                } else if term_open && my >= code_y + code_h {
+                    let ty = code_y + code_h
+                    if hit_rect(mx, my, main_x + main_w - 66.0, ty + 5.0, 54.0, 20.0) {
+                        term_buf = ""
+                    } else {
+                        term_focused = true; ed_find_open = false; ed_git_focus = false
                     }
-                } else if hit_rect(mx, my, bx_diff, top_h + 7.0, 82.0, 26.0) {
-                    ed_show_diff = !ed_show_diff; ed_scroll = 0.0
-                    if ed_show_diff {
-                        let d = str_trim(exec_capture(`git -C "${workspace_dir}" diff 2>&1`))
-                        ed_diff_cache = if str_len(d) == 0 { "No uncommitted git diff in workspace." } else { d }
-                        status_msg = "Showing git diff"
-                    } else { status_msg = `Editing ${ed_file_name}` }
+                } else if !ed_show_diff {
+                    term_focused = false; ed_git_focus = false
+                    let rel_y = my - (code_y + 12.0) + ed_scroll
+                    let click_l = parse_i64(`${rel_y / 19.5}`)
+                    let rel_x = mx - (main_x + 68.0)
+                    let click_c = if rel_x > 0.0 { parse_i64(`${rel_x / 7.5}`) } else { 0 }
+                    ed_tb = ed_tb.set_cursor(click_l, click_c)
                 }
             }
 
@@ -1958,5 +2213,7 @@ fn main() needs { Ffi, Fs, Net, Process, Stdio, Env } {
 
     if http_handle != 0 { http_stream_close(http_handle) }
     if proc_handle != 0 { proc_stream_close(proc_handle) }
+    if term_fd >= 0 { pty_close(term_fd) }
+    ed_tb.free()
     window_close(win)
 }
