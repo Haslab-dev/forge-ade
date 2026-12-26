@@ -1,0 +1,181 @@
+/// Rich Markdown Renderer for ForgeADE Chat Cards (Pure Arca Metal GPU).
+/// Renders H1-H3, paragraphs, bullet & numbered lists, blockquotes, horizontal rules,
+/// tables, and syntax-highlighted fenced code blocks with clickable `Copy` buttons.
+
+import {
+    push_quad, push_quad_ex, draw_text, draw_text_wrapped, measure_text_wrapped
+} from "native"
+import { hit_rect, max_f64 } from "ui"
+import { parse_markdown } from "ui/markdown"
+import {
+    bg_card_code, bg_pill, bg_hover, bg_sidebar, border_subtle, border_card,
+    accent_indigo, accent_cyan, accent_purple,
+    text_primary, text_secondary, text_muted, text_dim, text_white,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import { draw_highlighted_line } from "./syntax.arca"
+import { len as str_len, split as str_split, split_count as str_split_count } from "std/string"
+
+fn measure_code_block_h(code: string) -> f64 {
+    let n = str_split_count(code, "\n")
+    let lines = if n > 40 { 40 } else if n < 1 { 1 } else { n }
+    return 28.0 + (1.0 * lines) * 17.5 + 14.0
+}
+
+/// Measure total rendered height of a Markdown message inside `text_w`.
+export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64 needs { Ffi } {
+    if str_len(content) == 0 { return 21.0 }
+    let md = parse_markdown(content)
+    let n = md.len()
+    let mut h: f64 = 0.0
+    let mut i: i64 = 0
+    while i < n {
+        let k = md.kind(i)
+        let txt = md.text(i)
+        if i > 0 { h = h + 6.0 }
+        if k == 1 {
+            h = h + max_f64(26.0, measure_text_wrapped(win, txt, text_w, 17.0, face_semibold(), 24.0)) + 2.0
+        } else if k == 2 {
+            h = h + max_f64(23.0, measure_text_wrapped(win, txt, text_w, 15.0, face_semibold(), 22.0)) + 2.0
+        } else if k == 3 {
+            h = h + max_f64(21.0, measure_text_wrapped(win, txt, text_w, 13.5, face_semibold(), 20.0)) + 1.0
+        } else if k == 4 {
+            h = h + measure_code_block_h(txt)
+        } else if k == 5 || k == 6 {
+            h = h + max_f64(20.0, measure_text_wrapped(win, txt, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.0))
+        } else if k == 7 {
+            h = h + max_f64(20.0, measure_text_wrapped(win, txt, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.0)) + 8.0
+        } else if k == 8 {
+            h = h + 12.0
+        } else if k == 9 {
+            h = h + 24.0
+        } else {
+            h = h + max_f64(21.0, measure_text_wrapped(win, txt, text_w, 13.5, face_regular(), 21.0))
+        }
+        i = i + 1
+    }
+    md.free()
+    return max_f64(21.0, h)
+}
+
+/// Draw structured Markdown inside `(x, y, text_w)` and return final height.
+export fn draw_markdown_content(
+    win: i64, content: string, x: f64, y: f64, text_w: f64, mx: f64, my: f64
+) -> f64 needs { Ffi } {
+    if str_len(content) == 0 { return 21.0 }
+    let md = parse_markdown(content)
+    let n = md.len()
+    let mut cy = y
+    let mut i: i64 = 0
+    while i < n {
+        let k = md.kind(i)
+        let txt = md.text(i)
+        if i > 0 { cy = cy + 6.0 }
+
+        if k == 1 {
+            let bh = max_f64(26.0, draw_text_wrapped(win, txt, x, cy, text_w, 17.0, face_semibold(), 24.0, text_white()))
+            cy = cy + bh + 2.0
+        } else if k == 2 {
+            let bh = max_f64(23.0, draw_text_wrapped(win, txt, x, cy, text_w, 15.0, face_semibold(), 22.0, text_white()))
+            cy = cy + bh + 2.0
+        } else if k == 3 {
+            let bh = max_f64(21.0, draw_text_wrapped(win, txt, x, cy, text_w, 13.5, face_semibold(), 20.0, accent_cyan()))
+            cy = cy + bh + 1.0
+        } else if k == 4 {
+            // Syntax-highlighted fenced code block with language badge + clickable Copy button
+            let cbh = measure_code_block_h(txt)
+            push_quad_ex(win, x, cy, text_w, cbh, 8.0, 1.0, bg_card_code(), border_subtle())
+            push_quad(win, x + 1.0, cy + 1.0, text_w - 2.0, 26.0, 7.0, bg_sidebar())
+            push_quad(win, x, cy + 27.0, text_w, 1.0, 0.0, border_subtle())
+            let lang = md.lang(i)
+            let lang_lbl = if str_len(lang) > 0 { lang } else { "code" }
+            draw_text(win, lang_lbl, x + 10.0, cy + 6.5, 10.5, face_mono(), accent_purple())
+
+            let cpx = x + text_w - 54.0
+            let cphov = hit_rect(mx, my, cpx, cy + 4.0, 46.0, 19.0)
+            push_quad_ex(win, cpx, cy + 4.0, 46.0, 19.0, 5.0, 1.0, if cphov { bg_hover() } else { bg_pill() }, border_card())
+            draw_text(win, "Copy", cpx + 10.0, cy + 7.0, 10.0, face_medium(), text_secondary())
+
+            let lc = str_split_count(txt, "\n")
+            let max_l = if lc > 40 { 40 } else { lc }
+            let mut li: i64 = 0
+            let mut ly = cy + 34.0
+            while li < max_l {
+                draw_highlighted_line(win, str_split(txt, "\n", li), x + 12.0, ly, 12.0)
+                ly = ly + 17.5
+                li = li + 1
+            }
+            cy = cy + cbh
+        } else if k == 5 {
+            push_quad(win, x + 4.0, cy + 8.0, 4.5, 4.5, 2.25, accent_indigo())
+            let bh = max_f64(20.0, draw_text_wrapped(win, txt, x + 16.0, cy, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.0, text_primary()))
+            cy = cy + bh
+        } else if k == 6 {
+            let bh = max_f64(20.0, draw_text_wrapped(win, txt, x + 8.0, cy, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.0, text_primary()))
+            cy = cy + bh
+        } else if k == 7 {
+            let bh = max_f64(20.0, measure_text_wrapped(win, txt, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.0))
+            push_quad(win, x, cy, 3.0, bh + 6.0, 1.5, accent_indigo())
+            let _qh = draw_text_wrapped(win, txt, x + 12.0, cy + 3.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.0, text_secondary())
+            cy = cy + bh + 8.0
+        } else if k == 8 {
+            push_quad(win, x, cy + 5.0, text_w, 1.0, 0.0, border_subtle())
+            cy = cy + 12.0
+        } else if k == 9 {
+            push_quad_ex(win, x, cy, text_w, 22.0, 4.0, 1.0, bg_sidebar(), border_subtle())
+            draw_text(win, txt, x + 8.0, cy + 4.5, 11.5, face_mono(), text_secondary())
+            cy = cy + 24.0
+        } else {
+            let bh = max_f64(21.0, draw_text_wrapped(win, txt, x, cy, text_w, 13.5, face_regular(), 21.0, text_primary()))
+            cy = cy + bh
+        }
+        i = i + 1
+    }
+    md.free()
+    return cy - y
+}
+
+/// Hit-test whether click `(mx, my)` hit a fenced code block's `Copy` button; returns code text or `""`.
+export fn hit_test_markdown_copy(
+    win: i64, content: string, x: f64, y: f64, text_w: f64, mx: f64, my: f64
+) -> string needs { Ffi } {
+    if str_len(content) == 0 { return "" }
+    let md = parse_markdown(content)
+    let n = md.len()
+    let mut cy = y
+    let mut i: i64 = 0
+    let mut result = ""
+    while i < n {
+        let k = md.kind(i)
+        let txt = md.text(i)
+        if i > 0 { cy = cy + 6.0 }
+        if k == 4 {
+            let cbh = measure_code_block_h(txt)
+            let cpx = x + text_w - 54.0
+            if hit_rect(mx, my, cpx, cy + 4.0, 46.0, 19.0) {
+                result = `${txt}`
+                break
+            }
+            cy = cy + cbh
+        } else if k == 1 {
+            cy = cy + max_f64(26.0, measure_text_wrapped(win, txt, text_w, 17.0, face_semibold(), 24.0)) + 2.0
+        } else if k == 2 {
+            cy = cy + max_f64(23.0, measure_text_wrapped(win, txt, text_w, 15.0, face_semibold(), 22.0)) + 2.0
+        } else if k == 3 {
+            cy = cy + max_f64(21.0, measure_text_wrapped(win, txt, text_w, 13.5, face_semibold(), 20.0)) + 1.0
+        } else if k == 5 || k == 6 {
+            cy = cy + max_f64(20.0, measure_text_wrapped(win, txt, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.0))
+        } else if k == 7 {
+            cy = cy + max_f64(20.0, measure_text_wrapped(win, txt, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.0)) + 8.0
+        } else if k == 8 {
+            cy = cy + 12.0
+        } else if k == 9 {
+            cy = cy + 24.0
+        } else {
+            cy = cy + max_f64(21.0, measure_text_wrapped(win, txt, text_w, 13.5, face_regular(), 21.0))
+        }
+        i = i + 1
+    }
+    md.free()
+    return result
+}

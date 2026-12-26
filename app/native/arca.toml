@@ -11,6 +11,7 @@ allow_ffi = true
 ui = { path = "../../../../research/arca/pkg/ui" }
 native = { path = "../../../../research/arca/pkg/native", caps = ["Ffi", "Fs", "Net", "Process", "Tty", "Stdio"], allow_ffi = true }
 rakitkode = { path = "../../core/rakitkode" }
+acp = { path = "../../core/acp" }
 sessions = { path = "../../core/sessions", caps = ["Fs", "Env"] }
 theme = { path = "pkg/theme" }
 icons = { path = "pkg/icons" }

@@ -1,0 +1,305 @@
+/// Pure sans-I/O Multi-Harness ACP Adapter (`caps = []`) for ForgeADE-Arca.
+/// Supports all 5 harnesses:
+///   0 = ForgeADE Internal (RakitKode HTTP SSE/Ollama)
+///   1 = Google Antigravity (AGY CLI: `agy -p ... --output-format stream-json`)
+///   2 = Claude Code CLI (`claude -p ... --output-format stream-json --verbose`)
+///   3 = OpenCode CLI (`opencode run ... --format json`)
+///   4 = Codex CLI (`codex exec ... --json`)
+
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get } from "std/json"
+import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, replace as str_replace } from "std/string"
+
+export fn harness_count() -> i64 { return 5 }
+
+export fn harness_name(h: i64) -> string {
+    if h == 0 { return "ForgeADE Internal" }
+    if h == 1 { return "Antigravity (AGY)" }
+    if h == 2 { return "Claude Code" }
+    if h == 3 { return "OpenCode" }
+    return "Codex CLI"
+}
+
+export fn harness_short(h: i64) -> string {
+    if h == 0 { return "Internal" }
+    if h == 1 { return "ACP · AGY" }
+    if h == 2 { return "ACP · Claude" }
+    if h == 3 { return "ACP · OpenCode" }
+    return "ACP · Codex"
+}
+
+export fn harness_glyph(h: i64) -> string {
+    if h == 0 { return "F" }
+    if h == 1 { return "✦" }
+    if h == 2 { return "C" }
+    if h == 3 { return "O" }
+    return "X"
+}
+
+export fn harness_cli_bin(h: i64) -> string {
+    if h == 1 { return "agy" }
+    if h == 2 { return "claude" }
+    if h == 3 { return "opencode" }
+    if h == 4 { return "codex" }
+    return ""
+}
+
+export fn harness_is_cli(h: i64) -> bool {
+    return h >= 1 && h <= 4
+}
+
+export fn harness_model_count(h: i64) -> i64 {
+    if h == 1 { return 6 }
+    if h == 2 { return 3 }
+    if h == 3 { return 3 }
+    if h == 4 { return 3 }
+    return 0
+}
+
+export fn harness_model_label(h: i64, idx: i64) -> string {
+    if h == 1 {
+        if idx == 0 { return "Gemini 4 Neon" }
+        if idx == 1 { return "Gemini 4 Carbon" }
+        if idx == 2 { return "Gemini 4 Helium" }
+        if idx == 3 { return "Gemini 4 Hydrogen" }
+        if idx == 4 { return "Claude Opus 4.5" }
+        return "Claude Sonnet 4.5"
+    }
+    if h == 2 {
+        if idx == 0 { return "Claude Sonnet 4.5" }
+        if idx == 1 { return "Claude Opus 4.5" }
+        return "Claude Haiku 4.5"
+    }
+    if h == 3 {
+        if idx == 0 { return "OpenCode Default" }
+        if idx == 1 { return "Claude Sonnet 4.5" }
+        return "Gemini 2.5 Pro"
+    }
+    if h == 4 {
+        if idx == 0 { return "o4-mini (Codex)" }
+        if idx == 1 { return "o3 (Codex)" }
+        return "gpt-4.1 (Codex)"
+    }
+    return "Default"
+}
+
+export fn harness_model_id(h: i64, idx: i64) -> string {
+    if h == 1 {
+        if idx == 0 { return "gemini-4-neon" }
+        if idx == 1 { return "gemini-4-carbon" }
+        if idx == 2 { return "gemini-4-helium" }
+        if idx == 3 { return "gemini-4-hydrogen" }
+        if idx == 4 { return "claude-opus-4-5" }
+        return "claude-sonnet-4-5"
+    }
+    if h == 2 {
+        if idx == 0 { return "sonnet" }
+        if idx == 1 { return "opus" }
+        return "haiku"
+    }
+    if h == 3 {
+        if idx == 0 { return "" }
+        if idx == 1 { return "anthropic/claude-sonnet-4-5" }
+        return "google/gemini-2.5-pro"
+    }
+    if h == 4 {
+        if idx == 0 { return "o4-mini" }
+        if idx == 1 { return "o3" }
+        return "gpt-4.1"
+    }
+    return ""
+}
+
+fn sq(s: string) -> string {
+    let esc = str_replace(s, "'", "'\\''")
+    return `'${esc}'`
+}
+
+fn is_valid(s: string) -> bool {
+    return str_len(s) > 0 && !str_eq(s, "null")
+}
+
+fn effort_arg(idx: i64) -> string {
+    if idx == 0 { return "low" }
+    if idx == 1 { return "medium" }
+    if idx == 2 { return "high" }
+    return "xhigh"
+}
+
+/// Build the CLI command line for any ACP harness (1=AGY, 2=Claude Code, 3=OpenCode, 4=Codex).
+export fn build_acp_command(
+    harness: i64,
+    model_id: string,
+    effort_idx: i64,
+    perm_mode: i64,
+    conv_id: string,
+    prompt: string
+) -> string {
+    let qp = sq(prompt)
+    if harness == 1 {
+        let eff = effort_arg(effort_idx)
+        let mut cmd = `agy -p ${qp} --output-format stream-json --effort ${eff}`
+        if perm_mode == 0 { cmd = cmd + " --dangerously-skip-permissions" }
+        else if perm_mode == 1 { cmd = cmd + " --mode accept-edits" }
+        else if perm_mode == 3 { cmd = cmd + " --mode plan" }
+        if str_len(conv_id) > 0 && !str_starts_with(conv_id, "session-") && !str_starts_with(conv_id, "arca_") {
+            cmd = cmd + ` --conversation ${sq(conv_id)}`
+        }
+        return cmd
+    }
+    if harness == 2 {
+        let mut cmd = `claude -p ${qp} --output-format stream-json --verbose`
+        if str_len(model_id) > 0 { cmd = cmd + ` --model ${sq(model_id)}` }
+        if perm_mode == 0 { cmd = cmd + " --dangerously-skip-permissions" }
+        else if perm_mode == 1 { cmd = cmd + " --permission-mode acceptEdits" }
+        else if perm_mode == 3 { cmd = cmd + " --permission-mode plan" }
+        if str_len(conv_id) > 0 && !str_starts_with(conv_id, "arca_") {
+            cmd = cmd + ` --resume ${sq(conv_id)}`
+        }
+        return cmd
+    }
+    if harness == 3 {
+        let mut cmd = `opencode run ${qp} --format json`
+        if str_len(model_id) > 0 { cmd = cmd + ` --model ${sq(model_id)}` }
+        return cmd
+    }
+    if harness == 4 {
+        let mut cmd = `codex exec ${qp} --json`
+        if str_len(model_id) > 0 { cmd = cmd + ` --model ${sq(model_id)}` }
+        if perm_mode == 0 { cmd = cmd + " --full-auto" }
+        return cmd
+    }
+    return ""
+}
+
+/// Extract session/conversation ID from any ACP stream-json line.
+export fn extract_acp_conv_id(harness: i64, line: string) -> string {
+    let t = str_trim(line)
+    if !str_starts_with(t, "{") { return "" }
+    let cid = str_trim(json_get(t, "conversation_id"))
+    if is_valid(cid) { return cid }
+    let sid = str_trim(json_get(t, "session_id"))
+    if is_valid(sid) { return sid }
+    let su = json_get(t, "step_update")
+    if is_valid(su) {
+        let c2 = str_trim(json_get(su, "conversation_id"))
+        if is_valid(c2) { return c2 }
+    }
+    let _h = harness
+    return ""
+}
+
+/// Extract streaming text delta from AGY / Claude Code / OpenCode / Codex NDJSON output.
+export fn extract_acp_delta(harness: i64, line: string, already_streamed: bool) -> string {
+    let t = str_trim(line)
+    if str_len(t) == 0 { return "" }
+    if !str_starts_with(t, "{") {
+        // Plaintext fallback for CLI adapters that emit raw lines
+        if harness == 3 || harness == 4 { return `${line}\n` }
+        return ""
+    }
+
+    if harness == 1 {
+        let ev = str_trim(json_get(t, "event"))
+        if str_eq(ev, "step_update") {
+            let su = json_get(t, "step_update")
+            if is_valid(su) {
+                let td = json_get(su, "text_delta")
+                if is_valid(td) { return td }
+            }
+        } else if str_eq(ev, "result") && !already_streamed {
+            let res = json_get(t, "result")
+            if is_valid(res) {
+                let resp = json_get(res, "response")
+                if is_valid(resp) { return resp }
+                let err = json_get(res, "error")
+                if is_valid(err) { return `AGY Error: ${err}` }
+            }
+        }
+        return ""
+    }
+
+    if harness == 2 {
+        // Claude Code `--output-format stream-json`: {"type":"assistant","message":{"content":[{"type":"text","text":"..."}]}} or {"type":"result","result":"..."}
+        let ty = str_trim(json_get(t, "type"))
+        if str_eq(ty, "assistant") {
+            let msg = json_get(t, "message")
+            if is_valid(msg) {
+                let cont = json_get(msg, "content")
+                if json_is_array(cont) {
+                    let n = json_array_len(cont)
+                    let mut i: i64 = 0
+                    let mut acc = ""
+                    while i < n {
+                        let p = json_array_get(cont, i)
+                        if str_eq(str_trim(json_get(p, "type")), "text") {
+                            let tx = json_get(p, "text")
+                            if is_valid(tx) { acc = acc + tx }
+                        }
+                        i = i + 1
+                    }
+                    return acc
+                }
+            }
+        } else if str_eq(ty, "content_block_delta") {
+            let d = json_get(t, "delta")
+            if is_valid(d) {
+                let tx = json_get(d, "text")
+                if is_valid(tx) { return tx }
+            }
+        } else if str_eq(ty, "result") && !already_streamed {
+            let r = json_get(t, "result")
+            if is_valid(r) { return r }
+        }
+        return ""
+    }
+
+    // OpenCode / Codex generic JSON stream extraction
+    let part = json_get(t, "part")
+    if is_valid(part) {
+        let tx = json_get(part, "text")
+        if is_valid(tx) { return tx }
+    }
+    let item = json_get(t, "item")
+    if is_valid(item) {
+        let tx = json_get(item, "text")
+        if is_valid(tx) { return tx }
+    }
+    let delta = json_get(t, "delta")
+    if is_valid(delta) && !str_starts_with(delta, "{") { return delta }
+    let text = json_get(t, "text")
+    if is_valid(text) { return text }
+    return ""
+}
+
+/// Extract active tool name from any ACP harness stream line.
+export fn extract_acp_tool(harness: i64, line: string) -> string {
+    let t = str_trim(line)
+    if !str_starts_with(t, "{") { return "" }
+    if harness == 1 {
+        if str_eq(str_trim(json_get(t, "event")), "step_update") {
+            let su = json_get(t, "step_update")
+            if is_valid(su) {
+                let tn = str_trim(json_get(su, "tool_name"))
+                if is_valid(tn) && !str_eq(tn, "text") { return tn }
+            }
+        }
+        return ""
+    }
+    if harness == 2 {
+        let msg = json_get(t, "message")
+        if is_valid(msg) {
+            let cont = json_get(msg, "content")
+            if json_is_array(cont) && json_array_len(cont) > 0 {
+                let p0 = json_array_get(cont, 0)
+                if str_eq(str_trim(json_get(p0, "type")), "tool_use") {
+                    let nm = str_trim(json_get(p0, "name"))
+                    if is_valid(nm) { return nm }
+                }
+            }
+        }
+        return ""
+    }
+    let tn = str_trim(json_get(t, "tool"))
+    if is_valid(tn) { return tn }
+    return ""
+}
