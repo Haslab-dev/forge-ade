@@ -844,7 +844,7 @@ fn calc_msg_heights(
     let is_tool = str_eq(role, "tool")
     if is_user {
         let bw = calc_user_bubble_w(win, col_w, content)
-        let text_h = max_f64(21.5, measure_text_wrapped(win, content, bw - 32.0, 13.5, face_regular(), 21.5))
+        let text_h = max_f64(22.0, measure_text_wrapped(win, content, bw - 32.0, 13.5, face_regular(), 22.0))
         return text_h + 24.0
     }
     if is_tool {
@@ -1267,12 +1267,12 @@ export fn draw_chat_view(
             let is_user = str_eq(role, "user")
             let is_tool = str_eq(role, "tool")
 
-            if is_user {
-                // Shrink-to-fit right-aligned user bubble (matches real ForgeADE Go!)
+                if is_user {
+                // Shrink-to-fit right-aligned user bubble (refined hairline border, exact ForgeADE Go!)
                 let bw = calc_user_bubble_w(win, col_w, content)
                 let bx = col_x + col_w - bw
-                push_quad_ex(win, bx, screen_y, bw, card_h, 14.0, 1.0, bg_card_user(), border_strong())
-                let _uh = draw_text_wrapped(win, content, bx + 16.0, screen_y + 12.0, bw - 32.0, 13.5, face_regular(), 21.5, text_white())
+                push_quad_ex(win, bx, screen_y, bw, card_h, 14.0, 1.0, bg_card_user(), border_card())
+                let _uh = draw_text_wrapped(win, content, bx + 16.0, screen_y + 12.0, bw - 32.0, 13.5, face_regular(), 22.0, text_white())
             } else if is_tool {
                 push_quad_ex(win, col_x, screen_y, col_w, card_h, 10.0, 1.0, bg_card_code(), border_subtle())
                 draw_icon(win, icon_terminal(), col_x + 14.0, screen_y + 10.0, 13.5, accent_orange())

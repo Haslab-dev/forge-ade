@@ -124,19 +124,19 @@ fn layout_rich_single_line(
         let k = kinds.get(i)
         let seg = texts.get(i)
         if k == 2 {
-            let csz = max_f64(10.5, size - 1.5)
-            let disp = if str_len(seg) > 76 { text_truncate(seg, 76) } else { seg }
+            let csz = max_f64(11.0, size - 1.5)
+            let disp = if str_len(seg) > 74 { text_truncate(seg, 74) } else { seg }
             let tw = measure_text_width_face(win, disp, csz, face_mono())
-            let pw = tw + 10.0
+            let pw = tw + 12.0
             if cur_x > x + 1.0 && cur_x + pw > right_edge {
                 cur_x = x
                 cur_y = cur_y + line_h
             }
             if do_draw {
-                push_quad_ex(win, cur_x, cur_y + 1.5, pw, line_h - 3.5, 4.5, 1.0, bg_inline_code(), border_subtle())
-                draw_text(win, disp, cur_x + 5.0, cur_y + 2.5, csz, face_mono(), text_primary())
+                push_quad_ex(win, cur_x, cur_y + 1.5, pw, line_h - 3.5, 5.0, 1.0, bg_inline_code(), border_card())
+                draw_text(win, disp, cur_x + 6.0, cur_y + 3.0, csz, face_mono(), text_white())
             }
-            cur_x = cur_x + pw + 2.5
+            cur_x = cur_x + pw + 3.0
         } else {
             let f = if k == 1 { face_bold() } else if k == 4 { face_italic() } else if k == 3 { face_medium() } else { base_face }
             let c = if k == 1 { text_white() } else if k == 3 { accent_cyan() } else if k == 4 { text_secondary() } else { base_col }
@@ -290,12 +290,12 @@ fn draw_markdown_table(
 fn measure_code_block_h(code: string) -> f64 {
     let n = str_split_count(code, "\n")
     let lines = if n > 40 { 40 } else if n < 1 { 1 } else { n }
-    return 28.0 + (1.0 * lines) * 17.5 + 14.0
+    return 32.0 + (1.0 * lines) * 18.0 + 16.0
 }
 
 /// Measure total rendered height of a Markdown message inside `text_w`.
 export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64 needs { Ffi } {
-    if str_len(content) == 0 { return 21.5 }
+    if str_len(content) == 0 { return 22.0 }
     let md = parse_markdown(content)
     let n = md.len()
     let mut h: f64 = 0.0
@@ -304,42 +304,42 @@ export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64
         let k = md.kind(i)
         let txt = md.text(i)
         if i > 0 {
-            h = h + (if k == 1 || k == 2 { 11.0 } else if k == 3 { 8.0 } else if k == 5 || k == 6 { 4.5 } else { 7.5 })
+            h = h + (if k == 1 || k == 2 { 14.0 } else if k == 3 { 10.0 } else if k == 5 || k == 6 { 5.0 } else { 8.5 })
         }
         if k == 9 {
             let rcnt = count_table_rows(md, i)
-            h = h + table_block_height(rcnt) + 4.0
+            h = h + table_block_height(rcnt) + 6.0
             i = i + rcnt
             continue
         }
         if k == 1 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 17.0, face_bold(), 24.0, text_white(), false) + 2.0
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false) + 8.0
         } else if k == 2 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.0, face_bold(), 22.0, text_white(), false) + 2.0
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false) + 3.0
         } else if k == 3 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_semibold(), 20.5, text_white(), false) + 1.0
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false) + 2.0
         } else if k == 4 {
             h = h + measure_code_block_h(txt)
         } else if k == 5 || k == 6 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 20.0), 13.5, face_regular(), 21.5, text_primary(), false)
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false)
         } else if k == 7 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.5, text_secondary(), false) + 8.0
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false) + 14.0
         } else if k == 8 {
-            h = h + 14.0
+            h = h + 16.0
         } else {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 21.5, text_primary(), false)
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false)
         }
         i = i + 1
     }
     md.free()
-    return max_f64(21.5, h)
+    return max_f64(22.0, h)
 }
 
 /// Draw structured Markdown inside `(x, y, text_w)` and return final height.
 export fn draw_markdown_content(
     win: i64, content: string, x: f64, y: f64, text_w: f64, mx: f64, my: f64
 ) -> f64 needs { Ffi } {
-    if str_len(content) == 0 { return 21.5 }
+    if str_len(content) == 0 { return 22.0 }
     let md = parse_markdown(content)
     let n = md.len()
     let mut cy = y
@@ -348,66 +348,75 @@ export fn draw_markdown_content(
         let k = md.kind(i)
         let txt = md.text(i)
         if i > 0 {
-            cy = cy + (if k == 1 || k == 2 { 11.0 } else if k == 3 { 8.0 } else if k == 5 || k == 6 { 4.5 } else { 7.5 })
+            cy = cy + (if k == 1 || k == 2 { 14.0 } else if k == 3 { 10.0 } else if k == 5 || k == 6 { 5.0 } else { 8.5 })
         }
 
         if k == 9 {
             let rcnt = count_table_rows(md, i)
             let th = draw_markdown_table(win, md, i, rcnt, x, cy, text_w)
-            cy = cy + th + 4.0
+            cy = cy + th + 6.0
             i = i + rcnt
             continue
         }
         if k == 1 {
-            let bh = layout_rich_inline(win, txt, x, cy, text_w, 17.0, face_bold(), 24.0, text_white(), true)
-            cy = cy + bh + 2.0
+            let bh = layout_rich_inline(win, txt, x, cy, text_w, 18.0, face_bold(), 25.0, text_white(), true)
+            push_quad(win, x, cy + bh + 3.0, text_w, 1.0, 0.0, border_subtle())
+            cy = cy + bh + 8.0
         } else if k == 2 {
-            let bh = layout_rich_inline(win, txt, x, cy, text_w, 15.0, face_bold(), 22.0, text_white(), true)
-            cy = cy + bh + 2.0
+            let bh = layout_rich_inline(win, txt, x, cy, text_w, 15.5, face_bold(), 22.5, text_white(), true)
+            cy = cy + bh + 3.0
         } else if k == 3 {
-            let bh = layout_rich_inline(win, txt, x, cy, text_w, 13.5, face_semibold(), 20.5, text_white(), true)
-            cy = cy + bh + 1.0
+            let bh = layout_rich_inline(win, txt, x, cy, text_w, 14.0, face_semibold(), 21.0, text_white(), true)
+            cy = cy + bh + 2.0
         } else if k == 4 {
             let cbh = measure_code_block_h(txt)
-            push_quad_ex(win, x, cy, text_w, cbh, 8.0, 1.0, bg_card_code(), border_subtle())
-            push_quad(win, x + 1.0, cy + 1.0, text_w - 2.0, 26.0, 7.0, bg_sidebar())
-            push_quad(win, x, cy + 27.0, text_w, 1.0, 0.0, border_subtle())
+            push_quad_ex(win, x, cy, text_w, cbh, 10.0, 1.0, bg_card_code(), border_card())
+            push_quad(win, x + 1.0, cy + 1.0, text_w - 2.0, 30.0, 9.0, bg_sidebar())
+            push_quad(win, x, cy + 31.0, text_w, 1.0, 0.0, border_subtle())
+            // Language pill dot + monospace label
+            push_quad(win, x + 12.0, cy + 13.0, 6.0, 6.0, 3.0, accent_purple())
             let lang = md.lang(i)
             let lang_lbl = if str_len(lang) > 0 { lang } else { "code" }
-            draw_text(win, lang_lbl, x + 10.0, cy + 6.5, 10.5, face_mono(), accent_purple())
+            draw_text(win, lang_lbl, x + 23.0, cy + 9.0, 10.5, face_mono(), text_secondary())
 
-            let cpx = x + text_w - 54.0
-            let cphov = hit_rect(mx, my, cpx, cy + 4.0, 46.0, 19.0)
-            push_quad_ex(win, cpx, cy + 4.0, 46.0, 19.0, 5.0, 1.0, if cphov { bg_hover() } else { bg_pill() }, border_card())
-            draw_text(win, "Copy", cpx + 10.0, cy + 7.0, 10.0, face_medium(), text_secondary())
+            let cpx = x + text_w - 56.0
+            let cphov = hit_rect(mx, my, cpx, cy + 5.5, 48.0, 20.0)
+            push_quad_ex(win, cpx, cy + 5.5, 48.0, 20.0, 5.0, 1.0, if cphov { bg_hover() } else { bg_pill() }, border_subtle())
+            draw_text(win, "Copy", cpx + 11.0, cy + 9.0, 10.0, face_medium(), if cphov { text_white() } else { text_secondary() })
+
+            // Subtle line-number gutter inside fenced code block!
+            push_quad(win, x + 1.0, cy + 32.0, 36.0, cbh - 33.0, 0.0, bg_sidebar())
+            push_quad(win, x + 37.0, cy + 32.0, 1.0, cbh - 33.0, 0.0, border_subtle())
 
             let lc = str_split_count(txt, "\n")
             let max_l = if lc > 40 { 40 } else { lc }
             let mut li: i64 = 0
-            let mut ly = cy + 34.0
+            let mut ly = cy + 39.0
             while li < max_l {
-                draw_highlighted_line(win, str_split(txt, "\n", li), x + 12.0, ly, 12.0)
-                ly = ly + 17.5
+                draw_text(win, `${li + 1}`, x + 11.0, ly + 0.5, 10.0, face_mono(), text_dim())
+                draw_highlighted_line(win, str_split(txt, "\n", li), x + 46.0, ly, 12.0)
+                ly = ly + 18.0
                 li = li + 1
             }
             cy = cy + cbh
         } else if k == 5 {
-            push_quad(win, x + 5.0, cy + 9.0, 4.5, 4.5, 2.25, text_muted())
-            let bh = layout_rich_inline(win, txt, x + 18.0, cy, max_f64(60.0, text_w - 20.0), 13.5, face_regular(), 21.5, text_primary(), true)
+            push_quad(win, x + 6.0, cy + 9.5, 4.5, 4.5, 2.25, accent_indigo())
+            let bh = layout_rich_inline(win, txt, x + 20.0, cy, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), true)
             cy = cy + bh
         } else if k == 6 {
-            let bh = layout_rich_inline(win, txt, x + 8.0, cy, max_f64(60.0, text_w - 20.0), 13.5, face_regular(), 21.5, text_primary(), true)
+            let bh = layout_rich_inline(win, txt, x + 10.0, cy, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), true)
             cy = cy + bh
         } else if k == 7 {
-            let bh = layout_rich_inline(win, txt, x + 12.0, cy + 3.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.5, text_secondary(), false)
-            push_quad(win, x, cy, 3.0, bh + 6.0, 1.5, accent_indigo())
-            let _qh = layout_rich_inline(win, txt, x + 12.0, cy + 3.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.5, text_secondary(), true)
-            cy = cy + bh + 8.0
+            let bh = layout_rich_inline(win, txt, x + 16.0, cy + 7.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false)
+            push_quad_ex(win, x, cy, text_w, bh + 14.0, 8.0, 1.0, bg_sidebar(), border_subtle())
+            push_quad(win, x, cy, 3.5, bh + 14.0, 1.75, accent_indigo())
+            let _qh = layout_rich_inline(win, txt, x + 16.0, cy + 7.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), true)
+            cy = cy + bh + 14.0
         } else if k == 8 {
-            push_quad(win, x, cy + 6.0, text_w, 1.0, 0.0, border_subtle())
-            cy = cy + 14.0
+            push_quad(win, x, cy + 7.5, text_w, 1.0, 0.0, border_subtle())
+            cy = cy + 16.0
         } else {
-            let bh = layout_rich_inline(win, txt, x, cy, text_w, 13.5, face_regular(), 21.5, text_primary(), true)
+            let bh = layout_rich_inline(win, txt, x, cy, text_w, 13.5, face_regular(), 22.0, text_primary(), true)
             cy = cy + bh
         }
         i = i + 1
@@ -430,36 +439,36 @@ export fn hit_test_markdown_copy(
         let k = md.kind(i)
         let txt = md.text(i)
         if i > 0 {
-            cy = cy + (if k == 1 || k == 2 { 11.0 } else if k == 3 { 8.0 } else if k == 5 || k == 6 { 4.5 } else { 7.5 })
+            cy = cy + (if k == 1 || k == 2 { 14.0 } else if k == 3 { 10.0 } else if k == 5 || k == 6 { 5.0 } else { 8.5 })
         }
         if k == 9 {
             let rcnt = count_table_rows(md, i)
-            cy = cy + table_block_height(rcnt) + 4.0
+            cy = cy + table_block_height(rcnt) + 6.0
             i = i + rcnt
             continue
         }
         if k == 4 {
             let cbh = measure_code_block_h(txt)
-            let cpx = x + text_w - 54.0
-            if hit_rect(mx, my, cpx, cy + 4.0, 46.0, 19.0) {
+            let cpx = x + text_w - 56.0
+            if hit_rect(mx, my, cpx, cy + 5.5, 48.0, 20.0) {
                 result = `${txt}`
                 break
             }
             cy = cy + cbh
         } else if k == 1 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 17.0, face_bold(), 24.0, text_white(), false) + 2.0
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false) + 8.0
         } else if k == 2 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.0, face_bold(), 22.0, text_white(), false) + 2.0
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false) + 3.0
         } else if k == 3 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_semibold(), 20.5, text_white(), false) + 1.0
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false) + 2.0
         } else if k == 5 || k == 6 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 20.0), 13.5, face_regular(), 21.5, text_primary(), false)
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false)
         } else if k == 7 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.5, text_secondary(), false) + 8.0
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false) + 14.0
         } else if k == 8 {
-            cy = cy + 14.0
+            cy = cy + 16.0
         } else {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 21.5, text_primary(), false)
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false)
         }
         i = i + 1
     }
@@ -489,23 +498,23 @@ export fn hit_test_markdown_link(
         let k = md.kind(i)
         let txt = md.text(i)
         if i > 0 {
-            cy = cy + (if k == 1 || k == 2 { 11.0 } else if k == 3 { 8.0 } else if k == 5 || k == 6 { 4.5 } else { 7.5 })
+            cy = cy + (if k == 1 || k == 2 { 14.0 } else if k == 3 { 10.0 } else if k == 5 || k == 6 { 5.0 } else { 8.5 })
         }
         if k == 9 {
             let rcnt = count_table_rows(md, i)
-            cy = cy + table_block_height(rcnt) + 4.0
+            cy = cy + table_block_height(rcnt) + 6.0
             i = i + rcnt
             continue
         }
-        let mut bh: f64 = 21.5
+        let mut bh: f64 = 22.0
         if k == 4 { bh = measure_code_block_h(txt) }
-        else if k == 1 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 17.0, face_bold(), 24.0, text_white(), false) + 2.0 }
-        else if k == 2 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.0, face_bold(), 22.0, text_white(), false) + 2.0 }
-        else if k == 3 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_semibold(), 20.5, text_white(), false) + 1.0 }
-        else if k == 5 || k == 6 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 20.0), 13.5, face_regular(), 21.5, text_primary(), false) }
-        else if k == 7 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.5, text_secondary(), false) + 8.0 }
-        else if k == 8 { bh = 14.0 }
-        else { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 21.5, text_primary(), false) }
+        else if k == 1 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false) + 8.0 }
+        else if k == 2 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false) + 3.0 }
+        else if k == 3 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false) + 2.0 }
+        else if k == 5 || k == 6 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false) }
+        else if k == 7 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false) + 14.0 }
+        else if k == 8 { bh = 16.0 }
+        else { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false) }
 
         if k != 4 && k != 8 && str_contains(txt, "](") && hit_rect(mx, my, x, cy, text_w, bh) {
             result = extract_first_md_link_url(txt)

@@ -9,9 +9,10 @@ import {
 import { hit_rect, min_f64, max_f64, text_truncate } from "ui"
 import {
     bg_rail, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active, bg_modal,
+    bg_diff_add, bg_diff_del,
     border_subtle, border_card, border_strong, border_focus,
     accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
-    accent_green, accent_green_dim, accent_purple,
+    accent_green, accent_green_dim, accent_red, accent_purple,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
     face_regular, face_medium, face_semibold, face_mono
 } from "theme"
@@ -21,7 +22,7 @@ import {
 } from "icons"
 import { draw_highlighted_line } from "./syntax.arca"
 import { draw_thin_scrollbar } from "./widgets.arca"
-import { len as str_len, starts_with as str_starts_with, split as str_split, split_count as str_split_count } from "std/string"
+import { len as str_len, slice as str_slice, starts_with as str_starts_with, split as str_split, split_count as str_split_count } from "std/string"
 
 export fn right_drawer_width(win_w: f64, expanded: bool) -> f64 {
     if expanded { return min_f64(760.0, max_f64(420.0, win_w * 0.56)) }
@@ -63,7 +64,7 @@ export fn draw_right_drawer(
         let ico = if ti == 0 { icon_file_code() } else if ti == 1 { icon_file_text() } else { icon_file_diff() }
         let tw = max_f64(70.0, measure_text_width(lbl, 11.5) + 34.0)
         let hov = hit_rect(mx, my, tx, y + 6.0, tw, 26.0)
-        if act { push_quad_ex(win, tx, y + 6.0, tw, 26.0, 7.0, 1.0, bg_active(), border_focus()) }
+        if act { push_quad_ex(win, tx, y + 6.0, tw, 26.0, 7.0, 1.0, bg_active(), border_card()) }
         else if hov { push_quad(win, tx, y + 6.0, tw, 26.0, 7.0, bg_hover()) }
         draw_icon(win, ico, tx + 8.0, y + 12.5, 13.0, if act { accent_cyan() } else { text_muted() })
         draw_text(win, lbl, tx + 25.0, y + 12.0, 11.5, face_medium(), if act { text_white() } else { text_secondary() })
@@ -165,22 +166,36 @@ export fn draw_right_drawer(
         return 200.0
     }
 
-    // Tab 2: Live Git Review
+    // Tab 2: Clean Zed-Style Live Git Review (Zero raw `@@` hunk code!)
     push_clip(win, x + 1.0, body_y, dw - 2.0, body_h)
     push_quad(win, x + 1.0, body_y, dw - 2.0, body_h, 0.0, bg_card_code())
     let n = str_split_count(review_diff, "\n")
-    let line_h: f64 = 18.5
+    let line_h: f64 = 19.0
     let mut cy = body_y + 10.0 - scroll_y
     let mut total_h: f64 = 20.0
     let mut i: i64 = 0
     while i < n {
+        let line = str_split(review_diff, "\n", i)
+        if str_starts_with(line, "diff --git") || str_starts_with(line, "index ") || str_starts_with(line, "--- ") || str_starts_with(line, "+++ ") || str_starts_with(line, "@@") {
+            i = i + 1; continue
+        }
         if cy + line_h >= body_y && cy <= body_y + body_h {
-            let line = str_split(review_diff, "\n", i)
-            let mut lc = text_secondary()
-            if str_starts_with(line, "+") { push_quad(win, x + 6.0, cy - 1.0, dw - 12.0, line_h, 0.0, accent_green_dim()); lc = accent_green() }
-            else if str_starts_with(line, "-") { push_quad(win, x + 6.0, cy - 1.0, dw - 12.0, line_h, 0.0, accent_orange_dim()); lc = accent_orange() }
-            else if str_starts_with(line, "@@") || str_starts_with(line, "diff ") { lc = accent_cyan() }
-            draw_text(win, line, x + 12.0, cy, 11.5, face_mono(), lc)
+            let is_add = str_starts_with(line, "+")
+            let is_del = str_starts_with(line, "-")
+            let code = if (is_add || is_del || str_starts_with(line, " ")) && str_len(line) > 0 { str_slice(line, 1) } else { line }
+            if is_add {
+                push_quad(win, x + 4.0, cy - 1.5, dw - 8.0, line_h, 0.0, bg_diff_add())
+                push_quad(win, x + 4.0, cy - 1.5, 3.0, line_h, 0.0, accent_green())
+                draw_text(win, "+", x + 11.0, cy, 11.0, face_semibold(), accent_green())
+                draw_highlighted_line(win, code, x + 24.0, cy, 11.5)
+            } else if is_del {
+                push_quad(win, x + 4.0, cy - 1.5, dw - 8.0, line_h, 0.0, bg_diff_del())
+                push_quad(win, x + 4.0, cy - 1.5, 3.0, line_h, 0.0, accent_red())
+                draw_text(win, "−", x + 11.0, cy, 11.0, face_semibold(), accent_red())
+                draw_highlighted_line(win, code, x + 24.0, cy, 11.5)
+            } else {
+                draw_highlighted_line(win, code, x + 24.0, cy, 11.5)
+            }
         }
         cy = cy + line_h; total_h = total_h + line_h; i = i + 1
     }

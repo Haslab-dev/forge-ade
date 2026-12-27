@@ -32,32 +32,32 @@ fn pick3(d0: i64, d1: i64, lt: i64) -> i64 needs { Ffi } {
     return d0
 }
 
-// ─── Surfaces ────────────────────────────────────────────────────────────────
-export fn bg_canvas() -> i64      needs { Ffi } { return pick3(rgba(23, 22, 32, 255),   rgba(15, 17, 26, 255),   rgba(255, 255, 255, 255)) }
-export fn bg_rail() -> i64        needs { Ffi } { return pick3(rgba(19, 18, 27, 255),   rgba(11, 13, 20, 255),   rgba(245, 245, 244, 255)) }
-export fn bg_sidebar() -> i64     needs { Ffi } { return pick3(rgba(21, 20, 30, 255),   rgba(13, 15, 24, 255),   rgba(248, 247, 246, 255)) }
-export fn bg_topbar() -> i64      needs { Ffi } { return pick3(rgba(19, 18, 27, 255),   rgba(11, 13, 20, 255),   rgba(250, 250, 249, 255)) }
-export fn bg_card() -> i64        needs { Ffi } { return pick3(rgba(30, 29, 42, 255),   rgba(22, 25, 38, 255),   rgba(247, 246, 244, 255)) }
-export fn bg_card_user() -> i64   needs { Ffi } { return pick3(rgba(45, 40, 71, 255),   rgba(37, 41, 78, 255),   rgba(232, 236, 254, 255)) }
-export fn bg_card_code() -> i64   needs { Ffi } { return pick3(rgba(16, 15, 24, 255),   rgba(10, 12, 20, 255),   rgba(244, 243, 241, 255)) }
-export fn bg_composer() -> i64    needs { Ffi } { return pick3(rgba(30, 29, 42, 255),   rgba(21, 24, 36, 255),   rgba(255, 255, 255, 255)) }
-export fn bg_pill() -> i64        needs { Ffi } { return pick3(rgba(36, 35, 54, 255),   rgba(28, 32, 48, 255),   rgba(236, 235, 232, 255)) }
-export fn bg_inline_code() -> i64 needs { Ffi } { return pick3(rgba(40, 39, 58, 255),   rgba(30, 34, 52, 255),   rgba(235, 234, 231, 255)) }
-export fn bg_hover() -> i64       needs { Ffi } { return pick3(rgba(43, 41, 63, 255),   rgba(34, 39, 58, 255),   rgba(236, 235, 233, 255)) }
-export fn bg_active() -> i64      needs { Ffi } { return pick3(rgba(48, 46, 74, 255),   rgba(41, 47, 74, 255),   rgba(224, 231, 255, 255)) }
-export fn bg_modal() -> i64       needs { Ffi } { return pick3(rgba(26, 25, 38, 255),   rgba(18, 21, 32, 255),   rgba(255, 255, 255, 255)) }
-export fn bg_popover() -> i64     needs { Ffi } { return pick3(rgba(28, 27, 41, 255),   rgba(20, 23, 36, 255),   rgba(255, 255, 255, 255)) }
+// ─── Surfaces (Refined ForgeADE Obsidian / Midnight / Warm Stone Hierarchy) ───
+export fn bg_canvas() -> i64      needs { Ffi } { return pick3(rgba(21, 20, 30, 255),   rgba(14, 16, 25, 255),   rgba(255, 255, 255, 255)) }
+export fn bg_rail() -> i64        needs { Ffi } { return pick3(rgba(17, 16, 25, 255),   rgba(10, 12, 19, 255),   rgba(245, 245, 244, 255)) }
+export fn bg_sidebar() -> i64     needs { Ffi } { return pick3(rgba(19, 18, 28, 255),   rgba(12, 14, 23, 255),   rgba(248, 247, 246, 255)) }
+export fn bg_topbar() -> i64      needs { Ffi } { return pick3(rgba(17, 16, 25, 255),   rgba(10, 12, 19, 255),   rgba(250, 250, 249, 255)) }
+export fn bg_card() -> i64        needs { Ffi } { return pick3(rgba(26, 25, 38, 255),   rgba(20, 23, 36, 255),   rgba(247, 246, 244, 255)) }
+export fn bg_card_user() -> i64   needs { Ffi } { return pick3(rgba(44, 40, 72, 255),   rgba(36, 40, 76, 255),   rgba(232, 236, 254, 255)) }
+export fn bg_card_code() -> i64   needs { Ffi } { return pick3(rgba(15, 14, 22, 255),   rgba(10, 12, 20, 255),   rgba(244, 243, 241, 255)) }
+export fn bg_composer() -> i64    needs { Ffi } { return pick3(rgba(27, 26, 39, 255),   rgba(20, 23, 35, 255),   rgba(255, 255, 255, 255)) }
+export fn bg_pill() -> i64        needs { Ffi } { return pick3(rgba(34, 33, 49, 255),   rgba(27, 31, 47, 255),   rgba(236, 235, 232, 255)) }
+export fn bg_inline_code() -> i64 needs { Ffi } { return pick3(rgba(38, 36, 56, 255),   rgba(29, 33, 51, 255),   rgba(235, 234, 231, 255)) }
+export fn bg_hover() -> i64       needs { Ffi } { return pick3(rgba(38, 37, 56, 255),   rgba(32, 37, 55, 255),   rgba(236, 235, 233, 255)) }
+export fn bg_active() -> i64      needs { Ffi } { return pick3(rgba(43, 42, 66, 255),   rgba(39, 45, 71, 255),   rgba(224, 231, 255, 255)) }
+export fn bg_modal() -> i64       needs { Ffi } { return pick3(rgba(24, 23, 35, 255),   rgba(17, 20, 31, 255),   rgba(255, 255, 255, 255)) }
+export fn bg_popover() -> i64     needs { Ffi } { return pick3(rgba(26, 25, 39, 255),   rgba(19, 22, 35, 255),   rgba(255, 255, 255, 255)) }
 export fn bg_backdrop() -> i64    needs { Ffi } { return pick3(rgba(8, 8, 14, 175),     rgba(6, 7, 12, 185),     rgba(28, 25, 23, 96)) }
-export fn bg_scrollbar() -> i64   needs { Ffi } { return pick3(rgba(136, 141, 162, 72), rgba(136, 141, 162, 72), rgba(120, 113, 108, 95)) }
-export fn bg_diff_add() -> i64    needs { Ffi } { return pick3(rgba(34, 197, 94, 28),   rgba(34, 197, 94, 28),   rgba(34, 197, 94, 36)) }
-export fn bg_diff_del() -> i64    needs { Ffi } { return pick3(rgba(239, 68, 68, 28),   rgba(239, 68, 68, 28),   rgba(239, 68, 68, 32)) }
-export fn bg_diff_hunk() -> i64   needs { Ffi } { return pick3(rgba(99, 102, 241, 28),  rgba(99, 102, 241, 28),  rgba(99, 102, 241, 24)) }
+export fn bg_scrollbar() -> i64   needs { Ffi } { return pick3(rgba(136, 141, 162, 68), rgba(136, 141, 162, 68), rgba(120, 113, 108, 95)) }
+export fn bg_diff_add() -> i64    needs { Ffi } { return pick3(rgba(34, 197, 94, 24),   rgba(34, 197, 94, 24),   rgba(34, 197, 94, 34)) }
+export fn bg_diff_del() -> i64    needs { Ffi } { return pick3(rgba(244, 63, 94, 24),   rgba(244, 63, 94, 24),   rgba(244, 63, 94, 30)) }
+export fn bg_diff_hunk() -> i64   needs { Ffi } { return pick3(rgba(99, 102, 241, 24),  rgba(99, 102, 241, 24),  rgba(99, 102, 241, 22)) }
 
-// ─── Borders ─────────────────────────────────────────────────────────────────
-export fn border_subtle() -> i64  needs { Ffi } { return pick3(rgba(39, 38, 56, 255),   rgba(30, 34, 52, 255),   rgba(231, 229, 228, 255)) }
-export fn border_card() -> i64    needs { Ffi } { return pick3(rgba(49, 48, 70, 255),   rgba(40, 45, 68, 255),   rgba(214, 211, 209, 255)) }
-export fn border_strong() -> i64  needs { Ffi } { return pick3(rgba(67, 65, 96, 255),   rgba(56, 63, 94, 255),   rgba(196, 192, 188, 255)) }
-export fn border_focus() -> i64   { return rgba(99, 102, 241, 255) }
+// ─── Borders (Crisp Hairline Hierarchy) ──────────────────────────────────────
+export fn border_subtle() -> i64  needs { Ffi } { return pick3(rgba(36, 35, 52, 255),   rgba(28, 32, 50, 255),   rgba(231, 229, 228, 255)) }
+export fn border_card() -> i64    needs { Ffi } { return pick3(rgba(46, 45, 67, 255),   rgba(38, 43, 66, 255),   rgba(214, 211, 209, 255)) }
+export fn border_strong() -> i64  needs { Ffi } { return pick3(rgba(62, 60, 89, 255),   rgba(54, 61, 92, 255),   rgba(196, 192, 188, 255)) }
+export fn border_focus() -> i64   { return rgba(129, 140, 248, 210) }
 
 // ─── Accents & Semantic Status (pure, high-contrast in both Dark & Light!) ───
 export fn accent_indigo() -> i64     { return rgba(99, 102, 241, 255) }  // #6366F1

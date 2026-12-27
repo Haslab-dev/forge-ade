@@ -2571,7 +2571,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 let content_area_w = max_f64(360.0, ww - content_area_x)
                 let rrw = min_f64(820.0, content_area_w - 72.0)
                 let rx = content_area_x + (content_area_w - rrw) * 0.5
-                let cy = st_top + 70.0
+                let cy = st_top + 86.0
                 if hit_rect(mx, my, 78.0, 9.0, 68.0, 26.0) || hit_rect(mx, my, ww - 38.0, 9.0, 26.0, 26.0) {
                     settings_open = false; settings_search = ""; prov_form_focus = 0
                 } else if mx < nav_w && my >= st_top + 56.0 {
@@ -2598,7 +2598,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         set_theme_mode(1); toast_msg = "Theme: Midnight Iris"; toast_until_ms = now_ms() + 2200
                     } else if hit_rect(mx, my, rx + 288.0, cy + 62.0, 152.0, 32.0) {
                         set_theme_mode(2); toast_msg = "Theme: Warm Stone Light"; toast_until_ms = now_ms() + 2200
-                    } else if hit_rect(mx, my, rx + rrw - 88.0, cy + 141.0, 74.0, 28.0) {
+                    } else if hit_rect(mx, my, rx + rrw - 60.0, cy + 138.0, 52.0, 34.0) {
                         pet_enabled = !pet_enabled
                         toast_msg = if pet_enabled { "Desktop Pet enabled" } else { "Desktop Pet hidden" }; toast_until_ms = now_ms() + 2200
                     }
@@ -2662,16 +2662,16 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     }
                 } else if settings_tab == 6 {
                     // Extensions: Toggle MCP server enabled/disabled and save to mcp_servers.json!
-                    let mut mi: i64 = 0; let mut ry = cy + 22.0
+                    let mut mi: i64 = 0; let mut ry = cy + 20.0
                     while mi < mcp_names.len() && mi < 5 {
-                        if hit_rect(mx, my, rx, ry, rrw, 36.0) {
+                        if hit_rect(mx, my, rx, ry, rrw, 46.0) {
                             let cur = mcp_enableds.get(mi)
                             mcp_enableds.set(mi, if str_eq(cur, "1") { "0" } else { "1" })
                             let _sm = save_mcp_servers(mcp_names, mcp_cmds, mcp_enableds)
                             toast_msg = `Toggled MCP: ${mcp_names.get(mi)}`; toast_until_ms = now_ms() + 2400
                             break
                         }
-                        ry = ry + 42.0; mi = mi + 1
+                        ry = ry + 52.0; mi = mi + 1
                     }
                 }
             }
