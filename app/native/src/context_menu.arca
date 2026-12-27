@@ -1,21 +1,37 @@
-/// Floating Right-Click Context Menu for Left Rail & Sidebar in Pure Arca.
+/// Native macOS-Style Floating Right-Click Context Menu for ForgeADE-Arca.
+/// Matches ForgeADE Go Screenshots `09.00.39` & `09.00.46`:
+/// - Supports `"---"` horizontal separators
+/// - Vivid indigo/blue hover pill highlight (`accent_indigo()` + white text)
+/// - Danger red styling for `"Remove workspace"` / `"Delete Session"`
 
 import { push_quad, push_quad_ex, draw_text } from "native"
 import { hit_rect, popover_clamp_x, clamp_f64, text_truncate } from "ui"
 import {
-    bg_popover, bg_hover, border_subtle, border_strong,
-    accent_red, text_primary, text_dim,
-    face_medium, face_semibold
+    bg_popover, border_subtle, border_strong,
+    accent_indigo, accent_red, text_primary, text_white,
+    face_medium
 } from "theme"
 import { StringVec } from "std/collections"
-import { len as str_len, starts_with as str_starts_with } from "std/string"
+import { eq as str_eq, starts_with as str_starts_with } from "std/string"
 
-export fn ctx_menu_rect_x(anchor_x: f64, win_w: f64) -> f64 {
-    return popover_clamp_x(anchor_x + 4.0, 212.0, win_w, 8.0)
+fn ctx_menu_height(items: StringVec) -> f64 {
+    let n = items.len()
+    let mut h: f64 = 12.0
+    let mut i: i64 = 0
+    while i < n {
+        if str_eq(items.get(i), "---") { h = h + 9.0 }
+        else { h = h + 26.0 }
+        i = i + 1
+    }
+    return h
 }
 
-export fn ctx_menu_rect_y(anchor_y: f64, item_cnt: i64, win_h: f64) -> f64 {
-    let mh = 34.0 + (1.0 * item_cnt) * 30.0 + 8.0
+export fn ctx_menu_rect_x(anchor_x: f64, win_w: f64) -> f64 {
+    return popover_clamp_x(anchor_x + 4.0, 224.0, win_w, 8.0)
+}
+
+export fn ctx_menu_rect_y(anchor_y: f64, items: StringVec, win_h: f64) -> f64 {
+    let mh = ctx_menu_height(items)
     return clamp_f64(anchor_y, 44.0, win_h - mh - 32.0)
 }
 
@@ -23,28 +39,34 @@ export fn draw_context_menu(
     win: i64, win_w: f64, win_h: f64, anchor_x: f64, anchor_y: f64,
     mx: f64, my: f64, title: string, items: StringVec
 ) needs { Ffi } {
+    let _t = title
     let n = items.len()
     if n == 0 { return }
-    let mw: f64 = 212.0
-    let mh = 34.0 + (1.0 * n) * 30.0 + 8.0
+    let mw: f64 = 224.0
+    let mh = ctx_menu_height(items)
     let px = ctx_menu_rect_x(anchor_x, win_w)
-    let py = ctx_menu_rect_y(anchor_y, n, win_h)
+    let py = ctx_menu_rect_y(anchor_y, items, win_h)
 
-    push_quad(win, px - 2.0, py + 2.0, mw + 4.0, mh + 4.0, 12.0, 0x05050B99)
+    push_quad(win, px - 3.0, py + 3.0, mw + 6.0, mh + 6.0, 12.0, 0x05050BCC)
     push_quad_ex(win, px, py, mw, mh, 10.0, 1.0, bg_popover(), border_strong())
-    draw_text(win, text_truncate(title, 26), px + 12.0, py + 9.0, 10.5, face_semibold(), text_dim())
-    push_quad(win, px + 8.0, py + 28.0, mw - 16.0, 1.0, 0.0, border_subtle())
 
     let mut i: i64 = 0
-    let mut y = py + 34.0
+    let mut y = py + 6.0
     while i < n {
         let lbl = items.get(i)
-        let hov = hit_rect(mx, my, px + 6.0, y, mw - 12.0, 28.0)
-        if hov { push_quad(win, px + 6.0, y, mw - 12.0, 28.0, 6.0, bg_hover()) }
-        let is_del = str_starts_with(lbl, "Delete") || str_starts_with(lbl, "Hide")
-        let col = if is_del { accent_red() } else { text_primary() }
-        draw_text(win, lbl, px + 14.0, y + 7.0, 12.0, face_medium(), col)
-        y = y + 30.0
+        if str_eq(lbl, "---") {
+            push_quad(win, px + 10.0, y + 4.0, mw - 20.0, 1.0, 0.0, border_subtle())
+            y = y + 9.0
+        } else {
+            let hov = hit_rect(mx, my, px + 5.0, y, mw - 10.0, 24.0)
+            let is_del = str_starts_with(lbl, "Delete") || str_starts_with(lbl, "Remove workspace")
+            if hov {
+                push_quad(win, px + 5.0, y, mw - 10.0, 24.0, 6.0, if is_del { accent_red() } else { accent_indigo() })
+            }
+            let col = if hov { text_white() } else if is_del { accent_red() } else { text_primary() }
+            draw_text(win, text_truncate(lbl, 28), px + 13.0, y + 5.5, 12.0, face_medium(), col)
+            y = y + 26.0
+        }
         i = i + 1
     }
 }
@@ -55,14 +77,19 @@ export fn hit_test_context_menu(
 ) -> i64 {
     let n = items.len()
     if n == 0 { return -1 }
-    let mw: f64 = 212.0
+    let mw: f64 = 224.0
     let px = ctx_menu_rect_x(anchor_x, win_w)
-    let py = ctx_menu_rect_y(anchor_y, n, win_h)
+    let py = ctx_menu_rect_y(anchor_y, items, win_h)
     let mut i: i64 = 0
-    let mut y = py + 34.0
+    let mut y = py + 6.0
     while i < n {
-        if hit_rect(mx, my, px + 6.0, y, mw - 12.0, 28.0) { return i }
-        y = y + 30.0
+        let lbl = items.get(i)
+        if str_eq(lbl, "---") {
+            y = y + 9.0
+        } else {
+            if hit_rect(mx, my, px + 5.0, y, mw - 10.0, 24.0) { return i }
+            y = y + 26.0
+        }
         i = i + 1
     }
     return -1

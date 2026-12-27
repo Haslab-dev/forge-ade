@@ -303,3 +303,49 @@ export fn extract_acp_tool(harness: i64, line: string) -> string {
     if is_valid(tn) { return tn }
     return ""
 }
+
+/// Extract clean tool argument/target (path or command) from an ACP stream line.
+export fn extract_acp_tool_arg(harness: i64, line: string) -> string {
+    let t = str_trim(line)
+    if !str_starts_with(t, "{") { return "" }
+    if harness == 1 {
+        let su = json_get(t, "step_update")
+        if is_valid(su) {
+            let inp = json_get(su, "tool_input")
+            if is_valid(inp) {
+                let p1 = str_trim(json_get(inp, "Path"))
+                if is_valid(p1) { return p1 }
+                let p2 = str_trim(json_get(inp, "path"))
+                if is_valid(p2) { return p2 }
+                let c1 = str_trim(json_get(inp, "CommandLine"))
+                if is_valid(c1) { return c1 }
+                let c2 = str_trim(json_get(inp, "command"))
+                if is_valid(c2) { return c2 }
+                let q1 = str_trim(json_get(inp, "query"))
+                if is_valid(q1) { return q1 }
+            }
+            let cmd = str_trim(json_get(su, "command"))
+            if is_valid(cmd) { return cmd }
+            let path = str_trim(json_get(su, "path"))
+            if is_valid(path) { return path }
+        }
+        return ""
+    }
+    if harness == 2 {
+        let msg = json_get(t, "message")
+        if is_valid(msg) {
+            let cont = json_get(msg, "content")
+            if json_is_array(cont) && json_array_len(cont) > 0 {
+                let p0 = json_array_get(cont, 0)
+                let inp = json_get(p0, "input")
+                if is_valid(inp) {
+                    let p1 = str_trim(json_get(inp, "file_path"))
+                    if is_valid(p1) { return p1 }
+                    let c1 = str_trim(json_get(inp, "command"))
+                    if is_valid(c1) { return c1 }
+                }
+            }
+        }
+    }
+    return ""
+}

@@ -1,50 +1,54 @@
 /// Rich Markdown Renderer for ForgeADE Chat Cards (Pure Arca Metal GPU).
 /// Matches real ForgeADE typography (`Geist-Variable.ttf` + `GeistMono-Variable.ttf`):
-/// - True inline rich spans: **bold** (Geist Bold 700), `inline code` (dark rounded mono pills),
-///   and [label](url) cyan links — seamlessly word-wrapped across lines!
-/// - Headings H1-H3, bullet & numbered lists, blockquotes, horizontal rules, tables,
-///   and syntax-highlighted fenced code blocks with clickable `Copy` buttons.
+/// - True inline rich spans: **bold** (Geist Bold 700), *italic*, `inline code` (dark rounded mono pills),
+///   and [label](url) cyan links — seamlessly word-wrapped across lines and explicit newlines!
+/// - Headings H1-H6, bullet & numbered lists, blockquotes, horizontal rules,
+///   multi-column bordered Markdown Tables, and syntax-highlighted fenced code blocks with `Copy`.
 
 import {
     push_quad, push_quad_ex, draw_text, draw_text_wrapped, measure_text_wrapped,
     measure_text_width_face
 } from "native"
 import { hit_rect, max_f64, text_truncate } from "ui"
-import { parse_markdown } from "ui/markdown"
+import { parse_markdown, MdDoc } from "ui/markdown"
 import {
-    bg_card_code, bg_pill, bg_inline_code, bg_hover, bg_sidebar, border_subtle, border_card,
+    bg_card, bg_card_code, bg_pill, bg_inline_code, bg_hover, bg_sidebar, border_subtle, border_card,
     accent_indigo, accent_cyan, accent_purple,
     text_primary, text_secondary, text_muted, text_dim, text_white,
     face_regular, face_medium, face_semibold, face_bold, face_mono
 } from "theme"
 import { draw_highlighted_line } from "./syntax.arca"
 import {
-    len as str_len, sub as str_sub, find_from as str_find_from,
-    contains as str_contains, split as str_split, split_count as str_split_count
+    len as str_len, sub as str_sub, trim as str_trim, find_from as str_find_from,
+    contains as str_contains, replace as str_replace, split as str_split, split_count as str_split_count
 } from "std/string"
 import { StringVec, Vec } from "std/collections"
 
 fn has_rich_inline(s: string) -> bool {
-    return str_contains(s, "**") || str_contains(s, "`") || str_contains(s, "](")
+    return str_contains(s, "**") || str_contains(s, "*") || str_contains(s, "`") || str_contains(s, "](")
 }
 
-/// Parse inline markdown into parallel `(kinds, texts)` spans:
-/// 0 = normal, 1 = **bold**, 2 = `code`, 3 = [link](url)
+/// Parse single-line inline markdown into parallel `(kinds, texts)` spans:
+/// 0 = normal, 1 = **bold**, 2 = `code`, 3 = [link](url), 4 = *italic*
 fn tokenize_inline_spans(s: string, kinds_out: Vec, texts_out: StringVec) {
     let slen = str_len(s)
     let mut pos: i64 = 0
     while pos < slen {
         let b_pos = str_find_from(s, "**", pos)
+        let i_pos = str_find_from(s, "*", pos)
         let c_pos = str_find_from(s, "`", pos)
         let l_pos = str_find_from(s, "[", pos)
 
-        // Pick earliest valid delimiter
         let mut next: i64 = slen
         let mut kind: i64 = 0
 
         if b_pos >= 0 && b_pos < next {
             let b_end = str_find_from(s, "**", b_pos + 2)
             if b_end > b_pos + 2 { next = b_pos; kind = 1 }
+        }
+        if i_pos >= 0 && i_pos < next && (b_pos < 0 || i_pos != b_pos) {
+            let i_end = str_find_from(s, "*", i_pos + 1)
+            if i_end > i_pos + 1 { next = i_pos; kind = 4 }
         }
         if c_pos >= 0 && c_pos < next {
             let c_end = str_find_from(s, "`", c_pos + 1)
@@ -69,6 +73,11 @@ fn tokenize_inline_spans(s: string, kinds_out: Vec, texts_out: StringVec) {
             kinds_out.push(1)
             texts_out.push(str_sub(s, next + 2, b_end))
             pos = b_end + 2
+        } else if kind == 4 {
+            let i_end = str_find_from(s, "*", next + 1)
+            kinds_out.push(4)
+            texts_out.push(str_sub(s, next + 1, i_end))
+            pos = i_end + 1
         } else if kind == 2 {
             let c_end = str_find_from(s, "`", next + 1)
             kinds_out.push(2)
@@ -81,7 +90,6 @@ fn tokenize_inline_spans(s: string, kinds_out: Vec, texts_out: StringVec) {
             texts_out.push(str_sub(s, next + 1, mid))
             pos = rb + 1
         } else {
-            // Unclosed delimiter char: emit literally and advance
             kinds_out.push(0)
             texts_out.push(str_sub(s, next, next + 1))
             pos = next + 1
@@ -89,8 +97,8 @@ fn tokenize_inline_spans(s: string, kinds_out: Vec, texts_out: StringVec) {
     }
 }
 
-/// Unified measure + draw for rich inline spans (bold + dark inline code pills + cyan links).
-fn layout_rich_inline(
+/// Measure or draw ONE single logical line (no embedded `\n`) with rich inline spans.
+fn layout_rich_single_line(
     win: i64, text: string, x: f64, y: f64, max_w: f64,
     size: f64, base_face: i64, line_h: f64, base_col: i64, do_draw: bool
 ) -> f64 needs { Ffi } {
@@ -116,9 +124,8 @@ fn layout_rich_inline(
         let k = kinds.get(i)
         let seg = texts.get(i)
         if k == 2 {
-            // Inline code pill: crisp rounded box + Geist Mono (clamped safely to column width)
             let csz = max_f64(10.5, size - 1.5)
-            let disp = if str_len(seg) > 78 { text_truncate(seg, 78) } else { seg }
+            let disp = if str_len(seg) > 76 { text_truncate(seg, 76) } else { seg }
             let tw = measure_text_width_face(win, disp, csz, face_mono())
             let pw = tw + 10.0
             if cur_x > x + 1.0 && cur_x + pw > right_edge {
@@ -132,9 +139,8 @@ fn layout_rich_inline(
             cur_x = cur_x + pw + 2.5
         } else {
             let f = if k == 1 { face_bold() } else if k == 3 { face_medium() } else { base_face }
-            let c = if k == 1 { text_white() } else if k == 3 { accent_cyan() } else { base_col }
+            let c = if k == 1 { text_white() } else if k == 3 { accent_cyan() } else if k == 4 { text_secondary() } else { base_col }
 
-            // Word-wrap & batch words on the same line for native CoreText kerning!
             let wc = str_split_count(seg, " ")
             let mut wi: i64 = 0
             let mut line_buf = ""
@@ -152,7 +158,6 @@ fn layout_rich_inline(
                         }
                         cur_x = x
                         cur_y = cur_y + line_h
-                        // Trim leading space on wrapped line
                         let clean_tok = if str_len(w_raw) == 0 { "" } else { tok }
                         if str_len(clean_tok) > 0 {
                             line_buf = clean_tok
@@ -178,6 +183,110 @@ fn layout_rich_inline(
     return (cur_y - y) + line_h
 }
 
+/// Multi-line aware rich inline layout (splits explicit `\n` cleanly so lines never concatenate!).
+fn layout_rich_inline(
+    win: i64, text: string, x: f64, y: f64, max_w: f64,
+    size: f64, base_face: i64, line_h: f64, base_col: i64, do_draw: bool
+) -> f64 needs { Ffi } {
+    if str_len(text) == 0 { return line_h }
+    let lc = str_split_count(text, "\n")
+    if lc <= 1 {
+        return layout_rich_single_line(win, text, x, y, max_w, size, base_face, line_h, base_col, do_draw)
+    }
+    let mut cy = y
+    let mut li: i64 = 0
+    while li < lc {
+        let ln = str_split(text, "\n", li)
+        let lh = layout_rich_single_line(win, ln, x, cy, max_w, size, base_face, line_h, base_col, do_draw)
+        cy = cy + lh
+        li = li + 1
+    }
+    return cy - y
+}
+
+/// Parse a markdown table row `| a | b | c |` into clean cells.
+fn parse_table_cells(row: string, cells_out: StringVec) {
+    cells_out.clear()
+    let raw_n = str_split_count(row, "|")
+    let mut i: i64 = 0
+    while i < raw_n {
+        let cell = str_trim(str_split(row, "|", i))
+        let is_edge = (i == 0 || i == raw_n - 1) && str_len(cell) == 0
+        if !is_edge {
+            let clean = str_replace(str_replace(str_replace(cell, "**", ""), "`", ""), "*", "")
+            cells_out.push(clean)
+        }
+        i = i + 1
+    }
+}
+
+/// Count consecutive table rows (`kind == 9`) starting at `start_idx`.
+fn count_table_rows(md: MdDoc, start_idx: i64) -> i64 {
+    let n = md.len()
+    let mut k = start_idx
+    while k < n && md.kind(k) == 9 { k = k + 1 }
+    return k - start_idx
+}
+
+fn table_block_height(row_cnt: i64) -> f64 {
+    if row_cnt <= 0 { return 0.0 }
+    return 32.0 + (1.0 * (row_cnt - 1)) * 30.0 + 4.0
+}
+
+/// Draw a real multi-column bordered Markdown Table for rows `start_idx .. start_idx + row_cnt`.
+fn draw_markdown_table(
+    win: i64, md: MdDoc, start_idx: i64, row_cnt: i64, x: f64, y: f64, text_w: f64
+) -> f64 needs { Ffi } {
+    let th = table_block_height(row_cnt)
+    push_quad_ex(win, x, y, text_w, th, 8.0, 1.0, bg_card(), border_card())
+
+    let hdr_cells = StringVec.new()
+    parse_table_cells(md.text(start_idx), hdr_cells)
+    let ncols = if hdr_cells.len() > 0 { hdr_cells.len() } else { 1 }
+    let col_w = text_w / (1.0 * ncols)
+    let max_chars = if col_w > 240.0 { 36 } else if col_w > 170.0 { 24 } else if col_w > 120.0 { 17 } else { 12 }
+
+    // Header row background
+    push_quad(win, x + 1.0, y + 1.0, text_w - 2.0, 31.0, 7.0, bg_sidebar())
+    push_quad(win, x, y + 32.0, text_w, 1.0, 0.0, border_card())
+
+    let mut ci: i64 = 0
+    while ci < ncols {
+        let cx = x + (1.0 * ci) * col_w
+        if ci > 0 { push_quad(win, cx, y + 1.0, 1.0, th - 2.0, 0.0, border_subtle()) }
+        let txt = if ci < hdr_cells.len() { hdr_cells.get(ci) } else { "" }
+        draw_text(win, text_truncate(txt, max_chars), cx + 10.0, y + 9.0, 11.5, face_semibold(), text_white())
+        ci = ci + 1
+    }
+    hdr_cells.free()
+
+    let row_cells = StringVec.new()
+    let mut r: i64 = 1
+    let mut ry = y + 33.0
+    while r < row_cnt {
+        if r % 2 == 0 {
+            push_quad(win, x + 1.0, ry, text_w - 2.0, 29.0, 0.0, bg_sidebar())
+        }
+        if r > 1 {
+            push_quad(win, x + 1.0, ry, text_w - 2.0, 1.0, 0.0, border_subtle())
+        }
+        parse_table_cells(md.text(start_idx + r), row_cells)
+        let mut c: i64 = 0
+        while c < ncols {
+            let cx = x + (1.0 * c) * col_w
+            let txt = if c < row_cells.len() { row_cells.get(c) } else { "" }
+            let col_c = if c == 0 { text_primary() } else { text_secondary() }
+            let f = if c == 0 { face_medium() } else { face_regular() }
+            draw_text(win, text_truncate(txt, max_chars), cx + 10.0, ry + 8.0, 11.5, f, col_c)
+            c = c + 1
+        }
+        ry = ry + 30.0
+        r = r + 1
+    }
+    row_cells.free()
+    return th
+}
+
 fn measure_code_block_h(code: string) -> f64 {
     let n = str_split_count(code, "\n")
     let lines = if n > 40 { 40 } else if n < 1 { 1 } else { n }
@@ -197,6 +306,12 @@ export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64
         if i > 0 {
             h = h + (if k == 1 || k == 2 { 11.0 } else if k == 3 { 8.0 } else if k == 5 || k == 6 { 4.5 } else { 7.5 })
         }
+        if k == 9 {
+            let rcnt = count_table_rows(md, i)
+            h = h + table_block_height(rcnt) + 4.0
+            i = i + rcnt
+            continue
+        }
         if k == 1 {
             h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 17.0, face_bold(), 24.0, text_white(), false) + 2.0
         } else if k == 2 {
@@ -211,8 +326,6 @@ export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64
             h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.5, text_secondary(), false) + 8.0
         } else if k == 8 {
             h = h + 14.0
-        } else if k == 9 {
-            h = h + 24.0
         } else {
             h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 21.5, text_primary(), false)
         }
@@ -238,6 +351,13 @@ export fn draw_markdown_content(
             cy = cy + (if k == 1 || k == 2 { 11.0 } else if k == 3 { 8.0 } else if k == 5 || k == 6 { 4.5 } else { 7.5 })
         }
 
+        if k == 9 {
+            let rcnt = count_table_rows(md, i)
+            let th = draw_markdown_table(win, md, i, rcnt, x, cy, text_w)
+            cy = cy + th + 4.0
+            i = i + rcnt
+            continue
+        }
         if k == 1 {
             let bh = layout_rich_inline(win, txt, x, cy, text_w, 17.0, face_bold(), 24.0, text_white(), true)
             cy = cy + bh + 2.0
@@ -248,7 +368,6 @@ export fn draw_markdown_content(
             let bh = layout_rich_inline(win, txt, x, cy, text_w, 13.5, face_semibold(), 20.5, text_white(), true)
             cy = cy + bh + 1.0
         } else if k == 4 {
-            // Syntax-highlighted fenced code block with language badge + clickable Copy button
             let cbh = measure_code_block_h(txt)
             push_quad_ex(win, x, cy, text_w, cbh, 8.0, 1.0, bg_card_code(), border_subtle())
             push_quad(win, x + 1.0, cy + 1.0, text_w - 2.0, 26.0, 7.0, bg_sidebar())
@@ -273,7 +392,6 @@ export fn draw_markdown_content(
             }
             cy = cy + cbh
         } else if k == 5 {
-            // Crisp ForgeADE bullet dot
             push_quad(win, x + 5.0, cy + 9.0, 4.5, 4.5, 2.25, text_muted())
             let bh = layout_rich_inline(win, txt, x + 18.0, cy, max_f64(60.0, text_w - 20.0), 13.5, face_regular(), 21.5, text_primary(), true)
             cy = cy + bh
@@ -288,10 +406,6 @@ export fn draw_markdown_content(
         } else if k == 8 {
             push_quad(win, x, cy + 6.0, text_w, 1.0, 0.0, border_subtle())
             cy = cy + 14.0
-        } else if k == 9 {
-            push_quad_ex(win, x, cy, text_w, 22.0, 4.0, 1.0, bg_sidebar(), border_subtle())
-            draw_text(win, txt, x + 8.0, cy + 4.5, 11.5, face_mono(), text_secondary())
-            cy = cy + 24.0
         } else {
             let bh = layout_rich_inline(win, txt, x, cy, text_w, 13.5, face_regular(), 21.5, text_primary(), true)
             cy = cy + bh
@@ -318,6 +432,12 @@ export fn hit_test_markdown_copy(
         if i > 0 {
             cy = cy + (if k == 1 || k == 2 { 11.0 } else if k == 3 { 8.0 } else if k == 5 || k == 6 { 4.5 } else { 7.5 })
         }
+        if k == 9 {
+            let rcnt = count_table_rows(md, i)
+            cy = cy + table_block_height(rcnt) + 4.0
+            i = i + rcnt
+            continue
+        }
         if k == 4 {
             let cbh = measure_code_block_h(txt)
             let cpx = x + text_w - 54.0
@@ -338,8 +458,6 @@ export fn hit_test_markdown_copy(
             cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.5, text_secondary(), false) + 8.0
         } else if k == 8 {
             cy = cy + 14.0
-        } else if k == 9 {
-            cy = cy + 24.0
         } else {
             cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 21.5, text_primary(), false)
         }

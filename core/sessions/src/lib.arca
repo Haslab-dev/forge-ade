@@ -5,7 +5,7 @@
 import { get as env_get } from "std/env"
 import { exists as fs_exists, is_dir as fs_is_dir, read as fs_read, write as fs_write, remove as fs_remove, list_dir as fs_list_dir, modified_ms as fs_mtime, mkdir_all as fs_mkdir_all } from "std/fs"
 import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
-import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, ends_with as str_ends_with, left as str_left, split as str_split, split_count as str_split_count, parse_i64, contains as str_contains } from "std/string"
+import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, ends_with as str_ends_with, left as str_left, split as str_split, split_count as str_split_count, parse_i64, contains as str_contains, replace as str_replace } from "std/string"
 import { unix_ms } from "std/time"
 import { StringVec, StringMap, Vec, arena_begin, arena_end } from "std/collections"
 
@@ -72,6 +72,11 @@ fn clean_pipe(s: string) -> string {
     let pn = str_split_count(out, "|")
     if pn > 1 { out = str_trim(str_split(out, "|", 0)) }
     return out
+}
+
+fn encode_preview(s: string) -> string {
+    let trimmed = str_left(str_trim(s), 480)
+    return str_replace(str_replace(str_replace(trimmed, "|", "/"), "\r", ""), "\n", "\t")
 }
 
 fn extract_tool_target(tname: string, cmd_raw: string) -> string {
@@ -159,6 +164,7 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
             let tstat = str_trim(json_get(t, "status"))
             let dur_ms = parse_i64(str_trim(json_get(t, "durationMs")))
             let cmd = str_trim(json_get(t, "command"))
+            let tout = str_trim(json_get(t, "output"))
             if valid_str(tname) {
                 tool_cnt = tool_cnt + 1
                 let kind = classify_tool_kind(tname)
@@ -174,7 +180,8 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
                     leaf = str_left(raw_target, 74)
                 }
                 if str_len(leaf) == 0 { leaf = tname }
-                work_det = work_det + `TOOL|${kind}|${st}|${leaf}|${sub_dir}|${dur_ms}\n`
+                let out_enc = if valid_str(tout) { encode_preview(tout) } else { "" }
+                work_det = work_det + `TOOL|${kind}|${st}|${leaf}|${sub_dir}|${dur_ms}|${raw_target}|${out_enc}\n`
             }
             ti = ti + 1
         }
@@ -895,9 +902,30 @@ export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) 
         let listing = fs_list_dir(d1)
         let n = str_split_count(listing, "\n")
         let mut i: i64 = 0
-        while i < n && names.len() < 30 {
+        while i < n && names.len() < 36 {
             let f = str_trim(str_split(listing, "\n", i))
-            if str_len(f) > 0 && !str_starts_with(f, ".") { names.push(f); paths.push(`${d1}/${f}`) }
+            if str_len(f) > 0 && !str_starts_with(f, ".") {
+                let full = `${d1}/${f}`
+                if fs_is_dir(full) {
+                    // Recurse 1 level into slides / images / motion / 3d subdirectories!
+                    let sub = fs_list_dir(full)
+                    let sn = str_split_count(sub, "\n")
+                    let mut j: i64 = 0
+                    while j < sn && names.len() < 36 {
+                        let sf = str_trim(str_split(sub, "\n", j))
+                        if str_len(sf) > 0 && !str_starts_with(sf, ".") {
+                            let sfull = `${full}/${sf}`
+                            if !fs_is_dir(sfull) {
+                                names.push(`${f}/${sf}`)
+                                paths.push(sfull)
+                            }
+                        }
+                        j = j + 1
+                    }
+                } else {
+                    names.push(f); paths.push(full)
+                }
+            }
             i = i + 1
         }
     }
@@ -906,9 +934,12 @@ export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) 
         let listing = fs_list_dir(d2)
         let n = str_split_count(listing, "\n")
         let mut i: i64 = 0
-        while i < n && names.len() < 40 {
+        while i < n && names.len() < 48 {
             let f = str_trim(str_split(listing, "\n", i))
-            if str_len(f) > 0 && !str_starts_with(f, ".") { names.push(f); paths.push(`${d2}/${f}`) }
+            if str_len(f) > 0 && !str_starts_with(f, ".") {
+                let full = `${d2}/${f}`
+                if !fs_is_dir(full) { names.push(f); paths.push(full) }
+            }
             i = i + 1
         }
     }
@@ -916,18 +947,26 @@ export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) 
     return names.len()
 }
 
-/// Load custom project icon image paths from `~/.forge-ade/ui-prefs.json` matching `proj_names`.
+/// Load custom project icon image paths from `~/.forge-ade/ui-prefs.json` + local overrides.
 export fn load_project_icon_paths(proj_names: StringVec, icon_paths_out: StringVec) {
     icon_paths_out.clear()
     arena_begin()
     let p = `${forge_home_dir()}/ui-prefs.json`
     let raw = if fs_exists(p) { fs_read(p) } else { "" }
     let picons = if str_len(raw) > 0 { json_get(raw, "project_icons") } else { "" }
+
+    let op = `${forge_home_dir()}/arca_icon_overrides.json`
+    let oraw = if fs_exists(op) { fs_read(op) } else { "" }
+
     let mut i: i64 = 0
     while i < proj_names.len() {
         let nm = proj_names.get(i)
         let mut img = ""
-        if valid_str(picons) {
+        if str_len(oraw) > 0 {
+            let oimg = str_trim(json_get(oraw, nm))
+            if valid_str(oimg) && fs_exists(oimg) { img = oimg }
+        }
+        if str_len(img) == 0 && valid_str(picons) {
             let entry = json_get(picons, nm)
             if valid_str(entry) {
                 let ip = str_trim(json_get(entry, "image_path"))
@@ -938,6 +977,78 @@ export fn load_project_icon_paths(proj_names: StringVec, icon_paths_out: StringV
         i = i + 1
     }
     arena_end()
+}
+
+/// Save custom project icon override to `~/.forge-ade/arca_icon_overrides.json`.
+export fn save_project_icon_override(proj_name: string, img_path: string) -> bool {
+    arena_begin()
+    let op = `${forge_home_dir()}/arca_icon_overrides.json`
+    let prev = if fs_exists(op) { str_trim(fs_read(op)) } else { "" }
+    let mut doc = ""
+    if str_len(prev) > 2 && str_starts_with(prev, "{") && str_ends_with(prev, "}") {
+        let inner = str_trim(str_left(prev, str_len(prev) - 1))
+        doc = `${inner}, ${json_quote(proj_name)}: ${json_quote(img_path)}}`
+    } else {
+        doc = `{${json_quote(proj_name)}: ${json_quote(img_path)}}`
+    }
+    let ok = fs_write(op, doc) >= 0
+    arena_end()
+    return ok
+}
+
+/// Load pinned Rail Shortcut project names from `~/.forge-ade/arca_rail_shortcuts.txt` (or seed from `ui-prefs.json`).
+export fn load_rail_shortcuts(proj_names: StringVec, out: StringVec) {
+    out.clear()
+    arena_begin()
+    let p = `${forge_home_dir()}/arca_rail_shortcuts.txt`
+    if fs_exists(p) {
+        let raw = fs_read(p)
+        let n = str_split_count(raw, "\n")
+        let mut i: i64 = 0
+        while i < n && out.len() < 8 {
+            let s = str_trim(str_split(raw, "\n", i))
+            if str_len(s) > 0 { out.push(s) }
+            i = i + 1
+        }
+    } else {
+        let up = `${forge_home_dir()}/ui-prefs.json`
+        if fs_exists(up) {
+            let raw = fs_read(up)
+            let arr = json_get(raw, "rail_shortcuts")
+            if json_is_array(arr) {
+                let n = json_array_len(arr)
+                let mut i: i64 = 0
+                while i < n && out.len() < 8 {
+                    let s = str_trim(json_array_get(arr, i))
+                    if valid_str(s) { out.push(s) }
+                    i = i + 1
+                }
+            }
+        }
+        if out.len() == 0 {
+            let mut i: i64 = 0
+            while i < proj_names.len() && i < 6 {
+                out.push(proj_names.get(i))
+                i = i + 1
+            }
+        }
+    }
+    arena_end()
+}
+
+export fn save_rail_shortcuts(shortcuts: StringVec) -> bool {
+    arena_begin()
+    let p = `${forge_home_dir()}/arca_rail_shortcuts.txt`
+    let mut body = ""
+    let mut i: i64 = 0
+    while i < shortcuts.len() {
+        if i > 0 { body = body + "\n" }
+        body = body + shortcuts.get(i)
+        i = i + 1
+    }
+    let ok = fs_write(p, body) >= 0
+    arena_end()
+    return ok
 }
 
 /// Load scratchpad notes from `~/.forge-ade/arca_notes.md` (falls back to `~/.forge-ade/notes.json`).

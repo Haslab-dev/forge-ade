@@ -40,7 +40,7 @@ import {
 import {
     harness_count, harness_name, harness_cli_bin, harness_model_count,
     harness_model_label, harness_model_id,
-    build_acp_command, extract_acp_conv_id, extract_acp_delta, extract_acp_tool
+    build_acp_command, extract_acp_conv_id, extract_acp_delta, extract_acp_tool, extract_acp_tool_arg
 } from "acp"
 import {
     load_bot_groups, load_background_jobs, load_schedules, save_schedules, save_bots_config,
@@ -52,11 +52,13 @@ import {
     load_bot_sessions, load_session_messages_rich,
     save_arca_session, save_arca_bot_session, load_recent_workspaces,
     board_tasks_mtime, load_board_tasks_full, save_board_tasks_full, load_ag_accounts, load_studio_vault,
-    load_project_icon_paths, load_workspace_notes, save_workspace_notes, fork_session_file, delete_session_file
+    load_project_icon_paths, save_project_icon_override, load_rail_shortcuts, save_rail_shortcuts,
+    load_workspace_notes, save_workspace_notes, fork_session_file, delete_session_file
 } from "sessions"
 import {
     draw_left_rail, draw_top_bar, draw_sidebar_drawer, sidebar_projects_hit_test,
     rebuild_chat_heights, sum_chat_heights, update_last_chat_height, hit_test_worked_bar,
+    hit_test_tool_row, get_work_row_line,
     hit_test_chat_footer, hit_test_chat_code_copy, draw_chat_view, draw_review_bar,
     draw_composer, draw_status_bar,
     draw_model_popover, draw_perm_popover, draw_workspace_popover
@@ -102,7 +104,7 @@ import { StringVec, Vec, arena_begin, arena_end } from "std/collections"
 import {
     len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains,
     starts_with as str_starts_with, ends_with as str_ends_with, left as str_left, slice as str_slice, rfind as str_rfind,
-    insert_at as str_insert_at, remove_range as str_remove_range,
+    insert_at as str_insert_at, remove_range as str_remove_range, replace as str_replace,
     split as str_split, split_count as str_split_count, to_string as i64_to_str,
     parse_i64
 } from "std/string"
@@ -299,6 +301,92 @@ fn extract_session_project_name(sess_path: string) -> string {
     return base
 }
 
+fn rail_has_project(shortcuts: StringVec, name: string) -> bool {
+    let mut i: i64 = 0
+    while i < shortcuts.len() {
+        if str_eq(str_lower(shortcuts.get(i)), str_lower(name)) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn rail_remove_project(shortcuts: StringVec, name: string) {
+    let tmp = StringVec.new()
+    let mut i: i64 = 0
+    while i < shortcuts.len() {
+        if !str_eq(str_lower(shortcuts.get(i)), str_lower(name)) { tmp.push(shortcuts.get(i)) }
+        i = i + 1
+    }
+    shortcuts.clear()
+    let mut k: i64 = 0
+    while k < tmp.len() { shortcuts.push(tmp.get(k)); k = k + 1 }
+    tmp.free()
+}
+
+fn find_project_ws(proj_name: string, proj_names: StringVec, proj_ws: StringVec) -> string {
+    let mut i: i64 = 0
+    while i < proj_names.len() {
+        if str_eq(str_lower(proj_names.get(i)), str_lower(proj_name)) {
+            let w = proj_ws.get(i)
+            if str_len(w) > 0 && fs_exists(w) { return w }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn extract_tool_row_path(row_line: string, ws_dir: string) -> string {
+    if !str_starts_with(row_line, "TOOL|") { return "" }
+    let parts = str_split_count(row_line, "|")
+    let raw = if parts > 6 { str_trim(str_split(row_line, "|", 6)) } else { str_trim(str_split(row_line, "|", 3)) }
+    if str_len(raw) == 0 { return "" }
+    if str_starts_with(raw, "/") { return raw }
+    let cand = `${ws_dir}/${raw}`
+    if fs_exists(cand) { return cand }
+    return raw
+}
+
+fn load_tool_inspector_preview(row_line: string, ws_dir: string) -> string {
+    if str_starts_with(row_line, "THINK|") {
+        let p = str_split(row_line, "|", 2)
+        return if str_len(p) > 0 { p } else { "Reasoning step completed." }
+    }
+    if str_starts_with(row_line, "TOOL|") {
+        let kind = str_split(row_line, "|", 1)
+        let leaf = str_split(row_line, "|", 3)
+        let parts = str_split_count(row_line, "|")
+        let full_t = if parts > 6 { str_trim(str_split(row_line, "|", 6)) } else { leaf }
+        let out_enc = if parts > 7 { str_trim(str_split(row_line, "|", 7)) } else { "" }
+        if (str_eq(kind, "Read") || str_eq(kind, "Edit")) && str_len(full_t) > 0 {
+            let fpath = if str_starts_with(full_t, "/") { full_t } else { `${ws_dir}/${full_t}` }
+            if fs_exists(fpath) && fs_is_file(fpath) {
+                arena_begin()
+                let raw = fs_read(fpath)
+                let sn = str_split_count(raw, "\n")
+                let cap = if sn > 16 { 16 } else { sn }
+                let mut acc = ""
+                let mut i: i64 = 0
+                while i < cap {
+                    if i > 0 { acc = acc + "\n" }
+                    acc = acc + str_split(raw, "\n", i)
+                    i = i + 1
+                }
+                let res = `${acc}`
+                arena_end()
+                if str_len(res) > 0 { return res }
+            }
+        }
+        if str_len(out_enc) > 0 {
+            let dec = str_replace(out_enc, "\t", "\n")
+            if str_eq(kind, "Run") { return `$ ${full_t}\n${dec}` }
+            return dec
+        }
+        if str_eq(kind, "Run") { return `$ ${full_t}\n(Command completed)` }
+        return `Target: ${full_t}`
+    }
+    return row_line
+}
+
 fn load_project_textures(win: i64, proj_names: StringVec, out: Vec) needs { Ffi, Fs, Env } {
     while out.len() > 0 { let _p = out.pop() }
     let ipaths = StringVec.new()
@@ -351,6 +439,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let proj_cnt = load_project_groups(proj_names, proj_counts, proj_ws, 16)
     let proj_texs = Vec.new()
     load_project_textures(win, proj_names, proj_texs)
+    let rail_shortcuts = StringVec.new()
+    load_rail_shortcuts(proj_names, rail_shortcuts)
 
     let exp_paths = StringVec.new()
     let exp_titles = StringVec.new()
@@ -480,6 +570,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let msg_exp_tmp = Vec.new()
     let msg_expanded = StringVec.new()
     let msg_heights = Vec.new()
+    let mut insp_msg: i64 = -1
+    let mut insp_row: i64 = -1
+    let mut insp_preview = ""
+    let mut insp_file_path = ""
     let mut heights_dirty: bool = true
     let mut last_height_dirty: bool = false
     let mut cached_chat_w: f64 = 0.0
@@ -593,11 +687,21 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let vault_names = StringVec.new(); let vault_paths = StringVec.new(); let vault_texs = Vec.new()
     let _vc = load_studio_vault(workspace_dir, vault_names, vault_paths)
 
-    // Preload newest real ForgeADE session
+    // Preload newest real ForgeADE session AND sync workspace_dir + git_branch to its project!
     if hist_cnt > 0 {
         active_sess_path = hist_paths.get(0)
         session_title = hist_titles.get(0)
         active_proj_name = hist_projs.get(0)
+        let init_pws = find_project_ws(active_proj_name, proj_names, proj_ws)
+        if str_len(init_pws) > 0 {
+            workspace_dir = init_pws
+            git_branch = detect_git_branch(workspace_dir)
+            review_changed_cnt = count_git_changes(workspace_dir)
+            refresh_workspace_files(workspace_dir, ws_files)
+            let _kbr0 = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+            kb_mtime = board_tasks_mtime(workspace_dir)
+            let _vl0 = load_studio_vault(workspace_dir, vault_names, vault_paths)
+        }
         tab_paths.push(active_sess_path); tab_titles.push(session_title)
         tab_projs.push(active_proj_name); tab_kinds.push(hist_kinds.get(0)); active_tab = 0
         let _ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
@@ -741,8 +845,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 if str_len(tn) > 0 {
                     new_tool = tn
                     live_tool_count = live_tool_count + 1
+                    let targ = extract_acp_tool_arg(harness, line)
+                    let knd = if str_eq(tn, "read_file") || str_eq(tn, "Read") { "Read" } else if str_eq(tn, "edit_file") || str_eq(tn, "write_file") || str_eq(tn, "Edit") { "Edit" } else if str_eq(tn, "search_web") || str_eq(tn, "Grep") || str_eq(tn, "Glob") { "Search" } else { "Run" }
+                    let disp = if str_len(targ) > 0 { str_replace(str_left(targ, 72), "|", "/") } else { tn }
+                    let full_t = if str_len(targ) > 0 { str_replace(targ, "|", "/") } else { tn }
                     let li = msg_wdets.len() - 1
-                    if li >= 0 { msg_wdets.append(li, `TOOL|Run|ok|${tn}||0\n`) }
+                    if li >= 0 { msg_wdets.append(li, `TOOL|${knd}|ok|${disp}||0|${full_t}|\n`) }
                 }
                 let delta = extract_acp_delta(harness, line, agy_streamed_any)
                 if str_len(delta) > 0 {
@@ -851,7 +959,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         begin_frame(win, bg_canvas())
 
         draw_top_bar(win, ww, mx, my, mode, harness, drawer_open, right_drawer_open, review_changed_cnt, header_title, path_basename(workspace_dir), is_streaming, tab_titles, tab_kinds, active_tab)
-        draw_left_rail(win, wh, mx, my, mode, history_flyout, proj_flyout_idx, quota_open, settings_open, term_open, active_proj_name, proj_names, proj_texs)
+        draw_left_rail(win, wh, mx, my, mode, history_flyout, proj_flyout_idx, quota_open, settings_open, term_open, active_proj_name, rail_shortcuts, proj_names, proj_texs)
 
         if show_drawer && mode == 2 {
             draw_editor_sidebar(
@@ -941,12 +1049,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 draw_bot_header(win, main_x, top_h, main_w, mx, my, active_bot, bh_title, bh_sub, bot_detailed, bot_insp_open)
             }
             if heights_dirty || main_w != cached_chat_w || msg_heights.len() != msg_roles.len() {
-                chat_content_h = rebuild_chat_heights(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights)
+                chat_content_h = rebuild_chat_heights(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights)
                 cached_chat_w = main_w
                 heights_dirty = false
                 last_height_dirty = false
             } else if last_height_dirty {
-                chat_content_h = update_last_chat_height(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights)
+                chat_content_h = update_last_chat_height(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights)
                 last_height_dirty = false
             } else {
                 chat_content_h = sum_chat_heights(msg_heights)
@@ -961,7 +1069,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 win, main_x, main_w, chat_view_y, chat_view_h,
                 mx, my, chat_scroll, mode, harness, cur_bot_name, cur_bot_role, cur_bot_prompt,
                 active_model_disp, is_streaming, active_tool,
-                msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights
+                msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
             )
             if show_review {
                 draw_review_bar(win, main_x, main_w, review_y, mx, my, review_changed_cnt, `${review_changed_cnt} workspace files changed`)
@@ -974,7 +1082,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         // Floating Overlays (Painter's Order Top Layer: Floating Left Sidebar, Floating Right Sidebar, Flyouts, Popovers, Context Menu!)
         if show_drawer && mode == 0 {
             draw_sidebar_drawer(
-                win, wh, mx, my, mode, sidebar_scroll,
+                win, wh, mx, my, mode, sidebar_scroll, git_branch,
                 proj_names, proj_counts, proj_texs, expanded_proj,
                 exp_paths, exp_titles, exp_metas, exp_kinds, exp_show_limit, active_sess_path,
                 bot_names, bot_roles, active_bot,
@@ -1469,25 +1577,26 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
         } else if ev == 9 {
-            // ─── Right-Click Context Menus on Left Rail & Floating Sidebar ───────
+            // ─── Exact ForgeADE Right-Click Context Menus (Screenshots 09.00.39 & 09.00.46) ────
             mx = ev_x(win); my = ev_y(win)
             ctx_open = false; ctx_items.clear(); ctx_kind = 0; ctx_target_idx = -1; ctx_target_path = ""; ctx_target_name = ""
             if mx < rw && my >= top_h {
-                // Check Left Rail Project Shortcuts
-                let mut py: f64 = 306.0; let mut pi: i64 = 0; let mut hit_p: bool = false
-                while pi < proj_names.len() && pi < 8 && py + 38.0 < wh - 172.0 {
+                // Left Rail Project Shortcut Right-Click (exact Screenshot 09.00.39!)
+                let mut py: f64 = 306.0; let mut ri: i64 = 0; let mut hit_p: bool = false
+                while ri < rail_shortcuts.len() && ri < 8 && py + 38.0 < wh - 172.0 {
                     if hit_rect(mx, my, 12.0, py, 32.0, 32.0) {
+                        let pnm = rail_shortcuts.get(ri)
                         ctx_open = true; ctx_x = mx; ctx_y = my; ctx_kind = 1
-                        ctx_target_idx = pi; ctx_target_name = proj_names.get(pi); ctx_target_path = proj_ws.get(pi)
-                        ctx_title = `Project · ${ctx_target_name}`
-                        ctx_items.push("New Session in Project")
-                        ctx_items.push("Open in Editor")
-                        ctx_items.push("Open Kanban Board")
-                        ctx_items.push("Switch Workspace")
-                        ctx_items.push("Copy Project Path")
+                        ctx_target_idx = ri; ctx_target_name = pnm
+                        ctx_target_path = find_project_ws(pnm, proj_names, proj_ws)
+                        ctx_title = pnm
+                        ctx_items.push(`New task in ${pnm}`)
+                        ctx_items.push("Change project icon...")
+                        ctx_items.push("---")
+                        ctx_items.push("Remove from Shortcuts")
                         hit_p = true; break
                     }
-                    py = py + 38.0; pi = pi + 1
+                    py = py + 38.0; ri = ri + 1
                 }
                 if !hit_p {
                     ctx_open = true; ctx_x = mx; ctx_y = my; ctx_kind = 3
@@ -1495,21 +1604,32 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     ctx_items.push("Toggle Left Sidebar")
                     ctx_items.push("Toggle Right Sidebar")
                     ctx_items.push("Toggle PTY Terminal")
+                    ctx_items.push("---")
                     ctx_items.push("Open Command Palette")
                     ctx_items.push("Open Settings")
                 }
             } else if show_drawer && mode == 0 && hit_rect(mx, my, rw + 8.0, top_h + 8.0, drawer_width(), wh - top_h - st_h - 16.0) {
                 let sb_hit = sidebar_projects_hit_test(wh, mx, my, sidebar_scroll, proj_names, expanded_proj, exp_titles.len(), exp_show_limit)
                 if sb_hit >= 2000 && sb_hit < 3000 {
+                    // Sidebar Project Group Right-Click (exact Screenshot 09.00.46!)
                     let i = sb_hit - 2000
-                    ctx_open = true; ctx_x = mx; ctx_y = my; ctx_kind = 1
-                    ctx_target_idx = i; ctx_target_name = proj_names.get(i); ctx_target_path = proj_ws.get(i)
-                    ctx_title = `Project · ${ctx_target_name}`
-                    ctx_items.push("New Session in Project")
-                    ctx_items.push("Open in Editor")
-                    ctx_items.push("Open Kanban Board")
-                    ctx_items.push("Switch Workspace")
-                    ctx_items.push("Copy Project Path")
+                    let pnm = proj_names.get(i)
+                    let in_rail = rail_has_project(rail_shortcuts, pnm)
+                    ctx_open = true; ctx_x = mx; ctx_y = my; ctx_kind = 4
+                    ctx_target_idx = i; ctx_target_name = pnm; ctx_target_path = proj_ws.get(i)
+                    ctx_title = pnm
+                    ctx_items.push(`New task in ${pnm}`)
+                    ctx_items.push("New task with Agent / CLI...")
+                    ctx_items.push("---")
+                    ctx_items.push(if in_rail { "Remove from Rail Shortcuts" } else { "Add to Rail Shortcuts" })
+                    ctx_items.push("Change project icon...")
+                    ctx_items.push("---")
+                    ctx_items.push("Explore project files")
+                    ctx_items.push("Switch Worktree...")
+                    ctx_items.push("Project Brief & Setup")
+                    ctx_items.push("Open in Finder")
+                    ctx_items.push("---")
+                    ctx_items.push("Remove workspace")
                 } else if sb_hit >= 3000 {
                     let si = sb_hit - 3000
                     if si < exp_titles.len() {
@@ -1518,8 +1638,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         ctx_title = text_truncate(ctx_target_name, 22)
                         ctx_items.push("Open in New Tab")
                         ctx_items.push("Fork Session")
+                        ctx_items.push("---")
                         ctx_items.push("Copy Session Title")
                         ctx_items.push("Copy Session Path")
+                        ctx_items.push("---")
                         ctx_items.push("Delete Session")
                     }
                 }
@@ -1528,56 +1650,121 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             mx = ev_x(win); my = ev_y(win)
             let mut handled: bool = false
 
-            // 00. Floating Right-Click Context Menu Clicks
+            // 00. Floating Right-Click Context Menu Clicks (Exact ForgeADE Go Actions!)
             if ctx_open {
                 handled = true
                 let ci = hit_test_context_menu(ww, wh, ctx_x, ctx_y, mx, my, ctx_items)
                 ctx_open = false
                 if ci >= 0 {
                     if ctx_kind == 1 {
-                        // Project actions
+                        // Left Rail Project Shortcut actions (Screenshot 09.00.39)
                         if ci == 0 {
+                            // New task in <project>
                             if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) {
                                 workspace_dir = ctx_target_path; git_branch = detect_git_branch(ctx_target_path); refresh_workspace_files(ctx_target_path, ws_files)
+                                review_changed_cnt = count_git_changes(ctx_target_path)
                             }
-                            mode = 0; active_proj_name = ctx_target_name
+                            mode = 0; git_client_open = false; active_proj_name = ctx_target_name
                             clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
-                            active_sess_path = ""; agy_conv_id = ""; session_id = i64_to_str(unix_ms())
+                            insp_msg = -1; insp_row = -1; active_sess_path = ""; agy_conv_id = ""; session_id = i64_to_str(unix_ms())
                             session_title = `New · ${ctx_target_name}`
                             if tab_titles.len() < 6 {
                                 tab_paths.push(""); tab_titles.push(session_title); tab_projs.push(ctx_target_name); tab_kinds.push("ACP"); active_tab = tab_titles.len() - 1
                             }
-                            toast_msg = `New session in ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
+                            toast_msg = `New task in ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
+                        } else if ci == 1 {
+                            // Change project icon...
+                            let img = str_trim(open_file_dialog_path(`Choose Icon Image for ${ctx_target_name}`))
+                            if str_len(img) > 0 && fs_exists(img) {
+                                let _ok = save_project_icon_override(ctx_target_name, img)
+                                load_project_textures(win, proj_names, proj_texs)
+                                toast_msg = `Updated icon for ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
+                            }
+                        } else if ci == 3 {
+                            // Remove from Shortcuts
+                            rail_remove_project(rail_shortcuts, ctx_target_name)
+                            let _ok = save_rail_shortcuts(rail_shortcuts)
+                            toast_msg = `Removed ${ctx_target_name} from Rail Shortcuts`; toast_until_ms = now_ms() + 2600
+                        }
+                    } else if ctx_kind == 4 {
+                        // Sidebar Project Group actions (Screenshot 09.00.46)
+                        if ci == 0 {
+                            if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) {
+                                workspace_dir = ctx_target_path; git_branch = detect_git_branch(ctx_target_path); refresh_workspace_files(ctx_target_path, ws_files)
+                                review_changed_cnt = count_git_changes(ctx_target_path)
+                            }
+                            mode = 0; git_client_open = false; drawer_open = false; active_proj_name = ctx_target_name
+                            clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                            insp_msg = -1; insp_row = -1; active_sess_path = ""; agy_conv_id = ""; session_id = i64_to_str(unix_ms())
+                            session_title = `New · ${ctx_target_name}`
+                            if tab_titles.len() < 6 {
+                                tab_paths.push(""); tab_titles.push(session_title); tab_projs.push(ctx_target_name); tab_kinds.push("ACP"); active_tab = tab_titles.len() - 1
+                            }
+                            toast_msg = `New task in ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
                         } else if ci == 1 {
                             if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) {
                                 workspace_dir = ctx_target_path; git_branch = detect_git_branch(ctx_target_path); refresh_workspace_files(ctx_target_path, ws_files)
                             }
-                            mode = 2; drawer_open = true
-                        } else if ci == 2 {
-                            if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) { workspace_dir = ctx_target_path }
-                            let _kb = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
-                            mode = 3
+                            mode = 0; git_client_open = false; drawer_open = false; active_proj_name = ctx_target_name
+                            popover_open = 1; model_search = ""
+                            toast_msg = `Choose Agent / CLI for ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
                         } else if ci == 3 {
+                            if rail_has_project(rail_shortcuts, ctx_target_name) {
+                                rail_remove_project(rail_shortcuts, ctx_target_name)
+                                toast_msg = `Removed ${ctx_target_name} from Rail Shortcuts`
+                            } else if rail_shortcuts.len() < 8 {
+                                rail_shortcuts.push(ctx_target_name)
+                                toast_msg = `Pinned ${ctx_target_name} to Rail Shortcuts`
+                            }
+                            let _ok = save_rail_shortcuts(rail_shortcuts)
+                            toast_until_ms = now_ms() + 2600
+                        } else if ci == 4 {
+                            let img = str_trim(open_file_dialog_path(`Choose Icon Image for ${ctx_target_name}`))
+                            if str_len(img) > 0 && fs_exists(img) {
+                                let _ok = save_project_icon_override(ctx_target_name, img)
+                                load_project_textures(win, proj_names, proj_texs)
+                                toast_msg = `Updated icon for ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
+                            }
+                        } else if ci == 6 {
+                            // Explore project files -> open Floating Right Sidebar + Editor files
                             if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) {
                                 workspace_dir = ctx_target_path; git_branch = detect_git_branch(ctx_target_path); refresh_workspace_files(ctx_target_path, ws_files)
-                                active_proj_name = ctx_target_name
-                                toast_msg = `Workspace: ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
                             }
-                        } else if ci == 4 {
-                            let _c = clipboard_write(if str_len(ctx_target_path) > 0 { ctx_target_path } else { ctx_target_name })
-                            toast_msg = "Copied project path"; toast_until_ms = now_ms() + 2400
+                            mode = 2; drawer_open = true; ed_side_tab = 0
+                            toast_msg = `Exploring ${ctx_target_name}`; toast_until_ms = now_ms() + 2400
+                        } else if ci == 7 {
+                            // Switch Worktree... -> open Git Client Branches tab!
+                            if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) {
+                                workspace_dir = ctx_target_path
+                            }
+                            mode = 0; drawer_open = false; git_client_open = true; git_sub_tab = 1
+                            git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                            toast_msg = `Branches & Worktrees · ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
+                        } else if ci == 8 {
+                            // Project Brief & Setup
+                            right_drawer_open = true; right_drawer_tab = 1; drawer_open = false
+                            toast_msg = `Project Brief · ${ctx_target_name}`; toast_until_ms = now_ms() + 2400
+                        } else if ci == 9 {
+                            // Open in Finder!
+                            let fp = if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) { ctx_target_path } else { workspace_dir }
+                            let _o = exec_capture(`open "${fp}" 2>/dev/null`)
+                            toast_msg = `Opened ${path_basename(fp)} in Finder`; toast_until_ms = now_ms() + 2400
+                        } else if ci == 11 {
+                            // Remove workspace from active sidebar list
+                            rail_remove_project(rail_shortcuts, ctx_target_name)
+                            let _ok = save_rail_shortcuts(rail_shortcuts)
+                            toast_msg = `Removed ${ctx_target_name} from shortcuts`; toast_until_ms = now_ms() + 2600
                         }
                     } else if ctx_kind == 2 {
                         // Session actions
                         if ci == 0 {
-                            // Open in New Tab
-                            mode = 0; active_sess_path = ctx_target_path; session_title = ctx_target_name
+                            mode = 0; git_client_open = false; active_sess_path = ctx_target_path; session_title = ctx_target_name
                             active_proj_name = extract_session_project_name(ctx_target_path)
                             if tab_titles.len() < 6 {
                                 tab_paths.push(ctx_target_path); tab_titles.push(ctx_target_name); tab_projs.push(active_proj_name); tab_kinds.push("ACP"); active_tab = tab_titles.len() - 1
                             }
                             let _ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                            sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true; chat_scroll = 0.0
+                            sync_expanded_vec(msg_exp_tmp, msg_expanded); insp_msg = -1; insp_row = -1; heights_dirty = true; chat_scroll = 0.0
                         } else if ci == 1 {
                             let fk = fork_session_file(ctx_target_path)
                             if str_len(fk) > 0 {
@@ -1586,16 +1773,16 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                     tab_paths.push(fk); tab_titles.push(session_title); tab_projs.push(active_proj_name); tab_kinds.push("ACP"); active_tab = tab_titles.len() - 1
                                 }
                                 let _ld = load_session_messages_rich(fk, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
-                                sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
+                                sync_expanded_vec(msg_exp_tmp, msg_expanded); insp_msg = -1; insp_row = -1; heights_dirty = true
                                 toast_msg = "Forked session into new tab"; toast_until_ms = now_ms() + 2600
                             }
-                        } else if ci == 2 {
-                            let _c = clipboard_write(ctx_target_name); toast_msg = "Copied session title"; toast_until_ms = now_ms() + 2200
                         } else if ci == 3 {
-                            let _c = clipboard_write(ctx_target_path); toast_msg = "Copied session path"; toast_until_ms = now_ms() + 2200
+                            let _c = clipboard_write(ctx_target_name); toast_msg = "Copied session title"; toast_until_ms = now_ms() + 2200
                         } else if ci == 4 {
+                            let _c = clipboard_write(ctx_target_path); toast_msg = "Copied session path"; toast_until_ms = now_ms() + 2200
+                        } else if ci == 6 {
                             if delete_session_file(ctx_target_path) {
-                                if expanded_proj >= 0 { let _ec = load_project_sessions(proj_names.get(expanded_proj), exp_paths, exp_titles, exp_metas, exp_kinds, 25) }
+                                if expanded_proj >= 0 { let _ec = load_project_sessions(proj_names.get(expanded_proj), exp_paths, exp_titles, exp_metas, exp_kinds, 48) }
                                 toast_msg = "Deleted session file"; toast_until_ms = now_ms() + 2600
                             }
                         }
@@ -1603,8 +1790,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         if ci == 0 { drawer_open = !drawer_open }
                         else if ci == 1 { right_drawer_open = !right_drawer_open }
                         else if ci == 2 { mode = 2; term_open = !term_open; if term_open && term_fd < 0 { term_fd = pty_spawn("/bin/zsh", 100, 14) } }
-                        else if ci == 3 { palette_open = true; palette_q = ""; palette_sel = 0 }
-                        else if ci == 4 { settings_open = true; settings_search = "" }
+                        else if ci == 4 { palette_open = true; palette_q = ""; palette_sel = 0 }
+                        else if ci == 5 { settings_open = true; settings_search = "" }
                     }
                 }
             }
@@ -2026,11 +2213,26 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 } else { popover_open = 0 }
             }
 
-            // 6. Left Rail Clicks
+            // 6. Left Rail Clicks (with Agent <-> Bot session state restore & Pinned Rail Shortcuts!)
             if !handled && mx < rw {
                 handled = true
                 if hit_rect(mx, my, 10.0, 48.0, 36.0, 34.0) {
-                    mode = 0; git_client_open = false; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1; status_msg = "Agent Mode"
+                    let was_other = (mode != 0)
+                    mode = 0; git_client_open = false; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1
+                    // Restore active Agent tab messages so Bot messages never bleed into Agent Mode!
+                    if was_other && active_tab >= 0 && active_tab < tab_paths.len() {
+                        active_sess_path = tab_paths.get(active_tab)
+                        session_title = tab_titles.get(active_tab)
+                        active_proj_name = tab_projs.get(active_tab)
+                        insp_msg = -1; insp_row = -1
+                        if str_len(active_sess_path) > 0 {
+                            let _ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                            sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true; chat_scroll = 0.0
+                        } else {
+                            clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded); heights_dirty = true; chat_scroll = 0.0
+                        }
+                    }
+                    status_msg = "Agent Mode"
                 } else if hit_rect(mx, my, 10.0, 88.0, 36.0, 34.0) {
                     mode = 1; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1
                     prof_name = bot_names.get(active_bot); prof_role = bot_roles.get(active_bot); prof_prompt = bot_prompts.get(active_bot); prof_focus = 0
@@ -2081,20 +2283,28 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 } else if hit_rect(mx, my, 10.0, wh - 46.0, 36.0, 34.0) {
                     settings_open = !settings_open; quota_open = false; history_flyout = false; proj_flyout_idx = -1; popover_open = 0
                 } else {
-                    // Project Shortcut Avatars -> open Floating Project Sessions Flyout
-                    let mut py: f64 = 306.0; let mut pi: i64 = 0
-                    while pi < proj_names.len() && pi < 8 && py + 38.0 < wh - 172.0 {
+                    // Pinned Project Shortcut Avatars -> open Floating Project Sessions Flyout
+                    let mut py: f64 = 306.0; let mut ri: i64 = 0
+                    while ri < rail_shortcuts.len() && ri < 8 && py + 38.0 < wh - 172.0 {
                         if hit_rect(mx, my, 12.0, py, 32.0, 32.0) {
+                            let pnm = rail_shortcuts.get(ri)
+                            let mut pi: i64 = -1; let mut k: i64 = 0
+                            while k < proj_names.len() {
+                                if str_eq(str_lower(proj_names.get(k)), str_lower(pnm)) { pi = k; break }
+                                k = k + 1
+                            }
                             history_flyout = false; quota_open = false; popover_open = 0
-                            if proj_flyout_idx == pi {
-                                proj_flyout_idx = -1
-                            } else {
-                                proj_flyout_idx = pi; proj_flyout_y = py; proj_flyout_scroll = 0.0; pfly_show_limit = 6
-                                let _pc = load_project_sessions(proj_names.get(pi), pfly_paths, pfly_titles, pfly_metas, pfly_kinds, 48)
+                            if pi >= 0 {
+                                if proj_flyout_idx == pi {
+                                    proj_flyout_idx = -1
+                                } else {
+                                    proj_flyout_idx = pi; proj_flyout_y = py; proj_flyout_scroll = 0.0; pfly_show_limit = 6
+                                    let _pc = load_project_sessions(proj_names.get(pi), pfly_paths, pfly_titles, pfly_metas, pfly_kinds, 48)
+                                }
                             }
                             break
                         }
-                        py = py + 38.0; pi = pi + 1
+                        py = py + 38.0; ri = ri + 1
                     }
                 }
             }
@@ -2146,8 +2356,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     let mut ti: i64 = 0
                     let mut tab_hit: bool = false
                     while ti < show_n && cur_x + 110.0 < max_tabs_x {
-                        let lbl = text_truncate(tab_titles.get(ti), 19)
-                        let tw = min_f64(188.0, max_f64(114.0, measure_text_width(lbl, 11.5) + 52.0))
+                        let lbl = text_truncate(tab_titles.get(ti), 17)
+                        let tw = min_f64(194.0, max_f64(118.0, measure_text_width(lbl, 11.5) + 60.0))
                         if hit_rect(mx, my, cur_x, 7.0, tw, 24.0) {
                             tab_hit = true
                             if show_n > 1 && mx >= cur_x + tw - 20.0 {
@@ -2174,7 +2384,11 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             active_sess_path = tab_paths.get(active_tab)
                             session_title = tab_titles.get(active_tab)
                             active_proj_name = tab_projs.get(active_tab)
-                            agy_conv_id = ""; git_client_open = false
+                            agy_conv_id = ""; git_client_open = false; insp_msg = -1; insp_row = -1
+                            let tpws = find_project_ws(active_proj_name, proj_names, proj_ws)
+                            if str_len(tpws) > 0 {
+                                workspace_dir = tpws; git_branch = detect_git_branch(tpws); review_changed_cnt = count_git_changes(tpws); refresh_workspace_files(tpws, ws_files)
+                            }
                             if str_len(active_sess_path) > 0 {
                                 let _ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
                                 sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true
@@ -3080,7 +3294,53 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 12. Chat Collapsible `Worked for Xs` Toggle, Message Footer Actions, Markdown Code Copy, Review Bar & Composer Clicks
+            // 12. Chat Floating Scroll FAB, Inspectable Tool Rows, `Worked for Xs` Toggle, Message Footer, Code Copy
+            if !handled && (mode == 0 || mode == 1) {
+                let max_sc = max_f64(0.0, chat_content_h - chat_view_h)
+                let fab_x = main_x + main_w - 48.0
+                let fab_y = chat_view_y + chat_view_h - 44.0
+                if max_sc > 40.0 && chat_scroll < max_sc - 40.0 && hit_rect(mx, my, fab_x, fab_y, 32.0, 32.0) {
+                    chat_scroll = max_sc
+                    handled = true
+                }
+            }
+            if !handled && (mode == 0 || mode == 1) {
+                let thit = hit_test_tool_row(
+                    main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
+                    msg_roles, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
+                )
+                if thit >= 0 {
+                    let mi = thit / 1000
+                    let ri = (thit % 1000) / 10
+                    let act = thit % 10
+                    if act == 1 {
+                        // Toggle Inline Tool Inspector Card!
+                        if insp_msg == mi && insp_row == ri {
+                            insp_msg = -1; insp_row = -1; insp_preview = ""; insp_file_path = ""
+                        } else {
+                            let rline = get_work_row_line(msg_wdets.get(mi), ri)
+                            insp_msg = mi; insp_row = ri
+                            insp_file_path = extract_tool_row_path(rline, workspace_dir)
+                            insp_preview = load_tool_inspector_preview(rline, workspace_dir)
+                        }
+                        heights_dirty = true
+                    } else if act == 2 {
+                        // Clicked `Open` inside Tool Inspector Card -> open in Floating Right Sidebar!
+                        if str_len(insp_file_path) > 0 && fs_exists(insp_file_path) && fs_is_file(insp_file_path) {
+                            ed_file_path = insp_file_path; ed_file_name = path_basename(insp_file_path)
+                            ed_tb.free(); ed_tb = text_buffer_from(fs_read(insp_file_path))
+                            right_drawer_open = true; right_drawer_tab = 0; right_file_diff = false; right_drawer_scroll = 0.0
+                            toast_msg = `Opened ${ed_file_name} in inspector`; toast_until_ms = now_ms() + 2400
+                        } else {
+                            toast_msg = "No local file path for this step"; toast_until_ms = now_ms() + 2200
+                        }
+                    } else if act == 3 {
+                        let _ok = clipboard_write(insp_preview)
+                        toast_msg = "Copied tool preview to clipboard"; toast_until_ms = now_ms() + 2200
+                    }
+                    handled = true
+                }
+            }
             if !handled && (mode == 0 || mode == 1) {
                 let worked_idx = hit_test_worked_bar(
                     main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
@@ -3089,6 +3349,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 if worked_idx >= 0 {
                     let cur = msg_expanded.get(worked_idx)
                     msg_expanded.set(worked_idx, if str_eq(cur, "1") { "0" } else { "1" })
+                    if insp_msg == worked_idx { insp_msg = -1; insp_row = -1 }
                     heights_dirty = true
                     handled = true
                 } else {
@@ -3125,7 +3386,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     } else {
                         let copied = hit_test_chat_code_copy(
                             win, main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
-                            msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, msg_heights
+                            msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
                         )
                         if str_len(copied) > 0 {
                             let _ok = clipboard_write(copied)

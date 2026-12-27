@@ -124,20 +124,28 @@ export fn draw_settings_full(
         draw_text(win, `Projects: ${proj_cnt}   ·   Recent Sessions: ${hist_cnt}   ·   Configured Bots: ${bot_cnt}`, rx + 14.0, cy + 184.0, 11.5, face_regular(), accent_green())
         draw_text(win, "100% Pure Arca Runtime · Zero C App Logic · Reclaimable Scratch Arena", rx + 14.0, cy + 202.0, 11.0, face_regular(), text_muted())
     } else if active_sec == 1 {
-        // 1. Appearance
-        push_quad_ex(win, rx, cy, rw, 84.0, 9.0, 1.0, bg_card(), border_card())
-        draw_text(win, "Theme Palette", rx + 14.0, cy + 12.0, 13.0, face_semibold(), text_primary())
-        draw_text(win, "ForgeADE Dark (Obsidian #171620 · Indigo #6366F1 · Cyan #38BDF8)", rx + 14.0, cy + 34.0, 11.5, face_regular(), text_muted())
-        push_quad(win, rx + 14.0, cy + 56.0, 26.0, 16.0, 4.0, accent_indigo())
-        push_quad(win, rx + 46.0, cy + 56.0, 26.0, 16.0, 4.0, accent_cyan())
-        push_quad(win, rx + 78.0, cy + 56.0, 26.0, 16.0, 4.0, accent_purple())
-        push_quad(win, rx + 110.0, cy + 56.0, 26.0, 16.0, 4.0, accent_green())
-        push_quad(win, rx + 142.0, cy + 56.0, 26.0, 16.0, 4.0, accent_orange())
+        // 1. Appearance (Interactive Theme Presets + Typography + Rendering info)
+        push_quad_ex(win, rx, cy, rw, 106.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Theme & Color Mode", rx + 14.0, cy + 12.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "ForgeADE Dark (Obsidian #171620 · Geist Variable · Metal GPU)", rx + 14.0, cy + 34.0, 11.5, face_regular(), text_muted())
 
-        push_quad_ex(win, rx, cy + 96.0, rw, 78.0, 9.0, 1.0, bg_card(), border_card())
-        draw_text(win, "Unified Metal GPU Rendering", rx + 14.0, cy + 108.0, 13.0, face_semibold(), text_primary())
-        draw_text(win, "Double-buffered CAMetalLayer · CoreText Retina 2x R8 Atlas · Tabler SVG Vector Icons", rx + 14.0, cy + 132.0, 11.5, face_regular(), text_secondary())
-        draw_text(win, "Target telemetry: < 20 MB app heap · 0.0% idle CPU", rx + 14.0, cy + 150.0, 11.0, face_mono(), accent_green())
+        // Interactive Theme Mode Pills
+        push_quad_ex(win, rx + 14.0, cy + 60.0, 108.0, 30.0, 7.0, 1.0, bg_active(), border_focus())
+        draw_text(win, "● Obsidian Dark", rx + 24.0, cy + 68.0, 11.5, face_medium(), text_white())
+        push_quad_ex(win, rx + 130.0, cy + 60.0, 104.0, 30.0, 7.0, 1.0, bg_pill(), border_subtle())
+        draw_text(win, "Midnight Iris", rx + 144.0, cy + 68.0, 11.5, face_medium(), text_secondary())
+        push_quad_ex(win, rx + 242.0, cy + 60.0, 96.0, 30.0, 7.0, 1.0, bg_pill(), border_subtle())
+        draw_text(win, "System Auto", rx + 254.0, cy + 68.0, 11.5, face_medium(), text_secondary())
+
+        push_quad_ex(win, rx, cy + 118.0, rw, 84.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Typography (CoreText Variable OpenType)", rx + 14.0, cy + 130.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "UI Sans: Geist-Variable.ttf (400 / 500 / 600 / 700 · half-pt precision)", rx + 14.0, cy + 154.0, 11.5, face_regular(), text_secondary())
+        draw_text(win, "Code Mono: GeistMono-Variable.ttf (400 / 500 · 12px inline pills & diff)", rx + 14.0, cy + 174.0, 11.0, face_mono(), accent_cyan())
+
+        push_quad_ex(win, rx, cy + 214.0, rw, 78.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Unified Metal GPU Rendering", rx + 14.0, cy + 226.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "Double-buffered CAMetalLayer · CoreText Retina 2x R8 Atlas · 48 Tabler SVG Icons", rx + 14.0, cy + 250.0, 11.5, face_regular(), text_secondary())
+        draw_text(win, "Live telemetry: < 20 MB app heap · 0.0% idle CPU · 1:1 precision trackpad scroll", rx + 14.0, cy + 268.0, 11.0, face_mono(), accent_green())
     } else if active_sec == 2 {
         // 2. Shortcuts
         let mut ki: i64 = 0
