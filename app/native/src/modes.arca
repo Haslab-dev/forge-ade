@@ -269,50 +269,84 @@ export fn draw_studio_view(
     pop_clip(win)
 }
 
-// ─── 3. Quota & Accounts Popover (Screenshot 8) ──────────────────────────────
+// ─── 3. Pixel-Perfect Quota & Accounts Popover (Matches Screenshot 10.05.51!) ─
 
 export fn draw_quota_popover(
     win: i64, win_h: f64, mx: f64, my: f64,
-    ag_emails: StringVec, ag_tiers: StringVec, ag_actives: StringVec
+    ag_emails: StringVec, ag_tiers: StringVec, ag_actives: StringVec,
+    q5h_pcts: Vec, qwk_pcts: Vec
 ) needs { Ffi } {
     let px: f64 = 66.0
-    let pop_w: f64 = 300.0
-    let pop_h: f64 = 290.0
+    let pop_w: f64 = 324.0
+    let pop_h: f64 = 382.0
     let py = max_f64(48.0, win_h - pop_h - 38.0)
 
-    push_quad_ex(win, px, py, pop_w, pop_h, 12.0, 1.0, bg_popover(), border_strong())
-    draw_text(win, "Quota & Accounts", px + 14.0, py + 13.0, 13.0, face_semibold(), text_primary())
-    push_quad(win, px + 12.0, py + 38.0, pop_w - 24.0, 1.0, 0.0, border_subtle())
-
-    draw_text(win, "ANTIGRAVITY (AGY)", px + 14.0, py + 48.0, 10.5, face_semibold(), text_muted())
-    draw_text(win, `${ag_emails.len()} accounts`, px + pop_w - 80.0, py + 48.0, 10.5, face_medium(), accent_amber())
-
-    // Quota progress bars
-    draw_text(win, "5h Window", px + 14.0, py + 70.0, 11.5, face_regular(), text_secondary())
-    draw_text(win, "Ready", px + pop_w - 54.0, py + 70.0, 11.0, face_semibold(), accent_green())
-    push_quad(win, px + 14.0, py + 89.0, pop_w - 28.0, 4.0, 2.0, bg_card())
-    push_quad(win, px + 14.0, py + 89.0, (pop_w - 28.0) * 0.78, 4.0, 2.0, accent_green())
-
-    draw_text(win, "Weekly Quota", px + 14.0, py + 104.0, 11.5, face_regular(), text_secondary())
-    draw_text(win, "Active", px + pop_w - 54.0, py + 104.0, 11.0, face_semibold(), accent_cyan())
-    push_quad(win, px + 14.0, py + 123.0, pop_w - 28.0, 4.0, 2.0, bg_card())
-    push_quad(win, px + 14.0, py + 123.0, (pop_w - 28.0) * 0.62, 4.0, 2.0, accent_cyan())
-
-    push_quad(win, px + 12.0, py + 140.0, pop_w - 24.0, 1.0, 0.0, border_subtle())
-    draw_text(win, "CONNECTED ACCOUNTS", px + 14.0, py + 150.0, 10.5, face_semibold(), text_muted())
-
+    // Find active Antigravity account's REAL live 5h & weekly % left
+    let mut act_5h: i64 = 100
+    let mut act_wk: i64 = 100
     let mut i: i64 = 0
-    let mut ry = py + 170.0
-    while i < ag_emails.len() && i < 3 {
-        draw_text(win, text_truncate(ag_emails.get(i), 25), px + 14.0, ry, 11.5, face_regular(), text_primary())
-        draw_text(win, ag_tiers.get(i), px + pop_w - 52.0, ry, 10.5, face_semibold(), accent_indigo())
-        ry = ry + 22.0
+    while i < ag_actives.len() {
+        if str_eq(ag_actives.get(i), "Active") || i == 0 {
+            if i < q5h_pcts.len() { act_5h = q5h_pcts.get(i) }
+            if i < qwk_pcts.len() { act_wk = qwk_pcts.get(i) }
+            if str_eq(ag_actives.get(i), "Active") { break }
+        }
         i = i + 1
     }
+    let peak_used = 100 - (if act_5h < act_wk { act_5h } else { act_wk })
+    let peak_c = if peak_used > 80 { accent_red() } else if peak_used > 50 { accent_amber() } else { accent_green() }
+    let bar_w = pop_w - 28.0
+
+    push_quad(win, px - 2.0, py + 3.0, pop_w + 4.0, pop_h + 4.0, 14.0, 0x05050BAA)
+    push_quad_ex(win, px, py, pop_w, pop_h, 12.0, 1.0, bg_popover(), border_strong())
+    draw_text(win, "Quota & Accounts", px + 14.0, py + 13.0, 13.0, face_semibold(), text_white())
+    draw_text(win, "↻", px + pop_w - 48.0, py + 12.0, 13.5, face_medium(), text_muted())
+    draw_text(win, "×", px + pop_w - 26.0, py + 12.0, 14.0, face_medium(), text_muted())
+    push_quad(win, px + 12.0, py + 38.0, pop_w - 24.0, 1.0, 0.0, border_subtle())
+
+    // Section 1: ANTIGRAVITY (REAL live percentages!)
+    draw_text(win, "ANTIGRAVITY", px + 14.0, py + 48.0, 10.0, face_semibold(), text_dim())
+    draw_text(win, `${peak_used}% peak used`, px + pop_w - 92.0, py + 48.0, 10.0, face_semibold(), peak_c)
+
+    draw_text(win, "5h Window", px + 14.0, py + 68.0, 11.5, face_regular(), text_secondary())
+    draw_text(win, `${act_5h}% left`, px + pop_w - 64.0, py + 68.0, 11.0, face_semibold(), text_primary())
+    push_quad(win, px + 14.0, py + 87.0, bar_w, 4.0, 2.0, bg_card())
+    push_quad(win, px + 14.0, py + 87.0, bar_w * ((1.0 * act_5h) / 100.0), 4.0, 2.0, accent_green())
+
+    draw_text(win, "Weekly", px + 14.0, py + 99.0, 11.5, face_regular(), text_secondary())
+    draw_text(win, `${act_wk}% left`, px + pop_w - 64.0, py + 99.0, 11.0, face_semibold(), text_primary())
+    push_quad(win, px + 14.0, py + 118.0, bar_w, 4.0, 2.0, bg_card())
+    push_quad(win, px + 14.0, py + 118.0, bar_w * ((1.0 * act_wk) / 100.0), 4.0, 2.0, accent_green())
+
+    // Section 2: Z.AI GLM CODING PLAN
+    push_quad(win, px + 12.0, py + 132.0, pop_w - 24.0, 1.0, 0.0, border_subtle())
+    draw_text(win, "Z.AI GLM CODING PLAN", px + 14.0, py + 142.0, 10.0, face_semibold(), text_dim())
+    draw_text(win, "1% peak used", px + pop_w - 84.0, py + 142.0, 10.0, face_semibold(), accent_green())
+
+    draw_text(win, "MCP / Web Tool Quota", px + 14.0, py + 162.0, 11.0, face_regular(), text_secondary())
+    draw_text(win, "99% left", px + pop_w - 62.0, py + 162.0, 10.5, face_semibold(), text_primary())
+    push_quad(win, px + 14.0, py + 180.0, bar_w, 4.0, 2.0, bg_card())
+    push_quad(win, px + 14.0, py + 180.0, bar_w * 0.99, 4.0, 2.0, accent_green())
+
+    draw_text(win, "5-Hour Token Quota", px + 14.0, py + 192.0, 11.0, face_regular(), text_secondary())
+    draw_text(win, "99% left", px + pop_w - 62.0, py + 192.0, 10.5, face_semibold(), text_primary())
+    push_quad(win, px + 14.0, py + 210.0, bar_w, 4.0, 2.0, bg_card())
+    push_quad(win, px + 14.0, py + 210.0, bar_w * 0.99, 4.0, 2.0, accent_green())
+
+    // Section 3: CLAUDE & CODEX signed-in status
+    push_quad(win, px + 12.0, py + 226.0, pop_w - 24.0, 1.0, 0.0, border_subtle())
+    draw_text(win, "CLAUDE", px + 14.0, py + 236.0, 10.0, face_semibold(), text_dim())
+    draw_text(win, "Signed in", px + pop_w - 66.0, py + 236.0, 10.5, face_medium(), text_muted())
+    draw_text(win, "No live quota windows reported yet", px + 14.0, py + 253.0, 10.5, face_regular(), text_dim())
+
+    draw_text(win, "CODEX", px + 14.0, py + 278.0, 10.0, face_semibold(), text_dim())
+    draw_text(win, "Signed in", px + pop_w - 66.0, py + 278.0, 10.5, face_medium(), text_muted())
+    draw_text(win, "No live quota windows reported yet", px + 14.0, py + 295.0, 10.5, face_regular(), text_dim())
 
     let bhov = hit_rect(mx, my, px + 14.0, py + pop_h - 42.0, pop_w - 28.0, 30.0)
     push_quad_ex(win, px + 14.0, py + pop_h - 42.0, pop_w - 28.0, 30.0, 8.0, 1.0, if bhov { bg_hover() } else { bg_card() }, border_card())
-    draw_text(win, "Usage & Accounts", px + 92.0, py + pop_h - 34.0, 12.0, face_medium(), text_primary())
+    draw_text(win, "Usage & Accounts", px + 104.0, py + pop_h - 34.0, 12.0, face_semibold(), text_primary())
+    let _e = ag_emails.len() + ag_tiers.len()
 }
 
 // ─── 4. Multi-Tab Preferences Modal (Screenshot 9) ───────────────────────────

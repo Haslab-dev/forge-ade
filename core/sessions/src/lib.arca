@@ -956,10 +956,19 @@ export fn save_board_tasks(
     return ok
 }
 
-export fn load_ag_accounts(
-    emails: StringVec, tiers: StringVec, actives: StringVec, statuses: StringVec
+export fn load_ag_accounts_rich(
+    emails: StringVec, tiers: StringVec, actives: StringVec, statuses: StringVec,
+    q5h_pcts: Vec, q5h_resets: StringVec, qwk_pcts: Vec, qwk_resets: StringVec,
+    qcl_pcts: Vec, qcl_resets: StringVec
 ) -> i64 {
     emails.clear(); tiers.clear(); actives.clear(); statuses.clear()
+    while q5h_pcts.len() > 0 { let _x = q5h_pcts.pop() }
+    q5h_resets.clear()
+    while qwk_pcts.len() > 0 { let _x = qwk_pcts.pop() }
+    qwk_resets.clear()
+    while qcl_pcts.len() > 0 { let _x = qcl_pcts.pop() }
+    qcl_resets.clear()
+
     arena_begin()
     let p = ag_accounts_path()
     if fs_exists(p) {
@@ -979,6 +988,21 @@ export fn load_ag_accounts(
                     emails.push(email); tiers.push(tier)
                     actives.push(if str_eq(act, "true") { "Active" } else { "Standby" })
                     statuses.push(st)
+
+                    let q = json_get(item, "quota")
+                    let p5 = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "gemini5hPercent")), ".", 0)) } else { 100 }
+                    let r5 = if valid_str(q) { str_trim(json_get(q, "gemini5hReset")) } else { "Ready" }
+                    let pw = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "geminiWeeklyPercent")), ".", 0)) } else { 100 }
+                    let rw = if valid_str(q) { str_trim(json_get(q, "geminiWeeklyReset")) } else { "Ready" }
+                    let pc = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "claudeWeeklyPercent")), ".", 0)) } else { 100 }
+                    let rc = if valid_str(q) { str_trim(json_get(q, "claudeWeeklyReset")) } else { "Quota available" }
+
+                    q5h_pcts.push(if p5 < 0 { 0 } else if p5 > 100 { 100 } else { p5 })
+                    q5h_resets.push(if valid_str(r5) { r5 } else { "Window reset · Ready" })
+                    qwk_pcts.push(if pw < 0 { 0 } else if pw > 100 { 100 } else { pw })
+                    qwk_resets.push(if valid_str(rw) { rw } else { "Ready" })
+                    qcl_pcts.push(if pc < 0 { 0 } else if pc > 100 { 100 } else { pc })
+                    qcl_resets.push(if valid_str(rc) { rc } else { "Quota available" })
                 }
                 i = i + 1
             }
@@ -988,57 +1012,97 @@ export fn load_ag_accounts(
     return emails.len()
 }
 
-export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) -> i64 {
-    names.clear(); paths.clear()
+export fn load_ag_accounts(
+    emails: StringVec, tiers: StringVec, actives: StringVec, statuses: StringVec
+) -> i64 {
+    let p5 = Vec.new(); let r5 = StringVec.new()
+    let pw = Vec.new(); let rw = StringVec.new()
+    let pc = Vec.new(); let rc = StringVec.new()
+    let n = load_ag_accounts_rich(emails, tiers, actives, statuses, p5, r5, pw, rw, pc, rc)
+    p5.free(); r5.free(); pw.free(); rw.free(); pc.free(); rc.free()
+    return n
+}
+
+/// Load ALL real ForgeADE Studio Vault artifacts from:
+/// 1) `~/.forge-ade/studio/artifacts/*/artifact.json` (+ `cover.png`)
+/// 2) `~/.forge-ade/slides`, `~/.forge-ade/motion`, `~/.forge-ade/studio_outputs`
+/// 3) `<ws>/.forge/studio` & `~/.forge-ade/artifacts`
+export fn load_studio_vault_rich(
+    ws_dir: string, names: StringVec, paths: StringVec, kinds: StringVec, covers: StringVec
+) -> i64 {
+    names.clear(); paths.clear(); kinds.clear(); covers.clear()
     arena_begin()
-    let d1 = `${ws_dir}/.forge/studio`
-    if fs_exists(d1) {
-        let listing = fs_list_dir(d1)
+
+    // 1. Primary Studio v2 Artifacts Vault (`~/.forge-ade/studio/artifacts/<id>/artifact.json`)
+    let art_root = `${forge_home_dir()}/studio/artifacts`
+    if fs_exists(art_root) {
+        let listing = fs_list_dir(art_root)
         let n = str_split_count(listing, "\n")
         let mut i: i64 = 0
-        while i < n && names.len() < 36 {
-            let f = str_trim(str_split(listing, "\n", i))
-            if str_len(f) > 0 && !str_starts_with(f, ".") {
-                let full = `${d1}/${f}`
-                if fs_is_dir(full) {
-                    // Recurse 1 level into slides / images / motion / 3d subdirectories!
-                    let sub = fs_list_dir(full)
-                    let sn = str_split_count(sub, "\n")
-                    let mut j: i64 = 0
-                    while j < sn && names.len() < 36 {
-                        let sf = str_trim(str_split(sub, "\n", j))
-                        if str_len(sf) > 0 && !str_starts_with(sf, ".") {
-                            let sfull = `${full}/${sf}`
-                            if !fs_is_dir(sfull) {
-                                names.push(`${f}/${sf}`)
-                                paths.push(sfull)
-                            }
-                        }
-                        j = j + 1
+        while i < n && names.len() < 40 {
+            let sub = str_trim(str_split(listing, "\n", i))
+            if str_len(sub) > 0 && !str_starts_with(sub, ".") {
+                let sdir = `${art_root}/${sub}`
+                let meta_p = `${sdir}/artifact.json`
+                let cov_p = `${sdir}/cover.png`
+                let has_cov = fs_exists(cov_p)
+                if fs_exists(meta_p) {
+                    let raw = fs_read(meta_p)
+                    let mut ttl = str_trim(json_get(raw, "title"))
+                    if !valid_str(ttl) { ttl = sub }
+                    let mut knd = str_trim(json_get(raw, "kind"))
+                    if !valid_str(knd) { knd = "studio" }
+                    let mut src = str_trim(json_get(raw, "source_path"))
+                    if !valid_str(src) || !fs_exists(src) {
+                        src = if has_cov { cov_p } else { sdir }
                     }
-                } else {
-                    names.push(f); paths.push(full)
+                    names.push(ttl); paths.push(src); kinds.push(knd)
+                    covers.push(if has_cov { cov_p } else { "" })
+                } else if has_cov {
+                    names.push(sub); paths.push(cov_p); kinds.push("image"); covers.push(cov_p)
                 }
             }
             i = i + 1
         }
     }
-    let d2 = `${forge_home_dir()}/artifacts`
-    if fs_exists(d2) {
-        let listing = fs_list_dir(d2)
-        let n = str_split_count(listing, "\n")
-        let mut i: i64 = 0
-        while i < n && names.len() < 48 {
-            let f = str_trim(str_split(listing, "\n", i))
-            if str_len(f) > 0 && !str_starts_with(f, ".") {
-                let full = `${d2}/${f}`
-                if !fs_is_dir(full) { names.push(f); paths.push(full) }
+
+    // 2. Shared `~/.forge-ade/slides`, `~/.forge-ade/motion`, `~/.forge-ade/studio_outputs`
+    let mut di: i64 = 0
+    while di < 4 && names.len() < 56 {
+        let dpath = if di == 0 { `${forge_home_dir()}/slides` }
+            else if di == 1 { `${forge_home_dir()}/motion` }
+            else if di == 2 { `${forge_home_dir()}/studio_outputs` }
+            else { `${ws_dir}/.forge/studio` }
+        let dkind = if di == 0 { "slides" } else if di == 1 { "motion" } else if di == 2 { "output" } else { "workspace" }
+        if fs_exists(dpath) {
+            let listing = fs_list_dir(dpath)
+            let n = str_split_count(listing, "\n")
+            let mut i: i64 = 0
+            while i < n && names.len() < 56 {
+                let f = str_trim(str_split(listing, "\n", i))
+                if str_len(f) > 0 && !str_starts_with(f, ".") {
+                    let full = `${dpath}/${f}`
+                    if !fs_is_dir(full) {
+                        let is_img = str_ends_with(f, ".png") || str_ends_with(f, ".jpg") || str_ends_with(f, ".jpeg") || str_ends_with(f, ".webp")
+                        names.push(f); paths.push(full); kinds.push(dkind)
+                        covers.push(if is_img { full } else { "" })
+                    }
+                }
+                i = i + 1
             }
-            i = i + 1
         }
+        di = di + 1
     }
+
     arena_end()
     return names.len()
+}
+
+export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) -> i64 {
+    let ks = StringVec.new(); let cs = StringVec.new()
+    let n = load_studio_vault_rich(ws_dir, names, paths, ks, cs)
+    ks.free(); cs.free()
+    return n
 }
 
 /// Load custom project icon image paths from `~/.forge-ade/ui-prefs.json` + local overrides.

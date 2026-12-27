@@ -54,7 +54,7 @@ import {
     load_bot_sessions, load_session_messages_rich,
     save_arca_session, save_arca_session_rich, save_arca_bot_session, rename_session_title,
     load_bot_group_messages, save_bot_group_messages, load_recent_workspaces,
-    board_tasks_mtime, load_board_tasks_full, save_board_tasks_full, load_ag_accounts, load_studio_vault,
+    board_tasks_mtime, load_board_tasks_full, save_board_tasks_full, load_ag_accounts_rich, load_studio_vault_rich,
     load_project_icon_paths, save_project_icon_override, load_rail_shortcuts, save_rail_shortcuts,
     load_workspace_notes, save_workspace_notes, fork_session_file, delete_session_file
 } from "sessions"
@@ -199,6 +199,7 @@ fn scan_dir_recursive(ws_dir: string, rel_dir: string, depth: i64, expanded: Str
     let listing = fs_list_dir(full_dir)
     if str_len(listing) == 0 { return }
     let n = str_split_count(listing, "\n")
+    // Pass 1: Directories FIRST (exact VSCode/ForgeADE Explorer order!)
     let mut i: i64 = 0
     while i < n && out.len() < 220 {
         let name = str_trim(str_split(listing, "\n", i))
@@ -209,11 +210,20 @@ fn scan_dir_recursive(ws_dir: string, rel_dir: string, depth: i64, expanded: Str
                 let is_exp = dir_is_expanded(expanded, rel)
                 out.push(if is_exp { `▾ ${rel}` } else { `▸ ${rel}` })
                 if is_exp { scan_dir_recursive(ws_dir, rel, depth + 1, expanded, out) }
-            } else if fs_is_file(full) {
-                out.push(rel)
             }
         }
         i = i + 1
+    }
+    // Pass 2: Files SECOND
+    let mut j: i64 = 0
+    while j < n && out.len() < 220 {
+        let name = str_trim(str_split(listing, "\n", j))
+        if str_len(name) > 0 && !str_starts_with(name, ".") {
+            let rel = if str_len(rel_dir) == 0 { name } else { `${rel_dir}/${name}` }
+            let full = `${ws_dir}/${rel}`
+            if fs_is_file(full) { out.push(rel) }
+        }
+        j = j + 1
     }
 }
 
@@ -615,7 +625,25 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
 
     let ag_emails = StringVec.new(); let ag_tiers = StringVec.new()
     let ag_actives = StringVec.new(); let ag_statuses = StringVec.new()
-    let _ag_cnt = load_ag_accounts(ag_emails, ag_tiers, ag_actives, ag_statuses)
+    let ag_q5h_pcts = Vec.new(); let ag_q5h_resets = StringVec.new()
+    let ag_qwk_pcts = Vec.new(); let ag_qwk_resets = StringVec.new()
+    let ag_qcl_pcts = Vec.new(); let ag_qcl_resets = StringVec.new()
+    let _ag_cnt = load_ag_accounts_rich(
+        ag_emails, ag_tiers, ag_actives, ag_statuses,
+        ag_q5h_pcts, ag_q5h_resets, ag_qwk_pcts, ag_qwk_resets, ag_qcl_pcts, ag_qcl_resets
+    )
+    let mut quota_used_pct: i64 = 0
+    let mut qi0: i64 = 0
+    while qi0 < ag_actives.len() {
+        if str_eq(ag_actives.get(qi0), "Active") || qi0 == 0 {
+            let p5 = if qi0 < ag_q5h_pcts.len() { ag_q5h_pcts.get(qi0) } else { 100 }
+            let pw = if qi0 < ag_qwk_pcts.len() { ag_qwk_pcts.get(qi0) } else { 100 }
+            let mn = if p5 < pw { p5 } else { pw }
+            quota_used_pct = 100 - mn
+            if str_eq(ag_actives.get(qi0), "Active") { break }
+        }
+        qi0 = qi0 + 1
+    }
 
     // Active conversation messages + collapsible Worked-for state
     let msg_roles = StringVec.new()
@@ -785,8 +813,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let mut paint_last_x: f64 = 0.0
     let mut paint_last_y: f64 = 0.0
 
-    let vault_names = StringVec.new(); let vault_paths = StringVec.new(); let vault_texs = Vec.new()
-    let _vc = load_studio_vault(workspace_dir, vault_names, vault_paths)
+    let vault_names = StringVec.new(); let vault_paths = StringVec.new()
+    let vault_kinds = StringVec.new(); let vault_covers = StringVec.new(); let vault_texs = Vec.new()
+    let _vc = load_studio_vault_rich(workspace_dir, vault_names, vault_paths, vault_kinds, vault_covers)
 
     // Preload newest real ForgeADE session AND sync workspace_dir + git_branch to its project!
     if hist_cnt > 0 {
@@ -801,7 +830,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             refresh_workspace_files(workspace_dir, ws_files)
             let _kbr0 = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
             kb_mtime = board_tasks_mtime(workspace_dir)
-            let _vl0 = load_studio_vault(workspace_dir, vault_names, vault_paths)
+            let _vl0 = load_studio_vault_rich(workspace_dir, vault_names, vault_paths, vault_kinds, vault_covers)
         }
         tab_paths.push(active_sess_path); tab_titles.push(session_title)
         tab_projs.push(active_proj_name); tab_kinds.push(hist_kinds.get(0)); active_tab = 0
@@ -1090,7 +1119,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         begin_frame(win, bg_canvas())
 
         draw_top_bar(win, ww, mx, my, mode, harness, drawer_open, right_drawer_open, review_changed_cnt, header_title, path_basename(workspace_dir), is_streaming, tab_titles, tab_kinds, active_tab)
-        draw_left_rail(win, wh, mx, my, mode, history_flyout, proj_flyout_idx, quota_open, settings_open, term_open, active_proj_name, rail_shortcuts, proj_names, proj_texs)
+        draw_left_rail(win, wh, mx, my, mode, history_flyout, proj_flyout_idx, quota_open, settings_open, term_open, quota_used_pct, active_proj_name, rail_shortcuts, proj_names, proj_texs)
 
         if show_drawer && mode == 2 {
             draw_editor_sidebar(
@@ -1156,7 +1185,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 studio_viewport, studio_slide_idx, paint_zoom_pct,
                 studio_html_path, studio_html_src, studio_co_prompt, studio_co_log,
                 paint_doc, paint_tex_id, paint_tool, paint_color, paint_size,
-                vault_names, vault_paths, vault_texs
+                vault_names, vault_paths, vault_kinds, vault_texs
             )
         } else if mode == 1 && bot_view_tab >= 1 && bot_view_tab <= 3 {
             draw_bot_dashboard_view(
@@ -1202,16 +1231,19 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             } else {
                 chat_scroll = scroll_clamp(chat_scroll, chat_content_h, chat_view_h)
             }
+            let anim_tick = now_ms() / 160
+            let caret_vis = ((now_ms() / 530) % 2 == 0) || !is_streaming
             draw_chat_view(
                 win, main_x, main_w, chat_view_y, chat_view_h,
-                mx, my, chat_scroll, mode, harness, cur_bot_name, cur_bot_role, cur_bot_prompt,
+                mx, my, chat_scroll, anim_tick, mode, harness, cur_bot_name, cur_bot_role, cur_bot_prompt,
+                path_basename(workspace_dir), git_branch,
                 active_model_disp, is_streaming, active_tool,
                 msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
             )
             if show_review {
                 draw_review_bar(win, main_x, main_w, review_y, mx, my, review_changed_cnt, `${review_changed_cnt} workspace files changed`)
             }
-            draw_composer(win, main_x, main_w, comp_y, mx, my, mode, harness, cur_bot_name, input_text, input_cursor, perm_mode, active_model_disp, effort_idx, is_streaming, att_names, calc_ctx_pct(msg_contents), git_branch)
+            draw_composer(win, main_x, main_w, comp_y, mx, my, caret_vis, mode, harness, cur_bot_name, input_text, input_cursor, perm_mode, active_model_disp, effort_idx, is_streaming, att_names, calc_ctx_pct(msg_contents), git_branch, review_changed_cnt)
             if thread_find_open {
                 draw_thread_find_bar(win, main_x, main_w, chat_view_y, mx, my, thread_find_q, thread_find_idx, thread_find_total)
             }
@@ -1273,7 +1305,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         } else if popover_open == 3 {
             draw_workspace_popover(win, ww, mx, my, workspaces, workspace_dir)
         }
-        if quota_open { draw_quota_popover(win, wh, mx, my, ag_emails, ag_tiers, ag_actives) }
+        if quota_open { draw_quota_popover(win, wh, mx, my, ag_emails, ag_tiers, ag_actives, ag_q5h_pcts, ag_qwk_pcts) }
         if settings_open {
             draw_settings_full(
                 win, ww, wh, mx, my, settings_tab, settings_search,
@@ -1281,6 +1313,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 prov_names, prov_urls, prov_keys, prov_models,
                 new_prov_name, new_prov_url, new_prov_model, prov_form_focus,
                 ag_emails, ag_tiers, ag_actives,
+                ag_q5h_pcts, ag_q5h_resets, ag_qwk_pcts, ag_qwk_resets, ag_qcl_pcts, ag_qcl_resets,
                 sched_prompts, sched_intervals,
                 mcp_names, mcp_cmds, mcp_enableds, ext_skills, ext_plugins, ext_memories,
                 proj_names.len(), hist_titles.len(), bot_names.len()
@@ -1301,7 +1334,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             else { toast_msg = "" }
         }
 
-        // Synchronize Embedded macOS WKWebView (Studio Canvas & Embedded Browser Viewer) — strictly hidden when any overlay is open!
+        // Synchronize Embedded macOS WKWebView — DESTROY WebView process when quitting Studio or Browser to free memory!
         let any_overlay = settings_open || quota_open || popover_open != 0 || history_flyout || proj_flyout_idx >= 0 || bot_reset_open || kb_detail_idx >= 0 || palette_open || ctx_open || right_drawer_open || modal_kind != 0 || ssh_open
         let show_browser_wv = browser_open && !any_overlay
         if show_browser_wv {
@@ -1317,9 +1350,14 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             }
             webview_set_visible(browser_wv, true)
         } else if browser_wv > 0 {
-            webview_set_visible(browser_wv, false)
+            if !browser_open {
+                webview_destroy(browser_wv); browser_wv = 0
+            } else {
+                webview_set_visible(browser_wv, false)
+            }
         }
-        let show_wv = !browser_open && (mode == 4) && (studio_sub == 0) && (studio_canvas_view == 0 || studio_canvas_view == 1) && !any_overlay
+        let in_studio_canvas = !browser_open && (mode == 4) && (studio_sub == 0) && (studio_canvas_view == 0 || studio_canvas_view == 1)
+        let show_wv = in_studio_canvas && !any_overlay
         if show_wv {
             let sw_st = studio_side_w(studio_side_open)
             let work_x_st = main_x + sw_st
@@ -1352,7 +1390,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             }
             webview_set_visible(studio_wv, true)
         } else if studio_wv > 0 {
-            webview_set_visible(studio_wv, false)
+            if !in_studio_canvas {
+                // Quit Studio Mode -> DESTROY WKWebView immediately so macOS frees WebKit helper memory!
+                webview_destroy(studio_wv); studio_wv = 0
+            } else {
+                webview_set_visible(studio_wv, false)
+            }
         }
 
         end_frame(win)
@@ -2519,33 +2562,36 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 1. Full 9-Section Settings Modal Clicks
+            // 1. Full-Page Settings Screen Clicks (NOT a modal! Matches Screenshot 10.05.59!)
             if !handled && settings_open {
                 handled = true
-                let mw = min_f64(880.0, ww - 56.0); let mh = min_f64(590.0, wh - 64.0)
-                let mx0 = center_x(0.0, ww, mw); let my0 = center_y(0.0, wh, mh)
-                let nav_w: f64 = 220.0
-                if !hit_rect(mx, my, mx0, my0, mw, mh) || hit_rect(mx, my, mx0 + mw - 82.0, my0 + 14.0, 66.0, 28.0) {
-                    settings_open = false; settings_search = ""
-                } else if mx < mx0 + nav_w && my >= my0 + 80.0 {
+                let st_top: f64 = 44.0
+                let nav_w: f64 = 230.0
+                let content_area_x = nav_w + 1.0
+                let content_area_w = max_f64(360.0, ww - content_area_x)
+                let rrw = min_f64(820.0, content_area_w - 72.0)
+                let rx = content_area_x + (content_area_w - rrw) * 0.5
+                let cy = st_top + 70.0
+                if hit_rect(mx, my, 78.0, 9.0, 68.0, 26.0) || hit_rect(mx, my, ww - 38.0, 9.0, 26.0, 26.0) {
+                    settings_open = false; settings_search = ""; prov_form_focus = 0
+                } else if mx < nav_w && my >= st_top + 56.0 {
                     let has_q = str_len(settings_search) > 0
-                    let mut i: i64 = 0; let mut ny = my0 + 82.0
+                    let mut i: i64 = 0; let mut ny = st_top + 60.0
                     while i < settings_section_count() {
                         if !has_q || fuzzy_score(settings_search, settings_section_name(i)) >= 0 {
                             if !has_q && (i == 0 || i == 3 || i == 6) {
-                                if i > 0 { ny = ny + 8.0 }
-                                ny = ny + 18.0
+                                if i > 0 { ny = ny + 12.0 }
+                                ny = ny + 20.0
                             }
-                            if hit_rect(mx, my, mx0 + 10.0, ny, nav_w - 20.0, 30.0) {
-                                settings_tab = i; break
+                            if hit_rect(mx, my, 10.0, ny, nav_w - 20.0, 32.0) {
+                                settings_tab = i; prov_form_focus = 0; break
                             }
-                            ny = ny + 33.0
+                            ny = ny + 35.0
                         }
                         i = i + 1
                     }
                 } else if settings_tab == 1 {
                     // Live Dark / Midnight / Warm Stone Light Mode + Desktop Pet Toggle!
-                    let rx = mx0 + nav_w + 22.0; let rrw = mw - nav_w - 42.0; let cy = my0 + 60.0
                     if hit_rect(mx, my, rx + 14.0, cy + 62.0, 132.0, 32.0) {
                         set_theme_mode(0); toast_msg = "Theme: Obsidian Dark"; toast_until_ms = now_ms() + 2200
                     } else if hit_rect(mx, my, rx + 154.0, cy + 62.0, 126.0, 32.0) {
@@ -2558,8 +2604,6 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     }
                 } else if settings_tab == 3 {
                     // Click Providers & Agents cards + Inline Add/Delete Provider CRUD!
-                    let rx = mx0 + nav_w + 22.0; let rrw = mw - nav_w - 42.0
-                    let cy = my0 + 60.0
                     let f_y = cy + 110.0
                     if my >= cy + 20.0 && my <= cy + 74.0 {
                         prov_form_focus = 0
@@ -2618,7 +2662,6 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     }
                 } else if settings_tab == 6 {
                     // Extensions: Toggle MCP server enabled/disabled and save to mcp_servers.json!
-                    let rx = mx0 + nav_w + 22.0; let rrw = mw - nav_w - 42.0; let cy = my0 + 60.0
                     let mut mi: i64 = 0; let mut ry = cy + 22.0
                     while mi < mcp_names.len() && mi < 5 {
                         if hit_rect(mx, my, rx, ry, rrw, 36.0) {
@@ -2763,12 +2806,20 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 4. Quota Popover
+            // 4. Quota Popover (Matches Screenshot 10.05.51: Refresh, Close, Usage & Accounts!)
             if !handled && quota_open {
                 handled = true
-                let px: f64 = 66.0; let pop_w: f64 = 300.0; let pop_h: f64 = 290.0
+                let px: f64 = 66.0; let pop_w: f64 = 324.0; let pop_h: f64 = 382.0
                 let py = max_f64(48.0, wh - pop_h - 38.0)
-                if hit_rect(mx, my, px + 14.0, py + pop_h - 42.0, pop_w - 28.0, 30.0) {
+                if hit_rect(mx, my, px + pop_w - 54.0, py + 8.0, 24.0, 24.0) {
+                    let _ag = load_ag_accounts_rich(
+                        ag_emails, ag_tiers, ag_actives, ag_statuses,
+                        ag_q5h_pcts, ag_q5h_resets, ag_qwk_pcts, ag_qwk_resets, ag_qcl_pcts, ag_qcl_resets
+                    )
+                    toast_msg = "Refreshed live quota from antigravity_accounts.json"; toast_until_ms = now_ms() + 2200
+                } else if hit_rect(mx, my, px + pop_w - 30.0, py + 8.0, 24.0, 24.0) {
+                    quota_open = false
+                } else if hit_rect(mx, my, px + 14.0, py + pop_h - 42.0, pop_w - 28.0, 30.0) {
                     quota_open = false; settings_tab = 4; settings_open = true
                 } else if !hit_rect(mx, my, px, py, pop_w, pop_h) { quota_open = false }
             }
@@ -2857,7 +2908,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             refresh_workspace_files(workspace_dir, ws_files)
                             let _kb = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
                             kb_mtime = board_tasks_mtime(workspace_dir)
-                            let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
+                            let _vl = load_studio_vault_rich(workspace_dir, vault_names, vault_paths, vault_kinds, vault_covers)
                             status_msg = `Workspace: ${path_basename(workspace_dir)}`; popover_open = 0; break
                         }
                         ry = ry + 34.0; i = i + 1
@@ -2904,9 +2955,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     mode = 2; sidebar_scroll = 0.0; history_flyout = false; proj_flyout_idx = -1; status_msg = "Editor Mode"
                 } else if hit_rect(mx, my, 10.0, 208.0, 36.0, 34.0) {
                     mode = 4; history_flyout = false; proj_flyout_idx = -1
-                    let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
-                    if studio_sub == 2 { reload_vault_textures(win, vault_paths, vault_texs) }
-                    status_msg = "Studio Mode v2"
+                    let _vl = load_studio_vault_rich(workspace_dir, vault_names, vault_paths, vault_kinds, vault_covers)
+                    reload_vault_textures(win, vault_covers, vault_texs)
+                    status_msg = `Studio Mode v2 (${vault_names.len()} vault assets)`
                 } else if hit_rect(mx, my, 10.0, 260.0, 36.0, 34.0) {
                     // Toggle Floating History Flyout (uses cached hist_* — instant, 0 lag!)
                     history_flyout = !history_flyout
@@ -3262,9 +3313,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             }
                         } else {
                             ed_new_file_focus = false
-                            let mut i: i64 = 0; let mut y = top_h + 80.0 - sidebar_scroll
+                            let mut i: i64 = 0; let mut y = top_h + 84.0 - sidebar_scroll
                             while i < ws_files.len() {
-                                if hit_rect(mx, my, rw + 8.0, y, dw_ed - 16.0, 26.0) {
+                                if hit_rect(mx, my, rw + 6.0, y, dw_ed - 12.0, 25.0) {
                                     let fnm = ws_files.get(i)
                                     if str_starts_with(fnm, "▸ ") || str_starts_with(fnm, "▾ ") {
                                         let rel = str_trim(str_slice(fnm, 4))
@@ -3290,7 +3341,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                     }
                                     break
                                 }
-                                y = y + 28.0; i = i + 1
+                                y = y + 26.0; i = i + 1
                             }
                         }
                     } else if ed_side_tab == 1 {
@@ -3728,8 +3779,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         studio_sub = 1; paint_tex_dirty = true; status_msg = "Studio · Paint (Multi-Layer RGBA8)"
                     } else if hit_rect(mx, my, sx + 149.0, top_h + 11.0, 72.0, 22.0) {
                         studio_sub = 2
-                        let _vl = load_studio_vault(workspace_dir, vault_names, vault_paths)
-                        reload_vault_textures(win, vault_paths, vault_texs)
+                        let _vl = load_studio_vault_rich(workspace_dir, vault_names, vault_paths, vault_kinds, vault_covers)
+                        reload_vault_textures(win, vault_covers, vault_texs)
                         status_msg = `Studio · Vault (${vault_names.len()} assets)`
                     } else if studio_sub == 0 {
                         let cvx = main_x + main_w - 376.0
@@ -3910,31 +3961,39 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 11. Full Multi-Tab Editor, Caret Placement & PTY Terminal Clicks
+            // 11. Full Multi-Tab Editor, Caret Placement, Empty State & PTY Terminal Clicks
             if !handled && mode == 2 && my >= top_h && my < wh - st_h {
                 handled = true
-                let bx_term = main_x + main_w - 82.0
-                let bx_diff = bx_term - 78.0
-                let bx_save = bx_diff - 76.0
-                let bx_open = bx_save - 78.0
+                let bx_ai   = main_x + main_w - 86.0
+                let bx_term = bx_ai - 74.0
+                let bx_diff = bx_term - 72.0
+                let bx_save = bx_diff - 72.0
+                let bx_open = bx_save - 74.0
                 let term_h: f64 = if term_open { 206.0 } else { 0.0 }
                 let code_y = top_h + 40.0
                 let code_h = max_f64(120.0, wh - top_h - st_h - 40.0 - term_h)
+                let has_open_file = ed_tab_names.len() > 0 && active_ed_tab >= 0 && !str_eq(ed_tab_names.get(active_ed_tab), "Untitled")
 
                 if my < code_y {
-                    if hit_rect(mx, my, bx_open, top_h + 7.0, 72.0, 26.0) {
+                    if hit_rect(mx, my, bx_ai, top_h + 7.0, 76.0, 26.0) {
+                        mode = 0
+                        if str_len(ed_file_name) > 0 { input_text = `Edit ${ed_file_name}: `; input_cursor = str_len(input_text) }
+                        toast_msg = "Switched to Agent AI Edit"; toast_until_ms = now_ms() + 2200
+                    } else if hit_rect(mx, my, bx_open, top_h + 7.0, 68.0, 26.0) {
                         let chosen = str_trim(open_file_dialog_path("Open File in ForgeADE"))
                         if str_len(chosen) > 0 && fs_exists(chosen) {
                             ed_file_path = chosen; ed_file_name = path_basename(chosen)
                             ed_tb.free(); ed_tb = text_buffer_from(fs_read(chosen))
                             ed_show_diff = false; ed_scroll = 0.0; term_focused = false
                             extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
-                            if ed_tab_paths.len() < 6 {
+                            if ed_tab_paths.len() == 1 && str_eq(ed_tab_names.get(0), "Untitled") {
+                                ed_tab_paths.set(0, chosen); ed_tab_names.set(0, ed_file_name); active_ed_tab = 0
+                            } else if ed_tab_paths.len() < 6 {
                                 ed_tab_paths.push(chosen); ed_tab_names.push(ed_file_name); active_ed_tab = ed_tab_paths.len() - 1
                             }
                             status_msg = `Opened ${ed_file_name}`
                         }
-                    } else if hit_rect(mx, my, bx_save, top_h + 7.0, 70.0, 26.0) {
+                    } else if hit_rect(mx, my, bx_save, top_h + 7.0, 66.0, 26.0) {
                         if str_len(ed_file_path) > 0 && !ed_show_diff {
                             if fs_write(ed_file_path, ed_tb.to_text()) >= 0 {
                                 ed_tb = TextBuffer { lines: ed_tb.lines, cursor_line: ed_tb.cursor_line, cursor_col: ed_tb.cursor_col, dirty: false, undo_stack: ed_tb.undo_stack, redo_stack: ed_tb.redo_stack }
@@ -3942,14 +4001,14 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                 status_msg = `Saved ${ed_file_name}`
                             }
                         }
-                    } else if hit_rect(mx, my, bx_diff, top_h + 7.0, 72.0, 26.0) {
+                    } else if hit_rect(mx, my, bx_diff, top_h + 7.0, 66.0, 26.0) {
                         ed_show_diff = !ed_show_diff; ed_scroll = 0.0
                         if ed_show_diff {
                             let d = str_trim(exec_capture(`git -C "${workspace_dir}" diff 2>&1`))
                             ed_diff_cache = if str_len(d) == 0 { "No uncommitted git diff in workspace." } else { d }
                             status_msg = "Showing git diff"
                         } else { status_msg = `Editing ${ed_file_name}` }
-                    } else if hit_rect(mx, my, bx_term, top_h + 7.0, 72.0, 26.0) {
+                    } else if hit_rect(mx, my, bx_term, top_h + 7.0, 68.0, 26.0) {
                         term_open = !term_open; term_focused = term_open
                         if term_open && term_fd < 0 {
                             term_fd = pty_spawn("/bin/zsh", 100, 14)
@@ -3959,9 +4018,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         let mut tx = main_x + 10.0; let mut ti: i64 = 0
                         while ti < ed_tab_names.len() && tx + 90.0 < bx_open - 10.0 {
                             let nm = text_truncate(ed_tab_names.get(ti), 18)
-                            let tw = min_f64(160.0, max_f64(88.0, measure_text_width(nm, 11.0) + 34.0))
+                            let tw = min_f64(160.0, max_f64(88.0, measure_text_width(nm, 11.0) + 36.0))
                             if hit_rect(mx, my, tx, top_h + 7.0, tw, 26.0) {
-                                if ed_tab_names.len() > 1 && mx >= tx + tw - 18.0 {
+                                if mx >= tx + tw - 18.0 {
                                     let np = StringVec.new(); let nn = StringVec.new()
                                     let mut k: i64 = 0
                                     while k < ed_tab_names.len() {
@@ -3972,20 +4031,48 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                     let mut m: i64 = 0
                                     while m < np.len() { ed_tab_paths.push(np.get(m)); ed_tab_names.push(nn.get(m)); m = m + 1 }
                                     np.free(); nn.free()
-                                    if active_ed_tab >= ed_tab_names.len() { active_ed_tab = ed_tab_names.len() - 1 }
+                                    if ed_tab_names.len() == 0 {
+                                        active_ed_tab = -1; ed_file_path = ""; ed_file_name = ""
+                                    } else if active_ed_tab >= ed_tab_names.len() {
+                                        active_ed_tab = ed_tab_names.len() - 1
+                                    }
                                 } else {
                                     active_ed_tab = ti
                                 }
-                                let p = ed_tab_paths.get(active_ed_tab)
-                                if str_len(p) > 0 && fs_exists(p) {
-                                    ed_file_path = p; ed_file_name = ed_tab_names.get(active_ed_tab)
-                                    ed_tb.free(); ed_tb = text_buffer_from(fs_read(p))
-                                    extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                                if active_ed_tab >= 0 && active_ed_tab < ed_tab_paths.len() {
+                                    let p = ed_tab_paths.get(active_ed_tab)
+                                    if str_len(p) > 0 && fs_exists(p) {
+                                        ed_file_path = p; ed_file_name = ed_tab_names.get(active_ed_tab)
+                                        ed_tb.free(); ed_tb = text_buffer_from(fs_read(p))
+                                        extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                                    }
                                 }
                                 break
                             }
                             tx = tx + tw + 5.0; ti = ti + 1
                         }
+                    }
+                } else if !has_open_file && !ed_show_diff {
+                    // Empty State 4 Quick Action Pill Clicks (Screenshot 10.06.52!)
+                    let cx = main_x + main_w * 0.5
+                    let py_e = code_y + max_f64(40.0, (code_h - 170.0) * 0.44) + 114.0
+                    let px0 = cx - 234.0
+                    if hit_rect(mx, my, px0, py_e, 118.0, 30.0) {
+                        let chosen = str_trim(open_file_dialog_path("Open File in ForgeADE"))
+                        if str_len(chosen) > 0 && fs_exists(chosen) {
+                            ed_file_path = chosen; ed_file_name = path_basename(chosen)
+                            ed_tb.free(); ed_tb = text_buffer_from(fs_read(chosen))
+                            ed_tab_paths.clear(); ed_tab_names.clear()
+                            ed_tab_paths.push(chosen); ed_tab_names.push(ed_file_name); active_ed_tab = 0
+                            extract_symbols(ed_tb, ed_sym_names, ed_sym_lines)
+                        }
+                    } else if hit_rect(mx, my, px0 + 126.0, py_e, 112.0, 30.0) {
+                        drawer_open = true; ed_side_tab = 1
+                    } else if hit_rect(mx, my, px0 + 246.0, py_e, 110.0, 30.0) {
+                        drawer_open = true; ed_side_tab = 2
+                    } else if hit_rect(mx, my, px0 + 364.0, py_e, 104.0, 30.0) {
+                        term_open = true; term_focused = true
+                        if term_fd < 0 { term_fd = pty_spawn("/bin/zsh", 100, 14) }
                     }
                 } else if term_open && my >= code_y + code_h {
                     let ty = code_y + code_h
@@ -4458,22 +4545,35 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             scroll_to_bottom = true
                         }
                     }
+                } else if my >= comp_y + 98.0 && my <= comp_y + 124.0 && review_changed_cnt > 0 && mx >= col_x + 90.0 && mx <= col_x + 380.0 {
+                    // Clicking Composer `● N changed · Git Diff →` opens Zed-style Git Client immediately!
+                    mode = 0; git_client_open = true; git_sub_tab = 0
+                    git_remote = git_remote_host(workspace_dir)
+                    git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                    if git_unstaged_p.len() > 0 {
+                        git_sel_path = git_unstaged_p.get(0); git_sel_staged = false
+                        git_diff_text = git_load_file_diff(workspace_dir, git_sel_path, false, git_unstaged_c.get(0))
+                    }
                 } else if msg_roles.len() == 0 && mode == 0 {
-                    let hy = chat_view_y + max_f64(28.0, (chat_view_h - 260.0) * 0.32)
-                    let chip_w = min_f64(196.0, (col_w - 24.0) / 3.0)
+                    let hy = chat_view_y + max_f64(24.0, (chat_view_h - 300.0) * 0.34)
+                    let chip_w = min_f64(210.0, (col_w - 28.0) / 3.0)
                     let total_w = chip_w * 3.0 + 20.0
                     let cx0 = center_x(col_x, col_w, total_w)
-                    let cy = hy + 128.0
-                    if hit_rect(mx, my, cx0, cy, chip_w, 56.0) {
-                        push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", "/git", "", "")
-                        push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "tool", run_slash_tool("/git", workspace_dir), "", "")
-                        session_title = "Git Status"; scroll_to_bottom = true
-                    } else if hit_rect(mx, my, cx0 + chip_w + 10.0, cy, chip_w, 56.0) {
+                    let cy = hy + 140.0
+                    if hit_rect(mx, my, cx0, cy, chip_w, 66.0) {
+                        git_client_open = true; git_sub_tab = 0
+                        git_remote = git_remote_host(workspace_dir)
+                        git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
+                        if git_unstaged_p.len() > 0 {
+                            git_sel_path = git_unstaged_p.get(0); git_sel_staged = false
+                            git_diff_text = git_load_file_diff(workspace_dir, git_sel_path, false, git_unstaged_c.get(0))
+                        }
+                    } else if hit_rect(mx, my, cx0 + chip_w + 10.0, cy, chip_w, 66.0) {
                         push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", "/ls", "", "")
                         push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "tool", run_slash_tool("/ls", workspace_dir), "", "")
-                        session_title = "Workspace Files"; scroll_to_bottom = true
-                    } else if hit_rect(mx, my, cx0 + (chip_w + 10.0) * 2.0, cy, chip_w, 56.0) {
-                        harness = 1; input_text = "Check the status of this repository and summarize key files."
+                        session_title = "Explore Codebase"; scroll_to_bottom = true
+                    } else if hit_rect(mx, my, cx0 + (chip_w + 10.0) * 2.0, cy, chip_w, 66.0) {
+                        input_text = "/plan "; input_cursor = 6
                     }
                 }
             }

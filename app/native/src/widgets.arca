@@ -94,7 +94,7 @@ export fn bot_avatar_color(idx: i64) -> i64 {
 export fn draw_left_rail(
     win: i64, win_h: f64, mx: f64, my: f64,
     mode: i64, history_flyout: bool, proj_flyout_idx: i64, quota_open: bool, settings_open: bool,
-    term_open: bool, active_proj_name: string,
+    term_open: bool, quota_used_pct: i64, active_proj_name: string,
     rail_names: StringVec, proj_names: StringVec, proj_texs: Vec
 ) needs { Ffi } {
     let rw = rail_width()
@@ -155,8 +155,11 @@ export fn draw_left_rail(
 
     let qy = win_h - 124.0
     let qhov = hit_rect(mx, my, 12.0, qy, 32.0, 32.0)
-    push_quad_ex(win, 12.0, qy, 32.0, 32.0, 16.0, 2.0, if qhov || quota_open { bg_active() } else { bg_card() }, if quota_open { accent_green() } else { accent_amber() })
-    draw_text(win, "84", 20.5, qy + 9.5, 10.5, face_semibold(), text_white())
+    let q_ring_c = if quota_used_pct > 80 { accent_red() } else if quota_used_pct > 55 { accent_amber() } else { accent_green() }
+    push_quad_ex(win, 12.0, qy, 32.0, 32.0, 16.0, 2.0, if qhov || quota_open { bg_active() } else { bg_card() }, q_ring_c)
+    let q_str = `${quota_used_pct}`
+    let qw = measure_text_width(q_str, 10.5)
+    draw_text(win, q_str, 28.0 - qw * 0.5, qy + 9.5, 10.5, face_semibold(), text_white())
 
     let ty_btn = win_h - 84.0
     draw_rail_btn(win, ty_btn, icon_terminal(), term_open, hit_rect(mx, my, 10.0, ty_btn, 36.0, 34.0))
@@ -849,9 +852,9 @@ fn calc_msg_heights(
         return text_h + 44.0
     }
 
-    let text_w = col_w - 8.0
+    let text_w = col_w - 36.0
     let text_h = measure_markdown_height(win, content, text_w)
-    let mut h: f64 = 8.0
+    let mut h: f64 = 16.0
     if str_len(wsum) > 0 {
         h = h + 32.0
         if expanded && str_len(wdet) > 0 {
@@ -859,11 +862,11 @@ fn calc_msg_heights(
             h = h + calc_worked_expanded_h(wdet, has_insp, insp_preview) + 12.0
         }
     }
-    h = h + text_h + 10.0
+    h = h + text_h + 14.0
     if str_len(find_files_summary_line(wdet)) > 0 {
         h = h + 44.0
     }
-    h = h + 30.0
+    h = h + 38.0
     return h
 }
 
@@ -1007,9 +1010,9 @@ export fn hit_test_worked_bar(
         if screen_y > view_y + view_h { return -1 }
         if screen_y + card_h >= view_y {
             if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") && str_len(work_sums.get(i)) > 0 {
-                if hit_rect(mx, my, col_x, screen_y + 2.0, col_w, 30.0) { return i }
-                let fy = screen_y + card_h - 28.0
-                if hit_rect(mx, my, col_x + 84.0, fy, 276.0, 24.0) { return i }
+                if hit_rect(mx, my, col_x + 12.0, screen_y + 10.0, col_w - 24.0, 30.0) { return i }
+                let fy = screen_y + card_h - 32.0
+                if hit_rect(mx, my, col_x + 96.0, fy, 280.0, 24.0) { return i }
             }
         }
         cur_y = cur_y + card_h + 14.0
@@ -1035,14 +1038,14 @@ export fn hit_test_chat_footer(
         let screen_y = view_y + cur_y - scroll_y
         if screen_y > view_y + view_h { return -1 }
         if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") {
-            let fy = screen_y + card_h - 28.0
+            let fy = screen_y + card_h - 32.0
             if my >= fy && my <= fy + 24.0 {
-                if hit_rect(mx, my, col_x + 2.0, fy, 24.0, 24.0) { return i * 10 + 1 }
-                if hit_rect(mx, my, col_x + 28.0, fy, 24.0, 24.0) { return i * 10 + 2 }
-                if hit_rect(mx, my, col_x + 54.0, fy, 24.0, 24.0) { return i * 10 + 3 }
-                if hit_rect(mx, my, col_x + col_w - 82.0, fy, 24.0, 24.0) { return i * 10 + 5 }
-                if hit_rect(mx, my, col_x + col_w - 56.0, fy, 24.0, 24.0) { return i * 10 + 6 }
-                if hit_rect(mx, my, col_x + col_w - 30.0, fy, 24.0, 24.0) { return i * 10 + 7 }
+                if hit_rect(mx, my, col_x + 14.0, fy, 24.0, 24.0) { return i * 10 + 1 }
+                if hit_rect(mx, my, col_x + 40.0, fy, 24.0, 24.0) { return i * 10 + 2 }
+                if hit_rect(mx, my, col_x + 66.0, fy, 24.0, 24.0) { return i * 10 + 3 }
+                if hit_rect(mx, my, col_x + col_w - 94.0, fy, 24.0, 24.0) { return i * 10 + 5 }
+                if hit_rect(mx, my, col_x + col_w - 68.0, fy, 24.0, 24.0) { return i * 10 + 6 }
+                if hit_rect(mx, my, col_x + col_w - 42.0, fy, 24.0, 24.0) { return i * 10 + 7 }
             }
         }
         cur_y = cur_y + card_h + 14.0
@@ -1180,8 +1183,9 @@ export fn draw_thread_find_bar(
 
 export fn draw_chat_view(
     win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
-    mx: f64, my: f64, scroll_y: f64,
+    mx: f64, my: f64, scroll_y: f64, anim_tick: i64,
     mode: i64, harness: i64, bot_name: string, bot_role: string, bot_prompt: string,
+    ws_name: string, git_branch: string,
     active_model: string, streaming: bool, active_tool: string,
     roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
     insp_msg: i64, insp_row: i64, insp_preview: string,
@@ -1194,46 +1198,54 @@ export fn draw_chat_view(
 
     let msg_count = roles.len()
     if msg_count == 0 {
-        let hy = view_y + max_f64(28.0, (view_h - 260.0) * 0.32)
+        // Redesigned ForgeADE New Session / Launcher Empty State!
+        let hy = view_y + max_f64(24.0, (view_h - 300.0) * 0.34)
         let cx = col_x + col_w * 0.5
-        push_quad_ex(win, cx - 26.0, hy, 52.0, 52.0, 26.0, 1.0, accent_indigo_dim(), border_focus())
-        draw_icon(win, if mode == 1 { icon_users() } else if harness == 1 { icon_sparkles() } else { icon_bolt() }, cx - 12.0, hy + 14.0, 24.0, if harness == 1 { accent_purple() } else { accent_indigo() })
+        push_quad_ex(win, cx - 26.0, hy, 52.0, 52.0, 16.0, 1.0, accent_indigo_dim(), border_focus())
+        draw_icon(win, if mode == 1 { icon_users() } else if harness >= 1 { icon_sparkles() } else { icon_bolt() }, cx - 12.0, hy + 14.0, 24.0, if harness >= 1 { accent_purple() } else { accent_indigo() })
 
-        let heading = if mode == 1 { bot_name } else if harness == 1 { "ForgeADE · Antigravity (AGY) ACP" } else { "ForgeADE · RakitKode" }
-        let hw = measure_text_width(heading, 19.0)
-        draw_text(win, heading, cx - hw * 0.5, hy + 64.0, 19.0, face_semibold(), text_primary())
+        let heading = if mode == 1 { bot_name } else { "What would you like to build?" }
+        let hw = measure_text_width(heading, 21.0)
+        draw_text(win, heading, cx - hw * 0.5, hy + 64.0, 21.0, face_bold(), text_white())
 
-        let sub = if mode == 1 { bot_role } else { `Active: ${active_model} · Pure Arca Metal GPU` }
-        let sw = measure_text_width(sub, 12.5)
-        draw_text(win, sub, cx - sw * 0.5, hy + 92.0, 12.5, face_regular(), text_muted())
+        // Workspace & Branch Pill + Active Harness subtitle
+        let ws_pill = if mode == 1 { bot_role } else { `${ws_name}  ·  ⎇ ${git_branch}  ·  ${active_model}` }
+        let sw = measure_text_width(ws_pill, 11.5)
+        let pill_w = min_f64(col_w - 24.0, sw + 30.0)
+        push_quad_ex(win, cx - pill_w * 0.5, hy + 96.0, pill_w, 26.0, 13.0, 1.0, bg_card(), border_subtle())
+        push_quad(win, cx - pill_w * 0.5 + 11.0, hy + 106.0, 6.0, 6.0, 3.0, accent_green())
+        draw_text(win, text_truncate(ws_pill, 68), cx - pill_w * 0.5 + 22.0, hy + 102.0, 11.5, face_medium(), text_secondary())
 
         if mode == 1 && str_len(bot_prompt) > 0 {
-            let pw = min_f64(540.0, col_w - 32.0)
+            let pw = min_f64(560.0, col_w - 32.0)
             let px = center_x(col_x, col_w, pw)
-            push_quad_ex(win, px, hy + 124.0, pw, 72.0, 10.0, 1.0, bg_card(), border_subtle())
-            let _ph = draw_text_wrapped(win, text_truncate(bot_prompt, 220), px + 14.0, hy + 136.0, pw - 28.0, 12.0, face_regular(), 18.0, text_secondary())
+            push_quad_ex(win, px, hy + 136.0, pw, 76.0, 12.0, 1.0, bg_card(), border_subtle())
+            let _ph = draw_text_wrapped(win, text_truncate(bot_prompt, 240), px + 16.0, hy + 148.0, pw - 32.0, 12.0, face_regular(), 18.0, text_secondary())
         } else {
-            let chip_w = min_f64(196.0, (col_w - 24.0) / 3.0)
+            let chip_w = min_f64(210.0, (col_w - 28.0) / 3.0)
             let total_w = chip_w * 3.0 + 20.0
             let sx = center_x(col_x, col_w, total_w)
-            let cy = hy + 128.0
+            let cy = hy + 140.0
 
-            let c0h = hit_rect(mx, my, sx, cy, chip_w, 56.0)
-            push_quad_ex(win, sx, cy, chip_w, 56.0, 10.0, 1.0, if c0h { bg_hover() } else { bg_card() }, border_card())
-            draw_text(win, "Git Status", sx + 12.0, cy + 12.0, 12.5, face_semibold(), text_primary())
-            draw_text(win, "Run /git in workspace", sx + 12.0, cy + 31.0, 11.0, face_regular(), text_muted())
+            let c0h = hit_rect(mx, my, sx, cy, chip_w, 66.0)
+            push_quad_ex(win, sx, cy, chip_w, 66.0, 11.0, 1.0, if c0h { bg_hover() } else { bg_card() }, if c0h { border_focus() } else { border_subtle() })
+            draw_icon(win, icon_git_branch(), sx + 12.0, cy + 12.0, 14.0, accent_cyan())
+            draw_text(win, "Review Git Diff", sx + 32.0, cy + 11.5, 12.5, face_semibold(), text_primary())
+            draw_text(win, "Inspect workspace changes", sx + 12.0, cy + 38.0, 11.0, face_regular(), text_muted())
 
             let sx1 = sx + chip_w + 10.0
-            let c1h = hit_rect(mx, my, sx1, cy, chip_w, 56.0)
-            push_quad_ex(win, sx1, cy, chip_w, 56.0, 10.0, 1.0, if c1h { bg_hover() } else { bg_card() }, border_card())
-            draw_text(win, "List Files", sx1 + 12.0, cy + 12.0, 12.5, face_semibold(), text_primary())
-            draw_text(win, "Run /ls in workspace", sx1 + 12.0, cy + 31.0, 11.0, face_regular(), text_muted())
+            let c1h = hit_rect(mx, my, sx1, cy, chip_w, 66.0)
+            push_quad_ex(win, sx1, cy, chip_w, 66.0, 11.0, 1.0, if c1h { bg_hover() } else { bg_card() }, if c1h { border_focus() } else { border_subtle() })
+            draw_icon(win, icon_code(), sx1 + 12.0, cy + 12.0, 14.0, accent_indigo())
+            draw_text(win, "Explore Codebase", sx1 + 32.0, cy + 11.5, 12.5, face_semibold(), text_primary())
+            draw_text(win, "Map architecture & files", sx1 + 12.0, cy + 38.0, 11.0, face_regular(), text_muted())
 
             let sx2 = sx + (chip_w + 10.0) * 2.0
-            let c2h = hit_rect(mx, my, sx2, cy, chip_w, 56.0)
-            push_quad_ex(win, sx2, cy, chip_w, 56.0, 10.0, 1.0, if c2h { bg_hover() } else { bg_card() }, border_card())
-            draw_text(win, "Ask AGY ACP", sx2 + 12.0, cy + 12.0, 12.5, face_semibold(), accent_purple())
-            draw_text(win, "Switch harness & run", sx2 + 12.0, cy + 31.0, 11.0, face_regular(), text_muted())
+            let c2h = hit_rect(mx, my, sx2, cy, chip_w, 66.0)
+            push_quad_ex(win, sx2, cy, chip_w, 66.0, 11.0, 1.0, if c2h { bg_hover() } else { bg_card() }, if c2h { border_focus() } else { border_subtle() })
+            draw_icon(win, icon_sparkles(), sx2 + 12.0, cy + 12.0, 14.0, accent_purple())
+            draw_text(win, "Plan & Implement", sx2 + 32.0, cy + 11.5, 12.5, face_semibold(), accent_purple())
+            draw_text(win, "Start structured /plan task", sx2 + 12.0, cy + 38.0, 11.0, face_regular(), text_muted())
         }
         pop_clip(win)
         return
@@ -1267,42 +1279,55 @@ export fn draw_chat_view(
                 draw_text(win, "Tool Output", col_x + 33.0, screen_y + 9.5, 11.5, face_semibold(), accent_orange())
                 let _ah = draw_text_wrapped(win, content, col_x + 16.0, screen_y + 32.0, col_w - 32.0, 12.0, face_mono(), 18.5, text_primary())
             } else {
-                let mut body_y = screen_y + 8.0
+                // Exact ForgeADE Bordered Assistant Response Card (Matches Screenshot 10.05.51!)
+                let is_live_msg = streaming && (i == msg_count - 1)
+                push_quad_ex(win, col_x, screen_y, col_w, card_h, 12.0, 1.0, bg_card(), if is_live_msg { border_focus() } else { border_subtle() })
+                let card_in_x = col_x + 18.0
+                let card_in_w = col_w - 36.0
+                let mut body_y = screen_y + 14.0
 
-                // 1. Inspectable `Worked for Xs` Card (Matches ForgeADE Screenshot 09.00.24!)
-                if str_len(wsum) > 0 {
+                // 1. Inspectable `Worked for Xs` Card OR Animated Streaming Process Indicator!
+                if is_live_msg {
+                    let sp_f = anim_tick % 6
+                    let spin = if sp_f == 0 { "⠋" } else if sp_f == 1 { "⠙" } else if sp_f == 2 { "⠹" } else if sp_f == 3 { "⠸" } else if sp_f == 4 { "⠼" } else { "⠴" }
+                    let st_txt = if str_len(active_tool) > 0 { `${spin} Running ${active_tool}...` }
+                        else if str_len(wsum) > 0 { `${spin} ${wsum_part(wsum, 0)}...` }
+                        else { `${spin} Thinking & generating...` }
+                    draw_text(win, st_txt, card_in_x, body_y + 2.0, 12.0, face_medium(), accent_cyan())
+                    // Animated 3-dot pulse indicator on right
+                    let d0 = if (anim_tick % 3) == 0 { accent_cyan() } else { border_strong() }
+                    let d1 = if (anim_tick % 3) == 1 { accent_indigo() } else { border_strong() }
+                    let d2 = if (anim_tick % 3) == 2 { accent_purple() } else { border_strong() }
+                    push_quad(win, card_in_x + card_in_w - 28.0, body_y + 7.0, 5.0, 5.0, 2.5, d0)
+                    push_quad(win, card_in_x + card_in_w - 19.0, body_y + 7.0, 5.0, 5.0, 2.5, d1)
+                    push_quad(win, card_in_x + card_in_w - 10.0, body_y + 7.0, 5.0, 5.0, 2.5, d2)
+                    body_y = body_y + 30.0
+                } else if str_len(wsum) > 0 {
                     let hdr_lbl = wsum_part(wsum, 0)
-                    let bar_hov = hit_rect(mx, my, col_x, body_y - 2.0, col_w, 28.0)
+                    let bar_hov = hit_rect(mx, my, card_in_x, body_y - 2.0, card_in_w, 28.0)
                     let hw = measure_text_width_face(win, hdr_lbl, 12.0, face_medium())
 
                     if is_exp && str_len(wdet) > 0 {
                         let has_insp = (i == insp_msg && insp_row >= 0)
                         let exp_h = calc_worked_expanded_h(wdet, has_insp, insp_preview)
-                        push_quad_ex(win, col_x, body_y - 4.0, col_w, 32.0 + exp_h + 6.0, 10.0, 1.0, bg_sidebar(), border_subtle())
-                        draw_text(win, hdr_lbl, col_x + 14.0, body_y + 4.0, 12.0, face_medium(), text_primary())
-                        draw_icon(win, icon_chevron_down(), col_x + 14.0 + hw + 8.0, body_y + 5.5, 12.5, text_muted())
-                        push_quad(win, col_x + 12.0, body_y + 28.0, col_w - 24.0, 1.0, 0.0, border_subtle())
+                        push_quad_ex(win, card_in_x, body_y - 4.0, card_in_w, 32.0 + exp_h + 6.0, 10.0, 1.0, bg_sidebar(), border_subtle())
+                        draw_text(win, hdr_lbl, card_in_x + 12.0, body_y + 4.0, 12.0, face_medium(), text_primary())
+                        draw_icon(win, icon_chevron_down(), card_in_x + 12.0 + hw + 8.0, body_y + 5.5, 12.5, text_muted())
+                        push_quad(win, card_in_x + 10.0, body_y + 28.0, card_in_w - 20.0, 1.0, 0.0, border_subtle())
                         body_y = body_y + 32.0
                         let cur_insp = if i == insp_msg { insp_row } else { -1 }
-                        let _wh = draw_structured_work_rows(win, wdet, col_x + 4.0, body_y, col_w - 8.0, mx, my, cur_insp, insp_preview)
+                        let _wh = draw_structured_work_rows(win, wdet, card_in_x + 4.0, body_y, card_in_w - 8.0, mx, my, cur_insp, insp_preview)
                         body_y = body_y + exp_h + 12.0
                     } else {
-                        draw_text(win, hdr_lbl, col_x + 4.0, body_y + 4.0, 12.0, face_medium(), if bar_hov { text_primary() } else { text_muted() })
-                        draw_icon(win, icon_chevron_right(), col_x + hw + 10.0, body_y + 5.5, 12.5, if bar_hov { text_primary() } else { text_dim() })
-                        let line_x = col_x + hw + 30.0
-                        if col_x + col_w > line_x + 20.0 {
-                            push_quad(win, line_x, body_y + 11.5, col_x + col_w - line_x, 1.0, 0.0, border_subtle())
-                        }
+                        draw_text(win, hdr_lbl, card_in_x, body_y + 4.0, 12.0, face_medium(), if bar_hov { text_primary() } else { text_muted() })
+                        draw_icon(win, icon_chevron_right(), card_in_x + hw + 8.0, body_y + 5.5, 12.5, if bar_hov { text_primary() } else { text_dim() })
                         body_y = body_y + 32.0
                     }
-                } else if streaming && i == msg_count - 1 {
-                    let st_txt = if str_len(active_tool) > 0 { `● Running ${active_tool}...` } else { "● Thinking & streaming..." }
-                    draw_text(win, st_txt, col_x + 4.0, body_y - 12.0, 11.5, face_medium(), accent_cyan())
                 }
 
                 // 2. Rich Geist Markdown Response Body (with H1-H6, bold, italic, inline code, multi-column tables)
-                let mh = draw_markdown_content(win, content, col_x + 4.0, body_y, col_w - 8.0, mx, my)
-                body_y = body_y + mh + 10.0
+                let mh = draw_markdown_content(win, content, card_in_x, body_y, card_in_w, mx, my)
+                body_y = body_y + mh + 12.0
 
                 // 3. Optional `N files changed +A -D | Undo` Summary Card
                 let fline = find_files_summary_line(wdet)
@@ -1310,31 +1335,32 @@ export fn draw_chat_view(
                     let fcnt = parse_i64(str_split(fline, "|", 1))
                     let fadd = parse_i64(str_split(fline, "|", 2))
                     let fdel = parse_i64(str_split(fline, "|", 3))
-                    push_quad_ex(win, col_x + 2.0, body_y, col_w - 4.0, 34.0, 9.0, 1.0, bg_card(), border_subtle())
-                    draw_icon(win, icon_chevron_right(), col_x + 12.0, body_y + 10.5, 13.0, text_muted())
+                    push_quad_ex(win, card_in_x, body_y, card_in_w, 34.0, 9.0, 1.0, bg_sidebar(), border_subtle())
+                    draw_icon(win, icon_chevron_right(), card_in_x + 10.0, body_y + 10.5, 13.0, text_muted())
                     let flbl = if fcnt == 1 { "1 file changed" } else { `${fcnt} files changed` }
-                    draw_text(win, flbl, col_x + 30.0, body_y + 9.5, 12.0, face_semibold(), text_primary())
+                    draw_text(win, flbl, card_in_x + 28.0, body_y + 9.5, 12.0, face_semibold(), text_primary())
                     let fw = measure_text_width_face(win, flbl, 12.0, face_semibold())
-                    if fadd > 0 { draw_text(win, `+${fadd}`, col_x + 38.0 + fw, body_y + 10.0, 11.0, face_semibold(), accent_green()) }
-                    if fdel > 0 { draw_text(win, `-${fdel}`, col_x + 76.0 + fw, body_y + 10.0, 11.0, face_semibold(), accent_red()) }
-                    draw_icon(win, icon_refresh(), col_x + col_w - 58.0, body_y + 11.0, 12.0, text_muted())
-                    draw_text(win, "Undo", col_x + col_w - 42.0, body_y + 10.0, 11.0, face_medium(), text_muted())
+                    if fadd > 0 { draw_text(win, `+${fadd}`, card_in_x + 36.0 + fw, body_y + 10.0, 11.0, face_semibold(), accent_green()) }
+                    if fdel > 0 { draw_text(win, `-${fdel}`, card_in_x + 74.0 + fw, body_y + 10.0, 11.0, face_semibold(), accent_red()) }
+                    draw_icon(win, icon_refresh(), card_in_x + card_in_w - 58.0, body_y + 11.0, 12.0, text_muted())
+                    draw_text(win, "Undo", card_in_x + card_in_w - 42.0, body_y + 10.0, 11.0, face_medium(), text_muted())
                     body_y = body_y + 44.0
                 }
 
-                // 4. Crisp ForgeADE Message Action Footer Bar (Fixed chevron spacing!)
-                let fy = screen_y + card_h - 28.0
-                let c_hov = hit_rect(mx, my, col_x + 2.0, fy, 24.0, 24.0)
-                if c_hov { push_quad(win, col_x + 2.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
-                draw_icon(win, icon_copy(), col_x + 7.5, fy + 5.5, 13.0, if c_hov { text_primary() } else { text_dim() })
+                // 4. Crisp ForgeADE Message Action Footer Bar inside bottom of card
+                let fy = screen_y + card_h - 32.0
+                push_quad(win, card_in_x, fy - 6.0, card_in_w, 1.0, 0.0, border_subtle())
+                let c_hov = hit_rect(mx, my, col_x + 14.0, fy, 24.0, 24.0)
+                if c_hov { push_quad(win, col_x + 14.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                draw_icon(win, icon_copy(), col_x + 19.5, fy + 5.5, 13.0, if c_hov { text_primary() } else { text_dim() })
 
-                let b_hov = hit_rect(mx, my, col_x + 28.0, fy, 24.0, 24.0)
-                if b_hov { push_quad(win, col_x + 28.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
-                draw_icon(win, icon_bookmark(), col_x + 33.5, fy + 5.5, 13.0, if b_hov { text_primary() } else { text_dim() })
+                let b_hov = hit_rect(mx, my, col_x + 40.0, fy, 24.0, 24.0)
+                if b_hov { push_quad(win, col_x + 40.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                draw_icon(win, icon_bookmark(), col_x + 45.5, fy + 5.5, 13.0, if b_hov { text_primary() } else { text_dim() })
 
-                let f_hov = hit_rect(mx, my, col_x + 54.0, fy, 24.0, 24.0)
-                if f_hov { push_quad(win, col_x + 54.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
-                draw_icon(win, icon_git_fork(), col_x + 59.5, fy + 5.5, 13.0, if f_hov { text_primary() } else { text_dim() })
+                let f_hov = hit_rect(mx, my, col_x + 66.0, fy, 24.0, 24.0)
+                if f_hov { push_quad(win, col_x + 66.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                draw_icon(win, icon_git_fork(), col_x + 71.5, fy + 5.5, 13.0, if f_hov { text_primary() } else { text_dim() })
 
                 if str_len(wsum) > 0 {
                     let wp0 = wsum_part(wsum, 0)
@@ -1342,24 +1368,24 @@ export fn draw_chat_view(
                     let pill_txt = if str_len(wp1) > 0 { `${wp0} · ${wp1}` } else { wp0 }
                     let ptw = measure_text_width_face(win, pill_txt, 11.0, face_medium())
                     let pw = min_f64(280.0, ptw + 48.0)
-                    let phov = hit_rect(mx, my, col_x + 84.0, fy + 1.0, pw, 22.0)
-                    push_quad_ex(win, col_x + 84.0, fy + 1.0, pw, 22.0, 11.0, 1.0, if phov || is_exp { bg_hover() } else { bg_card() }, border_subtle())
-                    push_quad(win, col_x + 93.0, fy + 9.0, 6.0, 6.0, 3.0, accent_green())
-                    draw_text(win, pill_txt, col_x + 104.0, fy + 5.5, 11.0, face_medium(), text_muted())
-                    draw_icon(win, if is_exp { icon_chevron_down() } else { icon_chevron_right() }, col_x + 84.0 + pw - 18.0, fy + 6.5, 11.0, text_dim())
+                    let phov = hit_rect(mx, my, col_x + 96.0, fy + 1.0, pw, 22.0)
+                    push_quad_ex(win, col_x + 96.0, fy + 1.0, pw, 22.0, 11.0, 1.0, if phov || is_exp { bg_hover() } else { bg_sidebar() }, border_subtle())
+                    push_quad(win, col_x + 105.0, fy + 9.0, 6.0, 6.0, 3.0, accent_green())
+                    draw_text(win, pill_txt, col_x + 116.0, fy + 5.5, 11.0, face_medium(), text_muted())
+                    draw_icon(win, if is_exp { icon_chevron_down() } else { icon_chevron_right() }, col_x + 96.0 + pw - 18.0, fy + 6.5, 11.0, text_dim())
                 }
 
-                let u_hov = hit_rect(mx, my, col_x + col_w - 82.0, fy, 24.0, 24.0)
-                if u_hov { push_quad(win, col_x + col_w - 82.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
-                draw_icon(win, icon_thumb_up(), col_x + col_w - 76.5, fy + 5.5, 13.0, if u_hov { accent_green() } else { text_dim() })
+                let u_hov = hit_rect(mx, my, col_x + col_w - 94.0, fy, 24.0, 24.0)
+                if u_hov { push_quad(win, col_x + col_w - 94.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                draw_icon(win, icon_thumb_up(), col_x + col_w - 88.5, fy + 5.5, 13.0, if u_hov { accent_green() } else { text_dim() })
 
-                let d_hov = hit_rect(mx, my, col_x + col_w - 56.0, fy, 24.0, 24.0)
-                if d_hov { push_quad(win, col_x + col_w - 56.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
-                draw_icon(win, icon_thumb_down(), col_x + col_w - 50.5, fy + 5.5, 13.0, if d_hov { accent_red() } else { text_dim() })
+                let d_hov = hit_rect(mx, my, col_x + col_w - 68.0, fy, 24.0, 24.0)
+                if d_hov { push_quad(win, col_x + col_w - 68.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                draw_icon(win, icon_thumb_down(), col_x + col_w - 62.5, fy + 5.5, 13.0, if d_hov { accent_red() } else { text_dim() })
 
-                let r_hov = hit_rect(mx, my, col_x + col_w - 30.0, fy, 24.0, 24.0)
-                if r_hov { push_quad(win, col_x + col_w - 30.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
-                draw_icon(win, icon_refresh(), col_x + col_w - 24.5, fy + 5.5, 13.0, if r_hov { accent_cyan() } else { text_dim() })
+                let r_hov = hit_rect(mx, my, col_x + col_w - 42.0, fy, 24.0, 24.0)
+                if r_hov { push_quad(win, col_x + col_w - 42.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                draw_icon(win, icon_refresh(), col_x + col_w - 36.5, fy + 5.5, 13.0, if r_hov { accent_cyan() } else { text_dim() })
             }
         }
         cur_y = cur_y + card_h + 14.0
@@ -1414,9 +1440,9 @@ export fn draw_review_bar(
 
 export fn draw_composer(
     win: i64, main_x: f64, main_w: f64, comp_y: f64, mx: f64, my: f64,
-    mode: i64, harness: i64, bot_name: string, input_text: string, input_cursor: i64,
+    caret_vis: bool, mode: i64, harness: i64, bot_name: string, input_text: string, input_cursor: i64,
     perm_mode: i64, active_label: string, effort_idx: i64, streaming: bool,
-    att_names: StringVec, ctx_pct: i64, git_branch: string
+    att_names: StringVec, ctx_pct: i64, git_branch: string, changed_cnt: i64
 ) needs { Ffi } {
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let col_x = center_x(main_x, main_w, col_w)
@@ -1444,8 +1470,8 @@ export fn draw_composer(
 
     push_clip(win, col_x + 14.0, comp_y + 10.0, col_w - 28.0, 56.0)
     if str_len(input_text) == 0 {
-        // Active vertical cursor caret right at input origin even when empty!
-        push_quad(win, col_x + 16.0, comp_y + 13.0, 2.0, 17.0, 1.0, accent_cyan())
+        // Animated blinking caret right at input origin!
+        if caret_vis { push_quad(win, col_x + 16.0, comp_y + 13.0, 2.0, 17.0, 1.0, accent_cyan()) }
         let ph = if mode == 1 {
             `Message ${bot_name}... (Enter to send, @Bot to route)`
         } else if harness >= 1 {
@@ -1472,7 +1498,7 @@ export fn draw_composer(
         let cx_off = line_w - (1.0 * wrap_rows) * wrap_w
         let caret_x = col_x + 16.0 + cx_off
         let caret_y = comp_y + 12.0 - scroll_off + (1.0 * (n_lines - 1 + wrap_rows)) * 19.0
-        push_quad(win, caret_x, caret_y, 2.0, 17.0, 1.0, accent_cyan())
+        if caret_vis { push_quad(win, caret_x, caret_y, 2.0, 17.0, 1.0, accent_cyan()) }
     }
     pop_clip(win)
 
@@ -1524,13 +1550,23 @@ export fn draw_composer(
         draw_icon(win, icon_arrow_up(), sx + 7.0, sy + 7.0, 16.0, if ready { text_dark() } else { text_muted() })
     }
 
-    // Compact bottom-left `Local  ⎇ <branch>` status strip inside Composer (matches Screenshot 09.00.39!)
+    // Compact bottom-left `Local  ⎇ <branch>` + clickable live git diff pill inside Composer!
     let foot_y = comp_y + 102.0
     push_quad(win, col_x + 16.0, foot_y + 6.0, 6.0, 6.0, 3.0, accent_green())
     draw_text(win, "Local", col_x + 26.0, foot_y + 2.0, 10.5, face_medium(), text_dim())
     draw_icon(win, icon_git_branch(), col_x + 68.0, foot_y + 3.0, 11.5, text_dim())
-    let br_disp = if str_len(git_branch) > 0 && !str_eq(git_branch, "no-git") { text_truncate(git_branch, 28) } else { "main" }
+    let br_disp = if str_len(git_branch) > 0 && !str_eq(git_branch, "no-git") { text_truncate(git_branch, 24) } else { "main" }
+    let brw = measure_text_width(br_disp, 10.5)
     draw_text(win, br_disp, col_x + 83.0, foot_y + 2.0, 10.5, face_mono(), text_muted())
+
+    if changed_cnt > 0 {
+        let gx = col_x + 96.0 + brw
+        let glbl = `● ${changed_cnt} changed · Git Diff →`
+        let gw = measure_text_width(glbl, 10.0) + 14.0
+        let ghov = hit_rect(mx, my, gx, foot_y, gw, 18.0)
+        push_quad_ex(win, gx, foot_y, gw, 18.0, 9.0, 1.0, if ghov { bg_hover() } else { bg_card() }, border_subtle())
+        draw_text(win, glbl, gx + 7.0, foot_y + 2.5, 10.0, face_medium(), accent_amber())
+    }
 }
 
 // ─── 6. Syntax-Highlighted Editor View ───────────────────────────────────────

@@ -53,7 +53,7 @@ export fn draw_studio_full(
     co_prompt: string, co_log: string,
     pdoc: PaintDoc, paint_tex_id: i64,
     paint_tool: i64, paint_color: i64, paint_size: i64,
-    vault_names: StringVec, vault_paths: StringVec, vault_texs: Vec
+    vault_names: StringVec, vault_paths: StringVec, vault_kinds: StringVec, vault_texs: Vec
 ) needs { Ffi } {
     // 1. Studio Header Bar (44px)
     let hdr_h: f64 = 44.0
@@ -315,38 +315,41 @@ export fn draw_studio_full(
         return
     }
 
-    // 3C. VAULT Sub-Mode (Thumbnail Asset Gallery)
+    // 3C. VAULT Sub-Mode (Real ~/.forge-ade/studio/artifacts + slides + motion + outputs Gallery!)
     push_clip(win, work_x, body_y, work_w, body_h)
-    draw_text(win, "Studio Vault · Workspace & Generated Assets (Click HTML to preview)", work_x + 20.0, body_y + 16.0, 13.0, face_semibold(), text_primary())
+    draw_text(win, `Studio Vault (${vault_names.len()} assets) · ~/.forge-ade/studio/artifacts · Click card to preview`, work_x + 20.0, body_y + 16.0, 13.0, face_semibold(), text_primary())
     let n = vault_names.len()
     if n == 0 {
-        draw_text(win, "No studio assets found in .forge/studio or ~/.forge-ade/artifacts yet. Click + New HTML or Export PNG!", work_x + 20.0, body_y + 46.0, 12.0, face_regular(), text_muted())
+        draw_text(win, "No studio assets found in ~/.forge-ade/studio or .forge/studio yet. Click + New HTML or Export PNG!", work_x + 20.0, body_y + 46.0, 12.0, face_regular(), text_muted())
     } else {
         let mut i: i64 = 0
         let mut gx = work_x + 20.0
         let mut gy = body_y + 48.0
-        while i < n && gy + 136.0 < body_y + body_h {
+        while i < n && gy + 140.0 < body_y + body_h {
             if gx + 208.0 > work_x + work_w - 16.0 {
                 gx = work_x + 20.0
-                gy = gy + 144.0
+                gy = gy + 148.0
             }
-            let hov = hit_rect(mx, my, gx, gy, 198.0, 132.0)
-            push_quad_ex(win, gx, gy, 198.0, 132.0, 10.0, 1.0, if hov { bg_hover() } else { bg_card() }, if hov { border_focus() } else { border_card() })
+            let hov = hit_rect(mx, my, gx, gy, 198.0, 136.0)
+            push_quad_ex(win, gx, gy, 198.0, 136.0, 10.0, 1.0, if hov { bg_hover() } else { bg_card() }, if hov { border_focus() } else { border_card() })
             let tid = if i < vault_texs.len() { vault_texs.get(i) } else { 0 }
+            let knd = if i < vault_kinds.len() { vault_kinds.get(i) } else { "studio" }
             if tid > 0 {
-                draw_tex(win, tid, gx + 8.0, gy + 8.0, 182.0, 82.0, 0xFFFFFFFF)
+                draw_tex(win, tid, gx + 8.0, gy + 8.0, 182.0, 84.0, 0xFFFFFFFF)
             } else {
-                push_quad(win, gx + 8.0, gy + 8.0, 182.0, 82.0, 7.0, bg_card_code())
-                let nm = vault_names.get(i)
-                let badge = if str_ends_with(nm, ".html") { "HTML · WKWebView" } else { "Studio Asset" }
-                draw_icon(win, icon_folder(), gx + 18.0, gy + 20.0, 18.0, accent_purple())
-                draw_text(win, badge, gx + 42.0, gy + 22.0, 11.0, face_semibold(), accent_cyan())
+                push_quad(win, gx + 8.0, gy + 8.0, 182.0, 84.0, 7.0, bg_card_code())
+                draw_icon(win, icon_folder(), gx + 18.0, gy + 24.0, 18.0, accent_purple())
+                draw_text(win, knd, gx + 42.0, gy + 26.0, 11.0, face_semibold(), accent_cyan())
             }
-            draw_text(win, text_truncate(vault_names.get(i), 20), gx + 10.0, gy + 96.0, 11.5, face_semibold(), text_primary())
-            draw_text(win, text_truncate(vault_paths.get(i), 18), gx + 10.0, gy + 114.0, 9.5, face_mono(), text_dim())
+            // Kind Pill Overlay top-right of thumbnail
+            push_quad(win, gx + 136.0, gy + 13.0, 48.0, 17.0, 4.0, 0x100F18CC)
+            draw_text(win, text_truncate(knd, 6), gx + 142.0, gy + 15.5, 9.0, face_semibold(), accent_cyan())
+
+            draw_text(win, text_truncate(vault_names.get(i), 22), gx + 10.0, gy + 98.0, 11.5, face_semibold(), text_primary())
+            draw_text(win, text_truncate(vault_paths.get(i), 18), gx + 10.0, gy + 116.0, 9.5, face_mono(), text_dim())
             if hov {
-                push_quad_ex(win, gx + 130.0, gy + 108.0, 60.0, 18.0, 4.0, 1.0, bg_pill(), border_subtle())
-                draw_text(win, "Finder", gx + 142.0, gy + 110.5, 9.5, face_medium(), accent_cyan())
+                push_quad_ex(win, gx + 130.0, gy + 111.0, 60.0, 18.0, 4.0, 1.0, bg_pill(), border_subtle())
+                draw_text(win, "Finder", gx + 142.0, gy + 113.5, 9.5, face_medium(), accent_cyan())
             }
             gx = gx + 210.0
             i = i + 1

@@ -15,14 +15,38 @@ import {
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
     face_regular, face_medium, face_semibold, face_mono
 } from "theme"
-import { icon_code, icon_folder, icon_floppy, icon_git_branch, icon_terminal } from "icons"
+import { icon_code, icon_folder, icon_floppy, icon_git_branch, icon_terminal, icon_chevron_right, icon_chevron_down, icon_sparkles, icon_search, icon_file } from "icons"
 import { draw_highlighted_line } from "./syntax.arca"
 import { StringVec, Vec } from "std/collections"
 import {
     len as str_len, eq as str_eq, trim as str_trim, sub as str_sub, slice as str_slice,
-    starts_with as str_starts_with, contains as str_contains, lower as str_lower,
-    split as str_split, split_count as str_split_count, left as str_left
+    starts_with as str_starts_with, ends_with as str_ends_with, contains as str_contains, lower as str_lower,
+    upper as str_upper, split as str_split, split_count as str_split_count, left as str_left
 } from "std/string"
+
+fn editor_file_badge(leaf: string) -> string {
+    let n = str_split_count(leaf, ".")
+    if n < 2 { return "TX" }
+    let ext = str_upper(str_split(leaf, ".", n - 1))
+    if str_len(ext) == 0 { return "TX" }
+    if str_len(ext) > 3 { return str_left(ext, 3) }
+    return ext
+}
+
+fn editor_badge_color(ext: string) -> i64 needs { Ffi } {
+    if str_eq(ext, "MD") { return accent_cyan() }
+    if str_eq(ext, "ARC") || str_eq(ext, "RS") || str_eq(ext, "GO") { return accent_indigo() }
+    if str_eq(ext, "JSO") || str_eq(ext, "TOM") || str_eq(ext, "YML") { return accent_amber() }
+    if str_eq(ext, "HTM") || str_eq(ext, "CSS") || str_eq(ext, "TS") || str_eq(ext, "JS") { return accent_purple() }
+    if str_eq(ext, "SH") || str_eq(ext, "C") || str_eq(ext, "M") { return accent_green() }
+    return text_dim()
+}
+
+fn editor_leaf(p: string) -> string {
+    let n = str_split_count(p, "/")
+    if n <= 1 { return p }
+    return str_split(p, "/", n - 1)
+}
 
 /// Extract symbol outline (`fn`, `struct`, `func`, `type`, `class`, `def`) from active `TextBuffer`.
 export fn extract_symbols(tb: TextBuffer, sym_names: StringVec, sym_lines: Vec) {
@@ -86,54 +110,66 @@ export fn draw_editor_sidebar(
     push_quad(win, x, y0, w, h, 0.0, bg_sidebar())
     push_quad(win, x + w - 1.0, y0, 1.0, h, 0.0, border_subtle())
 
-    // 4 Tabs: Files | Sym | Find | Git
+    // Clean Underline Tabs: Files | Symbols | Search | Git (Matches Screenshot 10.06.52!)
     let tw = (w - 16.0) * 0.25
     let mut ti: i64 = 0
     while ti < 4 {
         let tx = x + 8.0 + (1.0 * ti) * tw
         let act = (ti == side_tab)
-        let hov = hit_rect(mx, my, tx, y0 + 8.0, tw - 2.0, 26.0)
-        if act { push_quad_ex(win, tx, y0 + 8.0, tw - 2.0, 26.0, 6.0, 1.0, bg_active(), border_focus()) }
-        else if hov { push_quad(win, tx, y0 + 8.0, tw - 2.0, 26.0, 6.0, bg_hover()) }
-        let lbl = if ti == 0 { "Files" } else if ti == 1 { "Sym" } else if ti == 2 { "Find" } else { "Git" }
-        draw_text(win, lbl, tx + 10.0, y0 + 14.0, 10.5, face_semibold(), if act { text_white() } else { text_muted() })
+        let hov = hit_rect(mx, my, tx, y0 + 8.0, tw - 2.0, 28.0)
+        if hov && !act { push_quad(win, tx, y0 + 8.0, tw - 2.0, 26.0, 5.0, bg_hover()) }
+        let lbl = if ti == 0 { "Files" } else if ti == 1 { "Symbols" } else if ti == 2 { "Search" } else { "Git" }
+        draw_text(win, lbl, tx + 6.0, y0 + 13.5, 11.0, if act { face_semibold() } else { face_medium() }, if act { text_white() } else { text_muted() })
+        if act { push_quad(win, tx + 4.0, y0 + 38.0, tw - 10.0, 2.0, 1.0, accent_indigo()) }
         ti = ti + 1
     }
-    push_quad(win, x + 8.0, y0 + 40.0, w - 16.0, 1.0, 0.0, border_subtle())
+    push_quad(win, x, y0 + 40.0, w, 1.0, 0.0, border_subtle())
 
-    let list_y = y0 + 46.0
-    let list_h = max_f64(100.0, h - 52.0)
+    let list_y = y0 + 48.0
+    let list_h = max_f64(100.0, h - 54.0)
 
     if side_tab == 0 {
-        // Inline `+ New File` input bar at top of Files Explorer
-        push_quad_ex(win, x + 8.0, list_y, w - 58.0, 26.0, 6.0, 1.0, bg_card(), if new_file_focus { border_focus() } else { border_subtle() })
-        let nfd = if str_len(new_file_q) == 0 { if new_file_focus { "path/file.arca|" } else { "+ New file path..." } } else { text_truncate(`${new_file_q}|`, 20) }
-        draw_text(win, nfd, x + 14.0, list_y + 6.0, 10.5, face_mono(), if str_len(new_file_q) == 0 { text_dim() } else { text_primary() })
-        let nfhov = hit_rect(mx, my, x + w - 46.0, list_y, 38.0, 26.0)
-        push_quad_ex(win, x + w - 46.0, list_y, 38.0, 26.0, 6.0, 1.0, if nfhov { accent_indigo() } else { bg_pill() }, border_subtle())
-        draw_text(win, "Add", x + w - 38.0, list_y + 6.0, 10.5, face_semibold(), text_white())
+        // Inline Filter / `+ New File` input bar at top of Files Explorer
+        push_quad_ex(win, x + 10.0, list_y, w - 58.0, 26.0, 6.0, 1.0, bg_card(), if new_file_focus { border_focus() } else { border_subtle() })
+        draw_icon(win, icon_search(), x + 16.0, list_y + 6.5, 12.0, text_dim())
+        let nfd = if str_len(new_file_q) == 0 { if new_file_focus { "path/file.arca|" } else { "New or filter file..." } } else { text_truncate(`${new_file_q}|`, 18) }
+        draw_text(win, nfd, x + 32.0, list_y + 6.0, 10.5, face_regular(), if str_len(new_file_q) == 0 { text_dim() } else { text_primary() })
+        let nfhov = hit_rect(mx, my, x + w - 44.0, list_y, 34.0, 26.0)
+        push_quad_ex(win, x + w - 44.0, list_y, 34.0, 26.0, 6.0, 1.0, if nfhov { accent_indigo() } else { bg_pill() }, border_subtle())
+        draw_text(win, "+", x + w - 31.0, list_y + 5.0, 13.0, face_semibold(), text_white())
 
-        // Recursive Collapsible Directory Tree
-        let tree_y = list_y + 32.0
-        let tree_h = max_f64(60.0, list_h - 32.0)
+        // Clean VSCode/ForgeADE Collapsible Directory Tree (Folders First, Crisp Extension Badges!)
+        let tree_y = list_y + 34.0
+        let tree_h = max_f64(60.0, list_h - 34.0)
         push_clip(win, x, tree_y, w - 1.0, tree_h)
         let mut i: i64 = 0
         let mut y = tree_y + 2.0 - scroll_y
         while i < ws_files.len() {
-            if y + 28.0 >= tree_y && y <= tree_y + tree_h {
+            if y + 26.0 >= tree_y && y <= tree_y + tree_h {
                 let fnm = ws_files.get(i)
                 let tr = str_trim(fnm)
-                let is_dir = str_starts_with(tr, "▸ ") || str_starts_with(tr, "▾ ")
-                let act = str_eq(tr, active_file)
-                let hov = hit_rect(mx, my, x + 8.0, y, w - 16.0, 26.0) && my >= tree_y
-                if act { push_quad_ex(win, x + 8.0, y, w - 16.0, 26.0, 6.0, 1.0, bg_active(), border_card()) }
-                else if hov { push_quad(win, x + 8.0, y, w - 16.0, 26.0, 6.0, bg_hover()) }
-                let depth = str_split_count(tr, "/") - 1
-                let indent = min_f64(42.0, (1.0 * depth) * 10.0)
-                draw_icon(win, if is_dir { icon_folder() } else { icon_code() }, x + 14.0 + indent, y + 6.0, 13.5, if is_dir { accent_amber() } else if act { accent_cyan() } else { text_muted() })
-                draw_text(win, text_truncate(tr, 24), x + 32.0 + indent, y + 6.0, 11.5, face_mono(), if act { text_white() } else { text_secondary() })
+                let is_exp_dir = str_starts_with(tr, "▾ ")
+                let is_col_dir = str_starts_with(tr, "▸ ")
+                let is_dir = is_exp_dir || is_col_dir
+                let clean_rel = if is_dir { str_trim(str_slice(tr, 4)) } else { tr }
+                let leaf = editor_leaf(clean_rel)
+                let act = !is_dir && str_eq(clean_rel, active_file)
+                let hov = hit_rect(mx, my, x + 6.0, y, w - 12.0, 25.0) && my >= tree_y
+                if act { push_quad(win, x + 6.0, y, w - 12.0, 25.0, 5.0, bg_active()) }
+                else if hov { push_quad(win, x + 6.0, y, w - 12.0, 25.0, 5.0, bg_hover()) }
+                let depth = str_split_count(clean_rel, "/") - 1
+                let indent = min_f64(48.0, (1.0 * depth) * 12.0)
+                if is_dir {
+                    draw_icon(win, if is_exp_dir { icon_chevron_down() } else { icon_chevron_right() }, x + 12.0 + indent, y + 6.5, 11.5, text_dim())
+                    draw_text(win, text_truncate(leaf, 22), x + 28.0 + indent, y + 5.5, 12.0, face_medium(), text_primary())
+                } else {
+                    let ext = editor_file_badge(leaf)
+                    push_quad(win, x + 14.0 + indent, y + 5.0, 22.0, 15.0, 3.0, bg_card())
+                    draw_text(win, str_left(ext, 2), x + 17.5 + indent, y + 6.5, 8.5, face_semibold(), editor_badge_color(ext))
+                    draw_text(win, text_truncate(leaf, 22), x + 41.0 + indent, y + 5.5, 12.0, face_regular(), if act { text_white() } else { text_secondary() })
+                }
             }
-            y = y + 28.0; i = i + 1
+            y = y + 26.0; i = i + 1
         }
         pop_clip(win)
     } else if side_tab == 1 {
@@ -217,11 +253,12 @@ export fn draw_editor_full(
     push_quad(win, main_x, view_y, main_w, tb_h, 0.0, bg_modal())
     push_quad(win, main_x, view_y + tb_h - 1.0, main_w, 1.0, 0.0, border_subtle())
 
-    // Multi-file Tab Strip on left of toolbar
-    let bx_term = main_x + main_w - 82.0
-    let bx_diff = bx_term - 78.0
-    let bx_save = bx_diff - 76.0
-    let bx_open = bx_save - 78.0
+    // Toolbar Action Buttons: Open | Save | Diff | Term | ✦ AI Edit (Matches Screenshot 10.06.52!)
+    let bx_ai   = main_x + main_w - 86.0
+    let bx_term = bx_ai - 74.0
+    let bx_diff = bx_term - 72.0
+    let bx_save = bx_diff - 72.0
+    let bx_open = bx_save - 74.0
 
     let mut tx = main_x + 10.0
     let max_tx = bx_open - 10.0
@@ -231,36 +268,38 @@ export fn draw_editor_full(
         let nm = text_truncate(ed_tabs.get(ti), 18)
         let mark = if act && tb.dirty { " ●" } else { "" }
         let lbl = `${nm}${mark}`
-        let tw = min_f64(160.0, max_f64(88.0, measure_text_width(lbl, 11.0) + 34.0))
+        let tw = min_f64(160.0, max_f64(88.0, measure_text_width(lbl, 11.0) + 36.0))
         let hov = hit_rect(mx, my, tx, view_y + 7.0, tw, 26.0)
         push_quad_ex(win, tx, view_y + 7.0, tw, 26.0, 6.0, 1.0, if act { bg_active() } else if hov { bg_hover() } else { bg_pill() }, if act { border_focus() } else { border_subtle() })
         draw_text(win, lbl, tx + 9.0, view_y + 13.0, 11.0, face_mono(), if act { text_white() } else { text_secondary() })
-        if ed_tabs.len() > 1 {
-            draw_text(win, "×", tx + tw - 14.0, view_y + 12.0, 11.5, face_medium(), text_dim())
-        }
+        draw_text(win, "×", tx + tw - 14.0, view_y + 12.0, 11.5, face_medium(), text_dim())
         tx = tx + tw + 5.0
         ti = ti + 1
     }
 
-    // Toolbar Action Buttons: Open | Save | Diff | >_ Term
-    push_quad_ex(win, bx_open, view_y + 7.0, 72.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, bx_open, view_y + 7.0, 72.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
-    draw_icon(win, icon_folder(), bx_open + 7.0, view_y + 13.0, 13.0, text_secondary())
-    draw_text(win, "Open", bx_open + 24.0, view_y + 13.0, 11.0, face_medium(), text_primary())
+    push_quad_ex(win, bx_open, view_y + 7.0, 68.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, bx_open, view_y + 7.0, 68.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_folder(), bx_open + 6.0, view_y + 13.0, 13.0, text_secondary())
+    draw_text(win, "Open", bx_open + 22.0, view_y + 13.0, 11.0, face_medium(), text_primary())
 
-    let save_bg = if tb.dirty { accent_indigo() } else if hit_rect(mx, my, bx_save, view_y + 7.0, 70.0, 26.0) { bg_hover() } else { bg_pill() }
-    push_quad_ex(win, bx_save, view_y + 7.0, 70.0, 26.0, 6.0, 1.0, save_bg, border_subtle())
-    draw_icon(win, icon_floppy(), bx_save + 8.0, view_y + 13.0, 13.0, text_white())
-    draw_text(win, "Save", bx_save + 26.0, view_y + 13.0, 11.0, face_medium(), text_white())
+    let save_bg = if tb.dirty { accent_indigo() } else if hit_rect(mx, my, bx_save, view_y + 7.0, 66.0, 26.0) { bg_hover() } else { bg_pill() }
+    push_quad_ex(win, bx_save, view_y + 7.0, 66.0, 26.0, 6.0, 1.0, save_bg, border_subtle())
+    draw_icon(win, icon_floppy(), bx_save + 7.0, view_y + 13.0, 13.0, text_white())
+    draw_text(win, "Save", bx_save + 24.0, view_y + 13.0, 11.0, face_medium(), text_white())
 
-    let diff_bg = if show_diff { accent_indigo_dim() } else if hit_rect(mx, my, bx_diff, view_y + 7.0, 72.0, 26.0) { bg_hover() } else { bg_pill() }
-    push_quad_ex(win, bx_diff, view_y + 7.0, 72.0, 26.0, 6.0, 1.0, diff_bg, if show_diff { border_focus() } else { border_subtle() })
-    draw_icon(win, icon_git_branch(), bx_diff + 7.0, view_y + 13.0, 13.0, accent_cyan())
-    draw_text(win, "Diff", bx_diff + 24.0, view_y + 13.0, 11.0, face_medium(), text_primary())
+    let diff_bg = if show_diff { accent_indigo_dim() } else if hit_rect(mx, my, bx_diff, view_y + 7.0, 66.0, 26.0) { bg_hover() } else { bg_pill() }
+    push_quad_ex(win, bx_diff, view_y + 7.0, 66.0, 26.0, 6.0, 1.0, diff_bg, if show_diff { border_focus() } else { border_subtle() })
+    draw_icon(win, icon_git_branch(), bx_diff + 6.0, view_y + 13.0, 13.0, accent_cyan())
+    draw_text(win, "Diff", bx_diff + 23.0, view_y + 13.0, 11.0, face_medium(), text_primary())
 
-    let term_bg = if term_open { bg_active() } else if hit_rect(mx, my, bx_term, view_y + 7.0, 72.0, 26.0) { bg_hover() } else { bg_pill() }
-    push_quad_ex(win, bx_term, view_y + 7.0, 72.0, 26.0, 6.0, 1.0, term_bg, if term_open { border_focus() } else { border_subtle() })
-    draw_icon(win, icon_terminal(), bx_term + 7.0, view_y + 13.0, 13.0, accent_green())
-    draw_text(win, "Term", bx_term + 24.0, view_y + 13.0, 11.0, face_medium(), text_primary())
+    let term_bg = if term_open { bg_active() } else if hit_rect(mx, my, bx_term, view_y + 7.0, 68.0, 26.0) { bg_hover() } else { bg_pill() }
+    push_quad_ex(win, bx_term, view_y + 7.0, 68.0, 26.0, 6.0, 1.0, term_bg, if term_open { border_focus() } else { border_subtle() })
+    draw_icon(win, icon_terminal(), bx_term + 6.0, view_y + 13.0, 13.0, accent_green())
+    draw_text(win, "Term", bx_term + 23.0, view_y + 13.0, 11.0, face_medium(), text_primary())
+
+    let ai_hov = hit_rect(mx, my, bx_ai, view_y + 7.0, 76.0, 26.0)
+    push_quad_ex(win, bx_ai, view_y + 7.0, 76.0, 26.0, 13.0, 1.0, if ai_hov { accent_indigo() } else { accent_indigo_dim() }, border_focus())
+    draw_icon(win, icon_sparkles(), bx_ai + 8.0, view_y + 13.0, 13.0, text_white())
+    draw_text(win, "AI Edit", bx_ai + 24.0, view_y + 13.0, 11.0, face_semibold(), text_white())
 
     let term_h: f64 = if term_open { 206.0 } else { 0.0 }
     let code_y = view_y + tb_h
@@ -268,6 +307,35 @@ export fn draw_editor_full(
     let gutter_w: f64 = 54.0
 
     push_clip(win, main_x, code_y, main_w, code_h)
+    let has_open_file = ed_tabs.len() > 0 && active_ed_tab >= 0 && !str_eq(ed_tabs.get(active_ed_tab), "Untitled")
+    if !has_open_file && !show_diff {
+        // Exact ForgeADE Editor Empty State (`No file open` + 4 pill actions, Screenshot 10.06.52!)
+        let cx = main_x + main_w * 0.5
+        let cy = code_y + max_f64(40.0, (code_h - 170.0) * 0.44)
+        push_quad_ex(win, cx - 22.0, cy, 44.0, 44.0, 11.0, 1.0, bg_card(), border_card())
+        draw_icon(win, icon_file(), cx - 10.0, cy + 12.0, 20.0, accent_indigo())
+        let h1 = "No file open"
+        draw_text(win, h1, cx - measure_text_width(h1, 16.0) * 0.5, cy + 56.0, 16.0, face_semibold(), text_white())
+        let sub = "Pick a file from Explorer or press ⌘P to jump straight in."
+        draw_text(win, sub, cx - measure_text_width(sub, 12.0) * 0.5, cy + 82.0, 12.0, face_regular(), text_muted())
+
+        let py = cy + 114.0
+        let total_pw: f64 = 468.0
+        let px0 = cx - total_pw * 0.5
+        push_quad_ex(win, px0, py, 118.0, 30.0, 15.0, 1.0, accent_indigo(), border_focus())
+        draw_text(win, "Open File (⌘P)", px0 + 14.0, py + 8.0, 11.0, face_semibold(), text_white())
+
+        push_quad_ex(win, px0 + 126.0, py, 112.0, 30.0, 15.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Symbols (⇧⌘O)", px0 + 138.0, py + 8.0, 11.0, face_medium(), text_primary())
+
+        push_quad_ex(win, px0 + 246.0, py, 110.0, 30.0, 15.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Search (⇧⌘F)", px0 + 260.0, py + 8.0, 11.0, face_medium(), text_primary())
+
+        push_quad_ex(win, px0 + 364.0, py, 104.0, 30.0, 15.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Open Shell", px0 + 382.0, py + 8.0, 11.0, face_medium(), text_primary())
+        pop_clip(win)
+        return 200.0
+    }
     push_quad(win, main_x, code_y, gutter_w, code_h, 0.0, bg_rail())
     push_quad(win, main_x + gutter_w - 1.0, code_y, 1.0, code_h, 0.0, border_subtle())
 
