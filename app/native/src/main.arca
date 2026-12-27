@@ -27,7 +27,7 @@ import {
     hit_rect, center_x, center_y, min_f64, max_f64,
     scroll_clamp, scroll_apply, popover_above_y, popover_clamp_x,
     has_mod, text_is_submit, text_apply_key, text_truncate, fuzzy_score,
-    Bounds, bounds, split_3_cols, responsive_centered
+    Bounds, bounds, bounds_contains, split_3_cols, responsive_centered
 } from "ui"
 import { TextBuffer, text_buffer_from } from "ui/text_buffer"
 import {
@@ -74,8 +74,12 @@ import {
 } from "./composer_menu.arca"
 import {
     load_git_worktrees, create_git_worktree,
-    draw_rename_modal, draw_new_task_modal, draw_worktree_modal
+    draw_rename_modal, hit_test_rename_modal,
+    draw_new_task_modal, hit_test_new_task_modal,
+    draw_worktree_modal, hit_test_worktree_modal
 } from "./modals.arca"
+import { WorktreeItem, AttachmentItem, ComposerMenuItem } from "./models.arca"
+import { List } from "std/list"
 import {
     load_ssh_hosts, draw_ssh_modal, draw_browser_chrome,
     music_toggle_system, draw_music_pill, draw_pet_widget, draw_split_file_pane
@@ -97,7 +101,7 @@ import {
     is_image_path, draw_image_viewer, hit_test_image_viewer
 } from "./image_viewer.arca"
 import {
-    settings_section_count, settings_section_name, draw_settings_full
+    settings_section_count, settings_section_name, settings_nav_width, settings_content_bounds, draw_settings_full
 } from "./settings_full.arca"
 import {
     palette_cmd_count, palette_cmd_label, draw_command_palette, draw_toast_banner
@@ -108,10 +112,11 @@ import {
     paint_w, paint_h, PaintDoc, paint_doc_empty, paint_doc_new
 } from "@/core/paint"
 import {
-    paint_swatch_rgba, studio_starter_html, studio_side_w, draw_studio_full
+    paint_swatch_rgba, studio_starter_html, studio_side_w, studio_side_w_fit, studio_vault_grid, draw_studio_full
 } from "./studio_full.arca"
 import {
-    kb_col_index, kb_matches_filter, kb_matches_search, draw_kanban_full, draw_kanban_detail_modal
+    kb_col_index, kb_col_rects, kb_matches_filter, kb_matches_search,
+    draw_kanban_full, draw_kanban_detail_modal, hit_test_kanban_detail_modal
 } from "./kanban_view.arca"
 import {
     bot_nav_w, bot_insp_w, draw_bot_left_nav, draw_bot_header,
@@ -730,13 +735,10 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
     detect_cli_harnesses(cli_avail)
     let mut model_search = ""
 
-    let att_paths = StringVec.new()
-    let att_names = StringVec.new()
+    let attachments = List<AttachmentItem>.new()
 
-    // Composer `/` & `@` autocomplete state
-    let cmenu_names = StringVec.new()
-    let cmenu_descs = StringVec.new()
-    let cmenu_cats = StringVec.new()
+    // Composer `/` & `@` autocomplete state (typed `List<ComposerMenuItem>` + RAII Drop!)
+    let cmenu_items = List<ComposerMenuItem>.new()
     let mut cmenu_sel: i64 = 0
 
     // Essential Modals state: 0=none, 1=Rename Session, 2=New Task with Agent/CLI, 3=Worktree Manager
@@ -747,8 +749,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
     let mut modal_harness: i64 = 1
     let mut modal_perm: i64 = 0
     let mut modal_effort: i64 = 2
-    let wt_paths = StringVec.new()
-    let wt_branches = StringVec.new()
+    let worktrees = List<WorktreeItem>.new()
 
     // In-Thread `⌘F` Search Bar state
     let mut thread_find_open: bool = false
@@ -1381,22 +1382,22 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
             if show_review {
                 draw_review_bar(win, main_x, main_w, review_y, mx, my, review_changed_cnt, `${review_changed_cnt} workspace files changed`)
             }
-            draw_composer(win, main_x, main_w, comp_y, mx, my, caret_vis, mode, harness, cur_bot_name, input_text, input_cursor, perm_mode, active_model_disp, effort_idx, is_streaming, att_names, calc_ctx_pct(msg_contents), git_branch, review_changed_cnt)
+            draw_composer(win, main_x, main_w, comp_y, mx, my, caret_vis, mode, harness, cur_bot_name, input_text, input_cursor, perm_mode, active_model_disp, effort_idx, is_streaming, attachments, calc_ctx_pct(msg_contents), git_branch, review_changed_cnt)
             if thread_find_open {
                 draw_thread_find_bar(win, main_x, main_w, chat_view_y, mx, my, thread_find_q, thread_find_idx, thread_find_total)
             }
             let cm_mode = composer_menu_mode(input_text)
             if cm_mode > 0 && popover_open == 0 && !settings_open && !palette_open && modal_kind == 0 {
                 let cm_q = composer_menu_query(input_text, cm_mode)
-                let cm_n = build_composer_suggestions(cm_mode, cm_q, ws_files, mcp_names, ext_skills, cmenu_names, cmenu_descs, cmenu_cats)
+                let cm_n = build_composer_suggestions(cm_mode, cm_q, ws_files, mcp_names, ext_skills, cmenu_items)
                 if cm_n > 0 {
                     if cmenu_sel >= cm_n { cmenu_sel = cm_n - 1 }
                     if cmenu_sel < 0 { cmenu_sel = 0 }
                     let cbox = responsive_centered(bounds(main_x, comp_y, main_w, comp_h), 820.0, min_pad_x: 16.0)
-                    draw_composer_menu(win, cbox.x, cbox.w, comp_y, mx, my, cm_mode, cmenu_sel, cmenu_names, cmenu_descs, cmenu_cats)
+                    draw_composer_menu(win, cbox.x, cbox.w, comp_y, mx, my, cm_mode, cmenu_sel, cmenu_items)
                 }
             } else {
-                cmenu_names.clear(); cmenu_sel = 0
+                cmenu_items.clear(); cmenu_sel = 0
             }
             if split_w > 0.0 {
                 draw_split_file_pane(win, main_x + main_w, top_h, split_w, wh - top_h - st_h, mx, my, ed_file_name, ed_tb.to_text())
@@ -1465,7 +1466,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
         if palette_open { draw_command_palette(win, ww, wh, mx, my, palette_q, palette_sel) }
         if modal_kind == 1 { draw_rename_modal(win, ww, wh, mx, my, modal_text) }
         else if modal_kind == 2 { draw_new_task_modal(win, ww, wh, mx, my, modal_target_proj, modal_harness, modal_perm, modal_effort, modal_text) }
-        else if modal_kind == 3 { draw_worktree_modal(win, ww, wh, mx, my, workspace_dir, modal_text, wt_paths, wt_branches) }
+        else if modal_kind == 3 { draw_worktree_modal(win, ww, wh, mx, my, workspace_dir, modal_text, worktrees) }
         if ctx_open { draw_context_menu(win, ww, wh, ctx_x, ctx_y, mx, my, ctx_title, ctx_items) }
         if img_view_open {
             draw_image_viewer(win, ww, wh, mx, my, img_view_path, img_view_tex, img_view_w, img_view_h, img_view_zoom)
@@ -1500,7 +1501,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
         let in_studio_canvas = !browser_open && (mode == 4) && (studio_sub == 0) && (studio_canvas_view == 0 || studio_canvas_view == 1)
         let show_wv = in_studio_canvas && !any_overlay
         if show_wv {
-            let sw_st = studio_side_w(studio_side_open)
+            let sw_st = studio_side_w_fit(main_w, studio_side_open)
             let work_x_st = main_x + sw_st
             let work_w_st = max_f64(240.0, main_w - sw_st)
             let pw_st = if studio_canvas_view == 1 { work_w_st * 0.54 } else { work_w_st }
@@ -1547,7 +1548,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
         } else if ev == 8 {
             mx = ev_x(win); my = ev_y(win)
             if mode == 4 && studio_sub == 1 && paint_dragging && (paint_tool == 0 || paint_tool == 1 || paint_tool == 2) {
-                let sw_st = studio_side_w(studio_side_open)
+                let sw_st = studio_side_w_fit(main_w, studio_side_open)
                 let work_x_st = main_x + sw_st
                 let work_w_st = max_f64(240.0, main_w - sw_st)
                 let canvas_area_w = max_f64(240.0, work_w_st - 228.0)
@@ -1717,7 +1718,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         if str_len(nb) > 0 {
                             let dst = create_git_worktree(workspace_dir, nb)
                             modal_text = ""
-                            let _wtc = load_git_worktrees(workspace_dir, wt_paths, wt_branches)
+                            let _wtc = load_git_worktrees(workspace_dir, worktrees)
                             if str_len(dst) > 0 && fs_exists(dst) {
                                 workspace_dir = dst; git_branch = detect_git_branch(dst); refresh_workspace_files(dst, ws_files)
                                 toast_msg = `Created & switched to worktree ${nb}`; toast_until_ms = now_ms() + 2800
@@ -2077,13 +2078,13 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                         thread_find_total = total_m; thread_find_idx = 0
                     }
-                } else if cm_mode_k > 0 && cmenu_names.len() > 0 && (key == 126 || key == 125 || key == 48) {
+                } else if cm_mode_k > 0 && cmenu_items.len() > 0 && (key == 126 || key == 125 || key == 48) {
                     if key == 126 {
                         if cmenu_sel > 0 { cmenu_sel = cmenu_sel - 1 }
                     } else if key == 125 {
-                        if cmenu_sel + 1 < cmenu_names.len() { cmenu_sel = cmenu_sel + 1 }
-                    } else if key == 48 && cmenu_sel >= 0 && cmenu_sel < cmenu_names.len() {
-                        let picked = cmenu_names.get(cmenu_sel)
+                        if cmenu_sel + 1 < cmenu_items.len() { cmenu_sel = cmenu_sel + 1 }
+                    } else if key == 48 && cmenu_sel >= 0 && cmenu_sel < cmenu_items.len() {
+                        let picked = cmenu_items.get(cmenu_sel).name
                         if cm_mode_k == 1 {
                             input_text = if str_ends_with(picked, " ") { picked } else { `${picked} ` }
                         } else {
@@ -2092,8 +2093,8 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                             input_text = `${pref}${picked} `
                             let frel = str_slice(picked, 1)
                             let ffull = `${workspace_dir}/${frel}`
-                            if fs_exists(ffull) && att_paths.len() < 5 {
-                                att_paths.push(ffull); att_names.push(path_basename(ffull))
+                            if fs_exists(ffull) && attachments.len() < 5 {
+                                attachments.push(AttachmentItem { path: ffull, name: path_basename(ffull) })
                             }
                         }
                         input_cursor = str_len(input_text)
@@ -2119,8 +2120,8 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         input_text = ""; input_cursor = 0; popover_open = 0
                         let mut full_prompt = prompt
                         let mut ai: i64 = 0
-                        while ai < att_paths.len() {
-                            let ap = att_paths.get(ai)
+                        while ai < attachments.len() {
+                            let ap = attachments.get(ai).path
                             if fs_exists(ap) {
                                 let apl = str_lower(ap)
                                 if str_ends_with(apl, ".png") || str_ends_with(apl, ".jpg") || str_ends_with(apl, ".jpeg") || str_ends_with(apl, ".webp") {
@@ -2132,7 +2133,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                             }
                             ai = ai + 1
                         }
-                        att_paths.clear(); att_names.clear()
+                        attachments.clear()
                         // @BotName routing in Bot Mode!
                         if mode == 1 && str_starts_with(prompt, "@") {
                             let mut bi: i64 = 0
@@ -2197,9 +2198,9 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         let att_dir = `${forge_home_dir()}/attachments`
                         fs_mkdir_all(att_dir)
                         let img_p = `${att_dir}/paste_${unix_ms()}.png`
-                        if clipboard_save_png(img_p) && att_paths.len() < 5 {
+                        if clipboard_save_png(img_p) && attachments.len() < 5 {
                             let inm = path_basename(img_p)
-                            att_paths.push(img_p); att_names.push(inm)
+                            attachments.push(AttachmentItem { path: img_p, name: inm })
                             toast_msg = `Attached clipboard image: ${inm}`; toast_until_ms = now_ms() + 2600
                         } else {
                             let clip = clipboard_read()
@@ -2401,7 +2402,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                                 workspace_dir = ctx_target_path
                             }
                             drawer_open = false; modal_kind = 3; modal_text = ""
-                            let _wtc = load_git_worktrees(workspace_dir, wt_paths, wt_branches)
+                            let _wtc = load_git_worktrees(workspace_dir, worktrees)
                         } else if ci == 8 {
                             // Project Brief & Setup
                             right_drawer_open = true; right_drawer_tab = 1; drawer_open = false
@@ -2462,15 +2463,14 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 00B. Essential Modals Clicks (Rename Session / New Task / Worktree Manager)
+            // 00B. Essential Modals Clicks (Declarative Arca v2 Hit-Testing)
             if !handled && modal_kind != 0 {
                 handled = true
                 if modal_kind == 1 {
-                    let mw: f64 = 420.0; let mh: f64 = 166.0
-                    let x = center_x(0.0, ww, mw); let y = center_y(0.0, wh, mh); let fy = y + mh - 46.0
-                    if !hit_rect(mx, my, x, y, mw, mh) || hit_rect(mx, my, x + mw - 170.0, fy, 72.0, 30.0) {
+                    let act = hit_test_rename_modal(ww, wh, mx, my)
+                    if act == 0 {
                         modal_kind = 0
-                    } else if hit_rect(mx, my, x + mw - 90.0, fy, 74.0, 30.0) {
+                    } else if act == 2 {
                         let nt = str_trim(modal_text)
                         if str_len(nt) > 0 && rename_session_title(modal_target_path, nt) {
                             if str_eq(active_sess_path, modal_target_path) {
@@ -2483,27 +2483,16 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         modal_kind = 0
                     }
                 } else if modal_kind == 2 {
-                    let mw: f64 = 560.0; let mh: f64 = 340.0
-                    let x = center_x(0.0, ww, mw); let y = center_y(0.0, wh, mh); let fy = y + mh - 46.0
-                    if !hit_rect(mx, my, x, y, mw, mh) || hit_rect(mx, my, x + mw - 196.0, fy, 74.0, 30.0) {
+                    let act = hit_test_new_task_modal(ww, wh, mx, my)
+                    if act == 0 {
                         modal_kind = 0
-                    } else if my >= y + 74.0 && my <= y + 106.0 {
-                        let hw = (mw - 60.0) * 0.2; let mut hi: i64 = 0; let mut hx = x + 18.0
-                        while hi < harness_count() {
-                            if hit_rect(mx, my, hx, y + 74.0, hw, 32.0) { modal_harness = hi; break }
-                            hx = hx + hw + 6.0; hi = hi + 1
-                        }
-                    } else if my >= y + 136.0 && my <= y + 162.0 {
-                        if hit_rect(mx, my, x + mw - 110.0, y + 136.0, 92.0, 26.0) {
-                            modal_effort = (modal_effort + 1) % 4
-                        } else {
-                            let mut pi: i64 = 0; let mut px = x + 18.0
-                            while pi < 4 {
-                                if hit_rect(mx, my, px, y + 136.0, 96.0, 26.0) { modal_perm = pi; break }
-                                px = px + 102.0; pi = pi + 1
-                            }
-                        }
-                    } else if hit_rect(mx, my, x + mw - 114.0, fy, 96.0, 30.0) {
+                    } else if act >= 10 && act < 20 {
+                        modal_harness = act - 10
+                    } else if act >= 20 && act < 24 {
+                        modal_perm = act - 20
+                    } else if act == 30 {
+                        modal_effort = (modal_effort + 1) % 4
+                    } else if act == 2 {
                         let req = str_trim(modal_text)
                         harness = modal_harness; perm_mode = modal_perm; effort_idx = modal_effort
                         mode = 0; git_client_open = false; active_proj_name = modal_target_proj
@@ -2521,36 +2510,31 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         toast_msg = `Started task in ${modal_target_proj} (${harness_name(harness)})`; toast_until_ms = now_ms() + 2600
                     }
                 } else if modal_kind == 3 {
-                    let mw: f64 = 560.0; let mh: f64 = 380.0
-                    let x = center_x(0.0, ww, mw); let y = center_y(0.0, wh, mh)
-                    if !hit_rect(mx, my, x, y, mw, mh) || hit_rect(mx, my, x + mw - 38.0, y + 12.0, 24.0, 24.0) {
+                    let act = hit_test_worktree_modal(ww, wh, mx, my, worktrees.len())
+                    if act == 0 {
                         modal_kind = 0
-                    } else if hit_rect(mx, my, x + mw - 108.0, y + 56.0, 90.0, 32.0) {
+                    } else if act == 1 {
                         let nb = str_trim(modal_text)
                         if str_len(nb) > 0 {
                             let dst = create_git_worktree(workspace_dir, nb)
                             modal_text = ""
-                            let _wtc = load_git_worktrees(workspace_dir, wt_paths, wt_branches)
+                            let _wtc = load_git_worktrees(workspace_dir, worktrees)
                             if str_len(dst) > 0 && fs_exists(dst) {
                                 workspace_dir = dst; git_branch = detect_git_branch(dst); refresh_workspace_files(dst, ws_files)
                                 toast_msg = `Created worktree ${nb}`; toast_until_ms = now_ms() + 2800
                                 modal_kind = 0
                             }
                         }
-                    } else {
-                        let mut wi: i64 = 0; let mut ry = y + 122.0
-                        while wi < wt_paths.len() && wi < 5 {
-                            if hit_rect(mx, my, x + 18.0, ry, mw - 36.0, 44.0) {
-                                let wp = wt_paths.get(wi)
-                                if fs_exists(wp) {
-                                    workspace_dir = wp; git_branch = detect_git_branch(wp); refresh_workspace_files(wp, ws_files)
-                                    review_changed_cnt = count_git_changes(wp)
-                                    toast_msg = `Switched worktree: ${wt_branches.get(wi)}`; toast_until_ms = now_ms() + 2600
-                                    modal_kind = 0
-                                }
-                                break
+                    } else if act >= 10 {
+                        let wi = act - 10
+                        if wi < worktrees.len() {
+                            let wt = worktrees.get(wi)
+                            if fs_exists(wt.path) {
+                                workspace_dir = wt.path; git_branch = detect_git_branch(wt.path); refresh_workspace_files(wt.path, ws_files)
+                                review_changed_cnt = count_git_changes(wt.path)
+                                toast_msg = `Switched worktree: ${wt.branch}`; toast_until_ms = now_ms() + 2600
+                                modal_kind = 0
                             }
-                            ry = ry + 50.0; wi = wi + 1
                         }
                     }
                 }
@@ -2674,39 +2658,21 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 0B. Kanban Task Detail Modal
+            // 0B. Kanban Task Detail Modal (Declarative Arca v2 Hit-Testing)
             if !handled && kb_detail_idx >= 0 && kb_detail_idx < kb_keys.len() {
                 handled = true
-                let mw = min_f64(540.0, ww - 64.0); let mh: f64 = 452.0
-                let mx0 = center_x(0.0, ww, mw); let my0 = center_y(0.0, wh, mh)
-                let fy = my0 + mh - 50.0
-                if !hit_rect(mx, my, mx0, my0, mw, mh) || hit_rect(mx, my, mx0 + mw - 78.0, my0 + 14.0, 60.0, 26.0) {
+                let kact = hit_test_kanban_detail_modal(ww, wh, mx, my)
+                if kact == 0 {
                     kb_detail_idx = -1; kb_ed_focus = 0
-                } else if hit_rect(mx, my, mx0 + 20.0, my0 + 72.0, mw - 40.0, 32.0) {
-                    kb_ed_focus = 1
-                } else if hit_rect(mx, my, mx0 + 20.0, my0 + 132.0, mw - 40.0, 94.0) {
-                    kb_ed_focus = 2
-                } else if hit_rect(mx, my, mx0 + 296.0, my0 + 316.0, mw - 316.0, 28.0) {
-                    kb_ed_focus = 3
-                } else if my >= my0 + 256.0 && my <= my0 + 284.0 {
-                    let mut si: i64 = 0; let mut sx = mx0 + 20.0
-                    while si < 4 {
-                        if hit_rect(mx, my, sx, my0 + 256.0, 114.0, 28.0) {
-                            kb_ed_status = if si == 0 { "todo" } else if si == 1 { "in_progress" } else if si == 2 { "review" } else { "done" }
-                            break
-                        }
-                        sx = sx + 122.0; si = si + 1
-                    }
-                } else if my >= my0 + 316.0 && my <= my0 + 344.0 && mx < mx0 + 290.0 {
-                    let mut pi: i64 = 0; let mut px = mx0 + 20.0
-                    while pi < 3 {
-                        if hit_rect(mx, my, px, my0 + 316.0, 80.0, 28.0) {
-                            kb_ed_pri = if pi == 0 { "high" } else if pi == 1 { "medium" } else { "low" }
-                            break
-                        }
-                        px = px + 88.0; pi = pi + 1
-                    }
-                } else if hit_rect(mx, my, mx0 + 20.0, fy, 76.0, 32.0) {
+                } else if kact == 1 || kact == 2 || kact == 3 {
+                    kb_ed_focus = kact
+                } else if kact >= 10 && kact <= 13 {
+                    let si = kact - 10
+                    kb_ed_status = if si == 0 { "todo" } else if si == 1 { "in_progress" } else if si == 2 { "review" } else { "done" }
+                } else if kact >= 20 && kact <= 22 {
+                    let pi = kact - 20
+                    kb_ed_pri = if pi == 0 { "high" } else if pi == 1 { "medium" } else { "low" }
+                } else if kact == 30 {
                     // Delete task
                     let del_k = kb_keys.get(kb_detail_idx)
                     let ni = StringVec.new(); let nk = StringVec.new(); let nt = StringVec.new(); let nd = StringVec.new()
@@ -2729,7 +2695,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                     let _ok = save_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
                     kb_mtime = board_tasks_mtime(workspace_dir)
                     kb_detail_idx = -1; kb_ed_focus = 0; status_msg = `Deleted ${del_k}`
-                } else if hit_rect(mx, my, mx0 + mw - 248.0, fy, 144.0, 32.0) {
+                } else if kact == 31 {
                     // Dispatch to Agent Mode!
                     let dkey = kb_keys.get(kb_detail_idx)
                     let prompt_txt = `Work on Kanban task ${dkey}: ${kb_ed_title}. ${kb_ed_desc}`
@@ -2738,7 +2704,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                     kb_mtime = board_tasks_mtime(workspace_dir)
                     kb_detail_idx = -1; kb_ed_focus = 0; mode = 0; input_text = prompt_txt
                     status_msg = `Dispatched ${dkey} to Agent composer (press Enter to run)`
-                } else if hit_rect(mx, my, mx0 + mw - 94.0, fy, 74.0, 32.0) {
+                } else if kact == 32 {
                     // Save task changes
                     kb_titles.set(kb_detail_idx, kb_ed_title)
                     kb_descs.set(kb_detail_idx, kb_ed_desc)
@@ -2752,15 +2718,14 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 1. Full-Page Settings Screen Clicks (NOT a modal! Matches Screenshot 10.05.59!)
+            // 1. Full-Page Settings Screen Clicks (Responsive Shared Flexbox Layout!)
             if !handled && settings_open {
                 handled = true
                 let st_top: f64 = 44.0
-                let nav_w: f64 = 230.0
-                let content_area_x = nav_w + 1.0
-                let content_area_w = max_f64(360.0, ww - content_area_x)
-                let rrw = min_f64(820.0, content_area_w - 72.0)
-                let rx = content_area_x + (content_area_w - rrw) * 0.5
+                let nav_w = settings_nav_width(ww)
+                let cbox_st = settings_content_bounds(ww)
+                let rrw = cbox_st.w
+                let rx = cbox_st.x
                 let cy = st_top + 86.0
                 if hit_rect(mx, my, 78.0, 9.0, 68.0, 26.0) || hit_rect(mx, my, ww - 38.0, 9.0, 26.0, 26.0) {
                     settings_open = false; settings_search = ""; prov_form_focus = 0
@@ -3930,11 +3895,12 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         i = i + 1
                     }
                 } else {
-                    let pad: f64 = 16.0; let gap: f64 = 12.0
-                    let col_w_kb = max_f64(180.0, (main_w - pad * 2.0 - gap * 3.0) * 0.25)
                     let col_y = top_h + 66.0
-                    let mut c: i64 = 0; let mut cx = main_x + pad; let mut hit_card: bool = false
+                    let cols_kb = kb_col_rects(main_x, main_w, col_y, max_f64(160.0, wh - top_h - st_h - 78.0))
+                    let mut c: i64 = 0; let mut hit_card: bool = false
                     while c < 4 && !hit_card {
+                        let cr = cols_kb.get(c)
+                        let cx = cr.x; let col_w_kb = cr.w
                         let mut cy = col_y + 48.0; let mut i: i64 = 0
                         while i < kb_titles.len() {
                             if kb_col_index(kb_statuses.get(i)) == c && kb_matches_filter(kb_priorities.get(i), kb_pri_filter) && kb_matches_search(kb_search_q, kb_keys.get(i), kb_titles.get(i), kb_descs.get(i), kb_assignees.get(i)) {
@@ -3955,7 +3921,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                             }
                             i = i + 1
                         }
-                        cx = cx + col_w_kb + gap; c = c + 1
+                        c = c + 1
                     }
                 }
             }
@@ -3965,7 +3931,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                 handled = true
                 let body_y = top_h + 44.0
                 let body_h = max_f64(140.0, wh - top_h - st_h - 44.0)
-                let sw_st = studio_side_w(studio_side_open)
+                let sw_st = studio_side_w_fit(main_w, studio_side_open)
                 let work_x_st = main_x + sw_st
                 let work_w_st = max_f64(240.0, main_w - sw_st)
                 let sx = main_x + 152.0
@@ -4172,13 +4138,14 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                     }
                 } else if studio_sub == 2 {
-                    // Vault Asset Click -> open HTML in Canvas WKWebView!
-                    let mut i: i64 = 0; let mut gx = work_x_st + 20.0; let mut gy = body_y + 48.0
+                    // Vault Asset Click -> uses EXACT SAME responsive `studio_vault_grid`!
+                    let cells = studio_vault_grid(work_x_st, body_y, work_w_st, body_h, vault_names.len())
+                    let mut i: i64 = 0
                     while i < vault_names.len() {
-                        if gx + 208.0 > work_x_st + work_w_st - 16.0 { gx = work_x_st + 20.0; gy = gy + 144.0 }
-                        if hit_rect(mx, my, gx, gy, 198.0, 132.0) {
+                        let cell = cells.get(i)
+                        if bounds_contains(cell, mx, my) {
                             let vp = vault_paths.get(i)
-                            if hit_rect(mx, my, gx + 130.0, gy + 108.0, 60.0, 18.0) {
+                            if hit_rect(mx, my, cell.x + cell.w - 68.0, cell.y + 111.0, 60.0, 18.0) {
                                 let _o = exec_capture(`open -R "${vp}" 2>/dev/null`)
                                 toast_msg = `Revealed ${vault_names.get(i)} in Finder`; toast_until_ms = now_ms() + 2400
                             } else if str_ends_with(str_lower(vp), ".html") {
@@ -4206,7 +4173,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                             }
                             break
                         }
-                        gx = gx + 210.0; i = i + 1
+                        i = i + 1
                     }
                 }
             }
@@ -4494,10 +4461,10 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                     thread_find_open = false; handled = true
                 }
             }
-            if !handled && (mode == 0 || mode == 1) && cmenu_names.len() > 0 {
-                let cm_hit = hit_test_composer_menu(col_x, col_w, comp_y, mx, my, cmenu_names.len())
+            if !handled && (mode == 0 || mode == 1) && cmenu_items.len() > 0 {
+                let cm_hit = hit_test_composer_menu(col_x, col_w, comp_y, mx, my, cmenu_items.len())
                 if cm_hit >= 0 {
-                    let picked = cmenu_names.get(cm_hit)
+                    let picked = cmenu_items.get(cm_hit).name
                     let cm_mode_c = composer_menu_mode(input_text)
                     if cm_mode_c == 1 {
                         if str_eq(picked, "/clear") {
@@ -4521,8 +4488,8 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                         input_text = `${pref}${picked} `
                         let frel = str_slice(picked, 1)
                         let ffull = `${workspace_dir}/${frel}`
-                        if fs_exists(ffull) && att_paths.len() < 5 {
-                            att_paths.push(ffull); att_names.push(path_basename(ffull))
+                        if fs_exists(ffull) && attachments.len() < 5 {
+                            attachments.push(AttachmentItem { path: ffull, name: path_basename(ffull) })
                         }
                     }
                     input_cursor = str_len(input_text)
@@ -4735,14 +4702,14 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
             }
 
             if !handled && (mode == 0 || mode == 1) {
-                // Multi-attachment chip remove clicks (floating right above Composer)
-                if att_names.len() > 0 && my >= comp_y - 32.0 && my <= comp_y - 4.0 {
+                // Multi-attachment chip remove clicks (`List<AttachmentItem>.remove(ai)` — 1 line, zero `.free()`!)
+                if attachments.len() > 0 && my >= comp_y - 32.0 && my <= comp_y - 4.0 {
                     let mut ax = col_x + 4.0; let ay = comp_y - 30.0; let mut ai: i64 = 0
-                    while ai < att_names.len() && ai < 5 {
-                        let clbl = text_truncate(att_names.get(ai), 22)
+                    while ai < attachments.len() && ai < 5 {
+                        let clbl = text_truncate(attachments.get(ai).name, 22)
                         let cw = min_f64(186.0, measure_text_width(clbl, 10.5) + 34.0)
                         if hit_rect(mx, my, ax, ay, cw, 24.0) {
-                            let ap_chip = att_paths.get(ai)
+                            let ap_chip = attachments.get(ai).path
                             if is_image_path(ap_chip) && mx < ax + cw - 20.0 && fs_exists(ap_chip) {
                                 if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
                                 img_view_path = ap_chip
@@ -4752,15 +4719,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                                 img_view_zoom = 1.0; img_view_open = true
                                 handled = true; break
                             }
-                            let np = StringVec.new(); let nn = StringVec.new(); let mut k: i64 = 0
-                            while k < att_paths.len() {
-                                if k != ai { np.push(att_paths.get(k)); nn.push(att_names.get(k)) }
-                                k = k + 1
-                            }
-                            att_paths.clear(); att_names.clear()
-                            let mut m: i64 = 0
-                            while m < np.len() { att_paths.push(np.get(m)); att_names.push(nn.get(m)); m = m + 1 }
-                            np.free(); nn.free()
+                            attachments.remove(ai)
                             toast_msg = "Removed attachment"; toast_until_ms = now_ms() + 1800
                             handled = true; break
                         }
@@ -4775,19 +4734,20 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                 let sx = col_x + col_w - 42.0; let sy = bar_y + 3.0
                 let ctx_x = sx - 50.0
                 let ef_w: f64 = 64.0; let ef_x = ctx_x - ef_w - 6.0
-                let mlbl = text_truncate(active_model_disp, 24)
-                let mpw = min_f64(230.0, max_f64(130.0, measure_text_width(mlbl, 11.5) + 42.0))
+                let max_mpw = max_f64(76.0, ef_x - (px + pw + 12.0))
+                let mlbl = text_truncate(active_model_disp, if max_mpw < 130.0 { 10 } else { 24 })
+                let mpw = min_f64(max_mpw, min_f64(230.0, max_f64(90.0, measure_text_width(mlbl, 11.5) + 42.0)))
                 let mpx = ef_x - mpw - 6.0
 
                 if hit_rect(mx, my, att_x, bar_y + 4.0, 28.0, 28.0) {
                     let f = str_trim(open_file_dialog_path("Attach file to prompt"))
-                    if str_len(f) > 0 && fs_exists(f) && att_paths.len() < 5 {
-                        att_paths.push(f); att_names.push(path_basename(f))
-                        status_msg = `Attached ${path_basename(f)} (${att_paths.len()} files)`
+                    if str_len(f) > 0 && fs_exists(f) && attachments.len() < 5 {
+                        attachments.push(AttachmentItem { path: f, name: path_basename(f) })
+                        status_msg = `Attached ${path_basename(f)} (${attachments.len()} files)`
                     }
                 } else if hit_rect(mx, my, px, bar_y + 4.0, pw, 28.0) {
                     popover_open = if popover_open == 2 { 0 } else { 2 }
-                } else if hit_rect(mx, my, mpx, bar_y + 4.0, mpw, 28.0) {
+                } else if mpx >= px + pw + 4.0 && hit_rect(mx, my, mpx, bar_y + 4.0, mpw, 28.0) {
                     popover_scroll = 0.0; model_search = ""; popover_open = if popover_open == 1 { 0 } else { 1 }
                 } else if hit_rect(mx, my, ef_x, bar_y + 4.0, ef_w, 28.0) {
                     effort_idx = (effort_idx + 1) % 4
@@ -4802,8 +4762,8 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                             input_text = ""; input_cursor = 0
                             let mut full_prompt = prompt
                             let mut ai: i64 = 0
-                            while ai < att_paths.len() {
-                                let ap = att_paths.get(ai)
+                            while ai < attachments.len() {
+                                let ap = attachments.get(ai).path
                                 if fs_exists(ap) {
                                     let apl = str_lower(ap)
                                     if str_ends_with(apl, ".png") || str_ends_with(apl, ".jpg") || str_ends_with(apl, ".jpeg") || str_ends_with(apl, ".webp") {
@@ -4815,7 +4775,7 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                                 }
                                 ai = ai + 1
                             }
-                            att_paths.clear(); att_names.clear()
+                            attachments.clear()
                             // @BotName routing in Bot Mode!
                         if mode == 1 && str_starts_with(prompt, "@") {
                             let mut bi: i64 = 0

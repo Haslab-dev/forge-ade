@@ -1,0 +1,8 @@
+/// ForgeADE Core Barrel Export (Arca v2 JS-style `export * from ...`).
+/// Allows importing core APIs directly from `@/core` or `@/core/<module>`.
+
+export * from "./rakitkode/src/lib"
+export * from "./acp/src/lib"
+export * from "./automations/src/lib"
+export * from "./paint/src/lib"
+export * from "./sessions/src/lib"

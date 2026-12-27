@@ -7,7 +7,7 @@
 
 import {
     push_quad, push_quad_ex, push_clip, pop_clip,
-    draw_icon, draw_text, measure_text_width, exec_capture
+    draw_icon, draw_text, measure_text_width, want_cursor, exec_capture
 } from "native"
 import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate } from "ui"
 import {
@@ -131,11 +131,11 @@ export fn draw_browser_chrome(
     push_quad_ex(win, main_x + 76.0, view_y + 9.0, 28.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, main_x + 76.0, view_y + 9.0, 28.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
     draw_icon(win, icon_refresh(), main_x + 83.5, view_y + 15.5, 13.0, text_secondary())
 
-    // URL Bar
+    // URL Bar (clamped cleanly to main_w on narrow viewports!)
     let url_x = main_x + 112.0
-    let url_w = max_f64(180.0, main_w - 252.0)
+    let url_w = max_f64(80.0, main_w - 252.0)
     push_quad_ex(win, url_x, view_y + 8.0, url_w, 28.0, 8.0, 1.0, bg_card(), border_focus())
-    draw_text(win, text_truncate(`${url_text}|`, 82), url_x + 12.0, view_y + 15.0, 12.0, face_mono(), text_primary())
+    draw_text(win, text_truncate(`${url_text}|`, if url_w < 240.0 { 24 } else { 82 }), url_x + 12.0, view_y + 15.0, 12.0, face_mono(), text_primary())
 
     // Go | External | Close
     let go_x = url_x + url_w + 8.0
@@ -171,6 +171,7 @@ export fn draw_music_pill(
     let px = win_w - 322.0
     if px < 420.0 { return }
     let hov = hit_rect(mx, my, px, sy + 3.0, pw, 20.0)
+    if hov { want_cursor(win, 1) }
     push_quad_ex(win, px, sy + 3.0, pw, 20.0, 10.0, 1.0, if playing { accent_indigo_dim() } else if hov { bg_hover() } else { bg_card() }, if playing { border_focus() } else { border_subtle() })
     let tname = if track_idx == 0 { "Lo-Fi Focus" } else if track_idx == 1 { "Rain & Synth" } else { "Deep Space" }
     let sym = if playing { "⏸" } else { "▶" }

@@ -1,16 +1,16 @@
-/// `⌘K` Fuzzy Command Palette & Floating Toast Notifications in Pure Arca.
+/// `⌘K` Fuzzy Command Palette & Floating Toast Notifications in Responsive Arca v2.
 
 import {
     push_quad, push_quad_ex, push_clip, pop_clip,
-    draw_text, measure_text_width
+    draw_text, measure_text_width, want_cursor
 } from "native"
-import { hit_rect, center_x, min_f64, text_truncate, fuzzy_score } from "ui"
+import { hit_rect, center_x, min_f64, max_f64, text_truncate, fuzzy_score } from "ui"
 import {
-    bg_modal, bg_card, bg_pill, bg_hover, bg_active, bg_backdrop,
-    border_subtle, border_card, border_strong, border_focus,
-    accent_indigo, accent_cyan, accent_green, accent_purple,
-    text_primary, text_secondary, text_muted, text_dim, text_white,
-    face_regular, face_medium, face_semibold, face_mono
+    bg_modal, bg_card, bg_hover, bg_active, bg_backdrop,
+    border_subtle, border_strong, border_focus,
+    accent_cyan, accent_green,
+    text_primary, text_dim, text_white,
+    face_regular, face_medium, face_mono
 } from "@/app/native/pkg/theme"
 import { len as str_len } from "std/string"
 
@@ -54,12 +54,13 @@ export fn draw_command_palette(
     query: string, sel_idx: i64
 ) needs { Ui } {
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
-    let pw = min_f64(540.0, win_w - 64.0)
-    let ph: f64 = 380.0
+    let pw = min_f64(540.0, max_f64(320.0, win_w - 32.0))
+    let ph = min_f64(380.0, max_f64(220.0, win_h - 110.0))
     let px = center_x(0.0, win_w, pw)
-    let py: f64 = 96.0
+    let py = min_f64(96.0, max_f64(32.0, (win_h - ph) * 0.25))
 
     push_quad_ex(win, px, py, pw, ph, 14.0, 1.0, bg_modal(), border_strong())
+    if hit_rect(mx, my, px + 14.0, py + 14.0, pw - 28.0, 36.0) { want_cursor(win, 2) }
     push_quad_ex(win, px + 14.0, py + 14.0, pw - 28.0, 36.0, 9.0, 1.0, bg_card(), border_focus())
     let qd = if str_len(query) == 0 { "Type a command (Agent, Bot, Kanban, Terminal, Settings...)" } else { text_truncate(`${query}|`, 52) }
     draw_text(win, qd, px + 24.0, py + 24.0, 13.0, face_regular(), if str_len(query) == 0 { text_dim() } else { text_white() })
@@ -74,9 +75,10 @@ export fn draw_command_palette(
         if str_len(query) == 0 || fuzzy_score(query, lbl) >= 0 {
             let act = (shown == sel_idx)
             let hov = hit_rect(mx, my, px + 12.0, y, pw - 24.0, 34.0)
+            if hov { want_cursor(win, 1) }
             if act { push_quad_ex(win, px + 12.0, y, pw - 24.0, 34.0, 8.0, 1.0, bg_active(), border_focus()) }
             else if hov { push_quad(win, px + 12.0, y, pw - 24.0, 34.0, 8.0, bg_hover()) }
-            draw_text(win, lbl, px + 24.0, y + 9.0, 12.5, face_medium(), if act { text_white() } else { text_primary() })
+            draw_text(win, text_truncate(lbl, if pw < 420.0 { 30 } else { 48 }), px + 24.0, y + 9.0, 12.5, face_medium(), if act { text_white() } else { text_primary() })
             let hint = palette_cmd_hint(i)
             let hw = measure_text_width(hint, 10.5)
             draw_text(win, hint, px + pw - hw - 26.0, y + 10.5, 10.5, face_mono(), accent_cyan())
@@ -91,9 +93,9 @@ export fn draw_command_palette(
 export fn draw_toast_banner(win: i64, win_w: f64, win_h: f64, msg: string) needs { Ui } {
     if str_len(msg) == 0 { return }
     let t = text_truncate(msg, 48)
-    let tw = min_f64(360.0, measure_text_width(t, 12.0) + 36.0)
-    let tx = win_w - tw - 18.0
-    let ty = win_h - 68.0
+    let tw = min_f64(min_f64(360.0, win_w - 36.0), measure_text_width(t, 12.0) + 36.0)
+    let tx = max_f64(18.0, win_w - tw - 18.0)
+    let ty = max_f64(48.0, win_h - 68.0)
     push_quad_ex(win, tx, ty, tw, 34.0, 9.0, 1.0, bg_modal(), border_focus())
     push_quad(win, tx + 11.0, ty + 13.0, 8.0, 8.0, 4.0, accent_green())
     draw_text(win, t, tx + 25.0, ty + 10.0, 12.0, face_medium(), text_white())

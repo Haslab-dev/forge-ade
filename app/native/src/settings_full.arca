@@ -5,7 +5,10 @@ import {
     push_quad, push_quad_ex, push_clip, pop_clip,
     draw_icon, draw_text, draw_text_wrapped, measure_text_width, want_cursor
 } from "native"
-import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate, fuzzy_score } from "ui"
+import {
+    Bounds, bounds, split_h, responsive_centered,
+    hit_rect, center_x, center_y, min_f64, max_f64, text_truncate, fuzzy_score
+} from "ui"
 import {
     bg_canvas, bg_rail, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active,
     bg_modal, bg_backdrop, border_subtle, border_card, border_strong, border_focus,
@@ -25,6 +28,19 @@ import { StringVec, Vec } from "std/collections"
 import { len as str_len, eq as str_eq } from "std/string"
 
 export fn settings_section_count() -> i64 { return 9 }
+
+/// Responsive Settings left nav width via `pkg/ui` Flexbox `split_h` (clamps cleanly down to 640px).
+export fn settings_nav_width(win_w: f64) -> f64 {
+    let cols = split_h(bounds(0.0, 44.0, win_w, 600.0), 230.0, min_right: 340.0)
+    return max_f64(150.0, cols.get(0).w)
+}
+
+/// Responsive centered Settings content column bounds via `pkg/ui` `responsive_centered`.
+export fn settings_content_bounds(win_w: f64) -> Bounds {
+    let nav_w = settings_nav_width(win_w)
+    let area = bounds(nav_w + 1.0, 44.0, max_f64(240.0, win_w - nav_w - 1.0), 600.0)
+    return responsive_centered(area, 820.0, min_pad_x: 20.0)
+}
 
 export fn settings_section_name(idx: i64) -> string {
     if idx == 0 { return "General" }
@@ -165,8 +181,8 @@ export fn draw_settings_full(
     push_quad_ex(win, close_x, 9.0, 26.0, 26.0, 13.0, 1.0, if cl_hov { bg_hover() } else { bg_card() }, border_subtle())
     draw_icon(win, icon_x(), close_x + 6.5, 15.5, 13.0, text_muted())
 
-    // Full-Height Left Navigation Sidebar (`230px`)
-    let nav_w: f64 = 230.0
+    // Full-Height Responsive Left Navigation Sidebar (`split_h`)
+    let nav_w = settings_nav_width(win_w)
     push_quad(win, 0.0, top_h, nav_w, win_h - top_h, 0.0, bg_sidebar())
     push_quad(win, nav_w, top_h, 1.0, win_h - top_h, 0.0, border_subtle())
 
@@ -201,11 +217,10 @@ export fn draw_settings_full(
         i = i + 1
     }
 
-    // Centered Spacious Content Column (Full-height page canvas!)
-    let content_area_x = nav_w + 1.0
-    let content_area_w = max_f64(360.0, win_w - content_area_x)
-    let rw = min_f64(820.0, content_area_w - 72.0)
-    let rx = content_area_x + (content_area_w - rw) * 0.5
+    // Centered Responsive Content Column (`responsive_centered`, never overflows down to 640px!)
+    let cbox = settings_content_bounds(win_w)
+    let rw = cbox.w
+    let rx = cbox.x
 
     draw_text(win, settings_section_name(active_sec), rx, top_h + 22.0, 20.0, face_bold(), text_white())
     draw_text(win, settings_section_subtitle(active_sec), rx, top_h + 49.0, 12.0, face_regular(), text_muted())

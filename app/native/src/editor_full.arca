@@ -393,22 +393,25 @@ export fn draw_editor_full(
         }
     }
 
-    // Floating `Cmd+F` Find & Replace Overlay inside editor top-right
+    // Floating `Cmd+F` Find & Replace Overlay inside editor top-right (responsive width!)
     if find_open {
-        let fx = main_x + main_w - 314.0
+        let fw = min_f64(300.0, max_f64(220.0, main_w - 24.0))
+        let fx = main_x + main_w - fw - 14.0
         let fy = code_y + 8.0
-        push_quad_ex(win, fx, fy, 300.0, 68.0, 8.0, 1.0, bg_modal(), border_focus())
-        push_quad_ex(win, fx + 8.0, fy + 6.0, 284.0, 24.0, 5.0, 1.0, bg_card(), if !repl_focus { border_focus() } else { border_subtle() })
+        push_quad_ex(win, fx, fy, fw, 68.0, 8.0, 1.0, bg_modal(), border_focus())
+        push_quad_ex(win, fx + 8.0, fy + 6.0, fw - 16.0, 24.0, 5.0, 1.0, bg_card(), if !repl_focus { border_focus() } else { border_subtle() })
         let fd = if str_len(find_q) == 0 { "Find in file (Enter = next)..." } else if !repl_focus { text_truncate(`${find_q}|`, 32) } else { text_truncate(find_q, 32) }
         draw_text(win, fd, fx + 14.0, fy + 11.0, 11.0, face_regular(), if str_len(find_q) == 0 { text_dim() } else { text_primary() })
 
-        push_quad_ex(win, fx + 8.0, fy + 36.0, 200.0, 24.0, 5.0, 1.0, bg_card(), if repl_focus { border_focus() } else { border_subtle() })
+        let rw_in = max_f64(100.0, fw - 100.0)
+        push_quad_ex(win, fx + 8.0, fy + 36.0, rw_in, 24.0, 5.0, 1.0, bg_card(), if repl_focus { border_focus() } else { border_subtle() })
         let rd = if str_len(repl_q) == 0 { "Replace with..." } else if repl_focus { text_truncate(`${repl_q}|`, 22) } else { text_truncate(repl_q, 22) }
         draw_text(win, rd, fx + 14.0, fy + 41.0, 11.0, face_regular(), if str_len(repl_q) == 0 { text_dim() } else { text_primary() })
 
-        let rhov = hit_rect(mx, my, fx + 214.0, fy + 36.0, 78.0, 24.0)
-        push_quad_ex(win, fx + 214.0, fy + 36.0, 78.0, 24.0, 5.0, 1.0, if rhov { accent_indigo() } else { bg_active() }, border_focus())
-        draw_text(win, "Replace All", fx + 221.0, fy + 41.5, 10.0, face_semibold(), text_white())
+        let rbx = fx + fw - 86.0
+        let rhov = hit_rect(mx, my, rbx, fy + 36.0, 78.0, 24.0)
+        push_quad_ex(win, rbx, fy + 36.0, 78.0, 24.0, 5.0, 1.0, if rhov { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "Replace All", rbx + 7.0, fy + 41.5, 10.0, face_semibold(), text_white())
     }
     pop_clip(win)
 

@@ -9,7 +9,11 @@ import {
     push_quad, push_quad_ex, push_clip, pop_clip,
     draw_icon, draw_text, draw_text_wrapped, measure_text_wrapped, draw_tex, want_cursor
 } from "native"
-import { hit_rect, min_f64, max_f64, text_truncate } from "ui"
+import { List } from "std/list"
+import {
+    Bounds, bounds, bounds_contains, solve_grid,
+    hit_rect, min_f64, max_f64, text_truncate
+} from "ui"
 import {
     bg_rail, bg_sidebar, bg_card, bg_card_user, bg_card_code, bg_composer, bg_pill, bg_hover, bg_active, bg_modal, bg_scrollbar,
     border_subtle, border_card, border_strong, border_focus,
@@ -43,6 +47,17 @@ export fn studio_starter_html() -> string {
 export fn studio_side_w(side_open: bool) -> f64 {
     if side_open { return 336.0 }
     return 0.0
+}
+
+/// Responsive Studio Co-Creator sidebar width: clamps smoothly on narrow windows so workspace stays usable.
+export fn studio_side_w_fit(main_w: f64, side_open: bool) -> f64 {
+    if !side_open || main_w < 460.0 { return 0.0 }
+    return min_f64(336.0, max_f64(210.0, main_w * 0.36))
+}
+
+/// Responsive auto-fit CSS Grid layout for Studio Vault cards (shared by draw & click!).
+export fn studio_vault_grid(work_x: f64, body_y: f64, work_w: f64, body_h: f64, count: i64) -> List<Bounds> {
+    return solve_grid(bounds(work_x, body_y + 44.0, max_f64(200.0, work_w), max_f64(160.0, body_h - 44.0)), count, 198.0, 136.0, gap: 12.0, pad: 16.0)
 }
 
 export fn draw_studio_full(
@@ -133,11 +148,11 @@ export fn draw_studio_full(
 
     let body_y = view_y + hdr_h
     let body_h = max_f64(140.0, view_h - hdr_h)
-    let sw = studio_side_w(side_open)
+    let sw = studio_side_w_fit(main_w, side_open)
     let mut chat_content_h: f64 = 0.0
 
     // 2. Left Collapsible Studio Agent Chat Panel (Real Streaming Chat UI + ForgeADE Composer!)
-    if side_open {
+    if sw > 0.0 {
         push_quad(win, main_x, body_y, sw, body_h, 0.0, bg_sidebar())
         push_quad(win, main_x + sw - 1.0, body_y, 1.0, body_h, 0.0, border_subtle())
 
@@ -453,44 +468,41 @@ export fn draw_studio_full(
         return chat_content_h
     }
 
-    // 3C. VAULT Sub-Mode (Real ~/.forge-ade/studio/artifacts + slides + motion + outputs Gallery!)
+    // 3C. VAULT Sub-Mode (Responsive CSS Auto-Fit Grid via `pkg/ui` `solve_grid`!)
     push_clip(win, work_x, body_y, work_w, body_h)
     draw_text(win, `Studio Vault (${vault_names.len()} assets) · ~/.forge-ade/studio/artifacts · Click card to preview`, work_x + 20.0, body_y + 16.0, 13.0, face_semibold(), text_primary())
     let n = vault_names.len()
     if n == 0 {
         draw_text(win, "No studio assets found in ~/.forge-ade/studio or .forge/studio yet. Click + New HTML or Export PNG!", work_x + 20.0, body_y + 46.0, 12.0, face_regular(), text_muted())
     } else {
+        let cells = studio_vault_grid(work_x, body_y, work_w, body_h, n)
         let mut i: i64 = 0
-        let mut gx = work_x + 20.0
-        let mut gy = body_y + 48.0
-        while i < n && gy + 140.0 < body_y + body_h {
-            if gx + 208.0 > work_x + work_w - 16.0 {
-                gx = work_x + 20.0
-                gy = gy + 148.0
-            }
-            let hov = hit_rect(mx, my, gx, gy, 198.0, 136.0)
-            if hov { want_cursor(win, 1) }
-            push_quad_ex(win, gx, gy, 198.0, 136.0, 10.0, 1.0, if hov { bg_hover() } else { bg_card() }, if hov { border_focus() } else { border_card() })
-            let tid = if i < vault_texs.len() { vault_texs.get(i) } else { 0 }
-            let knd = if i < vault_kinds.len() { vault_kinds.get(i) } else { "studio" }
-            if tid > 0 {
-                draw_tex(win, tid, gx + 8.0, gy + 8.0, 182.0, 84.0, 0xFFFFFFFF)
-            } else {
-                push_quad(win, gx + 8.0, gy + 8.0, 182.0, 84.0, 7.0, bg_card_code())
-                draw_icon(win, icon_folder(), gx + 18.0, gy + 24.0, 18.0, accent_purple())
-                draw_text(win, knd, gx + 42.0, gy + 26.0, 11.0, face_semibold(), accent_cyan())
-            }
-            // Kind Pill Overlay top-right of thumbnail
-            push_quad(win, gx + 136.0, gy + 13.0, 48.0, 17.0, 4.0, 0x100F18CC)
-            draw_text(win, text_truncate(knd, 6), gx + 142.0, gy + 15.5, 9.0, face_semibold(), accent_cyan())
+        while i < n {
+            let cell = cells.get(i)
+            let gx = cell.x; let gy = cell.y; let gw = cell.w; let gh = cell.h
+            if gy + gh <= body_y + body_h + 24.0 {
+                let hov = bounds_contains(cell, mx, my)
+                if hov { want_cursor(win, 1) }
+                push_quad_ex(win, gx, gy, gw, gh, 10.0, 1.0, if hov { bg_hover() } else { bg_card() }, if hov { border_focus() } else { border_card() })
+                let tid = if i < vault_texs.len() { vault_texs.get(i) } else { 0 }
+                let knd = if i < vault_kinds.len() { vault_kinds.get(i) } else { "studio" }
+                if tid > 0 {
+                    draw_tex(win, tid, gx + 8.0, gy + 8.0, gw - 16.0, 84.0, 0xFFFFFFFF)
+                } else {
+                    push_quad(win, gx + 8.0, gy + 8.0, gw - 16.0, 84.0, 7.0, bg_card_code())
+                    draw_icon(win, icon_folder(), gx + 18.0, gy + 24.0, 18.0, accent_purple())
+                    draw_text(win, knd, gx + 42.0, gy + 26.0, 11.0, face_semibold(), accent_cyan())
+                }
+                push_quad(win, gx + gw - 60.0, gy + 13.0, 48.0, 17.0, 4.0, 0x100F18CC)
+                draw_text(win, text_truncate(knd, 6), gx + gw - 54.0, gy + 15.5, 9.0, face_semibold(), accent_cyan())
 
-            draw_text(win, text_truncate(vault_names.get(i), 22), gx + 10.0, gy + 98.0, 11.5, face_semibold(), text_primary())
-            draw_text(win, text_truncate(vault_paths.get(i), 18), gx + 10.0, gy + 116.0, 9.5, face_mono(), text_dim())
-            if hov {
-                push_quad_ex(win, gx + 130.0, gy + 111.0, 60.0, 18.0, 4.0, 1.0, bg_pill(), border_subtle())
-                draw_text(win, "Finder", gx + 142.0, gy + 113.5, 9.5, face_medium(), accent_cyan())
+                draw_text(win, text_truncate(vault_names.get(i), 22), gx + 10.0, gy + 98.0, 11.5, face_semibold(), text_primary())
+                draw_text(win, text_truncate(vault_paths.get(i), 18), gx + 10.0, gy + 116.0, 9.5, face_mono(), text_dim())
+                if hov {
+                    push_quad_ex(win, gx + gw - 68.0, gy + 111.0, 60.0, 18.0, 4.0, 1.0, bg_pill(), border_subtle())
+                    draw_text(win, "Finder", gx + gw - 56.0, gy + 113.5, 9.5, face_medium(), accent_cyan())
+                }
             }
-            gx = gx + 210.0
             i = i + 1
         }
     }

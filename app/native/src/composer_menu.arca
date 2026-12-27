@@ -1,18 +1,20 @@
-/// ForgeADE Composer `/` Slash Command & `@` File-Mention Autocomplete Popover in Pure Arca.
-/// Ported from `forge-ade/app/native/pkg/ui/composer_menu.go`.
+/// ForgeADE Composer `/` Slash Command & `@` File-Mention Autocomplete Popover in Arca v2.
+/// Uses typed `List<ComposerMenuItem>` with automatic RAII `Drop` (replaces 3 parallel `StringVec`s!).
 
-import { push_quad, push_quad_ex, draw_text, measure_text_width } from "native"
+import { List } from "std/list"
+import { push_quad, push_quad_ex, draw_text, measure_text_width, want_cursor } from "native"
 import { hit_rect, min_f64, max_f64, text_truncate, fuzzy_score } from "ui"
 import {
-    bg_popover, bg_card, bg_hover, bg_active, bg_pill,
+    bg_popover, bg_hover, bg_active, bg_pill,
     border_subtle, border_strong, border_focus,
     accent_indigo, accent_cyan, accent_green, accent_amber, accent_purple, accent_orange,
-    text_primary, text_secondary, text_muted, text_dim, text_white,
-    face_regular, face_medium, face_semibold, face_mono
+    text_primary, text_muted, text_dim, text_white,
+    face_regular, face_semibold, face_mono
 } from "@/app/native/pkg/theme"
+import { ComposerMenuItem } from "./models.arca"
 import { StringVec } from "std/collections"
 import {
-    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower,
+    len as str_len, eq as str_eq, lower as str_lower,
     starts_with as str_starts_with, slice as str_slice, rfind as str_rfind
 } from "std/string"
 
@@ -47,67 +49,63 @@ export fn composer_menu_query(input_text: string, menu_mode: i64) -> string {
     return ""
 }
 
-fn push_if_match(
-    q: string, name: string, desc: string, cat: string,
-    names_out: StringVec, descs_out: StringVec, cats_out: StringVec
-) {
-    if names_out.len() >= 8 { return }
+fn push_if_match(q: string, name: string, desc: string, cat: string, out: List<ComposerMenuItem>) {
+    if out.len() >= 8 { return }
     if str_len(q) == 0 || fuzzy_score(q, name) >= 0 || fuzzy_score(q, desc) >= 0 {
-        names_out.push(name); descs_out.push(desc); cats_out.push(cat)
+        out.push(ComposerMenuItem { name: name, desc: desc, category: cat })
     }
 }
 
-/// Populate up to 8 fuzzy-matched suggestions into `(names_out, descs_out, cats_out)`.
+/// Populate up to 8 fuzzy-matched suggestions into a single typed `List<ComposerMenuItem>`.
 export fn build_composer_suggestions(
     menu_mode: i64, query: string,
     ws_files: StringVec, mcp_names: StringVec, skills: StringVec,
-    names_out: StringVec, descs_out: StringVec, cats_out: StringVec
+    out: List<ComposerMenuItem>
 ) -> i64 {
-    names_out.clear(); descs_out.clear(); cats_out.clear()
+    out.clear()
     if menu_mode == 1 {
-        push_if_match(query, "/goal", "Set or run autonomous goal", "goal", names_out, descs_out, cats_out)
-        push_if_match(query, "/plan", "Create step-by-step plan before acting", "plan", names_out, descs_out, cats_out)
-        push_if_match(query, "/git", "Run git status -sb in workspace", "mode", names_out, descs_out, cats_out)
-        push_if_match(query, "/diff", "Show workspace git diff --stat", "mode", names_out, descs_out, cats_out)
-        push_if_match(query, "/ls", "List workspace files", "mode", names_out, descs_out, cats_out)
-        push_if_match(query, "/read ", "Read a file into chat context", "file", names_out, descs_out, cats_out)
-        push_if_match(query, "/model", "Switch active LLM model or harness", "mode", names_out, descs_out, cats_out)
-        push_if_match(query, "/settings", "Open ForgeADE settings", "mode", names_out, descs_out, cats_out)
-        push_if_match(query, "/notes", "Open workspace notes scratchpad", "mode", names_out, descs_out, cats_out)
-        push_if_match(query, "/clear", "Clear active conversation messages", "mode", names_out, descs_out, cats_out)
-        push_if_match(query, "/ssh", "Open SSH Remote Connections modal", "mode", names_out, descs_out, cats_out)
-        push_if_match(query, "/browser", "Open Embedded Browser Viewer", "mode", names_out, descs_out, cats_out)
+        push_if_match(query, "/goal", "Set or run autonomous goal", "goal", out)
+        push_if_match(query, "/plan", "Create step-by-step plan before acting", "plan", out)
+        push_if_match(query, "/git", "Run git status -sb in workspace", "mode", out)
+        push_if_match(query, "/diff", "Show workspace git diff --stat", "mode", out)
+        push_if_match(query, "/ls", "List workspace files", "mode", out)
+        push_if_match(query, "/read ", "Read a file into chat context", "file", out)
+        push_if_match(query, "/model", "Switch active LLM model or harness", "mode", out)
+        push_if_match(query, "/settings", "Open ForgeADE settings", "mode", out)
+        push_if_match(query, "/notes", "Open workspace notes scratchpad", "mode", out)
+        push_if_match(query, "/clear", "Clear active conversation messages", "mode", out)
+        push_if_match(query, "/ssh", "Open SSH Remote Connections modal", "mode", out)
+        push_if_match(query, "/browser", "Open Embedded Browser Viewer", "mode", out)
         let mut mi: i64 = 0
-        while mi < mcp_names.len() && names_out.len() < 8 {
-            push_if_match(query, `/mcp:${mcp_names.get(mi)}`, `MCP server · ${mcp_names.get(mi)}`, "mcp", names_out, descs_out, cats_out)
+        while mi < mcp_names.len() && out.len() < 8 {
+            push_if_match(query, `/mcp:${mcp_names.get(mi)}`, `MCP server · ${mcp_names.get(mi)}`, "mcp", out)
             mi = mi + 1
         }
         let mut si: i64 = 0
-        while si < skills.len() && names_out.len() < 8 {
-            push_if_match(query, `/${skills.get(si)}`, `Skill · ${skills.get(si)}`, "skill", names_out, descs_out, cats_out)
+        while si < skills.len() && out.len() < 8 {
+            push_if_match(query, `/${skills.get(si)}`, `Skill · ${skills.get(si)}`, "skill", out)
             si = si + 1
         }
     } else if menu_mode == 2 {
         let mut fi: i64 = 0
-        while fi < ws_files.len() && names_out.len() < 8 {
+        while fi < ws_files.len() && out.len() < 8 {
             let f = ws_files.get(fi)
             if !str_starts_with(f, "▸ ") && !str_starts_with(f, "▾ ") {
-                push_if_match(query, `@${f}`, "Attach workspace file", "file", names_out, descs_out, cats_out)
+                push_if_match(query, `@${f}`, "Attach workspace file", "file", out)
             }
             fi = fi + 1
         }
     }
-    return names_out.len()
+    return out.len()
 }
 
 export fn draw_composer_menu(
     win: i64, col_x: f64, col_w: f64, comp_y: f64, mx: f64, my: f64,
-    menu_mode: i64, sel_idx: i64,
-    names: StringVec, descs: StringVec, cats: StringVec
+    menu_mode: i64, sel_idx: i64, items: List<ComposerMenuItem>
 ) needs { Ui } {
-    let n = names.len()
+    let n = items.len()
     if n == 0 { return }
-    let mw = min_f64(520.0, col_w - 24.0)
+    let mw = min_f64(520.0, max_f64(240.0, col_w - 24.0))
     let mh = 34.0 + (1.0 * n) * 32.0 + 8.0
     let px = col_x + 12.0
     let py = max_f64(48.0, comp_y - mh - 8.0)
@@ -123,18 +121,19 @@ export fn draw_composer_menu(
     while i < n {
         let is_sel = (i == sel_idx)
         let hov = hit_rect(mx, my, px + 6.0, y, mw - 12.0, 30.0)
+        if hov { want_cursor(win, 1) }
         if is_sel { push_quad_ex(win, px + 6.0, y, mw - 12.0, 30.0, 7.0, 1.0, bg_active(), border_focus()) }
         else if hov { push_quad(win, px + 6.0, y, mw - 12.0, 30.0, 7.0, bg_hover()) }
 
-        let nm = names.get(i)
-        let dc = descs.get(i)
-        let ct = cats.get(i)
-        draw_text(win, text_truncate(nm, 26), px + 14.0, y + 7.5, 12.0, face_mono(), if is_sel { text_white() } else { text_primary() })
-        draw_text(win, text_truncate(dc, 34), px + 186.0, y + 8.5, 11.0, face_regular(), text_muted())
+        let it = items.get(i)
+        draw_text(win, text_truncate(it.name, 26), px + 14.0, y + 7.5, 12.0, face_mono(), if is_sel { text_white() } else { text_primary() })
+        if mw >= 360.0 {
+            draw_text(win, text_truncate(it.desc, 30), px + 180.0, y + 8.5, 11.0, face_regular(), text_muted())
+        }
 
-        let bw = max_f64(36.0, measure_text_width(ct, 9.5) + 12.0)
+        let bw = max_f64(36.0, measure_text_width(it.category, 9.5) + 12.0)
         push_quad(win, px + mw - bw - 14.0, y + 6.5, bw, 17.0, 4.0, bg_pill())
-        draw_text(win, ct, px + mw - bw - 8.0, y + 9.0, 9.5, face_semibold(), cat_color(ct))
+        draw_text(win, it.category, px + mw - bw - 8.0, y + 9.0, 9.5, face_semibold(), cat_color(it.category))
         y = y + 32.0
         i = i + 1
     }
@@ -144,7 +143,7 @@ export fn hit_test_composer_menu(
     col_x: f64, col_w: f64, comp_y: f64, mx: f64, my: f64, count: i64
 ) -> i64 {
     if count <= 0 { return -1 }
-    let mw = min_f64(520.0, col_w - 24.0)
+    let mw = min_f64(520.0, max_f64(240.0, col_w - 24.0))
     let mh = 34.0 + (1.0 * count) * 32.0 + 8.0
     let px = col_x + 12.0
     let py = max_f64(48.0, comp_y - mh - 8.0)

@@ -1,0 +1,23 @@
+/// Strongly-Typed Arca v2 Domain Models for ForgeADE (`List<T>` + automatic RAII `Drop`).
+/// Replaces parallel `StringVec` arrays with clean, self-documenting value structs.
+
+export struct WorktreeItem {
+    path: string,
+    branch: string
+}
+
+export struct AttachmentItem {
+    path: string,
+    name: string
+}
+
+export struct ComposerMenuItem {
+    name: string,
+    desc: string,
+    category: string
+}
+
+export struct ApprovalItem {
+    title: string,
+    desc: string
+}
