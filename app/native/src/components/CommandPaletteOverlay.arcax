@@ -4,7 +4,7 @@ import { Element, el_arena_reset, el_list_new, el_list_push } from "react"
 import { Col, Row, Text, Input, Divider, Modal, Popover, cn, min_f64, max_f64, fuzzy_score } from "ui"
 import { paint_react_region } from "native"
 import { active_ui_theme } from "../context/ThemeContext"
-import { palette_cmd_count, palette_cmd_label } from "../palette.arca"
+import { palette_cmd_count, palette_cmd_label } from "../utils/ui_helpers.arca"
 import { len as str_len } from "std/string"
 
 fn noop_icon(_name: string) -> i64 {

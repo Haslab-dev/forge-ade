@@ -6,7 +6,7 @@ import { Col, Row, Text, Button, Badge, TextArea, CodeBlock, Divider, Spacer, Sc
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
 import { topbar_height, statusbar_height } from "@/app/native/pkg/theme"
-import { right_drawer_width } from "../right_drawer.arca"
+import { right_drawer_width } from "../utils/ui_helpers.arca"
 import { len as str_len, starts_with as str_starts_with, split as str_split, split_count as str_split_count } from "std/string"
 
 export struct RightDrawerProps {

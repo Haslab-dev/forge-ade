@@ -9,7 +9,7 @@ import {
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
 import { topbar_height, rail_width, statusbar_height, theme_name } from "@/app/native/pkg/theme"
-import { settings_section_count, settings_section_name } from "../settings_full.arca"
+import { settings_section_count, settings_section_name } from "../utils/ui_helpers.arca"
 import { harness_count, harness_name } from "@/core/acp"
 import { permission_label, effort_label } from "@/core/rakitkode"
 import { icon_settings, icon_x, icon_plus } from "@/app/native/pkg/icons"

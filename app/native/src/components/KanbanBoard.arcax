@@ -5,7 +5,7 @@ import { el_arena_reset, el_list_new, el_list_push } from "react"
 import { Col, Row, Text, Icon, Input, Button, Badge, Divider, Spacer, cn, text_truncate } from "ui"
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { kb_col_index, kb_matches_filter, kb_matches_search } from "../kanban_view.arca"
+import { kb_col_index, kb_matches_filter, kb_matches_search } from "../utils/ui_helpers.arca"
 import { icon_kanban, icon_plus } from "@/app/native/pkg/icons"
 import { eq as str_eq } from "std/string"
 
@@ -56,7 +56,7 @@ fn lane_cards(props: KanbanBoardProps, lane_idx: i64) -> i64 {
         let asg = i < props.assignees.len() ? props.assignees.get(i) : ""
         if kb_col_index(st) == lane_idx
         && kb_matches_filter(pri, props.pri_filter)
-        && kb_matches_search(k, ttl, dsc, asg, props.search_q)
+        && kb_matches_search(props.search_q, k, ttl, dsc, asg)
         {
             el_list_push(
                 cards,

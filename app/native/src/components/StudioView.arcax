@@ -8,7 +8,7 @@ import {
 } from "ui"
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { paint_swatch_rgba, studio_side_w_fit } from "../studio_full.arca"
+import { paint_swatch_rgba, studio_side_w_fit } from "../utils/ui_helpers.arca"
 import { icon_palette, icon_sparkles, icon_arrow_up } from "@/app/native/pkg/icons"
 import { eq as str_eq, len as str_len } from "std/string"
 

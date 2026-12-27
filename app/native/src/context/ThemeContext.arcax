@@ -1,8 +1,33 @@
-/// React Theme Context & Provider for ForgeADE-Arca (`Dark` / `Light` live switching).
+/// React Theme Context & Provider for ForgeADE-Arca (`Obsidian Dark` / `Midnight Iris` / `Warm Stone Light`).
 
 import { rt_slot_get, rt_slot_set } from "std/cell"
 import { Element, Context, createContext, useContext } from "react"
-import { Theme, dark_theme, light_theme } from "ui"
+import { Theme } from "ui"
+import {
+    bg_canvas,
+    bg_card,
+    bg_composer,
+    bg_modal,
+    bg_sidebar,
+    bg_rail,
+    bg_hover,
+    bg_active,
+    bg_pill,
+    bg_card_code,
+    bg_backdrop,
+    accent_indigo,
+    accent_indigo_dim,
+    accent_green,
+    accent_amber,
+    accent_red,
+    accent_cyan,
+    text_primary,
+    text_secondary,
+    text_muted,
+    text_on_accent,
+    border_subtle,
+    border_strong
+} from "@/app/native/pkg/theme"
 
 fn slot_theme_ctx_stack() -> i64 {
     return 82
@@ -10,21 +35,6 @@ fn slot_theme_ctx_stack() -> i64 {
 
 fn slot_theme_ctx_default() -> i64 {
     return 83
-}
-
-export fn theme_context() -> Context<Theme> {
-    let sh = rt_slot_get(slot_theme_ctx_stack())
-    let dh = rt_slot_get(slot_theme_ctx_default())
-    if sh != 0 && dh != 0 {
-        return Context<Theme> {
-            stack_handle: sh,
-            default_handle: dh
-        }
-    }
-    let ctx = createContext<Theme>(dark_theme())
-    rt_slot_set(slot_theme_ctx_stack(), ctx.stack_handle)
-    rt_slot_set(slot_theme_ctx_default(), ctx.default_handle)
-    return ctx
 }
 
 export struct ViewportCtx {
@@ -37,7 +47,48 @@ export struct ViewportCtx {
 }
 
 export fn active_ui_theme(is_dark: bool) -> Theme {
-    return is_dark ? dark_theme() : light_theme()
+    return Theme {
+        is_dark: is_dark,
+        bg: bg_canvas(),
+        surface: bg_card(),
+        elevated: bg_composer(),
+        modal: bg_modal(),
+        sidebar: bg_sidebar(),
+        rail: bg_rail(),
+        hover: bg_hover(),
+        active: bg_active(),
+        pill: bg_pill(),
+        input: bg_card_code(),
+        backdrop: bg_backdrop(),
+        accent: accent_indigo(),
+        accent_hover: 0x4F46E5FF,
+        accent_soft: accent_indigo_dim(),
+        primary: text_primary(),
+        secondary: text_secondary(),
+        muted: text_muted(),
+        white: text_on_accent(),
+        subtle: border_subtle(),
+        strong: border_strong(),
+        success: accent_green(),
+        warning: accent_amber(),
+        danger: accent_red(),
+        info: accent_cyan()
+    }
+}
+
+export fn theme_context() -> Context<Theme> {
+    let sh = rt_slot_get(slot_theme_ctx_stack())
+    let dh = rt_slot_get(slot_theme_ctx_default())
+    if sh != 0 && dh != 0 {
+        return Context<Theme> {
+            stack_handle: sh,
+            default_handle: dh
+        }
+    }
+    let ctx = createContext<Theme>(active_ui_theme(true))
+    rt_slot_set(slot_theme_ctx_stack(), ctx.stack_handle)
+    rt_slot_set(slot_theme_ctx_default(), ctx.default_handle)
+    return ctx
 }
 
 export fn useTheme() -> Theme {

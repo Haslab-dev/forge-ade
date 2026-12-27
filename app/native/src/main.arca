@@ -59,47 +59,32 @@ import {
     load_project_icon_paths, save_project_icon_override, load_rail_shortcuts, save_rail_shortcuts,
     load_workspace_notes, save_workspace_notes, fork_session_file, delete_session_file
 } from "@/core/sessions"
-import {
-    sidebar_projects_hit_test,
-    rebuild_chat_heights, sum_chat_heights, update_last_chat_height, hit_test_worked_bar,
-    hit_test_tool_row, hit_test_worked_scroll_area, get_work_row_line,
-    hit_test_chat_footer, hit_test_chat_code_copy, hit_test_chat_link, hit_test_chat_files_undo
-} from "./widgets.arca"
-import {
-    composer_menu_mode, composer_menu_query, build_composer_suggestions,
-    hit_test_composer_menu
-} from "./composer_menu.arca"
-import {
-    load_git_worktrees, create_git_worktree,
-    hit_test_rename_modal, hit_test_new_task_modal, hit_test_worktree_modal
-} from "./modals.arca"
 import { WorktreeItem, AttachmentItem, ComposerMenuItem } from "./models.arca"
 import { List } from "std/list"
-import { load_ssh_hosts, music_toggle_system } from "./extras.arca"
 import {
+    load_git_worktrees, create_git_worktree,
     git_refresh_all, git_load_file_diff, git_load_commit_diff,
     git_stage_file, git_unstage_file, git_discard_file, git_stage_all, git_unstage_all,
     git_commit, git_checkout, git_create_branch, git_remote_op, git_stash_op, git_remote_host,
     git_client_hit_test
-} from "./git_client.arca"
-import { extract_symbols, strip_ansi_simple } from "./editor_full.arca"
-import { is_image_path, hit_test_image_viewer } from "./image_viewer.arca"
+} from "./services/git_service.arca"
 import {
-    settings_section_count, settings_section_name, settings_nav_width, settings_content_bounds
-} from "./settings_full.arca"
-import { palette_cmd_count, palette_cmd_label } from "./palette.arca"
-import { right_drawer_width } from "./right_drawer.arca"
-import { hit_test_context_menu } from "./context_menu.arca"
+    palette_cmd_count, palette_cmd_label, right_drawer_width, bot_nav_w, bot_insp_w,
+    settings_section_count, settings_section_name, settings_nav_width, settings_content_bounds,
+    paint_swatch_rgba, studio_starter_html, studio_side_w, studio_side_w_fit, studio_vault_grid,
+    kb_col_index, kb_col_rects, kb_matches_filter, kb_matches_search, hit_test_kanban_detail_modal,
+    extract_symbols, strip_ansi_simple, load_ssh_hosts, music_toggle_system,
+    is_image_path, hit_test_image_viewer, hit_test_context_menu,
+    composer_menu_mode, composer_menu_query, build_composer_suggestions, hit_test_composer_menu,
+    hit_test_rename_modal, hit_test_new_task_modal, hit_test_worktree_modal,
+    sidebar_projects_hit_test, get_work_row_line,
+    rebuild_chat_heights, sum_chat_heights, update_last_chat_height,
+    hit_test_worked_bar, hit_test_tool_row, hit_test_worked_scroll_area,
+    hit_test_chat_footer, hit_test_chat_code_copy, hit_test_chat_link, hit_test_chat_files_undo
+} from "./utils/ui_helpers.arca"
 import {
     paint_w, paint_h, PaintDoc, paint_doc_empty, paint_doc_new
 } from "@/core/paint"
-import {
-    paint_swatch_rgba, studio_starter_html, studio_side_w, studio_side_w_fit, studio_vault_grid
-} from "./studio_full.arca"
-import {
-    kb_col_index, kb_col_rects, kb_matches_filter, kb_matches_search,
-    hit_test_kanban_detail_modal
-} from "./kanban_view.arca"
 import { forge_store_sync } from "./store/app_store.arca"
 import { ViewportCtx } from "./context/ThemeContext"
 import {
@@ -136,10 +121,6 @@ import {
     paint_toast_banner_arcax,
     paint_command_palette_arcax
 } from "./components"
-import {
-    bot_nav_w, bot_insp_w, draw_bot_left_nav, draw_bot_header,
-    draw_bot_dashboard_view, draw_bot_right_inspector, draw_bot_reset_modal
-} from "./bots_view.arca"
 import { exists as fs_exists, read as fs_read, write as fs_write, list_dir as fs_list_dir, is_file as fs_is_file, is_dir as fs_is_dir, modified_ms as fs_mtime, mkdir_all as fs_mkdir_all } from "std/fs"
 import { current_dir as env_cwd } from "std/env"
 import { now_ms, unix_ms } from "std/time"
