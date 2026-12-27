@@ -1,0 +1,177 @@
+/// ForgeADE Essential Modals in Pure Arca:
+/// 1. Rename Session Modal (`modal_kind == 1`)
+/// 2. New Task with Agent / CLI Modal (`modal_kind == 2`)
+/// 3. Git Worktree Manager Modal (`modal_kind == 3`)
+
+import { push_quad, push_quad_ex, draw_icon, draw_text, measure_text_width, exec_capture } from "native"
+import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate } from "ui"
+import {
+    bg_backdrop, bg_modal, bg_sidebar, bg_card, bg_pill, bg_hover, bg_active,
+    border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_cyan, accent_green, accent_purple,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_on_accent,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import { icon_git_branch, icon_plus, icon_x, icon_sparkles, icon_pencil } from "icons"
+import { harness_count, harness_name, harness_glyph } from "acp"
+import { permission_label, effort_label } from "rakitkode"
+import { StringVec } from "std/collections"
+import { len as str_len, trim as str_trim, split as str_split, split_count as str_split_count, starts_with as str_starts_with, slice as str_slice } from "std/string"
+
+/// Parse `git worktree list --porcelain` into `(paths_out, branches_out)`.
+export fn load_git_worktrees(ws_dir: string, paths_out: StringVec, branches_out: StringVec) -> i64 needs { Process } {
+    paths_out.clear(); branches_out.clear()
+    let raw = exec_capture(`git -C "${ws_dir}" worktree list --porcelain 2>/dev/null`)
+    if str_len(str_trim(raw)) == 0 { return 0 }
+    let n = str_split_count(raw, "\n")
+    let mut cur_p = ""
+    let mut cur_b = "detached"
+    let mut i: i64 = 0
+    while i < n {
+        let ln = str_trim(str_split(raw, "\n", i))
+        if str_starts_with(ln, "worktree ") {
+            if str_len(cur_p) > 0 { paths_out.push(cur_p); branches_out.push(cur_b) }
+            cur_p = str_trim(str_slice(ln, 9))
+            cur_b = "detached"
+        } else if str_starts_with(ln, "branch ") {
+            let br = str_trim(str_slice(ln, 7))
+            let bn = str_split_count(br, "/")
+            cur_b = if bn > 0 { str_split(br, "/", bn - 1) } else { br }
+        }
+        i = i + 1
+    }
+    if str_len(cur_p) > 0 { paths_out.push(cur_p); branches_out.push(cur_b) }
+    return paths_out.len()
+}
+
+export fn create_git_worktree(ws_dir: string, branch_name: string) -> string needs { Process } {
+    let b = str_trim(branch_name)
+    if str_len(b) == 0 { return "" }
+    let dst = `${ws_dir}-wt-${b}`
+    let out = str_trim(exec_capture(`git -C "${ws_dir}" worktree add -b "${b}" "${dst}" 2>&1`))
+    let _o = out
+    return dst
+}
+
+// ─── 1. Rename Session Modal ─────────────────────────────────────────────────
+
+export fn draw_rename_modal(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64, text_val: string
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let mw: f64 = 420.0; let mh: f64 = 166.0
+    let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
+
+    push_quad_ex(win, x, y, mw, mh, 12.0, 1.0, bg_modal(), border_strong())
+    draw_icon(win, icon_pencil(), x + 16.0, y + 16.0, 15.0, accent_indigo())
+    draw_text(win, "Rename Session", x + 38.0, y + 15.0, 14.0, face_semibold(), text_white())
+    push_quad(win, x + 14.0, y + 42.0, mw - 28.0, 1.0, 0.0, border_subtle())
+
+    push_quad_ex(win, x + 16.0, y + 56.0, mw - 32.0, 36.0, 8.0, 1.0, bg_card(), border_focus())
+    draw_text(win, text_truncate(`${text_val}|`, 44), x + 26.0, y + 66.0, 12.5, face_regular(), text_primary())
+
+    let fy = y + mh - 46.0
+    let chov = hit_rect(mx, my, x + mw - 170.0, fy, 72.0, 30.0)
+    push_quad_ex(win, x + mw - 170.0, fy, 72.0, 30.0, 7.0, 1.0, if chov { bg_hover() } else { bg_pill() }, border_card())
+    draw_text(win, "Cancel", x + mw - 154.0, fy + 8.0, 12.0, face_medium(), text_secondary())
+
+    let shov = hit_rect(mx, my, x + mw - 90.0, fy, 74.0, 30.0)
+    push_quad_ex(win, x + mw - 90.0, fy, 74.0, 30.0, 7.0, 1.0, if shov { accent_indigo() } else { bg_active() }, border_focus())
+    draw_text(win, "Save", x + mw - 67.0, fy + 8.0, 12.0, face_semibold(), text_on_accent())
+}
+
+// ─── 2. New Task with Agent / CLI Modal ──────────────────────────────────────
+
+export fn draw_new_task_modal(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
+    proj_name: string, harness: i64, perm_mode: i64, effort_idx: i64, prompt_val: string
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let mw: f64 = 560.0; let mh: f64 = 340.0
+    let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
+
+    push_quad_ex(win, x, y, mw, mh, 14.0, 1.0, bg_modal(), border_strong())
+    draw_icon(win, icon_sparkles(), x + 18.0, y + 16.0, 16.0, accent_purple())
+    draw_text(win, `New Task · ${proj_name}`, x + 40.0, y + 15.0, 14.5, face_semibold(), text_white())
+    push_quad(win, x + 14.0, y + 44.0, mw - 28.0, 1.0, 0.0, border_subtle())
+
+    draw_text(win, "AGENT HARNESS", x + 18.0, y + 56.0, 10.0, face_semibold(), text_dim())
+    let hw = (mw - 60.0) * 0.2
+    let mut hi: i64 = 0
+    let mut hx = x + 18.0
+    while hi < harness_count() {
+        let act = (hi == harness)
+        let hov = hit_rect(mx, my, hx, y + 74.0, hw, 32.0)
+        push_quad_ex(win, hx, y + 74.0, hw, 32.0, 7.0, 1.0, if act { bg_active() } else if hov { bg_hover() } else { bg_card() }, if act { border_focus() } else { border_subtle() })
+        draw_text(win, `${harness_glyph(hi)} ${text_truncate(harness_name(hi), 9)}`, hx + 8.0, y + 83.0, 10.5, face_medium(), if act { text_white() } else { text_secondary() })
+        hx = hx + hw + 6.0; hi = hi + 1
+    }
+
+    draw_text(win, "PERMISSION & EFFORT", x + 18.0, y + 118.0, 10.0, face_semibold(), text_dim())
+    let mut pi: i64 = 0; let mut px = x + 18.0
+    while pi < 4 {
+        let act = (pi == perm_mode)
+        push_quad_ex(win, px, y + 136.0, 96.0, 26.0, 6.0, 1.0, if act { bg_active() } else { bg_card() }, if act { border_focus() } else { border_subtle() })
+        draw_text(win, permission_label(pi), px + 10.0, y + 142.5, 10.5, face_medium(), if act { text_white() } else { text_secondary() })
+        px = px + 102.0; pi = pi + 1
+    }
+    push_quad_ex(win, x + mw - 110.0, y + 136.0, 92.0, 26.0, 6.0, 1.0, bg_pill(), border_card())
+    draw_text(win, `Effort: ${effort_label(effort_idx)}`, x + mw - 102.0, y + 142.5, 10.5, face_medium(), accent_cyan())
+
+    draw_text(win, "INITIAL PROMPT", x + 18.0, y + 176.0, 10.0, face_semibold(), text_dim())
+    push_quad_ex(win, x + 18.0, y + 194.0, mw - 36.0, 82.0, 8.0, 1.0, bg_card(), border_focus())
+    let pd = if str_len(prompt_val) == 0 { "Describe the task to start immediately...|" } else { text_truncate(`${prompt_val}|`, 120) }
+    draw_text(win, pd, x + 28.0, y + 206.0, 12.5, face_regular(), if str_len(prompt_val) == 0 { text_dim() } else { text_primary() })
+
+    let fy = y + mh - 46.0
+    push_quad_ex(win, x + mw - 196.0, fy, 74.0, 30.0, 7.0, 1.0, bg_pill(), border_card())
+    draw_text(win, "Cancel", x + mw - 178.0, fy + 8.0, 12.0, face_medium(), text_secondary())
+
+    let rhov = hit_rect(mx, my, x + mw - 114.0, fy, 96.0, 30.0)
+    push_quad_ex(win, x + mw - 114.0, fy, 96.0, 30.0, 7.0, 1.0, if rhov { accent_indigo() } else { bg_active() }, border_focus())
+    draw_text(win, "Start Task", x + mw - 96.0, fy + 8.0, 12.0, face_semibold(), text_on_accent())
+}
+
+// ─── 3. Git Worktree Manager Modal ───────────────────────────────────────────
+
+export fn draw_worktree_modal(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
+    active_ws: string, new_branch: string, wt_paths: StringVec, wt_branches: StringVec
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let mw: f64 = 560.0; let mh: f64 = 380.0
+    let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
+
+    push_quad_ex(win, x, y, mw, mh, 14.0, 1.0, bg_modal(), border_strong())
+    draw_icon(win, icon_git_branch(), x + 18.0, y + 16.0, 16.0, accent_cyan())
+    draw_text(win, "Git Worktree Manager", x + 40.0, y + 15.0, 14.5, face_semibold(), text_white())
+
+    let chov = hit_rect(mx, my, x + mw - 38.0, y + 12.0, 24.0, 24.0)
+    if chov { push_quad(win, x + mw - 38.0, y + 12.0, 24.0, 24.0, 6.0, bg_hover()) }
+    draw_icon(win, icon_x(), x + mw - 32.0, y + 18.0, 12.5, text_muted())
+    push_quad(win, x + 14.0, y + 44.0, mw - 28.0, 1.0, 0.0, border_subtle())
+
+    // Create new worktree row
+    push_quad_ex(win, x + 18.0, y + 56.0, mw - 134.0, 32.0, 8.0, 1.0, bg_card(), border_focus())
+    let bd = if str_len(new_branch) == 0 { "New worktree branch name...|" } else { text_truncate(`${new_branch}|`, 44) }
+    draw_text(win, bd, x + 28.0, y + 65.0, 12.0, face_mono(), if str_len(new_branch) == 0 { text_dim() } else { text_primary() })
+    let ahov = hit_rect(mx, my, x + mw - 108.0, y + 56.0, 90.0, 32.0)
+    push_quad_ex(win, x + mw - 108.0, y + 56.0, 90.0, 32.0, 8.0, 1.0, if ahov { accent_indigo() } else { bg_active() }, border_focus())
+    draw_icon(win, icon_plus(), x + mw - 98.0, y + 65.0, 13.0, text_on_accent())
+    draw_text(win, "Create", x + mw - 80.0, y + 65.0, 12.0, face_semibold(), text_on_accent())
+
+    draw_text(win, `ACTIVE WORKTREES (${wt_paths.len()}) · CLICK TO SWITCH`, x + 18.0, y + 102.0, 10.0, face_semibold(), text_dim())
+    let mut i: i64 = 0
+    let mut ry = y + 122.0
+    while i < wt_paths.len() && i < 5 {
+        let wp = wt_paths.get(i)
+        let wb = wt_branches.get(i)
+        let act = str_len(active_ws) > 0 && str_len(wp) == str_len(active_ws) && str_starts_with(wp, active_ws)
+        let hov = hit_rect(mx, my, x + 18.0, ry, mw - 36.0, 44.0)
+        push_quad_ex(win, x + 18.0, ry, mw - 36.0, 44.0, 8.0, 1.0, if act { bg_active() } else if hov { bg_hover() } else { bg_card() }, if act { border_focus() } else { border_subtle() })
+        push_quad(win, x + 30.0, ry + 18.0, 7.0, 7.0, 3.5, if act { accent_green() } else { text_dim() })
+        draw_text(win, wb, x + 44.0, ry + 8.0, 12.5, face_semibold(), if act { text_white() } else { text_primary() })
+        draw_text(win, text_truncate(wp, 56), x + 44.0, ry + 26.0, 10.5, face_mono(), text_muted())
+        ry = ry + 50.0; i = i + 1
+    }
+}

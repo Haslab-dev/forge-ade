@@ -15,7 +15,7 @@ import {
     bg_card, bg_card_code, bg_pill, bg_inline_code, bg_hover, bg_sidebar, border_subtle, border_card,
     accent_indigo, accent_cyan, accent_purple,
     text_primary, text_secondary, text_muted, text_dim, text_white,
-    face_regular, face_medium, face_semibold, face_bold, face_mono
+    face_regular, face_medium, face_semibold, face_bold, face_mono, face_italic
 } from "theme"
 import { draw_highlighted_line } from "./syntax.arca"
 import {
@@ -138,7 +138,7 @@ fn layout_rich_single_line(
             }
             cur_x = cur_x + pw + 2.5
         } else {
-            let f = if k == 1 { face_bold() } else if k == 3 { face_medium() } else { base_face }
+            let f = if k == 1 { face_bold() } else if k == 4 { face_italic() } else if k == 3 { face_medium() } else { base_face }
             let c = if k == 1 { text_white() } else if k == 3 { accent_cyan() } else if k == 4 { text_secondary() } else { base_col }
 
             let wc = str_split_count(seg, " ")
@@ -461,6 +461,57 @@ export fn hit_test_markdown_copy(
         } else {
             cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 21.5, text_primary(), false)
         }
+        i = i + 1
+    }
+    md.free()
+    return result
+}
+
+fn extract_first_md_link_url(s: string) -> string {
+    let mid = str_find_from(s, "](", 0)
+    if mid < 0 { return "" }
+    let rb = str_find_from(s, ")", mid + 2)
+    if rb <= mid + 2 { return "" }
+    return str_trim(str_sub(s, mid + 2, rb))
+}
+
+/// Hit-test whether click `(mx, my)` landed on a markdown block containing a `[label](url)` link.
+export fn hit_test_markdown_link(
+    win: i64, content: string, x: f64, y: f64, text_w: f64, mx: f64, my: f64
+) -> string needs { Ffi } {
+    if str_len(content) == 0 || !str_contains(content, "](") { return "" }
+    let md = parse_markdown(content)
+    let n = md.len()
+    let mut cy = y
+    let mut i: i64 = 0
+    let mut result = ""
+    while i < n {
+        let k = md.kind(i)
+        let txt = md.text(i)
+        if i > 0 {
+            cy = cy + (if k == 1 || k == 2 { 11.0 } else if k == 3 { 8.0 } else if k == 5 || k == 6 { 4.5 } else { 7.5 })
+        }
+        if k == 9 {
+            let rcnt = count_table_rows(md, i)
+            cy = cy + table_block_height(rcnt) + 4.0
+            i = i + rcnt
+            continue
+        }
+        let mut bh: f64 = 21.5
+        if k == 4 { bh = measure_code_block_h(txt) }
+        else if k == 1 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 17.0, face_bold(), 24.0, text_white(), false) + 2.0 }
+        else if k == 2 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.0, face_bold(), 22.0, text_white(), false) + 2.0 }
+        else if k == 3 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_semibold(), 20.5, text_white(), false) + 1.0 }
+        else if k == 5 || k == 6 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 20.0), 13.5, face_regular(), 21.5, text_primary(), false) }
+        else if k == 7 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 18.0), 13.0, face_regular(), 20.5, text_secondary(), false) + 8.0 }
+        else if k == 8 { bh = 14.0 }
+        else { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 21.5, text_primary(), false) }
+
+        if k != 4 && k != 8 && str_contains(txt, "](") && hit_rect(mx, my, x, cy, text_w, bh) {
+            result = extract_first_md_link_url(txt)
+            break
+        }
+        cy = cy + bh
         i = i + 1
     }
     md.free()

@@ -17,9 +17,10 @@ import {
     border_subtle, border_card, border_strong, border_focus,
     accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
     accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
-    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark, text_on_accent,
     face_regular, face_medium, face_semibold, face_bold, face_mono,
-    rail_width, drawer_width, topbar_height, statusbar_height, composer_height
+    rail_width, drawer_width, topbar_height, statusbar_height, composer_height,
+    is_light_theme
 } from "theme"
 import {
     icon_bolt, icon_users, icon_code, icon_history, icon_plus, icon_settings,
@@ -32,7 +33,7 @@ import {
 import { permission_label, effort_label } from "rakitkode"
 import { harness_count, harness_name, harness_glyph, harness_short, harness_model_count, harness_model_label } from "acp"
 import { draw_highlighted_line } from "./syntax.arca"
-import { measure_markdown_height, draw_markdown_content, hit_test_markdown_copy } from "./chat_markdown.arca"
+import { measure_markdown_height, draw_markdown_content, hit_test_markdown_copy, hit_test_markdown_link } from "./chat_markdown.arca"
 import { StringVec, Vec } from "std/collections"
 import { len as str_len, eq as str_eq, left as str_left, sub as str_sub, upper as str_upper, lower as str_lower, contains as str_contains, slice as str_slice, split as str_split, split_count as str_split_count, starts_with as str_starts_with, trim as str_trim, parse_i64 } from "std/string"
 
@@ -72,7 +73,7 @@ export fn draw_rail_btn(
     }
 }
 
-export fn perm_dot_color(perm: i64) -> i64 {
+export fn perm_dot_color(perm: i64) -> i64 needs { Ffi } {
     if perm == 0 { return accent_orange() }
     if perm == 1 { return accent_cyan() }
     if perm == 2 { return text_muted() }
@@ -262,13 +263,17 @@ export fn sidebar_projects_hit_test(
 
     // Top Search ⌘E pill
     if hit_rect(mx, my, rx + 10.0, ty + 10.0, dw - 20.0, 30.0) { return 1000 }
-    // Header `+` New button & Folder button
+    // Header Collapse All, `+` New button & Folder button
+    if hit_rect(mx, my, rx + dw - 78.0, ty + 46.0, 22.0, 22.0) { return 1005 }
     if hit_rect(mx, my, rx + dw - 54.0, ty + 46.0, 22.0, 22.0) { return 1001 }
     if hit_rect(mx, my, rx + dw - 30.0, ty + 46.0, 22.0, 22.0) { return 1004 }
-    // Bottom `+ Add project` pinned footer
+    // Host Status Pill (`Local Mac`) -> opens SSH Remote Modal
+    if hit_rect(mx, my, rx + 10.0, ty + 72.0, dw - 20.0, 24.0) { return 1006 }
+    // Bottom `+ Add project` + Sun/Moon Theme Toggle pinned footer
     let foot_y = ty + bh - 42.0
     if my >= foot_y {
-        if hit_rect(mx, my, rx + 10.0, foot_y + 5.0, dw - 20.0, 30.0) { return 1004 }
+        if hit_rect(mx, my, rx + dw - 42.0, foot_y + 6.0, 32.0, 30.0) { return 1007 }
+        if hit_rect(mx, my, rx + 10.0, foot_y + 6.0, dw - 58.0, 30.0) { return 1004 }
         return -1
     }
 
@@ -340,8 +345,12 @@ export fn draw_sidebar_drawer(
         push_quad(win, rx + dw - 50.0, ty + 15.0, 32.0, 20.0, 5.0, bg_pill())
         draw_text(win, "⌘E", rx + dw - 43.0, ty + 18.5, 10.5, face_medium(), text_dim())
 
-        // 2. `PROJECTS` Eyebrow Header + Compact Action Icons
+        // 2. `PROJECTS` Eyebrow Header + Collapse All + New + Folder Icons
         draw_text(win, "PROJECTS", rx + 14.0, ty + 51.0, 10.0, face_bold(), text_dim())
+        let chov = hit_rect(mx, my, rx + dw - 78.0, ty + 46.0, 22.0, 22.0)
+        if chov { push_quad(win, rx + dw - 78.0, ty + 46.0, 22.0, 22.0, 5.0, bg_hover()) }
+        draw_icon(win, if expanded_proj >= 0 { icon_chevron_down() } else { icon_chevron_right() }, rx + dw - 73.5, ty + 50.5, 13.0, text_muted())
+
         let nhov = hit_rect(mx, my, rx + dw - 54.0, ty + 46.0, 22.0, 22.0)
         if nhov { push_quad(win, rx + dw - 54.0, ty + 46.0, 22.0, 22.0, 5.0, bg_hover()) }
         draw_icon(win, icon_plus(), rx + dw - 49.5, ty + 50.5, 13.0, text_muted())
@@ -350,13 +359,14 @@ export fn draw_sidebar_drawer(
         if fhov { push_quad(win, rx + dw - 30.0, ty + 46.0, 22.0, 22.0, 5.0, bg_hover()) }
         draw_icon(win, icon_folder(), rx + dw - 25.5, ty + 50.5, 13.0, text_muted())
 
-        // 3. Host Status Pill (`● Local Mac   [total_sessions]`)
+        // 3. Clickable Host Status Pill (`● Local Mac  SSH  [total_sessions]`)
         let mut tot_sess: i64 = 0
         let mut k: i64 = 0
         while k < proj_counts.len() { tot_sess = tot_sess + proj_counts.get(k); k = k + 1 }
-        push_quad_ex(win, rx + 10.0, ty + 72.0, dw - 20.0, 24.0, 7.0, 1.0, bg_sidebar(), border_subtle())
+        let hhov = hit_rect(mx, my, rx + 10.0, ty + 72.0, dw - 20.0, 24.0)
+        push_quad_ex(win, rx + 10.0, ty + 72.0, dw - 20.0, 24.0, 7.0, 1.0, if hhov { bg_hover() } else { bg_sidebar() }, border_subtle())
         push_quad(win, rx + 19.0, ty + 81.0, 6.0, 6.0, 3.0, accent_green())
-        draw_text(win, "Local Mac", rx + 30.0, ty + 77.5, 11.0, face_medium(), text_secondary())
+        draw_text(win, "Local Mac · SSH", rx + 30.0, ty + 77.5, 11.0, face_medium(), text_secondary())
         let pcnt_s = `${tot_sess}`
         let pcw = measure_text_width(pcnt_s, 10.0)
         push_quad(win, rx + dw - pcw - 28.0, ty + 76.0, pcw + 12.0, 16.0, 4.0, bg_pill())
@@ -468,12 +478,17 @@ export fn draw_sidebar_drawer(
         draw_thin_scrollbar(win, rx + dw - 2.0, list_y, list_h, scroll_y, content_h)
         pop_clip(win)
 
-        // Bottom Pinned Footer (`+ Add project`, exact Screenshot 09.00.46!)
+        // Bottom Pinned Footer (`+ Add project` + Live Sun/Moon Theme Toggle, exact Screenshot 09.00.46!)
         push_quad(win, rx + 10.0, foot_y, dw - 20.0, 1.0, 0.0, border_subtle())
-        let ahov = hit_rect(mx, my, rx + 10.0, foot_y + 6.0, dw - 20.0, 30.0)
-        push_quad_ex(win, rx + 10.0, foot_y + 6.0, dw - 20.0, 30.0, 8.0, 1.0, if ahov { bg_hover() } else { bg_card() }, border_card())
+        let ahov = hit_rect(mx, my, rx + 10.0, foot_y + 6.0, dw - 58.0, 30.0)
+        push_quad_ex(win, rx + 10.0, foot_y + 6.0, dw - 58.0, 30.0, 8.0, 1.0, if ahov { bg_hover() } else { bg_card() }, border_card())
         draw_icon(win, icon_plus(), rx + 20.0, foot_y + 14.0, 13.5, text_secondary())
         draw_text(win, "Add project", rx + 39.0, foot_y + 14.0, 12.0, face_medium(), text_primary())
+
+        let thov = hit_rect(mx, my, rx + dw - 42.0, foot_y + 6.0, 32.0, 30.0)
+        push_quad_ex(win, rx + dw - 42.0, foot_y + 6.0, 32.0, 30.0, 8.0, 1.0, if thov { bg_hover() } else { bg_card() }, border_card())
+        let t_glyph = if is_light_theme() { "☾" } else { "☀" }
+        draw_text(win, t_glyph, rx + dw - 32.5, foot_y + 12.5, 13.5, face_semibold(), if is_light_theme() { accent_indigo() } else { accent_amber() })
         return
     }
 
@@ -647,7 +662,7 @@ fn tool_kind_icon(kind: string) -> i64 {
     return icon_code()
 }
 
-fn tool_kind_color(kind: string) -> i64 {
+fn tool_kind_color(kind: string) -> i64 needs { Ffi } {
     if str_eq(kind, "Edit") { return accent_amber() }
     if str_eq(kind, "Run") { return accent_cyan() }
     if str_eq(kind, "Search") { return accent_purple() }
@@ -1076,6 +1091,93 @@ export fn hit_test_chat_code_copy(
     return ""
 }
 
+/// Hit-test whether click `(mx, my)` clicked a Markdown `[label](url)` link inside chat.
+export fn hit_test_chat_link(
+    win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64, scroll_y: f64,
+    roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec,
+    expanded: StringVec, insp_msg: i64, insp_row: i64, insp_preview: string, heights: Vec
+) -> string needs { Ffi } {
+    if my < view_y || my > view_y + view_h { return "" }
+    let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
+    let col_x = center_x(main_x, main_w, col_w)
+    let text_w = col_w - 8.0
+    let mut cur_y: f64 = 16.0
+    let n = heights.len()
+    let mut i: i64 = 0
+    while i < n {
+        let card_h: f64 = 1.0 * heights.get(i)
+        let screen_y = view_y + cur_y - scroll_y
+        if screen_y > view_y + view_h { return "" }
+        if my >= screen_y && my <= screen_y + card_h {
+            let role = roles.get(i)
+            if !str_eq(role, "user") && !str_eq(role, "tool") {
+                let mut body_y = screen_y + 8.0
+                if str_len(work_sums.get(i)) > 0 {
+                    body_y = body_y + 32.0
+                    if str_eq(expanded.get(i), "1") && str_len(work_dets.get(i)) > 0 {
+                        let has_insp = (i == insp_msg && insp_row >= 0)
+                        body_y = body_y + calc_worked_expanded_h(work_dets.get(i), has_insp, insp_preview) + 12.0
+                    }
+                }
+                return hit_test_markdown_link(win, contents.get(i), col_x + 4.0, body_y, text_w, mx, my)
+            }
+            return ""
+        }
+        cur_y = cur_y + card_h + 14.0
+        i = i + 1
+    }
+    return ""
+}
+
+/// Hit-test clicking `Undo` on a `N files changed` card; returns `msg_idx` or `-1`.
+export fn hit_test_chat_files_undo(
+    main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64, scroll_y: f64,
+    roles: StringVec, work_dets: StringVec, heights: Vec
+) -> i64 {
+    if my < view_y || my > view_y + view_h { return -1 }
+    let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
+    let col_x = center_x(main_x, main_w, col_w)
+    let mut cur_y: f64 = 16.0
+    let n = heights.len()
+    let mut i: i64 = 0
+    while i < n {
+        let card_h: f64 = 1.0 * heights.get(i)
+        let screen_y = view_y + cur_y - scroll_y
+        if screen_y > view_y + view_h { return -1 }
+        if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") && str_len(find_files_summary_line(work_dets.get(i))) > 0 {
+            let fy = screen_y + card_h - 30.0 - 44.0
+            if hit_rect(mx, my, col_x + col_w - 70.0, fy, 68.0, 34.0) { return i }
+        }
+        cur_y = cur_y + card_h + 14.0
+        i = i + 1
+    }
+    return -1
+}
+
+/// Floating `⌘F` Thread Find Bar at top-right of chat viewport.
+export fn draw_thread_find_bar(
+    win: i64, main_x: f64, main_w: f64, view_y: f64, mx: f64, my: f64,
+    query: string, match_idx: i64, match_total: i64
+) needs { Ffi } {
+    let bw: f64 = 320.0
+    let bx = main_x + main_w - bw - 18.0
+    let by = view_y + 8.0
+    push_quad(win, bx - 1.0, by + 2.0, bw + 2.0, 36.0, 9.0, 0x05050B88)
+    push_quad_ex(win, bx, by, bw, 34.0, 8.0, 1.0, bg_popover(), border_focus())
+    draw_icon(win, icon_search(), bx + 10.0, by + 10.0, 13.0, text_muted())
+    let disp = if str_len(query) == 0 { "Find in thread...|" } else { text_truncate(`${query}|`, 24) }
+    draw_text(win, disp, bx + 28.0, by + 10.0, 12.0, face_regular(), if str_len(query) == 0 { text_dim() } else { text_primary() })
+    let cnt_lbl = if match_total > 0 { `${match_idx + 1}/${match_total}` } else if str_len(query) > 0 { "0/0" } else { "" }
+    if str_len(cnt_lbl) > 0 {
+        draw_text(win, cnt_lbl, bx + bw - 68.0, by + 11.0, 10.5, face_mono(), accent_cyan())
+    }
+    let chov = hit_rect(mx, my, bx + bw - 28.0, by + 5.0, 22.0, 24.0)
+    if chov { push_quad(win, bx + bw - 28.0, by + 5.0, 22.0, 24.0, 5.0, bg_hover()) }
+    draw_icon(win, icon_x(), bx + bw - 23.0, by + 11.0, 12.0, text_muted())
+}
+
 export fn draw_chat_view(
     win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
@@ -1308,17 +1410,34 @@ export fn draw_review_bar(
     draw_text(win, "Accept All", acc_x + 12.0, bar_y + 10.0, 11.0, face_semibold(), if ahov { text_dark() } else { text_white() })
 }
 
-// ─── 5. Floating Bottom Composer Card (with REAL Active Vertical Caret Cursor!) ─
+// ─── 5. Floating Bottom Composer Card (Multi-Attachment Chips + Active Caret + Local Branch Strip) ─
 
 export fn draw_composer(
     win: i64, main_x: f64, main_w: f64, comp_y: f64, mx: f64, my: f64,
     mode: i64, harness: i64, bot_name: string, input_text: string, input_cursor: i64,
     perm_mode: i64, active_label: string, effort_idx: i64, streaming: bool,
-    attached_name: string, ctx_pct: i64
+    att_names: StringVec, ctx_pct: i64, git_branch: string
 ) needs { Ffi } {
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let col_x = center_x(main_x, main_w, col_w)
     let ch = composer_height()
+
+    // Multi-attachment chips floating cleanly right above Composer (matches Screenshot 09.00.39!)
+    if att_names.len() > 0 {
+        let mut ax = col_x + 4.0
+        let ay = comp_y - 30.0
+        let mut ai: i64 = 0
+        while ai < att_names.len() && ai < 5 {
+            let clbl = text_truncate(att_names.get(ai), 22)
+            let cw = min_f64(186.0, measure_text_width(clbl, 10.5) + 34.0)
+            let chov = hit_rect(mx, my, ax, ay, cw, 24.0)
+            push_quad_ex(win, ax, ay, cw, 24.0, 7.0, 1.0, if chov { bg_active() } else { bg_card() }, border_focus())
+            draw_icon(win, icon_file(), ax + 7.0, ay + 6.0, 12.0, accent_cyan())
+            draw_text(win, `${clbl} ×`, ax + 23.0, ay + 5.5, 10.5, face_medium(), text_primary())
+            ax = ax + cw + 6.0
+            ai = ai + 1
+        }
+    }
 
     let brd = if str_len(input_text) > 0 { border_focus() } else { border_card() }
     push_quad_ex(win, col_x, comp_y, col_w, ch, 14.0, 1.0, bg_composer(), brd)
@@ -1330,7 +1449,7 @@ export fn draw_composer(
         let ph = if mode == 1 {
             `Message ${bot_name}... (Enter to send, @Bot to route)`
         } else if harness >= 1 {
-            `Ask ${harness_name(harness)} ACP agent... (Enter to run in workspace)`
+            `Ask ${harness_name(harness)} ACP agent... (/ commands, @ files, ⌘V image)`
         } else {
             "Ask anything, @ files or / commands... (Enter to send)"
         }
@@ -1357,8 +1476,8 @@ export fn draw_composer(
     }
     pop_clip(win)
 
-    let bar_y = comp_y + 70.0
-    push_quad(win, col_x + 12.0, bar_y - 4.0, col_w - 24.0, 1.0, 0.0, border_subtle())
+    let bar_y = comp_y + 68.0
+    push_quad(win, col_x + 12.0, bar_y - 3.0, col_w - 24.0, 1.0, 0.0, border_subtle())
 
     // `+` File Attachment button
     let att_x = col_x + 12.0
@@ -1372,14 +1491,6 @@ export fn draw_composer(
     push_quad_ex(win, px, bar_y + 4.0, pw, 28.0, 8.0, 1.0, if phov { bg_hover() } else { bg_pill() }, border_subtle())
     push_quad(win, px + 10.0, bar_y + 14.5, 7.0, 7.0, 3.5, perm_dot_color(perm_mode))
     draw_text(win, `${permission_label(perm_mode)} ▾`, px + 22.0, bar_y + 11.0, 11.5, face_medium(), text_primary())
-
-    if str_len(attached_name) > 0 {
-        let chip_x = px + pw + 8.0
-        let clbl = text_truncate(attached_name, 16)
-        let cw = min_f64(150.0, measure_text_width(clbl, 10.5) + 28.0)
-        push_quad_ex(win, chip_x, bar_y + 6.0, cw, 24.0, 7.0, 1.0, accent_indigo_dim(), border_focus())
-        draw_text(win, `${clbl} ×`, chip_x + 8.0, bar_y + 11.5, 10.5, face_medium(), text_white())
-    }
 
     let sx = col_x + col_w - 42.0
     let sy = bar_y + 3.0
@@ -1406,12 +1517,20 @@ export fn draw_composer(
 
     if streaming {
         push_quad(win, sx, sy, 30.0, 30.0, 15.0, accent_red())
-        push_quad(win, sx + 10.0, sy + 10.0, 10.0, 10.0, 2.0, text_white())
+        push_quad(win, sx + 10.0, sy + 10.0, 10.0, 10.0, 2.0, text_on_accent())
     } else {
         let ready = str_len(str_trim(input_text)) > 0
         push_quad(win, sx, sy, 30.0, 30.0, 15.0, if ready { text_primary() } else { bg_hover() })
         draw_icon(win, icon_arrow_up(), sx + 7.0, sy + 7.0, 16.0, if ready { text_dark() } else { text_muted() })
     }
+
+    // Compact bottom-left `Local  ⎇ <branch>` status strip inside Composer (matches Screenshot 09.00.39!)
+    let foot_y = comp_y + 102.0
+    push_quad(win, col_x + 16.0, foot_y + 6.0, 6.0, 6.0, 3.0, accent_green())
+    draw_text(win, "Local", col_x + 26.0, foot_y + 2.0, 10.5, face_medium(), text_dim())
+    draw_icon(win, icon_git_branch(), col_x + 68.0, foot_y + 3.0, 11.5, text_dim())
+    let br_disp = if str_len(git_branch) > 0 && !str_eq(git_branch, "no-git") { text_truncate(git_branch, 28) } else { "main" }
+    draw_text(win, br_disp, col_x + 83.0, foot_y + 2.0, 10.5, face_mono(), text_muted())
 }
 
 // ─── 6. Syntax-Highlighted Editor View ───────────────────────────────────────

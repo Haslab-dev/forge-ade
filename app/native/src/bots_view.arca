@@ -242,19 +242,40 @@ export fn draw_bot_dashboard_view(
             i = i + 1
         }
     } else {
-        // ACTIVITY Log (`~/.forge-ade/background_tasks.json`)
+        // ACTIVITY Log (`~/.forge-ade/background_tasks.json`) + Live Job Runner!
         draw_text(win, "Bot & Background Activity", x + pad, y + 20.0, 18.0, face_semibold(), text_white())
-        draw_text(win, "Live log from ~/.forge-ade/background_tasks.json", x + pad, y + 46.0, 12.0, face_regular(), text_muted())
+        draw_text(win, "Live log from ~/.forge-ade/background_tasks.json · Run or stop background jobs", x + pad, y + 46.0, 12.0, face_regular(), text_muted())
+
+        let add_y = y + 72.0
+        let add_w = max_f64(180.0, w - pad * 2.0 - 98.0)
+        push_quad_ex(win, x + pad, add_y, add_w, 32.0, 8.0, 1.0, bg_card(), if str_len(new_job_text) > 0 { border_focus() } else { border_card() })
+        if str_len(new_job_text) == 0 {
+            draw_text(win, "Type shell command to run in background + Enter...", x + pad + 12.0, add_y + 9.0, 12.0, face_mono(), text_dim())
+        } else {
+            draw_text(win, text_truncate(`${new_job_text}|`, 56), x + pad + 12.0, add_y + 9.0, 12.0, face_mono(), text_primary())
+        }
+        let rbx = x + pad + add_w + 8.0
+        let rbhov = hit_rect(mx, my, rbx, add_y, 90.0, 32.0)
+        push_quad_ex(win, rbx, add_y, 90.0, 32.0, 8.0, 1.0, if rbhov { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "▶ Run Job", rbx + 14.0, add_y + 9.0, 11.5, face_semibold(), text_white())
 
         let mut i: i64 = 0
-        let mut ry = y + 76.0
+        let mut ry = y + 118.0
         while i < bg_cmds.len() && ry + 56.0 < y + h {
             push_quad_ex(win, x + pad, ry, w - pad * 2.0, 50.0, 8.0, 1.0, bg_card(), border_subtle())
-            draw_text(win, text_truncate(bg_cmds.get(i), 62), x + pad + 14.0, ry + 9.0, 12.0, face_mono(), text_primary())
-            draw_text(win, text_truncate(bg_cwds.get(i), 54), x + pad + 14.0, ry + 29.0, 10.5, face_regular(), text_muted())
+            draw_text(win, text_truncate(bg_cmds.get(i), 56), x + pad + 14.0, ry + 9.0, 12.0, face_mono(), text_primary())
+            draw_text(win, text_truncate(bg_cwds.get(i), 50), x + pad + 14.0, ry + 29.0, 10.5, face_regular(), text_muted())
             let st = bg_statuses.get(i)
-            let sc = if str_eq(st, "running") { accent_cyan() } else if str_eq(st, "completed") || str_eq(st, "done") { accent_green() } else { accent_amber() }
-            draw_text(win, st, x + w - pad - 76.0, ry + 18.0, 11.0, face_semibold(), sc)
+            let is_run = str_eq(st, "running")
+            if is_run {
+                let stx = x + w - pad - 76.0
+                let sthov = hit_rect(mx, my, stx, ry + 13.0, 62.0, 24.0)
+                push_quad_ex(win, stx, ry + 13.0, 62.0, 24.0, 6.0, 1.0, if sthov { accent_red() } else { accent_orange_dim() }, accent_red())
+                draw_text(win, "■ Stop", stx + 11.0, ry + 18.0, 10.5, face_semibold(), text_white())
+            } else {
+                let sc = if str_eq(st, "completed") || str_eq(st, "done") { accent_green() } else { accent_amber() }
+                draw_text(win, st, x + w - pad - 76.0, ry + 18.0, 11.0, face_semibold(), sc)
+            }
             ry = ry + 56.0
             i = i + 1
         }
@@ -370,9 +391,13 @@ export fn draw_bot_right_inspector(
         pop_clip(win)
 
         let save_y = body_y + 160.0 + sp_h
-        let shov = hit_rect(mx, my, x + 12.0, save_y, w - 24.0, 32.0)
-        push_quad_ex(win, x + 12.0, save_y, w - 24.0, 32.0, 8.0, 1.0, if shov { accent_indigo() } else { bg_active() }, border_focus())
-        draw_text(win, "Save Profile to bots.json", x + 64.0, save_y + 9.0, 12.0, face_semibold(), text_white())
+        let shov = hit_rect(mx, my, x + 12.0, save_y, w - 102.0, 32.0)
+        push_quad_ex(win, x + 12.0, save_y, w - 102.0, 32.0, 8.0, 1.0, if shov { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "Save Profile", x + 64.0, save_y + 9.0, 12.0, face_semibold(), text_white())
+
+        let dhov = hit_rect(mx, my, x + w - 84.0, save_y, 72.0, 32.0)
+        push_quad_ex(win, x + w - 84.0, save_y, 72.0, 32.0, 8.0, 1.0, if dhov { accent_red() } else { accent_orange_dim() }, accent_red())
+        draw_text(win, "Delete", x + w - 66.0, save_y + 9.0, 11.5, face_semibold(), text_white())
     }
     pop_clip(win)
 }

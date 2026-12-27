@@ -11,15 +11,16 @@ import {
     metal_available, window_open, win_width, win_height,
     begin_frame, end_frame, register_font, load_svg_icon, poll_event,
     ev_x, ev_y, ev_dy, ev_key, ev_mods, ev_text, window_close,
-    clipboard_read, clipboard_write, open_file_dialog_path, exec_capture,
+    clipboard_read, clipboard_write, clipboard_save_png, open_file_dialog_path, open_folder_dialog_path, exec_capture,
     scratch_begin, scratch_end,
     http_stream_open, http_stream_has_line, http_stream_poll_line,
     http_stream_status, http_stream_error, http_stream_close,
     proc_stream_open, proc_stream_has_line, proc_stream_poll_line,
     proc_stream_status, proc_stream_close,
-    pty_spawn, pty_read, pty_write, pty_close,
+    pty_spawn, pty_read, pty_write, pty_resize, pty_close,
     tex_create, tex_upload_bytes, tex_load_file, tex_destroy, save_png_bytes,
-    webview_attach, webview_set_frame, webview_set_visible, webview_load_file, webview_eval_js, webview_destroy,
+    webview_attach, webview_set_frame, webview_set_visible, webview_load_file, webview_load_url,
+    webview_go_back, webview_go_forward, webview_reload, webview_eval_js, webview_destroy,
     measure_text_width
 } from "native"
 import {
@@ -29,7 +30,8 @@ import {
 } from "ui"
 import { TextBuffer, text_buffer_from } from "ui/text_buffer"
 import {
-    bg_canvas, rail_width, drawer_width, topbar_height, statusbar_height, composer_height
+    bg_canvas, rail_width, drawer_width, topbar_height, statusbar_height, composer_height,
+    theme_mode, set_theme_mode, cycle_theme_mode, theme_name
 } from "theme"
 import { icon_count, icon_name } from "icons"
 import {
@@ -43,14 +45,15 @@ import {
     build_acp_command, extract_acp_conv_id, extract_acp_delta, extract_acp_tool, extract_acp_tool_arg
 } from "acp"
 import {
-    load_bot_groups, load_background_jobs, load_schedules, save_schedules, save_bots_config,
-    load_mcp_servers, load_forge_subdir
+    load_bot_groups, load_background_jobs, save_background_jobs, load_schedules, save_schedules, save_bots_config,
+    load_mcp_servers, save_mcp_servers, save_providers_config, load_forge_subdir
 } from "automations"
 import {
-    providers_config_path, bots_config_path,
+    forge_home_dir, providers_config_path, bots_config_path,
     load_project_groups, load_project_sessions, load_all_recent_sessions,
     load_bot_sessions, load_session_messages_rich,
-    save_arca_session, save_arca_bot_session, load_recent_workspaces,
+    save_arca_session, save_arca_session_rich, save_arca_bot_session, rename_session_title,
+    load_bot_group_messages, save_bot_group_messages, load_recent_workspaces,
     board_tasks_mtime, load_board_tasks_full, save_board_tasks_full, load_ag_accounts, load_studio_vault,
     load_project_icon_paths, save_project_icon_override, load_rail_shortcuts, save_rail_shortcuts,
     load_workspace_notes, save_workspace_notes, fork_session_file, delete_session_file
@@ -59,10 +62,19 @@ import {
     draw_left_rail, draw_top_bar, draw_sidebar_drawer, sidebar_projects_hit_test,
     rebuild_chat_heights, sum_chat_heights, update_last_chat_height, hit_test_worked_bar,
     hit_test_tool_row, get_work_row_line,
-    hit_test_chat_footer, hit_test_chat_code_copy, draw_chat_view, draw_review_bar,
+    hit_test_chat_footer, hit_test_chat_code_copy, hit_test_chat_link, hit_test_chat_files_undo,
+    draw_thread_find_bar, draw_chat_view, draw_review_bar,
     draw_composer, draw_status_bar,
     draw_model_popover, draw_perm_popover, draw_workspace_popover
 } from "./widgets.arca"
+import {
+    composer_menu_mode, composer_menu_query, build_composer_suggestions,
+    draw_composer_menu, hit_test_composer_menu
+} from "./composer_menu.arca"
+import {
+    load_git_worktrees, create_git_worktree,
+    draw_rename_modal, draw_new_task_modal, draw_worktree_modal
+} from "./modals.arca"
 import {
     git_refresh_all, git_load_file_diff, git_load_commit_diff,
     git_stage_file, git_unstage_file, git_discard_file, git_stage_all, git_unstage_all,
@@ -589,8 +601,31 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     detect_cli_harnesses(cli_avail)
     let mut model_search = ""
 
-    let mut attached_path = ""
-    let mut attached_name = ""
+    let att_paths = StringVec.new()
+    let att_names = StringVec.new()
+
+    // Composer `/` & `@` autocomplete state
+    let cmenu_names = StringVec.new()
+    let cmenu_descs = StringVec.new()
+    let cmenu_cats = StringVec.new()
+    let mut cmenu_sel: i64 = 0
+
+    // Essential Modals state: 0=none, 1=Rename Session, 2=New Task with Agent/CLI, 3=Worktree Manager
+    let mut modal_kind: i64 = 0
+    let mut modal_text = ""
+    let mut modal_target_path = ""
+    let mut modal_target_proj = ""
+    let mut modal_harness: i64 = 1
+    let mut modal_perm: i64 = 0
+    let mut modal_effort: i64 = 2
+    let wt_paths = StringVec.new()
+    let wt_branches = StringVec.new()
+
+    // In-Thread `⌘F` Search Bar state
+    let mut thread_find_open: bool = false
+    let mut thread_find_q = ""
+    let mut thread_find_idx: i64 = 0
+    let mut thread_find_total: i64 = 0
 
     let tab_paths = StringVec.new()
     let tab_titles = StringVec.new()
@@ -721,6 +756,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
 
     let mut http_handle: i64 = 0
     let mut proc_handle: i64 = 0
+    let mut bg_proc_handle: i64 = 0
+    let mut bg_active_idx: i64 = -1
     let mut agy_streamed_any: bool = false
     let mut active_tool = ""
     let mut live_tool_count: i64 = 0
@@ -821,10 +858,14 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     }
                     status_msg = `Completed (${stream_tokens} chunks · ${last_tps} tok/s)`
                     if mode == 1 {
-                        let _s = save_arca_bot_session(bot_ids.get(active_bot), session_id, session_title, prov_models.get(active_prov), path_basename(workspace_dir), msg_roles, msg_contents)
-                        let _rb = load_bot_sessions(bot_ids.get(active_bot), bot_home_sess.get(active_bot), bot_sess_paths, bot_sess_titles, bot_sess_metas)
+                        if bot_view_tab == 4 && active_grp < grp_ids.len() {
+                            let _sg = save_bot_group_messages(grp_ids.get(active_grp), grp_names.get(active_grp), msg_roles, msg_contents)
+                        } else {
+                            let _s = save_arca_bot_session(bot_ids.get(active_bot), session_id, session_title, prov_models.get(active_prov), path_basename(workspace_dir), msg_roles, msg_contents)
+                            let _rb = load_bot_sessions(bot_ids.get(active_bot), bot_home_sess.get(active_bot), bot_sess_paths, bot_sess_titles, bot_sess_metas)
+                        }
                     } else {
-                        let _s = save_arca_session(session_id, session_title, prov_models.get(active_prov), path_basename(workspace_dir), msg_roles, msg_contents)
+                        let _s = save_arca_session_rich(session_id, session_title, prov_models.get(active_prov), path_basename(workspace_dir), workspace_dir, "internal", msg_roles, msg_contents, msg_wdets)
                     }
                 }
                 http_stream_close(http_handle); http_handle = 0
@@ -902,13 +943,31 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     let _s = save_arca_bot_session(bot_ids.get(active_bot), session_id, session_title, h_lbl, path_basename(workspace_dir), msg_roles, msg_contents)
                     let _rb = load_bot_sessions(bot_ids.get(active_bot), bot_home_sess.get(active_bot), bot_sess_paths, bot_sess_titles, bot_sess_metas)
                 } else {
-                    let _s = save_arca_session(session_id, session_title, h_lbl, path_basename(workspace_dir), msg_roles, msg_contents)
+                    let _s = save_arca_session_rich(session_id, session_title, h_lbl, path_basename(workspace_dir), workspace_dir, harness_name(harness), msg_roles, msg_contents, msg_wdets)
                 }
                 proc_stream_close(proc_handle); proc_handle = 0
             }
         }
 
-        // 1C. Non-blocking PTY Terminal Output Drain
+        // 1C. Non-blocking PTY Terminal Output Drain + Live Background Job Drain
+        if bg_proc_handle != 0 {
+            scratch_begin()
+            let mut bdr: i64 = 0
+            while proc_stream_has_line(bg_proc_handle) && bdr < 64 {
+                let _bln = proc_stream_poll_line(bg_proc_handle)
+                bdr = bdr + 1
+            }
+            scratch_end()
+            if proc_stream_status(bg_proc_handle) != 0 && !proc_stream_has_line(bg_proc_handle) {
+                proc_stream_close(bg_proc_handle); bg_proc_handle = 0
+                if bg_active_idx >= 0 && bg_active_idx < bg_statuses.len() {
+                    bg_statuses.set(bg_active_idx, "completed")
+                    let _sb = save_background_jobs(bg_ids, bg_cmds, bg_cwds, bg_statuses)
+                }
+                bg_active_idx = -1
+                toast_msg = "Background job completed"; toast_until_ms = now_ms() + 2400
+            }
+        }
         if term_open && term_fd >= 0 {
             scratch_begin()
             let chunk = pty_read(term_fd)
@@ -945,7 +1004,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
 
         let active_p_name = prov_names.get(active_prov)
         let active_p_model = prov_models.get(active_prov)
-        let active_model_disp = if harness >= 1 { harness_model_label(harness, active_agy) } else { `${active_p_name} · ${active_p_model}` }
+        let active_model_disp = if mode == 1 { `${active_p_name} · ${active_p_model}` } else if harness >= 1 { harness_model_label(harness, active_agy) } else { `${active_p_name} · ${active_p_model}` }
         let cur_bot_name = bot_names.get(active_bot)
         let cur_bot_role = bot_roles.get(active_bot)
         let cur_bot_prompt = bot_prompts.get(active_bot)
@@ -1074,7 +1133,24 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             if show_review {
                 draw_review_bar(win, main_x, main_w, review_y, mx, my, review_changed_cnt, `${review_changed_cnt} workspace files changed`)
             }
-            draw_composer(win, main_x, main_w, comp_y, mx, my, mode, harness, cur_bot_name, input_text, input_cursor, perm_mode, active_model_disp, effort_idx, is_streaming, attached_name, calc_ctx_pct(msg_contents))
+            draw_composer(win, main_x, main_w, comp_y, mx, my, mode, harness, cur_bot_name, input_text, input_cursor, perm_mode, active_model_disp, effort_idx, is_streaming, att_names, calc_ctx_pct(msg_contents), git_branch)
+            if thread_find_open {
+                draw_thread_find_bar(win, main_x, main_w, chat_view_y, mx, my, thread_find_q, thread_find_idx, thread_find_total)
+            }
+            let cm_mode = composer_menu_mode(input_text)
+            if cm_mode > 0 && popover_open == 0 && !settings_open && !palette_open && modal_kind == 0 {
+                let cm_q = composer_menu_query(input_text, cm_mode)
+                let cm_n = build_composer_suggestions(cm_mode, cm_q, ws_files, mcp_names, ext_skills, cmenu_names, cmenu_descs, cmenu_cats)
+                if cm_n > 0 {
+                    if cmenu_sel >= cm_n { cmenu_sel = cm_n - 1 }
+                    if cmenu_sel < 0 { cmenu_sel = 0 }
+                    let c_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
+                    let c_x = center_x(main_x, main_w, c_w)
+                    draw_composer_menu(win, c_x, c_w, comp_y, mx, my, cm_mode, cmenu_sel, cmenu_names, cmenu_descs, cmenu_cats)
+                }
+            } else {
+                cmenu_names.clear(); cmenu_sel = 0
+            }
         }
 
         draw_status_bar(win, ww, wh, git_branch, harness, status_msg, last_tps, is_streaming)
@@ -1129,6 +1205,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             draw_kanban_detail_modal(win, ww, wh, mx, my, kb_keys.get(kb_detail_idx), kb_ed_title, kb_ed_desc, kb_ed_status, kb_ed_pri, kb_ed_assignee, kb_ed_focus)
         }
         if palette_open { draw_command_palette(win, ww, wh, mx, my, palette_q, palette_sel) }
+        if modal_kind == 1 { draw_rename_modal(win, ww, wh, mx, my, modal_text) }
+        else if modal_kind == 2 { draw_new_task_modal(win, ww, wh, mx, my, modal_target_proj, modal_harness, modal_perm, modal_effort, modal_text) }
+        else if modal_kind == 3 { draw_worktree_modal(win, ww, wh, mx, my, workspace_dir, modal_text, wt_paths, wt_branches) }
         if ctx_open { draw_context_menu(win, ww, wh, ctx_x, ctx_y, mx, my, ctx_title, ctx_items) }
         if str_len(toast_msg) > 0 {
             if now_ms() < toast_until_ms { draw_toast_banner(win, ww, wh, toast_msg) }
@@ -1136,7 +1215,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         }
 
         // Synchronize Embedded macOS WKWebView (Studio Canvas) — strictly hidden when any overlay is open!
-        let any_overlay = settings_open || quota_open || popover_open != 0 || history_flyout || proj_flyout_idx >= 0 || bot_reset_open || kb_detail_idx >= 0 || palette_open || ctx_open || right_drawer_open
+        let any_overlay = settings_open || quota_open || popover_open != 0 || history_flyout || proj_flyout_idx >= 0 || bot_reset_open || kb_detail_idx >= 0 || palette_open || ctx_open || right_drawer_open || modal_kind != 0
         let show_wv = (mode == 4) && (studio_sub == 0) && (studio_canvas_view == 0 || studio_canvas_view == 1) && !any_overlay
         if show_wv {
             let sw_st = studio_side_w(studio_side_open)
@@ -1259,6 +1338,55 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 ed_find_open = false; term_focused = false; ed_git_focus = false
                 palette_open = false; settings_search = ""; ctx_open = false; notes_focused = false
                 git_commit_focused = false; git_branch_focused = false; git_client_open = false
+                modal_kind = 0; thread_find_open = false
+            } else if modal_kind != 0 {
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if text_is_submit(key, mods) {
+                    if modal_kind == 1 {
+                        let nt = str_trim(modal_text)
+                        if str_len(nt) > 0 && rename_session_title(modal_target_path, nt) {
+                            if str_eq(active_sess_path, modal_target_path) {
+                                session_title = nt
+                                if active_tab >= 0 && active_tab < tab_titles.len() { tab_titles.set(active_tab, nt) }
+                            }
+                            if expanded_proj >= 0 { let _ec = load_project_sessions(proj_names.get(expanded_proj), exp_paths, exp_titles, exp_metas, exp_kinds, 48) }
+                            toast_msg = `Renamed session to "${text_truncate(nt, 28)}"`; toast_until_ms = now_ms() + 2600
+                        }
+                        modal_kind = 0
+                    } else if modal_kind == 2 {
+                        let req = str_trim(modal_text)
+                        harness = modal_harness; perm_mode = modal_perm; effort_idx = modal_effort
+                        mode = 0; git_client_open = false; active_proj_name = modal_target_proj
+                        if str_len(modal_target_path) > 0 && fs_exists(modal_target_path) {
+                            workspace_dir = modal_target_path; git_branch = detect_git_branch(workspace_dir); refresh_workspace_files(workspace_dir, ws_files)
+                        }
+                        clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                        active_sess_path = ""; agy_conv_id = ""; session_id = i64_to_str(unix_ms())
+                        session_title = if str_len(req) > 0 { text_truncate(req, 34) } else { `New · ${modal_target_proj}` }
+                        if tab_titles.len() < 6 {
+                            tab_paths.push(""); tab_titles.push(session_title); tab_projs.push(modal_target_proj); tab_kinds.push(if harness >= 1 { "ACP" } else { "INT" }); active_tab = tab_titles.len() - 1
+                        }
+                        if str_len(req) > 0 {
+                            input_text = req; input_cursor = str_len(req)
+                        }
+                        modal_kind = 0
+                        toast_msg = `Ready in ${modal_target_proj} (${harness_name(harness)})`; toast_until_ms = now_ms() + 2600
+                    } else if modal_kind == 3 {
+                        let nb = str_trim(modal_text)
+                        if str_len(nb) > 0 {
+                            let dst = create_git_worktree(workspace_dir, nb)
+                            modal_text = ""
+                            let _wtc = load_git_worktrees(workspace_dir, wt_paths, wt_branches)
+                            if str_len(dst) > 0 && fs_exists(dst) {
+                                workspace_dir = dst; git_branch = detect_git_branch(dst); refresh_workspace_files(dst, ws_files)
+                                toast_msg = `Created & switched to worktree ${nb}`; toast_until_ms = now_ms() + 2800
+                                modal_kind = 0
+                            }
+                        }
+                    }
+                } else {
+                    modal_text = text_apply_key(modal_text, key, mods, txt, clip)
+                }
             } else if is_cmd && key == 40 {
                 // Cmd+K: Toggle Command Palette!
                 palette_open = !palette_open; palette_q = ""; palette_sel = 0
@@ -1452,15 +1580,25 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 if prof_focus == 1 { prof_name = text_apply_key(prof_name, key, mods, txt, clip) }
                 else if prof_focus == 2 { prof_role = text_apply_key(prof_role, key, mods, txt, clip) }
                 else if prof_focus == 3 { prof_prompt = text_apply_key(prof_prompt, key, mods, txt, clip) }
-            } else if mode == 1 && bot_view_tab == 2 && !settings_open {
+            } else if mode == 1 && (bot_view_tab == 2 || bot_view_tab == 3) && !settings_open {
                 if text_is_submit(key, mods) {
                     let jt = str_trim(bot_new_job)
                     if str_len(jt) > 0 {
-                        sched_ids.push(`sched-${unix_ms()}`)
-                        sched_prompts.push(jt); sched_intervals.push("Every 30m"); sched_enableds.push("1")
-                        bot_new_job = ""
-                        let _ok = save_schedules(sched_ids, sched_prompts, sched_intervals, sched_enableds)
-                        status_msg = "Added scheduled job to schedules.json"
+                        if bot_view_tab == 2 {
+                            sched_ids.push(`sched-${unix_ms()}`)
+                            sched_prompts.push(jt); sched_intervals.push("Every 30m"); sched_enableds.push("1")
+                            bot_new_job = ""
+                            let _ok = save_schedules(sched_ids, sched_prompts, sched_intervals, sched_enableds)
+                            status_msg = "Added scheduled job to schedules.json"
+                        } else {
+                            if bg_proc_handle != 0 { proc_stream_close(bg_proc_handle); bg_proc_handle = 0 }
+                            bg_ids.push(`bg-${unix_ms()}`); bg_cmds.push(jt); bg_cwds.push(workspace_dir); bg_statuses.push("running")
+                            bg_active_idx = bg_ids.len() - 1
+                            bg_proc_handle = proc_stream_open(workspace_dir, jt)
+                            bot_new_job = ""
+                            let _sb = save_background_jobs(bg_ids, bg_cmds, bg_cwds, bg_statuses)
+                            toast_msg = `Started job: ${text_truncate(jt, 32)}`; toast_until_ms = now_ms() + 2600
+                        }
                     }
                 } else {
                     let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
@@ -1493,16 +1631,97 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 if key == 36 || key == 76 { notes_text = notes_text + "\n" }
                 else { notes_text = text_apply_key(notes_text, key, mods, txt, clip) }
             } else if (mode == 0 || mode == 1) && !settings_open {
-                if text_is_submit(key, mods) {
+                let cm_mode_k = composer_menu_mode(input_text)
+                if is_cmd && key == 3 {
+                    // Cmd+F: Toggle In-Thread Search Bar!
+                    thread_find_open = !thread_find_open; thread_find_idx = 0
+                } else if thread_find_open {
+                    let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                    if text_is_submit(key, mods) {
+                        let ql = str_lower(str_trim(thread_find_q))
+                        if str_len(ql) > 0 && msg_contents.len() > 0 {
+                            let mut total_m: i64 = 0; let mut k: i64 = 0
+                            while k < msg_contents.len() {
+                                if str_contains(str_lower(msg_contents.get(k)), ql) { total_m = total_m + 1 }
+                                k = k + 1
+                            }
+                            thread_find_total = total_m
+                            if total_m > 0 {
+                                thread_find_idx = (thread_find_idx + 1) % total_m
+                                let mut seen: i64 = 0; let mut cy: f64 = 16.0; let mut m: i64 = 0
+                                while m < msg_contents.len() && m < msg_heights.len() {
+                                    if str_contains(str_lower(msg_contents.get(m)), ql) {
+                                        if seen == thread_find_idx { chat_scroll = max_f64(0.0, cy - 40.0); break }
+                                        seen = seen + 1
+                                    }
+                                    cy = cy + (1.0 * msg_heights.get(m)) + 14.0; m = m + 1
+                                }
+                            }
+                        }
+                    } else {
+                        thread_find_q = text_apply_key(thread_find_q, key, mods, txt, clip)
+                        let ql = str_lower(str_trim(thread_find_q))
+                        let mut total_m: i64 = 0; let mut k: i64 = 0
+                        if str_len(ql) > 0 {
+                            while k < msg_contents.len() {
+                                if str_contains(str_lower(msg_contents.get(k)), ql) { total_m = total_m + 1 }
+                                k = k + 1
+                            }
+                        }
+                        thread_find_total = total_m; thread_find_idx = 0
+                    }
+                } else if cm_mode_k > 0 && cmenu_names.len() > 0 && (key == 126 || key == 125 || key == 48) {
+                    if key == 126 {
+                        if cmenu_sel > 0 { cmenu_sel = cmenu_sel - 1 }
+                    } else if key == 125 {
+                        if cmenu_sel + 1 < cmenu_names.len() { cmenu_sel = cmenu_sel + 1 }
+                    } else if key == 48 && cmenu_sel >= 0 && cmenu_sel < cmenu_names.len() {
+                        let picked = cmenu_names.get(cmenu_sel)
+                        if cm_mode_k == 1 {
+                            input_text = if str_ends_with(picked, " ") { picked } else { `${picked} ` }
+                        } else {
+                            let at = str_rfind(input_text, "@")
+                            let pref = if at > 0 { str_left(input_text, at) } else { "" }
+                            input_text = `${pref}${picked} `
+                            let frel = str_slice(picked, 1)
+                            let ffull = `${workspace_dir}/${frel}`
+                            if fs_exists(ffull) && att_paths.len() < 5 {
+                                att_paths.push(ffull); att_names.push(path_basename(ffull))
+                            }
+                        }
+                        input_cursor = str_len(input_text)
+                    }
+                } else if text_is_submit(key, mods) {
                     let prompt = str_trim(input_text)
-                    if str_len(prompt) > 0 && !is_streaming {
+                    if str_eq(prompt, "/clear") {
+                        input_text = ""; input_cursor = 0
+                        clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                        heights_dirty = true; chat_scroll = 0.0
+                        toast_msg = "Cleared active conversation"; toast_until_ms = now_ms() + 2200
+                    } else if str_eq(prompt, "/notes") {
+                        input_text = ""; input_cursor = 0; right_drawer_open = true; right_drawer_tab = 1; notes_focused = true
+                    } else if str_eq(prompt, "/settings") {
+                        input_text = ""; input_cursor = 0; settings_open = true; settings_search = ""
+                    } else if str_eq(prompt, "/model") {
+                        input_text = ""; input_cursor = 0; popover_open = 1; model_search = ""
+                    } else if str_len(prompt) > 0 && !is_streaming {
                         input_text = ""; input_cursor = 0; popover_open = 0
                         let mut full_prompt = prompt
-                        if str_len(attached_path) > 0 && fs_exists(attached_path) {
-                            let att_body = text_truncate(fs_read(attached_path), 2400)
-                            full_prompt = `${prompt}\n\n[Attached file: ${attached_path}]\n\`\`\`\n${att_body}\n\`\`\``
-                            attached_path = ""; attached_name = ""
+                        let mut ai: i64 = 0
+                        while ai < att_paths.len() {
+                            let ap = att_paths.get(ai)
+                            if fs_exists(ap) {
+                                let apl = str_lower(ap)
+                                if str_ends_with(apl, ".png") || str_ends_with(apl, ".jpg") || str_ends_with(apl, ".jpeg") || str_ends_with(apl, ".webp") {
+                                    full_prompt = `${full_prompt}\n\n[Attached image: ${ap}]`
+                                } else {
+                                    let att_body = text_truncate(fs_read(ap), 2200)
+                                    full_prompt = `${full_prompt}\n\n[Attached file: ${ap}]\n\`\`\`\n${att_body}\n\`\`\``
+                                }
+                            }
+                            ai = ai + 1
                         }
+                        att_paths.clear(); att_names.clear()
                         // @BotName routing in Bot Mode!
                         if mode == 1 && str_starts_with(prompt, "@") {
                             let mut bi: i64 = 0
@@ -1546,8 +1765,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                     }
                 } else {
-                    // Cursor-aware Composer typing (Left/Right/Home/End/Backspace/Cmd+V/Insert at caret!)
-                    let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                    // Cursor-aware Composer typing + Cmd+V Clipboard Image Paste into attachment chip!
                     let ilen = str_len(input_text)
                     if input_cursor < 0 { input_cursor = 0 }
                     if input_cursor > ilen { input_cursor = ilen }
@@ -1564,9 +1782,21 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             input_text = str_remove_range(input_text, input_cursor - 1, input_cursor)
                             input_cursor = input_cursor - 1
                         }
-                    } else if is_cmd && key == 9 && str_len(clip) > 0 {
-                        input_text = str_insert_at(input_text, input_cursor, clip)
-                        input_cursor = input_cursor + str_len(clip)
+                    } else if is_cmd && key == 9 {
+                        let att_dir = `${forge_home_dir()}/attachments`
+                        fs_mkdir_all(att_dir)
+                        let img_p = `${att_dir}/paste_${unix_ms()}.png`
+                        if clipboard_save_png(img_p) && att_paths.len() < 5 {
+                            let inm = path_basename(img_p)
+                            att_paths.push(img_p); att_names.push(inm)
+                            toast_msg = `Attached clipboard image: ${inm}`; toast_until_ms = now_ms() + 2600
+                        } else {
+                            let clip = clipboard_read()
+                            if str_len(clip) > 0 {
+                                input_text = str_insert_at(input_text, input_cursor, clip)
+                                input_cursor = input_cursor + str_len(clip)
+                            }
+                        }
                     } else if (key == 36 || key == 76) && has_mod(mods, 2) {
                         input_text = str_insert_at(input_text, input_cursor, "\n")
                         input_cursor = input_cursor + 1
@@ -1637,6 +1867,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         ctx_target_idx = si; ctx_target_path = exp_paths.get(si); ctx_target_name = exp_titles.get(si)
                         ctx_title = text_truncate(ctx_target_name, 22)
                         ctx_items.push("Open in New Tab")
+                        ctx_items.push("Rename Session...")
                         ctx_items.push("Fork Session")
                         ctx_items.push("---")
                         ctx_items.push("Copy Session Title")
@@ -1702,12 +1933,11 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             }
                             toast_msg = `New task in ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
                         } else if ci == 1 {
-                            if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) {
-                                workspace_dir = ctx_target_path; git_branch = detect_git_branch(ctx_target_path); refresh_workspace_files(ctx_target_path, ws_files)
-                            }
-                            mode = 0; git_client_open = false; drawer_open = false; active_proj_name = ctx_target_name
-                            popover_open = 1; model_search = ""
-                            toast_msg = `Choose Agent / CLI for ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
+                            // New task with Agent / CLI Modal!
+                            drawer_open = false
+                            modal_kind = 2; modal_text = ""; modal_target_proj = ctx_target_name
+                            modal_target_path = ctx_target_path; modal_harness = harness
+                            modal_perm = perm_mode; modal_effort = effort_idx
                         } else if ci == 3 {
                             if rail_has_project(rail_shortcuts, ctx_target_name) {
                                 rail_remove_project(rail_shortcuts, ctx_target_name)
@@ -1733,13 +1963,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             mode = 2; drawer_open = true; ed_side_tab = 0
                             toast_msg = `Exploring ${ctx_target_name}`; toast_until_ms = now_ms() + 2400
                         } else if ci == 7 {
-                            // Switch Worktree... -> open Git Client Branches tab!
+                            // Switch Worktree... -> Open Git Worktree Manager Modal!
                             if str_len(ctx_target_path) > 0 && fs_exists(ctx_target_path) {
                                 workspace_dir = ctx_target_path
                             }
-                            mode = 0; drawer_open = false; git_client_open = true; git_sub_tab = 1
-                            git_branch = git_refresh_all(workspace_dir, git_staged_p, git_staged_c, git_unstaged_p, git_unstaged_c, git_branches, git_chashes, git_cauthors, git_ctimes, git_cmsgs)
-                            toast_msg = `Branches & Worktrees · ${ctx_target_name}`; toast_until_ms = now_ms() + 2600
+                            drawer_open = false; modal_kind = 3; modal_text = ""
+                            let _wtc = load_git_worktrees(workspace_dir, wt_paths, wt_branches)
                         } else if ci == 8 {
                             // Project Brief & Setup
                             right_drawer_open = true; right_drawer_tab = 1; drawer_open = false
@@ -1766,6 +1995,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             let _ld = load_session_messages_rich(active_sess_path, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
                             sync_expanded_vec(msg_exp_tmp, msg_expanded); insp_msg = -1; insp_row = -1; heights_dirty = true; chat_scroll = 0.0
                         } else if ci == 1 {
+                            // Rename Session Modal!
+                            drawer_open = false; modal_kind = 1
+                            modal_target_path = ctx_target_path; modal_text = ctx_target_name
+                        } else if ci == 2 {
                             let fk = fork_session_file(ctx_target_path)
                             if str_len(fk) > 0 {
                                 active_sess_path = fk; session_title = `Fork · ${ctx_target_name}`
@@ -1776,11 +2009,11 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                 sync_expanded_vec(msg_exp_tmp, msg_expanded); insp_msg = -1; insp_row = -1; heights_dirty = true
                                 toast_msg = "Forked session into new tab"; toast_until_ms = now_ms() + 2600
                             }
-                        } else if ci == 3 {
-                            let _c = clipboard_write(ctx_target_name); toast_msg = "Copied session title"; toast_until_ms = now_ms() + 2200
                         } else if ci == 4 {
+                            let _c = clipboard_write(ctx_target_name); toast_msg = "Copied session title"; toast_until_ms = now_ms() + 2200
+                        } else if ci == 5 {
                             let _c = clipboard_write(ctx_target_path); toast_msg = "Copied session path"; toast_until_ms = now_ms() + 2200
-                        } else if ci == 6 {
+                        } else if ci == 7 {
                             if delete_session_file(ctx_target_path) {
                                 if expanded_proj >= 0 { let _ec = load_project_sessions(proj_names.get(expanded_proj), exp_paths, exp_titles, exp_metas, exp_kinds, 48) }
                                 toast_msg = "Deleted session file"; toast_until_ms = now_ms() + 2600
@@ -1792,6 +2025,100 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         else if ci == 2 { mode = 2; term_open = !term_open; if term_open && term_fd < 0 { term_fd = pty_spawn("/bin/zsh", 100, 14) } }
                         else if ci == 4 { palette_open = true; palette_q = ""; palette_sel = 0 }
                         else if ci == 5 { settings_open = true; settings_search = "" }
+                    }
+                }
+            }
+
+            // 00B. Essential Modals Clicks (Rename Session / New Task / Worktree Manager)
+            if !handled && modal_kind != 0 {
+                handled = true
+                if modal_kind == 1 {
+                    let mw: f64 = 420.0; let mh: f64 = 166.0
+                    let x = center_x(0.0, ww, mw); let y = center_y(0.0, wh, mh); let fy = y + mh - 46.0
+                    if !hit_rect(mx, my, x, y, mw, mh) || hit_rect(mx, my, x + mw - 170.0, fy, 72.0, 30.0) {
+                        modal_kind = 0
+                    } else if hit_rect(mx, my, x + mw - 90.0, fy, 74.0, 30.0) {
+                        let nt = str_trim(modal_text)
+                        if str_len(nt) > 0 && rename_session_title(modal_target_path, nt) {
+                            if str_eq(active_sess_path, modal_target_path) {
+                                session_title = nt
+                                if active_tab >= 0 && active_tab < tab_titles.len() { tab_titles.set(active_tab, nt) }
+                            }
+                            if expanded_proj >= 0 { let _ec = load_project_sessions(proj_names.get(expanded_proj), exp_paths, exp_titles, exp_metas, exp_kinds, 48) }
+                            toast_msg = `Renamed session to "${text_truncate(nt, 28)}"`; toast_until_ms = now_ms() + 2600
+                        }
+                        modal_kind = 0
+                    }
+                } else if modal_kind == 2 {
+                    let mw: f64 = 560.0; let mh: f64 = 340.0
+                    let x = center_x(0.0, ww, mw); let y = center_y(0.0, wh, mh); let fy = y + mh - 46.0
+                    if !hit_rect(mx, my, x, y, mw, mh) || hit_rect(mx, my, x + mw - 196.0, fy, 74.0, 30.0) {
+                        modal_kind = 0
+                    } else if my >= y + 74.0 && my <= y + 106.0 {
+                        let hw = (mw - 60.0) * 0.2; let mut hi: i64 = 0; let mut hx = x + 18.0
+                        while hi < harness_count() {
+                            if hit_rect(mx, my, hx, y + 74.0, hw, 32.0) { modal_harness = hi; break }
+                            hx = hx + hw + 6.0; hi = hi + 1
+                        }
+                    } else if my >= y + 136.0 && my <= y + 162.0 {
+                        if hit_rect(mx, my, x + mw - 110.0, y + 136.0, 92.0, 26.0) {
+                            modal_effort = (modal_effort + 1) % 4
+                        } else {
+                            let mut pi: i64 = 0; let mut px = x + 18.0
+                            while pi < 4 {
+                                if hit_rect(mx, my, px, y + 136.0, 96.0, 26.0) { modal_perm = pi; break }
+                                px = px + 102.0; pi = pi + 1
+                            }
+                        }
+                    } else if hit_rect(mx, my, x + mw - 114.0, fy, 96.0, 30.0) {
+                        let req = str_trim(modal_text)
+                        harness = modal_harness; perm_mode = modal_perm; effort_idx = modal_effort
+                        mode = 0; git_client_open = false; active_proj_name = modal_target_proj
+                        if str_len(modal_target_path) > 0 && fs_exists(modal_target_path) {
+                            workspace_dir = modal_target_path; git_branch = detect_git_branch(workspace_dir); refresh_workspace_files(workspace_dir, ws_files)
+                        }
+                        clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded)
+                        active_sess_path = ""; agy_conv_id = ""; session_id = i64_to_str(unix_ms())
+                        session_title = if str_len(req) > 0 { text_truncate(req, 34) } else { `New · ${modal_target_proj}` }
+                        if tab_titles.len() < 6 {
+                            tab_paths.push(""); tab_titles.push(session_title); tab_projs.push(modal_target_proj); tab_kinds.push(if harness >= 1 { "ACP" } else { "INT" }); active_tab = tab_titles.len() - 1
+                        }
+                        if str_len(req) > 0 { input_text = req; input_cursor = str_len(req) }
+                        modal_kind = 0
+                        toast_msg = `Started task in ${modal_target_proj} (${harness_name(harness)})`; toast_until_ms = now_ms() + 2600
+                    }
+                } else if modal_kind == 3 {
+                    let mw: f64 = 560.0; let mh: f64 = 380.0
+                    let x = center_x(0.0, ww, mw); let y = center_y(0.0, wh, mh)
+                    if !hit_rect(mx, my, x, y, mw, mh) || hit_rect(mx, my, x + mw - 38.0, y + 12.0, 24.0, 24.0) {
+                        modal_kind = 0
+                    } else if hit_rect(mx, my, x + mw - 108.0, y + 56.0, 90.0, 32.0) {
+                        let nb = str_trim(modal_text)
+                        if str_len(nb) > 0 {
+                            let dst = create_git_worktree(workspace_dir, nb)
+                            modal_text = ""
+                            let _wtc = load_git_worktrees(workspace_dir, wt_paths, wt_branches)
+                            if str_len(dst) > 0 && fs_exists(dst) {
+                                workspace_dir = dst; git_branch = detect_git_branch(dst); refresh_workspace_files(dst, ws_files)
+                                toast_msg = `Created worktree ${nb}`; toast_until_ms = now_ms() + 2800
+                                modal_kind = 0
+                            }
+                        }
+                    } else {
+                        let mut wi: i64 = 0; let mut ry = y + 122.0
+                        while wi < wt_paths.len() && wi < 5 {
+                            if hit_rect(mx, my, x + 18.0, ry, mw - 36.0, 44.0) {
+                                let wp = wt_paths.get(wi)
+                                if fs_exists(wp) {
+                                    workspace_dir = wp; git_branch = detect_git_branch(wp); refresh_workspace_files(wp, ws_files)
+                                    review_changed_cnt = count_git_changes(wp)
+                                    toast_msg = `Switched worktree: ${wt_branches.get(wi)}`; toast_until_ms = now_ms() + 2600
+                                    modal_kind = 0
+                                }
+                                break
+                            }
+                            ry = ry + 50.0; wi = wi + 1
+                        }
                     }
                 }
             }
@@ -2511,14 +2838,22 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                         chat_scroll = 0.0; status_msg = "Opened new session tab"
                     } else if sb_hit == 1004 {
-                        let picked = str_trim(open_file_dialog_path("Pick a file in Project Folder"))
-                        if str_len(picked) > 0 {
-                            let idx = str_rfind(picked, "/")
-                            let dir = if idx > 0 { str_left(picked, idx) } else { picked }
-                            workspace_dir = dir; git_branch = detect_git_branch(dir); refresh_workspace_files(dir, ws_files)
-                            review_changed_cnt = count_git_changes(dir); review_dismissed = false
-                            status_msg = `Switched project: ${path_basename(dir)}`
+                        let picked = str_trim(open_folder_dialog_path("Add Project Folder"))
+                        if str_len(picked) > 0 && fs_exists(picked) {
+                            workspace_dir = picked; git_branch = detect_git_branch(picked); refresh_workspace_files(picked, ws_files)
+                            review_changed_cnt = count_git_changes(picked); review_dismissed = false
+                            active_proj_name = path_basename(picked)
+                            if !rail_has_project(rail_shortcuts, active_proj_name) && rail_shortcuts.len() < 8 {
+                                rail_shortcuts.push(active_proj_name); let _sv = save_rail_shortcuts(rail_shortcuts)
+                            }
+                            toast_msg = `Added project: ${active_proj_name}`; toast_until_ms = now_ms() + 2600
+                            status_msg = `Project: ${active_proj_name}`
                         }
+                    } else if sb_hit == 1005 {
+                        expanded_proj = -1; sidebar_scroll = 0.0
+                    } else if sb_hit == 1007 {
+                        let _nm_id = cycle_theme_mode()
+                        toast_msg = `Theme: ${theme_name()}`; toast_until_ms = now_ms() + 2400
                     } else if sb_hit == 1002 {
                         exp_show_limit = exp_show_limit + 6
                     } else if sb_hit == 1003 {
@@ -2692,7 +3027,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         while gi < grp_names.len() && !nav_hit {
                             if hit_rect(mx, my, rw + 8.0, y, bw - 16.0, 38.0) {
                                 bot_view_tab = 4; active_grp = gi; prof_focus = 0; nav_hit = true
-                                status_msg = `Bot Group: #${grp_names.get(gi)}`
+                                let gl = load_bot_group_messages(grp_ids.get(gi), msg_roles, msg_contents, msg_wsums, msg_wdets, msg_exp_tmp)
+                                sync_expanded_vec(msg_exp_tmp, msg_expanded); heights_dirty = true; chat_scroll = 0.0
+                                session_title = `# ${grp_names.get(gi)}`
+                                status_msg = `Bot Group: #${grp_names.get(gi)} (${gl} msgs)`
                             }
                             y = y + 42.0; gi = gi + 1
                         }
@@ -2767,12 +3105,23 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             ti = ti + 1
                         }
                     } else if bot_insp_tab == 1 {
-                        // Jobs Run Now
+                        // Jobs Run Now -> execute immediately via Bot stream!
                         let mut i: i64 = 0; let mut ry = top_h + 72.0
                         while i < sched_prompts.len() && i < 10 {
                             if hit_rect(mx, my, ix + iw - 66.0, ry + 26.0, 48.0, 20.0) {
-                                bot_view_tab = 0; input_text = sched_prompts.get(i)
-                                status_msg = "Loaded job prompt into Bot composer (press Enter to run)"; break
+                                let jp = sched_prompts.get(i)
+                                bot_view_tab = 0
+                                if !is_streaming {
+                                    push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", `[Scheduled Job] ${jp}`, "", "")
+                                    let endpoint = build_chat_endpoint(prov_urls.get(active_prov))
+                                    let auth = build_auth_header(prov_keys.get(active_prov))
+                                    let body = build_chat_payload(prov_models.get(active_prov), bot_prompts.get(active_bot), msg_roles, msg_contents)
+                                    push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "", "")
+                                    http_handle = http_stream_open(endpoint, auth, body)
+                                    stream_start_ms = now_ms(); stream_tokens = 0; scroll_to_bottom = true
+                                    toast_msg = `Running job: ${text_truncate(jp, 30)}`; toast_until_ms = now_ms() + 2600
+                                }
+                                break
                             }
                             ry = ry + 60.0; i = i + 1
                         }
@@ -2807,13 +3156,41 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         if hit_rect(mx, my, ix + 12.0, body_y + 39.0, iw - 24.0, 30.0) { prof_focus = 1 }
                         else if hit_rect(mx, my, ix + 12.0, body_y + 95.0, iw - 24.0, 30.0) { prof_focus = 2 }
                         else if hit_rect(mx, my, ix + 12.0, body_y + 151.0, iw - 24.0, sp_h) { prof_focus = 3 }
-                        else if hit_rect(mx, my, ix + 12.0, save_y, iw - 24.0, 32.0) {
+                        else if hit_rect(mx, my, ix + 12.0, save_y, iw - 102.0, 32.0) {
                             bot_names.set(active_bot, prof_name)
                             bot_roles.set(active_bot, prof_role)
                             bot_prompts.set(active_bot, prof_prompt)
                             prof_focus = 0
                             let _ok = save_bots_config(bot_ids, bot_names, bot_roles, bot_prompts, bot_ws, bot_home_sess)
+                            toast_msg = `Saved ${prof_name} to bots.json`; toast_until_ms = now_ms() + 2500
                             status_msg = `Saved ${prof_name} profile to ~/.forge-ade/bots.json`
+                        } else if hit_rect(mx, my, ix + iw - 84.0, save_y, 72.0, 32.0) {
+                            if bot_names.len() > 1 {
+                                let del_nm = bot_names.get(active_bot)
+                                let ni = StringVec.new(); let nn = StringVec.new(); let nr = StringVec.new()
+                                let np = StringVec.new(); let nw = StringVec.new(); let nh = StringVec.new()
+                                let mut k: i64 = 0
+                                while k < bot_names.len() {
+                                    if k != active_bot {
+                                        ni.push(bot_ids.get(k)); nn.push(bot_names.get(k)); nr.push(bot_roles.get(k))
+                                        np.push(bot_prompts.get(k)); nw.push(bot_ws.get(k)); nh.push(bot_home_sess.get(k))
+                                    }
+                                    k = k + 1
+                                }
+                                bot_ids.clear(); bot_names.clear(); bot_roles.clear(); bot_prompts.clear(); bot_ws.clear(); bot_home_sess.clear()
+                                let mut m: i64 = 0
+                                while m < ni.len() {
+                                    bot_ids.push(ni.get(m)); bot_names.push(nn.get(m)); bot_roles.push(nr.get(m))
+                                    bot_prompts.push(np.get(m)); bot_ws.push(nw.get(m)); bot_home_sess.push(nh.get(m)); m = m + 1
+                                }
+                                ni.free(); nn.free(); nr.free(); np.free(); nw.free(); nh.free()
+                                if active_bot >= bot_names.len() { active_bot = bot_names.len() - 1 }
+                                prof_name = bot_names.get(active_bot); prof_role = bot_roles.get(active_bot); prof_prompt = bot_prompts.get(active_bot); prof_focus = 0
+                                let _ok = save_bots_config(bot_ids, bot_names, bot_roles, bot_prompts, bot_ws, bot_home_sess)
+                                toast_msg = `Deleted bot ${del_nm}`; toast_until_ms = now_ms() + 2600
+                            } else {
+                                toast_msg = "Cannot delete the last remaining bot"; toast_until_ms = now_ms() + 2400
+                            }
                         } else { prof_focus = 0 }
                     }
                 } else if (bot_view_tab == 0 || bot_view_tab == 4) && my < top_h + 46.0 {
@@ -2850,10 +3227,51 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                 let _ok = save_schedules(sched_ids, sched_prompts, sched_intervals, sched_enableds)
                                 status_msg = "Toggled scheduled job"; break
                             } else if hit_rect(mx, my, main_x + main_w - pad - 86.0, ry + 15.0, 74.0, 28.0) {
-                                bot_view_tab = 0; input_text = sched_prompts.get(i)
-                                status_msg = "Loaded job prompt into Bot composer"; break
+                                let jp = sched_prompts.get(i)
+                                bot_view_tab = 0
+                                if !is_streaming {
+                                    push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", `[Scheduled Job] ${jp}`, "", "")
+                                    let endpoint = build_chat_endpoint(prov_urls.get(active_prov))
+                                    let auth = build_auth_header(prov_keys.get(active_prov))
+                                    let body = build_chat_payload(prov_models.get(active_prov), bot_prompts.get(active_bot), msg_roles, msg_contents)
+                                    push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "", "")
+                                    http_handle = http_stream_open(endpoint, auth, body)
+                                    stream_start_ms = now_ms(); stream_tokens = 0; scroll_to_bottom = true
+                                    toast_msg = `Running job: ${text_truncate(jp, 30)}`; toast_until_ms = now_ms() + 2600
+                                }
+                                break
                             }
                             ry = ry + 66.0; i = i + 1
+                        }
+                    }
+                } else if bot_view_tab == 3 {
+                    // Activity Dashboard Clicks (`▶ Run Job` + `■ Stop`)
+                    handled = true
+                    let pad: f64 = 24.0
+                    let add_y = top_h + 72.0
+                    let add_w = max_f64(180.0, main_w - pad * 2.0 - 98.0)
+                    if hit_rect(mx, my, main_x + pad + add_w + 8.0, add_y, 90.0, 32.0) {
+                        let jt = str_trim(bot_new_job)
+                        if str_len(jt) > 0 {
+                            if bg_proc_handle != 0 { proc_stream_close(bg_proc_handle); bg_proc_handle = 0 }
+                            bg_ids.push(`bg-${unix_ms()}`); bg_cmds.push(jt); bg_cwds.push(workspace_dir); bg_statuses.push("running")
+                            bg_active_idx = bg_ids.len() - 1
+                            bg_proc_handle = proc_stream_open(workspace_dir, jt)
+                            bot_new_job = ""
+                            let _sb = save_background_jobs(bg_ids, bg_cmds, bg_cwds, bg_statuses)
+                            toast_msg = `Started job: ${text_truncate(jt, 32)}`; toast_until_ms = now_ms() + 2600
+                        }
+                    } else {
+                        let mut i: i64 = 0; let mut ry = top_h + 118.0
+                        while i < bg_cmds.len() {
+                            if str_eq(bg_statuses.get(i), "running") && hit_rect(mx, my, main_x + main_w - pad - 76.0, ry + 13.0, 62.0, 24.0) {
+                                if bg_proc_handle != 0 { proc_stream_close(bg_proc_handle); bg_proc_handle = 0 }
+                                bg_statuses.set(i, "stopped"); bg_active_idx = -1
+                                let _sb = save_background_jobs(bg_ids, bg_cmds, bg_cwds, bg_statuses)
+                                toast_msg = "Stopped background job"; toast_until_ms = now_ms() + 2400
+                                break
+                            }
+                            ry = ry + 56.0; i = i + 1
                         }
                     }
                 }
@@ -3294,7 +3712,44 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
-            // 12. Chat Floating Scroll FAB, Inspectable Tool Rows, `Worked for Xs` Toggle, Message Footer, Code Copy
+            // 12. Chat Thread Find Close, Composer Menu Clicks, Scroll FAB, Tool Rows, Worked Toggle, Footer, Code Copy, Links, Undo
+            if !handled && (mode == 0 || mode == 1) && thread_find_open {
+                let bw: f64 = 320.0; let bx = main_x + main_w - bw - 18.0; let by = chat_view_y + 8.0
+                if hit_rect(mx, my, bx + bw - 28.0, by + 5.0, 22.0, 24.0) {
+                    thread_find_open = false; handled = true
+                }
+            }
+            if !handled && (mode == 0 || mode == 1) && cmenu_names.len() > 0 {
+                let cm_hit = hit_test_composer_menu(col_x, col_w, comp_y, mx, my, cmenu_names.len())
+                if cm_hit >= 0 {
+                    let picked = cmenu_names.get(cm_hit)
+                    let cm_mode_c = composer_menu_mode(input_text)
+                    if cm_mode_c == 1 {
+                        if str_eq(picked, "/clear") {
+                            input_text = ""; clear_msgs(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded); heights_dirty = true
+                        } else if str_eq(picked, "/notes") {
+                            input_text = ""; right_drawer_open = true; right_drawer_tab = 1; notes_focused = true
+                        } else if str_eq(picked, "/settings") {
+                            input_text = ""; settings_open = true; settings_search = ""
+                        } else if str_eq(picked, "/model") {
+                            input_text = ""; popover_open = 1; model_search = ""
+                        } else {
+                            input_text = if str_ends_with(picked, " ") { picked } else { `${picked} ` }
+                        }
+                    } else {
+                        let at = str_rfind(input_text, "@")
+                        let pref = if at > 0 { str_left(input_text, at) } else { "" }
+                        input_text = `${pref}${picked} `
+                        let frel = str_slice(picked, 1)
+                        let ffull = `${workspace_dir}/${frel}`
+                        if fs_exists(ffull) && att_paths.len() < 5 {
+                            att_paths.push(ffull); att_names.push(path_basename(ffull))
+                        }
+                    }
+                    input_cursor = str_len(input_text)
+                    handled = true
+                }
+            }
             if !handled && (mode == 0 || mode == 1) {
                 let max_sc = max_f64(0.0, chat_content_h - chat_view_h)
                 let fab_x = main_x + main_w - 48.0
@@ -3393,6 +3848,35 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             status_msg = "Copied code block to clipboard"
                             toast_msg = "Copied code block to clipboard"; toast_until_ms = now_ms() + 2600
                             handled = true
+                        } else {
+                            let undo_m = hit_test_chat_files_undo(main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll, msg_roles, msg_wdets, msg_heights)
+                            if undo_m >= 0 {
+                                let _r = exec_capture(`git -C "${workspace_dir}" checkout -- . 2>&1`)
+                                review_changed_cnt = count_git_changes(workspace_dir)
+                                toast_msg = "Reverted unstaged workspace edits"; toast_until_ms = now_ms() + 2600
+                                handled = true
+                            } else {
+                                let clicked_url = hit_test_chat_link(
+                                    win, main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
+                                    msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
+                                )
+                                if str_len(clicked_url) > 0 {
+                                    if str_starts_with(clicked_url, "http://") || str_starts_with(clicked_url, "https://") {
+                                        let _o = exec_capture(`open "${clicked_url}" 2>/dev/null`)
+                                        toast_msg = `Opened ${text_truncate(clicked_url, 38)}`; toast_until_ms = now_ms() + 2400
+                                    } else {
+                                        let clean_p = if str_starts_with(clicked_url, "file://") { str_slice(clicked_url, 7) } else if str_starts_with(clicked_url, "/") { clicked_url } else { `${workspace_dir}/${clicked_url}` }
+                                        let base_p = str_split(clean_p, "#", 0)
+                                        if fs_exists(base_p) && fs_is_file(base_p) {
+                                            ed_file_path = base_p; ed_file_name = path_basename(base_p)
+                                            ed_tb.free(); ed_tb = text_buffer_from(fs_read(base_p))
+                                            right_drawer_open = true; right_drawer_tab = 0; right_file_diff = false
+                                            toast_msg = `Opened ${ed_file_name}`; toast_until_ms = now_ms() + 2400
+                                        }
+                                    }
+                                    handled = true
+                                }
+                            }
                         }
                     }
                 }
@@ -3420,7 +3904,31 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             }
 
             if !handled && (mode == 0 || mode == 1) {
-                let bar_y = comp_y + 70.0
+                // Multi-attachment chip remove clicks (floating right above Composer)
+                if att_names.len() > 0 && my >= comp_y - 32.0 && my <= comp_y - 4.0 {
+                    let mut ax = col_x + 4.0; let ay = comp_y - 30.0; let mut ai: i64 = 0
+                    while ai < att_names.len() && ai < 5 {
+                        let clbl = text_truncate(att_names.get(ai), 22)
+                        let cw = min_f64(186.0, measure_text_width(clbl, 10.5) + 34.0)
+                        if hit_rect(mx, my, ax, ay, cw, 24.0) {
+                            let np = StringVec.new(); let nn = StringVec.new(); let mut k: i64 = 0
+                            while k < att_paths.len() {
+                                if k != ai { np.push(att_paths.get(k)); nn.push(att_names.get(k)) }
+                                k = k + 1
+                            }
+                            att_paths.clear(); att_names.clear()
+                            let mut m: i64 = 0
+                            while m < np.len() { att_paths.push(np.get(m)); att_names.push(nn.get(m)); m = m + 1 }
+                            np.free(); nn.free()
+                            toast_msg = "Removed attachment"; toast_until_ms = now_ms() + 1800
+                            handled = true; break
+                        }
+                        ax = ax + cw + 6.0; ai = ai + 1
+                    }
+                }
+            }
+            if !handled && (mode == 0 || mode == 1) {
+                let bar_y = comp_y + 68.0
                 let att_x = col_x + 12.0
                 let px = att_x + 34.0; let pw: f64 = 112.0
                 let sx = col_x + col_w - 42.0; let sy = bar_y + 3.0
@@ -3432,13 +3940,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
 
                 if hit_rect(mx, my, att_x, bar_y + 4.0, 28.0, 28.0) {
                     let f = str_trim(open_file_dialog_path("Attach file to prompt"))
-                    if str_len(f) > 0 && fs_exists(f) {
-                        attached_path = f; attached_name = path_basename(f)
-                        status_msg = `Attached ${attached_name}`
+                    if str_len(f) > 0 && fs_exists(f) && att_paths.len() < 5 {
+                        att_paths.push(f); att_names.push(path_basename(f))
+                        status_msg = `Attached ${path_basename(f)} (${att_paths.len()} files)`
                     }
-                } else if str_len(attached_name) > 0 && hit_rect(mx, my, px + pw + 8.0, bar_y + 6.0, 150.0, 24.0) {
-                    attached_path = ""; attached_name = ""
-                    status_msg = "Removed attachment"
                 } else if hit_rect(mx, my, px, bar_y + 4.0, pw, 28.0) {
                     popover_open = if popover_open == 2 { 0 } else { 2 }
                 } else if hit_rect(mx, my, mpx, bar_y + 4.0, mpw, 28.0) {
@@ -3455,11 +3960,21 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         if str_len(prompt) > 0 {
                             input_text = ""; input_cursor = 0
                             let mut full_prompt = prompt
-                            if str_len(attached_path) > 0 && fs_exists(attached_path) {
-                                let att_body = text_truncate(fs_read(attached_path), 2400)
-                                full_prompt = `${prompt}\n\n[Attached file: ${attached_path}]\n\`\`\`\n${att_body}\n\`\`\``
-                                attached_path = ""; attached_name = ""
+                            let mut ai: i64 = 0
+                            while ai < att_paths.len() {
+                                let ap = att_paths.get(ai)
+                                if fs_exists(ap) {
+                                    let apl = str_lower(ap)
+                                    if str_ends_with(apl, ".png") || str_ends_with(apl, ".jpg") || str_ends_with(apl, ".jpeg") || str_ends_with(apl, ".webp") {
+                                        full_prompt = `${full_prompt}\n\n[Attached image: ${ap}]`
+                                    } else {
+                                        let att_body = text_truncate(fs_read(ap), 2200)
+                                        full_prompt = `${full_prompt}\n\n[Attached file: ${ap}]\n\`\`\`\n${att_body}\n\`\`\``
+                                    }
+                                }
+                                ai = ai + 1
                             }
+                            att_paths.clear(); att_names.clear()
                             // @BotName routing in Bot Mode!
                         if mode == 1 && str_starts_with(prompt, "@") {
                             let mut bi: i64 = 0
@@ -3525,6 +4040,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
 
     if http_handle != 0 { http_stream_close(http_handle) }
     if proc_handle != 0 { proc_stream_close(proc_handle) }
+    if bg_proc_handle != 0 { proc_stream_close(bg_proc_handle) }
     if term_fd >= 0 { pty_close(term_fd) }
     if studio_wv > 0 { webview_destroy(studio_wv) }
     if paint_tex_id > 0 { tex_destroy(win, paint_tex_id) }

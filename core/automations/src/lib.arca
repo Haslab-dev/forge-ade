@@ -160,7 +160,64 @@ export fn save_bots_config(
     return ok
 }
 
-/// Load `~/.forge-ade/mcp_servers.json` for Settings -> Extensions.
+/// Persist MCP servers back to `~/.forge-ade/mcp_servers.json`.
+export fn save_mcp_servers(names: StringVec, cmds: StringVec, enableds: StringVec) -> bool {
+    arena_begin()
+    let p = `${home_dir()}/mcp_servers.json`
+    let mut doc = "[\n"
+    let n = names.len()
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { doc = doc + ",\n" }
+        let en = if str_eq(enableds.get(i), "0") { "false" } else { "true" }
+        doc = doc + `  {"name":${json_quote(names.get(i))},"command":${json_quote(cmds.get(i))},"enabled":${en}}`
+        i = i + 1
+    }
+    doc = doc + "\n]\n"
+    let ok = fs_write(p, doc) >= 0
+    arena_end()
+    return ok
+}
+
+/// Persist internal LLM providers back to `~/.forge-ade/providers_config.json`.
+export fn save_providers_config(
+    ids: StringVec, names: StringVec, urls: StringVec, keys: StringVec, models: StringVec
+) -> bool {
+    arena_begin()
+    let p = `${home_dir()}/providers_config.json`
+    let mut doc = "[\n"
+    let n = ids.len()
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { doc = doc + ",\n" }
+        doc = doc + `  {"id":${json_quote(ids.get(i))},"name":${json_quote(names.get(i))},"baseUrl":${json_quote(urls.get(i))},"apiKey":${json_quote(keys.get(i))},"models":[${json_quote(models.get(i))}]}`
+        i = i + 1
+    }
+    doc = doc + "\n]\n"
+    let ok = fs_write(p, doc) >= 0
+    arena_end()
+    return ok
+}
+
+/// Persist background jobs log to `~/.forge-ade/background_tasks.json`.
+export fn save_background_jobs(
+    ids: StringVec, cmds: StringVec, cwds: StringVec, statuses: StringVec
+) -> bool {
+    arena_begin()
+    let p = `${home_dir()}/background_tasks.json`
+    let mut doc = "[\n"
+    let n = ids.len()
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { doc = doc + ",\n" }
+        doc = doc + `  {"id":${json_quote(ids.get(i))},"command":${json_quote(cmds.get(i))},"cwd":${json_quote(cwds.get(i))},"status":${json_quote(statuses.get(i))}}`
+        i = i + 1
+    }
+    doc = doc + "\n]\n"
+    let ok = fs_write(p, doc) >= 0
+    arena_end()
+    return ok
+}
 export fn load_mcp_servers(names: StringVec, cmds: StringVec, enableds: StringVec) -> i64 {
     names.clear(); cmds.clear(); enableds.clear()
     arena_begin()

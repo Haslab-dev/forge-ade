@@ -669,8 +669,46 @@ export fn save_arca_session(
     session_id: string, title: string, model: string, project: string,
     roles: StringVec, contents: StringVec
 ) -> bool {
+    let empty_d = StringVec.new()
+    let ok = save_arca_session_rich(session_id, title, model, project, "", "internal", roles, contents, empty_d)
+    empty_d.free()
+    return ok
+}
+
+fn build_tool_execs_json(wdet: string) -> string {
+    if str_len(wdet) == 0 { return "[]" }
+    let mut out = "["
+    let mut cnt: i64 = 0
+    let n = str_split_count(wdet, "\n")
+    let mut i: i64 = 0
+    while i < n {
+        let ln = str_trim(str_split(wdet, "\n", i))
+        if str_starts_with(ln, "TOOL|") {
+            let kind = str_split(ln, "|", 1)
+            let st = str_split(ln, "|", 2)
+            let leaf = str_split(ln, "|", 3)
+            let parts = str_split_count(ln, "|")
+            let dur = if parts > 5 { parse_i64(str_split(ln, "|", 5)) } else { 0 }
+            let raw_t = if parts > 6 { str_split(ln, "|", 6) } else { leaf }
+            let tstat = if str_eq(st, "fail") { "error" } else { "completed" }
+            if cnt > 0 { out = out + "," }
+            out = out + `{"toolName":${json_quote(kind)},"status":${json_quote(tstat)},"command":${json_quote(raw_t)},"durationMs":${dur}}`
+            cnt = cnt + 1
+        }
+        i = i + 1
+    }
+    return out + "]"
+}
+
+/// Save session in full ForgeADE Go-compatible schema inside `~/.forge-ade/sessions/<project>/`.
+export fn save_arca_session_rich(
+    session_id: string, title: string, model: string, project: string,
+    ws_dir: string, agent_type: string,
+    roles: StringVec, contents: StringVec, work_dets: StringVec
+) -> bool {
     arena_begin()
-    let dir = sessions_dir()
+    let safe_proj = if str_len(project) > 0 { str_replace(str_replace(project, "/", "_"), " ", "_") } else { "General" }
+    let dir = `${sessions_dir()}/${safe_proj}`
     fs_mkdir_all(dir)
     let path = `${dir}/arca_${session_id}.json`
     let mut msgs_json = "["
@@ -678,12 +716,68 @@ export fn save_arca_session(
     let mut i: i64 = 0
     while i < n {
         if i > 0 { msgs_json = msgs_json + "," }
-        msgs_json = msgs_json + `{"id":"m-${i}","role":${json_quote(roles.get(i))},"content":${json_quote(contents.get(i))}}`
+        let wdet = if i < work_dets.len() { work_dets.get(i) } else { "" }
+        let tjson = build_tool_execs_json(wdet)
+        msgs_json = msgs_json + `{"id":"m-${i}","role":${json_quote(roles.get(i))},"content":${json_quote(contents.get(i))},"toolExecutions":${tjson}}`
         i = i + 1
     }
     msgs_json = msgs_json + "]"
-    let doc = `{"id":${json_quote(`arca_${session_id}`)},"title":${json_quote(title)},"model":${json_quote(model)},"project_name":${json_quote(project)},"messages":${msgs_json}}`
+    let doc = `{"id":${json_quote(`arca_${session_id}`)},"title":${json_quote(title)},"model":${json_quote(model)},"project_name":${json_quote(safe_proj)},"workspacePath":${json_quote(ws_dir)},"agentType":${json_quote(agent_type)},"messages":${msgs_json}}`
     let ok = fs_write(path, doc) >= 0
+    arena_end()
+    return ok
+}
+
+/// Rename a saved session's `"title"` field in-place on disk.
+export fn rename_session_title(sess_path: string, new_title: string) -> bool {
+    if !fs_exists(sess_path) || str_len(str_trim(new_title)) == 0 { return false }
+    arena_begin()
+    let raw = fs_read(sess_path)
+    let old_t = str_trim(json_get(raw, "title"))
+    let mut updated = raw
+    if valid_str(old_t) {
+        let needle = `"title":${json_quote(old_t)}`
+        let needle_sp = `"title": ${json_quote(old_t)}`
+        let repl = `"title":${json_quote(str_trim(new_title))}`
+        if str_contains(raw, needle) { updated = str_replace(raw, needle, repl) }
+        else if str_contains(raw, needle_sp) { updated = str_replace(raw, needle_sp, repl) }
+    }
+    let ok = fs_write(sess_path, updated) >= 0
+    arena_end()
+    return ok
+}
+
+/// Load & save Bot Group Chat messages at `~/.forge-ade/sessions/groups/<group_id>.json`.
+export fn load_bot_group_messages(
+    grp_id: string, roles_out: StringVec, contents_out: StringVec, wsums_out: StringVec, wdets_out: StringVec, exp_out: Vec
+) -> i64 {
+    let p = `${sessions_dir()}/groups/${grp_id}.json`
+    if !fs_exists(p) {
+        roles_out.clear(); contents_out.clear(); wsums_out.clear(); wdets_out.clear()
+        while exp_out.len() > 0 { let _x = exp_out.pop() }
+        return 0
+    }
+    return load_session_messages_rich(p, roles_out, contents_out, wsums_out, wdets_out, exp_out)
+}
+
+export fn save_bot_group_messages(
+    grp_id: string, grp_name: string, roles: StringVec, contents: StringVec
+) -> bool {
+    arena_begin()
+    let dir = `${sessions_dir()}/groups`
+    fs_mkdir_all(dir)
+    let p = `${dir}/${grp_id}.json`
+    let mut msgs_json = "["
+    let n = roles.len()
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { msgs_json = msgs_json + "," }
+        msgs_json = msgs_json + `{"id":"gm-${i}","role":${json_quote(roles.get(i))},"content":${json_quote(contents.get(i))}}`
+        i = i + 1
+    }
+    msgs_json = msgs_json + "]"
+    let doc = `{"id":${json_quote(grp_id)},"title":${json_quote(grp_name)},"groupId":${json_quote(grp_id)},"messages":${msgs_json}}`
+    let ok = fs_write(p, doc) >= 0
     arena_end()
     return ok
 }

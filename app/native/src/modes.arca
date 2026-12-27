@@ -37,7 +37,7 @@ fn col_header_name(idx: i64) -> string {
     return "DONE"
 }
 
-fn col_accent(idx: i64) -> i64 {
+fn col_accent(idx: i64) -> i64 needs { Ffi } {
     if idx == 0 { return text_muted() }
     if idx == 1 { return accent_indigo() }
     if idx == 2 { return accent_amber() }
@@ -136,7 +136,7 @@ export fn draw_kanban_view(
 
 // ─── 2. Studio Mode v2 (`Canvas | Paint | Vault`) ────────────────────────────
 
-export fn brush_palette_color(idx: i64) -> i64 {
+export fn brush_palette_color(idx: i64) -> i64 needs { Ffi } {
     if idx == 0 { return accent_indigo() }
     if idx == 1 { return accent_cyan() }
     if idx == 2 { return accent_green() }
