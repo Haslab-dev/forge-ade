@@ -659,6 +659,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let mut insp_file_path = ""
     let mut heights_dirty: bool = true
     let mut last_height_dirty: bool = false
+    let mut was_streaming: bool = false
     let mut cached_chat_w: f64 = 0.0
 
     // ─── Application State ───────────────────────────────────────────────────
@@ -1214,13 +1215,17 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 let bh_sub = if bot_view_tab == 4 && active_grp < grp_policies.len() { grp_policies.get(active_grp) } else { cur_bot_role }
                 draw_bot_header(win, main_x, top_h, main_w, mx, my, active_bot, bh_title, bh_sub, bot_detailed, bot_insp_open)
             }
+            if is_streaming != was_streaming {
+                last_height_dirty = true
+                was_streaming = is_streaming
+            }
             if heights_dirty || main_w != cached_chat_w || msg_heights.len() != msg_roles.len() {
-                chat_content_h = rebuild_chat_heights(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights)
+                chat_content_h = rebuild_chat_heights(win, main_w, is_streaming, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights)
                 cached_chat_w = main_w
                 heights_dirty = false
                 last_height_dirty = false
             } else if last_height_dirty {
-                chat_content_h = update_last_chat_height(win, main_w, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights)
+                chat_content_h = update_last_chat_height(win, main_w, is_streaming, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights)
                 last_height_dirty = false
             } else {
                 chat_content_h = sum_chat_heights(msg_heights)

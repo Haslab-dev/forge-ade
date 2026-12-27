@@ -838,7 +838,7 @@ fn calc_user_bubble_w(win: i64, col_w: f64, content: string) -> f64 needs { Ffi 
 fn calc_msg_heights(
     win: i64, col_w: f64, msg_idx: i64, role: string, content: string,
     wsum: string, wdet: string, expanded: bool,
-    insp_msg: i64, insp_row: i64, insp_preview: string
+    insp_msg: i64, insp_row: i64, insp_preview: string, is_live: bool
 ) -> f64 needs { Ffi } {
     let is_user = str_eq(role, "user")
     let is_tool = str_eq(role, "tool")
@@ -855,24 +855,26 @@ fn calc_msg_heights(
     let text_w = col_w - 36.0
     let text_h = measure_markdown_height(win, content, text_w)
     let mut h: f64 = 16.0
-    if str_len(wsum) > 0 {
+    if is_live {
+        h = h + 30.0
+    } else if str_len(wsum) > 0 {
         h = h + 32.0
         if expanded && str_len(wdet) > 0 {
             let has_insp = (msg_idx == insp_msg && insp_row >= 0)
             h = h + calc_worked_expanded_h(wdet, has_insp, insp_preview) + 12.0
         }
     }
-    h = h + text_h + 14.0
+    h = h + text_h + 20.0
     if str_len(find_files_summary_line(wdet)) > 0 {
         h = h + 44.0
     }
-    h = h + 38.0
+    h = h + 40.0
     return h
 }
 
 /// Recompute cached per-message heights ONLY when session/width/expand/inspect changes.
 export fn rebuild_chat_heights(
-    win: i64, main_w: f64, roles: StringVec, contents: StringVec,
+    win: i64, main_w: f64, streaming: bool, roles: StringVec, contents: StringVec,
     work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
     insp_msg: i64, insp_row: i64, insp_preview: string,
     heights_out: Vec
@@ -885,7 +887,8 @@ export fn rebuild_chat_heights(
     let mut i: i64 = 0
     while i < n {
         let is_exp = str_eq(expanded.get(i), "1")
-        let h = calc_msg_heights(win, col_w, i, roles.get(i), contents.get(i), work_sums.get(i), work_dets.get(i), is_exp, insp_msg, insp_row, insp_preview)
+        let is_live = streaming && (i == n - 1)
+        let h = calc_msg_heights(win, col_w, i, roles.get(i), contents.get(i), work_sums.get(i), work_dets.get(i), is_exp, insp_msg, insp_row, insp_preview, is_live)
         let hi = parse_i64(`${h + 0.99}`)
         heights_out.push(hi)
         cur_y = cur_y + (1.0 * hi) + 14.0
@@ -909,7 +912,7 @@ export fn sum_chat_heights(heights: Vec) -> f64 {
 
 /// Update ONLY the last message's cached height during live streaming (O(1) CoreText!).
 export fn update_last_chat_height(
-    win: i64, main_w: f64, roles: StringVec, contents: StringVec,
+    win: i64, main_w: f64, streaming: bool, roles: StringVec, contents: StringVec,
     work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
     insp_msg: i64, insp_row: i64, insp_preview: string,
     heights: Vec
@@ -917,12 +920,12 @@ export fn update_last_chat_height(
     let n = roles.len()
     if n == 0 { return 0.0 }
     if heights.len() != n {
-        return rebuild_chat_heights(win, main_w, roles, contents, work_sums, work_dets, expanded, insp_msg, insp_row, insp_preview, heights)
+        return rebuild_chat_heights(win, main_w, streaming, roles, contents, work_sums, work_dets, expanded, insp_msg, insp_row, insp_preview, heights)
     }
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let last = n - 1
     let is_exp = str_eq(expanded.get(last), "1")
-    let h = calc_msg_heights(win, col_w, last, roles.get(last), contents.get(last), work_sums.get(last), work_dets.get(last), is_exp, insp_msg, insp_row, insp_preview)
+    let h = calc_msg_heights(win, col_w, last, roles.get(last), contents.get(last), work_sums.get(last), work_dets.get(last), is_exp, insp_msg, insp_row, insp_preview, streaming)
     let _old = heights.pop()
     heights.push(parse_i64(`${h + 0.99}`))
     return sum_chat_heights(heights)
@@ -1327,7 +1330,7 @@ export fn draw_chat_view(
 
                 // 2. Rich Geist Markdown Response Body (with H1-H6, bold, italic, inline code, multi-column tables)
                 let mh = draw_markdown_content(win, content, card_in_x, body_y, card_in_w, mx, my)
-                body_y = body_y + mh + 12.0
+                body_y = body_y + mh + 16.0
 
                 // 3. Optional `N files changed +A -D | Undo` Summary Card
                 let fline = find_files_summary_line(wdet)
@@ -1551,7 +1554,7 @@ export fn draw_composer(
     }
 
     // Compact bottom-left `Local  ⎇ <branch>` + clickable live git diff pill inside Composer!
-    let foot_y = comp_y + 102.0
+    let foot_y = comp_y + 100.0
     push_quad(win, col_x + 16.0, foot_y + 6.0, 6.0, 6.0, 3.0, accent_green())
     draw_text(win, "Local", col_x + 26.0, foot_y + 2.0, 10.5, face_medium(), text_dim())
     draw_icon(win, icon_git_branch(), col_x + 68.0, foot_y + 3.0, 11.5, text_dim())
