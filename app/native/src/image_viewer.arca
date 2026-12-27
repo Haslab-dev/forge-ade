@@ -1,0 +1,158 @@
+/// Native Metal GPU Image Viewer Lightbox for ForgeADE Arca.
+/// Zero-leak lifecycle: caller loads `tex_load_file` on open and calls `tex_destroy` immediately on close!
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_icon, draw_text, draw_tex, want_cursor
+} from "native"
+import { hit_rect, min_f64, max_f64, text_truncate } from "ui"
+import {
+    bg_modal, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active,
+    border_subtle, border_card, border_strong, border_focus,
+    accent_cyan, accent_indigo, accent_red,
+    text_primary, text_secondary, text_muted, text_dim, text_white,
+    face_regular, face_medium, face_semibold, face_mono
+} from "theme"
+import { icon_eye, icon_copy, icon_x, icon_external_link } from "icons"
+import { lower as str_lower, ends_with as str_ends_with, len as str_len, parse_i64, split as str_split, split_count as str_split_count } from "std/string"
+
+fn img_basename(p: string) -> string {
+    let n = str_split_count(p, "/")
+    if n <= 1 { return p }
+    return str_split(p, "/", n - 1)
+}
+
+export fn is_image_path(path: string) -> bool {
+    if str_len(path) < 4 { return false }
+    let lo = str_lower(path)
+    return str_ends_with(lo, ".png") || str_ends_with(lo, ".jpg") || str_ends_with(lo, ".jpeg") ||
+           str_ends_with(lo, ".webp") || str_ends_with(lo, ".gif") || str_ends_with(lo, ".bmp")
+}
+
+/// Draw full-screen frosted dark Image Viewer Lightbox with aspect-ratio GPU texture & zoom toolbar.
+export fn draw_image_viewer(
+    win: i64, ww: f64, wh: f64, mx: f64, my: f64,
+    img_path: string, img_tex: i64, img_w: i64, img_h: i64, zoom: f64
+) needs { Ffi } {
+    // Full-window dim scrim
+    push_quad(win, 0.0, 0.0, ww, wh, 0.0, 0x07080DE4)
+
+    let pw = min_f64(ww - 72.0, 1180.0)
+    let ph = min_f64(wh - 64.0, 820.0)
+    let px = (ww - pw) * 0.5
+    let py = (wh - ph) * 0.5
+
+    push_quad_ex(win, px, py, pw, ph, 14.0, 1.0, bg_modal(), border_strong())
+
+    // Top Header Bar (48px)
+    let hdr_h: f64 = 48.0
+    push_quad(win, px + 1.0, py + 1.0, pw - 2.0, hdr_h - 1.0, 13.0, bg_sidebar())
+    push_quad(win, px, py + hdr_h, pw, 1.0, 0.0, border_subtle())
+
+    draw_icon(win, icon_eye(), px + 16.0, py + 16.0, 16.0, accent_cyan())
+    let fname = if str_len(img_path) > 0 { img_basename(img_path) } else { "Image Preview" }
+    draw_text(win, text_truncate(fname, 44), px + 38.0, py + 15.0, 13.5, face_semibold(), text_white())
+
+    if img_w > 0 && img_h > 0 {
+        let dim_lbl = `${img_w} × ${img_h} px`
+        push_quad_ex(win, px + 320.0, py + 13.0, 96.0, 22.0, 6.0, 1.0, bg_card(), border_subtle())
+        draw_text(win, dim_lbl, px + 330.0, py + 17.5, 10.5, face_mono(), text_muted())
+    }
+
+    // Right Toolbar: [−] [100%] [+] [Copy Path] [Preview] [✕]
+    let close_x = px + pw - 38.0
+    let cl_hov = hit_rect(mx, my, close_x, py + 10.0, 28.0, 28.0)
+    if cl_hov { want_cursor(win, 1) }
+    push_quad_ex(win, close_x, py + 10.0, 28.0, 28.0, 7.0, 1.0, if cl_hov { accent_red() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_x(), close_x + 7.5, py + 17.5, 13.0, if cl_hov { text_white() } else { text_secondary() })
+
+    let prev_x = close_x - 86.0
+    let pr_hov = hit_rect(mx, my, prev_x, py + 10.0, 78.0, 28.0)
+    if pr_hov { want_cursor(win, 1) }
+    push_quad_ex(win, prev_x, py + 10.0, 78.0, 28.0, 7.0, 1.0, if pr_hov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_external_link(), prev_x + 8.0, py + 17.5, 12.5, accent_cyan())
+    draw_text(win, "Preview", prev_x + 25.0, py + 16.5, 11.0, face_medium(), text_primary())
+
+    let cp_x = prev_x - 88.0
+    let cp_hov = hit_rect(mx, my, cp_x, py + 10.0, 80.0, 28.0)
+    if cp_hov { want_cursor(win, 1) }
+    push_quad_ex(win, cp_x, py + 10.0, 80.0, 28.0, 7.0, 1.0, if cp_hov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_copy(), cp_x + 8.0, py + 17.5, 12.5, text_secondary())
+    draw_text(win, "Copy", cp_x + 26.0, py + 16.5, 11.0, face_medium(), text_primary())
+
+    let zp_x = cp_x - 36.0
+    let zp_hov = hit_rect(mx, my, zp_x, py + 10.0, 28.0, 28.0)
+    if zp_hov { want_cursor(win, 1) }
+    push_quad_ex(win, zp_x, py + 10.0, 28.0, 28.0, 7.0, 1.0, if zp_hov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "+", zp_x + 9.5, py + 15.0, 13.5, face_semibold(), text_white())
+
+    let zf_x = zp_x - 56.0
+    let zf_hov = hit_rect(mx, my, zf_x, py + 10.0, 50.0, 28.0)
+    if zf_hov { want_cursor(win, 1) }
+    push_quad_ex(win, zf_x, py + 10.0, 50.0, 28.0, 7.0, 1.0, if zf_hov { bg_hover() } else { bg_card() }, border_subtle())
+    let pct_i = parse_i64(`${zoom * 100.0 + 0.5}`)
+    draw_text(win, if zoom > 0.99 && zoom < 1.01 { "Fit" } else { `${pct_i}%` }, zf_x + 12.0, py + 17.0, 10.5, face_mono(), accent_cyan())
+
+    let zm_x = zf_x - 34.0
+    let zm_hov = hit_rect(mx, my, zm_x, py + 10.0, 28.0, 28.0)
+    if zm_hov { want_cursor(win, 1) }
+    push_quad_ex(win, zm_x, py + 10.0, 28.0, 28.0, 7.0, 1.0, if zm_hov { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "−", zm_x + 9.5, py + 15.0, 13.5, face_semibold(), text_white())
+
+    // Image Viewport Stage
+    let foot_h: f64 = 34.0
+    let st_x = px + 16.0
+    let st_y = py + hdr_h + 14.0
+    let st_w = pw - 32.0
+    let st_h = max_f64(120.0, ph - hdr_h - foot_h - 28.0)
+    push_quad_ex(win, st_x, st_y, st_w, st_h, 10.0, 1.0, bg_card_code(), border_subtle())
+
+    push_clip(win, st_x + 1.0, st_y + 1.0, st_w - 2.0, st_h - 2.0)
+    if img_tex > 0 && img_w > 0 && img_h > 0 {
+        let fw: f64 = 1.0 * img_w
+        let fh: f64 = 1.0 * img_h
+        let fit_sc = min_f64((st_w - 32.0) / fw, (st_h - 32.0) / fh)
+        let base_sc = min_f64(1.0, fit_sc)
+        let eff_sc = max_f64(0.1, base_sc * zoom)
+        let dw = fw * eff_sc
+        let dh = fh * eff_sc
+        let dx = st_x + (st_w - dw) * 0.5
+        let dy = st_y + (st_h - dh) * 0.5
+        push_quad_ex(win, dx - 1.0, dy - 1.0, dw + 2.0, dh + 2.0, 6.0, 1.0, bg_card(), border_card())
+        draw_tex(win, img_tex, dx, dy, dw, dh, 0xFFFFFFFF)
+    } else {
+        draw_text(win, "Unable to decode image file", st_x + st_w * 0.5 - 92.0, st_y + st_h * 0.5 - 8.0, 13.0, face_medium(), text_muted())
+    }
+    pop_clip(win)
+
+    // Bottom Metadata Bar
+    let fy = py + ph - foot_h
+    push_quad(win, px, fy, pw, 1.0, 0.0, border_subtle())
+    draw_text(win, text_truncate(img_path, 86), px + 16.0, fy + 10.0, 10.5, face_mono(), text_dim())
+    draw_text(win, "Scroll to zoom · Esc to close", px + pw - 178.0, fy + 10.0, 10.5, face_regular(), text_dim())
+}
+
+/// Hit-test Image Viewer controls:
+///   0 = backdrop (close), 1 = close button, 2 = zoom out, 3 = fit, 4 = zoom in,
+///   5 = Copy Path, 6 = Open in Preview, -1 = inside panel
+export fn hit_test_image_viewer(ww: f64, wh: f64, mx: f64, my: f64) -> i64 {
+    let pw = min_f64(ww - 72.0, 1180.0)
+    let ph = min_f64(wh - 64.0, 820.0)
+    let px = (ww - pw) * 0.5
+    let py = (wh - ph) * 0.5
+
+    if !hit_rect(mx, my, px, py, pw, ph) { return 0 }
+    let close_x = px + pw - 38.0
+    if hit_rect(mx, my, close_x, py + 10.0, 28.0, 28.0) { return 1 }
+    let prev_x = close_x - 86.0
+    if hit_rect(mx, my, prev_x, py + 10.0, 78.0, 28.0) { return 6 }
+    let cp_x = prev_x - 88.0
+    if hit_rect(mx, my, cp_x, py + 10.0, 80.0, 28.0) { return 5 }
+    let zp_x = cp_x - 36.0
+    if hit_rect(mx, my, zp_x, py + 10.0, 28.0, 28.0) { return 4 }
+    let zf_x = zp_x - 56.0
+    if hit_rect(mx, my, zf_x, py + 10.0, 50.0, 28.0) { return 3 }
+    let zm_x = zf_x - 34.0
+    if hit_rect(mx, my, zm_x, py + 10.0, 28.0, 28.0) { return 2 }
+    return -1
+}

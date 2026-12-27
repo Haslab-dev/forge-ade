@@ -7,22 +7,23 @@
 
 import {
     push_quad, push_quad_ex, push_clip, pop_clip,
-    draw_icon, draw_text, draw_text_wrapped, draw_tex
+    draw_icon, draw_text, draw_text_wrapped, measure_text_wrapped, draw_tex, want_cursor
 } from "native"
 import { hit_rect, min_f64, max_f64, text_truncate } from "ui"
 import {
-    bg_rail, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active, bg_modal,
+    bg_rail, bg_sidebar, bg_card, bg_card_user, bg_card_code, bg_composer, bg_pill, bg_hover, bg_active, bg_modal, bg_scrollbar,
     border_subtle, border_card, border_strong, border_focus,
     accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
-    accent_green, accent_green_dim, accent_purple, accent_amber,
-    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
-    face_regular, face_medium, face_semibold, face_mono
+    accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_dark, text_on_accent,
+    face_regular, face_medium, face_semibold, face_bold, face_mono
 } from "theme"
-import { icon_palette, icon_sparkles, icon_folder } from "icons"
+import { icon_palette, icon_sparkles, icon_folder, icon_arrow_up, icon_trash, icon_check } from "icons"
 import { PaintDoc } from "paint"
 import { draw_highlighted_line } from "./syntax.arca"
+import { measure_markdown_height, draw_markdown_content } from "./chat_markdown.arca"
 import { StringVec, Vec } from "std/collections"
-import { len as str_len, eq as str_eq, ends_with as str_ends_with, split as str_split, split_count as str_split_count } from "std/string"
+import { len as str_len, eq as str_eq, ends_with as str_ends_with, split as str_split, split_count as str_split_count, trim as str_trim } from "std/string"
 
 export fn paint_swatch_rgba(idx: i64) -> i64 {
     if idx == 0 { return 0x6366F1FF } // Indigo
@@ -40,21 +41,22 @@ export fn studio_starter_html() -> string {
 }
 
 export fn studio_side_w(side_open: bool) -> f64 {
-    if side_open { return 286.0 }
+    if side_open { return 336.0 }
     return 0.0
 }
 
 export fn draw_studio_full(
     win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
-    mx: f64, my: f64,
+    mx: f64, my: f64, anim_tick: i64, caret_vis: bool,
     sub_mode: i64, side_open: bool, canvas_view: i64,
     viewport_mode: i64, slide_idx: i64, paint_zoom_pct: i64,
-    html_path: string, html_src: string,
-    co_prompt: string, co_log: string,
+    html_path: string, html_src: string, active_model: string,
+    co_prompt: string, studio_streaming: bool, studio_chat_scroll: f64,
+    studio_roles: StringVec, studio_msgs: StringVec,
     pdoc: PaintDoc, paint_tex_id: i64,
     paint_tool: i64, paint_color: i64, paint_size: i64,
     vault_names: StringVec, vault_paths: StringVec, vault_kinds: StringVec, vault_texs: Vec
-) needs { Ffi } {
+) -> f64 needs { Ffi } {
     // 1. Studio Header Bar (44px)
     let hdr_h: f64 = 44.0
     push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
@@ -62,6 +64,7 @@ export fn draw_studio_full(
 
     // AI Co-Creator Sidebar Toggle `[✦]`
     let tg_hov = hit_rect(mx, my, main_x + 12.0, view_y + 9.0, 28.0, 26.0)
+    if tg_hov { want_cursor(win, 1) }
     push_quad_ex(win, main_x + 12.0, view_y + 9.0, 28.0, 26.0, 6.0, 1.0, if side_open { bg_active() } else if tg_hov { bg_hover() } else { bg_pill() }, border_subtle())
     draw_icon(win, icon_sparkles(), main_x + 19.0, view_y + 15.0, 14.0, if side_open { accent_purple() } else { text_muted() })
 
@@ -70,6 +73,7 @@ export fn draw_studio_full(
 
     // Segmented switcher: Canvas | Paint | Vault
     let sx = main_x + 152.0
+    if hit_rect(mx, my, sx, view_y + 8.0, 224.0, 28.0) { want_cursor(win, 1) }
     push_quad_ex(win, sx, view_y + 8.0, 224.0, 28.0, 8.0, 1.0, bg_rail(), border_subtle())
     push_quad(win, sx + 3.0, view_y + 11.0, 72.0, 22.0, 6.0, if sub_mode == 0 { bg_active() } else { 0 })
     draw_text(win, "Canvas", sx + 17.0, view_y + 15.0, 11.5, face_medium(), if sub_mode == 0 { text_white() } else { text_muted() })
@@ -80,8 +84,8 @@ export fn draw_studio_full(
 
     // Mode-specific Right Header Controls
     if sub_mode == 0 {
-        // Canvas controls: [Preview | Split | Code] + [Reload] + [New HTML]
         let cvx = main_x + main_w - 376.0
+        if hit_rect(mx, my, cvx, view_y + 8.0, 198.0, 28.0) { want_cursor(win, 1) }
         push_quad_ex(win, cvx, view_y + 8.0, 198.0, 28.0, 7.0, 1.0, bg_rail(), border_subtle())
         push_quad(win, cvx + 3.0, view_y + 11.0, 64.0, 22.0, 5.0, if canvas_view == 0 { bg_active() } else { 0 })
         draw_text(win, "Preview", cvx + 12.0, view_y + 15.0, 11.0, face_medium(), if canvas_view == 0 { text_white() } else { text_muted() })
@@ -91,78 +95,211 @@ export fn draw_studio_full(
         draw_text(win, "Code RO", cvx + 135.0, view_y + 15.0, 11.0, face_medium(), if canvas_view == 2 { text_white() } else { text_muted() })
 
         let rlx = main_x + main_w - 168.0
-        push_quad_ex(win, rlx, view_y + 9.0, 66.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, rlx, view_y + 9.0, 66.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        let rl_hov = hit_rect(mx, my, rlx, view_y + 9.0, 66.0, 26.0)
+        if rl_hov { want_cursor(win, 1) }
+        push_quad_ex(win, rlx, view_y + 9.0, 66.0, 26.0, 6.0, 1.0, if rl_hov { bg_hover() } else { bg_pill() }, border_subtle())
         draw_text(win, "Reload", rlx + 14.0, view_y + 15.0, 11.0, face_medium(), accent_cyan())
 
         let nhx = main_x + main_w - 94.0
-        push_quad_ex(win, nhx, view_y + 9.0, 82.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, nhx, view_y + 9.0, 82.0, 26.0) { accent_indigo() } else { bg_active() }, border_focus())
+        let nh_hov = hit_rect(mx, my, nhx, view_y + 9.0, 82.0, 26.0)
+        if nh_hov { want_cursor(win, 1) }
+        push_quad_ex(win, nhx, view_y + 9.0, 82.0, 26.0, 6.0, 1.0, if nh_hov { accent_indigo() } else { bg_active() }, border_card())
         draw_text(win, "+ New HTML", nhx + 8.0, view_y + 15.0, 10.5, face_semibold(), text_white())
     } else if sub_mode == 1 {
-        // Paint controls: Undo | Redo | Clear | Export PNG
         let ex_x = main_x + main_w - 102.0
-        push_quad_ex(win, ex_x, view_y + 9.0, 90.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, ex_x, view_y + 9.0, 90.0, 26.0) { accent_green() } else { accent_green_dim() }, accent_green())
+        let ex_hov = hit_rect(mx, my, ex_x, view_y + 9.0, 90.0, 26.0)
+        if ex_hov { want_cursor(win, 1) }
+        push_quad_ex(win, ex_x, view_y + 9.0, 90.0, 26.0, 6.0, 1.0, if ex_hov { accent_green() } else { accent_green_dim() }, accent_green())
         draw_text(win, "Export PNG", ex_x + 12.0, view_y + 15.0, 11.0, face_semibold(), text_white())
 
         let cl_x = ex_x - 66.0
-        push_quad_ex(win, cl_x, view_y + 9.0, 58.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, cl_x, view_y + 9.0, 58.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        let cl_hov = hit_rect(mx, my, cl_x, view_y + 9.0, 58.0, 26.0)
+        if cl_hov { want_cursor(win, 1) }
+        push_quad_ex(win, cl_x, view_y + 9.0, 58.0, 26.0, 6.0, 1.0, if cl_hov { bg_hover() } else { bg_pill() }, border_subtle())
         draw_text(win, "Clear", cl_x + 14.0, view_y + 15.0, 11.0, face_medium(), text_secondary())
 
         let rd_x = cl_x - 60.0
-        push_quad_ex(win, rd_x, view_y + 9.0, 52.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, rd_x, view_y + 9.0, 52.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        let rd_hov = hit_rect(mx, my, rd_x, view_y + 9.0, 52.0, 26.0)
+        if rd_hov { want_cursor(win, 1) }
+        push_quad_ex(win, rd_x, view_y + 9.0, 52.0, 26.0, 6.0, 1.0, if rd_hov { bg_hover() } else { bg_pill() }, border_subtle())
         draw_text(win, "Redo", rd_x + 11.0, view_y + 15.0, 11.0, face_medium(), if pdoc.has_redo { text_primary() } else { text_dim() })
 
         let un_x = rd_x - 60.0
-        push_quad_ex(win, un_x, view_y + 9.0, 52.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, un_x, view_y + 9.0, 52.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+        let un_hov = hit_rect(mx, my, un_x, view_y + 9.0, 52.0, 26.0)
+        if un_hov { want_cursor(win, 1) }
+        push_quad_ex(win, un_x, view_y + 9.0, 52.0, 26.0, 6.0, 1.0, if un_hov { bg_hover() } else { bg_pill() }, border_subtle())
         draw_text(win, "Undo", un_x + 11.0, view_y + 15.0, 11.0, face_medium(), if pdoc.has_undo { text_primary() } else { text_dim() })
     }
 
     let body_y = view_y + hdr_h
     let body_h = max_f64(140.0, view_h - hdr_h)
     let sw = studio_side_w(side_open)
+    let mut chat_content_h: f64 = 0.0
 
-    // 2. Left Collapsible AI Co-Creator Panel (Agent-only HTML editor!)
+    // 2. Left Collapsible Studio Agent Chat Panel (Real Streaming Chat UI + ForgeADE Composer!)
     if side_open {
         push_quad(win, main_x, body_y, sw, body_h, 0.0, bg_sidebar())
         push_quad(win, main_x + sw - 1.0, body_y, 1.0, body_h, 0.0, border_subtle())
 
+        // Panel Header (44px)
         draw_icon(win, icon_sparkles(), main_x + 14.0, body_y + 14.0, 15.0, accent_purple())
-        draw_text(win, "Studio AI Co-Creator", main_x + 34.0, body_y + 14.0, 12.5, face_semibold(), text_white())
-        push_quad_ex(win, main_x + 14.0, body_y + 38.0, sw - 28.0, 22.0, 5.0, 1.0, accent_indigo_dim(), border_focus())
-        draw_text(win, "HTML is Read-Only · Agent Edits Only", main_x + 22.0, body_y + 42.5, 10.0, face_semibold(), text_white())
+        draw_text(win, "Studio Agent", main_x + 34.0, body_y + 13.5, 13.0, face_semibold(), text_white())
+        // Model badge + Clear button
+        let clr_x = main_x + sw - 34.0
+        let clr_hov = hit_rect(mx, my, clr_x, body_y + 10.0, 24.0, 24.0)
+        if clr_hov { want_cursor(win, 1) }
+        if clr_hov { push_quad(win, clr_x, body_y + 10.0, 24.0, 24.0, 6.0, bg_hover()) }
+        draw_icon(win, icon_trash(), clr_x + 5.5, body_y + 15.5, 12.5, if clr_hov { accent_red() } else { text_dim() })
 
-        let log_h = max_f64(60.0, body_h - 210.0)
-        push_clip(win, main_x + 12.0, body_y + 68.0, sw - 24.0, log_h)
-        let _lh = draw_text_wrapped(win, co_log, main_x + 14.0, body_y + 72.0, sw - 28.0, 11.5, face_regular(), 17.5, text_secondary())
-        pop_clip(win)
+        // Subtle Read-Only Canvas status strip
+        push_quad(win, main_x, body_y + 42.0, sw - 1.0, 1.0, 0.0, border_subtle())
+        push_quad(win, main_x + 14.0, body_y + 52.0, 6.0, 6.0, 3.0, if studio_streaming { accent_cyan() } else { accent_green() })
+        draw_text(win, if studio_streaming { "Agent updating canvas..." } else { text_truncate(active_model, 28) }, main_x + 25.0, body_y + 49.0, 10.5, face_medium(), if studio_streaming { accent_cyan() } else { text_muted() })
+        push_quad_ex(win, main_x + sw - 68.0, body_y + 47.0, 54.0, 17.0, 5.0, 1.0, bg_card(), border_subtle())
+        draw_text(win, "HTML RO", main_x + sw - 61.0, body_y + 50.0, 9.0, face_mono(), text_dim())
+        push_quad(win, main_x, body_y + 70.0, sw - 1.0, 1.0, 0.0, border_subtle())
 
-        // Co-Creator Quick Preset Chips (Swiss Slides | Dashboard | 3D Scene)
-        let chip_y = body_y + body_h - 128.0
-        let cw3 = (sw - 32.0) / 3.0
-        let mut ci3: i64 = 0
-        while ci3 < 3 {
-            let cx3 = main_x + 12.0 + (1.0 * ci3) * (cw3 + 4.0)
-            let clbl = if ci3 == 0 { "Slides" } else if ci3 == 1 { "Dashboard" } else { "3D Scene" }
-            let chov = hit_rect(mx, my, cx3, chip_y, cw3, 22.0)
-            push_quad_ex(win, cx3, chip_y, cw3, 22.0, 6.0, 1.0, if chov { bg_hover() } else { bg_pill() }, border_subtle())
-            draw_text(win, clbl, cx3 + 10.0, chip_y + 4.5, 10.0, face_medium(), accent_cyan())
-            ci3 = ci3 + 1
-        }
+        // Scrollable Studio Chat Thread Viewport
+        let comp_h: f64 = 112.0
+        let th_y = body_y + 74.0
+        let th_h = max_f64(80.0, body_h - 74.0 - comp_h - 14.0)
+        let in_w = sw - 26.0
+        push_clip(win, main_x + 1.0, th_y, sw - 2.0, th_h)
 
-        // Co-Creator Prompt Box at bottom
-        let py = body_y + body_h - 98.0
-        push_quad_ex(win, main_x + 12.0, py, sw - 24.0, 54.0, 8.0, 1.0, bg_card(), if str_len(co_prompt) > 0 { border_focus() } else { border_card() })
-        push_clip(win, main_x + 16.0, py + 4.0, sw - 32.0, 46.0)
-        if str_len(co_prompt) == 0 {
-            let _ph = draw_text_wrapped(win, "Ask Agent to edit Studio HTML + Enter...", main_x + 18.0, py + 8.0, sw - 36.0, 11.5, face_regular(), 16.5, text_dim())
+        let mn = studio_roles.len()
+        if mn == 0 {
+            // Crisp ForgeADE Studio Empty State + 3 Clickable Starter Cards
+            let ey = th_y + 14.0
+            draw_text(win, "Co-create live HTML & slides", main_x + 16.0, ey, 13.5, face_semibold(), text_white())
+            let _eh = draw_text_wrapped(win, "Describe a layout, chart, or animation. The active agent edits the HTML file on disk and the live WKWebView reloads automatically.", main_x + 16.0, ey + 24.0, in_w - 6.0, 11.5, face_regular(), 17.5, text_muted())
+
+            let mut ci3: i64 = 0
+            let mut cy3 = ey + 92.0
+            while ci3 < 3 {
+                let ctitle = if ci3 == 0 { "Swiss Editorial Slides" } else if ci3 == 1 { "Dark Analytics Dashboard" } else { "Interactive 3D Showcase" }
+                let csub = if ci3 == 0 { "5-slide deck with keyboard nav" } else if ci3 == 1 { "KPI cards, charts & sparklines" } else { "WebGL canvas + camera orbit" }
+                let chov = hit_rect(mx, my, main_x + 12.0, cy3, in_w, 50.0)
+                if chov { want_cursor(win, 1) }
+                push_quad_ex(win, main_x + 12.0, cy3, in_w, 50.0, 9.0, 1.0, if chov { bg_hover() } else { bg_card() }, if chov { border_focus() } else { border_subtle() })
+                draw_icon(win, icon_sparkles(), main_x + 22.0, cy3 + 11.0, 13.0, if ci3 == 0 { accent_cyan() } else if ci3 == 1 { accent_indigo() } else { accent_purple() })
+                draw_text(win, ctitle, main_x + 40.0, cy3 + 10.0, 12.0, face_semibold(), text_primary())
+                draw_text(win, csub, main_x + 22.0, cy3 + 29.0, 10.5, face_regular(), text_dim())
+                cy3 = cy3 + 58.0
+                ci3 = ci3 + 1
+            }
+            chat_content_h = 280.0
         } else {
-            let _ih = draw_text_wrapped(win, `${co_prompt}|`, main_x + 18.0, py + 8.0, sw - 36.0, 11.5, face_regular(), 16.5, text_primary())
+            let mut cy: f64 = 10.0
+            let mut mi: i64 = 0
+            while mi < mn {
+                let role = studio_roles.get(mi)
+                let body = studio_msgs.get(mi)
+                let is_u = str_eq(role, "user")
+                let is_sys = str_eq(role, "system")
+                let is_live = studio_streaming && (mi == mn - 1) && !is_u && !is_sys
+
+                if is_sys {
+                    let sy = th_y + cy - studio_chat_scroll
+                    if sy + 28.0 >= th_y && sy <= th_y + th_h {
+                        push_quad_ex(win, main_x + 14.0, sy, in_w, 24.0, 12.0, 1.0, bg_card(), border_subtle())
+                        draw_icon(win, icon_check(), main_x + 24.0, sy + 6.0, 11.5, accent_green())
+                        draw_text(win, text_truncate(body, 36), main_x + 40.0, sy + 5.5, 10.5, face_medium(), accent_green())
+                    }
+                    cy = cy + 34.0
+                } else if is_u {
+                    let bw = in_w - 22.0
+                    let bh = max_f64(20.0, measure_text_wrapped(win, body, bw - 22.0, 12.0, face_regular(), 18.0)) + 18.0
+                    let sy = th_y + cy - studio_chat_scroll
+                    if sy + bh >= th_y && sy <= th_y + th_h {
+                        let bx = main_x + 12.0 + (in_w - bw)
+                        push_quad_ex(win, bx, sy, bw, bh, 11.0, 1.0, bg_card_user(), border_card())
+                        let _uh = draw_text_wrapped(win, body, bx + 11.0, sy + 9.0, bw - 22.0, 12.0, face_regular(), 18.0, text_white())
+                    }
+                    cy = cy + bh + 10.0
+                } else {
+                    let md_w = in_w - 22.0
+                    let mh = if str_len(body) > 0 { measure_markdown_height(win, body, md_w) } else { 20.0 }
+                    let hdr_extra: f64 = if is_live { 24.0 } else { 0.0 }
+                    let ch = 18.0 + hdr_extra + mh + 10.0
+                    let sy = th_y + cy - studio_chat_scroll
+                    if sy + ch >= th_y && sy <= th_y + th_h {
+                        push_quad_ex(win, main_x + 12.0, sy, in_w, ch, 10.0, 1.0, bg_card(), if is_live { border_focus() } else { border_subtle() })
+                        let mut by_in = sy + 10.0
+                        if is_live {
+                            let sp_f = anim_tick % 6
+                            let spin = if sp_f == 0 { "⠋" } else if sp_f == 1 { "⠙" } else if sp_f == 2 { "⠹" } else if sp_f == 3 { "⠸" } else if sp_f == 4 { "⠼" } else { "⠴" }
+                            draw_text(win, `${spin} Updating HTML canvas...`, main_x + 22.0, by_in, 11.0, face_medium(), accent_cyan())
+                            by_in = by_in + 24.0
+                        }
+                        if str_len(body) > 0 {
+                            let _dm = draw_markdown_content(win, body, main_x + 22.0, by_in, md_w, mx, my)
+                        } else if !is_live {
+                            draw_text(win, "(Done)", main_x + 22.0, by_in, 11.5, face_regular(), text_dim())
+                        }
+                    }
+                    cy = cy + ch + 10.0
+                }
+                mi = mi + 1
+            }
+            chat_content_h = cy + 12.0
+            if chat_content_h > th_h + 4.0 {
+                let ratio = th_h / chat_content_h
+                let thumb_h = max_f64(24.0, th_h * ratio)
+                let max_s = max_f64(1.0, chat_content_h - th_h)
+                let frac = min_f64(1.0, max_f64(0.0, studio_chat_scroll / max_s))
+                let ty = th_y + frac * (th_h - thumb_h)
+                push_quad(win, main_x + sw - 6.0, ty, 3.5, thumb_h, 1.75, bg_scrollbar())
+            }
         }
         pop_clip(win)
 
-        let sbtn_y = py + 60.0
-        let shov = hit_rect(mx, my, main_x + 12.0, sbtn_y, sw - 24.0, 28.0)
-        push_quad_ex(win, main_x + 12.0, sbtn_y, sw - 24.0, 28.0, 7.0, 1.0, if shov { accent_indigo() } else { bg_active() }, border_focus())
-        draw_text(win, "Ask Agent to Update HTML", main_x + 56.0, sbtn_y + 7.0, 11.5, face_semibold(), text_white())
+        // Bottom ForgeADE-style Studio Agent Composer (112px)
+        let comp_y = body_y + body_h - comp_h - 10.0
+        let comp_x = main_x + 11.0
+        let comp_w = sw - 22.0
+        let brd = if str_len(co_prompt) > 0 { border_focus() } else { border_card() }
+        push_quad_ex(win, comp_x, comp_y, comp_w, comp_h, 12.0, 1.0, bg_composer(), brd)
+        if hit_rect(mx, my, comp_x + 6.0, comp_y + 6.0, comp_w - 12.0, 62.0) { want_cursor(win, 2) }
+
+        push_clip(win, comp_x + 10.0, comp_y + 8.0, comp_w - 20.0, 56.0)
+        if str_len(co_prompt) == 0 {
+            if caret_vis { push_quad(win, comp_x + 12.0, comp_y + 11.0, 2.0, 15.0, 1.0, accent_cyan()) }
+            let _ph = draw_text_wrapped(win, "Ask Studio Agent to design or update HTML... (Enter)", comp_x + 18.0, comp_y + 11.0, comp_w - 30.0, 12.0, face_regular(), 17.5, text_dim())
+        } else {
+            let th_in = measure_text_wrapped(win, `${co_prompt}|`, comp_w - 24.0, 12.0, face_regular(), 17.5)
+            let sc_in = max_f64(0.0, th_in - 50.0)
+            let disp_in = if caret_vis { `${co_prompt}|` } else { co_prompt }
+            let _ih = draw_text_wrapped(win, disp_in, comp_x + 12.0, comp_y + 11.0 - sc_in, comp_w - 24.0, 12.0, face_regular(), 17.5, text_primary())
+        }
+        pop_clip(win)
+
+        // Composer Bottom Bar: Quick Preset Chips + Circular Send / Stop Button
+        let cbar_y = comp_y + 72.0
+        push_quad(win, comp_x + 10.0, cbar_y - 2.0, comp_w - 20.0, 1.0, 0.0, border_subtle())
+        let mut qi: i64 = 0
+        let mut qx = comp_x + 10.0
+        while qi < 3 {
+            let qlbl = if qi == 0 { "Slides" } else if qi == 1 { "Dashboard" } else { "3D" }
+            let qw: f64 = if qi == 1 { 68.0 } else if qi == 0 { 48.0 } else { 32.0 }
+            let qhov = hit_rect(mx, my, qx, cbar_y + 6.0, qw, 22.0)
+            if qhov { want_cursor(win, 1) }
+            push_quad_ex(win, qx, cbar_y + 6.0, qw, 22.0, 6.0, 1.0, if qhov { bg_hover() } else { bg_pill() }, border_subtle())
+            draw_text(win, qlbl, qx + 8.0, cbar_y + 10.5, 10.0, face_medium(), if qhov { text_white() } else { accent_cyan() })
+            qx = qx + qw + 5.0
+            qi = qi + 1
+        }
+
+        let sb_x = comp_x + comp_w - 36.0
+        let sb_y = cbar_y + 3.0
+        if hit_rect(mx, my, sb_x, sb_y, 28.0, 28.0) { want_cursor(win, 1) }
+        if studio_streaming {
+            push_quad(win, sb_x, sb_y, 28.0, 28.0, 14.0, accent_red())
+            push_quad(win, sb_x + 9.0, sb_y + 9.0, 10.0, 10.0, 2.0, text_on_accent())
+        } else {
+            let ready = str_len(str_trim(co_prompt)) > 0
+            push_quad(win, sb_x, sb_y, 28.0, 28.0, 14.0, if ready { text_primary() } else { bg_hover() })
+            draw_icon(win, icon_arrow_up(), sb_x + 6.5, sb_y + 6.5, 15.0, if ready { text_dark() } else { text_muted() })
+        }
     }
 
     let work_x = main_x + sw
@@ -225,7 +362,7 @@ export fn draw_studio_full(
             push_quad_ex(win, work_x + 8.0, stage_y + 8.0, pw - 16.0, stage_h - 16.0, 10.0, 1.0, bg_card_code(), border_card())
             draw_text(win, "Live Embedded WKWebView Surface", work_x + 22.0, stage_y + 20.0, 11.5, face_medium(), text_dim())
         }
-        return
+        return chat_content_h
     }
 
     // 3B. PAINT Sub-Mode (Multi-Layer RGBA8 GPU Texture + Floating Dock + Right Layers Panel)
@@ -239,6 +376,7 @@ export fn draw_studio_full(
         let art_y = body_y + 16.0
         let art_w = max_f64(200.0, canvas_area_w - 36.0)
         let art_h = max_f64(160.0, body_h - dock_h - 28.0)
+        if hit_rect(mx, my, art_x, art_y, art_w, art_h) { want_cursor(win, 3) }
 
         push_quad_ex(win, art_x - 1.0, art_y - 1.0, art_w + 2.0, art_h + 2.0, 10.0, 1.0, bg_card_code(), border_strong())
         if paint_tex_id > 0 {
@@ -312,7 +450,7 @@ export fn draw_studio_full(
             ly = ly + 50.0
             li = li - 1
         }
-        return
+        return chat_content_h
     }
 
     // 3C. VAULT Sub-Mode (Real ~/.forge-ade/studio/artifacts + slides + motion + outputs Gallery!)
@@ -331,6 +469,7 @@ export fn draw_studio_full(
                 gy = gy + 148.0
             }
             let hov = hit_rect(mx, my, gx, gy, 198.0, 136.0)
+            if hov { want_cursor(win, 1) }
             push_quad_ex(win, gx, gy, 198.0, 136.0, 10.0, 1.0, if hov { bg_hover() } else { bg_card() }, if hov { border_focus() } else { border_card() })
             let tid = if i < vault_texs.len() { vault_texs.get(i) } else { 0 }
             let knd = if i < vault_kinds.len() { vault_kinds.get(i) } else { "studio" }
@@ -356,4 +495,5 @@ export fn draw_studio_full(
         }
     }
     pop_clip(win)
+    return chat_content_h
 }

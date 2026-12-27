@@ -3,7 +3,7 @@
 
 import {
     push_quad, push_quad_ex, push_clip, pop_clip,
-    draw_icon, draw_text, draw_text_wrapped, measure_text_width
+    draw_icon, draw_text, draw_text_wrapped, measure_text_width, want_cursor
 } from "native"
 import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate, fuzzy_score } from "ui"
 import {
@@ -144,6 +144,7 @@ export fn draw_settings_full(
     push_quad(win, 0.0, top_h - 1.0, win_w, 1.0, 0.0, border_subtle())
 
     let bhov = hit_rect(mx, my, 78.0, 9.0, 68.0, 26.0)
+    if bhov { want_cursor(win, 1) }
     push_quad_ex(win, 78.0, 9.0, 68.0, 26.0, 13.0, 1.0, if bhov { bg_hover() } else { bg_card() }, border_card())
     draw_text(win, "← Back", 91.0, 15.0, 11.5, face_medium(), text_primary())
 
@@ -159,7 +160,9 @@ export fn draw_settings_full(
     draw_text(win, "Advanced", adv_x + 22.0, 15.0, 11.0, face_medium(), text_secondary())
 
     let close_x = win_w - 38.0
-    push_quad_ex(win, close_x, 9.0, 26.0, 26.0, 13.0, 1.0, if hit_rect(mx, my, close_x, 9.0, 26.0, 26.0) { bg_hover() } else { bg_card() }, border_subtle())
+    let cl_hov = hit_rect(mx, my, close_x, 9.0, 26.0, 26.0)
+    if cl_hov { want_cursor(win, 1) }
+    push_quad_ex(win, close_x, 9.0, 26.0, 26.0, 13.0, 1.0, if cl_hov { bg_hover() } else { bg_card() }, border_subtle())
     draw_icon(win, icon_x(), close_x + 6.5, 15.5, 13.0, text_muted())
 
     // Full-Height Left Navigation Sidebar (`230px`)
@@ -168,6 +171,7 @@ export fn draw_settings_full(
     push_quad(win, nav_w, top_h, 1.0, win_h - top_h, 0.0, border_subtle())
 
     // Live Filter Box
+    if hit_rect(mx, my, 14.0, top_h + 14.0, nav_w - 28.0, 30.0) { want_cursor(win, 2) }
     push_quad_ex(win, 14.0, top_h + 14.0, nav_w - 28.0, 30.0, 8.0, 1.0, bg_card(), if str_len(search_q) > 0 { border_focus() } else { border_card() })
     draw_icon(win, icon_search(), 23.0, top_h + 22.5, 13.0, text_dim())
     let sd = if str_len(search_q) == 0 { "Filter settings... (/)" } else { text_truncate(`${search_q}|`, 22) }
@@ -187,6 +191,7 @@ export fn draw_settings_full(
             }
             let act = (i == active_sec)
             let hov = hit_rect(mx, my, 10.0, ny, nav_w - 20.0, 32.0)
+            if hov { want_cursor(win, 1) }
             if act { push_quad_ex(win, 10.0, ny, nav_w - 20.0, 32.0, 8.0, 1.0, bg_active(), border_card()) }
             else if hov { push_quad(win, 10.0, ny, nav_w - 20.0, 32.0, 8.0, bg_hover()) }
             draw_icon(win, settings_section_icon(i), 20.0, ny + 9.0, 14.0, if act { text_white() } else { text_muted() })

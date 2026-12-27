@@ -7,7 +7,7 @@
 
 import {
     push_quad, push_quad_ex, draw_text, draw_text_wrapped, measure_text_wrapped,
-    measure_text_width_face
+    measure_text_width_face, want_cursor
 } from "native"
 import { hit_rect, max_f64, text_truncate } from "ui"
 import { parse_markdown, MdDoc } from "ui/markdown"
@@ -100,7 +100,8 @@ fn tokenize_inline_spans(s: string, kinds_out: Vec, texts_out: StringVec) {
 /// Measure or draw ONE single logical line (no embedded `\n`) with rich inline spans.
 fn layout_rich_single_line(
     win: i64, text: string, x: f64, y: f64, max_w: f64,
-    size: f64, base_face: i64, line_h: f64, base_col: i64, do_draw: bool
+    size: f64, base_face: i64, line_h: f64, base_col: i64, do_draw: bool,
+    mx: f64, my: f64
 ) -> f64 needs { Ffi } {
     if str_len(text) == 0 { return line_h }
     if !has_rich_inline(text) {
@@ -152,7 +153,16 @@ fn layout_rich_single_line(
                     let tw = measure_text_width_face(win, tok, size, f)
                     if cur_x + line_buf_w + tw > right_edge && (cur_x > x + 1.0 || line_buf_w > 0.0) {
                         if str_len(line_buf) > 0 {
-                            if do_draw { draw_text(win, line_buf, cur_x, cur_y + 1.0, size, f, c) }
+                            if do_draw {
+                                if k == 3 {
+                                    let lhov = hit_rect(mx, my, cur_x, cur_y, line_buf_w, line_h)
+                                    if lhov { want_cursor(win, 1) }
+                                    draw_text(win, line_buf, cur_x, cur_y + 1.0, size, f, if lhov { text_white() } else { c })
+                                    push_quad(win, cur_x, cur_y + size + 3.0, line_buf_w, if lhov { 1.5 } else { 1.0 }, 0.0, if lhov { accent_cyan() } else { 0x38BDF866 })
+                                } else {
+                                    draw_text(win, line_buf, cur_x, cur_y + 1.0, size, f, c)
+                                }
+                            }
                             line_buf = ""
                             line_buf_w = 0.0
                         }
@@ -171,7 +181,16 @@ fn layout_rich_single_line(
                 wi = wi + 1
             }
             if str_len(line_buf) > 0 {
-                if do_draw { draw_text(win, line_buf, cur_x, cur_y + 1.0, size, f, c) }
+                if do_draw {
+                    if k == 3 {
+                        let lhov = hit_rect(mx, my, cur_x, cur_y, line_buf_w, line_h)
+                        if lhov { want_cursor(win, 1) }
+                        draw_text(win, line_buf, cur_x, cur_y + 1.0, size, f, if lhov { text_white() } else { c })
+                        push_quad(win, cur_x, cur_y + size + 3.0, line_buf_w, if lhov { 1.5 } else { 1.0 }, 0.0, if lhov { accent_cyan() } else { 0x38BDF866 })
+                    } else {
+                        draw_text(win, line_buf, cur_x, cur_y + 1.0, size, f, c)
+                    }
+                }
                 cur_x = cur_x + line_buf_w
             }
         }
@@ -186,18 +205,19 @@ fn layout_rich_single_line(
 /// Multi-line aware rich inline layout (splits explicit `\n` cleanly so lines never concatenate!).
 fn layout_rich_inline(
     win: i64, text: string, x: f64, y: f64, max_w: f64,
-    size: f64, base_face: i64, line_h: f64, base_col: i64, do_draw: bool
+    size: f64, base_face: i64, line_h: f64, base_col: i64, do_draw: bool,
+    mx: f64, my: f64
 ) -> f64 needs { Ffi } {
     if str_len(text) == 0 { return line_h }
     let lc = str_split_count(text, "\n")
     if lc <= 1 {
-        return layout_rich_single_line(win, text, x, y, max_w, size, base_face, line_h, base_col, do_draw)
+        return layout_rich_single_line(win, text, x, y, max_w, size, base_face, line_h, base_col, do_draw, mx, my)
     }
     let mut cy = y
     let mut li: i64 = 0
     while li < lc {
         let ln = str_split(text, "\n", li)
-        let lh = layout_rich_single_line(win, ln, x, cy, max_w, size, base_face, line_h, base_col, do_draw)
+        let lh = layout_rich_single_line(win, ln, x, cy, max_w, size, base_face, line_h, base_col, do_draw, mx, my)
         cy = cy + lh
         li = li + 1
     }
@@ -313,21 +333,21 @@ export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64
             continue
         }
         if k == 1 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false) + 8.0
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false, -1.0, -1.0) + 8.0
         } else if k == 2 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false) + 3.0
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false, -1.0, -1.0) + 3.0
         } else if k == 3 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false) + 2.0
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false, -1.0, -1.0) + 2.0
         } else if k == 4 {
             h = h + measure_code_block_h(txt)
         } else if k == 5 || k == 6 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false)
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false, -1.0, -1.0)
         } else if k == 7 {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false) + 14.0
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false, -1.0, -1.0) + 14.0
         } else if k == 8 {
             h = h + 16.0
         } else {
-            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false)
+            h = h + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false, -1.0, -1.0)
         }
         i = i + 1
     }
@@ -359,14 +379,14 @@ export fn draw_markdown_content(
             continue
         }
         if k == 1 {
-            let bh = layout_rich_inline(win, txt, x, cy, text_w, 18.0, face_bold(), 25.0, text_white(), true)
+            let bh = layout_rich_inline(win, txt, x, cy, text_w, 18.0, face_bold(), 25.0, text_white(), true, mx, my)
             push_quad(win, x, cy + bh + 3.0, text_w, 1.0, 0.0, border_subtle())
             cy = cy + bh + 8.0
         } else if k == 2 {
-            let bh = layout_rich_inline(win, txt, x, cy, text_w, 15.5, face_bold(), 22.5, text_white(), true)
+            let bh = layout_rich_inline(win, txt, x, cy, text_w, 15.5, face_bold(), 22.5, text_white(), true, mx, my)
             cy = cy + bh + 3.0
         } else if k == 3 {
-            let bh = layout_rich_inline(win, txt, x, cy, text_w, 14.0, face_semibold(), 21.0, text_white(), true)
+            let bh = layout_rich_inline(win, txt, x, cy, text_w, 14.0, face_semibold(), 21.0, text_white(), true, mx, my)
             cy = cy + bh + 2.0
         } else if k == 4 {
             let cbh = measure_code_block_h(txt)
@@ -381,6 +401,7 @@ export fn draw_markdown_content(
 
             let cpx = x + text_w - 56.0
             let cphov = hit_rect(mx, my, cpx, cy + 5.5, 48.0, 20.0)
+            if cphov { want_cursor(win, 1) }
             push_quad_ex(win, cpx, cy + 5.5, 48.0, 20.0, 5.0, 1.0, if cphov { bg_hover() } else { bg_pill() }, border_subtle())
             draw_text(win, "Copy", cpx + 11.0, cy + 9.0, 10.0, face_medium(), if cphov { text_white() } else { text_secondary() })
 
@@ -401,22 +422,22 @@ export fn draw_markdown_content(
             cy = cy + cbh
         } else if k == 5 {
             push_quad(win, x + 6.0, cy + 9.5, 4.5, 4.5, 2.25, accent_indigo())
-            let bh = layout_rich_inline(win, txt, x + 20.0, cy, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), true)
+            let bh = layout_rich_inline(win, txt, x + 20.0, cy, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), true, mx, my)
             cy = cy + bh
         } else if k == 6 {
-            let bh = layout_rich_inline(win, txt, x + 10.0, cy, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), true)
+            let bh = layout_rich_inline(win, txt, x + 10.0, cy, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), true, mx, my)
             cy = cy + bh
         } else if k == 7 {
-            let bh = layout_rich_inline(win, txt, x + 16.0, cy + 7.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false)
+            let bh = layout_rich_inline(win, txt, x + 16.0, cy + 7.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false, -1.0, -1.0)
             push_quad_ex(win, x, cy, text_w, bh + 14.0, 8.0, 1.0, bg_sidebar(), border_subtle())
             push_quad(win, x, cy, 3.5, bh + 14.0, 1.75, accent_indigo())
-            let _qh = layout_rich_inline(win, txt, x + 16.0, cy + 7.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), true)
+            let _qh = layout_rich_inline(win, txt, x + 16.0, cy + 7.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), true, mx, my)
             cy = cy + bh + 14.0
         } else if k == 8 {
             push_quad(win, x, cy + 7.5, text_w, 1.0, 0.0, border_subtle())
             cy = cy + 16.0
         } else {
-            let bh = layout_rich_inline(win, txt, x, cy, text_w, 13.5, face_regular(), 22.0, text_primary(), true)
+            let bh = layout_rich_inline(win, txt, x, cy, text_w, 13.5, face_regular(), 22.0, text_primary(), true, mx, my)
             cy = cy + bh
         }
         i = i + 1
@@ -456,19 +477,19 @@ export fn hit_test_markdown_copy(
             }
             cy = cy + cbh
         } else if k == 1 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false) + 8.0
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false, -1.0, -1.0) + 8.0
         } else if k == 2 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false) + 3.0
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false, -1.0, -1.0) + 3.0
         } else if k == 3 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false) + 2.0
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false, -1.0, -1.0) + 2.0
         } else if k == 5 || k == 6 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false)
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false, -1.0, -1.0)
         } else if k == 7 {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false) + 14.0
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false, -1.0, -1.0) + 14.0
         } else if k == 8 {
             cy = cy + 16.0
         } else {
-            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false)
+            cy = cy + layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false, -1.0, -1.0)
         }
         i = i + 1
     }
@@ -508,13 +529,13 @@ export fn hit_test_markdown_link(
         }
         let mut bh: f64 = 22.0
         if k == 4 { bh = measure_code_block_h(txt) }
-        else if k == 1 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false) + 8.0 }
-        else if k == 2 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false) + 3.0 }
-        else if k == 3 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false) + 2.0 }
-        else if k == 5 || k == 6 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false) }
-        else if k == 7 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false) + 14.0 }
+        else if k == 1 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 18.0, face_bold(), 25.0, text_white(), false, -1.0, -1.0) + 8.0 }
+        else if k == 2 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 15.5, face_bold(), 22.5, text_white(), false, -1.0, -1.0) + 3.0 }
+        else if k == 3 { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 14.0, face_semibold(), 21.0, text_white(), false, -1.0, -1.0) + 2.0 }
+        else if k == 5 || k == 6 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 22.0), 13.5, face_regular(), 22.0, text_primary(), false, -1.0, -1.0) }
+        else if k == 7 { bh = layout_rich_inline(win, txt, 0.0, 0.0, max_f64(60.0, text_w - 26.0), 13.0, face_italic(), 21.0, text_secondary(), false, -1.0, -1.0) + 14.0 }
         else if k == 8 { bh = 16.0 }
-        else { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false) }
+        else { bh = layout_rich_inline(win, txt, 0.0, 0.0, text_w, 13.5, face_regular(), 22.0, text_primary(), false, -1.0, -1.0) }
 
         if k != 4 && k != 8 && str_contains(txt, "](") && hit_rect(mx, my, x, cy, text_w, bh) {
             result = extract_first_md_link_url(txt)

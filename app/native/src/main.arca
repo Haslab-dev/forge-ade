@@ -18,7 +18,7 @@ import {
     proc_stream_open, proc_stream_has_line, proc_stream_poll_line,
     proc_stream_status, proc_stream_close,
     pty_spawn, pty_read, pty_write, pty_resize, pty_close,
-    tex_create, tex_upload_bytes, tex_load_file, tex_destroy, save_png_bytes,
+    tex_create, tex_upload_bytes, tex_load_file, tex_load_thumb, tex_width, tex_height, tex_destroy, save_png_bytes,
     webview_attach, webview_set_frame, webview_set_visible, webview_load_file, webview_load_url,
     webview_go_back, webview_go_forward, webview_reload, webview_eval_js, webview_destroy,
     measure_text_width
@@ -61,7 +61,7 @@ import {
 import {
     draw_left_rail, draw_top_bar, draw_sidebar_drawer, sidebar_projects_hit_test,
     rebuild_chat_heights, sum_chat_heights, update_last_chat_height, hit_test_worked_bar,
-    hit_test_tool_row, get_work_row_line,
+    hit_test_tool_row, hit_test_worked_scroll_area, get_work_row_line,
     hit_test_chat_footer, hit_test_chat_code_copy, hit_test_chat_link, hit_test_chat_files_undo,
     draw_thread_find_bar, draw_chat_view, draw_review_bar,
     draw_composer, draw_status_bar,
@@ -92,6 +92,9 @@ import {
     draw_quota_popover,
     draw_history_flyout, draw_project_flyout
 } from "./modes.arca"
+import {
+    is_image_path, draw_image_viewer, hit_test_image_viewer
+} from "./image_viewer.arca"
 import {
     settings_section_count, settings_section_name, draw_settings_full
 } from "./settings_full.arca"
@@ -407,10 +410,17 @@ fn extract_tool_row_path(row_line: string, ws_dir: string) -> string {
     return raw
 }
 
-fn load_tool_inspector_preview(row_line: string, ws_dir: string) -> string {
+/// Populate heap-owned `out_lines` (`StringVec`, ZERO dangling arena pointers -> ZERO flicker!)
+/// with up to 160 scrollable lines of file content, Edit diff, or shell command output.
+fn load_tool_inspector_lines(row_line: string, ws_dir: string, out_lines: StringVec) needs { Ffi } {
+    out_lines.clear()
     if str_starts_with(row_line, "THINK|") {
         let p = str_split(row_line, "|", 2)
-        return if str_len(p) > 0 { p } else { "Reasoning step completed." }
+        let txt = if str_len(p) > 0 { p } else { "Reasoning step completed." }
+        let n = str_split_count(txt, "\n")
+        let mut i: i64 = 0
+        while i < n && i < 160 { out_lines.push(str_split(txt, "\n", i)); i = i + 1 }
+        return
     }
     if str_starts_with(row_line, "TOOL|") {
         let kind = str_split(row_line, "|", 1)
@@ -418,34 +428,69 @@ fn load_tool_inspector_preview(row_line: string, ws_dir: string) -> string {
         let parts = str_split_count(row_line, "|")
         let full_t = if parts > 6 { str_trim(str_split(row_line, "|", 6)) } else { leaf }
         let out_enc = if parts > 7 { str_trim(str_split(row_line, "|", 7)) } else { "" }
+
+        // If Edit has captured diff/output lines, prefer showing the diff first!
+        if str_eq(kind, "Edit") && str_len(out_enc) > 0 {
+            scratch_begin()
+            let dec = str_replace(out_enc, "\t", "\n")
+            let sn = str_split_count(dec, "\n")
+            let cap = if sn > 160 { 160 } else { sn }
+            let mut i: i64 = 0
+            while i < cap { out_lines.push(str_split(dec, "\n", i)); i = i + 1 }
+            scratch_end()
+            if out_lines.len() > 0 { return }
+        }
+
         if (str_eq(kind, "Read") || str_eq(kind, "Edit")) && str_len(full_t) > 0 {
             let fpath = if str_starts_with(full_t, "/") { full_t } else { `${ws_dir}/${full_t}` }
             if fs_exists(fpath) && fs_is_file(fpath) {
-                arena_begin()
+                if is_image_path(fpath) {
+                    out_lines.push(`Image file: ${path_basename(fpath)}`)
+                    out_lines.push(`Path: ${fpath}`)
+                    return
+                }
+                scratch_begin()
                 let raw = fs_read(fpath)
                 let sn = str_split_count(raw, "\n")
-                let cap = if sn > 16 { 16 } else { sn }
-                let mut acc = ""
+                let cap = if sn > 160 { 160 } else { sn }
                 let mut i: i64 = 0
-                while i < cap {
-                    if i > 0 { acc = acc + "\n" }
-                    acc = acc + str_split(raw, "\n", i)
-                    i = i + 1
-                }
-                let res = `${acc}`
-                arena_end()
-                if str_len(res) > 0 { return res }
+                while i < cap { out_lines.push(str_split(raw, "\n", i)); i = i + 1 }
+                scratch_end()
+                if out_lines.len() > 0 { return }
             }
         }
         if str_len(out_enc) > 0 {
+            scratch_begin()
             let dec = str_replace(out_enc, "\t", "\n")
-            if str_eq(kind, "Run") { return `$ ${full_t}\n${dec}` }
-            return dec
+            if str_eq(kind, "Run") { out_lines.push(`$ ${full_t}`) }
+            let sn = str_split_count(dec, "\n")
+            let cap = if sn > 160 { 160 } else { sn }
+            let mut i: i64 = 0
+            while i < cap { out_lines.push(str_split(dec, "\n", i)); i = i + 1 }
+            scratch_end()
+            return
         }
-        if str_eq(kind, "Run") { return `$ ${full_t}\n(Command completed)` }
-        return `Target: ${full_t}`
+        if str_eq(kind, "Run") {
+            out_lines.push(`$ ${full_t}`)
+            out_lines.push("(Command completed)")
+            return
+        }
+        out_lines.push(`Target: ${full_t}`)
+        return
     }
-    return row_line
+    out_lines.push(row_line)
+}
+
+fn join_svec_lines(lines: StringVec) -> string {
+    let n = lines.len()
+    let mut acc = ""
+    let mut i: i64 = 0
+    while i < n {
+        if i > 0 { acc = acc + "\n" }
+        acc = acc + lines.get(i)
+        i = i + 1
+    }
+    return acc
 }
 
 fn load_project_textures(win: i64, proj_names: StringVec, out: Vec) needs { Ffi, Fs, Env } {
@@ -456,7 +501,7 @@ fn load_project_textures(win: i64, proj_names: StringVec, out: Vec) needs { Ffi,
     while i < ipaths.len() {
         let p = ipaths.get(i)
         if str_len(p) > 0 && fs_exists(p) && i < 12 {
-            out.push(tex_load_file(win, p))
+            out.push(tex_load_thumb(win, p, 96))
         } else {
             out.push(0)
         }
@@ -478,7 +523,7 @@ fn reload_vault_textures(win: i64, vpaths: StringVec, vtexs: Vec) needs { Ffi, F
         let p = vpaths.get(i)
         let pl = str_lower(p)
         if (str_ends_with(pl, ".png") || str_ends_with(pl, ".jpg") || str_ends_with(pl, ".jpeg") || str_ends_with(pl, ".webp")) && i < 16 {
-            vtexs.push(tex_load_file(win, p))
+            vtexs.push(tex_load_thumb(win, p, 384))
         } else {
             vtexs.push(0)
         }
@@ -655,8 +700,19 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let msg_heights = Vec.new()
     let mut insp_msg: i64 = -1
     let mut insp_row: i64 = -1
-    let mut insp_preview = ""
+    let insp_lines = StringVec.new()
+    let mut insp_scroll: i64 = 0
+    let mut worked_scroll: i64 = 0
+    let mut insp_img_tex: i64 = 0
+    let mut insp_img_w: i64 = 0
+    let mut insp_img_h: i64 = 0
     let mut insp_file_path = ""
+    let mut img_view_open: bool = false
+    let mut img_view_path = ""
+    let mut img_view_tex: i64 = 0
+    let mut img_view_w: i64 = 0
+    let mut img_view_h: i64 = 0
+    let mut img_view_zoom: f64 = 1.0
     let mut heights_dirty: bool = true
     let mut last_height_dirty: bool = false
     let mut was_streaming: bool = false
@@ -801,7 +857,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let mut studio_html_mtime: i64 = 0
     let mut studio_slide_idx: i64 = 0
     let mut studio_co_prompt = ""
-    let mut studio_co_log = "Studio AI Co-Creator ready.\n\nHTML Canvas is strictly READ-ONLY for manual editing and updated automatically when an Agent edits the file.\n\nType a design instruction below and press Enter to ask the active Agent to update the HTML!"
+    let studio_roles = StringVec.new()
+    let studio_msgs = StringVec.new()
+    let mut studio_chat_scroll: f64 = 0.0
+    let mut studio_chat_h: f64 = 0.0
+    let mut studio_streaming: bool = false
+    let mut studio_scroll_bottom: bool = false
 
     let mut paint_doc = paint_doc_empty()
     let mut paint_doc_ready: bool = false
@@ -922,12 +983,21 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 if !is_stream_done(line) {
                     let delta = extract_stream_delta(line)
                     if str_len(delta) > 0 {
-                        let last_idx = msg_contents.len() - 1
-                        if last_idx >= 0 {
-                            msg_contents.append(last_idx, delta)
-                            stream_tokens = stream_tokens + 1
-                            last_height_dirty = true
-                            scroll_to_bottom = true
+                        if studio_streaming {
+                            let sl = studio_msgs.len() - 1
+                            if sl >= 0 {
+                                studio_msgs.append(sl, delta)
+                                stream_tokens = stream_tokens + 1
+                                studio_scroll_bottom = true
+                            }
+                        } else {
+                            let last_idx = msg_contents.len() - 1
+                            if last_idx >= 0 {
+                                msg_contents.append(last_idx, delta)
+                                stream_tokens = stream_tokens + 1
+                                last_height_dirty = true
+                                scroll_to_bottom = true
+                            }
                         }
                     }
                 }
@@ -941,7 +1011,15 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             }
             if http_stream_status(http_handle) != 0 && !http_stream_has_line(http_handle) {
                 let err_txt = str_trim(http_stream_error(http_handle))
-                if str_len(err_txt) > 0 {
+                if studio_streaming {
+                    studio_streaming = false
+                    if str_len(err_txt) > 0 {
+                        let sl = studio_msgs.len() - 1
+                        if sl >= 0 { studio_msgs.append(sl, `\n[Error: ${err_txt}]`) }
+                    }
+                    studio_scroll_bottom = true
+                    status_msg = "Studio Agent finished"
+                } else if str_len(err_txt) > 0 {
                     let last_idx = msg_contents.len() - 1
                     if last_idx >= 0 {
                         if str_len(msg_contents.get(last_idx)) == 0 { msg_contents.set(last_idx, `Stream error: ${err_txt}`) }
@@ -996,13 +1074,23 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
                 let delta = extract_acp_delta(harness, line, agy_streamed_any)
                 if str_len(delta) > 0 {
-                    let last_idx = msg_contents.len() - 1
-                    if last_idx >= 0 {
-                        msg_contents.append(last_idx, delta)
-                        agy_streamed_any = true
-                        stream_tokens = stream_tokens + 1
-                        last_height_dirty = true
-                        scroll_to_bottom = true
+                    if studio_streaming {
+                        let sl = studio_msgs.len() - 1
+                        if sl >= 0 {
+                            studio_msgs.append(sl, delta)
+                            agy_streamed_any = true
+                            stream_tokens = stream_tokens + 1
+                            studio_scroll_bottom = true
+                        }
+                    } else {
+                        let last_idx = msg_contents.len() - 1
+                        if last_idx >= 0 {
+                            msg_contents.append(last_idx, delta)
+                            agy_streamed_any = true
+                            stream_tokens = stream_tokens + 1
+                            last_height_dirty = true
+                            scroll_to_bottom = true
+                        }
                     }
                 }
                 drained = drained + 1
@@ -1027,24 +1115,31 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             }
             if proc_stream_status(proc_handle) != 0 && !proc_stream_has_line(proc_handle) {
                 let elapsed = now_ms() - stream_start_ms
-                let li = msg_wsums.len() - 1
-                if li >= 0 {
-                    let s_sec = if elapsed >= 1000 { elapsed / 1000 } else { 1 }
-                    msg_wsums.set(li, `Worked for ${s_sec}s|${live_tool_count} tool calls|`)
-                    if str_len(msg_wdets.get(li)) == 0 {
-                        msg_wdets.set(li, `THINK|Thought|${harness_name(harness)} (${h_lbl}) completed in ${elapsed}ms.||0`)
-                    }
-                    last_height_dirty = true
-                }
-                active_tool = ""
-                review_changed_cnt = count_git_changes(workspace_dir)
-                review_dismissed = false
-                status_msg = `${harness_name(harness)} done (${elapsed}ms)`
-                if mode == 1 {
-                    let _s = save_arca_bot_session(bot_ids.get(active_bot), session_id, session_title, h_lbl, path_basename(workspace_dir), msg_roles, msg_contents)
-                    let _rb = load_bot_sessions(bot_ids.get(active_bot), bot_home_sess.get(active_bot), bot_sess_paths, bot_sess_titles, bot_sess_metas)
+                if studio_streaming {
+                    studio_streaming = false
+                    studio_scroll_bottom = true
+                    active_tool = ""
+                    status_msg = `Studio Agent completed (${elapsed}ms)`
                 } else {
-                    let _s = save_arca_session_rich(session_id, session_title, h_lbl, path_basename(workspace_dir), workspace_dir, harness_name(harness), msg_roles, msg_contents, msg_wdets)
+                    let li = msg_wsums.len() - 1
+                    if li >= 0 {
+                        let s_sec = if elapsed >= 1000 { elapsed / 1000 } else { 1 }
+                        msg_wsums.set(li, `Worked for ${s_sec}s|${live_tool_count} tool calls|`)
+                        if str_len(msg_wdets.get(li)) == 0 {
+                            msg_wdets.set(li, `THINK|Thought|${harness_name(harness)} (${h_lbl}) completed in ${elapsed}ms.||0`)
+                        }
+                        last_height_dirty = true
+                    }
+                    active_tool = ""
+                    review_changed_cnt = count_git_changes(workspace_dir)
+                    review_dismissed = false
+                    status_msg = `${harness_name(harness)} done (${elapsed}ms)`
+                    if mode == 1 {
+                        let _s = save_arca_bot_session(bot_ids.get(active_bot), session_id, session_title, h_lbl, path_basename(workspace_dir), msg_roles, msg_contents)
+                        let _rb = load_bot_sessions(bot_ids.get(active_bot), bot_home_sess.get(active_bot), bot_sess_paths, bot_sess_titles, bot_sess_metas)
+                    } else {
+                        let _s = save_arca_session_rich(session_id, session_title, h_lbl, path_basename(workspace_dir), workspace_dir, harness_name(harness), msg_roles, msg_contents, msg_wdets)
+                    }
                 }
                 proc_stream_close(proc_handle); proc_handle = 0
             }
@@ -1117,6 +1212,26 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             else if mode == 4 { "Studio v2" }
             else { session_title }
 
+        // Keep Studio HTML file watch OUTSIDE `begin_frame()` scratch arena so `studio_html_src` never dangles!
+        let mut studio_needs_wv_reload: bool = false
+        if mode == 4 && studio_sub == 0 {
+            if !fs_exists(studio_html_path) {
+                fs_mkdir_all(`${workspace_dir}/.forge/studio`)
+                let _w = fs_write(studio_html_path, studio_starter_html())
+            }
+            let cur_hmt = fs_mtime(studio_html_path)
+            if cur_hmt != studio_html_mtime && cur_hmt > 0 {
+                let prev_mt = studio_html_mtime
+                studio_html_mtime = cur_hmt
+                studio_html_src = fs_read(studio_html_path)
+                studio_needs_wv_reload = true
+                if prev_mt > 0 {
+                    studio_roles.push("system"); studio_msgs.push("Canvas reloaded from disk")
+                    studio_scroll_bottom = true
+                }
+            }
+        }
+
         begin_frame(win, bg_canvas())
 
         draw_top_bar(win, ww, mx, my, mode, harness, drawer_open, right_drawer_open, review_changed_cnt, header_title, path_basename(workspace_dir), is_streaming, tab_titles, tab_kinds, active_tab)
@@ -1180,11 +1295,21 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     paint_tex_dirty = false
                 }
             }
-            draw_studio_full(
-                win, main_x, main_w, top_h, wh - top_h - st_h, mx, my,
+            let st_anim_tick = now_ms() / 160
+            let st_caret_vis = ((now_ms() / 530) % 2 == 0) || !studio_streaming
+            let st_th_h = max_f64(80.0, (wh - top_h - st_h - 44.0) - 74.0 - 112.0 - 14.0)
+            if studio_scroll_bottom {
+                studio_chat_scroll = max_f64(0.0, studio_chat_h - st_th_h)
+                studio_scroll_bottom = false
+            } else {
+                studio_chat_scroll = scroll_clamp(studio_chat_scroll, studio_chat_h, st_th_h)
+            }
+            studio_chat_h = draw_studio_full(
+                win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, st_anim_tick, st_caret_vis,
                 studio_sub, studio_side_open, studio_canvas_view,
                 studio_viewport, studio_slide_idx, paint_zoom_pct,
-                studio_html_path, studio_html_src, studio_co_prompt, studio_co_log,
+                studio_html_path, studio_html_src, active_model_disp,
+                studio_co_prompt, studio_streaming, studio_chat_scroll, studio_roles, studio_msgs,
                 paint_doc, paint_tex_id, paint_tool, paint_color, paint_size,
                 vault_names, vault_paths, vault_kinds, vault_texs
             )
@@ -1220,12 +1345,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 was_streaming = is_streaming
             }
             if heights_dirty || main_w != cached_chat_w || msg_heights.len() != msg_roles.len() {
-                chat_content_h = rebuild_chat_heights(win, main_w, is_streaming, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights)
+                chat_content_h = rebuild_chat_heights(win, main_w, is_streaming, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_lines, insp_img_tex, msg_heights)
                 cached_chat_w = main_w
                 heights_dirty = false
                 last_height_dirty = false
             } else if last_height_dirty {
-                chat_content_h = update_last_chat_height(win, main_w, is_streaming, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights)
+                chat_content_h = update_last_chat_height(win, main_w, is_streaming, msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_lines, insp_img_tex, msg_heights)
                 last_height_dirty = false
             } else {
                 chat_content_h = sum_chat_heights(msg_heights)
@@ -1243,7 +1368,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 mx, my, chat_scroll, anim_tick, mode, harness, cur_bot_name, cur_bot_role, cur_bot_prompt,
                 path_basename(workspace_dir), git_branch,
                 active_model_disp, is_streaming, active_tool,
-                msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
+                msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, worked_scroll, insp_msg, insp_row, insp_lines, insp_scroll, insp_img_tex, insp_img_w, insp_img_h, msg_heights
             )
             if show_review {
                 draw_review_bar(win, main_x, main_w, review_y, mx, my, review_changed_cnt, `${review_changed_cnt} workspace files changed`)
@@ -1334,13 +1459,16 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         else if modal_kind == 2 { draw_new_task_modal(win, ww, wh, mx, my, modal_target_proj, modal_harness, modal_perm, modal_effort, modal_text) }
         else if modal_kind == 3 { draw_worktree_modal(win, ww, wh, mx, my, workspace_dir, modal_text, wt_paths, wt_branches) }
         if ctx_open { draw_context_menu(win, ww, wh, ctx_x, ctx_y, mx, my, ctx_title, ctx_items) }
+        if img_view_open {
+            draw_image_viewer(win, ww, wh, mx, my, img_view_path, img_view_tex, img_view_w, img_view_h, img_view_zoom)
+        }
         if str_len(toast_msg) > 0 {
             if now_ms() < toast_until_ms { draw_toast_banner(win, ww, wh, toast_msg) }
             else { toast_msg = "" }
         }
 
         // Synchronize Embedded macOS WKWebView — DESTROY WebView process when quitting Studio or Browser to free memory!
-        let any_overlay = settings_open || quota_open || popover_open != 0 || history_flyout || proj_flyout_idx >= 0 || bot_reset_open || kb_detail_idx >= 0 || palette_open || ctx_open || right_drawer_open || modal_kind != 0 || ssh_open
+        let any_overlay = settings_open || quota_open || popover_open != 0 || history_flyout || proj_flyout_idx >= 0 || bot_reset_open || kb_detail_idx >= 0 || palette_open || ctx_open || right_drawer_open || modal_kind != 0 || ssh_open || img_view_open
         let show_browser_wv = browser_open && !any_overlay
         if show_browser_wv {
             let bw_x = main_x + 2.0
@@ -1374,23 +1502,13 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             let wv_y = top_h + 44.0 + 32.0 + 9.0
             let wv_h = max_f64(120.0, wh - top_h - st_h - 44.0 - 32.0 - 18.0)
 
-            if !fs_exists(studio_html_path) {
-                fs_mkdir_all(`${workspace_dir}/.forge/studio`)
-                let _w = fs_write(studio_html_path, studio_starter_html())
-            }
-            let cur_hmt = fs_mtime(studio_html_path)
             if studio_wv == 0 {
                 studio_wv = webview_attach(win, wv_x, wv_y, wv_w, wv_h)
-                studio_html_src = fs_read(studio_html_path)
-                studio_html_mtime = cur_hmt
                 let _ld = webview_load_file(studio_wv, studio_html_path)
             } else {
                 webview_set_frame(win, studio_wv, wv_x, wv_y, wv_w, wv_h)
-                if cur_hmt != studio_html_mtime && cur_hmt > 0 {
-                    studio_html_mtime = cur_hmt
-                    studio_html_src = fs_read(studio_html_path)
+                if studio_needs_wv_reload {
                     let _ld = webview_load_file(studio_wv, studio_html_path)
-                    studio_co_log = studio_co_log + "\n[Auto-Reload] Agent updated HTML on disk."
                 }
             }
             webview_set_visible(studio_wv, true)
@@ -1438,7 +1556,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
         } else if ev == 5 {
-            // Precision 1:1 macOS trackpad & wheel scrolling (delta already normalized in native_metal.m!)
+            // Precision 1:1 macOS trackpad & wheel scrolling inside scratch arena -> ZERO per-scroll leak!
+            scratch_begin()
             mx = ev_x(win); my = ev_y(win)
             let dy = ev_dy(win)
             if history_flyout && hit_rect(mx, my, 64.0, 44.0, 282.0, wh - 80.0) {
@@ -1471,9 +1590,15 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     sh_total = sh_total + (1.0 * ws_files.len()) * 32.0
                 }
                 sidebar_scroll = scroll_apply(sidebar_scroll, dy, 1.0, sh_total, wh - top_h - st_h - 124.0)
+            } else if img_view_open {
+                let delta_z = if dy > 0.0 { 0.12 } else if dy < 0.0 { -0.12 } else { 0.0 }
+                img_view_zoom = max_f64(0.4, min_f64(3.5, img_view_zoom + delta_z))
+            } else if mode == 4 && studio_side_open && mx >= rw && mx < rw + studio_side_w(true) {
+                let st_th_h = max_f64(80.0, (wh - top_h - st_h - 44.0) - 74.0 - 112.0 - 14.0)
+                studio_chat_scroll = scroll_apply(studio_chat_scroll, dy, 1.0, studio_chat_h, st_th_h)
             } else if browser_open {
-            draw_browser_chrome(win, main_x, main_w + split_w, top_h, wh - top_h - st_h, mx, my, browser_url)
-        } else if mode == 0 && git_client_open {
+                let _noop_b = 0
+            } else if mode == 0 && git_client_open {
                 let split_x = if git_sub_tab == 0 { main_x + min_f64(310.0, max_f64(240.0, main_w * 0.30)) } else if git_sub_tab == 2 { main_x + min_f64(380.0, max_f64(260.0, main_w * 0.36)) } else { main_x + main_w }
                 if mx < split_x {
                     let lh = if git_sub_tab == 0 { 80.0 + (1.0 * (git_staged_p.len() + git_unstaged_p.len())) * 30.0 } else if git_sub_tab == 1 { 40.0 + (1.0 * git_branches.len()) * 38.0 } else { 20.0 + (1.0 * git_chashes.len()) * 52.0 }
@@ -1484,13 +1609,36 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             } else if mode == 2 {
                 ed_scroll = scroll_apply(ed_scroll, dy, 1.0, ed_content_h, wh - top_h - st_h - 40.0)
             } else if mode == 0 || mode == 1 {
-                chat_scroll = scroll_apply(chat_scroll, dy, 1.0, chat_content_h, chat_view_h)
+                let w_area = hit_test_worked_scroll_area(
+                    main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll, worked_scroll,
+                    msg_roles, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_lines, insp_img_tex, msg_heights
+                )
+                let step_dir: i64 = if dy < -1.0 { 2 } else if dy > 1.0 { -2 } else { 0 }
+                let mut consumed_inner: bool = false
+                if w_area == 2 && step_dir != 0 {
+                    let max_i = if insp_lines.len() > 13 { insp_lines.len() - 13 } else { 0 }
+                    let nxt = insp_scroll + step_dir
+                    let clamped = if nxt < 0 { 0 } else if nxt > max_i { max_i } else { nxt }
+                    if clamped != insp_scroll { insp_scroll = clamped; consumed_inner = true }
+                } else if w_area == 1 && step_dir != 0 {
+                    let nxt_w = worked_scroll + (if step_dir > 0 { 1 } else { -1 })
+                    let clamped_w = if nxt_w < 0 { 0 } else { nxt_w }
+                    if clamped_w != worked_scroll { worked_scroll = clamped_w; consumed_inner = true }
+                }
+                if !consumed_inner {
+                    chat_scroll = scroll_apply(chat_scroll, dy, 1.0, chat_content_h, chat_view_h)
+                }
             }
+            scratch_end()
         } else if ev == 6 {
             let key = ev_key(win); let mods = ev_mods(win); let txt = ev_text(win)
             let is_cmd = has_mod(mods, 1)
 
             if key == 53 {
+                if img_view_open {
+                    img_view_open = false
+                    if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
+                }
                 settings_open = false; quota_open = false; popover_open = 0
                 history_flyout = false; proj_flyout_idx = -1; model_search = ""
                 bot_reset_open = false; prof_focus = 0; kb_detail_idx = -1; kb_ed_focus = 0
@@ -1675,19 +1823,26 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         let req = str_trim(studio_co_prompt)
                         if str_len(req) > 0 && !is_streaming {
                             studio_co_prompt = ""
-                            studio_co_log = studio_co_log + `\n\nYou: ${req}\nAgent: Updating ${path_basename(studio_html_path)}...`
-                            let agent_prompt = `Update the Studio HTML file at ${studio_html_path} directly on disk. Request: ${req}`
+                            studio_roles.push("user"); studio_msgs.push(req)
+                            studio_roles.push("assistant"); studio_msgs.push("")
+                            studio_streaming = true; studio_scroll_bottom = true
+                            let agent_prompt = `Update the Studio HTML file at ${studio_html_path} directly on disk. Keep it visually polished and self-contained. Request: ${req}`
                             if harness >= 1 {
                                 let cmd = build_acp_command(harness, harness_model_id(harness, active_agy), effort_idx, perm_mode, "", agent_prompt)
-                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", agent_prompt, "", "")
-                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "Editing Studio HTML...", "")
                                 agy_streamed_any = false; active_tool = ""; live_tool_count = 0
                                 proc_handle = proc_stream_open(workspace_dir, cmd)
                                 stream_start_ms = now_ms(); stream_tokens = 0
-                                status_msg = "Studio AI Co-Creator dispatched to Agent..."
+                                status_msg = "Studio Agent updating HTML canvas..."
                             } else {
-                                mode = 0; input_text = agent_prompt
-                                status_msg = "Studio HTML edit loaded into Agent composer"
+                                let p_url = prov_urls.get(active_prov)
+                                let p_key = prov_keys.get(active_prov)
+                                let p_mod = prov_models.get(active_prov)
+                                let ep = build_chat_endpoint(p_url)
+                                let ah = build_auth_header(p_key)
+                                let pl = build_chat_payload(p_mod, "You are ForgeADE Studio AI Co-Creator. Reply concisely with design guidance and clean HTML.", studio_roles, studio_msgs)
+                                http_handle = http_stream_open(ep, ah, pl)
+                                stream_start_ms = now_ms(); stream_tokens = 0
+                                status_msg = `Studio Agent streaming ${p_mod}...`
                             }
                         }
                     } else {
@@ -2129,8 +2284,30 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             mx = ev_x(win); my = ev_y(win)
             let mut handled: bool = false
 
+            // 00A. Native Metal GPU Image Viewer Lightbox Clicks (destroys GPU texture on close -> 0 leak!)
+            if img_view_open {
+                handled = true
+                let iv_act = hit_test_image_viewer(ww, wh, mx, my)
+                if iv_act == 0 || iv_act == 1 {
+                    img_view_open = false
+                    if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
+                } else if iv_act == 2 {
+                    img_view_zoom = max_f64(0.4, img_view_zoom - 0.25)
+                } else if iv_act == 3 {
+                    img_view_zoom = 1.0
+                } else if iv_act == 4 {
+                    img_view_zoom = min_f64(3.5, img_view_zoom + 0.25)
+                } else if iv_act == 5 {
+                    let _ok = clipboard_write(img_view_path)
+                    toast_msg = "Copied image path to clipboard"; toast_until_ms = now_ms() + 2200
+                } else if iv_act == 6 && str_len(img_view_path) > 0 {
+                    let _o = exec_capture(`open "${img_view_path}" 2>/dev/null`)
+                    toast_msg = "Opened image in macOS Preview"; toast_until_ms = now_ms() + 2200
+                }
+            }
+
             // 00. Floating Right-Click Context Menu Clicks (Exact ForgeADE Go Actions!)
-            if ctx_open {
+            if !handled && ctx_open {
                 handled = true
                 let ci = hit_test_context_menu(ww, wh, ctx_x, ctx_y, mx, my, ctx_items)
                 ctx_open = false
@@ -3326,6 +3503,17 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                         let rel = str_trim(str_slice(fnm, 4))
                                         dir_toggle_expanded(expanded_dirs, rel)
                                         refresh_workspace_tree(workspace_dir, expanded_dirs, ws_files)
+                                    } else if is_image_path(fnm) {
+                                        let ip = `${workspace_dir}/${fnm}`
+                                        if fs_exists(ip) {
+                                            if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
+                                            img_view_path = ip
+                                            img_view_tex = tex_load_file(win, ip)
+                                            img_view_w = tex_width(win, img_view_tex)
+                                            img_view_h = tex_height(win, img_view_tex)
+                                            img_view_zoom = 1.0; img_view_open = true
+                                            status_msg = `Viewing image: ${path_basename(ip)}`
+                                        }
                                     } else {
                                         ed_file_name = fnm; ed_file_path = `${workspace_dir}/${fnm}`
                                         ed_tb.free(); ed_tb = text_buffer_from(fs_read(ed_file_path))
@@ -3825,33 +4013,65 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                     }
                 } else if studio_side_open && mx < work_x_st {
-                    // Co-Creator Quick Preset Chips + Send button click
-                    let chip_y = body_y + body_h - 128.0
-                    let cw3 = (sw_st - 32.0) / 3.0
-                    let sbtn_y = body_y + body_h - 38.0
-                    if hit_rect(mx, my, main_x + 12.0, chip_y, cw3, 22.0) {
+                    // Studio Agent Chat Sidebar: Clear button, Empty-State Starter Cards, Composer Preset Chips & Send/Stop
+                    let clr_x = main_x + sw_st - 34.0
+                    let comp_h_st: f64 = 112.0
+                    let comp_y_st = body_y + body_h - comp_h_st - 10.0
+                    let comp_x_st = main_x + 11.0
+                    let comp_w_st = sw_st - 22.0
+                    let cbar_y_st = comp_y_st + 72.0
+                    let sb_x_st = comp_x_st + comp_w_st - 36.0
+                    let sb_y_st = cbar_y_st + 3.0
+                    let th_y_st = body_y + 74.0
+
+                    let mut dispatch_req = ""
+                    if hit_rect(mx, my, clr_x, body_y + 10.0, 24.0, 24.0) {
+                        studio_roles.clear(); studio_msgs.clear(); studio_chat_scroll = 0.0
+                        toast_msg = "Cleared Studio Agent chat"; toast_until_ms = now_ms() + 1800
+                    } else if studio_roles.len() == 0 && hit_rect(mx, my, main_x + 12.0, th_y_st + 106.0, sw_st - 26.0, 50.0) {
+                        dispatch_req = "Build a 5-slide Swiss editorial presentation deck with keyboard navigation and window.forgeStudio.setSlide(idx)."
+                    } else if studio_roles.len() == 0 && hit_rect(mx, my, main_x + 12.0, th_y_st + 164.0, sw_st - 26.0, 50.0) {
+                        dispatch_req = "Create an interactive dark-mode analytics dashboard with KPI cards, sparklines, and smooth transitions."
+                    } else if studio_roles.len() == 0 && hit_rect(mx, my, main_x + 12.0, th_y_st + 222.0, sw_st - 26.0, 50.0) {
+                        dispatch_req = "Design a futuristic WebGL/Canvas 3D interactive showcase with smooth camera orbit and resetCamera() bridge."
+                    } else if hit_rect(mx, my, comp_x_st + 10.0, cbar_y_st + 6.0, 48.0, 22.0) {
                         studio_co_prompt = "Build a 5-slide Swiss editorial presentation deck with keyboard navigation and window.forgeStudio.setSlide(idx)."
-                    } else if hit_rect(mx, my, main_x + 12.0 + cw3 + 4.0, chip_y, cw3, 22.0) {
+                    } else if hit_rect(mx, my, comp_x_st + 63.0, cbar_y_st + 6.0, 68.0, 22.0) {
                         studio_co_prompt = "Create an interactive dark-mode analytics dashboard with KPI cards, sparklines, and smooth transitions."
-                    } else if hit_rect(mx, my, main_x + 12.0 + (cw3 + 4.0) * 2.0, chip_y, cw3, 22.0) {
+                    } else if hit_rect(mx, my, comp_x_st + 136.0, cbar_y_st + 6.0, 32.0, 22.0) {
                         studio_co_prompt = "Design a futuristic WebGL/Canvas 3D interactive showcase with smooth camera orbit and resetCamera() bridge."
-                    } else if hit_rect(mx, my, main_x + 12.0, sbtn_y, sw_st - 24.0, 28.0) {
-                        let req = str_trim(studio_co_prompt)
-                        if str_len(req) > 0 && !is_streaming {
-                            studio_co_prompt = ""
-                            studio_co_log = studio_co_log + `\n\nYou: ${req}\nAgent: Updating ${path_basename(studio_html_path)}...`
-                            let agent_prompt = `Update the Studio HTML file at ${studio_html_path} directly on disk. Request: ${req}`
-                            if harness >= 1 {
-                                let cmd = build_acp_command(harness, harness_model_id(harness, active_agy), effort_idx, perm_mode, "", agent_prompt)
-                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "user", agent_prompt, "", "")
-                                push_msg(msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, "assistant", "", "Editing Studio HTML...", "")
-                                agy_streamed_any = false; active_tool = ""; live_tool_count = 0
-                                proc_handle = proc_stream_open(workspace_dir, cmd)
-                                stream_start_ms = now_ms(); stream_tokens = 0
-                                status_msg = "Studio AI Co-Creator dispatched to Agent..."
-                            } else {
-                                mode = 0; input_text = agent_prompt
-                            }
+                    } else if hit_rect(mx, my, sb_x_st, sb_y_st, 28.0, 28.0) {
+                        if studio_streaming {
+                            if http_handle != 0 { http_stream_close(http_handle); http_handle = 0 }
+                            if proc_handle != 0 { proc_stream_close(proc_handle); proc_handle = 0 }
+                            studio_streaming = false; status_msg = "Stopped Studio Agent"
+                        } else {
+                            dispatch_req = str_trim(studio_co_prompt)
+                        }
+                    }
+
+                    if str_len(dispatch_req) > 0 && !is_streaming {
+                        studio_co_prompt = ""
+                        studio_roles.push("user"); studio_msgs.push(dispatch_req)
+                        studio_roles.push("assistant"); studio_msgs.push("")
+                        studio_streaming = true; studio_scroll_bottom = true
+                        let agent_prompt = `Update the Studio HTML file at ${studio_html_path} directly on disk. Keep it visually polished and self-contained. Request: ${dispatch_req}`
+                        if harness >= 1 {
+                            let cmd = build_acp_command(harness, harness_model_id(harness, active_agy), effort_idx, perm_mode, "", agent_prompt)
+                            agy_streamed_any = false; active_tool = ""; live_tool_count = 0
+                            proc_handle = proc_stream_open(workspace_dir, cmd)
+                            stream_start_ms = now_ms(); stream_tokens = 0
+                            status_msg = "Studio Agent updating HTML canvas..."
+                        } else {
+                            let p_url = prov_urls.get(active_prov)
+                            let p_key = prov_keys.get(active_prov)
+                            let p_mod = prov_models.get(active_prov)
+                            let ep = build_chat_endpoint(p_url)
+                            let ah = build_auth_header(p_key)
+                            let pl = build_chat_payload(p_mod, "You are ForgeADE Studio AI Co-Creator. Reply concisely with design guidance and clean HTML.", studio_roles, studio_msgs)
+                            http_handle = http_stream_open(ep, ah, pl)
+                            stream_start_ms = now_ms(); stream_tokens = 0
+                            status_msg = `Studio Agent streaming ${p_mod}...`
                         }
                     }
                 } else if studio_sub == 0 && my < body_y + 32.0 {
@@ -3958,6 +4178,23 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                 studio_html_mtime = fs_mtime(vp); studio_sub = 0
                                 if studio_wv > 0 { let _ld = webview_load_file(studio_wv, vp) }
                                 status_msg = `Previewing ${vault_names.get(i)}`
+                            } else if is_image_path(vp) && fs_exists(vp) {
+                                if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
+                                img_view_path = vp
+                                img_view_tex = tex_load_file(win, vp)
+                                img_view_w = tex_width(win, img_view_tex)
+                                img_view_h = tex_height(win, img_view_tex)
+                                img_view_zoom = 1.0; img_view_open = true
+                                status_msg = `Viewing ${vault_names.get(i)}`
+                            } else if i < vault_covers.len() && str_len(vault_covers.get(i)) > 0 && fs_exists(vault_covers.get(i)) {
+                                let cp_v = vault_covers.get(i)
+                                if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
+                                img_view_path = cp_v
+                                img_view_tex = tex_load_file(win, cp_v)
+                                img_view_w = tex_width(win, img_view_tex)
+                                img_view_h = tex_height(win, img_view_tex)
+                                img_view_zoom = 1.0; img_view_open = true
+                                status_msg = `Viewing cover for ${vault_names.get(i)}`
                             }
                             break
                         }
@@ -4294,37 +4531,57 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
             if !handled && (mode == 0 || mode == 1) {
+                scratch_begin()
                 let thit = hit_test_tool_row(
-                    main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
-                    msg_roles, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
+                    main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll, worked_scroll,
+                    msg_roles, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_lines, insp_img_tex, msg_heights
                 )
+                scratch_end()
                 if thit >= 0 {
                     let mi = thit / 1000
                     let ri = (thit % 1000) / 10
                     let act = thit % 10
                     if act == 1 {
-                        // Toggle Inline Tool Inspector Card!
+                        // Toggle Inline Scrollable Tool Inspector Card (heap-owned StringVec -> ZERO flicker!)
+                        if insp_img_tex > 0 { tex_destroy(win, insp_img_tex); insp_img_tex = 0; insp_img_w = 0; insp_img_h = 0 }
                         if insp_msg == mi && insp_row == ri {
-                            insp_msg = -1; insp_row = -1; insp_preview = ""; insp_file_path = ""
+                            insp_msg = -1; insp_row = -1; insp_lines.clear(); insp_scroll = 0; insp_file_path = ""
                         } else {
                             let rline = get_work_row_line(msg_wdets.get(mi), ri)
-                            insp_msg = mi; insp_row = ri
+                            insp_msg = mi; insp_row = ri; insp_scroll = 0
                             insp_file_path = extract_tool_row_path(rline, workspace_dir)
-                            insp_preview = load_tool_inspector_preview(rline, workspace_dir)
+                            load_tool_inspector_lines(rline, workspace_dir, insp_lines)
+                            if str_len(insp_file_path) > 0 && is_image_path(insp_file_path) && fs_exists(insp_file_path) {
+                                insp_img_tex = tex_load_file(win, insp_file_path)
+                                insp_img_w = tex_width(win, insp_img_tex)
+                                insp_img_h = tex_height(win, insp_img_tex)
+                            }
                         }
                         heights_dirty = true
                     } else if act == 2 {
-                        // Clicked `Open` inside Tool Inspector Card -> open in Floating Right Sidebar!
+                        // Clicked `Open` (or inline image thumbnail) -> Image Viewer for images, Floating Right Drawer for code!
                         if str_len(insp_file_path) > 0 && fs_exists(insp_file_path) && fs_is_file(insp_file_path) {
-                            ed_file_path = insp_file_path; ed_file_name = path_basename(insp_file_path)
-                            ed_tb.free(); ed_tb = text_buffer_from(fs_read(insp_file_path))
-                            right_drawer_open = true; right_drawer_tab = 0; right_file_diff = false; right_drawer_scroll = 0.0
-                            toast_msg = `Opened ${ed_file_name} in inspector`; toast_until_ms = now_ms() + 2400
+                            if is_image_path(insp_file_path) {
+                                if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
+                                img_view_path = insp_file_path
+                                img_view_tex = tex_load_file(win, insp_file_path)
+                                img_view_w = tex_width(win, img_view_tex)
+                                img_view_h = tex_height(win, img_view_tex)
+                                img_view_zoom = 1.0; img_view_open = true
+                                toast_msg = `Viewing ${path_basename(insp_file_path)}`; toast_until_ms = now_ms() + 2200
+                            } else {
+                                ed_file_path = insp_file_path; ed_file_name = path_basename(insp_file_path)
+                                ed_tb.free(); ed_tb = text_buffer_from(fs_read(insp_file_path))
+                                right_drawer_open = true; right_drawer_tab = 0; right_file_diff = false; right_drawer_scroll = 0.0
+                                toast_msg = `Opened ${ed_file_name} in inspector`; toast_until_ms = now_ms() + 2400
+                            }
                         } else {
                             toast_msg = "No local file path for this step"; toast_until_ms = now_ms() + 2200
                         }
                     } else if act == 3 {
-                        let _ok = clipboard_write(insp_preview)
+                        scratch_begin()
+                        let _ok = clipboard_write(join_svec_lines(insp_lines))
+                        scratch_end()
                         toast_msg = "Copied tool preview to clipboard"; toast_until_ms = now_ms() + 2200
                     }
                     handled = true
@@ -4338,7 +4595,11 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 if worked_idx >= 0 {
                     let cur = msg_expanded.get(worked_idx)
                     msg_expanded.set(worked_idx, if str_eq(cur, "1") { "0" } else { "1" })
-                    if insp_msg == worked_idx { insp_msg = -1; insp_row = -1 }
+                    worked_scroll = 0; insp_scroll = 0
+                    if insp_msg == worked_idx {
+                        insp_msg = -1; insp_row = -1; insp_lines.clear()
+                        if insp_img_tex > 0 { tex_destroy(win, insp_img_tex); insp_img_tex = 0; insp_img_w = 0; insp_img_h = 0 }
+                    }
                     heights_dirty = true
                     handled = true
                 } else {
@@ -4373,18 +4634,21 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                         handled = true
                     } else {
+                        scratch_begin()
                         let copied = hit_test_chat_code_copy(
                             win, main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
-                            msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
+                            msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_lines, insp_img_tex, msg_heights
                         )
                         if str_len(copied) > 0 {
                             let _ok = clipboard_write(copied)
+                            scratch_end()
                             status_msg = "Copied code block to clipboard"
                             toast_msg = "Copied code block to clipboard"; toast_until_ms = now_ms() + 2600
                             handled = true
                         } else {
                             let undo_m = hit_test_chat_files_undo(main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll, msg_roles, msg_wdets, msg_heights)
                             if undo_m >= 0 {
+                                scratch_end()
                                 let _r = exec_capture(`git -C "${workspace_dir}" checkout -- . 2>&1`)
                                 review_changed_cnt = count_git_changes(workspace_dir)
                                 toast_msg = "Reverted unstaged workspace edits"; toast_until_ms = now_ms() + 2600
@@ -4392,24 +4656,49 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             } else {
                                 let clicked_url = hit_test_chat_link(
                                     win, main_x, main_w, chat_view_y, chat_view_h, mx, my, chat_scroll,
-                                    msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_preview, msg_heights
+                                    msg_roles, msg_contents, msg_wsums, msg_wdets, msg_expanded, insp_msg, insp_row, insp_lines, insp_img_tex, msg_heights
                                 )
+                                let mut url_img = ""
+                                let mut url_file = ""
+                                let mut url_ext = ""
                                 if str_len(clicked_url) > 0 {
                                     if str_starts_with(clicked_url, "http://") || str_starts_with(clicked_url, "https://") {
                                         let _o = exec_capture(`open "${clicked_url}" 2>/dev/null`)
-                                        toast_msg = `Opened ${text_truncate(clicked_url, 38)}`; toast_until_ms = now_ms() + 2400
+                                        url_ext = text_truncate(clicked_url, 38)
                                     } else {
                                         let clean_p = if str_starts_with(clicked_url, "file://") { str_slice(clicked_url, 7) } else if str_starts_with(clicked_url, "/") { clicked_url } else { `${workspace_dir}/${clicked_url}` }
                                         let base_p = str_split(clean_p, "#", 0)
                                         if fs_exists(base_p) && fs_is_file(base_p) {
-                                            ed_file_path = base_p; ed_file_name = path_basename(base_p)
-                                            ed_tb.free(); ed_tb = text_buffer_from(fs_read(base_p))
-                                            right_drawer_open = true; right_drawer_tab = 0; right_file_diff = false
-                                            toast_msg = `Opened ${ed_file_name}`; toast_until_ms = now_ms() + 2400
+                                            if is_image_path(base_p) { url_img = base_p }
+                                            else { url_file = base_p }
                                         }
                                     }
                                     handled = true
                                 }
+                                let tmp_u = StringVec.new()
+                                tmp_u.push(url_ext); tmp_u.push(url_img); tmp_u.push(url_file)
+                                scratch_end()
+                                if str_len(tmp_u.get(0)) > 0 {
+                                    toast_msg = `Opened ${tmp_u.get(0)}`; toast_until_ms = now_ms() + 2400
+                                } else if str_len(tmp_u.get(1)) > 0 {
+                                    let bp_i = `${tmp_u.get(1)}`
+                                    if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
+                                    img_view_path = bp_i
+                                    img_view_tex = tex_load_file(win, bp_i)
+                                    img_view_w = tex_width(win, img_view_tex)
+                                    img_view_h = tex_height(win, img_view_tex)
+                                    img_view_zoom = 1.0; img_view_open = true
+                                    toast_msg = `Viewing ${path_basename(bp_i)}`; toast_until_ms = now_ms() + 2200
+                                } else if str_len(tmp_u.get(2)) > 0 {
+                                    let bp_f = `${tmp_u.get(2)}`
+                                    ed_file_path = bp_f; ed_file_name = path_basename(bp_f)
+                                    scratch_begin()
+                                    ed_tb.free(); ed_tb = text_buffer_from(fs_read(bp_f))
+                                    scratch_end()
+                                    right_drawer_open = true; right_drawer_tab = 0; right_file_diff = false
+                                    toast_msg = `Opened ${ed_file_name}`; toast_until_ms = now_ms() + 2400
+                                }
+                                tmp_u.free()
                             }
                         }
                     }
@@ -4445,6 +4734,16 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         let clbl = text_truncate(att_names.get(ai), 22)
                         let cw = min_f64(186.0, measure_text_width(clbl, 10.5) + 34.0)
                         if hit_rect(mx, my, ax, ay, cw, 24.0) {
+                            let ap_chip = att_paths.get(ai)
+                            if is_image_path(ap_chip) && mx < ax + cw - 20.0 && fs_exists(ap_chip) {
+                                if img_view_tex > 0 { tex_destroy(win, img_view_tex); img_view_tex = 0 }
+                                img_view_path = ap_chip
+                                img_view_tex = tex_load_file(win, ap_chip)
+                                img_view_w = tex_width(win, img_view_tex)
+                                img_view_h = tex_height(win, img_view_tex)
+                                img_view_zoom = 1.0; img_view_open = true
+                                handled = true; break
+                            }
                             let np = StringVec.new(); let nn = StringVec.new(); let mut k: i64 = 0
                             while k < att_paths.len() {
                                 if k != ai { np.push(att_paths.get(k)); nn.push(att_names.get(k)) }
@@ -4591,6 +4890,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     if term_fd >= 0 { pty_close(term_fd) }
     if studio_wv > 0 { webview_destroy(studio_wv) }
     if browser_wv > 0 { webview_destroy(browser_wv) }
+    if insp_img_tex > 0 { tex_destroy(win, insp_img_tex) }
+    if img_view_tex > 0 { tex_destroy(win, img_view_tex) }
     if paint_tex_id > 0 { tex_destroy(win, paint_tex_id) }
     paint_doc.free()
     ed_tb.free()

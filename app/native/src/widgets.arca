@@ -8,12 +8,13 @@
 import {
     push_quad, push_quad_ex, push_clip, pop_clip,
     draw_icon, draw_tex, draw_text, draw_text_wrapped, measure_text_wrapped,
-    measure_text_width, measure_text_width_face
+    measure_text_width, measure_text_width_face, want_cursor
 } from "native"
 import { hit_rect, center_x, min_f64, max_f64, text_truncate, popover_above_y, popover_clamp_x } from "ui"
 import {
     bg_canvas, bg_rail, bg_sidebar, bg_topbar, bg_card, bg_card_user, bg_card_code,
     bg_composer, bg_pill, bg_hover, bg_active, bg_modal, bg_popover, bg_scrollbar,
+    bg_diff_add, bg_diff_del,
     border_subtle, border_card, border_strong, border_focus,
     accent_indigo, accent_indigo_dim, accent_cyan, accent_orange, accent_orange_dim,
     accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
@@ -58,6 +59,7 @@ export fn draw_thin_scrollbar(
 export fn draw_rail_btn(
     win: i64, y: f64, ico: i64, active: bool, hovered: bool
 ) needs { Ffi } {
+    if hovered { want_cursor(win, 1) }
     let bx: f64 = 10.0
     let bw: f64 = 36.0
     let bh: f64 = 34.0
@@ -128,6 +130,7 @@ export fn draw_left_rail(
         let is_active_proj = str_len(active_proj_name) > 0 && str_eq(str_lower(pnm), str_lower(active_proj_name))
         let is_flyout = (pi >= 0 && pi == proj_flyout_idx)
         let hov = hit_rect(mx, my, 12.0, py, 32.0, 32.0)
+        if hov { want_cursor(win, 1) }
         if is_active_proj {
             push_quad(win, 0.0, py + 4.0, 3.5, 24.0, 1.75, accent_indigo())
         } else if is_flyout {
@@ -155,6 +158,7 @@ export fn draw_left_rail(
 
     let qy = win_h - 124.0
     let qhov = hit_rect(mx, my, 12.0, qy, 32.0, 32.0)
+    if qhov { want_cursor(win, 1) }
     let q_ring_c = if quota_used_pct > 80 { accent_red() } else if quota_used_pct > 55 { accent_amber() } else { accent_green() }
     push_quad_ex(win, 12.0, qy, 32.0, 32.0, 16.0, 2.0, if qhov || quota_open { bg_active() } else { bg_card() }, q_ring_c)
     let q_str = `${quota_used_pct}`
@@ -185,6 +189,7 @@ export fn draw_top_bar(
     // Left Sidebar Toggle Icon Button (real Tabler PanelLeft!)
     let sb_x: f64 = 152.0
     let sb_hov = hit_rect(mx, my, sb_x, 7.0, 26.0, 24.0)
+    if sb_hov { want_cursor(win, 1) }
     push_quad_ex(win, sb_x, 7.0, 26.0, 24.0, 6.0, 1.0, if drawer_open { bg_active() } else if sb_hov { bg_hover() } else { 0 }, if drawer_open { border_card() } else { 0 })
     draw_icon(win, icon_panel_left(), sb_x + 5.0, 11.5, 15.0, if drawer_open { text_white() } else { text_muted() })
 
@@ -195,20 +200,30 @@ export fn draw_top_bar(
     let r_git_x   = r_note_x - 32.0
     let r_more_x  = r_git_x - 34.0
 
-    push_quad_ex(win, r_more_x, 7.0, 26.0, 24.0, 12.0, 1.0, if hit_rect(mx, my, r_more_x, 7.0, 26.0, 24.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    let rm_hov = hit_rect(mx, my, r_more_x, 7.0, 26.0, 24.0)
+    if rm_hov { want_cursor(win, 1) }
+    push_quad_ex(win, r_more_x, 7.0, 26.0, 24.0, 12.0, 1.0, if rm_hov { bg_hover() } else { bg_pill() }, border_subtle())
     draw_icon(win, icon_dots(), r_more_x + 5.5, 11.5, 15.0, text_secondary())
 
-    push_quad(win, r_git_x, 7.0, 26.0, 24.0, 6.0, if hit_rect(mx, my, r_git_x, 7.0, 26.0, 24.0) { bg_hover() } else { 0 })
+    let rg_hov = hit_rect(mx, my, r_git_x, 7.0, 26.0, 24.0)
+    if rg_hov { want_cursor(win, 1) }
+    push_quad(win, r_git_x, 7.0, 26.0, 24.0, 6.0, if rg_hov { bg_hover() } else { 0 })
     draw_icon(win, icon_git_branch(), r_git_x + 5.5, 11.5, 15.0, text_secondary())
     if changed_cnt > 0 { push_quad(win, r_git_x + 19.0, 9.0, 5.5, 5.5, 2.75, accent_orange()) }
 
-    push_quad(win, r_note_x, 7.0, 26.0, 24.0, 6.0, if hit_rect(mx, my, r_note_x, 7.0, 26.0, 24.0) { bg_hover() } else { 0 })
+    let rn_hov = hit_rect(mx, my, r_note_x, 7.0, 26.0, 24.0)
+    if rn_hov { want_cursor(win, 1) }
+    push_quad(win, r_note_x, 7.0, 26.0, 24.0, 6.0, if rn_hov { bg_hover() } else { 0 })
     draw_icon(win, icon_file_text(), r_note_x + 5.5, 11.5, 15.0, text_secondary())
 
-    push_quad(win, r_grid_x, 7.0, 26.0, 24.0, 6.0, if hit_rect(mx, my, r_grid_x, 7.0, 26.0, 24.0) { bg_hover() } else { 0 })
+    let rgr_hov = hit_rect(mx, my, r_grid_x, 7.0, 26.0, 24.0)
+    if rgr_hov { want_cursor(win, 1) }
+    push_quad(win, r_grid_x, 7.0, 26.0, 24.0, 6.0, if rgr_hov { bg_hover() } else { 0 })
     draw_icon(win, icon_layout_grid(), r_grid_x + 5.5, 11.5, 15.0, text_secondary())
 
-    push_quad_ex(win, r_panel_x, 7.0, 26.0, 24.0, 6.0, 1.0, if right_drawer_open { bg_active() } else if hit_rect(mx, my, r_panel_x, 7.0, 26.0, 24.0) { bg_hover() } else { 0 }, if right_drawer_open { border_focus() } else { 0 })
+    let rp_hov = hit_rect(mx, my, r_panel_x, 7.0, 26.0, 24.0)
+    if rp_hov { want_cursor(win, 1) }
+    push_quad_ex(win, r_panel_x, 7.0, 26.0, 24.0, 6.0, 1.0, if right_drawer_open { bg_active() } else if rp_hov { bg_hover() } else { 0 }, if right_drawer_open { border_focus() } else { 0 })
     draw_icon(win, icon_panel_right(), r_panel_x + 5.5, 11.5, 15.0, if right_drawer_open { text_white() } else { text_secondary() })
 
     let mut cur_x: f64 = 186.0
@@ -223,6 +238,7 @@ export fn draw_top_bar(
             let is_acp = if ti < tab_kinds.len() { str_eq(tab_kinds.get(ti), "ACP") } else { harness >= 1 }
             let tw = min_f64(194.0, max_f64(118.0, measure_text_width(lbl, 11.5) + 60.0))
             let hov = hit_rect(mx, my, cur_x, 7.0, tw, 24.0)
+            if hov { want_cursor(win, 1) }
             let fill = if is_act { bg_active() } else if hov { bg_hover() } else { 0 }
             let brd = if is_act { border_card() } else { 0 }
             if is_act || hov { push_quad_ex(win, cur_x, 7.0, tw, 24.0, 12.0, 1.0, fill, brd) }
@@ -247,6 +263,7 @@ export fn draw_top_bar(
     }
 
     let new_hov = hit_rect(mx, my, cur_x, 7.0, 24.0, 24.0)
+    if new_hov { want_cursor(win, 1) }
     if new_hov { push_quad(win, cur_x, 7.0, 24.0, 24.0, 6.0, bg_hover()) }
     draw_icon(win, icon_plus(), cur_x + 5.0, 12.0, 14.0, text_muted())
     let _wsn = workspace_name
@@ -612,19 +629,19 @@ fn find_files_summary_line(wdet: string) -> string {
     return ""
 }
 
-fn calc_insp_card_h(insp_preview: string) -> f64 {
-    let lc = str_split_count(insp_preview, "\n")
+fn calc_insp_card_h(insp_lines: StringVec, insp_img_tex: i64) -> f64 {
+    if insp_img_tex > 0 { return 244.0 }
+    let lc = insp_lines.len()
     let shown = if lc > 13 { 13 } else if lc < 2 { 2 } else { lc }
     return 44.0 + (1.0 * shown) * 17.5 + 14.0
 }
 
-fn calc_worked_expanded_h(wdet: string, has_insp: bool, insp_preview: string) -> f64 {
+fn calc_worked_expanded_h(wdet: string, has_insp: bool, insp_lines: StringVec, insp_img_tex: i64) -> f64 {
     let cnt = count_work_rows(wdet)
     if cnt <= 0 { return 0.0 }
-    let shown = if cnt > 18 { 18 } else { cnt }
-    let extra = if cnt > 18 { 22.0 } else { 0.0 }
-    let insp_h = if has_insp { calc_insp_card_h(insp_preview) + 10.0 } else { 0.0 }
-    return 26.0 + (1.0 * shown) * 28.0 + extra + insp_h + 14.0
+    let shown = if cnt > 12 { 12 } else { cnt }
+    let insp_h = if has_insp { calc_insp_card_h(insp_lines, insp_img_tex) + 10.0 } else { 0.0 }
+    return 26.0 + (1.0 * shown) * 28.0 + insp_h + 14.0
 }
 
 fn tool_ext_badge(kind: string, leaf: string) -> string {
@@ -675,23 +692,34 @@ fn tool_kind_color(kind: string) -> i64 needs { Ffi } {
 
 fn draw_structured_work_rows(
     win: i64, wdet: string, x: f64, y: f64, w: f64, mx: f64, my: f64,
-    insp_row: i64, insp_preview: string
+    worked_scroll: i64, insp_row: i64, insp_lines: StringVec, insp_scroll: i64,
+    insp_img_tex: i64, insp_img_w: i64, insp_img_h: i64
 ) -> f64 needs { Ffi } {
     let n = str_split_count(wdet, "\n")
 
-    // Count files & commands for ForgeADE `Explore · N files, M commands` summary line!
+    // Count files, commands & total non-FILES rows for ForgeADE Explore summary + scroll window!
     let mut file_cnt: i64 = 0
     let mut cmd_cnt: i64 = 0
+    let mut total_rows: i64 = 0
     let mut k: i64 = 0
     while k < n {
         let ln = str_trim(str_split(wdet, "\n", k))
-        if str_starts_with(ln, "TOOL|Read|") || str_starts_with(ln, "TOOL|Edit|") { file_cnt = file_cnt + 1 }
-        else if str_starts_with(ln, "TOOL|Run|") || str_starts_with(ln, "TOOL|Search|") { cmd_cnt = cmd_cnt + 1 }
+        if str_len(ln) > 0 && !str_starts_with(ln, "FILES|") {
+            total_rows = total_rows + 1
+            if str_starts_with(ln, "TOOL|Read|") || str_starts_with(ln, "TOOL|Edit|") { file_cnt = file_cnt + 1 }
+            else if str_starts_with(ln, "TOOL|Run|") || str_starts_with(ln, "TOOL|Search|") { cmd_cnt = cmd_cnt + 1 }
+        }
         k = k + 1
     }
 
+    let max_vis: i64 = 12
+    let max_wscroll = if total_rows > max_vis { total_rows - max_vis } else { 0 }
+    let mut w_off = worked_scroll
+    if w_off < 0 { w_off = 0 }
+    if w_off > max_wscroll { w_off = max_wscroll }
+
     let mut cy = y + 4.0
-    // Explore summary header line (matches Screenshot 09.00.24!)
+    // Explore summary header line (with scrollable range badge when > 12 steps!)
     draw_icon(win, icon_search(), x + 6.0, cy + 4.0, 13.0, text_dim())
     let exp_lbl = if file_cnt > 0 && cmd_cnt > 0 {
         `Explore  ·  ${file_cnt} files, ${cmd_cnt} commands`
@@ -703,21 +731,29 @@ fn draw_structured_work_rows(
         "Execution trace  ·  click any step to inspect"
     }
     draw_text(win, exp_lbl, x + 24.0, cy + 3.5, 11.5, face_medium(), text_muted())
+    if total_rows > max_vis {
+        let end_r = if w_off + max_vis > total_rows { total_rows } else { w_off + max_vis }
+        let sc_lbl = `${w_off + 1}–${end_r} / ${total_rows} · scroll`
+        let sw_l = measure_text_width(sc_lbl, 10.0)
+        draw_text(win, sc_lbl, x + w - sw_l - 12.0, cy + 4.5, 10.0, face_mono(), accent_cyan())
+    }
     cy = cy + 26.0
 
+    let list_top_y = cy
     let mut drawn: i64 = 0
-    let mut total: i64 = 0
+    let mut row_idx: i64 = 0
     let mut i: i64 = 0
     while i < n {
         let ln = str_trim(str_split(wdet, "\n", i))
         if str_len(ln) > 0 && !str_starts_with(ln, "FILES|") {
-            let row_idx = total
-            total = total + 1
-            if drawn < 18 {
+            let cur_row = row_idx
+            row_idx = row_idx + 1
+            if cur_row >= w_off && drawn < max_vis {
                 let rx = x + 14.0
-                let rw = w - 18.0
-                let is_insp = (row_idx == insp_row)
+                let rw = w - (if total_rows > max_vis { 24.0 } else { 18.0 })
+                let is_insp = (cur_row == insp_row)
                 let hov = hit_rect(mx, my, rx, cy, rw, 26.0)
+                if hov { want_cursor(win, 1) }
                 if is_insp { push_quad(win, rx, cy, rw, 26.0, 6.0, bg_active()) }
                 else if hov { push_quad(win, rx, cy, rw, 26.0, 6.0, bg_hover()) }
 
@@ -775,44 +811,89 @@ fn draw_structured_work_rows(
                 }
                 cy = cy + 28.0
 
-                // Inline Inspectable Tool Preview Card (Matches ForgeADE Screenshot 09.00.24!)
+                // Inline Scrollable Tool Inspector Card (Code, Zed Diff, or Inline Image Thumbnail!)
                 if is_insp {
                     let ic_x = rx + 12.0
                     let ic_w = rw - 16.0
-                    let ic_h = calc_insp_card_h(insp_preview)
+                    let ic_h = calc_insp_card_h(insp_lines, insp_img_tex)
                     push_quad_ex(win, ic_x, cy + 2.0, ic_w, ic_h, 9.0, 1.0, bg_card_code(), border_card())
                     push_quad(win, ic_x + 1.0, cy + 3.0, ic_w - 2.0, 41.0, 8.0, bg_sidebar())
                     push_quad(win, ic_x, cy + 44.0, ic_w, 1.0, 0.0, border_subtle())
 
-                    // File/Tool language badge + filename + subtitle + `Open` + `Copy` buttons
-                    let badge = tool_ext_badge(kind_for_card, leaf_for_card)
+                    // File/Tool language badge + filename + subtitle + scroll range + `Open` + `Copy` buttons
+                    let badge = if insp_img_tex > 0 { "IMG" } else { tool_ext_badge(kind_for_card, leaf_for_card) }
                     push_quad_ex(win, ic_x + 10.0, cy + 10.0, 30.0, 26.0, 6.0, 1.0, bg_card(), border_subtle())
-                    draw_text(win, badge, ic_x + 14.0, cy + 17.0, 9.5, face_bold(), accent_cyan())
-                    draw_text(win, text_truncate(leaf_for_card, 42), ic_x + 48.0, cy + 9.0, 12.0, face_semibold(), text_white())
-                    let sub_lbl = if str_eq(kind_for_card, "Run") { "Command · Shell" } else { `Document · ${badge}` }
+                    draw_text(win, badge, ic_x + 13.5, cy + 17.0, 9.5, face_bold(), accent_cyan())
+                    draw_text(win, text_truncate(leaf_for_card, 40), ic_x + 48.0, cy + 9.0, 12.0, face_semibold(), text_white())
+
+                    let plc = insp_lines.len()
+                    let sub_lbl = if insp_img_tex > 0 {
+                        `Image · ${insp_img_w}×${insp_img_h} px · Click to view full size`
+                    } else if str_eq(kind_for_card, "Run") {
+                        if plc > 13 { `Command · Shell · ${insp_scroll + 1}–${if insp_scroll + 13 > plc { plc } else { insp_scroll + 13 }} / ${plc} lines` } else { "Command · Shell" }
+                    } else if plc > 13 {
+                        `Document · ${badge} · ${insp_scroll + 1}–${if insp_scroll + 13 > plc { plc } else { insp_scroll + 13 }} / ${plc} lines`
+                    } else {
+                        `Document · ${badge}`
+                    }
                     draw_text(win, sub_lbl, ic_x + 48.0, cy + 25.0, 10.0, face_regular(), text_dim())
 
-                    // Copy icon button + `Open` button
                     let cp_x = ic_x + ic_w - 34.0
                     let op_x = cp_x - 56.0
                     let op_hov = hit_rect(mx, my, op_x, cy + 11.0, 48.0, 24.0)
+                    if op_hov { want_cursor(win, 1) }
                     push_quad_ex(win, op_x, cy + 11.0, 48.0, 24.0, 6.0, 1.0, if op_hov { bg_hover() } else { bg_pill() }, border_card())
                     draw_text(win, "Open", op_x + 10.0, cy + 16.5, 11.0, face_medium(), text_white())
 
                     let cp_hov = hit_rect(mx, my, cp_x, cy + 11.0, 24.0, 24.0)
+                    if cp_hov { want_cursor(win, 1) }
                     push_quad_ex(win, cp_x, cy + 11.0, 24.0, 24.0, 6.0, 1.0, if cp_hov { bg_hover() } else { bg_pill() }, border_card())
                     draw_icon(win, icon_copy(), cp_x + 5.5, cy + 16.5, 12.5, text_secondary())
 
-                    // Syntax-highlighted, line-numbered code preview (up to 13 lines)
-                    let plc = str_split_count(insp_preview, "\n")
-                    let pshow = if plc > 13 { 13 } else { plc }
-                    let mut pli: i64 = 0
-                    let mut ply = cy + 51.0
-                    while pli < pshow {
-                        draw_text(win, `${pli + 1}`, ic_x + 12.0, ply, 10.5, face_mono(), text_dim())
-                        draw_highlighted_line(win, text_truncate(str_split(insp_preview, "\n", pli), 88), ic_x + 40.0, ply, 11.5)
-                        ply = ply + 17.5
-                        pli = pli + 1
+                    if insp_img_tex > 0 && insp_img_w > 0 && insp_img_h > 0 {
+                        // Inline GPU Image Thumbnail (clickable to launch full Image Viewer!)
+                        let th_box_x = ic_x + 12.0
+                        let th_box_y = cy + 52.0
+                        let th_box_w = ic_w - 24.0
+                        let th_box_h = ic_h - 62.0
+                        let ihov = hit_rect(mx, my, th_box_x, th_box_y, th_box_w, th_box_h)
+                        if ihov { want_cursor(win, 1) }
+                        let sc = min_f64(th_box_w / (1.0 * insp_img_w), th_box_h / (1.0 * insp_img_h))
+                        let dw = (1.0 * insp_img_w) * min_f64(1.0, sc)
+                        let dh = (1.0 * insp_img_h) * min_f64(1.0, sc)
+                        let dx = th_box_x + (th_box_w - dw) * 0.5
+                        let dy = th_box_y + (th_box_h - dh) * 0.5
+                        push_quad_ex(win, dx - 1.0, dy - 1.0, dw + 2.0, dh + 2.0, 6.0, 1.0, bg_card(), if ihov { border_focus() } else { border_subtle() })
+                        draw_tex(win, insp_img_tex, dx, dy, dw, dh, 0xFFFFFFFF)
+                    } else {
+                        // Scrollable Syntax-Highlighted + Diff-Aware Code Preview (O(1) StringVec lines!)
+                        let pshow = if plc > 13 { 13 } else { plc }
+                        let max_isc = if plc > 13 { plc - 13 } else { 0 }
+                        let mut i_off = insp_scroll
+                        if i_off < 0 { i_off = 0 }
+                        if i_off > max_isc { i_off = max_isc }
+                        let mut pli: i64 = 0
+                        let mut ply = cy + 51.0
+                        while pli < pshow && (i_off + pli) < plc {
+                            let lno = i_off + pli
+                            let ltxt = insp_lines.get(lno)
+                            let is_add = str_starts_with(ltxt, "+") && !str_starts_with(ltxt, "+++")
+                            let is_del = str_starts_with(ltxt, "-") && !str_starts_with(ltxt, "---")
+                            if is_add {
+                                push_quad(win, ic_x + 2.0, ply - 1.5, ic_w - 10.0, 17.5, 0.0, bg_diff_add())
+                                push_quad(win, ic_x + 2.0, ply - 1.5, 3.0, 17.5, 0.0, accent_green())
+                            } else if is_del {
+                                push_quad(win, ic_x + 2.0, ply - 1.5, ic_w - 10.0, 17.5, 0.0, bg_diff_del())
+                                push_quad(win, ic_x + 2.0, ply - 1.5, 3.0, 17.5, 0.0, accent_red())
+                            }
+                            draw_text(win, `${lno + 1}`, ic_x + 12.0, ply, 10.5, face_mono(), if is_add { accent_green() } else if is_del { accent_red() } else { text_dim() })
+                            draw_highlighted_line(win, text_truncate(ltxt, 88), ic_x + 42.0, ply, 11.5)
+                            ply = ply + 17.5
+                            pli = pli + 1
+                        }
+                        if plc > 13 {
+                            draw_thin_scrollbar(win, ic_x + ic_w - 4.0, cy + 48.0, ic_h - 54.0, (1.0 * i_off) * 17.5, (1.0 * plc) * 17.5)
+                        }
                     }
                     cy = cy + ic_h + 10.0
                 }
@@ -821,9 +902,8 @@ fn draw_structured_work_rows(
         }
         i = i + 1
     }
-    if total > 18 {
-        draw_text(win, `… +${total - 18} more steps`, x + 24.0, cy + 3.0, 11.0, face_medium(), text_dim())
-        cy = cy + 22.0
+    if total_rows > max_vis {
+        draw_thin_scrollbar(win, x + w - 4.0, list_top_y, cy - list_top_y, (1.0 * w_off) * 28.0, (1.0 * total_rows) * 28.0)
     }
     return (cy - y) + 6.0
 }
@@ -838,7 +918,7 @@ fn calc_user_bubble_w(win: i64, col_w: f64, content: string) -> f64 needs { Ffi 
 fn calc_msg_heights(
     win: i64, col_w: f64, msg_idx: i64, role: string, content: string,
     wsum: string, wdet: string, expanded: bool,
-    insp_msg: i64, insp_row: i64, insp_preview: string, is_live: bool
+    insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, is_live: bool
 ) -> f64 needs { Ffi } {
     let is_user = str_eq(role, "user")
     let is_tool = str_eq(role, "tool")
@@ -861,7 +941,7 @@ fn calc_msg_heights(
         h = h + 32.0
         if expanded && str_len(wdet) > 0 {
             let has_insp = (msg_idx == insp_msg && insp_row >= 0)
-            h = h + calc_worked_expanded_h(wdet, has_insp, insp_preview) + 12.0
+            h = h + calc_worked_expanded_h(wdet, has_insp, insp_lines, insp_img_tex) + 12.0
         }
     }
     h = h + text_h + 20.0
@@ -876,7 +956,7 @@ fn calc_msg_heights(
 export fn rebuild_chat_heights(
     win: i64, main_w: f64, streaming: bool, roles: StringVec, contents: StringVec,
     work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
-    insp_msg: i64, insp_row: i64, insp_preview: string,
+    insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64,
     heights_out: Vec
 ) -> f64 needs { Ffi } {
     while heights_out.len() > 0 { let _p = heights_out.pop() }
@@ -888,7 +968,7 @@ export fn rebuild_chat_heights(
     while i < n {
         let is_exp = str_eq(expanded.get(i), "1")
         let is_live = streaming && (i == n - 1)
-        let h = calc_msg_heights(win, col_w, i, roles.get(i), contents.get(i), work_sums.get(i), work_dets.get(i), is_exp, insp_msg, insp_row, insp_preview, is_live)
+        let h = calc_msg_heights(win, col_w, i, roles.get(i), contents.get(i), work_sums.get(i), work_dets.get(i), is_exp, insp_msg, insp_row, insp_lines, insp_img_tex, is_live)
         let hi = parse_i64(`${h + 0.99}`)
         heights_out.push(hi)
         cur_y = cur_y + (1.0 * hi) + 14.0
@@ -914,34 +994,36 @@ export fn sum_chat_heights(heights: Vec) -> f64 {
 export fn update_last_chat_height(
     win: i64, main_w: f64, streaming: bool, roles: StringVec, contents: StringVec,
     work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
-    insp_msg: i64, insp_row: i64, insp_preview: string,
+    insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64,
     heights: Vec
 ) -> f64 needs { Ffi } {
     let n = roles.len()
     if n == 0 { return 0.0 }
     if heights.len() != n {
-        return rebuild_chat_heights(win, main_w, streaming, roles, contents, work_sums, work_dets, expanded, insp_msg, insp_row, insp_preview, heights)
+        return rebuild_chat_heights(win, main_w, streaming, roles, contents, work_sums, work_dets, expanded, insp_msg, insp_row, insp_lines, insp_img_tex, heights)
     }
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let last = n - 1
     let is_exp = str_eq(expanded.get(last), "1")
-    let h = calc_msg_heights(win, col_w, last, roles.get(last), contents.get(last), work_sums.get(last), work_dets.get(last), is_exp, insp_msg, insp_row, insp_preview, streaming)
+    let h = calc_msg_heights(win, col_w, last, roles.get(last), contents.get(last), work_sums.get(last), work_dets.get(last), is_exp, insp_msg, insp_row, insp_lines, insp_img_tex, streaming)
     let _old = heights.pop()
     heights.push(parse_i64(`${h + 0.99}`))
     return sum_chat_heights(heights)
 }
 
-/// Hit-test individual tool rows and the `Open`/`Copy` buttons inside an expanded Inspector Card.
+/// Hit-test individual tool rows and the `Open`/`Copy`/thumbnail areas inside an expanded Inspector Card.
 /// Returns `msg_idx * 1000 + row_idx * 10 + act` (`1=toggle inspect`, `2=Open`, `3=Copy`) or `-1`.
 export fn hit_test_tool_row(
     main_x: f64, main_w: f64, view_y: f64, view_h: f64,
-    mx: f64, my: f64, scroll_y: f64,
+    mx: f64, my: f64, scroll_y: f64, worked_scroll: i64,
     roles: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
-    insp_msg: i64, insp_row: i64, insp_preview: string, heights: Vec
+    insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, heights: Vec
 ) -> i64 {
     if my < view_y || my > view_y + view_h { return -1 }
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let col_x = center_x(main_x, main_w, col_w)
+    let card_in_x = col_x + 18.0
+    let card_in_w = col_w - 36.0
     let mut cur_y: f64 = 16.0
     let n = heights.len()
     let mut i: i64 = 0
@@ -953,36 +1035,48 @@ export fn hit_test_tool_row(
             if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") && str_len(work_sums.get(i)) > 0 && str_eq(expanded.get(i), "1") {
                 let wdet = work_dets.get(i)
                 let wn = str_split_count(wdet, "\n")
-                let mut cy = screen_y + 8.0 + 32.0 + 4.0 + 26.0
-                let rx = col_x + 4.0 + 14.0
-                let rw = (col_w - 8.0) - 18.0
-                let mut total: i64 = 0
+                let total_rows = count_work_rows(wdet)
+                let max_vis: i64 = 12
+                let max_wsc = if total_rows > max_vis { total_rows - max_vis } else { 0 }
+                let mut w_off = worked_scroll
+                if w_off < 0 { w_off = 0 }
+                if w_off > max_wsc { w_off = max_wsc }
+
+                let mut cy = screen_y + 14.0 + 32.0 + 4.0 + 26.0
+                let rx = card_in_x + 4.0 + 14.0
+                let rw = (card_in_w - 8.0) - (if total_rows > max_vis { 24.0 } else { 18.0 })
+                let mut row_idx: i64 = 0
                 let mut drawn: i64 = 0
                 let mut k: i64 = 0
-                while k < wn && drawn < 18 {
+                while k < wn {
                     let ln = str_trim(str_split(wdet, "\n", k))
                     if str_len(ln) > 0 && !str_starts_with(ln, "FILES|") {
-                        let row_idx = total
-                        total = total + 1
-                        if hit_rect(mx, my, rx, cy, rw, 26.0) {
-                            return i * 1000 + row_idx * 10 + 1
-                        }
-                        cy = cy + 28.0
-                        if i == insp_msg && row_idx == insp_row {
-                            let ic_x = rx + 12.0
-                            let ic_w = rw - 16.0
-                            let ic_h = calc_insp_card_h(insp_preview)
-                            let cp_x = ic_x + ic_w - 34.0
-                            let op_x = cp_x - 56.0
-                            if hit_rect(mx, my, op_x, cy + 11.0, 48.0, 24.0) {
-                                return i * 1000 + row_idx * 10 + 2
+                        let cur_r = row_idx
+                        row_idx = row_idx + 1
+                        if cur_r >= w_off && drawn < max_vis {
+                            if hit_rect(mx, my, rx, cy, rw, 26.0) {
+                                return i * 1000 + cur_r * 10 + 1
                             }
-                            if hit_rect(mx, my, cp_x, cy + 11.0, 24.0, 24.0) {
-                                return i * 1000 + row_idx * 10 + 3
+                            cy = cy + 28.0
+                            if i == insp_msg && cur_r == insp_row {
+                                let ic_x = rx + 12.0
+                                let ic_w = rw - 16.0
+                                let ic_h = calc_insp_card_h(insp_lines, insp_img_tex)
+                                let cp_x = ic_x + ic_w - 34.0
+                                let op_x = cp_x - 56.0
+                                if hit_rect(mx, my, op_x, cy + 11.0, 48.0, 24.0) {
+                                    return i * 1000 + cur_r * 10 + 2
+                                }
+                                if hit_rect(mx, my, cp_x, cy + 11.0, 24.0, 24.0) {
+                                    return i * 1000 + cur_r * 10 + 3
+                                }
+                                if insp_img_tex > 0 && hit_rect(mx, my, ic_x + 12.0, cy + 52.0, ic_w - 24.0, ic_h - 62.0) {
+                                    return i * 1000 + cur_r * 10 + 2
+                                }
+                                cy = cy + ic_h + 10.0
                             }
-                            cy = cy + ic_h + 10.0
+                            drawn = drawn + 1
                         }
-                        drawn = drawn + 1
                     }
                     k = k + 1
                 }
@@ -993,6 +1087,59 @@ export fn hit_test_tool_row(
         i = i + 1
     }
     return -1
+}
+
+/// Detect whether cursor `(mx, my)` is inside a scrollable Tool Inspector Card (`2`),
+/// a scrollable Worked Group card (`1`, with >12 rows), or neither (`0`).
+export fn hit_test_worked_scroll_area(
+    main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64, scroll_y: f64, worked_scroll: i64,
+    roles: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
+    insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, heights: Vec
+) -> i64 {
+    if my < view_y || my > view_y + view_h { return 0 }
+    let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
+    let col_x = center_x(main_x, main_w, col_w)
+    let card_in_x = col_x + 18.0
+    let card_in_w = col_w - 36.0
+    let mut cur_y: f64 = 16.0
+    let n = heights.len()
+    let mut i: i64 = 0
+    while i < n {
+        let card_h: f64 = 1.0 * heights.get(i)
+        let screen_y = view_y + cur_y - scroll_y
+        if screen_y > view_y + view_h { return 0 }
+        if my >= screen_y && my <= screen_y + card_h {
+            if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") && str_len(work_sums.get(i)) > 0 && str_eq(expanded.get(i), "1") {
+                let wdet = work_dets.get(i)
+                let total_rows = count_work_rows(wdet)
+                let exp_h = calc_worked_expanded_h(wdet, i == insp_msg && insp_row >= 0, insp_lines, insp_img_tex)
+                let box_top = screen_y + 14.0
+                if hit_rect(mx, my, card_in_x, box_top, card_in_w, 32.0 + exp_h) {
+                    if i == insp_msg && insp_row >= 0 && insp_lines.len() > 13 && insp_img_tex <= 0 {
+                        let max_vis: i64 = 12
+                        let max_wsc = if total_rows > max_vis { total_rows - max_vis } else { 0 }
+                        let mut w_off = worked_scroll
+                        if w_off < 0 { w_off = 0 }
+                        if w_off > max_wsc { w_off = max_wsc }
+                        let vis_pos = insp_row - w_off
+                        if vis_pos >= 0 && vis_pos < max_vis {
+                            let ic_y = box_top + 32.0 + 4.0 + 26.0 + (1.0 * (vis_pos + 1)) * 28.0
+                            let ic_h = calc_insp_card_h(insp_lines, insp_img_tex)
+                            if hit_rect(mx, my, card_in_x + 20.0, ic_y, card_in_w - 40.0, ic_h) {
+                                return 2
+                            }
+                        }
+                    }
+                    if total_rows > 12 { return 1 }
+                }
+            }
+            return 0
+        }
+        cur_y = cur_y + card_h + 14.0
+        i = i + 1
+    }
+    return 0
 }
 
 /// O(N) integer hit-test for clicking the top `Worked for Xs >` bar OR bottom `Worked` pill.
@@ -1062,12 +1209,13 @@ export fn hit_test_chat_code_copy(
     win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
     roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec,
-    expanded: StringVec, insp_msg: i64, insp_row: i64, insp_preview: string, heights: Vec
+    expanded: StringVec, insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, heights: Vec
 ) -> string needs { Ffi } {
     if my < view_y || my > view_y + view_h { return "" }
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let col_x = center_x(main_x, main_w, col_w)
-    let text_w = col_w - 8.0
+    let card_in_x = col_x + 18.0
+    let text_w = col_w - 36.0
     let mut cur_y: f64 = 16.0
     let n = heights.len()
     let mut i: i64 = 0
@@ -1078,16 +1226,16 @@ export fn hit_test_chat_code_copy(
         if my >= screen_y && my <= screen_y + card_h {
             let role = roles.get(i)
             if !str_eq(role, "user") && !str_eq(role, "tool") {
-                let mut body_y = screen_y + 8.0
+                let mut body_y = screen_y + 14.0
                 let wsum = work_sums.get(i)
                 if str_len(wsum) > 0 {
                     body_y = body_y + 32.0
                     if str_eq(expanded.get(i), "1") && str_len(work_dets.get(i)) > 0 {
                         let has_insp = (i == insp_msg && insp_row >= 0)
-                        body_y = body_y + calc_worked_expanded_h(work_dets.get(i), has_insp, insp_preview) + 12.0
+                        body_y = body_y + calc_worked_expanded_h(work_dets.get(i), has_insp, insp_lines, insp_img_tex) + 12.0
                     }
                 }
-                return hit_test_markdown_copy(win, contents.get(i), col_x + 4.0, body_y, text_w, mx, my)
+                return hit_test_markdown_copy(win, contents.get(i), card_in_x, body_y, text_w, mx, my)
             }
             return ""
         }
@@ -1102,12 +1250,13 @@ export fn hit_test_chat_link(
     win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
     roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec,
-    expanded: StringVec, insp_msg: i64, insp_row: i64, insp_preview: string, heights: Vec
+    expanded: StringVec, insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, heights: Vec
 ) -> string needs { Ffi } {
     if my < view_y || my > view_y + view_h { return "" }
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
     let col_x = center_x(main_x, main_w, col_w)
-    let text_w = col_w - 8.0
+    let card_in_x = col_x + 18.0
+    let text_w = col_w - 36.0
     let mut cur_y: f64 = 16.0
     let n = heights.len()
     let mut i: i64 = 0
@@ -1118,15 +1267,15 @@ export fn hit_test_chat_link(
         if my >= screen_y && my <= screen_y + card_h {
             let role = roles.get(i)
             if !str_eq(role, "user") && !str_eq(role, "tool") {
-                let mut body_y = screen_y + 8.0
+                let mut body_y = screen_y + 14.0
                 if str_len(work_sums.get(i)) > 0 {
                     body_y = body_y + 32.0
                     if str_eq(expanded.get(i), "1") && str_len(work_dets.get(i)) > 0 {
                         let has_insp = (i == insp_msg && insp_row >= 0)
-                        body_y = body_y + calc_worked_expanded_h(work_dets.get(i), has_insp, insp_preview) + 12.0
+                        body_y = body_y + calc_worked_expanded_h(work_dets.get(i), has_insp, insp_lines, insp_img_tex) + 12.0
                     }
                 }
-                return hit_test_markdown_link(win, contents.get(i), col_x + 4.0, body_y, text_w, mx, my)
+                return hit_test_markdown_link(win, contents.get(i), card_in_x, body_y, text_w, mx, my)
             }
             return ""
         }
@@ -1191,7 +1340,8 @@ export fn draw_chat_view(
     ws_name: string, git_branch: string,
     active_model: string, streaming: bool, active_tool: string,
     roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
-    insp_msg: i64, insp_row: i64, insp_preview: string,
+    worked_scroll: i64, insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_scroll: i64,
+    insp_img_tex: i64, insp_img_w: i64, insp_img_h: i64,
     heights: Vec
 ) needs { Ffi } {
     let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
@@ -1308,18 +1458,19 @@ export fn draw_chat_view(
                 } else if str_len(wsum) > 0 {
                     let hdr_lbl = wsum_part(wsum, 0)
                     let bar_hov = hit_rect(mx, my, card_in_x, body_y - 2.0, card_in_w, 28.0)
+                    if bar_hov { want_cursor(win, 1) }
                     let hw = measure_text_width_face(win, hdr_lbl, 12.0, face_medium())
 
                     if is_exp && str_len(wdet) > 0 {
                         let has_insp = (i == insp_msg && insp_row >= 0)
-                        let exp_h = calc_worked_expanded_h(wdet, has_insp, insp_preview)
+                        let exp_h = calc_worked_expanded_h(wdet, has_insp, insp_lines, insp_img_tex)
                         push_quad_ex(win, card_in_x, body_y - 4.0, card_in_w, 32.0 + exp_h + 6.0, 10.0, 1.0, bg_sidebar(), border_subtle())
                         draw_text(win, hdr_lbl, card_in_x + 12.0, body_y + 4.0, 12.0, face_medium(), text_primary())
                         draw_icon(win, icon_chevron_down(), card_in_x + 12.0 + hw + 8.0, body_y + 5.5, 12.5, text_muted())
                         push_quad(win, card_in_x + 10.0, body_y + 28.0, card_in_w - 20.0, 1.0, 0.0, border_subtle())
                         body_y = body_y + 32.0
                         let cur_insp = if i == insp_msg { insp_row } else { -1 }
-                        let _wh = draw_structured_work_rows(win, wdet, card_in_x + 4.0, body_y, card_in_w - 8.0, mx, my, cur_insp, insp_preview)
+                        let _wh = draw_structured_work_rows(win, wdet, card_in_x + 4.0, body_y, card_in_w - 8.0, mx, my, worked_scroll, cur_insp, insp_lines, insp_scroll, insp_img_tex, insp_img_w, insp_img_h)
                         body_y = body_y + exp_h + 12.0
                     } else {
                         draw_text(win, hdr_lbl, card_in_x, body_y + 4.0, 12.0, face_medium(), if bar_hov { text_primary() } else { text_muted() })
@@ -1354,15 +1505,15 @@ export fn draw_chat_view(
                 let fy = screen_y + card_h - 32.0
                 push_quad(win, card_in_x, fy - 6.0, card_in_w, 1.0, 0.0, border_subtle())
                 let c_hov = hit_rect(mx, my, col_x + 14.0, fy, 24.0, 24.0)
-                if c_hov { push_quad(win, col_x + 14.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                if c_hov { want_cursor(win, 1); push_quad(win, col_x + 14.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
                 draw_icon(win, icon_copy(), col_x + 19.5, fy + 5.5, 13.0, if c_hov { text_primary() } else { text_dim() })
 
                 let b_hov = hit_rect(mx, my, col_x + 40.0, fy, 24.0, 24.0)
-                if b_hov { push_quad(win, col_x + 40.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                if b_hov { want_cursor(win, 1); push_quad(win, col_x + 40.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
                 draw_icon(win, icon_bookmark(), col_x + 45.5, fy + 5.5, 13.0, if b_hov { text_primary() } else { text_dim() })
 
                 let f_hov = hit_rect(mx, my, col_x + 66.0, fy, 24.0, 24.0)
-                if f_hov { push_quad(win, col_x + 66.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                if f_hov { want_cursor(win, 1); push_quad(win, col_x + 66.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
                 draw_icon(win, icon_git_fork(), col_x + 71.5, fy + 5.5, 13.0, if f_hov { text_primary() } else { text_dim() })
 
                 if str_len(wsum) > 0 {
@@ -1372,6 +1523,7 @@ export fn draw_chat_view(
                     let ptw = measure_text_width_face(win, pill_txt, 11.0, face_medium())
                     let pw = min_f64(280.0, ptw + 48.0)
                     let phov = hit_rect(mx, my, col_x + 96.0, fy + 1.0, pw, 22.0)
+                    if phov { want_cursor(win, 1) }
                     push_quad_ex(win, col_x + 96.0, fy + 1.0, pw, 22.0, 11.0, 1.0, if phov || is_exp { bg_hover() } else { bg_sidebar() }, border_subtle())
                     push_quad(win, col_x + 105.0, fy + 9.0, 6.0, 6.0, 3.0, accent_green())
                     draw_text(win, pill_txt, col_x + 116.0, fy + 5.5, 11.0, face_medium(), text_muted())
@@ -1379,15 +1531,15 @@ export fn draw_chat_view(
                 }
 
                 let u_hov = hit_rect(mx, my, col_x + col_w - 94.0, fy, 24.0, 24.0)
-                if u_hov { push_quad(win, col_x + col_w - 94.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                if u_hov { want_cursor(win, 1); push_quad(win, col_x + col_w - 94.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
                 draw_icon(win, icon_thumb_up(), col_x + col_w - 88.5, fy + 5.5, 13.0, if u_hov { accent_green() } else { text_dim() })
 
                 let d_hov = hit_rect(mx, my, col_x + col_w - 68.0, fy, 24.0, 24.0)
-                if d_hov { push_quad(win, col_x + col_w - 68.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                if d_hov { want_cursor(win, 1); push_quad(win, col_x + col_w - 68.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
                 draw_icon(win, icon_thumb_down(), col_x + col_w - 62.5, fy + 5.5, 13.0, if d_hov { accent_red() } else { text_dim() })
 
                 let r_hov = hit_rect(mx, my, col_x + col_w - 42.0, fy, 24.0, 24.0)
-                if r_hov { push_quad(win, col_x + col_w - 42.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
+                if r_hov { want_cursor(win, 1); push_quad(win, col_x + col_w - 42.0, fy, 24.0, 24.0, 5.0, bg_hover()) }
                 draw_icon(win, icon_refresh(), col_x + col_w - 36.5, fy + 5.5, 13.0, if r_hov { accent_cyan() } else { text_dim() })
             }
         }
@@ -1401,6 +1553,7 @@ export fn draw_chat_view(
         let fab_x = main_x + main_w - 48.0
         let fab_y = view_y + view_h - 44.0
         let fhov = hit_rect(mx, my, fab_x, fab_y, 32.0, 32.0)
+        if fhov { want_cursor(win, 1) }
         push_quad_ex(win, fab_x, fab_y, 32.0, 32.0, 16.0, 1.0, if fhov { bg_active() } else { bg_card() }, border_strong())
         draw_icon(win, icon_chevron_down(), fab_x + 9.0, fab_y + 9.0, 14.0, text_white())
     }
@@ -1470,6 +1623,7 @@ export fn draw_composer(
 
     let brd = if str_len(input_text) > 0 { border_focus() } else { border_card() }
     push_quad_ex(win, col_x, comp_y, col_w, ch, 14.0, 1.0, bg_composer(), brd)
+    if hit_rect(mx, my, col_x + 8.0, comp_y + 6.0, col_w - 16.0, 58.0) { want_cursor(win, 2) }
 
     push_clip(win, col_x + 14.0, comp_y + 10.0, col_w - 28.0, 56.0)
     if str_len(input_text) == 0 {
@@ -1511,18 +1665,21 @@ export fn draw_composer(
     // `+` File Attachment button
     let att_x = col_x + 12.0
     let att_hov = hit_rect(mx, my, att_x, bar_y + 4.0, 28.0, 28.0)
+    if att_hov { want_cursor(win, 1) }
     push_quad_ex(win, att_x, bar_y + 4.0, 28.0, 28.0, 8.0, 1.0, if att_hov { bg_hover() } else { bg_pill() }, border_subtle())
     draw_icon(win, icon_plus(), att_x + 7.0, bar_y + 11.0, 14.0, text_secondary())
 
     let px = att_x + 34.0
     let pw: f64 = 112.0
     let phov = hit_rect(mx, my, px, bar_y + 4.0, pw, 28.0)
+    if phov { want_cursor(win, 1) }
     push_quad_ex(win, px, bar_y + 4.0, pw, 28.0, 8.0, 1.0, if phov { bg_hover() } else { bg_pill() }, border_subtle())
     push_quad(win, px + 10.0, bar_y + 14.5, 7.0, 7.0, 3.5, perm_dot_color(perm_mode))
     draw_text(win, `${permission_label(perm_mode)} ▾`, px + 22.0, bar_y + 11.0, 11.5, face_medium(), text_primary())
 
     let sx = col_x + col_w - 42.0
     let sy = bar_y + 3.0
+    if hit_rect(mx, my, sx, sy, 30.0, 30.0) { want_cursor(win, 1) }
     let ctx_w: f64 = 44.0
     let ctx_x = sx - ctx_w - 6.0
     let ctx_c = if ctx_pct > 80 { accent_orange() } else if ctx_pct > 50 { accent_amber() } else { accent_green() }
@@ -1532,6 +1689,7 @@ export fn draw_composer(
     let ef_w: f64 = 64.0
     let ef_x = ctx_x - ef_w - 6.0
     let ef_hov = hit_rect(mx, my, ef_x, bar_y + 4.0, ef_w, 28.0)
+    if ef_hov { want_cursor(win, 1) }
     push_quad_ex(win, ef_x, bar_y + 4.0, ef_w, 28.0, 8.0, 1.0, if ef_hov { bg_hover() } else { bg_pill() }, border_subtle())
     draw_text(win, `${effort_label(effort_idx)} ▾`, ef_x + 11.0, bar_y + 11.0, 11.5, face_medium(), text_secondary())
 
@@ -1539,6 +1697,7 @@ export fn draw_composer(
     let mpw = min_f64(230.0, max_f64(130.0, measure_text_width(mlbl, 11.5) + 42.0))
     let mpx = ef_x - mpw - 6.0
     let mhov = hit_rect(mx, my, mpx, bar_y + 4.0, mpw, 28.0)
+    if mhov { want_cursor(win, 1) }
     push_quad_ex(win, mpx, bar_y + 4.0, mpw, 28.0, 8.0, 1.0, if mhov { bg_hover() } else { bg_pill() }, if harness >= 1 { border_focus() } else { border_subtle() })
     let hg = harness_glyph(harness)
     draw_text(win, hg, mpx + 10.0, bar_y + 10.5, 12.0, face_semibold(), if harness >= 1 { accent_purple() } else { accent_cyan() })
@@ -1567,6 +1726,7 @@ export fn draw_composer(
         let glbl = `● ${changed_cnt} changed · Git Diff →`
         let gw = measure_text_width(glbl, 10.0) + 14.0
         let ghov = hit_rect(mx, my, gx, foot_y, gw, 18.0)
+        if ghov { want_cursor(win, 1) }
         push_quad_ex(win, gx, foot_y, gw, 18.0, 9.0, 1.0, if ghov { bg_hover() } else { bg_card() }, border_subtle())
         draw_text(win, glbl, gx + 7.0, foot_y + 2.5, 10.0, face_medium(), accent_amber())
     }
