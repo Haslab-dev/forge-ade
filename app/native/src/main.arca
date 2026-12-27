@@ -103,7 +103,7 @@ import {
     paint_swatch_rgba, studio_starter_html, studio_side_w, draw_studio_full
 } from "./studio_full.arca"
 import {
-    kb_col_index, kb_matches_filter, draw_kanban_full, draw_kanban_detail_modal
+    kb_col_index, kb_matches_filter, kb_matches_search, draw_kanban_full, draw_kanban_detail_modal
 } from "./kanban_view.arca"
 import {
     bot_nav_w, bot_insp_w, draw_bot_left_nav, draw_bot_header,
@@ -726,6 +726,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let _kbc = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
     let mut kb_mtime: i64 = board_tasks_mtime(workspace_dir)
     let mut kb_new_task = ""
+    let mut kb_search_q = ""
+    let mut kb_search_focus: bool = false
     let mut kb_view_mode: i64 = 0        // 0=Kanban, 1=List
     let mut kb_pri_filter: i64 = 0       // 0=All, 1=High, 2=Med, 3=Low
     let mut kb_detail_idx: i64 = -1
@@ -739,6 +741,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let mut studio_sub: i64 = 0          // 0=Canvas (WKWebView), 1=Paint (RGBA8 GPU), 2=Vault
     let mut studio_side_open: bool = true
     let mut studio_canvas_view: i64 = 0  // 0=Preview, 1=Split, 2=Code RO
+    let mut studio_viewport: i64 = 0     // 0=Desktop, 1=Tablet (768), 2=Mobile (390)
+    let mut paint_zoom_pct: i64 = 100
     let mut studio_wv: i64 = 0
     let mut studio_html_path = `${workspace_dir}/.forge/studio/canvas.html`
     let mut studio_html_src = studio_starter_html()
@@ -1103,7 +1107,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 kb_mtime = cur_mt
                 let _kbr = load_board_tasks_full(workspace_dir, kb_ids, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
             }
-            draw_kanban_full(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, path_basename(workspace_dir), kb_new_task, kb_view_mode, kb_pri_filter, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
+            draw_kanban_full(win, main_x, main_w, top_h, wh - top_h - st_h, mx, my, path_basename(workspace_dir), kb_new_task, kb_search_q, kb_search_focus, kb_view_mode, kb_pri_filter, kb_keys, kb_titles, kb_descs, kb_statuses, kb_priorities, kb_assignees)
         } else if mode == 4 {
             if studio_sub == 1 {
                 if !paint_doc_ready {
@@ -1125,6 +1129,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             draw_studio_full(
                 win, main_x, main_w, top_h, wh - top_h - st_h, mx, my,
                 studio_sub, studio_side_open, studio_canvas_view,
+                studio_viewport, studio_slide_idx, paint_zoom_pct,
                 studio_html_path, studio_html_src, studio_co_prompt, studio_co_log,
                 paint_doc, paint_tex_id, paint_tool, paint_color, paint_size,
                 vault_names, vault_paths, vault_texs
@@ -1269,9 +1274,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             let work_x_st = main_x + sw_st
             let work_w_st = max_f64(240.0, main_w - sw_st)
             let pw_st = if studio_canvas_view == 1 { work_w_st * 0.54 } else { work_w_st }
-            let wv_x = work_x_st + 9.0
+            let avail_wv_w = max_f64(120.0, pw_st - 18.0)
+            let wv_w = if studio_viewport == 1 { min_f64(768.0, avail_wv_w) } else if studio_viewport == 2 { min_f64(390.0, avail_wv_w) } else { avail_wv_w }
+            let wv_x = work_x_st + 9.0 + (avail_wv_w - wv_w) * 0.5
             let wv_y = top_h + 44.0 + 32.0 + 9.0
-            let wv_w = max_f64(120.0, pw_st - 18.0)
             let wv_h = max_f64(120.0, wh - top_h - st_h - 44.0 - 32.0 - 18.0)
 
             if !fs_exists(studio_html_path) {
@@ -1554,7 +1560,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     }
                 }
             } else if mode == 3 && !settings_open {
-                if text_is_submit(key, mods) {
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if kb_search_focus {
+                    kb_search_q = text_apply_key(kb_search_q, key, mods, txt, clip)
+                } else if text_is_submit(key, mods) {
                     let t = str_trim(kb_new_task)
                     if str_len(t) > 0 {
                         let next_num = kb_ids.len() + 1
@@ -1567,7 +1576,6 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         status_msg = `Added ADE-${next_num}`
                     }
                 } else {
-                    let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
                     kb_new_task = text_apply_key(kb_new_task, key, mods, txt, clip)
                 }
             } else if mode == 2 && !settings_open {
@@ -3406,11 +3414,17 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             if !handled && mode == 3 {
                 handled = true
                 let seg_x = main_x + 204.0
+                let add_x_kb = main_x + main_w - 186.0 - 90.0
+                let srch_x_kb = add_x_kb - 148.0 - 8.0
                 let btn_x = main_x + main_w - 84.0
-                if hit_rect(mx, my, seg_x + 3.0, top_h + 15.0, 56.0, 22.0) {
-                    kb_view_mode = 0
+                if hit_rect(mx, my, srch_x_kb, top_h + 11.0, 148.0, 30.0) {
+                    kb_search_focus = true; status_msg = "Filtering Kanban tasks..."
+                } else if hit_rect(mx, my, add_x_kb, top_h + 11.0, 186.0, 30.0) {
+                    kb_search_focus = false; status_msg = "Type new Kanban task title"
+                } else if hit_rect(mx, my, seg_x + 3.0, top_h + 15.0, 56.0, 22.0) {
+                    kb_view_mode = 0; kb_search_focus = false
                 } else if hit_rect(mx, my, seg_x + 61.0, top_h + 15.0, 54.0, 22.0) {
-                    kb_view_mode = 1
+                    kb_view_mode = 1; kb_search_focus = false
                 } else if my >= top_h + 13.0 && my <= top_h + 39.0 && mx >= seg_x + 130.0 && mx < seg_x + 340.0 {
                     let mut fi: i64 = 0; let mut fx = seg_x + 130.0
                     while fi < 4 {
@@ -3432,7 +3446,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 } else if kb_view_mode == 1 {
                     let pad: f64 = 20.0; let mut ry = top_h + 100.0; let mut i: i64 = 0
                     while i < kb_titles.len() {
-                        if kb_matches_filter(kb_priorities.get(i), kb_pri_filter) {
+                        if kb_matches_filter(kb_priorities.get(i), kb_pri_filter) && kb_matches_search(kb_search_q, kb_keys.get(i), kb_titles.get(i), kb_descs.get(i), kb_assignees.get(i)) {
                             if hit_rect(mx, my, main_x + pad, ry, main_w - pad * 2.0, 40.0) {
                                 kb_detail_idx = i; kb_ed_title = kb_titles.get(i); kb_ed_desc = kb_descs.get(i)
                                 kb_ed_status = kb_statuses.get(i); kb_ed_pri = kb_priorities.get(i); kb_ed_assignee = kb_assignees.get(i); kb_ed_focus = 0
@@ -3450,7 +3464,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     while c < 4 && !hit_card {
                         let mut cy = col_y + 48.0; let mut i: i64 = 0
                         while i < kb_titles.len() {
-                            if kb_col_index(kb_statuses.get(i)) == c && kb_matches_filter(kb_priorities.get(i), kb_pri_filter) {
+                            if kb_col_index(kb_statuses.get(i)) == c && kb_matches_filter(kb_priorities.get(i), kb_pri_filter) && kb_matches_search(kb_search_q, kb_keys.get(i), kb_titles.get(i), kb_descs.get(i), kb_assignees.get(i)) {
                                 if hit_rect(mx, my, cx + col_w_kb - 38.0, cy + 64.0, 22.0, 20.0) {
                                     // Quick advance `→`
                                     let ns = next_kanban_status(kb_statuses.get(i))
@@ -3534,9 +3548,17 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                     }
                 } else if studio_side_open && mx < work_x_st {
-                    // AI Co-Creator Send button click
+                    // Co-Creator Quick Preset Chips + Send button click
+                    let chip_y = body_y + body_h - 128.0
+                    let cw3 = (sw_st - 32.0) / 3.0
                     let sbtn_y = body_y + body_h - 38.0
-                    if hit_rect(mx, my, main_x + 12.0, sbtn_y, sw_st - 24.0, 28.0) {
+                    if hit_rect(mx, my, main_x + 12.0, chip_y, cw3, 22.0) {
+                        studio_co_prompt = "Build a 5-slide Swiss editorial presentation deck with keyboard navigation and window.forgeStudio.setSlide(idx)."
+                    } else if hit_rect(mx, my, main_x + 12.0 + cw3 + 4.0, chip_y, cw3, 22.0) {
+                        studio_co_prompt = "Create an interactive dark-mode analytics dashboard with KPI cards, sparklines, and smooth transitions."
+                    } else if hit_rect(mx, my, main_x + 12.0 + (cw3 + 4.0) * 2.0, chip_y, cw3, 22.0) {
+                        studio_co_prompt = "Design a futuristic WebGL/Canvas 3D interactive showcase with smooth camera orbit and resetCamera() bridge."
+                    } else if hit_rect(mx, my, main_x + 12.0, sbtn_y, sw_st - 24.0, 28.0) {
                         let req = str_trim(studio_co_prompt)
                         if str_len(req) > 0 && !is_streaming {
                             studio_co_prompt = ""
@@ -3556,9 +3578,16 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                     }
                 } else if studio_sub == 0 && my < body_y + 32.0 {
-                    // Canvas JS Bridge controls (Prev / Next / Reset Cam)
+                    // Responsive Viewport Switcher + Canvas JS Bridge controls
+                    let vx = work_x_st + work_w_st - 376.0
                     let jx = work_x_st + work_w_st - 196.0
-                    if studio_wv > 0 {
+                    if hit_rect(mx, my, vx, body_y + 4.0, 52.0, 22.0) {
+                        studio_viewport = 0; status_msg = "Studio Viewport: Desktop (Full)"
+                    } else if hit_rect(mx, my, vx + 56.0, body_y + 4.0, 52.0, 22.0) {
+                        studio_viewport = 1; status_msg = "Studio Viewport: Tablet (768px)"
+                    } else if hit_rect(mx, my, vx + 112.0, body_y + 4.0, 52.0, 22.0) {
+                        studio_viewport = 2; status_msg = "Studio Viewport: Mobile (390px)"
+                    } else if studio_wv > 0 {
                         if hit_rect(mx, my, jx, body_y + 4.0, 56.0, 22.0) {
                             if studio_slide_idx > 0 { studio_slide_idx = studio_slide_idx - 1 }
                             webview_eval_js(studio_wv, `if(window.forgeStudio&&window.forgeStudio.setSlide)window.forgeStudio.setSlide(${studio_slide_idx});`)
@@ -3579,18 +3608,23 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     let art_h = max_f64(160.0, body_h - dock_h - 28.0)
 
                     if mx >= work_x_st + canvas_area_w {
-                        // Right Layers panel
+                        // Right Layers panel + Zoom cycle
                         let lx = work_x_st + canvas_area_w
-                        let mut li: i64 = paint_doc.layer_count - 1
-                        let mut ly = body_y + 44.0
-                        while li >= 0 {
-                            if hit_rect(mx, my, lx + 18.0, ly + 11.0, 22.0, 22.0) {
-                                paint_doc.toggle_layer_vis(li); paint_tex_dirty = true; break
-                            } else if hit_rect(mx, my, lx + 10.0, ly, lay_w - 20.0, 44.0) {
-                                paint_doc = paint_doc.set_active_layer(li)
-                                status_msg = `Active layer: ${paint_doc.names.get(li)}`; break
+                        if hit_rect(mx, my, lx + lay_w - 64.0, body_y + 9.0, 52.0, 22.0) {
+                            paint_zoom_pct = if paint_zoom_pct == 100 { 150 } else if paint_zoom_pct == 150 { 50 } else { 100 }
+                            status_msg = `Paint Zoom: ${paint_zoom_pct}%`
+                        } else {
+                            let mut li: i64 = paint_doc.layer_count - 1
+                            let mut ly = body_y + 44.0
+                            while li >= 0 {
+                                if hit_rect(mx, my, lx + 18.0, ly + 11.0, 22.0, 22.0) {
+                                    paint_doc.toggle_layer_vis(li); paint_tex_dirty = true; break
+                                } else if hit_rect(mx, my, lx + 10.0, ly, lay_w - 20.0, 44.0) {
+                                    paint_doc = paint_doc.set_active_layer(li)
+                                    status_msg = `Active layer: ${paint_doc.names.get(li)}`; break
+                                }
+                                ly = ly + 50.0; li = li - 1
                             }
-                            ly = ly + 50.0; li = li - 1
                         }
                     } else if my >= body_y + body_h - dock_h {
                         // Floating Tool Dock
@@ -3639,7 +3673,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         if gx + 208.0 > work_x_st + work_w_st - 16.0 { gx = work_x_st + 20.0; gy = gy + 144.0 }
                         if hit_rect(mx, my, gx, gy, 198.0, 132.0) {
                             let vp = vault_paths.get(i)
-                            if str_ends_with(str_lower(vp), ".html") {
+                            if hit_rect(mx, my, gx + 130.0, gy + 108.0, 60.0, 18.0) {
+                                let _o = exec_capture(`open -R "${vp}" 2>/dev/null`)
+                                toast_msg = `Revealed ${vault_names.get(i)} in Finder`; toast_until_ms = now_ms() + 2400
+                            } else if str_ends_with(str_lower(vp), ".html") {
                                 studio_html_path = vp; studio_html_src = fs_read(vp)
                                 studio_html_mtime = fs_mtime(vp); studio_sub = 0
                                 if studio_wv > 0 { let _ld = webview_load_file(studio_wv, vp) }

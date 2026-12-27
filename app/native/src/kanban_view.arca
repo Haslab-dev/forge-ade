@@ -18,7 +18,7 @@ import {
 } from "theme"
 import { icon_kanban } from "icons"
 import { StringVec } from "std/collections"
-import { len as str_len, eq as str_eq } from "std/string"
+import { len as str_len, eq as str_eq, lower as str_lower, contains as str_contains } from "std/string"
 
 export fn kb_col_index(st: string) -> i64 {
     if str_eq(st, "in_progress") || str_eq(st, "doing") { return 1 }
@@ -54,9 +54,16 @@ export fn kb_matches_filter(pri: string, pri_filter: i64) -> bool {
     return str_eq(pri, "low")
 }
 
+export fn kb_matches_search(search_q: string, key: string, title: string, desc: string, asg: string) -> bool {
+    if str_len(search_q) == 0 { return true }
+    let q = str_lower(search_q)
+    return str_contains(str_lower(key), q) || str_contains(str_lower(title), q) || str_contains(str_lower(desc), q) || str_contains(str_lower(asg), q)
+}
+
 export fn draw_kanban_full(
     win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, ws_name: string, new_task_text: string,
+    search_q: string, search_focus: bool,
     view_mode: i64, pri_filter: i64,
     keys: StringVec, titles: StringVec, descs: StringVec,
     statuses: StringVec, priorities: StringVec, assignees: StringVec
@@ -89,14 +96,21 @@ export fn draw_kanban_full(
         fi = fi + 1
     }
 
-    // Quick Add Task inline input on right
-    let add_w: f64 = 220.0
-    let add_x = main_x + main_w - add_w - 92.0
-    push_quad_ex(win, add_x, view_y + 11.0, add_w, 30.0, 8.0, 1.0, bg_card(), if str_len(new_task_text) > 0 { border_focus() } else { border_card() })
+    // Search Tasks pill + Quick Add Task inline input on right
+    let add_w: f64 = 186.0
+    let add_x = main_x + main_w - add_w - 90.0
+    let srch_w: f64 = 148.0
+    let srch_x = add_x - srch_w - 8.0
+    if srch_x > fx + 6.0 {
+        push_quad_ex(win, srch_x, view_y + 11.0, srch_w, 30.0, 8.0, 1.0, bg_card(), if search_focus { border_focus() } else { border_subtle() })
+        let sd = if str_len(search_q) == 0 { if search_focus { "Filter...|" } else { "Search tasks..." } } else { text_truncate(`${search_q}|`, 16) }
+        draw_text(win, sd, srch_x + 10.0, view_y + 19.0, 11.0, face_regular(), if str_len(search_q) == 0 { text_dim() } else { text_primary() })
+    }
+    push_quad_ex(win, add_x, view_y + 11.0, add_w, 30.0, 8.0, 1.0, bg_card(), if !search_focus && str_len(new_task_text) > 0 { border_focus() } else { border_card() })
     if str_len(new_task_text) == 0 {
-        draw_text(win, "New task title + Enter...", add_x + 10.0, view_y + 19.0, 11.5, face_regular(), text_dim())
+        draw_text(win, "New task + Enter...", add_x + 10.0, view_y + 19.0, 11.0, face_regular(), text_dim())
     } else {
-        draw_text(win, text_truncate(`${new_task_text}|`, 26), add_x + 10.0, view_y + 19.0, 11.5, face_regular(), text_primary())
+        draw_text(win, text_truncate(`${new_task_text}|`, 22), add_x + 10.0, view_y + 19.0, 11.5, face_regular(), text_primary())
     }
     let btn_x = main_x + main_w - 84.0
     let bhov = hit_rect(mx, my, btn_x, view_y + 11.0, 70.0, 30.0)
@@ -122,7 +136,7 @@ export fn draw_kanban_full(
         let mut i: i64 = 0
         while i < n && ry + 42.0 < body_y + body_h {
             let pri = priorities.get(i)
-            if kb_matches_filter(pri, pri_filter) {
+            if kb_matches_filter(pri, pri_filter) && kb_matches_search(search_q, keys.get(i), titles.get(i), descs.get(i), assignees.get(i)) {
                 let hov = hit_rect(mx, my, main_x + pad, ry, main_w - pad * 2.0, 40.0)
                 push_quad_ex(win, main_x + pad, ry, main_w - pad * 2.0, 40.0, 8.0, 1.0, if hov { bg_hover() } else { bg_card() }, border_subtle())
                 draw_text(win, keys.get(i), main_x + pad + 14.0, ry + 12.0, 11.0, face_mono(), accent_cyan())
@@ -153,7 +167,7 @@ export fn draw_kanban_full(
         let mut cnt: i64 = 0
         let mut k: i64 = 0
         while k < n {
-            if kb_col_index(statuses.get(k)) == c && kb_matches_filter(priorities.get(k), pri_filter) { cnt = cnt + 1 }
+            if kb_col_index(statuses.get(k)) == c && kb_matches_filter(priorities.get(k), pri_filter) && kb_matches_search(search_q, keys.get(k), titles.get(k), descs.get(k), assignees.get(k)) { cnt = cnt + 1 }
             k = k + 1
         }
         push_quad(win, cx + col_w - 38.0, body_y + 10.0, 26.0, 19.0, 6.0, bg_pill())
@@ -165,7 +179,7 @@ export fn draw_kanban_full(
         let mut i: i64 = 0
         while i < n {
             let pri = priorities.get(i)
-            if kb_col_index(statuses.get(i)) == c && kb_matches_filter(pri, pri_filter) {
+            if kb_col_index(statuses.get(i)) == c && kb_matches_filter(pri, pri_filter) && kb_matches_search(search_q, keys.get(i), titles.get(i), descs.get(i), assignees.get(i)) {
                 let card_h: f64 = 92.0
                 let hov = hit_rect(mx, my, cx + 10.0, cy, col_w - 20.0, card_h)
                 push_quad_ex(win, cx + 10.0, cy, col_w - 20.0, card_h, 9.0, 1.0, if hov { bg_hover() } else { bg_card() }, if hov { border_focus() } else { border_card() })
