@@ -1,0 +1,157 @@
+/// Declarative `.arcax` + Tailwind Floating History & Project Shortcut Flyouts.
+
+import { StringVec, Vec } from "std/collections"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Col, Row, Text, Input, Button, Badge, Divider, Spacer, Popover, Scroll, cn, clamp_f64, text_truncate } from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { rail_width } from "@/app/native/pkg/theme"
+import { len as str_len, eq as str_eq } from "std/string"
+
+export struct HistoryFlyoutProps {
+    scroll_y: f64,
+    search_q: string,
+    paths: StringVec,
+    titles: StringVec,
+    projs: StringVec,
+    kinds: StringVec,
+    today_flags: Vec,
+    show_limit: i64,
+    active_path: string
+}
+
+export struct ProjectFlyoutProps {
+    anchor_y: f64,
+    scroll_y: f64,
+    proj_name: string,
+    paths: StringVec,
+    titles: StringVec,
+    metas: StringVec,
+    kinds: StringVec,
+    show_limit: i64,
+    active_path: string
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+export fn paint_history_flyout_arcax(vp: ViewportCtx, props: HistoryFlyoutProps) needs { Ui } {
+    el_arena_reset()
+    let fw: f64 = 328.0
+    let fh = clamp_f64(vp.wh - 96.0, 260.0, 560.0)
+    let fx = rail_width() + 8.0
+    let fy: f64 = 48.0
+
+    let rows = el_list_new()
+    let total = props.titles.len()
+    let lim = props.show_limit > 0 ? props.show_limit : 6
+    let show_n = total > lim ? lim : total
+    let mut i: i64 = 0
+    while i < show_n {
+        let act = str_eq(props.paths.get(i), props.active_path)
+        let proj = i < props.projs.len() ? props.projs.get(i) : ""
+        let kind = i < props.kinds.len() ? props.kinds.get(i) : "Forge"
+        let is_today = i < props.today_flags.len() && props.today_flags.get(i) == 1
+        el_list_push(
+            rows,
+            <Col className={cn("p-2 gap-0.5 rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Row className="items-center gap-1.5">
+                    <Text className={cn("text-xs flex-1", act ? "text-white font-semibold" : "text-primary")}>
+                        {text_truncate(props.titles.get(i), 28)}
+                    </Text>
+                    <Badge label={kind} className="text-2xs" />
+                </Row>
+                <Row className="items-center gap-2">
+                    <Text className="text-2xs text-muted">{text_truncate(proj, 20)}</Text>
+                    <Spacer />
+                    <Text className="text-2xs text-muted">{is_today ? "Today" : "Earlier"}</Text>
+                </Row>
+            </Col>
+        )
+        i = i + 1
+    }
+    if total > show_n {
+        el_list_push(
+            rows,
+            <Button className="w-full h-7 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-secondary">
+                View more ({total - show_n})
+            </Button>
+        )
+    }
+
+    let fly = (
+        <Popover className="w-full h-full p-3 gap-2">
+            <Row className="items-center gap-2">
+                <Text className="text-sm font-semibold text-primary">Session History</Text>
+                <Spacer />
+                <Badge label={`${total}`} />
+            </Row>
+            <Input
+                value={props.search_q}
+                placeholder="Search sessions..."
+                focused={str_len(props.search_q) > 0}
+                className="w-full h-8 rounded-md bg-input border border-subtle text-xs text-primary"
+            />
+            <Divider />
+            <Scroll scrollY={props.scroll_y} className="flex-1 gap-1">
+                {rows}
+            </Scroll>
+        </Popover>
+    )
+    let _res = paint_react_region(vp.win, fly, fx, fy, fw, fh, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}
+
+export fn paint_project_flyout_arcax(vp: ViewportCtx, props: ProjectFlyoutProps) needs { Ui } {
+    el_arena_reset()
+    let fw: f64 = 304.0
+    let total = props.titles.len()
+    let lim = props.show_limit > 0 ? props.show_limit : 6
+    let show_n = total > lim ? lim : total
+    let fh = clamp_f64(92.0 + to_f64(show_n > 0 ? show_n : 1) * 44.0, 150.0, vp.wh - 96.0)
+    let fx = rail_width() + 8.0
+    let fy = clamp_f64(props.anchor_y, 48.0, vp.wh - fh - 36.0)
+
+    let rows = el_list_new()
+    let mut i: i64 = 0
+    while i < show_n {
+        let act = str_eq(props.paths.get(i), props.active_path)
+        let meta = i < props.metas.len() ? props.metas.get(i) : ""
+        let kind = i < props.kinds.len() ? props.kinds.get(i) : "Forge"
+        el_list_push(
+            rows,
+            <Col className={cn("p-2 gap-0.5 rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Row className="items-center gap-1.5">
+                    <Text className={cn("text-xs flex-1", act ? "text-white font-semibold" : "text-primary")}>
+                        {text_truncate(props.titles.get(i), 26)}
+                    </Text>
+                    <Badge label={kind} className="text-2xs" />
+                </Row>
+                <Text className="text-2xs text-muted">{text_truncate(meta, 32)}</Text>
+            </Col>
+        )
+        i = i + 1
+    }
+    if total > show_n {
+        el_list_push(
+            rows,
+            <Button className="w-full h-7 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-secondary">
+                View more ({total - show_n})
+            </Button>
+        )
+    }
+
+    let fly = (
+        <Popover className="w-full h-full p-3 gap-2">
+            <Row className="items-center gap-2">
+                <Text className="text-sm font-semibold text-primary flex-1">{text_truncate(props.proj_name, 22)}</Text>
+                <Badge label={`${total}`} />
+            </Row>
+            <Divider />
+            <Scroll scrollY={props.scroll_y} className="flex-1 gap-1">
+                {rows}
+            </Scroll>
+        </Popover>
+    )
+    let _res = paint_react_region(vp.win, fly, fx, fy, fw, fh, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}

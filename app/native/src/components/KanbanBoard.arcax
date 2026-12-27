@@ -1,0 +1,141 @@
+/// Declarative `.arcax` + Tailwind Workflow Kanban Board (`KanbanBoard`).
+
+import { StringVec } from "std/collections"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Col, Row, Text, Icon, Input, Button, Badge, Divider, Spacer, cn, text_truncate } from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { kb_col_index, kb_matches_filter, kb_matches_search } from "../kanban_view.arca"
+import { icon_kanban, icon_plus } from "@/app/native/pkg/icons"
+import { eq as str_eq } from "std/string"
+
+export struct KanbanBoardProps {
+    x: f64,
+    w: f64,
+    y: f64,
+    h: f64,
+    ws_name: string,
+    new_task: string,
+    search_q: string,
+    search_focus: bool,
+    view_mode: i64,
+    pri_filter: i64,
+    keys: StringVec,
+    titles: StringVec,
+    descs: StringVec,
+    statuses: StringVec,
+    priorities: StringVec,
+    assignees: StringVec
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+fn pri_badge_cls(pri: string) -> string {
+    if str_eq(pri, "high") {
+        return "text-danger border-danger"
+    }
+    if str_eq(pri, "medium") {
+        return "text-warning border-warning"
+    }
+    return "text-success border-success"
+}
+
+fn lane_cards(props: KanbanBoardProps, lane_idx: i64) -> i64 {
+    let cards = el_list_new()
+    let n = props.keys.len()
+    let mut i: i64 = 0
+    let mut shown: i64 = 0
+    while i < n && shown < 10 {
+        let st = i < props.statuses.len() ? props.statuses.get(i) : "todo"
+        let pri = i < props.priorities.len() ? props.priorities.get(i) : "medium"
+        let ttl = i < props.titles.len() ? props.titles.get(i) : ""
+        let dsc = i < props.descs.len() ? props.descs.get(i) : ""
+        let k = props.keys.get(i)
+        let asg = i < props.assignees.len() ? props.assignees.get(i) : ""
+        if kb_col_index(st) == lane_idx
+        && kb_matches_filter(pri, props.pri_filter)
+        && kb_matches_search(k, ttl, dsc, asg, props.search_q)
+        {
+            el_list_push(
+                cards,
+                <Col className="p-2.5 gap-1.5 rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer">
+                    <Row className="items-center gap-1.5">
+                        <Text className="text-2xs font-mono text-muted">{k}</Text>
+                        <Spacer />
+                        <Badge label={pri} className={cn("text-2xs", pri_badge_cls(pri))} />
+                    </Row>
+                    <Text className="text-xs font-medium text-primary">{text_truncate(ttl, 42)}</Text>
+                    <Text className="text-2xs text-muted">{text_truncate(asg, 20)}</Text>
+                </Col>
+            )
+            shown = shown + 1
+        }
+        i = i + 1
+    }
+    return cards
+}
+
+export fn paint_kanban_board_arcax(vp: ViewportCtx, props: KanbanBoardProps) needs { Ui } {
+    el_arena_reset()
+    let c0 = lane_cards(props, 0)
+    let c1 = lane_cards(props, 1)
+    let c2 = lane_cards(props, 2)
+    let c3 = lane_cards(props, 3)
+
+    let board = (
+        <Col className="w-full h-full p-4 gap-3 bg-bg">
+            <Row className="items-center gap-2">
+                <Icon iconId={icon_kanban()} size={16.0} className="text-indigo-400" />
+                <Text className="text-base font-semibold text-primary">Workflow Board · {props.ws_name}</Text>
+                <Spacer />
+                <Input
+                    value={props.search_q}
+                    placeholder="Filter tasks..."
+                    focused={props.search_focus}
+                    className="w-[200px] h-7 rounded-md bg-input border border-subtle text-xs text-primary"
+                />
+                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>All</Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter == 1 ? "bg-active border-accent text-danger" : "bg-pill text-secondary")}>High</Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter == 2 ? "bg-active border-accent text-warning" : "bg-pill text-secondary")}>Med</Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter == 3 ? "bg-active border-accent text-success" : "bg-pill text-secondary")}>Low</Button>
+            </Row>
+
+            <Row className="gap-2 items-center">
+                <Input
+                    value={props.new_task}
+                    placeholder="Quick add task title and press Enter..."
+                    focused={!props.search_focus}
+                    className="flex-1 h-8 rounded-lg bg-input border border-subtle text-xs text-primary"
+                />
+                <Button iconId={icon_plus()} className="h-8 px-3 rounded-lg bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white">
+                    Add Task
+                </Button>
+            </Row>
+
+            <Divider />
+
+            <Row className="flex-1 gap-3">
+                <Col className="flex-1 p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                    <Text className="text-xs font-semibold text-secondary px-1">TO DO</Text>
+                    <Col className="flex-1 gap-2">{c0}</Col>
+                </Col>
+                <Col className="flex-1 p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                    <Text className="text-xs font-semibold text-cyan-400 px-1">IN PROGRESS</Text>
+                    <Col className="flex-1 gap-2">{c1}</Col>
+                </Col>
+                <Col className="flex-1 p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                    <Text className="text-xs font-semibold text-amber-400 px-1">REVIEW</Text>
+                    <Col className="flex-1 gap-2">{c2}</Col>
+                </Col>
+                <Col className="flex-1 p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                    <Text className="text-xs font-semibold text-success px-1">DONE</Text>
+                    <Col className="flex-1 gap-2">{c3}</Col>
+                </Col>
+            </Row>
+        </Col>
+    )
+
+    let _res = paint_react_region(vp.win, board, props.x, props.y, props.w, props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}

@@ -1,0 +1,223 @@
+/// Declarative `.arcax` + Tailwind Full-Page Settings View.
+
+import { StringVec, Vec } from "std/collections"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import {
+    Col, Row, Text, Icon, Input, Button, Badge, Switch, ProgressBar, Divider, Spacer,
+    cn, text_truncate
+} from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { topbar_height, rail_width, statusbar_height, theme_name } from "@/app/native/pkg/theme"
+import { settings_section_count, settings_section_name } from "../settings_full.arca"
+import { harness_count, harness_name } from "@/core/acp"
+import { permission_label, effort_label } from "@/core/rakitkode"
+import { icon_settings, icon_x, icon_plus } from "@/app/native/pkg/icons"
+import { eq as str_eq } from "std/string"
+
+export struct SettingsPageProps {
+    tab: i64,
+    search: string,
+    workspace_dir: string,
+    harness: i64,
+    active_prov: i64,
+    perm_mode: i64,
+    effort_idx: i64,
+    pet_enabled: bool,
+    cli_avail: Vec,
+    prov_names: StringVec,
+    prov_urls: StringVec,
+    prov_models: StringVec,
+    new_prov_name: string,
+    new_prov_url: string,
+    new_prov_model: string,
+    prov_form_focus: i64,
+    ag_emails: StringVec,
+    ag_tiers: StringVec,
+    ag_actives: StringVec,
+    ag_q5h_pcts: Vec,
+    ag_qwk_pcts: Vec,
+    sched_prompts: StringVec,
+    sched_intervals: StringVec,
+    mcp_names: StringVec,
+    mcp_cmds: StringVec,
+    mcp_enableds: StringVec,
+    ext_skills: StringVec,
+    ext_plugins: StringVec,
+    ext_memories: StringVec,
+    proj_count: i64,
+    hist_count: i64,
+    bot_count: i64
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+fn build_settings_content(props: SettingsPageProps) -> i64 {
+    let content = el_list_new()
+    if props.tab == 0 {
+        el_list_push(
+            content,
+            <Col className="gap-3">
+                <Row className="p-3.5 items-center rounded-xl bg-surface border border-subtle">
+                    <Col className="flex-1 gap-0.5">
+                        <Text className="text-sm font-semibold text-primary">Appearance Theme</Text>
+                        <Text className="text-xs text-muted">Active: {theme_name()} (click to cycle Dark / Light / System)</Text>
+                    </Col>
+                    <Button className="h-8 px-3 rounded-md bg-accent text-xs font-semibold text-white">{theme_name()}</Button>
+                </Row>
+                <Row className="p-3.5 items-center rounded-xl bg-surface border border-subtle">
+                    <Col className="flex-1 gap-0.5">
+                        <Text className="text-sm font-semibold text-primary">Default Permission & Effort</Text>
+                        <Text className="text-xs text-muted">{permission_label(props.perm_mode)} · Effort: {effort_label(props.effort_idx)}</Text>
+                    </Col>
+                    <Badge label={permission_label(props.perm_mode)} />
+                </Row>
+                <Row className="p-3.5 items-center rounded-xl bg-surface border border-subtle">
+                    <Col className="flex-1 gap-0.5">
+                        <Text className="text-sm font-semibold text-primary">Desktop Companion Pet</Text>
+                        <Text className="text-xs text-muted">Show reactive pet indicator in bottom-right status corner</Text>
+                    </Col>
+                    <Switch checked={props.pet_enabled} />
+                </Row>
+                <Row className="gap-3">
+                    <Col className="flex-1 p-3 rounded-xl bg-surface border border-subtle">
+                        <Text className="text-2xs text-muted">PROJECTS</Text>
+                        <Text className="text-lg font-bold text-primary">{props.proj_count}</Text>
+                    </Col>
+                    <Col className="flex-1 p-3 rounded-xl bg-surface border border-subtle">
+                        <Text className="text-2xs text-muted">SESSIONS</Text>
+                        <Text className="text-lg font-bold text-cyan-400">{props.hist_count}</Text>
+                    </Col>
+                    <Col className="flex-1 p-3 rounded-xl bg-surface border border-subtle">
+                        <Text className="text-2xs text-muted">BOTS</Text>
+                        <Text className="text-lg font-bold text-violet-400">{props.bot_count}</Text>
+                    </Col>
+                </Row>
+            </Col>
+        )
+    } else if props.tab == 1 {
+        let mut i: i64 = 0
+        while i < props.prov_names.len() && i < 8 {
+            let act = i == props.active_prov
+            el_list_push(
+                content,
+                <Row className={cn("p-3 items-center gap-3 rounded-xl border", act ? "bg-active border-accent" : "bg-surface border-subtle")}>
+                    <Col className="flex-1 gap-0.5">
+                        <Text className="text-sm font-semibold text-primary">{props.prov_names.get(i)}</Text>
+                        <Text className="text-xs font-mono text-muted">{i < props.prov_models.len() ? props.prov_models.get(i) : ""}</Text>
+                    </Col>
+                    {act && <Badge label="Active" className="text-success border-success" />}
+                </Row>
+            )
+            i = i + 1
+        }
+        el_list_push(
+            content,
+            <Row className="gap-2 pt-2">
+                <Input value={props.new_prov_name} placeholder="Provider name" focused={props.prov_form_focus == 1} className="flex-1 h-8 rounded bg-input border border-subtle text-xs text-primary" />
+                <Input value={props.new_prov_model} placeholder="Model ID" focused={props.prov_form_focus == 3} className="flex-1 h-8 rounded bg-input border border-subtle text-xs text-primary" />
+                <Button iconId={icon_plus()} className="h-8 px-3 rounded bg-accent text-xs font-semibold text-white">Add</Button>
+            </Row>
+        )
+    } else if props.tab == 2 {
+        let mut hi: i64 = 0
+        while hi < harness_count() {
+            let avail = hi == 0 || (hi < props.cli_avail.len() && props.cli_avail.get(hi) == 1)
+            el_list_push(
+                content,
+                <Row className={cn("p-3 items-center rounded-xl border", props.harness == hi ? "bg-active border-accent" : "bg-surface border-subtle")}>
+                    <Text className="text-sm font-semibold text-primary flex-1">{harness_name(hi)}</Text>
+                    <Badge label={avail ? "Available" : "Not Found"} className={avail ? "text-success" : "text-muted"} />
+                </Row>
+            )
+            hi = hi + 1
+        }
+    } else if props.tab == 3 {
+        let mut ai: i64 = 0
+        while ai < props.ag_emails.len() && ai < 6 {
+            let p5 = ai < props.ag_q5h_pcts.len() ? props.ag_q5h_pcts.get(ai) : 0
+            let pw = ai < props.ag_qwk_pcts.len() ? props.ag_qwk_pcts.get(ai) : 0
+            el_list_push(
+                content,
+                <Col className="p-3 gap-2 rounded-xl bg-surface border border-subtle">
+                    <Row className="items-center gap-2">
+                        <Text className="text-sm font-semibold text-primary flex-1">{props.ag_emails.get(ai)}</Text>
+                        <Badge label={ai < props.ag_tiers.len() ? props.ag_tiers.get(ai) : "Pro"} />
+                    </Row>
+                    <ProgressBar value={to_f64(p5) / 100.0} fillColor={-12} className="h-2" />
+                    <ProgressBar value={to_f64(pw) / 100.0} fillColor={-21} className="h-2" />
+                </Col>
+            )
+            ai = ai + 1
+        }
+    } else {
+        let mut mi: i64 = 0
+        while mi < props.mcp_names.len() && mi < 10 {
+            let en = mi < props.mcp_enableds.len()
+            && (str_eq(props.mcp_enableds.get(mi), "1") || str_eq(props.mcp_enableds.get(mi), "true"))
+            el_list_push(
+                content,
+                <Row className="p-3 items-center gap-2 rounded-xl bg-surface border border-subtle">
+                    <Col className="flex-1 gap-0.5">
+                        <Text className="text-sm font-semibold text-primary">{props.mcp_names.get(mi)}</Text>
+                        <Text className="text-2xs font-mono text-muted">{mi < props.mcp_cmds.len() ? text_truncate(props.mcp_cmds.get(mi), 54) : ""}</Text>
+                    </Col>
+                    <Switch checked={en} />
+                </Row>
+            )
+            mi = mi + 1
+        }
+    }
+    return content
+}
+
+export fn paint_settings_page_arcax(vp: ViewportCtx, props: SettingsPageProps) needs { Ui } {
+    el_arena_reset()
+    let sx = rail_width()
+    let sy = topbar_height()
+    let sw = vp.ww - sx
+    let sh = vp.wh - sy - statusbar_height()
+
+    let nav_items = el_list_new()
+    let mut si: i64 = 0
+    while si < settings_section_count() {
+        let act = si == props.tab
+        el_list_push(
+            nav_items,
+            <Row className={cn("h-8 px-3 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Text className={cn("text-xs font-medium", act ? "text-white font-semibold" : "text-secondary")}>
+                    {settings_section_name(si)}
+                </Text>
+            </Row>
+        )
+        si = si + 1
+    }
+
+    let content = build_settings_content(props)
+
+    let page = (
+        <Row className="w-full h-full bg-bg">
+            <Col className="w-[224px] p-3 gap-2 bg-sidebar border-r border-subtle">
+                <Row className="items-center gap-2 px-1">
+                    <Icon iconId={icon_settings()} size={15.0} className="text-accent" />
+                    <Text className="text-sm font-semibold text-primary">Settings</Text>
+                </Row>
+                <Divider />
+                <Col className="gap-1">{nav_items}</Col>
+            </Col>
+            <Col className="flex-1 p-6 gap-4">
+                <Row className="items-center gap-2">
+                    <Text className="text-xl font-bold text-primary flex-1">{settings_section_name(props.tab)}</Text>
+                    <Button iconId={icon_x()} className="h-8 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-secondary">
+                        Close
+                    </Button>
+                </Row>
+                <Divider />
+                <Col className="flex-1 gap-2.5 max-w-3xl">{content}</Col>
+            </Col>
+        </Row>
+    )
+    let _res = paint_react_region(vp.win, page, sx, sy, sw, sh, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}

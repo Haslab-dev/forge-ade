@@ -1,0 +1,278 @@
+/// Declarative `.arcax` + Tailwind Code Editor Sidebar & Full Editor View.
+
+import { StringVec, Vec } from "std/collections"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import {
+    Col, Row, Text, Icon, Input, Button, Badge, Divider, Spacer, Scroll,
+    cn, text_truncate
+} from "ui"
+import { TextBuffer } from "ui/text_buffer"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { icon_code, icon_folder, icon_search, icon_git_branch, icon_terminal, icon_x } from "@/app/native/pkg/icons"
+import { eq as str_eq, starts_with as str_starts_with, trim as str_trim, len as str_len, split as str_split, split_count as str_split_count } from "std/string"
+
+export struct EditorSidebarProps {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    scroll_y: f64,
+    side_tab: i64,
+    ws_files: StringVec,
+    ed_file_name: string,
+    new_file: string,
+    new_file_focus: bool,
+    sym_names: StringVec,
+    sym_lines: Vec,
+    search_q: string,
+    search_hits: StringVec,
+    git_files: StringVec,
+    git_msg: string,
+    git_focus: bool
+}
+
+export struct EditorFullProps {
+    x: f64,
+    w: f64,
+    y: f64,
+    h: f64,
+    scroll_y: f64,
+    tab_names: StringVec,
+    active_tab: i64,
+    tb: TextBuffer,
+    show_diff: bool,
+    diff_cache: string,
+    find_open: bool,
+    find_q: string,
+    repl_q: string,
+    repl_focus: i64,
+    term_open: bool,
+    term_buf: string,
+    term_input: string,
+    term_focused: bool
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+fn syntax_line_cls(ln: string) -> string {
+    let t = str_trim(ln)
+    if str_starts_with(t, "//") || str_starts_with(t, "#") {
+        return "text-muted"
+    }
+    if str_starts_with(t, "fn ") || str_starts_with(t, "export ") || str_starts_with(t, "import ") || str_starts_with(t, "struct ") {
+        return "text-violet-400"
+    }
+    if str_starts_with(t, "if ") || str_starts_with(t, "while ") || str_starts_with(t, "return ") || str_starts_with(t, "let ") {
+        return "text-cyan-400"
+    }
+    return "text-primary"
+}
+
+export fn paint_editor_sidebar_arcax(vp: ViewportCtx, props: EditorSidebarProps) needs { Ui } {
+    el_arena_reset()
+    let rows = el_list_new()
+    if props.side_tab == 0 {
+        el_list_push(
+            rows,
+            <Input
+                value={props.new_file}
+                placeholder="+ New file path..."
+                focused={props.new_file_focus}
+                className="w-full h-7 rounded bg-input border border-subtle text-2xs text-primary"
+            />
+        )
+        let n = props.ws_files.len()
+        let show_n = n > 60 ? 60 : n
+        let mut i: i64 = 0
+        while i < show_n {
+            let f = props.ws_files.get(i)
+            let act = str_eq(f, props.ed_file_name)
+            el_list_push(
+                rows,
+                <Row className={cn("h-6 px-2 items-center rounded cursor-pointer", act ? "bg-active text-white" : "hover:bg-hover text-secondary")}>
+                    <Text className="text-2xs font-mono">{text_truncate(f, 30)}</Text>
+                </Row>
+            )
+            i = i + 1
+        }
+    } else if props.side_tab == 1 {
+        let n = props.sym_names.len()
+        let mut i: i64 = 0
+        while i < n && i < 50 {
+            let ln = i < props.sym_lines.len() ? props.sym_lines.get(i) : 0
+            el_list_push(
+                rows,
+                <Row className="h-6 px-2 items-center rounded hover:bg-hover cursor-pointer">
+                    <Text className="text-2xs font-mono text-cyan-400 flex-1">{text_truncate(props.sym_names.get(i), 22)}</Text>
+                    <Text className="text-2xs font-mono text-muted">:{ln}</Text>
+                </Row>
+            )
+            i = i + 1
+        }
+    } else if props.side_tab == 2 {
+        el_list_push(
+            rows,
+            <Input
+                value={props.search_q}
+                placeholder="Search workspace..."
+                className="w-full h-7 rounded bg-input border border-subtle text-2xs text-primary"
+            />
+        )
+        let mut i: i64 = 0
+        while i < props.search_hits.len() && i < 40 {
+            el_list_push(
+                rows,
+                <Row className="h-6 px-2 items-center rounded hover:bg-hover cursor-pointer">
+                    <Text className="text-2xs font-mono text-secondary">{text_truncate(props.search_hits.get(i), 30)}</Text>
+                </Row>
+            )
+            i = i + 1
+        }
+    } else {
+        el_list_push(
+            rows,
+            <Input
+                value={props.git_msg}
+                placeholder="Commit message..."
+                focused={props.git_focus}
+                className="w-full h-7 rounded bg-input border border-subtle text-2xs text-primary"
+            />
+        )
+        let mut i: i64 = 0
+        while i < props.git_files.len() && i < 40 {
+            el_list_push(
+                rows,
+                <Row className="h-6 px-2 items-center rounded hover:bg-hover cursor-pointer">
+                    <Text className="text-2xs font-mono text-amber-400">{text_truncate(props.git_files.get(i), 30)}</Text>
+                </Row>
+            )
+            i = i + 1
+        }
+    }
+
+    let side = (
+        <Col className="w-full h-full p-2.5 gap-2 bg-sidebar border-r border-subtle">
+            <Row className="gap-1">
+                <Button iconId={icon_folder()} className={cn("flex-1 h-7 px-1 rounded text-2xs", props.side_tab == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Files</Button>
+                <Button iconId={icon_code()} className={cn("flex-1 h-7 px-1 rounded text-2xs", props.side_tab == 1 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Sym</Button>
+                <Button iconId={icon_search()} className={cn("flex-1 h-7 px-1 rounded text-2xs", props.side_tab == 2 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Find</Button>
+                <Button iconId={icon_git_branch()} className={cn("flex-1 h-7 px-1 rounded text-2xs", props.side_tab == 3 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Git</Button>
+            </Row>
+            <Divider />
+            <Scroll scrollY={props.scroll_y} className="flex-1 gap-0.5">{rows}</Scroll>
+        </Col>
+    )
+    let _res = paint_react_region(vp.win, side, props.x, props.y, props.w, props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}
+
+export fn paint_editor_full_arcax(vp: ViewportCtx, props: EditorFullProps) -> f64 needs { Ui } {
+    el_arena_reset()
+    let tabs = el_list_new()
+    let tn = props.tab_names.len()
+    let mut ti: i64 = 0
+    while ti < tn && ti < 8 {
+        let act = ti == props.active_tab
+        el_list_push(
+            tabs,
+            <Row className={cn("h-7 px-2.5 gap-1.5 items-center rounded-md cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Text className={cn("text-xs font-mono", act ? "text-white font-semibold" : "text-secondary")}>
+                    {text_truncate(props.tab_names.get(ti), 20)}
+                </Text>
+                <Icon iconId={icon_x()} size={10.0} className="text-muted" />
+            </Row>
+        )
+        ti = ti + 1
+    }
+
+    let lines_el = el_list_new()
+    let diff_n = str_split_count(props.diff_cache, "\n")
+    if props.show_diff {
+        let show_n = diff_n > 100 ? 100 : diff_n
+        let mut i: i64 = 0
+        while i < show_n {
+            let ln = str_split(props.diff_cache, "\n", i)
+            let is_add = str_starts_with(ln, "+")
+            let is_del = str_starts_with(ln, "-")
+            el_list_push(
+                lines_el,
+                <Row className={cn("w-full h-5 px-2 items-center", is_add ? "bg-emerald-900/30" : (is_del ? "bg-red-900/30" : ""))}>
+                    <Text className={cn("text-xs font-mono", is_add ? "text-success" : (is_del ? "text-danger" : "text-secondary"))}>
+                        {text_truncate(ln, 120)}
+                    </Text>
+                </Row>
+            )
+            i = i + 1
+        }
+    } else {
+        let lc = props.tb.line_count()
+        let start_line = to_i64(props.scroll_y / 20.0)
+        let first = start_line > 0 ? start_line : 0
+        let last = first + 55 < lc ? first + 55 : lc
+        let mut i: i64 = first
+        while i < last {
+            let ln = props.tb.line_at(i)
+            let is_cur = i == props.tb.cursor_line
+            el_list_push(
+                lines_el,
+                <Row className={cn("w-full h-5 px-2 gap-3 items-center", is_cur ? "bg-surface" : "")}>
+                    <Text className="w-9 text-2xs font-mono text-muted text-right">{i + 1}</Text>
+                    <Text className={cn("flex-1 text-xs font-mono", syntax_line_cls(ln))}>{text_truncate(ln, 128)}</Text>
+                </Row>
+            )
+            i = i + 1
+        }
+    }
+
+    let term_lines = el_list_new()
+    if props.term_open {
+        let tn_cnt = str_split_count(props.term_buf, "\n")
+        let start_t = tn_cnt > 8 ? tn_cnt - 8 : 0
+        let mut k: i64 = start_t
+        while k < tn_cnt {
+            el_list_push(term_lines, <Text className="text-2xs font-mono text-secondary">{text_truncate(str_split(props.term_buf, "\n", k), 110)}</Text>)
+            k = k + 1
+        }
+    }
+
+    let editor = (
+        <Col className="w-full h-full bg-bg">
+            <Row className="h-9 px-2 gap-1.5 items-center bg-sidebar border-b border-subtle">
+                <Row className="gap-1 items-center">{tabs}</Row>
+                <Spacer />
+                <Badge label={`Ln ${props.tb.cursor_line + 1}`} className="font-mono text-2xs" />
+                <Button className={cn("h-6 px-2 rounded text-2xs", props.show_diff ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Diff</Button>
+                <Button iconId={icon_terminal()} className={cn("h-6 px-2 rounded text-2xs", props.term_open ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Term</Button>
+            </Row>
+            {props.find_open && (
+                    <Row className="h-9 px-3 gap-2 items-center bg-surface border-b border-subtle">
+                        <Input value={props.find_q} placeholder="Find..." focused={props.repl_focus == 0} className="w-[200px] h-7 rounded bg-input border border-subtle text-xs text-primary" />
+                        <Input value={props.repl_q} placeholder="Replace..." focused={props.repl_focus == 1} className="w-[200px] h-7 rounded bg-input border border-subtle text-xs text-primary" />
+                        <Button className="h-7 px-2.5 rounded bg-accent text-xs font-semibold text-white">Replace</Button>
+                    </Row>
+            )}
+            <Col className="flex-1 py-1 overflow-hidden">{lines_el}</Col>
+            {props.term_open && (
+                    <Col className="h-[180px] p-2.5 gap-1 bg-sidebar border-t border-strong">
+                        <Row className="items-center gap-2">
+                            <Icon iconId={icon_terminal()} size={12.0} className="text-success" />
+                            <Text className="text-2xs font-semibold text-secondary">INTEGRATED TERMINAL</Text>
+                        </Row>
+                        <Col className="flex-1 gap-0.5 overflow-hidden">{term_lines}</Col>
+                        <Input
+                            value={props.term_input}
+                            placeholder="$ type shell command..."
+                            focused={props.term_focused}
+                            className="w-full h-7 rounded bg-input border border-subtle text-xs font-mono text-primary"
+                        />
+                    </Col>
+            )}
+        </Col>
+    )
+    let _res = paint_react_region(vp.win, editor, props.x, props.y, props.w, props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    let total_lines = props.show_diff ? diff_n : props.tb.line_count()
+    let min_h = str_len(props.find_q) >= 0 ? to_f64(total_lines) * 20.0 + 48.0 : 48.0
+    return min_h
+}

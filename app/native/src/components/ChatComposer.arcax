@@ -1,0 +1,161 @@
+/// Declarative `.arcax` + Tailwind Chat Composer, Review Bar & Thread Find Bar.
+
+import { List } from "std/list"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import {
+    Col, Row, Text, Icon, Input, Button, Badge, Spacer, Popover,
+    cn, bounds, responsive_centered, text_truncate
+} from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { AttachmentItem } from "../models.arca"
+import { composer_height } from "@/app/native/pkg/theme"
+import { permission_label, effort_label } from "@/core/rakitkode"
+import {
+    icon_plus, icon_git_branch, icon_arrow_up,
+    icon_sparkles, icon_search, icon_x
+} from "@/app/native/pkg/icons"
+import { len as str_len } from "std/string"
+
+export struct ChatComposerProps {
+    main_x: f64,
+    main_w: f64,
+    comp_y: f64,
+    caret_vis: bool,
+    mode: i64,
+    harness: i64,
+    bot_name: string,
+    input_text: string,
+    input_cursor: i64,
+    perm_mode: i64,
+    model_disp: string,
+    effort_idx: i64,
+    streaming: bool,
+    attachments: List<AttachmentItem>,
+    ctx_pct: i64,
+    git_branch: string,
+    changed_cnt: i64
+}
+
+export struct ThreadFindProps {
+    main_x: f64,
+    main_w: f64,
+    view_y: f64,
+    query: string,
+    match_idx: i64,
+    match_total: i64
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+export fn paint_review_bar_arcax(
+    vp: ViewportCtx,
+    main_x: f64,
+    main_w: f64,
+    review_y: f64,
+    changed_cnt: i64,
+    summary: string
+) needs { Ui } {
+    el_arena_reset()
+    let cbox = responsive_centered(bounds(main_x, review_y, main_w, 34.0), 820.0, min_pad_x: 16.0)
+    let bar = (
+        <Row className="w-full h-full px-3 gap-2 items-center rounded-lg bg-elevated border border-subtle">
+            <Icon iconId={icon_git_branch()} size={13.0} className="text-amber-400" />
+            <Text className="text-xs font-medium text-primary flex-1">{text_truncate(summary, 48)}</Text>
+            <Badge label={`${changed_cnt} files`} className="text-amber-400" />
+            <Button className="h-6 px-2.5 rounded bg-pill hover:bg-hover border border-subtle text-2xs text-primary">Review</Button>
+            <Button className="h-6 px-2 rounded bg-pill hover:bg-danger border border-subtle text-2xs text-secondary">Undo</Button>
+        </Row>
+    )
+    let _res = paint_react_region(vp.win, bar, cbox.x, review_y, cbox.w, 34.0, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}
+
+export fn paint_thread_find_bar_arcax(vp: ViewportCtx, props: ThreadFindProps) needs { Ui } {
+    el_arena_reset()
+    let fw: f64 = 320.0
+    let fx = props.main_x + props.main_w - fw - 16.0
+    let fy = props.view_y + 8.0
+    let stat = props.match_total > 0 ? `${props.match_idx + 1}/${props.match_total}` : "0/0"
+    let bar = (
+        <Popover className="w-full h-full px-2.5 py-1.5 gap-2 items-center">
+            <Row className="w-full h-full gap-1.5 items-center">
+                <Icon iconId={icon_search()} size={13.0} className="text-muted" />
+                <Input
+                    value={props.query}
+                    placeholder="Find in thread..."
+                    focused={true}
+                    className="flex-1 h-7 rounded bg-input border border-accent text-xs text-primary"
+                />
+                <Text className="text-2xs font-mono text-muted">{stat}</Text>
+                <Button iconId={icon_x()} className="w-6 h-6 px-0 rounded hover:bg-hover text-muted" />
+            </Row>
+        </Popover>
+    )
+    let _res = paint_react_region(vp.win, bar, fx, fy, fw, 38.0, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}
+
+export fn paint_composer_arcax(vp: ViewportCtx, props: ChatComposerProps) needs { Ui } {
+    el_arena_reset()
+    let ch = composer_height()
+    let cbox = responsive_centered(bounds(props.main_x, props.comp_y, props.main_w, ch), 820.0, min_pad_x: 16.0)
+    let placeholder = props.mode == 1
+    ? `Message ${props.bot_name}... (/ for commands, @ for files)`
+    : "Ask ForgeADE anything... (/ commands · @ attach file)"
+
+    let att_chips = el_list_new()
+    let an = props.attachments.len()
+    let mut ai: i64 = 0
+    while ai < an && ai < 4 {
+        let att = props.attachments.get(ai)
+        el_list_push(att_chips, <Badge label={text_truncate(att.name, 16)} className="bg-accent-soft text-accent border-accent" />)
+        ai = ai + 1
+    }
+
+    let send_cls = cn(
+        "h-7 px-3 rounded-lg border text-xs font-semibold cursor-pointer",
+        props.streaming
+        ? "bg-danger hover:bg-red-600 border-danger text-white"
+        : (str_len(props.input_text) > 0
+            ? "bg-accent hover:bg-accent-hover border-accent text-white"
+            : "bg-pill border-subtle text-muted")
+    )
+
+    let composer = (
+        <Col className="w-full h-full p-2.5 gap-1.5 rounded-xl bg-surface border border-strong shadow-md">
+            {an > 0 && <Row className="gap-1.5 items-center">{att_chips}</Row>}
+            <Input
+                value={props.input_text}
+                placeholder={placeholder}
+                focused={props.caret_vis}
+                className="w-full flex-1 rounded-lg bg-input border border-subtle text-sm text-primary"
+            />
+            <Row className="h-7 gap-1.5 items-center">
+                <Button iconId={icon_plus()} className="w-7 h-7 px-1 rounded-md bg-pill hover:bg-hover border border-subtle text-secondary" />
+                <Button className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">
+                    {permission_label(props.perm_mode)}
+                </Button>
+                <Button iconId={icon_git_branch()} className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-cyan-400">
+                    {text_truncate(props.git_branch, 14)}{props.changed_cnt > 0 ? ` · ${props.changed_cnt}` : ""}
+                </Button>
+                <Spacer />
+                <Text className="text-2xs font-mono text-muted">{props.ctx_pct}% ctx</Text>
+                <Button className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-cyan-400">
+                    {effort_label(props.effort_idx)}
+                </Button>
+                <Button iconId={icon_sparkles()} className="h-6 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary">
+                    {text_truncate(props.model_disp, 20)}
+                </Button>
+                <Button
+                    iconId={props.streaming ? icon_x() : icon_arrow_up()}
+                    className={send_cls}
+                >
+                    {props.streaming ? "Stop" : "Send"}
+                </Button>
+            </Row>
+        </Col>
+    )
+
+    let _res = paint_react_region(vp.win, composer, cbox.x, props.comp_y, cbox.w, ch - 8.0, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}

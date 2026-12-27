@@ -1,0 +1,95 @@
+/// Declarative `.arcax` + Tailwind Floating Right Sidebar Drawer (Files / Diff / Notes).
+
+import { StringVec } from "std/collections"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Col, Row, Text, Button, Badge, TextArea, CodeBlock, Divider, Spacer, Scroll, Popover, cn, text_truncate } from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { topbar_height, statusbar_height } from "@/app/native/pkg/theme"
+import { right_drawer_width } from "../right_drawer.arca"
+import { len as str_len, starts_with as str_starts_with, split as str_split, split_count as str_split_count } from "std/string"
+
+export struct RightDrawerProps {
+    scroll_y: f64,
+    tab: i64,
+    pinned: bool,
+    expanded: bool,
+    ed_file_name: string,
+    ed_file_path: string,
+    ed_text: string,
+    file_diff: bool,
+    notes_text: string,
+    notes_focused: bool,
+    diff_cache: string,
+    changed_cnt: i64
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+export fn paint_right_drawer_arcax(vp: ViewportCtx, props: RightDrawerProps) -> f64 needs { Ui } {
+    el_arena_reset()
+    let dw = right_drawer_width(vp.ww, props.expanded)
+    let dx = vp.ww - dw - 8.0
+    let dy = topbar_height() + 8.0
+    let dh = vp.wh - topbar_height() - statusbar_height() - 16.0
+
+    let body = el_list_new()
+    if props.tab == 0 && !props.file_diff {
+        let title = str_len(props.ed_file_name) > 0 ? props.ed_file_name : "No file open"
+        el_list_push(body, <Text className="text-xs font-semibold text-primary">{text_truncate(title, 42)}</Text>)
+        el_list_push(body, <CodeBlock className="w-full text-xs font-mono text-secondary">{text_truncate(props.ed_text, 2400)}</CodeBlock>)
+    } else if props.tab == 1 || props.file_diff {
+        let dn = str_split_count(props.diff_cache, "\n")
+        let show_n = dn > 80 ? 80 : dn
+        let mut i: i64 = 0
+        while i < show_n {
+            let ln = str_split(props.diff_cache, "\n", i)
+            let is_add = str_starts_with(ln, "+")
+            let is_del = str_starts_with(ln, "-")
+            let cls = cn(
+                "w-full px-2 py-0.5 font-mono text-2xs",
+                is_add ? "bg-emerald-900/30 text-success" : (is_del ? "bg-red-900/30 text-danger" : "text-secondary")
+            )
+            el_list_push(body, <Text className={cls}>{text_truncate(ln, 64)}</Text>)
+            i = i + 1
+        }
+    } else {
+        // Workspace Notes scratchpad
+        el_list_push(
+            body,
+            <TextArea
+                value={props.notes_text}
+                placeholder="Write workspace notes, scratchpad, or TODOs..."
+                focused={props.notes_focused}
+                className="w-full flex-1 rounded-lg bg-input border border-subtle text-xs text-primary"
+            />
+        )
+    }
+
+    let drawer = (
+        <Popover className="w-full h-full p-3 gap-2 bg-sidebar">
+            <Row className="items-center gap-1.5">
+                <Button className={cn("h-7 px-2.5 rounded-md text-xs", props.tab == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>
+                    File
+                </Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-xs", props.tab == 1 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>
+                    Diff ({props.changed_cnt})
+                </Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-xs", props.tab == 2 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>
+                    Notes
+                </Button>
+                <Spacer />
+                <Badge label={props.pinned ? "Pinned" : "Float"} />
+            </Row>
+            <Divider />
+            <Scroll scrollY={props.scroll_y} className="flex-1 gap-1.5">
+                {body}
+            </Scroll>
+        </Popover>
+    )
+
+    let res = paint_react_region(vp.win, drawer, dx, dy, dw, dh, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    return res.content_h
+}

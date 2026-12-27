@@ -1,0 +1,146 @@
+/// Declarative `.arcax` + Tailwind Left Adaptive Rail (`LeftRail`).
+
+import { StringVec, Vec } from "std/collections"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Col, Row, View, Text, IconButton, Image, Divider, Spacer, cn } from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { rail_width, topbar_height } from "@/app/native/pkg/theme"
+import {
+    icon_bolt,
+    icon_users,
+    icon_kanban,
+    icon_code,
+    icon_palette,
+    icon_history,
+    icon_plus,
+    icon_terminal,
+    icon_settings
+} from "@/app/native/pkg/icons"
+import { len as str_len, eq as str_eq, lower as str_lower, sub as str_sub, upper as str_upper } from "std/string"
+
+export struct LeftRailProps {
+    mode: i64,
+    history_flyout: bool,
+    proj_flyout_idx: i64,
+    quota_open: bool,
+    settings_open: bool,
+    term_open: bool,
+    quota_used_pct: i64,
+    active_proj_name: string,
+    rail_names: StringVec,
+    proj_names: StringVec,
+    proj_texs: Vec
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+fn rail_btn_cls(active: bool) -> string {
+    return cn(
+        "w-9 h-[34px] rounded-lg cursor-pointer",
+        active ? "bg-active border border-accent text-white" : "hover:bg-hover text-muted"
+    )
+}
+
+fn proj_initials(name: string) -> string {
+    let n = str_len(name)
+    if n == 0 {
+        return "P"
+    }
+    if n == 1 {
+        return str_upper(name)
+    }
+    return str_upper(str_sub(name, 0, 2))
+}
+
+export fn paint_left_rail_arcax(vp: ViewportCtx, props: LeftRailProps) needs { Ui } {
+    el_arena_reset()
+    let rw = rail_width()
+    let th = topbar_height()
+    let shortcuts = el_list_new()
+
+    let mut ri: i64 = 0
+    while ri < props.rail_names.len() && ri < 8 {
+        let pnm = props.rail_names.get(ri)
+        let mut pi: i64 = -1
+        let mut k: i64 = 0
+        while k < props.proj_names.len() {
+            if str_eq(str_lower(props.proj_names.get(k)), str_lower(pnm)) {
+                pi = k
+                break
+            }
+            k = k + 1
+        }
+        let is_active_proj = str_len(props.active_proj_name) > 0
+        && str_eq(str_lower(pnm), str_lower(props.active_proj_name))
+        let is_flyout = pi >= 0 && pi == props.proj_flyout_idx
+        let tid = pi >= 0 && pi < props.proj_texs.len() ? props.proj_texs.get(pi) : 0
+        let box_cls = cn(
+            "w-8 h-8 rounded-lg items-center justify-center border cursor-pointer",
+            is_active_proj
+            ? "bg-active border-accent"
+            : (is_flyout ? "bg-active border-cyan-400" : "bg-surface hover:bg-hover border-subtle")
+        )
+        let ind_cls = cn(
+            "w-[3px] h-5 rounded-full",
+            is_active_proj ? "bg-accent" : (is_flyout ? "bg-cyan-400" : "bg-transparent")
+        )
+        el_list_push(
+            shortcuts,
+            <Row className="w-full h-8 items-center gap-1.5">
+                <View className={ind_cls} />
+                <Row className={box_cls}>
+                    {tid > 0 && <Image texId={tid} className="w-7 h-7 rounded-md" />}
+                    {tid <= 0 && <Text className="text-2xs font-semibold text-primary">{proj_initials(pnm)}</Text>}
+                </Row>
+            </Row>
+        )
+        ri = ri + 1
+    }
+
+    let q_border = props.quota_used_pct > 80
+    ? "border-danger"
+    : (props.quota_used_pct > 55 ? "border-warning" : "border-success")
+    let q_cls = cn(
+        "w-8 h-8 rounded-full border-2 items-center justify-center cursor-pointer",
+        cn(props.quota_open ? "bg-active" : "bg-surface hover:bg-hover", q_border)
+    )
+
+    let rail = (
+        <Col className="w-full h-full pt-2.5 pb-2.5 items-center gap-1.5 bg-rail border-r border-subtle">
+            <IconButton iconId={icon_bolt()} size={17.0} className={rail_btn_cls(props.mode == 0)} />
+            <IconButton iconId={icon_users()} size={17.0} className={rail_btn_cls(props.mode == 1)} />
+            <IconButton iconId={icon_kanban()} size={17.0} className={rail_btn_cls(props.mode == 3)} />
+            <IconButton iconId={icon_code()} size={17.0} className={rail_btn_cls(props.mode == 2)} />
+            <IconButton iconId={icon_palette()} size={17.0} className={rail_btn_cls(props.mode == 4)} />
+            <Divider className="w-7 my-1" />
+            <IconButton iconId={icon_history()} size={17.0} className={rail_btn_cls(props.history_flyout)} />
+            <Col className="w-full items-center gap-1.5 pt-1">{shortcuts}</Col>
+            <Spacer />
+            <IconButton iconId={icon_plus()} size={16.0} className={rail_btn_cls(false)} />
+            <Row className={q_cls}>
+                <Text className="text-2xs font-semibold text-primary">{props.quota_used_pct}</Text>
+            </Row>
+            <IconButton iconId={icon_terminal()} size={16.0} className={rail_btn_cls(props.term_open)} />
+            <IconButton iconId={icon_settings()} size={16.0} className={rail_btn_cls(props.settings_open)} />
+        </Col>
+    )
+
+    let _res = paint_react_region(
+        vp.win,
+        rail,
+        0.0,
+        th,
+        rw,
+        vp.wh - th,
+        vp.mx,
+        vp.my,
+        false,
+        false,
+        false,
+        active_ui_theme(vp.is_dark),
+        noop_icon
+    )
+}

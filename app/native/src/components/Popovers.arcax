@@ -1,0 +1,269 @@
+/// Declarative `.arcax` + Tailwind Popovers:
+/// 1. 2-Pane 5-Harness & Model Selector Popover (`paint_model_popover_arcax`)
+/// 2. Permission Mode Popover (`paint_perm_popover_arcax`)
+/// 3. Workspace Switcher Popover (`paint_workspace_popover_arcax`)
+/// 4. Quota Tracker Popover (`paint_quota_popover_arcax`)
+
+import { StringVec, Vec } from "std/collections"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import {
+    Col, Row, View, Text, Input, Button, Badge, Divider, Spacer, Popover, ProgressBar,
+    cn, popover_clamp_x, popover_above_y, text_truncate, fuzzy_score
+} from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { rail_width } from "@/app/native/pkg/theme"
+import {
+    harness_count, harness_name, harness_glyph,
+    harness_model_count, harness_model_label
+} from "@/core/acp"
+import { permission_label, effort_label } from "@/core/rakitkode"
+import { len as str_len, eq as str_eq } from "std/string"
+
+export struct ModelPopoverProps {
+    anchor_x: f64,
+    anchor_y: f64,
+    scroll_y: f64,
+    search_q: string,
+    active_harness: i64,
+    active_prov: i64,
+    active_acp_model: i64,
+    effort_idx: i64,
+    cli_avail: Vec,
+    pnames: StringVec,
+    pmodels: StringVec
+}
+
+export struct QuotaPopoverProps {
+    emails: StringVec,
+    tiers: StringVec,
+    actives: StringVec,
+    q5h_pcts: Vec,
+    qwk_pcts: Vec
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+export fn paint_model_popover_arcax(vp: ViewportCtx, props: ModelPopoverProps) needs { Ui } {
+    el_arena_reset()
+    let pop_w: f64 = 548.0
+    let pop_h: f64 = 380.0
+    let px = popover_clamp_x(props.anchor_x - 160.0, pop_w, vp.ww, 12.0)
+    let py = popover_above_y(props.anchor_y, pop_h, vp.wh, 46.0)
+
+    let h_rows = el_list_new()
+    let mut hi: i64 = 0
+    while hi < harness_count() {
+        let h_act = props.active_harness == hi
+        let avail = hi == 0 || (hi < props.cli_avail.len() && props.cli_avail.get(hi) == 1)
+        let row_cls = cn(
+            "h-8 px-2.5 gap-2 items-center rounded-md cursor-pointer",
+            h_act ? "bg-active border border-accent" : "hover:bg-hover"
+        )
+        let txt_cls = cn(
+            "text-xs font-medium",
+            h_act ? (hi >= 1 ? "text-violet-400" : "text-white") : "text-secondary"
+        )
+        el_list_push(
+            h_rows,
+            <Row className={row_cls}>
+                <Text className={txt_cls}>{harness_glyph(hi)} {harness_name(hi)}</Text>
+                <Spacer />
+                <View className={cn("w-1.5 h-1.5 rounded-full", avail ? "bg-success" : "bg-muted")} />
+            </Row>
+        )
+        hi = hi + 1
+    }
+
+    let m_rows = el_list_new()
+    let mut shown: i64 = 0
+    if props.active_harness == 0 {
+        let mut i: i64 = 0
+        while i < props.pnames.len() && shown < 8 {
+            let lbl = `${props.pnames.get(i)} · ${props.pmodels.get(i)}`
+            if str_len(props.search_q) == 0 || fuzzy_score(props.search_q, lbl) >= 0 {
+                let is_act = i == props.active_prov
+                el_list_push(
+                    m_rows,
+                    <Row className={cn("h-8 px-2.5 items-center rounded-md cursor-pointer", is_act ? "bg-active border border-accent" : "hover:bg-hover")}>
+                        <Text className={cn("text-xs", is_act ? "text-white font-semibold" : "text-primary")}>
+                            {text_truncate(lbl, 36)}
+                        </Text>
+                    </Row>
+                )
+                shown = shown + 1
+            }
+            i = i + 1
+        }
+    } else {
+        let mc = harness_model_count(props.active_harness)
+        let mut i: i64 = 0
+        while i < mc && shown < 8 {
+            let lbl = harness_model_label(props.active_harness, i)
+            if str_len(props.search_q) == 0 || fuzzy_score(props.search_q, lbl) >= 0 {
+                let is_act = i == props.active_acp_model
+                el_list_push(
+                    m_rows,
+                    <Row className={cn("h-8 px-2.5 items-center rounded-md cursor-pointer", is_act ? "bg-active border border-accent" : "hover:bg-hover")}>
+                        <Text className={cn("text-xs", is_act ? "text-white font-semibold" : "text-primary")}>
+                            {text_truncate(lbl, 36)}
+                        </Text>
+                    </Row>
+                )
+                shown = shown + 1
+            }
+            i = i + 1
+        }
+    }
+
+    let pop = (
+        <Popover className="w-full h-full p-3 gap-2">
+            <Row className="items-center gap-3">
+                <Text className="text-sm font-semibold text-primary w-[176px]">Harnesses & Models</Text>
+                <Input
+                    value={props.search_q}
+                    placeholder="Type to filter models..."
+                    focused={str_len(props.search_q) > 0}
+                    className="flex-1 h-7 rounded-md bg-input border border-subtle text-xs text-primary"
+                />
+            </Row>
+            <Divider />
+            <Row className="flex-1 gap-3">
+                <Col className="w-[180px] gap-1 border-r border-subtle pr-2">
+                    <Text className="text-2xs font-semibold text-muted">HARNESSES (5)</Text>
+                    <Col className="gap-1">{h_rows}</Col>
+                </Col>
+                <Col className="flex-1 gap-1">
+                    <Text className="text-2xs font-semibold text-muted">MODELS</Text>
+                    <Col className="gap-1">{m_rows}</Col>
+                </Col>
+            </Row>
+            <Divider />
+            <Row className="items-center gap-2">
+                <Text className="text-2xs font-semibold text-muted">EFFORT</Text>
+                <Button className={cn("h-6 px-2.5 rounded text-2xs", props.effort_idx == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>{effort_label(0)}</Button>
+                <Button className={cn("h-6 px-2.5 rounded text-2xs", props.effort_idx == 1 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>{effort_label(1)}</Button>
+                <Button className={cn("h-6 px-2.5 rounded text-2xs", props.effort_idx == 2 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>{effort_label(2)}</Button>
+                <Button className={cn("h-6 px-2.5 rounded text-2xs", props.effort_idx == 3 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>{effort_label(3)}</Button>
+            </Row>
+        </Popover>
+    )
+    let _res = paint_react_region(vp.win, pop, px, py, pop_w, pop_h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}
+
+export fn paint_perm_popover_arcax(
+    vp: ViewportCtx,
+    anchor_x: f64,
+    anchor_y: f64,
+    active_perm: i64
+) needs { Ui } {
+    el_arena_reset()
+    let pop_w: f64 = 244.0
+    let pop_h: f64 = 152.0
+    let px = popover_clamp_x(anchor_x, pop_w, vp.ww, 12.0)
+    let py = popover_above_y(anchor_y, pop_h, vp.wh, 46.0)
+    let rows = el_list_new()
+    let mut i: i64 = 0
+    while i < 4 {
+        let act = i == active_perm
+        el_list_push(
+            rows,
+            <Row className={cn("h-7 px-2.5 items-center rounded-md cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Text className={cn("text-xs font-medium", act ? "text-white" : "text-primary")}>{permission_label(i)}</Text>
+            </Row>
+        )
+        i = i + 1
+    }
+    let pop = (
+        <Popover className="w-full h-full p-2.5 gap-1.5">
+            <Text className="text-2xs font-semibold text-muted px-1">PERMISSION MODE</Text>
+            <Col className="gap-1">{rows}</Col>
+        </Popover>
+    )
+    let _res = paint_react_region(vp.win, pop, px, py, pop_w, pop_h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}
+
+export fn paint_workspace_popover_arcax(
+    vp: ViewportCtx,
+    workspaces: StringVec,
+    active_ws: string
+) needs { Ui } {
+    el_arena_reset()
+    let pop_w: f64 = 340.0
+    let n = workspaces.len()
+    let show_n = n > 8 ? 8 : n
+    let pop_h = 46.0 + to_f64(show_n) * 30.0
+    let px = popover_clamp_x(186.0, pop_w, vp.ww, 12.0)
+    let py: f64 = 44.0
+    let rows = el_list_new()
+    let mut i: i64 = 0
+    while i < show_n {
+        let ws = workspaces.get(i)
+        let act = str_eq(ws, active_ws)
+        el_list_push(
+            rows,
+            <Row className={cn("h-7 px-2.5 items-center rounded-md cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Text className={cn("text-xs", act ? "text-white font-semibold" : "text-primary")}>{text_truncate(ws, 40)}</Text>
+            </Row>
+        )
+        i = i + 1
+    }
+    let pop = (
+        <Popover className="w-full h-full p-2.5 gap-1.5">
+            <Text className="text-2xs font-semibold text-muted px-1">RECENT WORKSPACES</Text>
+            <Col className="gap-1">{rows}</Col>
+        </Popover>
+    )
+    let _res = paint_react_region(vp.win, pop, px, py, pop_w, pop_h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}
+
+export fn paint_quota_popover_arcax(vp: ViewportCtx, props: QuotaPopoverProps) needs { Ui } {
+    el_arena_reset()
+    let pop_w: f64 = 328.0
+    let n = props.emails.len()
+    let show_n = n > 4 ? 4 : n
+    let pop_h = 56.0 + to_f64(show_n > 0 ? show_n : 1) * 74.0
+    let px = rail_width() + 8.0
+    let py = vp.wh - pop_h - 46.0
+    let cards = el_list_new()
+    if show_n == 0 {
+        el_list_push(cards, <Text className="text-xs text-muted">No Antigravity accounts connected yet.</Text>)
+    } else {
+        let mut i: i64 = 0
+        while i < show_n {
+            let act = i < props.actives.len() && (str_eq(props.actives.get(i), "1") || str_eq(props.actives.get(i), "true"))
+            let p5 = i < props.q5h_pcts.len() ? props.q5h_pcts.get(i) : 0
+            let pw = i < props.qwk_pcts.len() ? props.qwk_pcts.get(i) : 0
+            let tier = i < props.tiers.len() ? props.tiers.get(i) : "Pro"
+            let c5 = p5 > 80 ? -23 : (p5 > 55 ? -22 : -21)
+            el_list_push(
+                cards,
+                <Col className={cn("p-2.5 gap-1.5 rounded-lg border", act ? "bg-active border-accent" : "bg-surface border-subtle")}>
+                    <Row className="items-center gap-2">
+                        <Text className="text-xs font-semibold text-primary flex-1">{text_truncate(props.emails.get(i), 24)}</Text>
+                        <Badge label={tier} />
+                    </Row>
+                    <Row className="items-center gap-2">
+                        <Text className="text-2xs text-muted w-9">5h {p5}%</Text>
+                        <ProgressBar value={to_f64(p5) / 100.0} fillColor={c5} className="flex-1 h-1.5" />
+                    </Row>
+                    <Row className="items-center gap-2">
+                        <Text className="text-2xs text-muted w-9">Wk {pw}%</Text>
+                        <ProgressBar value={to_f64(pw) / 100.0} fillColor={-12} className="flex-1 h-1.5" />
+                    </Row>
+                </Col>
+            )
+            i = i + 1
+        }
+    }
+    let pop = (
+        <Popover className="w-full h-full p-3 gap-2">
+            <Text className="text-sm font-semibold text-primary">AI Quota Tracker</Text>
+            <Divider />
+            <Col className="gap-2">{cards}</Col>
+        </Popover>
+    )
+    let _res = paint_react_region(vp.win, pop, px, py, pop_w, pop_h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}

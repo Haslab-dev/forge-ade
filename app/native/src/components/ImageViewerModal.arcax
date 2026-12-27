@@ -1,0 +1,77 @@
+/// Declarative `.arcax` + Tailwind Native Metal GPU Image Viewer Lightbox.
+
+import { el_arena_reset } from "react"
+import { Col, Row, Text, Icon, Image, Button, Badge, Divider, Spacer, Modal, min_f64, max_f64, text_truncate } from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { icon_eye, icon_copy, icon_external_link, icon_x } from "@/app/native/pkg/icons"
+import { len as str_len, split as str_split, split_count as str_split_count } from "std/string"
+
+export struct ImageViewerProps {
+    img_path: string,
+    img_tex: i64,
+    img_w: i64,
+    img_h: i64,
+    zoom: f64
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+fn img_basename(p: string) -> string {
+    let n = str_split_count(p, "/")
+    if n <= 1 {
+        return p
+    }
+    return str_split(p, "/", n - 1)
+}
+
+export fn paint_image_viewer_arcax(vp: ViewportCtx, props: ImageViewerProps) needs { Ui } {
+    el_arena_reset()
+    let pw = min_f64(max_f64(360.0, vp.ww - 48.0), 1180.0)
+    let ph = min_f64(max_f64(280.0, vp.wh - 48.0), 820.0)
+    let fname = str_len(props.img_path) > 0 ? img_basename(props.img_path) : "Image Preview"
+    let pct_i = to_i64(props.zoom * 100.0 + 0.5)
+    let zlbl = props.zoom > 0.99 && props.zoom < 1.01 ? "Fit" : `${pct_i}%`
+
+    let viewer = (
+        <Modal open={true}>
+            <Col w={pw} h={ph} className="bg-modal border border-strong rounded-xl shadow-2xl overflow-hidden">
+                <Row className="h-12 px-3 gap-2 items-center bg-sidebar border-b border-subtle">
+                    <Icon iconId={icon_eye()} size={15.0} className="text-cyan-400" />
+                    <Text className="text-sm font-semibold text-primary">{text_truncate(fname, 36)}</Text>
+                    {props.img_w > 0 && props.img_h > 0 && <Badge label={`${props.img_w}x${props.img_h}`} />}
+                    <Spacer />
+                    <Button className="w-7 h-7 px-0 rounded-md bg-pill hover:bg-hover border border-subtle text-sm font-semibold text-primary">−</Button>
+                    <Button className="w-12 h-7 px-1 rounded-md bg-surface hover:bg-hover border border-subtle text-2xs font-mono text-cyan-400">{zlbl}</Button>
+                    <Button className="w-7 h-7 px-0 rounded-md bg-pill hover:bg-hover border border-subtle text-sm font-semibold text-primary">+</Button>
+                    <Button iconId={icon_copy()} className="h-7 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary">Copy</Button>
+                    <Button iconId={icon_external_link()} className="h-7 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary">Preview</Button>
+                    <Button iconId={icon_x()} className="w-7 h-7 px-1 rounded-md bg-pill hover:bg-danger border border-subtle text-secondary" />
+                </Row>
+
+                <Col className="flex-1 p-3 items-center justify-center bg-bg">
+                    {props.img_tex > 0 && (
+                            <Image
+                                texId={props.img_tex}
+                                imgW={props.img_w}
+                                imgH={props.img_h}
+                                zoom={props.zoom}
+                                className="w-full h-full rounded-lg border border-subtle"
+                            />
+                    )}
+                    {props.img_tex <= 0 && <Text className="text-sm text-muted">Unable to decode image file</Text>}
+                </Col>
+
+                <Divider />
+                <Row className="h-8 px-4 items-center bg-sidebar">
+                    <Text className="text-2xs font-mono text-muted flex-1">{text_truncate(props.img_path, 72)}</Text>
+                    <Text className="text-2xs text-muted">Scroll to zoom · Esc to close</Text>
+                </Row>
+            </Col>
+        </Modal>
+    )
+
+    let _res = paint_react_region(vp.win, viewer, 0.0, 0.0, vp.ww, vp.wh, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}

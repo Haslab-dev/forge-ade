@@ -1,0 +1,190 @@
+/// Declarative `.arcax` + Tailwind Agent/Bot Chat View & Collapsible Worked Group.
+
+import { StringVec } from "std/collections"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import {
+    Col, Row, Text, Icon, Image, Button, Badge, Markdown, CodeBlock, Divider, Spacer, Scroll,
+    cn, bounds, responsive_centered, text_truncate
+} from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import {
+    icon_sparkles, icon_git_branch, icon_chevron_right, icon_chevron_down, icon_copy, icon_bolt
+} from "@/app/native/pkg/icons"
+import { len as str_len, eq as str_eq, split as str_split, split_count as str_split_count } from "std/string"
+
+export struct ChatViewProps {
+    main_x: f64,
+    main_w: f64,
+    view_y: f64,
+    view_h: f64,
+    scroll_y: f64,
+    anim_tick: i64,
+    mode: i64,
+    harness: i64,
+    bot_name: string,
+    bot_role: string,
+    bot_prompt: string,
+    ws_name: string,
+    git_branch: string,
+    model_disp: string,
+    streaming: bool,
+    active_tool: string,
+    roles: StringVec,
+    contents: StringVec,
+    wsums: StringVec,
+    wdets: StringVec,
+    expanded: StringVec,
+    worked_scroll: i64,
+    insp_msg: i64,
+    insp_row: i64,
+    insp_lines: StringVec,
+    insp_img_tex: i64,
+    insp_img_w: i64,
+    insp_img_h: i64
+}
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+fn build_worked_group(props: ChatViewProps, idx: i64, wsum: string, wdet: string, is_exp: bool) -> i64 {
+    let items = el_list_new()
+    if !is_exp {
+        return items
+    }
+    let ln_cnt = str_split_count(wdet, "\n")
+    let show_n = ln_cnt > 12 ? 12 : ln_cnt
+    let mut r: i64 = 0
+    while r < show_n {
+        let line = str_split(wdet, "\n", r)
+        if str_len(line) > 0 {
+            let is_sel = props.insp_msg == idx && props.insp_row == r
+            el_list_push(
+                items,
+                <Row className={cn("h-6 px-2 items-center rounded cursor-pointer", is_sel ? "bg-active border border-accent" : "hover:bg-hover")}>
+                    <Text className="text-2xs font-mono text-secondary">{text_truncate(line, 84)}</Text>
+                </Row>
+            )
+        }
+        r = r + 1
+    }
+    let _ws = wsum
+    return items
+}
+
+fn build_welcome_view(props: ChatViewProps) -> i64 {
+    let ch = el_list_new()
+    let title = props.mode == 1 ? props.bot_name : "ForgeADE Agent"
+    let sub = props.mode == 1
+    ? (str_len(props.bot_role) > 0 ? props.bot_role : "Autonomous specialist bot ready for tasks")
+    : "Pure ArcaX native IDE agent · RakitKode + AGY ACP"
+    el_list_push(
+        ch,
+        <Col className="w-full pt-12 pb-6 items-center gap-3">
+            <Row className="w-12 h-12 rounded-2xl bg-accent-soft border border-accent items-center justify-center">
+                <Icon iconId={icon_sparkles()} size={22.0} className="text-accent" />
+            </Row>
+            <Text className="text-xl font-bold text-primary">{title}</Text>
+            <Text className="text-sm text-secondary">{text_truncate(sub, 72)}</Text>
+            <Row className="gap-2 items-center pt-1">
+                <Badge label={text_truncate(props.ws_name, 22)} />
+                <Badge label={text_truncate(props.git_branch, 18)} className="text-cyan-400" />
+                <Badge label={text_truncate(props.model_disp, 24)} className="text-violet-400" />
+            </Row>
+            <Row className="gap-2 pt-3">
+                <Button iconId={icon_git_branch()} className="h-8 px-3 rounded-lg bg-surface hover:bg-hover border border-subtle text-xs text-primary">
+                    Inspect git diff
+                </Button>
+                <Button iconId={icon_bolt()} className="h-8 px-3 rounded-lg bg-surface hover:bg-hover border border-subtle text-xs text-primary">
+                    Plan architecture
+                </Button>
+            </Row>
+        </Col>
+    )
+    return ch
+}
+
+export fn paint_chat_view_arcax(vp: ViewportCtx, props: ChatViewProps) needs { Ui } {
+    el_arena_reset()
+    let cbox = responsive_centered(bounds(props.main_x, props.view_y, props.main_w, props.view_h), 820.0, min_pad_x: 16.0)
+    let msgs = el_list_new()
+    let n = props.roles.len()
+
+    if n == 0 {
+        let wch = build_welcome_view(props)
+        let root_w = (
+            <Col className="w-full h-full px-4 bg-bg">{wch}</Col>
+        )
+        let _rw = paint_react_region(vp.win, root_w, cbox.x, props.view_y, cbox.w, props.view_h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+        return
+    }
+
+    let mut i: i64 = 0
+    while i < n {
+        let role = props.roles.get(i)
+        let content = i < props.contents.len() ? props.contents.get(i) : ""
+        let is_user = str_eq(role, "user")
+        if is_user {
+            el_list_push(
+                msgs,
+                <Row className="w-full justify-end py-1">
+                    <Col className="max-w-2xl px-3.5 py-2.5 rounded-xl bg-elevated border border-subtle">
+                        <Markdown className="text-sm text-primary">{text_truncate(content, 1800)}</Markdown>
+                    </Col>
+                </Row>
+            )
+        } else {
+            let wsum = i < props.wsums.len() ? props.wsums.get(i) : ""
+            let wdet = i < props.wdets.len() ? props.wdets.get(i) : ""
+            let is_exp = i < props.expanded.len() && str_eq(props.expanded.get(i), "1")
+            let has_work = str_len(wsum) > 0
+            let wrows = build_worked_group(props, i, wsum, wdet, is_exp)
+            let show_insp = props.insp_msg == i && props.insp_row >= 0
+            let insp_txt = show_insp && props.insp_lines.len() > 0 ? props.insp_lines.get(0) : ""
+            el_list_push(
+                msgs,
+                <Col className="w-full py-1.5 gap-2">
+                    {has_work && (
+                            <Col className="p-2.5 gap-1.5 rounded-lg bg-surface border border-subtle">
+                                <Row className="items-center gap-1.5 cursor-pointer">
+                                    <Icon iconId={is_exp ? icon_chevron_down() : icon_chevron_right()} size={12.0} className="text-muted" />
+                                    <Text className="text-xs font-medium text-secondary">{text_truncate(wsum, 72)}</Text>
+                                </Row>
+                                {is_exp && <Col className="gap-0.5 pl-3">{wrows}</Col>}
+                                {show_insp && str_len(insp_txt) > 0 && <CodeBlock className="w-full text-2xs font-mono text-secondary">{text_truncate(insp_txt, 600)}</CodeBlock>}
+                                {show_insp && props.insp_img_tex > 0 && <Image texId={props.insp_img_tex} imgW={props.insp_img_w} imgH={props.insp_img_h} className="h-40 rounded-md border border-subtle" />}
+                            </Col>
+                    )}
+                    <Markdown className="w-full text-sm text-primary">{text_truncate(content, 3600)}</Markdown>
+                    <Row className="gap-2 items-center">
+                        <Button iconId={icon_copy()} className="h-6 px-2 rounded bg-transparent hover:bg-hover border-0 text-2xs text-muted">
+                            Copy
+                        </Button>
+                    </Row>
+                    <Divider />
+                </Col>
+            )
+        }
+        i = i + 1
+    }
+
+    if props.streaming {
+        let dots = (props.anim_tick % 3) == 0 ? "." : ((props.anim_tick % 3) == 1 ? ".." : "...")
+        let label = str_len(props.active_tool) > 0 ? `Running ${props.active_tool}${dots}` : `Thinking${dots}`
+        el_list_push(
+            msgs,
+            <Row className="px-3 py-2 gap-2 items-center rounded-lg bg-accent-soft border border-accent">
+                <Icon iconId={icon_sparkles()} size={13.0} className="text-accent" />
+                <Text className="text-xs font-medium text-accent">{label}</Text>
+            </Row>
+        )
+    }
+
+    let view = (
+        <Scroll scrollY={props.scroll_y} className="w-full h-full px-3 py-2 gap-2 bg-bg">
+            {msgs}
+        </Scroll>
+    )
+    let _res = paint_react_region(vp.win, view, cbox.x, props.view_y, cbox.w, props.view_h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+}
