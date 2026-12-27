@@ -78,7 +78,7 @@ export fn strip_ansi_simple(s: string) -> string {
 export fn draw_editor_sidebar(
     win: i64, x: f64, y0: f64, w: f64, h: f64, mx: f64, my: f64, scroll_y: f64,
     side_tab: i64,
-    ws_files: StringVec, active_file: string,
+    ws_files: StringVec, active_file: string, new_file_q: string, new_file_focus: bool,
     sym_names: StringVec, sym_lines: Vec,
     search_q: string, search_hits: StringVec,
     git_files: StringVec, git_commit_msg: string, git_focus: bool
@@ -105,22 +105,35 @@ export fn draw_editor_sidebar(
     let list_h = max_f64(100.0, h - 52.0)
 
     if side_tab == 0 {
-        // Files Explorer
-        push_clip(win, x, list_y, w - 1.0, list_h)
+        // Inline `+ New File` input bar at top of Files Explorer
+        push_quad_ex(win, x + 8.0, list_y, w - 58.0, 26.0, 6.0, 1.0, bg_card(), if new_file_focus { border_focus() } else { border_subtle() })
+        let nfd = if str_len(new_file_q) == 0 { if new_file_focus { "path/file.arca|" } else { "+ New file path..." } } else { text_truncate(`${new_file_q}|`, 20) }
+        draw_text(win, nfd, x + 14.0, list_y + 6.0, 10.5, face_mono(), if str_len(new_file_q) == 0 { text_dim() } else { text_primary() })
+        let nfhov = hit_rect(mx, my, x + w - 46.0, list_y, 38.0, 26.0)
+        push_quad_ex(win, x + w - 46.0, list_y, 38.0, 26.0, 6.0, 1.0, if nfhov { accent_indigo() } else { bg_pill() }, border_subtle())
+        draw_text(win, "Add", x + w - 38.0, list_y + 6.0, 10.5, face_semibold(), text_white())
+
+        // Recursive Collapsible Directory Tree
+        let tree_y = list_y + 32.0
+        let tree_h = max_f64(60.0, list_h - 32.0)
+        push_clip(win, x, tree_y, w - 1.0, tree_h)
         let mut i: i64 = 0
-        let mut y = list_y + 2.0 - scroll_y
+        let mut y = tree_y + 2.0 - scroll_y
         while i < ws_files.len() {
-            if y + 30.0 >= list_y && y <= list_y + list_h {
+            if y + 28.0 >= tree_y && y <= tree_y + tree_h {
                 let fnm = ws_files.get(i)
-                let is_dir = str_starts_with(fnm, "▸ ")
-                let act = str_eq(fnm, active_file)
-                let hov = hit_rect(mx, my, x + 8.0, y, w - 16.0, 28.0) && my >= list_y
-                if act { push_quad_ex(win, x + 8.0, y, w - 16.0, 28.0, 6.0, 1.0, bg_active(), border_card()) }
-                else if hov { push_quad(win, x + 8.0, y, w - 16.0, 28.0, 6.0, bg_hover()) }
-                draw_icon(win, if is_dir { icon_folder() } else { icon_code() }, x + 14.0, y + 7.0, 14.0, if is_dir { accent_amber() } else if act { accent_cyan() } else { text_muted() })
-                draw_text(win, text_truncate(fnm, 26), x + 34.0, y + 7.0, 11.5, face_mono(), if act { text_white() } else { text_secondary() })
+                let tr = str_trim(fnm)
+                let is_dir = str_starts_with(tr, "▸ ") || str_starts_with(tr, "▾ ")
+                let act = str_eq(tr, active_file)
+                let hov = hit_rect(mx, my, x + 8.0, y, w - 16.0, 26.0) && my >= tree_y
+                if act { push_quad_ex(win, x + 8.0, y, w - 16.0, 26.0, 6.0, 1.0, bg_active(), border_card()) }
+                else if hov { push_quad(win, x + 8.0, y, w - 16.0, 26.0, 6.0, bg_hover()) }
+                let depth = str_split_count(tr, "/") - 1
+                let indent = min_f64(42.0, (1.0 * depth) * 10.0)
+                draw_icon(win, if is_dir { icon_folder() } else { icon_code() }, x + 14.0 + indent, y + 6.0, 13.5, if is_dir { accent_amber() } else if act { accent_cyan() } else { text_muted() })
+                draw_text(win, text_truncate(tr, 24), x + 32.0 + indent, y + 6.0, 11.5, face_mono(), if act { text_white() } else { text_secondary() })
             }
-            y = y + 30.0; i = i + 1
+            y = y + 28.0; i = i + 1
         }
         pop_clip(win)
     } else if side_tab == 1 {
@@ -197,7 +210,7 @@ export fn draw_editor_full(
     mx: f64, my: f64, scroll_y: f64,
     ed_tabs: StringVec, active_ed_tab: i64,
     tb: TextBuffer, show_diff: bool, diff_text: string,
-    find_open: bool, find_q: string,
+    find_open: bool, find_q: string, repl_q: string, repl_focus: bool,
     term_open: bool, term_buf: string, term_input: string, term_focused: bool
 ) -> f64 needs { Ffi } {
     let tb_h: f64 = 40.0
@@ -312,13 +325,22 @@ export fn draw_editor_full(
         }
     }
 
-    // Floating `Cmd+F` Find Overlay inside editor top-right
+    // Floating `Cmd+F` Find & Replace Overlay inside editor top-right
     if find_open {
-        let fx = main_x + main_w - 274.0
+        let fx = main_x + main_w - 314.0
         let fy = code_y + 8.0
-        push_quad_ex(win, fx, fy, 260.0, 32.0, 8.0, 1.0, bg_modal(), border_focus())
-        let fd = if str_len(find_q) == 0 { "Find in file (Enter = next)..." } else { text_truncate(`${find_q}|`, 26) }
-        draw_text(win, fd, fx + 10.0, fy + 9.0, 11.5, face_regular(), if str_len(find_q) == 0 { text_dim() } else { text_primary() })
+        push_quad_ex(win, fx, fy, 300.0, 68.0, 8.0, 1.0, bg_modal(), border_focus())
+        push_quad_ex(win, fx + 8.0, fy + 6.0, 284.0, 24.0, 5.0, 1.0, bg_card(), if !repl_focus { border_focus() } else { border_subtle() })
+        let fd = if str_len(find_q) == 0 { "Find in file (Enter = next)..." } else if !repl_focus { text_truncate(`${find_q}|`, 32) } else { text_truncate(find_q, 32) }
+        draw_text(win, fd, fx + 14.0, fy + 11.0, 11.0, face_regular(), if str_len(find_q) == 0 { text_dim() } else { text_primary() })
+
+        push_quad_ex(win, fx + 8.0, fy + 36.0, 200.0, 24.0, 5.0, 1.0, bg_card(), if repl_focus { border_focus() } else { border_subtle() })
+        let rd = if str_len(repl_q) == 0 { "Replace with..." } else if repl_focus { text_truncate(`${repl_q}|`, 22) } else { text_truncate(repl_q, 22) }
+        draw_text(win, rd, fx + 14.0, fy + 41.0, 11.0, face_regular(), if str_len(repl_q) == 0 { text_dim() } else { text_primary() })
+
+        let rhov = hit_rect(mx, my, fx + 214.0, fy + 36.0, 78.0, 24.0)
+        push_quad_ex(win, fx + 214.0, fy + 36.0, 78.0, 24.0, 5.0, 1.0, if rhov { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "Replace All", fx + 221.0, fy + 41.5, 10.0, face_semibold(), text_white())
     }
     pop_clip(win)
 
