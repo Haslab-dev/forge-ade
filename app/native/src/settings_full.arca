@@ -11,8 +11,9 @@ import {
     bg_modal, bg_backdrop, border_subtle, border_card, border_strong, border_focus,
     accent_indigo, accent_indigo_dim, accent_cyan, accent_orange,
     accent_green, accent_purple, accent_amber,
-    text_primary, text_secondary, text_muted, text_dim, text_white,
-    face_regular, face_medium, face_semibold, face_mono
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_on_accent,
+    face_regular, face_medium, face_semibold, face_mono,
+    theme_mode, theme_name
 } from "theme"
 import { harness_count, harness_name, harness_cli_bin } from "acp"
 import { permission_label, effort_label } from "rakitkode"
@@ -44,9 +45,10 @@ export fn draw_settings_full(
     win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
     active_sec: i64, search_q: string,
     workspace_dir: string, active_harness: i64, active_prov: i64,
-    perm_mode: i64, effort_idx: i64,
+    perm_mode: i64, effort_idx: i64, pet_enabled: bool,
     cli_avail: Vec,
     pnames: StringVec, purls: StringVec, pkeys: StringVec, pmodels: StringVec,
+    new_prov_name: string, new_prov_url: string, new_prov_model: string, prov_form_focus: i64,
     ag_emails: StringVec, ag_tiers: StringVec, ag_actives: StringVec,
     sched_prompts: StringVec, sched_intervals: StringVec,
     mcp_names: StringVec, mcp_cmds: StringVec, mcp_enableds: StringVec,
@@ -124,28 +126,39 @@ export fn draw_settings_full(
         draw_text(win, `Projects: ${proj_cnt}   ·   Recent Sessions: ${hist_cnt}   ·   Configured Bots: ${bot_cnt}`, rx + 14.0, cy + 184.0, 11.5, face_regular(), accent_green())
         draw_text(win, "100% Pure Arca Runtime · Zero C App Logic · Reclaimable Scratch Arena", rx + 14.0, cy + 202.0, 11.0, face_regular(), text_muted())
     } else if active_sec == 1 {
-        // 1. Appearance (Interactive Theme Presets + Typography + Rendering info)
-        push_quad_ex(win, rx, cy, rw, 106.0, 9.0, 1.0, bg_card(), border_card())
-        draw_text(win, "Theme & Color Mode", rx + 14.0, cy + 12.0, 13.0, face_semibold(), text_primary())
-        draw_text(win, "ForgeADE Dark (Obsidian #171620 · Geist Variable · Metal GPU)", rx + 14.0, cy + 34.0, 11.5, face_regular(), text_muted())
+        // 1. Appearance (LIVE Dark & Light Mode Switching + Desktop Pet Toggle + Typography)
+        let tm = theme_mode()
+        push_quad_ex(win, rx, cy, rw, 114.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Theme & Color Mode (Live Instant Switch)", rx + 14.0, cy + 12.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, `Active: ${theme_name()} · Updates Metal GPU palette & macOS window chrome`, rx + 14.0, cy + 34.0, 11.5, face_regular(), text_muted())
 
-        // Interactive Theme Mode Pills
-        push_quad_ex(win, rx + 14.0, cy + 60.0, 108.0, 30.0, 7.0, 1.0, bg_active(), border_focus())
-        draw_text(win, "● Obsidian Dark", rx + 24.0, cy + 68.0, 11.5, face_medium(), text_white())
-        push_quad_ex(win, rx + 130.0, cy + 60.0, 104.0, 30.0, 7.0, 1.0, bg_pill(), border_subtle())
-        draw_text(win, "Midnight Iris", rx + 144.0, cy + 68.0, 11.5, face_medium(), text_secondary())
-        push_quad_ex(win, rx + 242.0, cy + 60.0, 96.0, 30.0, 7.0, 1.0, bg_pill(), border_subtle())
-        draw_text(win, "System Auto", rx + 254.0, cy + 68.0, 11.5, face_medium(), text_secondary())
+        // Interactive Theme Mode Pills: Obsidian Dark (0) | Midnight Iris (1) | Warm Stone Light (2)
+        let t0a = (tm == 0); let t1a = (tm == 1); let t2a = (tm == 2)
+        push_quad_ex(win, rx + 14.0, cy + 62.0, 132.0, 32.0, 7.0, 1.0, if t0a { bg_active() } else { bg_pill() }, if t0a { border_focus() } else { border_subtle() })
+        draw_text(win, if t0a { "● Obsidian Dark" } else { "Obsidian Dark" }, rx + 24.0, cy + 71.0, 11.5, face_medium(), if t0a { text_white() } else { text_secondary() })
 
-        push_quad_ex(win, rx, cy + 118.0, rw, 84.0, 9.0, 1.0, bg_card(), border_card())
-        draw_text(win, "Typography (CoreText Variable OpenType)", rx + 14.0, cy + 130.0, 13.0, face_semibold(), text_primary())
-        draw_text(win, "UI Sans: Geist-Variable.ttf (400 / 500 / 600 / 700 · half-pt precision)", rx + 14.0, cy + 154.0, 11.5, face_regular(), text_secondary())
-        draw_text(win, "Code Mono: GeistMono-Variable.ttf (400 / 500 · 12px inline pills & diff)", rx + 14.0, cy + 174.0, 11.0, face_mono(), accent_cyan())
+        push_quad_ex(win, rx + 154.0, cy + 62.0, 126.0, 32.0, 7.0, 1.0, if t1a { bg_active() } else { bg_pill() }, if t1a { border_focus() } else { border_subtle() })
+        draw_text(win, if t1a { "● Midnight Iris" } else { "Midnight Iris" }, rx + 166.0, cy + 71.0, 11.5, face_medium(), if t1a { text_white() } else { text_secondary() })
 
-        push_quad_ex(win, rx, cy + 214.0, rw, 78.0, 9.0, 1.0, bg_card(), border_card())
-        draw_text(win, "Unified Metal GPU Rendering", rx + 14.0, cy + 226.0, 13.0, face_semibold(), text_primary())
-        draw_text(win, "Double-buffered CAMetalLayer · CoreText Retina 2x R8 Atlas · 48 Tabler SVG Icons", rx + 14.0, cy + 250.0, 11.5, face_regular(), text_secondary())
-        draw_text(win, "Live telemetry: < 20 MB app heap · 0.0% idle CPU · 1:1 precision trackpad scroll", rx + 14.0, cy + 268.0, 11.0, face_mono(), accent_green())
+        push_quad_ex(win, rx + 288.0, cy + 62.0, 152.0, 32.0, 7.0, 1.0, if t2a { bg_active() } else { bg_pill() }, if t2a { border_focus() } else { border_subtle() })
+        draw_text(win, if t2a { "☀ Warm Stone Light" } else { "☀ Warm Stone Light" }, rx + 298.0, cy + 71.0, 11.5, face_medium(), if t2a { text_white() } else { text_secondary() })
+
+        // Desktop Companion Pet Toggle Card
+        push_quad_ex(win, rx, cy + 126.0, rw, 58.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Desktop Pet Companion Widget", rx + 14.0, cy + 138.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "Animated GPU companion in bottom-right corner that reacts to Agent streaming", rx + 14.0, cy + 158.0, 11.0, face_regular(), text_muted())
+        push_quad_ex(win, rx + rw - 88.0, cy + 141.0, 74.0, 28.0, 7.0, 1.0, if pet_enabled { accent_green() } else { bg_pill() }, border_subtle())
+        draw_text(win, if pet_enabled { "Enabled" } else { "Hidden" }, rx + rw - 74.0, cy + 148.0, 11.0, face_semibold(), if pet_enabled { text_on_accent() } else { text_secondary() })
+
+        push_quad_ex(win, rx, cy + 196.0, rw, 84.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Typography (CoreText Variable OpenType)", rx + 14.0, cy + 208.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "UI Sans: Geist-Variable.ttf (400/500/600/700 + Italic · half-pt precision)", rx + 14.0, cy + 232.0, 11.5, face_regular(), text_secondary())
+        draw_text(win, "Code Mono: GeistMono-Variable.ttf (400/500 · 12px inline pills & diff)", rx + 14.0, cy + 252.0, 11.0, face_mono(), accent_cyan())
+
+        push_quad_ex(win, rx, cy + 292.0, rw, 78.0, 9.0, 1.0, bg_card(), border_card())
+        draw_text(win, "Unified Metal GPU Rendering", rx + 14.0, cy + 304.0, 13.0, face_semibold(), text_primary())
+        draw_text(win, "Double-buffered CAMetalLayer · CoreText Retina 2x R8 Atlas · 48 Tabler SVG Icons", rx + 14.0, cy + 328.0, 11.5, face_regular(), text_secondary())
+        draw_text(win, "Live telemetry: < 20 MB app heap · 0.0% idle CPU · 1:1 precision trackpad scroll", rx + 14.0, cy + 346.0, 11.0, face_mono(), accent_green())
     } else if active_sec == 2 {
         // 2. Shortcuts
         let mut ki: i64 = 0
@@ -177,18 +190,38 @@ export fn draw_settings_full(
             hi = hi + 1
         }
 
-        draw_text(win, "INTERNAL LLM PROVIDERS (CLICK TO ACTIVATE)", rx, cy + 90.0, 10.5, face_semibold(), text_dim())
+        draw_text(win, "INTERNAL LLM PROVIDERS (CLICK TO ACTIVATE · ADD / DELETE)", rx, cy + 90.0, 10.5, face_semibold(), text_dim())
+        // Inline `+ Add Provider` quick row (Name | Base URL | Model | + Add)
+        let f_y = cy + 110.0
+        push_quad_ex(win, rx, f_y, 116.0, 28.0, 6.0, 1.0, bg_card(), if prov_form_focus == 1 { border_focus() } else { border_subtle() })
+        draw_text(win, if str_len(new_prov_name) == 0 { "Name..." } else { text_truncate(`${new_prov_name}${if prov_form_focus == 1 { "|" } else { "" }}`, 14) }, rx + 8.0, f_y + 7.0, 10.5, face_regular(), if str_len(new_prov_name) == 0 { text_dim() } else { text_primary() })
+
+        push_quad_ex(win, rx + 122.0, f_y, 200.0, 28.0, 6.0, 1.0, bg_card(), if prov_form_focus == 2 { border_focus() } else { border_subtle() })
+        draw_text(win, if str_len(new_prov_url) == 0 { "http://127.0.0.1:11434" } else { text_truncate(`${new_prov_url}${if prov_form_focus == 2 { "|" } else { "" }}`, 24) }, rx + 130.0, f_y + 7.0, 10.5, face_mono(), if str_len(new_prov_url) == 0 { text_dim() } else { text_primary() })
+
+        push_quad_ex(win, rx + 328.0, f_y, rw - 404.0, 28.0, 6.0, 1.0, bg_card(), if prov_form_focus == 3 { border_focus() } else { border_subtle() })
+        draw_text(win, if str_len(new_prov_model) == 0 { "model-id..." } else { text_truncate(`${new_prov_model}${if prov_form_focus == 3 { "|" } else { "" }}`, 20) }, rx + 336.0, f_y + 7.0, 10.5, face_mono(), if str_len(new_prov_model) == 0 { text_dim() } else { text_primary() })
+
+        let addp_hov = hit_rect(mx, my, rx + rw - 70.0, f_y, 70.0, 28.0)
+        push_quad_ex(win, rx + rw - 70.0, f_y, 70.0, 28.0, 6.0, 1.0, if addp_hov { accent_indigo() } else { bg_active() }, border_focus())
+        draw_text(win, "+ Add", rx + rw - 54.0, f_y + 7.0, 11.0, face_semibold(), text_on_accent())
+
         let mut pi: i64 = 0
-        let mut ry = cy + 112.0
-        while pi < pmodels.len() && pi < 7 {
+        let mut ry = cy + 148.0
+        while pi < pmodels.len() && pi < 6 {
             let act = (pi == active_prov && active_harness == 0)
-            let hov = hit_rect(mx, my, rx, ry, rw, 46.0)
-            push_quad_ex(win, rx, ry, rw, 46.0, 8.0, 1.0, if act { bg_active() } else if hov { bg_hover() } else { bg_card() }, if act { border_focus() } else { border_subtle() })
-            draw_text(win, `${pnames.get(pi)} · ${pmodels.get(pi)}`, rx + 14.0, ry + 7.0, 12.0, face_semibold(), if act { text_white() } else { text_primary() })
-            draw_text(win, text_truncate(purls.get(pi), 50), rx + 14.0, ry + 25.0, 10.5, face_mono(), text_muted())
+            let hov = hit_rect(mx, my, rx, ry, rw, 44.0)
+            push_quad_ex(win, rx, ry, rw, 44.0, 8.0, 1.0, if act { bg_active() } else if hov { bg_hover() } else { bg_card() }, if act { border_focus() } else { border_subtle() })
+            draw_text(win, `${pnames.get(pi)} · ${pmodels.get(pi)}`, rx + 14.0, ry + 6.0, 12.0, face_semibold(), if act { text_white() } else { text_primary() })
+            draw_text(win, text_truncate(purls.get(pi), 48), rx + 14.0, ry + 24.0, 10.5, face_mono(), text_muted())
             let hk = str_len(pkeys.get(pi)) > 0
-            draw_text(win, if hk { "API Key OK" } else { "Local" }, rx + rw - 82.0, ry + 15.0, 11.0, face_semibold(), if hk { accent_green() } else { accent_cyan() })
-            ry = ry + 52.0
+            draw_text(win, if hk { "API Key" } else { "Local" }, rx + rw - 102.0, ry + 14.0, 10.5, face_semibold(), if hk { accent_green() } else { accent_cyan() })
+            if pmodels.len() > 1 {
+                let dhov = hit_rect(mx, my, rx + rw - 32.0, ry + 10.0, 22.0, 24.0)
+                push_quad(win, rx + rw - 32.0, ry + 10.0, 22.0, 24.0, 5.0, if dhov { accent_orange() } else { bg_pill() })
+                draw_text(win, "×", rx + rw - 25.0, ry + 14.0, 12.0, face_semibold(), text_primary())
+            }
+            ry = ry + 50.0
             pi = pi + 1
         }
     } else if active_sec == 4 {
@@ -219,16 +252,19 @@ export fn draw_settings_full(
             si = si + 1
         }
     } else if active_sec == 6 {
-        // 6. Extensions (MCP Servers + Skills + Plugins)
-        draw_text(win, `MCP SERVERS (${mcp_names.len()}) · ~/.forge-ade/mcp_servers.json`, rx, cy, 10.5, face_semibold(), text_dim())
+        // 6. Extensions (Click MCP Server to Toggle Enabled/Disabled + Skills + Plugins)
+        draw_text(win, `MCP SERVERS (${mcp_names.len()}) · CLICK ROW TO TOGGLE · ~/.forge-ade/mcp_servers.json`, rx, cy, 10.0, face_semibold(), text_dim())
         let mut mi: i64 = 0
         let mut ry = cy + 22.0
         while mi < mcp_names.len() && mi < 5 {
             let en = str_eq(mcp_enableds.get(mi), "1")
-            push_quad_ex(win, rx, ry, rw, 36.0, 7.0, 1.0, bg_card(), border_subtle())
+            let mhov = hit_rect(mx, my, rx, ry, rw, 36.0)
+            push_quad_ex(win, rx, ry, rw, 36.0, 7.0, 1.0, if mhov { bg_hover() } else { bg_card() }, border_subtle())
             push_quad(win, rx + 12.0, ry + 14.0, 7.0, 7.0, 3.5, if en { accent_green() } else { text_dim() })
             draw_text(win, mcp_names.get(mi), rx + 26.0, ry + 10.0, 12.0, face_semibold(), text_primary())
-            draw_text(win, mcp_cmds.get(mi), rx + rw - 110.0, ry + 10.0, 11.0, face_mono(), text_muted())
+            draw_text(win, mcp_cmds.get(mi), rx + rw - 178.0, ry + 10.0, 11.0, face_mono(), text_muted())
+            push_quad(win, rx + rw - 66.0, ry + 8.0, 54.0, 20.0, 10.0, if en { accent_green() } else { bg_pill() })
+            draw_text(win, if en { "ON" } else { "OFF" }, rx + rw - 49.0, ry + 11.0, 10.0, face_semibold(), if en { text_on_accent() } else { text_muted() })
             ry = ry + 42.0
             mi = mi + 1
         }

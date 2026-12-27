@@ -14,7 +14,7 @@ import {
 } from "theme"
 import { len as str_len } from "std/string"
 
-export fn palette_cmd_count() -> i64 { return 12 }
+export fn palette_cmd_count() -> i64 { return 17 }
 
 export fn palette_cmd_label(idx: i64) -> string {
     if idx == 0 { return "Switch to Agent Mode" }
@@ -28,7 +28,12 @@ export fn palette_cmd_label(idx: i64) -> string {
     if idx == 8 { return "Open Settings (9 Sections)" }
     if idx == 9 { return "Toggle Sidebar Drawer" }
     if idx == 10 { return "Switch Harness: Antigravity (AGY) ACP" }
-    return "Switch Harness: ForgeADE Internal"
+    if idx == 11 { return "Switch Harness: ForgeADE Internal" }
+    if idx == 12 { return "Open SSH Remote Connections" }
+    if idx == 13 { return "Open Embedded Browser Viewer" }
+    if idx == 14 { return "Cycle Theme (Dark / Midnight / Light)" }
+    if idx == 15 { return "Toggle 2-Pane Split View" }
+    return "Toggle Desktop Pet Companion"
 }
 
 export fn palette_cmd_hint(idx: i64) -> string {
@@ -36,6 +41,11 @@ export fn palette_cmd_hint(idx: i64) -> string {
     if idx == 6 { return "⌘J" }
     if idx == 7 { return "⌘E" }
     if idx == 8 { return "⚙" }
+    if idx == 12 { return "/ssh" }
+    if idx == 13 { return "/browser" }
+    if idx == 14 { return "Theme" }
+    if idx == 15 { return "Split" }
+    if idx == 16 { return "Pet" }
     return "Mode"
 }
 

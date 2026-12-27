@@ -76,6 +76,10 @@ import {
     draw_rename_modal, draw_new_task_modal, draw_worktree_modal
 } from "./modals.arca"
 import {
+    load_ssh_hosts, draw_ssh_modal, draw_browser_chrome,
+    music_toggle_system, draw_music_pill, draw_pet_widget, draw_split_file_pane
+} from "./extras.arca"
+import {
     git_refresh_all, git_load_file_diff, git_load_commit_diff,
     git_stage_file, git_unstage_file, git_discard_file, git_stage_all, git_unstage_all,
     git_commit, git_checkout, git_create_branch, git_remote_op, git_stash_op, git_remote_host,
@@ -666,6 +670,25 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     let mut thread_find_idx: i64 = 0
     let mut thread_find_total: i64 = 0
 
+    // Wave 6 & 7: Settings Provider Form, 2-Pane Split View, SSH Remote, Embedded Browser, Music Pill, Pet
+    let mut new_prov_name = ""
+    let mut new_prov_url = ""
+    let mut new_prov_model = ""
+    let mut prov_form_focus: i64 = 0
+    let mut split_view_open: bool = false
+    let mut ssh_open: bool = false
+    let mut ssh_custom_host = ""
+    let ssh_hosts = StringVec.new()
+    let ssh_metas = StringVec.new()
+    let mut browser_open: bool = false
+    let mut browser_url = "https://github.com/ProjectArca/arca"
+    let mut browser_wv: i64 = 0
+    let mut music_playing: bool = false
+    let mut music_track: i64 = 0
+    let mut pet_enabled: bool = false
+    let mut pet_happy_until: i64 = 0
+    let mut pet_mood: i64 = 0
+
     let tab_paths = StringVec.new()
     let tab_titles = StringVec.new()
     let tab_projs = StringVec.new()
@@ -1036,8 +1059,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         let show_drawer = drawer_open && (mode == 0 || mode == 2)
         let dw = if show_drawer && mode == 2 { drawer_width() } else if mode == 1 { bot_nav_w() } else { 0.0 }
         let right_dock_w = if mode == 1 && bot_insp_open { bot_insp_w() } else if mode == 0 && right_drawer_open && right_drawer_pinned { right_drawer_width(ww, right_drawer_expanded) } else { 0.0 }
+        let split_w = if mode == 0 && split_view_open && !git_client_open && !browser_open { max_f64(280.0, (ww - rw - dw - right_dock_w) * 0.44) } else { 0.0 }
         let main_x = rw + dw
-        let main_w = max_f64(320.0, ww - main_x - right_dock_w)
+        let main_w = max_f64(320.0, ww - main_x - right_dock_w - split_w)
         let top_h = topbar_height()
         let st_h = statusbar_height()
         let comp_h = composer_height()
@@ -1140,6 +1164,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 bot_view_tab, bot_new_job, bot_names, sched_prompts, sched_intervals, sched_enableds,
                 bg_cmds, bg_cwds, bg_statuses, kb_titles, kb_statuses
             )
+        } else if browser_open {
+            draw_browser_chrome(win, main_x, main_w + split_w, top_h, wh - top_h - st_h, mx, my, browser_url)
         } else if mode == 0 && git_client_open {
             git_diff_content_h = draw_git_client(
                 win, main_x, main_w, top_h, wh - top_h - st_h, mx, my,
@@ -1203,9 +1229,16 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             } else {
                 cmenu_names.clear(); cmenu_sel = 0
             }
+            if split_w > 0.0 {
+                draw_split_file_pane(win, main_x + main_w, top_h, split_w, wh - top_h - st_h, mx, my, ed_file_name, ed_tb.to_text())
+            }
         }
 
         draw_status_bar(win, ww, wh, git_branch, harness, status_msg, last_tps, is_streaming)
+        draw_music_pill(win, ww, wh, mx, my, music_playing, music_track)
+        if pet_enabled && !browser_open {
+            draw_pet_widget(win, ww, wh, mx, my, is_streaming, pet_happy_until, now_ms(), pet_mood)
+        }
 
         // Floating Overlays (Painter's Order Top Layer: Floating Left Sidebar, Floating Right Sidebar, Flyouts, Popovers, Context Menu!)
         if show_drawer && mode == 0 {
@@ -1244,14 +1277,16 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         if settings_open {
             draw_settings_full(
                 win, ww, wh, mx, my, settings_tab, settings_search,
-                workspace_dir, harness, active_prov, perm_mode, effort_idx, cli_avail,
+                workspace_dir, harness, active_prov, perm_mode, effort_idx, pet_enabled, cli_avail,
                 prov_names, prov_urls, prov_keys, prov_models,
+                new_prov_name, new_prov_url, new_prov_model, prov_form_focus,
                 ag_emails, ag_tiers, ag_actives,
                 sched_prompts, sched_intervals,
                 mcp_names, mcp_cmds, mcp_enableds, ext_skills, ext_plugins, ext_memories,
                 proj_names.len(), hist_titles.len(), bot_names.len()
             )
         }
+        if ssh_open { draw_ssh_modal(win, ww, wh, mx, my, ssh_custom_host, ssh_hosts, ssh_metas) }
         if bot_reset_open { draw_bot_reset_modal(win, ww, wh, mx, my, cur_bot_name) }
         if kb_detail_idx >= 0 && kb_detail_idx < kb_keys.len() {
             draw_kanban_detail_modal(win, ww, wh, mx, my, kb_keys.get(kb_detail_idx), kb_ed_title, kb_ed_desc, kb_ed_status, kb_ed_pri, kb_ed_assignee, kb_ed_focus)
@@ -1266,9 +1301,25 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             else { toast_msg = "" }
         }
 
-        // Synchronize Embedded macOS WKWebView (Studio Canvas) — strictly hidden when any overlay is open!
-        let any_overlay = settings_open || quota_open || popover_open != 0 || history_flyout || proj_flyout_idx >= 0 || bot_reset_open || kb_detail_idx >= 0 || palette_open || ctx_open || right_drawer_open || modal_kind != 0
-        let show_wv = (mode == 4) && (studio_sub == 0) && (studio_canvas_view == 0 || studio_canvas_view == 1) && !any_overlay
+        // Synchronize Embedded macOS WKWebView (Studio Canvas & Embedded Browser Viewer) — strictly hidden when any overlay is open!
+        let any_overlay = settings_open || quota_open || popover_open != 0 || history_flyout || proj_flyout_idx >= 0 || bot_reset_open || kb_detail_idx >= 0 || palette_open || ctx_open || right_drawer_open || modal_kind != 0 || ssh_open
+        let show_browser_wv = browser_open && !any_overlay
+        if show_browser_wv {
+            let bw_x = main_x + 2.0
+            let bw_y = top_h + 44.0 + 2.0
+            let bw_w = max_f64(200.0, main_w + split_w - 4.0)
+            let bw_h = max_f64(140.0, wh - top_h - st_h - 48.0)
+            if browser_wv == 0 {
+                browser_wv = webview_attach(win, bw_x, bw_y, bw_w, bw_h)
+                let _ld = webview_load_url(browser_wv, browser_url)
+            } else {
+                webview_set_frame(win, browser_wv, bw_x, bw_y, bw_w, bw_h)
+            }
+            webview_set_visible(browser_wv, true)
+        } else if browser_wv > 0 {
+            webview_set_visible(browser_wv, false)
+        }
+        let show_wv = !browser_open && (mode == 4) && (studio_sub == 0) && (studio_canvas_view == 0 || studio_canvas_view == 1) && !any_overlay
         if show_wv {
             let sw_st = studio_side_w(studio_side_open)
             let work_x_st = main_x + sw_st
@@ -1372,7 +1423,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     sh_total = sh_total + (1.0 * ws_files.len()) * 32.0
                 }
                 sidebar_scroll = scroll_apply(sidebar_scroll, dy, 1.0, sh_total, wh - top_h - st_h - 124.0)
-            } else if mode == 0 && git_client_open {
+            } else if browser_open {
+            draw_browser_chrome(win, main_x, main_w + split_w, top_h, wh - top_h - st_h, mx, my, browser_url)
+        } else if mode == 0 && git_client_open {
                 let split_x = if git_sub_tab == 0 { main_x + min_f64(310.0, max_f64(240.0, main_w * 0.30)) } else if git_sub_tab == 2 { main_x + min_f64(380.0, max_f64(260.0, main_w * 0.36)) } else { main_x + main_w }
                 if mx < split_x {
                     let lh = if git_sub_tab == 0 { 80.0 + (1.0 * (git_staged_p.len() + git_unstaged_p.len())) * 30.0 } else if git_sub_tab == 1 { 40.0 + (1.0 * git_branches.len()) * 38.0 } else { 20.0 + (1.0 * git_chashes.len()) * 52.0 }
@@ -1396,7 +1449,33 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 ed_find_open = false; term_focused = false; ed_git_focus = false
                 palette_open = false; settings_search = ""; ctx_open = false; notes_focused = false
                 git_commit_focused = false; git_branch_focused = false; git_client_open = false
-                modal_kind = 0; thread_find_open = false
+                modal_kind = 0; thread_find_open = false; ssh_open = false; browser_open = false; prov_form_focus = 0
+            } else if ssh_open {
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if text_is_submit(key, mods) {
+                    let h = str_trim(ssh_custom_host)
+                    if str_len(h) > 0 {
+                        ssh_open = false; mode = 2; term_open = true; term_focused = true
+                        if term_fd < 0 { term_fd = pty_spawn("/bin/zsh", 100, 14) }
+                        if term_fd >= 0 { let _w = pty_write(term_fd, `ssh ${h}\n`) }
+                        toast_msg = `Connecting SSH: ${h}`; toast_until_ms = now_ms() + 2600
+                    }
+                } else {
+                    ssh_custom_host = text_apply_key(ssh_custom_host, key, mods, txt, clip)
+                }
+            } else if browser_open && !palette_open && !settings_open {
+                let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
+                if text_is_submit(key, mods) {
+                    let u = str_trim(browser_url)
+                    if str_len(u) > 0 && browser_wv > 0 {
+                        let norm = if str_starts_with(u, "http://") || str_starts_with(u, "https://") { u } else { `https://${u}` }
+                        browser_url = norm
+                        let _ld = webview_load_url(browser_wv, norm)
+                        toast_msg = `Loading ${text_truncate(norm, 36)}`; toast_until_ms = now_ms() + 2200
+                    }
+                } else {
+                    browser_url = text_apply_key(browser_url, key, mods, txt, clip)
+                }
             } else if modal_kind != 0 {
                 let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
                 if text_is_submit(key, mods) {
@@ -1481,7 +1560,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                     else if picked_cmd == 9 { drawer_open = !drawer_open }
                     else if picked_cmd == 10 { harness = 1 }
                     else if picked_cmd == 11 { harness = 0 }
-                    if picked_cmd >= 0 {
+                    else if picked_cmd == 12 { ssh_open = true; let _shc = load_ssh_hosts(ssh_hosts, ssh_metas) }
+                    else if picked_cmd == 13 { browser_open = true; git_client_open = false }
+                    else if picked_cmd == 14 { let _tm = cycle_theme_mode(); toast_msg = `Theme: ${theme_name()}`; toast_until_ms = now_ms() + 2400 }
+                    else if picked_cmd == 15 { mode = 0; split_view_open = !split_view_open }
+                    else if picked_cmd == 16 { pet_enabled = !pet_enabled }
+                    if picked_cmd >= 0 && picked_cmd != 14 {
                         toast_msg = palette_cmd_label(picked_cmd); toast_until_ms = now_ms() + 3000
                     }
                 } else {
@@ -1490,7 +1574,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             } else if settings_open {
                 let clip = if is_cmd && key == 9 { clipboard_read() } else { "" }
-                settings_search = text_apply_key(settings_search, key, mods, txt, clip)
+                if settings_tab == 3 && prov_form_focus == 1 { new_prov_name = text_apply_key(new_prov_name, key, mods, txt, clip) }
+                else if settings_tab == 3 && prov_form_focus == 2 { new_prov_url = text_apply_key(new_prov_url, key, mods, txt, clip) }
+                else if settings_tab == 3 && prov_form_focus == 3 { new_prov_model = text_apply_key(new_prov_model, key, mods, txt, clip) }
+                else { settings_search = text_apply_key(settings_search, key, mods, txt, clip) }
             } else if is_cmd && key == 38 {
                 // Cmd+J: toggle integrated PTY Terminal in Editor Mode
                 if mode != 2 { mode = 2 }
@@ -1813,6 +1900,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         input_text = ""; input_cursor = 0; settings_open = true; settings_search = ""
                     } else if str_eq(prompt, "/model") {
                         input_text = ""; input_cursor = 0; popover_open = 1; model_search = ""
+                    } else if str_eq(prompt, "/ssh") {
+                        input_text = ""; input_cursor = 0; ssh_open = true; let _shc = load_ssh_hosts(ssh_hosts, ssh_metas)
+                    } else if str_eq(prompt, "/browser") {
+                        input_text = ""; input_cursor = 0; browser_open = true; git_client_open = false
                     } else if str_len(prompt) > 0 && !is_streaming {
                         input_text = ""; input_cursor = 0; popover_open = 0
                         let mut full_prompt = prompt
@@ -2232,6 +2323,63 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
+            // 00C. SSH Remote Connections Modal Clicks
+            if !handled && ssh_open {
+                handled = true
+                let mw: f64 = 560.0; let mh: f64 = 400.0
+                let x = center_x(0.0, ww, mw); let y = center_y(0.0, wh, mh)
+                if !hit_rect(mx, my, x, y, mw, mh) || hit_rect(mx, my, x + mw - 38.0, y + 12.0, 24.0, 24.0) {
+                    ssh_open = false
+                } else if hit_rect(mx, my, x + mw - 108.0, y + 56.0, 90.0, 32.0) {
+                    let h = str_trim(ssh_custom_host)
+                    if str_len(h) > 0 {
+                        ssh_open = false; mode = 2; term_open = true; term_focused = true
+                        if term_fd < 0 { term_fd = pty_spawn("/bin/zsh", 100, 14) }
+                        if term_fd >= 0 { let _w = pty_write(term_fd, `ssh ${h}\n`) }
+                        toast_msg = `Connecting SSH: ${h}`; toast_until_ms = now_ms() + 2600
+                    }
+                } else {
+                    let mut si: i64 = 0; let mut ry = y + 122.0
+                    while si < ssh_hosts.len() && si < 5 {
+                        if hit_rect(mx, my, x + 18.0, ry, mw - 36.0, 46.0) {
+                            let h = ssh_hosts.get(si)
+                            ssh_open = false; mode = 2; term_open = true; term_focused = true
+                            if term_fd < 0 { term_fd = pty_spawn("/bin/zsh", 100, 14) }
+                            if term_fd >= 0 { let _w = pty_write(term_fd, `ssh ${h}\n`) }
+                            toast_msg = `Connecting SSH: ${h}`; toast_until_ms = now_ms() + 2600
+                            break
+                        }
+                        ry = ry + 52.0; si = si + 1
+                    }
+                }
+            }
+
+            // 00D. Desktop Pet Widget & Bottom Music Pill Clicks
+            if !handled && pet_enabled && !browser_open {
+                let pwx = ww - 82.0 - 16.0; let pwy = wh - 26.0 - 58.0 - 14.0
+                if hit_rect(mx, my, pwx, pwy, 82.0, 58.0) {
+                    pet_happy_until = now_ms() + 3000; pet_mood = (pet_mood + 1) % 2
+                    toast_msg = "ArcaBot loves the pets! ♥"; toast_until_ms = now_ms() + 2000
+                    handled = true
+                }
+            }
+            if !handled && my >= wh - st_h {
+                let mpx = ww - 322.0
+                if mpx >= 420.0 && hit_rect(mx, my, mpx, wh - st_h + 3.0, 148.0, 20.0) {
+                    if mx >= mpx + 122.0 {
+                        music_playing = !music_playing
+                        let _m = music_toggle_system()
+                        toast_msg = if music_playing { "Focus Audio Playing" } else { "Focus Audio Paused" }
+                    } else {
+                        music_track = (music_track + 1) % 3
+                        music_playing = true
+                        toast_msg = if music_track == 0 { "Track: Lo-Fi Focus" } else if music_track == 1 { "Track: Rain & Synth" } else { "Track: Deep Space" }
+                    }
+                    toast_until_ms = now_ms() + 2000
+                    handled = true
+                }
+            }
+
             // 0A. Command Palette (`⌘K`) Clicks
             if !handled && palette_open {
                 handled = true
@@ -2261,7 +2409,12 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                                 else if i == 9 { drawer_open = !drawer_open }
                                 else if i == 10 { harness = 1 }
                                 else if i == 11 { harness = 0 }
-                                toast_msg = palette_cmd_label(i); toast_until_ms = now_ms() + 3000
+                                else if i == 12 { ssh_open = true; let _shc = load_ssh_hosts(ssh_hosts, ssh_metas) }
+                                else if i == 13 { browser_open = true; git_client_open = false }
+                                else if i == 14 { let _tm = cycle_theme_mode(); toast_msg = `Theme: ${theme_name()}`; toast_until_ms = now_ms() + 2400 }
+                                else if i == 15 { mode = 0; split_view_open = !split_view_open }
+                                else if i == 16 { pet_enabled = !pet_enabled }
+                                if i != 14 { toast_msg = palette_cmd_label(i); toast_until_ms = now_ms() + 3000 }
                                 break
                             }
                             y = y + 37.0; shown = shown + 1
@@ -2390,11 +2543,26 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                         i = i + 1
                     }
+                } else if settings_tab == 1 {
+                    // Live Dark / Midnight / Warm Stone Light Mode + Desktop Pet Toggle!
+                    let rx = mx0 + nav_w + 22.0; let rrw = mw - nav_w - 42.0; let cy = my0 + 60.0
+                    if hit_rect(mx, my, rx + 14.0, cy + 62.0, 132.0, 32.0) {
+                        set_theme_mode(0); toast_msg = "Theme: Obsidian Dark"; toast_until_ms = now_ms() + 2200
+                    } else if hit_rect(mx, my, rx + 154.0, cy + 62.0, 126.0, 32.0) {
+                        set_theme_mode(1); toast_msg = "Theme: Midnight Iris"; toast_until_ms = now_ms() + 2200
+                    } else if hit_rect(mx, my, rx + 288.0, cy + 62.0, 152.0, 32.0) {
+                        set_theme_mode(2); toast_msg = "Theme: Warm Stone Light"; toast_until_ms = now_ms() + 2200
+                    } else if hit_rect(mx, my, rx + rrw - 88.0, cy + 141.0, 74.0, 28.0) {
+                        pet_enabled = !pet_enabled
+                        toast_msg = if pet_enabled { "Desktop Pet enabled" } else { "Desktop Pet hidden" }; toast_until_ms = now_ms() + 2200
+                    }
                 } else if settings_tab == 3 {
-                    // Click Providers & Agents cards
+                    // Click Providers & Agents cards + Inline Add/Delete Provider CRUD!
                     let rx = mx0 + nav_w + 22.0; let rrw = mw - nav_w - 42.0
                     let cy = my0 + 60.0
+                    let f_y = cy + 110.0
                     if my >= cy + 20.0 && my <= cy + 74.0 {
+                        prov_form_focus = 0
                         let hw = (rrw - 24.0) * 0.2
                         let mut hi: i64 = 0; let mut hx = rx
                         while hi < harness_count() {
@@ -2404,15 +2572,63 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             }
                             hx = hx + hw + 6.0; hi = hi + 1
                         }
-                    } else {
-                        let mut pi: i64 = 0; let mut ry = cy + 112.0
-                        while pi < prov_models.len() && pi < 7 {
-                            if hit_rect(mx, my, rx, ry, rrw, 46.0) {
-                                harness = 0; active_prov = pi
-                                toast_msg = `Model: ${prov_names.get(pi)} · ${prov_models.get(pi)}`; toast_until_ms = now_ms() + 3000; break
+                    } else if my >= f_y && my <= f_y + 28.0 {
+                        if hit_rect(mx, my, rx, f_y, 116.0, 28.0) { prov_form_focus = 1; status_msg = "Enter provider name" }
+                        else if hit_rect(mx, my, rx + 122.0, f_y, 200.0, 28.0) { prov_form_focus = 2; status_msg = "Enter provider URL" }
+                        else if hit_rect(mx, my, rx + 328.0, f_y, rrw - 404.0, 28.0) { prov_form_focus = 3; status_msg = "Enter model ID" }
+                        else if hit_rect(mx, my, rx + rrw - 70.0, f_y, 70.0, 28.0) {
+                            let pn = str_trim(new_prov_name)
+                            let pu = if str_len(str_trim(new_prov_url)) > 0 { str_trim(new_prov_url) } else { "http://127.0.0.1:11434" }
+                            let pm = str_trim(new_prov_model)
+                            if str_len(pn) > 0 && str_len(pm) > 0 {
+                                prov_ids.push(`prov-${unix_ms()}`); prov_names.push(pn); prov_urls.push(pu); prov_keys.push(""); prov_models.push(pm)
+                                new_prov_name = ""; new_prov_url = ""; new_prov_model = ""; prov_form_focus = 0
+                                let _sp = save_providers_config(prov_ids, prov_names, prov_urls, prov_keys, prov_models)
+                                toast_msg = `Added provider: ${pn} · ${pm}`; toast_until_ms = now_ms() + 2600
                             }
-                            ry = ry + 52.0; pi = pi + 1
                         }
+                    } else {
+                        prov_form_focus = 0
+                        let mut pi: i64 = 0; let mut ry = cy + 148.0
+                        while pi < prov_models.len() && pi < 6 {
+                            if hit_rect(mx, my, rx, ry, rrw, 44.0) {
+                                if prov_models.len() > 1 && hit_rect(mx, my, rx + rrw - 32.0, ry + 10.0, 22.0, 24.0) {
+                                    let del_n = prov_names.get(pi)
+                                    let ni = StringVec.new(); let nn = StringVec.new(); let nu = StringVec.new(); let nk = StringVec.new(); let nm = StringVec.new()
+                                    let mut k: i64 = 0
+                                    while k < prov_models.len() {
+                                        if k != pi { ni.push(prov_ids.get(k)); nn.push(prov_names.get(k)); nu.push(prov_urls.get(k)); nk.push(prov_keys.get(k)); nm.push(prov_models.get(k)) }
+                                        k = k + 1
+                                    }
+                                    prov_ids.clear(); prov_names.clear(); prov_urls.clear(); prov_keys.clear(); prov_models.clear()
+                                    let mut m: i64 = 0
+                                    while m < nm.len() { prov_ids.push(ni.get(m)); prov_names.push(nn.get(m)); prov_urls.push(nu.get(m)); prov_keys.push(nk.get(m)); prov_models.push(nm.get(m)); m = m + 1 }
+                                    ni.free(); nn.free(); nu.free(); nk.free(); nm.free()
+                                    if active_prov >= prov_models.len() { active_prov = prov_models.len() - 1 }
+                                    let _sp = save_providers_config(prov_ids, prov_names, prov_urls, prov_keys, prov_models)
+                                    toast_msg = `Deleted provider ${del_n}`; toast_until_ms = now_ms() + 2600
+                                } else {
+                                    harness = 0; active_prov = pi
+                                    toast_msg = `Model: ${prov_names.get(pi)} · ${prov_models.get(pi)}`; toast_until_ms = now_ms() + 3000
+                                }
+                                break
+                            }
+                            ry = ry + 50.0; pi = pi + 1
+                        }
+                    }
+                } else if settings_tab == 6 {
+                    // Extensions: Toggle MCP server enabled/disabled and save to mcp_servers.json!
+                    let rx = mx0 + nav_w + 22.0; let rrw = mw - nav_w - 42.0; let cy = my0 + 60.0
+                    let mut mi: i64 = 0; let mut ry = cy + 22.0
+                    while mi < mcp_names.len() && mi < 5 {
+                        if hit_rect(mx, my, rx, ry, rrw, 36.0) {
+                            let cur = mcp_enableds.get(mi)
+                            mcp_enableds.set(mi, if str_eq(cur, "1") { "0" } else { "1" })
+                            let _sm = save_mcp_servers(mcp_names, mcp_cmds, mcp_enableds)
+                            toast_msg = `Toggled MCP: ${mcp_names.get(mi)}`; toast_until_ms = now_ms() + 2400
+                            break
+                        }
+                        ry = ry + 42.0; mi = mi + 1
                     }
                 }
             }
@@ -2759,7 +2975,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 } else if hit_rect(mx, my, r_panel_x, 7.0, 26.0, 24.0) {
                     right_drawer_open = !right_drawer_open
                 } else if hit_rect(mx, my, r_grid_x, 7.0, 26.0, 24.0) {
-                    right_drawer_open = true; right_drawer_tab = 0; right_file_diff = false
+                    // Toggle 2-Pane Split View in Agent Mode!
+                    mode = 0; git_client_open = false; browser_open = false
+                    split_view_open = !split_view_open
+                    toast_msg = if split_view_open { "2-Pane Split View enabled" } else { "Single-Pane View" }; toast_until_ms = now_ms() + 2200
                 } else if hit_rect(mx, my, r_note_x, 7.0, 26.0, 24.0) {
                     right_drawer_open = true; right_drawer_tab = 1; notes_focused = true
                 } else if hit_rect(mx, my, r_git_x, 7.0, 26.0, 24.0) {
@@ -2961,6 +3180,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                         }
                     } else if sb_hit == 1005 {
                         expanded_proj = -1; sidebar_scroll = 0.0
+                    } else if sb_hit == 1006 {
+                        drawer_open = false; ssh_open = true; let _shc = load_ssh_hosts(ssh_hosts, ssh_metas)
                     } else if sb_hit == 1007 {
                         let _nm_id = cycle_theme_mode()
                         toast_msg = `Theme: ${theme_name()}`; toast_until_ms = now_ms() + 2400
@@ -3794,6 +4015,41 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 }
             }
 
+            // 11A. Embedded Browser Viewer Clicks (`Back | Forward | Reload | Go | Ext | Close`)
+            if !handled && browser_open && my >= top_h && my < top_h + 44.0 {
+                handled = true
+                let bw_all = main_w + split_w
+                let url_w = max_f64(180.0, bw_all - 252.0)
+                let go_x = main_x + 112.0 + url_w + 8.0
+                let ext_x = go_x + 46.0
+                let cls_x = main_x + bw_all - 36.0
+                if hit_rect(mx, my, main_x + 12.0, top_h + 9.0, 28.0, 26.0) {
+                    if browser_wv > 0 { webview_go_back(browser_wv) }
+                } else if hit_rect(mx, my, main_x + 44.0, top_h + 9.0, 28.0, 26.0) {
+                    if browser_wv > 0 { webview_go_forward(browser_wv) }
+                } else if hit_rect(mx, my, main_x + 76.0, top_h + 9.0, 28.0, 26.0) {
+                    if browser_wv > 0 { webview_reload(browser_wv) }
+                } else if hit_rect(mx, my, go_x, top_h + 9.0, 40.0, 26.0) {
+                    let u = str_trim(browser_url)
+                    if str_len(u) > 0 && browser_wv > 0 {
+                        let norm = if str_starts_with(u, "http://") || str_starts_with(u, "https://") { u } else { `https://${u}` }
+                        browser_url = norm; let _ld = webview_load_url(browser_wv, norm)
+                    }
+                } else if hit_rect(mx, my, ext_x, top_h + 9.0, 44.0, 26.0) {
+                    let _o = exec_capture(`open "${browser_url}" 2>/dev/null`)
+                } else if hit_rect(mx, my, cls_x, top_h + 9.0, 26.0, 26.0) {
+                    browser_open = false
+                }
+            }
+
+            // 11A2. 2-Pane Split View Right Pane Close button click
+            if !handled && mode == 0 && split_w > 0.0 && mx >= main_x + main_w && my >= top_h && my < wh - st_h {
+                let spx = main_x + main_w
+                if hit_rect(mx, my, spx + split_w - 30.0, top_h + 6.0, 22.0, 22.0) {
+                    split_view_open = false; handled = true
+                }
+            }
+
             // 11B. Full Pixel-Perfect Git Client Clicks (`Changes | Branches | History`)
             if !handled && mode == 0 && git_client_open && my >= top_h && my < wh - st_h {
                 handled = true
@@ -3915,6 +4171,10 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                             input_text = ""; settings_open = true; settings_search = ""
                         } else if str_eq(picked, "/model") {
                             input_text = ""; popover_open = 1; model_search = ""
+                        } else if str_eq(picked, "/ssh") {
+                            input_text = ""; ssh_open = true; let _shc = load_ssh_hosts(ssh_hosts, ssh_metas)
+                        } else if str_eq(picked, "/browser") {
+                            input_text = ""; browser_open = true; git_client_open = false
                         } else {
                             input_text = if str_ends_with(picked, " ") { picked } else { `${picked} ` }
                         }
@@ -4225,6 +4485,7 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
     if bg_proc_handle != 0 { proc_stream_close(bg_proc_handle) }
     if term_fd >= 0 { pty_close(term_fd) }
     if studio_wv > 0 { webview_destroy(studio_wv) }
+    if browser_wv > 0 { webview_destroy(browser_wv) }
     if paint_tex_id > 0 { tex_destroy(win, paint_tex_id) }
     paint_doc.free()
     ed_tb.free()

@@ -1,0 +1,242 @@
+/// ForgeADE Full-Port Extra Surfaces in Pure Arca (Wave 6 & Wave 7):
+/// 1. SSH Remote Connections Modal (`~/.ssh/config` parser + interactive PTY SSH launch)
+/// 2. Embedded Browser Viewer Header (`Back | Forward | Reload | URL Bar | External | Close` over `WKWebView`)
+/// 3. Focus Audio / Music Pill in Status Bar
+/// 4. Interactive Desktop Pet Companion Widget (reacts to Agent streaming & click-to-pet)
+/// 5. 2-Pane Split View Secondary File/Code Pane for Agent Mode
+
+import {
+    push_quad, push_quad_ex, push_clip, pop_clip,
+    draw_icon, draw_text, measure_text_width, exec_capture
+} from "native"
+import { hit_rect, center_x, center_y, min_f64, max_f64, text_truncate } from "ui"
+import {
+    bg_backdrop, bg_modal, bg_sidebar, bg_card, bg_card_code, bg_pill, bg_hover, bg_active,
+    border_subtle, border_card, border_strong, border_focus,
+    accent_indigo, accent_indigo_dim, accent_cyan, accent_green, accent_amber, accent_purple, accent_orange, accent_red,
+    text_primary, text_secondary, text_muted, text_dim, text_white, text_on_accent,
+    face_regular, face_medium, face_semibold, face_bold, face_mono
+} from "theme"
+import { icon_terminal, icon_x, icon_refresh, icon_plus, icon_code, icon_sparkles } from "icons"
+import { draw_highlighted_line } from "./syntax.arca"
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read } from "std/fs"
+import { StringVec } from "std/collections"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower,
+    starts_with as str_starts_with, slice as str_slice, split as str_split, split_count as str_split_count
+} from "std/string"
+
+// ─── 1. SSH Remote Connections Modal (`~/.ssh/config`) ───────────────────────
+
+export fn load_ssh_hosts(hosts_out: StringVec, metas_out: StringVec) -> i64 {
+    hosts_out.clear(); metas_out.clear()
+    let home = env_get("HOME")
+    if str_len(home) == 0 { return 0 }
+    let p = `${home}/.ssh/config`
+    if !fs_exists(p) { return 0 }
+    let raw = fs_read(p)
+    let n = str_split_count(raw, "\n")
+    let mut cur_host = ""
+    let mut cur_hn = ""
+    let mut cur_user = ""
+    let mut i: i64 = 0
+    while i < n && hosts_out.len() < 12 {
+        let ln = str_trim(str_split(raw, "\n", i))
+        let low = str_lower(ln)
+        if str_starts_with(low, "host ") {
+            if str_len(cur_host) > 0 && !str_eq(cur_host, "*") {
+                hosts_out.push(cur_host)
+                let meta = if str_len(cur_user) > 0 && str_len(cur_hn) > 0 { `${cur_user}@${cur_hn}` } else if str_len(cur_hn) > 0 { cur_hn } else { "~/.ssh/config" }
+                metas_out.push(meta)
+            }
+            cur_host = str_trim(str_slice(ln, 5))
+            cur_hn = ""; cur_user = ""
+        } else if str_starts_with(low, "hostname ") {
+            cur_hn = str_trim(str_slice(ln, 9))
+        } else if str_starts_with(low, "user ") {
+            cur_user = str_trim(str_slice(ln, 5))
+        }
+        i = i + 1
+    }
+    if str_len(cur_host) > 0 && !str_eq(cur_host, "*") && hosts_out.len() < 12 {
+        hosts_out.push(cur_host)
+        let meta = if str_len(cur_user) > 0 && str_len(cur_hn) > 0 { `${cur_user}@${cur_hn}` } else if str_len(cur_hn) > 0 { cur_hn } else { "~/.ssh/config" }
+        metas_out.push(meta)
+    }
+    return hosts_out.len()
+}
+
+export fn draw_ssh_modal(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
+    custom_host: string, hosts: StringVec, metas: StringVec
+) needs { Ffi } {
+    push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
+    let mw: f64 = 560.0; let mh: f64 = 400.0
+    let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
+
+    push_quad_ex(win, x, y, mw, mh, 14.0, 1.0, bg_modal(), border_strong())
+    draw_icon(win, icon_terminal(), x + 18.0, y + 16.0, 16.0, accent_cyan())
+    draw_text(win, "SSH Remote Connections", x + 40.0, y + 15.0, 14.5, face_semibold(), text_white())
+
+    let chov = hit_rect(mx, my, x + mw - 38.0, y + 12.0, 24.0, 24.0)
+    if chov { push_quad(win, x + mw - 38.0, y + 12.0, 24.0, 24.0, 6.0, bg_hover()) }
+    draw_icon(win, icon_x(), x + mw - 32.0, y + 18.0, 12.5, text_muted())
+    push_quad(win, x + 14.0, y + 44.0, mw - 28.0, 1.0, 0.0, border_subtle())
+
+    // Quick Connect bar (`user@hostname`)
+    push_quad_ex(win, x + 18.0, y + 56.0, mw - 134.0, 32.0, 8.0, 1.0, bg_card(), border_focus())
+    let cd = if str_len(custom_host) == 0 { "user@hostname or ssh alias...|" } else { text_truncate(`${custom_host}|`, 44) }
+    draw_text(win, cd, x + 28.0, y + 65.0, 12.0, face_mono(), if str_len(custom_host) == 0 { text_dim() } else { text_primary() })
+    let ahov = hit_rect(mx, my, x + mw - 108.0, y + 56.0, 90.0, 32.0)
+    push_quad_ex(win, x + mw - 108.0, y + 56.0, 90.0, 32.0, 8.0, 1.0, if ahov { accent_indigo() } else { bg_active() }, border_focus())
+    draw_text(win, "Connect", x + mw - 87.0, y + 65.0, 12.0, face_semibold(), text_on_accent())
+
+    draw_text(win, `CONFIGURED HOSTS (~/.ssh/config · ${hosts.len()})`, x + 18.0, y + 102.0, 10.0, face_semibold(), text_dim())
+    if hosts.len() == 0 {
+        draw_text(win, "No hosts in ~/.ssh/config yet. Type user@host above and press Enter to connect in PTY Terminal!", x + 18.0, y + 130.0, 11.5, face_regular(), text_muted())
+    } else {
+        let mut i: i64 = 0
+        let mut ry = y + 122.0
+        while i < hosts.len() && i < 5 {
+            let hov = hit_rect(mx, my, x + 18.0, ry, mw - 36.0, 46.0)
+            push_quad_ex(win, x + 18.0, ry, mw - 36.0, 46.0, 8.0, 1.0, if hov { bg_hover() } else { bg_card() }, border_subtle())
+            push_quad(win, x + 30.0, ry + 19.0, 7.0, 7.0, 3.5, accent_green())
+            draw_text(win, hosts.get(i), x + 46.0, ry + 8.0, 12.5, face_semibold(), text_primary())
+            draw_text(win, metas.get(i), x + 46.0, ry + 26.0, 10.5, face_mono(), text_muted())
+            push_quad_ex(win, x + mw - 104.0, ry + 11.0, 74.0, 24.0, 6.0, 1.0, bg_pill(), border_card())
+            draw_text(win, "SSH →", x + mw - 86.0, ry + 16.5, 11.0, face_semibold(), accent_cyan())
+            ry = ry + 52.0; i = i + 1
+        }
+    }
+}
+
+// ─── 2. Embedded Browser Viewer Chrome (`Back | Forward | Reload | URL | Open | Close`) ─
+
+export fn draw_browser_chrome(
+    win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
+    mx: f64, my: f64, url_text: string
+) needs { Ffi } {
+    let hdr_h: f64 = 44.0
+    push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
+    push_quad(win, main_x, view_y + hdr_h - 1.0, main_w, 1.0, 0.0, border_subtle())
+
+    // Back | Forward | Reload
+    push_quad_ex(win, main_x + 12.0, view_y + 9.0, 28.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, main_x + 12.0, view_y + 9.0, 28.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "◀", main_x + 21.0, view_y + 15.0, 11.0, face_semibold(), text_secondary())
+
+    push_quad_ex(win, main_x + 44.0, view_y + 9.0, 28.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, main_x + 44.0, view_y + 9.0, 28.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "▶", main_x + 53.0, view_y + 15.0, 11.0, face_semibold(), text_secondary())
+
+    push_quad_ex(win, main_x + 76.0, view_y + 9.0, 28.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, main_x + 76.0, view_y + 9.0, 28.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_refresh(), main_x + 83.5, view_y + 15.5, 13.0, text_secondary())
+
+    // URL Bar
+    let url_x = main_x + 112.0
+    let url_w = max_f64(180.0, main_w - 252.0)
+    push_quad_ex(win, url_x, view_y + 8.0, url_w, 28.0, 8.0, 1.0, bg_card(), border_focus())
+    draw_text(win, text_truncate(`${url_text}|`, 82), url_x + 12.0, view_y + 15.0, 12.0, face_mono(), text_primary())
+
+    // Go | External | Close
+    let go_x = url_x + url_w + 8.0
+    push_quad_ex(win, go_x, view_y + 9.0, 40.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, go_x, view_y + 9.0, 40.0, 26.0) { accent_indigo() } else { bg_active() }, border_focus())
+    draw_text(win, "Go", go_x + 11.0, view_y + 15.0, 11.0, face_semibold(), text_on_accent())
+
+    let ext_x = go_x + 46.0
+    push_quad_ex(win, ext_x, view_y + 9.0, 44.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, ext_x, view_y + 9.0, 44.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_text(win, "Ext ↗", ext_x + 6.0, view_y + 15.0, 10.5, face_medium(), accent_cyan())
+
+    let cls_x = main_x + main_w - 36.0
+    push_quad_ex(win, cls_x, view_y + 9.0, 26.0, 26.0, 6.0, 1.0, if hit_rect(mx, my, cls_x, view_y + 9.0, 26.0, 26.0) { bg_hover() } else { bg_pill() }, border_subtle())
+    draw_icon(win, icon_x(), cls_x + 6.5, view_y + 15.5, 13.0, text_muted())
+
+    // Metal backdrop behind WKWebView
+    push_quad(win, main_x, view_y + hdr_h, main_w, max_f64(80.0, view_h - hdr_h), 0.0, bg_card_code())
+}
+
+// ─── 3. Focus Audio / Music Pill (Bottom Status Bar) ─────────────────────────
+
+export fn music_toggle_system() -> string needs { Process } {
+    let sp = str_trim(exec_capture("osascript -e 'if application \"Spotify\" is running then tell application \"Spotify\" to playpause' 2>/dev/null"))
+    let _s = sp
+    return "Toggled Focus Audio"
+}
+
+export fn draw_music_pill(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64, playing: bool, track_idx: i64
+) needs { Ffi } {
+    let sh: f64 = 26.0
+    let sy = win_h - sh
+    let pw: f64 = 148.0
+    let px = win_w - 322.0
+    if px < 420.0 { return }
+    let hov = hit_rect(mx, my, px, sy + 3.0, pw, 20.0)
+    push_quad_ex(win, px, sy + 3.0, pw, 20.0, 10.0, 1.0, if playing { accent_indigo_dim() } else if hov { bg_hover() } else { bg_card() }, if playing { border_focus() } else { border_subtle() })
+    let tname = if track_idx == 0 { "Lo-Fi Focus" } else if track_idx == 1 { "Rain & Synth" } else { "Deep Space" }
+    let sym = if playing { "⏸" } else { "▶" }
+    draw_text(win, `♪ ${tname}  ${sym}`, px + 10.0, sy + 6.0, 10.0, face_medium(), if playing { text_white() } else { text_secondary() })
+}
+
+// ─── 4. Interactive Desktop Pet Companion Widget ─────────────────────────────
+
+export fn draw_pet_widget(
+    win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
+    streaming: bool, pet_happy_until: i64, now_t: i64, pet_mood: i64
+) needs { Ffi } {
+    let pw: f64 = 82.0; let ph: f64 = 58.0
+    let px = win_w - pw - 16.0
+    let py = win_h - 26.0 - ph - 14.0
+    let happy = now_t < pet_happy_until
+    let hov = hit_rect(mx, my, px, py, pw, ph)
+
+    push_quad(win, px - 1.0, py + 2.0, pw + 2.0, ph + 2.0, 14.0, 0x05050B88)
+    push_quad_ex(win, px, py, pw, ph, 14.0, 1.0, if hov { bg_active() } else { bg_modal() }, if streaming { accent_cyan() } else if happy { accent_green() } else { border_strong() })
+
+    // Cute Pixel-Vector Robot Companion ("ArcaBot")
+    let bx = px + 23.0; let by = py + 11.0
+    // Ears / Antenna
+    push_quad(win, bx + 15.0, by - 5.0, 4.0, 5.0, 2.0, if streaming { accent_cyan() } else { accent_indigo() })
+    // Head body
+    push_quad_ex(win, bx, by, 34.0, 24.0, 8.0, 1.0, accent_indigo_dim(), border_focus())
+    // Eyes
+    let eye_c = if happy { accent_green() } else if streaming { accent_cyan() } else { text_white() }
+    push_quad(win, bx + 7.0, by + 8.0, 6.0, if happy { 3.0 } else { 6.0 }, 2.5, eye_c)
+    push_quad(win, bx + 21.0, by + 8.0, 6.0, if happy { 3.0 } else { 6.0 }, 2.5, eye_c)
+    // Smile / Visor
+    push_quad(win, bx + 12.0, by + 17.0, 10.0, 2.5, 1.25, if happy { accent_amber() } else { text_muted() })
+
+    let lbl = if happy { "♥ happy!" } else if streaming { "⚡ coding" } else if pet_mood == 1 { "☕ chill" } else { "arca pet" }
+    draw_text(win, lbl, px + 14.0, py + 40.0, 9.5, face_semibold(), if happy { accent_green() } else if streaming { accent_cyan() } else { text_muted() })
+}
+
+// ─── 5. 2-Pane Split View Secondary File/Code Pane (Agent Mode) ──────────────
+
+export fn draw_split_file_pane(
+    win: i64, x: f64, y: f64, w: f64, h: f64, mx: f64, my: f64,
+    file_name: string, content: string
+) needs { Ffi } {
+    push_quad(win, x, y, w, h, 0.0, bg_card_code())
+    push_quad(win, x, y, 1.0, h, 0.0, border_strong())
+
+    // Split Pane Header (`34px`)
+    push_quad(win, x + 1.0, y, w - 1.0, 34.0, 0.0, bg_sidebar())
+    push_quad(win, x + 1.0, y + 33.0, w - 1.0, 1.0, 0.0, border_subtle())
+    draw_icon(win, icon_code(), x + 12.0, y + 10.0, 14.0, accent_cyan())
+    let ttl = if str_len(file_name) > 0 { `Split · ${file_name}` } else { "Split View · Open File" }
+    draw_text(win, text_truncate(ttl, 36), x + 32.0, y + 9.5, 11.5, face_semibold(), text_primary())
+
+    let chov = hit_rect(mx, my, x + w - 30.0, y + 6.0, 22.0, 22.0)
+    if chov { push_quad(win, x + w - 30.0, y + 6.0, 22.0, 22.0, 5.0, bg_hover()) }
+    draw_icon(win, icon_x(), x + w - 25.0, y + 11.0, 12.0, text_muted())
+
+    push_clip(win, x + 4.0, y + 38.0, w - 8.0, max_f64(60.0, h - 42.0))
+    let n = str_split_count(content, "\n")
+    let mut i: i64 = 0
+    let mut cy = y + 44.0
+    while i < n && cy + 18.0 < y + h {
+        draw_text(win, `${i + 1}`, x + 10.0, cy, 10.5, face_mono(), text_dim())
+        draw_highlighted_line(win, text_truncate(str_split(content, "\n", i), 84), x + 40.0, cy, 11.5)
+        cy = cy + 18.0; i = i + 1
+    }
+    pop_clip(win)
+}
