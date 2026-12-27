@@ -1,0 +1,87 @@
+/// Declarative `.arcax` + Tailwind Floating Right-Click Context Menu.
+
+import { StringVec } from "std/collections"
+import { Element, el_arena_reset, el_list_new, el_list_push } from "react"
+import { Row, Text, Divider, ContextMenu, cn, popover_clamp_x, clamp_f64, text_truncate } from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { eq as str_eq, starts_with as str_starts_with } from "std/string"
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+fn menu_height(items: StringVec) -> f64 {
+    let n = items.len()
+    let mut h: f64 = 12.0
+    let mut i: i64 = 0
+    while i < n {
+        if str_eq(items.get(i), "---") {
+            h = h + 9.0
+        } else {
+            h = h + 26.0
+        }
+        i = i + 1
+    }
+    return h
+}
+
+export fn paint_context_menu_arcax(
+    vp: ViewportCtx,
+    anchor_x: f64,
+    anchor_y: f64,
+    items: StringVec
+) needs { Ui } {
+    let n = items.len()
+    if n == 0 {
+        return
+    }
+    el_arena_reset()
+    let mw: f64 = 224.0
+    let mh = menu_height(items)
+    let px = popover_clamp_x(anchor_x + 4.0, mw, vp.ww, 8.0)
+    let py = clamp_f64(anchor_y, 44.0, vp.wh - mh - 32.0)
+
+    let ch = el_list_new()
+    let mut i: i64 = 0
+    while i < n {
+        let lbl = items.get(i)
+        if str_eq(lbl, "---") {
+            el_list_push(ch, <Divider className="my-1" />)
+        } else {
+            let is_del = str_starts_with(lbl, "Delete") || str_starts_with(lbl, "Remove workspace")
+            let row_cls = cn(
+                "h-6 px-2.5 rounded-md items-center cursor-pointer",
+                is_del ? "hover:bg-danger text-danger hover:text-white" : "hover:bg-accent text-primary hover:text-white"
+            )
+            let txt_cls = cn(
+                "text-xs font-medium",
+                is_del ? "text-danger hover:text-white" : "text-primary hover:text-white"
+            )
+            el_list_push(
+                ch,
+                <Row className={row_cls}>
+                    <Text className={txt_cls}>{text_truncate(lbl, 28)}</Text>
+                </Row>
+            )
+        }
+        i = i + 1
+    }
+
+    let menu_el = <ContextMenu className="w-full h-full gap-0.5">{ch}</ContextMenu>
+    let _res = paint_react_region(
+        vp.win,
+        menu_el,
+        px,
+        py,
+        mw,
+        mh,
+        vp.mx,
+        vp.my,
+        false,
+        false,
+        false,
+        active_ui_theme(vp.is_dark),
+        noop_icon
+    )
+}

@@ -1,0 +1,55 @@
+/// React Theme Context & Provider for ForgeADE-Arca (`Dark` / `Light` live switching).
+
+import { rt_slot_get, rt_slot_set } from "std/cell"
+import { Element, Context, createContext, useContext } from "react"
+import { Theme, dark_theme, light_theme } from "ui"
+
+fn slot_theme_ctx_stack() -> i64 {
+    return 82
+}
+
+fn slot_theme_ctx_default() -> i64 {
+    return 83
+}
+
+export fn theme_context() -> Context<Theme> {
+    let sh = rt_slot_get(slot_theme_ctx_stack())
+    let dh = rt_slot_get(slot_theme_ctx_default())
+    if sh != 0 && dh != 0 {
+        return Context<Theme> {
+            stack_handle: sh,
+            default_handle: dh
+        }
+    }
+    let ctx = createContext<Theme>(dark_theme())
+    rt_slot_set(slot_theme_ctx_stack(), ctx.stack_handle)
+    rt_slot_set(slot_theme_ctx_default(), ctx.default_handle)
+    return ctx
+}
+
+export struct ViewportCtx {
+    win: i64,
+    ww: f64,
+    wh: f64,
+    mx: f64,
+    my: f64,
+    is_dark: bool
+}
+
+export fn active_ui_theme(is_dark: bool) -> Theme {
+    return is_dark ? dark_theme() : light_theme()
+}
+
+export fn useTheme() -> Theme {
+    return useContext<Theme>(theme_context())
+}
+
+export fn ThemeProvider(isDark: bool = true, children: i64 = 0) -> Element {
+    let ctx = theme_context()
+    let theme = active_ui_theme(isDark)
+    return (
+        <ctx.Provider value={theme}>
+            {children}
+        </ctx.Provider>
+    )
+}

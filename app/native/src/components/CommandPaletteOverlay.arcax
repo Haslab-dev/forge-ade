@@ -1,0 +1,122 @@
+/// Declarative `.arcax` + Tailwind Toast Banner & Command Palette Modal.
+
+import { Element, el_arena_reset, el_list_new, el_list_push } from "react"
+import { Col, Row, Text, Input, Divider, Modal, Popover, cn, min_f64, max_f64, fuzzy_score } from "ui"
+import { paint_react_region } from "native"
+import { active_ui_theme } from "../context/ThemeContext"
+import { palette_cmd_count, palette_cmd_label } from "../palette.arca"
+import { len as str_len } from "std/string"
+
+fn noop_icon(_name: string) -> i64 {
+    return -1
+}
+
+export fn ToastBanner(message: string = "") -> Element {
+    return (
+        <Popover className="w-full h-full px-4 py-2 items-center justify-center rounded-lg bg-elevated border border-accent shadow-lg">
+            <Text className="text-xs font-medium text-primary">{message}</Text>
+        </Popover>
+    )
+}
+
+export fn paint_toast_banner_arcax(
+    win: i64,
+    ww: f64,
+    wh: f64,
+    is_dark: bool,
+    msg: string
+) needs { Ui } {
+    if str_len(msg) == 0 {
+        return
+    }
+    el_arena_reset()
+    let tw = min_f64(420.0, max_f64(220.0, to_f64(str_len(msg)) * 7.2 + 36.0))
+    let th: f64 = 34.0
+    let tx = (ww - tw) * 0.5
+    let ty = wh - 76.0
+    let el = <ToastBanner message={msg} />
+    let _res = paint_react_region(
+        win,
+        el,
+        tx,
+        ty,
+        tw,
+        th,
+        -1.0,
+        -1.0,
+        false,
+        false,
+        false,
+        active_ui_theme(is_dark),
+        noop_icon
+    )
+}
+
+export fn paint_command_palette_arcax(
+    win: i64,
+    ww: f64,
+    wh: f64,
+    mx: f64,
+    my: f64,
+    is_dark: bool,
+    query: string,
+    sel_idx: i64
+) needs { Ui } {
+    el_arena_reset()
+    let rows = el_list_new()
+    let total = palette_cmd_count()
+    let mut shown: i64 = 0
+    let mut i: i64 = 0
+    while i < total && shown < 8 {
+        let lbl = palette_cmd_label(i)
+        if str_len(query) == 0 || fuzzy_score(query, lbl) >= 0 {
+            let is_sel = shown == sel_idx
+            let row_cls = cn(
+                "h-8 px-3 rounded-md items-center cursor-pointer",
+                is_sel ? "bg-active border border-accent" : "hover:bg-hover"
+            )
+            let txt_cls = cn(
+                "text-sm",
+                is_sel ? "text-white font-medium" : "text-primary"
+            )
+            el_list_push(
+                rows,
+                <Row className={row_cls}>
+                    <Text className={txt_cls}>{lbl}</Text>
+                </Row>
+            )
+            shown = shown + 1
+        }
+        i = i + 1
+    }
+
+    let palette_el = (
+        <Modal open={true}>
+            <Col className="w-[520px] p-4 gap-2.5 bg-modal border border-strong rounded-xl shadow-2xl">
+                <Input
+                    value={query}
+                    placeholder="Type a command or search..."
+                    focused={true}
+                    className="w-full h-9 rounded-lg bg-input border border-accent text-sm text-primary"
+                />
+                <Divider />
+                <Col className="gap-1">{rows}</Col>
+            </Col>
+        </Modal>
+    )
+    let _res = paint_react_region(
+        win,
+        palette_el,
+        0.0,
+        0.0,
+        ww,
+        wh,
+        mx,
+        my,
+        false,
+        false,
+        false,
+        active_ui_theme(is_dark),
+        noop_icon
+    )
+}

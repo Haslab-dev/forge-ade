@@ -116,8 +116,21 @@ import {
 } from "./studio_full.arca"
 import {
     kb_col_index, kb_col_rects, kb_matches_filter, kb_matches_search,
-    draw_kanban_full, draw_kanban_detail_modal, hit_test_kanban_detail_modal
+    draw_kanban_full, hit_test_kanban_detail_modal
 } from "./kanban_view.arca"
+import { forge_store_sync } from "./store/app_store.arca"
+import { ViewportCtx } from "./context/ThemeContext"
+import {
+    KanbanDetailProps, NewTaskProps,
+    paint_kanban_detail_modal_arcax,
+    paint_rename_modal_arcax,
+    paint_new_task_modal_arcax,
+    paint_worktree_modal_arcax,
+    paint_context_menu_arcax,
+    paint_composer_menu_arcax,
+    paint_toast_banner_arcax,
+    paint_command_palette_arcax
+} from "./components"
 import {
     bot_nav_w, bot_insp_w, draw_bot_left_nav, draw_bot_header,
     draw_bot_dashboard_view, draw_bot_right_inspector, draw_bot_reset_modal
@@ -1394,7 +1407,8 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
                     if cmenu_sel >= cm_n { cmenu_sel = cm_n - 1 }
                     if cmenu_sel < 0 { cmenu_sel = 0 }
                     let cbox = responsive_centered(bounds(main_x, comp_y, main_w, comp_h), 820.0, min_pad_x: 16.0)
-                    draw_composer_menu(win, cbox.x, cbox.w, comp_y, mx, my, cm_mode, cmenu_sel, cmenu_items)
+                    let vp_cm = ViewportCtx { win: win, ww: ww, wh: wh, mx: mx, my: my, is_dark: theme_mode() != 2 }
+                    paint_composer_menu_arcax(vp_cm, cbox.x, cbox.w, comp_y, cm_mode, cmenu_sel, cmenu_items)
                 }
             } else {
                 cmenu_items.clear(); cmenu_sel = 0
@@ -1460,19 +1474,44 @@ fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
         }
         if ssh_open { draw_ssh_modal(win, ww, wh, mx, my, ssh_custom_host, ssh_hosts, ssh_metas) }
         if bot_reset_open { draw_bot_reset_modal(win, ww, wh, mx, my, cur_bot_name) }
+        let is_dark_ui = theme_mode() != 2
+        let vp_ov = ViewportCtx { win: win, ww: ww, wh: wh, mx: mx, my: my, is_dark: is_dark_ui }
+        forge_store_sync(mode, is_dark_ui, workspace_dir, git_branch, session_title, modal_kind, toast_msg)
         if kb_detail_idx >= 0 && kb_detail_idx < kb_keys.len() {
-            draw_kanban_detail_modal(win, ww, wh, mx, my, kb_keys.get(kb_detail_idx), kb_ed_title, kb_ed_desc, kb_ed_status, kb_ed_pri, kb_ed_assignee, kb_ed_focus)
+            paint_kanban_detail_modal_arcax(
+                win, ww, wh, mx, my, is_dark_ui,
+                KanbanDetailProps {
+                    taskKey: kb_keys.get(kb_detail_idx),
+                    title: kb_ed_title,
+                    description: kb_ed_desc,
+                    status: kb_ed_status,
+                    priority: kb_ed_pri,
+                    assignee: kb_ed_assignee,
+                    focusField: kb_ed_focus
+                }
+            )
         }
-        if palette_open { draw_command_palette(win, ww, wh, mx, my, palette_q, palette_sel) }
-        if modal_kind == 1 { draw_rename_modal(win, ww, wh, mx, my, modal_text) }
-        else if modal_kind == 2 { draw_new_task_modal(win, ww, wh, mx, my, modal_target_proj, modal_harness, modal_perm, modal_effort, modal_text) }
-        else if modal_kind == 3 { draw_worktree_modal(win, ww, wh, mx, my, workspace_dir, modal_text, worktrees) }
-        if ctx_open { draw_context_menu(win, ww, wh, ctx_x, ctx_y, mx, my, ctx_title, ctx_items) }
+        if palette_open { paint_command_palette_arcax(win, ww, wh, mx, my, is_dark_ui, palette_q, palette_sel) }
+        if modal_kind == 1 { paint_rename_modal_arcax(win, ww, wh, mx, my, is_dark_ui, modal_text) }
+        else if modal_kind == 2 {
+            paint_new_task_modal_arcax(
+                win, ww, wh, mx, my, is_dark_ui,
+                NewTaskProps {
+                    projectName: modal_target_proj,
+                    harness: modal_harness,
+                    permMode: modal_perm,
+                    effortIdx: modal_effort,
+                    prompt: modal_text
+                }
+            )
+        }
+        else if modal_kind == 3 { paint_worktree_modal_arcax(vp_ov, workspace_dir, modal_text, worktrees) }
+        if ctx_open { paint_context_menu_arcax(vp_ov, ctx_x, ctx_y, ctx_items) }
         if img_view_open {
             draw_image_viewer(win, ww, wh, mx, my, img_view_path, img_view_tex, img_view_w, img_view_h, img_view_zoom)
         }
         if str_len(toast_msg) > 0 {
-            if now_ms() < toast_until_ms { draw_toast_banner(win, ww, wh, toast_msg) }
+            if now_ms() < toast_until_ms { paint_toast_banner_arcax(win, ww, wh, is_dark_ui, toast_msg) }
             else { toast_msg = "" }
         }
 

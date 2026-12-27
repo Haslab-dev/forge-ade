@@ -7,5 +7,6 @@ caps = ["Ui", "Clipboard", "Fs", "Net", "Env", "Process", "Tty", "Stdio"]
 test_caps = []
 
 [dependencies]
+react = { path = "../../research/arca/pkg/react" }
 ui = { path = "../../research/arca/pkg/ui" }
 native = { path = "../../research/arca/pkg/native", caps = ["Ui", "Clipboard", "Fs", "Net", "Process", "Tty", "Stdio"], allow_ffi = true }

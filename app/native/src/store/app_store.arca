@@ -1,0 +1,95 @@
+/// Zustand-Style Global Reactive Store for ForgeADE-Arca (`caps = []`).
+///
+/// Centralizes UI mode, active theme, workspace/session metadata, modal state,
+/// and toast notifications so any `.arcax` component can read or subscribe via
+/// `useForgeStore()` / `useSelector(...)`.
+
+import { rt_slot_get, rt_slot_set } from "std/cell"
+import { Store, createStore, useStore, useSelector } from "react"
+
+fn slot_forge_store_cell() -> i64 {
+    return 80
+}
+
+fn slot_forge_store_listeners() -> i64 {
+    return 81
+}
+
+export struct ForgeStoreState {
+    mode: i64,
+    is_dark: bool,
+    workspace_dir: string,
+    git_branch: string,
+    session_title: string,
+    modal_kind: i64,
+    toast_msg: string
+}
+
+fn initial_forge_state() -> ForgeStoreState {
+    return ForgeStoreState {
+        mode: 0,
+        is_dark: true,
+        workspace_dir: "",
+        git_branch: "main",
+        session_title: "New Session",
+        modal_kind: 0,
+        toast_msg: ""
+    }
+}
+
+export fn forge_store() -> Store < ForgeStoreState > {
+    let ch = rt_slot_get(slot_forge_store_cell())
+    let lh = rt_slot_get(slot_forge_store_listeners())
+    if ch != 0 && lh != 0 {
+        return Store < ForgeStoreState > {
+            cell_handle: ch,
+            listeners_handle: lh
+        }
+    }
+    let st = createStore < ForgeStoreState > (initial_forge_state())
+    rt_slot_set(slot_forge_store_cell(), st.cell_handle)
+    rt_slot_set(slot_forge_store_listeners(), st.listeners_handle)
+    return st
+}
+
+export fn forge_store_sync(
+mode: i64,
+is_dark: bool,
+workspace_dir: string,
+git_branch: string,
+session_title: string,
+modal_kind: i64,
+toast_msg: string
+) {
+    let st = forge_store()
+    let cur = st.get()
+    if cur.mode != mode
+    || cur.is_dark != is_dark
+    || cur.workspace_dir != workspace_dir
+    || cur.git_branch != git_branch
+    || cur.session_title != session_title
+    || cur.modal_kind != modal_kind
+    || cur.toast_msg != toast_msg
+    {
+        st.set(ForgeStoreState {
+            mode: mode,
+            is_dark: is_dark,
+            workspace_dir: workspace_dir,
+            git_branch: git_branch,
+            session_title: session_title,
+            modal_kind: modal_kind,
+            toast_msg: toast_msg
+        })
+    }
+}
+
+export fn useForgeStore() -> ForgeStoreState {
+    return useStore < ForgeStoreState > (forge_store())
+}
+
+export fn useForgeIsDark() -> bool {
+    return useSelector < ForgeStoreState, bool > (
+    forge_store(),
+    (s: ForgeStoreState) => s.is_dark
+    )
+}
