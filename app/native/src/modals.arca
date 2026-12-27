@@ -11,10 +11,10 @@ import {
     accent_indigo, accent_cyan, accent_green, accent_purple,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_on_accent,
     face_regular, face_medium, face_semibold, face_mono
-} from "theme"
-import { icon_git_branch, icon_plus, icon_x, icon_sparkles, icon_pencil } from "icons"
-import { harness_count, harness_name, harness_glyph } from "acp"
-import { permission_label, effort_label } from "rakitkode"
+} from "@/app/native/pkg/theme"
+import { icon_git_branch, icon_plus, icon_x, icon_sparkles, icon_pencil } from "@/app/native/pkg/icons"
+import { harness_count, harness_name, harness_glyph } from "@/core/acp"
+import { permission_label, effort_label } from "@/core/rakitkode"
 import { StringVec } from "std/collections"
 import { len as str_len, trim as str_trim, split as str_split, split_count as str_split_count, starts_with as str_starts_with, slice as str_slice } from "std/string"
 
@@ -57,7 +57,7 @@ export fn create_git_worktree(ws_dir: string, branch_name: string) -> string nee
 
 export fn draw_rename_modal(
     win: i64, win_w: f64, win_h: f64, mx: f64, my: f64, text_val: string
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
     let mw: f64 = 420.0; let mh: f64 = 166.0
     let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
@@ -85,7 +85,7 @@ export fn draw_rename_modal(
 export fn draw_new_task_modal(
     win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
     proj_name: string, harness: i64, perm_mode: i64, effort_idx: i64, prompt_val: string
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
     let mw: f64 = 560.0; let mh: f64 = 340.0
     let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
@@ -137,7 +137,7 @@ export fn draw_new_task_modal(
 export fn draw_worktree_modal(
     win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
     active_ws: string, new_branch: string, wt_paths: StringVec, wt_branches: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
     let mw: f64 = 560.0; let mh: f64 = 380.0
     let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)

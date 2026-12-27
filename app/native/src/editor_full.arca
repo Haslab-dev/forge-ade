@@ -14,8 +14,8 @@ import {
     accent_green, accent_green_dim, accent_amber, accent_purple,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
     face_regular, face_medium, face_semibold, face_mono
-} from "theme"
-import { icon_code, icon_folder, icon_floppy, icon_git_branch, icon_terminal, icon_chevron_right, icon_chevron_down, icon_sparkles, icon_search, icon_file } from "icons"
+} from "@/app/native/pkg/theme"
+import { icon_code, icon_folder, icon_floppy, icon_git_branch, icon_terminal, icon_chevron_right, icon_chevron_down, icon_sparkles, icon_search, icon_file } from "@/app/native/pkg/icons"
 import { draw_highlighted_line } from "./syntax.arca"
 import { StringVec, Vec } from "std/collections"
 import {
@@ -33,7 +33,7 @@ fn editor_file_badge(leaf: string) -> string {
     return ext
 }
 
-fn editor_badge_color(ext: string) -> i64 needs { Ffi } {
+fn editor_badge_color(ext: string) -> i64 {
     if str_eq(ext, "MD") { return accent_cyan() }
     if str_eq(ext, "ARC") || str_eq(ext, "RS") || str_eq(ext, "GO") { return accent_indigo() }
     if str_eq(ext, "JSO") || str_eq(ext, "TOM") || str_eq(ext, "YML") { return accent_amber() }
@@ -106,7 +106,7 @@ export fn draw_editor_sidebar(
     sym_names: StringVec, sym_lines: Vec,
     search_q: string, search_hits: StringVec,
     git_files: StringVec, git_commit_msg: string, git_focus: bool
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, x, y0, w, h, 0.0, bg_sidebar())
     push_quad(win, x + w - 1.0, y0, 1.0, h, 0.0, border_subtle())
 
@@ -248,7 +248,7 @@ export fn draw_editor_full(
     tb: TextBuffer, show_diff: bool, diff_text: string,
     find_open: bool, find_q: string, repl_q: string, repl_focus: bool,
     term_open: bool, term_buf: string, term_input: string, term_focused: bool
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     let tb_h: f64 = 40.0
     push_quad(win, main_x, view_y, main_w, tb_h, 0.0, bg_modal())
     push_quad(win, main_x, view_y + tb_h - 1.0, main_w, 1.0, 0.0, border_subtle())

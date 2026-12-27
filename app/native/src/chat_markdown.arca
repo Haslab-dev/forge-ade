@@ -16,7 +16,7 @@ import {
     accent_indigo, accent_cyan, accent_purple,
     text_primary, text_secondary, text_muted, text_dim, text_white,
     face_regular, face_medium, face_semibold, face_bold, face_mono, face_italic
-} from "theme"
+} from "@/app/native/pkg/theme"
 import { draw_highlighted_line } from "./syntax.arca"
 import {
     len as str_len, sub as str_sub, trim as str_trim, find_from as str_find_from,
@@ -102,7 +102,7 @@ fn layout_rich_single_line(
     win: i64, text: string, x: f64, y: f64, max_w: f64,
     size: f64, base_face: i64, line_h: f64, base_col: i64, do_draw: bool,
     mx: f64, my: f64
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     if str_len(text) == 0 { return line_h }
     if !has_rich_inline(text) {
         if do_draw {
@@ -207,7 +207,7 @@ fn layout_rich_inline(
     win: i64, text: string, x: f64, y: f64, max_w: f64,
     size: f64, base_face: i64, line_h: f64, base_col: i64, do_draw: bool,
     mx: f64, my: f64
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     if str_len(text) == 0 { return line_h }
     let lc = str_split_count(text, "\n")
     if lc <= 1 {
@@ -256,7 +256,7 @@ fn table_block_height(row_cnt: i64) -> f64 {
 /// Draw a real multi-column bordered Markdown Table for rows `start_idx .. start_idx + row_cnt`.
 fn draw_markdown_table(
     win: i64, md: MdDoc, start_idx: i64, row_cnt: i64, x: f64, y: f64, text_w: f64
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     let th = table_block_height(row_cnt)
     push_quad_ex(win, x, y, text_w, th, 8.0, 1.0, bg_card(), border_card())
 
@@ -314,7 +314,7 @@ fn measure_code_block_h(code: string) -> f64 {
 }
 
 /// Measure total rendered height of a Markdown message inside `text_w`.
-export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64 needs { Ffi } {
+export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64 needs { Ui } {
     if str_len(content) == 0 { return 22.0 }
     let md = parse_markdown(content)
     let n = md.len()
@@ -358,7 +358,7 @@ export fn measure_markdown_height(win: i64, content: string, text_w: f64) -> f64
 /// Draw structured Markdown inside `(x, y, text_w)` and return final height.
 export fn draw_markdown_content(
     win: i64, content: string, x: f64, y: f64, text_w: f64, mx: f64, my: f64
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     if str_len(content) == 0 { return 22.0 }
     let md = parse_markdown(content)
     let n = md.len()
@@ -449,7 +449,7 @@ export fn draw_markdown_content(
 /// Hit-test whether click `(mx, my)` hit a fenced code block's `Copy` button; returns code text or `""`.
 export fn hit_test_markdown_copy(
     win: i64, content: string, x: f64, y: f64, text_w: f64, mx: f64, my: f64
-) -> string needs { Ffi } {
+) -> string needs { Ui } {
     if str_len(content) == 0 { return "" }
     let md = parse_markdown(content)
     let n = md.len()
@@ -508,7 +508,7 @@ fn extract_first_md_link_url(s: string) -> string {
 /// Hit-test whether click `(mx, my)` landed on a markdown block containing a `[label](url)` link.
 export fn hit_test_markdown_link(
     win: i64, content: string, x: f64, y: f64, text_w: f64, mx: f64, my: f64
-) -> string needs { Ffi } {
+) -> string needs { Ui } {
     if str_len(content) == 0 || !str_contains(content, "](") { return "" }
     let md = parse_markdown(content)
     let n = md.len()

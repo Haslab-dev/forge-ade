@@ -9,7 +9,7 @@ import {
     accent_indigo, accent_cyan, accent_green, accent_amber, accent_purple, accent_orange,
     text_primary, text_secondary, text_muted, text_dim, text_white,
     face_regular, face_medium, face_semibold, face_mono
-} from "theme"
+} from "@/app/native/pkg/theme"
 import { StringVec } from "std/collections"
 import {
     len as str_len, eq as str_eq, trim as str_trim, lower as str_lower,
@@ -104,7 +104,7 @@ export fn draw_composer_menu(
     win: i64, col_x: f64, col_w: f64, comp_y: f64, mx: f64, my: f64,
     menu_mode: i64, sel_idx: i64,
     names: StringVec, descs: StringVec, cats: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     let n = names.len()
     if n == 0 { return }
     let mw = min_f64(520.0, col_w - 24.0)

@@ -5,7 +5,7 @@
 import { draw_text_advance } from "native"
 import {
     text_primary, syn_keyword, syn_string, syn_comment, syn_number, syn_type, face_mono
-} from "theme"
+} from "@/app/native/pkg/theme"
 import { len as str_len, eq as str_eq, sub as str_sub, slice as str_slice, starts_with as str_starts_with, trim as str_trim } from "std/string"
 
 fn is_ident_char(ch: string) -> bool {
@@ -42,7 +42,7 @@ fn is_type_or_builtin(w: string) -> bool {
 }
 
 /// Draw one syntax-highlighted code line at `(x, y)` using monospaced CoreText.
-export fn draw_highlighted_line(win: i64, line: string, x: f64, y: f64, size: f64) needs { Ffi } {
+export fn draw_highlighted_line(win: i64, line: string, x: f64, y: f64, size: f64) needs { Ui } {
     let n = str_len(line)
     if n == 0 { return }
     let trimmed = str_trim(line)

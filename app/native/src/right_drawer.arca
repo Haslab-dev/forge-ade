@@ -15,11 +15,11 @@ import {
     accent_green, accent_green_dim, accent_red, accent_purple,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
     face_regular, face_medium, face_semibold, face_mono
-} from "theme"
+} from "@/app/native/pkg/theme"
 import {
     icon_file_code, icon_file_text, icon_file_diff, icon_plus,
     icon_pin, icon_maximize, icon_x, icon_refresh, icon_external_link
-} from "icons"
+} from "@/app/native/pkg/icons"
 import { draw_highlighted_line } from "./syntax.arca"
 import { draw_thin_scrollbar } from "./widgets.arca"
 import { len as str_len, slice as str_slice, starts_with as str_starts_with, split as str_split, split_count as str_split_count } from "std/string"
@@ -36,7 +36,7 @@ export fn draw_right_drawer(
     file_name: string, file_path: string, file_content: string, show_diff: bool,
     notes_text: string, notes_focused: bool,
     review_diff: string, changed_cnt: i64
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     let dw = right_drawer_width(win_w, expanded)
     let margin: f64 = if pinned { 0.0 } else { 8.0 }
     let x = win_w - dw - margin

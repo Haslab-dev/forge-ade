@@ -17,9 +17,9 @@ import {
     accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark, text_on_accent,
     face_regular, face_medium, face_semibold, face_bold, face_mono
-} from "theme"
-import { icon_palette, icon_sparkles, icon_folder, icon_arrow_up, icon_trash, icon_check } from "icons"
-import { PaintDoc } from "paint"
+} from "@/app/native/pkg/theme"
+import { icon_palette, icon_sparkles, icon_folder, icon_arrow_up, icon_trash, icon_check } from "@/app/native/pkg/icons"
+import { PaintDoc } from "@/core/paint"
 import { draw_highlighted_line } from "./syntax.arca"
 import { measure_markdown_height, draw_markdown_content } from "./chat_markdown.arca"
 import { StringVec, Vec } from "std/collections"
@@ -56,7 +56,7 @@ export fn draw_studio_full(
     pdoc: PaintDoc, paint_tex_id: i64,
     paint_tool: i64, paint_color: i64, paint_size: i64,
     vault_names: StringVec, vault_paths: StringVec, vault_kinds: StringVec, vault_texs: Vec
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     // 1. Studio Header Bar (44px)
     let hdr_h: f64 = 44.0
     push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())

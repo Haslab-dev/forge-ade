@@ -26,28 +26,29 @@ import {
 import {
     hit_rect, center_x, center_y, min_f64, max_f64,
     scroll_clamp, scroll_apply, popover_above_y, popover_clamp_x,
-    has_mod, text_is_submit, text_apply_key, text_truncate, fuzzy_score
+    has_mod, text_is_submit, text_apply_key, text_truncate, fuzzy_score,
+    Bounds, bounds, split_3_cols, responsive_centered
 } from "ui"
 import { TextBuffer, text_buffer_from } from "ui/text_buffer"
 import {
     bg_canvas, rail_width, drawer_width, topbar_height, statusbar_height, composer_height,
     theme_mode, set_theme_mode, cycle_theme_mode, theme_name
-} from "theme"
-import { icon_count, icon_name } from "icons"
+} from "@/app/native/pkg/theme"
+import { icon_count, icon_name } from "@/app/native/pkg/icons"
 import {
     parse_providers_json, parse_bots_json, build_chat_endpoint,
     build_auth_header, build_chat_payload, extract_stream_delta,
     is_stream_done, compute_tps
-} from "rakitkode"
+} from "@/core/rakitkode"
 import {
     harness_count, harness_name, harness_cli_bin, harness_model_count,
     harness_model_label, harness_model_id,
     build_acp_command, extract_acp_conv_id, extract_acp_delta, extract_acp_tool, extract_acp_tool_arg
-} from "acp"
+} from "@/core/acp"
 import {
     load_bot_groups, load_background_jobs, save_background_jobs, load_schedules, save_schedules, save_bots_config,
     load_mcp_servers, save_mcp_servers, save_providers_config, load_forge_subdir
-} from "automations"
+} from "@/core/automations"
 import {
     forge_home_dir, providers_config_path, bots_config_path,
     load_project_groups, load_project_sessions, load_all_recent_sessions,
@@ -57,7 +58,7 @@ import {
     board_tasks_mtime, load_board_tasks_full, save_board_tasks_full, load_ag_accounts_rich, load_studio_vault_rich,
     load_project_icon_paths, save_project_icon_override, load_rail_shortcuts, save_rail_shortcuts,
     load_workspace_notes, save_workspace_notes, fork_session_file, delete_session_file
-} from "sessions"
+} from "@/core/sessions"
 import {
     draw_left_rail, draw_top_bar, draw_sidebar_drawer, sidebar_projects_hit_test,
     rebuild_chat_heights, sum_chat_heights, update_last_chat_height, hit_test_worked_bar,
@@ -105,7 +106,7 @@ import { right_drawer_width, draw_right_drawer } from "./right_drawer.arca"
 import { draw_context_menu, hit_test_context_menu } from "./context_menu.arca"
 import {
     paint_w, paint_h, PaintDoc, paint_doc_empty, paint_doc_new
-} from "paint"
+} from "@/core/paint"
 import {
     paint_swatch_rgba, studio_starter_html, studio_side_w, draw_studio_full
 } from "./studio_full.arca"
@@ -136,7 +137,7 @@ fn path_basename(p: string) -> string {
     return str_slice(p, idx + 1)
 }
 
-fn load_all_fonts() needs { Ffi, Fs } {
+fn load_all_fonts() {
     let f1a = "assets/fonts/Geist-Variable.ttf"
     let f1b = "app/native/assets/fonts/Geist-Variable.ttf"
     let f1c = "/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/fonts/Geist-Variable.ttf"
@@ -152,7 +153,7 @@ fn load_all_fonts() needs { Ffi, Fs } {
     else if fs_exists(f2c) { let _ok = register_font(f2c) }
 }
 
-fn load_all_icons(win: i64) needs { Ffi, Fs } {
+fn load_all_icons(win: i64) {
     let n = icon_count()
     let mut i: i64 = 0
     while i < n {
@@ -242,7 +243,7 @@ fn refresh_workspace_tree(ws_dir: string, expanded: StringVec, out: StringVec) {
     scan_dir_recursive(ws_dir, "", 0, expanded, out)
 }
 
-fn refresh_git_status_list(ws_dir: string, out: StringVec) needs { Process } {
+fn refresh_git_status_list(ws_dir: string, out: StringVec) {
     out.clear()
     let raw = str_trim(exec_capture(`git -C "${ws_dir}" status --porcelain 2>/dev/null`))
     if str_len(raw) == 0 { return }
@@ -255,19 +256,19 @@ fn refresh_git_status_list(ws_dir: string, out: StringVec) needs { Process } {
     }
 }
 
-fn detect_git_branch(ws_dir: string) -> string needs { Process } {
+fn detect_git_branch(ws_dir: string) -> string {
     let out = str_trim(exec_capture(`git -C "${ws_dir}" rev-parse --abbrev-ref HEAD 2>/dev/null`))
     if str_len(out) == 0 { return "no-git" }
     return out
 }
 
-fn count_git_changes(ws_dir: string) -> i64 needs { Process } {
+fn count_git_changes(ws_dir: string) -> i64 {
     let out = str_trim(exec_capture(`git -C "${ws_dir}" status --porcelain 2>/dev/null`))
     if str_len(out) == 0 { return 0 }
     return str_split_count(out, "\n")
 }
 
-fn detect_cli_harnesses(out: Vec) needs { Process } {
+fn detect_cli_harnesses(out: Vec) {
     while out.len() > 0 { let _p = out.pop() }
     let mut h: i64 = 0
     while h < harness_count() {
@@ -295,7 +296,7 @@ fn calc_ctx_pct(contents: StringVec) -> i64 {
     return pct
 }
 
-fn run_slash_tool(cmd: string, ws_dir: string) -> string needs { Process, Fs } {
+fn run_slash_tool(cmd: string, ws_dir: string) -> string {
     let t = str_trim(cmd)
     if str_eq(t, "/git") {
         let out = str_trim(exec_capture(`git -C "${ws_dir}" status -sb 2>&1`))
@@ -412,7 +413,7 @@ fn extract_tool_row_path(row_line: string, ws_dir: string) -> string {
 
 /// Populate heap-owned `out_lines` (`StringVec`, ZERO dangling arena pointers -> ZERO flicker!)
 /// with up to 160 scrollable lines of file content, Edit diff, or shell command output.
-fn load_tool_inspector_lines(row_line: string, ws_dir: string, out_lines: StringVec) needs { Ffi } {
+fn load_tool_inspector_lines(row_line: string, ws_dir: string, out_lines: StringVec) {
     out_lines.clear()
     if str_starts_with(row_line, "THINK|") {
         let p = str_split(row_line, "|", 2)
@@ -493,7 +494,7 @@ fn join_svec_lines(lines: StringVec) -> string {
     return acc
 }
 
-fn load_project_textures(win: i64, proj_names: StringVec, out: Vec) needs { Ffi, Fs, Env } {
+fn load_project_textures(win: i64, proj_names: StringVec, out: Vec) {
     while out.len() > 0 { let _p = out.pop() }
     let ipaths = StringVec.new()
     load_project_icon_paths(proj_names, ipaths)
@@ -510,7 +511,7 @@ fn load_project_textures(win: i64, proj_names: StringVec, out: Vec) needs { Ffi,
     ipaths.free()
 }
 
-fn reload_vault_textures(win: i64, vpaths: StringVec, vtexs: Vec) needs { Ffi, Fs } {
+fn reload_vault_textures(win: i64, vpaths: StringVec, vtexs: Vec) {
     let mut k: i64 = 0
     while k < vtexs.len() {
         let tid = vtexs.get(k)
@@ -531,7 +532,7 @@ fn reload_vault_textures(win: i64, vpaths: StringVec, vtexs: Vec) needs { Ffi, F
     }
 }
 
-fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
+fn main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env } {
     if !metal_available() { println("Metal GPU not available."); return }
     let win = window_open("ForgeADE · Arca", 1380, 860)
     if win == 0 { println("Failed to open Metal window."); return }
@@ -1176,19 +1177,24 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
             scratch_end()
         }
 
-        // 2. Render Frame inside ONE Unified Metal Pass
+        // 2. Render Frame inside ONE Unified Metal Pass (Arca v2 Responsive Flexbox Shell)
         let ww = win_width(win)
         let wh = win_height(win)
         let rw = rail_width()
-        // In Agent mode, Left Sidebar FLOATS cleanly over canvas (no layout shift!); in Editor mode it docks.
-        let show_drawer = drawer_open && (mode == 0 || mode == 2)
-        let dw = if show_drawer && mode == 2 { drawer_width() } else if mode == 1 { bot_nav_w() } else { 0.0 }
-        let right_dock_w = if mode == 1 && bot_insp_open { bot_insp_w() } else if mode == 0 && right_drawer_open && right_drawer_pinned { right_drawer_width(ww, right_drawer_expanded) } else { 0.0 }
-        let split_w = if mode == 0 && split_view_open && !git_client_open && !browser_open { max_f64(280.0, (ww - rw - dw - right_dock_w) * 0.44) } else { 0.0 }
-        let main_x = rw + dw
-        let main_w = max_f64(320.0, ww - main_x - right_dock_w - split_w)
         let top_h = topbar_height()
         let st_h = statusbar_height()
+        let body_h = max_f64(160.0, wh - top_h - st_h)
+        // In Agent mode, Left Sidebar FLOATS cleanly over canvas (no layout shift!); in Editor/Bot mode it docks.
+        let show_drawer = drawer_open && (mode == 0 || mode == 2)
+        let req_left_w = if show_drawer && mode == 2 { drawer_width() } else if mode == 1 { bot_nav_w() } else { 0.0 }
+        let req_right_w = if mode == 1 && bot_insp_open { bot_insp_w() } else if mode == 0 && right_drawer_open && right_drawer_pinned { right_drawer_width(ww, right_drawer_expanded) } else { 0.0 }
+        let shell_cols = split_3_cols(bounds(rw, top_h, max_f64(280.0, ww - rw), body_h), req_left_w, req_right_w, gap: 0.0, min_center: 300.0)
+        let dw = shell_cols.get(0).w
+        let right_dock_w = shell_cols.get(2).w
+        let center_box = shell_cols.get(1)
+        let split_w = if mode == 0 && split_view_open && !git_client_open && !browser_open && center_box.w >= 620.0 { max_f64(260.0, center_box.w * 0.44) } else { 0.0 }
+        let main_x = center_box.x
+        let main_w = max_f64(260.0, center_box.w - split_w)
         let comp_h = composer_height()
         let show_review = (mode == 0) && review_changed_cnt > 0 && !review_dismissed
         let review_h: f64 = if show_review { 40.0 } else { 0.0 }
@@ -1237,9 +1243,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         draw_top_bar(win, ww, mx, my, mode, harness, drawer_open, right_drawer_open, review_changed_cnt, header_title, path_basename(workspace_dir), is_streaming, tab_titles, tab_kinds, active_tab)
         draw_left_rail(win, wh, mx, my, mode, history_flyout, proj_flyout_idx, quota_open, settings_open, term_open, quota_used_pct, active_proj_name, rail_shortcuts, proj_names, proj_texs)
 
-        if show_drawer && mode == 2 {
+        if show_drawer && mode == 2 && dw > 0.0 {
             draw_editor_sidebar(
-                win, rw, top_h, drawer_width(), wh - top_h - st_h, mx, my, sidebar_scroll,
+                win, rw, top_h, dw, wh - top_h - st_h, mx, my, sidebar_scroll,
                 ed_side_tab, ws_files, ed_file_name, ed_new_file, ed_new_file_focus,
                 ed_sym_names, ed_sym_lines,
                 ed_search_q, ed_search_hits, ed_git_files, ed_git_msg, ed_git_focus
@@ -1247,12 +1253,14 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
         }
 
         if mode == 1 {
-            draw_bot_left_nav(
-                win, rw, top_h, wh - top_h - st_h, mx, my, bot_nav_scroll,
-                bot_view_tab, active_grp, active_bot, active_bot_sess,
-                grp_names, grp_policies, bot_names, bot_roles, bot_sess_titles, bot_sess_metas
-            )
-            if bot_insp_open {
+            if dw > 0.0 {
+                draw_bot_left_nav(
+                    win, rw, top_h, wh - top_h - st_h, mx, my, bot_nav_scroll,
+                    bot_view_tab, active_grp, active_bot, active_bot_sess,
+                    grp_names, grp_policies, bot_names, bot_roles, bot_sess_titles, bot_sess_metas
+                )
+            }
+            if bot_insp_open && right_dock_w > 0.0 {
                 draw_bot_right_inspector(
                     win, main_x + main_w, top_h, wh - top_h - st_h, mx, my,
                     bot_insp_tab, kb_keys, kb_titles, kb_statuses,
@@ -1384,9 +1392,8 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 if cm_n > 0 {
                     if cmenu_sel >= cm_n { cmenu_sel = cm_n - 1 }
                     if cmenu_sel < 0 { cmenu_sel = 0 }
-                    let c_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
-                    let c_x = center_x(main_x, main_w, c_w)
-                    draw_composer_menu(win, c_x, c_w, comp_y, mx, my, cm_mode, cmenu_sel, cmenu_names, cmenu_descs, cmenu_cats)
+                    let cbox = responsive_centered(bounds(main_x, comp_y, main_w, comp_h), 820.0, min_pad_x: 16.0)
+                    draw_composer_menu(win, cbox.x, cbox.w, comp_y, mx, my, cm_mode, cmenu_sel, cmenu_names, cmenu_descs, cmenu_cats)
                 }
             } else {
                 cmenu_names.clear(); cmenu_sel = 0
@@ -1421,8 +1428,9 @@ fn main() needs { Ffi, Fs, Net, Process, Tty, Stdio, Env } {
                 notes_text, notes_focused, ed_diff_cache, review_changed_cnt
             )
         }
-        let col_w = min_f64(820.0, max_f64(360.0, main_w - 48.0))
-        let col_x = center_x(main_x, main_w, col_w)
+        let cbox_pop = responsive_centered(bounds(main_x, comp_y, main_w, comp_h), 820.0, min_pad_x: 16.0)
+        let col_w = cbox_pop.w
+        let col_x = cbox_pop.x
         if history_flyout {
             draw_history_flyout(win, wh, mx, my, history_scroll, history_search, hist_paths, hist_titles, hist_projs, hist_kinds, hist_today, hist_show_limit, active_sess_path)
         } else if proj_flyout_idx >= 0 && proj_flyout_idx < proj_names.len() {

@@ -14,13 +14,13 @@ import {
     text_primary, text_secondary, text_muted, text_dim, text_white, text_on_accent,
     face_regular, face_medium, face_semibold, face_bold, face_mono,
     theme_mode, theme_name
-} from "theme"
+} from "@/app/native/pkg/theme"
 import {
     icon_settings, icon_palette, icon_bolt, icon_users, icon_sparkles,
     icon_code, icon_folder, icon_search, icon_x, icon_refresh
-} from "icons"
-import { harness_count, harness_name, harness_cli_bin } from "acp"
-import { permission_label, effort_label } from "rakitkode"
+} from "@/app/native/pkg/icons"
+import { harness_count, harness_name, harness_cli_bin } from "@/core/acp"
+import { permission_label, effort_label } from "@/core/rakitkode"
 import { StringVec, Vec } from "std/collections"
 import { len as str_len, eq as str_eq } from "std/string"
 
@@ -58,7 +58,7 @@ fn settings_section_subtitle(idx: i64) -> string {
 }
 
 /// Sleek macOS / Linear-style pill switch toggle (`36×20px`, zero neon glare!).
-fn draw_switch_toggle(win: i64, x: f64, y: f64, on: bool) needs { Ffi } {
+fn draw_switch_toggle(win: i64, x: f64, y: f64, on: bool) {
     let track_bg = if on { accent_green() } else { bg_pill() }
     let track_brd = if on { accent_green() } else { border_card() }
     push_quad_ex(win, x, y, 36.0, 20.0, 10.0, 1.0, track_bg, track_brd)
@@ -69,7 +69,7 @@ fn draw_switch_toggle(win: i64, x: f64, y: f64, on: bool) needs { Ffi } {
 /// Auto-wrapping chip grid of sleek rounded pills with exact `measure_text_width` layout (NEVER overflows!).
 fn draw_chip_grid(
     win: i64, x: f64, y: f64, max_w: f64, items: StringVec, dot_col: i64, max_rows: i64
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     let n = items.len()
     if n == 0 {
         draw_text(win, "None installed", x, y + 4.0, 11.5, face_regular(), text_dim())
@@ -134,7 +134,7 @@ export fn draw_settings_full(
     mcp_names: StringVec, mcp_cmds: StringVec, mcp_enableds: StringVec,
     skills: StringVec, plugins: StringVec, memories: StringVec,
     proj_cnt: i64, hist_cnt: i64, bot_cnt: i64
-) needs { Ffi } {
+) needs { Ui } {
     // Full-Window Page (NOT a modal! Matches Screenshot 10.05.59 pixel-for-pixel!)
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_canvas())
 

@@ -3,11 +3,9 @@ name = "forge-ade-arca"
 version = "0.2027.01"
 arca = "0.2027.01"
 edition = "2026"
-caps = ["Ffi", "Fs", "Net", "Env", "Process", "Stdio", "Tty"]
+caps = ["Ui", "Clipboard", "Fs", "Net", "Env", "Process", "Tty", "Stdio"]
 test_caps = []
-allow_ffi = true
-
-[workspace]
-members = ["core/rakitkode", "core/sessions", "core/workspace", "core/editor", "core/git", "core/forgemcp", "app/cli/forge-mcp", "app/native"]
 
 [dependencies]
+ui = { path = "../../research/arca/pkg/ui" }
+native = { path = "../../research/arca/pkg/native", caps = ["Ui", "Clipboard", "Fs", "Net", "Process", "Tty", "Stdio"], allow_ffi = true }

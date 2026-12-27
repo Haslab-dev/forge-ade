@@ -12,8 +12,8 @@ import {
     accent_cyan, accent_indigo, accent_red,
     text_primary, text_secondary, text_muted, text_dim, text_white,
     face_regular, face_medium, face_semibold, face_mono
-} from "theme"
-import { icon_eye, icon_copy, icon_x, icon_external_link } from "icons"
+} from "@/app/native/pkg/theme"
+import { icon_eye, icon_copy, icon_x, icon_external_link } from "@/app/native/pkg/icons"
 import { lower as str_lower, ends_with as str_ends_with, len as str_len, parse_i64, split as str_split, split_count as str_split_count } from "std/string"
 
 fn img_basename(p: string) -> string {
@@ -33,7 +33,7 @@ export fn is_image_path(path: string) -> bool {
 export fn draw_image_viewer(
     win: i64, ww: f64, wh: f64, mx: f64, my: f64,
     img_path: string, img_tex: i64, img_w: i64, img_h: i64, zoom: f64
-) needs { Ffi } {
+) needs { Ui } {
     // Full-window dim scrim
     push_quad(win, 0.0, 0.0, ww, wh, 0.0, 0x07080DE4)
 

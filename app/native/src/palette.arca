@@ -11,7 +11,7 @@ import {
     accent_indigo, accent_cyan, accent_green, accent_purple,
     text_primary, text_secondary, text_muted, text_dim, text_white,
     face_regular, face_medium, face_semibold, face_mono
-} from "theme"
+} from "@/app/native/pkg/theme"
 import { len as str_len } from "std/string"
 
 export fn palette_cmd_count() -> i64 { return 17 }
@@ -52,7 +52,7 @@ export fn palette_cmd_hint(idx: i64) -> string {
 export fn draw_command_palette(
     win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
     query: string, sel_idx: i64
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
     let pw = min_f64(540.0, win_w - 64.0)
     let ph: f64 = 380.0
@@ -88,7 +88,7 @@ export fn draw_command_palette(
     pop_clip(win)
 }
 
-export fn draw_toast_banner(win: i64, win_w: f64, win_h: f64, msg: string) needs { Ffi } {
+export fn draw_toast_banner(win: i64, win_w: f64, win_h: f64, msg: string) needs { Ui } {
     if str_len(msg) == 0 { return }
     let t = text_truncate(msg, 48)
     let tw = min_f64(360.0, measure_text_width(t, 12.0) + 36.0)

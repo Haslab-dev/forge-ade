@@ -16,8 +16,8 @@ import {
     accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
     face_regular, face_medium, face_semibold, face_mono, topbar_height
-} from "theme"
-import { icon_kanban, icon_palette, icon_plus, icon_sparkles, icon_folder, icon_search } from "icons"
+} from "@/app/native/pkg/theme"
+import { icon_kanban, icon_palette, icon_plus, icon_sparkles, icon_folder, icon_search } from "@/app/native/pkg/icons"
 import { StringVec, Vec } from "std/collections"
 import { len as str_len, eq as str_eq, lower as str_lower, contains as str_contains } from "std/string"
 
@@ -37,7 +37,7 @@ fn col_header_name(idx: i64) -> string {
     return "DONE"
 }
 
-fn col_accent(idx: i64) -> i64 needs { Ffi } {
+fn col_accent(idx: i64) -> i64 {
     if idx == 0 { return text_muted() }
     if idx == 1 { return accent_indigo() }
     if idx == 2 { return accent_amber() }
@@ -55,7 +55,7 @@ export fn draw_kanban_view(
     mx: f64, my: f64, ws_name: string, new_task_text: string,
     keys: StringVec, titles: StringVec, statuses: StringVec,
     priorities: StringVec, assignees: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     // Board Header Bar
     let hdr_h: f64 = 52.0
     push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
@@ -136,7 +136,7 @@ export fn draw_kanban_view(
 
 // ─── 2. Studio Mode v2 (`Canvas | Paint | Vault`) ────────────────────────────
 
-export fn brush_palette_color(idx: i64) -> i64 needs { Ffi } {
+export fn brush_palette_color(idx: i64) -> i64 needs { Ui } {
     if idx == 0 { return accent_indigo() }
     if idx == 1 { return accent_cyan() }
     if idx == 2 { return accent_green() }
@@ -150,7 +150,7 @@ export fn draw_studio_view(
     mx: f64, my: f64, sub_mode: i64, brush_color_idx: i64,
     paint_x: Vec, paint_y: Vec, paint_c: Vec,
     vault_names: StringVec, vault_paths: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     // Studio v2 Sub-mode Header (`Canvas | Paint | Vault`)
     let hdr_h: f64 = 44.0
     push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
@@ -275,7 +275,7 @@ export fn draw_quota_popover(
     win: i64, win_h: f64, mx: f64, my: f64,
     ag_emails: StringVec, ag_tiers: StringVec, ag_actives: StringVec,
     q5h_pcts: Vec, qwk_pcts: Vec
-) needs { Ffi } {
+) needs { Ui } {
     let px: f64 = 66.0
     let pop_w: f64 = 324.0
     let pop_h: f64 = 382.0
@@ -355,7 +355,7 @@ export fn draw_settings_modal(
     win: i64, win_w: f64, win_h: f64, mx: f64, my: f64, settings_tab: i64,
     pnames: StringVec, purls: StringVec, pkeys: StringVec, pmodels: StringVec, active_idx: i64,
     ag_emails: StringVec, ag_tiers: StringVec, ag_actives: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
     let mw: f64 = min_f64(760.0, win_w - 64.0)
     let mh: f64 = min_f64(520.0, win_h - 80.0)
@@ -437,7 +437,7 @@ export fn draw_history_flyout(
     win: i64, win_h: f64, mx: f64, my: f64, scroll_y: f64, search_q: string,
     paths: StringVec, titles: StringVec, projs: StringVec, kinds: StringVec, is_today: Vec,
     show_limit: i64, active_path: string
-) needs { Ffi } {
+) needs { Ui } {
     let px: f64 = 64.0
     let py: f64 = 44.0
     let pw: f64 = 282.0
@@ -550,7 +550,7 @@ export fn draw_project_flyout(
     win: i64, win_h: f64, anchor_y: f64, mx: f64, my: f64, scroll_y: f64,
     proj_name: string, paths: StringVec, titles: StringVec, metas: StringVec, kinds: StringVec,
     show_limit: i64, active_path: string
-) needs { Ffi } {
+) needs { Ui } {
     let px: f64 = 64.0
     let pw: f64 = 278.0
     let ph: f64 = min_f64(370.0, win_h - 100.0)

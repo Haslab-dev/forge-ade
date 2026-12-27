@@ -19,10 +19,10 @@ import {
     accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
     face_regular, face_medium, face_semibold, face_bold, face_mono
-} from "theme"
+} from "@/app/native/pkg/theme"
 import {
     icon_git_branch, icon_file_diff, icon_refresh, icon_x, icon_plus, icon_check, icon_trash
-} from "icons"
+} from "@/app/native/pkg/icons"
 import { draw_thin_scrollbar } from "./widgets.arca"
 import { draw_highlighted_line } from "./syntax.arca"
 import { StringVec } from "std/collections"
@@ -223,7 +223,7 @@ fn parse_hunk_start(hunk: string, idx: i64) -> i64 {
 fn draw_diff_pane(
     win: i64, x: f64, y: f64, w: f64, h: f64, mx: f64, my: f64, scroll_y: f64,
     title: string, diff_text: string, split_mode: bool
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     let sub_h: f64 = 36.0
     push_quad(win, x, y, w, sub_h, 0.0, bg_sidebar())
     push_quad(win, x, y + sub_h - 1.0, w, 1.0, 0.0, border_subtle())
@@ -386,7 +386,7 @@ export fn draw_git_client(
     branches: StringVec, new_branch_text: string, branch_focused: bool,
     commit_hashes: StringVec, commit_authors: StringVec, commit_times: StringVec, commit_msgs: StringVec,
     selected_commit_hash: string, diff_text: string
-) -> f64 needs { Ffi } {
+) -> f64 needs { Ui } {
     push_quad(win, main_x, view_y, main_w, view_h, 0.0, bg_canvas())
 
     // ─── Top Git Client Header (`44px`) ────────────────────────────────────
@@ -666,7 +666,7 @@ export fn git_client_hit_test(
     main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, list_scroll: f64, branch_name: string, sub_tab: i64,
     staged_cnt: i64, unstaged_cnt: i64, branch_cnt: i64, commit_cnt: i64
-) -> i64 needs { Ffi } {
+) -> i64 needs { Ui } {
     let hdr_h: f64 = 44.0
     if my >= view_y && my < view_y + hdr_h {
         let bw_lbl = text_truncate(branch_name, 18)

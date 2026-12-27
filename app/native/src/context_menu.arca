@@ -10,7 +10,7 @@ import {
     bg_popover, border_subtle, border_strong,
     accent_indigo, accent_red, text_primary, text_white,
     face_medium
-} from "theme"
+} from "@/app/native/pkg/theme"
 import { StringVec } from "std/collections"
 import { eq as str_eq, starts_with as str_starts_with } from "std/string"
 
@@ -38,7 +38,7 @@ export fn ctx_menu_rect_y(anchor_y: f64, items: StringVec, win_h: f64) -> f64 {
 export fn draw_context_menu(
     win: i64, win_w: f64, win_h: f64, anchor_x: f64, anchor_y: f64,
     mx: f64, my: f64, title: string, items: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     let _t = title
     let n = items.len()
     if n == 0 { return }

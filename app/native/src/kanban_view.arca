@@ -15,8 +15,8 @@ import {
     accent_green, accent_green_dim, accent_red, accent_amber,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
     face_regular, face_medium, face_semibold, face_mono
-} from "theme"
-import { icon_kanban } from "icons"
+} from "@/app/native/pkg/theme"
+import { icon_kanban } from "@/app/native/pkg/icons"
 import { StringVec } from "std/collections"
 import { len as str_len, eq as str_eq, lower as str_lower, contains as str_contains } from "std/string"
 
@@ -34,7 +34,7 @@ fn col_name(idx: i64) -> string {
     return "DONE"
 }
 
-fn col_dot(idx: i64) -> i64 needs { Ffi } {
+fn col_dot(idx: i64) -> i64 {
     if idx == 0 { return text_muted() }
     if idx == 1 { return accent_indigo() }
     if idx == 2 { return accent_amber() }
@@ -67,7 +67,7 @@ export fn draw_kanban_full(
     view_mode: i64, pri_filter: i64,
     keys: StringVec, titles: StringVec, descs: StringVec,
     statuses: StringVec, priorities: StringVec, assignees: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     let hdr_h: f64 = 52.0
     push_quad(win, main_x, view_y, main_w, hdr_h, 0.0, bg_modal())
     push_quad(win, main_x, view_y + hdr_h - 1.0, main_w, 1.0, 0.0, border_subtle())
@@ -215,7 +215,7 @@ export fn draw_kanban_detail_modal(
     win: i64, win_w: f64, win_h: f64, mx: f64, my: f64,
     key_str: string, title_str: string, desc_str: string,
     status_str: string, pri_str: string, assignee_str: string, focus_field: i64
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
     let mw: f64 = min_f64(540.0, win_w - 64.0)
     let mh: f64 = 452.0

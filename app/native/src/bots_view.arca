@@ -13,7 +13,7 @@ import {
     accent_green, accent_green_dim, accent_red, accent_purple, accent_amber,
     text_primary, text_secondary, text_muted, text_dim, text_white, text_dark,
     face_regular, face_medium, face_semibold, face_mono
-} from "theme"
+} from "@/app/native/pkg/theme"
 import { bot_avatar_color } from "./widgets.arca"
 import { StringVec } from "std/collections"
 import { len as str_len, eq as str_eq, left as str_left } from "std/string"
@@ -29,7 +29,7 @@ export fn draw_bot_left_nav(
     grp_names: StringVec, grp_policies: StringVec,
     bot_names: StringVec, bot_roles: StringVec,
     bot_sess_titles: StringVec, bot_sess_metas: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     let w = bot_nav_w()
     push_quad(win, x, y0, w, h, 0.0, bg_sidebar())
     push_quad(win, x + w - 1.0, y0, 1.0, h, 0.0, border_subtle())
@@ -132,7 +132,7 @@ export fn draw_bot_header(
     win: i64, x: f64, y: f64, w: f64, mx: f64, my: f64,
     bot_idx: i64, title: string, subtitle: string,
     detailed_mode: bool, insp_open: bool
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, x, y, w, 46.0, 0.0, bg_modal())
     push_quad(win, x, y + 45.0, w, 1.0, 0.0, border_subtle())
 
@@ -169,7 +169,7 @@ export fn draw_bot_dashboard_view(
     bot_names: StringVec, sched_prompts: StringVec, sched_intervals: StringVec, sched_enableds: StringVec,
     bg_cmds: StringVec, bg_cwds: StringVec, bg_statuses: StringVec,
     kb_titles: StringVec, kb_statuses: StringVec
-) needs { Ffi } {
+) needs { Ui } {
     push_clip(win, x, y, w, h)
     let pad: f64 = 24.0
 
@@ -292,7 +292,7 @@ export fn draw_bot_right_inspector(
     sched_prompts: StringVec, sched_intervals: StringVec, sched_enableds: StringVec,
     appr_titles: StringVec, appr_descs: StringVec,
     prof_name: string, prof_role: string, prof_prompt: string, prof_focus: i64
-) needs { Ffi } {
+) needs { Ui } {
     let w = bot_insp_w()
     push_quad(win, x, y0, w, h, 0.0, bg_sidebar())
     push_quad(win, x, y0, 1.0, h, 0.0, border_subtle())
@@ -406,7 +406,7 @@ export fn draw_bot_right_inspector(
 
 export fn draw_bot_reset_modal(
     win: i64, win_w: f64, win_h: f64, mx: f64, my: f64, bot_name: string
-) needs { Ffi } {
+) needs { Ui } {
     push_quad(win, 0.0, 0.0, win_w, win_h, 0.0, bg_backdrop())
     let mw: f64 = 380.0
     let mh: f64 = 164.0
