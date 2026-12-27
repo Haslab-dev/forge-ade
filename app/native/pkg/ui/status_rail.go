@@ -95,7 +95,7 @@ func (a *AppUI) renderFloatingStatusRail(c *ui.Context, tc theme.ThemeColors, se
 
 	rail := ui.Column(c.Key("chat-status-rail")).Absolute().
 		Top(12).Right(12).Gap(3).Padding(3).Radius(14).
-		Background(tc.Muted.Alpha(0.95)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.85))
+		Background(tc.Muted.Alpha(0.95)).BorderWidth(1).BorderColor(tc.Border)
 	rail.Children(func() {
 		segment := func(key string, ic *ui.SVG, count int, tip string, dotColor *ui.Color, active bool, onClick func()) {
 			btn := ui.Row(c.Key("rail-seg-"+key)).Height(26).Padding(0, 8).Gap(5).Radius(11).
@@ -111,7 +111,7 @@ func (a *AppUI) renderFloatingStatusRail(c *ui.Context, tc theme.ThemeColors, se
 					iconColor = tc.Text
 				}
 				ui.Icon(c, ic).Width(13).Height(13).TextColor(iconColor)
-				ui.Text(c, FormatRailCount(count)).FontSize(11).Font("monospace").FontWeight(600).TextColor(tc.Text)
+				ui.Text(c, FormatRailCount(count)).FontSize(11).Font(theme.FontMono).FontWeight(600).TextColor(tc.Text)
 				if dotColor != nil {
 					ui.Box(c).Size(6, 6).Radius(3).Background(*dotColor)
 				}
@@ -236,7 +236,7 @@ func (a *AppUI) renderStatusRailChangesPopover(c *ui.Context, tc theme.ThemeColo
 
 		// Footer
 		isStreaming := a.Agent != nil && a.Agent.StreamingSnapshot()
-		ui.Row(c).Padding(4, 0, 0, 0).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+		ui.Row(c).Padding(4, 0, 0, 0).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
 			if a.StatusRailDiscardConfirm && len(files) > 0 {
 				ui.Text(c, fmt.Sprintf("Discard %d files?", len(files))).FontSize(11).FontWeight(500).TextColor(tc.Error).Grow(1)
 				cancelBtn := ui.Row(c.Key("rail-discard-cancel")).Height(24).Padding(0, 8).Radius(6).

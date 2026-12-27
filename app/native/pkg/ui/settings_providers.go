@@ -394,7 +394,7 @@ func (a *AppUI) renderProviderDirectoryCard(c *ui.Context, tc theme.ThemeColors,
 
 		// Models Strip
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Padding(8, 0, 0, 0).
-			BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
 			ui.Text(c, fmt.Sprintf("Models (%d active / %d):", len(activeModels), len(allModels))).FontSize(11).TextColor(tc.TextMuted)
 			if len(allModels) == 0 {
 				ui.Text(c, "None yet — click Refresh or Configure to sync").FontSize(11).TextColor(tc.TextMuted)
@@ -413,7 +413,7 @@ func (a *AppUI) renderProviderDirectoryCard(c *ui.Context, tc theme.ThemeColors,
 					if isAct {
 						chip.Background(tc.Success.Alpha(0.12)).BorderColor(tc.Success.Alpha(0.4))
 					} else {
-						chip.Background(tc.SurfaceRaised).BorderColor(tc.Border.Alpha(0.7))
+						chip.Background(tc.SurfaceRaised).BorderColor(tc.Border)
 					}
 					chip.Children(func() {
 						col := tc.Text
@@ -888,7 +888,7 @@ func (a *AppUI) renderProviderDetailView(c *ui.Context, tc theme.ThemeColors, sm
 							if isCurrentActive {
 								mRow.Background(tc.Success.Alpha(0.08)).BorderWidth(1).BorderColor(tc.Success.Alpha(0.3))
 							} else {
-								mRow.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+								mRow.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.BorderSubtle)
 							}
 							mRow.Children(func() {
 								chk := ui.Row(c.Key("chk-"+m)).Size(15, 15).Radius(4).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
@@ -1166,7 +1166,7 @@ func (a *AppUI) renderGLMQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *sett
 
 			if data == nil && !loading {
 				ui.Row(c).FillWidth().Padding(8, 12).Radius(8).Background(tc.Canvas.Alpha(0.5)).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+					BorderWidth(1).BorderColor(tc.Border).Children(func() {
 					ui.Text(c, "Click Refresh Quota to fetch live 5-hour & weekly coding plan limits from "+quota.ResolveGLMQuotaURL(prof.BaseURL)).
 						FontSize(11).TextColor(tc.TextMuted)
 				})
@@ -1197,7 +1197,7 @@ func (a *AppUI) renderGLMQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *sett
 						resetStr := quota.FormatGLMResetCountdown(item.NextResetTime, now)
 
 						ui.Column(c.Key(fmt.Sprintf("glm-lim-%s-%d", prof.ID, idx))).Grow(1).Padding(10, 12).Gap(6).
-							Radius(8).Background(tc.Canvas.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Children(func() {
+							Radius(8).Background(tc.Canvas.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 								ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(tc.Text)
 								ui.Text(c, fmt.Sprintf("%.1f%%", pct)).FontSize(11.5).FontWeight(700).TextColor(barCol)

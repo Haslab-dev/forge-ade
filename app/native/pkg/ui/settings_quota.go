@@ -502,7 +502,7 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 		ui.Row(c).FillWidth().Gap(14).Children(func() {
 			// Box 1: Gemini Models
 			ui.Column(c).Grow(1).Padding(12, 14).Radius(8).Background(tc.Canvas).
-				BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Gap(10).Children(func() {
+				BorderWidth(1).BorderColor(tc.Border).Gap(10).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Text(c, "GEMINI MODELS").FontSize(10).FontWeight(700).LetterSpacing(0.5).
 						TextColor(tc.SidebarMutedForeground)
@@ -535,7 +535,7 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 			// Box 2: Claude and GPT Models (only shown when the account's tier includes it or quota is not yet fetched)
 			if !hasQuota || q.Claude5hReset != "" || q.ClaudeWeeklyReset != "" {
 				ui.Column(c).Grow(1).Padding(12, 14).Radius(8).Background(tc.Canvas).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Gap(10).Children(func() {
+					BorderWidth(1).BorderColor(tc.Border).Gap(10).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 						ui.Text(c, "CLAUDE AND GPT MODELS").FontSize(10).FontWeight(700).LetterSpacing(0.5).
 							TextColor(tc.SidebarMutedForeground)
@@ -571,7 +571,7 @@ func (a *AppUI) renderAccountQuotaCard(c *ui.Context, tc theme.ThemeColors, sm *
 			// Box 3: Gemini 4 Argon Models (if authorized for account)
 			if hasQuota && (q.ArgonWeeklyPercent > 0 || q.ArgonWeeklyReset != "") {
 				ui.Column(c).Grow(1).Padding(12, 14).Radius(8).Background(tc.Canvas).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Gap(10).Children(func() {
+					BorderWidth(1).BorderColor(tc.Border).Gap(10).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 							ui.Text(c, "GEMINI 4 ARGON").FontSize(10).FontWeight(700).LetterSpacing(0.5).
@@ -625,7 +625,7 @@ func renderQuotaProgressBar(c *ui.Context, tc theme.ThemeColors, label string, p
 				ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
 				ui.Text(c, "Unavailable").FontSize(11).FontWeight(600).TextColor(tc.TextMuted)
 			})
-			ui.Box(c).FillWidth().Height(5).Radius(3).Background(tc.Border.Alpha(0.4))
+			ui.Box(c).FillWidth().Height(5).Radius(3).Background(tc.BorderSubtle)
 			ui.Text(c, "Refresh to synchronize quota limits").FontSize(10).TextColor(tc.TextMuted)
 		})
 		return
@@ -651,7 +651,7 @@ func renderQuotaProgressBar(c *ui.Context, tc theme.ThemeColors, label string, p
 			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(tc.Text)
 			ui.Text(c, fmt.Sprintf("%.1f%%", pct)).FontSize(11).FontWeight(700).TextColor(color)
 		})
-		ui.Box(c).FillWidth().Height(5).Radius(3).Background(tc.Border.Alpha(0.6)).Children(func() {
+		ui.Box(c).FillWidth().Height(5).Radius(3).Background(tc.Border).Children(func() {
 			ui.Box(c).WidthPercent(float32(pct)).Height(5).Radius(3).Background(color)
 		})
 		ui.Text(c, subtext).FontSize(10).TextColor(color)

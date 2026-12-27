@@ -257,7 +257,7 @@ func (a *AppUI) renderRemoteHeaderPill(c *ui.Context, tc theme.ThemeColors) {
 	if live {
 		pill.Background(tc.Success.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Success.Alpha(0.3))
 	} else {
-		pill.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+		pill.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 	}
 	if pill.Hovered() {
 		pill.Background(tc.ToolbarControlHover)
@@ -292,12 +292,12 @@ func (a *AppUI) renderRemoteModal(c *ui.Context) {
 	a.modal(c, &a.ShowRemoteModal, func() {
 		modal := ui.Column(c).Width(560).Radius(18).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 72, -20, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 24, 72, -20, tc.ShadowLg).Clip()
 
 		modal.Children(func() {
 			// Header
 			ui.Row(c).Padding(16, 20).Gap(12).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Box(c).Size(36, 36).Radius(10).AlignItems(ui.Center).Justify(ui.Center).
 					Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.25)).Children(func() {
 					ui.Icon(c, icons.TablerGlobe).Width(18).Height(18).TextColor(tc.Accent)
@@ -609,7 +609,7 @@ func (a *AppUI) renderRemoteModal(c *ui.Context) {
 							for _, dev := range st.Devices {
 								d := dev
 								ui.Row(c.Key("remote-dev-"+d.ID)).Padding(8, 10).Radius(8).Gap(8).AlignItems(ui.Center).
-									Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+									Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 									ui.Column(c).Grow(1).Gap(2).Children(func() {
 										ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 											ui.Text(c, d.Name).FontSize(12).FontWeight(600).TextColor(tc.Text)
@@ -701,7 +701,7 @@ func (a *AppUI) renderRemoteVPSTab(c *ui.Context, tc theme.ThemeColors) {
 		if activeID == "" {
 			ApplyKeycapSurface(localRow, tc)
 		} else {
-			localRow.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+			localRow.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 			if localRow.Hovered() {
 				localRow.Background(tc.Text.Alpha(0.05))
 			}
@@ -736,7 +736,7 @@ func (a *AppUI) renderRemoteVPSTab(c *ui.Context, tc theme.ThemeColors) {
 			if isSelected {
 				ApplyKeycapSurface(card, tc)
 			} else {
-				card.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+				card.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 			}
 			card.Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -842,7 +842,7 @@ func (a *AppUI) renderRemoteVPSTab(c *ui.Context, tc theme.ThemeColors) {
 					if env.AutoReconnect {
 						ApplyKeycapSurface(arBtn, tc)
 					} else {
-						arBtn.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+						arBtn.Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle)
 					}
 					arBtn.Children(func() {
 						dot := tc.TextMuted
@@ -861,7 +861,7 @@ func (a *AppUI) renderRemoteVPSTab(c *ui.Context, tc theme.ThemeColors) {
 				})
 				if env.Status == "offline" && len(env.CachedChats) > 0 {
 					ui.Column(c.Key("vps-cached-" + env.ID)).Padding(8).Radius(7).Gap(4).
-						Background(tc.Canvas.Alpha(0.65)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+						Background(tc.Canvas.Alpha(0.65)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 						ui.Text(c, "OFFLINE CACHED CHATS").FontSize(9.5).FontWeight(700).TextColor(tc.TextMuted)
 						limit := len(env.CachedChats)
 						if limit > 4 {

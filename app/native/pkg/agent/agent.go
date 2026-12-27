@@ -1845,6 +1845,10 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 			as.Messages = sessToSave.Messages
 		}
 	}
+	endStatus := "idle"
+	if sessToSave != nil && sessToSave.Status != "" {
+		endStatus = sessToSave.Status
+	}
 	as.mu.Unlock()
 
 	if sessToSave != nil {
@@ -1855,10 +1859,6 @@ func (as *AgentState) HandleTurnDone(sessionID string, info TurnEndInfo) (nextSt
 	}
 	if as.Invalidate != nil {
 		as.Invalidate()
-	}
-	endStatus := "idle"
-	if sessToSave != nil && sessToSave.Status != "" {
-		endStatus = sessToSave.Status
 	}
 	if info.Status == "stopped" {
 		as.emitRemoteEvent(events.AgentStopped, map[string]any{
@@ -3154,23 +3154,61 @@ func convertDiskMessages(diskMsgs []diskMessageRaw) ([]*ChatMessage, int) {
 
 // EnsureSessionHydrated returns the session for id, lazily reading its
 // persisted messages from disk if it was loaded as a header-only stub.
-// Safe to call every frame: once hydrated, lazyUnloaded is false so it
-// performs only a fast locked slice lookup.
+// Disk I/O and JSON unmarshaling happen outside as.mu so concurrent agent
+// turns and UI reads are never stalled.
 func (as *AgentState) EnsureSessionHydrated(id string) *AgentSession {
 	if as == nil || id == "" {
 		return nil
 	}
 	as.mu.Lock()
-	defer as.mu.Unlock()
+	var sess *AgentSession
+	var ws string
+	needHydrate := false
 	for _, s := range as.Sessions {
 		if s != nil && s.ID == id {
+			sess = s
 			if s.lazyUnloaded {
-				as.hydrateLazySessionLocked(s)
+				s.lazyUnloaded = false
+				ws = s.WorkspacePath
+				if ws == "" {
+					ws = as.workspacePath
+				}
+				needHydrate = true
 			}
-			return s
+			break
 		}
 	}
-	return nil
+	as.mu.Unlock()
+	if sess == nil || !needHydrate {
+		return sess
+	}
+
+	raw, ok := agentsession.ReadSessionFileDisk(sess.ID, ws)
+	if !ok {
+		return sess
+	}
+	var diskSess diskSessionRaw
+	if err := json.Unmarshal([]byte(raw), &diskSess); err != nil {
+		return sess
+	}
+	msgs, nextID := convertDiskMessages(diskSess.Messages)
+
+	as.mu.Lock()
+	if len(sess.Messages) == 0 {
+		sess.Messages = msgs
+		sess.nextMsgID = nextID
+	} else if len(msgs) > 0 {
+		// Preserve any messages appended while disk hydration was in flight.
+		combined := make([]*ChatMessage, 0, len(msgs)+len(sess.Messages))
+		combined = append(combined, msgs...)
+		combined = append(combined, sess.Messages...)
+		sess.Messages = combined
+		if nextID > sess.nextMsgID {
+			sess.nextMsgID = nextID
+		}
+	}
+	as.mu.Unlock()
+	return sess
 }
 
 // hydrateLazySessionLocked fills in messages for a header-only session by

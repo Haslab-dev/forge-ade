@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
+	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/core/remotefs"
 )
 
@@ -265,7 +266,7 @@ func (a *AppUI) renderRemoteMainPane(c *ui.Context) {
 			if activeURI != "" {
 				_, remPath, _, _ := parseSSHWorkspaceURI(activeURI)
 				if remPath != "" {
-					ui.Text(c, remPath).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).Grow(1).SingleLine()
+					ui.Text(c, remPath).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).Grow(1).SingleLine()
 				} else {
 					ui.Box(c).Grow(1)
 				}
@@ -1116,7 +1117,7 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 	wasOpen := a.ShowSSHModal
 	a.modal(c, &a.ShowSSHModal, func() {
 		ui.Column(c).Width(720).Height(520).Radius(12).Background(tc.Surface).
-			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
+			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, tc.ShadowLg).Clip().Children(func() {
 			// Header (Fixed)
 			ui.Row(c).Height(52).Padding(0, 18).AlignItems(ui.Center).
 				Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
@@ -1175,7 +1176,7 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 					})
 
 					// Search Filter Input
-					ui.Row(c).Height(34).Padding(0, 8).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+					ui.Row(c).Height(34).Padding(0, 8).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 						ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted)
 						ui.TextInputBase(c, &a.SSHHostSearch).Placeholder("Search hosts...").Grow(1)
 						if a.SSHHostSearch != "" {
@@ -1223,7 +1224,7 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 									if isSelected {
 										card.Background(tc.SurfaceRaised).BorderColor(tc.Accent)
 									} else {
-										card.Background(tc.Surface.Alpha(0.4)).BorderColor(tc.Border.Alpha(0.5))
+										card.Background(tc.Surface.Alpha(0.4)).BorderColor(tc.BorderSubtle)
 										if card.Hovered() {
 											card.Background(tc.SurfaceRaised.Alpha(0.6)).BorderColor(tc.Border)
 										}
@@ -1354,7 +1355,7 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 				ui.Column(c).Grow(1).FillHeight().Children(func() {
 					// Form Top Bar
 					ui.Row(c).Height(36).Padding(0, 18).AlignItems(ui.Center).
-						Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+						Background(tc.Surface).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 						headerTitle := "New Remote Host"
 						if a.SSHSelectedConfigID != "" {
 							lbl := a.SSHLabel
@@ -1590,7 +1591,7 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 										chip.Children(func() {
 											txt := ui.Text(c, pathStr).FontSize(9)
 											if isCur {
-												txt.TextColor(tc.Canvas).FontWeight(600)
+												txt.TextColor(tc.AccentForeground).FontWeight(600)
 											} else {
 												txt.TextColor(tc.TextMuted)
 											}
@@ -1674,9 +1675,9 @@ func (a *AppUI) renderSSHConnectModal(c *ui.Context) {
 							if a.SSHIsConnecting {
 								label = "Connecting..."
 							}
-							ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+							ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 							if !a.SSHIsConnecting {
-								ui.Icon(c, icons.TablerArrowRight).Width(13).Height(13).TextColor(tc.Canvas)
+								ui.Icon(c, icons.TablerArrowRight).Width(13).Height(13).TextColor(tc.AccentForeground)
 							}
 						})
 						if connectBtn.Hovered() && !a.SSHIsConnecting {
@@ -1717,7 +1718,7 @@ func (a *AppUI) renderSSHQuickMenuModal(c *ui.Context) {
 
 	a.modal(c, &a.ShowSSHQuickMenu, func() {
 		ui.Column(c).Width(480).Radius(12).Background(tc.Surface).
-			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
+			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, tc.ShadowLg).Clip().Children(func() {
 			// Header
 			ui.Row(c).Height(62).Padding(0, 16).AlignItems(ui.Center).
 				Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
@@ -1779,8 +1780,8 @@ func (a *AppUI) renderSSHQuickMenuModal(c *ui.Context) {
 						switchBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).
 							Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Cursor(ui.CursorPointer)
 						switchBtn.Children(func() {
-							ui.Text(c, "Switch").FontSize(11).FontWeight(600).TextColor(tc.Canvas)
-							ui.Icon(c, icons.TablerArrowRight).Width(12).Height(12).TextColor(tc.Canvas)
+							ui.Text(c, "Switch").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
+							ui.Icon(c, icons.TablerArrowRight).Width(12).Height(12).TextColor(tc.AccentForeground)
 						})
 						if switchBtn.Clicked() || dirIn.Submitted() {
 							clean := strings.TrimSpace(a.SSHNewDirPath)
@@ -1964,7 +1965,7 @@ func (a *AppUI) renderRemoteFileUploaderModal(c *ui.Context) {
 
 	a.modal(c, &a.ShowRemoteUploadModal, func() {
 		ui.Column(c).Width(600).Radius(12).Background(tc.Surface).
-			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
+			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, tc.ShadowLg).Clip().Children(func() {
 			// Header
 			ui.Row(c).Height(56).Padding(0, 16).AlignItems(ui.Center).
 				Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
@@ -2008,7 +2009,7 @@ func (a *AppUI) renderRemoteFileUploaderModal(c *ui.Context) {
 			// Add Files / Browse area
 			ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
 				dropBox := ui.Column(c).Radius(8).Padding(16, 20).Background(tc.Canvas.Alpha(0.5)).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).AlignItems(ui.Center).Gap(8)
+					BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Gap(8)
 				dropBox.Children(func() {
 					ui.Icon(c, icons.TablerUpload).Width(24).Height(24).TextColor(tc.IconMuted)
 					ui.Text(c, "Select local files or whole directories to upload").FontSize(11).TextColor(tc.TextMuted)
@@ -2120,7 +2121,7 @@ func (a *AppUI) renderRemoteFileUploaderModal(c *ui.Context) {
 									Background(tc.Canvas.Alpha(0.6)).AlignItems(ui.Center).Gap(8)
 								row.Children(func() {
 									icons.RenderFileIcon(c, it.Name, 14, tc.IconMuted)
-									ui.Text(c, it.Name).FontSize(11).Font("monospace").TextColor(tc.Text).SingleLine().Grow(1)
+									ui.Text(c, it.Name).FontSize(11).Font(theme.FontMono).TextColor(tc.Text).SingleLine().Grow(1)
 									if it.Size > 0 {
 										ui.Text(c, formatBytes(it.Size)).FontSize(10).TextColor(tc.TextMuted)
 									}
@@ -2239,10 +2240,10 @@ func (a *AppUI) renderRemoteFileUploaderModal(c *ui.Context) {
 					uploadBtn.Children(func() {
 						if a.RemoteUploadIsUploading {
 							ui.Spinner(c).Size(12, 12).Label("Uploading")
-							ui.Text(c, "Uploading…").FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+							ui.Text(c, "Uploading…").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 						} else {
-							ui.Icon(c, icons.TablerUpload).Width(12).Height(12).TextColor(tc.Canvas)
-							ui.Text(c, fmt.Sprintf("Upload All (%d)", len(queueSnap))).FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+							ui.Icon(c, icons.TablerUpload).Width(12).Height(12).TextColor(tc.AccentForeground)
+							ui.Text(c, fmt.Sprintf("Upload All (%d)", len(queueSnap))).FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 						}
 					})
 					if !a.RemoteUploadIsUploading && uploadBtn.Clicked() && a.Engine != nil && a.Engine.RemoteFS != nil {

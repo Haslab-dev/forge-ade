@@ -123,7 +123,7 @@ func (a *AppUI) renderSessionFinderModal(c *ui.Context) {
 	a.modal(c, &a.SessionFinderOpen, func() {
 		panel := ui.Column(c.Key("session-finder-modal")).Width(620).MaxHeight(520).Radius(14).
 			Background(modalOpaqueSurface(tc)).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 72, -16, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 24, 72, -16, tc.ShadowLg).Clip()
 		panel.Children(func() {
 			// Search input row
 			ui.Row(c).Padding(12, 14).Gap(8).AlignItems(ui.Center).
@@ -149,14 +149,14 @@ func (a *AppUI) renderSessionFinderModal(c *ui.Context) {
 
 			// Scope filter bar
 			ui.Row(c).Padding(8, 14).Gap(6).AlignItems(ui.Center).
-				Background(tc.Surface.Alpha(0.5)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				Background(tc.Surface.Alpha(0.5)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				scopePill := func(key, label, targetScope string) {
 					active := scope == targetScope
 					p := ui.Row(c.Key("sf-scope-"+key)).Height(22).Padding(0, 9).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					if active {
 						p.Background(tc.Accent.Alpha(0.16)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.45))
 					} else {
-						p.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+						p.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 					}
 					p.Children(func() {
 						col := tc.TextMuted
@@ -207,7 +207,7 @@ func (a *AppUI) renderSessionFinderModal(c *ui.Context) {
 
 							// Project pill
 							ui.Row(c).Height(20).Padding(0, 7).Radius(5).Background(tc.Surface).
-								BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).AlignItems(ui.Center).Shrink(0).Children(func() {
+								BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Shrink(0).Children(func() {
 								ui.Text(c, hit.ProjectName).FontSize(10).FontWeight(600).TextColor(tc.Accent).MaxWidth(110).SingleLine()
 							})
 
@@ -235,7 +235,7 @@ func (a *AppUI) renderSessionFinderModal(c *ui.Context) {
 
 			// Footer hint
 			ui.Row(c).Padding(7, 14).Gap(12).AlignItems(ui.Center).
-				Background(tc.Surface.Alpha(0.4)).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				Background(tc.Surface.Alpha(0.4)).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
 				ui.Text(c, "↑↓ Navigate   ⏎ Open   Esc Close").FontSize(10).TextColor(tc.TextMuted)
 			})
 		})

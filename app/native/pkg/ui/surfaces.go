@@ -297,7 +297,7 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 
 			// Neutral column surface for ALL 4 columns; semantic accent lives only on cards/badges.
 			ui.Column(c.Key("board-col-" + col.status)).Grow(1).MinWidth(220).FillHeight().
-				Radius(theme.RadiusPaneV2).Background(tc.PaneSubtle).
+				Radius(theme.RadiusPane).Background(tc.PaneSubtle).
 				BorderWidth(1).BorderColor(tc.BorderSubtle).Gap(0).Clip().Children(func() {
 				// Full-width uppercase quiet column header
 				ui.Row(c).Height(38).Padding(0, 12).Gap(7).AlignItems(ui.Center).Children(func() {
@@ -329,11 +329,11 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 					ui.Column(c).Padding(4, 10, 12, 10).Gap(8).Children(func() {
 						if len(tasks) == 0 {
 							empty := ui.Column(c.Key("board-empty-"+col.status)).FillWidth().Center().Gap(6).
-								Padding(24, 12).Radius(theme.RadiusCardV2).
+								Padding(24, 12).Radius(theme.RadiusCard).
 								BorderWidth(1).BorderColor(tc.BorderSubtle)
 							empty.Children(func() {
 								ui.Text(c, "No active tasks").FontSize(11.5).TextColor(tc.TextMuted)
-								create := ui.Row(c).Padding(4, 10).Radius(theme.RadiusPillV2).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+								create := ui.Row(c).Padding(4, 10).Radius(theme.RadiusPill).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 									Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border)
 								create.Children(func() {
 									ui.Icon(c, icons.TablerPlus).Width(11).Height(11).TextColor(tc.Text)
@@ -378,7 +378,7 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 							} else if isRunning {
 								cardBorder = tc.Running.Alpha(0.36)
 							}
-							card := ui.Column(c.Key("bcard-"+t.ID)).Radius(theme.RadiusCardV2).Padding(cardPadV+1, cardPadH+1).Gap(cardGap).
+							card := ui.Column(c.Key("bcard-"+t.ID)).Radius(theme.RadiusCard).Padding(cardPadV+1, cardPadH+1).Gap(cardGap).
 								Background(tc.Elevated).BorderWidth(1).BorderColor(cardBorder)
 							if isNeedsApproval {
 								card.BorderWidth(1, 1, 1, 3).BorderColor(tc.Warn)
@@ -440,7 +440,7 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 
 								// ForgeADE v2 Live Status & Approval Gate Strip (strict 4-layer density)
 								if isRunning {
-									ui.Row(c.Key("brun-"+t.ID)).Padding(4, 7).Gap(6).Radius(theme.RadiusPillV2).
+									ui.Row(c.Key("brun-"+t.ID)).Padding(4, 7).Gap(6).Radius(theme.RadiusPill).
 										Background(tc.RunningBg).AlignItems(ui.Center).Children(func() {
 										ui.Box(c).Size(6, 6).Radius(3).Background(tc.Running)
 										ui.Text(c, "Agent executing").FontSize(10).FontWeight(600).TextColor(tc.Running).Grow(1)
@@ -458,7 +458,7 @@ func (a *AppUI) renderBoardColumns(c *ui.Context, tc theme.ThemeColors) {
 										}
 									})
 								} else if isNeedsApproval {
-									ui.Row(c.Key("bappr-"+t.ID)).Padding(4, 7).Gap(6).Radius(theme.RadiusPillV2).
+									ui.Row(c.Key("bappr-"+t.ID)).Padding(4, 7).Gap(6).Radius(theme.RadiusPill).
 										Background(tc.WarnBg).AlignItems(ui.Center).Children(func() {
 										ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warn)
 										ui.Text(c, "Needs approval").FontSize(10).FontWeight(600).TextColor(tc.Warn).Grow(1)
@@ -581,7 +581,7 @@ func (a *AppUI) renderBoardList(c *ui.Context, tc theme.ThemeColors) {
 					}
 					t := t
 					row := ui.Row(c.Key("blist-"+t.ID)).Height(40).Radius(8).Padding(0, 12).Gap(10).AlignItems(ui.Center).
-						Background(tc.Surface.Alpha(0.85)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65))
+						Background(tc.Surface.Alpha(0.85)).BorderWidth(1).BorderColor(tc.Border)
 					row.Children(func() {
 						ui.Text(c, col.Name).FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted).Width(86).SingleLine()
 						if t.Key != "" {
@@ -1585,7 +1585,7 @@ func (a *AppUI) renderGitHistorySurface(c *ui.Context, tc theme.ThemeColors, gm 
 						ui.Column(c.Key("ghist-file-" + f.Path)).Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Gap(0).Clip().Children(func() {
 							hdr := ui.Row(c.Key("ghist-fhdr-"+f.Path)).Height(34).Padding(0, 12).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 							if isExpanded {
-								hdr.BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5))
+								hdr.BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle)
 							}
 							if hdr.Hovered() {
 								hdr.Background(tc.SurfaceRaised)
@@ -1651,10 +1651,10 @@ func renderGraphLanes(c *ui.Context, tc theme.ThemeColors, prefix string) {
 			}
 			color := tc.GraphColors[col%len(tc.GraphColors)]
 			if r == '│' || r == '|' || r == '/' || r == '\\' {
-				ui.Text(c, string(r)).FontSize(10).Font("monospace").TextColor(color.Alpha(0.8))
+				ui.Text(c, string(r)).FontSize(10).Font(theme.FontMono).TextColor(color.Alpha(0.8))
 				continue
 			}
-			ui.Text(c, string(r)).FontSize(10).Font("monospace").TextColor(color)
+			ui.Text(c, string(r)).FontSize(10).Font(theme.FontMono).TextColor(color)
 		}
 	})
 }

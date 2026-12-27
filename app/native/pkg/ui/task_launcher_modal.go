@@ -321,7 +321,7 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 
 			ui.Row(c).Height(48).Padding(0, 16).Gap(10).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
-				ui.Box(c).Padding(2, 8).Radius(theme.RadiusPillV2).Background(stBg).Children(func() {
+				ui.Box(c).Padding(2, 8).Radius(theme.RadiusPill).Background(stBg).Children(func() {
 					ui.Text(c, strings.ToUpper(status)).FontSize(10).FontWeight(700).TextColor(stCol)
 				})
 				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
@@ -347,7 +347,7 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 							for i, st := range steps {
 								idx := i
 								sel := idx == a.TaskInspectSelectedIdx
-								row := ui.Row(c.Key("ti-step-"+st.ID)).Padding(8, 10).Gap(8).Radius(theme.RadiusPillV2).
+								row := ui.Row(c.Key("ti-step-"+st.ID)).Padding(8, 10).Gap(8).Radius(theme.RadiusPill).
 									AlignItems(ui.Center).Cursor(ui.CursorPointer)
 								if sel {
 									row.Background(tc.Active).BorderWidth(1).BorderColor(tc.FocusPaneRing)
@@ -395,7 +395,7 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 						}
 					})
 					ui.Scroll(c.Key("ti-out-scroll")).Grow(1).Padding(14).Children(func() {
-						ui.Box(c).FillWidth().Padding(10, 12).Radius(theme.RadiusCardV2).
+						ui.Box(c).FillWidth().Padding(10, 12).Radius(theme.RadiusCard).
 							Background(tc.CodeBackground).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 							out := sel.Output
 							if out == "" {
@@ -407,7 +407,7 @@ func (a *AppUI) renderTaskInspectionModal(c *ui.Context) {
 					ui.Row(c).Height(36).Padding(0, 14).Gap(8).AlignItems(ui.Center).
 						BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
 						ui.Text(c, sel.ExitCode).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted).Grow(1)
-						copyBtn := ui.Row(c.Key("ti-copy")).Height(24).Padding(0, 9).Radius(theme.RadiusPillV2).Gap(4).
+						copyBtn := ui.Row(c.Key("ti-copy")).Height(24).Padding(0, 9).Radius(theme.RadiusPill).Gap(4).
 							AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.PaneSubtle).
 							BorderWidth(1).BorderColor(tc.Border)
 						copyBtn.Children(func() {

@@ -324,7 +324,7 @@ func (a *AppUI) renderAutomationsSurface(c *ui.Context) {
 						initial = strings.ToUpper(string([]rune(strings.TrimSpace(it.Name))[0]))
 					}
 					card := ui.Column(c.Key("auto-card-" + it.ID)).Grow(1).Padding(16).Gap(12).Radius(12).
-						Background(tc.Surface.Alpha(0.8)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75))
+						Background(tc.Surface.Alpha(0.8)).BorderWidth(1).BorderColor(tc.Border)
 					card.Children(func() {
 						// Header: monogram + name + green toggle switch
 						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -390,13 +390,13 @@ func (a *AppUI) renderAutomationsSurface(c *ui.Context) {
 							}
 						}
 						ui.Row(c).Padding(8, 10).Gap(8).Radius(8).AlignItems(ui.Center).
-							Background(tc.Canvas.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+							Background(tc.Canvas.Alpha(0.75)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 							ui.Box(c).Size(7, 7).Radius(3.5).Background(lastCol).Shrink(0)
 							ui.Text(c, lastLabel).FontSize(11).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
 							ui.Row(c.Key("auto-hist-" + it.ID)).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
 								const maxTicks = 6
 								for ti := 0; ti < maxTicks; ti++ {
-									col := tc.Border.Alpha(0.45)
+									col := tc.BorderSubtle
 									runIdx := maxTicks - 1 - ti
 									if runIdx < len(it.Runs) {
 										switch it.Runs[runIdx].Status {
@@ -423,8 +423,8 @@ func (a *AppUI) renderAutomationsSurface(c *ui.Context) {
 								runBtn.Opacity(0.9)
 							}
 							runBtn.Children(func() {
-								ui.Icon(c, icons.TablerPlayerPlay).Width(10).Height(10).TextColor(tc.Canvas)
-								ui.Text(c, "Run now").FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+								ui.Icon(c, icons.TablerPlayerPlay).Width(10).Height(10).TextColor(tc.AccentForeground)
+								ui.Text(c, "Run now").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 							})
 							if runBtn.Clicked() {
 								a.SelectedAutomationID = it.ID
@@ -520,7 +520,7 @@ func (a *AppUI) renderAutomationDetail(c *ui.Context, tc theme.ThemeColors, auto
 				appBtn.Background(tc.TextMuted.Alpha(0.25))
 			}
 			appBtn.Children(func() {
-				ui.Text(c, btnLbl).FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+				ui.Text(c, btnLbl).FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 			})
 			if appBtn.Clicked() && len(issues) == 0 {
 				if _, err := autoMgr.Approve(item.ID, item.CronExpr != ""); err != nil {
@@ -731,7 +731,7 @@ func (a *AppUI) renderAutomationDetail(c *ui.Context, tc theme.ThemeColors, auto
 						stCol = tc.TextMuted
 					}
 					rRow := ui.Column(c.Key("run-"+run.ID)).Padding(8, 10).Gap(4).Radius(6).
-						Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+						Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 					rRow.Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Row(c).Padding(1, 6).Radius(4).Background(stCol.Alpha(0.15)).Children(func() {
@@ -755,7 +755,7 @@ func (a *AppUI) renderAutomationDetail(c *ui.Context, tc theme.ThemeColors, auto
 								}
 								ui.Text(c, msg).FontSize(11).TextColor(tc.Text).Grow(1)
 								appRun := ui.Row(c.Key("run-app-"+run.ID)).Height(22).Padding(0, 8).Radius(4).Background(tc.Success).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-								appRun.Children(func() { ui.Text(c, "Approve").FontSize(10).FontWeight(600).TextColor(tc.Canvas) })
+								appRun.Children(func() { ui.Text(c, "Approve").FontSize(10).FontWeight(600).TextColor(tc.AccentForeground) })
 								if appRun.Clicked() {
 									_, _ = autoMgr.DecideRunApproval(item.ID, run.ID, true)
 								}
@@ -956,7 +956,7 @@ func (a *AppUI) renderAutomationSecretsModal(c *ui.Context, tc theme.ThemeColors
 							col = tc.Success
 						}
 						ui.Row(c.Key("sec-req-" + s)).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, s).FontSize(11).Font("monospace").TextColor(tc.Text).Grow(1)
+							ui.Text(c, s).FontSize(11).Font(theme.FontMono).TextColor(tc.Text).Grow(1)
 							ui.Text(c, status).FontSize(10.5).FontWeight(600).TextColor(col)
 						})
 					}
@@ -964,7 +964,7 @@ func (a *AppUI) renderAutomationSecretsModal(c *ui.Context, tc theme.ThemeColors
 						if !used[k] {
 							key := k
 							ui.Row(c.Key("sec-un-" + key)).Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, key).FontSize(11).Font("monospace").TextColor(tc.Text).Grow(1)
+								ui.Text(c, key).FontSize(11).Font(theme.FontMono).TextColor(tc.Text).Grow(1)
 								ui.Text(c, "Saved (Unused)").FontSize(10).TextColor(tc.TextMuted)
 								if IconButton(c, tc, icons.TablerTrash, 11).Clicked() {
 									_ = store.Delete(key)

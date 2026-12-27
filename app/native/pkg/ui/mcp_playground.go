@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
 // OpenMCPPlaygroundModal opens the interactive MCP tool testing dialog.
@@ -33,7 +34,7 @@ func (a *AppUI) renderMCPPlaygroundModal(c *ui.Context) {
 			BorderWidth(1).BorderColor(tc.Border).Clip()
 		card.Children(func() {
 			ui.Row(c).Padding(14, 18).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerPlug).Width(15).Height(15).TextColor(tc.Accent)
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, "MCP Tool Playground").FontSize(14).FontWeight(600).TextColor(tc.Text)
@@ -87,8 +88,8 @@ func (a *AppUI) renderMCPPlaygroundModal(c *ui.Context) {
 
 				if a.MCPPlaygroundOutput != "" {
 					ui.Column(c.Key("mcp-play-out")).Padding(10).Radius(8).
-						Background(tc.Canvas.Alpha(0.55)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
-						ui.Text(c, a.MCPPlaygroundOutput).FontSize(11.5).Font("monospace").TextColor(tc.Text)
+						Background(tc.Canvas.Alpha(0.55)).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+						ui.Text(c, a.MCPPlaygroundOutput).FontSize(11.5).Font(theme.FontMono).TextColor(tc.Text)
 					})
 				}
 			})

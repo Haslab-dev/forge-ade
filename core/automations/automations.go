@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 type StepRunResult struct {
@@ -219,7 +220,7 @@ func (m *Manager) persistLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(m.path, data, 0644)
+	_ = fsutil.WriteFileAtomic(m.path, data, 0o644)
 }
 
 // List returns automations, newest-updated first.

@@ -56,7 +56,7 @@ func renderAutomationStepFlow(c *ui.Context, tc theme.ThemeColors, key, cronExpr
 
 	node := func(nKey, title, sub string, ic *ui.SVG, dot ui.Color) {
 		ui.Row(c.Key(key+"-"+nKey)).Padding(6, 10).Gap(7).Radius(8).AlignItems(ui.Center).
-			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Children(func() {
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(dot)
 			ui.Icon(c, ic).Width(13).Height(13).TextColor(tc.IconMuted)
 			ui.Column(c).Gap(1).Children(func() {

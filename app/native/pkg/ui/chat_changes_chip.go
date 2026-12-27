@@ -108,7 +108,7 @@ func (a *AppUI) renderChatChangesChip(c *ui.Context, tc theme.ThemeColors, strea
 	}
 	chip := ui.Row(c.Key("chat-changes-chip")).Height(24).Padding(0, 8).Gap(5).Radius(6).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65))
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 	chip.Tooltip("View workspace changes in Right Drawer")
 	chip.Children(func() {
 		ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.TextMuted)

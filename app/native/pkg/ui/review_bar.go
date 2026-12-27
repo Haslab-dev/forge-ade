@@ -47,7 +47,7 @@ func (a *AppUI) renderMultiFileReviewBar(c *ui.Context, tc theme.ThemeColors) {
 	curFile := changed[a.ReviewFileIdx]
 
 	ui.Column(c.Key("multi-review-bar")).Padding(6, 10).Gap(6).
-		Radius(theme.RadiusCardV2).Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border).Children(func() {
+		Radius(theme.RadiusCard).Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icons.TablerGitBranch).Width(12).Height(12).TextColor(tc.Running).Shrink(0)
 			summaryLbl := fmt.Sprintf("%d files changed", len(changed))
@@ -66,7 +66,7 @@ func (a *AppUI) renderMultiFileReviewBar(c *ui.Context, tc theme.ThemeColors) {
 				if a.ProposedFixExpanded {
 					expLbl = "Hide"
 				}
-				expBtn := ui.Row(c.Key("rev-expand")).Height(22).Padding(0, 6).Radius(theme.RadiusPillV2).
+				expBtn := ui.Row(c.Key("rev-expand")).Height(22).Padding(0, 6).Radius(theme.RadiusPill).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
 				expBtn.Children(func() {
 					ui.Text(c, expLbl).FontSize(10.5).TextColor(tc.TextMuted)
@@ -80,7 +80,7 @@ func (a *AppUI) renderMultiFileReviewBar(c *ui.Context, tc theme.ThemeColors) {
 			}
 
 			// CR-09: Muted action hierarchy — ghost Show/Review, neutral-to-rose Revert, calm emerald Accept All.
-			diffBtn := ui.Row(c.Key("rev-diff")).Height(26).Padding(0, 9).Radius(theme.RadiusPillV2).AlignItems(ui.Center).
+			diffBtn := ui.Row(c.Key("rev-diff")).Height(26).Padding(0, 9).Radius(theme.RadiusPill).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Shrink(0)
 			if diffBtn.Hovered() {
 				diffBtn.Background(tc.Hover)
@@ -93,7 +93,7 @@ func (a *AppUI) renderMultiFileReviewBar(c *ui.Context, tc theme.ThemeColors) {
 				a.RightDrawerTab = RightTabChanges
 			}
 
-			revBtn := ui.Row(c.Key("rev-revert")).Height(26).Padding(0, 10).Radius(theme.RadiusPillV2).AlignItems(ui.Center).
+			revBtn := ui.Row(c.Key("rev-revert")).Height(26).Padding(0, 10).Radius(theme.RadiusPill).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border).Shrink(0)
 			revHovered := revBtn.Hovered()
 			if revHovered {
@@ -114,7 +114,7 @@ func (a *AppUI) renderMultiFileReviewBar(c *ui.Context, tc theme.ThemeColors) {
 				}
 			}
 
-			stageBtn := ui.Row(c.Key("rev-accept-all")).Height(28).Padding(0, 12).Radius(theme.RadiusPillV2).AlignItems(ui.Center).Gap(5).
+			stageBtn := ui.Row(c.Key("rev-accept-all")).Height(28).Padding(0, 12).Radius(theme.RadiusPill).AlignItems(ui.Center).Gap(5).
 				Cursor(ui.CursorPointer).Background(tc.Ok).Shrink(0)
 			if stageBtn.Hovered() {
 				stageBtn.Opacity(0.92)

@@ -47,7 +47,7 @@ func (a *AppUI) renderInPlaceElicitationForm(c *ui.Context, tc theme.ThemeColors
 					optLabel := opt
 					selected := a.ElicitationAnswers[q.ID] == optLabel
 					bg := tc.Canvas.Alpha(0.45)
-					bc := tc.Border.Alpha(0.7)
+					bc := tc.Border
 					fg := tc.Text
 					if selected {
 						bg = tc.Accent.Alpha(0.14)

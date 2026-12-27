@@ -155,12 +155,12 @@ func (a *AppUI) renderUnifiedRulesModal(c *ui.Context) {
 	a.modal(c, &a.ShowRulesModal, func() {
 		modal := ui.Column(c).Width(840).Height(580).Radius(16).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 72, -20, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 24, 72, -20, tc.ShadowLg).Clip()
 
 		modal.Children(func() {
 			// Header
 			ui.Row(c).Height(52).Padding(0, 20).Gap(12).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).
 				Background(tc.SurfaceRaised.Alpha(0.5)).Children(func() {
 				ui.Box(c).Size(32, 32).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
 					Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.25)).Children(func() {
@@ -188,7 +188,7 @@ func (a *AppUI) renderUnifiedRulesModal(c *ui.Context) {
 			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				// Left Column: Standards list + Quick sync
 				ui.Column(c).Width(260).Background(tc.SurfaceRaised.Alpha(0.4)).
-					BorderWidth(0, 1, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Padding(12).Gap(10).Children(func() {
+					BorderWidth(0, 1, 0, 0).BorderColor(tc.Border).Padding(12).Gap(10).Children(func() {
 					ui.Text(c, "DETECTED STANDARDS").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted)
 
 					if a.RuleFilesCache == nil || a.RuleFilesRoot != a.Workspace.RootDir {
@@ -223,7 +223,7 @@ func (a *AppUI) renderUnifiedRulesModal(c *ui.Context) {
 					}
 
 					// Quick Sync Section
-					ui.Column(c).Padding(10, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.4)).Gap(6).Children(func() {
+					ui.Column(c).Padding(10, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Gap(6).Children(func() {
 						ui.Text(c, "QUICK SYNC").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted)
 
 						syncCursor := ui.Row(c).Height(30).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center)
@@ -256,7 +256,7 @@ func (a *AppUI) renderUnifiedRulesModal(c *ui.Context) {
 				ui.Column(c).Grow(1).Children(func() {
 					// Editor action bar
 					ui.Row(c).Height(40).Padding(0, 16).Gap(8).AlignItems(ui.Center).
-						BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).
+						BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).
 						Background(tc.SurfaceRaised.Alpha(0.2)).Children(func() {
 						ui.Text(c, a.SelectedRulePath).FontSize(12).FontWeight(600).TextColor(tc.Text)
 						ui.Box(c).Grow(1)

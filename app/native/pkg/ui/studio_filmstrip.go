@@ -14,7 +14,7 @@ const StudioFilmstripHeight float32 = 82
 // renderStudioFilmstrip renders the collapsible horizontal bottom thumbnail strip
 // allowing instant switching between recent Studio artifacts without entering Vault.
 func (a *AppUI) renderStudioFilmstrip(c *ui.Context, tc theme.ThemeColors) {
-	st := a.studioV2()
+	st := a.studioState()
 	if !st.ShowFilmstrip || st.Store == nil {
 		return
 	}
@@ -53,9 +53,9 @@ func (a *AppUI) renderStudioFilmstrip(c *ui.Context, tc theme.ThemeColors) {
 								})
 							}
 							ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Height(20).Padding(0, 6).
-								Background(ui.Hex("#080A0E").Alpha(0.86)).AlignItems(ui.Center).Children(func() {
+								Background(tc.MediaOverlayBg).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, fmt.Sprintf("%s · v%d", e.Title, e.ActiveVersion)).
-									FontSize(9.5).FontWeight(600).TextColor(ui.Hex("#F8FAFC")).SingleLine()
+									FontSize(9.5).FontWeight(600).TextColor(tc.MediaOverlayText).SingleLine()
 							})
 						})
 					})

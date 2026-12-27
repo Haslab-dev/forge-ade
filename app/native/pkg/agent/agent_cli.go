@@ -13,6 +13,7 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
 	"github.com/hasdev/forge-ade/core/agentclirc"
 	"github.com/hasdev/forge-ade/core/agentsession"
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 // AgentCLIDefinition describes an agent CLI known to ForgeADE.
@@ -258,9 +259,8 @@ func (mgr *AgentCLIManager) SaveSessionsToDisk() {
 	mgr.mu.RUnlock()
 
 	dir := filepath.Join(home, ".forge-ade", "agentsessions")
-	_ = os.MkdirAll(dir, 0o755)
 	if data, err := json.MarshalIndent(records, "", "  "); err == nil {
-		_ = os.WriteFile(filepath.Join(dir, "index.json"), data, 0o644)
+		_ = fsutil.WriteFileAtomic(filepath.Join(dir, "index.json"), data, 0o644)
 	}
 }
 

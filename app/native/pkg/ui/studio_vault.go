@@ -23,7 +23,7 @@ const StudioVaultInspectorWidth float32 = 300
 // - 300px Right Artifact Details & Visual Version History Timeline
 // - 3 clean footer buttons (Open in Canvas/Paint, Export Bundle, Send to Agent)
 func (a *AppUI) renderStudioVaultSurface(c *ui.Context, tc theme.ThemeColors) {
-	st := a.studioV2()
+	st := a.studioState()
 	if st.Store == nil {
 		return
 	}
@@ -193,8 +193,8 @@ func (a *AppUI) renderStudioVaultSurface(c *ui.Context, tc theme.ThemeColors) {
 									}
 									// Monochrome translucent type badge (top-right)
 									ui.Row(c).Absolute().Top(8).Right(8).Height(18).Padding(0, 6).Radius(4).
-										Background(ui.Hex("#080A0E").Alpha(0.72)).AlignItems(ui.Center).Children(func() {
-										ui.Text(c, e.Kind.DisplayLabel()).FontSize(8.5).FontWeight(700).TextColor(ui.Hex("#F8FAFC"))
+										Background(tc.MediaOverlayBg).AlignItems(ui.Center).Children(func() {
+										ui.Text(c, e.Kind.DisplayLabel()).FontSize(8.5).FontWeight(700).TextColor(tc.MediaOverlayText)
 									})
 									if e.Starred {
 										ui.Row(c).Absolute().Top(8).Left(8).Children(func() {
@@ -230,7 +230,7 @@ func (a *AppUI) renderStudioVaultSurface(c *ui.Context, tc theme.ThemeColors) {
 	})
 }
 
-func (a *AppUI) renderStudioVaultDetails(c *ui.Context, tc theme.ThemeColors, st *StudioV2State) {
+func (a *AppUI) renderStudioVaultDetails(c *ui.Context, tc theme.ThemeColors, st *StudioState) {
 	ui.Column(c.Key("studio-vault-details")).Width(StudioVaultInspectorWidth).FillHeight().Shrink(0).
 		Background(tc.Pane).BorderWidth(0, 0, 0, 1).BorderColor(tc.BorderSubtle).Children(func() {
 

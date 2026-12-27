@@ -83,7 +83,7 @@ func (a *AppUI) renderDiagnosticErrorCard(c *ui.Context, tc theme.ThemeColors, k
 	}
 	expanded := a.diagStderrExpanded[key]
 
-	ui.Column(c.Key("diag-card-"+key)).FillWidth().Padding(12, 14).Gap(8).Radius(theme.RadiusCardV2).
+	ui.Column(c.Key("diag-card-"+key)).FillWidth().Padding(12, 14).Gap(8).Radius(theme.RadiusCard).
 		Background(tc.DangerBg).BorderWidth(1).BorderColor(tc.Danger.Alpha(0.35)).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icons.TablerAlertTriangle).Width(15).Height(15).TextColor(tc.Danger)
@@ -95,7 +95,7 @@ func (a *AppUI) renderDiagnosticErrorCard(c *ui.Context, tc theme.ThemeColors, k
 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			authLbl := fmt.Sprintf("Authenticate %s in Terminal", info.Harness)
-			authBtn := ui.Row(c.Key("diag-auth-"+key)).Height(26).Padding(0, 10).Radius(theme.RadiusPillV2).Gap(5).
+			authBtn := ui.Row(c.Key("diag-auth-"+key)).Height(26).Padding(0, 10).Radius(theme.RadiusPill).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Background(tc.Danger).BorderWidth(1).BorderColor(tc.Danger)
 			authBtn.Children(func() {
@@ -109,7 +109,7 @@ func (a *AppUI) renderDiagnosticErrorCard(c *ui.Context, tc theme.ThemeColors, k
 				}
 			}
 
-			swBtn := ui.Row(c.Key("diag-fallback-"+key)).Height(26).Padding(0, 10).Radius(theme.RadiusPillV2).Gap(5).
+			swBtn := ui.Row(c.Key("diag-fallback-"+key)).Height(26).Padding(0, 10).Radius(theme.RadiusPill).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong)
 			swBtn.Children(func() {
@@ -124,7 +124,7 @@ func (a *AppUI) renderDiagnosticErrorCard(c *ui.Context, tc theme.ThemeColors, k
 				a.queueToast(ui.Toast{Title: "Switched to Internal Agent", Description: "Ready to continue your thread.", Type: "info"})
 			}
 
-			discBtn := ui.Row(c.Key("diag-stderr-toggle-"+key)).Height(26).Padding(0, 8).Radius(theme.RadiusPillV2).Gap(4).
+			discBtn := ui.Row(c.Key("diag-stderr-toggle-"+key)).Height(26).Padding(0, 8).Radius(theme.RadiusPill).Gap(4).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			discBtn.Children(func() {
 				chev := icons.TablerChevronRight
@@ -143,7 +143,7 @@ func (a *AppUI) renderDiagnosticErrorCard(c *ui.Context, tc theme.ThemeColors, k
 		})
 
 		if expanded {
-			ui.Box(c.Key("diag-stderr-raw-"+key)).FillWidth().Padding(8, 10).Radius(theme.RadiusPillV2).
+			ui.Box(c.Key("diag-stderr-raw-"+key)).FillWidth().Padding(8, 10).Radius(theme.RadiusPill).
 				Background(tc.CodeBackground).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 				ui.Text(c, info.RawStderr).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted)
 			})
@@ -224,7 +224,7 @@ func (a *AppUI) renderGlobalApprovalQueueModal(c *ui.Context) {
 					}
 					for i, it := range items {
 						item := it
-						ui.Column(c.Key(fmt.Sprintf("aq-item-%d", i))).Padding(10, 12).Gap(6).Radius(theme.RadiusCardV2).
+						ui.Column(c.Key(fmt.Sprintf("aq-item-%d", i))).Padding(10, 12).Gap(6).Radius(theme.RadiusCard).
 							Background(tc.WarnBg).BorderWidth(1).BorderColor(tc.Warn.Alpha(0.35)).Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Box(c).Size(6, 6).Radius(3).Background(tc.Warn)
@@ -232,12 +232,12 @@ func (a *AppUI) renderGlobalApprovalQueueModal(c *ui.Context) {
 								ui.Text(c, item.Label).FontSize(10.5).Font(theme.FontMono).TextColor(tc.Warn)
 							})
 							if item.Detail != "" {
-								ui.Box(c).FillWidth().Padding(6, 8).Radius(theme.RadiusPillV2).Background(tc.CodeBackground).Children(func() {
+								ui.Box(c).FillWidth().Padding(6, 8).Radius(theme.RadiusPill).Background(tc.CodeBackground).Children(func() {
 									ui.Text(c, truncateSimple(item.Detail, 180)).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted)
 								})
 							}
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								openBtn := ui.Row(c.Key(fmt.Sprintf("aq-open-%d", i))).Height(24).Padding(0, 9).Radius(theme.RadiusPillV2).
+								openBtn := ui.Row(c.Key(fmt.Sprintf("aq-open-%d", i))).Height(24).Padding(0, 9).Radius(theme.RadiusPill).
 									AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Pane).BorderWidth(1).BorderColor(tc.Border)
 								openBtn.Children(func() {
 									ui.Text(c, "Jump to Thread").FontSize(11).FontWeight(500).TextColor(tc.Text)
@@ -249,7 +249,7 @@ func (a *AppUI) renderGlobalApprovalQueueModal(c *ui.Context) {
 									a.selectAgentSession(item.Session)
 								}
 								ui.Box(c).Grow(1)
-								denyBtn := ui.Row(c.Key(fmt.Sprintf("aq-deny-%d", i))).Height(24).Padding(0, 9).Radius(theme.RadiusPillV2).
+								denyBtn := ui.Row(c.Key(fmt.Sprintf("aq-deny-%d", i))).Height(24).Padding(0, 9).Radius(theme.RadiusPill).
 									AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.DangerBg).BorderWidth(1).BorderColor(tc.Danger.Alpha(0.35))
 								denyBtn.Children(func() {
 									ui.Text(c, "Deny").FontSize(11).FontWeight(600).TextColor(tc.Danger)
@@ -257,7 +257,7 @@ func (a *AppUI) renderGlobalApprovalQueueModal(c *ui.Context) {
 								if denyBtn.Clicked() {
 									a.resolvePendingApproval(item.Message, false, false)
 								}
-								appBtn := ui.Row(c.Key(fmt.Sprintf("aq-ok-%d", i))).Height(24).Padding(0, 10).Radius(theme.RadiusPillV2).
+								appBtn := ui.Row(c.Key(fmt.Sprintf("aq-ok-%d", i))).Height(24).Padding(0, 10).Radius(theme.RadiusPill).
 									AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Ok).BorderWidth(1).BorderColor(tc.Ok)
 								appBtn.Children(func() {
 									ui.Text(c, "Approve Once").FontSize(11).FontWeight(600).TextColor(tc.TextInverse)

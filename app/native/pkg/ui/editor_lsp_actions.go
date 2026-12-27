@@ -67,7 +67,7 @@ func (a *AppUI) renderQuickFixModal(c *ui.Context) {
 			BorderWidth(1).BorderColor(tc.Border).Clip()
 		card.Children(func() {
 			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerWand).Width(14).Height(14).TextColor(tc.Accent)
 				ui.Text(c, fmt.Sprintf("Quick Actions · %s:%d", filepath.Base(fileRel), cursorLine)).
 					FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
@@ -108,7 +108,7 @@ func (a *AppUI) renderQuickFixModal(c *ui.Context) {
 							for i, dt := range diagsText {
 								lineText := dt
 								row := ui.Row(c.Key(fmt.Sprintf("qf-d-%d", i))).Padding(8, 10).Gap(8).Radius(7).
-									AlignItems(ui.Center).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+									AlignItems(ui.Center).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 								row.Children(func() {
 									ui.Text(c, lineText).FontSize(11.5).TextColor(tc.Text).Grow(1)
 									ui.Text(c, "Copy").FontSize(10.5).TextColor(tc.Accent)

@@ -65,7 +65,7 @@ func (a *AppUI) renderAgentSidebar(c *ui.Context) {
 						}
 						ui.Row(c).Absolute().Top(2).Right(2).Height(13).MinWidth(13).Padding(0, 3).Radius(999).
 							Background(tc.Warning).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							ui.Text(c, lbl).FontSize(8.5).FontWeight(700).TextColor(tc.Canvas)
+							ui.Text(c, lbl).FontSize(8.5).FontWeight(700).TextColor(tc.AccentForeground)
 						})
 					}
 				})
@@ -2261,7 +2261,7 @@ func (a *AppUI) renderFileTree(c *ui.Context) {
 	// Row 2 of the flattened 2-row Editor Left Sidebar: Filter input + inline .* toggle + micro actions.
 	ui.Row(c.Key("ft-v21-filter-row")).Padding(6, 8, 6, 8).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 6, 0, 8).Gap(5).AlignItems(ui.Center).
-			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 			ui.TextInputBase(c.Key("ft-filter-input"), &ws.FilterQuery).Placeholder("Filter files...").Grow(1).FontSize(11.5)
 			regexBtn := ui.Row(c.Key("ft-inline-regex")).Height(18).Padding(0, 4).Radius(4).
@@ -2572,7 +2572,7 @@ func (a *AppUI) renderCollapsedLeftRail(c *ui.Context) {
 				})
 			})
 
-			ui.Box(c).Width(20).Height(1).Background(tc.Border.Alpha(0.5))
+			ui.Box(c).Width(20).Height(1).Background(tc.BorderSubtle)
 			projBtn := ui.Box(c.Key("rail-all-projects")).Size(32, 32).Radius(8).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("All Projects (⌘⌥O)")
 			if projBtn.Hovered() {
@@ -2635,7 +2635,7 @@ func (a *AppUI) renderCollapsedRailHoverPopover(c *ui.Context, rowBounds ui.Rect
 	bridge.Children(func() {
 		card := ui.Column(c.Key("rail-hover-card-"+target.ProjectName)).Width(268).Radius(12).
 			Background(modalOpaqueSurface(tc)).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 14, 36, -8, ui.RGBA(0, 0, 0, 0.55)).Padding(6).Gap(2)
+			Shadow(0, 14, 36, -8, tc.ShadowLg).Padding(6).Gap(2)
 		card.Children(func() {
 			// Header
 			ui.Row(c).Height(28).Padding(0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -2661,7 +2661,7 @@ func (a *AppUI) renderCollapsedRailHoverPopover(c *ui.Context, rowBounds ui.Rect
 				}
 			})
 
-			ui.Box(c).FillWidth().Height(1).Background(tc.Border.Alpha(0.5))
+			ui.Box(c).FillWidth().Height(1).Background(tc.BorderSubtle)
 
 			// Recent sessions (last 8)
 			for _, sess := range shown {
@@ -2695,7 +2695,7 @@ func (a *AppUI) renderCollapsedRailHoverPopover(c *ui.Context, rowBounds ui.Rect
 			}
 
 			if len(target.Sessions) > maxShow {
-				ui.Box(c).FillWidth().Height(1).Background(tc.Border.Alpha(0.4))
+				ui.Box(c).FillWidth().Height(1).Background(tc.BorderSubtle)
 				moreRow := ui.Row(c.Key("rhp-more-"+target.ProjectName)).Height(26).Padding(0, 8).Radius(6).
 					AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
 				if moreRow.Hovered() {

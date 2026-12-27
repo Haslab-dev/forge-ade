@@ -221,7 +221,7 @@ func (a *AppUI) listBotSwarmEntries(parentSessionID string) []orchSwarmEntry {
 	}
 	var out []orchSwarmEntry
 	seen := make(map[string]bool)
-	for _, s := range a.Agent.Sessions {
+	for _, s := range a.Agent.AllSessions() {
 		if s == nil || s.Archived || s.ParentSessionID != parentSessionID {
 			continue
 		}
@@ -380,7 +380,7 @@ func (a *AppUI) prepareBotOrchestratorBSP(c *ui.Context) *orchBSPData {
 		Subagents: make(map[string]subagentSnapshot),
 	}
 
-	for _, s := range a.Agent.Sessions {
+	for _, s := range a.Agent.AllSessions() {
 		if s == nil || s.Archived || s.ParentSessionID != active.ID {
 			continue
 		}
@@ -502,10 +502,10 @@ func (a *AppUI) renderBotOrchestratorBSPGrid(c *ui.Context, tc theme.ThemeColors
 		return
 	}
 	ui.Column(c.Key("orch-bsp-grid")).Grow(1).MinWidth(0).MinHeight(0).FillHeight().Clip().Padding(8).Gap(8).
-		Background(tc.Canvas).BorderWidth(0, 0, 0, 1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+		Background(tc.Canvas).BorderWidth(0, 0, 0, 1).BorderColor(tc.Border).Children(func() {
 		// Stable Sub-agents Action List header with explicit Open action per worker/subagent.
 		if len(data.OrderedIDs) > 0 && a.OrchestratorMaximizedID == "" {
-			ui.Column(c.Key("orch-action-list")).FillWidth().Padding(8, 10).Gap(5).Radius(theme.RadiusCardV2).
+			ui.Column(c.Key("orch-action-list")).FillWidth().Padding(8, 10).Gap(5).Radius(theme.RadiusCard).
 				Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.Running)
@@ -545,7 +545,7 @@ func (a *AppUI) renderBotOrchestratorBSPGrid(c *ui.Context, tc theme.ThemeColors
 					} else if status == "failed" || status == "error" {
 						dotCol = tc.Danger
 					}
-					ui.Row(c.Key("orch-act-"+id)).Padding(4, 6).Gap(7).Radius(theme.RadiusPillV2).
+					ui.Row(c.Key("orch-act-"+id)).Padding(4, 6).Gap(7).Radius(theme.RadiusPill).
 						AlignItems(ui.Center).Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 						ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
 						ui.Text(c, name).FontSize(11).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
@@ -578,12 +578,12 @@ func (a *AppUI) renderBotOrchestratorBSPGrid(c *ui.Context, tc theme.ThemeColors
 				end = total
 			}
 			ui.Row(c.Key("orch-slide-bar")).Height(28).Padding(0, 10).Gap(6).Radius(8).
-				AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.IconMuted)
 				ui.Text(c, fmt.Sprintf("Swarm · %d–%d of %d", start, end, total)).FontSize(11).FontWeight(600).TextColor(tc.Text).Grow(1)
 
 				prevBtn := ui.Row(c.Key("orch-slide-prev")).Height(20).Padding(0, 7).Radius(5).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 				if a.OrchestratorSlideOffset == 0 {
 					prevBtn.Opacity(0.45)
 				} else if prevBtn.Hovered() {
@@ -600,7 +600,7 @@ func (a *AppUI) renderBotOrchestratorBSPGrid(c *ui.Context, tc theme.ThemeColors
 				}
 
 				nextBtn := ui.Row(c.Key("orch-slide-next")).Height(20).Padding(0, 7).Radius(5).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 				if end >= total {
 					nextBtn.Opacity(0.45)
 				} else if nextBtn.Hovered() {
@@ -725,7 +725,7 @@ func (a *AppUI) renderCollapsibleTaskPrompt(c *ui.Context, tc theme.ThemeColors,
 	preview = clampRunes(strings.TrimSpace(preview), 64)
 
 	ui.Column(c.Key("orch-ptog-" + id)).FillWidth().Radius(7).
-		Background(tc.SurfaceRaised.Alpha(0.6)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Children(func() {
+		Background(tc.SurfaceRaised.Alpha(0.6)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 		hdr := ui.Row(c.Key("orch-phdr-"+id)).Height(26).Padding(0, 9).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 		hdr.Children(func() {
 			chev := icons.TablerChevronRight
@@ -793,7 +793,7 @@ func (a *AppUI) renderJSONSummaryCard(c *ui.Context, tc theme.ThemeColors, id, r
 		return false
 	}
 	ui.Column(c.Key("orch-jsum-"+id)).FillWidth().Padding(8, 10).Gap(5).Radius(8).
-		Background(tc.SurfaceRaised.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+		Background(tc.SurfaceRaised.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 			if status != "" {
 				col := tc.Success
@@ -813,7 +813,7 @@ func (a *AppUI) renderJSONSummaryCard(c *ui.Context, tc theme.ThemeColors, id, r
 			rawOpen := a.OrchestratorRawJSONOpen[id]
 			tog := ui.Row(c.Key("orch-rawtog-"+id)).Height(20).Radius(4).Padding(0, 6).Gap(3).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Surface).
-				BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+				BorderWidth(1).BorderColor(tc.Border)
 			tog.Children(func() {
 				lbl := "Raw JSON ▸"
 				if rawOpen {
@@ -837,7 +837,7 @@ func (a *AppUI) renderOrchestratorSessionLeaf(c *ui.Context, tc theme.ThemeColor
 	isRunning := w.Status == "running"
 	isHighlighted := a.OrchestratorHighlightedID == w.ID
 
-	borderCol := tc.Border.Alpha(0.75)
+	borderCol := tc.Border
 	borderW := float32(1)
 	if isHighlighted {
 		borderCol = tc.Accent
@@ -856,7 +856,7 @@ func (a *AppUI) renderOrchestratorSessionLeaf(c *ui.Context, tc theme.ThemeColor
 
 		// Worker HUD Header (clean single-line, no squished/wrapping badges)
 		ui.Row(c).Height(32).Padding(0, 10).Gap(6).AlignItems(ui.Center).
-			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 			if w.BotID != "" && a.Bots != nil {
 				if bot := a.Bots.Get(w.BotID); bot != nil {
 					a.renderBotAvatar(c, tc, bot, 16, 4)
@@ -1027,7 +1027,7 @@ func (a *AppUI) renderOrchestratorSubagentLeaf(c *ui.Context, tc theme.ThemeColo
 
 	isHighlighted := a.OrchestratorHighlightedID == sub.id
 
-	borderCol := tc.Border.Alpha(0.75)
+	borderCol := tc.Border
 	borderW := float32(1)
 	if isHighlighted {
 		borderCol = tc.Accent
@@ -1048,7 +1048,7 @@ func (a *AppUI) renderOrchestratorSubagentLeaf(c *ui.Context, tc theme.ThemeColo
 
 		// Subagent HUD Header (clean single-line)
 		ui.Row(c).Height(32).Padding(0, 10).Gap(6).AlignItems(ui.Center).
-			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			Background(tc.SurfaceRaised).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 			ui.Icon(c, icons.TablerCpu).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tc.Text).
 				Tooltip(title).Grow(1).MinWidth(0).SingleLine()

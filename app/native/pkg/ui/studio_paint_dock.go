@@ -10,7 +10,7 @@ import (
 // on the left edge of the Paint canvas viewport:
 // Brush (B), Airbrush (A), Eraser (E), Fill (G), Eyedropper (I), Lasso (L), Color Wheel Swatch.
 func (a *AppUI) renderStudioPaintDock(c *ui.Context, tc theme.ThemeColors) {
-	st := a.studioV2()
+	st := a.studioState()
 
 	ui.Column(c.Key("studio-paint-dock")).Absolute().Left(14).Top(18).Width(44).
 		Padding(6, 0).Gap(4).Radius(12).AlignItems(ui.Center).
@@ -104,7 +104,7 @@ func (a *AppUI) renderStudioPaintDock(c *ui.Context, tc theme.ThemeColors) {
 	}
 }
 
-func recordRecentSwatch(st *StudioV2State, hex string) {
+func recordRecentSwatch(st *StudioState, hex string) {
 	for _, s := range st.RecentSwatches {
 		if s == hex {
 			return

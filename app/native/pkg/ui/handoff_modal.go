@@ -275,7 +275,7 @@ func (a *AppUI) renderHandoffModal(c *ui.Context) {
 	a.modal(c, &a.ShowHandoffModal, func() {
 		modal := ui.Column(c).Width(540).MaxHeight(640).Radius(14).
 			Background(modalOpaqueSurface(tc)).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 20, 56, -16, ui.RGBA(0, 0, 0, 0.65)).Clip()
+			Shadow(0, 20, 56, -16, tc.ShadowLg).Clip()
 
 		modal.Children(func() {
 			// Header

@@ -17,13 +17,13 @@ func (a *AppUI) renderSwitchDivider(c *ui.Context, tc theme.ThemeColors, m *agen
 		return false
 	}
 	ui.Row(c.Key(fmt.Sprintf("switch-div-%d", m.ID))).Padding(10, 24).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+		ui.Box(c).Grow(1).Height(1).Background(tc.Border)
 		ui.Row(c).Height(22).Padding(0, 10).Gap(5).Radius(999).AlignItems(ui.Center).
-			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Icon(c, icons.TablerArrowsExchange).Width(11).Height(11).TextColor(tc.Accent)
 			ui.Text(c, m.Title).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted)
 		})
-		ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+		ui.Box(c).Grow(1).Height(1).Background(tc.Border)
 	})
 	return true
 }
@@ -56,7 +56,7 @@ func (a *AppUI) renderTurnActivityBadge(c *ui.Context, tc theme.ThemeColors, ses
 	expanded := m.ShowTools || m.ShowThinking
 	pill := ui.Row(c.Key(fmt.Sprintf("turn-act-%d", m.ID))).Height(22).Padding(0, 8).Gap(5).Radius(6).
 		AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 	pill.Tooltip("Toggle consolidated turn activity")
 	pill.Children(func() {
 		if errCount > 0 {

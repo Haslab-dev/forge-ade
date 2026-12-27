@@ -54,3 +54,52 @@ func TestGraphiteContrastAA(t *testing.T) {
 	check("light errorFg/canvas", light.ErrorForeground, light.Canvas, 4.5)
 	check("light sidebarFg/sidebar", light.SidebarForeground, light.Sidebar, 7.0)
 }
+
+func TestAllPalettesContrastAndGlassTokens(t *testing.T) {
+	palettes := []string{
+		ThemePaletteObsidian,
+		ThemePaletteDefault,
+		ThemePaletteBlossom,
+		ThemePaletteGrove,
+		ThemePaletteOcean,
+		ThemePaletteEmber,
+		ThemePaletteIris,
+		ThemePaletteGlass,
+	}
+
+	for _, id := range palettes {
+		for _, dark := range []bool{true, false} {
+			mode := "light"
+			if dark {
+				mode = "dark"
+			}
+			tc := BasePaletteColors(id, dark)
+			if ratio := ContrastRatio(tc.Text, tc.Canvas); ratio < 4.5 {
+				t.Errorf("%s/%s text/canvas contrast %.2f < 4.5", id, mode, ratio)
+			}
+			if ratio := ContrastRatio(tc.AccentForeground, tc.Accent); ratio < 3.5 {
+				t.Errorf("%s/%s accentFg/accent contrast %.2f < 3.5", id, mode, ratio)
+			}
+			if ratio := ContrastRatio(tc.SidebarForeground, tc.Sidebar); ratio < 4.5 {
+				t.Errorf("%s/%s sidebarFg/sidebar contrast %.2f < 4.5", id, mode, ratio)
+			}
+			if tc.ShadowSm.A == 0 || tc.ShadowMd.A == 0 || tc.ShadowLg.A == 0 {
+				t.Errorf("%s/%s shadow tokens must be populated", id, mode)
+			}
+			if tc.MediaOverlayBg.A == 0 || tc.MediaOverlayText.A == 0 {
+				t.Errorf("%s/%s media overlay tokens must be populated", id, mode)
+			}
+		}
+	}
+
+	// Verify GlassChrome updates tonal v2 tokens and keeps TextInverse opaque.
+	for _, dark := range []bool{true, false} {
+		glass := GlassChrome(BasePaletteColors(ThemePaletteObsidian, dark), dark, DefaultGlassOpacity)
+		if glass.Pane.A == 255 || glass.Rail.A == 255 || glass.Elevated.A == 255 {
+			t.Errorf("dark=%v glass mode must make Pane/Rail/Elevated translucent", dark)
+		}
+		if glass.TextInverse.A != 255 {
+			t.Errorf("dark=%v TextInverse must stay opaque in glass mode, got alpha=%d", dark, glass.TextInverse.A)
+		}
+	}
+}

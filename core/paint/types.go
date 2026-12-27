@@ -77,9 +77,13 @@ type LayerInfo struct {
 type undoSnapshot struct {
 	layerID string
 	img     *image.NRGBA
+	bytes   int
 }
 
-const maxUndoEntries = 25
+const (
+	maxUndoEntries = 25
+	maxUndoBytes   = 32 * 1024 * 1024 // 32 MB cap per stack
+)
 
 // Canvas is a thread-safe multi-layer raster painting document.
 type Canvas struct {

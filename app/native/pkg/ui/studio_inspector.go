@@ -16,7 +16,7 @@ const StudioInspectorWidth float32 = 264
 // real-time tweaking of window.forgeStudio parameters without reloading the page
 // or invoking the LLM, plus Save as v(N+1).
 func (a *AppUI) renderStudioInspectorPanel(c *ui.Context, tc theme.ThemeColors) {
-	st := a.studioV2()
+	st := a.studioState()
 	if !st.ShowInspector {
 		return
 	}
@@ -119,7 +119,7 @@ func (a *AppUI) renderStudioInspectorPanel(c *ui.Context, tc theme.ThemeColors) 
 	})
 }
 
-func (a *AppUI) renderInspectorParamRow(c *ui.Context, tc theme.ThemeColors, st *StudioV2State, artifactID string, p *corestudio.StudioParamDef) {
+func (a *AppUI) renderInspectorParamRow(c *ui.Context, tc theme.ThemeColors, st *StudioState, artifactID string, p *corestudio.StudioParamDef) {
 	ui.Column(c.Key("insp-param-" + p.Key)).Gap(4).FillWidth().Children(func() {
 		switch p.Type {
 		case "boolean":
@@ -190,7 +190,7 @@ func (a *AppUI) renderInspectorParamRow(c *ui.Context, tc theme.ThemeColors, st 
 }
 
 func (a *AppUI) pushLiveStudioParam(artifactID string, all []corestudio.StudioParamDef, key string, val any) {
-	if st := a.studioV2(); st.Store != nil {
+	if st := a.studioState(); st.Store != nil {
 		_ = st.Store.SaveParams(artifactID, all)
 	}
 	a.studioWebViewRun(corestudio.BuildParamChangeJS(key, val))

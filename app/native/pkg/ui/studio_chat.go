@@ -17,7 +17,7 @@ import (
 // - Embedded real Agent Chat transcript with token telemetry tucked in hover popover
 // - Creative context targeting pill (Target: Active Canvas / Layer X) + Pin on Canvas
 func (a *AppUI) renderStudioChatPanel(c *ui.Context, tc theme.ThemeColors, width float32) {
-	st := a.studioV2()
+	st := a.studioState()
 	active := st.activeManifest()
 
 	ui.Column(c.Key("studio-v2-chat-panel")).Width(width).FillHeight().Shrink(0).
@@ -158,10 +158,13 @@ func (a *AppUI) renderStudioChatPanel(c *ui.Context, tc theme.ThemeColors, width
 }
 
 func (a *AppUI) studioTurnTelemetryTooltip() string {
-	if a.Agent == nil || a.Agent.ActiveSession() == nil {
+	if a.Agent == nil {
 		return "No turn telemetry yet"
 	}
 	sess := a.Agent.ActiveSession()
+	if sess == nil || sess.LastUsage == nil {
+		return "No turn telemetry yet"
+	}
 	u := sess.LastUsage
 	if u.CostUSD > 0 || u.InputTokens > 0 || u.OutputTokens > 0 {
 		return fmt.Sprintf("Tokens: %dk in / %dk out · Est. $%.4f",
@@ -172,7 +175,7 @@ func (a *AppUI) studioTurnTelemetryTooltip() string {
 
 // renderStudioLatestSnapshotCard displays a compact visual snapshot card inside
 // AI Co-Creator with thumbnail, version label, Restore, and Diff micro-actions.
-func (a *AppUI) renderStudioLatestSnapshotCard(c *ui.Context, tc theme.ThemeColors, st *StudioV2State, active *corestudio.ArtifactManifest) {
+func (a *AppUI) renderStudioLatestSnapshotCard(c *ui.Context, tc theme.ThemeColors, st *StudioState, active *corestudio.ArtifactManifest) {
 	vers, _ := st.Store.ListVersions(active.ID)
 	if len(vers) == 0 {
 		return

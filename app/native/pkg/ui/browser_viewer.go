@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -592,7 +593,7 @@ func (a *AppUI) renderBrowserPane(c *ui.Context) {
 			ui.Icon(c, icons.TablerExternalLink).Width(32).Height(32).TextColor(tc.Accent)
 			ui.Text(c, "Browser open in separate window").FontSize(13).FontWeight(600).TextColor(tc.Text)
 			if a.BrowserURLCurrent != "" {
-				ui.Text(c, a.BrowserURLCurrent).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine().MaxWidth(280)
+				ui.Text(c, a.BrowserURLCurrent).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine().MaxWidth(280)
 			}
 			ui.Text(c, "Full-width frontend testing window is active. Dock back anytime to view side-by-side.").FontSize(11.5).TextColor(tc.TextMuted).MaxWidth(260)
 			ui.Row(c).Gap(8).Children(func() {
@@ -805,7 +806,7 @@ func (a *AppUI) renderBrowserAutomationView(c *ui.Context, tc theme.ThemeColors,
 
 func (a *AppUI) browserMiniPill(c *ui.Context, tc theme.ThemeColors, key string, icon *ui.SVG, label string, active bool) ui.Element {
 	bg := tc.Canvas
-	bdr := tc.Border.Alpha(0.7)
+	bdr := tc.Border
 	fg := tc.TextMuted
 	if active {
 		bg = tc.Accent.Alpha(0.14)
@@ -875,7 +876,7 @@ func (a *AppUI) renderBrowserStartPage(c *ui.Context, tc theme.ThemeColors, wv *
 				ui.Text(c, "LOCAL DEV SERVERS").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
 				if len(ports) == 0 {
 					ui.Row(c).Padding(10, 12).Radius(8).Background(tc.SurfaceRaised).
-						BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+						BorderWidth(1).BorderColor(tc.Border).Children(func() {
 						ui.Text(c, "No local dev servers detected on ports 3000–9000.").FontSize(11.5).TextColor(tc.TextMuted)
 					})
 				} else {
@@ -890,7 +891,7 @@ func (a *AppUI) renderBrowserStartPage(c *ui.Context, tc theme.ThemeColors, wv *
 						}
 						row.Children(func() {
 							ui.Box(c).Size(7, 7).Radius(4).Background(tc.Success)
-							ui.Text(c, urlStr).FontSize(12).Font("monospace").FontWeight(500).TextColor(tc.Text).Grow(1)
+							ui.Text(c, urlStr).FontSize(12).Font(theme.FontMono).FontWeight(500).TextColor(tc.Text).Grow(1)
 							ui.Text(c, fmt.Sprintf(":%d", port)).FontSize(10.5).TextColor(tc.TextMuted)
 						})
 						if row.Clicked() {
@@ -926,7 +927,7 @@ func (a *AppUI) renderBrowserDiagnosticsPanel(c *ui.Context, tc theme.ThemeColor
 				for i, item := range a.BrowserDiagItems {
 					ui.Row(c.Key(fmt.Sprintf("bdiag-%d", i))).Gap(6).AlignItems(ui.Center).Children(func() {
 						Badge(c, tc, strings.ToUpper(item.Kind), tc.Error)
-						ui.Text(c, item.Detail).FontSize(10.5).Font("monospace").TextColor(tc.Text).SingleLine()
+						ui.Text(c, item.Detail).FontSize(10.5).Font(theme.FontMono).TextColor(tc.Text).SingleLine()
 					})
 				}
 			})
@@ -1597,41 +1598,123 @@ func resolveAsyncChildState(msgs []*agent.ChatMessage, msgIdx int, convID, outpu
 	return currentStatus
 }
 
-func agyTranscriptRecentlyActive(convID string, createdAt time.Time) bool {
+type cachedAgyTranscript struct {
+	path          string
+	modTime       time.Time
+	size          int64
+	statCheckedAt time.Time
+	exists        bool
+	messages      []subagentMessageSnapshot
+}
+
+var (
+	agyTranscriptCacheMu sync.Mutex
+	agyTranscriptCache   = make(map[string]cachedAgyTranscript, 16)
+)
+
+const agyTranscriptStatTTL = 1500 * time.Millisecond
+
+func resolveAgyTranscriptPath(convID string) string {
 	if convID == "" || strings.ContainsAny(convID, `/\`) || strings.Contains(convID, "..") {
-		return false
+		return ""
 	}
 	root := agyTranscriptRootOverride
 	if root == "" {
 		home, err := os.UserHomeDir()
 		if err != nil || home == "" {
-			return false
+			return ""
 		}
 		root = filepath.Join(home, ".gemini", "antigravity-cli", "brain")
 	}
-	p := filepath.Join(root, convID, ".system_generated", "logs", "transcript.jsonl")
+	return filepath.Join(root, convID, ".system_generated", "logs", "transcript.jsonl")
+}
+
+func agyTranscriptRecentlyActive(convID string, createdAt time.Time) bool {
+	p := resolveAgyTranscriptPath(convID)
+	if p == "" {
+		return false
+	}
+	now := time.Now()
+	agyTranscriptCacheMu.Lock()
+	if cached, ok := agyTranscriptCache[p]; ok && agyTranscriptRootOverride == "" && now.Sub(cached.statCheckedAt) < agyTranscriptStatTTL {
+		exists := cached.exists
+		modTime := cached.modTime
+		agyTranscriptCacheMu.Unlock()
+		if !exists {
+			return !createdAt.IsZero() && time.Since(createdAt) < 2*time.Minute
+		}
+		return time.Since(modTime) < 90*time.Second
+	}
+	agyTranscriptCacheMu.Unlock()
+
 	info, err := os.Stat(p)
 	if err != nil {
+		agyTranscriptCacheMu.Lock()
+		if len(agyTranscriptCache) > 64 {
+			clear(agyTranscriptCache)
+		}
+		agyTranscriptCache[p] = cachedAgyTranscript{path: p, statCheckedAt: now, exists: false}
+		agyTranscriptCacheMu.Unlock()
 		return !createdAt.IsZero() && time.Since(createdAt) < 2*time.Minute
 	}
+	agyTranscriptCacheMu.Lock()
+	entry := agyTranscriptCache[p]
+	entry.path = p
+	entry.statCheckedAt = now
+	entry.exists = true
+	if !entry.modTime.Equal(info.ModTime()) || entry.size != info.Size() {
+		entry.messages = nil
+	}
+	entry.modTime = info.ModTime()
+	entry.size = info.Size()
+	agyTranscriptCache[p] = entry
+	agyTranscriptCacheMu.Unlock()
 	return time.Since(info.ModTime()) < 90*time.Second
 }
 
 var agyTranscriptRootOverride string
 
 func loadAgyTranscriptMessages(convID string) []subagentMessageSnapshot {
-	if convID == "" || strings.ContainsAny(convID, `/\`) || strings.Contains(convID, "..") {
+	p := resolveAgyTranscriptPath(convID)
+	if p == "" {
 		return nil
 	}
-	root := agyTranscriptRootOverride
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
+	now := time.Now()
+	agyTranscriptCacheMu.Lock()
+	if cached, ok := agyTranscriptCache[p]; ok && agyTranscriptRootOverride == "" && now.Sub(cached.statCheckedAt) < agyTranscriptStatTTL {
+		if !cached.exists {
+			agyTranscriptCacheMu.Unlock()
 			return nil
 		}
-		root = filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+		if cached.messages != nil {
+			out := cached.messages
+			agyTranscriptCacheMu.Unlock()
+			return out
+		}
 	}
-	p := filepath.Join(root, convID, ".system_generated", "logs", "transcript.jsonl")
+	agyTranscriptCacheMu.Unlock()
+
+	info, err := os.Stat(p)
+	if err != nil || info.Size() == 0 {
+		agyTranscriptCacheMu.Lock()
+		if len(agyTranscriptCache) > 64 {
+			clear(agyTranscriptCache)
+		}
+		agyTranscriptCache[p] = cachedAgyTranscript{path: p, statCheckedAt: now, exists: false}
+		agyTranscriptCacheMu.Unlock()
+		return nil
+	}
+
+	agyTranscriptCacheMu.Lock()
+	if cached, ok := agyTranscriptCache[p]; ok && cached.exists && cached.modTime.Equal(info.ModTime()) && cached.size == info.Size() && cached.messages != nil {
+		cached.statCheckedAt = now
+		agyTranscriptCache[p] = cached
+		out := cached.messages
+		agyTranscriptCacheMu.Unlock()
+		return out
+	}
+	agyTranscriptCacheMu.Unlock()
+
 	data, err := os.ReadFile(p)
 	if err != nil || len(data) == 0 {
 		return nil
@@ -1643,7 +1726,7 @@ func loadAgyTranscriptMessages(convID string) []subagentMessageSnapshot {
 		Thinking  string `json:"thinking"`
 		Content   string `json:"content"`
 	}
-	var out []subagentMessageSnapshot
+	out := make([]subagentMessageSnapshot, 0, 16)
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -1680,6 +1763,19 @@ func loadAgyTranscriptMessages(convID string) []subagentMessageSnapshot {
 	if len(out) > 40 {
 		out = out[len(out)-40:]
 	}
+	agyTranscriptCacheMu.Lock()
+	if len(agyTranscriptCache) > 64 {
+		clear(agyTranscriptCache)
+	}
+	agyTranscriptCache[p] = cachedAgyTranscript{
+		path:          p,
+		modTime:       info.ModTime(),
+		size:          info.Size(),
+		statCheckedAt: now,
+		exists:        true,
+		messages:      out,
+	}
+	agyTranscriptCacheMu.Unlock()
 	return out
 }
 
@@ -1986,7 +2082,7 @@ func (a *AppUI) renderSubagentChatView(c *ui.Context, subs []subagentSnapshot, a
 				canPrev := activeIdx > 0
 				canNext := activeIdx < len(subs)-1
 				ui.Row(c).Height(24).Radius(5).Padding(0, 4).Gap(3).AlignItems(ui.Center).Shrink(0).
-					Background(tc.SurfaceRaised.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+					Background(tc.SurfaceRaised.Alpha(0.5)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 					prevBtn := ui.Row(c.Key("sub-prev")).Size(18, 18).Radius(3).AlignItems(ui.Center).Justify(ui.Center)
 					if canPrev {
 						prevBtn.Cursor(ui.CursorPointer)
@@ -2082,7 +2178,7 @@ func (a *AppUI) renderSubagentChatView(c *ui.Context, subs []subagentSnapshot, a
 			}
 			if sub.model != "" {
 				ui.Row(c).Height(18).Radius(4).Padding(0, 5).AlignItems(ui.Center).
-					Background(tc.Border.Alpha(0.3)).Children(func() {
+					Background(tc.BorderSubtle).Children(func() {
 					ui.Text(c, sub.model).FontSize(9.5).TextColor(tc.TextMuted).SingleLine()
 				})
 			}
@@ -2148,7 +2244,7 @@ func (a *AppUI) renderSubagentChatView(c *ui.Context, subs []subagentSnapshot, a
 						// User prompts: right-aligned bubble like the main chat.
 						ui.Row(c.Key(msgKey)).Justify(ui.End).Children(func() {
 							bubble := ui.Column(c).MaxWidth(420).Radius(14).Padding(8, 12).Gap(4).
-								Background(tc.MessageSurface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+								Background(tc.MessageSurface).BorderWidth(1).BorderColor(tc.BorderSubtle)
 							bubble.Children(func() {
 								ui.Text(c, msg.text).FontSize(12).TextColor(tc.MessageForeground)
 							})
@@ -2161,7 +2257,7 @@ func (a *AppUI) renderSubagentChatView(c *ui.Context, subs []subagentSnapshot, a
 					assist.Children(func() {
 						if msg.thinking != "" {
 							ui.Column(c).Padding(0, 0, 0, 10).BorderWidth(0, 0, 0, 1).
-								BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+								BorderColor(tc.Border).Children(func() {
 								ui.Text(c, clampRunes(msg.thinking, 600)).FontSize(10.5).TextColor(tc.TextMuted)
 							})
 						}

@@ -543,7 +543,7 @@ func (a *AppUI) renderRenameFileModal(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	a.modal(c, &a.ShowRenameFileModal, func() {
 		ui.Column(c).Width(420).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(10).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).
+			Shadow(0, 24, 64, -24, tc.ShadowMd).
 			Children(func() {
 				ui.Text(c, "Rename").FontSize(14).FontWeight(600)
 				ui.Text(c, a.RenameFileOldPath).FontSize(11).TextColor(tc.TextMuted).SingleLine()
@@ -680,7 +680,7 @@ func (a *AppUI) renderFilesPane(c *ui.Context) {
 				ph = "Regex pattern… (⏎)"
 			}
 			ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
-				Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.IconMuted).Shrink(0)
 				in := ui.TextInputBase(c.Key("exp-search-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1).FontSize(11.5)
 				if in.Changed() {
@@ -753,7 +753,7 @@ func (a *AppUI) renderRemoteExplorerActionBar(c *ui.Context, tc theme.ThemeColor
 	}
 	connID, remPath, _, _ := parseSSHWorkspaceURI(ws.RootDir)
 	ui.Column(c.Key("remote-explorer-actions")).Padding(4, 10, 4, 10).Gap(4).
-		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+		BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 		// Row 1: Up, Refresh, New File, New Folder, Upload, Terminal, Disconnect
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			upBtn := IconButton(c, tc, icons.TablerArrowUp, 13).Tooltip("Up one folder")
@@ -821,7 +821,7 @@ func (a *AppUI) renderRemoteExplorerActionBar(c *ui.Context, tc theme.ThemeColor
 				rootChip := ui.Row(c.Key("rem-bc-root")).Height(18).Radius(3).Padding(0, 4).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				rootChip.Children(func() {
-					ui.Text(c, "/").FontSize(10.5).Font("monospace").TextColor(tc.TextMuted)
+					ui.Text(c, "/").FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted)
 				})
 				if rootChip.Hovered() {
 					rootChip.Background(tc.ToolbarControlHover)
@@ -845,7 +845,7 @@ func (a *AppUI) renderRemoteExplorerActionBar(c *ui.Context, tc theme.ThemeColor
 						if i == len(parts)-1 {
 							col = tc.Text
 						}
-						ui.Text(c, part).FontSize(10.5).Font("monospace").TextColor(col).SingleLine()
+						ui.Text(c, part).FontSize(10.5).Font(theme.FontMono).TextColor(col).SingleLine()
 					})
 					if seg.Hovered() {
 						seg.Background(tc.ToolbarControlHover)
@@ -1006,7 +1006,7 @@ func (a *AppUI) uploadFilesToRemoteDir(localPaths []string, targetDirURI string)
 func (a *AppUI) renderRemoteExplorerFooter(c *ui.Context, tc theme.ThemeColors) {
 	if sel := a.SelectedExplorerNode; sel != nil {
 		ui.Column(c.Key("remote-sel-details")).Padding(6, 10).Gap(2).
-			Background(tc.Surface).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			Background(tc.Surface).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
 			ui.Text(c, sel.Name).FontSize(11).FontWeight(600).TextColor(tc.Text).SingleLine()
 			perm := sel.Mode
 			if perm == "" {
@@ -1021,7 +1021,7 @@ func (a *AppUI) renderRemoteExplorerFooter(c *ui.Context, tc theme.ThemeColors) 
 				sizeStr = "folder"
 			}
 			ui.Text(c, fmt.Sprintf("%s · %s · %s", perm, sizeStr, mod)).
-				FontSize(10).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+				FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 		})
 	}
 
@@ -1033,7 +1033,7 @@ func (a *AppUI) renderRemoteExplorerFooter(c *ui.Context, tc theme.ThemeColors) 
 	}
 
 	ui.Column(c.Key("remote-xfers-panel")).Padding(6, 10).Gap(4).
-		Background(tc.Canvas).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+		Background(tc.Canvas).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, fmt.Sprintf("Transfers (%d)", len(xfers))).FontSize(10.5).FontWeight(600).TextColor(tc.Text).Grow(1)
 			clr := ui.Row(c.Key("rem-xfer-clear")).Padding(2, 6).Radius(4).Cursor(ui.CursorPointer)

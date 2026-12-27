@@ -48,7 +48,7 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 	if a.ShowLeftSidebar && !a.IsGitClientOpen {
 		sidebarW := a.LeftSidebarWidth
 		if sidebarW < 200 {
-			sidebarW = theme.SidebarWidthV2
+			sidebarW = theme.SidebarWidth
 		}
 		if sidebarW > 480 {
 			sidebarW = 480
@@ -147,7 +147,7 @@ func (a *AppUI) renderEditorSurface(c *ui.Context) {
 				}
 			})
 		})
-		RightResizeHandle(c, &a.LeftSidebarWidth, 200, 480, theme.SidebarWidthV2)
+		RightResizeHandle(c, &a.LeftSidebarWidth, 200, 480, theme.SidebarWidth)
 	}
 
 	// 2. Center Column: Editor Tabs + Virtualized Code Buffer / Diff +
@@ -519,7 +519,7 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 				}
 			})
 
-			ui.Box(c).Width(1).Height(14).Background(tc.Border.Alpha(0.7)).Margin(0, 3)
+			ui.Box(c).Width(1).Height(14).Background(tc.Border).Margin(0, 3)
 
 			// Compact AI Inline Edit pill
 			aiActive := a.InlineAI != nil && a.InlineAI.Open
@@ -543,7 +543,7 @@ func (a *AppUI) renderEditorTabBar(c *ui.Context) {
 
 			// Mix-pane controls only apply inside Agent Mode; hide dead buttons in standalone Editor Mode.
 			if a.Mode != ModeEditor {
-				ui.Box(c).Width(1).Height(14).Background(tc.Border.Alpha(0.7)).Margin(0, 3)
+				ui.Box(c).Width(1).Height(14).Background(tc.Border).Margin(0, 3)
 				focusTip := "Editor Only (Collapse Chat)"
 				if a.AgentChatCollapsed {
 					focusTip = "Show Agent Chat Split"

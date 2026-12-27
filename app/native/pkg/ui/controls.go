@@ -26,7 +26,8 @@ func TablerIcon(c *ui.Context, svg *ui.SVG, size float32) {
 // hit area whose icon tints muted and brightens on hover, with an optional
 // pressed/active look.
 func IconButton(c *ui.Context, tc theme.ThemeColors, icon *ui.SVG, iconSize float32) ui.Element {
-	row := ui.Row(c).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center)
+	row := ui.Row(c).Size(theme.HitTargetMin, theme.HitTargetMin).Radius(theme.RadiusButton).
+		AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 	row.Children(func() {
 		ui.Icon(c, icon).Width(iconSize).Height(iconSize)
 	})
@@ -39,7 +40,8 @@ func IconButton(c *ui.Context, tc theme.ThemeColors, icon *ui.SVG, iconSize floa
 // ToggleIconButton is an IconButton with an active (toggled) state, styled
 // as the original's pressed controls (bg-surface-hover text-foreground).
 func ToggleIconButton(c *ui.Context, tc theme.ThemeColors, icon *ui.SVG, iconSize float32, active bool) ui.Element {
-	row := ui.Row(c).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center)
+	row := ui.Row(c).Size(theme.HitTargetMin, theme.HitTargetMin).Radius(theme.RadiusButton).
+		AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 	row.Children(func() {
 		ic := ui.Icon(c, icon).Width(iconSize).Height(iconSize)
 		if !active {
@@ -353,7 +355,7 @@ func renderTaskRow(c *ui.Context, tc theme.ThemeColors, d taskRowData) {
 		titleRow := ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Clip()
 		titleRow.Children(func() {
 			if d.ProjectName != "" {
-				ui.Row(c).Height(14).Radius(3).Padding(0, 4).Background(tc.Border.Alpha(0.6)).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Height(14).Radius(3).Padding(0, 4).Background(tc.Border).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, d.ProjectName).FontSize(8).FontWeight(600).TextColor(tc.TextMuted)
 				})
 			}
@@ -370,7 +372,7 @@ func renderTaskRow(c *ui.Context, tc theme.ThemeColors, d taskRowData) {
 		})
 		// Thin task progress bar on running rows, as the webview's TaskRow.
 		if isRunning && d.Progress > 0 {
-			track := ui.Row(c).Height(2).Radius(1).Background(tc.Border.Alpha(0.5)).Grow(1).Clip()
+			track := ui.Row(c).Height(2).Radius(1).Background(tc.BorderSubtle).Grow(1).Clip()
 			track.Children(func() {
 				ui.Box(c).Width(180 * d.Progress).Height(2).Background(tc.Accent)
 			})

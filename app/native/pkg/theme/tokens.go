@@ -95,34 +95,42 @@ type ThemeColors struct {
 	GraphColors            [10]ui.Color // --graph-c0..c9 commit-graph lanes
 
 	// ForgeADE v2 Tonal Surface, Hairline, Focus Ring & Semantic Tokens.
-	Gutter         ui.Color // --bg-gutter matte backdrop between panes
-	Rail           ui.Color // --bg-rail 56px Left Adaptive Rail
-	Pane           ui.Color // --bg-pane base tiling pane surface
-	PaneSubtle     ui.Color // --bg-pane-subtle docked sidebar / inactive tab bar
-	Elevated       ui.Color // --bg-elevated composer, card, popover, flyout, modal
-	Hover          ui.Color // --bg-hover subtle row/button hover overlay
-	Active         ui.Color // --bg-active active selection overlay
-	Scrim          ui.Color // --bg-scrim modal backdrop scrim
-	BorderSubtle   ui.Color // --border-subtle internal dividers
-	BorderStrong   ui.Color // --border-strong active input / hover edges
-	FocusPaneRing  ui.Color // --focus-pane-ring single active pane outline
-	FocusInputRing ui.Color // --focus-input-ring focused input ring
-	TextInverse    ui.Color // --text-inverse
-	Running        ui.Color // --sem-running cyan (active agent, focus, action links)
-	RunningBg      ui.Color // --sem-running-bg
-	Ok             ui.Color // --sem-ok emerald (connected, pass, diff add)
-	OkBg           ui.Color // --sem-ok-bg
-	Warn           ui.Color // --sem-warn amber (approval gate, full access, modified)
-	WarnBg         ui.Color // --sem-warn-bg
-	Danger         ui.Color // --sem-danger rose (error, diff del, destructive)
-	DangerBg       ui.Color // --sem-danger-bg
-	DiffAddBg      ui.Color // --diff-add-bg
-	DiffAddGutter  ui.Color // --diff-add-gutter
-	DiffDelBg      ui.Color // --diff-del-bg
-	DiffDelGutter  ui.Color // --diff-del-gutter
-	StudioMat      ui.Color // --bg-studio-mat neutral color-accurate viewport backdrop
-	StudioMatAlt   ui.Color // --bg-studio-mat-alt toggled contrast mat
-	HudBg          ui.Color // --bg-hud translucent floating HUD capsule surface
+	Gutter             ui.Color // --bg-gutter matte backdrop between panes
+	Rail               ui.Color // --bg-rail 56px Left Adaptive Rail
+	Pane               ui.Color // --bg-pane base tiling pane surface
+	PaneSubtle         ui.Color // --bg-pane-subtle docked sidebar / inactive tab bar
+	Elevated           ui.Color // --bg-elevated composer, card, popover, flyout, modal
+	Hover              ui.Color // --bg-hover subtle row/button hover overlay
+	Active             ui.Color // --bg-active active selection overlay
+	Scrim              ui.Color // --bg-scrim modal backdrop scrim
+	BorderSubtle       ui.Color // --border-subtle internal dividers
+	BorderStrong       ui.Color // --border-strong active input / hover edges
+	FocusPaneRing      ui.Color // --focus-pane-ring single active pane outline
+	FocusInputRing     ui.Color // --focus-input-ring focused input ring
+	TextInverse        ui.Color // --text-inverse
+	Running            ui.Color // --sem-running cyan (active agent, focus, action links)
+	RunningBg          ui.Color // --sem-running-bg
+	Ok                 ui.Color // --sem-ok emerald (connected, pass, diff add)
+	OkBg               ui.Color // --sem-ok-bg
+	Warn               ui.Color // --sem-warn amber (approval gate, full access, modified)
+	WarnBg             ui.Color // --sem-warn-bg
+	Danger             ui.Color // --sem-danger rose (error, diff del, destructive)
+	DangerBg           ui.Color // --sem-danger-bg
+	DiffAddBg          ui.Color // --diff-add-bg
+	DiffAddGutter      ui.Color // --diff-add-gutter
+	DiffDelBg          ui.Color // --diff-del-bg
+	DiffDelGutter      ui.Color // --diff-del-gutter
+	StudioMat          ui.Color // --bg-studio-mat neutral color-accurate viewport backdrop
+	StudioMatAlt       ui.Color // --bg-studio-mat-alt toggled contrast mat
+	HudBg              ui.Color // --bg-hud translucent floating HUD capsule surface
+	ShadowSm           ui.Color // subtle elevation shadow (pills, toolbars)
+	ShadowMd           ui.Color // popover, flyout, floating panel shadow
+	ShadowLg           ui.Color // modal dialog shadow
+	DrawerScrim        ui.Color // subtle backdrop scrim behind docked drawers
+	MediaOverlayBg     ui.Color // dark translucent overlay badge over media/thumbnails
+	MediaOverlayText   ui.Color // crisp light text over media overlays
+	MediaOverlayBorder ui.Color // subtle hairline border on media overlays
+	SuccessSurface     ui.Color // tinted success callout/badge surface
 }
 
 // forgePaletteLight returns the light appearance of one of the six built-in
@@ -726,6 +734,46 @@ func addSemanticExtras(tc *ThemeColors, dark bool) {
 	if tc.HudBg.A == 0 {
 		tc.HudBg = tc.Elevated.Alpha(0.88)
 	}
+	if tc.ShadowSm.A == 0 {
+		if dark {
+			tc.ShadowSm = ui.RGBA(0, 0, 0, 0.28)
+		} else {
+			tc.ShadowSm = ui.RGBA(0, 0, 0, 0.12)
+		}
+	}
+	if tc.ShadowMd.A == 0 {
+		if dark {
+			tc.ShadowMd = ui.RGBA(0, 0, 0, 0.45)
+		} else {
+			tc.ShadowMd = ui.RGBA(0, 0, 0, 0.18)
+		}
+	}
+	if tc.ShadowLg.A == 0 {
+		if dark {
+			tc.ShadowLg = ui.RGBA(0, 0, 0, 0.56)
+		} else {
+			tc.ShadowLg = ui.RGBA(0, 0, 0, 0.24)
+		}
+	}
+	if tc.DrawerScrim.A == 0 {
+		if dark {
+			tc.DrawerScrim = ui.RGBA(0, 0, 0, 0.24)
+		} else {
+			tc.DrawerScrim = ui.RGBA(0, 0, 0, 0.12)
+		}
+	}
+	if tc.MediaOverlayBg.A == 0 {
+		tc.MediaOverlayBg = ui.Hex("#080A0E").Alpha(0.74)
+	}
+	if tc.MediaOverlayText.A == 0 {
+		tc.MediaOverlayText = ui.Hex("#F8FAFC")
+	}
+	if tc.MediaOverlayBorder.A == 0 {
+		tc.MediaOverlayBorder = ui.RGBA(255, 255, 255, 0.16)
+	}
+	if tc.SuccessSurface.A == 0 {
+		tc.SuccessSurface = tc.Success.Alpha(0.14)
+	}
 }
 
 // BasePaletteColors returns the opaque base role set of one built-in palette
@@ -837,6 +885,13 @@ func GlassChrome(tc ThemeColors, dark bool, opacity float32) ThemeColors {
 		tc.Muted = setAlpha(tc.Muted, 0.36, 0.54, 0.92)
 		tc.CodeBackground = setAlpha(tc.CodeBackground, 0.34, 0.52, 0.92)
 		tc.TerminalBackground = setAlpha(tc.TerminalBackground, 0.00, 0.16, 0.88)
+		// Tonal surface tokens also participate in glass translucency.
+		tc.Gutter = setAlpha(tc.Gutter, 0.30, 0.48, 0.90)
+		tc.Rail = setAlpha(tc.Rail, 0.42, 0.64, 0.94)
+		tc.Pane = setAlpha(tc.Pane, 0.34, 0.54, 0.92)
+		tc.PaneSubtle = setAlpha(tc.PaneSubtle, 0.40, 0.60, 0.94)
+		tc.Elevated = setAlpha(tc.Elevated, 0.56, 0.76, 0.96)
+		tc.HudBg = setAlpha(tc.HudBg, 0.60, 0.80, 0.96)
 	} else {
 		tc.Canvas = setAlpha(tc.Canvas, 0.00, 0.18, 0.88)
 		tc.Chrome = setAlpha(tc.Chrome, 0.46, 0.64, 0.93)
@@ -852,6 +907,13 @@ func GlassChrome(tc ThemeColors, dark bool, opacity float32) ThemeColors {
 		tc.Muted = setAlpha(tc.Muted, 0.44, 0.62, 0.94)
 		tc.CodeBackground = setAlpha(tc.CodeBackground, 0.42, 0.58, 0.94)
 		tc.TerminalBackground = setAlpha(tc.TerminalBackground, 0.00, 0.24, 0.90)
+		// Tonal surface tokens also participate in glass translucency.
+		tc.Gutter = setAlpha(tc.Gutter, 0.36, 0.56, 0.92)
+		tc.Rail = setAlpha(tc.Rail, 0.48, 0.70, 0.95)
+		tc.Pane = setAlpha(tc.Pane, 0.42, 0.62, 0.94)
+		tc.PaneSubtle = setAlpha(tc.PaneSubtle, 0.48, 0.68, 0.95)
+		tc.Elevated = setAlpha(tc.Elevated, 0.64, 0.82, 0.97)
+		tc.HudBg = setAlpha(tc.HudBg, 0.68, 0.86, 0.97)
 	}
 	return tc
 }

@@ -21,13 +21,22 @@ import (
 // - Collapsible Bottom Artifact Filmstrip (76px)
 // - Optional Right Live Parameters Inspector (264px)
 func (a *AppUI) renderStudioCanvasSurface(c *ui.Context, tc theme.ThemeColors, project *corestudio.StudioProject) {
-	st := a.studioV2()
+	st := a.studioState()
 	active := st.activeManifest()
 
-	// Resolve active HTML entry path from v2 store first, fallback to legacy project asset.
+	// External view-only preview takes precedence over stored artifact without mutating the store.
+	isExternalPreview := false
 	assetPath := ""
 	kind := corestudio.KindHTMLArt
-	if active != nil && active.Kind != corestudio.KindPaint {
+	if pp := strings.TrimSpace(a.StudioPreviewPath); pp != "" {
+		if fileExists(pp) {
+			isExternalPreview = true
+			assetPath = pp
+		} else {
+			a.StudioPreviewPath = ""
+		}
+	}
+	if !isExternalPreview && active != nil && active.Kind != corestudio.KindPaint {
 		kind = active.Kind
 		if p := st.Store.EntryHTMLPath(active.ID); fileExists(p) {
 			assetPath = p
@@ -92,6 +101,21 @@ func (a *AppUI) renderStudioCanvasSurface(c *ui.Context, tc theme.ThemeColors, p
 				availH = 180
 			}
 
+			// External view-only preview banner (never imports or mutates artifacts)
+			if isExternalPreview {
+				ui.Row(c.Key("studio-ext-preview-bar")).Height(32).FillWidth().Padding(0, 12).Gap(8).
+					AlignItems(ui.Center).Background(tc.PaneSubtle).
+					BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
+					ui.Row(c).Padding(2, 6).Radius(4).Background(tc.WarnBg).Children(func() {
+						ui.Text(c, "VIEW ONLY").FontSize(9.5).FontWeight(700).TextColor(tc.Warn)
+					})
+					ui.Text(c, filepath.Base(assetPath)).FontSize(11.5).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine().Tooltip(assetPath)
+					if KitButton(c, tc, KitButtonOpts{Key: "studio-close-preview", Label: "Close Preview", Style: KitBtnSecondary, Compact: true}).Clicked() {
+						a.closeStudioPreview()
+					}
+				})
+			}
+
 			// ── Viewport Area ──
 			ui.Row(c.Key("studio-canvas-stage-row")).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Clip().Children(func() {
 				if showPreview {
@@ -107,7 +131,7 @@ func (a *AppUI) renderStudioCanvasSurface(c *ui.Context, tc theme.ThemeColors, p
 							maxFW := max(160, stageW-28)
 							maxFH := max(120, availH-72)
 							frame := ui.Column(c.Key("studio-stage-frame")).Radius(10).
-								BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Background(tc.Pane).Clip()
+								BorderWidth(1).BorderColor(tc.Border).Background(tc.Pane).Clip()
 							switch st.AspectRatio {
 							case "16:9":
 								fw, fh := fitAspectBox(maxFW, maxFH, 16.0/9.0)
@@ -180,7 +204,7 @@ func fitAspectBox(maxW, maxH, aspect float32) (float32, float32) {
 	return w, h
 }
 
-func (a *AppUI) renderStudioCanvasPins(c *ui.Context, tc theme.ThemeColors, st *StudioV2State) {
+func (a *AppUI) renderStudioCanvasPins(c *ui.Context, tc theme.ThemeColors, st *StudioState) {
 	overlay := ui.Box(c.Key("studio-pin-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 	if st.PinModeActive {
 		overlay.Cursor(ui.CursorCrosshair)
@@ -229,7 +253,7 @@ func (a *AppUI) renderStudioCanvasPins(c *ui.Context, tc theme.ThemeColors, st *
 			p := pin
 			badge := ui.Box(c.Key(fmt.Sprintf("canvas-pin-%d", p.ID))).Absolute().
 				Left(px-12).Top(py-12).Size(24, 24).Radius(12).
-				Background(tc.Running).BorderWidth(2).BorderColor(ui.Hex("#FFFFFF")).
+				Background(tc.Running).BorderWidth(2).BorderColor(tc.MediaOverlayText).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 				Tooltip(fmt.Sprintf("Pin #%d (%.2f, %.2f) — Click to remove", p.ID, p.NormX, p.NormY))
 			badge.Children(func() {
@@ -250,7 +274,7 @@ func (a *AppUI) renderStudioCanvasPins(c *ui.Context, tc theme.ThemeColors, st *
 
 // renderStudioStageHUD renders the floating bottom-center 36px glassmorphic capsule
 // adapting its controls to artifact Kind (3D, Motion, Slides, HTML Art).
-func (a *AppUI) renderStudioStageHUD(c *ui.Context, tc theme.ThemeColors, st *StudioV2State, kind corestudio.ArtifactKind, assetPath string) {
+func (a *AppUI) renderStudioStageHUD(c *ui.Context, tc theme.ThemeColors, st *StudioState, kind corestudio.ArtifactKind, assetPath string) {
 	ui.Row(c.Key("studio-stage-hud-anchor")).Absolute().Left(8).Right(8).Bottom(12).
 		Justify(ui.Center).AlignItems(ui.Center).Clip().Children(func() {
 

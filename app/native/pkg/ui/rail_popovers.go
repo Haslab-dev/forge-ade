@@ -337,11 +337,21 @@ func (a *AppUI) renderRailQuotaPopover(c *ui.Context, tc theme.ThemeColors) {
 	if !a.ShowQuotaPopover {
 		return
 	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		a.ShowQuotaPopover = false
+		return
+	}
+	scrim := ui.Box(c.Key("v2-quota-popover-scrim")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		ZIndex(40).Background(tc.Canvas.Alpha(0))
+	if scrim.Clicked() {
+		a.ShowQuotaPopover = false
+		return
+	}
 	providers := a.collectRailQuotas()
-	ui.Column(c.Key("v2-quota-popover")).Absolute().Left(theme.RailWidthV2+8).Bottom(16).
+	ui.Column(c.Key("v2-quota-popover")).Absolute().Left(theme.RailWidth+8).Bottom(16).ZIndex(41).
 		Width(300).MaxHeight(480).Padding(12).Gap(10).Radius(theme.RadiusPopover).
 		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).
-		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+		Shadow(0, 12, 32, 0, tc.ShadowMd).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, "Quota & Accounts").FontSize(12.5).FontWeight(600).TextColor(tc.Text).Grow(1)
 			ref := IconButton(c.Key("qp-ref"), tc, icons.TablerRefresh, 12).Tooltip("Force refresh all quotas")
@@ -424,7 +434,7 @@ func (a *AppUI) renderRailQuotaPopover(c *ui.Context, tc theme.ThemeColors) {
 
 		ui.Box(c).Height(1).FillWidth().Background(tc.BorderSubtle)
 		ui.Row(c).Gap(6).Children(func() {
-			fullBtn := ui.Row(c.Key("qp-open-full")).Grow(1).Height(26).Radius(theme.RadiusPillV2).
+			fullBtn := ui.Row(c.Key("qp-open-full")).Grow(1).Height(26).Radius(theme.RadiusPill).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 				Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border)
 			fullBtn.Children(func() {
@@ -446,11 +456,21 @@ func (a *AppUI) renderRailSSHPopover(c *ui.Context, tc theme.ThemeColors) {
 	if !a.ShowSSHPopover {
 		return
 	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		a.ShowSSHPopover = false
+		return
+	}
+	scrim := ui.Box(c.Key("v2-ssh-popover-scrim")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		ZIndex(40).Background(tc.Canvas.Alpha(0))
+	if scrim.Clicked() {
+		a.ShowSSHPopover = false
+		return
+	}
 	connected, host := a.activeSSHHostStatus()
-	ui.Column(c.Key("v2-ssh-popover")).Absolute().Left(theme.RailWidthV2+8).Bottom(16).
+	ui.Column(c.Key("v2-ssh-popover")).Absolute().Left(theme.RailWidth+8).Bottom(16).ZIndex(41).
 		Width(270).Padding(12).Gap(10).Radius(theme.RadiusPopover).
 		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).
-		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+		Shadow(0, 12, 32, 0, tc.ShadowMd).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			dotCol := tc.TextMuted
 			if connected {
@@ -462,7 +482,7 @@ func (a *AppUI) renderRailSSHPopover(c *ui.Context, tc theme.ThemeColors) {
 				a.ShowSSHPopover = false
 			}
 		})
-		ui.Column(c).Gap(2).Padding(8, 10).Radius(theme.RadiusCardV2).Background(tc.PaneSubtle).
+		ui.Column(c).Gap(2).Padding(8, 10).Radius(theme.RadiusCard).Background(tc.PaneSubtle).
 			BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 			ui.Text(c, host).FontSize(12).FontWeight(600).Font(theme.FontMono).TextColor(tc.Text).SingleLine()
 			st := "Running locally"
@@ -473,7 +493,7 @@ func (a *AppUI) renderRailSSHPopover(c *ui.Context, tc theme.ThemeColors) {
 		})
 		ui.Row(c).Gap(6).Children(func() {
 			if connected {
-				disc := ui.Row(c.Key("sp-disc")).Grow(1).Height(26).Radius(theme.RadiusPillV2).
+				disc := ui.Row(c.Key("sp-disc")).Grow(1).Height(26).Radius(theme.RadiusPill).
 					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 					Background(tc.DangerBg).BorderWidth(1).BorderColor(tc.Danger.Alpha(0.35))
 				disc.Children(func() {
@@ -484,7 +504,7 @@ func (a *AppUI) renderRailSSHPopover(c *ui.Context, tc theme.ThemeColors) {
 					a.DisconnectSSH()
 				}
 			}
-			mgrBtn := ui.Row(c.Key("sp-mgr")).Grow(1).Height(26).Radius(theme.RadiusPillV2).
+			mgrBtn := ui.Row(c.Key("sp-mgr")).Grow(1).Height(26).Radius(theme.RadiusPill).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 				Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border)
 			mgrBtn.Children(func() {
@@ -563,7 +583,17 @@ func (a *AppUI) renderSessionHistoryFlyout(c *ui.Context, tc theme.ThemeColors) 
 	if !a.ShowSessionHistoryFlyout || a.Agent == nil {
 		return
 	}
-	filtered := filterSessionsFuzzy(a.Agent.Sessions, a.SessionHistoryQuery)
+	if c.Shortcut(0, ui.KeyEscape) {
+		a.ShowSessionHistoryFlyout = false
+		return
+	}
+	scrim := ui.Box(c.Key("v2-session-flyout-scrim")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		ZIndex(40).Background(tc.Canvas.Alpha(0))
+	if scrim.Clicked() {
+		a.ShowSessionHistoryFlyout = false
+		return
+	}
+	filtered := filterSessionsFuzzy(a.Agent.AllSessions(), a.SessionHistoryQuery)
 	now := time.Now()
 	var active, today, older []*agent.AgentSession
 	for _, s := range filtered {
@@ -578,10 +608,10 @@ func (a *AppUI) renderSessionHistoryFlyout(c *ui.Context, tc theme.ThemeColors) 
 		}
 	}
 
-	ui.Column(c.Key("v2-session-flyout")).Absolute().Left(theme.RailWidthV2+8).Top(44).Bottom(24).
+	ui.Column(c.Key("v2-session-flyout")).Absolute().Left(theme.RailWidth+8).Top(44).Bottom(24).ZIndex(41).
 		Width(292).Radius(theme.RadiusPopover).
 		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).
-		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.48)).Clip().Children(func() {
+		Shadow(0, 12, 32, 0, tc.ShadowMd).Clip().Children(func() {
 		// Search input header (borderless TextInputBase inside clean header row)
 		ui.Row(c).Height(40).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
@@ -608,7 +638,7 @@ func (a *AppUI) renderSessionHistoryFlyout(c *ui.Context, tc theme.ThemeColors) 
 				isAct := a.Agent.ActiveSessionID == sess.ID
 				projName := resolveProjectName(sess.WorkspacePath)
 				agentTag := sessionAgentBadgeLabel(sess)
-				row := ui.Row(c.Key("fly-s-"+sess.ID)).Padding(7, 10).Gap(8).Margin(0, 4).Radius(theme.RadiusPillV2).
+				row := ui.Row(c.Key("fly-s-"+sess.ID)).Padding(7, 10).Gap(8).Margin(0, 4).Radius(theme.RadiusPill).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				row.Drag(paneSessionDrag{SessionID: sess.ID, SourcePane: "rail"})
 				if isAct {

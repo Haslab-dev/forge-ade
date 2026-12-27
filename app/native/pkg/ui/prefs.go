@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 // uiPrefs is the persisted shape.
@@ -264,19 +265,62 @@ func (a *AppUI) loadUIPrefs() {
 	}
 }
 
-// SaveUIPrefs snapshots the current preferences to disk (best effort).
-func (a *AppUI) SaveUIPrefs() {
-	path := a.prefsPath()
-	if path == "" {
-		return
+func cloneStringSlice(in []string) []string {
+	if len(in) == 0 {
+		return nil
 	}
-	glassOp := a.ThemeMgr.EffectiveGlassOpacity()
-	bgOp := a.ThemeMgr.EffectiveBackgroundOpacity()
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneBoolMap(in map[string]bool) map[string]bool {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+// buildUIPrefsSnapshot builds a deep-copied, immutable uiPrefs value on the UI
+// thread so background JSON marshaling never races with live UI maps/slices.
+func (a *AppUI) buildUIPrefsSnapshot() uiPrefs {
+	var appearance, paletteID, bgKind, bgPreset, bgImage, chatWidth, diffScheme string
+	var glassEnabled bool
+	var glassOp, bgOp, bgBlur float32
+	if a.ThemeMgr != nil {
+		appearance = a.ThemeMgr.Appearance
+		paletteID = a.ThemeMgr.PaletteID
+		glassEnabled = a.ThemeMgr.GlassEnabled
+		glassOp = a.ThemeMgr.EffectiveGlassOpacity()
+		bgKind = a.ThemeMgr.BackgroundKind
+		bgPreset = a.ThemeMgr.BackgroundPreset
+		bgImage = a.ThemeMgr.BackgroundImage
+		bgOp = a.ThemeMgr.EffectiveBackgroundOpacity()
+		bgBlur = a.ThemeMgr.EffectiveBackgroundBlur()
+		chatWidth = a.ThemeMgr.ChatWidth
+		diffScheme = a.ThemeMgr.DiffScheme
+	}
 	rdTab := a.RightDrawerTab
 	activeSessID := ""
 	activeModel := a.SelectedAgentModel
 	activeAgentID := a.SelectedHarnessID
 	if a.Agent != nil {
+		a.Agent.Lock()
 		activeSessID = a.Agent.ActiveSessionID
 		if a.Agent.ActiveModel != "" {
 			activeModel = a.Agent.ActiveModel
@@ -284,6 +328,7 @@ func (a *AppUI) SaveUIPrefs() {
 		if a.Agent.ActiveAgentID != "" {
 			activeAgentID = a.Agent.ActiveAgentID
 		}
+		a.Agent.Unlock()
 	}
 	showPet := a.ShowPet
 	var petID string
@@ -299,18 +344,35 @@ func (a *AppUI) SaveUIPrefs() {
 	if a.Settings != nil {
 		enableSnapshots = a.Settings.EnableSnapshots
 	}
-	p := uiPrefs{
-		Appearance:           a.ThemeMgr.Appearance,
-		PaletteID:            a.ThemeMgr.PaletteID,
-		GlassEnabled:         a.ThemeMgr.GlassEnabled,
+	var drawerTabs []DrawerTabInstance
+	if len(a.DrawerTabs) > 0 {
+		drawerTabs = make([]DrawerTabInstance, len(a.DrawerTabs))
+		copy(drawerTabs, a.DrawerTabs)
+	}
+	var projectIcons map[string]ProjectIconConfig
+	if len(a.ProjectIcons) > 0 {
+		projectIcons = make(map[string]ProjectIconConfig, len(a.ProjectIcons))
+		for k, v := range a.ProjectIcons {
+			projectIcons[k] = v
+		}
+	}
+	var customProjects []CustomProject
+	if len(a.CustomProjects) > 0 {
+		customProjects = make([]CustomProject, len(a.CustomProjects))
+		copy(customProjects, a.CustomProjects)
+	}
+	return uiPrefs{
+		Appearance:           appearance,
+		PaletteID:            paletteID,
+		GlassEnabled:         glassEnabled,
 		GlassOpacity:         &glassOp,
-		BackgroundKind:       a.ThemeMgr.BackgroundKind,
-		BackgroundPreset:     a.ThemeMgr.BackgroundPreset,
-		BackgroundImage:      a.ThemeMgr.BackgroundImage,
+		BackgroundKind:       bgKind,
+		BackgroundPreset:     bgPreset,
+		BackgroundImage:      bgImage,
 		BackgroundOpacity:    &bgOp,
-		BackgroundBlur:       a.ThemeMgr.EffectiveBackgroundBlur(),
-		ChatWidth:            a.ThemeMgr.ChatWidth,
-		DiffScheme:           a.ThemeMgr.DiffScheme,
+		BackgroundBlur:       bgBlur,
+		ChatWidth:            chatWidth,
+		DiffScheme:           diffScheme,
 		ShowLeftSidebar:      a.ShowLeftSidebar,
 		ShowRightDrawer:      a.ShowRightDrawer,
 		ShowBottomTerminal:   a.ShowBottomTerminal,
@@ -323,18 +385,18 @@ func (a *AppUI) SaveUIPrefs() {
 		SidebarListView:      a.SidebarListView,
 		ProjectFilter:        a.ProjectFilter,
 		TaskSortBy:           a.TaskSortBy,
-		ProjectOrder:         a.ProjectOrder,
-		RailPinnedProjects:   a.RailPinnedProjects,
-		RailHiddenProjects:   a.RailHiddenProjects,
-		ProjectIcons:         a.ProjectIcons,
-		CustomProjects:       a.CustomProjects,
+		ProjectOrder:         cloneStringSlice(a.ProjectOrder),
+		RailPinnedProjects:   cloneStringSlice(a.RailPinnedProjects),
+		RailHiddenProjects:   cloneStringSlice(a.RailHiddenProjects),
+		ProjectIcons:         projectIcons,
+		CustomProjects:       customProjects,
 		RightDrawerTab:       &rdTab,
-		DrawerTabs:           a.DrawerTabs,
+		DrawerTabs:           drawerTabs,
 		DrawerActiveIdx:      a.drawerActiveIdx,
-		SideFileTabs:         a.SideFileTabs,
+		SideFileTabs:         cloneStringSlice(a.SideFileTabs),
 		ActiveSideFile:       a.ActiveSideFile,
-		SideFileDiffMode:     a.SideFileDiffMode,
-		AgentOpenTabs:        a.AgentOpenTabs,
+		SideFileDiffMode:     cloneBoolMap(a.SideFileDiffMode),
+		AgentOpenTabs:        cloneStringSlice(a.AgentOpenTabs),
 		ActiveSessionID:      activeSessID,
 		AgentSplitSessionID:  a.AgentSplitSessionID,
 		AgentSplitWidth:      a.AgentSplitWidth,
@@ -346,19 +408,43 @@ func (a *AppUI) SaveUIPrefs() {
 		PetOffsetRight:       petRight,
 		PetOffsetBottom:      petBottom,
 	}
+}
+
+func (a *AppUI) capturePendingPrefsSnapshot() {
+	snap := a.buildUIPrefsSnapshot()
+	a.prefsSnapMu.Lock()
+	a.pendingPrefsSnap = &snap
+	a.prefsSnapMu.Unlock()
+}
+
+func (a *AppUI) savePendingPrefsSnapshot() {
+	a.prefsSnapMu.Lock()
+	snap := a.pendingPrefsSnap
+	a.pendingPrefsSnap = nil
+	a.prefsSnapMu.Unlock()
+	if snap == nil {
+		return
+	}
+	a.writeUIPrefsValue(*snap)
+}
+
+func (a *AppUI) writeUIPrefsValue(p uiPrefs) {
+	path := a.prefsPath()
+	if path == "" {
+		return
+	}
+	a.prefsSaveMu.Lock()
+	defer a.prefsSaveMu.Unlock()
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	// Atomic: temp+rename so a crash or two racing writers can never leave a
-	// truncated ui-prefs.json (loadUIPrefs silently resets on a bad file,
-	// which would wipe every saved pref).
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
+	_ = fsutil.WriteFileAtomic(path, data, 0o644)
+}
+
+// SaveUIPrefs snapshots the current preferences and writes them atomically to disk.
+func (a *AppUI) SaveUIPrefs() {
+	a.writeUIPrefsValue(a.buildUIPrefsSnapshot())
 }
 
 var _ = theme.ThemePaletteDefault

@@ -16,6 +16,7 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/fsutil"
 	"github.com/hasdev/forge-ade/core/quota"
 )
 
@@ -564,8 +565,7 @@ func (sm *SettingsManager) persistIntegrationListsLocked() {
 		SearchDDGEnabled:       sm.SearchDDGEnabled,
 	}
 	if data, err := json.MarshalIndent(payload, "", "  "); err == nil {
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		_ = os.WriteFile(path, data, 0o644)
+		_ = fsutil.WriteFileAtomic(path, data, 0o644)
 	}
 }
 
@@ -861,5 +861,5 @@ func (sm *SettingsManager) saveSafetyWhitelistLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(p, data, 0o644)
+	_ = fsutil.WriteFileAtomic(p, data, 0o644)
 }

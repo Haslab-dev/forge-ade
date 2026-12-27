@@ -200,7 +200,7 @@ func (a *AppUI) renderBotRightPane(c *ui.Context, tc theme.ThemeColors) {
 					if active {
 						pill.Background(tc.SurfaceRaised).BorderColor(tc.Border)
 					} else {
-						pill.BorderColor(tc.Border.Alpha(0))
+						pill.BorderColor(tc.BorderSubtle)
 					}
 					pill.Children(func() {
 						txt := ui.Text(c, tItem.label).FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted)
@@ -776,7 +776,7 @@ func (a *AppUI) renderBotTaskModal(c *ui.Context) {
 	a.modal(c, &a.ShowBotTaskModal, func() {
 		modal := ui.Column(c).Width(820).Height(560).Radius(14).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 20, 56, -16, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 20, 56, -16, tc.ShadowLg).Clip()
 		modal.Children(func() {
 			// Header
 			ui.Row(c).Padding(14, 18).Gap(10).AlignItems(ui.Center).
@@ -843,7 +843,7 @@ func (a *AppUI) renderBotTaskModal(c *ui.Context) {
 						if overviewSelected {
 							startRow.Background(tc.Accent.Alpha(0.12)).BorderColor(tc.Accent.Alpha(0.45))
 						} else {
-							startRow.BorderColor(tc.Border.Alpha(0))
+							startRow.BorderColor(tc.BorderSubtle)
 						}
 						startRow.Children(func() {
 							ui.Column(c).Width(14).AlignItems(ui.Center).Gap(2).Children(func() {
@@ -878,7 +878,7 @@ func (a *AppUI) renderBotTaskModal(c *ui.Context) {
 								if isSelected {
 									row.Background(tc.Accent.Alpha(0.12)).BorderColor(tc.Accent.Alpha(0.45))
 								} else {
-									row.BorderColor(tc.Border.Alpha(0))
+									row.BorderColor(tc.BorderSubtle)
 								}
 								row.Children(func() {
 									ui.Column(c).Width(14).AlignItems(ui.Center).Gap(2).Children(func() {

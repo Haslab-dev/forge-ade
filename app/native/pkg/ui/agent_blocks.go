@@ -91,19 +91,19 @@ func (a *AppUI) renderMarkdownCodeBlock(c *ui.Context, tc theme.ThemeColors, b *
 	lineCount := strings.Count(code, "\n") + 1
 
 	box := ui.Column(c).Radius(8).Background(tc.Canvas).
-		BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Clip().AlignSelf(ui.Stretch)
+		BorderWidth(1).BorderColor(tc.Border).Clip().AlignSelf(ui.Stretch)
 	box.Children(func() {
 		// Header bar
 		header := ui.Row(c).Height(30).Padding(0, 10).AlignItems(ui.Center).
-			Background(tc.SurfaceRaised.Alpha(0.6)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5))
+			Background(tc.SurfaceRaised.Alpha(0.6)).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle)
 		header.Children(func() {
 			displayLang := strings.ToUpper(lang)
 			if displayLang == "" {
 				displayLang = "CODE"
 			}
 			ui.Box(c).Radius(4).Padding(1, 6).Background(tc.Text.Alpha(0.06)).
-				BorderWidth(1).BorderColor(tc.Border.Alpha(0.4)).Children(func() {
-				ui.Text(c, displayLang).FontSize(10).Font("monospace").FontWeight(700).TextColor(tc.TextMuted)
+				BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+				ui.Text(c, displayLang).FontSize(10).Font(theme.FontMono).FontWeight(700).TextColor(tc.TextMuted)
 			})
 
 			if b.Info != "" && b.Info != lang {
@@ -117,7 +117,7 @@ func (a *AppUI) renderMarkdownCodeBlock(c *ui.Context, tc theme.ThemeColors, b *
 			}
 
 			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf("%d lines", lineCount)).FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+			ui.Text(c, fmt.Sprintf("%d lines", lineCount)).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 
 			// Action: Run in Terminal (for shell scripts / commands)
 			if isShell {
@@ -140,7 +140,7 @@ func (a *AppUI) renderMarkdownCodeBlock(c *ui.Context, tc theme.ThemeColors, b *
 
 			// Action: Copy Code
 			copyBtn := ui.Row(c.Key(codeBlockBtnKey{kind: "cb-copy", index: b.Index})).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Cursor(ui.CursorPointer)
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle).Cursor(ui.CursorPointer)
 			copyBtn.Children(func() {
 				ui.Icon(c, icons.TablerCopy).Width(11).Height(11).TextColor(tc.IconMuted)
 				ui.Text(c, "Copy").FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
@@ -213,13 +213,13 @@ func (a *AppUI) renderMarkdownJSONBlock(c *ui.Context, tc theme.ThemeColors, b *
 	box.Children(func() {
 		// Header bar with JSON badge
 		header := ui.Row(c).Height(30).Padding(0, 10).AlignItems(ui.Center).
-			Background(tc.SurfaceRaised.Alpha(0.6)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5))
+			Background(tc.SurfaceRaised.Alpha(0.6)).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle)
 		header.Children(func() {
 			ui.Box(c).Radius(4).Padding(1, 6).Background(tc.Warning.Alpha(0.15)).
 				BorderWidth(1).BorderColor(tc.Warning.Alpha(0.35)).Children(func() {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, icons.TablerBraces).Width(12).Height(12).TextColor(tc.Warning)
-					ui.Text(c, "JSON").FontSize(10).Font("monospace").FontWeight(700).TextColor(tc.Warning)
+					ui.Text(c, "JSON").FontSize(10).Font(theme.FontMono).FontWeight(700).TextColor(tc.Warning)
 				})
 			})
 
@@ -227,7 +227,7 @@ func (a *AppUI) renderMarkdownJSONBlock(c *ui.Context, tc theme.ThemeColors, b *
 			if keyCount > 0 {
 				metaText = fmt.Sprintf("%d keys · %d lines", keyCount, lineCount)
 			}
-			ui.Text(c, metaText).FontSize(10).Font("monospace").TextColor(tc.TextMuted).Padding(0, 0, 0, 8)
+			ui.Text(c, metaText).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted).Padding(0, 0, 0, 8)
 
 			ui.Spacer(c)
 
@@ -248,7 +248,7 @@ func (a *AppUI) renderMarkdownJSONBlock(c *ui.Context, tc theme.ThemeColors, b *
 
 			// Copy JSON action
 			copyBtn := ui.Row(c.Key("json-copy-"+fmt.Sprint(b.Index))).Height(20).Radius(4).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Cursor(ui.CursorPointer)
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle).Cursor(ui.CursorPointer)
 			copyBtn.Children(func() {
 				ui.Icon(c, icons.TablerCopy).Width(11).Height(11).TextColor(tc.IconMuted)
 				ui.Text(c, "Copy JSON").FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
@@ -290,7 +290,7 @@ func (a *AppUI) renderMarkdownForgeDesignBlock(c *ui.Context, tc theme.ThemeColo
 				ui.Text(c, modeLabel).FontSize(9).FontWeight(700).TextColor(tc.Accent)
 			})
 			ui.Spacer(c)
-			ui.Text(c, "16:9 • 1080p Full HD").FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+			ui.Text(c, "16:9 • 1080p Full HD").FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 		})
 
 		// Simulated visual canvas card
@@ -327,7 +327,7 @@ func (a *AppUI) renderMarkdownForgeDesignBlock(c *ui.Context, tc theme.ThemeColo
 				}
 
 				previewBrowserBtn := ui.Row(c.Key("fdb-browser-"+fmt.Sprint(b.Index))).Height(26).Radius(6).Padding(0, 10).Gap(5).AlignItems(ui.Center).
-					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 				previewBrowserBtn.Children(func() {
 					ui.Icon(c, icons.TablerBrowser).Width(13).Height(13).TextColor(tc.Text)
 					ui.Text(c, "Browser Viewer").FontSize(11).FontWeight(500).TextColor(tc.Text)
@@ -338,7 +338,7 @@ func (a *AppUI) renderMarkdownForgeDesignBlock(c *ui.Context, tc theme.ThemeColo
 				}
 
 				copyBtn := ui.Row(c.Key("fdb-copy-"+fmt.Sprint(b.Index))).Height(26).Radius(6).Padding(0, 10).Gap(5).AlignItems(ui.Center).
-					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+					Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 				copyBtn.Children(func() {
 					ui.Icon(c, icons.TablerCopy).Width(12).Height(12).TextColor(tc.TextMuted)
 					ui.Text(c, "Copy Code").FontSize(11).FontWeight(500).TextColor(tc.TextMuted)
@@ -615,7 +615,7 @@ func (a *AppUI) renderBoardTaskCard(c *ui.Context, tc theme.ThemeColors, m *agen
 	card.Children(func() {
 		// Header row
 		hdr := ui.Row(c).Height(34).Padding(0, 12).Gap(8).AlignItems(ui.Center).
-			Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6))
+			Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border)
 		hdr.Children(func() {
 			ui.Box(c).Size(22, 22).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
 				Background(tc.Accent.Alpha(0.15)).Children(func() {
@@ -647,7 +647,7 @@ func (a *AppUI) renderBoardTaskCard(c *ui.Context, tc theme.ThemeColors, m *agen
 
 			// Action: Open in Board (⌘B)
 			boardBtn := ui.Row(c.Key("b-open-"+task.Key+fmt.Sprint(m.ID))).Height(22).Radius(4).Padding(0, 8).Gap(4).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			boardBtn.Children(func() {
 				ui.Icon(c, icons.TablerLayoutKanban).Width(11).Height(11).TextColor(tc.Accent)
 				ui.Text(c, "Open Board (⌘B)").FontSize(10).FontWeight(500).TextColor(tc.Text)
@@ -661,7 +661,7 @@ func (a *AppUI) renderBoardTaskCard(c *ui.Context, tc theme.ThemeColors, m *agen
 
 			// Action: View JSON in Modal
 			jsonBtn := ui.Row(c.Key("b-json-"+task.Key+fmt.Sprint(m.ID))).Height(22).Radius(4).Padding(0, 8).Gap(4).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			jsonBtn.Children(func() {
 				ui.Icon(c, icons.TablerExternalLink).Width(11).Height(11).TextColor(tc.IconMuted)
 				ui.Text(c, "JSON").FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
@@ -688,13 +688,13 @@ func (a *AppUI) renderBoardTaskCard(c *ui.Context, tc theme.ThemeColors, m *agen
 				ui.Text(c, statusMsg).FontSize(11).TextColor(tc.TextMuted)
 			}
 			if task.Description != "" {
-				ui.Text(c, task.Description).FontSize(11).LineHeight(16).TextColor(tc.TextMuted).Selectable()
+				ui.Text(c, task.Description).FontSize(11).LineHeight(theme.LineHeightBody).TextColor(tc.TextMuted).Selectable()
 			}
 		})
 
 		// Card Footer
 		ui.Row(c).Height(36).Padding(0, 12).AlignItems(ui.Center).
-			Background(tc.SurfaceRaised.Alpha(0.4)).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.4)).Children(func() {
+			Background(tc.SurfaceRaised.Alpha(0.4)).BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
 			if task.Assignee != "" {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, icons.TablerRobot).Width(12).Height(12).TextColor(tc.IconMuted)
@@ -787,7 +787,7 @@ func (a *AppUI) renderAgentJSONCard(c *ui.Context, tc theme.ThemeColors, m *agen
 	card.Children(func() {
 		// Header row
 		ui.Row(c).Height(36).Padding(0, 12).Gap(8).AlignItems(ui.Center).
-			Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 			if isSubagent {
 				ui.Box(c).Size(22, 22).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
 					Background(tc.Accent.Alpha(0.18)).Children(func() {
@@ -810,7 +810,7 @@ func (a *AppUI) renderAgentJSONCard(c *ui.Context, tc theme.ThemeColors, m *agen
 					ui.Icon(c, icons.TablerBraces).Width(13).Height(13).TextColor(tc.Warning)
 				})
 				ui.Text(c, "AGENT DATA PAYLOAD").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.Warning)
-				ui.Text(c, fmt.Sprintf("%d lines", lineCount)).FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+				ui.Text(c, fmt.Sprintf("%d lines", lineCount)).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 			}
 
 			ui.Spacer(c)
@@ -837,7 +837,7 @@ func (a *AppUI) renderAgentJSONCard(c *ui.Context, tc theme.ThemeColors, m *agen
 
 			// Action: Copy JSON
 			copyBtn := ui.Row(c.Key("aj-copy-"+fmt.Sprint(m.ID))).Height(22).Radius(4).Padding(0, 8).Gap(4).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			copyBtn.Children(func() {
 				ui.Icon(c, icons.TablerCopy).Width(11).Height(11).TextColor(tc.IconMuted)
 				ui.Text(c, "Copy").FontSize(10).FontWeight(500).TextColor(tc.TextMuted)
@@ -862,14 +862,14 @@ func (a *AppUI) renderAgentJSONCard(c *ui.Context, tc theme.ThemeColors, m *agen
 					summaryTxt = subPayload.Task
 				}
 				if summaryTxt != "" {
-					ui.Text(c, summaryTxt).FontSize(11).LineHeight(16).TextColor(tc.TextMuted).SingleLine()
+					ui.Text(c, summaryTxt).FontSize(11).LineHeight(theme.LineHeightBody).TextColor(tc.TextMuted).SingleLine()
 				}
 			} else {
 				firstLine := strings.TrimSpace(strings.Split(formatted, "\n")[0])
 				if runes := []rune(firstLine); len(runes) > 80 {
 					firstLine = string(runes[:80]) + "…"
 				}
-				ui.Text(c, firstLine).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+				ui.Text(c, firstLine).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 			}
 		})
 	})
@@ -891,7 +891,7 @@ func (a *AppUI) renderJSONModal(c *ui.Context) {
 
 	a.modal(c, &a.ShowJSONModal, func() {
 		ui.Column(c).Width(680).Height(500).Radius(12).Background(tc.Surface).
-			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
+			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 64, -20, tc.ShadowLg).Clip().Children(func() {
 			// Header
 			ui.Row(c).Height(50).Padding(0, 16).AlignItems(ui.Center).
 				Background(tc.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
@@ -933,7 +933,7 @@ func (a *AppUI) renderJSONModal(c *ui.Context) {
 			// Body: Monospace code view
 			ui.Scroll(c).Grow(1).Children(func() {
 				ui.Column(c).Padding(16, 18).Background(tc.Canvas).Children(func() {
-					ui.Text(c, a.JSONModalContent).Font("monospace").FontSize(12).LineHeight(18).TextColor(tc.Text).Selectable()
+					ui.Text(c, a.JSONModalContent).Font(theme.FontMono).FontSize(12).LineHeight(theme.LineHeightCode).TextColor(tc.Text).Selectable()
 				})
 			})
 
@@ -947,7 +947,7 @@ func (a *AppUI) renderJSONModal(c *ui.Context) {
 				doneBtn := ui.Row(c.Key("json-modal-done")).Height(26).Radius(5).Padding(0, 14).
 					Background(tc.Accent).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 				doneBtn.Children(func() {
-					ui.Text(c, "Close").FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+					ui.Text(c, "Close").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 				})
 				if doneBtn.Clicked() {
 					a.ShowJSONModal = false
@@ -968,7 +968,7 @@ func (a *AppUI) renderPlanModal(c *ui.Context) {
 	a.modal(c, &a.ShowPlanModal, func() {
 		ui.Column(c).Width(turnStatusCardWidth).MaxHeight(540).Radius(14).
 			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
+			Shadow(0, 24, 64, -24, tc.ShadowLg).Clip().Children(func() {
 			ui.Scroll(c).MaxHeight(540).Children(func() {
 				a.renderTurnStatusSections(c, tc, sessionID)
 			})
@@ -999,7 +999,7 @@ func (a *AppUI) renderToolSkillBlock(c *ui.Context, tc theme.ThemeColors, t *age
 				})
 			})
 			openSkillBtn := ui.Row(c.Key("tskill-"+t.ID)).Height(22).Radius(4).Padding(0, 7).Gap(4).AlignItems(ui.Center).
-				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 			openSkillBtn.Children(func() {
 				ui.Icon(c, icons.TablerSettings).Width(11).Height(11).TextColor(tc.IconMuted)
 				ui.Text(c, "Skills & Tools").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
@@ -1009,7 +1009,7 @@ func (a *AppUI) renderToolSkillBlock(c *ui.Context, tc theme.ThemeColors, t *age
 			}
 		})
 		if t.Command != "" && t.Command != "{}" {
-			ui.Text(c, "Parameters: "+t.Command).FontSize(11).Font("monospace").TextColor(tc.TextMuted).Selectable()
+			ui.Text(c, "Parameters: "+t.Command).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted).Selectable()
 		}
 		if cleanOut != "" {
 			renderToolOutputBox(c, tc, cleanOut, failed)
@@ -1036,7 +1036,7 @@ func (a *AppUI) renderToolMCPLoadBlock(c *ui.Context, tc theme.ThemeColors, t *a
 				})
 			})
 			mcpBtn := ui.Row(c.Key("tmcp-load-"+t.ID)).Height(22).Radius(4).Padding(0, 7).Gap(4).AlignItems(ui.Center).
-				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 			mcpBtn.Children(func() {
 				ui.Icon(c, icons.TablerPlug).Width(11).Height(11).TextColor(tc.IconMuted)
 				ui.Text(c, "MCP Settings").FontSize(10).FontWeight(600).TextColor(tc.TextMuted)
@@ -1076,7 +1076,7 @@ func (a *AppUI) renderToolMCPCallBlock(c *ui.Context, tc theme.ThemeColors, t *a
 						ui.Text(c, server).FontSize(10).FontWeight(700).TextColor(tc.Info)
 					})
 				}
-				ui.Text(c, tool).FontSize(12).Font("monospace").FontWeight(600).TextColor(tc.Text)
+				ui.Text(c, tool).FontSize(12).Font(theme.FontMono).FontWeight(600).TextColor(tc.Text)
 			})
 			ui.Text(c, statusText).FontSize(11).FontWeight(600).TextColor(statusColor)
 		})
@@ -1088,7 +1088,7 @@ func (a *AppUI) renderToolMCPCallBlock(c *ui.Context, tc theme.ThemeColors, t *a
 			if json.Indent(&pretty, []byte(t.Command), "", "  ") == nil {
 				formattedCmd = pretty.String()
 			}
-			ui.Column(c).Radius(6).Padding(6, 8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.4)).Children(func() {
+			ui.Column(c).Radius(6).Padding(6, 8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "PARAMETERS").FontSize(9).FontWeight(700).TextColor(tc.TextMuted)
 					ui.Spacer(c)
@@ -1102,7 +1102,7 @@ func (a *AppUI) renderToolMCPCallBlock(c *ui.Context, tc theme.ThemeColors, t *a
 						c.AddToast(ui.Toast{Title: "Copied Parameters", Type: "success"})
 					}
 				})
-				ui.Text(c, formattedCmd).FontSize(11).Font("monospace").TextColor(tc.Text).Selectable()
+				ui.Text(c, formattedCmd).FontSize(11).Font(theme.FontMono).TextColor(tc.Text).Selectable()
 			})
 		}
 
@@ -1143,17 +1143,17 @@ func (a *AppUI) renderToolDesignBlock(c *ui.Context, tc theme.ThemeColors, t *ag
 						ui.Text(c, modeTag).FontSize(9).FontWeight(700).TextColor(tc.Accent)
 					})
 				})
-				ui.Text(c, filepath.Base(targetPath)).FontSize(11).Font("monospace").TextColor(tc.TextMuted)
+				ui.Text(c, filepath.Base(targetPath)).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted)
 			})
 		})
 
 		// Mini preview wireframe/card
 		ui.Column(c).Radius(6).Padding(10, 12).Gap(6).Background(tc.Canvas).
-			BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "16:9 1080p • Mathematical Typography • Open Design Core").FontSize(10).FontWeight(600).TextColor(tc.Accent)
 				ui.Spacer(c)
-				ui.Text(c, "GSAP 3.12").FontSize(9).Font("monospace").TextColor(tc.TextMuted)
+				ui.Text(c, "GSAP 3.12").FontSize(9).Font(theme.FontMono).TextColor(tc.TextMuted)
 			})
 			ui.Text(c, "Ready for real-time presentation, slide navigation & broadcast export.").FontSize(11).TextColor(tc.TextMuted)
 		})
@@ -1173,7 +1173,7 @@ func (a *AppUI) renderToolDesignBlock(c *ui.Context, tc theme.ThemeColors, t *ag
 			}
 
 			browserBtn := ui.Row(c.Key("tdb-browser-"+t.ID)).Height(24).Radius(5).Padding(0, 8).Gap(5).AlignItems(ui.Center).
-				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 			browserBtn.Children(func() {
 				ui.Icon(c, icons.TablerBrowser).Width(12).Height(12).TextColor(tc.Text)
 				ui.Text(c, "Browser Preview").FontSize(11).FontWeight(500).TextColor(tc.Text)
@@ -1184,7 +1184,7 @@ func (a *AppUI) renderToolDesignBlock(c *ui.Context, tc theme.ThemeColors, t *ag
 			}
 
 			editBtn := ui.Row(c.Key("tdb-edit-"+t.ID)).Height(24).Radius(5).Padding(0, 8).Gap(5).AlignItems(ui.Center).
-				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Cursor(ui.CursorPointer)
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Cursor(ui.CursorPointer)
 			editBtn.Children(func() {
 				ui.Icon(c, icons.TablerCode).Width(12).Height(12).TextColor(tc.Text)
 				ui.Text(c, "Open in Editor").FontSize(11).FontWeight(500).TextColor(tc.Text)

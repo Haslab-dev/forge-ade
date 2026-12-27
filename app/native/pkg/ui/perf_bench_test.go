@@ -17,6 +17,8 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/engine"
 	"github.com/hasdev/forge-ade/app/native/pkg/settings"
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
+	"github.com/hasdev/forge-ade/core/paint"
+	corestudio "github.com/hasdev/forge-ade/core/studio"
 )
 
 func newBenchApp(b *testing.B) (*AppUI, *ui.Tester, func()) {
@@ -353,6 +355,74 @@ func BenchmarkRenderEditorLargeFile(b *testing.B) {
 	largeGo := filepath.Join(app.Workspace.RootDir, "large.go")
 	_ = os.WriteFile(largeGo, []byte(sb.String()), 0o644)
 	_, _ = app.Editor.OpenFile(largeGo, "large.go")
+	tw.Frame()
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		tw.Frame()
+	}
+}
+
+func BenchmarkRenderStudioPaintMultiLayer(b *testing.B) {
+	app, tw, cleanup := newBenchApp(b)
+	defer cleanup()
+
+	app.Mode = ModeStudio
+	st := app.studioState()
+	st.SubMode = corestudio.SubModePaint
+	st.ShowLayersPanel = true
+	if app.Engine != nil && app.Engine.PaintMgr != nil {
+		cv := app.Engine.PaintMgr.Active()
+		if cv != nil {
+			for i := 0; i < 6; i++ {
+				cv.AddLayer(fmt.Sprintf("Layer %d", i+2), paint.BlendNormal, 0.9, false)
+			}
+		}
+	}
+	tw.Frame()
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		tw.Frame()
+	}
+}
+
+func BenchmarkRenderStudioVault20(b *testing.B) {
+	app, tw, cleanup := newBenchApp(b)
+	defer cleanup()
+
+	app.Mode = ModeStudio
+	st := app.studioState()
+	st.SubMode = corestudio.SubModeVault
+	if st.Store != nil {
+		for i := 0; i < 20; i++ {
+			_, _ = st.Store.Create(
+				fmt.Sprintf("Artifact %02d", i+1),
+				corestudio.Kind3D,
+				"16:9",
+				[]byte("<!doctype html><html><body>scene</body></html>"),
+				nil,
+				"bench prompt",
+				[]string{"3d", "bench"},
+			)
+		}
+	}
+	tw.Frame()
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		tw.Frame()
+	}
+}
+
+func BenchmarkRenderBotsScreen(b *testing.B) {
+	app, tw, cleanup := newBenchApp(b)
+	defer cleanup()
+
+	app.Mode = ModeBots
 	tw.Frame()
 
 	b.ResetTimer()

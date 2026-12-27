@@ -140,7 +140,7 @@ func (a *AppUI) renderProjectSwitcherModal(c *ui.Context) {
 	a.modal(c, &a.ShowProjectSwitcherModal, func() {
 		panel := ui.Column(c).Width(580).Radius(14).Background(tc.SurfaceOverlay).
 			BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 72, -18, ui.RGBA(0, 0, 0, 0.6)).Clip()
+			Shadow(0, 24, 72, -18, tc.ShadowLg).Clip()
 		panel.Children(func() {
 			// Search Input Header
 			ui.Row(c).Padding(12, 14).Gap(10).AlignItems(ui.Center).

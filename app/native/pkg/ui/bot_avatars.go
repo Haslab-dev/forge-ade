@@ -244,7 +244,7 @@ func (a *AppUI) renderBotAvatarModal(c *ui.Context) {
 	a.modal(c, &a.ShowBotAvatarModal, func() {
 		modal := ui.Column(c).Width(460).Radius(14).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 20, 56, -16, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 20, 56, -16, tc.ShadowLg).Clip()
 		modal.Children(func() {
 			ui.Row(c).Padding(14, 18).Gap(10).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {

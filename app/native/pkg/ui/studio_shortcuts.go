@@ -12,7 +12,7 @@ func (a *AppUI) handleStudioShortcuts(c *ui.Context) {
 	if a.Mode != ModeStudio {
 		return
 	}
-	st := a.studioV2()
+	st := a.studioState()
 
 	// ⌥1 / ⌥2 / ⌥3 — switch between Canvas / Paint / Vault
 	if c.Shortcut(ui.Alt, ui.Key1) {

@@ -1,9 +1,7 @@
 package ui
 
 import (
-	"bytes"
 	"fmt"
-	"image/png"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
@@ -19,7 +17,7 @@ const StudioPaintLayersWidth float32 = 256
 // layer actions menu incl. Clear Layer / Duplicate / Merge Down / Delete)
 // and the bottom Brush Dynamics mini-card.
 func (a *AppUI) renderStudioPaintLayersPanel(c *ui.Context, tc theme.ThemeColors, canvas *paint.Canvas) {
-	st := a.studioV2()
+	st := a.studioState()
 	if !st.ShowLayersPanel {
 		return
 	}
@@ -162,7 +160,7 @@ func (a *AppUI) renderStudioPaintLayersPanel(c *ui.Context, tc theme.ThemeColors
 						// Live 36×36 thumbnail on checkerboard
 						ui.Box(c).Size(36, 36).Radius(5).Background(tc.StudioMat).
 							BorderWidth(1).BorderColor(tc.Border).Clip().Shrink(0).Children(func() {
-							if thumb := renderPaintLayerThumbSrc(canvas, l.ID); thumb != nil {
+							if thumb := st.getPaintLayerThumbSrc(canvas, l.ID); thumb != nil {
 								ui.Image(c, thumb).Fit(ui.Cover).Fill()
 							}
 						})
@@ -277,18 +275,34 @@ func (a *AppUI) renderStudioPaintLayersPanel(c *ui.Context, tc theme.ThemeColors
 	})
 }
 
-func renderPaintLayerThumbSrc(canvas *paint.Canvas, layerID string) ui.ImageSource {
+func (st *StudioState) getPaintLayerThumbSrc(canvas *paint.Canvas, layerID string) ui.ImageSource {
 	if canvas == nil {
 		return nil
 	}
+	ver := canvas.GetVersion()
+	if st != nil {
+		if st.paintLayerThumbVer != ver {
+			st.paintLayerThumbVer = ver
+			if st.paintLayerThumbCache != nil {
+				clear(st.paintLayerThumbCache)
+			}
+		}
+		if st.paintLayerThumbCache != nil {
+			if src, ok := st.paintLayerThumbCache[layerID]; ok {
+				return src
+			}
+		}
+	}
 	thumb := compositeOverCheckerboard(canvas.RenderLayerThumbnail(layerID, 36), 6)
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, thumb); err != nil {
+	src := ui.NewBitmap(thumb)
+	if src == nil {
 		return nil
 	}
-	src, err := ui.DecodeBitmap(buf.Bytes())
-	if err != nil {
-		return nil
+	if st != nil {
+		if st.paintLayerThumbCache == nil {
+			st.paintLayerThumbCache = make(map[string]ui.ImageSource, 16)
+		}
+		st.paintLayerThumbCache[layerID] = src
 	}
 	return src
 }

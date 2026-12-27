@@ -798,8 +798,8 @@ func (a *AppUI) renderImageViewer(c *ui.Context, tc theme.ThemeColors, fullPath,
 				centerBox.Children(func() {
 					// Outer card around image to give distinct shadow and border
 					imgCard := ui.Column(c.Key("img-card-"+fullPath)).Radius(6).Clip().
-						BorderWidth(1).BorderColor(tc.Border.Alpha(0.3)).
-						Shadow(0, 10, 32, -4, ui.RGBA(0, 0, 0, 0.45))
+						BorderWidth(1).BorderColor(tc.BorderSubtle).
+						Shadow(0, 10, 32, -4, tc.ShadowMd)
 
 					// Give the card a tone related to the chosen backdrop.
 					if bgStyle == "grid" {

@@ -112,7 +112,7 @@ func (a *AppUI) renderKeybindingRemapper(c *ui.Context, tc theme.ThemeColors) {
 		if len(forgeShortcutsCatalog) > 6 || a.KeybindingFilterQuery != "" {
 			ui.Row(c.Key("kb-filter-row")).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Row(c.Key("kb-filter-box")).Height(28).Radius(7).Padding(0, 8).Gap(6).Grow(1).
-					AlignItems(ui.Center).Background(tc.Canvas.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+					AlignItems(ui.Center).Background(tc.Canvas.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 					ui.TextInputBase(c.Key("kb-filter-in"), &a.KeybindingFilterQuery).
 						Placeholder("Filter shortcuts by action or key…").TextColor(tc.Text).Grow(1).FontSize(11.5)
 				})
@@ -122,7 +122,7 @@ func (a *AppUI) renderKeybindingRemapper(c *ui.Context, tc theme.ThemeColors) {
 					if active {
 						b.Background(tc.SurfaceRaised).BorderColor(tc.Border)
 					} else {
-						b.Background(tc.Surface).BorderColor(tc.Border.Alpha(0.6))
+						b.Background(tc.Surface).BorderColor(tc.Border)
 					}
 					b.Children(func() {
 						col := tc.TextMuted
@@ -148,7 +148,7 @@ func (a *AppUI) renderKeybindingRemapper(c *ui.Context, tc theme.ThemeColors) {
 					repBtn := ui.Row(c.Key("kb-conflict-replace")).Height(22).Padding(0, 8).Radius(5).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Warning)
 					repBtn.Children(func() {
-						ui.Text(c, "Replace").FontSize(10.5).FontWeight(600).TextColor(tc.Canvas)
+						ui.Text(c, "Replace").FontSize(10.5).FontWeight(600).TextColor(tc.AccentForeground)
 					})
 					if repBtn.Clicked() {
 						delete(a.KeybindingOverrides, a.KeybindingConflictAction)
@@ -160,7 +160,7 @@ func (a *AppUI) renderKeybindingRemapper(c *ui.Context, tc theme.ThemeColors) {
 					}
 				}
 				cancelC := ui.Row(c.Key("kb-conflict-cancel")).Height(22).Padding(0, 7).Radius(5).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border)
 				cancelC.Children(func() { ui.Text(c, "Dismiss").FontSize(10.5).TextColor(tc.TextMuted) })
 				if cancelC.Clicked() {
 					a.KeybindingConflictMsg = ""
@@ -190,7 +190,7 @@ func (a *AppUI) renderKeybindingRemapper(c *ui.Context, tc theme.ThemeColors) {
 			}
 			shown++
 			ui.Row(c.Key("kb-row-"+entry.Action)).Padding(6, 10).Gap(8).Radius(7).AlignItems(ui.Center).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, entry.Action).FontSize(12).TextColor(tc.Text).SingleLine()
 					if isChanged {
@@ -223,7 +223,7 @@ func (a *AppUI) renderKeybindingRemapper(c *ui.Context, tc theme.ThemeColors) {
 						}
 					}
 					cancelBtn := ui.Row(c.Key("kb-cancel-btn")).Height(24).Padding(0, 7).Radius(5).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border)
 					cancelBtn.Children(func() {
 						ui.Text(c, "Cancel").FontSize(10.5).TextColor(tc.TextMuted)
 					})
@@ -249,12 +249,12 @@ func (a *AppUI) renderKeybindingRemapper(c *ui.Context, tc theme.ThemeColors) {
 					}
 					pill := ui.Row(c.Key("kb-pill-"+entry.Action)).Height(24).Padding(0, 9).Radius(6).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Canvas.Alpha(0.6)).
-						BorderWidth(1).BorderColor(tc.Border.Alpha(0.85)).Tooltip("Click to edit shortcut")
+						BorderWidth(1).BorderColor(tc.Border).Tooltip("Click to edit shortcut")
 					if pill.Hovered() {
 						pill.BorderColor(tc.Accent.Alpha(0.6))
 					}
 					pill.Children(func() {
-						ui.Text(c, curKeys).FontSize(11).Font("monospace").TextColor(tc.Accent)
+						ui.Text(c, curKeys).FontSize(11).Font(theme.FontMono).TextColor(tc.Accent)
 					})
 					if pill.Clicked() {
 						a.KeybindingEditingAction = entry.Action

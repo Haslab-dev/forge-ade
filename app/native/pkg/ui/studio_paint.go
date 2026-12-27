@@ -39,12 +39,8 @@ func (a *AppUI) getPaintPreviewImage(canvas *paint.Canvas) ui.ImageSource {
 	} else {
 		comp = canvas.CompositeWithBg(canvas.BgColor)
 	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, comp); err != nil {
-		return a.paintCachedImg
-	}
-	src, err := ui.DecodeBitmap(buf.Bytes())
-	if err != nil {
+	src := ui.NewBitmap(comp)
+	if src == nil {
 		return a.paintCachedImg
 	}
 	a.paintCachedImg = src
@@ -56,21 +52,44 @@ func (a *AppUI) getPaintPreviewImage(canvas *paint.Canvas) ui.ImageSource {
 func compositeOverCheckerboard(fg *image.NRGBA, cell int) *image.NRGBA {
 	b := fg.Bounds()
 	out := image.NewNRGBA(b)
-	c1 := color.NRGBA{R: 232, G: 234, B: 238, A: 255}
-	c2 := color.NRGBA{R: 206, G: 210, B: 218, A: 255}
+	const (
+		c1R, c1G, c1B = uint32(232), uint32(234), uint32(238)
+		c2R, c2G, c2B = uint32(206), uint32(210), uint32(218)
+	)
+	if cell <= 0 {
+		cell = 16
+	}
+	w := b.Dx()
 	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			bg := c1
-			if ((x/cell)+(y/cell))%2 == 1 {
-				bg = c2
+		rowSrc := fg.PixOffset(b.Min.X, y)
+		rowDst := out.PixOffset(b.Min.X, y)
+		yParity := (y / cell) & 1
+		for i := 0; i < w; i++ {
+			off := rowSrc + i*4
+			outOff := rowDst + i*4
+			sa := uint32(fg.Pix[off+3])
+			if sa == 255 {
+				out.Pix[outOff] = fg.Pix[off]
+				out.Pix[outOff+1] = fg.Pix[off+1]
+				out.Pix[outOff+2] = fg.Pix[off+2]
+				out.Pix[outOff+3] = 255
+				continue
 			}
-			off := fg.PixOffset(x, y)
-			sa := float64(fg.Pix[off+3]) / 255.0
-			inv := 1.0 - sa
-			outOff := out.PixOffset(x, y)
-			out.Pix[outOff] = uint8(float64(fg.Pix[off])*sa + float64(bg.R)*inv + 0.5)
-			out.Pix[outOff+1] = uint8(float64(fg.Pix[off+1])*sa + float64(bg.G)*inv + 0.5)
-			out.Pix[outOff+2] = uint8(float64(fg.Pix[off+2])*sa + float64(bg.B)*inv + 0.5)
+			bgR, bgG, bgB := c1R, c1G, c1B
+			if (((b.Min.X + i) / cell) & 1) != yParity {
+				bgR, bgG, bgB = c2R, c2G, c2B
+			}
+			if sa == 0 {
+				out.Pix[outOff] = uint8(bgR)
+				out.Pix[outOff+1] = uint8(bgG)
+				out.Pix[outOff+2] = uint8(bgB)
+				out.Pix[outOff+3] = 255
+				continue
+			}
+			inv := 255 - sa
+			out.Pix[outOff] = uint8((uint32(fg.Pix[off])*sa + bgR*inv + 127) / 255)
+			out.Pix[outOff+1] = uint8((uint32(fg.Pix[off+1])*sa + bgG*inv + 127) / 255)
+			out.Pix[outOff+2] = uint8((uint32(fg.Pix[off+2])*sa + bgB*inv + 127) / 255)
 			out.Pix[outOff+3] = 255
 		}
 	}
@@ -84,7 +103,7 @@ func compositeOverCheckerboard(fg *image.NRGBA, cell int) *image.NRGBA {
 // - Subtle bottom-center Canvas Info Pill (1024 × 1024 · 100% · v4)
 // - Right 256px Live-Thumbnail Layers Panel + Brush Dynamics card
 func (a *AppUI) renderStudioPaintViewer(c *ui.Context, tc theme.ThemeColors, project *corestudio.StudioProject) {
-	st := a.studioV2()
+	st := a.studioState()
 	a.syncActivePaintBundle()
 	canvas := a.activePaintCanvas()
 	active := st.activeManifest()
@@ -102,7 +121,7 @@ func (a *AppUI) renderStudioPaintViewer(c *ui.Context, tc theme.ThemeColors, pro
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if img != nil {
 					frame := ui.Box(c.Key("studio-paint-frame")).Fill().Radius(8).
-						BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Clip().
+						BorderWidth(1).BorderColor(tc.Border).Clip().
 						AlignItems(ui.Center).Justify(ui.Center)
 					if frame.Clicked() && canvas != nil {
 						mx, my, ok := frame.PointerPosition()
@@ -147,7 +166,7 @@ func (a *AppUI) renderStudioPaintViewer(c *ui.Context, tc theme.ThemeColors, pro
 	_ = project
 }
 
-func (a *AppUI) handlePaintCanvasClick(mx, my float32, canvas *paint.Canvas, bounds ui.Rect, st *StudioV2State) {
+func (a *AppUI) handlePaintCanvasClick(mx, my float32, canvas *paint.Canvas, bounds ui.Rect, st *StudioState) {
 	if bounds.W <= 0 || bounds.H <= 0 {
 		return
 	}
@@ -248,7 +267,7 @@ func (a *AppUI) studioExportPaintFile(canvas *paint.Canvas, project *corestudio.
 // syncActivePaintBundle hydrates the PaintMgr canvas with the real layer PNGs
 // (or cover.png fallback) whenever the active Studio v2 Paint artifact or version changes.
 func (a *AppUI) syncActivePaintBundle() {
-	st := a.studioV2()
+	st := a.studioState()
 	if st == nil || st.Store == nil || a.Engine == nil || a.Engine.PaintMgr == nil {
 		return
 	}
@@ -366,7 +385,7 @@ func (a *AppUI) syncActivePaintBundle() {
 // saveActivePaintBundle persists all Paint layers + flattened cover thumbnail
 // as a new immutable version v(N+1) in the Studio v2 store.
 func (a *AppUI) saveActivePaintBundle(label string) error {
-	st := a.studioV2()
+	st := a.studioState()
 	active := st.activeManifest()
 	canvas := a.activePaintCanvas()
 	if st == nil || st.Store == nil || active == nil || active.Kind != corestudio.KindPaint || canvas == nil {

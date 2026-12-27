@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 const BoardInstructionsMarkdown = `# Forge ADE Workflow Kanban Board
@@ -227,10 +228,10 @@ func (bw *Watcher) ensureBoardFiles(dir string, filePath string) {
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
 		legacyPath := filepath.Join(dir, "jira_tasks.json")
 		if legacyData, err2 := os.ReadFile(legacyPath); err2 == nil {
-			_ = os.WriteFile(filePath, legacyData, 0644)
+			_ = fsutil.WriteFileAtomic(filePath, legacyData, 0644)
 			_ = os.Remove(legacyPath)
 		} else {
-			_ = os.WriteFile(filePath, []byte("[]\n"), 0644)
+			_ = fsutil.WriteFileAtomic(filePath, []byte("[]\n"), 0644)
 		}
 	}
 
@@ -310,7 +311,7 @@ func (bw *Watcher) processFileChange() {
 			bw.lastHash = newHash
 			bw.mu.Unlock()
 
-			_ = os.WriteFile(filePath, formatted, 0644)
+			_ = fsutil.WriteFileAtomic(filePath, formatted, 0644)
 			tasks = normalized
 		} else {
 			bw.mu.Lock()

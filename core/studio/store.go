@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 const (
@@ -27,9 +29,11 @@ var slugSanitizeRe = regexp.MustCompile(`[^a-z0-9]+`)
 // StudioStore manages Bundle-per-Artifact storage under ~/.forge-ade/studio/
 // (or an explicit root directory such as <repo>/.forge/studio/).
 type StudioStore struct {
-	mu    sync.RWMutex
-	root  string
-	index StudioIndex
+	mu            sync.RWMutex
+	root          string
+	index         StudioIndex
+	manifestCache map[string]*ArtifactManifest
+	versionsCache map[string][]ArtifactVersion
 }
 
 // DefaultStudioStoreRoot returns ~/.forge-ade/studio.
@@ -51,6 +55,8 @@ func NewStudioStore(root string) *StudioStore {
 		index: StudioIndex{
 			SchemaVersion: studioIndexSchemaVersion,
 		},
+		manifestCache: make(map[string]*ArtifactManifest, 32),
+		versionsCache: make(map[string][]ArtifactVersion, 32),
 	}
 }
 
@@ -271,19 +277,80 @@ func (s *StudioStore) createLocked(title string, kind ArtifactKind, aspectRatio 
 	if err := writeJSONFile(filepath.Join(dir, "artifact.json"), m); err != nil {
 		return nil, err
 	}
+	s.cachePutManifestLocked(m)
+	s.invalidateVersionsCacheLocked(m.ID)
 	s.upsertIndexEntryLocked(m, promptSummary)
 	_ = s.saveIndexLocked()
-	return m, nil
+	return cloneManifest(m), nil
 }
 
-// Get loads the manifest for id from disk.
+func cloneManifest(m *ArtifactManifest) *ArtifactManifest {
+	if m == nil {
+		return nil
+	}
+	cp := *m
+	if len(m.Tags) > 0 {
+		cp.Tags = append([]string(nil), m.Tags...)
+	}
+	if len(m.Layers) > 0 {
+		cp.Layers = append([]PaintLayerMeta(nil), m.Layers...)
+	}
+	if len(m.Params) > 0 {
+		cp.Params = append([]StudioParamDef(nil), m.Params...)
+	}
+	return &cp
+}
+
+func (s *StudioStore) cachePutManifestLocked(m *ArtifactManifest) {
+	if m == nil {
+		return
+	}
+	if s.manifestCache == nil {
+		s.manifestCache = make(map[string]*ArtifactManifest, 32)
+	}
+	s.manifestCache[m.ID] = cloneManifest(m)
+}
+
+func (s *StudioStore) invalidateVersionsCacheLocked(id string) {
+	if s.versionsCache != nil {
+		delete(s.versionsCache, id)
+	}
+}
+
+// Get returns the manifest for id, serving from the in-memory cache when warm
+// so 60fps UI frames avoid disk I/O and JSON unmarshaling.
 func (s *StudioStore) Get(id string) (*ArtifactManifest, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.getLocked(id)
+	if s.manifestCache != nil {
+		if m, ok := s.manifestCache[id]; ok {
+			cp := cloneManifest(m)
+			s.mu.RUnlock()
+			return cp, nil
+		}
+	}
+	s.mu.RUnlock()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.manifestCache != nil {
+		if m, ok := s.manifestCache[id]; ok {
+			return cloneManifest(m), nil
+		}
+	}
+	m, err := s.getLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	s.cachePutManifestLocked(m)
+	return cloneManifest(m), nil
 }
 
 func (s *StudioStore) getLocked(id string) (*ArtifactManifest, error) {
+	if s.manifestCache != nil {
+		if m, ok := s.manifestCache[id]; ok {
+			return cloneManifest(m), nil
+		}
+	}
 	var m ArtifactManifest
 	if err := readJSONFile(filepath.Join(s.ArtifactDir(id), "artifact.json"), &m); err != nil {
 		return nil, err
@@ -304,6 +371,7 @@ func (s *StudioStore) UpdateManifest(m *ArtifactManifest) error {
 	if err := writeJSONFile(filepath.Join(s.ArtifactDir(m.ID), "artifact.json"), m); err != nil {
 		return err
 	}
+	s.cachePutManifestLocked(m)
 	s.upsertIndexEntryLocked(m, s.latestPromptSummaryLocked(m.ID, m.ActiveVersion))
 	return s.saveIndexLocked()
 }
@@ -315,6 +383,10 @@ func (s *StudioStore) Delete(id string) error {
 	if err := os.RemoveAll(s.ArtifactDir(id)); err != nil {
 		return err
 	}
+	if s.manifestCache != nil {
+		delete(s.manifestCache, id)
+	}
+	s.invalidateVersionsCacheLocked(id)
 	filtered := make([]StudioIndexEntry, 0, len(s.index.Artifacts))
 	for _, e := range s.index.Artifacts {
 		if e.ID != id {
@@ -327,10 +399,39 @@ func (s *StudioStore) Delete(id string) error {
 }
 
 // ListVersions returns all immutable version snapshots for id, newest first.
+// Cached in memory per artifact ID and invalidated on version mutations.
 func (s *StudioStore) ListVersions(id string) ([]ArtifactVersion, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.listVersionsLocked(id)
+	if s.versionsCache != nil {
+		if cached, ok := s.versionsCache[id]; ok {
+			cp := make([]ArtifactVersion, len(cached))
+			copy(cp, cached)
+			s.mu.RUnlock()
+			return cp, nil
+		}
+	}
+	s.mu.RUnlock()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.versionsCache != nil {
+		if cached, ok := s.versionsCache[id]; ok {
+			cp := make([]ArtifactVersion, len(cached))
+			copy(cp, cached)
+			return cp, nil
+		}
+	}
+	out, err := s.listVersionsLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	if s.versionsCache == nil {
+		s.versionsCache = make(map[string][]ArtifactVersion, 32)
+	}
+	cp := make([]ArtifactVersion, len(out))
+	copy(cp, out)
+	s.versionsCache[id] = cp
+	return out, nil
 }
 
 func (s *StudioStore) listVersionsLocked(id string) ([]ArtifactVersion, error) {
@@ -461,6 +562,8 @@ func (s *StudioStore) CreateVersion(id, label, promptSummary, modelID string, ht
 	if err := writeJSONFile(filepath.Join(dir, "artifact.json"), m); err != nil {
 		return nil, err
 	}
+	s.cachePutManifestLocked(m)
+	s.invalidateVersionsCacheLocked(id)
 	s.upsertIndexEntryLocked(m, promptSummary)
 	_ = s.saveIndexLocked()
 	return &v, nil
@@ -505,9 +608,10 @@ func (s *StudioStore) RestoreVersion(id string, versionNum int) (*ArtifactManife
 	if err := writeJSONFile(filepath.Join(dir, "artifact.json"), m); err != nil {
 		return nil, err
 	}
+	s.cachePutManifestLocked(m)
 	s.upsertIndexEntryLocked(m, v.PromptSummary)
 	_ = s.saveIndexLocked()
-	return m, nil
+	return cloneManifest(m), nil
 }
 
 // BranchFromVersion creates a brand-new artifact bundle seeded from versionNum of id.
@@ -557,6 +661,7 @@ func (s *StudioStore) SaveParams(id string, params []StudioParamDef) error {
 	if err := writeJSONFile(filepath.Join(s.ArtifactDir(id), "artifact.json"), m); err != nil {
 		return err
 	}
+	s.cachePutManifestLocked(m)
 	s.upsertIndexEntryLocked(m, s.latestPromptSummaryLocked(id, m.ActiveVersion))
 	return s.saveIndexLocked()
 }
@@ -585,7 +690,7 @@ func (s *StudioStore) UpdateCoverPNG(id string, verNum int, pngBytes []byte) err
 		return err
 	}
 	dir := s.ArtifactDir(id)
-	if err := os.WriteFile(filepath.Join(dir, "cover.png"), pngBytes, 0o644); err != nil {
+	if err := fsutil.WriteFileAtomic(filepath.Join(dir, "cover.png"), pngBytes, 0o644); err != nil {
 		return err
 	}
 	if verNum <= 0 {
@@ -593,11 +698,12 @@ func (s *StudioStore) UpdateCoverPNG(id string, verNum int, pngBytes []byte) err
 	}
 	vDir := filepath.Join(dir, "versions", fmt.Sprintf("v%d", verNum))
 	if err := os.MkdirAll(vDir, 0o755); err == nil {
-		_ = os.WriteFile(filepath.Join(vDir, "thumb.png"), pngBytes, 0o644)
+		_ = fsutil.WriteFileAtomic(filepath.Join(vDir, "thumb.png"), pngBytes, 0o644)
 	}
 	m.SizeBytes = computeDirSize(dir)
 	m.UpdatedAt = time.Now()
 	_ = writeJSONFile(filepath.Join(dir, "artifact.json"), m)
+	s.cachePutManifestLocked(m)
 	s.upsertIndexEntryLocked(m, s.latestPromptSummaryLocked(id, m.ActiveVersion))
 	return s.saveIndexLocked()
 }
@@ -610,6 +716,12 @@ func (s *StudioStore) RebuildIndex() error {
 }
 
 func (s *StudioStore) rebuildIndexLocked() error {
+	if s.manifestCache != nil {
+		clear(s.manifestCache)
+	}
+	if s.versionsCache != nil {
+		clear(s.versionsCache)
+	}
 	artsDir := filepath.Join(s.root, "artifacts")
 	entries, err := os.ReadDir(artsDir)
 	if err != nil {
@@ -753,14 +865,11 @@ func readJSONFile(path string, dst any) error {
 }
 
 func writeJSONFile(path string, val any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(val, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o644)
+	return fsutil.WriteFileAtomic(path, b, 0o644)
 }
 
 func copyFileIfExists(src, dst string) error {

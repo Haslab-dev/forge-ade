@@ -607,7 +607,7 @@ func (a *AppUI) renderTerminalHistoryModal(c *ui.Context) {
 							row.Background(tc.Text.Alpha(0.06))
 						}
 						row.Children(func() {
-							ui.Text(c, cmd).FontSize(11.5).Font("monospace").TextColor(tc.Text).SingleLine().Grow(1)
+							ui.Text(c, cmd).FontSize(11.5).Font(theme.FontMono).TextColor(tc.Text).SingleLine().Grow(1)
 						})
 						if row.Clicked() {
 							if ts := a.displayedTerminal(); ts != nil {

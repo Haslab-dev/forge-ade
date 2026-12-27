@@ -14,7 +14,7 @@ import (
 )
 
 // NavRailWidth is the width of the ForgeADE v2 Branded Adaptive Rail (56px).
-const NavRailWidth = theme.RailWidthV2
+const NavRailWidth = theme.RailWidth
 
 // renderNavRail draws the 4-zone ForgeADE v2 Branded Adaptive Rail:
 //
@@ -35,7 +35,7 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 	agentRunning := false
 	agentApproval := false
 	if a.Agent != nil {
-		for _, s := range a.Agent.Sessions {
+		for _, s := range a.Agent.AllSessions() {
 			if s == nil || s.Archived || s.BotID != "" {
 				continue
 			}
@@ -88,7 +88,7 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 
 			// Zone B: 4 Mode Switcher
 			railBtn := func(key string, ic *ui.SVG, tip string, active bool, dotColor *ui.Color, onClick func()) {
-				btn := ui.Box(c.Key("zrail-"+key)).Size(40, 36).Radius(theme.RadiusCardV2).
+				btn := ui.Box(c.Key("zrail-"+key)).Size(40, 36).Radius(theme.RadiusCard).
 					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
 				if active {
 					btn.Background(tc.Active)
@@ -165,7 +165,7 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 				switch {
 				case a.Mode == ModeAgent && a.AgentViewMode != AgentViewBoard:
 					// History Flyout trigger (⌘H)
-					histBtn := ui.Box(c.Key("v2-rail-history")).Size(34, 34).Radius(theme.RadiusCardV2).
+					histBtn := ui.Box(c.Key("v2-rail-history")).Size(34, 34).Radius(theme.RadiusCard).
 						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 						Tooltip("Session History (⌘H)")
 					if a.ShowSessionHistoryFlyout {
@@ -282,7 +282,7 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 
 				case a.Mode == ModeEditor:
 					edBtn := func(key string, ic *ui.SVG, tip string, active bool, badge int, onClick func()) {
-						b := ui.Box(c.Key("v2-edrail-"+key)).Size(36, 34).Radius(theme.RadiusCardV2).
+						b := ui.Box(c.Key("v2-edrail-"+key)).Size(36, 34).Radius(theme.RadiusCard).
 							AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
 						if active {
 							b.Background(tc.Active)
@@ -330,7 +330,7 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 
 				default:
 					// Bots / Board: minimal sidebar toggle only (no session history clutter).
-					tog := ui.Box(c.Key("v2-rail-sb-tog")).Size(34, 34).Radius(theme.RadiusCardV2).
+					tog := ui.Box(c.Key("v2-rail-sb-tog")).Size(34, 34).Radius(theme.RadiusCard).
 						AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip("Toggle Panel (⌘B)")
 					if tog.Hovered() {
 						tog.Background(tc.Hover)
@@ -359,7 +359,7 @@ func (a *AppUI) renderNavRail(c *ui.Context) {
 			if connected {
 				sshTip = fmt.Sprintf("SSH connected: %s", host)
 			}
-			sshBtn := ui.Box(c.Key("v2-rail-ssh")).Size(34, 32).Radius(theme.RadiusCardV2).
+			sshBtn := ui.Box(c.Key("v2-rail-ssh")).Size(34, 32).Radius(theme.RadiusCard).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Tooltip(sshTip)
 			if a.ShowSSHPopover {
 				sshBtn.Background(tc.Active)

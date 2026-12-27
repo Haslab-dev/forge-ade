@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 const (
@@ -157,9 +158,8 @@ func (m *Manager) ensureDefaultsLocked() {
 }
 
 func (m *Manager) persistLocked() {
-	_ = os.MkdirAll(filepath.Dir(m.path), 0o755)
 	if data, err := json.MarshalIndent(m.state, "", "  "); err == nil {
-		_ = os.WriteFile(m.path, data, 0o600)
+		_ = fsutil.WriteFileAtomic(m.path, data, 0o600)
 	}
 }
 

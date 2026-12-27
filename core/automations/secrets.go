@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 // SecretsStore persists automation secret values in automation-secrets.json
@@ -69,10 +71,9 @@ func (s *SecretsStore) ListKeys() []string {
 }
 
 func (s *SecretsStore) persistLocked() error {
-	_ = os.MkdirAll(filepath.Dir(s.path), 0o755)
 	b, err := json.MarshalIndent(s.data, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, b, 0o600)
+	return fsutil.WriteFileAtomic(s.path, b, 0o600)
 }

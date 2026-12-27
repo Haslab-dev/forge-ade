@@ -459,7 +459,7 @@ func (a *AppUI) renderPetOverlay(c *ui.Context) {
 				Background(tc.SurfaceOverlay).
 				BorderWidth(1).
 				BorderColor(tc.Border).
-				Shadow(0, 3, 10, 0, ui.RGBA(0, 0, 0, 0.18)).
+				Shadow(0, 3, 10, 0, tc.ShadowSm).
 				Children(func() {
 					ui.Text(c, text).FontSize(10.5).FontWeight(500).TextColor(tc.Text).SingleLine()
 				})

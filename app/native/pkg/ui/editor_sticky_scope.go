@@ -22,14 +22,19 @@ type cachedOutline struct {
 
 var (
 	stickyOutlineMu    sync.Mutex
-	stickyOutlineCache = make(map[*editor.OpenDocument]cachedOutline, 16)
+	stickyOutlineCache = make(map[string]cachedOutline, 16)
 )
 
-// cachedOutlineItemsForDoc returns cached OutlineItems keyed by document buffer
-// version so idle/scroll/cursor-move frames avoid copying Buffer.String().
+// cachedOutlineItemsForDoc returns cached OutlineItems keyed by document path
+// and buffer version so idle/scroll/cursor-move frames avoid copying
+// Buffer.String() and closed documents are never pinned in memory.
 func cachedOutlineItemsForDoc(doc *editor.OpenDocument, rel string) []OutlineItem {
 	if doc == nil {
 		return nil
+	}
+	key := doc.FullPath
+	if key == "" {
+		key = rel
 	}
 	var ver uint64
 	hasBuf := doc.Editor != nil && doc.Editor.Buffer != nil
@@ -39,7 +44,7 @@ func cachedOutlineItemsForDoc(doc *editor.OpenDocument, rel string) []OutlineIte
 	diskLen := len(doc.DiskContent)
 
 	stickyOutlineMu.Lock()
-	if entry, ok := stickyOutlineCache[doc]; ok && entry.rel == rel && entry.hasBuf == hasBuf && entry.bufVer == ver && entry.diskLen == diskLen {
+	if entry, ok := stickyOutlineCache[key]; ok && entry.rel == rel && entry.hasBuf == hasBuf && entry.bufVer == ver && entry.diskLen == diskLen {
 		stickyOutlineMu.Unlock()
 		return entry.items
 	}
@@ -55,7 +60,7 @@ func cachedOutlineItemsForDoc(doc *editor.OpenDocument, rel string) []OutlineIte
 	if len(stickyOutlineCache) > 64 {
 		clear(stickyOutlineCache)
 	}
-	stickyOutlineCache[doc] = cachedOutline{
+	stickyOutlineCache[key] = cachedOutline{
 		rel:     rel,
 		bufVer:  ver,
 		hasBuf:  hasBuf,
@@ -101,13 +106,13 @@ func (a *AppUI) renderEditorStickyScope(c *ui.Context, tc theme.ThemeColors, doc
 	scope := enclosingScopeFromItems(items, cursorLine)
 
 	ui.Row(c.Key("ed-sticky-scope")).Height(24).Padding(0, 12).Gap(6).AlignItems(ui.Center).
-		Background(tc.Surface.Alpha(0.7)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.55)).Children(func() {
+		Background(tc.Surface.Alpha(0.7)).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 		ui.Text(c, filepath.ToSlash(rel)).FontSize(11).TextColor(tc.TextMuted).SingleLine()
 		if scope != nil {
 			ui.Icon(c, icons.TablerChevronRight).Width(10).Height(10).TextColor(tc.TextMuted)
-			ui.Text(c, scope.Kind+" "+scope.Name).FontSize(11).Font("monospace").FontWeight(600).TextColor(tc.Accent).SingleLine()
+			ui.Text(c, scope.Kind+" "+scope.Name).FontSize(11).Font(theme.FontMono).FontWeight(600).TextColor(tc.Accent).SingleLine()
 		}
 		ui.Box(c).Grow(1)
-		ui.Text(c, fmt.Sprintf("Ln %d", cursorLine)).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted)
+		ui.Text(c, fmt.Sprintf("Ln %d", cursorLine)).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted)
 	})
 }

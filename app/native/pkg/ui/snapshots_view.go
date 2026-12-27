@@ -67,7 +67,7 @@ func (a *AppUI) renderSnapshotsModal(c *ui.Context) {
 		card.Children(func() {
 			// Header
 			ui.Row(c).Padding(14, 18).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerHistory).Width(16).Height(16).TextColor(tc.Accent)
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, "Workspace Snapshots").FontSize(14).FontWeight(600).TextColor(tc.Text)
@@ -87,7 +87,7 @@ func (a *AppUI) renderSnapshotsModal(c *ui.Context) {
 
 			// Create snapshot bar
 			ui.Row(c).Padding(12, 18).Gap(8).AlignItems(ui.Center).
-				Background(tc.Canvas.Alpha(0.35)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+				Background(tc.Canvas.Alpha(0.35)).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 				ui.TextInputBase(c.Key("snap-name-input"), &a.SnapshotDraftName).
 					Placeholder("Snapshot label (optional)").Grow(1).Height(32).Padding(0, 10).
 					Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).FontSize(12.5)
@@ -146,7 +146,7 @@ func (a *AppUI) renderSnapshotsModal(c *ui.Context) {
 
 func (a *AppUI) renderSnapshotRow(c *ui.Context, tc theme.ThemeColors, snap snapshots.Snapshot) {
 	row := ui.Row(c.Key("snap-row-"+snap.ID)).Padding(10, 12).Gap(10).AlignItems(ui.Center).
-		Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75))
+		Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 	row.Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

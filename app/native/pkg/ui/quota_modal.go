@@ -91,7 +91,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 					ui.Box(c).Grow(1)
 					ui.Text(c, "Unavailable").FontSize(11).FontWeight(700).TextColor(tc.TextMuted)
 				})
-				ui.Box(c).FillWidth().Height(6).Radius(3).Background(tc.Border.Alpha(0.6))
+				ui.Box(c).FillWidth().Height(6).Radius(3).Background(tc.Border)
 				ui.Text(c, "No quota data for this agent — connect an Antigravity account to see live limits").FontSize(10).TextColor(tc.TextMuted)
 			})
 			return
@@ -111,7 +111,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 				ui.Box(c).Grow(1)
 				ui.Text(c, fmt.Sprintf("%.2f%%", pct)).FontSize(11).FontWeight(700).TextColor(color)
 			})
-			ui.Box(c).FillWidth().Height(6).Radius(3).Background(tc.Border.Alpha(0.6)).Children(func() {
+			ui.Box(c).FillWidth().Height(6).Radius(3).Background(tc.Border).Children(func() {
 				ui.Box(c).WidthPercent(float32(pct)).Height(6).Radius(3).Background(color)
 			})
 			ui.Text(c, resetText).FontSize(10).TextColor(color)
@@ -121,12 +121,12 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 	a.modal(c, &a.ShowUsageModal, func() {
 		modal := ui.Column(c).Width(520).Radius(18).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 72, -20, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 24, 72, -20, tc.ShadowLg).Clip()
 
 		modal.Children(func() {
 			// Header
 			ui.Row(c).Padding(16, 20).Gap(12).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				// Provider / Agent Icon
 				ui.Box(c).Size(36, 36).Radius(10).AlignItems(ui.Center).Justify(ui.Center).
 					Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.25)).Children(func() {
@@ -231,7 +231,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 
 				renderQuotaCard := func(g quotaGroup) {
 					ui.Column(c).Padding(14).Radius(12).Background(tc.SurfaceRaised.Alpha(0.5)).
-						BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Gap(10).Children(func() {
+						BorderWidth(1).BorderColor(tc.Border).Gap(10).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Children(func() {
 							ui.Column(c).Gap(2).Children(func() {
 								ui.Text(c, "MODELS & QUOTA").FontSize(10).FontWeight(700).LetterSpacing(0.5).TextColor(tc.TextMuted)
@@ -279,7 +279,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 								if len(acctList) > 0 {
 									swBtn := ui.Row(c.Key("usage-account-switcher")).Height(24).Radius(6).Padding(0, 8).Gap(6).
 										AlignItems(ui.Center).Cursor(ui.CursorPointer).
-										Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+										Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border)
 									swBtn.Tooltip("Switch Antigravity account")
 									swBtn.Children(func() {
 										ui.Icon(c, icons.TablerUser).Width(12).Height(12).TextColor(accountColor)
@@ -385,7 +385,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 				}
 
 				ui.Column(c).Padding(14).Radius(12).Background(tc.SurfaceRaised.Alpha(0.5)).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Gap(10).Children(func() {
+					BorderWidth(1).BorderColor(tc.Border).Gap(10).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Icon(c, icons.TablerDatabase).Width(15).Height(15).TextColor(tc.Accent)
@@ -447,7 +447,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 					if fillWidthPct > 100 {
 						fillWidthPct = 100
 					}
-					ui.Box(c).FillWidth().Height(6).Radius(3).Background(tc.Border.Alpha(0.6)).Children(func() {
+					ui.Box(c).FillWidth().Height(6).Radius(3).Background(tc.Border).Children(func() {
 						ui.Box(c).WidthPercent(fillWidthPct).Height(6).Radius(3).Background(tc.Success)
 					})
 
@@ -494,7 +494,7 @@ func (a *AppUI) renderUsageQuotaModal(c *ui.Context) {
 
 			// Footer
 			ui.Row(c).Padding(12, 20).AlignItems(ui.Center).
-				BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).
+				BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).
 				Background(tc.SurfaceRaised.Alpha(0.3)).Children(func() {
 				ui.Text(c, "Press Esc to close").FontSize(11).TextColor(tc.TextMuted)
 				ui.Box(c).Grow(1)

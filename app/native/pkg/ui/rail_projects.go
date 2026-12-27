@@ -242,10 +242,15 @@ func (a *AppUI) renderRailProjectHoverPopover(c *ui.Context, tc theme.ThemeColor
 		}
 	}
 
-	pop := ui.Column(c.Key("v2-rail-proj-pop")).Absolute().Left(theme.RailWidthV2+4).Top(topY).
+	if c.Shortcut(0, ui.KeyEscape) {
+		a.RailHoverProject = ""
+		return
+	}
+
+	pop := ui.Column(c.Key("v2-rail-proj-pop")).Absolute().Left(theme.RailWidth+4).Top(topY).
 		Width(268).MaxHeight(360).Radius(theme.RadiusPopover).
 		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).
-		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.42)).Clip()
+		Shadow(0, 12, 32, 0, tc.ShadowMd).Clip()
 	if pop.Hovered() {
 		a.RailHoverAt = time.Now()
 	}
@@ -278,7 +283,7 @@ func (a *AppUI) renderRailProjectHoverPopover(c *ui.Context, tc theme.ThemeColor
 				for _, s := range recent {
 					sess := s
 					isAct := a.Agent != nil && a.Agent.ActiveSessionID == sess.ID
-					row := ui.Row(c.Key("rpop-s-"+sess.ID)).Padding(7, 9).Gap(7).Radius(theme.RadiusPillV2).
+					row := ui.Row(c.Key("rpop-s-"+sess.ID)).Padding(7, 9).Gap(7).Radius(theme.RadiusPill).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					row.Drag(paneSessionDrag{SessionID: sess.ID, SourcePane: "rail"})
 					if isAct {

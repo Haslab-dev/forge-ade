@@ -29,6 +29,30 @@ const (
 	TextUI2xl  = float32(26) // 1.625rem
 )
 
+// ForgeADE Spacing, Line-Height & Hit-Target Scale Tokens
+const (
+	Space1 = float32(4)
+	Space2 = float32(8)
+	Space3 = float32(12)
+	Space4 = float32(16)
+	Space5 = float32(20)
+	Space6 = float32(24)
+
+	BorderHairline = float32(1)
+	HitTargetMin   = float32(28)
+
+	// LineHeight multipliers (MyGo LineHeight expects a multiplier, NEVER pixel values).
+	LineHeightTight = float32(1.25)
+	LineHeightBody  = float32(1.45)
+	LineHeightCode  = float32(1.50)
+
+	// Unified Button Standard: Crisp Rounded (Radius 6–8px).
+	RadiusButton        = float32(6)
+	RadiusButtonCompact = float32(6)
+	RadiusInput         = float32(6)
+	RadiusModal         = float32(12)
+)
+
 // ForgeADE Spacing & Radius Tokens
 const (
 	RadiusSm      = float32(6)  // calc(var(--radius) - 4px)
@@ -42,19 +66,19 @@ const (
 
 // ForgeADE v2 Geometry & Layout Constants
 const (
-	RailWidthV2          = float32(56)  // 56px Branded Adaptive Rail
-	TopCapHeightV2       = float32(36)  // 36px macOS traffic lights cap / unified top inset
-	PaneTabBarHeightV2   = float32(36)  // 36px Flush-top Pane Tab Bar
-	EditorFooterHeightV2 = float32(24)  // 24px Ultra-slim Editor-only Footer
-	GutterWidthV2        = float32(6)   // 6px Matte inter-pane gutter
-	SidebarWidthV2       = float32(248) // Unified Project Sidebar width
-	DrawerWidthV2        = float32(344) // Side Tools Drawer width
-	RadiusPaneV2         = float32(10)  // Pane outer corner radius
-	RadiusCardV2         = float32(8)   // Card radius
-	RadiusPillV2         = float32(6)   // Pill / compact button radius
-	ProseMaxWidthCh      = float32(72)  // Max conversation prose measure
-	MinPaneWidthV2       = float32(320) // Minimum tiling pane width
-	MinPaneHeightV2      = float32(180) // Minimum tiling pane height
+	RailWidth          = float32(56)  // 56px Branded Adaptive Rail
+	TopCapHeight       = float32(36)  // 36px macOS traffic lights cap / unified top inset
+	PaneTabBarHeight   = float32(36)  // 36px Flush-top Pane Tab Bar
+	EditorFooterHeight = float32(24)  // 24px Ultra-slim Editor-only Footer
+	GutterWidth        = float32(6)   // 6px Matte inter-pane gutter
+	SidebarWidth       = float32(248) // Unified Project Sidebar width
+	DrawerWidth        = float32(344) // Side Tools Drawer width
+	RadiusPane         = float32(10)  // Pane outer corner radius
+	RadiusCard         = float32(8)   // Card radius
+	RadiusPill         = float32(6)   // Pill / compact button radius
+	ProseMaxWidthCh    = float32(72)  // Max conversation prose measure
+	MinPaneWidth       = float32(320) // Minimum tiling pane width
+	MinPaneHeight      = float32(180) // Minimum tiling pane height
 )
 
 // Right Side Drawer Tabs (matching ForgeADE AgentRightSidebar)

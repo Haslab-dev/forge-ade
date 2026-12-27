@@ -92,8 +92,12 @@ func (c *Canvas) DeleteLayer(idOrName string) error {
 	if idx < 0 {
 		return fmt.Errorf("layer %q not found", idOrName)
 	}
-	wasActive := c.Layers[idx].ID == c.ActiveLayerID
-	c.Layers = append(c.Layers[:idx], c.Layers[idx+1:]...)
+	deletedID := c.Layers[idx].ID
+	wasActive := deletedID == c.ActiveLayerID
+	copy(c.Layers[idx:], c.Layers[idx+1:])
+	c.Layers[len(c.Layers)-1] = nil
+	c.Layers = c.Layers[:len(c.Layers)-1]
+	c.pruneUndoForLayerLocked(deletedID)
 	if wasActive {
 		newIdx := idx
 		if newIdx >= len(c.Layers) {
@@ -265,7 +269,11 @@ func (c *Canvas) MergeDown(idOrName string) error {
 	}
 	c.pushUndoLocked(below)
 	blendLayer(below.Image, l.Image, below.Image, l.ClipToBelow, l.Opacity, l.BlendMode)
-	c.Layers = append(c.Layers[:idx], c.Layers[idx+1:]...)
+	mergedID := l.ID
+	copy(c.Layers[idx:], c.Layers[idx+1:])
+	c.Layers[len(c.Layers)-1] = nil
+	c.Layers = c.Layers[:len(c.Layers)-1]
+	c.pruneUndoForLayerLocked(mergedID)
 	c.ActiveLayerID = below.ID
 	c.Version++
 	return nil
@@ -399,52 +407,54 @@ func (c *Canvas) GetVersion() uint64 {
 func (c *Canvas) Undo() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.undoStack) == 0 {
-		return false
+	for len(c.undoStack) > 0 {
+		last := len(c.undoStack) - 1
+		snap := c.undoStack[last]
+		c.undoStack[last] = undoSnapshot{}
+		c.undoStack = c.undoStack[:last]
+		idx := c.findLayerIdxLocked(snap.layerID)
+		if idx < 0 {
+			continue
+		}
+		l := c.Layers[idx]
+		cloned := cloneNRGBA(l.Image)
+		c.redoStack = appendUndoSnapshot(c.redoStack, undoSnapshot{
+			layerID: l.ID,
+			img:     cloned,
+			bytes:   len(cloned.Pix),
+		})
+		l.Image = snap.img
+		c.Version++
+		return true
 	}
-	snap := c.undoStack[len(c.undoStack)-1]
-	c.undoStack = c.undoStack[:len(c.undoStack)-1]
-	idx := c.findLayerIdxLocked(snap.layerID)
-	if idx < 0 {
-		return false
-	}
-	l := c.Layers[idx]
-	c.redoStack = append(c.redoStack, undoSnapshot{
-		layerID: l.ID,
-		img:     cloneNRGBA(l.Image),
-	})
-	if len(c.redoStack) > maxUndoEntries {
-		c.redoStack = c.redoStack[len(c.redoStack)-maxUndoEntries:]
-	}
-	l.Image = snap.img
-	c.Version++
-	return true
+	return false
 }
 
 // Redo re-applies the undone pixel state.
 func (c *Canvas) Redo() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.redoStack) == 0 {
-		return false
+	for len(c.redoStack) > 0 {
+		last := len(c.redoStack) - 1
+		snap := c.redoStack[last]
+		c.redoStack[last] = undoSnapshot{}
+		c.redoStack = c.redoStack[:last]
+		idx := c.findLayerIdxLocked(snap.layerID)
+		if idx < 0 {
+			continue
+		}
+		l := c.Layers[idx]
+		cloned := cloneNRGBA(l.Image)
+		c.undoStack = appendUndoSnapshot(c.undoStack, undoSnapshot{
+			layerID: l.ID,
+			img:     cloned,
+			bytes:   len(cloned.Pix),
+		})
+		l.Image = snap.img
+		c.Version++
+		return true
 	}
-	snap := c.redoStack[len(c.redoStack)-1]
-	c.redoStack = c.redoStack[:len(c.redoStack)-1]
-	idx := c.findLayerIdxLocked(snap.layerID)
-	if idx < 0 {
-		return false
-	}
-	l := c.Layers[idx]
-	c.undoStack = append(c.undoStack, undoSnapshot{
-		layerID: l.ID,
-		img:     cloneNRGBA(l.Image),
-	})
-	if len(c.undoStack) > maxUndoEntries {
-		c.undoStack = c.undoStack[len(c.undoStack)-maxUndoEntries:]
-	}
-	l.Image = snap.img
-	c.Version++
-	return true
+	return false
 }
 
 func (c *Canvas) pushUndoLocked(l *Layer) {
@@ -457,14 +467,55 @@ func (c *Canvas) pushUndoLocked(l *Layer) {
 		}
 		c.batchSaved[l.ID] = true
 	}
-	c.undoStack = append(c.undoStack, undoSnapshot{
+	cloned := cloneNRGBA(l.Image)
+	c.undoStack = appendUndoSnapshot(c.undoStack, undoSnapshot{
 		layerID: l.ID,
-		img:     cloneNRGBA(l.Image),
+		img:     cloned,
+		bytes:   len(cloned.Pix),
 	})
-	if len(c.undoStack) > maxUndoEntries {
-		c.undoStack = c.undoStack[len(c.undoStack)-maxUndoEntries:]
-	}
+	clear(c.redoStack)
 	c.redoStack = nil
+}
+
+func appendUndoSnapshot(stack []undoSnapshot, snap undoSnapshot) []undoSnapshot {
+	stack = append(stack, snap)
+	totalBytes := 0
+	for _, s := range stack {
+		totalBytes += s.bytes
+	}
+	drop := 0
+	for len(stack)-drop > maxUndoEntries || (len(stack)-drop > 1 && totalBytes > maxUndoBytes) {
+		totalBytes -= stack[drop].bytes
+		drop++
+	}
+	if drop > 0 {
+		for i := 0; i < drop; i++ {
+			stack[i] = undoSnapshot{}
+		}
+		n := copy(stack, stack[drop:])
+		for i := n; i < len(stack); i++ {
+			stack[i] = undoSnapshot{}
+		}
+		stack = stack[:n]
+	}
+	return stack
+}
+
+func (c *Canvas) pruneUndoForLayerLocked(layerID string) {
+	filter := func(stack []undoSnapshot) []undoSnapshot {
+		out := stack[:0]
+		for _, s := range stack {
+			if s.layerID != layerID {
+				out = append(out, s)
+			}
+		}
+		for i := len(out); i < len(stack); i++ {
+			stack[i] = undoSnapshot{}
+		}
+		return out
+	}
+	c.undoStack = filter(c.undoStack)
+	c.redoStack = filter(c.redoStack)
 }
 
 func (c *Canvas) findLayerIdxLocked(idOrName string) int {
@@ -556,6 +607,9 @@ func blendLayer(dst, src, clipBase *image.NRGBA, clip bool, opacity float64, mod
 	pixLen := len(dst.Pix)
 	if len(src.Pix) < pixLen {
 		pixLen = len(src.Pix)
+	}
+	if clip && clipBase != nil && len(clipBase.Pix) < pixLen {
+		pixLen = len(clipBase.Pix)
 	}
 	for i := 0; i < pixLen; i += 4 {
 		sa := float64(src.Pix[i+3]) / 255.0 * opacity

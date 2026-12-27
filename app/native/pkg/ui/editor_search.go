@@ -126,7 +126,7 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 					ui.Text(c, m.label).FontSize(11).FontWeight(w).TextColor(col).SingleLine()
 				})
 				if active {
-					b.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+					b.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 				} else if b.Hovered() {
 					b.Background(tc.Text.Alpha(0.05))
 				}
@@ -155,7 +155,7 @@ func (a *AppUI) renderFileSearch(c *ui.Context) {
 	}
 	ui.Row(c).Padding(4, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Grow(1).Height(28).Radius(7).Padding(0, 8).Gap(6).AlignItems(ui.Center).
-			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			Background(tc.ToolbarControl).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.IconMuted).Shrink(0)
 			in := ui.TextInputBase(c.Key("fs-query-input"), &a.FileSearchQuery).Placeholder(ph).Grow(1).FontSize(11.5)
 			if in.Changed() {

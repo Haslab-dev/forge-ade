@@ -13,12 +13,12 @@ import (
 // StudioHeaderHeight is the single flush-top Studio header height (CR-S02: 36px).
 const StudioHeaderHeight float32 = 36
 
-// renderStudioHeaderV2 renders the unified single-row 36px flush-top Studio header.
+// renderStudioHeader renders the unified single-row 36px flush-top Studio header.
 // Left: segmented Canvas | Paint | Vault switcher
 // Center: synced active artifact pill (or Vault search input)
 // Right: mode-adaptive compact controls (Preview/Split/Code, Export, Inspector; Paint icons; Vault view/sort/+New)
-func (a *AppUI) renderStudioHeaderV2(c *ui.Context, tc theme.ThemeColors) {
-	st := a.studioV2()
+func (a *AppUI) renderStudioHeader(c *ui.Context, tc theme.ThemeColors) {
+	st := a.studioState()
 	active := st.activeManifest()
 
 	bar := c.TitleBar()
@@ -297,7 +297,7 @@ func (a *AppUI) renderStudioHeaderV2(c *ui.Context, tc theme.ThemeColors) {
 }
 
 func (a *AppUI) renderStudioExportTrigger(c *ui.Context, tc theme.ThemeColors) {
-	st := a.studioV2()
+	st := a.studioState()
 	btn := ui.Row(c.Key("studio-hdr-export")).Height(26).Padding(0, 9).Gap(4).Radius(6).
 		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("Export (⌘E)")
@@ -316,7 +316,7 @@ func (a *AppUI) renderStudioExportTrigger(c *ui.Context, tc theme.ThemeColors) {
 }
 
 func (a *AppUI) populateArtifactSwitchMenu(m *ui.Menu, filterKind corestudio.ArtifactKind) {
-	st := a.studioV2()
+	st := a.studioState()
 	if st.Store == nil {
 		return
 	}
@@ -353,7 +353,7 @@ func (a *AppUI) populateArtifactSwitchMenu(m *ui.Menu, filterKind corestudio.Art
 // studioClearActiveView resets the active stage viewer to a clean empty canvas
 // without deleting any saved artifact bundles in Vault.
 func (a *AppUI) studioClearActiveView() {
-	st := a.studioV2()
+	st := a.studioState()
 	a.closeStudioWebView()
 	st.ActiveArtifactID = ""
 	st.LoadedPaintArtifactID = ""
@@ -373,7 +373,7 @@ func (a *AppUI) studioClearActiveView() {
 }
 
 func (a *AppUI) setStudioSubMode(mode corestudio.StudioSubMode) {
-	st := a.studioV2()
+	st := a.studioState()
 	st.SubMode = mode
 	if mode != corestudio.SubModeCanvas {
 		a.closeStudioWebView()

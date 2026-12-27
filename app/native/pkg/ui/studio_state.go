@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,8 +24,8 @@ const (
 	PaintToolLasso      StudioPaintTool = "lasso"      // L
 )
 
-// StudioV2State holds all UI state for ForgeADE Studio v2 (CR-FORGE-STUDIO-2026-03).
-type StudioV2State struct {
+// StudioState holds all UI state for ForgeADE Studio v2 (CR-FORGE-STUDIO-2026-03).
+type StudioState struct {
 	Store            *corestudio.StudioStore
 	SubMode          corestudio.StudioSubMode // "canvas" | "paint" | "vault"
 	ActiveArtifactID string
@@ -111,29 +110,50 @@ type StudioV2State struct {
 	thumbPending map[string]bool
 	thumbFailed  map[string]bool
 	thumbSem     chan struct{}
+
+	// Cached Paint layer thumbnails (invalidated on canvas.GetVersion() change)
+	paintLayerThumbVer   uint64
+	paintLayerThumbCache map[string]ui.ImageSource
+
+	// Cached export capabilities (probed once, never per frame)
+	exportCapsOnce sync.Once
+	exportCaps     corestudio.ExportCapabilities
+
+	// Cached code viewer content (mtime-based, never os.ReadFile every frame)
+	codeCachePath      string
+	codeCacheModTime   time.Time
+	codeCacheSize      int64
+	codeCacheText      string
+	codeCacheTruncated bool
+	codeCacheErr       string
 }
 
 type cachedStudioThumb struct {
-	modTime time.Time
-	src     ui.ImageSource
+	modTime       time.Time
+	statCheckedAt time.Time
+	src           ui.ImageSource
+	missing       bool
 }
 
-const maxStudioThumbCache = 64
+const (
+	maxStudioThumbCache = 64
+	studioThumbStatTTL  = 2 * time.Second
+)
 
-// newStudioV2State initializes Studio v2 state backed by ~/.forge-ade/studio/
+// newStudioState initializes Studio v2 state backed by ~/.forge-ade/studio/
 // and runs non-destructive legacy migration from ~/.forge-ade/artifacts/.
-func newStudioV2State() *StudioV2State {
+func newStudioState() *StudioState {
 	home, _ := os.UserHomeDir()
 	root := filepath.Join(home, ".forge-ade", "studio")
 	legacy := filepath.Join(home, ".forge-ade", "artifacts")
-	return newStudioV2StateAt(root, legacy)
+	return newStudioStateAt(root, legacy)
 }
 
-func newStudioV2StateAt(storeRoot, legacyArtifactsDir string) *StudioV2State {
+func newStudioStateAt(storeRoot, legacyArtifactsDir string) *StudioState {
 	store := corestudio.NewStudioStore(storeRoot)
 	_ = store.Init(legacyArtifactsDir)
 
-	st := &StudioV2State{
+	st := &StudioState{
 		Store:           store,
 		SubMode:         corestudio.SubModeCanvas,
 		CanvasViewMode:  "preview",
@@ -172,14 +192,14 @@ func newStudioV2StateAt(storeRoot, legacyArtifactsDir string) *StudioV2State {
 	return st
 }
 
-func (a *AppUI) studioV2() *StudioV2State {
-	if a.StudioV2 == nil {
-		a.StudioV2 = newStudioV2State()
+func (a *AppUI) studioState() *StudioState {
+	if a.StudioUI == nil {
+		a.StudioUI = newStudioState()
 	}
-	return a.StudioV2
+	return a.StudioUI
 }
 
-func (st *StudioV2State) activeManifest() *corestudio.ArtifactManifest {
+func (st *StudioState) activeManifest() *corestudio.ArtifactManifest {
 	if st == nil || st.Store == nil || st.ActiveArtifactID == "" {
 		return nil
 	}
@@ -190,7 +210,7 @@ func (st *StudioV2State) activeManifest() *corestudio.ArtifactManifest {
 	return m
 }
 
-func (st *StudioV2State) openArtifact(id string) *corestudio.ArtifactManifest {
+func (st *StudioState) openArtifact(id string) *corestudio.ArtifactManifest {
 	if st == nil || st.Store == nil || id == "" {
 		return nil
 	}
@@ -216,19 +236,50 @@ func (st *StudioV2State) openArtifact(id string) *corestudio.ArtifactManifest {
 	return m
 }
 
-func (st *StudioV2State) loadThumb(path string) ui.ImageSource {
+func (st *StudioState) getExportCapabilities() corestudio.ExportCapabilities {
+	if st == nil {
+		return corestudio.DetectExportCapabilities()
+	}
+	st.exportCapsOnce.Do(func() {
+		st.exportCaps = corestudio.DetectExportCapabilities()
+	})
+	return st.exportCaps
+}
+
+func (st *StudioState) loadThumb(path string) ui.ImageSource {
 	if st == nil || path == "" {
 		return nil
 	}
+	now := time.Now()
+	st.thumbMu.Lock()
+	if cached, ok := st.thumbCache[path]; ok && now.Sub(cached.statCheckedAt) < studioThumbStatTTL {
+		src := cached.src
+		st.thumbMu.Unlock()
+		return src
+	}
+	st.thumbMu.Unlock()
+
 	fi, err := os.Stat(path)
 	if err != nil || fi.Size() == 0 {
+		st.thumbMu.Lock()
+		if len(st.thumbCache) >= maxStudioThumbCache {
+			clear(st.thumbCache)
+		}
+		st.thumbCache[path] = cachedStudioThumb{statCheckedAt: now, missing: true}
+		st.thumbMu.Unlock()
 		return nil
 	}
+
 	st.thumbMu.Lock()
-	defer st.thumbMu.Unlock()
-	if cached, ok := st.thumbCache[path]; ok && cached.modTime.Equal(fi.ModTime()) {
-		return cached.src
+	if cached, ok := st.thumbCache[path]; ok && !cached.missing && cached.modTime.Equal(fi.ModTime()) {
+		cached.statCheckedAt = now
+		st.thumbCache[path] = cached
+		src := cached.src
+		st.thumbMu.Unlock()
+		return src
 	}
+	st.thumbMu.Unlock()
+
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -237,14 +288,16 @@ func (st *StudioV2State) loadThumb(path string) ui.ImageSource {
 	if err != nil {
 		return nil
 	}
+	st.thumbMu.Lock()
 	if len(st.thumbCache) >= maxStudioThumbCache {
 		clear(st.thumbCache)
 	}
-	st.thumbCache[path] = cachedStudioThumb{modTime: fi.ModTime(), src: src}
+	st.thumbCache[path] = cachedStudioThumb{modTime: fi.ModTime(), statCheckedAt: now, src: src}
+	st.thumbMu.Unlock()
 	return src
 }
 
-func (st *StudioV2State) isThumbPending(id string) bool {
+func (st *StudioState) isThumbPending(id string) bool {
 	if st == nil {
 		return false
 	}
@@ -259,7 +312,7 @@ func (a *AppUI) queueHTMLThumbnailCapture(e corestudio.StudioIndexEntry, force b
 	if e.Kind == corestudio.KindPaint {
 		return
 	}
-	st := a.studioV2()
+	st := a.studioState()
 	if st == nil || st.Store == nil {
 		return
 	}
@@ -291,11 +344,12 @@ func (a *AppUI) queueHTMLThumbnailCapture(e corestudio.StudioIndexEntry, force b
 	}
 	st.thumbMu.Unlock()
 
-	go func(id string, ver int, srcHTML string) {
+	id, ver, srcHTML := e.ID, e.ActiveVersion, htmlPath
+	a.goSafe("studio-thumb-capture", func() {
 		st.thumbSem <- struct{}{}
 		defer func() { <-st.thumbSem }()
 
-		pngBytes, err := corestudio.CaptureHTMLThumbnail(context.Background(), srcHTML, 640, 360)
+		pngBytes, err := corestudio.CaptureHTMLThumbnail(a.lifecycleContext(), srcHTML, 640, 360)
 		st.thumbMu.Lock()
 		delete(st.thumbPending, id)
 		if err != nil {
@@ -312,12 +366,12 @@ func (a *AppUI) queueHTMLThumbnailCapture(e corestudio.StudioIndexEntry, force b
 		a.runOnUI(func() {
 			a.invalidateUI()
 		})
-	}(e.ID, e.ActiveVersion, htmlPath)
+	})
 }
 
 // studioTargetBadgeLabel returns the active creative target pill text for the composer.
 func (a *AppUI) studioTargetBadgeLabel() string {
-	st := a.studioV2()
+	st := a.studioState()
 	if st.SubMode == corestudio.SubModePaint {
 		if canvas := a.activePaintCanvas(); canvas != nil {
 			for _, l := range canvas.ListLayers() {

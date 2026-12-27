@@ -18,28 +18,66 @@ func (a *AppUI) renderNewBotGroupModal(c *ui.Context) {
 		bots = a.Bots.List()
 	}
 
-	ui.Box(c.Key("bot-group-modal-backdrop")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
-		Background(tc.Canvas.Alpha(0.65)).Center().Children(func() {
-		ui.Column(c.Key("bot-group-modal")).Width(420).Padding(20).Gap(14).Radius(16).
-			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "New Bot Group").FontSize(15).FontWeight(600).TextColor(tc.Text).Grow(1)
-				if zCircleIconBtn(c, tc, "bgm-close", icons.TablerX, 13, "Close").Clicked() {
-					a.ShowNewBotGroupModal = false
+	a.renderKitModal(c, &a.ShowNewBotGroupModal, KitModalOpts{
+		Key:       "bot-group-modal",
+		Title:     "New Bot Group",
+		Subtitle:  "Coordinate multiple dedicated bots in a shared workspace",
+		Icon:      icons.TablerUsers,
+		Width:     440,
+		MaxHeight: 540,
+		Footer: func() {
+			if KitButton(c, tc, KitButtonOpts{Key: "bgm-cancel", Label: "Cancel", Style: KitBtnSecondary, Compact: true}).Clicked() {
+				a.ShowNewBotGroupModal = false
+			}
+			if KitButton(c, tc, KitButtonOpts{Key: "bgm-create", Label: "Create Group", Icon: icons.TablerPlus, Style: KitBtnPrimary, Compact: true}).Clicked() {
+				name := strings.TrimSpace(a.NewBotGroupName)
+				if name == "" {
+					name = "New group"
 				}
-			})
-
+				var members []string
+				for _, b := range bots {
+					if a.NewBotGroupMemberIDs[b.ID] {
+						members = append(members, b.ID)
+					}
+				}
+				leadID := a.NewBotGroupLeadID
+				if leadID == "" && len(members) > 0 {
+					leadID = members[0]
+				}
+				if a.BotGroups != nil {
+					g := a.BotGroups.Create(agent.BotGroup{
+						Name:         name,
+						LeadBotID:    leadID,
+						MemberBotIDs: members,
+						WhoAnswers:   "lead",
+						BeforeAct:    "ask",
+						MaxHandoffs:  3,
+					})
+					if g != nil {
+						a.ActiveBotGroupID = g.ID
+						a.BotsNavSection = "group"
+					}
+				}
+				a.ShowNewBotGroupModal = false
+			}
+		},
+	}, func() {
+		ui.Column(c).Padding(16, 18).Gap(14).Children(func() {
 			ui.Column(c).Gap(5).Children(func() {
-				ui.Text(c, "Group name").FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted)
+				ui.Text(c, "Group name").FontSize(11.5).FontWeight(600).TextColor(tc.TextMuted)
 				ui.TextInput(c.Key("bgm-name"), &a.NewBotGroupName).Placeholder("e.g. Core team").FillWidth()
 			})
 
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, "Members").FontSize(11.5).FontWeight(500).TextColor(tc.TextMuted)
+				ui.Text(c, "Members").FontSize(11.5).FontWeight(600).TextColor(tc.TextMuted)
+				if len(bots) == 0 {
+					KitEmptyState(c, tc, icons.TablerRobot, "No bots available", "Create a dedicated bot first to add group members.")
+					return
+				}
 				for _, bt := range bots {
 					b := bt
 					selected := a.NewBotGroupMemberIDs[b.ID]
-					row := ui.Row(c.Key("bgm-mem-"+b.ID)).Height(32).Padding(0, 10).Radius(8).Gap(8).
+					row := ui.Row(c.Key("bgm-mem-"+b.ID)).Height(34).Padding(0, 10).Radius(6).Gap(8).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					if selected {
 						row.Background(tc.SidebarRowActive)
@@ -62,43 +100,6 @@ func (a *AppUI) renderNewBotGroupModal(c *ui.Context) {
 							a.NewBotGroupLeadID = b.ID
 						}
 					}
-				}
-			})
-
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if zSecondaryCTA(c, tc, "bgm-cancel", nil, "Cancel").Clicked() {
-					a.ShowNewBotGroupModal = false
-				}
-				if zPrimaryCTA(c, tc, "bgm-create", icons.TablerPlus, "Create group").Clicked() {
-					name := strings.TrimSpace(a.NewBotGroupName)
-					if name == "" {
-						name = "New group"
-					}
-					var members []string
-					for _, b := range bots {
-						if a.NewBotGroupMemberIDs[b.ID] {
-							members = append(members, b.ID)
-						}
-					}
-					leadID := a.NewBotGroupLeadID
-					if leadID == "" && len(members) > 0 {
-						leadID = members[0]
-					}
-					if a.BotGroups != nil {
-						g := a.BotGroups.Create(agent.BotGroup{
-							Name:         name,
-							LeadBotID:    leadID,
-							MemberBotIDs: members,
-							WhoAnswers:   "lead",
-							BeforeAct:    "ask",
-							MaxHandoffs:  3,
-						})
-						if g != nil {
-							a.ActiveBotGroupID = g.ID
-							a.BotsNavSection = "group"
-						}
-					}
-					a.ShowNewBotGroupModal = false
 				}
 			})
 		})

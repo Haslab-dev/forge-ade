@@ -29,7 +29,7 @@ func (a *AppUI) renderSettingsTabPets(c *ui.Context, tc theme.ThemeColors, _ *se
 			}
 		})
 
-		ui.Box(c).FillWidth().Height(1).Background(tc.Border.Alpha(0.6))
+		ui.Box(c).FillWidth().Height(1).Background(tc.Border)
 
 		// Size selector
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
@@ -107,7 +107,7 @@ func (a *AppUI) renderSettingsTabPets(c *ui.Context, tc theme.ThemeColors, _ *se
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 						ui.Text(c, thisPet.Name).FontSize(12.5).FontWeight(600)
 						if thisPet.BuiltIn {
-							ui.Row(c).Padding(2, 6).Radius(999).Background(tc.Border.Alpha(0.45)).Children(func() {
+							ui.Row(c).Padding(2, 6).Radius(999).Background(tc.BorderSubtle).Children(func() {
 								ui.Text(c, "Built-in").FontSize(10).TextColor(tc.TextMuted)
 							})
 						}

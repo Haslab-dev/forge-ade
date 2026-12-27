@@ -159,7 +159,7 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 			sug := a.NextPromptSuggestion
 			sugBtn := ui.Row(c.Key("composer-next-prompt")).Padding(3, 8).Gap(5).Radius(6).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65))
+				Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border)
 			sugBtn.Tooltip("Click to use suggested follow-up")
 			sugBtn.Children(func() {
 				ui.Icon(c, icons.TablerSparkles).Width(10).Height(10).TextColor(tc.Accent)
@@ -228,7 +228,7 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 		// Mode selector chip
 		modeBtn := ui.Row(c.Key("wt-mode-btn")).Height(24).Padding(0, 8).Gap(5).Radius(6).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).
-			Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+			Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border)
 		modeBtn.Children(func() {
 			ui.Icon(c, icons.TablerGitBranch).Width(11).Height(11).TextColor(tc.Accent)
 			ui.Text(c, a.LauncherWorktreeMode.label()).FontSize(11).FontWeight(500).TextColor(tc.Text)
@@ -265,7 +265,7 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 			}
 			wtBtn := ui.Row(c.Key("wt-existing-btn")).Height(24).Padding(0, 8).Gap(5).Radius(6).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.Surface.Alpha(0.6)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+				Background(tc.Surface.Alpha(0.6)).BorderWidth(1).BorderColor(tc.BorderSubtle)
 			wtBtn.Children(func() {
 				ui.Text(c, selLabel).FontSize(11).TextColor(tc.TextMuted)
 				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.TextMuted)
@@ -292,7 +292,7 @@ func (a *AppUI) renderComposerFootStrip(c *ui.Context, tc theme.ThemeColors, isH
 			}
 			baseBtn := ui.Row(c.Key("wt-base-btn")).Height(24).Padding(0, 8).Gap(5).Radius(6).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.Surface.Alpha(0.6)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+				Background(tc.Surface.Alpha(0.6)).BorderWidth(1).BorderColor(tc.BorderSubtle)
 			baseBtn.Children(func() {
 				ui.Text(c, "Base: "+baseLabel).FontSize(11).TextColor(tc.TextMuted)
 				ui.Icon(c, icons.TablerChevronDown).Width(9).Height(9).TextColor(tc.TextMuted)

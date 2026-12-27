@@ -388,7 +388,7 @@ func (a *AppUI) renderBotsFloatingAvatar(c *ui.Context, tc theme.ThemeColors, ke
 		pill.Children(func() {
 			avWrap := ui.Box(c).Size(44, 44).Radius(22).
 				Background(tc.Elevated).BorderWidth(1.5).BorderColor(tc.BorderStrong).
-				Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.28)).
+				Shadow(0, 6, 18, 0, tc.ShadowMd).
 				AlignItems(ui.Center).Justify(ui.Center).Clip()
 			avWrap.Children(func() {
 				if bot != nil {
@@ -402,7 +402,7 @@ func (a *AppUI) renderBotsFloatingAvatar(c *ui.Context, tc theme.ThemeColors, ke
 			}
 			ui.Box(c).Margin(-8, 0, 0, 0).Padding(2, 8).Radius(999).
 				Background(tc.Elevated).BorderWidth(1).BorderColor(tc.Border).
-				Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
+				Shadow(0, 2, 8, 0, tc.ShadowSm).Children(func() {
 				ui.Text(c, name).FontSize(10).FontWeight(600).TextColor(tc.Text).SingleLine()
 			})
 		})
@@ -900,7 +900,7 @@ func (a *AppUI) renderBotsDMView(c *ui.Context, tc theme.ThemeColors, bot *agent
 											if diag, ok := ParseDiagnosticError(e.text); ok {
 												a.renderDiagnosticErrorCard(c, tc, fmt.Sprintf("bot-%s-%d", bot.ID, ei), diag)
 											} else if isSystemModelEcho(e.text) {
-												ui.Box(c).Padding(3, 8).Radius(theme.RadiusPillV2).
+												ui.Box(c).Padding(3, 8).Radius(theme.RadiusPill).
 													Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 													ui.Text(c, e.text).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 												})
@@ -1066,7 +1066,7 @@ func (a *AppUI) renderBotModelChangeDivider(c *ui.Context, tc theme.ThemeColors,
 		toModel = strings.TrimSpace(parts[1])
 	}
 	ui.Row(c.Key(fmt.Sprintf("bdm-mchg-%d", idx))).FillWidth().Padding(4, 8).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+		ui.Box(c).Grow(1).Height(1).Background(tc.Border)
 		ui.Row(c).Height(24).Radius(999).Padding(0, 10).Gap(5).AlignItems(ui.Center).
 			Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Icon(c, icons.TablerSparkles).Width(11).Height(11).TextColor(tc.Accent)
@@ -1079,7 +1079,7 @@ func (a *AppUI) renderBotModelChangeDivider(c *ui.Context, tc theme.ThemeColors,
 				ui.Text(c, shortModelName(toModel)).FontSize(10.5).FontWeight(600).TextColor(tc.Accent).SingleLine()
 			}
 		})
-		ui.Box(c).Grow(1).Height(1).Background(tc.Border.Alpha(0.7))
+		ui.Box(c).Grow(1).Height(1).Background(tc.Border)
 	})
 }
 
@@ -1811,7 +1811,7 @@ func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors
 			default: // "tasks" (borderless grouped timeline)
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, fmt.Sprintf("%d subagent tasks", len(tasks))).FontSize(11).FontWeight(600).TextColor(tc.TextMuted).Grow(1)
-					newSess := ui.Row(c.Key("binsp-new-sess")).Height(22).Padding(0, 8).Radius(theme.RadiusPillV2).Gap(4).
+					newSess := ui.Row(c.Key("binsp-new-sess")).Height(22).Padding(0, 8).Radius(theme.RadiusPill).Gap(4).
 						Background(tc.PaneSubtle).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).
 						Cursor(ui.CursorPointer).Tooltip("New conversation thread with handoff")
 					newSess.Children(func() {
@@ -1844,7 +1844,7 @@ func (a *AppUI) renderStandaloneBotInspector(c *ui.Context, tc theme.ThemeColors
 					for _, tk := range list {
 						t := tk
 						title := strings.TrimPrefix(t.Title, bot.Name+": ")
-						row := ui.Row(c.Key("binsp-tk-"+t.SessionID)).Padding(6, 6).Gap(8).Radius(theme.RadiusPillV2).
+						row := ui.Row(c.Key("binsp-tk-"+t.SessionID)).Padding(6, 6).Gap(8).Radius(theme.RadiusPill).
 							AlignItems(ui.Start).Cursor(ui.CursorPointer)
 						if row.Hovered() {
 							row.Background(tc.Hover)

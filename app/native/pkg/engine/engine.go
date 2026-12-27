@@ -809,6 +809,16 @@ func (e *Engine) Close() {
 		return
 	}
 	_ = e.StopRemote()
+	e.StopCloudflaredQuickTunnel()
+	if e.remoteTunnels != nil {
+		e.remoteTunnels.StopAll()
+	}
+	if e.RemoteFS != nil {
+		e.RemoteFS.CloseAll()
+	}
+	if e.MCPMgr != nil {
+		e.MCPMgr.DisconnectAll()
+	}
 	e.StopWatcher()
 	if e.IPCDaemon != nil {
 		e.IPCDaemon.Stop()

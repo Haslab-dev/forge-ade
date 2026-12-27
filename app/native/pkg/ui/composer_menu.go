@@ -261,7 +261,7 @@ func (a *AppUI) mentionMatches(query string) []composerSuggestion {
 func (a *AppUI) renderComposerMenu(c *ui.Context, tc theme.ThemeColors, items []composerSuggestion, selected int, kind string) {
 	panel := ui.Column(c).Radius(12).Background(tc.SurfaceRaised).
 		BorderWidth(1).BorderColor(tc.Border).
-		Shadow(0, 8, 24, -12, ui.RGBA(0, 0, 0, 0.45)).
+		Shadow(0, 8, 24, -12, tc.ShadowMd).
 		MaxHeight(260).Clip()
 	panel.Children(func() {
 		ui.Scroll(c.Key(kind + "-menu-scroll")).MaxHeight(220).Children(func() {
@@ -280,7 +280,7 @@ func (a *AppUI) renderComposerMenu(c *ui.Context, tc theme.ThemeColors, items []
 					}
 					name := ui.Text(c, item.Name).FontSize(12)
 					if item.Category == "file" || item.Category == "folder" {
-						name.Font("Geist Mono")
+						name.Font(theme.FontMono)
 					} else {
 						name.FontWeight(500)
 					}
@@ -302,7 +302,7 @@ func (a *AppUI) renderComposerMenu(c *ui.Context, tc theme.ThemeColors, items []
 				}
 			}
 		})
-		footer := ui.Row(c).Padding(5, 10).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.5)).Gap(8).AlignItems(ui.Center)
+		footer := ui.Row(c).Padding(5, 10).BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Gap(8).AlignItems(ui.Center)
 		footer.Children(func() {
 			KbdText(c, tc, "↑↓")
 			ui.Text(c, "navigate").FontSize(10).TextColor(tc.SecondaryLabel)

@@ -28,7 +28,7 @@ func (a *AppUI) openPdfViewer(fullPath string) {
 	a.PDFCurrentPath = fullPath
 	if strings.HasPrefix(fullPath, "ssh://") {
 		a.PDFFileSize = 0
-		a.PDFFileSizePath = ""
+		a.PDFFileSizePath = fullPath
 		if a.Window != nil {
 			a.Window.Invalidate()
 		}
@@ -39,7 +39,7 @@ func (a *AppUI) openPdfViewer(fullPath string) {
 		a.PDFFileSizePath = fullPath
 	} else {
 		a.PDFFileSize = 0
-		a.PDFFileSizePath = ""
+		a.PDFFileSizePath = fullPath
 	}
 	if a.Window != nil && mygo.WebViewAvailable() {
 		wv, err := a.Window.NewWebView(mygo.WebViewOptions{URL: "file://" + fullPath})

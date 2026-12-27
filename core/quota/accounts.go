@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 // ModelQuotaItem represents an individual model quota breakdown.
@@ -327,15 +329,11 @@ func (m *AntigravityAccountManager) saveLocked() error {
 	if m.filePath == "" {
 		return nil
 	}
-	dir := filepath.Dir(m.filePath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(m.accounts, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.filePath, data, 0o644)
+	return fsutil.WriteFileAtomic(m.filePath, data, 0o600)
 }
 
 // Accounts returns a snapshot copy of all saved account profiles.
@@ -691,7 +689,7 @@ func (m *AntigravityAccountManager) SetActive(id string) error {
 		accsData.Active = target.Email
 		accsData.Old = oldList
 		if updated, err := json.MarshalIndent(accsData, "", "  "); err == nil {
-			if err := os.WriteFile(accPath, updated, 0o644); err != nil {
+			if err := fsutil.WriteFileAtomic(accPath, updated, 0o644); err != nil {
 				return fmt.Errorf("failed to update google_accounts.json: %w", err)
 			}
 		}
@@ -710,7 +708,7 @@ func (m *AntigravityAccountManager) SetActive(id string) error {
 			oauthData["expiry"] = time.Now().Add(-time.Minute).Format(time.RFC3339Nano)
 		}
 		if out, err := json.MarshalIndent(oauthData, "", "  "); err == nil {
-			if err := os.WriteFile(oauthPath, out, 0o600); err != nil {
+			if err := fsutil.WriteFileAtomic(oauthPath, out, 0o600); err != nil {
 				return fmt.Errorf("failed to update oauth_creds.json: %w", err)
 			}
 		}

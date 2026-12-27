@@ -298,7 +298,7 @@ func (a *AppUI) renderTurnStatusSections(c *ui.Context, tc theme.ThemeColors, se
 }
 
 func (a *AppUI) turnStatusDivider(c *ui.Context, tc theme.ThemeColors) {
-	ui.Box(c).Height(1).FillWidth().Margin(4, 0).Background(tc.Border.Alpha(0.45))
+	ui.Box(c).Height(1).FillWidth().Margin(4, 0).Background(tc.BorderSubtle)
 }
 
 // subDisplayName picks the best display name for a subagent session.

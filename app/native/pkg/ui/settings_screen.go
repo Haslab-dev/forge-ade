@@ -264,7 +264,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 						// Pinned Search-to-Jump bar (stays visible at short window heights)
 						ui.Box(c).Padding(8, 10, 6, 12).Shrink(0).Children(func() {
 							ui.Row(c.Key("settings-rail-search")).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
-								Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+								Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 								ui.Icon(c, icons.TablerSearch).Width(12).Height(12).TextColor(tc.TextMuted)
 								railIn := ui.TextInputBase(c.Key("settings-rail-search-in"), &sm.SearchQuery).
 									Placeholder("Filter settings… (/)").TextColor(tc.Text).Grow(1).FontSize(12)
@@ -348,7 +348,7 @@ func (a *AppUI) renderSettingsScreen(c *ui.Context) {
 				// Right Content Pane (12px-radius Inset Card on Chrome frame)
 				ui.Column(c).Grow(1).FillHeight().Padding(0, 8, 8, 4).Children(func() {
 					ui.Column(c).Grow(1).Fill().Radius(12).Background(tc.Canvas).
-						BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Clip().Children(func() {
+						BorderWidth(1).BorderColor(tc.BorderSubtle).Clip().Children(func() {
 						ui.Scroll(c.Key("settings-content-scroll")).Grow(1).Children(func() {
 							ui.Column(c).FillWidth().Padding(24, 32, 36, 32).AlignItems(ui.Center).Children(func() {
 								// Forms read best in a narrow editorial lane; dashboards
@@ -478,7 +478,7 @@ func (a *AppUI) renderSettingsSectionItem(c *ui.Context, tc theme.ThemeColors, s
 		}
 	})
 	if isActive {
-		btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+		btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 	} else if btn.Hovered() {
 		btn.Background(tc.Text.Alpha(0.05))
 	}
@@ -512,7 +512,7 @@ func (a *AppUI) renderSettingsSearchNavItem(c *ui.Context, tc theme.ThemeColors,
 		})
 	})
 	if isActive {
-		btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+		btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 	} else if btn.Hovered() {
 		btn.Background(tc.Text.Alpha(0.05))
 	}
@@ -523,14 +523,14 @@ func (a *AppUI) renderSettingsSearchNavItem(c *ui.Context, tc theme.ThemeColors,
 
 func (a *AppUI) renderSettingsSubTabStrip(c *ui.Context, tc theme.ThemeColors, sm *settings.SettingsManager, sec settingsSection) {
 	ui.Row(c.Key("settings-subtabs-" + sec.label)).Gap(4).Padding(3).Radius(9).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
 		AlignItems(ui.Center).Children(func() {
 		for _, st := range sec.subTabs {
 			active := sm.ActiveTab == st.tab || (st.tab == settings.SettingsTabAccounts && sm.ActiveTab == settings.SettingsTabAntigravityQuota)
 			btn := ui.Row(c.Key(fmt.Sprintf("subtab-%d", st.tab))).Height(26).Padding(0, 11).Radius(6).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 			if active {
-				btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+				btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 			} else if btn.Hovered() {
 				btn.Background(tc.Text.Alpha(0.04))
 			}
@@ -671,7 +671,7 @@ func (a *AppUI) renderSettingsTabAgents(c *ui.Context, tc theme.ThemeColors, sm 
 						})
 						ui.Text(c, thisAg.Description).FontSize(11.5).TextColor(tc.TextMuted)
 						if thisAg.Command != "" {
-							ui.Text(c, "Command: "+thisAg.Command).FontSize(10.5).Font("monospace").TextColor(tc.IconMuted)
+							ui.Text(c, "Command: "+thisAg.Command).FontSize(10.5).Font(theme.FontMono).TextColor(tc.IconMuted)
 						}
 					})
 
@@ -735,7 +735,7 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 			})
 			if !sm.AutoSave {
 				rBtn := ui.Row(c.Key("rst-autosave")).Height(22).Padding(0, 7).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+					BorderWidth(1).BorderColor(tc.Border)
 				rBtn.Children(func() { ui.Text(c, "Reset").FontSize(10.5).TextColor(tc.TextMuted) })
 				if rBtn.Clicked() {
 					sm.AutoSave = true
@@ -758,7 +758,7 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 			})
 			if sm.EnableSnapshots {
 				rBtn := ui.Row(c.Key("rst-snapshots")).Height(22).Padding(0, 7).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+					BorderWidth(1).BorderColor(tc.Border)
 				rBtn.Children(func() { ui.Text(c, "Reset").FontSize(10.5).TextColor(tc.TextMuted) })
 				if rBtn.Clicked() {
 					sm.EnableSnapshots = false
@@ -828,7 +828,7 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 	} else {
 		ui.Row(c.Key("general-adv-hint")).Padding(2, 4).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Children(func() {
 			ui.Text(c, "1 more setting in Advanced (Full-Access Safety Whitelist)").FontSize(11).TextColor(tc.TextMuted)
-			showBtn := ui.Row(c.Key("general-show-adv")).Padding(2, 7).Radius(5).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+			showBtn := ui.Row(c.Key("general-show-adv")).Padding(2, 7).Radius(5).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 			showBtn.Children(func() {
 				ui.Text(c, "Show").FontSize(10.5).FontWeight(500).TextColor(tc.Accent)
 			})
@@ -840,7 +840,7 @@ func (a *AppUI) renderSettingsTabGeneral(c *ui.Context, tc theme.ThemeColors, sm
 
 	if generalChanged > 0 {
 		ui.Row(c.Key("general-changed-footer")).Padding(6, 10).Radius(8).AlignItems(ui.Center).Gap(8).
-			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(tc.Accent)
 			ui.Text(c, fmt.Sprintf("%d changed in General", generalChanged)).FontSize(11).TextColor(tc.TextMuted).Grow(1)
 			rstAll := ui.Row(c.Key("general-rst-all")).Height(24).Padding(0, 9).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
@@ -1299,7 +1299,7 @@ func (a *AppUI) renderSettingsTabShortcuts(c *ui.Context, tc theme.ThemeColors, 
 				{"⌘J", "Toggle right drawer"},
 				{"⌘`", "Toggle bottom terminal drawer"},
 				{"⌘,", "Open Settings"},
-				{"⌘/", "Toggle Dark / Light appearance"},
+				{"⌘/", "Open Keyboard Shortcuts"},
 				{"⌘W", "Close active editor tab"},
 				{"Ctrl+Tab / ⇧Ctrl+Tab", "Cycle editor tabs"},
 			},
@@ -1315,7 +1315,7 @@ func (a *AppUI) renderSettingsTabShortcuts(c *ui.Context, tc theme.ThemeColors, 
 					s := sc
 					row := ui.Row(c.Key("sc-"+grp.Title+"-"+s.Key)).Height(30).Padding(0, 6).AlignItems(ui.Center)
 					if idx > 0 {
-						row.BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.4))
+						row.BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle)
 					}
 					row.Children(func() {
 						ui.Text(c, s.Desc).FontSize(12).TextColor(tc.Text).Grow(1)
@@ -1369,16 +1369,16 @@ func settingsSectionHeader(c *ui.Context, tc theme.ThemeColors, title, desc stri
 
 func settingsCard(c *ui.Context, tc theme.ThemeColors, children func()) {
 	ui.Column(c).Padding(16, 18).Radius(12).Background(tc.Surface).
-		BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(children)
+		BorderWidth(1).BorderColor(tc.Border).Children(children)
 }
 
 func settingsDivider(c *ui.Context, tc theme.ThemeColors) {
-	ui.Box(c).Height(1).FillWidth().Background(tc.Border.Alpha(0.5))
+	ui.Box(c).Height(1).FillWidth().Background(tc.BorderSubtle)
 }
 
 func settingsActionPill(c *ui.Context, tc theme.ThemeColors, key, label string, icon *ui.SVG, accent bool) ui.Element {
 	bg := tc.SurfaceRaised
-	bdr := tc.Border.Alpha(0.7)
+	bdr := tc.Border
 	fg := tc.Text
 	icColor := tc.IconMuted
 	if accent {

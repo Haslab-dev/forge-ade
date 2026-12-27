@@ -22,7 +22,11 @@ import (
 
 // modal shows a dialog via ui.Modal, resetting default panel padding, background,
 // and shadow so the custom-styled child card renders as the single crisp dialog overlay.
+// Also guarantees Escape dismissal across every modal in ForgeADE.
 func (a *AppUI) modal(c *ui.Context, open *bool, fn func()) ui.Element {
+	if open != nil && *open && c.Shortcut(0, ui.KeyEscape) {
+		*open = false
+	}
 	return ui.Modal(c, open, fn).Padding(0).Background(ui.Transparent).Shadow(0, 0, 0, 0, ui.Transparent)
 }
 
@@ -198,7 +202,7 @@ func (a *AppUI) renderConfirmDialog(c *ui.Context) {
 
 	a.modal(c, &a.ShowConfirmDialog, func() {
 		ui.Column(c).Width(420).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(10).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().Children(func() {
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icons.TablerAlertTriangle).Width(16).Height(16).TextColor(tc.Warning)
 				ui.Text(c, a.ConfirmDialogTitle).FontSize(14).FontWeight(600)
@@ -288,7 +292,7 @@ func (a *AppUI) renderEditorConfirmModal(c *ui.Context) {
 	a.EditorConfirmModalOpen = discard || overwrite || replace
 	a.modal(c, &a.EditorConfirmModalOpen, func() {
 		ui.Column(c).Width(440).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(10).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().Children(func() {
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icons.TablerAlertTriangle).Width(16).Height(16).TextColor(tc.Warning)
 				ui.Text(c, title).FontSize(14).FontWeight(600)
@@ -368,7 +372,7 @@ func (a *AppUI) renderPaletteModal(c *ui.Context) {
 
 	a.modal(c, &pm.IsOpen, func() {
 		panel := ui.Column(c).Width(576).Radius(16).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 72, -20, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 24, 72, -20, tc.ShadowLg).Clip()
 		panel.Children(func() {
 			// Search row
 			ui.Row(c).Padding(14).Gap(8).AlignItems(ui.Center).
@@ -569,7 +573,7 @@ func (a *AppUI) renderTerminalURLModal(c *ui.Context) {
 
 	a.modal(c, &a.ShowTerminalURLModal, func() {
 		ui.Column(c).Width(560).Radius(14).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16).Gap(12).
-			Shadow(0, 24, 72, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
+			Shadow(0, 24, 72, -20, tc.ShadowLg).Clip().Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, icons.TablerExternalLink).Width(16).Height(16).TextColor(tc.Accent)
 				ui.Text(c, "Terminal URLs").FontSize(14).FontWeight(600).Grow(1)
@@ -642,7 +646,7 @@ func (a *AppUI) renderThemePickerModal(c *ui.Context) {
 
 	a.modal(c, &tm.IsOpen, func() {
 		ui.Column(c).Width(420).Radius(14).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16).Gap(12).
-			Shadow(0, 24, 72, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
+			Shadow(0, 24, 72, -20, tc.ShadowLg).Clip().Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, icons.TablerPalette).Width(16).Height(16).TextColor(tc.Accent)
@@ -924,7 +928,7 @@ func (a *AppUI) renderPermissionModal(c *ui.Context) {
 	a.PermissionModalOpen = true
 	a.modal(c, &a.PermissionModalOpen, func() {
 		ui.Column(c).Width(480).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(10).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().Children(func() {
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icons.TablerShieldAlert).Width(18).Height(18).TextColor(tc.Warning)
 				ui.Text(c, "Agent Permission Request").FontSize(14).FontWeight(600)
@@ -967,7 +971,7 @@ func (a *AppUI) renderNewFileModal(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	a.modal(c, &a.ShowNewFileModal, func() {
 		ui.Column(c).Width(420).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(10).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().
 			Children(func() {
 				ui.Text(c, "Create New File").FontSize(14).FontWeight(600)
 				in := ui.TextInputBase(c, &a.NewFileName).Placeholder("filename.go (or path/to/file.ext)...").Grow(1).AutoFocus()
@@ -1013,7 +1017,7 @@ func (a *AppUI) renderNewFolderModal(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	a.modal(c, &a.ShowNewFolderModal, func() {
 		ui.Column(c).Width(420).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(10).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().
 			Children(func() {
 				ui.Text(c, "Create New Folder").FontSize(14).FontWeight(600)
 				in := ui.TextInputBase(c, &a.NewFolderName).Placeholder("folder_name (or path/to/folder)...").Grow(1).AutoFocus()
@@ -1179,12 +1183,12 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 	a.modal(c, &a.ShowNewTaskModal, func() {
 		ui.Column(c).Width(modalWidth).Height(500).Radius(14).
 			Background(tc.Sidebar).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 72, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().
+			Shadow(0, 24, 72, -20, tc.ShadowLg).Clip().
 			Children(func() {
 
 				// 1. Header
 				ui.Row(c).Height(46).Padding(0, 16).AlignItems(ui.Center).
-					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 					ui.Icon(c, icons.TablerTerminal).Width(15).Height(15).TextColor(tc.IconMuted)
 					ui.Text(c, "New Task — "+projectName).FontSize(13).FontWeight(600).Grow(1).SingleLine()
 
@@ -1194,7 +1198,7 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 				})
 
 				// 2. Search & Segmented Filter
-				ui.Column(c).Background(tc.Surface.Alpha(0.25)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+				ui.Column(c).Background(tc.Surface.Alpha(0.25)).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 					ui.Row(c).Height(36).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, icons.TablerSearch).Width(14).Height(14).TextColor(tc.IconMuted)
 						in := ui.TextInputBase(c, &a.NewTaskSearchQuery).Placeholder("Filter agents by name, command, or protocol...").Grow(1).AutoFocus()
@@ -1291,10 +1295,10 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 								for _, ag := range filteredAvailACP {
 									thisAg := ag
 									card := ui.Row(c.Key("nt-acp-"+thisAg.ID)).Height(48).Radius(8).Padding(0, 10).Gap(10).AlignItems(ui.Center).
-										Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+										Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle)
 									card.Children(func() {
 										// Icon
-										ui.Box(c).Size(30, 30).Radius(6).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
+										ui.Box(c).Size(30, 30).Radius(6).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
 											AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 											if thisAg.IsInternal {
 												ui.Icon(c, icons.TablerSparkles).Width(16).Height(16).TextColor(tc.Accent)
@@ -1363,7 +1367,7 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 										for _, ag := range filteredUninstACP {
 											thisAg := ag
 											row := ui.Row(c.Key("nt-uninst-acp-"+thisAg.ID)).Height(38).Radius(6).Padding(0, 10).Gap(8).AlignItems(ui.Center).
-												Background(tc.Surface.Alpha(0.3)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.3))
+												Background(tc.Surface.Alpha(0.3)).BorderWidth(1).BorderColor(tc.BorderSubtle)
 											row.Children(func() {
 												ui.Icon(c, icons.TablerBot).Width(14).Height(14).TextColor(tc.IconMuted)
 												ui.Column(c).Grow(1).Gap(1).Children(func() {
@@ -1383,7 +1387,7 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 
 						// Divider
 						if activeTab == "all" {
-							ui.Box(c).Height(1).Background(tc.Border.Alpha(0.5)).Margin(2, 0)
+							ui.Box(c).Height(1).Background(tc.BorderSubtle).Margin(2, 0)
 						}
 
 						// Section 2: AGENT CLI (Notice: NO "Interactive"!)
@@ -1401,10 +1405,10 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 								for _, cl := range filteredAvailCLI {
 									thisCl := cl
 									card := ui.Row(c.Key("nt-cli-"+thisCl.ID)).Height(48).Radius(8).Padding(0, 10).Gap(10).AlignItems(ui.Center).
-										Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+										Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle)
 									card.Children(func() {
 										// Icon
-										ui.Box(c).Size(30, 30).Radius(6).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
+										ui.Box(c).Size(30, 30).Radius(6).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
 											AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 											icons.RenderProviderIcon(c, thisCl.ID, 16)
 										})
@@ -1417,7 +1421,7 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 													ui.Text(c, "CLI").FontSize(9).FontWeight(700).TextColor(tc.TextMuted)
 												})
 												if thisCl.Executable != "" {
-													ui.Box(c).Radius(3).Padding(1, 4).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+													ui.Box(c).Radius(3).Padding(1, 4).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 														ui.Text(c, thisCl.Executable).FontSize(9).TextColor(tc.TextMuted)
 													})
 												}
@@ -1488,7 +1492,7 @@ func (a *AppUI) renderNewTaskModal(c *ui.Context) {
 										for _, cl := range filteredUninstCLI {
 											thisCl := cl
 											row := ui.Row(c.Key("nt-uninst-cli-"+thisCl.ID)).Height(38).Radius(6).Padding(0, 10).Gap(8).AlignItems(ui.Center).
-												Background(tc.Surface.Alpha(0.3)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.3))
+												Background(tc.Surface.Alpha(0.3)).BorderWidth(1).BorderColor(tc.BorderSubtle)
 											row.Children(func() {
 												ui.Icon(c, icons.TablerTerminal).Width(14).Height(14).TextColor(tc.IconMuted)
 												ui.Column(c).Grow(1).Gap(1).Children(func() {
@@ -1517,7 +1521,7 @@ func (a *AppUI) renderTaskActionsMenu(c *ui.Context) {
 
 	a.modal(c, &a.ShowTaskMenuModal, func() {
 		ui.Column(c).Width(280).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(6).Gap(2).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().
 			Children(func() {
 				menuItem := func(icon *ui.SVG, label string, danger bool, onPick func()) {
 					var btn ui.Element
@@ -1531,7 +1535,7 @@ func (a *AppUI) renderTaskActionsMenu(c *ui.Context) {
 					}
 				}
 				divider := func() {
-					ui.Box(c).Height(1).FillWidth().Background(tc.Border.Alpha(0.6)).Padding(0)
+					ui.Box(c).Height(1).FillWidth().Background(tc.Border).Padding(0)
 				}
 
 				menuItem(icons.TablerPencil, "Rename task", false, func() {
@@ -1643,7 +1647,7 @@ func (a *AppUI) renderRenameModal(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	a.modal(c, &a.ShowRenameModal, func() {
 		ui.Column(c).Width(380).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(10).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().
 			Children(func() {
 				ui.Text(c, "Rename Task").FontSize(14).FontWeight(600)
 				in := ui.TextInputBase(c, &a.RenameSessionTitle).Grow(1).AutoFocus()
@@ -1689,7 +1693,7 @@ func (a *AppUI) renderBranchModal(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	a.modal(c, &a.ShowBranchModal, func() {
 		ui.Column(c).Width(420).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(10).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().
 			Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -1796,12 +1800,12 @@ func (a *AppUI) renderNewBoardTaskModal(c *ui.Context) {
 
 	a.modal(c, &a.ShowNewBoardTaskModal, func() {
 		modal := ui.Column(c).Width(460).Radius(16).Background(tc.Surface).
-			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 72, -20, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			BorderWidth(1).BorderColor(tc.Border).Shadow(0, 24, 72, -20, tc.ShadowLg).Clip()
 
 		modal.Children(func() {
 			// Header
 			ui.Row(c).Height(48).Padding(0, 18).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).
 				Background(tc.SurfaceRaised.Alpha(0.5)).Children(func() {
 				ui.Box(c).Size(28, 28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
 					Background(tc.Accent.Alpha(0.12)).Children(func() {
@@ -1909,7 +1913,7 @@ func (a *AppUI) renderNewBoardTaskModal(c *ui.Context) {
 
 			// Footer actions
 			ui.Row(c).Padding(12, 18).AlignItems(ui.Center).
-				BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).
+				BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).
 				Background(tc.SurfaceRaised.Alpha(0.3)).Children(func() {
 				ui.Box(c).Grow(1)
 				cancelBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 12).AlignItems(ui.Center).Justify(ui.Center).
@@ -1921,11 +1925,11 @@ func (a *AppUI) renderNewBoardTaskModal(c *ui.Context) {
 					a.ShowNewBoardTaskModal = false
 				}
 
-				createBtn := ui.Row(c).Height(30).Radius(6).Padding(0, 14).Gap(5).AlignItems(ui.Center).Justify(ui.Center).
-					Background(tc.Accent).BorderWidth(1).BorderColor(tc.Accent)
+				createBtn := ui.Row(c).Height(30).Radius(theme.RadiusButton).Padding(0, 14).Gap(5).AlignItems(ui.Center).Justify(ui.Center).
+					Background(tc.Accent).BorderWidth(1).BorderColor(tc.Accent).Cursor(ui.CursorPointer)
 				createBtn.Children(func() {
-					ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(ui.RGBA(255, 255, 255, 1.0))
-					ui.Text(c, "Create Task").FontSize(11).FontWeight(600).TextColor(ui.RGBA(255, 255, 255, 1.0))
+					ui.Icon(c, icons.TablerPlus).Width(12).Height(12).TextColor(tc.AccentForeground)
+					ui.Text(c, "Create Task").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 				})
 				if createBtn.Hovered() {
 					createBtn.Background(tc.Accent.Alpha(0.85))
@@ -2007,7 +2011,7 @@ func (a *AppUI) renderPeekModal(c *ui.Context) {
 	a.modal(c, &a.ShowPeekModal, func() {
 		modal := ui.Column(c).Width(600).MaxHeight(420).Radius(12).
 			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 16, 40, -10, ui.RGBA(0, 0, 0, 0.6)).Clip()
+			Shadow(0, 16, 40, -10, tc.ShadowLg).Clip()
 
 		modal.Children(func() {
 			// Header
@@ -2033,7 +2037,7 @@ func (a *AppUI) renderPeekModal(c *ui.Context) {
 					for i, m := range a.PeekResults {
 						thisM := m
 						row := ui.Row(c.Key(fmt.Sprintf("peek-%d", i))).Radius(6).Padding(8, 10).Gap(8).AlignItems(ui.Center).
-							Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+							Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 
 						row.Children(func() {
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -2042,7 +2046,7 @@ func (a *AppUI) renderPeekModal(c *ui.Context) {
 									ui.Text(c, fmt.Sprintf("Ln %d, Col %d", thisM.Line, thisM.Col)).FontSize(10).TextColor(tc.Accent)
 									ui.Text(c, thisM.Path).FontSize(10).TextColor(tc.TextMuted).Grow(1).SingleLine()
 								})
-								ui.Text(c, thisM.Preview).FontSize(11).Font("monospace").TextColor(tc.Text).SingleLine()
+								ui.Text(c, thisM.Preview).FontSize(11).Font(theme.FontMono).TextColor(tc.Text).SingleLine()
 							})
 							jumpBtn := ui.Row(c.Key(fmt.Sprintf("jump-%d", i))).Height(24).Radius(5).Padding(0, 8).AlignItems(ui.Center).
 								Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.3))
@@ -2068,7 +2072,7 @@ func (a *AppUI) renderRenameSymbolModal(c *ui.Context) {
 	tc := a.ThemeMgr.Colors()
 	a.modal(c, &a.ShowRenameSymbolModal, func() {
 		ui.Column(c).Width(420).Radius(12).Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Padding(16, 18).Gap(12).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.45)).Clip().
+			Shadow(0, 24, 64, -24, tc.ShadowMd).Clip().
 			Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Icon(c, icons.TablerPencil).Width(16).Height(16).TextColor(tc.Accent)

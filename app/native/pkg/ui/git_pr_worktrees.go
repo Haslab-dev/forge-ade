@@ -385,7 +385,7 @@ func (a *AppUI) renderGitPRsSurface(c *ui.Context, tc theme.ThemeColors, gm *git
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 									ui.Text(c, pr.Author.Login).FontSize(10).TextColor(tc.TextMuted)
 									if pr.HeadRefName != "" {
-										ui.Text(c, pr.HeadRefName+" → "+pr.BaseRefName).FontSize(10).Font("monospace").TextColor(tc.SecondaryLabel)
+										ui.Text(c, pr.HeadRefName+" → "+pr.BaseRefName).FontSize(10).Font(theme.FontMono).TextColor(tc.SecondaryLabel)
 									}
 									if pr.Additions > 0 || pr.Deletions > 0 {
 										DiffStatText(c, tc, pr.Additions, pr.Deletions)
@@ -511,11 +511,11 @@ func (a *AppUI) renderPRDetail(c *ui.Context, tc theme.ThemeColors, gm *git.GitM
 			ui.Text(c, "@"+pr.Author.Login+" wants to merge").FontSize(11.5).TextColor(tc.TextMuted)
 			if d.HeadRefName != "" {
 				ui.Row(c).Padding(2, 6).Radius(4).Background(tc.Accent.Alpha(0.1)).Children(func() {
-					ui.Text(c, d.HeadRefName).FontSize(10.5).Font("monospace").TextColor(tc.Accent)
+					ui.Text(c, d.HeadRefName).FontSize(10.5).Font(theme.FontMono).TextColor(tc.Accent)
 				})
 				ui.Text(c, "→").FontSize(11).TextColor(tc.TextMuted)
 				ui.Row(c).Padding(2, 6).Radius(4).Background(tc.SurfaceRaised).Children(func() {
-					ui.Text(c, d.BaseRefName).FontSize(10.5).Font("monospace").TextColor(tc.Text)
+					ui.Text(c, d.BaseRefName).FontSize(10.5).Font(theme.FontMono).TextColor(tc.Text)
 				})
 			}
 			ui.Box(c).Grow(1)
@@ -575,10 +575,10 @@ func (a *AppUI) renderPRDetail(c *ui.Context, tc theme.ThemeColors, gm *git.GitM
 func (a *AppUI) renderPRConversationTab(c *ui.Context, tc theme.ThemeColors, gm *git.GitManager, pp *prPaneState, pr internalgit.PullRequestItem, d *internalgit.PullRequestDetail) {
 	// Description Card
 	descCard := ui.Column(c.Key("pr-desc-card")).Radius(10).Background(tc.Surface).
-		BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Clip()
+		BorderWidth(1).BorderColor(tc.Border).Clip()
 	descCard.Children(func() {
 		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(tc.SurfaceRaised.Alpha(0.6)).
-			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 			ui.Text(c, "@"+pr.Author.Login).FontSize(11.5).FontWeight(600).TextColor(tc.Text)
 			ui.Text(c, "opened "+relativeTime(parseRFC3339(d.CreatedAt))).FontSize(11).TextColor(tc.TextMuted)
 		})
@@ -607,7 +607,7 @@ func (a *AppUI) renderPRConversationTab(c *ui.Context, tc theme.ThemeColors, gm 
 			badge = "Reviewed"
 		}
 		ui.Row(c.Key("prr-"+rv.ID)).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(8).
-			Background(tc.Surface.Alpha(0.7)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			Background(tc.Surface.Alpha(0.7)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 			ui.Box(c).Size(8, 8).Radius(4).Background(color)
 			ui.Text(c, "@"+rv.Author.Login).FontSize(11.5).FontWeight(600).TextColor(tc.Text)
 			ui.Text(c, badge).FontSize(11).FontWeight(600).TextColor(color)
@@ -618,10 +618,10 @@ func (a *AppUI) renderPRConversationTab(c *ui.Context, tc theme.ThemeColors, gm 
 	for _, cm := range d.Comments {
 		cm := cm
 		cbox := ui.Column(c.Key("prc-" + cm.ID)).Radius(10).Background(tc.Surface).
-			BorderWidth(1).BorderColor(tc.Border.Alpha(0.65)).Clip()
+			BorderWidth(1).BorderColor(tc.Border).Clip()
 		cbox.Children(func() {
 			ui.Row(c).Padding(7, 12).Gap(6).AlignItems(ui.Center).Background(tc.SurfaceRaised.Alpha(0.5)).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 				ui.Text(c, "@"+cm.Author.Login).FontSize(11.5).FontWeight(600).TextColor(tc.Text)
 				ui.Text(c, relativeTime(parseRFC3339(cm.CreatedAt))).FontSize(10.5).TextColor(tc.TextMuted)
 			})
@@ -679,7 +679,7 @@ func (a *AppUI) renderPRConversationTab(c *ui.Context, tc theme.ThemeColors, gm 
 
 	// Comment & Review Composer
 	compBox := ui.Column(c.Key("pr-comment-box")).Padding(12).Gap(8).Radius(10).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75))
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 	compBox.Children(func() {
 		ui.TextAreaBase(c.Key("pr-comment-input"), &pp.CommentBody).Lines(2, 4).
 			Placeholder("Leave a comment or review feedback...").Padding(8, 10).
@@ -721,7 +721,7 @@ func (a *AppUI) renderPRConversationTab(c *ui.Context, tc theme.ThemeColors, gm 
 func (a *AppUI) renderPRChecksTab(c *ui.Context, tc theme.ThemeColors, d *internalgit.PullRequestDetail) {
 	statusCard := func(key, title, detail string, col ui.Color) {
 		ui.Row(c.Key("pr-chk-"+key)).Padding(10, 12).Gap(10).AlignItems(ui.Center).Radius(8).
-			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Box(c).Size(9, 9).Radius(5).Background(col)
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(tc.Text)
@@ -772,7 +772,7 @@ func (a *AppUI) renderPRFilesTab(c *ui.Context, tc theme.ThemeColors, pp *prPane
 			f := f
 			ui.Row(c.Key("prf-"+f.Path)).Gap(6).AlignItems(ui.Center).Padding(2, 0).Children(func() {
 				icons.RenderFileIcon(c, f.Path, 13, tc.IconMuted)
-				ui.Text(c, f.Path).FontSize(11).Font("monospace").Grow(1)
+				ui.Text(c, f.Path).FontSize(11).Font(theme.FontMono).Grow(1)
 				DiffStatText(c, tc, f.Additions, f.Deletions)
 			})
 		}
@@ -811,7 +811,7 @@ func (a *AppUI) renderPRFilesTab(c *ui.Context, tc theme.ThemeColors, pp *prPane
 				ui.Column(c.Key("prdiff-"+key)).Radius(6).BorderWidth(1).BorderColor(tc.Border).Clip().Margin(0, 0, 8, 0).Children(func() {
 					ui.Row(c).Padding(6, 10).Background(tc.SurfaceRaised).AlignItems(ui.Center).Children(func() {
 						icons.RenderFileIcon(c, fileName, 13, tc.IconMuted)
-						ui.Text(c, fileName).FontSize(11).Font("monospace").FontWeight(600).Margin(0, 0, 0, 6)
+						ui.Text(c, fileName).FontSize(11).Font(theme.FontMono).FontWeight(600).Margin(0, 0, 0, 6)
 					})
 					mygoeditor.DiffView(c, diffState).FillWidth()
 				})
@@ -946,13 +946,13 @@ func (a *AppUI) renderGitWorktreesSurface(c *ui.Context, tc theme.ThemeColors, g
 				isCurrent := wClean == rootClean
 				isMain := i == 0 || isCurrent
 				row := ui.Row(c.Key("wt-"+w.Path)).Radius(8).Padding(8, 10).Gap(8).AlignItems(ui.Center).
-					Background(tc.SurfaceRaised.Alpha(0.4)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5))
+					Background(tc.SurfaceRaised.Alpha(0.4)).BorderWidth(1).BorderColor(tc.BorderSubtle)
 				row.Children(func() {
 					ui.Icon(c, icons.TablerFolder).Width(13).Height(13).TextColor(tc.IconMuted)
 					col := ui.Column(c).Gap(1)
 					col.Children(func() {
 						ui.Text(c, w.Path).FontSize(12).FontWeight(500).SingleLine()
-						ui.Text(c, w.Branch).FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+						ui.Text(c, w.Branch).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 					})
 					ui.Box(c).Grow(1)
 					if isCurrent {

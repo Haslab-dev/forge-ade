@@ -164,10 +164,9 @@ func agentFaceColor(tc theme.ThemeColors, name string) ui.Color {
 	return c
 }
 
-// agentEyeColor picks an eye color with contrast against the tile fill by
-// mixing toward the canvas on very bright fills.
-func agentEyeColor(fill ui.Color) ui.Color {
-	return ui.RGBA(0, 0, 0, 0.55)
+// agentEyeColor picks an eye color with contrast against the tile fill.
+func agentEyeColor(tc theme.ThemeColors) ui.Color {
+	return tc.ShadowLg
 }
 
 // agentFace renders the 20×20 identity tile. status: "running", "done",
@@ -234,13 +233,13 @@ func renderSubagentAvatar(c *ui.Context, tc theme.ThemeColors, name, status, age
 			ui.Box(c).Absolute().Top(-2).Right(-2).Size(badgeSz, badgeSz).Radius(badgeSz / 2).
 				Background(tc.Success).AlignItems(ui.Center).Justify(ui.Center).
 				BorderWidth(1.5).BorderColor(tc.Canvas).Children(func() {
-				ui.Icon(c, icons.TablerCheck).Width(iconSz).Height(iconSz).TextColor(tc.Canvas)
+				ui.Icon(c, icons.TablerCheck).Width(iconSz).Height(iconSz).TextColor(tc.AccentForeground)
 			})
 		case "failed":
 			ui.Box(c).Absolute().Top(-2).Right(-2).Size(badgeSz, badgeSz).Radius(badgeSz / 2).
 				Background(tc.Error).AlignItems(ui.Center).Justify(ui.Center).
 				BorderWidth(1.5).BorderColor(tc.Canvas).Children(func() {
-				ui.Icon(c, icons.TablerX).Width(iconSz).Height(iconSz).TextColor(tc.Canvas)
+				ui.Icon(c, icons.TablerX).Width(iconSz).Height(iconSz).TextColor(tc.AccentForeground)
 			})
 		case "running":
 			dotSz := maxF(7, size*0.26)

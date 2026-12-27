@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
 type shortcutEntry struct {
@@ -44,56 +45,51 @@ func (a *AppUI) renderShortcutsModal(c *ui.Context) {
 		return
 	}
 	tc := a.ThemeMgr.Colors()
-	if c.Shortcut(0, ui.KeyEscape) {
-		a.ShowShortcutsModal = false
-		return
-	}
 
-	a.modal(c, &a.ShowShortcutsModal, func() {
-		card := ui.Column(c.Key("shortcuts-modal-card")).Width(560).MaxHeight(520).
-			Radius(14).Background(modalOpaqueSurface(tc)).
-			BorderWidth(1).BorderColor(tc.Border).Clip()
-		card.Children(func() {
-			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
-				ui.Icon(c, icons.TablerSearch).Width(14).Height(14).TextColor(tc.TextMuted)
+	a.renderKitModal(c, &a.ShowShortcutsModal, KitModalOpts{
+		Key:       "shortcuts-modal-card",
+		Title:     "Keyboard Shortcuts",
+		Subtitle:  "Search global navigation, editor, agent, and studio hotkeys",
+		Icon:      icons.TablerKeyboard,
+		Width:     560,
+		MaxHeight: 540,
+	}, func() {
+		ui.Column(c).Padding(12, 16).Gap(10).Children(func() {
+			KitInputBox(c, tc, "shortcuts-search-box", false, func() {
+				ui.Icon(c, icons.TablerSearch).Width(14).Height(14).TextColor(tc.IconMuted)
 				in := ui.TextInputBase(c.Key("shortcuts-search"), &a.ShortcutsSearchQuery).
 					Placeholder("Filter keyboard shortcuts...").Grow(1).FontSize(13)
 				in.AutoFocus()
-				closeBtn := ui.Row(c.Key("shortcuts-close")).Size(26, 26).Radius(6).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-				closeBtn.Children(func() {
-					ui.Icon(c, icons.TablerX).Width(13).Height(13).TextColor(tc.TextMuted)
-				})
-				if closeBtn.Clicked() {
-					a.ShowShortcutsModal = false
-				}
 			})
 
 			q := strings.ToLower(strings.TrimSpace(a.ShortcutsSearchQuery))
-			ui.Scroll(c.Key("shortcuts-scroll")).Grow(1).Padding(12, 16).Children(func() {
-				ui.Column(c).Gap(6).Children(func() {
-					lastCat := ""
-					for _, sc := range forgeShortcutsCatalog {
-						if q != "" && !strings.Contains(strings.ToLower(sc.Action), q) &&
-							!strings.Contains(strings.ToLower(sc.Keys), q) &&
-							!strings.Contains(strings.ToLower(sc.Category), q) {
-							continue
-						}
-						if sc.Category != lastCat {
-							lastCat = sc.Category
-							ui.Text(c, strings.ToUpper(sc.Category)).FontSize(10).FontWeight(700).
-								LetterSpacing(0.6).TextColor(tc.TextMuted).Padding(6, 2, 2, 2)
-						}
-						ui.Row(c.Key("sc-"+sc.Action)).Padding(7, 10).Gap(10).Radius(8).AlignItems(ui.Center).
-							Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Children(func() {
-							ui.Text(c, sc.Action).FontSize(12).TextColor(tc.Text).Grow(1)
-							ui.Row(c).Padding(3, 8).Radius(5).Background(tc.Canvas.Alpha(0.6)).
-								BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
-								ui.Text(c, sc.Keys).FontSize(11).Font("monospace").FontWeight(600).TextColor(tc.Accent)
-							})
-						})
+			matches := 0
+			lastCat := ""
+			ui.Column(c).Gap(6).Children(func() {
+				for _, sc := range forgeShortcutsCatalog {
+					if q != "" && !strings.Contains(strings.ToLower(sc.Action), q) &&
+						!strings.Contains(strings.ToLower(sc.Keys), q) &&
+						!strings.Contains(strings.ToLower(sc.Category), q) {
+						continue
 					}
-				})
+					matches++
+					if sc.Category != lastCat {
+						lastCat = sc.Category
+						ui.Text(c, strings.ToUpper(sc.Category)).FontSize(10).FontWeight(700).
+							LetterSpacing(0.6).TextColor(tc.TextMuted).Padding(6, 2, 2, 2)
+					}
+					ui.Row(c.Key("sc-"+sc.Action)).Padding(7, 10).Gap(10).Radius(theme.RadiusMd).AlignItems(ui.Center).
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
+						ui.Text(c, sc.Action).FontSize(12).TextColor(tc.Text).Grow(1)
+						ui.Row(c).Padding(3, 8).Radius(theme.RadiusSm).Background(tc.PaneSubtle).
+							BorderWidth(1).BorderColor(tc.Border).Children(func() {
+							ui.Text(c, sc.Keys).FontSize(11).Font(theme.FontMono).FontWeight(600).TextColor(tc.Accent)
+						})
+					})
+				}
+				if matches == 0 {
+					KitEmptyState(c, tc, icons.TablerSearch, "No matching shortcuts", "Try searching by key (e.g. ⌘K) or action name.")
+				}
 			})
 		})
 	})

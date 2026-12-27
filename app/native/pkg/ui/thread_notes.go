@@ -77,7 +77,7 @@ func noteColorTokens(tc theme.ThemeColors, color string) (bg, border, dot ui.Col
 	case "error":
 		return tc.Error.Alpha(0.10), tc.Error.Alpha(0.45), tc.Error
 	default:
-		return tc.Surface, tc.Border.Alpha(0.75), tc.TextMuted.Alpha(0.5)
+		return tc.Surface, tc.Border, tc.TextMuted.Alpha(0.5)
 	}
 }
 
@@ -130,7 +130,7 @@ func (a *AppUI) renderThreadNotesModal(c *ui.Context) {
 		card.Children(func() {
 			// Header
 			ui.Row(c).Padding(12, 18).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerBookmark).Width(15).Height(15).TextColor(tc.Accent)
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, "Notes").FontSize(14).FontWeight(600).TextColor(tc.Text)
@@ -165,16 +165,16 @@ func (a *AppUI) renderThreadNotesModal(c *ui.Context) {
 
 			// Search & Paste bar
 			ui.Row(c).Padding(10, 18).Gap(8).AlignItems(ui.Center).Background(tc.Canvas.Alpha(0.28)).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 				ui.Row(c).Grow(1).Height(30).Padding(0, 10).Gap(7).AlignItems(ui.Center).
-					Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8)).Children(func() {
+					Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 					ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.TextMuted)
 					ui.TextInputBase(c.Key("notes-search-input"), &a.NoteSearchQuery).
 						Placeholder("Search notes by title or content...").Grow(1).FontSize(12)
 				})
 				pasteNewBtn := ui.Row(c.Key("notes-paste-new")).Height(30).Padding(0, 10).Gap(5).
 					Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.85))
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 				pasteNewBtn.Children(func() {
 					ui.Icon(c, icons.TablerCopy).Width(12).Height(12).TextColor(tc.TextMuted)
 					ui.Text(c, "Paste Note").FontSize(11.5).FontWeight(500).TextColor(tc.Text)
@@ -242,9 +242,9 @@ func (a *AppUI) renderThreadNotesModal(c *ui.Context) {
 
 func (a *AppUI) renderKeepNoteComposer(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState) {
 	if !a.NoteComposerOpen {
-		ui.Column(c).Padding(10, 18).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
+		ui.Column(c).Padding(10, 18).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 			pill := ui.Row(c.Key("notes-take-pill")).Height(36).Padding(0, 12).Gap(8).AlignItems(ui.Center).
-				Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.85)).
+				Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
 				Cursor(ui.CursorPointer)
 			pill.Children(func() {
 				ui.Text(c, "Take a note...").FontSize(12).TextColor(tc.TextMuted).Grow(1)
@@ -270,7 +270,7 @@ func (a *AppUI) renderKeepNoteComposer(c *ui.Context, tc theme.ThemeColors, as *
 					pr := p
 					btn := ui.Row(c.Key("note-preset-"+pr.label)).Height(22).Padding(0, 8).Radius(6).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer).
-						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 					if btn.Hovered() {
 						btn.Background(tc.Text.Alpha(0.06))
 					}
@@ -292,7 +292,7 @@ func (a *AppUI) renderKeepNoteComposer(c *ui.Context, tc theme.ThemeColors, as *
 
 	bg, border, _ := noteColorTokens(tc, a.NoteDraftColor)
 	ui.Column(c).Padding(12, 18).Background(tc.Canvas.Alpha(0.25)).
-		BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+		BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 		box := ui.Column(c).Padding(10, 12).Gap(8).Radius(10).Background(bg).
 			BorderWidth(1).BorderColor(border)
 		box.Children(func() {
@@ -320,13 +320,13 @@ func (a *AppUI) renderKeepNoteComposer(c *ui.Context, tc theme.ThemeColors, as *
 			})
 			ui.TextAreaBase(c.Key("note-body-input"), &a.NoteDraftBody).Lines(2, 5).
 				Placeholder("Take a note...").Padding(8, 10).
-				Radius(6).Background(tc.Surface.Alpha(0.7)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(12)
+				Radius(6).Background(tc.Surface.Alpha(0.7)).BorderWidth(1).BorderColor(tc.Border).FontSize(12)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				a.renderNoteColorDots(c, tc, "draft", &a.NoteDraftColor)
 				ui.Spacer(c).Grow(1)
 				pasteBtn := ui.Row(c.Key("note-draft-paste")).Height(26).Padding(0, 8).Gap(4).
 					Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+					Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 				pasteBtn.Children(func() {
 					ui.Text(c, "Paste").FontSize(11).TextColor(tc.Text)
 				})
@@ -383,7 +383,7 @@ func (a *AppUI) renderNoteColorDots(c *ui.Context, tc theme.ThemeColors, keyPref
 			if isSel {
 				dot.BorderWidth(2).BorderColor(tc.Text)
 			} else {
-				dot.BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+				dot.BorderWidth(1).BorderColor(tc.Border)
 			}
 			if dot.Clicked() {
 				*selected = col
@@ -409,7 +409,7 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			backBtn := ui.Row(c.Key("note-detail-back")).Height(28).Padding(0, 10).Gap(5).
 				Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 			backBtn.Children(func() {
 				ui.Icon(c, icons.TablerArrowLeft).Width(13).Height(13).TextColor(tc.Text)
 				ui.Text(c, "Back").FontSize(11.5).FontWeight(500).TextColor(tc.Text)
@@ -431,7 +431,7 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 					btn := ui.Row(c.Key("note-dmode-"+m.id)).Height(24).Padding(0, 8).Radius(5).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					if active {
-						btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+						btn.Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 					}
 					btn.Children(func() {
 						col := tc.TextMuted
@@ -468,7 +468,7 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 
 			copyBtn := ui.Row(c.Key("note-detail-copy")).Height(28).Padding(0, 9).Gap(4).
 				Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 			copied := a.NoteCopiedID == note.ID
 			copyBtn.Children(func() {
 				if copied {
@@ -486,7 +486,7 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 
 			pasteBtn := ui.Row(c.Key("note-detail-paste")).Height(28).Padding(0, 9).
 				Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.8))
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 			pasteBtn.Children(func() {
 				ui.Text(c, "Paste").FontSize(11).TextColor(tc.Text)
 			})
@@ -533,7 +533,7 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 					ui.Text(c, a.NoteEditTitle).FontSize(15).FontWeight(600).TextColor(tc.Text).Selectable()
 				}
 				ui.Scroll(c.Key("note-detail-preview-scroll")).Grow(1).Padding(6, 8).Radius(7).
-					Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Children(func() {
+					Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 					if strings.TrimSpace(a.NoteEditBody) == "" {
 						ui.Text(c, "Empty note. Switch to Edit to write content.").FontSize(12).TextColor(tc.TextMuted)
 					} else {
@@ -549,9 +549,9 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 				ui.Row(c).Grow(1).Gap(10).Children(func() {
 					ui.TextAreaBase(c.Key("note-edit-body"), &a.NoteEditBody).Lines(9, 15).
 						Placeholder("Write your note (Markdown supported)...").Padding(10, 12).Grow(1).FillHeight().
-						Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(12.5)
+						Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border).FontSize(12.5)
 					ui.Scroll(c.Key("note-detail-split-preview")).Grow(1).FillHeight().Padding(10, 12).Radius(7).
-						Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55)).Children(func() {
+						Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 						if strings.TrimSpace(a.NoteEditBody) == "" {
 							ui.Text(c, "Preview").FontSize(11.5).TextColor(tc.TextMuted)
 						} else {
@@ -567,7 +567,7 @@ func (a *AppUI) renderExpandedNoteView(c *ui.Context, tc theme.ThemeColors, as *
 				})
 				ui.TextAreaBase(c.Key("note-edit-body"), &a.NoteEditBody).Lines(9, 15).
 					Placeholder("Write your note (Markdown supported)...").Padding(10, 12).Grow(1).
-					Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).FontSize(12.5)
+					Radius(7).Background(tc.Surface.Alpha(0.75)).BorderWidth(1).BorderColor(tc.Border).FontSize(12.5)
 			}
 		})
 

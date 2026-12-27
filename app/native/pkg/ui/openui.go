@@ -353,7 +353,7 @@ func (a *AppUI) renderMarkdownOpenUIBlock(c *ui.Context, tc theme.ThemeColors, b
 			ui.Box(c).Grow(1)
 			srcBtn := ui.Row(c.Key(blockKey+"-src")).Height(20).Padding(0, 7).Radius(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 			if srcBtn.Hovered() {
 				srcBtn.Background(tc.Text.Alpha(0.06))
 			}
@@ -446,7 +446,7 @@ func (a *AppUI) renderOpenUINode(c *ui.Context, tc theme.ThemeColors, n *OpenUIN
 		val := argAt(1).asString()
 		trend := strings.ToLower(argAt(2).asString())
 		ui.Column(c.Key(key)).Padding(10, 12).Gap(3).Radius(9).MinWidth(120).
-			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Children(func() {
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			ui.Text(c, label).FontSize(10.5).TextColor(tc.TextMuted).SingleLine()
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, val).FontSize(14).FontWeight(700).TextColor(tc.Text).SingleLine()
@@ -498,10 +498,10 @@ func (a *AppUI) renderOpenUINode(c *ui.Context, tc theme.ThemeColors, n *OpenUIN
 		headers := argAt(0).Arr
 		rows := argAt(1).Arr
 		ui.Column(c.Key(key)).Radius(9).Background(tc.Surface).
-			BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Clip().Children(func() {
+			BorderWidth(1).BorderColor(tc.Border).Clip().Children(func() {
 			if len(headers) > 0 {
 				ui.Row(c).Padding(7, 10).Gap(8).Background(tc.SurfaceRaised).
-					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 					for _, h := range headers {
 						ui.Text(c, h.asString()).FontSize(11).FontWeight(600).TextColor(tc.TextMuted).Grow(1).SingleLine()
 					}
@@ -513,7 +513,7 @@ func (a *AppUI) renderOpenUINode(c *ui.Context, tc theme.ThemeColors, n *OpenUIN
 					bg = tc.Canvas.Alpha(0.35)
 				}
 				ui.Row(c.Key(fmt.Sprintf("%s-r%d", key, ri))).Padding(7, 10).Gap(8).Background(bg).
-					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.35)).Children(func() {
+					BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 					for _, cell := range rv.Arr {
 						ui.Text(c, cell.asString()).FontSize(11.5).TextColor(tc.Text).Grow(1)
 					}
@@ -537,7 +537,7 @@ func (a *AppUI) renderOpenUINode(c *ui.Context, tc theme.ThemeColors, n *OpenUIN
 		})
 
 	case "divider":
-		ui.Box(c.Key(key)).FillWidth().Height(1).Background(tc.Border.Alpha(0.6))
+		ui.Box(c.Key(key)).FillWidth().Height(1).Background(tc.Border)
 
 	case "image":
 		url := argAt(0).asString()
@@ -566,7 +566,7 @@ func (a *AppUI) renderOpenUINode(c *ui.Context, tc theme.ThemeColors, n *OpenUIN
 		ui.Column(c.Key(key)).Gap(4).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, lbl).FontSize(11).TextColor(tc.Text).Grow(1)
-				ui.Text(c, fmt.Sprintf("%.0f%%", pct*100)).FontSize(11).Font("monospace").TextColor(tc.TextMuted)
+				ui.Text(c, fmt.Sprintf("%.0f%%", pct*100)).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted)
 			})
 			ui.Box(c).FillWidth().Height(8).Radius(4).Background(tc.Surface).Clip().Children(func() {
 				ui.Box(c).FillHeight().Width(float32(pct * 240)).Radius(4).Background(tc.Accent)
@@ -615,7 +615,7 @@ func (a *AppUI) renderOpenUIBarChart(c *ui.Context, tc theme.ThemeColors, labels
 		}
 	}
 	ui.Column(c.Key(key)).Padding(10, 12).Gap(6).Radius(9).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Children(func() {
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 		if title != "" {
 			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text)
 		}
@@ -634,7 +634,7 @@ func (a *AppUI) renderOpenUIBarChart(c *ui.Context, tc theme.ThemeColors, labels
 				ui.Box(c).Grow(1).Height(10).Radius(5).Background(tc.Canvas.Alpha(0.5)).Clip().Children(func() {
 					ui.Box(c).FillHeight().Width(ratio * 220).Radius(5).Background(col)
 				})
-				ui.Text(c, fmt.Sprintf("%.4g", val)).FontSize(10.5).Font("monospace").TextColor(tc.Text).Width(48)
+				ui.Text(c, fmt.Sprintf("%.4g", val)).FontSize(10.5).Font(theme.FontMono).TextColor(tc.Text).Width(48)
 			})
 		}
 	})
@@ -661,7 +661,7 @@ func (a *AppUI) renderOpenUILineChart(c *ui.Context, tc theme.ThemeColors, label
 	}
 
 	ui.Column(c.Key(key)).Padding(10, 12).Gap(6).Radius(9).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Children(func() {
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 		if title != "" {
 			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text)
 		}
@@ -720,7 +720,7 @@ func (a *AppUI) renderOpenUILineChart(c *ui.Context, tc theme.ThemeColors, label
 
 func (a *AppUI) renderOpenUIGraph(c *ui.Context, tc theme.ThemeColors, nodes, edges []openUIVal, title, key string) {
 	ui.Column(c.Key(key)).Padding(10, 12).Gap(8).Radius(9).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Children(func() {
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 		if title != "" {
 			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(tc.Text)
 		}
@@ -747,7 +747,7 @@ func (a *AppUI) renderOpenUIGraph(c *ui.Context, tc theme.ThemeColors, nodes, ed
 						if len(e.Arr) >= 3 && e.Arr[2].asString() != "" {
 							lbl += "  (" + e.Arr[2].asString() + ")"
 						}
-						ui.Text(c.Key(fmt.Sprintf("%s-ge%d", key, i)), lbl).FontSize(11).Font("monospace").TextColor(tc.TextMuted)
+						ui.Text(c.Key(fmt.Sprintf("%s-ge%d", key, i)), lbl).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted)
 					}
 				}
 			})

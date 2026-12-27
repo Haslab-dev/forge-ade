@@ -101,13 +101,12 @@ func CaptureHTMLThumbnail(ctx context.Context, htmlPath string, outW, outH int) 
 	args = append(args, "file://"+tmpHTML)
 
 	cmd := exec.CommandContext(runCtx, browser, args...)
+	setProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start headless browser: %w", err)
 	}
 	defer func() {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+		killProcessGroup(cmd)
 		_ = cmd.Wait()
 	}()
 

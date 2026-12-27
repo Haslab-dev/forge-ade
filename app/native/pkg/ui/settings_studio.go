@@ -141,7 +141,7 @@ func renderSettingSectionCard(c *ui.Context, tc theme.ThemeColors, title string,
 			ui.Icon(c, icon).Width(14).Height(14).TextColor(tc.Accent)
 			ui.Text(c, title).FontSize(11).FontWeight(700).LetterSpacing(0.6).TextColor(tc.Text)
 		})
-		ui.Box(c).Height(1).FillWidth().Background(tc.Border.Alpha(0.7))
+		ui.Box(c).Height(1).FillWidth().Background(tc.Border)
 		content()
 	})
 }

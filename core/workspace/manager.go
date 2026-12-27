@@ -8,6 +8,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 // RecentEntry represents a recently opened workspace or folder.
@@ -256,5 +258,5 @@ func (m *Manager) saveRecentLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(m.recentPath, data, 0644)
+	_ = fsutil.WriteFileAtomic(m.recentPath, data, 0644)
 }

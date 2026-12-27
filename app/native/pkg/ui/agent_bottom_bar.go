@@ -23,7 +23,7 @@ func (a *AppUI) attentionSummary() (int, *agent.AgentSession) {
 	}
 	count := 0
 	var first *agent.AgentSession
-	for _, s := range a.Agent.Sessions {
+	for _, s := range a.Agent.AllSessions() {
 		if s == nil || s.Archived {
 			continue
 		}
@@ -122,11 +122,11 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 				endpointLbl := "Studio v2"
 				queueLbl := "Ready"
 				queueCol := tc.Success
-				if a.StudioV2 != nil {
-					surfaceLbl = strings.ToUpper(string(a.StudioV2.SubMode[:1])) + string(a.StudioV2.SubMode[1:])
+				if a.StudioUI != nil {
+					surfaceLbl = strings.ToUpper(string(a.StudioUI.SubMode[:1])) + string(a.StudioUI.SubMode[1:])
 				}
 				ui.Row(c.Key("bot-studio-status")).Height(18).Radius(5).Padding(0, 7).Gap(6).
-					AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+					AlignItems(ui.Center).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 					ui.Box(c).Size(6, 6).Radius(3).Background(queueCol)
 					ui.Text(c, fmt.Sprintf("Studio · %s · %s · %s", surfaceLbl, endpointLbl, queueLbl)).
 						FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).SingleLine()
@@ -282,7 +282,7 @@ func (a *AppUI) renderAgentBottomBar(c *ui.Context) {
 			}
 			mBtn := ui.Row(c.Key("bot-mode-dropdown")).Height(18).Radius(5).Padding(0, 6).Gap(4).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+				Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border)
 			if a.Mode == ModeStudio {
 				mBtn.Background(tc.Accent.Alpha(0.14)).BorderColor(tc.Accent.Alpha(0.45))
 			}

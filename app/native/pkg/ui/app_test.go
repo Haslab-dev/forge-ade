@@ -17,6 +17,7 @@ import (
 )
 
 func init() {
+	disableBackgroundStartupFetch = true
 	_ = os.Setenv("SHELL_SESSIONS_DISABLE", "1")
 	_ = os.Setenv("HISTFILE", "/dev/null")
 }
@@ -1091,11 +1092,12 @@ func TestAgentAndEditorTerminalsAreIndependent(t *testing.T) {
 		t.Fatalf("Editor shell must not mutate AgentTerminal tabs: want %d, got %d", agentTabCount, app.AgentTerminal.TabCount())
 	}
 
-	// 4. Switch back to Agent Mode: Agent's right terminal is preserved and bottom terminal stays closed.
-	// 4. Editor bottom terminal and Agent right drawer terminal remain independent.
+	// 4. Switch back to Agent Mode: Agent's right drawer terminal is preserved
+	// independently from Editor's bottom terminal.
 	if !app.ShowBottomTerminal {
 		t.Fatalf("expected ShowBottomTerminal to stay true")
 	}
+	app.setMode(ModeAgent)
 	if !app.ShowRightDrawer || len(app.DrawerTabs) != 1 || app.DrawerTabs[0].Kind != RightTabTerminal {
 		t.Fatalf("expected Agent right drawer terminal to be preserved, got show=%v tabs=%+v", app.ShowRightDrawer, app.DrawerTabs)
 	}

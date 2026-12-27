@@ -97,7 +97,7 @@ func (a *AppUI) renderInlineAiBar(c *ui.Context, tc theme.ThemeColors) {
 
 	bar := ui.Column(c).Absolute().Top(38).Left(16).Right(16).MaxWidth(520).Radius(theme.RadiusPopover).
 		Background(tc.Elevated).BorderWidth(1).BorderColor(tc.FocusInputRing).
-		Shadow(0, 16, 40, -16, ui.RGBA(0, 0, 0, 0.5)).Padding(10).Gap(8).Clip()
+		Shadow(0, 16, 40, -16, tc.ShadowLg).Padding(10).Gap(8).Clip()
 	bar.Children(func() {
 		// Header: icon + title + close
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -159,7 +159,7 @@ func (a *AppUI) renderInlineAiBar(c *ui.Context, tc theme.ThemeColors) {
 
 		// CR-10: Inline AI diff hunk preview with semantic DiffDelBg / DiffAddBg bands.
 		if ia.HasProposal {
-			box := ui.Scroll(c.Key("ia-prop-scroll")).MaxHeight(240).Radius(theme.RadiusCardV2).
+			box := ui.Scroll(c.Key("ia-prop-scroll")).MaxHeight(240).Radius(theme.RadiusCard).
 				Background(tc.CodeBackground).BorderWidth(1).BorderColor(tc.BorderSubtle).Padding(6, 0)
 			box.Children(func() {
 				ui.Column(c).FillWidth().Gap(1).Children(func() {
@@ -194,7 +194,7 @@ func (a *AppUI) renderInlineAiBar(c *ui.Context, tc theme.ThemeColors) {
 				if reject.Clicked() {
 					ia.Reject()
 				}
-				accept := ui.Row(c).Height(28).Radius(theme.RadiusPillV2).Padding(0, 12).Gap(5).
+				accept := ui.Row(c).Height(28).Radius(theme.RadiusPill).Padding(0, 12).Gap(5).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(tc.Ok)
 				accept.Children(func() {
 					ui.Icon(c, icons.TablerCheck).Width(13).Height(13).TextColor(tc.TextInverse)

@@ -159,7 +159,7 @@ func (a *AppUI) renderProgressPill(c *ui.Context, tc theme.ThemeColors, tasks []
 	pill := ui.Row(c.Key("status-pill-progress")).Height(28).Radius(999).
 		Padding(0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Background(bg).BorderWidth(1).BorderColor(border).
-		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.16))
+		Shadow(0, 2, 8, 0, tc.ShadowSm)
 	pill.Children(func() {
 		ui.Icon(c, icons.TablerChecklist).Width(13).Height(13).TextColor(tc.TextMuted)
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tc.Text)
@@ -191,7 +191,7 @@ func (a *AppUI) renderAgentsPill(c *ui.Context, tc theme.ThemeColors, subs []*ag
 	pill := ui.Row(c.Key("status-pill-agents")).Height(28).Radius(999).
 		Padding(0, 11, 0, 8).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Background(bg).BorderWidth(1).BorderColor(border).
-		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.16))
+		Shadow(0, 2, 8, 0, tc.ShadowSm)
 	pill.Children(func() {
 		// Overlapping blue agent face circles (up to 3), matching ZCode's Active pill.
 		n := len(subs)
@@ -235,8 +235,8 @@ func renderStatusPillFaceCircle(c *ui.Context, tc theme.ThemeColors, size float3
 	ui.Row(c).Size(size, size).Radius(size / 2).
 		Background(tc.Accent).BorderWidth(1.5).BorderColor(ringColor).
 		AlignItems(ui.Center).Justify(ui.Center).Gap(eyeGap).Children(func() {
-		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(ui.RGBA(255, 255, 255, 0.92))
-		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(ui.RGBA(255, 255, 255, 0.92))
+		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(tc.MediaOverlayText.Alpha(0.92))
+		ui.Box(c).Size(eyeW, eyeH).Radius(eyeW / 2).Background(tc.MediaOverlayText.Alpha(0.92))
 	})
 }
 
@@ -244,7 +244,7 @@ func (a *AppUI) renderProgressPillPopover(c *ui.Context, tc theme.ThemeColors, t
 	card := ui.Column(c.Key("status-popover-progress")).
 		Width(statusPopoverWidth).MaxHeight(380).Radius(14).
 		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-		Shadow(0, 16, 44, -12, ui.RGBA(0, 0, 0, 0.52)).Clip()
+		Shadow(0, 16, 44, -12, tc.ShadowLg).Clip()
 	card.Children(func() {
 		ui.Scroll(c.Key("status-popover-progress-scroll")).MaxHeight(360).Children(func() {
 			ui.Column(c).Padding(10, 14).Gap(6).Children(func() {
@@ -287,7 +287,7 @@ func (a *AppUI) renderAgentsPillPopover(c *ui.Context, tc theme.ThemeColors, ses
 	card := ui.Column(c.Key("status-popover-agents")).
 		Width(statusPopoverWidth).MaxHeight(380).Radius(14).
 		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-		Shadow(0, 16, 44, -12, ui.RGBA(0, 0, 0, 0.52)).Clip()
+		Shadow(0, 16, 44, -12, tc.ShadowLg).Clip()
 	card.Children(func() {
 		ui.Scroll(c.Key("status-popover-agents-scroll")).MaxHeight(360).Children(func() {
 			ui.Column(c).Padding(8, 10).Gap(4).Children(func() {
@@ -426,7 +426,7 @@ func (a *AppUI) renderSchedulePill(c *ui.Context, tc theme.ThemeColors, schedule
 	pill := ui.Row(c.Key("status-pill-schedules")).Height(28).Radius(999).
 		Padding(0, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Background(bg).BorderWidth(1).BorderColor(border).
-		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.16))
+		Shadow(0, 2, 8, 0, tc.ShadowSm)
 	pill.Children(func() {
 		ui.Icon(c, ic).Width(13).Height(13).TextColor(tint)
 		if primary.Active {
@@ -463,10 +463,10 @@ func (a *AppUI) renderSchedulePillPopover(c *ui.Context, tc theme.ThemeColors, s
 	card := ui.Column(c.Key("status-popover-schedules")).
 		Width(statusPopoverWidth).MaxHeight(380).Radius(14).
 		Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-		Shadow(0, 16, 44, -12, ui.RGBA(0, 0, 0, 0.52)).Clip()
+		Shadow(0, 16, 44, -12, tc.ShadowLg).Clip()
 	card.Children(func() {
 		header := ui.Row(c).Height(40).Padding(0, 14).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5))
+			BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle)
 		header.Children(func() {
 			ui.Icon(c, icons.TablerClock).Width(14).Height(14).TextColor(tc.Accent)
 			ui.Text(c, "Job Timers & Schedules").FontSize(12.5).FontWeight(600).TextColor(tc.Text)
@@ -509,14 +509,14 @@ func (a *AppUI) renderSchedulePillPopover(c *ui.Context, tc theme.ThemeColors, s
 					s := item
 					badgeText, badgeColor, badgeIcon := scheduleStatusBadge(s, tc, now)
 					row := ui.Column(c.Key("sched-pop-"+s.ID)).Radius(10).Padding(8, 10).Gap(5).
-						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55))
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle)
 					row.Children(func() {
 						top := ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth()
 						top.Children(func() {
 							ui.Icon(c, badgeIcon).Width(13).Height(13).TextColor(badgeColor)
 							ui.Text(c, badgeText).FontSize(11.5).FontWeight(600).TextColor(badgeColor)
 							if s.TaskID != "" {
-								ui.Text(c, "· "+s.TaskID).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+								ui.Text(c, "· "+s.TaskID).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 							}
 							ui.Box(c).Grow(1)
 							if s.Active && a.Engine != nil && a.Engine.AgentMgr != nil {
@@ -535,7 +535,7 @@ func (a *AppUI) renderSchedulePillPopover(c *ui.Context, tc theme.ThemeColors, s
 							}
 						})
 						if s.Prompt != "" {
-							ui.Text(c, s.Prompt).FontSize(11.5).TextColor(tc.TextMuted).LineHeight(15)
+							ui.Text(c, s.Prompt).FontSize(11.5).TextColor(tc.TextMuted).LineHeight(theme.LineHeightBody)
 						}
 						if !s.Active && s.Status == "fired" && !s.Early && s.TaskID != "" {
 							ui.Text(c, "Waiting for task_output or timer extension…").FontSize(10.5).TextColor(tc.Warning)

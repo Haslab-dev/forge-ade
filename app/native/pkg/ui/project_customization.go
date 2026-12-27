@@ -275,7 +275,7 @@ func (a *AppUI) renderProjectIconModal(c *ui.Context) {
 	a.modal(c, &a.ShowProjectIconModal, func() {
 		ui.Column(c).Width(390).Radius(12).Padding(16, 18).Gap(12).
 			Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+			Shadow(0, 12, 32, 0, tc.ShadowMd).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				ui.Text(c, fmt.Sprintf("Project Icon — %s", target)).FontSize(14).FontWeight(600).TextColor(tc.Text)
 				closeBtn := IconButton(c, tc, icons.TablerX, 14)
@@ -511,7 +511,7 @@ func (a *AppUI) renderCustomProjectModal(c *ui.Context) {
 	a.modal(c, &a.ShowCustomProjectModal, func() {
 		ui.Column(c).Width(440).Radius(12).Padding(18, 20).Gap(12).
 			Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+			Shadow(0, 12, 32, 0, tc.ShadowMd).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				title := "New Custom Project"
 				if isEdit {

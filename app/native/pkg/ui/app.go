@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -14,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"testing"
 	"time"
 	"unsafe"
 
@@ -38,15 +36,15 @@ import (
 	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/app/native/pkg/usage"
 	"github.com/hasdev/forge-ade/app/native/pkg/workspace"
-	"github.com/hasdev/forge-ade/core/accounts"
 	"github.com/hasdev/forge-ade/core/agentsession"
 	"github.com/hasdev/forge-ade/core/automations"
 	"github.com/hasdev/forge-ade/core/forgemcp"
+	"github.com/hasdev/forge-ade/core/fsutil"
 	internalgit "github.com/hasdev/forge-ade/core/git"
 	"github.com/hasdev/forge-ade/core/lsp"
 	"github.com/hasdev/forge-ade/core/paint"
-	"github.com/hasdev/forge-ade/core/quota"
 	"github.com/hasdev/forge-ade/core/remotefs"
+	"github.com/hasdev/forge-ade/core/safe"
 	"github.com/hasdev/forge-ade/core/snapshots"
 	corestudio "github.com/hasdev/forge-ade/core/studio"
 	"github.com/hasdev/forge-ade/core/voice"
@@ -94,15 +92,15 @@ const (
 
 // Layout metrics of ForgeADE v2
 const (
-	WorkspaceTopBarHeight = theme.PaneTabBarHeightV2 // 34px flush-top bar
-	RightDrawerDefault    = theme.DrawerWidthV2      // 344px Side Tools Drawer
-	LeftSidebarDefault    = theme.SidebarWidthV2     // 248px Unified Project Sidebar
+	WorkspaceTopBarHeight = theme.PaneTabBarHeight // 34px flush-top bar
+	RightDrawerDefault    = theme.DrawerWidth      // 344px Side Tools Drawer
+	LeftSidebarDefault    = theme.SidebarWidth     // 248px Unified Project Sidebar
 	TerminalHeaderHeight  = float32(34)
-	StatusBarHeight       = theme.EditorFooterHeightV2 // 24px Editor-only Footer
+	StatusBarHeight       = theme.EditorFooterHeight // 24px Editor-only Footer
 	ActivityBarWidth      = float32(48)
 	FileTreeDefaultWidth  = float32(230)
 	FileTreeRowHeight     = float32(22)
-	EditorTabBarHeight    = theme.PaneTabBarHeightV2
+	EditorTabBarHeight    = theme.PaneTabBarHeight
 )
 
 // SideChatSession stores conversation history and state for a side chat tab.
@@ -182,7 +180,7 @@ type AppUI struct {
 	CLIMgr                    *agent.AgentCLIManager
 	Board                     *board.BoardManager
 	Studio                    *studio.StudioManager
-	StudioV2                  *StudioV2State
+	StudioUI                  *StudioState
 	Mode                      int                       // ModeAgent, ModeEditor, ModeSettings, or ModeStudio
 	PrevMode                  int                       // Mode to restore when closing Settings
 	AgentWorkspacePath        string                    // Independent active workspace for Agent Mode
@@ -202,6 +200,7 @@ type AppUI struct {
 	StudioTimelineTime        float64
 	studioTimelineAnchor      time.Time      // wall-clock anchor while the timeline plays
 	studioWebviewSynced       bool           // studio WebView state push confirmed by the page
+	studioWebviewSyncing      bool           // async studio WebView sync eval currently in flight
 	studioWebviewReload       bool           // force WebView reload when the same artifact path is updated
 	studioAssetVer            map[string]int // project ID → last asset-file version written
 	studioLastImportAt        time.Time      // debounce for the live write-tool import
@@ -1004,6 +1003,47 @@ type AppUI struct {
 	// silently drops calls made outside a frame, so View drains the queue in-frame.
 	toastMu       sync.Mutex
 	pendingToasts []ui.Toast
+
+	// App-level lifecycle context cancelled cleanly in Close() + atomic mirrors
+	// read by the background ticker goroutine without racing with the UI thread.
+	appCtx                context.Context
+	appCancel             context.CancelFunc
+	closedFlag            atomic.Bool
+	tickerMode            atomic.Int32
+	tickerShowBgPopover   atomic.Bool
+	tickerStudioPlaying   atomic.Bool
+	tickerShowPet         atomic.Bool
+	tickerShowBottomTerm  atomic.Bool
+	tickerAutoSave        atomic.Bool
+	tickerOpenTabsCount   atomic.Int32
+	prefsSaveMu           sync.Mutex
+	prefsSnapMu           sync.Mutex
+	pendingPrefsSnap      *uiPrefs
+	streamTimerMu         sync.Mutex
+	streamTrailingTimer   *time.Timer
+	lastEditorActPath     string
+	lastEditorActLines    int
+	lastEditorActLine     int
+	lastEditorActCol      int
+	lastEditorActModified bool
+}
+
+// disableBackgroundStartupFetch is toggled by test init() so production builds
+// never import the "testing" package (no -test.* CLI flags in shipped binary).
+var disableBackgroundStartupFetch bool
+
+// goSafe runs fn in a recovered goroutine so a panic in any background task
+// is logged and surfaced instead of crashing the desktop app.
+func (a *AppUI) goSafe(name string, fn func()) {
+	safe.Go(name, fn)
+}
+
+// lifecycleContext returns an app-scoped context cancelled on AppUI.Close().
+func (a *AppUI) lifecycleContext() context.Context {
+	if a != nil && a.appCtx != nil {
+		return a.appCtx
+	}
+	return context.Background()
 }
 
 // queueToast records a toast from any goroutine and requests a frame so View
@@ -1079,13 +1119,23 @@ func (a *AppUI) invalidateStreamingUI() {
 		return
 	}
 	if a.streamTrailingQueued.CompareAndSwap(false, true) {
-		time.AfterFunc(16*time.Millisecond, func() {
+		a.streamTimerMu.Lock()
+		if a.closedFlag.Load() {
+			a.streamTimerMu.Unlock()
 			a.streamTrailingQueued.Store(false)
+			return
+		}
+		a.streamTrailingTimer = time.AfterFunc(16*time.Millisecond, func() {
+			a.streamTrailingQueued.Store(false)
+			if a.closedFlag.Load() {
+				return
+			}
 			a.lastStreamInvalidateNs.Store(time.Now().UnixNano())
 			if a.Window != nil {
 				a.Window.Invalidate()
 			}
 		})
+		a.streamTimerMu.Unlock()
 	}
 }
 
@@ -1097,6 +1147,8 @@ func (a *AppUI) trackTurnStart(nativeID string) {
 	defer a.turnStartMu.Unlock()
 	if a.turnStarts == nil {
 		a.turnStarts = make(map[string]time.Time)
+	} else if len(a.turnStarts) >= 256 {
+		clear(a.turnStarts)
 	}
 	a.turnStarts[nativeID] = time.Now()
 	// A new turn starts a new step timeline: drop the previous mark so the
@@ -1114,6 +1166,8 @@ func (a *AppUI) consumeUsageStep(nativeID, internalID string) int64 {
 	defer a.turnStartMu.Unlock()
 	if a.lastUsageAt == nil {
 		a.lastUsageAt = make(map[string]time.Time)
+	} else if len(a.lastUsageAt) >= 256 {
+		clear(a.lastUsageAt)
 	}
 	key := nativeID
 	if key == "" {
@@ -1732,10 +1786,12 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	}
 
 	// Live elapsed indicators ("Working for 12s", spinners): repaint once a
-	// second while any session is streaming. The same tick persists pending
-	// UI preferences off the render path and runs AutoSave every ~30s.
-	// Spawned LAST so the ticker goroutine never observes partially
-	// constructed manager fields (Settings/Terminal/Editor are all set above).
+	appCtx, appCancel := context.WithCancel(context.Background())
+	appUI.appCtx = appCtx
+	appUI.appCancel = appCancel
+
+	// Background ticker: 1s heartbeat for idle GC, git polling, autosave, and quota.
+	// Uses atomic mirrors and runOnUI to avoid racing with UI-thread maps/slices.
 	go func() {
 		defer close(appUI.tickerDone)
 		startedAt := time.Now()
@@ -1743,25 +1799,14 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 		const quotaPollInterval = 5 * time.Minute
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
-		// Shimmer ticker: the ZCode-style running labels ("Working for 12s",
-		// tool kind labels) pulse between muted and accent on a ~1.1s sine,
-		// which only reads as motion if frames land faster than the 1s tick.
-		// Invalidate at 250ms while a session streams; zero cost when idle.
-		// (250ms ≈ 4 frames per 1.1s sine pulse — still reads as smooth
-		// motion but cuts streaming redraws ~40% vs the old 150ms tick.)
 		shimmer := time.NewTicker(250 * time.Millisecond)
 		defer shimmer.Stop()
-		// Idle memory sweeper: Go never returns freed heap to the OS promptly
-		// (MADV_FREE keeps pages resident), so after ~45s of idle (no streaming,
-		// no render activity) force a GC + FreeOSMemory. This is what keeps the
-		// Activity Monitor footprint near the 80-120MB target instead of
-		// ratcheting up to the peak allocation watermark.
 		const idleSweepDelay = 45 * time.Second
 		var lastActivity time.Time
 		markActive := func() { lastActivity = time.Now() }
 		markActive()
 		sweep := func() {
-			if appUI.Agent.HasRunningSession() || appUI.ShowBgShellPopover {
+			if appUI.Agent.HasRunningSession() || appUI.tickerShowBgPopover.Load() {
 				markActive()
 				return
 			}
@@ -1781,38 +1826,38 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 					markActive()
 				}
 			case <-ticker.C:
-				// A panicking tick handler must be logged and the ticker must
-				// keep ticking — not take the app down (P1-6).
 				func() {
-					defer func() {
-						if r := recover(); r != nil {
-							log.Printf("[forge-ade] ticker tick panicked: %v\n%s", r, debug.Stack())
-						}
-					}()
-					if (appUI.Agent.HasRunningSession() || appUI.ShowBgShellPopover ||
+					defer safe.Recover("app-ticker")
+					mode := int(appUI.tickerMode.Load())
+					showBg := appUI.tickerShowBgPopover.Load()
+					studioPlaying := appUI.tickerStudioPlaying.Load()
+					if (appUI.Agent.HasRunningSession() || showBg ||
 						appUI.Agent.HasActiveSchedule() ||
-						(appUI.Mode == ModeStudio && appUI.StudioTimelinePlaying)) && appUI.Window != nil {
+						(mode == ModeStudio && studioPlaying)) && appUI.Window != nil {
 						appUI.Window.Invalidate()
 						markActive()
 					}
 					sweep()
-					// Live changes pill: poll git numstat every 3s while a turn
-					// edits files so the floating "+A -D" count tracks the
-					// agent's edits in (near) real time.
 					if appUI.Agent.HasRunningSession() && appUI.Git != nil && time.Since(appUI.lastGitPollAt) >= 3*time.Second {
 						appUI.lastGitPollAt = time.Now()
 						appUI.Git.RefreshAsync()
 					}
 					if appUI.prefsDirty.CompareAndSwap(true, false) && !appUI.prefsSaving.Swap(true) {
-						go func() {
+						appUI.goSafe("save-ui-prefs", func() {
 							defer appUI.prefsSaving.Store(false)
-							appUI.SaveUIPrefs()
-						}()
+							appUI.savePendingPrefsSnapshot()
+						})
 					}
-					appUI.syncTerminalShell()
-					if appUI.Settings != nil && appUI.Settings.AutoSave && time.Since(appUI.lastAutoSaveAt) >= 30*time.Second {
+					if appUI.Window != nil {
+						appUI.runOnUI(func() {
+							appUI.syncTerminalShell()
+						})
+					}
+					if appUI.tickerAutoSave.Load() && time.Since(appUI.lastAutoSaveAt) >= 30*time.Second {
 						appUI.lastAutoSaveAt = time.Now()
-						appUI.Editor.SaveAllDirty()
+						if appUI.Editor != nil {
+							appUI.Editor.SaveAllDirty()
+						}
 					}
 					if appUI.Window != nil && appUI.Engine != nil {
 						lastPoll := appUI.lastQuotaPollUnix.Load()
@@ -1824,19 +1869,17 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 							})
 						}
 					}
-					if appUI.ShowPet && appUI.Pet != nil && appUI.Pet.Tracker != nil {
+					if appUI.tickerShowPet.Load() && appUI.Pet != nil && appUI.Pet.Tracker != nil {
 						runningSessions := 0
-						activeSubs := 0
 						agentBusy := false
 						if appUI.Agent != nil {
 							runningSessions = appUI.Agent.RunningSessionCount()
 							agentBusy = runningSessions > 0 || appUI.Agent.HasRunningSession()
-							activeSubs = len(appUI.activeSubagents(appUI.Agent.SnapshotActiveSessionID()))
 						}
-						inEditor := appUI.Mode == ModeEditor
-						termOpen := appUI.ShowBottomTerminal
-						openTabs := len(appUI.AgentOpenTabs)
-						appUI.Pet.Tracker.SetWorkload(inEditor, termOpen, agentBusy, agentBusy, runningSessions, activeSubs, openTabs)
+						inEditor := mode == ModeEditor
+						termOpen := appUI.tickerShowBottomTerm.Load()
+						openTabs := int(appUI.tickerOpenTabsCount.Load())
+						appUI.Pet.Tracker.SetWorkload(inEditor, termOpen, agentBusy, agentBusy, runningSessions, 0, openTabs)
 						appUI.runOnUI(func() {
 							if appUI.Pet != nil && appUI.Pet.Tick(time.Now()) {
 								appUI.InvalidatePetWindow()
@@ -1849,311 +1892,13 @@ func NewAppUI(engine *engine.Engine, rootDir string) *AppUI {
 	}()
 
 	appUI.syncAntigravityModelsToACP()
-	if !testing.Testing() {
+	if !disableBackgroundStartupFetch {
 		appUI.ensureAgyModelsFetchedAsync()
 	}
 
 	return appUI
 }
 
-func (a *AppUI) paletteCommands() []palette.PaletteCommand {
-	commands := []palette.PaletteCommand{
-		{ID: "new-task", Label: "New Task", Detail: "Start a new agent task", Shortcut: "⌘N", Run: func() {
-			a.handleNewTask()
-		}},
-		{ID: "new-task-agent", Label: "New Task with Agent / CLI...", Detail: "Select ACP Agent or CLI harness", Shortcut: "⇧⌘N", Run: func() {
-			a.OpenNewTaskModal()
-		}},
-		{ID: "select-model", Label: "Select Model / Harness", Detail: "Choose AI model or ACP harness", Shortcut: "⌘M", Run: func() {
-			a.ShowModelPalette = true
-			a.ModelSearchQuery = ""
-		}},
-		{ID: "agent-mode", Label: "Switch to Agent Mode", Shortcut: "⌘1", Run: func() { a.setMode(ModeAgent) }},
-		{ID: "toggle-editor-pane", Label: "Toggle Editor Mix-Pane", Run: func() {
-			a.setMode(ModeAgent)
-			a.EditorPaneOpen = !a.EditorPaneOpen
-			if !a.EditorPaneOpen {
-				a.AgentChatCollapsed = false
-			}
-		}},
-		{ID: "editor-only-layout", Label: "Toggle Editor-Only Focus", Shortcut: "⌘\\", Run: func() {
-			a.setMode(ModeAgent)
-			if !a.EditorPaneOpen {
-				a.EditorPaneOpen = true
-				a.AgentChatCollapsed = true
-			} else {
-				a.AgentChatCollapsed = !a.AgentChatCollapsed
-			}
-		}},
-		{ID: "studio-mode", Label: "Switch to Studio Mode", Detail: "Universal Creative Canvas, Paint Studio & Artifact Vault", Shortcut: "⌘5", Run: func() { a.setMode(ModeStudio) }},
-		{ID: "studio-export", Label: "Studio: Send to Editor", Detail: "Export active studio asset to editor workspace", Shortcut: "⌘⇧E", Run: func() { a.studioExportActive() }},
-		{ID: "studio-pin", Label: "Studio: Toggle Element Pinning", Detail: "Direct manipulation element selection", Shortcut: "V", Run: func() { a.studioTogglePinning() }},
-		{ID: "toggle-terminal", Label: "Toggle Terminal", Detail: "Bottom terminal drawer", Shortcut: "⌘`", Run: func() {
-			a.toggleBottomTerminal()
-		}},
-		{ID: "terminal-snippets", Label: "Terminal Snippets & History", Detail: "Saved terminal commands and history", Shortcut: "⌥S", Run: func() {
-			sessID := ""
-			if ts := a.snippetDefaultTerminal(); ts != nil {
-				sessID = ts.ActiveSessionID
-			}
-			a.OpenTerminalSnippetsModal(sessID, "", "")
-		}},
-		{ID: "toggle-sidebar", Label: "Toggle Sidebar", Shortcut: "⌘B", Run: func() { a.ShowLeftSidebar = !a.ShowLeftSidebar }},
-		{ID: "toggle-drawer", Label: "Toggle Right Drawer", Shortcut: "⌘J", Run: func() {
-			a.ShowRightDrawer = !a.ShowRightDrawer
-			if !a.ShowRightDrawer {
-				a.RightDrawerMaximized = false
-			}
-		}},
-		{ID: "maximize-drawer", Label: "Maximize / Restore Right Pane", Shortcut: "", Run: func() {
-			if !a.ShowRightDrawer {
-				a.ShowRightDrawer = true
-				a.RightDrawerMaximized = true
-			} else {
-				a.RightDrawerMaximized = !a.RightDrawerMaximized
-			}
-		}},
-		{ID: "toggle-pet", Label: "Toggle Coding Pet", Detail: "Show or hide the interactive coding pet", Run: func() { a.ShowPet = !a.ShowPet; a.EnsurePetWindow(); a.SaveUIPrefs() }},
-		{ID: "save", Label: "Save File", Shortcut: "⌘S", Run: func() { a.saveActiveEditorFile(nil) }},
-		{ID: "settings", Label: "Open Settings", Shortcut: "⌘,", Run: func() { a.openSettings() }},
-		{ID: "appearance", Label: "Toggle Appearance", Detail: "Dark / light", Run: a.toggleAppearance},
-		{ID: "theme", Label: "Pick Theme Palette", Run: func() { a.ThemeMgr.Toggle() }},
-		{ID: "open-folder", Label: "Open Workspace Folder", Run: a.openWorkspaceFolder},
-		{ID: "open-finder", Label: "Open in Finder", Detail: "Reveal workspace folder in Finder", Shortcut: "⌥⌘R", Run: func() {
-			path := ""
-			if a.Mode == ModeEditor && a.Editor != nil && a.Editor.ActiveDoc() != nil {
-				path = a.Editor.ActiveDoc().FullPath
-			}
-			a.openInFinder(path)
-		}},
-		{ID: "open-external-terminal", Label: "Open External Terminal", Detail: "Launch workspace in external terminal emulator", Shortcut: "⌥⌘T", Run: func() {
-			a.openExternalTerminal("")
-		}},
-		{ID: "switch-project", Label: "Switch Workspace / Project (Zed style)...", Detail: "Switch active window workspace or open recent project", Shortcut: "⌥⌘O", Run: func() {
-			a.OpenProjectSwitcherModal()
-		}},
-		{ID: "board", Label: "Show Workflow Board", Run: func() {
-			a.setMode(ModeAgent)
-			a.AgentViewMode = AgentViewBoard
-			a.RefreshBoard()
-		}},
-		{ID: "new-board-task", Label: "Board: Create New Task", Detail: "Add task to workflow kanban board", Run: func() {
-			a.NewBoardTaskTitle = ""
-			a.NewBoardTaskDesc = ""
-			a.NewBoardTaskPriority = "medium"
-			a.NewBoardTaskStatus = "todo"
-			a.ShowNewBoardTaskModal = true
-		}},
-		{ID: "usage-quota", Label: "Agent: Usage & Quota Limits", Detail: "Inspect context window tokens, weekly & 5-hour quotas", Run: func() {
-			a.openUsageModal()
-		}},
-		{ID: "unified-rules", Label: "Rules: Unified Project Rules Manager", Detail: "Manage and sync AGENTS.md, .cursorrules, CLAUDE.md", Run: func() {
-			a.OpenRulesModal()
-		}},
-		{ID: "changes", Label: "Show Git Changes", Run: func() {
-			a.ShowRightDrawer = true
-			a.RightDrawerTab = RightTabChanges
-		}},
-		{ID: "refresh-files", Label: "Refresh Workspace Files", Run: func() {
-			a.Workspace.Refresh()
-			if a.Git != nil {
-				go a.Git.Refresh()
-			}
-		}},
-		{ID: "ssh-connect", Label: "SSH: Connect to Remote Host...", Detail: "Open SSH & SFTP connection manager", Shortcut: "⇧⌘R", Run: func() {
-			a.OpenSSHModal()
-		}},
-		{ID: "ssh-quick", Label: "SSH: Remote Actions Menu", Detail: "Quick menu for active SSH connection", Run: func() {
-			if strings.HasPrefix(a.Workspace.RootDir, "ssh://") {
-				a.ShowSSHQuickMenu = true
-			} else {
-				a.OpenSSHModal()
-			}
-		}},
-		{ID: "ssh-disconnect", Label: "SSH: Disconnect from Remote Host", Detail: "Close remote workspace and return to local files", Run: func() {
-			a.DisconnectSSH()
-		}},
-		{ID: "ssh-upload", Label: "SSH: Upload Files to Remote Host (SFTP)", Detail: "Upload local files or folders to active remote workspace", Run: func() {
-			a.OpenRemoteFileUploader("")
-		}},
-		{ID: "snapshots", Label: "Workspace Snapshots", Detail: "Create, list, or restore workspace checkpoints", Run: func() {
-			a.OpenSnapshotsModal()
-		}},
-		{ID: "thread-notes", Label: "Notes", Detail: "Manage global notes (@note)", Run: func() {
-			a.OpenThreadNotesModal()
-		}},
-		{ID: "custom-commands", Label: "Custom Slash Commands Editor", Detail: "Create or edit reusable prompt templates", Run: func() {
-			a.OpenCustomCommandsModal()
-		}},
-		{ID: "compare-mode", Label: "Toggle 2-Model Compare Mode", Detail: "Send prompt to 2 models side-by-side", Run: func() {
-			a.toggleCompareMode()
-		}},
-		{ID: "zoom-in", Label: "Zoom In UI", Shortcut: "⌘+", Run: func() { a.ZoomIn() }},
-		{ID: "zoom-out", Label: "Zoom Out UI", Shortcut: "⌘-", Run: func() { a.ZoomOut() }},
-		{ID: "zoom-reset", Label: "Reset UI Zoom", Shortcut: "⌘0", Run: func() { a.ResetZoom() }},
-		{ID: "outline-pane", Label: "Right Drawer: Code & Doc Outline", Run: func() {
-			a.ShowRightDrawer = true
-			a.RightDrawerTab = RightTabOutline
-		}},
-		{ID: "timeline-pane", Label: "Right Drawer: Tool Timeline", Run: func() {
-			a.ShowRightDrawer = true
-			a.RightDrawerTab = RightTabTimeline
-		}},
-		{ID: "worktree-manager", Label: "Git Worktrees: Switch & Cleanup", Run: func() {
-			a.OpenWorktreeManagerModal()
-		}},
-		{ID: "shortcuts-modal", Label: "Keyboard Shortcuts Cheat-Sheet", Shortcut: "⌘/", Run: func() {
-			a.OpenShortcutsModal()
-		}},
-		{ID: "export-session-md", Label: "Export Active Session as Markdown", Run: func() {
-			a.exportActiveSessionMarkdown(nil)
-		}},
-		{ID: "split-session", Label: "Split Active Session Right", Run: func() {
-			a.toggleAgentSplit()
-		}},
-		{ID: "mcp-playground", Label: "MCP Tool Playground", Detail: "Test MCP tool arguments and payloads", Run: func() {
-			a.OpenMCPPlaygroundModal()
-		}},
-		{ID: "quick-fix", Label: "Editor Quick Actions & Diagnostics", Shortcut: "⌘.", Run: func() {
-			a.OpenQuickFixModal()
-		}},
-	}
-
-	// User-defined custom slash commands (Settings → Slash Commands) are
-	// runnable from the palette: selecting one seeds the composer with its
-	// prompt template.
-	if a.Settings != nil {
-		for _, cc := range a.Settings.CustomCommands {
-			name := cc.Name
-			prompt := cc.Prompt
-			commands = append(commands, palette.PaletteCommand{
-				ID:     "custom-command-" + name,
-				Label:  name,
-				Detail: cc.Description,
-				Run:    func() { a.runCustomCommand(prompt) },
-			})
-		}
-	}
-	return commands
-}
-
-// openUsageModal shows the usage modal and refreshes quota data
-// asynchronously — never on the render path, where a network call would
-// freeze the frame.
-func (a *AppUI) openUsageModal() {
-	a.ShowUsageModal = true
-	a.refreshQuotaAsync()
-}
-
-// refreshQuotaAsync fetches quota/usage data off the render path. Results
-// publish back through runOnUI so the shared map pointer is never written
-// concurrently with a render reading it.
-func (a *AppUI) refreshQuotaAsync() {
-	a.refreshAllGLMQuotasAsync()
-	if a.QuotaFetching || a.Engine == nil {
-		return
-	}
-	a.startQuotaFetch()
-}
-
-// refreshQuotaForceAsync invalidates any in-flight quota fetch (e.g. after an
-// account switch or explicit refresh) so stale responses can never overwrite
-// the new account's QuotaData.
-func (a *AppUI) refreshQuotaForceAsync() {
-	a.refreshAllGLMQuotasAsync()
-	if a.Engine == nil {
-		return
-	}
-	a.startQuotaFetch()
-}
-
-func (a *AppUI) startQuotaFetch() {
-	a.quotaFetchGen++
-	gen := a.quotaFetchGen
-	a.QuotaFetching = true
-	a.lastQuotaPollUnix.Store(time.Now().Unix())
-	go func() {
-		data := a.Engine.GetAgentQuota("agent-agy")
-		a.runOnUI(func() {
-			if gen != a.quotaFetchGen {
-				return
-			}
-			a.QuotaFetching = false
-			if data != nil {
-				a.QuotaData = data
-				if a.Settings != nil {
-					if mgr := a.Settings.AntigravityAccountMgr(); mgr != nil {
-						mgr.SyncQuotaFromMap(data)
-					}
-				}
-			}
-			a.syncAntigravityModelsToACP()
-			a.invalidateUI()
-		})
-	}()
-}
-
-// refreshAllGLMQuotasAsync refreshes live quota data for all configured Zhipu / Z.AI providers and accounts.
-func (a *AppUI) refreshAllGLMQuotasAsync() {
-	sm := a.Settings
-	if sm == nil {
-		return
-	}
-	for _, prof := range settings.CopyProfiles(sm.GetProfiles()) {
-		if quota.IsGLMProvider(prof.ID, prof.Name, prof.BaseURL) && strings.TrimSpace(prof.APIKey) != "" {
-			if sm.GLMQuotaRefreshingID != prof.ID {
-				a.refreshGLMQuotaAsync(prof)
-			}
-		}
-	}
-	if a.Engine != nil && a.Engine.AccountsMgr != nil {
-		for _, acc := range a.Engine.AccountsMgr.List(accounts.ProviderZAI) {
-			if acc.SignedIn && strings.TrimSpace(acc.APIKey) != "" {
-				a.refreshZAIQuotaAsync(a.Engine.AccountsMgr, acc, false)
-			}
-		}
-	}
-}
-
-// loadGitRemoteURL reads the origin remote URL for the Git Client badge asynchronously.
-func (a *AppUI) loadGitRemoteURL() {
-	if a.Engine == nil || a.Workspace == nil {
-		return
-	}
-	dir := a.Workspace.RootDir
-	if dir == "" || strings.HasPrefix(dir, "ssh://") {
-		return
-	}
-	if a.gitRemoteLoading || a.gitRemoteRoot == dir {
-		return
-	}
-	a.gitRemoteLoading = true
-	a.gitRemoteRoot = dir
-	go func(root string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, "git", "-C", root, "config", "--get", "remote.origin.url").Output()
-		a.runOnUI(func() {
-			a.gitRemoteLoading = false
-			if err == nil && a.Workspace != nil && a.Workspace.RootDir == root {
-				a.GitRemoteURL = strings.TrimSpace(string(out))
-			}
-			a.invalidateUI()
-		})
-	}(dir)
-}
-
-// RefreshBoard reloads the workflow board from .forge/board_tasks.json.
-func (a *AppUI) RefreshBoard() {
-	if a.Board == nil {
-		a.Board = board.NewBoardManager(a.Workspace.RootDir)
-	} else {
-		a.Board.RootDir = a.Workspace.RootDir
-	}
-	a.Board.Refresh()
-}
-
-// SetWindow attaches the native window reference for redraw invalidations.
 func (a *AppUI) SetWindow(w *mygo.Window) {
 	a.Window = w
 
@@ -2562,10 +2307,11 @@ func (a *AppUI) View(c *ui.Context) {
 				a.renderMainColumn(c)
 			})
 			if a.ShowLeftSidebar {
+				drawerTc := a.ThemeMgr.Colors()
 				// Click-outside transparent scrim to dismiss floating left drawer.
 				scrim := ui.Box(c.Key("left-drawer-scrim")).Absolute().
 					Left(NavRailWidth).Top(0).Right(0).Bottom(0).
-					Background(ui.RGBA(0, 0, 0, 0.14))
+					Background(drawerTc.DrawerScrim)
 				if scrim.Clicked() {
 					a.ShowLeftSidebar = false
 				}
@@ -2576,12 +2322,11 @@ func (a *AppUI) View(c *ui.Context) {
 				if sbW > 420 {
 					sbW = 420
 				}
-				drawerTc := a.ThemeMgr.Colors()
 				ui.Box(c.Key("left-floating-drawer")).Absolute().
 					Left(NavRailWidth).Top(0).Bottom(0).Width(sbW).
 					Background(drawerTc.Sidebar).
 					BorderWidth(0, 1, 0, 0).BorderColor(drawerTc.BorderStrong).
-					Shadow(8, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Clip().
+					Shadow(8, 0, 28, 0, drawerTc.ShadowSm).Clip().
 					Children(func() {
 						a.renderAgentSidebar(c)
 					})
@@ -2608,22 +2353,28 @@ func (a *AppUI) View(c *ui.Context) {
 	a.renderRailQuotaPopover(c, tc)
 	a.renderRailSSHPopover(c, tc)
 
-	// Track editor cursor/buffer activity for the coding pet
+	// Track editor cursor/buffer activity for the coding pet (zero per-frame allocs)
 	if a.isEditorActive() && a.Editor != nil && a.Pet != nil && a.Pet.Tracker != nil {
 		if doc := a.Editor.ActiveDoc(); doc != nil && doc.Editor != nil && doc.Editor.Buffer != nil {
 			pos := doc.Editor.CursorPos()
-			sig := fmt.Sprintf("%s:%d:%d:%d:%v", doc.FullPath, doc.Editor.Buffer.LineCount(), pos.Line, pos.Col, doc.Editor.Buffer.Modified())
-			if a.lastEditorActivitySig != "" && sig != a.lastEditorActivitySig {
+			lines := doc.Editor.Buffer.LineCount()
+			mod := doc.Editor.Buffer.Modified()
+			if a.lastEditorActPath != "" &&
+				(doc.FullPath != a.lastEditorActPath || lines != a.lastEditorActLines ||
+					pos.Line != a.lastEditorActLine || pos.Col != a.lastEditorActCol || mod != a.lastEditorActModified) {
 				a.Pet.Tracker.RecordKeystroke()
-				if doc.Editor.Buffer.Modified() {
+				if mod {
 					a.Pet.Tracker.RecordEdit()
-					// Ergonomic auto-pause for Follow Agent Edits when user edits manually
 					if a.FollowAgent && !a.FollowAgentPaused {
 						a.FollowAgentPaused = true
 					}
 				}
 			}
-			a.lastEditorActivitySig = sig
+			a.lastEditorActPath = doc.FullPath
+			a.lastEditorActLines = lines
+			a.lastEditorActLine = pos.Line
+			a.lastEditorActCol = pos.Col
+			a.lastEditorActModified = mod
 		}
 	}
 
@@ -2631,12 +2382,22 @@ func (a *AppUI) View(c *ui.Context) {
 	a.renderPetOverlay(c)
 	a.renderModals(c)
 
-	// Cheap change detection stays on the render path; the disk write happens
-	// on the ticker goroutine (prefsDirty) so View never does I/O.
+	// Publish atomic UI state mirrors for the background ticker (zero locks/races).
+	a.tickerMode.Store(int32(a.Mode))
+	a.tickerShowBgPopover.Store(a.ShowBgShellPopover)
+	a.tickerStudioPlaying.Store(a.StudioTimelinePlaying)
+	a.tickerShowPet.Store(a.ShowPet)
+	a.tickerShowBottomTerm.Store(a.ShowBottomTerminal)
+	a.tickerAutoSave.Store(a.Settings != nil && a.Settings.AutoSave)
+	a.tickerOpenTabsCount.Store(int32(len(a.AgentOpenTabs)))
+
+	// Cheap change detection stays on the render path; we snapshot immutable
+	// uiPrefs on the UI thread and write to disk on the ticker goroutine.
 	if time.Since(a.lastPrefsAt) >= time.Second {
 		a.lastPrefsAt = time.Now()
 		if snap := a.prefsSnapshot(); snap != a.lastPrefsSnap {
 			a.lastPrefsSnap = snap
+			a.capturePendingPrefsSnapshot()
 			a.prefsDirty.Store(true)
 		}
 	}
@@ -2659,97 +2420,127 @@ func (a *AppUI) isExistingDirCached(path string) bool {
 	if ent, ok := a.dirExistsCache[path]; ok && time.Since(ent.checkedAt) < 10*time.Second {
 		return ent.exists
 	}
+	if len(a.dirExistsCache) >= 512 {
+		clear(a.dirExistsCache)
+	}
 	info, err := os.Stat(path)
 	ok := err == nil && info.IsDir()
 	a.dirExistsCache[path] = dirExistsEntry{exists: ok, checkedAt: time.Now()}
 	return ok
 }
 
-// Close releases background tickers and terminal processes owned by AppUI.
+// Close releases all background goroutines, timers, WebViews, terminals,
+// watchers, and child processes owned by AppUI. Strictly idempotent.
 func (a *AppUI) Close() {
 	if a == nil {
 		return
 	}
 	a.closeOnce.Do(func() {
+		a.closedFlag.Store(true)
+		if a.appCancel != nil {
+			a.appCancel()
+		}
+		a.streamTimerMu.Lock()
+		if a.streamTrailingTimer != nil {
+			a.streamTrailingTimer.Stop()
+			a.streamTrailingTimer = nil
+		}
+		a.streamTimerMu.Unlock()
+		if a.searchDebounce != nil {
+			a.searchDebounce.Stop()
+			a.searchDebounce = nil
+		}
+		if a.searchCancel != nil {
+			a.searchCancel()
+			a.searchCancel = nil
+		}
 		if a.closeCh != nil {
 			close(a.closeCh)
 		}
+		if a.tickerDone != nil {
+			<-a.tickerDone
+		}
+		if a.prefsDirty.Swap(false) {
+			a.capturePendingPrefsSnapshot()
+			a.savePendingPrefsSnapshot()
+		}
+		if a.VoiceRec != nil {
+			a.VoiceRec.Stop()
+		}
+		if a.Palette != nil {
+			a.Palette.Close()
+		}
+		if a.InlineAI != nil {
+			a.InlineAI.Close()
+		}
+		// Destroy all native WebViews so zero WebKit helpers outlive AppUI.
+		a.closeStudioWebView()
+		a.closeDeckViewer()
+		a.closePdfViewer()
+		a.closeBrowserTab()
+		a.closeBrowserPopout()
+
+		if a.Engine != nil {
+			a.Engine.Close()
+		}
+		if a.CLIMgr != nil {
+			a.CLIMgr.StopAll()
+		}
+		if a.Editor != nil && a.Editor.LSP != nil {
+			a.Editor.LSP.ShutdownAll()
+		}
+		if a.Pet != nil {
+			a.Pet.Close()
+		}
+		if a.Driver != nil {
+			a.Driver.Close()
+		}
+		if a.WorkspaceTerminals != nil {
+			for key, ts := range a.WorkspaceTerminals {
+				if ts != nil {
+					ts.Close()
+				}
+				delete(a.WorkspaceTerminals, key)
+			}
+		}
+		if a.Terminal != nil {
+			a.Terminal.Close()
+		}
+		if a.EditorBottomWorkspaceTerminals != nil {
+			for key, ts := range a.EditorBottomWorkspaceTerminals {
+				if ts != nil {
+					ts.Close()
+				}
+				delete(a.EditorBottomWorkspaceTerminals, key)
+			}
+		}
+		if a.EditorBottomTerminal != nil {
+			a.EditorBottomTerminal.Close()
+		}
+		if a.AgentWorkspaceTerminals != nil {
+			for key, ts := range a.AgentWorkspaceTerminals {
+				if ts != nil {
+					ts.Close()
+				}
+				delete(a.AgentWorkspaceTerminals, key)
+			}
+		}
+		if a.AgentTerminal != nil {
+			a.AgentTerminal.Close()
+		}
+		if a.RemoteTerminal != nil {
+			a.RemoteTerminal.Close()
+		}
+		if a.Engine != nil && a.Engine.ACPMgr != nil {
+			a.Engine.ACPMgr.Close()
+		}
+		if a.ACPMgr != nil {
+			a.ACPMgr.Close()
+		}
 	})
-	if a.tickerDone != nil {
-		<-a.tickerDone
-	}
-	if a.prefsDirty.Swap(false) {
-		a.SaveUIPrefs()
-	}
-	if a.Engine != nil {
-		a.Engine.Close()
-	}
-	if a.CLIMgr != nil {
-		a.CLIMgr.StopAll()
-	}
-	if a.Engine != nil && a.Engine.ShellMgr != nil {
-		a.Engine.ShellMgr.StopAll()
-	}
-	if a.Editor != nil && a.Editor.LSP != nil {
-		a.Editor.LSP.ShutdownAll()
-	}
-	if a.Pet != nil {
-		a.Pet.Close()
-	}
-	if a.Driver != nil {
-		a.Driver.Close()
-	}
-	a.closeBrowserPopout()
-	// Close EVERY per-workspace terminal, not just the active one: switching
-	// workspaces parks previous TerminalStates in this map and their PTY
-	// children used to outlive the app (P1-4). a.Terminal is one of the map
-	// entries; TerminalState.Close is idempotent.
-	if a.WorkspaceTerminals != nil {
-		for key, ts := range a.WorkspaceTerminals {
-			if ts != nil {
-				ts.Close()
-			}
-			delete(a.WorkspaceTerminals, key)
-		}
-	}
-	if a.Terminal != nil {
-		a.Terminal.Close()
-	}
-	if a.EditorBottomWorkspaceTerminals != nil {
-		for key, ts := range a.EditorBottomWorkspaceTerminals {
-			if ts != nil {
-				ts.Close()
-			}
-			delete(a.EditorBottomWorkspaceTerminals, key)
-		}
-	}
-	if a.EditorBottomTerminal != nil {
-		a.EditorBottomTerminal.Close()
-	}
-	if a.AgentWorkspaceTerminals != nil {
-		for key, ts := range a.AgentWorkspaceTerminals {
-			if ts != nil {
-				ts.Close()
-			}
-			delete(a.AgentWorkspaceTerminals, key)
-		}
-	}
-	if a.AgentTerminal != nil {
-		a.AgentTerminal.Close()
-	}
-	if a.RemoteTerminal != nil {
-		a.RemoteTerminal.Close()
-	}
-	// Kill ACP CLI children (spawned with Setpgid:true): Manager.Close
-	// SIGTERM→SIGKILLs each process group so agent harnesses never outlive
-	// the app (P1-4).
-	if a.Engine != nil && a.Engine.ACPMgr != nil {
-		a.Engine.ACPMgr.Close()
-	}
-	if a.ACPMgr != nil {
-		a.ACPMgr.Close()
-	}
 }
+
+var _ = fsutil.WriteFileAtomic
 
 func (a *AppUI) toggleAppearance() {
 	if a.ThemeMgr.Appearance == "dark" {
@@ -3260,397 +3051,6 @@ func (a *AppUI) OpenRemoteFileUploader(targetDir string) {
 // Persisted most-recent-first list of opened folders, shown on the welcome
 // pane and in the workspace switcher menus.
 
-const recentWorkspacesCap = 12
-
-func recentWorkspacesPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".forge-ade", "recent-workspaces.json")
-}
-
-func (a *AppUI) isTestTempEngine() bool {
-	return a.Engine != nil && agentsession.IsTempTestPath(a.Engine.DataDir)
-}
-
-func loadRecentWorkspacesForEngine(eng *engine.Engine) []string {
-	if eng != nil && agentsession.IsTempTestPath(eng.DataDir) {
-		return nil
-	}
-	return loadRecentWorkspaces()
-}
-
-// loadRecentWorkspaces reads the persisted opened-folder history.
-func loadRecentWorkspaces() []string {
-	path := recentWorkspacesPath()
-	if path == "" {
-		return nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var raw []string
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil
-	}
-	seen := make(map[string]bool, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, p := range raw {
-		norm := p
-		if !strings.HasPrefix(norm, "ssh://") {
-			norm = agentsession.NormalizeWorkspacePath(norm)
-		}
-		if norm == "" || norm == "/" || agentsession.IsTempTestPath(norm) || seen[norm] {
-			continue
-		}
-		seen[norm] = true
-		out = append(out, norm)
-	}
-	return out
-}
-
-func saveRecentWorkspaces(list []string) {
-	path := recentWorkspacesPath()
-	if path == "" {
-		return
-	}
-	if data, err := json.MarshalIndent(list, "", "  "); err == nil {
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		_ = os.WriteFile(path, data, 0o644)
-	}
-}
-
-// recordRecentWorkspace moves dir to the front of the history (deduped) and
-// persists it. Empty paths (General) and temporary test paths are not recorded.
-func (a *AppUI) recordRecentWorkspace(dir string) {
-	if dir == "" || dir == "/" {
-		return
-	}
-	norm := dir
-	if !strings.HasPrefix(norm, "ssh://") {
-		norm = agentsession.NormalizeWorkspacePath(dir)
-		if norm != "" {
-			norm = internalgit.ResolveMainRepoPath(norm)
-		}
-	}
-	if norm == "" || norm == "/" || agentsession.IsTempTestPath(norm) {
-		return
-	}
-	rest := make([]string, 0, len(a.RecentWorkspaces))
-	for _, p := range a.RecentWorkspaces {
-		normP := p
-		if !strings.HasPrefix(normP, "ssh://") {
-			normP = agentsession.NormalizeWorkspacePath(p)
-		}
-		if normP != "" && normP != norm && !agentsession.IsTempTestPath(normP) {
-			rest = append(rest, normP)
-		}
-	}
-	a.RecentWorkspaces = append([]string{norm}, rest...)
-	if len(a.RecentWorkspaces) > recentWorkspacesCap {
-		a.RecentWorkspaces = a.RecentWorkspaces[:recentWorkspacesCap]
-	}
-	if !a.isTestTempEngine() {
-		saveRecentWorkspaces(a.RecentWorkspaces)
-	}
-}
-
-// recordOpenWorkspace registers dir as an active workspace in the current window.
-func (a *AppUI) recordOpenWorkspace(dir string) {
-	if dir == "" || dir == "/" {
-		return
-	}
-	norm := dir
-	if !strings.HasPrefix(norm, "ssh://") {
-		norm = agentsession.NormalizeWorkspacePath(dir)
-		if norm != "" {
-			norm = internalgit.ResolveMainRepoPath(norm)
-		}
-	}
-	for _, ws := range a.OpenWorkspaces {
-		if sameWorkspacePath(ws, norm) {
-			return
-		}
-	}
-	a.OpenWorkspaces = append(a.OpenWorkspaces, norm)
-}
-
-// closeWorkspaceFromWindow removes ws from the current window's active group
-// while preserving it in RecentWorkspaces history (Zed-style project switcher).
-func (a *AppUI) closeWorkspaceFromWindow(ws string) {
-	normTarget := normalizeWorkspaceKey(ws)
-	var remaining []string
-	for _, open := range a.OpenWorkspaces {
-		if normalizeWorkspaceKey(open) != normTarget {
-			remaining = append(remaining, open)
-		}
-	}
-	a.OpenWorkspaces = remaining
-
-	// Terminate running terminal processes for this closed workspace (all modes/docks)
-	if ts, ok := a.WorkspaceTerminals[normTarget]; ok && ts != nil {
-		ts.Close()
-		delete(a.WorkspaceTerminals, normTarget)
-	}
-	if ts, ok := a.EditorBottomWorkspaceTerminals[normTarget]; ok && ts != nil {
-		ts.Close()
-		delete(a.EditorBottomWorkspaceTerminals, normTarget)
-	}
-	if ts, ok := a.AgentWorkspaceTerminals[normTarget]; ok && ts != nil {
-		ts.Close()
-		delete(a.AgentWorkspaceTerminals, normTarget)
-	}
-	delete(a.WorkspaceEditorSnapshots, normTarget)
-
-	cur := ""
-	if a.Workspace != nil {
-		cur = a.Workspace.RootDir
-	}
-	if normalizeWorkspaceKey(cur) == normTarget {
-		if len(remaining) > 0 {
-			a.switchWorkspace(remaining[0])
-		} else {
-			a.switchWorkspace("")
-		}
-	}
-	if a.Window != nil {
-		a.Window.Invalidate()
-	}
-}
-
-// OpenProjectSwitcherModal opens the Zed-style project switcher palette.
-func (a *AppUI) OpenProjectSwitcherModal() {
-	a.ShowProjectSwitcherModal = true
-	a.ProjectSwitcherQuery = ""
-	a.projectSwitcherSelected = 0
-	if a.Window != nil {
-		a.Window.Invalidate()
-	}
-}
-
-// openSearchResult opens a search result (file or symbol) according to current mode:
-// in Agent mode, it opens in the right sidebar without leaving agent chat;
-// in Editor mode, it opens in the main editor pane.
-func (a *AppUI) openSearchResult(relPath string, line int, query string) {
-	if relPath == "" {
-		return
-	}
-	ws := a.activeExplorerWorkspace()
-	if ws == nil {
-		ws = a.Workspace
-	}
-	full := ws.ResolveFullPath(relPath)
-	a.SelectedFile = relPath
-
-	if a.Mode == ModeAgent && !a.EditorPaneOpen {
-		// Agent mode (chat-only): keep agent chat in main pane, open file in right sidebar only.
-		doc, _ := a.Editor.LoadDoc(full, relPath)
-		a.openSideFile(relPath)
-		if doc != nil && line > 0 && doc.Editor != nil {
-			a.jumpDocumentToLine(doc, line, 0)
-		}
-	} else {
-		// Editor mix-pane or Editor mode: open in main editor pane.
-		doc, _ := a.Editor.OpenFile(full, relPath)
-		if doc != nil && line > 0 {
-			a.jumpDocumentToLine(doc, line, 0)
-		}
-		a.EditorPaneOpen = true
-		if a.Mode != ModeAgent {
-			a.setMode(ModeEditor)
-		}
-		a.IsGitClientOpen = false
-	}
-	if a.Window != nil {
-		a.Window.Invalidate()
-	}
-}
-
-// symbolUnderCursor returns the identifier under the active cursor or current selection.
-func (a *AppUI) symbolUnderCursor(doc *editor.OpenDocument) string {
-	if doc == nil || doc.Editor == nil || doc.Editor.Buffer == nil {
-		return ""
-	}
-	selText := strings.TrimSpace(doc.Editor.SelectedText())
-	if selText != "" && !strings.ContainsAny(selText, " \t\r\n(){}[],;:") {
-		return selText
-	}
-	cursor := doc.Editor.Cursor()
-	word, _, _ := editor.WordAtOffset(doc.Editor.Buffer, cursor)
-	return word
-}
-
-// openSideFile opens a workspace file in the right sidebar's file tabs, as
-// forge-ade's explorer "Open in Side Preview" does.
-func (a *AppUI) openSideFile(relPath string) {
-	full := relPath
-	if a.Workspace != nil {
-		full = a.Workspace.ResolveFullPath(relPath)
-	}
-	lower := strings.ToLower(relPath)
-	if strings.HasSuffix(lower, ".pdf") {
-		a.openPdfViewer(full)
-	} else if isDeckOrMotionFile(lower) {
-		a.openDeckViewer(full)
-	} else if isImageOrSVG(lower) {
-		a.SideFilePreviewImage = relPath
-		a.SideFilePreviewMd = ""
-		if doc := a.Editor.GetDoc(full); doc == nil {
-			_, _ = a.Editor.LoadDoc(full, relPath)
-		}
-	} else {
-		if err := validatePreviewableFile(full); err != nil {
-			a.queueToast(ui.Toast{Title: "Cannot open file", Description: err.Error(), Type: "error"})
-			return
-		}
-		if doc := a.Editor.GetDoc(full); doc == nil {
-			if _, err := a.Editor.LoadDoc(full, relPath); err != nil {
-				a.queueToast(ui.Toast{Title: "Open failed", Description: err.Error(), Type: "error"})
-				return
-			}
-		}
-	}
-	for i, p := range a.SideFileTabs {
-		if p == relPath {
-			a.SideFileTabs = append(a.SideFileTabs[:i], a.SideFileTabs[i+1:]...)
-			break
-		}
-	}
-	a.SideFileTabs = append([]string{relPath}, a.SideFileTabs...)
-	a.ActiveSideFile = relPath
-	a.ShowRightDrawer = true
-	a.RightDrawerTab = RightTabSideFile
-	a.SelectedFile = relPath
-}
-
-// closeSideFile removes a file tab from the right sidebar.
-func (a *AppUI) closeSideFile(relPath string) {
-	lower := strings.ToLower(relPath)
-	if strings.HasSuffix(lower, ".pdf") {
-		a.closePdfViewer()
-	} else if isDeckOrMotionFile(lower) {
-		a.closeDeckViewer()
-	}
-	for i, p := range a.SideFileTabs {
-		if p == relPath {
-			a.SideFileTabs = append(a.SideFileTabs[:i], a.SideFileTabs[i+1:]...)
-			break
-		}
-	}
-	if a.ActiveSideFile == relPath {
-		if len(a.SideFileTabs) > 0 {
-			a.ActiveSideFile = a.SideFileTabs[0]
-		} else {
-			a.ActiveSideFile = ""
-			for i, t := range a.DrawerTabs {
-				if t.Kind == RightTabSideFile {
-					a.closeDrawerTab(i)
-					return
-				}
-			}
-			a.RightDrawerTab = RightTabChanges
-		}
-	}
-}
-
-// deleteWorkspaceGroup removes every task session bound to a project folder
-// across all tabs and removes it from recent workspaces (switching back to General
-// when it is the active workspace). Files inside the project directory are untouched.
-func (a *AppUI) deleteWorkspaceGroup(c *ui.Context, groupName, folderPath string) {
-	normFolder := folderPath
-	if !strings.HasPrefix(normFolder, "ssh://") {
-		normFolder = agentsession.NormalizeWorkspacePath(folderPath)
-	}
-	if strings.EqualFold(groupName, "General") || (groupName == "" && normFolder == "") {
-		return
-	}
-	if a.Agent != nil {
-		a.Agent.DeleteSessionsByProject(groupName, normFolder)
-	}
-	if a.CLIMgr != nil {
-		for _, cs := range a.CLIMgr.SortedSessions() {
-			if cs == nil {
-				continue
-			}
-			csWs := cs.Cwd
-			if !strings.HasPrefix(csWs, "ssh://") {
-				csWs = agentsession.NormalizeWorkspacePath(csWs)
-			}
-			if (normFolder != "" && csWs == normFolder) || (normFolder == "" && resolveProjectName(csWs) == groupName) {
-				a.CLIMgr.DeleteSession(cs.ID)
-			}
-		}
-	}
-	if len(a.OpenWorkspaces) > 0 {
-		keptOpen := make([]string, 0, len(a.OpenWorkspaces))
-		for _, p := range a.OpenWorkspaces {
-			normP := p
-			if !strings.HasPrefix(normP, "ssh://") {
-				normP = agentsession.NormalizeWorkspacePath(p)
-			}
-			if normP == "" {
-				continue
-			}
-			if (normFolder != "" && normP == normFolder) || (groupName != "" && resolveProjectName(normP) == groupName) {
-				continue
-			}
-			keptOpen = append(keptOpen, normP)
-		}
-		a.OpenWorkspaces = keptOpen
-	}
-	if len(a.RecentWorkspaces) > 0 {
-		kept := make([]string, 0, len(a.RecentWorkspaces))
-		for _, p := range a.RecentWorkspaces {
-			normP := p
-			if !strings.HasPrefix(normP, "ssh://") {
-				normP = agentsession.NormalizeWorkspacePath(p)
-			}
-			if normP == "" {
-				continue
-			}
-			if (normFolder != "" && normP == normFolder) || (groupName != "" && resolveProjectName(normP) == groupName) {
-				continue
-			}
-			kept = append(kept, normP)
-		}
-		a.RecentWorkspaces = kept
-		if !a.isTestTempEngine() {
-			saveRecentWorkspaces(a.RecentWorkspaces)
-		}
-	}
-	// Drop the deleted project from the persisted sidebar order too — stale
-	// entries otherwise re-claim a slot if the folder is ever recreated.
-	prunedOrder := make([]string, 0, len(a.ProjectOrder))
-	for _, n := range a.ProjectOrder {
-		if n == groupName || (normFolder != "" && n == normFolder) {
-			continue
-		}
-		prunedOrder = append(prunedOrder, n)
-	}
-	a.ProjectOrder = prunedOrder
-	a.prefsDirty.Store(true)
-	if a.ProjectFilter == groupName {
-		a.ProjectFilter = "all"
-	}
-	if a.Workspace != nil {
-		curWs := a.Workspace.RootDir
-		if !strings.HasPrefix(curWs, "ssh://") {
-			curWs = agentsession.NormalizeWorkspacePath(curWs)
-		}
-		if (normFolder != "" && curWs == normFolder) || (normFolder == "" && resolveProjectName(curWs) == groupName) {
-			a.switchWorkspace("")
-		}
-	}
-	if c != nil {
-		c.AddToast(ui.Toast{Title: "Workspace Removed", Description: groupName, Type: "info"})
-	}
-	if a.Window != nil {
-		a.Window.Invalidate()
-	}
-}
-
 func (a *AppUI) openWorkspaceFolder() {
 	if a.Window == nil {
 		return
@@ -4109,11 +3509,13 @@ func (a *AppUI) setMode(mode int) {
 					a.AgentActiveSessionID = curID
 				}
 			}
+			a.Agent.Lock()
 			a.agentSavedAgentID = a.Agent.ActiveAgentID
 			a.agentSavedAgentType = a.Agent.ActiveAgentType
 			a.agentSavedModel = a.Agent.ActiveModel
 			a.agentSavedProvider = a.Agent.ActiveProvider
 			a.agentSavedEffort = a.Agent.ReasoningEffort
+			a.Agent.Unlock()
 			a.hasAgentSavedModel = true
 		}
 	} else if prevMode == ModeEditor {
@@ -4135,6 +3537,10 @@ func (a *AppUI) setMode(mode int) {
 	}
 	if prevMode == ModeAgent && mode != ModeAgent {
 		a.closeDeckViewer()
+		a.closeBrowserTab()
+	}
+	if prevMode == ModeEditor && mode != ModeEditor {
+		a.closePdfViewer()
 	}
 	a.syncModeDrawerState(mode)
 	a.ModelPaletteTargetBotID = ""
@@ -4966,11 +4372,12 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 				LeftResizeHandle(c, &a.RightDrawerWidth, 280, maxRight, RightDrawerDefault)
 				a.renderRightDrawer(c)
 			} else {
+				drawerTc := a.ThemeMgr.Colors()
 				// Floating rounded Side Tools Drawer positioned cleanly BELOW the 36px header.
 				topOffset := WorkspaceTopBarHeight + 8
 				rScrim := ui.Box(c.Key("right-drawer-scrim")).Absolute().
 					Left(0).Top(WorkspaceTopBarHeight).Right(0).Bottom(0).
-					Background(ui.RGBA(0, 0, 0, 0.10))
+					Background(drawerTc.DrawerScrim)
 				if rScrim.Clicked() {
 					a.ShowRightDrawer = false
 					a.RightDrawerMaximized = false
@@ -4982,12 +4389,11 @@ func (a *AppUI) renderMainColumn(c *ui.Context) {
 				if winW, _ := c.Size(); winW > 0 && winW*0.58 < dW {
 					dW = winW * 0.58
 				}
-				drawerTc := a.ThemeMgr.Colors()
 				ui.Box(c.Key("right-floating-drawer")).Absolute().
 					Right(10).Top(topOffset).Bottom(10).Width(dW).
 					Radius(14).Background(drawerTc.Elevated).
 					BorderWidth(1).BorderColor(drawerTc.BorderStrong).
-					Shadow(-6, 10, 32, 0, ui.RGBA(0, 0, 0, 0.30)).Clip().
+					Shadow(-6, 10, 32, 0, drawerTc.ShadowMd).Clip().
 					Children(func() {
 						a.renderRightDrawer(c)
 					})

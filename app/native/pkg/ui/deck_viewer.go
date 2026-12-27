@@ -78,7 +78,10 @@ func (a *AppUI) scanWorkspaceDecks() []string {
 // re-opened the deck one frame after closeDeckViewer nilled the webview,
 // making the close button a no-op. It clears when a new deck is requested.
 // Deck pane state is UI-thread-only, like the rest of AppUI.
-var deckDismissed bool
+var (
+	deckDismissed         bool
+	deckOpenAttemptedPath string
+)
 
 // openDeckViewer initializes or reloads the Deck & Motion WebView. Remote
 // (ssh://) paths are tracked but never loaded into a file:// web view; the
@@ -119,6 +122,7 @@ func (a *AppUI) openDeckViewer(fullPath string) {
 	}
 
 	a.DeckCurrentPath = fullPath
+	deckOpenAttemptedPath = fullPath
 	if a.Window != nil && mygo.WebViewAvailable() && fullPath != "" && !strings.HasPrefix(fullPath, "ssh://") {
 		if _, err := os.Stat(fullPath); err == nil {
 			wv, err := a.Window.NewWebView(mygo.WebViewOptions{
@@ -141,6 +145,7 @@ func (a *AppUI) closeDeckViewer() {
 	a.DeckCurrentPath = ""
 	a.DeckFilesScanned = false
 	deckDismissed = true
+	deckOpenAttemptedPath = ""
 }
 
 // renderDeckPane renders the full Presentation & Motion Deck viewer tab.
@@ -157,7 +162,7 @@ func (a *AppUI) renderDeckPane(c *ui.Context) {
 	if !deckDismissed {
 		if a.DeckCurrentPath == "" && len(a.DeckFiles) > 0 {
 			a.openDeckViewer(a.DeckFiles[0])
-		} else if a.DeckWebView == nil && a.DeckCurrentPath != "" && !strings.HasPrefix(a.DeckCurrentPath, "ssh://") {
+		} else if a.DeckWebView == nil && a.DeckCurrentPath != "" && a.DeckCurrentPath != deckOpenAttemptedPath && !strings.HasPrefix(a.DeckCurrentPath, "ssh://") {
 			a.openDeckViewer(a.DeckCurrentPath)
 		}
 	}

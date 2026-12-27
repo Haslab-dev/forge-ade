@@ -134,7 +134,17 @@ func ExportMotionToMP4(ctx context.Context, srcPath, destPath string, durationSe
 			"--screenshot="+framePath,
 			"file://"+srcPath,
 		)
-		_ = cmd.Run()
+		setProcessGroup(cmd)
+		if startErr := cmd.Start(); startErr == nil {
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			select {
+			case <-done:
+			case <-capCtx.Done():
+				killProcessGroup(cmd)
+				<-done
+			}
+		}
 		cancel()
 	}
 

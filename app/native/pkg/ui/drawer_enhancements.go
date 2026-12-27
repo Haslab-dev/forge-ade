@@ -133,7 +133,7 @@ func (a *AppUI) renderOutlinePane(c *ui.Context) {
 						}
 						ui.Text(c, item.Kind).FontSize(9.5).FontWeight(600).TextColor(badgeColor)
 						ui.Text(c, item.Name).FontSize(11.5).TextColor(tc.Text).Grow(1).SingleLine()
-						ui.Text(c, fmt.Sprintf(":%d", item.Line)).FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+						ui.Text(c, fmt.Sprintf(":%d", item.Line)).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 					})
 					if row.Hovered() {
 						row.Background(tc.Text.Alpha(0.05))
@@ -174,7 +174,7 @@ func (a *AppUI) renderTimelinePane(c *ui.Context) {
 				}
 				pill := ui.Row(c.Key("tl-f-"+f.id)).Height(22).Padding(0, 8).Radius(6).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Background(bg).
-					BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+					BorderWidth(1).BorderColor(tc.Border)
 				pill.Children(func() {
 					ui.Text(c, f.label).FontSize(10.5).FontWeight(600).TextColor(fg)
 				})
@@ -236,7 +236,7 @@ func (a *AppUI) renderTimelinePane(c *ui.Context) {
 						dotColor = tc.Error
 					}
 					row := ui.Column(c.Key("tl-item-"+t.ID)).Padding(8, 10).Gap(3).Radius(8).
-						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.65))
+						Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 					row.Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Size(7, 7).Radius(4).Background(dotColor)
@@ -245,7 +245,7 @@ func (a *AppUI) renderTimelinePane(c *ui.Context) {
 						})
 						detail := t.Command
 						if detail != "" {
-							ui.Text(c, detail).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+							ui.Text(c, detail).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 						}
 					})
 				}
@@ -286,7 +286,7 @@ func (a *AppUI) renderDetectedPortsBar(c *ui.Context, tc theme.ThemeColors) {
 		return
 	}
 	ui.Row(c.Key("detected-ports-bar")).Padding(4, 10).Gap(6).AlignItems(ui.Center).
-		Background(tc.Canvas.Alpha(0.35)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+		Background(tc.Canvas.Alpha(0.35)).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 		ui.Text(c, "Ports:").FontSize(10.5).FontWeight(600).TextColor(tc.TextMuted)
 		for _, u := range localURLs {
 			target := u
@@ -295,7 +295,7 @@ func (a *AppUI) renderDetectedPortsBar(c *ui.Context, tc theme.ThemeColors) {
 				Background(tc.Accent.Alpha(0.12)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.4))
 			pill.Children(func() {
 				ui.Icon(c, icons.TablerExternalLink).Width(10).Height(10).TextColor(tc.Accent)
-				ui.Text(c, target).FontSize(10.5).Font("monospace").TextColor(tc.Accent).SingleLine()
+				ui.Text(c, target).FontSize(10.5).Font(theme.FontMono).TextColor(tc.Accent).SingleLine()
 			})
 			if pill.Clicked() {
 				a.BrowserURLCurrent = target

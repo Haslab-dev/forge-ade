@@ -36,7 +36,7 @@ func (a *AppUI) studioOpenArtifactInCodeEditor(m *corestudio.ArtifactManifest) {
 	if m == nil {
 		return
 	}
-	st := a.studioV2()
+	st := a.studioState()
 	if st.Store == nil {
 		return
 	}
@@ -62,7 +62,7 @@ func (a *AppUI) studioExportArtifactToWorkspaceRepo(m *corestudio.ArtifactManife
 		a.queueToast(ui.Toast{Title: "No active workspace repo", Type: "error"})
 		return
 	}
-	st := a.studioV2()
+	st := a.studioState()
 	if relDir == "" {
 		relDir = "web/public/demos"
 	}

@@ -194,11 +194,21 @@ func (a *AppUI) sessionNeedsApproval(sess *agent.AgentSession) bool {
 	if sess.Status == "awaiting-approval" || sess.Status == "waiting_permission" {
 		return true
 	}
-	if a.Agent != nil && a.Agent.ActiveSessionID == sess.ID {
-		for _, m := range a.Agent.Messages {
-			if m.PendingApproval != nil && !m.PendingApproval.Resolved {
-				return true
+	if a.Agent != nil {
+		a.Agent.Lock()
+		isActive := a.Agent.ActiveSessionID == sess.ID
+		var hasPending bool
+		if isActive {
+			for _, m := range a.Agent.Messages {
+				if m != nil && m.PendingApproval != nil && !m.PendingApproval.Resolved {
+					hasPending = true
+					break
+				}
 			}
+		}
+		a.Agent.Unlock()
+		if hasPending {
+			return true
 		}
 	}
 	return false
@@ -679,7 +689,7 @@ func headerSurfaceButton(c *ui.Context, tc theme.ThemeColors, icon *ui.SVG, labe
 	})
 	if active {
 		btn.Background(tc.SurfaceOverlay).
-			Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.16))
+			Shadow(0, 1, 2, 0, tc.ShadowSm)
 	} else if btn.Hovered() {
 		btn.Background(tc.ToolbarControlHover)
 	}

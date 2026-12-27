@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 	"github.com/hasdev/forge-ade/core/music"
 )
 
@@ -77,7 +78,7 @@ func (a *AppUI) renderMusicModal(c *ui.Context) {
 	a.modal(c, &a.ShowMusicModal, func() {
 		panel := ui.Column(c.Key("music-modal")).Width(500).MaxHeight(540).Radius(14).
 			Background(modalOpaqueSurface(tc)).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 72, -16, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 24, 72, -16, tc.ShadowLg).Clip()
 		panel.Children(func() {
 			// Header
 			ui.Row(c).Padding(12, 14).Gap(8).AlignItems(ui.Center).
@@ -111,7 +112,7 @@ func (a *AppUI) renderMusicModal(c *ui.Context) {
 
 			// Now Playing & Transport Controls
 			ui.Column(c).Padding(12, 14).Gap(10).Background(tc.Surface.Alpha(0.55)).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				curTitle := "No track selected"
 				if snap.CurrentIdx >= 0 && snap.CurrentIdx < len(snap.Tracks) {
 					curTitle = snap.Tracks[snap.CurrentIdx].Title
@@ -131,14 +132,14 @@ func (a *AppUI) renderMusicModal(c *ui.Context) {
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, icons.TablerVolume).Width(12).Height(12).TextColor(tc.TextMuted)
 						volDown := ui.Row(c.Key("mus-vol-dn")).Size(20, 20).Radius(4).Background(tc.Canvas).
-							BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+							BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 						volDown.Children(func() { ui.Text(c, "−").FontSize(11).TextColor(tc.Text) })
 						if volDown.Clicked() {
 							mgr.SetVolume(snap.Volume - 10)
 						}
-						ui.Text(c, fmt.Sprintf("%d%%", snap.Volume)).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted)
+						ui.Text(c, fmt.Sprintf("%d%%", snap.Volume)).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted)
 						volUp := ui.Row(c.Key("mus-vol-up")).Size(20, 20).Radius(4).Background(tc.Canvas).
-							BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+							BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 						volUp.Children(func() { ui.Text(c, "+").FontSize(11).TextColor(tc.Text) })
 						if volUp.Clicked() {
 							mgr.SetVolume(snap.Volume + 10)
@@ -154,7 +155,7 @@ func (a *AppUI) renderMusicModal(c *ui.Context) {
 						if snap.Shuffle {
 							shufBtn.Background(tc.Accent.Alpha(0.16)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.4))
 						} else {
-							shufBtn.Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+							shufBtn.Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border)
 						}
 						shufBtn.Children(func() {
 							col := tc.TextMuted
@@ -174,7 +175,7 @@ func (a *AppUI) renderMusicModal(c *ui.Context) {
 						if repActive {
 							repBtn.Background(tc.Accent.Alpha(0.16)).BorderWidth(1).BorderColor(tc.Accent.Alpha(0.4))
 						} else {
-							repBtn.Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+							repBtn.Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border)
 						}
 						repBtn.Children(func() {
 							col := tc.TextMuted
@@ -212,7 +213,7 @@ func (a *AppUI) renderMusicModal(c *ui.Context) {
 							if snap.Playing && !snap.Paused {
 								ic = icons.TablerPlayerPause
 							}
-							ui.Icon(c, ic).Width(14).Height(14).TextColor(tc.Canvas)
+							ui.Icon(c, ic).Width(14).Height(14).TextColor(tc.AccentForeground)
 						})
 						if playBtn.Clicked() {
 							if err := mgr.TogglePlayPause(); err != nil && len(snap.Tracks) == 0 {
@@ -260,7 +261,7 @@ func (a *AppUI) renderMusicModal(c *ui.Context) {
 							if isCur && snap.Playing && !snap.Paused {
 								ui.Icon(c, icons.TablerPlayerPlay).Width(11).Height(11).TextColor(tc.Accent)
 							} else {
-								ui.Text(c, fmt.Sprintf("%d.", i+1)).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).Width(20)
+								ui.Text(c, fmt.Sprintf("%d.", i+1)).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).Width(20)
 							}
 							titleCol := tc.Text
 							if isCur {
@@ -293,7 +294,7 @@ func (a *AppUI) renderMusicModal(c *ui.Context) {
 			// Footer actions
 			if len(snap.Tracks) > 0 {
 				ui.Row(c).Padding(8, 14).AlignItems(ui.Center).Justify(ui.SpaceBetween).
-					Background(tc.Surface.Alpha(0.4)).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+					Background(tc.Surface.Alpha(0.4)).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
 					ui.Text(c, strings.ToUpper(music.RepeatAll[:0])+"Local audio · zero-RAM native playback").FontSize(10).TextColor(tc.TextMuted)
 					clrBtn := ui.Row(c.Key("mus-clear")).Height(22).Padding(0, 8).Radius(5).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer)

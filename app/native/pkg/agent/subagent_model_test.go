@@ -82,7 +82,7 @@ func TestSubagentRecordSnapshotAndWakeMailbox(t *testing.T) {
 		t.Fatalf("expected streak=1, got %d", got)
 	}
 
-	// If parent is running when worker finishes, notice stays queued until parent's HandleTurnDone.
+	// If parent is running when worker finishes a turn, notice stays queued until parent's HandleTurnDone.
 	coord := as.FindSession("coord-1")
 	as.mu.Lock()
 	coord.Status = "running"
@@ -90,6 +90,14 @@ func TestSubagentRecordSnapshotAndWakeMailbox(t *testing.T) {
 		ID:        99,
 		Role:      "assistant",
 		Text:      "Waiting for worker",
+		Done:      false,
+		Timestamp: time.Now(),
+	})
+	ws.Status = "running"
+	ws.Messages = append(ws.Messages, &ChatMessage{
+		ID:        3,
+		Role:      "assistant",
+		Text:      "Second audit pass complete.",
 		Done:      false,
 		Timestamp: time.Now(),
 	})

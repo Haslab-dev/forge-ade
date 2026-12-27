@@ -242,7 +242,7 @@ func (a *AppUI) applySplitPreset(preset string) {
 		for _, id := range cur {
 			used[id] = true
 		}
-		for _, s := range a.Agent.Sessions {
+		for _, s := range a.Agent.AllSessions() {
 			if len(cur) >= need {
 				break
 			}
@@ -347,7 +347,7 @@ func (a *AppUI) renderMultiSplitWorkspace(c *ui.Context, tc theme.ThemeColors, r
 	}
 
 	// Gutter gap between panes (matte backdrop)
-	gutter := theme.GutterWidthV2
+	gutter := theme.GutterWidth
 
 	switch {
 	case layout == "grid" && len(splitIDs) >= 3:
@@ -463,7 +463,7 @@ func (a *AppUI) renderFullSplitChatPane(c *ui.Context, tc theme.ThemeColors, ses
 				if a.Agent == nil {
 					return
 				}
-				for _, s := range a.Agent.Sessions {
+				for _, s := range a.Agent.AllSessions() {
 					if s == nil || s.Archived {
 						continue
 					}

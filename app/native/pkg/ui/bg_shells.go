@@ -159,12 +159,53 @@ func formatMiniShellPreview(raw string) string {
 	return strings.Join(lines, "\n")
 }
 
+// activeBackgroundShellCount returns the count of running background shells
+// without doing file I/O or ANSI regex parsing. Used on every render frame by
+// the composer pill; full details are only fetched when the popover is open.
+func (a *AppUI) activeBackgroundShellCount(sessionID string) int {
+	if a.Engine == nil {
+		return 0
+	}
+	count := 0
+	var seen map[string]bool
+	if a.Engine.ToolReg != nil {
+		collect := func(sid string) {
+			for _, t := range a.Engine.ToolReg.ListTaskSnapshots(sid) {
+				if t.Status != tools.TaskRunning {
+					continue
+				}
+				if seen == nil {
+					seen = make(map[string]bool, 4)
+				}
+				if seen[t.ID] {
+					continue
+				}
+				seen[t.ID] = true
+				count++
+			}
+		}
+		if sessionID != "" {
+			collect(sessionID)
+		}
+		collect("")
+	}
+	if a.Engine.ShellMgr != nil {
+		for _, s := range a.Engine.ShellMgr.List() {
+			if s == nil || s.Type != terminal.SessionShell || s.StatusSnapshot() != "running" {
+				continue
+			}
+			count++
+		}
+	}
+	return count
+}
+
 // renderBgShellPill renders the active background shell indicator pill
 // (terminal icon + active count) in the composer strip. Clicking it toggles
 // the background shells popover modal.
 func (a *AppUI) renderBgShellPill(c *ui.Context, tc theme.ThemeColors, sessionID string) {
-	shells := a.activeBackgroundShells(sessionID)
-	if len(shells) == 0 {
+	shellCount := a.activeBackgroundShellCount(sessionID)
+	if shellCount == 0 {
 		if a.ShowBgShellPopover {
 			a.ShowBgShellPopover = false
 		}
@@ -183,7 +224,7 @@ func (a *AppUI) renderBgShellPill(c *ui.Context, tc theme.ThemeColors, sessionID
 	pill.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(tc.Success)
 		ui.Icon(c, icons.TablerTerminal).Width(13).Height(13).TextColor(tc.Success)
-		ui.Text(c, fmt.Sprintf("%d", len(shells))).FontSize(12).FontWeight(600).TextColor(tc.Success)
+		ui.Text(c, fmt.Sprintf("%d", shellCount)).FontSize(12).FontWeight(600).TextColor(tc.Success)
 	})
 	if pill.Clicked() {
 		a.ShowBgShellPopover = !a.ShowBgShellPopover
@@ -207,11 +248,11 @@ func (a *AppUI) renderBgShellPopover(c *ui.Context, tc theme.ThemeColors, sessio
 	a.modal(c, &a.ShowBgShellPopover, func() {
 		card := ui.Column(c.Key("bg-shell-popover")).Width(520).MaxHeight(520).Radius(14).
 			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 24, 64, -24, ui.RGBA(0, 0, 0, 0.55)).Clip()
+			Shadow(0, 24, 64, -24, tc.ShadowLg).Clip()
 		card.Children(func() {
 			// Header
 			header := ui.Row(c).Height(42).Padding(0, 16).Gap(8).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45))
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle)
 			header.Children(func() {
 				ui.Icon(c, icons.TablerTerminal).Width(14).Height(14).TextColor(tc.Success)
 				ui.Text(c, "Background Shells").FontSize(13).FontWeight(600).TextColor(tc.Text).Grow(1)
@@ -247,14 +288,14 @@ func (a *AppUI) renderBgShellPopover(c *ui.Context, tc theme.ThemeColors, sessio
 						sh := entry
 						elapsed := time.Since(sh.StartedAt).Truncate(time.Second)
 						item := ui.Column(c.Key("bg-shell-item-"+sh.Source+"-"+sh.ID)).
-							Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).
+							Radius(10).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
 							Padding(10, 12).Gap(8)
 						item.Children(func() {
 							// Session name + timer badge + elapsed + x kill button
 							top := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth()
 							top.Children(func() {
 								ui.Box(c).Size(7, 7).Radius(4).Background(tc.Success)
-								ui.Text(c, sh.Name).FontSize(12).Font("monospace").FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
+								ui.Text(c, sh.Name).FontSize(12).Font(theme.FontMono).FontWeight(600).TextColor(tc.Text).Grow(1).SingleLine()
 								if sched, ok := schedByTask[sh.ID]; ok {
 									badgeText, badgeColor, badgeIcon := scheduleStatusBadge(sched, tc, now)
 									ui.Row(c).Height(20).Padding(0, 6).Gap(4).Radius(999).AlignItems(ui.Center).
@@ -285,13 +326,13 @@ func (a *AppUI) renderBgShellPopover(c *ui.Context, tc theme.ThemeColors, sessio
 							// Mini shell output preview
 							previewText := sh.Preview
 							previewBox := ui.Column(c).FillWidth().Radius(6).Padding(8, 10).
-								Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.45))
+								Background(tc.Canvas).BorderWidth(1).BorderColor(tc.BorderSubtle)
 							previewBox.Children(func() {
 								if previewText == "" {
-									ui.Text(c, "Waiting for output…").FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+									ui.Text(c, "Waiting for output…").FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 								} else {
 									ui.Scroll(c).MaxHeight(130).Children(func() {
-										ui.Text(c, previewText).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).Selectable()
+										ui.Text(c, previewText).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).Selectable()
 									})
 								}
 							})

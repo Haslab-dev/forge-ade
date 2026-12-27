@@ -337,7 +337,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 		// Unified 640×500 Model & Harness Picker (solid Elevated surface, zero dual-modal split).
 		ui.Column(c).Width(640).Height(500).Radius(16).
 			Background(tc.Elevated).BorderWidth(1).BorderColor(tc.BorderStrong).
-			Shadow(0, 24, 64, -20, ui.RGBA(0, 0, 0, 0.55)).Clip().Children(func() {
+			Shadow(0, 24, 64, -20, tc.ShadowLg).Clip().Children(func() {
 
 			// 1. Search Bar Header
 			ui.Row(c).Height(44).Padding(0, 12).Gap(8).AlignItems(ui.Center).
@@ -469,7 +469,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 									}())
 								})
 								if isPillActive {
-									pBtn.Background(tc.Text).TextColor(tc.Canvas)
+									pBtn.Background(tc.Text).TextColor(tc.AccentForeground)
 								} else {
 									pBtn.Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 									if pBtn.Hovered() {
@@ -842,7 +842,7 @@ func (a *AppUI) renderModelProviderPaletteModal(c *ui.Context) {
 									}())
 								})
 								if isEfActive {
-									btn.Background(tc.Text).TextColor(tc.Canvas)
+									btn.Background(tc.Text).TextColor(tc.AccentForeground)
 								} else if btn.Hovered() {
 									btn.Background(tc.Text.Alpha(0.04))
 								}

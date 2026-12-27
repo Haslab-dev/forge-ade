@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
 	"github.com/hasdev/forge-ade/app/native/pkg/terminal"
+	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
 // OpenTerminalSnippetsModal opens the snippets dialog with optional draft command.
@@ -79,7 +80,7 @@ func (a *AppUI) renderTerminalSnippetsModal(c *ui.Context) {
 	a.modal(c, &a.ShowTerminalSnippetsModal, func() {
 		modal := ui.Column(c).Width(680).MaxHeight(600).Radius(12).
 			Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).
-			Shadow(0, 16, 48, -12, ui.RGBA(0, 0, 0, 0.65)).Clip()
+			Shadow(0, 16, 48, -12, tc.ShadowLg).Clip()
 
 		modal.Children(func() {
 			// 1. Header Bar: Title, Tabs ("Snippets" / "History"), Close button
@@ -131,7 +132,7 @@ func (a *AppUI) renderTerminalSnippetsModal(c *ui.Context) {
 
 			// 2. Toolbar & Category Bar (if Snippets tab)
 			ui.Row(c).Height(40).Padding(0, 14).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 				// Search Input
 				ui.Row(c).Width(240).Height(28).Radius(6).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).Children(func() {
@@ -227,7 +228,7 @@ func (a *AppUI) renderTerminalSnippetsModal(c *ui.Context) {
 						saveBtn := ui.Row(c).Height(24).Radius(5).Padding(0, 10).AlignItems(ui.Center).
 							Background(tc.Accent)
 						saveBtn.Children(func() {
-							ui.Text(c, "Save Snippet").FontSize(10).FontWeight(600).TextColor(tc.Canvas)
+							ui.Text(c, "Save Snippet").FontSize(10).FontWeight(600).TextColor(tc.AccentForeground)
 						})
 						if saveBtn.Clicked() && strings.TrimSpace(a.TerminalSnippetDraftTitle) != "" && strings.TrimSpace(a.TerminalSnippetDraftCmd) != "" {
 							if a.TerminalSnippetEditID != "" {
@@ -257,7 +258,7 @@ func (a *AppUI) renderTerminalSnippetsModal(c *ui.Context) {
 						for _, it := range histItems {
 							thisIt := it
 							row := ui.Row(c.Key("hist-"+thisIt.ID)).Radius(8).Padding(8, 10).Gap(10).AlignItems(ui.Center).
-								Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+								Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 
 							row.Children(func() {
 								// Favorite Star Button
@@ -275,7 +276,7 @@ func (a *AppUI) renderTerminalSnippetsModal(c *ui.Context) {
 								}
 
 								ui.Column(c).Grow(1).Gap(2).Children(func() {
-									ui.Text(c, thisIt.Command).FontSize(11).Font("monospace").TextColor(tc.Text).SingleLine()
+									ui.Text(c, thisIt.Command).FontSize(11).Font(theme.FontMono).TextColor(tc.Text).SingleLine()
 									timeStr := thisIt.Timestamp.Format("15:04:05")
 									if !thisIt.Timestamp.IsZero() {
 										dur := time.Since(thisIt.Timestamp)
@@ -325,7 +326,7 @@ func (a *AppUI) renderTerminalSnippetsModal(c *ui.Context) {
 						for _, sn := range snips {
 							thisSn := sn
 							row := ui.Row(c.Key("snip-"+thisSn.ID)).Radius(8).Padding(8, 12).Gap(10).AlignItems(ui.Center).
-								Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+								Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 
 							row.Children(func() {
 								// Category badge
@@ -354,7 +355,7 @@ func (a *AppUI) renderTerminalSnippetsModal(c *ui.Context) {
 									if thisSn.Description != "" {
 										ui.Text(c, thisSn.Description).FontSize(10).TextColor(tc.TextMuted).SingleLine()
 									}
-									ui.Text(c, thisSn.Command).FontSize(11).Font("monospace").TextColor(tc.Accent).SingleLine()
+									ui.Text(c, thisSn.Command).FontSize(11).Font(theme.FontMono).TextColor(tc.Accent).SingleLine()
 								})
 
 								// Copy button

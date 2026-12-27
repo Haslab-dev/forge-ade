@@ -30,11 +30,7 @@ static void iab_set_load_script(const char *js);
 static const char kForgeIABTag = 0;
 
 static void iab_log(NSString *msg) {
-	FILE *f = fopen("/tmp/forge_iab.log", "a");
-	if (f) {
-		fprintf(f, "[%s] %s\n", [NSDate date].description.UTF8String, msg.UTF8String);
-		fclose(f);
-	}
+	(void)msg;
 }
 
 static void iab_log_str(const char *msg) {

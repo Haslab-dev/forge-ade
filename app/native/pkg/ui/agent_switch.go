@@ -162,7 +162,7 @@ func (a *AppUI) renderComposerAgentChip(c *ui.Context, tc theme.ThemeColors, as 
 	armed := a.currentArmedSwitch() != nil
 
 	chipBg := tc.Surface
-	chipBorder := tc.Border.Alpha(0.6)
+	chipBorder := tc.Border
 	textColor := tc.TextMuted
 	if armed {
 		chipBg = tc.Accent.Alpha(0.12)
@@ -212,7 +212,7 @@ func (a *AppUI) renderComposerAgentChip(c *ui.Context, tc theme.ThemeColors, as 
 		if armed {
 			cancelBtn := ui.Row(c.Key("composer-agent-cancel")).Size(22, 22).Radius(6).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+				Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 			cancelBtn.Tooltip("Cancel armed agent switch")
 			cancelBtn.Children(func() {
 				ui.Icon(c, icons.TablerX).Width(11).Height(11).TextColor(tc.TextMuted)

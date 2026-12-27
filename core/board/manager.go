@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hasdev/forge-ade/core/fsutil"
 	internalgit "github.com/hasdev/forge-ade/core/git"
 )
 
@@ -304,7 +305,7 @@ func (m *Manager) SaveTask(wsFolder string, task Task) (Task, error) {
 		return task, err
 	}
 
-	if err := os.WriteFile(filePath, bytes, 0644); err != nil {
+	if err := fsutil.WriteFileAtomic(filePath, bytes, 0644); err != nil {
 		return task, err
 	}
 
@@ -356,7 +357,7 @@ func (m *Manager) DeleteTask(wsFolder string, taskIDOrKey string) error {
 		return err
 	}
 
-	if err := os.WriteFile(filePath, bytes, 0644); err != nil {
+	if err := fsutil.WriteFileAtomic(filePath, bytes, 0644); err != nil {
 		return err
 	}
 
@@ -422,7 +423,7 @@ func (m *Manager) MoveTaskStatus(wsFolder string, taskIDOrKey string, status str
 		return updated, err
 	}
 
-	if err := os.WriteFile(filePath, bytes, 0644); err != nil {
+	if err := fsutil.WriteFileAtomic(filePath, bytes, 0644); err != nil {
 		return updated, err
 	}
 

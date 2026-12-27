@@ -79,10 +79,10 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 
 	pill := ui.Row(c.Key(fmt.Sprintf("turn-cost-%d", msg.ID))).Height(20).Padding(0, 7).Gap(4).Radius(5).
 		AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.55))
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.BorderSubtle)
 	pill.Tooltip(tooltip)
 	pill.Children(func() {
-		ui.Text(c, summary).FontSize(10).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+		ui.Text(c, summary).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 	})
 	if pill.Hovered() {
 		pill.Background(tc.Text.Alpha(0.05))
@@ -98,7 +98,7 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 
 	if a.ExpandedCostMsgID == msg.ID {
 		ui.Row(c.Key(fmt.Sprintf("turn-cost-detail-%d", msg.ID))).Padding(5, 8).Gap(10).Radius(6).
-			Background(tc.Canvas.Alpha(0.55)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+			Background(tc.Canvas.Alpha(0.55)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 			if hasUsage {
 				ui.Text(c, fmt.Sprintf("In: %d", u.InputTokens)).FontSize(10).TextColor(tc.TextMuted)
 				if u.CachedTokens > 0 {
@@ -109,7 +109,7 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 					ui.Text(c, fmt.Sprintf("Total: %d", u.TotalTokens)).FontSize(10).TextColor(tc.Text)
 				}
 				if tps > 0 {
-					ui.Text(c, fmt.Sprintf("%.1f tok/s", tps)).FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+					ui.Text(c, fmt.Sprintf("%.1f tok/s", tps)).FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 				}
 				if u.CostUSD > 0 {
 					ui.Text(c, fmt.Sprintf("$%.5f", u.CostUSD)).FontSize(10).FontWeight(600).TextColor(tc.Accent)
@@ -118,7 +118,7 @@ func (a *AppUI) renderTurnCostPill(c *ui.Context, tc theme.ThemeColors, sess *ag
 			if hasTel && tel.Turns > 0 {
 				ui.Text(c, fmt.Sprintf("fast:%d / reason:%d · cache busts:%d · 400:%d",
 					tel.FastTurns, tel.ReasoningTurns, tel.CacheBusts, tel.HTTP400Count)).
-					FontSize(10).Font("monospace").TextColor(tc.TextMuted)
+					FontSize(10).Font(theme.FontMono).TextColor(tc.TextMuted)
 			}
 		})
 	}

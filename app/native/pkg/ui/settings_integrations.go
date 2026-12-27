@@ -208,7 +208,7 @@ func (a *AppUI) renderSettingsForgeMCPSyncCard(c *ui.Context, tc theme.ThemeColo
 						Badge(c, tc, "INTERNAL", tc.Accent)
 						Badge(c, tc, "SYNCED", tc.Success)
 					})
-					ui.Text(c, "Direct ToolReg bindings (zero-IPC native WebView testing)").FontSize(10.5).Font("monospace").TextColor(tc.TextMuted)
+					ui.Text(c, "Direct ToolReg bindings (zero-IPC native WebView testing)").FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted)
 				})
 			})
 
@@ -232,7 +232,7 @@ func (a *AppUI) renderSettingsForgeMCPSyncCard(c *ui.Context, tc theme.ThemeColo
 								Badge(c, tc, "NOT FOUND", tc.TextMuted)
 							}
 						})
-						ui.Text(c, thisSt.ConfigPath).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+						ui.Text(c, thisSt.ConfigPath).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 					})
 
 					if thisSt.Installed {
@@ -645,7 +645,7 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 							if spec == "" {
 								spec = thisS.URL
 							}
-							ui.Text(c, spec).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+							ui.Text(c, spec).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 							if connErr != nil {
 								ui.Text(c, connErr.Error()).FontSize(11).TextColor(dotCol).SingleLine()
 							}
@@ -655,7 +655,7 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 							connBtn := ui.Row(c.Key("mcp-oauth-"+thisS.Name)).Height(26).Padding(0, 10).Radius(6).
 								Background(tc.Warning).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 							connBtn.Children(func() {
-								ui.Text(c, "Connect").FontSize(11).FontWeight(600).TextColor(tc.Canvas)
+								ui.Text(c, "Connect").FontSize(11).FontWeight(600).TextColor(tc.AccentForeground)
 							})
 							if connBtn.Clicked() {
 								c.OpenURL(thisS.URL)
@@ -755,7 +755,7 @@ func (a *AppUI) renderSettingsTabMCPReal(c *ui.Context, tc theme.ThemeColors, sm
 						ui.Column(c.Key("mcp-tool-list-"+thisS.Name)).Padding(6, 10).Gap(3).Radius(6).Background(tc.Canvas).Children(func() {
 							for _, t := range mgr.ListConnectedTools() {
 								if t.ServerName == thisS.Name {
-									ui.Text(c, "• "+t.Name+" — "+truncRunes(t.Description, 70)).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted)
+									ui.Text(c, "• "+t.Name+" — "+truncRunes(t.Description, 70)).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted)
 								}
 							}
 						})
@@ -804,7 +804,7 @@ func (a *AppUI) renderMCPCatalogSection(c *ui.Context, tc theme.ThemeColors, sm 
 				hasRT := err == nil
 				isInst := installed[item.Name]
 				ui.Row(c.Key("mcp-cat-"+item.Name)).Padding(8, 10).Gap(8).Radius(6).
-					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.5)).AlignItems(ui.Center).Children(func() {
+					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.BorderSubtle).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).Gap(2).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, item.Name).FontSize(12).FontWeight(600).TextColor(tc.Text)
@@ -821,7 +821,7 @@ func (a *AppUI) renderMCPCatalogSection(c *ui.Context, tc theme.ThemeColors, sm 
 					if !isInst {
 						instBtn := ui.Row(c.Key("mcp-inst-"+item.Name)).Height(24).Padding(0, 10).Radius(5).
 							Background(tc.Accent).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-						instBtn.Children(func() { ui.Text(c, "Install").FontSize(10.5).FontWeight(600).TextColor(tc.Canvas) })
+						instBtn.Children(func() { ui.Text(c, "Install").FontSize(10.5).FontWeight(600).TextColor(tc.AccentForeground) })
 						if instBtn.Clicked() {
 							_, _ = mgr.SaveServer(mcp.ServerConfig{
 								Name:    item.Name,
@@ -1288,7 +1288,7 @@ func (a *AppUI) renderSettingsTabAutomations(c *ui.Context, tc theme.ThemeColors
 func renderOrchOptionPill(c *ui.Context, tc theme.ThemeColors, key, label string, active bool) ui.Element {
 	bg := tc.Surface
 	fg := tc.TextMuted
-	bdr := tc.Border.Alpha(0.7)
+	bdr := tc.Border
 	fw := 500
 	if active {
 		bg = tc.Accent.Alpha(0.14)
@@ -2005,7 +2005,7 @@ func (a *AppUI) renderSettingsTabBrowser(c *ui.Context, tc theme.ThemeColors, sm
 						if isSel {
 							btn.Background(tc.Accent.Alpha(0.15)).BorderColor(tc.Accent)
 						} else {
-							btn.Background(tc.SurfaceRaised).BorderColor(tc.Border.Alpha(0.6))
+							btn.Background(tc.SurfaceRaised).BorderColor(tc.Border)
 						}
 						btn.Children(func() {
 							labelColor := tc.TextMuted
@@ -2034,7 +2034,7 @@ func (a *AppUI) renderSettingsTabBrowser(c *ui.Context, tc theme.ThemeColors, sm
 						if isSel {
 							btn.Background(tc.Accent.Alpha(0.15)).BorderColor(tc.Accent)
 						} else {
-							btn.Background(tc.SurfaceRaised).BorderColor(tc.Border.Alpha(0.6))
+							btn.Background(tc.SurfaceRaised).BorderColor(tc.Border)
 						}
 						btn.Children(func() {
 							labelColor := tc.TextMuted
@@ -2283,7 +2283,7 @@ func (a *AppUI) renderSettingsTabHooks(c *ui.Context, tc theme.ThemeColors, sm *
 							}
 							Badge(c, tc, "not executed", tc.TextMuted)
 						})
-						ui.Text(c, thisH.Command).FontSize(11).Font("monospace").TextColor(tc.TextMuted)
+						ui.Text(c, thisH.Command).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted)
 					})
 					del := IconButton(c, tc, icons.TablerTrash, 13)
 					if del.Clicked() {

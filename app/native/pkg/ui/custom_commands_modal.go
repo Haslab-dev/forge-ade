@@ -33,7 +33,7 @@ func (a *AppUI) renderCustomCommandsModal(c *ui.Context) {
 			BorderWidth(1).BorderColor(tc.Border).Clip()
 		card.Children(func() {
 			ui.Row(c).Padding(14, 18).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.7)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				ui.Icon(c, icons.TablerCode).Width(15).Height(15).TextColor(tc.Accent)
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, "Custom Slash Commands").FontSize(14).FontWeight(600).TextColor(tc.Text)
@@ -50,7 +50,7 @@ func (a *AppUI) renderCustomCommandsModal(c *ui.Context) {
 
 			// Form
 			ui.Column(c).Padding(12, 18).Gap(8).Background(tc.Canvas.Alpha(0.35)).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 				ui.Row(c).Gap(8).Children(func() {
 					ui.TextInput(c.Key("cc-name"), &a.CustomCmdDraftName).
 						Placeholder("/review-pr").Width(160).Height(30).Padding(0, 10).
@@ -127,7 +127,7 @@ func (a *AppUI) renderCustomCommandsModal(c *ui.Context) {
 						idx := i
 						cc := cmd
 						row := ui.Row(c.Key("cc-row-"+cc.Name)).Padding(8, 12).Gap(8).AlignItems(ui.Center).
-							Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+							Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 						row.Children(func() {
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, cc.Name).FontSize(12.5).FontWeight(600).TextColor(tc.Accent)

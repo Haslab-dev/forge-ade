@@ -1530,5 +1530,6 @@ func (e *Engine) StopCloudflaredQuickTunnel() {
 	e.remoteMu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 	}
 }

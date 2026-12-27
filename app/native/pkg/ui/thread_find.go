@@ -59,7 +59,7 @@ func threadMessageHaystack(m *agent.ChatMessage) string {
 // header: query input, "n of m", prev/next, close — ThreadFindBar.tsx parity.
 func (a *AppUI) renderThreadFindBar(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState) {
 	bar := ui.Row(c.Key("thread-find")).Height(36).Gap(8).Padding(0, leftInsetOf(a, c), 6, leftInsetOf(a, c)).
-		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6))
+		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border)
 	bar.Children(func() {
 		searchBox := ui.Row(c).Height(28).Radius(8).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Focus.Alpha(0.5)).Grow(1).MaxWidth(360)

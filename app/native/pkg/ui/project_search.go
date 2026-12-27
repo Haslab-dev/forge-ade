@@ -14,6 +14,7 @@ import (
 	"github.com/Haslab-dev/RakitKode/search"
 	"github.com/egoist/mygo/ui"
 	"github.com/hasdev/forge-ade/app/native/pkg/icons"
+	"github.com/hasdev/forge-ade/app/native/pkg/theme"
 )
 
 // openProjectSearch opens the modal, prefilling the query from the active
@@ -59,11 +60,11 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 	a.modal(c, &a.ShowProjectSearch, func() {
 		panel := ui.Column(c.Key("ps-modal-panel")).Width(680).MaxHeight(560).Radius(18).
 			Background(tc.SurfaceOverlay).BorderWidth(1).BorderColor(tc.Border).Clip().
-			Shadow(0, 28, 80, -20, ui.RGBA(0, 0, 0, 0.58))
+			Shadow(0, 28, 80, -20, tc.ShadowLg)
 		panel.Children(func() {
 			// 1. Spotlight Search Bar: large borderless input + inline VSCode option toggles
 			ui.Row(c.Key("ps-spotlight-bar")).Height(52).Padding(0, 16).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.65)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 				if a.FileSearchBusy {
 					ui.Spinner(c).Size(16, 16).Label("")
 				} else {
@@ -104,7 +105,7 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 
 				// VSCode inline search toggles (only relevant for Content mode)
 				if a.FileSearchMode == "" || a.FileSearchMode == "content" {
-					ui.Box(c).Size(1, 18).Background(tc.Border.Alpha(0.5))
+					ui.Box(c).Size(1, 18).Background(tc.BorderSubtle)
 					a.renderSearchToggle(c, tc, "Aa", "Match Case", &a.FileSearchCase)
 					a.renderSearchToggle(c, tc, ".*", "Regular Expression", &a.FileSearchRegex)
 					a.renderSearchToggle(c, tc, "ab", "Match Whole Word", &a.FileSearchWholeWord)
@@ -133,7 +134,7 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 
 			// 2. Mode Pills Row (Spotlight location/scope style)
 			ui.Row(c.Key("ps-mode-strip")).Height(38).Padding(0, 16).Gap(6).AlignItems(ui.Center).
-				Background(tc.Surface.Alpha(0.5)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
+				Background(tc.Surface.Alpha(0.5)).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 				psModePill := func(id, lbl string, ic *ui.SVG) {
 					active := (id == "content" && (a.FileSearchMode == "" || a.FileSearchMode == "content")) || a.FileSearchMode == id
 					p := ui.Row(c.Key("ps-mode-"+id)).Height(24).Radius(999).Padding(0, 10).Gap(5).
@@ -141,7 +142,7 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 					if active {
 						p.Background(tc.Accent.Alpha(0.16)).BorderColor(tc.Accent.Alpha(0.45))
 					} else {
-						p.Background(tc.Surface).BorderColor(tc.Border.Alpha(0.7))
+						p.Background(tc.Surface).BorderColor(tc.Border)
 					}
 					p.Children(func() {
 						col := tc.TextMuted
@@ -187,7 +188,7 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 			// 3. Collapsible VSCode Filters & Replace Bar
 			if (a.FileSearchMode == "" || a.FileSearchMode == "content") && (a.FileSearchDetailsOpen || a.FileSearchReplaceOpen) {
 				ui.Column(c.Key("ps-vscode-details")).Padding(10, 16).Gap(8).
-					Background(tc.Surface.Alpha(0.7)).BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+					Background(tc.Surface.Alpha(0.7)).BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "Include").FontSize(11).TextColor(tc.TextMuted).Width(48)
 						ui.Row(c).Height(26).Radius(6).Padding(0, 8).AlignItems(ui.Center).
@@ -315,7 +316,7 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 								row.Children(func() {
 									ui.Icon(c, icons.TablerSymbol).Width(14).Height(14).TextColor(tc.Accent)
 									ui.Text(c, truncRunes(s.Content, 68)).FontSize(12.5).FontWeight(500).TextColor(tc.Text).Grow(1).SingleLine()
-									ui.Text(c, fmt.Sprintf("%s:%d", filepath.Base(s.Path), s.Line)).FontSize(11).Font("monospace").TextColor(tc.TextMuted).SingleLine()
+									ui.Text(c, fmt.Sprintf("%s:%d", filepath.Base(s.Path), s.Line)).FontSize(11).Font(theme.FontMono).TextColor(tc.TextMuted).SingleLine()
 								})
 								if row.Hovered() {
 									row.Background(tc.Text.Alpha(0.06))
@@ -358,8 +359,8 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 									row := ui.Row(c.Key(fmt.Sprintf("ps-%s-%d", p, j))).Height(26).Radius(6).
 										Padding(0, 8, 0, 26).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 									row.Children(func() {
-										ui.Text(c, fmt.Sprintf("%d", h.Line)).FontSize(10.5).Font("monospace").TextColor(tc.TextMuted).Width(36)
-										ui.Text(c, truncRunes(h.Content, 80)).FontSize(11.5).Font("monospace").TextColor(tc.Text).Grow(1).SingleLine()
+										ui.Text(c, fmt.Sprintf("%d", h.Line)).FontSize(10.5).Font(theme.FontMono).TextColor(tc.TextMuted).Width(36)
+										ui.Text(c, truncRunes(h.Content, 80)).FontSize(11.5).Font(theme.FontMono).TextColor(tc.Text).Grow(1).SingleLine()
 									})
 									if row.Hovered() {
 										row.Background(tc.Text.Alpha(0.05))
@@ -377,7 +378,7 @@ func (a *AppUI) renderProjectSearchModal(c *ui.Context) {
 
 			// 5. Minimal Spotlight Footer
 			ui.Row(c.Key("ps-footer")).Height(30).Padding(0, 16).Gap(12).AlignItems(ui.Center).
-				Background(tc.Surface.Alpha(0.45)).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.4)).Children(func() {
+				Background(tc.Surface.Alpha(0.45)).BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
 				if a.SearchStatusMsg != "" {
 					ui.Text(c, a.SearchStatusMsg).FontSize(11).TextColor(tc.Success)
 				}

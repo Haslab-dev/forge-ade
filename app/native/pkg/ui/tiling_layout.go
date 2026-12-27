@@ -26,7 +26,7 @@ func renderDropZoneOverlay(c *ui.Context, tc theme.ThemeColors, zone DropZone) {
 		return
 	}
 	box := ui.Box(c.Key("v2-drop-overlay")).Absolute().Background(tc.RunningBg).
-		BorderWidth(1.5).BorderColor(tc.Running.Alpha(0.65)).Radius(theme.RadiusPaneV2)
+		BorderWidth(1.5).BorderColor(tc.Running.Alpha(0.65)).Radius(theme.RadiusPane)
 	switch zone {
 	case DropZoneTop:
 		box.Left(4).Right(4).Top(4).HeightPercent(25)
@@ -224,11 +224,11 @@ func countPaneLeaves(n *PaneNode) int {
 
 // CanSplit checks ForgeADE v2's minimum pane size constraint (320×180px).
 func CanSplit(paneW, paneH float32, dir SplitDirection) bool {
-	gutter := theme.GutterWidthV2
+	gutter := theme.GutterWidth
 	if dir == SplitHorizontal {
-		return (paneW-gutter)/2 >= theme.MinPaneWidthV2
+		return (paneW-gutter)/2 >= theme.MinPaneWidth
 	}
-	return (paneH-gutter)/2 >= theme.MinPaneHeightV2
+	return (paneH-gutter)/2 >= theme.MinPaneHeight
 }
 
 // SplitPane splits targetID into two sibling leaves if constraints allow.
@@ -401,7 +401,7 @@ func (m *TilingPaneManager) ComputeRects(totalW, totalH float32) []PaneRect {
 		return []PaneRect{{NodeID: m.ZoomedPaneID, X: 0, Y: 0, W: totalW, H: totalH}}
 	}
 	var out []PaneRect
-	gutter := theme.GutterWidthV2
+	gutter := theme.GutterWidth
 	var walk func(n *PaneNode, x, y, w, h float32)
 	walk = func(n *PaneNode, x, y, w, h float32) {
 		if n == nil {

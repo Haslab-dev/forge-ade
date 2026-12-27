@@ -100,7 +100,7 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 
 	// Minimalist 1-row KPI Strip with hairline dividers
 	ui.Row(c.Key("acc-kpi-strip")).FillWidth().Padding(10, 14).Radius(10).
-		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).
+		Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).
 		AlignItems(ui.Center).Children(func() {
 		kpiCell := func(key, label, val string, col ui.Color) {
 			ui.Column(c.Key("acc-kpi-" + key)).Grow(1).Gap(2).Children(func() {
@@ -109,9 +109,9 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 			})
 		}
 		kpiCell("conn", "Connected", fmt.Sprintf("%d / %d accounts", signedCount, totalCount), tc.Text)
-		ui.Box(c).Size(1, 24).Background(tc.Border.Alpha(0.6)).Margin(0, 14, 0, 0)
+		ui.Box(c).Size(1, 24).Background(tc.Border).Margin(0, 14, 0, 0)
 		kpiCell("zai", "Z.AI Coding Plan", fmt.Sprintf("%d configured", zaiAccCount), tc.Accent)
-		ui.Box(c).Size(1, 24).Background(tc.Border.Alpha(0.6)).Margin(0, 14, 0, 0)
+		ui.Box(c).Size(1, 24).Background(tc.Border).Margin(0, 14, 0, 0)
 		statTxt := "All Healthy"
 		statCol := tc.Success
 		if limitedCount > 0 {
@@ -157,10 +157,10 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 		}
 
 		ui.Column(c.Key("acc-grp-" + grp.provider)).FillWidth().Radius(10).
-			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.75)).Children(func() {
+			Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 			// Group Header
 			ui.Row(c).FillWidth().Padding(11, 14).Gap(8).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.45)).Children(func() {
+				BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).Children(func() {
 				if grp.provider == accounts.ProviderZAI {
 					ui.Icon(c, icons.TablerCpu).Width(15).Height(15).TextColor(tc.Accent)
 				} else {
@@ -182,7 +182,7 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 						}
 					}
 					projBtn := ui.Row(c.Key("acc-proj-"+grp.provider)).Height(24).Padding(0, 8).Radius(6).
-						BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					projBtn.Children(func() {
 						ui.Text(c, projLbl).FontSize(10.5).TextColor(tc.TextMuted)
 					})
@@ -233,7 +233,7 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 			rowIdx := 0
 			addDivider := func() {
 				if rowIdx > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(tc.Border.Alpha(0.35))
+					ui.Box(c).FillWidth().Height(1).Background(tc.BorderSubtle)
 				}
 				rowIdx++
 			}
@@ -278,7 +278,7 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 			if len(list) >= 2 {
 				autoOn := mgr.AutoSwitchEnabled(grp.provider)
 				ui.Row(c).Padding(9, 14).Gap(8).AlignItems(ui.Center).
-					BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.35)).Children(func() {
+					BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
 					ui.Text(c, "Auto-switch on limit").FontSize(11).FontWeight(500).TextColor(tc.TextMuted).Grow(1)
 					togLbl := "Off"
 					togBg := tc.Canvas
@@ -289,7 +289,7 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 						togCol = tc.Warning
 					}
 					togBtn := ui.Row(c.Key("acc-auto-"+grp.provider)).Height(22).Padding(0, 9).Radius(5).
-						Background(togBg).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+						Background(togBg).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					togBtn.Children(func() {
 						ui.Text(c, togLbl).FontSize(10).FontWeight(600).TextColor(togCol)
 					})
@@ -342,7 +342,7 @@ func (a *AppUI) renderMinimalAgyRow(c *ui.Context, tc theme.ThemeColors, sm *set
 			if !acc.IsActive {
 				switching := sm != nil && sm.IsRefreshingQuota
 				swBtn := ui.Row(c.Key("agy-sw-"+acc.ID)).Height(24).Padding(0, 8).Radius(5).
-					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				swBtn.Children(func() {
 					lbl := "Switch"
 					if switching {
@@ -355,7 +355,7 @@ func (a *AppUI) renderMinimalAgyRow(c *ui.Context, tc theme.ThemeColors, sm *set
 				}
 			} else {
 				refBtn := ui.Row(c.Key("agy-ref-"+acc.ID)).Height(24).Padding(0, 8).Radius(5).Gap(4).
-					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				refBtn.Children(func() {
 					ui.Icon(c, icons.TablerRefresh).Width(11).Height(11).TextColor(tc.Accent)
 					lbl := "Check"
@@ -449,7 +449,7 @@ func (a *AppUI) renderMinimalAccountRow(c *ui.Context, tc theme.ThemeColors, sm 
 			if (provider == accounts.ProviderAntigravity || provider == accounts.ProviderZAI) && ac.SignedIn {
 				checking := a.AccountQuotaCheckingID == ac.ID || (sm != nil && sm.GLMQuotaRefreshingID == ac.ID)
 				chkBtn := ui.Row(c.Key("acc-chk-"+ac.ID)).Height(24).Padding(0, 8).Radius(5).Gap(4).
-					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				chkBtn.Children(func() {
 					ui.Icon(c, icons.TablerRefresh).Width(11).Height(11).TextColor(tc.Accent)
 					lbl := "Check"
@@ -543,7 +543,7 @@ func (a *AppUI) renderMinimalGLMProfileRow(c *ui.Context, tc theme.ThemeColors, 
 			ui.Box(c).Grow(1)
 
 			refBtn := ui.Row(c.Key("min-glm-ref-"+prof.ID)).Height(24).Padding(0, 8).Radius(5).Gap(4).
-				Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7)).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			refBtn.Children(func() {
 				ui.Icon(c, icons.TablerRefresh).Width(11).Height(11).TextColor(tc.Accent)
 				lbl := "Check"
@@ -723,10 +723,10 @@ func renderMinimalMeterCellAt(c *ui.Context, tc theme.ThemeColors, key string, b
 	}
 
 	ui.Column(c.Key("qcell-"+key)).Grow(1).MinWidth(0).Padding(8, 10).Radius(7).Gap(4).
-		Background(tc.Canvas.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.4)).Children(func() {
+		Background(tc.Canvas.Alpha(0.5)).BorderWidth(1).BorderColor(tc.BorderSubtle).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, b.Label).FontSize(10.5).FontWeight(500).TextColor(tc.TextMuted).Grow(1).SingleLine()
-			ui.Text(c, pctLabel).FontSize(10.5).FontWeight(700).Font("monospace").TextColor(col).Shrink(0)
+			ui.Text(c, pctLabel).FontSize(10.5).FontWeight(700).Font(theme.FontMono).TextColor(col).Shrink(0)
 		})
 		ui.Box(c).FillWidth().Height(4).Radius(2).Background(tc.SurfaceRaised).Children(func() {
 			if fillPct > 0 {

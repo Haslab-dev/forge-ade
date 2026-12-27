@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 // ThreadNote stores a user-authored global note accessible across all sessions.
@@ -75,9 +77,8 @@ func (a *AgentState) saveGlobalNotesLocked() {
 	if path == "" {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	if data, err := json.MarshalIndent(a.globalNotes, "", "  "); err == nil {
-		_ = os.WriteFile(path, data, 0o644)
+		_ = fsutil.WriteFileAtomic(path, data, 0o644)
 	}
 }
 

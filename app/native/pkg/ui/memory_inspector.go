@@ -107,7 +107,7 @@ func (a *AppUI) renderProjectMemoryInspector(c *ui.Context, tc theme.ThemeColors
 				idx := i
 				it := item
 				row := ui.Row(c.Key("mem-row-"+it.ID)).Padding(8, 12).Gap(8).AlignItems(ui.Center).
-					Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border.Alpha(0.7))
+					Radius(8).Background(tc.Surface).BorderWidth(1).BorderColor(tc.Border)
 				row.Children(func() {
 					pinColor := tc.IconMuted
 					if it.Pinned {

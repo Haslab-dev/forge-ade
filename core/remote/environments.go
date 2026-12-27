@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hasdev/forge-ade/core/fsutil"
 )
 
 // EnvironmentKind identifies how the desktop connects to a remote ForgeADE daemon.
@@ -91,7 +93,7 @@ func (s *EnvironmentStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, data, 0o600)
+	return fsutil.WriteFileAtomic(s.path, data, 0o600)
 }
 
 // List returns a snapshot of all saved remote environments.

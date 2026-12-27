@@ -42,11 +42,11 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 			card := ui.Column(c.Key("model-popover-card")).Width(450).MaxHeight(460).
 				Radius(14).Background(tc.Canvas).
 				BorderWidth(1).BorderColor(tc.Border).
-				Shadow(0, 12, 32, -4, ui.RGBA(0, 0, 0, 0.55)).Clip()
+				Shadow(0, 12, 32, -4, tc.ShadowLg).Clip()
 			card.Children(func() {
 				// 1. Search bar
 				ui.Row(c).Padding(10, 12, 8, 12).Gap(8).AlignItems(ui.Center).
-					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+					BorderWidth(0, 0, 1, 0).BorderColor(tc.Border).Children(func() {
 					ui.Icon(c, icons.TablerSearch).Width(13).Height(13).TextColor(tc.TextMuted)
 					in := ui.TextInputBase(c.Key("model-pop-search"), &a.ModelSearchQuery).
 						Placeholder("Filter models or providers...").Grow(1).FontSize(12.5)
@@ -62,7 +62,7 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 				})
 
 				// 2. Horizontal harness/agent tab strip (wrapped with Shrink(0) so labels never squish)
-				ui.Row(c).Padding(8, 12).Gap(5).Wrap().BorderWidth(0, 0, 1, 0).BorderColor(tc.Border.Alpha(0.5)).
+				ui.Row(c).Padding(8, 12).Gap(5).Wrap().BorderWidth(0, 0, 1, 0).BorderColor(tc.BorderSubtle).
 					Background(tc.Canvas.Alpha(0.4)).Children(func() {
 					a.renderHarnessTabPill(c, tc, "agent-internal", "Internal")
 					if a.ACPMgr != nil {
@@ -112,7 +112,7 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 
 				// 4. Pinned current model when filtered out
 				if !activeInList && strings.TrimSpace(activeModel) != "" {
-					ui.Column(c).Padding(4, 8).BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.5)).Children(func() {
+					ui.Column(c).Padding(4, 8).BorderWidth(1, 0, 0, 0).BorderColor(tc.BorderSubtle).Children(func() {
 						ui.Text(c, "Current model").FontSize(10).FontWeight(600).TextColor(tc.TextMuted).Padding(0, 6, 2, 6)
 						a.renderPopoverModelGroupRow(c, tc, as, modelGroup{base: activeBase, display: formatBaseModelDisplay(activeBase), defaultID: activeModel}, true, activeSuffixEffort)
 					})
@@ -120,7 +120,7 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 
 				// 5. Footer: Reasoning/Effort selector (swaps suffix on tiered models like gemini-helium) + Context usage
 				ui.Column(c).Padding(8, 12).Gap(6).Background(tc.Canvas.Alpha(0.35)).
-					BorderWidth(1, 0, 0, 0).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+					BorderWidth(1, 0, 0, 0).BorderColor(tc.Border).Children(func() {
 					var activeGroup *modelGroup
 					for i := range groups {
 						if groups[i].base == activeBase {
@@ -139,7 +139,7 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 								if active {
 									ApplyKeycapSurface(btn, tc)
 								} else {
-									btn.Background(tc.Surface.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.45))
+									btn.Background(tc.Surface.Alpha(0.5)).BorderWidth(1).BorderColor(tc.BorderSubtle)
 									if btn.Hovered() {
 										btn.Background(tc.Text.Alpha(0.06))
 									}
@@ -178,7 +178,7 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 								if active {
 									ApplyKeycapSurface(btn, tc)
 								} else {
-									btn.Background(tc.Surface.Alpha(0.5)).BorderWidth(1).BorderColor(tc.Border.Alpha(0.45))
+									btn.Background(tc.Surface.Alpha(0.5)).BorderWidth(1).BorderColor(tc.BorderSubtle)
 									if btn.Hovered() {
 										btn.Background(tc.Text.Alpha(0.06))
 									}
@@ -202,7 +202,7 @@ func (a *AppUI) renderModelPopover(c *ui.Context) {
 					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, fmt.Sprintf("Context: %d%% used", pct)).FontSize(10.5).TextColor(tc.TextMuted).Grow(1)
 						fullBtn := ui.Row(c.Key("model-pop-full")).Height(22).Padding(0, 8).Radius(5).
-							AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6))
+							AlignItems(ui.Center).Cursor(ui.CursorPointer).BorderWidth(1).BorderColor(tc.Border)
 						fullBtn.Children(func() {
 							ui.Text(c, "All Providers (⌘M)").FontSize(10.5).FontWeight(500).TextColor(tc.Text)
 						})
@@ -350,7 +350,7 @@ func (a *AppUI) renderPopoverModelGroupRow(c *ui.Context, tc theme.ThemeColors, 
 			if selected && preferredEffort != "" {
 				chipTxt = formatEffortLabel(preferredEffort)
 			}
-			ui.Row(c).Padding(1, 6).Radius(4).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border.Alpha(0.6)).Children(func() {
+			ui.Row(c).Padding(1, 6).Radius(4).Background(tc.SurfaceRaised).BorderWidth(1).BorderColor(tc.Border).Children(func() {
 				ui.Text(c, chipTxt).FontSize(9.5).FontWeight(500).TextColor(tc.TextMuted)
 			})
 		}

@@ -16,7 +16,7 @@ import (
 	corestudio "github.com/hasdev/forge-ade/core/studio"
 )
 
-func TestStudioV2SingleHeaderAndNoLegacyChrome(t *testing.T) {
+func TestStudioSingleHeaderAndNoLegacyChrome(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
@@ -24,13 +24,13 @@ func TestStudioV2SingleHeaderAndNoLegacyChrome(t *testing.T) {
 	defer app.Close()
 
 	app.setMode(ModeStudio)
-	st := newStudioV2StateAt(filepath.Join(dir, "studio_v2"), filepath.Join(dir, "legacy"))
+	st := newStudioStateAt(filepath.Join(dir, "studio_v2"), filepath.Join(dir, "legacy"))
 	m, err := st.Store.Create("Cliffside Villa 3D", corestudio.Kind3D, "16:9", []byte("<html><head></head><body>3d</body></html>"), nil, "initial", []string{"threejs"})
 	if err != nil {
 		t.Fatalf("create artifact failed: %v", err)
 	}
 	st.openArtifact(m.ID)
-	app.StudioV2 = st
+	app.StudioUI = st
 
 	// Ensure active header pill uses manifest title, not stale session title.
 	if app.Agent != nil && app.Agent.ActiveSession() != nil {
@@ -76,7 +76,7 @@ func TestStudioV2SingleHeaderAndNoLegacyChrome(t *testing.T) {
 	}
 }
 
-func TestStudioV2PaintCleanToolbarAndAIGuards(t *testing.T) {
+func TestStudioPaintCleanToolbarAndAIGuards(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
@@ -84,9 +84,9 @@ func TestStudioV2PaintCleanToolbarAndAIGuards(t *testing.T) {
 	defer app.Close()
 
 	app.setMode(ModeStudio)
-	st := newStudioV2StateAt(filepath.Join(dir, "studio_v2"), "")
+	st := newStudioStateAt(filepath.Join(dir, "studio_v2"), "")
 	st.SubMode = corestudio.SubModePaint
-	app.StudioV2 = st
+	app.StudioUI = st
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		app.renderStudioSurface(c)
@@ -140,7 +140,7 @@ func TestStudioV2PaintCleanToolbarAndAIGuards(t *testing.T) {
 	}
 }
 
-func TestStudioV2VaultHidesChatAndCrossModeBridge(t *testing.T) {
+func TestStudioVaultHidesChatAndCrossModeBridge(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
@@ -148,14 +148,14 @@ func TestStudioV2VaultHidesChatAndCrossModeBridge(t *testing.T) {
 	defer app.Close()
 
 	app.setMode(ModeStudio)
-	st := newStudioV2StateAt(filepath.Join(dir, "studio_v2"), "")
+	st := newStudioStateAt(filepath.Join(dir, "studio_v2"), "")
 	m, err := st.Store.Create("Sunset Shader", corestudio.KindHTMLArt, "16:9", []byte("<html><body>shader</body></html>"), nil, "sunset", []string{"webgl"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.SubMode = corestudio.SubModeVault
 	st.VaultSelectedID = m.ID
-	app.StudioV2 = st
+	app.StudioUI = st
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		app.renderStudioSurface(c)
@@ -194,7 +194,7 @@ func TestStudioV2VaultHidesChatAndCrossModeBridge(t *testing.T) {
 	}
 }
 
-func TestStudioV2OpenPaintFromVaultLoadsRealPixels(t *testing.T) {
+func TestStudioOpenPaintFromVaultLoadsRealPixels(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	eng := engine.NewEngine(dir)
@@ -210,12 +210,12 @@ func TestStudioV2OpenPaintFromVaultLoadsRealPixels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st := newStudioV2StateAt(filepath.Join(dir, "studio_v2"), "")
+	st := newStudioStateAt(filepath.Join(dir, "studio_v2"), "")
 	m, err := st.Store.Create("Anime Pink Bust", corestudio.KindPaint, "1:1", buf.Bytes(), buf.Bytes(), "test portrait", []string{"anime"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.StudioV2 = st
+	app.StudioUI = st
 	app.setMode(ModeStudio)
 
 	// Open from Vault -> switches to Paint sub-mode and hydrates real layer PNG into PaintMgr.
