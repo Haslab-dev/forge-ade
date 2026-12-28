@@ -168,6 +168,7 @@ func ForgeMarkdownTheme(tc ThemeColors, dark bool, codeColors *editor.Theme, cod
 		CodeColors:          codeColors,
 		TableBorder:         tc.Border,
 		TableHeader:         tc.ToolbarControlHover,
+		TableMaxColumn:      18,
 		Mark:                tc.SearchMatchBackground,
 		Checkbox:            tc.Accent,
 	}

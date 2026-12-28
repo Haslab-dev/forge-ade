@@ -139,17 +139,10 @@ func (a *AppUI) chatLaneInset(c *ui.Context) (float32, float32) {
 func (a *AppUI) renderBoundedMarkdown(c *ui.Context, tc theme.ThemeColors, as *agent.AgentState, sessionID string, msgID int, text string, streaming bool) {
 	const maxMarkdownRenderBytes = 48 * 1024
 	renderInner := func(src string) {
-		// CR-08: Prevent markdown tables from hard-clipping in narrow split panes.
-		if strings.Contains(src, "\n|") || strings.HasPrefix(strings.TrimSpace(src), "|") {
-			ui.ScrollHorizontal(c).FillWidth().Children(func() {
-				if streaming {
-					markdown.Stream(c, src, &as.MdOpts)
-				} else {
-					markdown.View(c, src, &as.MdOpts)
-				}
-			})
-			return
-		}
+		// Always constrain markdown to the container width so prose, headings,
+		// lists, and blockquotes wrap cleanly. mygo/ui/markdown handles per-table
+		// horizontal scrolling internally (and wraps cell text beyond TableMaxColumn)
+		// without forcing the rest of the message body to scroll horizontally.
 		ui.Box(c).FillWidth().MinWidth(0).Children(func() {
 			if streaming {
 				markdown.Stream(c, src, &as.MdOpts)
@@ -182,14 +175,18 @@ func (a *AppUI) renderBoundedMarkdown(c *ui.Context, tc theme.ThemeColors, as *a
 			}
 		}
 		tail := "… *(streaming large output — earlier text will appear when complete)*\n\n" + text[start:]
-		markdown.Stream(c, tail, &as.MdOpts)
+		ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+			markdown.Stream(c, tail, &as.MdOpts)
+		})
 		return
 	}
 
 	expandKey := fmt.Sprintf("fullmd-%s-%d", sessionID, msgID)
 	expanded := a.ToolGroupExpanded != nil && a.ToolGroupExpanded[expandKey]
 	if expanded {
-		markdown.View(c, text, &as.MdOpts)
+		ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+			markdown.View(c, text, &as.MdOpts)
+		})
 		return
 	}
 
@@ -200,7 +197,9 @@ func (a *AppUI) renderBoundedMarkdown(c *ui.Context, tc theme.ThemeColors, as *a
 	if nl := strings.LastIndexByte(text[:end], '\n'); nl > maxMarkdownRenderBytes/2 {
 		end = nl
 	}
-	markdown.View(c, text[:end]+"\n\n…", &as.MdOpts)
+	ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+		markdown.View(c, text[:end]+"\n\n…", &as.MdOpts)
+	})
 	btn := ui.Row(c.Key("btn-"+expandKey)).Height(24).Radius(6).Padding(0, 10).Gap(5).
 		AlignItems(ui.Center).Background(tc.ToolbarControl).Cursor(ui.CursorPointer)
 	btn.Children(func() {
@@ -286,7 +285,7 @@ func (a *AppUI) renderAssistantMessageBody(c *ui.Context, tc theme.ThemeColors, 
 				a.renderJSONResponseCard(c, tc, m, trimmed)
 				return
 			}
-			ui.Box(c.Key(mdBlockKey{msgID: m.ID, blkIdx: blkIdx})).FillWidth().Children(func() {
+			ui.Box(c.Key(mdBlockKey{msgID: m.ID, blkIdx: blkIdx})).FillWidth().MinWidth(0).Children(func() {
 				a.renderBoundedMarkdown(c, tc, as, sessionID, m.ID, blk.Text, streaming)
 			})
 		}
