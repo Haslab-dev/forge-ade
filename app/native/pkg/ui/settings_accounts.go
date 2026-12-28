@@ -131,6 +131,7 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 		{accounts.ProviderZAI, "zai", "Zhipu / Z.AI Coding Plan", "API key plans with 5h & weekly quota"},
 		{accounts.ProviderClaude, "claude", "Claude Code", "Anthropic subscriptions (CLAUDE_CONFIG_DIR)"},
 		{accounts.ProviderCodex, "codex", "Codex", "ChatGPT logins (CODEX_HOME)"},
+		{accounts.ProviderGrok, "grok", "Grok Build", "Grok Build CLI logins & quota (GROK_HOME)"},
 	}
 
 	curProj := ""
@@ -225,6 +226,8 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 						a.AccountAddMethod = "claude_oauth"
 					case accounts.ProviderCodex:
 						a.AccountAddMethod = "chatgpt"
+					case accounts.ProviderGrok:
+						a.AccountAddMethod = "grok_oauth"
 					}
 					a.AccountAddOpen = true
 				}
@@ -813,6 +816,10 @@ func (a *AppUI) checkAccountUsage(mgr *accounts.Manager, acc accounts.Account) {
 		a.refreshAllAntigravityAccountsAsync()
 		return
 	}
+	if acc.Provider == accounts.ProviderGrok {
+		a.refreshGrokQuotaAsync(mgr, acc, true)
+		return
+	}
 	a.AccountQuotaCheckingID = acc.ID
 	go func() {
 		mgr.SetUsage(acc.ID, acc.Plan, fmt.Sprintf("Checked at %s — live quota unavailable", time.Now().Format("15:04")), nil)
@@ -824,6 +831,64 @@ func (a *AppUI) checkAccountUsage(mgr *accounts.Manager, acc accounts.Account) {
 			a.invalidateUI()
 		})
 	}()
+}
+
+func (a *AppUI) refreshGrokQuotaAsync(mgr *accounts.Manager, acc accounts.Account, showToast bool) {
+	a.AccountQuotaCheckingID = acc.ID
+	a.goSafe("grok-quota-check", func() {
+		ctx, cancel := context.WithTimeout(a.lifecycleContext(), 15*time.Second)
+		defer cancel()
+		env := mgr.EnvForAccount(acc.Provider, acc.ID)
+		acct, acctErr := quota.FetchGrokAccount(ctx, env)
+		res := quota.FetchGrokQuota(ctx, env)
+		now := time.Now()
+		signedIn := acc.SignedIn
+		plan := acc.Plan
+		if acctErr == nil {
+			signedIn = acct.IsAuthenticated
+		}
+		if res.Plan != "" {
+			plan = res.Plan
+		}
+		var bars []accounts.UsageBar
+		msg := ""
+		if res.UpstreamOK {
+			label := "Weekly Limit"
+			if strings.EqualFold(res.Period, "monthly") {
+				label = "Monthly Limit"
+			} else if strings.EqualFold(res.Period, "daily") {
+				label = "Daily Limit"
+			}
+			bars = append(bars, accounts.UsageBar{
+				Label:        label,
+				UsedPct:      res.UsedPercent,
+				RemainingPct: res.RemainingPercent,
+				ResetText:    quota.FormatGrokResetCountdown(res.ResetsAt, now),
+				CheckedAt:    now,
+			})
+			msg = fmt.Sprintf("Synced at %s", now.Format("15:04"))
+			if res.PayAsYouGoMode != "" && res.PayAsYouGoMode != "disabled" {
+				msg += fmt.Sprintf(" · PAYG %s ($%.2f)", res.PayAsYouGoMode, float64(res.PayAsYouGoUsedCents)/100.0)
+			}
+		} else {
+			msg = "Quota check failed: " + res.UpstreamError
+		}
+		_ = mgr.SetSignedIn(acc.ID, signedIn, plan)
+		mgr.SetUsage(acc.ID, plan, msg, bars)
+		a.runOnUI(func() {
+			if a.AccountQuotaCheckingID == acc.ID {
+				a.AccountQuotaCheckingID = ""
+			}
+			if showToast {
+				if res.UpstreamOK {
+					a.queueToast(ui.Toast{Title: "Grok Quota Updated", Description: fmt.Sprintf("%s · %.0f%% used", plan, res.UsedPercent), Type: "success"})
+				} else {
+					a.queueToast(ui.Toast{Title: "Grok Quota Error", Description: res.UpstreamError, Type: "error"})
+				}
+			}
+			a.invalidateUI()
+		})
+	})
 }
 
 func (a *AppUI) launchAccountSignIn(mgr *accounts.Manager, acc accounts.Account) {
@@ -838,6 +903,8 @@ func (a *AppUI) launchAccountSignIn(mgr *accounts.Manager, acc accounts.Account)
 			} else {
 				cmd = exec.Command("codex", "login")
 			}
+		case accounts.ProviderGrok:
+			cmd = exec.Command("grok", "login")
 		case accounts.ProviderAntigravity:
 			cmd = exec.Command("agy", "auth", "login")
 		}

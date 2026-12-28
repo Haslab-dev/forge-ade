@@ -421,6 +421,29 @@ func defaultACPAgentDefinitions() []ACPAgentDefinition {
 			SupportedEfforts: []string{"low", "medium", "high"},
 		},
 		{
+			ID:          "agent-grok",
+			Name:        "Grok Build",
+			Type:        "grok",
+			Description: "Grok Build CLI harness connected over streaming-json with local tools, reasoning, and account quota tracking.",
+			Command:     "grok",
+			Args:        []string{"--output-format", "streaming-json"},
+			Model:       "grok-4.7",
+			SupportedModels: []string{
+				"grok-4.7",
+				"grok-4.6",
+				"grok-4.5",
+				"composer-2.5",
+				"claude-opus-5-6",
+				"claude-opus-5-5",
+				"gemini-4-neon",
+				"gemini-helium",
+				"gpt-6.2-sol",
+				"gpt-6.1-sol",
+			},
+			DefaultEffort:    "medium",
+			SupportedEfforts: []string{"low", "medium", "high"},
+		},
+		{
 			ID:          "agent-opencode",
 			Name:        "OpenCode",
 			Type:        "opencode",
@@ -464,6 +487,27 @@ func defaultACPAgentDefinitions() []ACPAgentDefinition {
 			},
 			DefaultEffort:    "medium",
 			SupportedEfforts: []string{"low", "medium", "high", "max"},
+		},
+		{
+			ID:          "agent-maki",
+			Name:        "Maki",
+			Type:        "maki",
+			Description: "Maki AI coding agent connected over Agent Client Protocol (ACP) with --yolo.",
+			Command:     "/Users/hy4-mac-002/.local/bin/maki",
+			Args:        []string{"acp", "--yolo"},
+			Model:       "zai-coding-plan/glm-5.3-flash",
+			SupportedModels: []string{
+				"zai-coding-plan/glm-5.3-flash",
+				"zai-coding-plan/glm-5.4",
+				"zai-coding-plan/glm-5.3-flashx",
+				"kenari/glm-5-3-flash",
+				"kenari/muse-ember-1-1",
+				"kenari/muse-ember-1-0",
+				"kantor/inadigital-flash",
+				"kantor/inadigital-pro",
+			},
+			DefaultEffort:    "medium",
+			SupportedEfforts: []string{"low", "medium", "high"},
 		},
 		{
 			ID:          "agent-pi",
@@ -526,6 +570,8 @@ func normalizeACPAgentLookupID(agentID string) string {
 		return "agent-claude"
 	case "codex", "agent-codex":
 		return "agent-codex"
+	case "grok", "grok-build", "grokbuild", "agent-grok":
+		return "agent-grok"
 	case "opencode", "agent-opencode":
 		return "agent-opencode"
 	case "commandcode", "cmd", "agent-commandcode":

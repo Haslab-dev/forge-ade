@@ -17,11 +17,12 @@ const (
 	ProviderAntigravity = "antigravity"
 	ProviderClaude      = "claude"
 	ProviderCodex       = "codex"
+	ProviderGrok        = "grok"
 	ProviderZAI         = "zai"
 )
 
 // AllProviders lists the supported multi-account CLI agent providers.
-var AllProviders = []string{ProviderAntigravity, ProviderClaude, ProviderCodex}
+var AllProviders = []string{ProviderAntigravity, ProviderClaude, ProviderCodex, ProviderGrok}
 
 // UsageBar represents one quota bar reported for an account.
 type UsageBar struct {
@@ -111,6 +112,11 @@ func defaultHomeForProvider(provider string) string {
 			return v
 		}
 		return filepath.Join(home, ".codex")
+	case ProviderGrok:
+		if v := strings.TrimSpace(os.Getenv("GROK_HOME")); v != "" {
+			return v
+		}
+		return filepath.Join(home, ".grok")
 	default:
 		return ""
 	}
@@ -514,6 +520,8 @@ func (m *Manager) EnvForAccount(provider, accountID string) map[string]string {
 		return map[string]string{"CLAUDE_CONFIG_DIR": acc.HomeDir}
 	case ProviderCodex:
 		return map[string]string{"CODEX_HOME": acc.HomeDir}
+	case ProviderGrok:
+		return map[string]string{"GROK_HOME": acc.HomeDir}
 	default:
 		return nil
 	}
@@ -530,6 +538,8 @@ func ProviderForAgentID(agentID string) string {
 		return ProviderClaude
 	case strings.Contains(id, "codex"):
 		return ProviderCodex
+	case strings.Contains(id, "grok"):
+		return ProviderGrok
 	case strings.Contains(id, "zai") || strings.Contains(id, "zhipu") || strings.Contains(id, "glm"):
 		return ProviderZAI
 	default:

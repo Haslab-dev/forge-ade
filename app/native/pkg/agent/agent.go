@@ -159,6 +159,7 @@ func isACPAgentID(agentID, agentType string) bool {
 	case "agent-agy", "agy",
 		"agent-claude", "claude-code",
 		"agent-codex", "codex",
+		"agent-grok", "grok", "grok-build",
 		"agent-opencode", "opencode",
 		"agent-commandcode", "commandcode",
 		"agent-pi", "pi",

@@ -97,6 +97,8 @@ type Manager struct {
 	sessionHasStreamed map[string]bool                      // sessionID -> whether message text was streamed
 	turnStepSeen       map[string]map[int]bool              // sessionID -> set of stepIndex seen in current turn
 	turnToolSeen       map[string]map[string]bool           // sessionID -> set of toolCallID seen in current turn
+	grokCancel         map[string]context.CancelFunc        // sessionID -> active grok turn cancel func
+	grokEnv            map[string]map[string]string         // sessionID -> extra env (e.g. GROK_HOME)
 }
 
 func NewManager(bus *events.Bus) *Manager {
@@ -397,6 +399,11 @@ func (m *Manager) startSession(opts SessionOpts, allowResumeFallback bool) (*Ses
 			cmdName = "codex"
 		}
 		args = []string{"app-server", "--listen", "stdio://"}
+	} else if agentKey == "grok" || agentKey == "grok-build" || agentKey == "grokbuild" || opts.Command == "grok" {
+		protocol = "grok-stream"
+		if cmdName == "" {
+			cmdName = "grok"
+		}
 	} else if agentKey == "opencode" || opts.Command == "opencode" {
 		protocol = "acp"
 		if cmdName == "" {
@@ -454,7 +461,8 @@ func (m *Manager) startSession(opts SessionOpts, allowResumeFallback bool) (*Ses
 		existingSession, hasSess := m.sessions[sessionID]
 		existingClient, hasCli := m.clients[sessionID]
 		m.mu.RUnlock()
-		if hasSess && hasCli && !existingClient.IsClosed() && existingSession.Status != "closed" && existingSession.Status != "error" {
+		sessionAlive := (hasCli && !existingClient.IsClosed()) || (hasSess && existingSession.Protocol == "grok-stream")
+		if hasSess && sessionAlive && existingSession.Status != "closed" && existingSession.Status != "error" {
 			sameModel := opts.Model == "" || strings.EqualFold(existingSession.Model, opts.Model)
 			sameAgent := opts.AgentID == "" || strings.TrimPrefix(strings.ToLower(existingSession.AgentID), "agent-") == agentKey
 			if sameModel && sameAgent {
@@ -474,6 +482,10 @@ func (m *Manager) startSession(opts SessionOpts, allowResumeFallback bool) (*Ses
 		_ = oldCli.Close()
 		delete(m.clients, sessionID)
 	}
+	if prev, ok := m.grokCancel[sessionID]; ok && prev != nil {
+		prev()
+		delete(m.grokCancel, sessionID)
+	}
 	delete(m.sessions, sessionID)
 	delete(m.activeTools, sessionID)
 	m.mu.Unlock()
@@ -482,6 +494,43 @@ func (m *Manager) startSession(opts SessionOpts, allowResumeFallback bool) (*Ses
 	resolvedCmd, err := resolveExecutablePath(cmdName)
 	if err != nil {
 		return nil, fmt.Errorf("acp: %w", err)
+	}
+
+	if protocol == "grok-stream" {
+		now := time.Now().UnixMilli()
+		permMode := opts.PermissionMode
+		if permMode == "" {
+			permMode = "supervised"
+		}
+		session := &Session{
+			ID:              sessionID,
+			Title:           opts.Title,
+			AgentID:         opts.AgentID,
+			Cwd:             opts.Cwd,
+			Model:           opts.Model,
+			Protocol:        protocol,
+			RemoteSessionID: resumeID,
+			PermissionMode:  permMode,
+			SafetyWhitelist: append([]string(nil), opts.SafetyWhitelist...),
+			Status:          "idle",
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		m.mu.Lock()
+		m.sessions[sessionID] = session
+		if len(opts.Env) > 0 {
+			if m.grokEnv == nil {
+				m.grokEnv = make(map[string]map[string]string)
+			}
+			cp := make(map[string]string, len(opts.Env))
+			for k, v := range opts.Env {
+				cp[k] = v
+			}
+			m.grokEnv[sessionID] = cp
+		}
+		m.saveSessionsLocked()
+		m.mu.Unlock()
+		return session, nil
 	}
 
 	var envPairs []string
@@ -1037,7 +1086,8 @@ func (m *Manager) Prompt(sessionID string, prompt string) error {
 	session, hasSession := m.sessions[sessionID]
 	m.mu.RUnlock()
 
-	if !hasClient || !hasSession || client == nil || client.IsClosed() || session.Status == "closed" {
+	isGrok := hasSession && session.Protocol == "grok-stream"
+	if !hasSession || session.Status == "closed" || (!isGrok && (!hasClient || client == nil || client.IsClosed())) {
 		return fmt.Errorf("acp: session not found: %s", sessionID)
 	}
 
@@ -1067,6 +1117,9 @@ func (m *Manager) Prompt(sessionID string, prompt string) error {
 
 	images := extractImagesFromPrompt(prompt, session.Cwd)
 
+	if session.Protocol == "grok-stream" {
+		return m.startGrokTurn(sessionID, session, effectivePrompt)
+	}
 	if session.Protocol == "agy-stream" || session.Protocol == "stream-json" {
 		parts := []map[string]interface{}{
 			{"text": effectivePrompt},
@@ -1357,7 +1410,8 @@ func (m *Manager) Cancel(sessionID string) error {
 	}
 	m.mu.RUnlock()
 
-	if !hasClient || !hasSession || client == nil || client.IsClosed() || session.Status == "closed" {
+	isGrok := hasSession && session.Protocol == "grok-stream"
+	if !hasSession || session.Status == "closed" || (!isGrok && (!hasClient || client == nil || client.IsClosed())) {
 		return fmt.Errorf("acp: session not found: %s", sessionID)
 	}
 
@@ -1367,7 +1421,14 @@ func (m *Manager) Cancel(sessionID string) error {
 	delete(m.activeTools, sessionID)
 	m.mu.Unlock()
 
-	if session.Protocol == "agy-stream" || session.Protocol == "stream-json" || session.Protocol == "claude-stream" {
+	if session.Protocol == "grok-stream" {
+		m.mu.Lock()
+		if cancelFn, ok := m.grokCancel[sessionID]; ok && cancelFn != nil {
+			cancelFn()
+			delete(m.grokCancel, sessionID)
+		}
+		m.mu.Unlock()
+	} else if session.Protocol == "agy-stream" || session.Protocol == "stream-json" || session.Protocol == "claude-stream" {
 		// Stream-JSON CLI agents (agy, claude) run synchronously per-turn and do not handle stdin cancel events.
 		// Immediately interrupt the process group and close the client so execution halts on the spot.
 		_ = client.Interrupt()

@@ -108,6 +108,27 @@ func (b *builder) addDirSkills(dir string) {
 // Per-CLI definitions
 // ---------------------------------------------------------------------------
 
+// grok: $GROK_HOME (default ~/.grok) config.toml, auth.json, managed-skills.
+func buildGrok(home string) *builder {
+	dir := os.Getenv("GROK_HOME")
+	if strings.TrimSpace(dir) == "" {
+		dir = filepath.Join(home, ".grok")
+	}
+	b := &builder{rc: RuntimeConfig{ID: "grok", Name: "Grok Build", Executable: "grok", ConfigRoot: dir}}
+	configPath := filepath.Join(dir, "config.toml")
+	b.addPath("config", configPath)
+	b.addPath("auth", filepath.Join(dir, "auth.json"))
+	b.addPath("skills", filepath.Join(dir, "managed-skills"))
+	if cfg, err := readTOML(configPath); err == nil {
+		b.rc.DefaultModel = asString(cfg["model"])
+		b.rc.MCPServers = append(b.rc.MCPServers, mcpServersFromTomlMap(asMap(cfg["mcp_servers"]))...)
+	} else if fileExists(configPath) {
+		b.addError(err)
+	}
+	b.addDirSkills(filepath.Join(dir, "managed-skills"))
+	return b
+}
+
 // claude: ~/.claude/settings.json (user settings, `model`),
 // ~/.claude.json (global MCP + state), ~/.claude/skills/.
 func buildClaude(home string) *builder {

@@ -23,6 +23,7 @@ func List() []RuntimeConfig {
 		buildOpencode(home),
 		buildCodex(home),
 		buildClaude(home),
+		buildGrok(home),
 		buildAntigravity(home),
 		buildGemini(home),
 	}

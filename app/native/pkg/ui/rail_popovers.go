@@ -156,6 +156,7 @@ func (a *AppUI) collectRailQuotas() []railProviderQuota {
 			{accounts.ProviderZAI, "Z.AI"},
 			{accounts.ProviderClaude, "Claude"},
 			{accounts.ProviderCodex, "Codex"},
+			{accounts.ProviderGrok, "Grok"},
 		} {
 			accs := mgr.List(spec.prov)
 			if len(accs) == 0 {

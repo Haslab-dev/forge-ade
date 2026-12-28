@@ -233,7 +233,7 @@ type SessionOpts struct {
 	SessionID       string            `json:"sessionId,omitempty"`       // Local session ID to reuse/restore
 	ResumeSessionID string            `json:"resumeSessionId,omitempty"` // Previous remote or agent session ID to resume
 	Title           string            `json:"title,omitempty"`           // User-friendly session title
-	AgentID         string            `json:"agentId"`                   // "agy", "claude", "codex", or local command name
+	AgentID         string            `json:"agentId"`                   // "agy", "claude", "codex", "grok", or local command name
 	Command         string            `json:"command"`                   // Executable path or name
 	Args            []string          `json:"args,omitempty"`            // Extra arguments
 	Cwd             string            `json:"cwd"`                       // Working directory
@@ -260,7 +260,7 @@ type Session struct {
 	AgentID           string             `json:"agentId"`
 	Cwd               string             `json:"cwd"`
 	Model             string             `json:"model"`
-	Protocol          string             `json:"protocol,omitempty"` // "jsonrpc", "stream-json", "claude-stream", "codex-appserver"
+	Protocol          string             `json:"protocol,omitempty"` // "jsonrpc", "stream-json", "claude-stream", "codex-appserver", "grok-stream"
 	ThreadID          string             `json:"threadId,omitempty"`
 	RemoteSessionID   string             `json:"remoteSessionId,omitempty"`
 	PermissionMode    string             `json:"permissionMode"`

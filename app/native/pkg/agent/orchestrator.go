@@ -120,6 +120,8 @@ func NormalizeAgentAlias(raw string) (string, string) {
 		return "agent-claude", "acp"
 	case "codex", "openai-codex", "agent-codex":
 		return "agent-codex", "acp"
+	case "grok", "grok-build", "grokbuild", "agent-grok":
+		return "agent-grok", "acp"
 	case "gemini", "gemini-cli", "agent-gemini":
 		return "agent-gemini", "acp"
 	case "opencode", "agent-opencode":
