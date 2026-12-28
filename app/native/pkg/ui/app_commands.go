@@ -207,6 +207,7 @@ func (a *AppUI) openUsageModal() {
 // concurrently with a render reading it.
 func (a *AppUI) refreshQuotaAsync() {
 	a.refreshAllGLMQuotasAsync()
+	a.refreshAllGrokQuotasAsync()
 	if a.QuotaFetching || a.Engine == nil {
 		return
 	}
@@ -218,6 +219,7 @@ func (a *AppUI) refreshQuotaAsync() {
 // the new account's QuotaData.
 func (a *AppUI) refreshQuotaForceAsync() {
 	a.refreshAllGLMQuotasAsync()
+	a.refreshAllGrokQuotasAsync()
 	if a.Engine == nil {
 		return
 	}
@@ -268,6 +270,19 @@ func (a *AppUI) refreshAllGLMQuotasAsync() {
 			if acc.SignedIn && strings.TrimSpace(acc.APIKey) != "" {
 				a.refreshZAIQuotaAsync(a.Engine.AccountsMgr, acc, false)
 			}
+		}
+	}
+}
+
+// refreshAllGrokQuotasAsync refreshes live quota data for all signed-in Grok Build accounts.
+func (a *AppUI) refreshAllGrokQuotasAsync() {
+	if a.Engine == nil || a.Engine.AccountsMgr == nil {
+		return
+	}
+	mgr := a.Engine.AccountsMgr
+	for _, acc := range mgr.List(accounts.ProviderGrok) {
+		if acc.SignedIn && a.AccountQuotaCheckingID != acc.ID {
+			a.refreshGrokQuotaAsync(mgr, acc, false)
 		}
 	}
 }

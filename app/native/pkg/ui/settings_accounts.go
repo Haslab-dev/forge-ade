@@ -43,7 +43,8 @@ func (a *AppUI) renderSettingsTabAccounts(c *ui.Context, tc theme.ThemeColors, s
 			if refBtn.Clicked() && (sm == nil || !sm.IsRefreshingQuota) {
 				a.refreshAllAntigravityAccountsAsync()
 				a.refreshAllGLMQuotasAsync()
-				c.AddToast(ui.Toast{Title: "Refreshing Quotas", Description: "Syncing Antigravity and Z.AI Coding Plan quotas…", Type: "info"})
+				a.refreshAllGrokQuotasAsync()
+				c.AddToast(ui.Toast{Title: "Refreshing Quotas", Description: "Syncing Antigravity, Z.AI, and Grok Build quotas…", Type: "info"})
 			}
 		}
 	})
@@ -449,7 +450,7 @@ func (a *AppUI) renderMinimalAccountRow(c *ui.Context, tc theme.ThemeColors, sm 
 			}
 			ui.Box(c).Grow(1)
 
-			if (provider == accounts.ProviderAntigravity || provider == accounts.ProviderZAI) && ac.SignedIn {
+			if (provider == accounts.ProviderAntigravity || provider == accounts.ProviderZAI || provider == accounts.ProviderGrok) && ac.SignedIn {
 				checking := a.AccountQuotaCheckingID == ac.ID || (sm != nil && sm.GLMQuotaRefreshingID == ac.ID)
 				chkBtn := ui.Row(c.Key("acc-chk-"+ac.ID)).Height(24).Padding(0, 8).Radius(5).Gap(4).
 					Background(tc.Canvas).BorderWidth(1).BorderColor(tc.Border).AlignItems(ui.Center).Cursor(ui.CursorPointer)
@@ -464,6 +465,8 @@ func (a *AppUI) renderMinimalAccountRow(c *ui.Context, tc theme.ThemeColors, sm 
 				if chkBtn.Clicked() && !checking {
 					if provider == accounts.ProviderZAI {
 						a.refreshZAIQuotaAsync(mgr, ac, true)
+					} else if provider == accounts.ProviderGrok {
+						a.refreshGrokQuotaAsync(mgr, ac, true)
 					} else {
 						a.refreshAllAntigravityAccountsAsync()
 					}
