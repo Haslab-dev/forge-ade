@@ -1,0 +1,76 @@
+/// Local macOS computer-use for ForgeADE's own agent tools.
+/// Port of `forge-ade/core/computeruse` using screencapture + System Events.
+
+import { output as proc_output, run as proc_run } from "std/process"
+import { exists as fs_exists, mkdir_all as fs_mkdir_all, size as fs_size } from "std/fs"
+import { get as env_get } from "std/env"
+import { quote as json_quote } from "std/json"
+import { unix_ms } from "std/time"
+import { len as str_len, trim as str_trim, eq as str_eq, replace as str_replace } from "std/string"
+
+export function is_supported(): bool needs { Process } {
+    const cap = str_trim(proc_output("command -v screencapture 2>/dev/null"))
+    return str_len(cap) > 0
+}
+
+export function screenshot_dir(): string needs { Env } {
+    const home = env_get("HOME")
+    if str_len(home) == 0 { return ".forge-ade/computer" }
+    return `${home}/.forge-ade/computer`
+}
+
+export function status_json(enabled: bool): string needs { Process } {
+    const size = str_trim(proc_output("system_profiler SPDisplaysDataType 2>/dev/null | awk '/Resolution/{print $2\"x\"$4; exit}'"))
+    return `{"supported":${if is_supported() { "true" } else { "false" }},"enabled":${if enabled { "true" } else { "false" }},"display":${json_quote(size)}}`
+}
+
+export function window_list(): string needs { Process } {
+    return str_trim(proc_output("osascript -e 'tell application \"System Events\" to get {name, unix id} of every process whose background only is false' 2>/dev/null"))
+}
+
+export function capture_screen(region: string): string needs { Fs, Env, Process } {
+    const dir = screenshot_dir()
+    const _mk = fs_mkdir_all(dir)
+    const path = `${dir}/shot-${unix_ms()}.png`
+    let cmd = `screencapture -x "${path}"`
+    if str_len(str_trim(region)) > 0 {
+        cmd = `screencapture -x -R ${region} "${path}"`
+    }
+    const _code = proc_run(cmd)
+    if fs_exists(path) && fs_size(path) > 0 { return path }
+    return ""
+}
+
+export function click_at(x: i64, y: i64): string needs { Process } {
+    const out = proc_output(`osascript -e 'tell application "System Events" to click at {${x}, ${y}}' 2>&1`)
+    return str_trim(out)
+}
+
+export function move_to(x: i64, y: i64): string needs { Process } {
+    return str_trim(proc_output(`osascript -e 'tell application "System Events" to set position of mouse to {${x}, ${y}}' 2>&1`))
+}
+
+export function type_text(text: string): string needs { Process } {
+    const safe = str_replace(text, "\"", "\\\"")
+    return str_trim(proc_output(`osascript -e 'tell application "System Events" to keystroke "${safe}"' 2>&1`))
+}
+
+export function key_code(name: string): string needs { Process } {
+    if str_eq(name, "enter") || str_eq(name, "return") {
+        return str_trim(proc_output("osascript -e 'tell application \"System Events\" to key code 36' 2>&1"))
+    }
+    if str_eq(name, "escape") || str_eq(name, "esc") {
+        return str_trim(proc_output("osascript -e 'tell application \"System Events\" to key code 53' 2>&1"))
+    }
+    if str_eq(name, "tab") {
+        return str_trim(proc_output("osascript -e 'tell application \"System Events\" to key code 48' 2>&1"))
+    }
+    return type_text(name)
+}
+
+export function scroll_dir(direction: string): string needs { Process } {
+    if str_eq(direction, "up") {
+        return str_trim(proc_output("osascript -e 'tell application \"System Events\" to key code 126' 2>&1"))
+    }
+    return str_trim(proc_output("osascript -e 'tell application \"System Events\" to key code 125' 2>&1"))
+}

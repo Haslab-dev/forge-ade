@@ -1,124 +1,180 @@
 /// Pure sans-I/O Multi-Harness ACP Adapter (`caps = []`) for ForgeADE-Arca.
-/// Supports all 5 harnesses:
-///   0 = ForgeADE Internal (RakitKode HTTP SSE/Ollama)
-///   1 = Google Antigravity (AGY CLI: `agy -p ... --output-format stream-json`)
-///   2 = Claude Code CLI (`claude -p ... --output-format stream-json --verbose`)
-///   3 = OpenCode CLI (`opencode run ... --format json`)
-///   4 = Codex CLI (`codex exec ... --json`)
+///   0 = ForgeADE Internal
+///   1 = Google Antigravity (AGY)
+///   2 = Claude Code
+///   3 = OpenCode
+///   4 = Codex
+///   5 = Grok Build
+///   6 = Command Code
 
 import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get } from "std/json"
 import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, replace as str_replace } from "std/string"
 
-export fn harness_count() -> i64 { return 5 }
+export function harness_count(): i64 { return 7 }
 
-export fn harness_name(h: i64) -> string {
+export function harness_name(h: i64): string {
     if h == 0 { return "ForgeADE Internal" }
-    if h == 1 { return "Antigravity (AGY)" }
+    if h == 1 { return "Google Antigravity (AGY)" }
     if h == 2 { return "Claude Code" }
     if h == 3 { return "OpenCode" }
-    return "Codex CLI"
+    if h == 4 { return "Codex CLI" }
+    if h == 5 { return "Grok Build" }
+    return "Command Code"
 }
 
-export fn harness_short(h: i64) -> string {
+export function harness_short(h: i64): string {
     if h == 0 { return "Internal" }
     if h == 1 { return "ACP · AGY" }
     if h == 2 { return "ACP · Claude" }
     if h == 3 { return "ACP · OpenCode" }
-    return "ACP · Codex"
+    if h == 4 { return "ACP · Codex" }
+    if h == 5 { return "ACP · Grok" }
+    return "ACP · Command"
 }
 
-export fn harness_glyph(h: i64) -> string {
+export function harness_glyph(h: i64): string {
     if h == 0 { return "F" }
     if h == 1 { return "✦" }
     if h == 2 { return "C" }
     if h == 3 { return "O" }
+    if h == 5 { return "G" }
     return "X"
 }
 
-export fn harness_cli_bin(h: i64) -> string {
+export function harness_cli_bin(h: i64): string {
     if h == 1 { return "agy" }
     if h == 2 { return "claude" }
     if h == 3 { return "opencode" }
     if h == 4 { return "codex" }
+    if h == 5 { return "grok" }
+    if h == 6 { return "cmd" }
     return ""
 }
 
-export fn harness_is_cli(h: i64) -> bool {
-    return h >= 1 && h <= 4
+export function harness_is_cli(h: i64): bool {
+    return h >= 1 && h <= 6
 }
 
-export fn harness_model_count(h: i64) -> i64 {
-    if h == 1 { return 6 }
-    if h == 2 { return 3 }
-    if h == 3 { return 3 }
-    if h == 4 { return 3 }
+export function harness_picker_count(): i64 { return 7 }
+
+export function harness_picker_id(slot: i64): i64 {
+    if slot == 0 { return 0 }
+    if slot == 1 { return 1 }
+    if slot == 2 { return 5 }
+    if slot == 3 { return 2 }
+    if slot == 4 { return 3 }
+    if slot == 5 { return 6 }
+    return 4
+}
+
+export function harness_model_count(h: i64): i64 {
+    if h == 1 { return 12 }
+    if h == 2 { return 6 }
+    if h == 3 { return 11 }
+    if h == 4 { return 6 }
+    if h == 5 { return 10 }
+    if h == 6 { return 8 }
     return 0
 }
 
-export fn harness_model_label(h: i64, idx: i64) -> string {
+export function harness_model_id(h: i64, idx: i64): string {
     if h == 1 {
-        if idx == 0 { return "Gemini 4 Neon" }
-        if idx == 1 { return "Gemini 4 Carbon" }
-        if idx == 2 { return "Gemini 4 Helium" }
-        if idx == 3 { return "Gemini 4 Hydrogen" }
-        if idx == 4 { return "Claude Opus 4.5" }
-        return "Claude Sonnet 4.5"
-    }
-    if h == 2 {
-        if idx == 0 { return "Claude Sonnet 4.5" }
-        if idx == 1 { return "Claude Opus 4.5" }
-        return "Claude Haiku 4.5"
-    }
-    if h == 3 {
-        if idx == 0 { return "OpenCode Default" }
-        if idx == 1 { return "Claude Sonnet 4.5" }
-        return "Gemini 2.5 Pro"
-    }
-    if h == 4 {
-        if idx == 0 { return "o4-mini (Codex)" }
-        if idx == 1 { return "o3 (Codex)" }
-        return "gpt-4.1 (Codex)"
-    }
-    return "Default"
-}
-
-export fn harness_model_id(h: i64, idx: i64) -> string {
-    if h == 1 {
-        if idx == 0 { return "gemini-4-neon" }
-        if idx == 1 { return "gemini-4-carbon" }
-        if idx == 2 { return "gemini-4-helium" }
-        if idx == 3 { return "gemini-4-hydrogen" }
-        if idx == 4 { return "claude-opus-4-5" }
-        return "claude-sonnet-4-5"
+        if idx == 0 { return "gemini-4-hydrogen-high" }
+        if idx == 1 { return "gemini-4-hydrogen-xhigh" }
+        if idx == 2 { return "gemini-4-hydrogen-medium" }
+        if idx == 3 { return "gemini-4-hydrogen-low" }
+        if idx == 4 { return "gemini-helium-high" }
+        if idx == 5 { return "gemini-helium-xhigh" }
+        if idx == 6 { return "gemini-helium-medium" }
+        if idx == 7 { return "gemini-helium-low" }
+        if idx == 8 { return "claude-opus-5-5-high" }
+        if idx == 9 { return "claude-opus-5-5-medium" }
+        if idx == 10 { return "claude-opus-5-5-low" }
+        if idx == 11 { return "claude-sonnet-5-5-high" }
+        return "gemini-4-hydrogen-high"
     }
     if h == 2 {
         if idx == 0 { return "sonnet" }
-        if idx == 1 { return "opus" }
-        return "haiku"
+        if idx == 1 { return "glm-5.3-flash" }
+        if idx == 2 { return "opus" }
+        if idx == 3 { return "haiku" }
+        if idx == 4 { return "claude-opus-5-5" }
+        return "claude-fable-5-1[1m]"
     }
     if h == 3 {
-        if idx == 0 { return "" }
-        if idx == 1 { return "anthropic/claude-sonnet-4-5" }
-        return "google/gemini-2.5-pro"
+        if idx == 0 { return "Kenari/glm-5-3-flash" }
+        if idx == 1 { return "Kenari/deepseek-v4-1-flash" }
+        if idx == 2 { return "Kenari/claude-haiku-5-5" }
+        if idx == 3 { return "Kenari/gpt-6-luna" }
+        if idx == 4 { return "inadigital/inadigital-flash" }
+        if idx == 5 { return "inadigital/inadigital-pro" }
+        if idx == 6 { return "deepseek/deepseek-flash" }
+        if idx == 7 { return "deepseek/deepseek-v4-pro" }
+        if idx == 8 { return "opencode/claude-sonnet-5-5" }
+        if idx == 9 { return "opencode/deepseek-v4.1-flash" }
+        return "opencode/gpt-6-astra"
     }
     if h == 4 {
-        if idx == 0 { return "o4-mini" }
-        if idx == 1 { return "o3" }
-        return "gpt-4.1"
+        if idx == 0 { return "deepseek-v4-1-flash" }
+        if idx == 1 { return "gpt-6.1-sol" }
+        if idx == 2 { return "gpt-6-luna" }
+        if idx == 3 { return "gpt-5.6-terra" }
+        if idx == 4 { return "gpt-5.6-luna" }
+        return "gpt-5.5"
+    }
+    if h == 5 {
+        if idx == 0 { return "grok-4.7" }
+        if idx == 1 { return "grok-4.6" }
+        if idx == 2 { return "grok-4.5" }
+        if idx == 3 { return "composer-2.5" }
+        if idx == 4 { return "claude-opus-5-6" }
+        if idx == 5 { return "claude-opus-5-5" }
+        if idx == 6 { return "gemini-4-neon" }
+        if idx == 7 { return "gemini-helium" }
+        if idx == 8 { return "gpt-6.2-sol" }
+        return "gpt-6.1-sol"
+    }
+    if h == 6 {
+        if idx == 0 { return "deepseek/deepseek-v4.1-flash" }
+        if idx == 1 { return "deepseek/deepseek-v4-flash" }
+        if idx == 2 { return "claude-sonnet-5-5" }
+        if idx == 3 { return "claude-opus-5-5" }
+        if idx == 4 { return "gpt-6-astra" }
+        if idx == 5 { return "gpt-6.1-sol" }
+        if idx == 6 { return "google/gemini-3.8-flash" }
+        return "qwen/qwen3.8-max"
     }
     return ""
 }
 
-fn sq(s: string) -> string {
-    let esc = str_replace(s, "'", "'\\''")
+export function harness_model_label(h: i64, idx: i64): string {
+    const id = harness_model_id(h, idx)
+    if str_eq(id, "grok-4.7") { return "Grok 4.7" }
+    if str_eq(id, "grok-4.6") { return "Grok 4.6" }
+    if str_eq(id, "grok-4.5") { return "Grok 4.5" }
+    if str_eq(id, "composer-2.5") { return "Composer 2.5" }
+    if str_eq(id, "claude-opus-5-6") { return "Claude Opus 5.6" }
+    if str_eq(id, "claude-opus-5-5") || str_starts_with(id, "claude-opus-5-5-") { return "Claude Opus 5.5" }
+    if str_starts_with(id, "claude-sonnet-5-5") { return "Claude Sonnet 5.5" }
+    if str_eq(id, "gemini-4-neon") { return "Gemini 4 Neon" }
+    if str_eq(id, "gemini-helium") || str_starts_with(id, "gemini-helium-") { return "Gemini Helium" }
+    if str_starts_with(id, "gemini-4-hydrogen") { return "Gemini 4 Hydrogen" }
+    if str_eq(id, "gpt-6.2-sol") { return "Gpt 6.2 Sol" }
+    if str_eq(id, "gpt-6.1-sol") { return "Gpt 6.1 Sol" }
+    if str_len(id) == 0 { return "Default" }
+    return id
+}
+
+function sq(s: string): string {
+    const esc = str_replace(s, "'", "'\\''")
     return `'${esc}'`
 }
 
-fn is_valid(s: string) -> bool {
+function is_valid(s: string): bool {
     return str_len(s) > 0 && !str_eq(s, "null")
 }
 
-fn effort_arg(idx: i64) -> string {
+function effort_arg(idx: i64): string {
     if idx == 0 { return "low" }
     if idx == 1 { return "medium" }
     if idx == 2 { return "high" }
@@ -126,18 +182,18 @@ fn effort_arg(idx: i64) -> string {
 }
 
 /// Build the CLI command line for any ACP harness (1=AGY, 2=Claude Code, 3=OpenCode, 4=Codex).
-export fn build_acp_command(
+export function build_acp_command(
     harness: i64,
     model_id: string,
     effort_idx: i64,
     perm_mode: i64,
     conv_id: string,
     prompt: string
-) -> string {
-    let qp = sq(prompt)
+): string {
+    const qp = sq(prompt)
     if harness == 1 {
-        let eff = effort_arg(effort_idx)
-        let mut cmd = `agy -p ${qp} --output-format stream-json --effort ${eff}`
+        const eff = effort_arg(effort_idx)
+        let cmd = `agy -p ${qp} --output-format stream-json --effort ${eff}`
         if perm_mode == 0 { cmd = cmd + " --dangerously-skip-permissions" }
         else if perm_mode == 1 { cmd = cmd + " --mode accept-edits" }
         else if perm_mode == 3 { cmd = cmd + " --mode plan" }
@@ -147,7 +203,7 @@ export fn build_acp_command(
         return cmd
     }
     if harness == 2 {
-        let mut cmd = `claude -p ${qp} --output-format stream-json --verbose`
+        let cmd = `claude -p ${qp} --output-format stream-json --verbose`
         if str_len(model_id) > 0 { cmd = cmd + ` --model ${sq(model_id)}` }
         if perm_mode == 0 { cmd = cmd + " --dangerously-skip-permissions" }
         else if perm_mode == 1 { cmd = cmd + " --permission-mode acceptEdits" }
@@ -158,81 +214,107 @@ export fn build_acp_command(
         return cmd
     }
     if harness == 3 {
-        let mut cmd = `opencode run ${qp} --format json`
+        let cmd = `opencode run ${qp} --format json`
         if str_len(model_id) > 0 { cmd = cmd + ` --model ${sq(model_id)}` }
         return cmd
     }
     if harness == 4 {
-        let mut cmd = `codex exec ${qp} --json`
+        let cmd = `codex exec ${qp} --json`
         if str_len(model_id) > 0 { cmd = cmd + ` --model ${sq(model_id)}` }
         if perm_mode == 0 { cmd = cmd + " --full-auto" }
+        return cmd
+    }
+    if harness == 5 {
+        let cmd = `grok -p ${qp} --output-format streaming-json`
+        if perm_mode == 0 { cmd = cmd + " --always-approve" }
+        if str_len(model_id) > 0 { cmd = cmd + ` -m ${sq(model_id)}` }
+        const eff = effort_arg(effort_idx)
+        cmd = cmd + ` --reasoning-effort ${eff}`
+        if str_len(conv_id) > 0 && !str_starts_with(conv_id, "arca_") {
+            cmd = cmd + ` --resume ${sq(conv_id)}`
+        }
+        return cmd
+    }
+    if harness == 6 {
+        let cmd = `cmd -p ${qp} --output-format json`
+        if perm_mode == 0 { cmd = cmd + " --yolo" }
+        if str_len(model_id) > 0 { cmd = cmd + ` -m ${sq(model_id)}` }
         return cmd
     }
     return ""
 }
 
 /// Extract session/conversation ID from any ACP stream-json line.
-export fn extract_acp_conv_id(harness: i64, line: string) -> string {
-    let t = str_trim(line)
+export function extract_acp_conv_id(harness: i64, line: string): string {
+    const t = str_trim(line)
     if !str_starts_with(t, "{") { return "" }
-    let cid = str_trim(json_get(t, "conversation_id"))
+    const cid = str_trim(json_get(t, "conversation_id"))
     if is_valid(cid) { return cid }
-    let sid = str_trim(json_get(t, "session_id"))
+    const sid = str_trim(json_get(t, "session_id"))
     if is_valid(sid) { return sid }
-    let su = json_get(t, "step_update")
+    const su = json_get(t, "step_update")
     if is_valid(su) {
-        let c2 = str_trim(json_get(su, "conversation_id"))
+        const c2 = str_trim(json_get(su, "conversation_id"))
         if is_valid(c2) { return c2 }
     }
-    let _h = harness
+    const _h = harness
     return ""
 }
 
 /// Extract streaming text delta from AGY / Claude Code / OpenCode / Codex NDJSON output.
-export fn extract_acp_delta(harness: i64, line: string, already_streamed: bool) -> string {
-    let t = str_trim(line)
+export function extract_acp_delta(harness: i64, line: string, already_streamed: bool): string {
+    const t = str_trim(line)
     if str_len(t) == 0 { return "" }
     if !str_starts_with(t, "{") {
         // Plaintext fallback for CLI adapters that emit raw lines
-        if harness == 3 || harness == 4 { return `${line}\n` }
+        if harness == 3 || harness == 4 || harness == 6 { return `${line}\n` }
         return ""
     }
 
     if harness == 1 {
-        let ev = str_trim(json_get(t, "event"))
+        const ev = str_trim(json_get(t, "event"))
         if str_eq(ev, "step_update") {
-            let su = json_get(t, "step_update")
+            const su = json_get(t, "step_update")
             if is_valid(su) {
-                let td = json_get(su, "text_delta")
+                const td = json_get(su, "text_delta")
                 if is_valid(td) { return td }
             }
         } else if str_eq(ev, "result") && !already_streamed {
-            let res = json_get(t, "result")
+            const res = json_get(t, "result")
             if is_valid(res) {
-                let resp = json_get(res, "response")
+                const resp = json_get(res, "response")
                 if is_valid(resp) { return resp }
-                let err = json_get(res, "error")
+                const err = json_get(res, "error")
                 if is_valid(err) { return `AGY Error: ${err}` }
             }
         }
         return ""
     }
 
+    if harness == 5 {
+        const ty = str_trim(json_get(t, "type"))
+        if str_eq(ty, "text") {
+            const data = json_get(t, "data")
+            if is_valid(data) { return data }
+        }
+        return ""
+    }
+
     if harness == 2 {
         // Claude Code `--output-format stream-json`: {"type":"assistant","message":{"content":[{"type":"text","text":"..."}]}} or {"type":"result","result":"..."}
-        let ty = str_trim(json_get(t, "type"))
+        const ty = str_trim(json_get(t, "type"))
         if str_eq(ty, "assistant") {
-            let msg = json_get(t, "message")
+            const msg = json_get(t, "message")
             if is_valid(msg) {
-                let cont = json_get(msg, "content")
+                const cont = json_get(msg, "content")
                 if json_is_array(cont) {
-                    let n = json_array_len(cont)
-                    let mut i: i64 = 0
-                    let mut acc = ""
+                    const n = json_array_len(cont)
+                    let i: i64 = 0
+                    let acc = ""
                     while i < n {
-                        let p = json_array_get(cont, i)
+                        const p = json_array_get(cont, i)
                         if str_eq(str_trim(json_get(p, "type")), "text") {
-                            let tx = json_get(p, "text")
+                            const tx = json_get(p, "text")
                             if is_valid(tx) { acc = acc + tx }
                         }
                         i = i + 1
@@ -241,107 +323,107 @@ export fn extract_acp_delta(harness: i64, line: string, already_streamed: bool) 
                 }
             }
         } else if str_eq(ty, "content_block_delta") {
-            let d = json_get(t, "delta")
+            const d = json_get(t, "delta")
             if is_valid(d) {
-                let tx = json_get(d, "text")
+                const tx = json_get(d, "text")
                 if is_valid(tx) { return tx }
             }
         } else if str_eq(ty, "result") && !already_streamed {
-            let r = json_get(t, "result")
+            const r = json_get(t, "result")
             if is_valid(r) { return r }
         }
         return ""
     }
 
     // OpenCode / Codex generic JSON stream extraction
-    let part = json_get(t, "part")
+    const part = json_get(t, "part")
     if is_valid(part) {
-        let tx = json_get(part, "text")
+        const tx = json_get(part, "text")
         if is_valid(tx) { return tx }
     }
-    let item = json_get(t, "item")
+    const item = json_get(t, "item")
     if is_valid(item) {
-        let tx = json_get(item, "text")
+        const tx = json_get(item, "text")
         if is_valid(tx) { return tx }
     }
-    let delta = json_get(t, "delta")
+    const delta = json_get(t, "delta")
     if is_valid(delta) && !str_starts_with(delta, "{") { return delta }
-    let text = json_get(t, "text")
+    const text = json_get(t, "text")
     if is_valid(text) { return text }
     return ""
 }
 
 /// Extract active tool name from any ACP harness stream line.
-export fn extract_acp_tool(harness: i64, line: string) -> string {
-    let t = str_trim(line)
+export function extract_acp_tool(harness: i64, line: string): string {
+    const t = str_trim(line)
     if !str_starts_with(t, "{") { return "" }
     if harness == 1 {
         if str_eq(str_trim(json_get(t, "event")), "step_update") {
-            let su = json_get(t, "step_update")
+            const su = json_get(t, "step_update")
             if is_valid(su) {
-                let tn = str_trim(json_get(su, "tool_name"))
+                const tn = str_trim(json_get(su, "tool_name"))
                 if is_valid(tn) && !str_eq(tn, "text") { return tn }
             }
         }
         return ""
     }
     if harness == 2 {
-        let msg = json_get(t, "message")
+        const msg = json_get(t, "message")
         if is_valid(msg) {
-            let cont = json_get(msg, "content")
+            const cont = json_get(msg, "content")
             if json_is_array(cont) && json_array_len(cont) > 0 {
-                let p0 = json_array_get(cont, 0)
+                const p0 = json_array_get(cont, 0)
                 if str_eq(str_trim(json_get(p0, "type")), "tool_use") {
-                    let nm = str_trim(json_get(p0, "name"))
+                    const nm = str_trim(json_get(p0, "name"))
                     if is_valid(nm) { return nm }
                 }
             }
         }
         return ""
     }
-    let tn = str_trim(json_get(t, "tool"))
+    const tn = str_trim(json_get(t, "tool"))
     if is_valid(tn) { return tn }
     return ""
 }
 
 /// Extract clean tool argument/target (path or command) from an ACP stream line.
-export fn extract_acp_tool_arg(harness: i64, line: string) -> string {
-    let t = str_trim(line)
+export function extract_acp_tool_arg(harness: i64, line: string): string {
+    const t = str_trim(line)
     if !str_starts_with(t, "{") { return "" }
     if harness == 1 {
-        let su = json_get(t, "step_update")
+        const su = json_get(t, "step_update")
         if is_valid(su) {
-            let inp = json_get(su, "tool_input")
+            const inp = json_get(su, "tool_input")
             if is_valid(inp) {
-                let p1 = str_trim(json_get(inp, "Path"))
+                const p1 = str_trim(json_get(inp, "Path"))
                 if is_valid(p1) { return p1 }
-                let p2 = str_trim(json_get(inp, "path"))
+                const p2 = str_trim(json_get(inp, "path"))
                 if is_valid(p2) { return p2 }
-                let c1 = str_trim(json_get(inp, "CommandLine"))
+                const c1 = str_trim(json_get(inp, "CommandLine"))
                 if is_valid(c1) { return c1 }
-                let c2 = str_trim(json_get(inp, "command"))
+                const c2 = str_trim(json_get(inp, "command"))
                 if is_valid(c2) { return c2 }
-                let q1 = str_trim(json_get(inp, "query"))
+                const q1 = str_trim(json_get(inp, "query"))
                 if is_valid(q1) { return q1 }
             }
             let cmd = str_trim(json_get(su, "command"))
             if is_valid(cmd) { return cmd }
-            let path = str_trim(json_get(su, "path"))
+            const path = str_trim(json_get(su, "path"))
             if is_valid(path) { return path }
         }
         return ""
     }
     if harness == 2 {
-        let msg = json_get(t, "message")
+        const msg = json_get(t, "message")
         if is_valid(msg) {
-            let cont = json_get(msg, "content")
+            const cont = json_get(msg, "content")
             if json_is_array(cont) && json_array_len(cont) > 0 {
-                let p0 = json_array_get(cont, 0)
-                let inp = json_get(p0, "input")
+                const p0 = json_array_get(cont, 0)
+                const inp = json_get(p0, "input")
                 if is_valid(inp) {
-                    let p1 = str_trim(json_get(inp, "file_path"))
+                    const p1 = str_trim(json_get(inp, "file_path"))
                     if is_valid(p1) { return p1 }
-                    let c1 = str_trim(json_get(inp, "command"))
+                    const c1 = str_trim(json_get(inp, "command"))
                     if is_valid(c1) { return c1 }
                 }
             }

@@ -7,100 +7,100 @@
 
 import { theme_mode_get, theme_mode_set } from "native"
 
-export fn rgba(r: i64, g: i64, b: i64, a: i64) -> i64 {
+export function rgba(r: i64, g: i64, b: i64, a: i64): i64 {
     return ((r * 256 + g) * 256 + b) * 256 + a
 }
 
-export fn theme_mode() -> i64 { return theme_mode_get() }
-export fn set_theme_mode(m: i64) needs { Ui } { theme_mode_set(m) }
-export fn is_light_theme() -> bool { return theme_mode_get() == 2 }
-export fn cycle_theme_mode() -> i64 needs { Ui } {
-    let next = (theme_mode_get() + 1) % 3
+export function theme_mode(): i64 { return theme_mode_get() }
+export function set_theme_mode(m: i64) needs { Ui } { theme_mode_set(m) }
+export function is_light_theme(): bool { return theme_mode_get() == 2 }
+export function cycle_theme_mode(): i64 needs { Ui } {
+    const next = (theme_mode_get() + 1) % 3
     theme_mode_set(next)
     return next
 }
-export fn theme_name() -> string {
-    let m = theme_mode_get()
+export function theme_name(): string {
+    const m = theme_mode_get()
     if m == 1 { return "Midnight Iris" }
     if m == 2 { return "Warm Stone Light" }
     return "Obsidian Dark"
 }
 
-fn pick3(d0: i64, d1: i64, lt: i64) -> i64 {
-    let m = theme_mode_get()
+function pick3(d0: i64, d1: i64, lt: i64): i64 {
+    const m = theme_mode_get()
     if m == 2 { return lt }
     if m == 1 { return d1 }
     return d0
 }
 
 // ─── Surfaces (Refined ForgeADE Obsidian / Midnight / Warm Stone Hierarchy) ───
-export fn bg_canvas() -> i64      { return pick3(rgba(21, 20, 30, 255),   rgba(14, 16, 25, 255),   rgba(255, 255, 255, 255)) }
-export fn bg_rail() -> i64        { return pick3(rgba(17, 16, 25, 255),   rgba(10, 12, 19, 255),   rgba(245, 245, 244, 255)) }
-export fn bg_sidebar() -> i64     { return pick3(rgba(19, 18, 28, 255),   rgba(12, 14, 23, 255),   rgba(248, 247, 246, 255)) }
-export fn bg_topbar() -> i64      { return pick3(rgba(17, 16, 25, 255),   rgba(10, 12, 19, 255),   rgba(250, 250, 249, 255)) }
-export fn bg_card() -> i64        { return pick3(rgba(26, 25, 38, 255),   rgba(20, 23, 36, 255),   rgba(247, 246, 244, 255)) }
-export fn bg_card_user() -> i64   { return pick3(rgba(44, 40, 72, 255),   rgba(36, 40, 76, 255),   rgba(232, 236, 254, 255)) }
-export fn bg_card_code() -> i64   { return pick3(rgba(15, 14, 22, 255),   rgba(10, 12, 20, 255),   rgba(244, 243, 241, 255)) }
-export fn bg_composer() -> i64    { return pick3(rgba(27, 26, 39, 255),   rgba(20, 23, 35, 255),   rgba(255, 255, 255, 255)) }
-export fn bg_pill() -> i64        { return pick3(rgba(34, 33, 49, 255),   rgba(27, 31, 47, 255),   rgba(236, 235, 232, 255)) }
-export fn bg_inline_code() -> i64 { return pick3(rgba(38, 36, 56, 255),   rgba(29, 33, 51, 255),   rgba(235, 234, 231, 255)) }
-export fn bg_hover() -> i64       { return pick3(rgba(38, 37, 56, 255),   rgba(32, 37, 55, 255),   rgba(236, 235, 233, 255)) }
-export fn bg_active() -> i64      { return pick3(rgba(43, 42, 66, 255),   rgba(39, 45, 71, 255),   rgba(224, 231, 255, 255)) }
-export fn bg_modal() -> i64       { return pick3(rgba(24, 23, 35, 255),   rgba(17, 20, 31, 255),   rgba(255, 255, 255, 255)) }
-export fn bg_popover() -> i64     { return pick3(rgba(26, 25, 39, 255),   rgba(19, 22, 35, 255),   rgba(255, 255, 255, 255)) }
-export fn bg_backdrop() -> i64    { return pick3(rgba(8, 8, 14, 175),     rgba(6, 7, 12, 185),     rgba(28, 25, 23, 96)) }
-export fn bg_scrollbar() -> i64   { return pick3(rgba(136, 141, 162, 68), rgba(136, 141, 162, 68), rgba(120, 113, 108, 95)) }
-export fn bg_diff_add() -> i64    { return pick3(rgba(34, 197, 94, 24),   rgba(34, 197, 94, 24),   rgba(34, 197, 94, 34)) }
-export fn bg_diff_del() -> i64    { return pick3(rgba(244, 63, 94, 24),   rgba(244, 63, 94, 24),   rgba(244, 63, 94, 30)) }
-export fn bg_diff_hunk() -> i64   { return pick3(rgba(99, 102, 241, 24),  rgba(99, 102, 241, 24),  rgba(99, 102, 241, 22)) }
+export function bg_canvas(): i64      { return pick3(rgba(21, 20, 30, 255),   rgba(14, 16, 25, 255),   rgba(255, 255, 255, 255)) }
+export function bg_rail(): i64        { return pick3(rgba(17, 16, 25, 255),   rgba(10, 12, 19, 255),   rgba(245, 245, 244, 255)) }
+export function bg_sidebar(): i64     { return pick3(rgba(19, 18, 28, 255),   rgba(12, 14, 23, 255),   rgba(248, 247, 246, 255)) }
+export function bg_topbar(): i64      { return pick3(rgba(17, 16, 25, 255),   rgba(10, 12, 19, 255),   rgba(250, 250, 249, 255)) }
+export function bg_card(): i64        { return pick3(rgba(26, 25, 38, 255),   rgba(20, 23, 36, 255),   rgba(247, 246, 244, 255)) }
+export function bg_card_user(): i64   { return pick3(rgba(44, 40, 72, 255),   rgba(36, 40, 76, 255),   rgba(232, 236, 254, 255)) }
+export function bg_card_code(): i64   { return pick3(rgba(15, 14, 22, 255),   rgba(10, 12, 20, 255),   rgba(244, 243, 241, 255)) }
+export function bg_composer(): i64    { return pick3(rgba(27, 26, 39, 255),   rgba(20, 23, 35, 255),   rgba(255, 255, 255, 255)) }
+export function bg_pill(): i64        { return pick3(rgba(34, 33, 49, 255),   rgba(27, 31, 47, 255),   rgba(236, 235, 232, 255)) }
+export function bg_inline_code(): i64 { return pick3(rgba(38, 36, 56, 255),   rgba(29, 33, 51, 255),   rgba(235, 234, 231, 255)) }
+export function bg_hover(): i64       { return pick3(rgba(38, 37, 56, 255),   rgba(32, 37, 55, 255),   rgba(236, 235, 233, 255)) }
+export function bg_active(): i64      { return pick3(rgba(43, 42, 66, 255),   rgba(39, 45, 71, 255),   rgba(224, 231, 255, 255)) }
+export function bg_modal(): i64       { return pick3(rgba(24, 23, 35, 255),   rgba(17, 20, 31, 255),   rgba(255, 255, 255, 255)) }
+export function bg_popover(): i64     { return pick3(rgba(26, 25, 39, 255),   rgba(19, 22, 35, 255),   rgba(255, 255, 255, 255)) }
+export function bg_backdrop(): i64    { return pick3(rgba(8, 8, 14, 175),     rgba(6, 7, 12, 185),     rgba(28, 25, 23, 96)) }
+export function bg_scrollbar(): i64   { return pick3(rgba(136, 141, 162, 68), rgba(136, 141, 162, 68), rgba(120, 113, 108, 95)) }
+export function bg_diff_add(): i64    { return pick3(rgba(34, 197, 94, 24),   rgba(34, 197, 94, 24),   rgba(34, 197, 94, 34)) }
+export function bg_diff_del(): i64    { return pick3(rgba(244, 63, 94, 24),   rgba(244, 63, 94, 24),   rgba(244, 63, 94, 30)) }
+export function bg_diff_hunk(): i64   { return pick3(rgba(99, 102, 241, 24),  rgba(99, 102, 241, 24),  rgba(99, 102, 241, 22)) }
 
 // ─── Borders (Crisp Hairline Hierarchy) ──────────────────────────────────────
-export fn border_subtle() -> i64  { return pick3(rgba(36, 35, 52, 255),   rgba(28, 32, 50, 255),   rgba(231, 229, 228, 255)) }
-export fn border_card() -> i64    { return pick3(rgba(46, 45, 67, 255),   rgba(38, 43, 66, 255),   rgba(214, 211, 209, 255)) }
-export fn border_strong() -> i64  { return pick3(rgba(62, 60, 89, 255),   rgba(54, 61, 92, 255),   rgba(196, 192, 188, 255)) }
-export fn border_focus() -> i64   { return rgba(129, 140, 248, 210) }
+export function border_subtle(): i64  { return pick3(rgba(36, 35, 52, 255),   rgba(28, 32, 50, 255),   rgba(231, 229, 228, 255)) }
+export function border_card(): i64    { return pick3(rgba(46, 45, 67, 255),   rgba(38, 43, 66, 255),   rgba(214, 211, 209, 255)) }
+export function border_strong(): i64  { return pick3(rgba(62, 60, 89, 255),   rgba(54, 61, 92, 255),   rgba(196, 192, 188, 255)) }
+export function border_focus(): i64   { return rgba(129, 140, 248, 210) }
 
 // ─── Accents & Semantic Status (pure, high-contrast in both Dark & Light!) ───
-export fn accent_indigo() -> i64     { return rgba(99, 102, 241, 255) }  // #6366F1
-export fn accent_indigo_dim() -> i64 { return rgba(79, 70, 229, 52) }
-export fn accent_cyan() -> i64       { return rgba(14, 165, 233, 255) }  // #0EA5E9 crisp on both dark & light
-export fn accent_orange() -> i64     { return rgba(234, 88, 12, 255) }   // #EA580C
-export fn accent_orange_dim() -> i64 { return rgba(249, 115, 22, 42) }
-export fn accent_green() -> i64      { return rgba(22, 163, 74, 255) }   // #16A34A
-export fn accent_green_dim() -> i64  { return rgba(34, 197, 94, 42) }
-export fn accent_red() -> i64        { return rgba(225, 29, 72, 255) }   // #E11D48
-export fn accent_purple() -> i64     { return rgba(168, 85, 247, 255) }  // #A855F7
-export fn accent_amber() -> i64      { return rgba(217, 119, 6, 255) }   // #D97706
+export function accent_indigo(): i64     { return rgba(99, 102, 241, 255) }  // #6366F1
+export function accent_indigo_dim(): i64 { return rgba(79, 70, 229, 52) }
+export function accent_cyan(): i64       { return rgba(14, 165, 233, 255) }  // #0EA5E9 crisp on both dark & light
+export function accent_orange(): i64     { return rgba(234, 88, 12, 255) }   // #EA580C
+export function accent_orange_dim(): i64 { return rgba(249, 115, 22, 42) }
+export function accent_green(): i64      { return rgba(22, 163, 74, 255) }   // #16A34A
+export function accent_green_dim(): i64  { return rgba(34, 197, 94, 42) }
+export function accent_red(): i64        { return rgba(225, 29, 72, 255) }   // #E11D48
+export function accent_purple(): i64     { return rgba(168, 85, 247, 255) }  // #A855F7
+export function accent_amber(): i64      { return rgba(217, 119, 6, 255) }   // #D97706
 
 // ─── Syntax Highlighter Tokens ───────────────────────────────────────────────
-export fn syn_keyword() -> i64    { return pick3(rgba(192, 132, 252, 255), rgba(192, 132, 252, 255), rgba(147, 51, 234, 255)) }
-export fn syn_string() -> i64     { return pick3(rgba(52, 211, 153, 255),  rgba(52, 211, 153, 255),  rgba(5, 150, 105, 255)) }
-export fn syn_comment() -> i64    { return pick3(rgba(106, 112, 137, 255), rgba(106, 112, 137, 255), rgba(120, 113, 108, 255)) }
-export fn syn_number() -> i64     { return pick3(rgba(251, 146, 60, 255),  rgba(251, 146, 60, 255),  rgba(217, 119, 6, 255)) }
-export fn syn_type() -> i64       { return pick3(rgba(56, 189, 248, 255),  rgba(56, 189, 248, 255),  rgba(2, 132, 199, 255)) }
+export function syn_keyword(): i64    { return pick3(rgba(192, 132, 252, 255), rgba(192, 132, 252, 255), rgba(147, 51, 234, 255)) }
+export function syn_string(): i64     { return pick3(rgba(52, 211, 153, 255),  rgba(52, 211, 153, 255),  rgba(5, 150, 105, 255)) }
+export function syn_comment(): i64    { return pick3(rgba(106, 112, 137, 255), rgba(106, 112, 137, 255), rgba(120, 113, 108, 255)) }
+export function syn_number(): i64     { return pick3(rgba(251, 146, 60, 255),  rgba(251, 146, 60, 255),  rgba(217, 119, 6, 255)) }
+export function syn_type(): i64       { return pick3(rgba(56, 189, 248, 255),  rgba(56, 189, 248, 255),  rgba(2, 132, 199, 255)) }
 
 // ─── Typography Colors ───────────────────────────────────────────────────────
-export fn text_primary() -> i64   { return pick3(rgba(243, 244, 246, 255), rgba(241, 245, 249, 255), rgba(28, 25, 23, 255)) }
-export fn text_secondary() -> i64 { return pick3(rgba(186, 190, 206, 255), rgba(176, 185, 205, 255), rgba(68, 64, 60, 255)) }
-export fn text_muted() -> i64     { return pick3(rgba(136, 141, 162, 255), rgba(130, 140, 165, 255), rgba(87, 83, 78, 255)) }
-export fn text_dim() -> i64       { return pick3(rgba(96, 100, 122, 255),  rgba(92, 102, 126, 255),  rgba(120, 113, 108, 255)) }
-export fn text_white() -> i64     { return pick3(rgba(255, 255, 255, 255), rgba(255, 255, 255, 255), rgba(28, 25, 23, 255)) }
-export fn text_on_accent() -> i64 { return rgba(255, 255, 255, 255) }
-export fn text_dark() -> i64      { return pick3(rgba(19, 18, 27, 255),    rgba(11, 13, 20, 255),    rgba(255, 255, 255, 255)) }
+export function text_primary(): i64   { return pick3(rgba(243, 244, 246, 255), rgba(241, 245, 249, 255), rgba(28, 25, 23, 255)) }
+export function text_secondary(): i64 { return pick3(rgba(186, 190, 206, 255), rgba(176, 185, 205, 255), rgba(68, 64, 60, 255)) }
+export function text_muted(): i64     { return pick3(rgba(136, 141, 162, 255), rgba(130, 140, 165, 255), rgba(87, 83, 78, 255)) }
+export function text_dim(): i64       { return pick3(rgba(96, 100, 122, 255),  rgba(92, 102, 126, 255),  rgba(120, 113, 108, 255)) }
+export function text_white(): i64     { return pick3(rgba(255, 255, 255, 255), rgba(255, 255, 255, 255), rgba(28, 25, 23, 255)) }
+export function text_on_accent(): i64 { return rgba(255, 255, 255, 255) }
+export function text_dark(): i64      { return pick3(rgba(19, 18, 27, 255),    rgba(11, 13, 20, 255),    rgba(255, 255, 255, 255)) }
 
 // ─── Font Faces (matches pkg/native CoreText Geist Variable faces) ───────────
-export fn face_regular() -> i64   { return 0 }
-export fn face_medium() -> i64    { return 1 }
-export fn face_semibold() -> i64  { return 2 }
-export fn face_mono() -> i64      { return 3 }
-export fn face_bold() -> i64      { return 4 }
-export fn face_mono_med() -> i64  { return 5 }
-export fn face_italic() -> i64    { return 6 }
+export function face_regular(): i64   { return 0 }
+export function face_medium(): i64    { return 1 }
+export function face_semibold(): i64  { return 2 }
+export function face_mono(): i64      { return 3 }
+export function face_bold(): i64      { return 4 }
+export function face_mono_med(): i64  { return 5 }
+export function face_italic(): i64    { return 6 }
 
 // ─── Layout Metrics ──────────────────────────────────────────────────────────
-export fn rail_width() -> f64       { return 56.0 }
-export fn drawer_width() -> f64     { return 248.0 }
-export fn topbar_height() -> f64    { return 38.0 }
-export fn statusbar_height() -> f64 { return 26.0 }
-export fn composer_height() -> f64  { return 124.0 }
-export fn chat_max_width() -> f64   { return 820.0 }
+export function rail_width(): f64       { return 56.0 }
+export function drawer_width(): f64     { return 248.0 }
+export function topbar_height(): f64    { return 38.0 }
+export function statusbar_height(): f64 { return 26.0 }
+export function composer_height(): f64  { return 148.0 }
+export function chat_max_width(): f64   { return 928.0 }

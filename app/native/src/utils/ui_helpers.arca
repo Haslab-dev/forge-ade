@@ -25,13 +25,14 @@ import {
     face_regular, face_mono
 } from "@/app/native/pkg/theme"
 import { harness_count } from "@/core/acp"
+import { strip_ansi } from "@/core/terminal"
 import { ComposerMenuItem } from "../models.arca"
 
 // ─── Command Palette Metadata ────────────────────────────────────────────────
 
-export fn palette_cmd_count() -> i64 { return 17 }
+export function palette_cmd_count(): i64 { return 28 }
 
-export fn palette_cmd_label(idx: i64) -> string {
+export function palette_cmd_label(idx: i64): string {
     if idx == 0 { return "Switch to Agent Mode" }
     if idx == 1 { return "Switch to Bot Mode (3-Column)" }
     if idx == 2 { return "Switch to Kanban Board" }
@@ -48,34 +49,47 @@ export fn palette_cmd_label(idx: i64) -> string {
     if idx == 13 { return "Open Embedded Browser Viewer" }
     if idx == 14 { return "Cycle Theme (Dark / Midnight / Light)" }
     if idx == 15 { return "Toggle 2-Pane Split View" }
-    return "Toggle Desktop Pet Companion"
+    if idx == 16 { return "Toggle Desktop Pet Companion" }
+    if idx == 17 { return "Open PDF Viewer" }
+    if idx == 18 { return "Open Deck Viewer" }
+    if idx == 19 { return "Open Orchestrator" }
+    if idx == 20 { return "Open Automations" }
+    if idx == 21 { return "Open Database Viewer" }
+    if idx == 22 { return "Open Snapshots" }
+    if idx == 23 { return "Toggle Voice Dictation" }
+    if idx == 24 { return "Show LSP Status" }
+    if idx == 25 { return "Show Listening Ports" }
+    if idx == 26 { return "Open Music Playlist" }
+    return "Show Agent CLI Accounts"
 }
 
 // ─── Settings & Right Drawer Metrics ─────────────────────────────────────────
 
-export fn right_drawer_width(win_w: f64, expanded: bool) -> f64 {
-    let max_fit = max_f64(260.0, win_w - 72.0)
+export function right_drawer_width(win_w: f64, expanded: bool): f64 {
+    const max_fit = max_f64(260.0, win_w - 72.0)
     if expanded { return min_f64(max_fit, min_f64(760.0, max_f64(320.0, win_w * 0.56))) }
     return min_f64(max_fit, min_f64(500.0, max_f64(280.0, win_w * 0.36)))
 }
 
-export fn bot_nav_w() -> f64 { return 236.0 }
-export fn bot_insp_w() -> f64 { return 256.0 }
+export function bot_nav_w(): f64 { return 236.0 }
+export function bot_insp_w(): f64 { return 256.0 }
 
-export fn settings_section_count() -> i64 { return 9 }
+export function settings_section_count(): i64 { return 9 }
 
-export fn settings_nav_width(win_w: f64) -> f64 {
-    let cols = split_h(bounds(0.0, 44.0, win_w, 600.0), 230.0, min_right: 340.0)
-    return max_f64(150.0, cols.get(0).w)
+export function settings_nav_width(win_w: f64): f64 {
+    const _w = win_w
+    return 224.0
 }
 
-export fn settings_content_bounds(win_w: f64) -> Bounds {
-    let nav_w = settings_nav_width(win_w)
-    let area = bounds(nav_w + 1.0, 44.0, max_f64(240.0, win_w - nav_w - 1.0), 600.0)
-    return responsive_centered(area, 820.0, min_pad_x: 20.0)
+export function settings_header_h(): f64 { return 38.0 }
+
+export function settings_content_bounds(win_w: f64): Bounds {
+    const nav_w = settings_nav_width(win_w)
+    const area = bounds(nav_w + 20.0, settings_header_h() + 16.0, max_f64(240.0, win_w - nav_w - 40.0), 600.0)
+    return responsive_centered(area, 860.0, min_pad_x: 12.0)
 }
 
-export fn settings_section_name(idx: i64) -> string {
+export function settings_section_name(idx: i64): string {
     if idx == 0 { return "General" }
     if idx == 1 { return "Appearance" }
     if idx == 2 { return "Shortcuts" }
@@ -87,9 +101,74 @@ export fn settings_section_name(idx: i64) -> string {
     return "Studio"
 }
 
+export function settings_section_group(idx: i64): string {
+    if idx <= 2 { return "App" }
+    if idx <= 5 { return "Agents" }
+    return "Workspace"
+}
+
+export function settings_breadcrumb(idx: i64): string {
+    if idx == 4 { return "Accounts & Quota" }
+    return settings_section_name(idx)
+}
+
+export function settings_nav_item_top(idx: i64): f64 {
+    let y: f64 = 86.0
+    let i: i64 = 0
+    while i < idx {
+        if i == 0 || i == 3 || i == 6 { y = y + 22.0 }
+        y = y + 34.0
+        i = i + 1
+    }
+    if idx == 0 || idx == 3 || idx == 6 { y = y + 22.0 }
+    return y
+}
+
+export function settings_nav_hit(mx: f64, my: f64, search: string): i64 {
+    if mx < 0.0 || mx > 224.0 { return -1 }
+    const has_q = str_len(search) > 0
+    let i: i64 = 0
+    while i < settings_section_count() {
+        if !has_q || fuzzy_score(search, settings_section_name(i)) >= 0 || fuzzy_score(search, settings_section_group(i)) >= 0 {
+            const top = if has_q { 86.0 + (1.0 * i) * 34.0 } else { settings_nav_item_top(i) }
+            if hit_rect(mx, my, 10.0, top, 204.0, 32.0) { return i }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+export function model_display_name(id: string): string {
+    const raw = str_trim(id)
+    if str_len(raw) == 0 { return "Select Model" }
+    if str_eq(raw, "grok-4-7") || str_eq(raw, "grok-4.7") { return "Grok 4.7" }
+    if str_eq(raw, "grok-4-6") || str_eq(raw, "grok-4.6") { return "Grok 4.6" }
+    if str_eq(raw, "grok-4-5") || str_eq(raw, "grok-4.5") { return "Grok 4.5" }
+    if str_eq(raw, "composer-2.5") || str_eq(raw, "composer-2-5") { return "Composer 2.5" }
+    if str_contains(raw, "claude-opus-5-6") || str_contains(raw, "claude-opus-5.6") { return "Claude Opus 5.6" }
+    if str_contains(raw, "claude-opus-5-5") || str_contains(raw, "claude-opus-5.5") { return "Claude Opus 5.5" }
+    if str_contains(raw, "claude-sonnet-5-5") || str_contains(raw, "claude-sonnet-5.5") { return "Claude Sonnet 5.5" }
+    if str_contains(raw, "gemini-4-neon") { return "Gemini 4 Neon" }
+    if str_contains(raw, "gemini-helium") || str_contains(raw, "gemini-4-helium") { return "Gemini Helium" }
+    if str_contains(raw, "gemini-4-hydrogen") { return "Gemini 4 Hydrogen" }
+    if str_contains(raw, "gpt-6-2-sol") || str_contains(raw, "gpt-6.2-sol") { return "Gpt 6.2 Sol" }
+    if str_contains(raw, "gpt-6-1-sol") || str_contains(raw, "gpt-6.1-sol") { return "Gpt 6.1 Sol" }
+    return raw
+}
+
+export function format_updated_ago(ts: i64, now_sec: i64): string {
+    if ts <= 0 { return "" }
+    let delta = now_sec - ts
+    if delta < 0 { delta = 0 }
+    if delta < 60 { return "Updated just now" }
+    if delta < 3600 { return `Updated ${delta / 60}m ago` }
+    if delta < 86400 { return `Updated ${delta / 3600}h ago` }
+    return `Updated ${delta / 86400}d ago`
+}
+
 // ─── Studio Metrics & Swatches ───────────────────────────────────────────────
 
-export fn paint_swatch_rgba(idx: i64) -> i64 {
+export function paint_swatch_rgba(idx: i64): i64 {
     if idx == 0 { return 0x6366F1FF }
     if idx == 1 { return 0x38BDF8FF }
     if idx == 2 { return 0x22C55EFF }
@@ -100,35 +179,35 @@ export fn paint_swatch_rgba(idx: i64) -> i64 {
     return 0xF8FAFCFF
 }
 
-export fn studio_starter_html() -> string {
+export function studio_starter_html(): string {
     return "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<title>ForgeADE Studio Canvas</title>\n<style>\n  * { box-sizing: border-box; margin: 0; padding: 0; }\n  body { background: #100F18; color: #F3F4F6; font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 36px; }\n  .hero { background: linear-gradient(135deg, #1E1D2A, #2D2847); border: 1px solid #313046; border-radius: 16px; padding: 32px; }\n  .badge { display: inline-block; padding: 4px 10px; border-radius: 99px; background: rgba(99,102,241,.2); color: #A5B4FC; font-size: 12px; font-weight: 600; margin-bottom: 14px; }\n  h1 { font-size: 28px; margin-bottom: 10px; }\n  p { color: #BABECE; line-height: 1.6; max-width: 640px; }\n  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 24px; }\n  .card { background: #171620; border: 1px solid #272638; border-radius: 12px; padding: 18px; }\n  .card h3 { font-size: 12px; color: #888DA2; text-transform: uppercase; letter-spacing: .06em; }\n  .card .val { font-size: 24px; font-weight: 700; margin-top: 8px; color: #38BDF8; }\n</style>\n</head>\n<body>\n  <div class=\"hero\">\n    <span class=\"badge\">ForgeADE Studio · Live WKWebView (Read-Only · Agent-Editable)</span>\n    <h1>Interactive Studio Canvas</h1>\n    <p>Ask the AI Co-Creator on the left to redesign this page, add interactive charts, Swiss slides, or animations.</p>\n    <div class=\"grid\">\n      <div class=\"card\"><h3>Renderer</h3><div class=\"val\">Metal + WebKit</div></div>\n      <div class=\"card\"><h3>Memory Heap</h3><div class=\"val\">&lt; 20 MB</div></div>\n      <div class=\"card\"><h3>Idle CPU</h3><div class=\"val\">0.0%</div></div>\n    </div>\n  </div>\n</body>\n</html>\n"
 }
 
-export fn studio_side_w(side_open: bool) -> f64 {
+export function studio_side_w(side_open: bool): f64 {
     if side_open { return 336.0 }
     return 0.0
 }
 
-export fn studio_side_w_fit(main_w: f64, side_open: bool) -> f64 {
+export function studio_side_w_fit(main_w: f64, side_open: bool): f64 {
     if !side_open || main_w < 460.0 { return 0.0 }
     return min_f64(336.0, max_f64(210.0, main_w * 0.36))
 }
 
-export fn studio_vault_grid(work_x: f64, body_y: f64, work_w: f64, body_h: f64, count: i64) -> List<Bounds> {
+export function studio_vault_grid(work_x: f64, body_y: f64, work_w: f64, body_h: f64, count: i64): List<Bounds> {
     return solve_grid(bounds(work_x, body_y + 44.0, max_f64(200.0, work_w), max_f64(160.0, body_h - 44.0)), count, 198.0, 136.0, gap: 12.0, pad: 16.0)
 }
 
 // ─── Kanban Board Helpers & Modal Hit-Test ───────────────────────────────────
 
-export fn kb_col_index(st: string) -> i64 {
+export function kb_col_index(st: string): i64 {
     if str_eq(st, "in_progress") || str_eq(st, "doing") { return 1 }
     if str_eq(st, "review") || str_eq(st, "testing") { return 2 }
     if str_eq(st, "done") || str_eq(st, "completed") { return 3 }
     return 0
 }
 
-export fn kb_col_rects(main_x: f64, main_w: f64, body_y: f64, body_h: f64) -> List<Bounds> {
-    let items = List<FlexItem>.new()
+export function kb_col_rects(main_x: f64, main_w: f64, body_y: f64, body_h: f64): List<Bounds> {
+    const items = List<FlexItem>.new()
     items.push(flex_grow(1.0, min_size: 110.0))
     items.push(flex_grow(1.0, min_size: 110.0))
     items.push(flex_grow(1.0, min_size: 110.0))
@@ -136,51 +215,51 @@ export fn kb_col_rects(main_x: f64, main_w: f64, body_y: f64, body_h: f64) -> Li
     return solve_row(bounds(main_x, body_y, main_w, body_h), items, gap: 10.0, pad_x: 14.0, pad_y: 0.0)
 }
 
-export fn kb_matches_filter(pri: string, pri_filter: i64) -> bool {
+export function kb_matches_filter(pri: string, pri_filter: i64): bool {
     if pri_filter == 0 { return true }
     if pri_filter == 1 { return str_eq(pri, "high") || str_eq(pri, "urgent") }
     if pri_filter == 2 { return str_eq(pri, "medium") }
     return str_eq(pri, "low")
 }
 
-export fn kb_matches_search(search_q: string, key: string, title: string, desc: string, asg: string) -> bool {
+export function kb_matches_search(search_q: string, key: string, title: string, desc: string, asg: string): bool {
     if str_len(search_q) == 0 { return true }
-    let q = str_lower(search_q)
+    const q = str_lower(search_q)
     return str_contains(str_lower(key), q) || str_contains(str_lower(title), q) || str_contains(str_lower(desc), q) || str_contains(str_lower(asg), q)
 }
 
-fn kb_modal_box(win_w: f64, win_h: f64) -> Bounds {
-    let mw = min_f64(540.0, max_f64(360.0, win_w - 36.0))
-    let mh = min_f64(452.0, max_f64(380.0, win_h - 36.0))
+function kb_modal_box(win_w: f64, win_h: f64): Bounds {
+    const mw = min_f64(540.0, max_f64(360.0, win_w - 36.0))
+    const mh = min_f64(452.0, max_f64(380.0, win_h - 36.0))
     return bounds(center_x(0.0, win_w, mw), center_y(0.0, win_h, mh), mw, mh)
 }
 
-export fn hit_test_kanban_detail_modal(win_w: f64, win_h: f64, mx: f64, my: f64) -> i64 {
-    let box = kb_modal_box(win_w, win_h)
-    let mx0 = box.x; let my0 = box.y; let mw = box.w; let mh = box.h
+export function hit_test_kanban_detail_modal(win_w: f64, win_h: f64, mx: f64, my: f64): i64 {
+    const box = kb_modal_box(win_w, win_h)
+    const mx0 = box.x; const my0 = box.y; const mw = box.w; const mh = box.h
     if !bounds_contains(box, mx, my) || hit_rect(mx, my, mx0 + mw - 78.0, my0 + 14.0, 60.0, 26.0) { return 0 }
     if hit_rect(mx, my, mx0 + 20.0, my0 + 72.0, mw - 40.0, 32.0) { return 1 }
     if hit_rect(mx, my, mx0 + 20.0, my0 + 132.0, mw - 40.0, 94.0) { return 2 }
-    let split = split_h(bounds(mx0 + 20.0, my0 + 316.0, mw - 40.0, 28.0), min_f64(256.0, (mw - 40.0) * 0.56), gap: 12.0, min_right: 120.0)
+    const split = split_h(bounds(mx0 + 20.0, my0 + 316.0, mw - 40.0, 28.0), min_f64(256.0, (mw - 40.0) * 0.56), gap: 12.0, min_right: 120.0)
     if bounds_contains(split.get(1), mx, my) { return 3 }
-    let sitems = List<FlexItem>.new()
+    const sitems = List<FlexItem>.new()
     sitems.push(flex_grow(1.0, min_size: 64.0)); sitems.push(flex_grow(1.0, min_size: 64.0))
     sitems.push(flex_grow(1.0, min_size: 64.0)); sitems.push(flex_grow(1.0, min_size: 64.0))
-    let srects = solve_row(bounds(mx0 + 20.0, my0 + 256.0, mw - 40.0, 28.0), sitems, gap: 6.0)
-    let mut si: i64 = 0
+    const srects = solve_row(bounds(mx0 + 20.0, my0 + 256.0, mw - 40.0, 28.0), sitems, gap: 6.0)
+    let si: i64 = 0
     while si < 4 {
         if bounds_contains(srects.get(si), mx, my) { return 10 + si }
         si = si + 1
     }
-    let pitems = List<FlexItem>.new()
+    const pitems = List<FlexItem>.new()
     pitems.push(flex_grow(1.0, min_size: 52.0)); pitems.push(flex_grow(1.0, min_size: 52.0)); pitems.push(flex_grow(1.0, min_size: 52.0))
-    let prects = solve_row(split.get(0), pitems, gap: 6.0)
-    let mut pi: i64 = 0
+    const prects = solve_row(split.get(0), pitems, gap: 6.0)
+    let pi: i64 = 0
     while pi < 3 {
         if bounds_contains(prects.get(pi), mx, my) { return 20 + pi }
         pi = pi + 1
     }
-    let fy = my0 + mh - 50.0
+    const fy = my0 + mh - 50.0
     if hit_rect(mx, my, mx0 + 20.0, fy, 76.0, 32.0) { return 30 }
     if hit_rect(mx, my, mx0 + mw - 20.0 - 74.0 - 8.0 - 144.0, fy, 144.0, 32.0) { return 31 }
     if hit_rect(mx, my, mx0 + mw - 20.0 - 74.0, fy, 74.0, 32.0) { return 32 }
@@ -189,13 +268,13 @@ export fn hit_test_kanban_detail_modal(win_w: f64, win_h: f64, mx: f64, my: f64)
 
 // ─── Editor, SSH, Audio & Image Helpers ──────────────────────────────────────
 
-export fn extract_symbols(tb: TextBuffer, sym_names: StringVec, sym_lines: Vec) {
+export function extract_symbols(tb: TextBuffer, sym_names: StringVec, sym_lines: Vec) {
     sym_names.clear()
-    while sym_lines.len() > 0 { let _p = sym_lines.pop() }
-    let n = tb.line_count()
-    let mut i: i64 = 0
+    while sym_lines.len() > 0 { const _p = sym_lines.pop() }
+    const n = tb.line_count()
+    let i: i64 = 0
     while i < n && sym_names.len() < 120 {
-        let t = str_trim(tb.line_at(i))
+        const t = str_trim(tb.line_at(i))
         if str_starts_with(t, "export fn ") || str_starts_with(t, "fn ") ||
            str_starts_with(t, "export struct ") || str_starts_with(t, "struct ") ||
            str_starts_with(t, "func ") || str_starts_with(t, "type ") ||
@@ -208,51 +287,27 @@ export fn extract_symbols(tb: TextBuffer, sym_names: StringVec, sym_lines: Vec) 
     }
 }
 
-export fn strip_ansi_simple(s: string) -> string {
-    let n = str_len(s)
-    if n == 0 { return "" }
-    let mut out = ""
-    let mut i: i64 = 0
-    while i < n {
-        let ch = str_sub(s, i, i + 1)
-        if str_eq(ch, "\u{001b}") || str_eq(ch, "\r") {
-            if str_eq(ch, "\u{001b}") && i + 1 < n && str_eq(str_sub(s, i + 1, i + 2), "[") {
-                i = i + 2
-                while i < n {
-                    let c2 = str_sub(s, i, i + 1)
-                    i = i + 1
-                    if str_eq(c2, "m") || str_eq(c2, "K") || str_eq(c2, "H") || str_eq(c2, "J") || str_eq(c2, "h") || str_eq(c2, "l") {
-                        break
-                    }
-                }
-            } else {
-                i = i + 1
-            }
-        } else {
-            out = out + ch
-            i = i + 1
-        }
-    }
-    return out
+export function strip_ansi_simple(s: string): string {
+    return strip_ansi(s)
 }
 
-export fn load_ssh_hosts(hosts_out: StringVec, metas_out: StringVec) -> i64 {
+export function load_ssh_hosts(hosts_out: StringVec, metas_out: StringVec): i64 {
     hosts_out.clear(); metas_out.clear()
-    let home = env_get("HOME")
+    const home = env_get("HOME")
     if str_len(home) == 0 { return 0 }
-    let p = `${home}/.ssh/config`
+    const p = `${home}/.ssh/config`
     if !fs_exists(p) { return 0 }
-    let raw = fs_read(p)
-    let n = str_split_count(raw, "\n")
-    let mut cur_host = ""; let mut cur_hn = ""; let mut cur_user = ""
-    let mut i: i64 = 0
+    const raw = fs_read(p)
+    const n = str_split_count(raw, "\n")
+    let cur_host = ""; let cur_hn = ""; let cur_user = ""
+    let i: i64 = 0
     while i < n && hosts_out.len() < 12 {
-        let ln = str_trim(str_split(raw, "\n", i))
-        let low = str_lower(ln)
+        const ln = str_trim(str_split(raw, "\n", i))
+        const low = str_lower(ln)
         if str_starts_with(low, "host ") {
             if str_len(cur_host) > 0 && !str_eq(cur_host, "*") {
                 hosts_out.push(cur_host)
-                let meta = if str_len(cur_user) > 0 && str_len(cur_hn) > 0 { `${cur_user}@${cur_hn}` } else if str_len(cur_hn) > 0 { cur_hn } else { "~/.ssh/config" }
+                const meta = if str_len(cur_user) > 0 && str_len(cur_hn) > 0 { `${cur_user}@${cur_hn}` } else if str_len(cur_hn) > 0 { cur_hn } else { "~/.ssh/config" }
                 metas_out.push(meta)
             }
             cur_host = str_trim(str_slice(ln, 5)); cur_hn = ""; cur_user = ""
@@ -265,33 +320,33 @@ export fn load_ssh_hosts(hosts_out: StringVec, metas_out: StringVec) -> i64 {
     }
     if str_len(cur_host) > 0 && !str_eq(cur_host, "*") && hosts_out.len() < 12 {
         hosts_out.push(cur_host)
-        let meta = if str_len(cur_user) > 0 && str_len(cur_hn) > 0 { `${cur_user}@${cur_hn}` } else if str_len(cur_hn) > 0 { cur_hn } else { "~/.ssh/config" }
+        const meta = if str_len(cur_user) > 0 && str_len(cur_hn) > 0 { `${cur_user}@${cur_hn}` } else if str_len(cur_hn) > 0 { cur_hn } else { "~/.ssh/config" }
         metas_out.push(meta)
     }
     return hosts_out.len()
 }
 
-export fn music_toggle_system() -> string needs { Process } {
-    let _sp = str_trim(exec_capture("osascript -e 'if application \"Spotify\" is running then tell application \"Spotify\" to playpause' 2>/dev/null"))
+export function music_toggle_system(): string needs { Process } {
+    const _sp = str_trim(exec_capture("osascript -e 'if application \"Spotify\" is running then tell application \"Spotify\" to playpause' 2>/dev/null"))
     return "Toggled Focus Audio"
 }
 
-export fn is_image_path(path: string) -> bool {
+export function is_image_path(path: string): bool {
     if str_len(path) < 4 { return false }
-    let lo = str_lower(path)
+    const lo = str_lower(path)
     return str_ends_with(lo, ".png") || str_ends_with(lo, ".jpg") || str_ends_with(lo, ".jpeg") ||
            str_ends_with(lo, ".webp") || str_ends_with(lo, ".gif") || str_ends_with(lo, ".bmp")
 }
 
-export fn hit_test_image_viewer(ww: f64, wh: f64, mx: f64, my: f64) -> i64 {
-    let pw = min_f64(max_f64(360.0, ww - 48.0), 1180.0)
-    let ph = min_f64(max_f64(280.0, wh - 48.0), 820.0)
-    let px = (ww - pw) * 0.5; let py = (wh - ph) * 0.5
+export function hit_test_image_viewer(ww: f64, wh: f64, mx: f64, my: f64): i64 {
+    const pw = min_f64(max_f64(360.0, ww - 48.0), 1180.0)
+    const ph = min_f64(max_f64(280.0, wh - 48.0), 820.0)
+    const px = (ww - pw) * 0.5; const py = (wh - ph) * 0.5
     if !hit_rect(mx, my, px, py, pw, ph) { return 0 }
     if my > py + 48.0 { return -1 }
-    let cl_x = px + pw - 40.0
+    const cl_x = px + pw - 40.0
     if hit_rect(mx, my, cl_x, py + 9.0, 28.0, 28.0) { return 1 }
-    let mut rx = cl_x - 6.0
+    let rx = cl_x - 6.0
     if pw >= 540.0 {
         rx = rx - 82.0
         if hit_rect(mx, my, rx, py + 9.0, 82.0, 28.0) { return 6 }
@@ -309,10 +364,10 @@ export fn hit_test_image_viewer(ww: f64, wh: f64, mx: f64, my: f64) -> i64 {
 
 // ─── Context Menu, Composer Menu & Modal Hit-Testers ─────────────────────────
 
-fn ctx_menu_height(items: StringVec) -> f64 {
-    let n = items.len()
-    let mut h: f64 = 12.0
-    let mut i: i64 = 0
+function ctx_menu_height(items: StringVec): f64 {
+    const n = items.len()
+    let h: f64 = 12.0
+    let i: i64 = 0
     while i < n {
         if str_eq(items.get(i), "---") { h = h + 9.0 } else { h = h + 26.0 }
         i = i + 1
@@ -320,17 +375,17 @@ fn ctx_menu_height(items: StringVec) -> f64 {
     return h
 }
 
-export fn hit_test_context_menu(
+export function hit_test_context_menu(
     win_w: f64, win_h: f64, anchor_x: f64, anchor_y: f64,
     mx: f64, my: f64, items: StringVec
-) -> i64 {
-    let n = items.len()
+): i64 {
+    const n = items.len()
     if n == 0 { return -1 }
-    let mw: f64 = 224.0
-    let px = popover_clamp_x(anchor_x + 4.0, mw, win_w, 8.0)
-    let py = clamp_f64(anchor_y, 44.0, win_h - ctx_menu_height(items) - 32.0)
-    let mut i: i64 = 0
-    let mut y = py + 6.0
+    const mw: f64 = 224.0
+    const px = popover_clamp_x(anchor_x + 4.0, mw, win_w, 8.0)
+    const py = clamp_f64(anchor_y, 44.0, win_h - ctx_menu_height(items) - 32.0)
+    let i: i64 = 0
+    let y = py + 6.0
     while i < n {
         if str_eq(items.get(i), "---") { y = y + 9.0 }
         else {
@@ -342,38 +397,38 @@ export fn hit_test_context_menu(
     return -1
 }
 
-export fn composer_menu_mode(input_text: string) -> i64 {
+export function composer_menu_mode(input_text: string): i64 {
     if str_len(input_text) == 0 { return 0 }
     if str_starts_with(input_text, "/") && str_rfind(input_text, " ") < 0 { return 1 }
-    let at = str_rfind(input_text, "@")
+    const at = str_rfind(input_text, "@")
     if at >= 0 {
-        let tail = str_slice(input_text, at + 1)
+        const tail = str_slice(input_text, at + 1)
         if str_rfind(tail, " ") < 0 && str_rfind(tail, "\n") < 0 { return 2 }
     }
     return 0
 }
 
-export fn composer_menu_query(input_text: string, menu_mode: i64) -> string {
+export function composer_menu_query(input_text: string, menu_mode: i64): string {
     if menu_mode == 1 { return str_lower(str_slice(input_text, 1)) }
     if menu_mode == 2 {
-        let at = str_rfind(input_text, "@")
+        const at = str_rfind(input_text, "@")
         if at >= 0 { return str_lower(str_slice(input_text, at + 1)) }
     }
     return ""
 }
 
-fn push_if_match(q: string, name: string, desc: string, cat: string, out: List<ComposerMenuItem>) {
+function push_if_match(q: string, name: string, desc: string, cat: string, out: List<ComposerMenuItem>) {
     if out.len() >= 8 { return }
     if str_len(q) == 0 || fuzzy_score(q, name) >= 0 || fuzzy_score(q, desc) >= 0 {
         out.push(ComposerMenuItem { name: name, desc: desc, category: cat })
     }
 }
 
-export fn build_composer_suggestions(
+export function build_composer_suggestions(
     menu_mode: i64, query: string,
     ws_files: StringVec, mcp_names: StringVec, skills: StringVec,
     out: List<ComposerMenuItem>
-) -> i64 {
+): i64 {
     out.clear()
     if menu_mode == 1 {
         push_if_match(query, "/goal", "Set or run autonomous goal", "goal", out)
@@ -388,20 +443,20 @@ export fn build_composer_suggestions(
         push_if_match(query, "/clear", "Clear active conversation messages", "mode", out)
         push_if_match(query, "/ssh", "Open SSH Remote Connections modal", "mode", out)
         push_if_match(query, "/browser", "Open Embedded Browser Viewer", "mode", out)
-        let mut mi: i64 = 0
+        let mi: i64 = 0
         while mi < mcp_names.len() && out.len() < 8 {
             push_if_match(query, `/mcp:${mcp_names.get(mi)}`, `MCP server · ${mcp_names.get(mi)}`, "mcp", out)
             mi = mi + 1
         }
-        let mut si: i64 = 0
+        let si: i64 = 0
         while si < skills.len() && out.len() < 8 {
             push_if_match(query, `/${skills.get(si)}`, `Skill · ${skills.get(si)}`, "skill", out)
             si = si + 1
         }
     } else if menu_mode == 2 {
-        let mut fi: i64 = 0
+        let fi: i64 = 0
         while fi < ws_files.len() && out.len() < 8 {
-            let f = ws_files.get(fi)
+            const f = ws_files.get(fi)
             if !str_starts_with(f, "▸ ") && !str_starts_with(f, "▾ ") {
                 push_if_match(query, `@${f}`, "Attach workspace file", "file", out)
             }
@@ -411,17 +466,17 @@ export fn build_composer_suggestions(
     return out.len()
 }
 
-export fn hit_test_composer_menu(
+export function hit_test_composer_menu(
     col_x: f64, col_w: f64, comp_y: f64, mx: f64, my: f64, count: i64
-) -> i64 {
+): i64 {
     if count <= 0 { return -1 }
-    let mw = min_f64(520.0, max_f64(240.0, col_w - 24.0))
-    let mh = 34.0 + (1.0 * count) * 32.0 + 8.0
-    let px = col_x + 12.0
-    let py = max_f64(48.0, comp_y - mh - 8.0)
+    const mw = min_f64(520.0, max_f64(240.0, col_w - 24.0))
+    const mh = 34.0 + (1.0 * count) * 32.0 + 8.0
+    const px = col_x + 12.0
+    const py = max_f64(48.0, comp_y - mh - 8.0)
     if !hit_rect(mx, my, px, py, mw, mh) { return -1 }
-    let mut i: i64 = 0
-    let mut y = py + 32.0
+    let i: i64 = 0
+    let y = py + 32.0
     while i < count {
         if hit_rect(mx, my, px + 6.0, y, mw - 12.0, 30.0) { return i }
         y = y + 32.0; i = i + 1
@@ -429,40 +484,40 @@ export fn hit_test_composer_menu(
     return -1
 }
 
-export fn hit_test_rename_modal(win_w: f64, win_h: f64, mx: f64, my: f64) -> i64 {
-    let mw = min_f64(420.0, max_f64(300.0, win_w - 32.0))
-    let mh: f64 = 166.0
-    let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
+export function hit_test_rename_modal(win_w: f64, win_h: f64, mx: f64, my: f64): i64 {
+    const mw = min_f64(420.0, max_f64(300.0, win_w - 32.0))
+    const mh: f64 = 166.0
+    const x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
     if !hit_rect(mx, my, x, y, mw, mh) { return 0 }
-    let fy = y + mh - 46.0
+    const fy = y + mh - 46.0
     if hit_rect(mx, my, x + mw - 16.0 - 76.0, fy, 76.0, 30.0) { return 2 }
     if hit_rect(mx, my, x + mw - 16.0 - 76.0 - 8.0 - 74.0, fy, 74.0, 30.0) { return 0 }
     return -1
 }
 
-export fn hit_test_new_task_modal(win_w: f64, win_h: f64, mx: f64, my: f64) -> i64 {
-    let mw = min_f64(560.0, max_f64(340.0, win_w - 32.0))
-    let mh = min_f64(340.0, max_f64(280.0, win_h - 40.0))
-    let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
+export function hit_test_new_task_modal(win_w: f64, win_h: f64, mx: f64, my: f64): i64 {
+    const mw = min_f64(560.0, max_f64(340.0, win_w - 32.0))
+    const mh = min_f64(340.0, max_f64(280.0, win_h - 40.0))
+    const x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
     if !hit_rect(mx, my, x, y, mw, mh) { return 0 }
-    let fy = y + mh - 46.0
+    const fy = y + mh - 46.0
     if hit_rect(mx, my, x + mw - 18.0 - 98.0, fy, 98.0, 30.0) { return 2 }
     if hit_rect(mx, my, x + mw - 18.0 - 98.0 - 8.0 - 74.0, fy, 74.0, 30.0) { return 0 }
-    let hitems = List<FlexItem>.new()
-    let mut hi: i64 = 0
+    const hitems = List<FlexItem>.new()
+    let hi: i64 = 0
     while hi < harness_count() { hitems.push(flex_grow(1.0, min_size: 48.0)); hi = hi + 1 }
-    let hrects = solve_row(bounds(x + 18.0, y + 74.0, mw - 36.0, 32.0), hitems, gap: 6.0)
+    const hrects = solve_row(bounds(x + 18.0, y + 74.0, mw - 36.0, 32.0), hitems, gap: 6.0)
     hi = 0
     while hi < hrects.len() {
         if bounds_contains(hrects.get(hi), mx, my) { return 10 + hi }
         hi = hi + 1
     }
-    let pitems = List<FlexItem>.new()
+    const pitems = List<FlexItem>.new()
     pitems.push(flex_grow(1.0, min_size: 48.0)); pitems.push(flex_grow(1.0, min_size: 48.0))
     pitems.push(flex_grow(1.0, min_size: 48.0)); pitems.push(flex_grow(1.0, min_size: 48.0))
     pitems.push(flex_fixed(92.0))
-    let prects = solve_row(bounds(x + 18.0, y + 136.0, mw - 36.0, 26.0), pitems, gap: 6.0)
-    let mut pi: i64 = 0
+    const prects = solve_row(bounds(x + 18.0, y + 136.0, mw - 36.0, 26.0), pitems, gap: 6.0)
+    let pi: i64 = 0
     while pi < 4 {
         if bounds_contains(prects.get(pi), mx, my) { return 20 + pi }
         pi = pi + 1
@@ -471,14 +526,14 @@ export fn hit_test_new_task_modal(win_w: f64, win_h: f64, mx: f64, my: f64) -> i
     return -1
 }
 
-export fn hit_test_worktree_modal(win_w: f64, win_h: f64, mx: f64, my: f64, wt_count: i64) -> i64 {
-    let mw = min_f64(560.0, max_f64(340.0, win_w - 32.0))
-    let mh = min_f64(380.0, max_f64(280.0, win_h - 40.0))
-    let x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
+export function hit_test_worktree_modal(win_w: f64, win_h: f64, mx: f64, my: f64, wt_count: i64): i64 {
+    const mw = min_f64(560.0, max_f64(340.0, win_w - 32.0))
+    const mh = min_f64(380.0, max_f64(280.0, win_h - 40.0))
+    const x = center_x(0.0, win_w, mw); let y = center_y(0.0, win_h, mh)
     if !hit_rect(mx, my, x, y, mw, mh) || hit_rect(mx, my, x + mw - 38.0, y + 12.0, 24.0, 24.0) { return 0 }
     if hit_rect(mx, my, x + mw - 108.0, y + 56.0, 90.0, 32.0) { return 1 }
-    let mut wi: i64 = 0
-    let mut ry = y + 122.0
+    let wi: i64 = 0
+    let ry = y + 122.0
     while wi < wt_count && wi < 5 && (ry + 44.0) <= (y + mh - 10.0) {
         if hit_rect(mx, my, x + 18.0, ry, mw - 36.0, 44.0) { return 10 + wi }
         ry = ry + 50.0; wi = wi + 1
@@ -488,109 +543,95 @@ export fn hit_test_worktree_modal(win_w: f64, win_h: f64, mx: f64, my: f64, wt_c
 
 // ─── Sidebar & Chat Height/Hit-Test Helpers ──────────────────────────────────
 
-export fn sidebar_projects_hit_test(
+export function sidebar_projects_hit_test(
     win_h: f64, mx: f64, my: f64, scroll_y: f64,
     proj_names: StringVec, expanded_proj: i64, exp_count: i64, exp_show_limit: i64
-) -> i64 {
-    let rx = rail_width() + 8.0
-    let dw = drawer_width()
-    let ty = topbar_height() + 8.0
-    let bh = max_f64(200.0, win_h - topbar_height() - statusbar_height() - 16.0)
+): i64 {
+    const rx = rail_width() + 6.0
+    const dw = drawer_width() + 26.0
+    const ty = topbar_height() + 6.0
+    const bh = max_f64(200.0, win_h - topbar_height() - statusbar_height() - 12.0)
     if !hit_rect(mx, my, rx, ty, dw, bh) { return -1 }
 
-    if hit_rect(mx, my, rx + 10.0, ty + 10.0, dw - 20.0, 30.0) { return 1000 }
-    if hit_rect(mx, my, rx + dw - 78.0, ty + 46.0, 22.0, 22.0) { return 1005 }
-    if hit_rect(mx, my, rx + dw - 54.0, ty + 46.0, 22.0, 22.0) { return 1001 }
-    if hit_rect(mx, my, rx + dw - 30.0, ty + 46.0, 22.0, 22.0) { return 1004 }
-    if hit_rect(mx, my, rx + 10.0, ty + 72.0, dw - 20.0, 24.0) { return 1006 }
-    let foot_y = ty + bh - 42.0
-    if my >= foot_y {
-        if hit_rect(mx, my, rx + dw - 42.0, foot_y + 6.0, 32.0, 30.0) { return 1007 }
-        if hit_rect(mx, my, rx + 10.0, foot_y + 6.0, dw - 58.0, 30.0) { return 1004 }
-        return -1
-    }
+    // Header row: "PROJECTS [n] ... [New]"
+    if hit_rect(mx, my, rx + dw - 76.0, ty + 6.0, 68.0, 28.0) { return 1001 }
 
-    let list_y = ty + 102.0
-    let list_h = max_f64(80.0, bh - 148.0)
+    // Scrollable project + session list starts below header + git branch + divider
+    const list_y = ty + 70.0
+    const list_h = max_f64(80.0, bh - 80.0)
     if my < list_y || my > list_y + list_h { return -1 }
 
-    let pn = proj_names.len()
-    let mut i: i64 = 0
-    let mut y = list_y + 2.0 - scroll_y
+    const pn = proj_names.len()
+    let i: i64 = 0
+    let y = list_y - scroll_y
     while i < pn {
-        if hit_rect(mx, my, rx + 8.0, y, dw - 16.0, 32.0) { return 2000 + i }
-        y = y + 34.0
+        if hit_rect(mx, my, rx + 8.0, y, dw - 18.0, 32.0) { return 2000 + i }
+        y = y + 36.0
         if i == expanded_proj {
-            y = y + 28.0
-            let show_n = if exp_count > exp_show_limit { exp_show_limit } else { exp_count }
-            let mut si: i64 = 0
+            const show_n = if exp_count > exp_show_limit { exp_show_limit } else { exp_count }
+            let si: i64 = 0
             while si < show_n {
-                if hit_rect(mx, my, rx + 16.0, y, dw - 28.0, 30.0) { return 3000 + si }
-                y = y + 32.0; si = si + 1
+                if hit_rect(mx, my, rx + 14.0, y, dw - 30.0, 46.0) { return 3000 + si }
+                y = y + 50.0; si = si + 1
             }
-            let has_more = exp_count > show_n
-            let can_less = exp_show_limit > 6 && exp_count > 6
-            if has_more || can_less {
-                if hit_rect(mx, my, rx + 16.0, y, dw - 28.0, 26.0) {
-                    if has_more && (!can_less || mx < rx + dw - 76.0) { return 1002 }
-                    if can_less { return 1003 }
-                }
-                y = y + 28.0
+            const has_more = exp_count > show_n
+            if has_more {
+                if hit_rect(mx, my, rx + 14.0, y, dw - 24.0, 28.0) { return 1002 }
+                y = y + 32.0
             }
-            y = y + 10.0
         }
         i = i + 1
     }
     return -1
 }
 
-fn count_work_rows(wdet: string) -> i64 {
+function count_work_rows(wdet: string): i64 {
     if str_len(wdet) == 0 { return 0 }
-    let n = str_split_count(wdet, "\n")
-    let mut cnt: i64 = 0
-    let mut i: i64 = 0
+    const n = str_split_count(wdet, "\n")
+    let cnt: i64 = 0
+    let i: i64 = 0
     while i < n {
-        let ln = str_trim(str_split(wdet, "\n", i))
+        const ln = str_trim(str_split(wdet, "\n", i))
         if str_len(ln) > 0 && !str_starts_with(ln, "FILES|") { cnt = cnt + 1 }
         i = i + 1
     }
     return cnt
 }
 
-fn find_files_summary_line(wdet: string) -> string {
+function find_files_summary_line(wdet: string): string {
     if str_len(wdet) == 0 { return "" }
-    let n = str_split_count(wdet, "\n")
-    let mut i: i64 = 0
+    const n = str_split_count(wdet, "\n")
+    let i: i64 = 0
     while i < n {
-        let ln = str_trim(str_split(wdet, "\n", i))
+        const ln = str_trim(str_split(wdet, "\n", i))
         if str_starts_with(ln, "FILES|") { return ln }
         i = i + 1
     }
     return ""
 }
 
-fn calc_insp_card_h(insp_lines: StringVec, insp_img_tex: i64) -> f64 {
+function calc_insp_card_h(insp_lines: StringVec, insp_img_tex: i64): f64 {
     if insp_img_tex > 0 { return 244.0 }
-    let lc = insp_lines.len()
-    let shown = if lc > 13 { 13 } else if lc < 2 { 2 } else { lc }
+    const lc = insp_lines.len()
+    const shown = if lc > 13 { 13 } else if lc < 2 { 2 } else { lc }
     return 44.0 + (1.0 * shown) * 17.5 + 14.0
 }
 
-fn calc_worked_expanded_h(wdet: string, has_insp: bool, insp_lines: StringVec, insp_img_tex: i64) -> f64 {
+function calc_worked_expanded_h(wdet: string, has_insp: bool, insp_lines: StringVec, insp_img_tex: i64): f64 {
     let cnt = count_work_rows(wdet)
     if cnt <= 0 { return 0.0 }
-    let shown = if cnt > 12 { 12 } else { cnt }
-    let insp_h = if has_insp { calc_insp_card_h(insp_lines, insp_img_tex) + 10.0 } else { 0.0 }
+    const shown = if cnt > 12 { 12 } else { cnt }
+    const insp_h = if has_insp { calc_insp_card_h(insp_lines, insp_img_tex) + 10.0 } else { 0.0 }
     return 26.0 + (1.0 * shown) * 28.0 + insp_h + 14.0
 }
 
-export fn get_work_row_line(wdet: string, target_row: i64) -> string {
+export function get_work_row_line(wdet: string, target_row: i64): string {
     if str_len(wdet) == 0 || target_row < 0 { return "" }
-    let n = str_split_count(wdet, "\n")
-    let mut r: i64 = 0
-    let mut i: i64 = 0
+    const n = str_split_count(wdet, "\n")
+    let r: i64 = 0
+    let i: i64 = 0
     while i < n {
-        let ln = str_trim(str_split(wdet, "\n", i))
+        const ln = str_trim(str_split(wdet, "\n", i))
         if str_len(ln) > 0 && !str_starts_with(ln, "FILES|") {
             if r == target_row { return ln }
             r = r + 1
@@ -600,32 +641,42 @@ export fn get_work_row_line(wdet: string, target_row: i64) -> string {
     return ""
 }
 
-fn measure_md_h(win: i64, content: string, text_w: f64) -> f64 needs { Ui } {
-    if str_len(content) == 0 { return 22.0 }
-    return max_f64(22.0, measure_text_wrapped(win, content, text_w, 13.5, face_regular(), 21.0))
+function fast_wrapped_h(content: string, text_w: f64, font_size: f64, line_h: f64): f64 {
+    const n = str_len(content)
+    if n == 0 { return line_h }
+    const eff_w = max_f64(80.0, text_w * 0.90)
+    const nl = str_split_count(content, "\n") - 1
+    const est_w = (1.0 * n) * font_size * 0.50
+    const wrap_lines = parse_i64(`${est_w / eff_w}`) + 1 + (if nl > 0 { nl } else { 0 })
+    return max_f64(line_h, (1.0 * wrap_lines) * line_h)
 }
 
-fn calc_user_bubble_w(win: i64, col_w: f64, content: string) -> f64 {
-    let max_bw = col_w * 0.72
+function measure_md_h(_win: i64, content: string, text_w: f64): f64 needs { Ui } {
+    if str_len(content) == 0 { return 22.0 }
+    return max_f64(22.0, fast_wrapped_h(content, text_w, 13.5, 21.0))
+}
+
+function calc_user_bubble_w(_win: i64, col_w: f64, content: string): f64 {
+    const max_bw = col_w * 0.72
     if str_contains(content, "\n") { return max_bw }
-    let tw = measure_text_width_face(win, content, 13.5, face_regular()) + 36.0
+    const tw = (1.0 * str_len(content)) * 7.6 + 36.0
     return min_f64(max_bw, max_f64(72.0, tw))
 }
 
-fn calc_msg_heights(
+function calc_msg_heights(
     win: i64, col_w: f64, msg_idx: i64, role: string, content: string,
     wsum: string, wdet: string, expanded: bool,
     insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, is_live: bool
-) -> f64 needs { Ui } {
+): f64 needs { Ui } {
     if str_eq(role, "user") {
-        let bw = calc_user_bubble_w(win, col_w, content)
-        return max_f64(22.0, measure_text_wrapped(win, content, bw - 32.0, 13.5, face_regular(), 22.0)) + 24.0
+        const bw = calc_user_bubble_w(win, col_w, content)
+        return max_f64(22.0, fast_wrapped_h(content, bw - 32.0, 13.5, 22.0)) + 24.0
     }
     if str_eq(role, "tool") {
-        return max_f64(18.5, measure_text_wrapped(win, content, col_w - 32.0, 12.0, face_mono(), 18.5)) + 44.0
+        return max_f64(18.5, fast_wrapped_h(content, col_w - 32.0, 12.0, 18.5)) + 44.0
     }
-    let text_h = measure_md_h(win, content, col_w - 36.0)
-    let mut h: f64 = 16.0
+    const text_h = measure_md_h(win, content, col_w - 36.0)
+    let h: f64 = 16.0
     if is_live { h = h + 30.0 }
     else if str_len(wsum) > 0 {
         h = h + 32.0
@@ -638,21 +689,21 @@ fn calc_msg_heights(
     return h + 40.0
 }
 
-export fn rebuild_chat_heights(
+export function rebuild_chat_heights(
     win: i64, main_w: f64, streaming: bool, roles: StringVec, contents: StringVec,
     work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
     insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64,
     heights_out: Vec
-) -> f64 needs { Ui } {
-    while heights_out.len() > 0 { let _p = heights_out.pop() }
-    let n = roles.len()
+): f64 needs { Ui } {
+    while heights_out.len() > 0 { const _p = heights_out.pop() }
+    const n = roles.len()
     if n == 0 { return 0.0 }
-    let col_w = min_f64(820.0, max_f64(220.0, main_w - 32.0))
-    let mut cur_y: f64 = 16.0
-    let mut i: i64 = 0
+    const col_w = min_f64(928.0, max_f64(220.0, main_w - 32.0))
+    let cur_y: f64 = 16.0
+    let i: i64 = 0
     while i < n {
-        let is_exp = str_eq(expanded.get(i), "1")
-        let is_live = streaming && (i == n - 1)
+        const is_exp = str_eq(expanded.get(i), "1")
+        const is_live = streaming && (i == n - 1)
         let h = calc_msg_heights(win, col_w, i, roles.get(i), contents.get(i), work_sums.get(i), work_dets.get(i), is_exp, insp_msg, insp_row, insp_lines, insp_img_tex, is_live)
         let hi = parse_i64(`${h + 0.99}`)
         heights_out.push(hi)
@@ -662,11 +713,11 @@ export fn rebuild_chat_heights(
     return cur_y + 18.0
 }
 
-export fn sum_chat_heights(heights: Vec) -> f64 {
-    let n = heights.len()
+export function sum_chat_heights(heights: Vec): f64 {
+    const n = heights.len()
     if n == 0 { return 0.0 }
-    let mut cur_y: f64 = 16.0
-    let mut i: i64 = 0
+    let cur_y: f64 = 16.0
+    let i: i64 = 0
     while i < n {
         cur_y = cur_y + (1.0 * heights.get(i)) + 14.0
         i = i + 1
@@ -674,72 +725,72 @@ export fn sum_chat_heights(heights: Vec) -> f64 {
     return cur_y + 18.0
 }
 
-export fn update_last_chat_height(
+export function update_last_chat_height(
     win: i64, main_w: f64, streaming: bool, roles: StringVec, contents: StringVec,
     work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
     insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64,
     heights: Vec
-) -> f64 needs { Ui } {
-    let n = roles.len()
+): f64 needs { Ui } {
+    const n = roles.len()
     if n == 0 { return 0.0 }
     if heights.len() != n {
         return rebuild_chat_heights(win, main_w, streaming, roles, contents, work_sums, work_dets, expanded, insp_msg, insp_row, insp_lines, insp_img_tex, heights)
     }
-    let col_w = min_f64(820.0, max_f64(220.0, main_w - 32.0))
-    let last = n - 1
-    let is_exp = str_eq(expanded.get(last), "1")
+    const col_w = min_f64(928.0, max_f64(220.0, main_w - 32.0))
+    const last = n - 1
+    const is_exp = str_eq(expanded.get(last), "1")
     let h = calc_msg_heights(win, col_w, last, roles.get(last), contents.get(last), work_sums.get(last), work_dets.get(last), is_exp, insp_msg, insp_row, insp_lines, insp_img_tex, streaming)
-    let _old = heights.pop()
+    const _old = heights.pop()
     heights.push(parse_i64(`${h + 0.99}`))
     return sum_chat_heights(heights)
 }
 
-export fn hit_test_tool_row(
+export function hit_test_tool_row(
     main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64, worked_scroll: i64,
     roles: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
     insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, heights: Vec
-) -> i64 {
+): i64 {
     if my < view_y || my > view_y + view_h { return -1 }
-    let col_w = min_f64(820.0, max_f64(220.0, main_w - 32.0))
-    let col_x = center_x(main_x, main_w, col_w)
-    let card_in_x = col_x + 18.0
-    let card_in_w = col_w - 36.0
-    let mut cur_y: f64 = 16.0
-    let n = heights.len()
-    let mut i: i64 = 0
+    const col_w = min_f64(928.0, max_f64(220.0, main_w - 32.0))
+    const col_x = center_x(main_x, main_w, col_w)
+    const card_in_x = col_x + 18.0
+    const card_in_w = col_w - 36.0
+    let cur_y: f64 = 16.0
+    const n = heights.len()
+    let i: i64 = 0
     while i < n {
-        let card_h: f64 = 1.0 * heights.get(i)
-        let screen_y = view_y + cur_y - scroll_y
+        const card_h: f64 = 1.0 * heights.get(i)
+        const screen_y = view_y + cur_y - scroll_y
         if screen_y > view_y + view_h { return -1 }
         if my >= screen_y && my <= screen_y + card_h {
             if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") && str_len(work_sums.get(i)) > 0 && str_eq(expanded.get(i), "1") {
-                let wdet = work_dets.get(i)
-                let wn = str_split_count(wdet, "\n")
-                let total_rows = count_work_rows(wdet)
-                let max_vis: i64 = 12
-                let max_wsc = if total_rows > max_vis { total_rows - max_vis } else { 0 }
-                let mut w_off = worked_scroll
+                const wdet = work_dets.get(i)
+                const wn = str_split_count(wdet, "\n")
+                const total_rows = count_work_rows(wdet)
+                const max_vis: i64 = 12
+                const max_wsc = if total_rows > max_vis { total_rows - max_vis } else { 0 }
+                let w_off = worked_scroll
                 if w_off < 0 { w_off = 0 }
                 if w_off > max_wsc { w_off = max_wsc }
-                let mut cy = screen_y + 14.0 + 32.0 + 4.0 + 26.0
+                let cy = screen_y + 14.0 + 32.0 + 4.0 + 26.0
                 let rx = card_in_x + 18.0
-                let rw = (card_in_w - 8.0) - (if total_rows > max_vis { 24.0 } else { 18.0 })
-                let mut row_idx: i64 = 0
-                let mut drawn: i64 = 0
-                let mut k: i64 = 0
+                const rw = (card_in_w - 8.0) - (if total_rows > max_vis { 24.0 } else { 18.0 })
+                let row_idx: i64 = 0
+                let drawn: i64 = 0
+                let k: i64 = 0
                 while k < wn {
-                    let ln = str_trim(str_split(wdet, "\n", k))
+                    const ln = str_trim(str_split(wdet, "\n", k))
                     if str_len(ln) > 0 && !str_starts_with(ln, "FILES|") {
-                        let cur_r = row_idx
+                        const cur_r = row_idx
                         row_idx = row_idx + 1
                         if cur_r >= w_off && drawn < max_vis {
                             if hit_rect(mx, my, rx, cy, rw, 26.0) { return i * 1000 + cur_r * 10 + 1 }
                             cy = cy + 28.0
                             if i == insp_msg && cur_r == insp_row {
-                                let ic_x = rx + 12.0; let ic_w = rw - 16.0
-                                let ic_h = calc_insp_card_h(insp_lines, insp_img_tex)
-                                let cp_x = ic_x + ic_w - 34.0; let op_x = cp_x - 56.0
+                                const ic_x = rx + 12.0; const ic_w = rw - 16.0
+                                const ic_h = calc_insp_card_h(insp_lines, insp_img_tex)
+                                const cp_x = ic_x + ic_w - 34.0; const op_x = cp_x - 56.0
                                 if hit_rect(mx, my, op_x, cy + 11.0, 48.0, 24.0) { return i * 1000 + cur_r * 10 + 2 }
                                 if hit_rect(mx, my, cp_x, cy + 11.0, 24.0, 24.0) { return i * 1000 + cur_r * 10 + 3 }
                                 if insp_img_tex > 0 && hit_rect(mx, my, ic_x + 12.0, cy + 52.0, ic_w - 24.0, ic_h - 62.0) { return i * 1000 + cur_r * 10 + 2 }
@@ -758,40 +809,40 @@ export fn hit_test_tool_row(
     return -1
 }
 
-export fn hit_test_worked_scroll_area(
+export function hit_test_worked_scroll_area(
     main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64, worked_scroll: i64,
     roles: StringVec, work_sums: StringVec, work_dets: StringVec, expanded: StringVec,
     insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, heights: Vec
-) -> i64 {
+): i64 {
     if my < view_y || my > view_y + view_h { return 0 }
-    let col_w = min_f64(820.0, max_f64(220.0, main_w - 32.0))
-    let col_x = center_x(main_x, main_w, col_w)
-    let card_in_x = col_x + 18.0; let card_in_w = col_w - 36.0
-    let mut cur_y: f64 = 16.0
-    let n = heights.len()
-    let mut i: i64 = 0
+    const col_w = min_f64(928.0, max_f64(220.0, main_w - 32.0))
+    const col_x = center_x(main_x, main_w, col_w)
+    const card_in_x = col_x + 18.0; const card_in_w = col_w - 36.0
+    let cur_y: f64 = 16.0
+    const n = heights.len()
+    let i: i64 = 0
     while i < n {
-        let card_h: f64 = 1.0 * heights.get(i)
-        let screen_y = view_y + cur_y - scroll_y
+        const card_h: f64 = 1.0 * heights.get(i)
+        const screen_y = view_y + cur_y - scroll_y
         if screen_y > view_y + view_h { return 0 }
         if my >= screen_y && my <= screen_y + card_h {
             if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") && str_len(work_sums.get(i)) > 0 && str_eq(expanded.get(i), "1") {
-                let wdet = work_dets.get(i)
-                let total_rows = count_work_rows(wdet)
-                let exp_h = calc_worked_expanded_h(wdet, i == insp_msg && insp_row >= 0, insp_lines, insp_img_tex)
-                let box_top = screen_y + 14.0
+                const wdet = work_dets.get(i)
+                const total_rows = count_work_rows(wdet)
+                const exp_h = calc_worked_expanded_h(wdet, i == insp_msg && insp_row >= 0, insp_lines, insp_img_tex)
+                const box_top = screen_y + 14.0
                 if hit_rect(mx, my, card_in_x, box_top, card_in_w, 32.0 + exp_h) {
                     if i == insp_msg && insp_row >= 0 && insp_lines.len() > 13 && insp_img_tex <= 0 {
-                        let max_vis: i64 = 12
-                        let max_wsc = if total_rows > max_vis { total_rows - max_vis } else { 0 }
-                        let mut w_off = worked_scroll
+                        const max_vis: i64 = 12
+                        const max_wsc = if total_rows > max_vis { total_rows - max_vis } else { 0 }
+                        let w_off = worked_scroll
                         if w_off < 0 { w_off = 0 }
                         if w_off > max_wsc { w_off = max_wsc }
-                        let vis_pos = insp_row - w_off
+                        const vis_pos = insp_row - w_off
                         if vis_pos >= 0 && vis_pos < max_vis {
-                            let ic_y = box_top + 62.0 + (1.0 * (vis_pos + 1)) * 28.0
-                            let ic_h = calc_insp_card_h(insp_lines, insp_img_tex)
+                            const ic_y = box_top + 62.0 + (1.0 * (vis_pos + 1)) * 28.0
+                            const ic_h = calc_insp_card_h(insp_lines, insp_img_tex)
                             if hit_rect(mx, my, card_in_x + 20.0, ic_y, card_in_w - 40.0, ic_h) { return 2 }
                         }
                     }
@@ -805,25 +856,25 @@ export fn hit_test_worked_scroll_area(
     return 0
 }
 
-export fn hit_test_worked_bar(
+export function hit_test_worked_bar(
     main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
     roles: StringVec, work_sums: StringVec, heights: Vec
-) -> i64 {
+): i64 {
     if my < view_y || my > view_y + view_h { return -1 }
-    let col_w = min_f64(820.0, max_f64(220.0, main_w - 32.0))
-    let col_x = center_x(main_x, main_w, col_w)
-    let mut cur_y: f64 = 16.0
-    let n = heights.len()
-    let mut i: i64 = 0
+    const col_w = min_f64(928.0, max_f64(220.0, main_w - 32.0))
+    const col_x = center_x(main_x, main_w, col_w)
+    let cur_y: f64 = 16.0
+    const n = heights.len()
+    let i: i64 = 0
     while i < n {
-        let card_h: f64 = 1.0 * heights.get(i)
-        let screen_y = view_y + cur_y - scroll_y
+        const card_h: f64 = 1.0 * heights.get(i)
+        const screen_y = view_y + cur_y - scroll_y
         if screen_y > view_y + view_h { return -1 }
         if screen_y + card_h >= view_y {
             if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") && str_len(work_sums.get(i)) > 0 {
                 if hit_rect(mx, my, col_x + 12.0, screen_y + 10.0, col_w - 24.0, 30.0) { return i }
-                let fy = screen_y + card_h - 32.0
+                const fy = screen_y + card_h - 32.0
                 if hit_rect(mx, my, col_x + 96.0, fy, 280.0, 24.0) { return i }
             }
         }
@@ -832,23 +883,23 @@ export fn hit_test_worked_bar(
     return -1
 }
 
-export fn hit_test_chat_footer(
+export function hit_test_chat_footer(
     main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
     roles: StringVec, heights: Vec
-) -> i64 {
+): i64 {
     if my < view_y || my > view_y + view_h { return -1 }
-    let col_w = min_f64(820.0, max_f64(220.0, main_w - 32.0))
-    let col_x = center_x(main_x, main_w, col_w)
-    let mut cur_y: f64 = 16.0
-    let n = heights.len()
-    let mut i: i64 = 0
+    const col_w = min_f64(928.0, max_f64(220.0, main_w - 32.0))
+    const col_x = center_x(main_x, main_w, col_w)
+    let cur_y: f64 = 16.0
+    const n = heights.len()
+    let i: i64 = 0
     while i < n {
-        let card_h: f64 = 1.0 * heights.get(i)
-        let screen_y = view_y + cur_y - scroll_y
+        const card_h: f64 = 1.0 * heights.get(i)
+        const screen_y = view_y + cur_y - scroll_y
         if screen_y > view_y + view_h { return -1 }
         if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") {
-            let fy = screen_y + card_h - 32.0
+            const fy = screen_y + card_h - 32.0
             if my >= fy && my <= fy + 24.0 {
                 if hit_rect(mx, my, col_x + 14.0, fy, 24.0, 24.0) { return i * 10 + 1 }
                 if hit_rect(mx, my, col_x + 40.0, fy, 24.0, 24.0) { return i * 10 + 2 }
@@ -863,37 +914,37 @@ export fn hit_test_chat_footer(
     return -1
 }
 
-fn extract_first_md_link_url(s: string) -> string {
-    let mid = str_find_from(s, "](", 0)
+function extract_first_md_link_url(s: string): string {
+    const mid = str_find_from(s, "](", 0)
     if mid < 0 { return "" }
-    let rb = str_find_from(s, ")", mid + 2)
+    const rb = str_find_from(s, ")", mid + 2)
     if rb <= mid + 2 { return "" }
     return str_trim(str_sub(s, mid + 2, rb))
 }
 
-export fn hit_test_chat_code_copy(
+export function hit_test_chat_code_copy(
     win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
     roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec,
     expanded: StringVec, insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, heights: Vec
-) -> string needs { Ui } {
-    let _w = win; let _ws = work_sums; let _wd = work_dets; let _ex = expanded
-    let _im = insp_msg; let _ir = insp_row; let _il = insp_lines; let _it = insp_img_tex
+): string needs { Ui } {
+    const _w = win; const _ws = work_sums; const _wd = work_dets; const _ex = expanded
+    const _im = insp_msg; const _ir = insp_row; const _il = insp_lines; const _it = insp_img_tex
     if my < view_y || my > view_y + view_h { return "" }
-    let col_w = min_f64(820.0, max_f64(220.0, main_w - 32.0))
-    let col_x = center_x(main_x, main_w, col_w)
-    let mut cur_y: f64 = 16.0
-    let n = heights.len()
-    let mut i: i64 = 0
+    const col_w = min_f64(928.0, max_f64(220.0, main_w - 32.0))
+    const col_x = center_x(main_x, main_w, col_w)
+    let cur_y: f64 = 16.0
+    const n = heights.len()
+    let i: i64 = 0
     while i < n {
-        let card_h: f64 = 1.0 * heights.get(i)
-        let screen_y = view_y + cur_y - scroll_y
+        const card_h: f64 = 1.0 * heights.get(i)
+        const screen_y = view_y + cur_y - scroll_y
         if screen_y > view_y + view_h { return "" }
         if my >= screen_y && my <= screen_y + card_h && !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") {
-            let md = parse_markdown(contents.get(i))
-            let mn = md.len()
-            let mut k: i64 = 0
-            let mut found = ""
+            const md = parse_markdown(contents.get(i))
+            const mn = md.len()
+            let k: i64 = 0
+            let found = ""
             while k < mn {
                 if md.kind(k) == 4 && hit_rect(mx, my, col_x + col_w - 74.0, screen_y, 56.0, card_h) {
                     found = `${md.text(k)}`
@@ -909,25 +960,25 @@ export fn hit_test_chat_code_copy(
     return ""
 }
 
-export fn hit_test_chat_link(
+export function hit_test_chat_link(
     win: i64, main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
     roles: StringVec, contents: StringVec, work_sums: StringVec, work_dets: StringVec,
     expanded: StringVec, insp_msg: i64, insp_row: i64, insp_lines: StringVec, insp_img_tex: i64, heights: Vec
-) -> string needs { Ui } {
-    let _w = win; let _ws = work_sums; let _wd = work_dets; let _ex = expanded
-    let _im = insp_msg; let _ir = insp_row; let _il = insp_lines; let _it = insp_img_tex
-    let _mx = mx
+): string needs { Ui } {
+    const _w = win; const _ws = work_sums; const _wd = work_dets; const _ex = expanded
+    const _im = insp_msg; const _ir = insp_row; const _il = insp_lines; const _it = insp_img_tex
+    const _mx = mx
     if my < view_y || my > view_y + view_h { return "" }
-    let mut cur_y: f64 = 16.0
-    let n = heights.len()
-    let mut i: i64 = 0
+    let cur_y: f64 = 16.0
+    const n = heights.len()
+    let i: i64 = 0
     while i < n {
-        let card_h: f64 = 1.0 * heights.get(i)
-        let screen_y = view_y + cur_y - scroll_y
+        const card_h: f64 = 1.0 * heights.get(i)
+        const screen_y = view_y + cur_y - scroll_y
         if screen_y > view_y + view_h { return "" }
         if my >= screen_y && my <= screen_y + card_h && !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") {
-            let c = contents.get(i)
+            const c = contents.get(i)
             if str_contains(c, "](") { return extract_first_md_link_url(c) }
             return ""
         }
@@ -936,23 +987,23 @@ export fn hit_test_chat_link(
     return ""
 }
 
-export fn hit_test_chat_files_undo(
+export function hit_test_chat_files_undo(
     main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, scroll_y: f64,
     roles: StringVec, work_dets: StringVec, heights: Vec
-) -> i64 {
+): i64 {
     if my < view_y || my > view_y + view_h { return -1 }
-    let col_w = min_f64(820.0, max_f64(220.0, main_w - 32.0))
-    let col_x = center_x(main_x, main_w, col_w)
-    let mut cur_y: f64 = 16.0
-    let n = heights.len()
-    let mut i: i64 = 0
+    const col_w = min_f64(928.0, max_f64(220.0, main_w - 32.0))
+    const col_x = center_x(main_x, main_w, col_w)
+    let cur_y: f64 = 16.0
+    const n = heights.len()
+    let i: i64 = 0
     while i < n {
-        let card_h: f64 = 1.0 * heights.get(i)
-        let screen_y = view_y + cur_y - scroll_y
+        const card_h: f64 = 1.0 * heights.get(i)
+        const screen_y = view_y + cur_y - scroll_y
         if screen_y > view_y + view_h { return -1 }
         if !str_eq(roles.get(i), "user") && !str_eq(roles.get(i), "tool") && str_len(find_files_summary_line(work_dets.get(i))) > 0 {
-            let fy = screen_y + card_h - 74.0
+            const fy = screen_y + card_h - 74.0
             if hit_rect(mx, my, col_x + col_w - 70.0, fy, 68.0, 34.0) { return i }
         }
         cur_y = cur_y + card_h + 14.0; i = i + 1

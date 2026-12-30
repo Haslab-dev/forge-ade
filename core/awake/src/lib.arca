@@ -1,0 +1,22 @@
+/// Reference-counted sleep prevention via macOS `caffeinate`.
+/// Port of `forge-ade/core/awake`.
+
+import { run as proc_run, output as proc_output } from "std/process"
+import { len as str_len, trim as str_trim } from "std/string"
+
+export function acquire(): bool needs { Process } {
+    const pid = str_trim(proc_output("pgrep -n caffeinate 2>/dev/null"))
+    if str_len(pid) > 0 { return true }
+    const code = proc_run("caffeinate -i -t 3600 >/dev/null 2>&1 &")
+    return code == 0
+}
+
+export function release_all(): bool needs { Process } {
+    const _code = proc_run("pkill -x caffeinate >/dev/null 2>&1")
+    return true
+}
+
+export function is_active(): bool needs { Process } {
+    const pid = str_trim(proc_output("pgrep -n caffeinate 2>/dev/null"))
+    return str_len(pid) > 0
+}

@@ -1,0 +1,76 @@
+/// Lightweight LSP registry, language IDs, and JSON-RPC message builders.
+/// Port of `forge-ade/core/lsp`.
+
+import { extension } from "std/path"
+import { quote as json_quote } from "std/json"
+import { output as proc_output } from "std/process"
+import { len as str_len, eq as str_eq, lower as str_lower, trim as str_trim, starts_with as str_starts_with } from "std/string"
+
+export function language_id_for_path(path: string): string {
+    const ext = str_lower(extension(path))
+    if str_eq(ext, ".go") { return "go" }
+    if str_eq(ext, ".ts") || str_eq(ext, ".tsx") || str_eq(ext, ".mts") || str_eq(ext, ".cts") { return "typescript" }
+    if str_eq(ext, ".js") || str_eq(ext, ".jsx") || str_eq(ext, ".mjs") || str_eq(ext, ".cjs") { return "javascript" }
+    if str_eq(ext, ".kt") || str_eq(ext, ".kts") { return "kotlin" }
+    if str_eq(ext, ".swift") { return "swift" }
+    if str_eq(ext, ".py") || str_eq(ext, ".pyi") { return "python" }
+    if str_eq(ext, ".arca") || str_eq(ext, ".arcax") { return "arca" }
+    if str_eq(ext, ".rs") { return "rust" }
+    return "plaintext"
+}
+
+export function server_name_for_path(path: string): string {
+    const lang = language_id_for_path(path)
+    if str_eq(lang, "go") { return "gopls" }
+    if str_eq(lang, "typescript") || str_eq(lang, "javascript") { return "typescript-language-server" }
+    if str_eq(lang, "kotlin") { return "kotlin-language-server" }
+    if str_eq(lang, "swift") { return "sourcekit-lsp" }
+    if str_eq(lang, "python") { return "pyright-langserver" }
+    return ""
+}
+
+export function server_command_for_path(path: string): string {
+    const name = server_name_for_path(path)
+    if str_eq(name, "gopls") { return "gopls serve" }
+    if str_eq(name, "typescript-language-server") { return "typescript-language-server --stdio" }
+    if str_eq(name, "pyright-langserver") { return "pyright-langserver --stdio" }
+    return name
+}
+
+export function supports_path(path: string): bool {
+    if str_len(path) == 0 { return false }
+    if str_starts_with(path, "ssh://") || str_starts_with(path, "untitled://") { return false }
+    return str_len(server_name_for_path(path)) > 0
+}
+
+export function server_available(path: string): bool needs { Process } {
+    const name = server_name_for_path(path)
+    if str_len(name) == 0 { return false }
+    const found = str_trim(proc_output(`command -v ${name} 2>/dev/null`))
+    return str_len(found) > 0
+}
+
+export function file_uri(path: string): string {
+    if str_starts_with(path, "file://") { return path }
+    return `file://${path}`
+}
+
+export function initialize_request(id: i64, root: string): string {
+    return `{"jsonrpc":"2.0","id":${id},"method":"initialize","params":{"processId":null,"rootUri":${json_quote(file_uri(root))},"capabilities":{}}}`
+}
+
+export function did_open(uri: string, language_id: string, version: i64, text: string): string {
+    return `{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":${json_quote(uri)},"languageId":${json_quote(language_id)},"version":${version},"text":${json_quote(text)}}}}`
+}
+
+export function hover_request(id: i64, uri: string, line: i64, character: i64): string {
+    return `{"jsonrpc":"2.0","id":${id},"method":"textDocument/hover","params":{"textDocument":{"uri":${json_quote(uri)}},"position":{"line":${line},"character":${character}}}}`
+}
+
+export function completion_request(id: i64, uri: string, line: i64, character: i64): string {
+    return `{"jsonrpc":"2.0","id":${id},"method":"textDocument/completion","params":{"textDocument":{"uri":${json_quote(uri)}},"position":{"line":${line},"character":${character}}}}`
+}
+
+export function definition_request(id: i64, uri: string, line: i64, character: i64): string {
+    return `{"jsonrpc":"2.0","id":${id},"method":"textDocument/definition","params":{"textDocument":{"uri":${json_quote(uri)}},"position":{"line":${line},"character":${character}}}}`
+}

@@ -7,7 +7,7 @@ import { len as str_len, eq as str_eq, trim as str_trim, contains as str_contain
 import { StringVec } from "std/collections"
 
 /// Mode constants: 0=Agent, 1=Bot, 2=Editor, 3=Kanban, 4=Studio.
-export fn mode_name(mode: i64) -> string {
+export function mode_name(mode: i64): string {
     if mode == 0 { return "Agent" }
     if mode == 1 { return "Bot" }
     if mode == 2 { return "Editor" }
@@ -17,7 +17,7 @@ export fn mode_name(mode: i64) -> string {
 }
 
 /// Permission mode label (0=Full access, 1=Auto-Edit, 2=Ask, 3=Plan).
-export fn permission_label(perm: i64) -> string {
+export function permission_label(perm: i64): string {
     if perm == 0 { return "Full access" }
     if perm == 1 { return "Auto-Edit" }
     if perm == 2 { return "Ask" }
@@ -25,15 +25,17 @@ export fn permission_label(perm: i64) -> string {
     return "Full access"
 }
 
-/// Reasoning effort labels (0=Low, 1=Med, 2=High, 3=XHigh).
-export fn effort_label(idx: i64) -> string {
+/// Reasoning effort labels (0=Low, 1=Med, 2=High, 3=XHigh, 4=Off).
+export function effort_label(idx: i64): string {
+    if idx == 4 { return "Off" }
     if idx == 0 { return "Low" }
     if idx == 1 { return "Med" }
     if idx == 2 { return "High" }
     return "XHigh"
 }
 
-export fn effort_cli_arg(idx: i64) -> string {
+export function effort_cli_arg(idx: i64): string {
+    if idx == 4 { return "low" }
     if idx == 0 { return "low" }
     if idx == 1 { return "medium" }
     if idx == 2 { return "high" }
@@ -41,9 +43,9 @@ export fn effort_cli_arg(idx: i64) -> string {
 }
 
 /// Google Antigravity (AGY) ACP Model Catalog (matches ForgeADE v2).
-export fn agy_model_count() -> i64 { return 6 }
+export function agy_model_count(): i64 { return 6 }
 
-export fn agy_model_label(idx: i64) -> string {
+export function agy_model_label(idx: i64): string {
     if idx == 0 { return "Gemini 4 Neon" }
     if idx == 1 { return "Gemini 4 Carbon" }
     if idx == 2 { return "Gemini 4 Helium" }
@@ -52,7 +54,7 @@ export fn agy_model_label(idx: i64) -> string {
     return "Claude Sonnet 4.5"
 }
 
-export fn agy_model_id(idx: i64) -> string {
+export function agy_model_id(idx: i64): string {
     if idx == 0 { return "gemini-4-neon" }
     if idx == 1 { return "gemini-4-carbon" }
     if idx == 2 { return "gemini-4-helium" }
@@ -61,40 +63,40 @@ export fn agy_model_id(idx: i64) -> string {
     return "claude-sonnet-4-5"
 }
 
-export fn route_provider(mode: i64, local_only: bool) -> string {
+export function route_provider(mode: i64, local_only: bool): string {
     if local_only { return "ollama/pandu-micro" }
     if mode == 0 { return "agy/gemini-4-neon" }
     if mode == 1 { return "gemini/flash" }
     return "openai/codex"
 }
 
-export fn format_session_entry(id: i64, mode: i64, title: string, turns: i64) -> string {
-    let m = mode_name(mode)
+export function format_session_entry(id: i64, mode: i64, title: string, turns: i64): string {
+    const m = mode_name(mode)
     return `[#${id} ${m}] ${title} (${turns} turns)`
 }
 
-export fn format_stream_chunk(session_id: i64, seq: i64, token: string) -> string {
+export function format_stream_chunk(session_id: i64, seq: i64, token: string): string {
     return `{"type":"delta","session":${session_id},"seq":${seq},"text":"${token}"}`
 }
 
-export fn compute_tps(tokens: i64, elapsed_ms: i64) -> i64 {
+export function compute_tps(tokens: i64, elapsed_ms: i64): i64 {
     if elapsed_ms <= 0 { return 0 }
     return (tokens * 1000) / elapsed_ms
 }
 
-fn is_valid_json_str(s: string) -> bool {
+function is_valid_json_str(s: string): bool {
     if str_len(s) == 0 { return false }
     if str_eq(s, "null") { return false }
     return true
 }
 
-fn extract_model_id(entry: string) -> string {
-    let trimmed = str_trim(entry)
+function extract_model_id(entry: string): string {
+    const trimmed = str_trim(entry)
     if str_len(trimmed) == 0 { return "" }
     if str_starts_with(trimmed, "{") {
-        let id = str_trim(json_get(trimmed, "id"))
+        const id = str_trim(json_get(trimmed, "id"))
         if is_valid_json_str(id) { return id }
-        let nm = str_trim(json_get(trimmed, "name"))
+        const nm = str_trim(json_get(trimmed, "name"))
         if is_valid_json_str(nm) { return nm }
         return ""
     }
@@ -102,14 +104,14 @@ fn extract_model_id(entry: string) -> string {
 }
 
 /// Parse `~/.forge-ade/providers_config.json` into selectable provider+model rows.
-export fn parse_providers_json(
+export function parse_providers_json(
     raw: string,
     ids_out: StringVec,
     names_out: StringVec,
     urls_out: StringVec,
     keys_out: StringVec,
     models_out: StringVec
-) -> i64 {
+): i64 {
     ids_out.clear()
     names_out.clear()
     urls_out.clear()
@@ -117,26 +119,26 @@ export fn parse_providers_json(
     models_out.clear()
 
     if !json_is_array(raw) { return 0 }
-    let n = json_array_len(raw)
-    let mut i: i64 = 0
+    const n = json_array_len(raw)
+    let i: i64 = 0
     while i < n {
-        let item = json_array_get(raw, i)
-        let enabled = str_trim(json_get(item, "enabled"))
-        let base_url = str_trim(json_get(item, "base_url"))
+        const item = json_array_get(raw, i)
+        const enabled = str_trim(json_get(item, "enabled"))
+        const base_url = str_trim(json_get(item, "base_url"))
         if !str_eq(enabled, "false") && is_valid_json_str(base_url) {
-            let pid = str_trim(json_get(item, "id"))
-            let mut pname = str_trim(json_get(item, "name"))
+            const pid = str_trim(json_get(item, "id"))
+            let pname = str_trim(json_get(item, "name"))
             if !is_valid_json_str(pname) { pname = pid }
-            let mut api_key = str_trim(json_get(item, "api_key"))
+            let api_key = str_trim(json_get(item, "api_key"))
             if str_eq(api_key, "null") { api_key = "" }
 
-            let sel = json_get(item, "selected_models")
-            let mut added: i64 = 0
+            const sel = json_get(item, "selected_models")
+            let added: i64 = 0
             if json_is_array(sel) {
-                let sn = json_array_len(sel)
-                let mut j: i64 = 0
+                const sn = json_array_len(sel)
+                let j: i64 = 0
                 while j < sn && j < 12 {
-                    let mid = extract_model_id(json_array_get(sel, j))
+                    const mid = extract_model_id(json_array_get(sel, j))
                     if is_valid_json_str(mid) {
                         ids_out.push(pid)
                         names_out.push(pname)
@@ -149,12 +151,12 @@ export fn parse_providers_json(
                 }
             }
             if added == 0 {
-                let avail = json_get(item, "available_models")
+                const avail = json_get(item, "available_models")
                 if json_is_array(avail) {
-                    let an = json_array_len(avail)
-                    let mut j: i64 = 0
+                    const an = json_array_len(avail)
+                    let j: i64 = 0
                     while j < an && j < 4 {
-                        let mid = extract_model_id(json_array_get(avail, j))
+                        const mid = extract_model_id(json_array_get(avail, j))
                         if is_valid_json_str(mid) {
                             ids_out.push(pid)
                             names_out.push(pname)
@@ -174,7 +176,7 @@ export fn parse_providers_json(
 }
 
 /// Parse `~/.forge-ade/bots.json` into parallel bot metadata vectors (including `homeSessionId`).
-export fn parse_bots_json(
+export function parse_bots_json(
     raw: string,
     ids_out: StringVec,
     names_out: StringVec,
@@ -182,7 +184,7 @@ export fn parse_bots_json(
     prompts_out: StringVec,
     workspaces_out: StringVec,
     home_sess_out: StringVec
-) -> i64 {
+): i64 {
     ids_out.clear()
     names_out.clear()
     roles_out.clear()
@@ -191,24 +193,24 @@ export fn parse_bots_json(
     home_sess_out.clear()
 
     if !json_is_array(raw) { return 0 }
-    let n = json_array_len(raw)
-    let mut i: i64 = 0
+    const n = json_array_len(raw)
+    let i: i64 = 0
     while i < n {
-        let item = json_array_get(raw, i)
-        let name = str_trim(json_get(item, "name"))
+        const item = json_array_get(raw, i)
+        const name = str_trim(json_get(item, "name"))
         if is_valid_json_str(name) {
             ids_out.push(str_trim(json_get(item, "id")))
             names_out.push(name)
-            let mut role = str_trim(json_get(item, "role"))
+            let role = str_trim(json_get(item, "role"))
             if !is_valid_json_str(role) { role = "AI Assistant" }
             roles_out.push(role)
-            let mut sp = str_trim(json_get(item, "systemPrompt"))
+            let sp = str_trim(json_get(item, "systemPrompt"))
             if str_eq(sp, "null") { sp = "" }
             prompts_out.push(sp)
-            let mut ws = str_trim(json_get(item, "workspacePath"))
+            let ws = str_trim(json_get(item, "workspacePath"))
             if str_eq(ws, "null") { ws = "" }
             workspaces_out.push(ws)
-            let mut hs = str_trim(json_get(item, "homeSessionId"))
+            let hs = str_trim(json_get(item, "homeSessionId"))
             if str_eq(hs, "null") { hs = "" }
             home_sess_out.push(hs)
         }
@@ -217,9 +219,32 @@ export fn parse_bots_json(
     return names_out.len()
 }
 
-export fn build_chat_endpoint(base_url: string) -> string {
-    let mut url = str_trim(base_url)
-    let n = str_len(url)
+/// Extract per-bot `avatar` preset filename and `model` string from `~/.forge-ade/bots.json`.
+export function parse_bots_extra(raw: string, avatars_out: StringVec, models_out: StringVec): i64 {
+    avatars_out.clear()
+    models_out.clear()
+    if !json_is_array(raw) { return 0 }
+    const n = json_array_len(raw)
+    let i: i64 = 0
+    while i < n {
+        const item = json_array_get(raw, i)
+        const name = str_trim(json_get(item, "name"))
+        if is_valid_json_str(name) {
+            let av = str_trim(json_get(item, "avatar"))
+            if !is_valid_json_str(av) { av = "01_grok_futuristic_bot.png" }
+            avatars_out.push(av)
+            let md = str_trim(json_get(item, "model"))
+            if !is_valid_json_str(md) { md = "default" }
+            models_out.push(md)
+        }
+        i = i + 1
+    }
+    return avatars_out.len()
+}
+
+export function build_chat_endpoint(base_url: string): string {
+    let url = str_trim(base_url)
+    const n = str_len(url)
     if n > 1 && str_ends_with(url, "/") {
         url = str_left(url, n - 1)
     }
@@ -233,33 +258,33 @@ export fn build_chat_endpoint(base_url: string) -> string {
     return `${url}/chat/completions`
 }
 
-export fn build_auth_header(api_key: string) -> string {
-    let k = str_trim(api_key)
+export function build_auth_header(api_key: string): string {
+    const k = str_trim(api_key)
     if !is_valid_json_str(k) { return "" }
     if str_starts_with(k, "Bearer ") { return k }
     return `Bearer ${k}`
 }
 
-export fn build_chat_payload(
+export function build_chat_payload(
     model: string,
     system_prompt: string,
     roles: StringVec,
     contents: StringVec
-) -> string {
-    let mut msgs = "["
-    let mut count: i64 = 0
+): string {
+    let msgs = "["
+    let count: i64 = 0
     let sp = str_trim(system_prompt)
     if str_len(sp) > 0 {
         msgs = msgs + `{"role":"system","content":${json_quote(sp)}}`
         count = count + 1
     }
-    let total = roles.len()
-    let mut start: i64 = 0
+    const total = roles.len()
+    let start: i64 = 0
     if total > 20 { start = total - 20 }
-    let mut i: i64 = start
+    let i: i64 = start
     while i < total {
-        let r = roles.get(i)
-        let c = contents.get(i)
+        const r = roles.get(i)
+        const c = contents.get(i)
         if str_len(c) > 0 && (str_eq(r, "user") || str_eq(r, "assistant") || str_eq(r, "system")) {
             if count > 0 { msgs = msgs + "," }
             msgs = msgs + `{"role":${json_quote(r)},"content":${json_quote(c)}}`
@@ -271,7 +296,7 @@ export fn build_chat_payload(
     return `{"model":${json_quote(model)},"stream":true,"messages":${msgs}}`
 }
 
-export fn is_stream_done(line: string) -> bool {
+export function is_stream_done(line: string): bool {
     let t = str_trim(line)
     if str_eq(t, "data: [DONE]") || str_eq(t, "data:[DONE]") || str_eq(t, "[DONE]") {
         return true
@@ -284,8 +309,8 @@ export fn is_stream_done(line: string) -> bool {
 
 /// Extract text delta from OpenAI SSE (`data: {...}`) or Ollama NDJSON.
 /// Properly filters JSON `null` values so `"null"` is never appended to text!
-export fn extract_stream_delta(line: string) -> string {
-    let mut t = str_trim(line)
+export function extract_stream_delta(line: string): string {
+    let t = str_trim(line)
     if str_len(t) == 0 { return "" }
     if str_starts_with(t, "data:") {
         t = str_trim(str_slice(t, 5))
@@ -293,47 +318,47 @@ export fn extract_stream_delta(line: string) -> string {
     if str_len(t) == 0 || str_eq(t, "[DONE]") || !str_starts_with(t, "{") {
         return ""
     }
-    let choices = json_get(t, "choices")
+    const choices = json_get(t, "choices")
     if json_is_array(choices) && json_array_len(choices) > 0 {
-        let c0 = json_array_get(choices, 0)
-        let delta = json_get(c0, "delta")
+        const c0 = json_array_get(choices, 0)
+        const delta = json_get(c0, "delta")
         if is_valid_json_str(delta) {
-            let content = json_get(delta, "content")
+            const content = json_get(delta, "content")
             if is_valid_json_str(content) { return content }
         }
-        let msg = json_get(c0, "message")
+        const msg = json_get(c0, "message")
         if is_valid_json_str(msg) {
-            let content = json_get(msg, "content")
+            const content = json_get(msg, "content")
             if is_valid_json_str(content) { return content }
         }
     }
-    let omsg = json_get(t, "message")
+    const omsg = json_get(t, "message")
     if is_valid_json_str(omsg) {
-        let content = json_get(omsg, "content")
+        const content = json_get(omsg, "content")
         if is_valid_json_str(content) { return content }
     }
-    let resp = json_get(t, "response")
+    const resp = json_get(t, "response")
     if is_valid_json_str(resp) { return resp }
     return ""
 }
 
 // ─── Google Antigravity (AGY) ACP Stream-JSON Protocol Helpers ───────────────
 
-export fn shell_single_quote(s: string) -> string {
-    let esc = str_replace(s, "'", "'\\''")
+export function shell_single_quote(s: string): string {
+    const esc = str_replace(s, "'", "'\\''")
     return `'${esc}'`
 }
 
 /// Build the `agy` CLI command for real Antigravity ACP streaming.
-export fn build_agy_command(
+export function build_agy_command(
     model_id: string,
     effort_idx: i64,
     perm_mode: i64,
     conv_id: string,
     prompt: string
-) -> string {
-    let eff = effort_cli_arg(effort_idx)
-    let mut cmd = `agy -p ${shell_single_quote(prompt)} --output-format stream-json --effort ${eff}`
+): string {
+    const eff = effort_cli_arg(effort_idx)
+    let cmd = `agy -p ${shell_single_quote(prompt)} --output-format stream-json --effort ${eff}`
     if perm_mode == 0 {
         cmd = cmd + " --dangerously-skip-permissions"
     } else if perm_mode == 1 {
@@ -345,46 +370,46 @@ export fn build_agy_command(
         cmd = cmd + ` --conversation ${shell_single_quote(conv_id)}`
     }
     // Note: pass --model only when explicitly selecting a known agy model or let agy use default
-    let _unused_model = model_id
+    const _unused_model = model_id
     return cmd
 }
 
 /// Extract `conversation_id` from an `agy` stream-json NDJSON line.
-export fn extract_agy_conv_id(line: string) -> string {
+export function extract_agy_conv_id(line: string): string {
     let t = str_trim(line)
     if !str_starts_with(t, "{") { return "" }
-    let cid = str_trim(json_get(t, "conversation_id"))
+    const cid = str_trim(json_get(t, "conversation_id"))
     if is_valid_json_str(cid) { return cid }
-    let su = json_get(t, "step_update")
+    const su = json_get(t, "step_update")
     if is_valid_json_str(su) {
-        let cid2 = str_trim(json_get(su, "conversation_id"))
+        const cid2 = str_trim(json_get(su, "conversation_id"))
         if is_valid_json_str(cid2) { return cid2 }
     }
-    let res = json_get(t, "result")
+    const res = json_get(t, "result")
     if is_valid_json_str(res) {
-        let cid3 = str_trim(json_get(res, "conversation_id"))
+        const cid3 = str_trim(json_get(res, "conversation_id"))
         if is_valid_json_str(cid3) { return cid3 }
     }
     return ""
 }
 
 /// Extract streaming text delta from an `agy` stream-json NDJSON line.
-export fn extract_agy_delta(line: string, already_streamed: bool) -> string {
+export function extract_agy_delta(line: string, already_streamed: bool): string {
     let t = str_trim(line)
     if !str_starts_with(t, "{") { return "" }
-    let ev = str_trim(json_get(t, "event"))
+    const ev = str_trim(json_get(t, "event"))
     if str_eq(ev, "step_update") {
-        let su = json_get(t, "step_update")
+        const su = json_get(t, "step_update")
         if is_valid_json_str(su) {
-            let td = json_get(su, "text_delta")
+            const td = json_get(su, "text_delta")
             if is_valid_json_str(td) { return td }
         }
     } else if str_eq(ev, "result") && !already_streamed {
-        let res = json_get(t, "result")
+        const res = json_get(t, "result")
         if is_valid_json_str(res) {
-            let resp = json_get(res, "response")
+            const resp = json_get(res, "response")
             if is_valid_json_str(resp) { return resp }
-            let err = json_get(res, "error")
+            const err = json_get(res, "error")
             if is_valid_json_str(err) { return `AGY Error: ${err}` }
         }
     }
@@ -392,14 +417,14 @@ export fn extract_agy_delta(line: string, already_streamed: bool) -> string {
 }
 
 /// Extract active tool name from an `agy` `step_update` line (for live step status).
-export fn extract_agy_tool(line: string) -> string {
+export function extract_agy_tool(line: string): string {
     let t = str_trim(line)
     if !str_starts_with(t, "{") { return "" }
-    let ev = str_trim(json_get(t, "event"))
+    const ev = str_trim(json_get(t, "event"))
     if !str_eq(ev, "step_update") { return "" }
-    let su = json_get(t, "step_update")
+    const su = json_get(t, "step_update")
     if !is_valid_json_str(su) { return "" }
-    let tn = str_trim(json_get(su, "tool_name"))
+    const tn = str_trim(json_get(su, "tool_name"))
     if is_valid_json_str(tn) && !str_eq(tn, "text") { return tn }
     return ""
 }

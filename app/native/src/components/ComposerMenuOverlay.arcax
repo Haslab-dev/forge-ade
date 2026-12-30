@@ -6,14 +6,11 @@ import { Col, Row, Text, Badge, Divider, Spacer, Popover, cn, min_f64, max_f64, 
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
 import { ComposerMenuItem } from "../models.arca"
+import { icon_by_name } from "@/app/native/pkg/icons"
 import { eq as str_eq } from "std/string"
 
-fn noop_icon(_name: string) -> i64 {
-    return -1
-}
-
-fn category_badge_cls(cat: string) -> string {
-    let tone = str_eq(cat, "goal")
+function category_badge_cls(cat: string): string {
+    const tone = str_eq(cat, "goal")
     ? "text-success"
     : (str_eq(cat, "plan")
         ? "text-violet-400"
@@ -23,7 +20,7 @@ fn category_badge_cls(cat: string) -> string {
     return cn("px-2 py-0.5 rounded bg-pill text-2xs font-semibold", tone)
 }
 
-export fn paint_composer_menu_arcax(
+export function paint_composer_menu_arcax(
     vp: ViewportCtx,
     col_x: f64,
     col_w: f64,
@@ -32,29 +29,29 @@ export fn paint_composer_menu_arcax(
     sel_idx: i64,
     items: List<ComposerMenuItem>
 ) needs { Ui } {
-    let n = items.len()
+    const n = items.len()
     if n == 0 {
         return
     }
     el_arena_reset()
-    let mw = min_f64(520.0, max_f64(240.0, col_w - 24.0))
-    let mh = 34.0 + to_f64(n) * 32.0 + 10.0
-    let px = col_x + 12.0
-    let py = max_f64(48.0, comp_y - mh - 8.0)
-    let hdr = menu_mode == 1
+    const mw = min_f64(520.0, max_f64(240.0, col_w - 24.0))
+    const mh = 34.0 + to_f64(n) * 32.0 + 10.0
+    const px = col_x + 12.0
+    const py = max_f64(48.0, comp_y - mh - 8.0)
+    const hdr = menu_mode == 1
     ? "COMMANDS & SKILLS  (↑↓ · Tab/Enter)"
     : "ATTACH WORKSPACE FILE  (↑↓ · Tab/Enter)"
 
-    let rows = el_list_new()
-    let mut i: i64 = 0
+    const rows = el_list_new()
+    let i: i64 = 0
     while i < n {
-        let it = items.get(i)
-        let is_sel = i == sel_idx
-        let row_cls = cn(
+        const it = items.get(i)
+        const is_sel = i == sel_idx
+        const row_cls = cn(
             "h-7 px-2.5 gap-2 items-center rounded-md cursor-pointer",
-            is_sel ? "bg-active border border-accent" : "hover:bg-hover"
+            is_sel ? "bg-active border border-accent" : "hover:bg-hover active:bg-active"
         )
-        let name_cls = cn(
+        const name_cls = cn(
             "text-xs font-mono",
             is_sel ? "text-white font-semibold" : "text-primary"
         )
@@ -70,14 +67,14 @@ export fn paint_composer_menu_arcax(
         i = i + 1
     }
 
-    let pop = (
+    const pop = (
         <Popover className="w-full h-full p-2 gap-1.5">
             <Text className="text-2xs font-semibold text-muted px-1">{hdr}</Text>
             <Divider />
             <Col className="gap-1">{rows}</Col>
         </Popover>
     )
-    let _res = paint_react_region(
+    const _res = paint_react_region(
         vp.win,
         pop,
         px,
@@ -86,10 +83,10 @@ export fn paint_composer_menu_arcax(
         mh,
         vp.mx,
         vp.my,
-        false,
+        vp.mouse_down,
         false,
         false,
         active_ui_theme(vp.is_dark),
-        noop_icon
+        icon_by_name
     )
 }

@@ -1,0 +1,131 @@
+/// Snapshot-based workspace file watcher (`caps = ["Fs"]`).
+/// Port of `forge-ade/core/watcher` using `pkg/watch`.
+///
+/// Parity notes vs Go `core/watcher` + `core/explorer`:
+/// - `default_ignore_segment` mirrors the Go explorer skip list
+///   (`.git`, `node_modules`, `dist`, `target`, ...).
+/// - `gitignore_match` implements the subset of `.gitignore` used by
+///   `core/watcher` tests: dir rules (`node_modules/`) and `*.ext` globs.
+/// - `poll_changes_filtered` / `filter_events` drop ignored paths so events
+///   never leak out of the watcher, matching `Watcher.isIgnored`.
+
+import { List } from "std/list"
+import { snapshot_paths, diff_snapshot, FileSnapshot, WatchEvent } from "watch"
+import { contains, starts_with, ends_with, split_count, split, sub, len } from "std/string"
+
+/// Directories skipped unconditionally by the Go explorer/watcher.
+export function default_ignore_segment(name: string): bool {
+    if name == ".git" { return true }
+    if name == "node_modules" { return true }
+    if name == ".zig-cache" { return true }
+    if name == "zig-out" { return true }
+    if name == ".next" { return true }
+    if name == "dist" { return true }
+    if name == ".cache" { return true }
+    if name == ".venv" { return true }
+    if name == "venv" { return true }
+    if name == "target" { return true }
+    if name == "vendor" { return true }
+    if name == ".turbo" { return true }
+    if name == "build" { return true }
+    if name == "coverage" { return true }
+    return false
+}
+
+/// Last path segment of `path` (no separator handling beyond `/`).
+export function base_name(path: string): string {
+    const n = split_count(path, "/")
+    if n == 0 { return path }
+    return split(path, "/", n - 1)
+}
+
+/// True when any segment of `path` is in the default ignore set.
+export function default_ignored(path: string): bool {
+    const n = split_count(path, "/")
+    let i = 0
+    while i < n {
+        if default_ignore_segment(split(path, "/", i)) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+/// Single `.gitignore` rule match against a relative path.
+/// Supports `dir/` (segment match) and `*.ext` (suffix match) rules.
+export function gitignore_match(rule: string, path: string): bool {
+    if len(rule) == 0 { return false }
+    if starts_with(rule, "#") { return false }
+    const r = rule
+    // Directory rule: strip trailing "/" and match against any segment.
+    if ends_with(rule, "/") {
+        const dir = sub(rule, 0, len(rule) - 1)
+        const n = split_count(path, "/")
+        let i = 0
+        while i < n {
+            if split(path, "/", i) == dir { return true }
+            i = i + 1
+        }
+        return false
+    }
+    // Glob rule `*.ext` -> suffix match on the basename.
+    if starts_with(rule, "*") {
+        return ends_with(base_name(path), sub(rule, 1, len(rule)))
+    }
+    return base_name(path) == rule
+}
+
+/// True when `path` matches any rule from a newline-separated `.gitignore` text.
+export function gitignored(path: string, gitignore_text: string): bool {
+    const n = split_count(gitignore_text, "\n")
+    let i = 0
+    while i < n {
+        const raw = split(gitignore_text, "\n", i)
+        const rule = trim_cr(raw)
+        if gitignore_match(rule, path) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+function trim_cr(s: string): string {
+    if ends_with(s, "\r") { return sub(s, 0, len(s) - 1) }
+    return s
+}
+
+/// Combined ignore decision, mirroring Go `Watcher.isIgnored`.
+export function is_ignored(path: string, gitignore_text: string): bool {
+    if default_ignored(path) { return true }
+    if contains(path, "/.git/") { return true }
+    return gitignored(path, gitignore_text)
+}
+
+/// Drop ignored paths from a batch of watch events.
+export function filter_events(events: List<WatchEvent>, gitignore_text: string): List<WatchEvent> {
+    const out = List<WatchEvent>.new()
+    let i = 0
+    while i < events.len() {
+        const ev = events.get(i)
+        if !is_ignored(ev.path, gitignore_text) {
+            out.push(ev)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+export function watch_paths(paths: List<string>): FileSnapshot needs { Fs } {
+    return snapshot_paths(paths)
+}
+
+export function poll_changes(prev: FileSnapshot, paths: List<string>): List<WatchEvent> needs { Fs } {
+    return diff_snapshot(prev, paths)
+}
+
+/// Filtered variant of `poll_changes` (parity with Go watcher event filtering).
+export function poll_changes_filtered(
+    prev: FileSnapshot,
+    paths: List<string>,
+    gitignore_text: string,
+): List<WatchEvent> needs { Fs } {
+    return filter_events(diff_snapshot(prev, paths), gitignore_text)
+}

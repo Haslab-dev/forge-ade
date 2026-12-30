@@ -1,0 +1,51 @@
+/// Inbox grouping for delegated bot/worker tasks.
+/// Port of `forge-ade/core/taskinbox`.
+
+import { StringVec } from "std/collections"
+import { len as str_len, eq as str_eq, trim as str_trim, lower as str_lower } from "std/string"
+
+export function group_count(): i64 { return 6 }
+
+export function group_id(idx: i64): string {
+    if idx == 0 { return "needs_you" }
+    if idx == 1 { return "working" }
+    if idx == 2 { return "todo" }
+    if idx == 3 { return "done" }
+    if idx == 4 { return "failed" }
+    return "stopped"
+}
+
+export function classify_task(status: string, queued_for: string, has_live_question: bool, has_live_perm: bool): string {
+    const st = str_lower(str_trim(status))
+    if str_eq(st, "completed") || str_eq(st, "done") { return "done" }
+    if str_eq(st, "failed") || str_eq(st, "error") { return "failed" }
+    if str_eq(st, "cancelled") || str_eq(st, "canceled") || str_eq(st, "stopped") { return "stopped" }
+    if has_live_question || has_live_perm || str_eq(str_lower(str_trim(queued_for)), "start") { return "needs_you" }
+    if str_eq(st, "queued") || str_eq(st, "todo") || str_eq(st, "pending") { return "todo" }
+    if str_len(st) == 0 { return "todo" }
+    return "working"
+}
+
+export function group_tasks(statuses: StringVec, queued: StringVec, questions: StringVec, perms: StringVec, groups_out: StringVec): i64 {
+    groups_out.clear()
+    let n = statuses.len()
+    let i: i64 = 0
+    while i < n {
+        const q = if i < questions.len() { questions.get(i) } else { "0" }
+        const p = if i < perms.len() { perms.get(i) } else { "0" }
+        const qf = if i < queued.len() { queued.get(i) } else { "" }
+        groups_out.push(classify_task(statuses.get(i), qf, str_eq(q, "1"), str_eq(p, "1")))
+        i = i + 1
+    }
+    return groups_out.len()
+}
+
+export function count_group(groups: StringVec, want: string): i64 {
+    let n: i64 = 0
+    let i: i64 = 0
+    while i < groups.len() {
+        if str_eq(groups.get(i), want) { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}

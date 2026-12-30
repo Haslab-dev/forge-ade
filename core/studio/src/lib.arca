@@ -1,0 +1,274 @@
+/// Studio store paths, slug helper, and vault listing (`caps = ["Fs", "Env"]`).
+/// Port of `forge-ade/core/studio` store layout.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists, is_dir as fs_is_dir, list_dir as fs_list_dir, read as fs_read } from "std/fs"
+import { get as json_get } from "std/json"
+import { StringVec, Vec } from "std/collections"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower,
+    starts_with as str_starts_with, ends_with as str_ends_with, split as str_split, split_count as str_split_count,
+    sub as str_sub, left as str_left, slice as str_slice, replace as str_replace, find as str_find, compare as str_compare
+} from "std/string"
+
+export function default_store_root(): string needs { Env } {
+    const home = env_get("HOME")
+    if str_len(home) == 0 { return ".forge-ade/studio" }
+    return `${home}/.forge-ade/studio`
+}
+
+export function workspace_studio_dir(ws_dir: string): string {
+    return `${ws_dir}/.forge/studio`
+}
+
+export function canvas_html_path(ws_dir: string): string {
+    return `${workspace_studio_dir(ws_dir)}/canvas.html`
+}
+
+export function slugify(title: string): string {
+    let src = str_lower(str_trim(title))
+    const n = str_len(src)
+    let out = ""
+    let i: i64 = 0
+    let dash = false
+    while i < n {
+        const ch = str_sub(src, i, i + 1)
+        const ok = str_eq(ch, "a") || str_eq(ch, "b") || str_eq(ch, "c") || str_eq(ch, "d") || str_eq(ch, "e") || str_eq(ch, "f") || str_eq(ch, "g") || str_eq(ch, "h") || str_eq(ch, "i") || str_eq(ch, "j") || str_eq(ch, "k") || str_eq(ch, "l") || str_eq(ch, "m") || str_eq(ch, "n") || str_eq(ch, "o") || str_eq(ch, "p") || str_eq(ch, "q") || str_eq(ch, "r") || str_eq(ch, "s") || str_eq(ch, "t") || str_eq(ch, "u") || str_eq(ch, "v") || str_eq(ch, "w") || str_eq(ch, "x") || str_eq(ch, "y") || str_eq(ch, "z") || str_eq(ch, "0") || str_eq(ch, "1") || str_eq(ch, "2") || str_eq(ch, "3") || str_eq(ch, "4") || str_eq(ch, "5") || str_eq(ch, "6") || str_eq(ch, "7") || str_eq(ch, "8") || str_eq(ch, "9")
+        if ok {
+            out = out + ch
+            dash = false
+        } else if !dash && str_len(out) > 0 {
+            out = out + "-"
+            dash = true
+        }
+        i = i + 1
+    }
+    if str_len(out) == 0 { return "artifact" }
+    if str_ends_with(out, "-") { return str_left(out, str_len(out) - 1) }
+    return out
+}
+
+function valid_str(s: string): bool {
+    return str_len(s) > 0 && !str_eq(s, "null")
+}
+
+export function load_vault(ws_dir: string, names: StringVec, paths: StringVec, kinds: StringVec, covers: StringVec): i64 needs { Fs, Env } {
+    names.clear(); paths.clear(); kinds.clear(); covers.clear()
+    const art_root = `${default_store_root()}/artifacts`
+    if fs_exists(art_root) {
+        const listing = fs_list_dir(art_root)
+        const n = str_split_count(listing, "\n")
+        let i: i64 = 0
+        while i < n && names.len() < 40 {
+            const sub = str_trim(str_split(listing, "\n", i))
+            if str_len(sub) > 0 && !str_starts_with(sub, ".") {
+                const sdir = `${art_root}/${sub}`
+                const meta_p = `${sdir}/artifact.json`
+                const cov_p = `${sdir}/cover.png`
+                const has_cov = fs_exists(cov_p)
+                if fs_exists(meta_p) {
+                    const raw = fs_read(meta_p)
+                    let ttl = str_trim(json_get(raw, "title"))
+                    if !valid_str(ttl) { ttl = sub }
+                    let knd = str_trim(json_get(raw, "kind"))
+                    if !valid_str(knd) { knd = "studio" }
+                    let src = str_trim(json_get(raw, "source_path"))
+                    if !valid_str(src) || !fs_exists(src) {
+                        src = if has_cov { cov_p } else { sdir }
+                    }
+                    names.push(ttl); paths.push(src); kinds.push(knd)
+                    covers.push(if has_cov { cov_p } else { "" })
+                } else if has_cov {
+                    names.push(sub); paths.push(cov_p); kinds.push("studio"); covers.push(cov_p)
+                }
+            }
+            i = i + 1
+        }
+    }
+    const local = workspace_studio_dir(ws_dir)
+    if fs_is_dir(local) && names.len() == 0 {
+        names.push("Canvas"); paths.push(canvas_html_path(ws_dir)); kinds.push("canvas"); covers.push("")
+    }
+    return names.len()
+}
+
+// ---------------------------------------------------------------------------
+// Markdown deck parsing (Go core/studio/markdown.go, ParseMarkdownDeck).
+// ---------------------------------------------------------------------------
+
+function md_split_lines(src: string): StringVec {
+    let out = StringVec.new()
+    const n = str_split_count(src, "\n")
+    let i: i64 = 0
+    while i < n {
+        out.push(str_split(src, "\n", i))
+        i = i + 1
+    }
+    return out
+}
+
+function md_has_separator(lines: StringVec): bool {
+    let count: i64 = 0
+    const n = lines.len()
+    let i: i64 = 0
+    while i < n {
+        if str_eq(str_trim(lines.get(i)), "---") { count = count + 1 }
+        i = i + 1
+    }
+    return count >= 2
+}
+
+/// Block ranges (half-open line indices) starting at each split marker,
+/// dropping anything before the first marker. Mirrors Go `splitOn`.
+function md_blocks(lines: StringVec, use_separator: bool, starts: Vec, ends: Vec) {
+    const n = lines.len()
+    let cur_start: i64 = 0
+    let cur_has: bool = false
+    let i: i64 = 0
+    while i < n {
+        const trimmed = str_trim(lines.get(i))
+        const is_split = if use_separator {
+            str_eq(trimmed, "---")
+        } else {
+            str_starts_with(trimmed, "#") && !str_starts_with(trimmed, "##")
+        }
+        if is_split {
+            if cur_has {
+                starts.push(cur_start)
+                ends.push(i)
+            }
+            cur_start = i
+            cur_has = true
+        } else {
+            cur_has = true
+        }
+        i = i + 1
+    }
+    if cur_has {
+        starts.push(cur_start)
+        ends.push(n)
+    }
+}
+
+function md_is_heading(line: string): bool {
+    return str_starts_with(line, "#")
+}
+
+function md_list_dot(line: string): i64 {
+    const d = str_find(line, ".")
+    const p = str_find(line, ")")
+    if d < 0 { return p }
+    if p < 0 { return d }
+    if d < p { return d }
+    return p
+}
+
+function md_is_list_item(line: string): bool {
+    if str_starts_with(line, "- ") || str_starts_with(line, "* ") || str_starts_with(line, "+ ") {
+        return true
+    }
+    const dot = md_list_dot(line)
+    if dot <= 0 || dot > 4 { return false }
+    let i: i64 = 0
+    while i < dot {
+        const c = str_sub(line, i, i + 1)
+        if str_compare(c, "0") < 0 || str_compare(c, "9") > 0 { return false }
+        i = i + 1
+    }
+    if str_len(line) <= dot + 1 { return false }
+    return str_eq(str_sub(line, dot + 1, dot + 2), " ")
+}
+
+function md_trim_list_marker(line: string): string {
+    if str_starts_with(line, "- ") || str_starts_with(line, "* ") || str_starts_with(line, "+ ") {
+        return str_trim(str_slice(line, 2))
+    }
+    const dot = md_list_dot(line)
+    if dot > 0 && dot <= 4 {
+        return str_trim(str_slice(line, dot + 1))
+    }
+    return line
+}
+
+/// Leading `#` and space padding trimmed off a heading line, matching
+/// Go `strings.TrimLeft(line, "# ")`.
+function md_heading_text(line: string): string {
+    const n = str_len(line)
+    let i: i64 = 0
+    while i < n {
+        const c = str_sub(line, i, i + 1)
+        if !str_eq(c, "#") && !str_eq(c, " ") { break }
+        i = i + 1
+    }
+    return str_slice(line, i)
+}
+
+/// Parse an agent-authored markdown deck into slides. Mirrors Go
+/// `ParseMarkdownDeck`: split on `---` rules when the doc uses them,
+/// otherwise on top-level `# ` headings; per slide the first heading is the
+/// title, the next heading (or first plain line when no title) the subtitle,
+/// and bulleted/numbered items are the bullets. The first slide gets the
+/// `hero` layout, all others `split`. Outputs are cleared first; returns the
+/// slide count. `bullet_counts[i]` is the number of bullets on slide `i`,
+/// with `bullets` holding the bullet texts of every slide in order.
+export function parse_markdown_deck(src: string, titles: StringVec, subtitles: StringVec, bodies: StringVec, layouts: StringVec, bullet_counts: Vec, bullets: StringVec): i64 {
+    titles.clear(); subtitles.clear(); bodies.clear(); layouts.clear(); bullets.clear()
+    while bullet_counts.len() > 0 { const _p = bullet_counts.pop() }
+    const lines = md_split_lines(str_replace(src, "\r\n", "\n"))
+    const use_sep = md_has_separator(lines)
+    const starts = Vec.new()
+    const ends = Vec.new()
+    md_blocks(lines, use_sep, starts, ends)
+    const bcount = starts.len()
+    let bi: i64 = 0
+    while bi < bcount {
+        let title = ""
+        let subtitle = ""
+        let body = ""
+        let title_has = false
+        let sub_has = false
+        let plain: i64 = 0
+        let nb: i64 = 0
+        let j = starts.get(bi)
+        const end = ends.get(bi)
+        while j < end {
+            const line = str_trim(lines.get(j))
+            j = j + 1
+            if str_len(line) == 0 || str_eq(line, "---") { continue }
+            if md_is_heading(line) {
+                const text = md_heading_text(line)
+                if !title_has {
+                    title = text
+                    title_has = true
+                } else if !sub_has {
+                    subtitle = text
+                    sub_has = true
+                }
+            } else if md_is_list_item(line) {
+                bullets.push(md_trim_list_marker(line))
+                nb = nb + 1
+            } else {
+                plain = plain + 1
+                if !title_has {
+                    title = line
+                    title_has = true
+                } else if !sub_has && plain == 1 && nb == 0 {
+                    subtitle = line
+                    sub_has = true
+                } else {
+                    if str_len(body) > 0 { body = `${body} ` }
+                    body = `${body}${line}`
+                }
+            }
+        }
+        if str_len(title) == 0 && nb == 0 { bi = bi + 1; continue }
+        const n = titles.len()
+        titles.push(title)
+        subtitles.push(subtitle)
+        bodies.push(body)
+        layouts.push(if n == 0 { "hero" } else { "split" })
+        bullet_counts.push(nb)
+        bi = bi + 1
+    }
+    return titles.len()
+}

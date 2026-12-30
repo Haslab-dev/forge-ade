@@ -1,0 +1,79 @@
+/// Browser-use helpers: URL normalize, HTML outline, curl snapshot.
+/// Port of `forge-ade/core/browseruse` for the Arca host (webview in native UI).
+
+import { output as proc_output } from "std/process"
+import { exists as fs_exists, mkdir_all as fs_mkdir_all } from "std/fs"
+import { get as env_get } from "std/env"
+import { quote as json_quote } from "std/json"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with,
+    contains as str_contains, find as str_find, sub as str_sub, lower as str_lower,
+    replace as str_replace, left as str_left
+} from "std/string"
+
+export function normalize_url(raw: string): string {
+    const u = str_trim(raw)
+    if str_len(u) == 0 { return "" }
+    if str_starts_with(u, "http://") || str_starts_with(u, "https://") || str_starts_with(u, "file://") { return u }
+    if str_starts_with(u, "localhost") || str_starts_with(u, "127.0.0.1") { return `http://${u}` }
+    return `https://${u}`
+}
+
+function extract_title(html: string): string {
+    const low = str_lower(html)
+    const a = str_find(low, "<title>")
+    const b = str_find(low, "</title>")
+    if a >= 0 && b > a { return str_trim(str_sub(html, a + 7, b)) }
+    return ""
+}
+
+export function html_outline(html: string): string {
+    const title = extract_title(html)
+    let out = if str_len(title) > 0 { `title: ${title}\n` } else { "title: (none)\n" }
+    let refs: i64 = 0
+    let i: i64 = 0
+    const n = str_len(html)
+    while i < n && refs < 24 {
+        const slice = str_sub(html, i, if i + 8 < n { i + 8 } else { n })
+        if str_starts_with(str_lower(slice), "<a ") || str_starts_with(str_lower(slice), "<button") || str_starts_with(str_lower(slice), "<input") {
+            refs = refs + 1
+            out = out + `@e${refs} ${str_left(str_replace(slice, "\n", " "), 80)}\n`
+            i = i + 8
+        } else {
+            i = i + 1
+        }
+    }
+    return out
+}
+
+export function fetch_html(url: string): string needs { Process } {
+    const u = normalize_url(url)
+    if str_len(u) == 0 { return "" }
+    return proc_output(`curl -fsSL --max-time 12 ${json_quote(u)} 2>/dev/null`)
+}
+
+export function snapshot_url(url: string): string needs { Process } {
+    const html = fetch_html(url)
+    if str_len(html) == 0 { return "browser snapshot empty" }
+    return html_outline(html)
+}
+
+export function screenshot_dir(): string needs { Env } {
+    const home = env_get("HOME")
+    if str_len(home) == 0 { return ".forge-ade/browser" }
+    return `${home}/.forge-ade/browser`
+}
+
+export function status_json(url: string, engine: string): string {
+    return `{"state":"ready","engine":${json_quote(engine)},"url":${json_quote(url)}}`
+}
+
+export function page_has_text(html: string, needle: string): bool {
+    return str_contains(html, needle)
+}
+
+export function ensure_screenshot_dir(): bool needs { Fs, Env } {
+    const d = screenshot_dir()
+    if fs_exists(d) { return true }
+    return fs_mkdir_all(d) == 0
+}

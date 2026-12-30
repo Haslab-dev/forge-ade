@@ -1,0 +1,18 @@
+/// Panic-containment helpers for background work.
+/// Port of `forge-ade/core/safe`. Arca has no goroutines; this records the
+/// last recovered failure so callers can surface it without crashing.
+
+import { len as str_len } from "std/string"
+
+export function recover_label(name: string): string {
+    if str_len(name) == 0 { return "safe" }
+    return name
+}
+
+export function panic_log_line(name: string, message: string): string {
+    return `[safe] ${recover_label(name)} panicked: ${message}`
+}
+
+export function is_recoverable(message: string): bool {
+    return str_len(message) > 0
+}

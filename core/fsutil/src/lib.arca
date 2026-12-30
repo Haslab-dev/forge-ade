@@ -1,0 +1,24 @@
+/// Crash-safe atomic filesystem helpers (`caps = ["Fs"]`).
+/// Port of `forge-ade/core/fsutil.WriteFileAtomic`.
+
+import { exists, write, rename, remove, mkdir_all } from "std/fs"
+import { parent, filename, join } from "std/path"
+import { unix_ms } from "std/time"
+import { len } from "std/string"
+
+/// Write `data` to a sibling temp file, then rename over `path`.
+/// Existing files are never left truncated on crash.
+export function write_file_atomic(path: string, data: string): bool needs { Fs } {
+    if len(path) == 0 { return false }
+    const dir = parent(path)
+    if len(dir) > 0 && dir != "." {
+        const _mk = mkdir_all(dir)
+    }
+    const tmp = join(dir, `.${filename(path)}.${unix_ms()}.tmp`)
+    if write(tmp, data) < 0 { return false }
+    if rename(tmp, path) != 0 {
+        if exists(tmp) { const _rm = remove(tmp) }
+        return false
+    }
+    return true
+}

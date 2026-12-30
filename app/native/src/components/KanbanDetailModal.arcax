@@ -6,7 +6,7 @@ import { Element, el_arena_reset } from "react"
 import { Col, Row, Text, Button, Input, TextArea, Divider, Spacer, Modal, cn } from "ui"
 import { paint_react_region } from "native"
 import { active_ui_theme } from "../context/ThemeContext"
-import { icon_x, icon_sparkles, icon_pencil } from "@/app/native/pkg/icons"
+import { icon_by_name } from "@/app/native/pkg/icons"
 import { eq as str_eq } from "std/string"
 
 export struct KanbanDetailProps {
@@ -19,37 +19,24 @@ export struct KanbanDetailProps {
     focusField: i64
 }
 
-fn resolve_icon(name: string) -> i64 {
-    if str_eq(name, "x") {
-        return icon_x()
-    }
-    if str_eq(name, "sparkles") {
-        return icon_sparkles()
-    }
-    if str_eq(name, "pencil") {
-        return icon_pencil()
-    }
-    return -1
-}
-
-fn status_pill_cls(active: bool) -> string {
+function status_pill_cls(active: bool): string {
     return cn(
         "flex-1 h-7 rounded-md border text-xs font-semibold cursor-pointer",
         active ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover border-subtle text-muted"
     )
 }
 
-fn priority_pill_cls(active: bool, pri: string) -> string {
-    let tone = str_eq(pri, "high")
+function priority_pill_cls(active: bool, pri: string): string {
+    const tone = str_eq(pri, "high")
     ? "text-danger"
     : (str_eq(pri, "medium") ? "text-warning" : "text-success")
-    let surface = active ? "bg-active border-accent" : "bg-pill hover:bg-hover border-subtle"
+    const surface = active ? "bg-active border-accent" : "bg-pill hover:bg-hover border-subtle"
     return cn("flex-1 h-7 rounded-md border text-xs font-semibold cursor-pointer", cn(surface, tone))
 }
 
-export fn KanbanDetailModal(
+export function KanbanDetailModal(
     { taskKey, title, description, status, priority, assignee, focusField }: KanbanDetailProps
-) -> Element {
+): Element {
     return (
         <Modal open={true}>
             <Col className="w-[540px] p-5 gap-3 bg-modal border border-strong rounded-xl shadow-xl">
@@ -132,18 +119,19 @@ export fn KanbanDetailModal(
     )
 }
 
-export fn paint_kanban_detail_modal_arcax(
+export function paint_kanban_detail_modal_arcax(
     win: i64,
     ww: f64,
     wh: f64,
     mx: f64,
     my: f64,
     is_dark: bool,
-    props: KanbanDetailProps
+    props: KanbanDetailProps,
+    mouse_down: bool = false
 ) needs { Ui } {
     el_arena_reset()
-    let tree = <KanbanDetailModal {...props} />
-    let _res = paint_react_region(
+    const tree = <KanbanDetailModal {...props} />
+    const _res = paint_react_region(
         win,
         tree,
         0.0,
@@ -152,10 +140,10 @@ export fn paint_kanban_detail_modal_arcax(
         wh,
         mx,
         my,
-        false,
+        mouse_down,
         false,
         false,
         active_ui_theme(is_dark),
-        resolve_icon
+        icon_by_name
     )
 }

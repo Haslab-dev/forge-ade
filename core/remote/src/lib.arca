@@ -1,0 +1,53 @@
+/// Remote pairing protocol helpers, roles, and Tailscale probe.
+/// Port of `forge-ade/core/remote`.
+
+import { output as proc_output } from "std/process"
+import { quote as json_quote } from "std/json"
+import { unix_ms } from "std/time"
+import { len as str_len, eq as str_eq, trim as str_trim, contains as str_contains } from "std/string"
+
+export function protocol_version(): i64 { return 1 }
+
+export function role_view_only(): string { return "view_only" }
+export function role_full_control(): string { return "full_control" }
+
+export function role_is_valid(role: string): bool {
+    return str_eq(role, role_view_only()) || str_eq(role, role_full_control())
+}
+
+export function role_can_mutate(role: string): bool {
+    return str_eq(role, role_full_control())
+}
+
+export function frame_auth(): string { return "auth" }
+export function frame_auth_ok(): string { return "auth_ok" }
+export function frame_ping(): string { return "ping" }
+export function frame_pong(): string { return "pong" }
+
+export function make_auth_frame(token: string, role: string): string {
+    return `{"type":"auth","token":${json_quote(token)},"role":${json_quote(role)},"ts":${unix_ms()}}`
+}
+
+export function make_ping_frame(): string {
+    return `{"type":"ping","ts":${unix_ms()}}`
+}
+
+export function pairing_code(seed: i64): string {
+    const n = seed % 1000000
+    let v = n
+    if v < 0 { v = -v }
+    let s = `${v}`
+    while str_len(s) < 6 { s = `0${s}` }
+    return s
+}
+
+export function tailscale_ip(): string needs { Process } {
+    const out = str_trim(proc_output("tailscale ip -4 2>/dev/null"))
+    if str_len(out) == 0 { return "" }
+    if str_contains(out, "\n") { return str_trim(out) }
+    return out
+}
+
+export function remote_listen_hint(port: i64): string {
+    return `ws://127.0.0.1:${port}/ws/agent`
+}

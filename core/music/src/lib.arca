@@ -1,0 +1,81 @@
+/// Local playlist + `afplay` playback.
+/// Port of `forge-ade/core/music`.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read, mkdir_all as fs_mkdir_all } from "std/fs"
+import { output as proc_output, run as proc_run } from "std/process"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
+import { extension, filename } from "std/path"
+import { write_file_atomic } from "@/core/fsutil"
+import { StringVec } from "std/collections"
+import { unix_ms } from "std/time"
+import { len as str_len, eq as str_eq, trim as str_trim, lower as str_lower } from "std/string"
+
+export function is_audio_ext(path: string): bool {
+    const ext = str_lower(extension(path))
+    return str_eq(ext, ".mp3") || str_eq(ext, ".m4a") || str_eq(ext, ".wav") || str_eq(ext, ".flac") || str_eq(ext, ".aac") || str_eq(ext, ".ogg") || str_eq(ext, ".opus") || str_eq(ext, ".aiff")
+}
+
+export function playlist_path(): string needs { Env } {
+    const home = env_get("HOME")
+    if str_len(home) == 0 { return ".forge-ade/music_playlist.json" }
+    return `${home}/.forge-ade/music_playlist.json`
+}
+
+export function load_playlist(paths: StringVec, titles: StringVec): i64 needs { Fs, Env } {
+    paths.clear(); titles.clear()
+    const p = playlist_path()
+    if !fs_exists(p) { return 0 }
+    const raw = fs_read(p)
+    const arr = json_get(raw, "tracks")
+    if !json_is_array(arr) { return 0 }
+    const n = json_array_len(arr)
+    let i: i64 = 0
+    while i < n {
+        const it = json_array_get(arr, i)
+        const path = str_trim(json_get(it, "path"))
+        if str_len(path) > 0 && !str_eq(path, "null") {
+            paths.push(path)
+            const title = str_trim(json_get(it, "title"))
+            titles.push(if str_len(title) > 0 && !str_eq(title, "null") { title } else { filename(path) })
+        }
+        i = i + 1
+    }
+    return paths.len()
+}
+
+export function add_track(path: string): bool needs { Fs, Env } {
+    if !is_audio_ext(path) { return false }
+    const paths = StringVec.new(); const titles = StringVec.new()
+    const _n = load_playlist(paths, titles)
+    paths.push(path)
+    titles.push(filename(path))
+    let doc = "{\"tracks\":["
+    let i: i64 = 0
+    while i < paths.len() {
+        if i > 0 { doc = doc + "," }
+        doc = doc + `{"id":"trk-${unix_ms()}-${i}","path":${json_quote(paths.get(i))},"title":${json_quote(titles.get(i))}}`
+        i = i + 1
+    }
+    doc = doc + "],\"currentIdx\":0,\"volume\":80,\"shuffle\":false,\"repeat\":\"off\"}"
+    paths.free(); titles.free()
+    const home = env_get("HOME")
+    if str_len(home) > 0 { const _mk = fs_mkdir_all(`${home}/.forge-ade`) }
+    return write_file_atomic(playlist_path(), doc)
+}
+
+export function play_file(path: string): bool needs { Process } {
+    const _stop = proc_run("pkill -x afplay >/dev/null 2>&1")
+    const code = proc_run(`afplay "${path}" >/dev/null 2>&1 &`)
+    return code == 0
+}
+
+export function pause_playback(): bool needs { Process } {
+    const _code = proc_run("pkill -x afplay >/dev/null 2>&1")
+    return true
+}
+
+export function playback_active(): bool needs { Process } {
+    const pid = str_trim(proc_output("pgrep -n afplay 2>/dev/null"))
+    return str_len(pid) > 0
+}

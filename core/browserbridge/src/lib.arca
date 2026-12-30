@@ -1,0 +1,30 @@
+/// Browser MCP request envelope helpers for the desktop Preview tab.
+/// Port of `forge-ade/core/browserbridge`.
+
+import { quote as json_quote } from "std/json"
+import { unix_ms } from "std/time"
+import { len as str_len, eq as str_eq } from "std/string"
+
+export function cancel_tool(): string { return "browser_cancel" }
+
+export function disconnected_error(): string {
+    return "the browser desktop disconnected before confirming this action"
+}
+
+export function make_request(id: string, agent_id: string, tool: string, args_json: string): string {
+    const args = if str_len(args_json) > 0 { args_json } else { "{}" }
+    return `{"type":"req","id":${json_quote(id)},"agentId":${json_quote(agent_id)},"tool":${json_quote(tool)},"args":${args},"deadline":${unix_ms() + 15000}}`
+}
+
+export function make_result_ok(value_json: string): string {
+    const v = if str_len(value_json) > 0 { value_json } else { "null" }
+    return `{"value":${v}}`
+}
+
+export function make_result_err(message: string): string {
+    return `{"error":${json_quote(message)}}`
+}
+
+export function is_cancel(tool: string): bool {
+    return str_eq(tool, cancel_tool())
+}

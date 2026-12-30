@@ -1,0 +1,47 @@
+/// PTY terminal helpers: ANSI strip, default shell, scrollback cap.
+/// Port of `forge-ade/core/terminal`.
+
+import { get as env_get } from "std/env"
+import {
+    len as str_len, eq as str_eq, sub as str_sub, slice as str_slice
+} from "std/string"
+
+export function default_shell(): string needs { Env } {
+    const sh = env_get("SHELL")
+    if str_len(sh) > 0 { return sh }
+    return "/bin/zsh"
+}
+
+export function strip_ansi(s: string): string {
+    const n = str_len(s)
+    if n == 0 { return "" }
+    let out = ""
+    let i: i64 = 0
+    while i < n {
+        const ch = str_sub(s, i, i + 1)
+        if str_eq(ch, "\u{001b}") || str_eq(ch, "\r") {
+            if str_eq(ch, "\u{001b}") && i + 1 < n && str_eq(str_sub(s, i + 1, i + 2), "[") {
+                i = i + 2
+                while i < n {
+                    const c2 = str_sub(s, i, i + 1)
+                    i = i + 1
+                    if str_eq(c2, "m") || str_eq(c2, "K") || str_eq(c2, "H") || str_eq(c2, "J") || str_eq(c2, "h") || str_eq(c2, "l") {
+                        break
+                    }
+                }
+            } else {
+                i = i + 1
+            }
+        } else {
+            out = out + ch
+            i = i + 1
+        }
+    }
+    return out
+}
+
+export function cap_scrollback(buf: string, max_chars: i64): string {
+    const n = str_len(buf)
+    if n <= max_chars { return buf }
+    return str_slice(buf, n - max_chars)
+}

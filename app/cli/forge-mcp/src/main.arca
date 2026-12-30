@@ -1,24 +1,19 @@
-/// ForgeMCP — Live Stdio Model Context Protocol Server in 100% Pure Arca v2 (zero C!).
+/// ForgeMCP — Live Stdio Model Context Protocol Server in Pure Arca v2.
 
 import { read_stdin_line, write_stdout_line } from "native"
-import { len as str_len, contains as str_contains } from "std/string"
+import { current_dir, get as env_get } from "std/env"
+import { dispatch } from "@/core/forgemcp"
+import { len as str_len, trim as str_trim } from "std/string"
 
-fn main() needs { Stdio } {
-    let mut id: i64 = 1
+function main() needs { Stdio, Fs, Env, Process } {
+    let ws = str_trim(env_get("FORGE_WORKSPACE"))
+    if str_len(ws) == 0 { ws = current_dir() }
     while true {
-        let line = read_stdin_line()
-        if str_len(line) == 0 {
-            return
+        const line = read_stdin_line()
+        if str_len(line) == 0 { return }
+        const resp = dispatch(line, ws)
+        if str_len(resp) > 0 {
+            const _ok = write_stdout_line(resp)
         }
-        if str_contains(line, "initialize") {
-            let _ok = write_stdout_line(`{"jsonrpc":"2.0","id":${id},"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"forge-mcp-arca","version":"0.2027.01"}}}`)
-        } else if str_contains(line, "tools/list") {
-            let _ok = write_stdout_line(`{"jsonrpc":"2.0","id":${id},"result":{"tools":[{"name":"workspace_info","description":"Active ForgeADE-Arca workspace & mode"},{"name":"session_history","description":"List recent Agent & Bot sessions"},{"name":"git_status","description":"Show Git branch & modified files"}]}}`)
-        } else if str_contains(line, "tools/call") {
-            let _ok = write_stdout_line(`{"jsonrpc":"2.0","id":${id},"result":{"content":[{"type":"text","text":"workspace=forge-ade-arca mode=Agent engine=rakitkode-arca-v2"}]}}`)
-        } else {
-            let _ok = write_stdout_line(`{"jsonrpc":"2.0","id":${id},"error":{"code":-32601,"message":"Method not found"}}`)
-        }
-        id = id + 1
     }
 }

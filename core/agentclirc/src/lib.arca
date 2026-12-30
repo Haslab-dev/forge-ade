@@ -1,0 +1,81 @@
+/// Read-only discovery of external agent CLI configs.
+/// Port of `forge-ade/core/agentclirc`.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists } from "std/fs"
+import { output as proc_output } from "std/process"
+import { StringVec } from "std/collections"
+import { len as str_len, trim as str_trim } from "std/string"
+
+export function cli_count(): i64 { return 8 }
+
+export function cli_id(idx: i64): string {
+    if idx == 0 { return "pi" }
+    if idx == 1 { return "ohmypi" }
+    if idx == 2 { return "opencode" }
+    if idx == 3 { return "codex" }
+    if idx == 4 { return "claude-code" }
+    if idx == 5 { return "grok" }
+    if idx == 6 { return "antigravity" }
+    return "gemini"
+}
+
+export function cli_name(idx: i64): string {
+    if idx == 0 { return "Pi" }
+    if idx == 1 { return "OhMyPi" }
+    if idx == 2 { return "OpenCode" }
+    if idx == 3 { return "Codex" }
+    if idx == 4 { return "Claude Code" }
+    if idx == 5 { return "Grok Build" }
+    if idx == 6 { return "Antigravity CLI" }
+    return "Gemini CLI"
+}
+
+export function cli_executable(idx: i64): string {
+    if idx == 0 { return "pi" }
+    if idx == 1 { return "omp" }
+    if idx == 2 { return "opencode" }
+    if idx == 3 { return "codex" }
+    if idx == 4 { return "claude" }
+    if idx == 5 { return "grok" }
+    if idx == 6 { return "antigravity" }
+    return "gemini"
+}
+
+export function cli_config_root(idx: i64): string needs { Env } {
+    const home = env_get("HOME")
+    if idx == 0 { return `${home}/.pi/agent` }
+    if idx == 1 { return `${home}/.omp/agent` }
+    if idx == 2 { return `${home}/.config/opencode` }
+    if idx == 3 {
+        const custom = env_get("CODEX_HOME")
+        if str_len(str_trim(custom)) > 0 { return custom }
+        return `${home}/.codex`
+    }
+    if idx == 4 { return `${home}/.claude` }
+    if idx == 5 { return `${home}/.grok` }
+    if idx == 6 { return `${home}/.gemini/antigravity-cli` }
+    return `${home}/.gemini`
+}
+
+export function cli_installed(idx: i64): bool needs { Process } {
+    const exe = cli_executable(idx)
+    const found = str_trim(proc_output(`command -v ${exe} 2>/dev/null`))
+    return str_len(found) > 0
+}
+
+export function list_clis(ids: StringVec, names: StringVec, roots: StringVec, installed: StringVec): i64 needs { Fs, Env, Process } {
+    ids.clear(); names.clear(); roots.clear(); installed.clear()
+    let i: i64 = 0
+    while i < cli_count() {
+        ids.push(cli_id(i))
+        names.push(cli_name(i))
+        const root = cli_config_root(i)
+        roots.push(root)
+        const on_disk = fs_exists(root)
+        const on_path = cli_installed(i)
+        installed.push(if on_disk || on_path { "1" } else { "0" })
+        i = i + 1
+    }
+    return ids.len()
+}

@@ -1,10 +1,11 @@
 /// Declarative `.arcax` + Tailwind Seamless Flush-Top Header Bar (`TopBar`).
 
 import { StringVec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
-import { Row, View, Text, IconButton, Spacer, cn, text_truncate } from "ui"
+import { el_arena_reset, el_list_new, el_list_push, tw_empty } from "react"
+import { Row, View, Stack, Text, IconButton, HScroll, Spacer, cn, text_truncate } from "ui"
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { KitIconButton } from "./kit"
 import { topbar_height } from "@/app/native/pkg/theme"
 import {
     icon_panel_left,
@@ -13,7 +14,9 @@ import {
     icon_file_text,
     icon_layout_grid,
     icon_dots,
-    icon_x
+    icon_plus,
+    icon_x,
+    icon_by_name
 } from "@/app/native/pkg/icons"
 import { eq as str_eq } from "std/string"
 
@@ -28,57 +31,58 @@ export struct TopBarProps {
     streaming: bool,
     tab_titles: StringVec,
     tab_kinds: StringVec,
-    active_tab: i64
+    active_tab: i64,
+    tab_scroll_x: f64
 }
 
-fn noop_icon(_name: string) -> i64 {
-    return -1
-}
-
-export fn paint_top_bar_arcax(vp: ViewportCtx, props: TopBarProps) needs { Ui } {
+export function paint_top_bar_arcax(vp: ViewportCtx, props: TopBarProps): f64 needs { Ui } {
     el_arena_reset()
-    let th = topbar_height()
-    let tabs = el_list_new()
+    const th = topbar_height()
+    const tabs = el_list_new()
 
-    if props.mode == 0 && props.tab_titles.len() > 0 {
-        let tn = props.tab_titles.len()
-        let show_n = tn > 6 ? 6 : tn
-        let mut ti: i64 = 0
-        while ti < show_n {
-            let is_act = ti == props.active_tab
-            let lbl = text_truncate(props.tab_titles.get(ti), 17)
-            let is_acp = ti < props.tab_kinds.len()
-            ? str_eq(props.tab_kinds.get(ti), "ACP")
-            : props.harness >= 1
-            let tab_cls = cn(
-                "h-6 px-2.5 gap-1.5 items-center rounded-full cursor-pointer",
-                is_act ? "bg-active border border-subtle" : "hover:bg-hover"
+    if (props.mode === 0 && props.tab_titles.len() > 0) {
+        const tn = props.tab_titles.len()
+        const show_n = tn > 10 ? 10 : tn
+        let ti: i64 = 0
+        while (ti < show_n) {
+            const is_act = ti === props.active_tab
+            const lbl = text_truncate(props.tab_titles.get(ti), 17)
+            const is_acp = ti < props.tab_kinds.len()
+                ? str_eq(props.tab_kinds.get(ti), "ACP")
+                : props.harness >= 1
+            const tab_cls = cn(
+                "h-6 px-2.5 gap-1.5 items-center rounded-full cursor-pointer border",
+                is_act ? "bg-active border-strong" : "bg-transparent border-transparent hover:bg-hover active:bg-active"
             )
-            let dot_cls = cn(
+            const dot_cls = cn(
                 "w-1.5 h-1.5 rounded-full",
-                is_act && props.streaming ? "bg-cyan-400" : "bg-success"
+                is_act && props.streaming ? "bg-cyan-400 animate-pulse" : "bg-success"
             )
-            let glyph_cls = cn(
+            const glyph_cls = cn(
                 "text-xs font-semibold",
                 is_acp ? "text-violet-400" : "text-primary"
             )
-            let title_cls = cn(
+            const title_cls = cn(
                 "text-xs font-medium",
                 is_act ? "text-primary" : "text-muted"
             )
             el_list_push(
                 tabs,
-                <Row className={tab_cls}>
+                <Row key={`top:tab:${ti}`} className={tab_cls} tooltip={props.tab_titles.get(ti)}>
                     <View className={dot_cls} />
                     <Text className={glyph_cls}>{is_acp ? "Λ" : "F"}</Text>
                     <Text className={title_cls}>{lbl}</Text>
-                    {show_n > 1 && <IconButton iconId={icon_x()} size={10.0} className="w-4 h-4 text-muted" />}
+                    {show_n > 1 && <IconButton key={`top:tab_close:${ti}`} iconId={icon_x()} size={9.5} tooltip="Close tab" className="w-4 h-4 rounded-full text-muted hover:text-primary hover:bg-hover" />}
                 </Row>
             )
             ti = ti + 1
         }
+        el_list_push(
+            tabs,
+            <IconButton key="top:tab_new" iconId={icon_plus()} size={13.0} tooltip="New Session Tab (⌘T)" className="w-6 h-6 rounded-full hover:bg-hover active:bg-active text-muted" />
+        )
     } else {
-        let label = text_truncate(props.session_title, 34)
+        const label = text_truncate(props.session_title, 34)
         el_list_push(
             tabs,
             <Row className="h-6 px-3 gap-2 items-center rounded-full bg-pill border border-subtle">
@@ -88,36 +92,73 @@ export fn paint_top_bar_arcax(vp: ViewportCtx, props: TopBarProps) needs { Ui } 
         )
     }
 
-    let sb_cls = cn(
-        "w-[26px] h-6 rounded-md cursor-pointer",
-        props.drawer_open ? "bg-active border border-subtle text-primary" : "hover:bg-hover text-muted"
-    )
-    let rp_cls = cn(
-        "w-[26px] h-6 rounded-md cursor-pointer",
-        props.right_drawer_open ? "bg-active border border-accent text-primary" : "hover:bg-hover text-secondary"
-    )
+    const git_dot_tw = tw_empty()
+    git_dot_tw.left = 18.0
+    git_dot_tw.top = 2.0
+    git_dot_tw.w = 6.0
+    git_dot_tw.h = 6.0
 
-    let bar = (
-        <Row className="w-full h-full pl-[80px] pr-3 gap-1.5 items-center bg-rail border-b border-subtle">
-            <Text className="text-sm font-semibold text-primary">ForgeADE</Text>
-            <IconButton iconId={icon_panel_left()} size={15.0} className={sb_cls} />
-            <Row className="gap-1 items-center">{tabs}</Row>
-            <Spacer />
-            <Row className="gap-1.5 items-center">
-                <IconButton iconId={icon_dots()} size={14.0} className="w-[26px] h-6 rounded-full bg-pill hover:bg-hover border border-subtle text-secondary" />
+    const bar = (
+        <Row className="w-full h-full pl-[78px] pr-3 gap-2 items-center bg-rail border-b border-subtle">
+            <Row className="items-center gap-1.5 pr-1">
+                <Text className="text-xs font-bold text-primary">ForgeADE</Text>
                 <IconButton
-                    iconId={icon_git_branch()}
+                    key="top:drawer"
+                    iconId={icon_panel_left()}
                     size={14.0}
-                    className={cn("w-[26px] h-6 rounded-md hover:bg-hover", props.changed_cnt > 0 ? "text-amber-400" : "text-secondary")}
+                    active={props.drawer_open}
+                    tooltip="Toggle Projects Sidebar (⌘B)"
+                    className={cn("w-[26px] h-6 rounded-md cursor-pointer", props.drawer_open ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary")}
                 />
-                <IconButton iconId={icon_file_text()} size={14.0} className="w-[26px] h-6 rounded-md hover:bg-hover text-secondary" />
-                <IconButton iconId={icon_layout_grid()} size={14.0} className="w-[26px] h-6 rounded-md hover:bg-hover text-secondary" />
-                <IconButton iconId={icon_panel_right()} size={14.0} className={rp_cls} />
+            </Row>
+            <HScroll scrollX={props.mode === 0 ? props.tab_scroll_x : 0.0} className="flex-1 h-7 gap-1 items-center">
+                {tabs}
+            </HScroll>
+            <Row className="gap-1 items-center">
+                <IconButton
+                    key="top:dots"
+                    iconId={icon_dots()}
+                    size={14.0}
+                    tooltip="Workspace & Session Actions"
+                    className="w-[26px] h-6 rounded-full bg-pill hover:bg-hover active:bg-active border border-subtle text-secondary"
+                />
+                <Stack className="w-[26px] h-6">
+                    <IconButton
+                        key="top:git"
+                        iconId={icon_git_branch()}
+                        size={14.0}
+                        tooltip="Git Client & Diff Review"
+                        className="w-[26px] h-6 rounded-md hover:bg-hover active:bg-active text-secondary"
+                    />
+                    {props.changed_cnt > 0 && <View className="rounded-full bg-amber-400" tw={git_dot_tw} />}
+                </Stack>
+                <IconButton
+                    key="top:notes"
+                    iconId={icon_file_text()}
+                    size={14.0}
+                    tooltip="Workspace Notes & Files"
+                    className="w-[26px] h-6 rounded-md hover:bg-hover active:bg-active text-secondary"
+                />
+                <IconButton
+                    key="top:palette"
+                    iconId={icon_layout_grid()}
+                    size={14.0}
+                    tooltip="Command Palette (⌘K)"
+                    className="w-[26px] h-6 rounded-md hover:bg-hover active:bg-active text-secondary"
+                />
+                <IconButton
+                    key="top:right"
+                    iconId={icon_panel_right()}
+                    size={14.0}
+                    active={props.right_drawer_open}
+                    tooltip="Toggle Right Inspector Drawer"
+                    className={cn("w-[26px] h-6 rounded-md cursor-pointer", props.right_drawer_open ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary")}
+                />
             </Row>
         </Row>
     )
 
-    let _res = paint_react_region(
+    const res = paint_react_region(
         vp.win,
         bar,
         0.0,
@@ -126,10 +167,11 @@ export fn paint_top_bar_arcax(vp: ViewportCtx, props: TopBarProps) needs { Ui } 
         th,
         vp.mx,
         vp.my,
-        false,
+        vp.mouse_down,
         false,
         false,
         active_ui_theme(vp.is_dark),
-        noop_icon
+        icon_by_name
     )
+    return res.content_w
 }

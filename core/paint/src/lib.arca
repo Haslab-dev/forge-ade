@@ -7,8 +7,8 @@ import { ByteBuf } from "std/bytes"
 import { StringVec } from "std/collections"
 import { eq as str_eq } from "std/string"
 
-export fn paint_w() -> i64 { return 800 }
-export fn paint_h() -> i64 { return 520 }
+export function paint_w(): i64 { return 800 }
+export function paint_h(): i64 { return 520 }
 
 export struct PaintDoc {
     w: i64,
@@ -28,11 +28,11 @@ export struct PaintDoc {
     vis: StringVec
 }
 
-export fn paint_doc_empty() -> PaintDoc {
-    let z = ByteBuf.alloc_zero(0)
-    let names = StringVec.new()
+export function paint_doc_empty(): PaintDoc {
+    const z = ByteBuf.alloc_zero(0)
+    const names = StringVec.new()
     names.push("Background"); names.push("Sketch"); names.push("Ink"); names.push("Highlight")
-    let vis = StringVec.new()
+    const vis = StringVec.new()
     vis.push("1"); vis.push("1"); vis.push("1"); vis.push("1")
     PaintDoc {
         w: 0, h: 0, l0: z, l1: ByteBuf.alloc_zero(0), l2: ByteBuf.alloc_zero(0), l3: ByteBuf.alloc_zero(0),
@@ -42,21 +42,21 @@ export fn paint_doc_empty() -> PaintDoc {
     }
 }
 
-export fn paint_doc_new() -> PaintDoc {
-    let w = paint_w()
-    let h = paint_h()
-    let sz = w * h * 4
-    let l0 = ByteBuf.alloc_zero(sz)
+export function paint_doc_new(): PaintDoc {
+    const w = paint_w()
+    const h = paint_h()
+    const sz = w * h * 4
+    const l0 = ByteBuf.alloc_zero(sz)
     l0.fill_rgba(w, h, 0x14131FFF) // Dark studio canvas base
-    let l1 = ByteBuf.alloc_zero(sz)
-    let l2 = ByteBuf.alloc_zero(sz)
-    let l3 = ByteBuf.alloc_zero(sz)
-    let comp = ByteBuf.alloc_zero(sz)
-    let undo0 = ByteBuf.alloc_zero(sz)
-    let redo0 = ByteBuf.alloc_zero(sz)
-    let names = StringVec.new()
+    const l1 = ByteBuf.alloc_zero(sz)
+    const l2 = ByteBuf.alloc_zero(sz)
+    const l3 = ByteBuf.alloc_zero(sz)
+    const comp = ByteBuf.alloc_zero(sz)
+    const undo0 = ByteBuf.alloc_zero(sz)
+    const redo0 = ByteBuf.alloc_zero(sz)
+    const names = StringVec.new()
     names.push("Background"); names.push("Sketch"); names.push("Ink"); names.push("Highlight")
-    let vis = StringVec.new()
+    const vis = StringVec.new()
     vis.push("1"); vis.push("1"); vis.push("1"); vis.push("1")
     comp.copy_from(l0)
     PaintDoc {
@@ -67,32 +67,32 @@ export fn paint_doc_new() -> PaintDoc {
     }
 }
 
-fn layer_buf(doc: PaintDoc, idx: i64) -> ByteBuf {
+function layer_buf(doc: PaintDoc, idx: i64): ByteBuf {
     if idx == 0 { return doc.l0 }
     if idx == 1 { return doc.l1 }
     if idx == 2 { return doc.l2 }
     doc.l3
 }
 
-fn abs_f64(v: f64) -> f64 {
+function abs_f64(v: f64): f64 {
     if v < 0.0 { return -v }
     return v
 }
 
 extend PaintDoc {
-    export fn layer_visible(self, idx: i64) -> bool {
+    export function layer_visible(self, idx: i64): bool {
         if idx < 0 || idx >= self.vis.len() { return false }
         return str_eq(self.vis.get(idx), "1")
     }
 
-    export fn toggle_layer_vis(self, idx: i64) {
+    export function toggle_layer_vis(self, idx: i64) {
         if idx < 0 || idx >= self.vis.len() { return }
-        let cur = self.vis.get(idx)
+        const cur = self.vis.get(idx)
         self.vis.set(idx, if str_eq(cur, "1") { "0" } else { "1" })
     }
 
-    export fn set_active_layer(self, idx: i64) -> PaintDoc {
-        let mut nl = idx
+    export function set_active_layer(self, idx: i64): PaintDoc {
+        let nl = idx
         if nl < 0 { nl = 0 }
         if nl >= self.layer_count { nl = self.layer_count - 1 }
         PaintDoc {
@@ -103,8 +103,8 @@ extend PaintDoc {
         }
     }
 
-    export fn snapshot_undo(self) -> PaintDoc {
-        let cur = layer_buf(self, self.active_layer)
+    export function snapshot_undo(self): PaintDoc {
+        const cur = layer_buf(self, self.active_layer)
         self.undo0.copy_from(cur)
         PaintDoc {
             w: self.w, h: self.h, l0: self.l0, l1: self.l1, l2: self.l2, l3: self.l3,
@@ -114,9 +114,9 @@ extend PaintDoc {
         }
     }
 
-    export fn undo(self) -> PaintDoc {
+    export function undo(self): PaintDoc {
         if !self.has_undo { return self }
-        let cur = layer_buf(self, self.active_layer)
+        const cur = layer_buf(self, self.active_layer)
         self.redo0.copy_from(cur)
         cur.copy_from(self.undo0)
         PaintDoc {
@@ -127,9 +127,9 @@ extend PaintDoc {
         }
     }
 
-    export fn redo(self) -> PaintDoc {
+    export function redo(self): PaintDoc {
         if !self.has_redo { return self }
-        let cur = layer_buf(self, self.active_layer)
+        const cur = layer_buf(self, self.active_layer)
         self.undo0.copy_from(cur)
         cur.copy_from(self.redo0)
         PaintDoc {
@@ -142,41 +142,41 @@ extend PaintDoc {
 
     /// Interpolated continuous stroke from `(x0, y0)` to `(x1, y1)` on active layer.
     /// `tool`: 0=Brush, 1=Airbrush, 2=Eraser
-    export fn stroke_segment(self, x0: f64, y0: f64, x1: f64, y1: f64, radius: f64, rgba: i64, tool: i64) {
-        let buf = layer_buf(self, self.active_layer)
-        let mode = if tool == 2 { 1 } else if tool == 1 { 2 } else { 0 }
-        let hardness = if tool == 1 { 0.15 } else { 0.72 }
-        let dx = x1 - x0
-        let dy = y1 - y0
-        let dist = abs_f64(dx) + abs_f64(dy)
-        let step = if radius * 0.35 > 1.5 { radius * 0.35 } else { 1.5 }
-        let mut steps: i64 = 1
+    export function stroke_segment(self, x0: f64, y0: f64, x1: f64, y1: f64, radius: f64, rgba: i64, tool: i64) {
+        const buf = layer_buf(self, self.active_layer)
+        const mode = if tool == 2 { 1 } else if tool == 1 { 2 } else { 0 }
+        const hardness = if tool == 1 { 0.15 } else { 0.72 }
+        const dx = x1 - x0
+        const dy = y1 - y0
+        const dist = abs_f64(dx) + abs_f64(dy)
+        const step = if radius * 0.35 > 1.5 { radius * 0.35 } else { 1.5 }
+        let steps: i64 = 1
         if dist > step {
-            let mut s: f64 = dist / step
+            let s: f64 = dist / step
             if s > 96.0 { s = 96.0 }
-            let mut k: i64 = 1
+            let k: i64 = 1
             while (1.0 * k) < s { k = k + 1 }
             steps = k
         }
-        let mut i: i64 = 0
+        let i: i64 = 0
         while i <= steps {
-            let t = (1.0 * i) / (1.0 * steps)
+            const t = (1.0 * i) / (1.0 * steps)
             buf.stamp_circle(self.w, self.h, x0 + dx * t, y0 + dy * t, radius, rgba, hardness, mode)
             i = i + 1
         }
     }
 
-    export fn flood_fill_at(self, x: i64, y: i64, rgba: i64) {
-        let buf = layer_buf(self, self.active_layer)
+    export function flood_fill_at(self, x: i64, y: i64, rgba: i64) {
+        const buf = layer_buf(self, self.active_layer)
         buf.flood_fill(self.w, self.h, x, y, rgba, 18)
     }
 
-    export fn sample_color(self, x: i64, y: i64) -> i64 {
+    export function sample_color(self, x: i64, y: i64): i64 {
         return self.comp.get_pixel_rgba(self.w, self.h, x, y)
     }
 
-    export fn clear_active_layer(self) {
-        let buf = layer_buf(self, self.active_layer)
+    export function clear_active_layer(self) {
+        const buf = layer_buf(self, self.active_layer)
         if self.active_layer == 0 {
             buf.fill_rgba(self.w, self.h, 0x14131FFF)
         } else {
@@ -185,7 +185,7 @@ extend PaintDoc {
     }
 
     /// Composite all visible layers into `self.comp` and return its raw pointer for GPU upload.
-    export fn composite_raw_ptr(self) -> i64 {
+    export function composite_raw_ptr(self): i64 {
         self.comp.fill_rgba(self.w, self.h, 0x100F18FF)
         if self.layer_visible(0) { self.comp.blend_over(self.l0, self.w, self.h, 1.0, 0) }
         if self.layer_visible(1) { self.comp.blend_over(self.l1, self.w, self.h, 1.0, 0) }
@@ -194,7 +194,7 @@ extend PaintDoc {
         return self.comp.raw_ptr()
     }
 
-    export fn free(self) {
+    export function free(self) {
         self.l0.free(); self.l1.free(); self.l2.free(); self.l3.free()
         self.comp.free(); self.undo0.free(); self.redo0.free()
         self.names.free(); self.vis.free()

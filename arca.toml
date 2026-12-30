@@ -1,12 +1,22 @@
 [package]
 name = "forge-ade-arca"
-version = "0.2027.01"
-arca = "0.2027.01"
+version = "0.3.0"
+arca = "0.3.0"
 edition = "2026"
 caps = ["Ui", "Clipboard", "Fs", "Net", "Env", "Process", "Tty", "Stdio"]
-test_caps = []
+test_caps = ["Fs", "Env", "Process"]
 
 [dependencies]
 react = { path = "../../research/arca/pkg/react" }
 ui = { path = "../../research/arca/pkg/ui" }
-native = { path = "../../research/arca/pkg/native", caps = ["Ui", "Clipboard", "Fs", "Net", "Process", "Tty", "Stdio"], allow_ffi = true }
+native = { path = "../../research/arca/pkg/native", caps = ["Ui", "Clipboard", "Fs", "Net", "Process", "Tty", "Stdio", "Env"], allow_ffi = true }
+git = { path = "../../research/arca/pkg/git", caps = ["Fs"] }
+diff = { path = "../../research/arca/pkg/diff" }
+walk = { path = "../../research/arca/pkg/walk", caps = ["Fs"] }
+watch = { path = "../../research/arca/pkg/watch", caps = ["Fs"] }
+mcp = { path = "../../research/arca/pkg/mcp" }
+jsonrpc = { path = "../../research/arca/pkg/jsonrpc" }
+fuzzy = { path = "../../research/arca/pkg/fuzzy" }
+sql = { path = "../../research/arca/pkg/sql" }
+pdf = { path = "../../research/arca/pkg/pdf" }
+audio = { path = "../../research/arca/pkg/audio" }

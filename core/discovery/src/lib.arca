@@ -1,0 +1,42 @@
+/// Discover MCP configs from other agent tools (`caps = ["Fs", "Env"]`).
+/// Port of `forge-ade/core/discovery`.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists } from "std/fs"
+import { StringVec } from "std/collections"
+import { len as str_len } from "std/string"
+
+export function source_count(): i64 { return 6 }
+
+export function source_label(idx: i64): string {
+    if idx == 0 { return "Claude" }
+    if idx == 1 { return "Codex" }
+    if idx == 2 { return "Cursor" }
+    if idx == 3 { return "Gemini" }
+    if idx == 4 { return "Antigravity" }
+    return "ForgeADE"
+}
+
+export function source_config_path(idx: i64): string needs { Env } {
+    const home = env_get("HOME")
+    if idx == 0 { return `${home}/.claude.json` }
+    if idx == 1 { return `${home}/.codex/config.toml` }
+    if idx == 2 { return `${home}/.cursor/mcp.json` }
+    if idx == 3 { return `${home}/.gemini/settings.json` }
+    if idx == 4 { return `${home}/.forge-ade/mcp.json` }
+    return `${home}/.forge-ade/mcp_servers.json`
+}
+
+export function discover_mcp_configs(paths_out: StringVec, labels_out: StringVec): i64 needs { Fs, Env } {
+    paths_out.clear(); labels_out.clear()
+    let i: i64 = 0
+    while i < source_count() {
+        const p = source_config_path(i)
+        if str_len(p) > 0 && fs_exists(p) {
+            paths_out.push(p)
+            labels_out.push(source_label(i))
+        }
+        i = i + 1
+    }
+    return paths_out.len()
+}

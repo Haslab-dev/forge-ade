@@ -10,90 +10,62 @@ import {
 import { exec_capture, measure_text_width } from "native"
 import { hit_rect, min_f64, max_f64, text_truncate } from "ui"
 import { WorktreeItem } from "../models.arca"
+import { parse_status_v1, parse_worktree_porcelain, detect_branch as git_detect_branch } from "@/core/git"
 
-export fn load_git_worktrees(ws_dir: string, out: List<WorktreeItem>) -> i64 needs { Process } {
+export function load_git_worktrees(ws_dir: string, out: List<WorktreeItem>): i64 needs { Process } {
     out.clear()
-    let raw = exec_capture(`git -C "${ws_dir}" worktree list --porcelain 2>/dev/null`)
+    const raw = exec_capture(`git -C "${ws_dir}" worktree list --porcelain 2>/dev/null`)
     if str_len(str_trim(raw)) == 0 { return 0 }
-    let n = str_split_count(raw, "\n")
-    let mut cur_p = ""
-    let mut cur_b = "detached"
-    let mut i: i64 = 0
+    const paths = StringVec.new()
+    const branches = StringVec.new()
+    const n = parse_worktree_porcelain(raw, paths, branches)
+    let i: i64 = 0
     while i < n {
-        let ln = str_trim(str_split(raw, "\n", i))
-        if str_starts_with(ln, "worktree ") {
-            if str_len(cur_p) > 0 { out.push(WorktreeItem { path: cur_p, branch: cur_b }) }
-            cur_p = str_trim(str_slice(ln, 9))
-            cur_b = "detached"
-        } else if str_starts_with(ln, "branch ") {
-            let br = str_trim(str_slice(ln, 7))
-            let bn = str_split_count(br, "/")
-            cur_b = if bn > 0 { str_split(br, "/", bn - 1) } else { br }
-        }
+        out.push(WorktreeItem { path: paths.get(i), branch: branches.get(i) })
         i = i + 1
     }
-    if str_len(cur_p) > 0 { out.push(WorktreeItem { path: cur_p, branch: cur_b }) }
+    paths.free(); branches.free()
     return out.len()
 }
 
-export fn create_git_worktree(ws_dir: string, branch_name: string) -> string needs { Process } {
-    let b = str_trim(branch_name)
+export function create_git_worktree(ws_dir: string, branch_name: string): string needs { Process } {
+    const b = str_trim(branch_name)
     if str_len(b) == 0 { return "" }
-    let dst = `${ws_dir}-wt-${b}`
-    let _out = str_trim(exec_capture(`git -C "${ws_dir}" worktree add -b "${b}" "${dst}" 2>&1`))
+    const dst = `${ws_dir}-wt-${b}`
+    const _out = str_trim(exec_capture(`git -C "${ws_dir}" worktree add -b "${b}" "${dst}" 2>&1`))
     return dst
 }
 
-export fn git_refresh_all(
+export function git_refresh_all(
     ws_root: string,
     staged_paths: StringVec, staged_codes: StringVec,
     unstaged_paths: StringVec, unstaged_codes: StringVec,
     branches_out: StringVec,
     commit_hashes: StringVec, commit_authors: StringVec, commit_times: StringVec, commit_msgs: StringVec
-) -> string needs { Process } {
+): string needs { Process } {
     staged_paths.clear(); staged_codes.clear()
     unstaged_paths.clear(); unstaged_codes.clear()
     branches_out.clear()
     commit_hashes.clear(); commit_authors.clear(); commit_times.clear(); commit_msgs.clear()
 
-    let branch = str_trim(exec_capture(`git -C "${ws_root}" rev-parse --abbrev-ref HEAD 2>/dev/null`))
-    let st_raw = exec_capture(`git -C "${ws_root}" status --porcelain=v1 2>/dev/null`)
-    let sn = str_split_count(st_raw, "\n")
-    let mut i: i64 = 0
-    while i < sn {
-        let ln = str_split(st_raw, "\n", i)
-        if str_len(ln) >= 4 {
-            let x = str_sub(ln, 0, 1)
-            let y = str_sub(ln, 1, 2)
-            let fp = str_trim(str_sub(ln, 3, str_len(ln)))
-            if str_len(fp) > 0 {
-                if !str_eq(x, " ") && !str_eq(x, "?") {
-                    staged_paths.push(fp)
-                    staged_codes.push(x)
-                }
-                if !str_eq(y, " ") || str_eq(x, "?") {
-                    unstaged_paths.push(fp)
-                    unstaged_codes.push(if str_eq(x, "?") { "?" } else { y })
-                }
-            }
-        }
-        i = i + 1
-    }
+    const branch = git_detect_branch(ws_root)
+    const st_raw = exec_capture(`git -C "${ws_root}" status --porcelain=v1 2>/dev/null`)
+    const _dirty = parse_status_v1(st_raw, staged_paths, staged_codes, unstaged_paths, unstaged_codes)
 
-    let br_raw = exec_capture(`git -C "${ws_root}" branch --format="%(refname:short)" 2>/dev/null`)
-    let bn = str_split_count(br_raw, "\n")
-    let mut bi: i64 = 0
+    const br_raw = exec_capture(`git -C "${ws_root}" branch --format="%(refname:short)" 2>/dev/null`)
+    const bn = str_split_count(br_raw, "\n")
+    let bi: i64 = 0
     while bi < bn {
-        let b = str_trim(str_split(br_raw, "\n", bi))
+        const b = str_trim(str_split(br_raw, "\n", bi))
         if str_len(b) > 0 { branches_out.push(b) }
         bi = bi + 1
     }
 
-    let log_raw = exec_capture(`git -C "${ws_root}" log -n 30 --pretty=format:"%h|%an|%ar|%s" 2>/dev/null`)
-    let ln_cnt = str_split_count(log_raw, "\n")
-    let mut li: i64 = 0
+    const log_raw = exec_capture(`git -C "${ws_root}" log -n 30 --pretty=format:"%h|%an|%ar|%s" 2>/dev/null`)
+    const ln_cnt = str_split_count(log_raw, "\n")
+    let li: i64 = 0
     while li < ln_cnt {
-        let row = str_trim(str_split(log_raw, "\n", li))
+        const row = str_trim(str_split(log_raw, "\n", li))
         if str_len(row) > 0 && str_split_count(row, "|") >= 4 {
             commit_hashes.push(str_split(row, "|", 0))
             commit_authors.push(str_split(row, "|", 1))
@@ -105,82 +77,82 @@ export fn git_refresh_all(
     return if str_len(branch) > 0 { branch } else { "main" }
 }
 
-export fn git_load_file_diff(ws_root: string, file_path: string, is_staged: bool, code: string) -> string needs { Process } {
+export function git_load_file_diff(ws_root: string, file_path: string, is_staged: bool, code: string): string needs { Process } {
     if str_len(file_path) == 0 { return "Select a modified file on the left to inspect its diff." }
     if str_eq(code, "?") {
-        let raw = exec_capture(`head -n 120 "${ws_root}/${file_path}" 2>/dev/null`)
+        const raw = exec_capture(`head -n 120 "${ws_root}/${file_path}" 2>/dev/null`)
         if str_len(raw) == 0 { return `New untracked file: ${file_path}` }
         return `@@ New untracked file: ${file_path} @@\n${raw}`
     }
-    let cmd = if is_staged {
+    const cmd = if is_staged {
         `git -C "${ws_root}" diff --cached -- "${file_path}" 2>/dev/null`
     } else {
         `git -C "${ws_root}" diff -- "${file_path}" 2>/dev/null`
     }
-    let out = exec_capture(cmd)
+    const out = exec_capture(cmd)
     if str_len(str_trim(out)) == 0 { return `No textual diff for ${file_path} (binary or empty change).` }
     return out
 }
 
-export fn git_load_commit_diff(ws_root: string, hash: string) -> string needs { Process } {
+export function git_load_commit_diff(ws_root: string, hash: string): string needs { Process } {
     if str_len(hash) == 0 { return "Select a commit on the left to view its patch." }
-    let out = exec_capture(`git -C "${ws_root}" show --stat --patch --max-count=1 ${hash} 2>/dev/null | head -n 260`)
+    const out = exec_capture(`git -C "${ws_root}" show --stat --patch --max-count=1 ${hash} 2>/dev/null | head -n 260`)
     if str_len(str_trim(out)) == 0 { return `Unable to load commit ${hash}.` }
     return out
 }
 
-export fn git_stage_file(ws_root: string, fp: string) needs { Process } {
-    let _o = exec_capture(`git -C "${ws_root}" add -- "${fp}" 2>&1`)
+export function git_stage_file(ws_root: string, fp: string) needs { Process } {
+    const _o = exec_capture(`git -C "${ws_root}" add -- "${fp}" 2>&1`)
 }
 
-export fn git_unstage_file(ws_root: string, fp: string) needs { Process } {
-    let _o = exec_capture(`git -C "${ws_root}" reset HEAD -- "${fp}" 2>&1`)
+export function git_unstage_file(ws_root: string, fp: string) needs { Process } {
+    const _o = exec_capture(`git -C "${ws_root}" reset HEAD -- "${fp}" 2>&1`)
 }
 
-export fn git_discard_file(ws_root: string, fp: string, code: string) needs { Process } {
+export function git_discard_file(ws_root: string, fp: string, code: string) needs { Process } {
     if str_eq(code, "?") {
-        let _o = exec_capture(`rm -f "${ws_root}/${fp}" 2>&1`)
+        const _o = exec_capture(`rm -f "${ws_root}/${fp}" 2>&1`)
     } else {
-        let _o = exec_capture(`git -C "${ws_root}" checkout -- "${fp}" 2>&1`)
+        const _o = exec_capture(`git -C "${ws_root}" checkout -- "${fp}" 2>&1`)
     }
 }
 
-export fn git_stage_all(ws_root: string) needs { Process } {
-    let _o = exec_capture(`git -C "${ws_root}" add -A 2>&1`)
+export function git_stage_all(ws_root: string) needs { Process } {
+    const _o = exec_capture(`git -C "${ws_root}" add -A 2>&1`)
 }
 
-export fn git_unstage_all(ws_root: string) needs { Process } {
-    let _o = exec_capture(`git -C "${ws_root}" reset HEAD 2>&1`)
+export function git_unstage_all(ws_root: string) needs { Process } {
+    const _o = exec_capture(`git -C "${ws_root}" reset HEAD 2>&1`)
 }
 
-export fn git_commit(ws_root: string, msg: string) -> string needs { Process } {
-    let clean = str_trim(msg)
+export function git_commit(ws_root: string, msg: string): string needs { Process } {
+    const clean = str_trim(msg)
     if str_len(clean) == 0 { return "Commit message is empty." }
-    let out = exec_capture(`git -C "${ws_root}" commit -m "${clean}" 2>&1`)
+    const out = exec_capture(`git -C "${ws_root}" commit -m "${clean}" 2>&1`)
     return str_trim(out)
 }
 
-export fn git_checkout(ws_root: string, branch: string) -> string needs { Process } {
+export function git_checkout(ws_root: string, branch: string): string needs { Process } {
     return str_trim(exec_capture(`git -C "${ws_root}" checkout "${branch}" 2>&1`))
 }
 
-export fn git_create_branch(ws_root: string, branch: string) -> string needs { Process } {
-    let clean = str_trim(branch)
+export function git_create_branch(ws_root: string, branch: string): string needs { Process } {
+    const clean = str_trim(branch)
     if str_len(clean) == 0 { return "Branch name is empty." }
     return str_trim(exec_capture(`git -C "${ws_root}" checkout -b "${clean}" 2>&1`))
 }
 
-export fn git_remote_op(ws_root: string, op: string) -> string needs { Process } {
+export function git_remote_op(ws_root: string, op: string): string needs { Process } {
     return str_trim(exec_capture(`git -C "${ws_root}" ${op} 2>&1`))
 }
 
-export fn git_stash_op(ws_root: string, pop: bool) -> string needs { Process } {
+export function git_stash_op(ws_root: string, pop: bool): string needs { Process } {
     if pop { return str_trim(exec_capture(`git -C "${ws_root}" stash pop 2>&1`)) }
     return str_trim(exec_capture(`git -C "${ws_root}" stash push -u -m "forge-ade-arca" 2>&1`))
 }
 
-export fn git_remote_host(ws_root: string) -> string needs { Process } {
-    let url = str_trim(exec_capture(`git -C "${ws_root}" remote get-url origin 2>/dev/null`))
+export function git_remote_host(ws_root: string): string needs { Process } {
+    const url = str_trim(exec_capture(`git -C "${ws_root}" remote get-url origin 2>/dev/null`))
     if str_len(url) == 0 { return "local" }
     if str_contains(url, "github.com") { return "github.com" }
     if str_contains(url, "gitlab.com") { return "gitlab.com" }
@@ -188,27 +160,27 @@ export fn git_remote_host(ws_root: string) -> string needs { Process } {
     return "origin"
 }
 
-export fn git_client_hit_test(
+export function git_client_hit_test(
     main_x: f64, main_w: f64, view_y: f64, view_h: f64,
     mx: f64, my: f64, list_scroll: f64, branch_name: string, sub_tab: i64,
     staged_cnt: i64, unstaged_cnt: i64, branch_cnt: i64, commit_cnt: i64
-) -> i64 needs { Ui } {
-    let hdr_h: f64 = 44.0
+): i64 needs { Ui } {
+    const hdr_h: f64 = 44.0
     if my >= view_y && my < view_y + hdr_h {
-        let bw_lbl = text_truncate(branch_name, 18)
-        let br_w = min_f64(148.0, measure_text_width(bw_lbl, 11.0) + 26.0)
-        let tab_x = main_x + 150.0 + br_w + 14.0
+        const bw_lbl = text_truncate(branch_name, 18)
+        const br_w = min_f64(148.0, measure_text_width(bw_lbl, 11.0) + 26.0)
+        const tab_x = main_x + 150.0 + br_w + 14.0
         if hit_rect(mx, my, tab_x + 3.0, view_y + 8.0, 94.0, 28.0) { return 10 }
         if hit_rect(mx, my, tab_x + 99.0, view_y + 8.0, 80.0, 28.0) { return 11 }
         if hit_rect(mx, my, tab_x + 181.0, view_y + 8.0, 76.0, 28.0) { return 12 }
 
-        let cls_x = main_x + main_w - 36.0
-        let ref_x = cls_x - 32.0
-        let psh_x = ref_x - 56.0
-        let pll_x = psh_x - 52.0
-        let ftc_x = pll_x - 56.0
-        let pop_x = ftc_x - 46.0
-        let sth_x = pop_x - 56.0
+        const cls_x = main_x + main_w - 36.0
+        const ref_x = cls_x - 32.0
+        const psh_x = ref_x - 56.0
+        const pll_x = psh_x - 52.0
+        const ftc_x = pll_x - 56.0
+        const pop_x = ftc_x - 46.0
+        const sth_x = pop_x - 56.0
         if hit_rect(mx, my, sth_x, view_y + 9.0, 50.0, 26.0) { return 25 }
         if hit_rect(mx, my, pop_x, view_y + 9.0, 40.0, 26.0) { return 26 }
         if hit_rect(mx, my, ftc_x, view_y + 9.0, 50.0, 26.0) { return 20 }
@@ -219,32 +191,32 @@ export fn git_client_hit_test(
         return -1
     }
 
-    let body_y = view_y + hdr_h
-    let body_h = max_f64(160.0, view_h - hdr_h)
+    const body_y = view_y + hdr_h
+    const body_h = max_f64(160.0, view_h - hdr_h)
 
     if (sub_tab == 0 || sub_tab == 2) && my >= body_y && my < body_y + 34.0 {
-        let tog_x = main_x + main_w - 122.0
+        const tog_x = main_x + main_w - 122.0
         if hit_rect(mx, my, tog_x + 2.0, body_y + 6.0, 56.0, 22.0) { return 37 }
         if hit_rect(mx, my, tog_x + 60.0, body_y + 6.0, 50.0, 22.0) { return 38 }
     }
 
     if sub_tab == 0 {
-        let left_w = min_f64(310.0, max_f64(240.0, main_w * 0.30))
+        const left_w = min_f64(310.0, max_f64(240.0, main_w * 0.30))
         if mx > main_x + left_w { return -1 }
-        let commit_box_h: f64 = 104.0
-        let cby = body_y + body_h - commit_box_h
+        const commit_box_h: f64 = 104.0
+        const cby = body_y + body_h - commit_box_h
         if hit_rect(mx, my, main_x + 10.0, cby + 10.0, left_w - 20.0, 46.0) { return 32 }
         if hit_rect(mx, my, main_x + 10.0, cby + 64.0, left_w - 20.0, 30.0) { return 33 }
 
-        let list_y = body_y + 36.0
-        let list_h = max_f64(80.0, body_h - 36.0 - commit_box_h)
+        const list_y = body_y + 36.0
+        const list_h = max_f64(80.0, body_h - 36.0 - commit_box_h)
         if my < list_y || my > list_y + list_h { return -1 }
 
-        let mut cy = list_y + 8.0 - list_scroll
+        let cy = list_y + 8.0 - list_scroll
         if staged_cnt > 0 && hit_rect(mx, my, main_x + left_w - 78.0, cy - 2.0, 68.0, 20.0) { return 30 }
         cy = cy + 24.0
 
-        let mut si: i64 = 0
+        let si: i64 = 0
         while si < staged_cnt {
             if hit_rect(mx, my, main_x + 6.0, cy, left_w - 14.0, 28.0) {
                 if mx >= main_x + left_w - 32.0 { return 2000 + si }
@@ -256,7 +228,7 @@ export fn git_client_hit_test(
         if unstaged_cnt > 0 && hit_rect(mx, my, main_x + left_w - 66.0, cy - 2.0, 56.0, 20.0) { return 31 }
         cy = cy + 24.0
 
-        let mut ui: i64 = 0
+        let ui: i64 = 0
         while ui < unstaged_cnt {
             if hit_rect(mx, my, main_x + 6.0, cy, left_w - 14.0, 28.0) {
                 if mx >= main_x + left_w - 30.0 { return 5000 + ui }
@@ -269,13 +241,13 @@ export fn git_client_hit_test(
     }
 
     if sub_tab == 1 {
-        let bx = main_x + 20.0
-        let by = body_y + 16.0
+        const bx = main_x + 20.0
+        const by = body_y + 16.0
         if hit_rect(mx, my, bx, by, 280.0, 32.0) { return 34 }
         if hit_rect(mx, my, bx + 290.0, by, 86.0, 32.0) { return 35 }
-        let list_y = by + 46.0
-        let mut ry = list_y - list_scroll
-        let mut bi: i64 = 0
+        const list_y = by + 46.0
+        let ry = list_y - list_scroll
+        let bi: i64 = 0
         while bi < branch_cnt {
             if hit_rect(mx, my, bx, ry, min_f64(520.0, main_w - 40.0), 34.0) { return 6000 + bi }
             ry = ry + 38.0; bi = bi + 1
@@ -283,11 +255,11 @@ export fn git_client_hit_test(
         return -1
     }
 
-    let hist_w = min_f64(380.0, max_f64(260.0, main_w * 0.36))
+    const hist_w = min_f64(380.0, max_f64(260.0, main_w * 0.36))
     if mx > main_x + hist_w { return -1 }
     if hit_rect(mx, my, main_x + 10.0, body_y + 8.0, hist_w - 20.0, 28.0) { return 36 }
-    let mut hy = body_y + 46.0 - list_scroll
-    let mut hi: i64 = 0
+    let hy = body_y + 46.0 - list_scroll
+    let hi: i64 = 0
     while hi < commit_cnt {
         if hit_rect(mx, my, main_x + 8.0, hy, hist_w - 16.0, 48.0) { return 7000 + hi }
         hy = hy + 52.0; hi = hi + 1

@@ -1,6 +1,1042 @@
-/// Pure sans-I/O ForgeADE Git status & commit message formatter (`caps = []`).
+/// ForgeADE Git engine: porcelain parsers, worktrees, status/diff/PR helpers.
+/// Pure formatters stay sans-I/O; host git commands declare `needs { Process }`.
 
-export fn branch_badge(branch: string, dirty_count: i64) -> string {
+import { StringVec } from "std/collections"
+import { output as proc_output } from "std/process"
+import {
+    parse_porcelain_v1_line, parse_porcelain_v2_line,
+    xy_is_staged, xy_is_unstaged, current_branch as git_current_branch, is_repo as git_is_repo,
+    conflict_stage_ref
+} from "git"
+import {
+    exists as fs_exists, read as fs_read, mkdir_all as fs_mkdir_all, is_dir as fs_is_dir,
+    write as fs_write, remove as fs_remove, size as fs_size
+} from "std/fs"
+import { parent as path_parent, filename as path_filename, normalize as path_normalize, is_absolute as path_is_abs } from "std/path"
+import { write_file_atomic } from "@/core/fsutil"
+import { unix_ms } from "std/time"
+import { quote as json_quote, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get } from "std/json"
+import { get as env_get, current_dir as env_current_dir } from "std/env"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with,
+    ends_with as str_ends_with, split as str_split, split_count as str_split_count,
+    slice as str_slice, contains as str_contains, sub as str_sub,
+    find as str_find, lower as str_lower,
+    parse_i64 as str_parse_i64
+} from "std/string"
+
+export function branch_badge(branch: string, dirty_count: i64): string {
     if dirty_count > 0 { return `${branch} (${dirty_count} modified)` }
     return `${branch} (clean)`
+}
+
+export function is_repo(repo_dir: string): bool needs { Fs } {
+    return git_is_repo(repo_dir)
+}
+
+export function current_branch(repo_dir: string): string needs { Fs } {
+    const b = git_current_branch(repo_dir)
+    if str_len(b) > 0 { return b }
+    return "HEAD"
+}
+
+function push_status_row(paths: StringVec, codes: StringVec, path: string, code: string) {
+    paths.push(path)
+    codes.push(code)
+}
+
+/// Parse porcelain v1 text into staged/unstaged path+code lists.
+export function parse_status_v1(
+    raw: string,
+    staged_paths: StringVec, staged_codes: StringVec,
+    unstaged_paths: StringVec, unstaged_codes: StringVec
+): i64 {
+    staged_paths.clear(); staged_codes.clear()
+    unstaged_paths.clear(); unstaged_codes.clear()
+    const n = str_split_count(raw, "\n")
+    let i: i64 = 0
+    let dirty: i64 = 0
+    while i < n {
+        const ln = str_split(raw, "\n", i)
+        const e = parse_porcelain_v1_line(ln)
+        if e.ok {
+            dirty = dirty + 1
+            const x = str_sub(e.xy, 0, 1)
+            const y = str_sub(e.xy, 1, 2)
+            if xy_is_staged(e.xy) { push_status_row(staged_paths, staged_codes, e.path, x) }
+            if xy_is_unstaged(e.xy) {
+                push_status_row(unstaged_paths, unstaged_codes, e.path, if str_eq(x, "?") { "?" } else { y })
+            }
+        }
+        i = i + 1
+    }
+    return dirty
+}
+
+/// Parse porcelain v2 text into staged/unstaged path+code lists.
+export function parse_status_v2(
+    raw: string,
+    staged_paths: StringVec, staged_codes: StringVec,
+    unstaged_paths: StringVec, unstaged_codes: StringVec
+): i64 {
+    staged_paths.clear(); staged_codes.clear()
+    unstaged_paths.clear(); unstaged_codes.clear()
+    const n = str_split_count(raw, "\n")
+    let i: i64 = 0
+    let dirty: i64 = 0
+    while i < n {
+        const ln = str_split(raw, "\n", i)
+        const e = parse_porcelain_v2_line(ln)
+        if e.ok {
+            dirty = dirty + 1
+            const x = str_sub(e.xy, 0, 1)
+            const y = if str_len(e.xy) > 1 { str_sub(e.xy, 1, 2) } else { " " }
+            if xy_is_staged(e.xy) { push_status_row(staged_paths, staged_codes, e.path, x) }
+            if xy_is_unstaged(e.xy) {
+                push_status_row(unstaged_paths, unstaged_codes, e.path, if str_eq(e.kind, "?") { "?" } else { y })
+            }
+        }
+        i = i + 1
+    }
+    return dirty
+}
+
+/// Parse `git worktree list --porcelain` into path/branch lists.
+export function parse_worktree_porcelain(raw: string, paths: StringVec, branches: StringVec): i64 {
+    paths.clear(); branches.clear()
+    const n = str_split_count(raw, "\n")
+    let cur_p = ""
+    let cur_b = "detached"
+    let i: i64 = 0
+    while i < n {
+        const ln = str_trim(str_split(raw, "\n", i))
+        if str_starts_with(ln, "worktree ") {
+            if str_len(cur_p) > 0 { paths.push(cur_p); branches.push(cur_b) }
+            cur_p = str_trim(str_slice(ln, 9))
+            cur_b = "detached"
+        } else if str_starts_with(ln, "branch ") {
+            const br = str_trim(str_slice(ln, 7))
+            const bn = str_split_count(br, "/")
+            cur_b = if bn > 0 { str_split(br, "/", bn - 1) } else { br }
+        }
+        i = i + 1
+    }
+    if str_len(cur_p) > 0 { paths.push(cur_p); branches.push(cur_b) }
+    return paths.len()
+}
+
+export function git_output(repo: string, args: string): string needs { Process } {
+    return proc_output(`git -C "${repo}" ${args} 2>/dev/null`)
+}
+
+export function status_porcelain(repo: string): string needs { Process } {
+    return git_output(repo, "status --porcelain=v1")
+}
+
+export function dirty_count(repo: string): i64 needs { Process } {
+    const raw = str_trim(status_porcelain(repo))
+    if str_len(raw) == 0 { return 0 }
+    return str_split_count(raw, "\n")
+}
+
+export function detect_branch(repo: string): string needs { Process } {
+    let out = str_trim(git_output(repo, "rev-parse --abbrev-ref HEAD"))
+    if str_len(out) == 0 { return "no-git" }
+    return out
+}
+
+export function file_diff(repo: string, file_path: string, staged: bool): string needs { Process } {
+    if str_len(file_path) == 0 { return "" }
+    if staged { return git_output(repo, `diff --cached -- "${file_path}"`) }
+    return git_output(repo, `diff -- "${file_path}"`)
+}
+
+export function stage_file(repo: string, file_path: string): string needs { Process } {
+    return proc_output(`git -C "${repo}" add -- "${file_path}" 2>&1`)
+}
+
+export function unstage_file(repo: string, file_path: string): string needs { Process } {
+    return proc_output(`git -C "${repo}" reset HEAD -- "${file_path}" 2>&1`)
+}
+
+export function commit(repo: string, msg: string): string needs { Process } {
+    let clean = str_trim(msg)
+    if str_len(clean) == 0 { return "Commit message is empty." }
+    return str_trim(proc_output(`git -C "${repo}" commit -m "${clean}" 2>&1`))
+}
+
+export function list_worktrees_raw(repo: string): string needs { Process } {
+    return git_output(repo, "worktree list --porcelain")
+}
+
+export function create_worktree(repo: string, branch_name: string): string needs { Process } {
+    const b = str_trim(branch_name)
+    if str_len(b) == 0 { return "" }
+    const dst = `${repo}-wt-${b}`
+    const _out = proc_output(`git -C "${repo}" worktree add -b "${b}" "${dst}" 2>&1`)
+    return dst
+}
+
+export function remove_worktree(repo: string, path: string): string needs { Process } {
+    return str_trim(proc_output(`git -C "${repo}" worktree remove "${path}" 2>&1`))
+}
+
+export function pr_list(repo: string): string needs { Process } {
+    return str_trim(proc_output(`gh pr list --json number,title,author,headRefName,url 2>&1`))
+}
+
+export function remote_host(repo: string): string needs { Process } {
+    const url = str_trim(git_output(repo, "remote get-url origin"))
+    if str_len(url) == 0 { return "local" }
+    if str_contains(url, "github.com") { return "github.com" }
+    if str_contains(url, "gitlab.com") { return "gitlab.com" }
+    if str_contains(url, "bitbucket.org") { return "bitbucket.org" }
+    return "origin"
+}
+
+export function pr_detail(repo: string, number: string): string needs { Process } {
+    const n = str_trim(number)
+    if str_len(n) == 0 { return "pr number is required" }
+    return str_trim(proc_output(`cd "${repo}" && gh pr view ${n} --json number,title,state,body,author,headRefName,baseRefName,url,additions,deletions,changedFiles 2>&1`))
+}
+
+export function pr_diff(repo: string, number: string): string needs { Process } {
+    const n = str_trim(number)
+    if str_len(n) == 0 { return "pr number is required" }
+    return proc_output(`cd "${repo}" && gh pr diff ${n} 2>&1`)
+}
+
+export function pr_create(repo: string, title: string, body: string): string needs { Process } {
+    const t = str_trim(title)
+    if str_len(t) == 0 { return "title is required" }
+    return str_trim(proc_output(`cd "${repo}" && gh pr create --title ${json_quote(t)} --body ${json_quote(body)} 2>&1`))
+}
+
+export function pr_review(repo: string, number: string, event: string, body: string): string needs { Process } {
+    const n = str_trim(number)
+    if str_len(n) == 0 { return "pr number is required" }
+    const ev = str_trim(event)
+    if str_eq(ev, "approve") || str_eq(ev, "APPROVE") {
+        return str_trim(proc_output(`cd "${repo}" && gh pr review ${n} --approve --body ${json_quote(body)} 2>&1`))
+    }
+    if str_eq(ev, "request_changes") || str_eq(ev, "REQUEST_CHANGES") {
+        return str_trim(proc_output(`cd "${repo}" && gh pr review ${n} --request-changes --body ${json_quote(body)} 2>&1`))
+    }
+    return str_trim(proc_output(`cd "${repo}" && gh pr review ${n} --comment --body ${json_quote(body)} 2>&1`))
+}
+
+export function pr_merge(repo: string, number: string, method: string): string needs { Process } {
+    const n = str_trim(number)
+    if str_len(n) == 0 { return "pr number is required" }
+    const m = str_trim(method)
+    if str_eq(m, "rebase") { return str_trim(proc_output(`cd "${repo}" && gh pr merge ${n} --rebase 2>&1`)) }
+    if str_eq(m, "merge") { return str_trim(proc_output(`cd "${repo}" && gh pr merge ${n} --merge 2>&1`)) }
+    return str_trim(proc_output(`cd "${repo}" && gh pr merge ${n} --squash 2>&1`))
+}
+
+export function conflict_stage_content(repo: string, path: string, stage: i64): string needs { Process } {
+    const pref = conflict_stage_ref(stage)
+    if str_len(pref) == 0 || str_len(path) == 0 { return "" }
+    return git_output(repo, `show ${pref}${path}`)
+}
+
+export function resolve_conflict(repo: string, path: string, action: string): string needs { Process } {
+    if str_len(path) == 0 { return "file path cannot be empty" }
+    const act = str_trim(action)
+    if str_eq(act, "ours") {
+        const _a = proc_output(`git -C "${repo}" checkout --ours -- "${path}" 2>&1`)
+    } else if str_eq(act, "theirs") {
+        const _b = proc_output(`git -C "${repo}" checkout --theirs -- "${path}" 2>&1`)
+    }
+    return str_trim(proc_output(`git -C "${repo}" add -- "${path}" 2>&1`))
+}
+
+export function checkpoints_meta_path(repo: string): string {
+    return `${repo}/.forge/checkpoints.json`
+}
+
+export function create_checkpoint(repo: string, description: string): string needs { Fs, Process } {
+    return create_checkpoint_ex(repo, "general", "", description)
+}
+
+function checkpoint_commit_hash(repo: string): string needs { Process } {
+    // Go prefers `git stash create` (a commit object for the current state),
+    // falling back to HEAD when the working tree is clean.
+    const stash = str_trim(git_output(repo, "stash create"))
+    if str_len(stash) > 0 { return stash }
+    return str_trim(git_output(repo, "rev-parse HEAD"))
+}
+
+function checkpoint_changed_files(repo: string): StringVec {
+    let out = StringVec.new()
+    const raw = str_trim(git_output(repo, "diff --name-only HEAD"))
+    if str_len(raw) == 0 { return out }
+    const n = str_split_count(raw, "\n")
+    let i: i64 = 0
+    while i < n {
+        let line = str_trim(str_split(raw, "\n", i))
+        i = i + 1
+        if str_len(line) > 0 { out.push(line) }
+    }
+    return out
+}
+
+function checkpoint_files_json(files: StringVec): string {
+    const n = files.len()
+    if n == 0 { return "" }
+    let out = `,"files":[`
+    let i: i64 = 0
+    while i < n {
+        if i > 0 { out = `${out},` }
+        out = `${out}${json_quote(files.get(i))}`
+        i = i + 1
+    }
+    return `${out}]`
+}
+
+/// Create a checkpoint record and append it to the workspace index.
+/// Mirrors Go `CreateCheckpoint`: `git stash create` (HEAD fallback), a
+/// `refs/forge/checkpoints/<session>/<turn>` ref, changed-file metadata, and
+/// the 50-entry cap that drops the oldest records.
+export function create_checkpoint_ex(repo: string, session_id: string, turn_id: string, description: string): string needs { Fs, Process } {
+    if str_len(str_trim(repo)) == 0 { return "" }
+    const session = if str_len(str_trim(session_id)) == 0 { "general" } else { str_trim(session_id) }
+    const now = unix_ms()
+    const turn = if str_len(str_trim(turn_id)) == 0 { `turn_${now}` } else { str_trim(turn_id) }
+    const id = `chk_${now}_${turn}`
+    const hash = checkpoint_commit_hash(repo)
+    if str_len(hash) > 0 {
+        const _ref = git_output(repo, `update-ref "refs/forge/checkpoints/${session}/${turn}" ${hash}`)
+    }
+    const files = checkpoint_changed_files(repo)
+    const rec = `{"id":${json_quote(id)},"sessionId":${json_quote(session)},"turnId":${json_quote(turn)},"description":${json_quote(description)},"createdAt":${now},"commitHash":${json_quote(hash)}${checkpoint_files_json(files)}}`
+    const _mk = fs_mkdir_all(`${repo}/.forge`)
+    const path = checkpoints_meta_path(repo)
+    let prev = if fs_exists(path) { fs_read(path) } else { "[]" }
+    if !json_is_array(prev) { prev = "[]" }
+    const count = json_array_len(prev)
+    // Keep the most recent 49 entries so the index stays capped at 50.
+    const start = if count > 49 { count - 49 } else { 0 }
+    let doc = `[`
+    let i = start
+    while i < count {
+        const el = json_array_get(prev, i)
+        if str_len(el) > 0 {
+            if i > start { doc = `${doc},` }
+            doc = `${doc}${el}`
+        }
+        i = i + 1
+    }
+    if str_len(doc) > 1 { doc = `${doc},` }
+    doc = `${doc}${rec}]`
+    if write_file_atomic(path, doc) { return id }
+    return ""
+}
+
+export function list_checkpoints_raw(repo: string): string needs { Fs } {
+    const path = checkpoints_meta_path(repo)
+    if !fs_exists(path) { return "[]" }
+    return fs_read(path)
+}
+
+/// Resolve a linked git worktree path (or a subdirectory inside one) back to
+/// its canonical main repository root without spawning a git subprocess.
+/// Mirrors Go `core/git.ResolveMainRepoPath`. Returns `path` unchanged when it
+/// is not inside a linked worktree (or is remote/empty).
+/// (The Go TTL cache is an optimization only and is intentionally omitted.)
+export function resolve_main_repo_path(path: string): string needs { Fs } {
+    let clean = str_trim(path)
+    if str_len(clean) == 0 || str_starts_with(clean, "ssh://") { return path }
+    let cur = path_normalize(clean)
+    while true {
+        const dot_git = `${cur}/.git`
+        if fs_exists(dot_git) {
+            // A real `.git` directory means we are already at the main root.
+            if fs_is_dir(dot_git) { return path }
+            const data = fs_read(dot_git)
+            if str_len(data) == 0 { return path }
+            let line = str_trim(data)
+            const nl = str_find(line, "\n")
+            if nl >= 0 { line = str_trim(str_sub(line, 0, nl)) }
+            if !str_starts_with(line, "gitdir:") { return path }
+            let git_dir = str_trim(str_slice(line, 7))
+            if !path_is_abs(git_dir) { git_dir = `${cur}/${git_dir}` }
+            git_dir = path_normalize(git_dir)
+            const common_file = `${git_dir}/commondir`
+            if fs_exists(common_file) {
+                const common_rel = str_trim(fs_read(common_file))
+                if str_len(common_rel) > 0 {
+                    let common_dir = common_rel
+                    if !path_is_abs(common_dir) { common_dir = `${git_dir}/${common_dir}` }
+                    common_dir = path_normalize(common_dir)
+                    if str_eq(path_filename(common_dir), ".git") { return path_parent(common_dir) }
+                }
+            }
+            const marker = "/.git/worktrees/"
+            const idx = str_find(git_dir, marker)
+            if idx > 0 { return str_sub(git_dir, 0, idx) }
+            return path
+        }
+        const parent = path_parent(cur)
+        if str_eq(parent, cur) || str_len(parent) == 0 { break }
+        cur = parent
+    }
+    return path
+}
+
+// ---------------------------------------------------------------------------
+// Pure-logic parity ports from Go core/git (diff.go, graph.go, pr.go).
+// ---------------------------------------------------------------------------
+
+export struct HunkHeader {
+    old_start: i64,
+    old_lines: i64,
+    new_start: i64,
+    new_lines: i64
+}
+
+export struct CommitRef {
+    hash: string,
+    sub_path: string
+}
+
+export struct GitRemoteSource {
+    provider: string,
+    remote_name: string,
+    remote_url: string,
+    host: string,
+    owner: string,
+    repo: string,
+    web_url: string,
+    pulls_url: string,
+    is_github: bool,
+    is_gitlab: bool
+}
+
+function is_digit(c: string): bool {
+    if str_len(c) != 1 { return false }
+    return str_contains("0123456789", c)
+}
+
+// End index of the run of ASCII digits starting at `start`.
+function digits_end(s: string, start: i64): i64 {
+    const n = str_len(s)
+    let i = start
+    while i < n {
+        if !is_digit(str_sub(s, i, i + 1)) { break }
+        i = i + 1
+    }
+    return i
+}
+
+/// Parse a unified-diff hunk header `@@ -a,b +c,d @@`. Mirrors Go `hunkHeaderRe`:
+/// omitted line counts default to 1. Returns zeros when the line is not a header.
+export function parse_hunk_header(line: string): HunkHeader {
+    if !str_starts_with(line, "@@ -") {
+        return HunkHeader { old_start: 0, old_lines: 0, new_start: 0, new_lines: 0 }
+    }
+    let i: i64 = 4
+    const oe = digits_end(line, i)
+    const old_start = str_parse_i64(str_sub(line, i, oe))
+    i = oe
+    let old_lines: i64 = 1
+    if str_sub(line, i, i + 1) == "," {
+        i = i + 1
+        const e = digits_end(line, i)
+        old_lines = str_parse_i64(str_sub(line, i, e))
+        i = e
+    }
+    let new_start: i64 = 0
+    let new_lines: i64 = 1
+    if str_starts_with(str_slice(line, i), " +") {
+        i = i + 2
+        const e = digits_end(line, i)
+        new_start = str_parse_i64(str_sub(line, i, e))
+        i = e
+        if str_sub(line, i, i + 1) == "," {
+            i = i + 1
+            const e2 = digits_end(line, i)
+            new_lines = str_parse_i64(str_sub(line, i, e2))
+        }
+    }
+    return HunkHeader {
+        old_start: old_start, old_lines: old_lines,
+        new_start: new_start, new_lines: new_lines
+    }
+}
+
+/// Parse a unified diff into parallel header/body lists (one entry per hunk).
+/// Mirrors Go `getDiffHunks` line accumulation; returns the number of hunks.
+export function parse_diff_hunks(raw: string, headers: StringVec, bodies: StringVec): i64 {
+    const n = str_split_count(raw, "\n")
+    let cur_header = ""
+    let cur_body = ""
+    let has_cur = false
+    let i: i64 = 0
+    while i < n {
+        let line = str_split(raw, "\n", i)
+        if str_starts_with(line, "@@ -") {
+            if has_cur {
+                headers.push(cur_header)
+                bodies.push(cur_body)
+            }
+            cur_header = line
+            cur_body = ""
+            has_cur = true
+        } else if has_cur {
+            if str_len(cur_body) > 0 { cur_body = `${cur_body}\n` }
+            cur_body = `${cur_body}${line}`
+        }
+        i = i + 1
+    }
+    if has_cur {
+        headers.push(cur_header)
+        bodies.push(cur_body)
+    }
+    return headers.len()
+}
+
+/// Rebuild a single-hunk patch suitable for `git apply -`. Mirrors Go `buildHunkPatch`.
+export function build_hunk_patch(path: string, header: string, body: string): string {
+    let out = `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${header}\n`
+    if str_len(body) > 0 { out = `${out}${body}\n` }
+    return out
+}
+
+/// Walk upward from `dir` for the nearest git repository root, or "" when none.
+/// Mirrors Go `FindRepoRoot`.
+export function find_repo_root(dir: string): string needs { Fs, Env } {
+    let cur = dir
+    if !path_is_abs(cur) {
+        const cwd = env_current_dir()
+        if str_len(cwd) == 0 { return "" }
+        cur = `${cwd}/${cur}`
+    }
+    cur = path_normalize(cur)
+    let i: i64 = 0
+    while i < 64 {
+        if fs_exists(`${cur}/.git`) { return cur }
+        const par = path_parent(cur)
+        if str_eq(par, cur) || str_len(par) == 0 { return "" }
+        cur = par
+        i = i + 1
+    }
+    return ""
+}
+
+/// Split a graph commit hash into `(commitHash, subPath)`. Mirrors Go `cleanCommitHash`.
+export function clean_commit_hash(hash: string): CommitRef {
+    let h = str_trim(hash)
+    if str_starts_with(h, "commit-") { h = str_slice(h, 7) }
+    if str_starts_with(h, "commitfile-") {
+        const rest = str_slice(h, 11)
+        const idx = str_find(rest, "|")
+        if idx >= 0 {
+            return CommitRef {
+                hash: str_trim(str_sub(rest, 0, idx)),
+                sub_path: str_trim(str_slice(rest, idx + 1))
+            }
+        }
+        return CommitRef { hash: str_trim(rest), sub_path: "" }
+    }
+    const idx2 = str_find(h, "|")
+    if idx2 >= 0 {
+        return CommitRef {
+            hash: str_trim(str_sub(h, 0, idx2)),
+            sub_path: str_trim(str_slice(h, idx2 + 1))
+        }
+    }
+    return CommitRef { hash: h, sub_path: "" }
+}
+
+/// PATH with common CLI install dirs prepended (Homebrew, cargo, go, bun, nix, ...).
+/// Mirrors Go `EnrichedPath`.
+export function enriched_path(): string needs { Env } {
+    const home = env_get("HOME")
+    const extra_count: i64 = 20
+    let cur = env_get("PATH")
+    let out = cur
+    // Ordered exactly as the Go slice so the resulting PATH matches byte-for-byte.
+    const e0 = "/opt/homebrew/bin"
+    const e1 = "/opt/homebrew/sbin"
+    const e2 = `${home}/homebrew/bin`
+    const e3 = `${home}/homebrew/sbin`
+    const e4 = "/usr/local/bin"
+    const e5 = "/usr/local/sbin"
+    const e6 = "/home/linuxbrew/.linuxbrew/bin"
+    const e7 = `${home}/.local/bin`
+    const e8 = `${home}/go/bin`
+    const e9 = `${home}/.cargo/bin`
+    const e10 = `${home}/.bun/bin`
+    const e11 = `${home}/.opencode/bin`
+    const e12 = `${home}/.commandcode/bin`
+    const e13 = `${home}/.cmd/bin`
+    const e14 = `${home}/.nix-profile/bin`
+    const e15 = "/run/current-system/sw/bin"
+    const e16 = "/usr/bin"
+    const e17 = "/bin"
+    const e18 = "/usr/sbin"
+    const e19 = "/sbin"
+    let i: i64 = 0
+    while i < extra_count {
+        const p = if i == 0 { e0 } else if i == 1 { e1 } else if i == 2 { e2 }
+            else if i == 3 { e3 } else if i == 4 { e4 } else if i == 5 { e5 }
+            else if i == 6 { e6 } else if i == 7 { e7 } else if i == 8 { e8 }
+            else if i == 9 { e9 } else if i == 10 { e10 } else if i == 11 { e11 }
+            else if i == 12 { e12 } else if i == 13 { e13 } else if i == 14 { e14 }
+            else if i == 15 { e15 } else if i == 16 { e16 } else if i == 17 { e17 }
+            else if i == 18 { e18 } else { e19 }
+        if str_len(p) > 0 && !str_contains(out, p) {
+            out = `${p}:${out}`
+        }
+        i = i + 1
+    }
+    return out
+}
+
+function equal_fold(a: string, b: string): bool {
+    return str_eq(str_lower(str_trim(a)), str_lower(str_trim(b)))
+}
+
+// A self-hosted GitLab host listed under `hosts:` in glab's config.yml.
+export function is_configured_glab_host(host: string): bool needs { Fs, Env } {
+    if str_len(host) == 0 { return false }
+    const home = env_get("HOME")
+    const cfg = env_get("XDG_CONFIG_HOME")
+    const dir = env_get("GLAB_CONFIG_DIR")
+    const base = if str_len(str_trim(cfg)) > 0 { cfg } else { `${home}/.config` }
+    let i: i64 = 0
+    while i < 3 {
+        const cand = if i == 0 { `${str_trim(dir)}/config.yml` }
+            else if i == 1 { `${base}/glab-cli/config.yml` }
+            else { `${home}/.config/glab-cli/config.yml` }
+        i = i + 1
+        if i == 1 && str_len(str_trim(dir)) == 0 { continue }
+        if !fs_exists(cand) { continue }
+        const data = fs_read(cand)
+        const lines = str_split_count(data, "\n")
+        let in_hosts = false
+        let host_indent: i64 = -1
+        let k: i64 = 0
+        while k < lines {
+            const raw = str_split(data, "\n", k)
+            k = k + 1
+            const trimmed = str_trim(raw)
+            if str_len(trimmed) == 0 || str_starts_with(trimmed, "#") { continue }
+            const indent = str_len(raw) - str_len(trim_left_ws(raw))
+            if !in_hosts {
+                if indent == 0 && str_eq(trimmed, "hosts:") { in_hosts = true }
+                continue
+            }
+            if indent == 0 { break }
+            if host_indent == -1 { host_indent = indent }
+            if indent == host_indent && str_ends_with(trimmed, ":") {
+                let key = str_sub(trimmed, 0, str_len(trimmed) - 1)
+                key = str_trim(key)
+                if str_starts_with(key, "\"") || str_starts_with(key, "'") {
+                    key = str_sub(key, 1, str_len(key) - 1)
+                }
+                if equal_fold(key, host) { return true }
+            }
+        }
+    }
+    return false
+}
+
+function trim_left_ws(s: string): string {
+    const n = str_len(s)
+    let i: i64 = 0
+    while i < n {
+        const c = str_sub(s, i, i + 1)
+        if c != " " && c != "\t" { break }
+        i = i + 1
+    }
+    return str_slice(s, i)
+}
+
+/// Parse git remote URLs (HTTPS, SSH, SCP-like) into provider metadata.
+/// Mirrors Go `ParseGitRemote`.
+export function parse_git_remote(remote_name: string, remote_url: string): GitRemoteSource needs { Fs, Env } {
+    let clean = str_trim(remote_url)
+    if str_ends_with(clean, ".git") { clean = str_sub(clean, 0, str_len(clean) - 4) }
+
+    let host = ""
+    let path_str = ""
+
+    if str_starts_with(clean, "http://") || str_starts_with(clean, "https://")
+        || str_starts_with(clean, "ssh://") || str_starts_with(clean, "git://") {
+        const idx = str_find(clean, "://")
+        const rest = str_slice(clean, idx + 3)
+        let authority = rest
+        const slash = str_find(rest, "/")
+        if slash >= 0 {
+            authority = str_sub(rest, 0, slash)
+            path_str = str_slice(rest, slash + 1)
+        }
+        const at = str_find(authority, "@")
+        if at >= 0 { authority = str_slice(authority, at + 1) }
+        const colon = str_find(authority, ":")
+        if colon >= 0 { authority = str_sub(authority, 0, colon) }
+        host = authority
+    } else if str_contains(clean, ":") {
+        const ci = str_find(clean, ":")
+        let prefix = str_sub(clean, 0, ci)
+        path_str = str_slice(clean, ci + 1)
+        const at = str_find(prefix, "@")
+        if at >= 0 { host = str_slice(prefix, at + 1) } else { host = prefix }
+    }
+
+    path_str = trim_slashes(path_str)
+    const parts = str_split_count(path_str, "/")
+    let owner = ""
+    let repo = ""
+    if str_len(path_str) > 0 {
+        if parts > 1 {
+            owner = str_sub(path_str, 0, str_rfind_slash(path_str))
+            repo = str_split(path_str, "/", parts - 1)
+        } else {
+            repo = path_str
+        }
+    }
+
+    const lower_host = str_lower(host)
+    const is_github = str_contains(lower_host, "github.com")
+    let is_gitlab = str_contains(lower_host, "gitlab")
+    if !is_gitlab && str_len(lower_host) > 0 {
+        const env_host = env_get("GITLAB_HOST")
+        if equal_fold(env_host, lower_host) || is_configured_glab_host(lower_host) {
+            is_gitlab = true
+        }
+    }
+
+    let provider = "generic"
+    if is_github { provider = "github" } else if is_gitlab { provider = "gitlab" }
+
+    let web_url = ""
+    let pulls_url = ""
+    if str_len(host) > 0 && str_len(path_str) > 0 {
+        web_url = `https://${host}/${path_str}`
+        if is_gitlab {
+            pulls_url = `https://${host}/${path_str}/-/merge_requests`
+        } else if is_github {
+            pulls_url = `https://${host}/${path_str}/pulls`
+        } else {
+            pulls_url = web_url
+        }
+    }
+
+    return GitRemoteSource {
+        provider: provider,
+        remote_name: remote_name,
+        remote_url: remote_url,
+        host: host,
+        owner: owner,
+        repo: repo,
+        web_url: web_url,
+        pulls_url: pulls_url,
+        is_github: is_github,
+        is_gitlab: is_gitlab
+    }
+}
+
+function trim_slashes(s: string): string {
+    let out = s
+    while str_starts_with(out, "/") { out = str_slice(out, 1) }
+    while str_ends_with(out, "/") && str_len(out) > 0 {
+        out = str_sub(out, 0, str_len(out) - 1)
+    }
+    return out
+}
+
+function str_rfind_slash(s: string): i64 {
+    const n = str_len(s)
+    let i = n - 1
+    while i >= 0 {
+        if str_sub(s, i, i + 1) == "/" { return i }
+        i = i - 1
+    }
+    return -1
+}
+
+/// Combined status character for one porcelain status string.
+/// Mirrors Go `StatusByPath`: "?"/"A" -> "U", contains "D" -> "D", else "M".
+export function status_code_for(status: string): string {
+    if str_eq(status, "?") || str_eq(status, "A") { return "U" }
+    if str_contains(status, "D") { return "D" }
+    return "M"
+}
+
+function status_prio(code: string): i64 {
+    if str_eq(code, "D") { return 2 }
+    if str_eq(code, "U") { return 1 }
+    return 0
+}
+
+/// Merge two status codes by Go priority D > U > M.
+export function merge_status_code(cur: string, cand: string): string {
+    if str_len(cur) == 0 { return cand }
+    if status_prio(cand) > status_prio(cur) { return cand }
+    return cur
+}
+
+/// Extract the merge-request state from `glab mr view` human-readable output.
+/// Mirrors Go `gitlabStateFromText`: never fabricates OPEN for unknown text.
+export function gitlab_state_from_text(text: string): string {
+    const n = str_split_count(text, "\n")
+    let i: i64 = 0
+    while i < n {
+        let line = str_lower(str_trim(str_split(text, "\n", i)))
+        i = i + 1
+        if !str_starts_with(line, "state:") { continue }
+        const rest = str_trim(str_slice(line, 6))
+        if str_eq(rest, "opened") || str_eq(rest, "open") { return "OPEN" }
+        if str_eq(rest, "closed") { return "CLOSED" }
+        if str_eq(rest, "merged") { return "MERGED" }
+        return "UNKNOWN"
+    }
+    return "UNKNOWN"
+}
+
+/// Argument list for `glab mr list` matching Go `glabMRListArgs`.
+export function glab_mr_list_args(state: string): StringVec {
+    let out = StringVec.new()
+    out.push("mr")
+    out.push("list")
+    out.push("--output")
+    out.push("json")
+    out.push("--per-page")
+    out.push("50")
+    const s = str_lower(str_trim(state))
+    if str_eq(s, "all") { out.push("--all") }
+    else if str_eq(s, "closed") { out.push("--closed") }
+    else if str_eq(s, "merged") { out.push("--merged") }
+    return out
+}
+
+function last_index_of(s: string, needle: string): i64 {
+    const n = str_len(s)
+    const m = str_len(needle)
+    if m == 0 || n == 0 { return -1 }
+    let i = n - m
+    while i >= 0 {
+        if str_sub(s, i, i + m) == needle { return i }
+        i = i - 1
+    }
+    return -1
+}
+
+/// Resolve a numstat rename path (`dir/{old => new}`, `{a => b}.go`, `old => new`)
+/// to its destination path. Mirrors Go `numstatRenamePath`.
+export function numstat_rename_path(p: string): string {
+    const arrow = str_find(p, "=>")
+    if arrow < 0 { return p }
+    let prefix = ""
+    let body = p
+    let suffix = ""
+    const open = str_find(p, "{")
+    if open >= 0 {
+        const close = last_index_of(p, "}")
+        if close > open {
+            prefix = str_sub(p, 0, open)
+            body = str_sub(p, open + 1, close)
+            suffix = str_slice(p, close + 1)
+        }
+    }
+    const parts = str_split_count(body, "=>")
+    if parts != 2 { return p }
+    const dest = str_trim(str_split(body, "=>", 1))
+    return `${prefix}${dest}${suffix}`
+}
+
+/// Count a new file's lines as additions (binary/oversized report 0).
+/// Mirrors Go `countUntrackedLines`: 0 bytes, > 256 KB, or any NUL byte
+/// (binary) report 0, and a trailing line without "\n" still counts.
+export function count_untracked_lines(repo: string, path: string): i64 needs { Fs } {
+    const full = `${repo}/${path}`
+    if !fs_exists(full) { return 0 }
+    if fs_is_dir(full) { return 0 }
+    const size = fs_size(full)
+    if size == 0 || size > 262144 { return 0 }
+    const data = fs_read(full)
+    // Arca strings stop at NUL, so a short read means the file is binary.
+    if str_len(data) != size { return 0 }
+    let newlines: i64 = 0
+    let i: i64 = 0
+    const n = str_len(data)
+    while i < n {
+        if str_sub(data, i, i + 1) == "\n" { newlines = newlines + 1 }
+        i = i + 1
+    }
+    if str_sub(data, n - 1, n) != "\n" { newlines = newlines + 1 }
+    return newlines
+}
+
+// ---------------------------------------------------------------------------
+// Engine-method parity: status/diff getters, hunk application, worktrees,
+// and checkpoint records (Go core/git status.go, diff.go, worktree.go).
+// ---------------------------------------------------------------------------
+
+export function staged_diff(repo: string): string needs { Process } {
+    return git_output(repo, "diff --staged")
+}
+
+export function staged_diff_stat(repo: string): string needs { Process } {
+    return git_output(repo, "diff --staged --stat")
+}
+
+export function working_tree_diff(repo: string): string needs { Process } {
+    return git_output(repo, "diff HEAD")
+}
+
+export function working_tree_diff_stat(repo: string): string needs { Process } {
+    return git_output(repo, "diff HEAD --stat")
+}
+
+/// Combined file diff vs HEAD with the Go fallback chain:
+/// `diff HEAD -- p` -> `diff -- p` -> top-level `:/p` -> `:/**/p` (basename only).
+export function file_diff_vs_head(repo: string, path: string): string needs { Process, Fs, Env } {
+    const root = find_repo_root(repo)
+    const base = if str_len(root) > 0 { root } else { repo }
+    const p = str_trim(path)
+    if str_len(p) == 0 || str_eq(p, "all") || str_eq(p, "Working Tree Changes") {
+        let out = git_output(base, "diff HEAD")
+        if str_len(str_trim(out)) > 0 { return out }
+        return git_output(base, "diff")
+    }
+    let rel = if path_is_abs(p) { relative_to(base, p) } else { p }
+    if str_len(rel) == 0 { rel = p }
+    let out = git_output(base, `diff HEAD -- "${rel}"`)
+    if str_len(str_trim(out)) > 0 { return out }
+    const out2 = git_output(base, `diff -- "${rel}"`)
+    if str_len(str_trim(out2)) > 0 { return out2 }
+    if !str_starts_with(rel, ":") {
+        const top = `:/${rel}`
+        const o3 = git_output(base, `diff HEAD -- "${top}"`)
+        if str_len(str_trim(o3)) > 0 { return o3 }
+        const o4 = git_output(base, `diff -- "${top}"`)
+        if str_len(str_trim(o4)) > 0 { return o4 }
+        if !str_contains(rel, "/") {
+            const wild = `:/**/${rel}`
+            const o5 = git_output(base, `diff HEAD -- "${wild}"`)
+            if str_len(str_trim(o5)) > 0 { return o5 }
+            const o6 = git_output(base, `diff -- "${wild}"`)
+            if str_len(str_trim(o6)) > 0 { return o6 }
+        }
+    }
+    return ""
+}
+
+function relative_to(base: string, abs: string): string {
+    const b = path_normalize(base)
+    const a = path_normalize(abs)
+    if str_starts_with(a, `${b}/`) { return str_slice(a, str_len(b) + 1) }
+    return a
+}
+
+/// Hunks of one file's diff vs HEAD (identical to Go GetFileDiffHunks).
+/// Returns the hunk count; headers/bodies are filled in `out_headers`/`out_bodies`.
+export function file_diff_hunks(repo: string, path: string, out_headers: StringVec, out_bodies: StringVec): i64 needs { Process, Fs, Env } {
+    const p = str_trim(path)
+    if str_len(p) == 0 { return 0 }
+    const root = find_repo_root(repo)
+    const base = if str_len(root) > 0 { root } else { repo }
+    const raw = git_output(base, `diff HEAD -- "${p}"`)
+    if str_len(raw) == 0 { return 0 }
+    return parse_diff_hunks(raw, out_headers, out_bodies)
+}
+
+/// Apply one hunk of a file's diff with `git apply`. `mode` mirrors Go applyHunkAt:
+/// "revert" = reverse-applies a working-tree hunk, "stage" = stages an unstaged hunk,
+/// "unstage" = reverse-applies a staged hunk. Returns "" on success.
+export function apply_diff_hunk(repo: string, path: string, hunk_index: i64, mode: string): string needs { Process, Fs, Env } {
+    if str_len(str_trim(path)) == 0 { return "file path cannot be empty" }
+    const root = find_repo_root(repo)
+    const base = if str_len(root) > 0 { root } else { repo }
+    const headers = StringVec.new()
+    const bodies = StringVec.new()
+    const is_unstage = str_eq(mode, "unstage")
+    const diff_arg = if is_unstage { "--cached" } else if str_eq(mode, "stage") { "--" } else { "HEAD" }
+    const raw = git_output(base, `diff ${diff_arg} -- "${path}"`)
+    const count = parse_diff_hunks(raw, headers, bodies)
+    if hunk_index < 0 || hunk_index >= count {
+        return `hunk index ${hunk_index} out of range (0-${count - 1})`
+    }
+    const patch = build_hunk_patch(path, headers.get(hunk_index), bodies.get(hunk_index))
+    // Keep the temp patch outside the repo so it never shows up in `git status`.
+    const tmp_dir = env_get("TMPDIR")
+    const tmp_base = if str_len(tmp_dir) > 0 { str_trim(tmp_dir) } else { "/tmp" }
+    const tmp = `${tmp_base}/forge-ade-hunk-${unix_ms()}.patch`
+    if fs_write(tmp, patch) <= 0 { return "failed to write hunk patch" }
+    let flags = "--whitespace=nowarn"
+    if !str_eq(mode, "revert") { flags = `${flags} --cached` }
+    if is_unstage || str_eq(mode, "revert") { flags = `${flags} -R` }
+    let out = str_trim(proc_output(`git -C "${base}" apply ${flags} "${tmp}" 2>&1`))
+    const _rm = fs_remove(tmp)
+    if str_len(out) > 0 { return `git apply failed: ${out}` }
+    return ""
+}
+
+export function revert_diff_hunk(repo: string, path: string, hunk_index: i64): string needs { Process, Fs, Env } {
+    return apply_diff_hunk(repo, path, hunk_index, "revert")
+}
+
+export function stage_diff_hunk(repo: string, path: string, hunk_index: i64): string needs { Process, Fs, Env } {
+    return apply_diff_hunk(repo, path, hunk_index, "stage")
+}
+
+export function unstage_diff_hunk(repo: string, path: string, hunk_index: i64): string needs { Process, Fs, Env } {
+    return apply_diff_hunk(repo, path, hunk_index, "unstage")
+}
+
+/// Create a linked worktree, optionally branching from `base_branch`.
+/// Mirrors Go CreateWorktreeFrom. Returns "" on success.
+export function create_worktree_from(repo: string, target_path: string, branch: string, base_branch: string, create_branch: bool): string needs { Process, Fs } {
+    const t = str_trim(target_path)
+    if str_len(t) == 0 { return "target path is required" }
+    const b = str_trim(branch)
+    const parent = path_parent(t)
+    if str_len(parent) > 0 && !str_eq(parent, t) { const _mk = fs_mkdir_all(parent) }
+    let args = `worktree add`
+    if create_branch && str_len(b) > 0 {
+        args = `${args} -b "${b}" "${t}"`
+        const bb = str_trim(base_branch)
+        if str_len(bb) > 0 { args = `${args} "${bb}"` }
+    } else if str_len(b) > 0 {
+        args = `${args} "${t}" "${b}"`
+    } else {
+        args = `${args} "${t}"`
+    }
+    let out = str_trim(proc_output(`git -C "${repo}" ${args} 2>&1`))
+    if str_len(out) > 0 && !str_contains(out, "Preparing worktree") && !str_contains(out, "HEAD is now at") {
+        return `git worktree add failed: ${out}`
+    }
+    return ""
+}
+
+/// Remove a linked worktree with or without `--force`. Returns "" on success.
+export function remove_worktree_force(repo: string, target_path: string, force: bool): string needs { Process } {
+    const flag = if force { " --force" } else { "" }
+    let out = str_trim(proc_output(`git -C "${repo}" worktree remove${flag} "${target_path}" 2>&1`))
+    if str_len(out) > 0 { return `git worktree remove failed: ${out}` }
+    return ""
+}
+
+/// Clean up stale worktree administrative data. Returns "" on success.
+export function prune_worktrees(repo: string): string needs { Process } {
+    let out = str_trim(proc_output(`git -C "${repo}" worktree prune 2>&1`))
+    if str_len(out) > 0 { return `git worktree prune failed: ${out}` }
+    return ""
+}
+
+/// List checkpoint records as JSON (each record created by create_checkpoint).
+export function list_checkpoints(repo: string): string needs { Fs } {
+    return list_checkpoints_raw(repo)
+}
+
+/// Number of checkpoint records in the repo (0 when none or malformed).
+export function checkpoint_count(repo: string): i64 needs { Fs } {
+    const raw = str_trim(list_checkpoints_raw(repo))
+    if str_len(raw) == 0 || str_eq(raw, "[]") { return 0 }
+    const c = str_split_count(raw, "\"id\":")
+    return c - 1
 }

@@ -1,0 +1,241 @@
+/// File-tree explorer with ignore rules (`caps = ["Fs"]`).
+/// Port of `forge-ade/core/explorer` (readDir + isHeavyDir + gitignore Load/Match).
+///
+/// Parity notes vs Go `core/explorer/explorer.go`:
+/// - `is_heavy_dir` mirrors `isHeavyDir` (case-insensitive, same 14 names);
+///   heavy dirs stay visible in the listing but are never deep-traversed.
+/// - Entry order mirrors the Go `slices.SortFunc`: directories first, then
+///   `strings.Compare(name)` (via `std/string.compare`).
+/// - `gi_match` mirrors `gitignore.Matcher.Match([]string{name}, isDir)` for
+///   the rule forms a single directory `.gitignore` can carry: `dir/`, `*.ext`,
+///   plain names, and `!` negations (last match wins).
+
+import { is_dir, is_file, list_dir, exists, read } from "std/fs"
+import { is_ignored_dir, is_hidden } from "walk"
+import { StringVec, arena_begin, arena_end } from "std/collections"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with,
+    ends_with as str_ends_with, split as str_split, split_count as str_split_count,
+    compare as str_compare, lower as str_lower, sub as str_sub
+} from "std/string"
+
+export function skip_name(name: string, show_hidden: bool): bool {
+    if str_len(name) == 0 || str_eq(name, ".") || str_eq(name, "..") { return true }
+    if is_ignored_dir(name) { return true }
+    if !show_hidden && (is_hidden(name) || str_starts_with(name, ".")) { return true }
+    return false
+}
+
+/// Case-insensitive heavy build/vendor directory list (Go `isHeavyDir`).
+export function is_heavy_dir(name: string): bool {
+    const n = str_lower(name)
+    if str_eq(n, ".git") { return true }
+    if str_eq(n, "node_modules") { return true }
+    if str_eq(n, ".zig-cache") { return true }
+    if str_eq(n, "zig-out") { return true }
+    if str_eq(n, ".next") { return true }
+    if str_eq(n, "dist") { return true }
+    if str_eq(n, ".cache") { return true }
+    if str_eq(n, ".venv") { return true }
+    if str_eq(n, "venv") { return true }
+    if str_eq(n, "target") { return true }
+    if str_eq(n, "vendor") { return true }
+    if str_eq(n, ".turbo") { return true }
+    if str_eq(n, "build") { return true }
+    if str_eq(n, "coverage") { return true }
+    return false
+}
+
+/// Read `dir_path/.gitignore`, or "" when the directory has none.
+export function read_gitignore(dir_path: string): string needs { Fs } {
+    const p = `${dir_path}/.gitignore`
+    if !exists(p) { return "" }
+    return read(p)
+}
+
+/// One `.gitignore` rule against an entry name. Returns -1 (no match),
+/// 0 (ignore) or 1 (force-include, from a `!` rule).
+function gi_rule(rule: string, name: string, is_dir_entry: bool): i64 {
+    if str_len(rule) == 0 { return -1 }
+    if str_starts_with(rule, "#") { return -1 }
+    let r = rule
+    let negated = false
+    if str_starts_with(r, "!") {
+        negated = true
+        r = str_sub(r, 1, str_len(r))
+    }
+    let matched = false
+    if str_ends_with(r, "/") {
+        // Directory rule: matches only a directory whose segment equals the rule.
+        const d = str_sub(r, 0, str_len(r) - 1)
+        matched = is_dir_entry && name == d
+    } else if str_starts_with(r, "*") {
+        matched = str_ends_with(name, str_sub(r, 1, str_len(r)))
+    } else {
+        matched = name == r
+    }
+    if !matched { return -1 }
+    return if negated { 1 } else { 0 }
+}
+
+/// `gitignore.Matcher.Match` semantics for a single entry name against rule text.
+export function gi_match_text(text: string, name: string, is_dir_entry: bool): bool {
+    if str_len(text) == 0 { return false }
+    const n = str_split_count(text, "\n")
+    let decision = -1
+    let i = 0
+    while i < n {
+        const trimmed = str_trim(str_split(text, "\n", i))
+        const raw = if str_ends_with(trimmed, "\r") {
+            str_sub(trimmed, 0, str_len(trimmed) - 1)
+        } else {
+            trimmed
+        }
+        let r = gi_rule(raw, name, is_dir_entry)
+        if r >= 0 { decision = r }
+        i = i + 1
+    }
+    return decision == 0
+}
+
+/// `gitignore.Matcher.Match` semantics for a single entry name.
+export function gi_match(dir_path: string, name: string, is_dir_entry: bool): bool needs { Fs } {
+    return gi_match_text(read_gitignore(dir_path), name, is_dir_entry)
+}
+
+function already_in(v: StringVec, name: string): bool {
+    let i = 0
+    while i < v.len() {
+        if str_eq(v.get(i), name) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+/// Selection-sort entry names into a NEW vector: directories first, then
+/// `strings.Compare`. `StringVec.get` returns a pointer into its slot and
+/// `set` frees the replaced slot, so the source vector is never mutated.
+function sort_names(names: StringVec, full_dir: string): StringVec {
+    const out = StringVec.new()
+    const n = names.len()
+    let picked = 0
+    while picked < n {
+        let best: i64 = -1
+        let best_dir = false
+        let i = 0
+        while i < n {
+            const cand = names.get(i)
+            if !already_in(out, cand) {
+                const cand_dir = is_dir(`${full_dir}/${cand}`)
+                let better = false
+                if best < 0 {
+                    better = true
+                } else if cand_dir != best_dir {
+                    better = cand_dir
+                } else {
+                    better = str_compare(cand, names.get(best)) < 0
+                }
+                if better {
+                    best = i
+                    best_dir = cand_dir
+                }
+            }
+            i = i + 1
+        }
+        if best < 0 { break }
+        out.push(names.get(best))
+        picked = picked + 1
+    }
+    return out
+}
+
+/// Sorted, filtered listing of one directory (mirrors `readDir` entry loop).
+export function read_dir_sorted(dir_path: string, show_hidden: bool): StringVec needs { Fs } {
+    const raw = StringVec.new()
+    const listing = list_dir(dir_path)
+    if str_len(listing) == 0 { return raw }
+    const n = str_split_count(listing, "\n")
+    let i = 0
+    while i < n {
+        const name = str_trim(str_split(listing, "\n", i))
+        if !skip_name(name, show_hidden) {
+            const full = `${dir_path}/${name}`
+            if !gi_match(dir_path, name, is_dir(full)) { raw.push(name) }
+        }
+        i = i + 1
+    }
+    const sorted = sort_names(raw, dir_path)
+    raw.free()
+    return sorted
+}
+
+function scan_flat(ws_dir: string, rel_dir: string, depth: i64, max_depth: i64, out: StringVec) needs { Fs } {
+    if depth > max_depth || out.len() >= 400 { return }
+    const full_dir = if str_len(rel_dir) == 0 { ws_dir } else { `${ws_dir}/${rel_dir}` }
+    const names = read_dir_sorted(full_dir, false)
+    const n = names.len()
+    let i = 0
+    while i < n && out.len() < 400 {
+        const name = names.get(i)
+        const rel = if str_len(rel_dir) == 0 { name } else { `${rel_dir}/${name}` }
+        const full = `${ws_dir}/${rel}`
+        if is_dir(full) {
+            if !is_heavy_dir(name) { scan_flat(ws_dir, rel, depth + 1, max_depth, out) }
+        } else if is_file(full) {
+            out.push(rel)
+        }
+        i = i + 1
+    }
+    names.free()
+}
+
+function scan_rec(ws_dir: string, rel_dir: string, depth: i64, max_depth: i64, show_hidden: bool, expanded: StringVec, out: StringVec) needs { Fs } {
+    if depth > max_depth || out.len() >= 400 { return }
+    const full_dir = if str_len(rel_dir) == 0 { ws_dir } else { `${ws_dir}/${rel_dir}` }
+    const names = read_dir_sorted(full_dir, show_hidden)
+    const n = names.len()
+    let i = 0
+    while i < n && out.len() < 400 {
+        const name = names.get(i)
+        const rel = if str_len(rel_dir) == 0 { name } else { `${rel_dir}/${name}` }
+        const full = `${ws_dir}/${rel}`
+        if is_dir(full) {
+            let exp = false
+            let k: i64 = 0
+            while k < expanded.len() {
+                if str_eq(expanded.get(k), rel) { exp = true }
+                k = k + 1
+            }
+            out.push(if exp { `▾ ${rel}` } else { `▸ ${rel}` })
+            if exp && !is_heavy_dir(name) {
+                scan_rec(ws_dir, rel, depth + 1, max_depth, show_hidden, expanded, out)
+            }
+        }
+        i = i + 1
+    }
+    let j: i64 = 0
+    while j < n && out.len() < 400 {
+        const name = names.get(j)
+        const rel = if str_len(rel_dir) == 0 { name } else { `${rel_dir}/${name}` }
+        const full = `${ws_dir}/${rel}`
+        if is_file(full) { out.push(rel) }
+        j = j + 1
+    }
+    names.free()
+}
+
+export function list_tree(ws_dir: string, expanded: StringVec, show_hidden: bool, out: StringVec): i64 needs { Fs } {
+    out.clear()
+    arena_begin()
+    scan_rec(ws_dir, "", 0, 6, show_hidden, expanded, out)
+    arena_end()
+    return out.len()
+}
+
+export function list_files_flat(ws_dir: string, out: StringVec): i64 needs { Fs } {
+    out.clear()
+    arena_begin()
+    scan_flat(ws_dir, "", 0, 4, out)
+    arena_end()
+    return out.len()
+}

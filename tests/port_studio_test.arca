@@ -1,0 +1,64 @@
+/// Studio parity tests mirroring forge-ade/core/studio/*_test.go.
+
+import { assert_eq, assert_eq_str, assert_true, report } from "std/testing"
+import { StringVec, Vec } from "std/collections"
+import { parse_markdown_deck } from "@/core/studio"
+
+function main(): i32 {
+    // Go TestParseMarkdownDeckWithSeparators
+    const src = `# Launch Keynote
+## Why we build
+
+- First bullet
+- Second bullet
+
+---
+
+# Architecture
+## Under the hood
+
+1. Ingest
+2. Transform
+
+---
+
+# Outro
+`
+    const titles = StringVec.new()
+    const subs = StringVec.new()
+    const bodies = StringVec.new()
+    const layouts = StringVec.new()
+    const bcounts = Vec.new()
+    const bullets = StringVec.new()
+    const n = parse_markdown_deck(src, titles, subs, bodies, layouts, bcounts, bullets)
+    assert_eq(n, 3)
+    assert_eq_str(titles.get(0), "Launch Keynote")
+    assert_eq_str(subs.get(0), "Why we build")
+    assert_eq(bcounts.get(0), 2)
+    assert_eq_str(bullets.get(0), "First bullet")
+    assert_eq_str(layouts.get(0), "hero")
+    assert_eq_str(titles.get(1), "Architecture")
+    assert_eq_str(subs.get(1), "Under the hood")
+    assert_eq(bcounts.get(1), 2)
+    assert_eq_str(bullets.get(3), "Transform")
+    assert_eq_str(layouts.get(1), "split")
+    assert_eq_str(titles.get(2), "Outro")
+
+    // Go TestParseMarkdownDeckHeadingsOnly
+    const src2 = "Intro line\n# One\ntext one\n# Two\n- alpha\n# Three"
+    const n2 = parse_markdown_deck(src2, titles, subs, bodies, layouts, bcounts, bullets)
+    assert_eq(n2, 4)
+    assert_eq_str(titles.get(0), "Intro line")
+    assert_eq_str(titles.get(1), "One")
+    assert_eq_str(subs.get(1), "text one")
+    assert_eq_str(bullets.get(0), "alpha")
+
+    // Go TestParseMarkdownDeckIgnoresEmpty
+    const n3 = parse_markdown_deck("#\n---\n---\n   \n", titles, subs, bodies, layouts, bcounts, bullets)
+    assert_eq(n3, 0)
+    const n4 = parse_markdown_deck("", titles, subs, bodies, layouts, bcounts, bullets)
+    assert_eq(n4, 0)
+
+    report("port_studio_test")
+    return 0
+}

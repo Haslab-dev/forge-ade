@@ -1,0 +1,20 @@
+/// Follow-up composer suggestion prompt (`caps = []`).
+/// Port of `forge-ade/core/nextprompt`.
+
+import { get as json_get } from "std/json"
+import { trim as str_trim, len as str_len, eq as str_eq, left as str_left } from "std/string"
+
+export function max_chars(): i64 { return 300 }
+
+export function instructions(): string {
+    return "Guess the next message the user will send in the coding session below. Reply with one JSON object and nothing else:\n{\"message\": \"...\"} or {\"message\": null}\n- Write as the user: their language, tone and casing, about as long as their own messages, at most two sentences.\n- null when the work is done and nothing is left to ask."
+}
+
+export function parse_suggestion(raw: string): string {
+    const t = str_trim(raw)
+    if str_len(t) == 0 { return "" }
+    const msg = str_trim(json_get(t, "message"))
+    if str_len(msg) == 0 || str_eq(msg, "null") { return "" }
+    if str_len(msg) > max_chars() { return str_left(msg, max_chars()) }
+    return msg
+}

@@ -1,0 +1,156 @@
+/// ForgeADE Reusable UI Component Kit (`.arcax` + TS-native Arca 0.3.0).
+/// Ported from `forge-ade/app/native/pkg/ui/ui_kit.go` & `ui_modal_kit.go`:
+/// Standardized Crisp Rounded (6-8px radius), semantic Dark/Light tokens,
+/// hover/active press feedback, pointer cursors, and hover tooltips.
+
+import { Element, noop } from "react"
+import { Col, Row, View, Text, Icon, IconButton, Button, Badge, Divider, Spacer, Modal, Popover, Scroll, cn } from "ui"
+import { icon_x } from "@/app/native/pkg/icons"
+import { len as str_len, eq as str_eq } from "std/string"
+
+/// Standardized ForgeADE Button (`primary`, `secondary`, `ghost`, `danger`, `success`).
+export function KitButton(
+    label: string = "",
+    iconId: i64 = -1,
+    variant: string = "secondary",
+    compact: bool = false,
+    disabled: bool = false,
+    tooltip: string = "",
+    className: string = "",
+    onClick: () -> void = noop
+): Element {
+    const sz = compact ? "h-7 px-2.5 text-2xs" : "h-[30px] px-3 text-xs"
+    let tone = "bg-pill hover:bg-hover active:bg-active border border-subtle text-primary"
+    if (str_eq(variant, "primary")) {
+        tone = "bg-accent hover:bg-accent-hover active:bg-accent border border-accent text-white font-semibold"
+    } else if (str_eq(variant, "ghost")) {
+        tone = "bg-transparent hover:bg-hover active:bg-active border border-transparent text-secondary"
+    } else if (str_eq(variant, "danger")) {
+        tone = "bg-surface hover:bg-hover active:bg-active border border-danger text-danger font-medium"
+    } else if (str_eq(variant, "success")) {
+        tone = "bg-[#34D399] hover:bg-[#10B981] active:bg-[#059669] border border-[#34D399] text-[#07241A] font-semibold"
+    }
+    const cls = cn(cn(cn("rounded-md cursor-pointer transition-colors duration-150", sz), tone), className)
+    return (
+        <Button
+            iconId={iconId}
+            disabled={disabled}
+            tooltip={tooltip}
+            className={cls}
+            onClick={onClick}
+        >{label}</Button>
+    )
+}
+
+/// Standardized >=28x28 Crisp Rounded Icon Button with active/hover states and tooltip.
+export function KitIconButton(
+    iconId: i64,
+    size: f64 = 14.0,
+    active: bool = false,
+    tooltip: string = "",
+    className: string = "",
+    onClick: () -> void = noop
+): Element {
+    const state_cls = active
+        ? "bg-active border border-accent text-primary"
+        : "bg-transparent hover:bg-hover active:bg-active border border-transparent text-muted"
+    const cls = cn(cn("w-7 h-7 rounded-md cursor-pointer transition-colors duration-150", state_cls), className)
+    return (
+        <IconButton
+            iconId={iconId}
+            size={size}
+            active={active}
+            tooltip={tooltip}
+            className={cls}
+            onClick={onClick}
+        />
+    )
+}
+
+/// Standardized Semantic Status Badge (`neutral`, `accent`, `success`, `warning`, `danger`, `info`).
+export function KitBadge(
+    label: string,
+    tone: string = "neutral",
+    className: string = ""
+): Element {
+    let tone_cls = "bg-pill border-subtle text-secondary"
+    if (str_eq(tone, "accent")) { tone_cls = "bg-accent-soft border-accent text-accent" }
+    else if (str_eq(tone, "success")) { tone_cls = "bg-surface border-success text-success" }
+    else if (str_eq(tone, "warning")) { tone_cls = "bg-surface border-warning text-warning" }
+    else if (str_eq(tone, "danger")) { tone_cls = "bg-surface border-danger text-danger" }
+    else if (str_eq(tone, "info")) { tone_cls = "bg-surface border-info text-info" }
+    return <Badge label={label} className={cn(cn("text-2xs", tone_cls), className)} />
+}
+
+/// Calm, consistent Empty State matching `forge-ade` `KitEmptyState`.
+export function KitEmptyState(
+    iconId: i64,
+    title: string,
+    subtitle: string = ""
+): Element {
+    return (
+        <Col className="w-full flex-1 items-center justify-center p-6 gap-2">
+            <Row className="w-10 h-10 rounded-xl bg-surface border border-subtle items-center justify-center">
+                <Icon iconId={iconId} size={18.0} className="text-muted" />
+            </Row>
+            <Text className="text-xs font-semibold text-secondary">{title}</Text>
+            {str_len(subtitle) > 0 && <Text className="text-2xs text-muted text-center">{subtitle}</Text>}
+        </Col>
+    )
+}
+
+/// Standardized ForgeADE Modal Dialog Shell (backdrop scrim, 48px header with icon + close, scrollable body, pinned footer).
+export function KitModalShell(
+    title: string,
+    subtitle: string = "",
+    iconId: i64 = -1,
+    cardClass: string = "w-[540px] max-h-[560px]",
+    scrollY: f64 = 0.0,
+    onBackdropClick: () -> void = noop,
+    onClose: () -> void = noop,
+    body: i64 = 0,
+    footer: i64 = 0
+): Element {
+    return (
+        <Modal open={true} onBackdropClick={onBackdropClick}>
+            <Col className={cn("rounded-2xl bg-modal border border-strong shadow-xl overflow-hidden", cardClass)}>
+                <Row className="h-12 px-4 gap-2.5 items-center border-b border-subtle">
+                    {iconId >= 0 && <Icon iconId={iconId} size={16.0} className="text-accent" />}
+                    <Col className="flex-1 gap-0.5">
+                        <Text className="text-sm font-semibold text-primary">{title}</Text>
+                        {str_len(subtitle) > 0 && <Text className="text-2xs text-muted">{subtitle}</Text>}
+                    </Col>
+                    <KitIconButton iconId={icon_x()} size={14.0} tooltip="Close (Esc)" onClick={onClose} />
+                </Row>
+                <Scroll scrollY={scrollY} className="flex-1 p-4 gap-3">
+                    {body}
+                </Scroll>
+                {footer !== 0 && (
+                    <Row className="px-4 py-2.5 gap-2 items-center justify-end border-t border-subtle bg-sidebar">
+                        {footer}
+                    </Row>
+                )}
+            </Col>
+        </Modal>
+    )
+}
+
+/// Standardized Floating Popover Surface with strong hairline border & drop shadow.
+export function KitPopoverCard(
+    className: string = "",
+    children: i64 = 0
+): Element {
+    return (
+        <Popover className={cn("rounded-xl bg-elevated border border-strong shadow-lg overflow-hidden", className)}>
+            {children}
+        </Popover>
+    )
+}
+
+/// Standardized Resize Handle (`vertical` for horizontal splitters, `horizontal` for vertical splitters).
+export function KitResizeHandle(vertical: bool = true): Element {
+    const cls = vertical
+        ? "w-[4px] h-full bg-transparent hover:bg-accent cursor-ew-resize"
+        : "w-full h-[4px] bg-transparent hover:bg-accent cursor-ns-resize"
+    return <View className={cls} />
+}

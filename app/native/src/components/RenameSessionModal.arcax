@@ -1,30 +1,24 @@
-/// Declarative `.arcax` + Tailwind Rename Session Modal.
+/// Declarative `.arcax` + Tailwind Rename Session Modal with KitButton & entrance animation.
 
 import { Element, el_arena_reset } from "react"
-import { Col, Row, Text, Icon, Input, Button, Divider, Spacer, Modal } from "ui"
+import { Col, Row, Text, Icon, Input, Divider, Spacer, Modal, anim_enter, ease_out_cubic } from "ui"
 import { paint_react_region } from "native"
 import { active_ui_theme } from "../context/ThemeContext"
-import { icon_pencil } from "@/app/native/pkg/icons"
-import { eq as str_eq } from "std/string"
+import { KitButton, KitIconButton } from "./kit"
+import { icon_pencil, icon_x, icon_by_name } from "@/app/native/pkg/icons"
 
 export struct RenameSessionProps {
     value: string
 }
 
-fn resolve_icon(name: string) -> i64 {
-    if str_eq(name, "pencil") {
-        return icon_pencil()
-    }
-    return -1
-}
-
-export fn RenameSessionModal({ value }: RenameSessionProps) -> Element {
+export function RenameSessionModal({ value }: RenameSessionProps): Element {
     return (
         <Modal open={true}>
-            <Col className="w-[420px] p-4 gap-3 bg-modal border border-strong rounded-xl shadow-xl">
+            <Col className="w-[420px] p-4 gap-3 bg-modal border border-strong rounded-2xl shadow-xl">
                 <Row className="items-center gap-2">
-                    <Icon name="pencil" size={15.0} className="text-accent" />
-                    <Text className="text-base font-semibold text-primary">Rename Session</Text>
+                    <Icon iconId={icon_pencil()} size={15.0} className="text-accent" />
+                    <Text className="text-base font-semibold text-primary flex-1">Rename Session</Text>
+                    <KitIconButton iconId={icon_x()} size={13.0} tooltip="Close (Esc)" className="w-7 h-7" />
                 </Row>
                 <Divider />
                 <Input
@@ -35,42 +29,26 @@ export fn RenameSessionModal({ value }: RenameSessionProps) -> Element {
                 />
                 <Row className="items-center gap-2">
                     <Spacer />
-                    <Button className="h-8 px-3.5 rounded-md bg-pill hover:bg-hover border border-subtle text-xs font-medium text-secondary">
-                        Cancel
-                    </Button>
-                    <Button className="h-8 px-4 rounded-md bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white">
-                        Save
-                    </Button>
+                    <KitButton label="Cancel" variant="secondary" />
+                    <KitButton label="Save" variant="primary" />
                 </Row>
             </Col>
         </Modal>
     )
 }
 
-export fn paint_rename_modal_arcax(
+export function paint_rename_modal_arcax(
     win: i64,
     ww: f64,
     wh: f64,
     mx: f64,
     my: f64,
     is_dark: bool,
-    value: string
+    value: string,
+    mouse_down: bool = false
 ) needs { Ui } {
     el_arena_reset()
-    let tree = <RenameSessionModal value={value} />
-    let _res = paint_react_region(
-        win,
-        tree,
-        0.0,
-        0.0,
-        ww,
-        wh,
-        mx,
-        my,
-        false,
-        false,
-        false,
-        active_ui_theme(is_dark),
-        resolve_icon
-    )
+    const prog = ease_out_cubic(anim_enter("overlay:modal", true, 18.0))
+    const tree = <RenameSessionModal value={value} />
+    const _res = paint_react_region(win, tree, 0.0, (1.0 - prog) * 12.0, ww, wh, mx, my, mouse_down, false, false, active_ui_theme(is_dark), icon_by_name)
 }

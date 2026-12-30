@@ -1,107 +1,539 @@
-/// Full ForgeADE Tabler SVG Icon Catalog (48 vector icons) in Pure Arca (`caps = []`).
+/// Full ForgeADE Tabler + Brand SVG Icon Catalog (174 vector icons) in TS-Native Arca (`caps = []`).
 
-export fn icon_bolt() -> i64          { return 0 }
-export fn icon_users() -> i64         { return 1 }
-export fn icon_code() -> i64          { return 2 }
-export fn icon_history() -> i64       { return 3 }
-export fn icon_plus() -> i64          { return 4 }
-export fn icon_settings() -> i64      { return 5 }
-export fn icon_arrow_up() -> i64      { return 6 }
-export fn icon_folder() -> i64        { return 7 }
-export fn icon_git_branch() -> i64    { return 8 }
-export fn icon_search() -> i64        { return 9 }
-export fn icon_floppy() -> i64        { return 10 }
-export fn icon_terminal() -> i64      { return 11 }
-export fn icon_kanban() -> i64        { return 12 }
-export fn icon_palette() -> i64       { return 13 }
-export fn icon_sparkles() -> i64      { return 14 }
-export fn icon_panel_left() -> i64    { return 15 }
-export fn icon_panel_right() -> i64   { return 16 }
-export fn icon_dots() -> i64          { return 17 }
-export fn icon_file_text() -> i64     { return 18 }
-export fn icon_file_code() -> i64     { return 19 }
-export fn icon_file() -> i64          { return 20 }
-export fn icon_file_diff() -> i64     { return 21 }
-export fn icon_layout_grid() -> i64   { return 22 }
-export fn icon_copy() -> i64          { return 23 }
-export fn icon_bookmark() -> i64      { return 24 }
-export fn icon_git_fork() -> i64      { return 25 }
-export fn icon_pin() -> i64           { return 26 }
-export fn icon_maximize() -> i64      { return 27 }
-export fn icon_trash() -> i64         { return 28 }
-export fn icon_refresh() -> i64       { return 29 }
-export fn icon_thumb_up() -> i64      { return 30 }
-export fn icon_thumb_down() -> i64    { return 31 }
-export fn icon_x() -> i64             { return 32 }
-export fn icon_check() -> i64         { return 33 }
-export fn icon_chevron_right() -> i64 { return 34 }
-export fn icon_chevron_down() -> i64  { return 35 }
-export fn icon_pencil() -> i64        { return 36 }
-export fn icon_external_link() -> i64 { return 37 }
-export fn icon_columns() -> i64       { return 38 }
-export fn icon_eye() -> i64           { return 39 }
-export fn icon_filter() -> i64        { return 40 }
-export fn icon_clock() -> i64         { return 41 }
-export fn icon_robot() -> i64         { return 42 }
-export fn icon_brain() -> i64         { return 43 }
-export fn icon_plug() -> i64          { return 44 }
-export fn icon_keyboard() -> i64      { return 45 }
-export fn icon_brush() -> i64         { return 46 }
-export fn icon_eraser() -> i64        { return 47 }
-export fn icon_count() -> i64         { return 48 }
+import { eq as str_eq } from "std/string"
 
-export fn icon_name(id: i64) -> string {
-    if id == 0 { return "bolt" }
-    if id == 1 { return "users" }
-    if id == 2 { return "code" }
-    if id == 3 { return "history" }
-    if id == 4 { return "plus" }
-    if id == 5 { return "settings" }
-    if id == 6 { return "arrow-up" }
-    if id == 7 { return "folder" }
-    if id == 8 { return "git-branch" }
-    if id == 9 { return "search" }
-    if id == 10 { return "device-floppy" }
-    if id == 11 { return "terminal-2" }
-    if id == 12 { return "layout-kanban" }
-    if id == 13 { return "palette" }
-    if id == 14 { return "sparkles" }
-    if id == 15 { return "panel-left" }
-    if id == 16 { return "panel-right" }
-    if id == 17 { return "dots" }
-    if id == 18 { return "file-text" }
-    if id == 19 { return "file-code" }
-    if id == 20 { return "file" }
-    if id == 21 { return "file-diff" }
-    if id == 22 { return "layout-grid" }
-    if id == 23 { return "copy" }
-    if id == 24 { return "bookmark" }
-    if id == 25 { return "git-fork" }
-    if id == 26 { return "pin" }
-    if id == 27 { return "maximize" }
-    if id == 28 { return "trash" }
-    if id == 29 { return "refresh" }
-    if id == 30 { return "thumb-up" }
-    if id == 31 { return "thumb-down" }
-    if id == 32 { return "x" }
-    if id == 33 { return "check" }
-    if id == 34 { return "chevron-right" }
-    if id == 35 { return "chevron-down" }
-    if id == 36 { return "pencil" }
-    if id == 37 { return "external-link" }
-    if id == 38 { return "columns" }
-    if id == 39 { return "eye" }
-    if id == 40 { return "filter" }
-    if id == 41 { return "clock" }
-    if id == 42 { return "robot" }
-    if id == 43 { return "brain" }
-    if id == 44 { return "plug" }
-    if id == 45 { return "keyboard" }
-    if id == 46 { return "brush" }
-    if id == 47 { return "eraser" }
+export function icon_bolt(): i64 { return 0 }
+export function icon_users(): i64 { return 1 }
+export function icon_code(): i64 { return 2 }
+export function icon_history(): i64 { return 3 }
+export function icon_plus(): i64 { return 4 }
+export function icon_settings(): i64 { return 5 }
+export function icon_arrow_up(): i64 { return 6 }
+export function icon_folder(): i64 { return 7 }
+export function icon_git_branch(): i64 { return 8 }
+export function icon_search(): i64 { return 9 }
+export function icon_floppy(): i64 { return 10 }
+export function icon_terminal(): i64 { return 11 }
+export function icon_kanban(): i64 { return 12 }
+export function icon_palette(): i64 { return 13 }
+export function icon_sparkles(): i64 { return 14 }
+export function icon_panel_left(): i64 { return 15 }
+export function icon_panel_right(): i64 { return 16 }
+export function icon_dots(): i64 { return 17 }
+export function icon_file_text(): i64 { return 18 }
+export function icon_file_code(): i64 { return 19 }
+export function icon_file(): i64 { return 20 }
+export function icon_file_diff(): i64 { return 21 }
+export function icon_layout_grid(): i64 { return 22 }
+export function icon_copy(): i64 { return 23 }
+export function icon_bookmark(): i64 { return 24 }
+export function icon_git_fork(): i64 { return 25 }
+export function icon_pin(): i64 { return 26 }
+export function icon_maximize(): i64 { return 27 }
+export function icon_trash(): i64 { return 28 }
+export function icon_refresh(): i64 { return 29 }
+export function icon_thumb_up(): i64 { return 30 }
+export function icon_thumb_down(): i64 { return 31 }
+export function icon_x(): i64 { return 32 }
+export function icon_check(): i64 { return 33 }
+export function icon_chevron_right(): i64 { return 34 }
+export function icon_chevron_down(): i64 { return 35 }
+export function icon_pencil(): i64 { return 36 }
+export function icon_external_link(): i64 { return 37 }
+export function icon_columns(): i64 { return 38 }
+export function icon_eye(): i64 { return 39 }
+export function icon_filter(): i64 { return 40 }
+export function icon_clock(): i64 { return 41 }
+export function icon_robot(): i64 { return 42 }
+export function icon_brain(): i64 { return 43 }
+export function icon_plug(): i64 { return 44 }
+export function icon_keyboard(): i64 { return 45 }
+export function icon_brush(): i64 { return 46 }
+export function icon_eraser(): i64 { return 47 }
+export function icon_activity(): i64 { return 48 }
+export function icon_alert_triangle(): i64 { return 49 }
+export function icon_archive(): i64 { return 50 }
+export function icon_arrow_down(): i64 { return 51 }
+export function icon_arrow_down_left(): i64 { return 52 }
+export function icon_arrow_down_to_line(): i64 { return 53 }
+export function icon_arrow_left(): i64 { return 54 }
+export function icon_arrow_right(): i64 { return 55 }
+export function icon_arrow_up_right(): i64 { return 56 }
+export function icon_arrows_exchange(): i64 { return 57 }
+export function icon_arrows_minimize(): i64 { return 58 }
+export function icon_arrows_shuffle(): i64 { return 59 }
+export function icon_bell(): i64 { return 60 }
+export function icon_bell_off(): i64 { return 61 }
+export function icon_book(): i64 { return 62 }
+export function icon_bot(): i64 { return 63 }
+export function icon_braces(): i64 { return 64 }
+export function icon_brand_css3(): i64 { return 65 }
+export function icon_brand_golang(): i64 { return 66 }
+export function icon_brand_html5(): i64 { return 67 }
+export function icon_brand_javascript(): i64 { return 68 }
+export function icon_brand_python(): i64 { return 69 }
+export function icon_brand_typescript(): i64 { return 70 }
+export function icon_browser(): i64 { return 71 }
+export function icon_bug(): i64 { return 72 }
+export function icon_chart_bar(): i64 { return 73 }
+export function icon_checklist(): i64 { return 74 }
+export function icon_chevron_left(): i64 { return 75 }
+export function icon_chevron_up(): i64 { return 76 }
+export function icon_chevrons_down_up(): i64 { return 77 }
+export function icon_circle(): i64 { return 78 }
+export function icon_circle_check(): i64 { return 79 }
+export function icon_circle_dot(): i64 { return 80 }
+export function icon_circle_plus(): i64 { return 81 }
+export function icon_compass(): i64 { return 82 }
+export function icon_copy_check(): i64 { return 83 }
+export function icon_cpu(): i64 { return 84 }
+export function icon_database(): i64 { return 85 }
+export function icon_device_mobile(): i64 { return 86 }
+export function icon_download(): i64 { return 87 }
+export function icon_eye_off(): i64 { return 88 }
+export function icon_file_pen(): i64 { return 89 }
+export function icon_file_plus(): i64 { return 90 }
+export function icon_file_zip(): i64 { return 91 }
+export function icon_files(): i64 { return 92 }
+export function icon_flame(): i64 { return 93 }
+export function icon_flask(): i64 { return 94 }
+export function icon_folder_open(): i64 { return 95 }
+export function icon_folder_plus(): i64 { return 96 }
+export function icon_folder_tree(): i64 { return 97 }
+export function icon_forge_spark(): i64 { return 98 }
+export function icon_git_commit(): i64 { return 99 }
+export function icon_git_compare(): i64 { return 100 }
+export function icon_git_merge(): i64 { return 101 }
+export function icon_git_pull_request(): i64 { return 102 }
+export function icon_git_pull_request_closed(): i64 { return 103 }
+export function icon_git_pull_request_draft(): i64 { return 104 }
+export function icon_globe(): i64 { return 105 }
+export function icon_grip_vertical(): i64 { return 106 }
+export function icon_hand(): i64 { return 107 }
+export function icon_hash(): i64 { return 108 }
+export function icon_help(): i64 { return 109 }
+export function icon_help_circle(): i64 { return 110 }
+export function icon_info_circle(): i64 { return 111 }
+export function icon_json(): i64 { return 112 }
+export function icon_key(): i64 { return 113 }
+export function icon_list(): i64 { return 114 }
+export function icon_loader(): i64 { return 115 }
+export function icon_lock(): i64 { return 116 }
+export function icon_markdown(): i64 { return 117 }
+export function icon_maximize2(): i64 { return 118 }
+export function icon_message(): i64 { return 119 }
+export function icon_microphone(): i64 { return 120 }
+export function icon_minimize(): i64 { return 121 }
+export function icon_minimize2(): i64 { return 122 }
+export function icon_minus(): i64 { return 123 }
+export function icon_moon(): i64 { return 124 }
+export function icon_movie(): i64 { return 125 }
+export function icon_music(): i64 { return 126 }
+export function icon_package(): i64 { return 127 }
+export function icon_photo(): i64 { return 128 }
+export function icon_pin_filled(): i64 { return 129 }
+export function icon_player_pause(): i64 { return 130 }
+export function icon_player_play(): i64 { return 131 }
+export function icon_player_stop(): i64 { return 132 }
+export function icon_player_track_next(): i64 { return 133 }
+export function icon_player_track_prev(): i64 { return 134 }
+export function icon_presentation(): i64 { return 135 }
+export function icon_provider_antigravity(): i64 { return 136 }
+export function icon_provider_claude(): i64 { return 137 }
+export function icon_provider_command_code(): i64 { return 138 }
+export function icon_provider_cursor(): i64 { return 139 }
+export function icon_provider_deep_seek(): i64 { return 140 }
+export function icon_provider_forge_ade(): i64 { return 141 }
+export function icon_provider_gemini(): i64 { return 142 }
+export function icon_provider_oh_my_pi(): i64 { return 143 }
+export function icon_provider_ollama(): i64 { return 144 }
+export function icon_provider_open_ai(): i64 { return 145 }
+export function icon_provider_open_code(): i64 { return 146 }
+export function icon_provider_pi(): i64 { return 147 }
+export function icon_puzzle(): i64 { return 148 }
+export function icon_repeat(): i64 { return 149 }
+export function icon_rotate(): i64 { return 150 }
+export function icon_send(): i64 { return 151 }
+export function icon_server(): i64 { return 152 }
+export function icon_shield(): i64 { return 153 }
+export function icon_shield_alert(): i64 { return 154 }
+export function icon_shield_check(): i64 { return 155 }
+export function icon_square(): i64 { return 156 }
+export function icon_star(): i64 { return 157 }
+export function icon_subagent_bot(): i64 { return 158 }
+export function icon_subagent_bot_idle(): i64 { return 159 }
+export function icon_sun(): i64 { return 160 }
+export function icon_symbol(): i64 { return 161 }
+export function icon_table(): i64 { return 162 }
+export function icon_terminal_svg(): i64 { return 163 }
+export function icon_unplug(): i64 { return 164 }
+export function icon_upload(): i64 { return 165 }
+export function icon_user(): i64 { return 166 }
+export function icon_volume(): i64 { return 167 }
+export function icon_wand(): i64 { return 168 }
+export function icon_world(): i64 { return 169 }
+export function icon_wrench(): i64 { return 170 }
+export function icon_zap(): i64 { return 171 }
+export function icon_zoom_in(): i64 { return 172 }
+export function icon_zoom_out(): i64 { return 173 }
+export function icon_count(): i64 { return 174 }
+
+export function icon_name(id: i64): string {
+    if (id === 0) { return "bolt" }
+    if (id === 1) { return "users" }
+    if (id === 2) { return "code" }
+    if (id === 3) { return "history" }
+    if (id === 4) { return "plus" }
+    if (id === 5) { return "settings" }
+    if (id === 6) { return "arrow-up" }
+    if (id === 7) { return "folder" }
+    if (id === 8) { return "git-branch" }
+    if (id === 9) { return "search" }
+    if (id === 10) { return "device-floppy" }
+    if (id === 11) { return "terminal-2" }
+    if (id === 12) { return "layout-kanban" }
+    if (id === 13) { return "palette" }
+    if (id === 14) { return "sparkles" }
+    if (id === 15) { return "panel-left" }
+    if (id === 16) { return "panel-right" }
+    if (id === 17) { return "dots" }
+    if (id === 18) { return "file-text" }
+    if (id === 19) { return "file-code" }
+    if (id === 20) { return "file" }
+    if (id === 21) { return "file-diff" }
+    if (id === 22) { return "layout-grid" }
+    if (id === 23) { return "copy" }
+    if (id === 24) { return "bookmark" }
+    if (id === 25) { return "git-fork" }
+    if (id === 26) { return "pin" }
+    if (id === 27) { return "maximize" }
+    if (id === 28) { return "trash" }
+    if (id === 29) { return "refresh" }
+    if (id === 30) { return "thumb-up" }
+    if (id === 31) { return "thumb-down" }
+    if (id === 32) { return "x" }
+    if (id === 33) { return "check" }
+    if (id === 34) { return "chevron-right" }
+    if (id === 35) { return "chevron-down" }
+    if (id === 36) { return "pencil" }
+    if (id === 37) { return "external-link" }
+    if (id === 38) { return "columns" }
+    if (id === 39) { return "eye" }
+    if (id === 40) { return "filter" }
+    if (id === 41) { return "clock" }
+    if (id === 42) { return "robot" }
+    if (id === 43) { return "brain" }
+    if (id === 44) { return "plug" }
+    if (id === 45) { return "keyboard" }
+    if (id === 46) { return "brush" }
+    if (id === 47) { return "eraser" }
+    if (id === 48) { return "activity" }
+    if (id === 49) { return "alert-triangle" }
+    if (id === 50) { return "archive" }
+    if (id === 51) { return "arrow-down" }
+    if (id === 52) { return "arrow-down-left" }
+    if (id === 53) { return "arrow-down-to-line" }
+    if (id === 54) { return "arrow-left" }
+    if (id === 55) { return "arrow-right" }
+    if (id === 56) { return "arrow-up-right" }
+    if (id === 57) { return "arrows-exchange" }
+    if (id === 58) { return "arrows-minimize" }
+    if (id === 59) { return "arrows-shuffle" }
+    if (id === 60) { return "bell" }
+    if (id === 61) { return "bell-off" }
+    if (id === 62) { return "book" }
+    if (id === 63) { return "bot" }
+    if (id === 64) { return "braces" }
+    if (id === 65) { return "brand-css3" }
+    if (id === 66) { return "brand-golang" }
+    if (id === 67) { return "brand-html5" }
+    if (id === 68) { return "brand-javascript" }
+    if (id === 69) { return "brand-python" }
+    if (id === 70) { return "brand-typescript" }
+    if (id === 71) { return "browser" }
+    if (id === 72) { return "bug" }
+    if (id === 73) { return "chart-bar" }
+    if (id === 74) { return "checklist" }
+    if (id === 75) { return "chevron-left" }
+    if (id === 76) { return "chevron-up" }
+    if (id === 77) { return "chevrons-down-up" }
+    if (id === 78) { return "circle" }
+    if (id === 79) { return "circle-check" }
+    if (id === 80) { return "circle-dot" }
+    if (id === 81) { return "circle-plus" }
+    if (id === 82) { return "compass" }
+    if (id === 83) { return "copy-check" }
+    if (id === 84) { return "cpu" }
+    if (id === 85) { return "database" }
+    if (id === 86) { return "device-mobile" }
+    if (id === 87) { return "download" }
+    if (id === 88) { return "eye-off" }
+    if (id === 89) { return "file-pen" }
+    if (id === 90) { return "file-plus" }
+    if (id === 91) { return "file-zip" }
+    if (id === 92) { return "files" }
+    if (id === 93) { return "flame" }
+    if (id === 94) { return "flask" }
+    if (id === 95) { return "folder-open" }
+    if (id === 96) { return "folder-plus" }
+    if (id === 97) { return "folder-tree" }
+    if (id === 98) { return "forge-spark" }
+    if (id === 99) { return "git-commit" }
+    if (id === 100) { return "git-compare" }
+    if (id === 101) { return "git-merge" }
+    if (id === 102) { return "git-pull-request" }
+    if (id === 103) { return "git-pull-request-closed" }
+    if (id === 104) { return "git-pull-request-draft" }
+    if (id === 105) { return "globe" }
+    if (id === 106) { return "grip-vertical" }
+    if (id === 107) { return "hand" }
+    if (id === 108) { return "hash" }
+    if (id === 109) { return "help" }
+    if (id === 110) { return "help-circle" }
+    if (id === 111) { return "info-circle" }
+    if (id === 112) { return "json" }
+    if (id === 113) { return "key" }
+    if (id === 114) { return "list" }
+    if (id === 115) { return "loader" }
+    if (id === 116) { return "lock" }
+    if (id === 117) { return "markdown" }
+    if (id === 118) { return "maximize2" }
+    if (id === 119) { return "message" }
+    if (id === 120) { return "microphone" }
+    if (id === 121) { return "minimize" }
+    if (id === 122) { return "minimize2" }
+    if (id === 123) { return "minus" }
+    if (id === 124) { return "moon" }
+    if (id === 125) { return "movie" }
+    if (id === 126) { return "music" }
+    if (id === 127) { return "package" }
+    if (id === 128) { return "photo" }
+    if (id === 129) { return "pin-filled" }
+    if (id === 130) { return "player-pause" }
+    if (id === 131) { return "player-play" }
+    if (id === 132) { return "player-stop" }
+    if (id === 133) { return "player-track-next" }
+    if (id === 134) { return "player-track-prev" }
+    if (id === 135) { return "presentation" }
+    if (id === 136) { return "provider-antigravity" }
+    if (id === 137) { return "provider-claude" }
+    if (id === 138) { return "provider-command-code" }
+    if (id === 139) { return "provider-cursor" }
+    if (id === 140) { return "provider-deep-seek" }
+    if (id === 141) { return "provider-forge-ade" }
+    if (id === 142) { return "provider-gemini" }
+    if (id === 143) { return "provider-oh-my-pi" }
+    if (id === 144) { return "provider-ollama" }
+    if (id === 145) { return "provider-open-ai" }
+    if (id === 146) { return "provider-open-code" }
+    if (id === 147) { return "provider-pi" }
+    if (id === 148) { return "puzzle" }
+    if (id === 149) { return "repeat" }
+    if (id === 150) { return "rotate" }
+    if (id === 151) { return "send" }
+    if (id === 152) { return "server" }
+    if (id === 153) { return "shield" }
+    if (id === 154) { return "shield-alert" }
+    if (id === 155) { return "shield-check" }
+    if (id === 156) { return "square" }
+    if (id === 157) { return "star" }
+    if (id === 158) { return "subagent-bot" }
+    if (id === 159) { return "subagent-bot-idle" }
+    if (id === 160) { return "sun" }
+    if (id === 161) { return "symbol" }
+    if (id === 162) { return "table" }
+    if (id === 163) { return "terminal" }
+    if (id === 164) { return "unplug" }
+    if (id === 165) { return "upload" }
+    if (id === 166) { return "user" }
+    if (id === 167) { return "volume" }
+    if (id === 168) { return "wand" }
+    if (id === 169) { return "world" }
+    if (id === 170) { return "wrench" }
+    if (id === 171) { return "zap" }
+    if (id === 172) { return "zoom-in" }
+    if (id === 173) { return "zoom-out" }
     return "bolt"
 }
 
-export fn icon_path(name: string) -> string {
+export function icon_by_name(name: string): i64 {
+    if (str_eq(name, "bolt")) { return 0 }
+    if (str_eq(name, "users")) { return 1 }
+    if (str_eq(name, "code")) { return 2 }
+    if (str_eq(name, "history")) { return 3 }
+    if (str_eq(name, "plus")) { return 4 }
+    if (str_eq(name, "settings")) { return 5 }
+    if (str_eq(name, "arrow-up")) { return 6 }
+    if (str_eq(name, "folder")) { return 7 }
+    if (str_eq(name, "git-branch")) { return 8 }
+    if (str_eq(name, "search")) { return 9 }
+    if (str_eq(name, "device-floppy")) { return 10 }
+    if (str_eq(name, "terminal-2")) { return 11 }
+    if (str_eq(name, "layout-kanban")) { return 12 }
+    if (str_eq(name, "palette")) { return 13 }
+    if (str_eq(name, "sparkles")) { return 14 }
+    if (str_eq(name, "panel-left")) { return 15 }
+    if (str_eq(name, "panel-right")) { return 16 }
+    if (str_eq(name, "dots")) { return 17 }
+    if (str_eq(name, "file-text")) { return 18 }
+    if (str_eq(name, "file-code")) { return 19 }
+    if (str_eq(name, "file")) { return 20 }
+    if (str_eq(name, "file-diff")) { return 21 }
+    if (str_eq(name, "layout-grid")) { return 22 }
+    if (str_eq(name, "copy")) { return 23 }
+    if (str_eq(name, "bookmark")) { return 24 }
+    if (str_eq(name, "git-fork")) { return 25 }
+    if (str_eq(name, "pin")) { return 26 }
+    if (str_eq(name, "maximize")) { return 27 }
+    if (str_eq(name, "trash")) { return 28 }
+    if (str_eq(name, "refresh")) { return 29 }
+    if (str_eq(name, "thumb-up")) { return 30 }
+    if (str_eq(name, "thumb-down")) { return 31 }
+    if (str_eq(name, "x")) { return 32 }
+    if (str_eq(name, "check")) { return 33 }
+    if (str_eq(name, "chevron-right")) { return 34 }
+    if (str_eq(name, "chevron-down")) { return 35 }
+    if (str_eq(name, "pencil")) { return 36 }
+    if (str_eq(name, "external-link")) { return 37 }
+    if (str_eq(name, "columns")) { return 38 }
+    if (str_eq(name, "eye")) { return 39 }
+    if (str_eq(name, "filter")) { return 40 }
+    if (str_eq(name, "clock")) { return 41 }
+    if (str_eq(name, "robot")) { return 42 }
+    if (str_eq(name, "brain")) { return 43 }
+    if (str_eq(name, "plug")) { return 44 }
+    if (str_eq(name, "keyboard")) { return 45 }
+    if (str_eq(name, "brush")) { return 46 }
+    if (str_eq(name, "eraser")) { return 47 }
+    if (str_eq(name, "activity")) { return 48 }
+    if (str_eq(name, "alert-triangle")) { return 49 }
+    if (str_eq(name, "archive")) { return 50 }
+    if (str_eq(name, "arrow-down")) { return 51 }
+    if (str_eq(name, "arrow-down-left")) { return 52 }
+    if (str_eq(name, "arrow-down-to-line")) { return 53 }
+    if (str_eq(name, "arrow-left")) { return 54 }
+    if (str_eq(name, "arrow-right")) { return 55 }
+    if (str_eq(name, "arrow-up-right")) { return 56 }
+    if (str_eq(name, "arrows-exchange")) { return 57 }
+    if (str_eq(name, "arrows-minimize")) { return 58 }
+    if (str_eq(name, "arrows-shuffle")) { return 59 }
+    if (str_eq(name, "bell")) { return 60 }
+    if (str_eq(name, "bell-off")) { return 61 }
+    if (str_eq(name, "book")) { return 62 }
+    if (str_eq(name, "bot")) { return 63 }
+    if (str_eq(name, "braces")) { return 64 }
+    if (str_eq(name, "brand-css3")) { return 65 }
+    if (str_eq(name, "brand-golang")) { return 66 }
+    if (str_eq(name, "brand-html5")) { return 67 }
+    if (str_eq(name, "brand-javascript")) { return 68 }
+    if (str_eq(name, "brand-python")) { return 69 }
+    if (str_eq(name, "brand-typescript")) { return 70 }
+    if (str_eq(name, "browser")) { return 71 }
+    if (str_eq(name, "bug")) { return 72 }
+    if (str_eq(name, "chart-bar")) { return 73 }
+    if (str_eq(name, "checklist")) { return 74 }
+    if (str_eq(name, "chevron-left")) { return 75 }
+    if (str_eq(name, "chevron-up")) { return 76 }
+    if (str_eq(name, "chevrons-down-up")) { return 77 }
+    if (str_eq(name, "circle")) { return 78 }
+    if (str_eq(name, "circle-check")) { return 79 }
+    if (str_eq(name, "circle-dot")) { return 80 }
+    if (str_eq(name, "circle-plus")) { return 81 }
+    if (str_eq(name, "compass")) { return 82 }
+    if (str_eq(name, "copy-check")) { return 83 }
+    if (str_eq(name, "cpu")) { return 84 }
+    if (str_eq(name, "database")) { return 85 }
+    if (str_eq(name, "device-mobile")) { return 86 }
+    if (str_eq(name, "download")) { return 87 }
+    if (str_eq(name, "eye-off")) { return 88 }
+    if (str_eq(name, "file-pen")) { return 89 }
+    if (str_eq(name, "file-plus")) { return 90 }
+    if (str_eq(name, "file-zip")) { return 91 }
+    if (str_eq(name, "files")) { return 92 }
+    if (str_eq(name, "flame")) { return 93 }
+    if (str_eq(name, "flask")) { return 94 }
+    if (str_eq(name, "folder-open")) { return 95 }
+    if (str_eq(name, "folder-plus")) { return 96 }
+    if (str_eq(name, "folder-tree")) { return 97 }
+    if (str_eq(name, "forge-spark")) { return 98 }
+    if (str_eq(name, "git-commit")) { return 99 }
+    if (str_eq(name, "git-compare")) { return 100 }
+    if (str_eq(name, "git-merge")) { return 101 }
+    if (str_eq(name, "git-pull-request")) { return 102 }
+    if (str_eq(name, "git-pull-request-closed")) { return 103 }
+    if (str_eq(name, "git-pull-request-draft")) { return 104 }
+    if (str_eq(name, "globe")) { return 105 }
+    if (str_eq(name, "grip-vertical")) { return 106 }
+    if (str_eq(name, "hand")) { return 107 }
+    if (str_eq(name, "hash")) { return 108 }
+    if (str_eq(name, "help")) { return 109 }
+    if (str_eq(name, "help-circle")) { return 110 }
+    if (str_eq(name, "info-circle")) { return 111 }
+    if (str_eq(name, "json")) { return 112 }
+    if (str_eq(name, "key")) { return 113 }
+    if (str_eq(name, "list")) { return 114 }
+    if (str_eq(name, "loader")) { return 115 }
+    if (str_eq(name, "lock")) { return 116 }
+    if (str_eq(name, "markdown")) { return 117 }
+    if (str_eq(name, "maximize2")) { return 118 }
+    if (str_eq(name, "message")) { return 119 }
+    if (str_eq(name, "microphone")) { return 120 }
+    if (str_eq(name, "minimize")) { return 121 }
+    if (str_eq(name, "minimize2")) { return 122 }
+    if (str_eq(name, "minus")) { return 123 }
+    if (str_eq(name, "moon")) { return 124 }
+    if (str_eq(name, "movie")) { return 125 }
+    if (str_eq(name, "music")) { return 126 }
+    if (str_eq(name, "package")) { return 127 }
+    if (str_eq(name, "photo")) { return 128 }
+    if (str_eq(name, "pin-filled")) { return 129 }
+    if (str_eq(name, "player-pause")) { return 130 }
+    if (str_eq(name, "player-play")) { return 131 }
+    if (str_eq(name, "player-stop")) { return 132 }
+    if (str_eq(name, "player-track-next")) { return 133 }
+    if (str_eq(name, "player-track-prev")) { return 134 }
+    if (str_eq(name, "presentation")) { return 135 }
+    if (str_eq(name, "provider-antigravity")) { return 136 }
+    if (str_eq(name, "provider-claude")) { return 137 }
+    if (str_eq(name, "provider-command-code")) { return 138 }
+    if (str_eq(name, "provider-cursor")) { return 139 }
+    if (str_eq(name, "provider-deep-seek")) { return 140 }
+    if (str_eq(name, "provider-forge-ade")) { return 141 }
+    if (str_eq(name, "provider-gemini")) { return 142 }
+    if (str_eq(name, "provider-oh-my-pi")) { return 143 }
+    if (str_eq(name, "provider-ollama")) { return 144 }
+    if (str_eq(name, "provider-open-ai")) { return 145 }
+    if (str_eq(name, "provider-open-code")) { return 146 }
+    if (str_eq(name, "provider-pi")) { return 147 }
+    if (str_eq(name, "puzzle")) { return 148 }
+    if (str_eq(name, "repeat")) { return 149 }
+    if (str_eq(name, "rotate")) { return 150 }
+    if (str_eq(name, "send")) { return 151 }
+    if (str_eq(name, "server")) { return 152 }
+    if (str_eq(name, "shield")) { return 153 }
+    if (str_eq(name, "shield-alert")) { return 154 }
+    if (str_eq(name, "shield-check")) { return 155 }
+    if (str_eq(name, "square")) { return 156 }
+    if (str_eq(name, "star")) { return 157 }
+    if (str_eq(name, "subagent-bot")) { return 158 }
+    if (str_eq(name, "subagent-bot-idle")) { return 159 }
+    if (str_eq(name, "sun")) { return 160 }
+    if (str_eq(name, "symbol")) { return 161 }
+    if (str_eq(name, "table")) { return 162 }
+    if (str_eq(name, "terminal")) { return 163 }
+    if (str_eq(name, "unplug")) { return 164 }
+    if (str_eq(name, "upload")) { return 165 }
+    if (str_eq(name, "user")) { return 166 }
+    if (str_eq(name, "volume")) { return 167 }
+    if (str_eq(name, "wand")) { return 168 }
+    if (str_eq(name, "world")) { return 169 }
+    if (str_eq(name, "wrench")) { return 170 }
+    if (str_eq(name, "zap")) { return 171 }
+    if (str_eq(name, "zoom-in")) { return 172 }
+    if (str_eq(name, "zoom-out")) { return 173 }
+    return -1
+}
+
+export function icon_path(name: string): string {
     return `assets/icons/${name}.svg`
 }

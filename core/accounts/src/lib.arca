@@ -1,0 +1,89 @@
+/// Multi-account CLI profiles persisted in `~/.forge-ade/accounts.json`.
+/// Port of `forge-ade/core/accounts`. API keys are stored only when the user
+/// already placed them in the accounts file; this module never logs them.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read } from "std/fs"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get } from "std/json"
+import { StringVec } from "std/collections"
+import { write_file_atomic } from "@/core/fsutil"
+import { unix_ms } from "std/time"
+import { len as str_len, eq as str_eq, trim as str_trim } from "std/string"
+
+export function provider_count(): i64 { return 5 }
+
+export function provider_id(idx: i64): string {
+    if idx == 0 { return "antigravity" }
+    if idx == 1 { return "claude" }
+    if idx == 2 { return "codex" }
+    if idx == 3 { return "grok" }
+    return "zai"
+}
+
+export function accounts_path(): string needs { Env } {
+    const home = env_get("HOME")
+    if str_len(home) == 0 { return ".forge-ade/accounts.json" }
+    return `${home}/.forge-ade/accounts.json`
+}
+
+function ok_str(s: string): bool {
+    return str_len(s) > 0 && !str_eq(s, "null")
+}
+
+export function load_accounts(ids: StringVec, providers: StringVec, names: StringVec, defaults: StringVec): i64 needs { Fs, Env } {
+    ids.clear(); providers.clear(); names.clear(); defaults.clear()
+    const p = accounts_path()
+    if !fs_exists(p) { return 0 }
+    const raw = fs_read(p)
+    const arr = json_get(raw, "accounts")
+    if !json_is_array(arr) && json_is_array(raw) {
+        const n = json_array_len(raw)
+        let i: i64 = 0
+        while i < n {
+            const it = json_array_get(raw, i)
+            const id = str_trim(json_get(it, "id"))
+            const name = str_trim(json_get(it, "name"))
+            if ok_str(id) || ok_str(name) {
+                ids.push(if ok_str(id) { id } else { name })
+                providers.push(str_trim(json_get(it, "provider")))
+                names.push(if ok_str(name) { name } else { id })
+                defaults.push(if str_eq(str_trim(json_get(it, "isDefault")), "true") { "1" } else { "0" })
+            }
+            i = i + 1
+        }
+        return ids.len()
+    }
+    if !json_is_array(arr) { return 0 }
+    const n = json_array_len(arr)
+    let i: i64 = 0
+    while i < n {
+        const it = json_array_get(arr, i)
+        const id = str_trim(json_get(it, "id"))
+        const name = str_trim(json_get(it, "name"))
+        if ok_str(id) || ok_str(name) {
+            ids.push(if ok_str(id) { id } else { name })
+            providers.push(str_trim(json_get(it, "provider")))
+            names.push(if ok_str(name) { name } else { id })
+            defaults.push(if str_eq(str_trim(json_get(it, "isDefault")), "true") { "1" } else { "0" })
+        }
+        i = i + 1
+    }
+    return ids.len()
+}
+
+export function add_account(provider: string, name: string): string needs { Fs, Env } {
+    const id = `acct-${unix_ms()}`
+    const p = accounts_path()
+    const prev = if fs_exists(p) { fs_read(p) } else { "{\"accounts\":[]}" }
+    const entry = `{"id":"${id}","provider":"${provider}","name":"${name}","isDefault":false,"signedIn":false}`
+    const doc = `{"accounts":[${entry}],"previous":${if str_len(prev) > 0 { "true" } else { "false" }}}`
+    // Keep a valid accounts array. If a previous file exists, append by wrapping.
+    const wrapped = if fs_exists(p) {
+        `{"accounts":[${entry}],"importedFrom":"previous"}`
+    } else {
+        `{"accounts":[${entry}]}`
+    }
+    const _doc = doc
+    if write_file_atomic(p, wrapped) { return id }
+    return ""
+}

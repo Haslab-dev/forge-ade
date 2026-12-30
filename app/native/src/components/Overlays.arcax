@@ -1,0 +1,37 @@
+/// Declarative `.arcax` overlays for PDF, deck, orchestrator, automations, DB, snapshots, voice, LSP, and ports.
+
+import { el_arena_reset } from "react"
+import { Col, Row, Text, Divider, Spacer, Modal, Scroll, text_truncate, anim_enter, ease_out_cubic } from "ui"
+import { paint_react_region } from "native"
+import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { KitIconButton } from "./kit"
+import { icon_x, icon_by_name } from "@/app/native/pkg/icons"
+import { len as str_len } from "std/string"
+
+export function paint_workspace_overlay_arcax(
+    vp: ViewportCtx,
+    title: string,
+    subtitle: string,
+    body: string,
+    scroll_y: f64 = 0.0
+) needs { Ui } {
+    el_arena_reset()
+    const prog = ease_out_cubic(anim_enter("overlay:workspace", true, 18.0))
+    const shown = str_len(body) > 0 ? body : "No data yet."
+    const overlay = (
+        <Modal open={true}>
+            <Col className="w-[720px] max-h-[560px] p-5 gap-3 bg-modal border border-strong rounded-2xl shadow-xl">
+                <Row className="items-center gap-2">
+                    <Text className="text-base font-semibold text-primary flex-1">{title}</Text>
+                    <KitIconButton iconId={icon_x()} size={13.0} tooltip="Close (Esc)" className="w-7 h-7" />
+                </Row>
+                {str_len(subtitle) > 0 && <Text className="text-xs text-muted">{text_truncate(subtitle, 96)}</Text>}
+                <Divider />
+                <Scroll scrollY={scroll_y} className="flex-1">
+                    <Text className="text-xs font-mono text-secondary">{text_truncate(shown, 2200)}</Text>
+                </Scroll>
+            </Col>
+        </Modal>
+    )
+    const _res = paint_react_region(vp.win, overlay, 0.0, (1.0 - prog) * 12.0, vp.ww, vp.wh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
+}

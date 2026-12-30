@@ -1,5 +1,64 @@
-/// Pure sans-I/O ForgeADE Workspace & Session History Manager (`caps = []`).
+/// Workspace summary, folder identity, and agent rule-file discovery.
+/// Port of `forge-ade/core/workspace`.
 
-export fn workspace_summary(name: string, active_mode: string, sessions: i64) -> string {
+import { exists as fs_exists, is_dir as fs_is_dir, read as fs_read } from "std/fs"
+import { filename } from "std/path"
+import { StringVec } from "std/collections"
+import { len as str_len, eq as str_eq, trim as str_trim } from "std/string"
+
+export function workspace_summary(name: string, active_mode: string, sessions: i64): string {
     return `workspace="${name}" mode="${active_mode}" sessions=${sessions}`
+}
+
+export function workspace_name(path: string): string {
+    const n = filename(path)
+    if str_len(n) == 0 { return "workspace" }
+    return n
+}
+
+export function rule_file_count(): i64 { return 5 }
+
+export function rule_file_rel(idx: i64): string {
+    if idx == 0 { return "AGENTS.md" }
+    if idx == 1 { return ".cursorrules" }
+    if idx == 2 { return "CLAUDE.md" }
+    if idx == 3 { return ".forge/rules.md" }
+    return ".github/copilot-instructions.md"
+}
+
+export function rule_file_format(idx: i64): string {
+    if idx == 0 { return "agents_md" }
+    if idx == 1 { return "cursorrules" }
+    if idx == 2 { return "claude_md" }
+    if idx == 3 { return "forge_rules" }
+    return "copilot_instructions"
+}
+
+/// Collect existing rule files and concatenate them into one prompt block.
+export function load_workspace_rules(ws_dir: string, paths_out: StringVec): string needs { Fs } {
+    paths_out.clear()
+    let prompt = ""
+    let i: i64 = 0
+    while i < rule_file_count() {
+        const rel = rule_file_rel(i)
+        const full = `${ws_dir}/${rel}`
+        if fs_exists(full) {
+            paths_out.push(full)
+            const body = str_trim(fs_read(full))
+            if str_len(body) > 0 {
+                if str_len(prompt) > 0 { prompt = prompt + "\n\n" }
+                prompt = prompt + `# ${rel} (${rule_file_format(i)})\n${body}`
+            }
+        }
+        i = i + 1
+    }
+    return prompt
+}
+
+export function workspace_has_git(ws_dir: string): bool needs { Fs } {
+    return fs_exists(`${ws_dir}/.git`) || fs_is_dir(`${ws_dir}/.git`)
+}
+
+export function workspace_has_forge(ws_dir: string): bool needs { Fs } {
+    return fs_is_dir(`${ws_dir}/.forge`)
 }

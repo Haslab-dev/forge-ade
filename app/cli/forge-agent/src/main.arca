@@ -1,0 +1,108 @@
+/// forge-agent — headless ForgeADE turn runner.
+/// Usage: forge-agent --workspace . --prompt "Summarize this repo"
+
+import { arg_count, args, current_dir, get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read } from "std/fs"
+import { output as proc_output } from "std/process"
+import { parse_providers_json, build_chat_endpoint, build_auth_header, extract_stream_delta, is_stream_done } from "@/core/rakitkode"
+import { load_workspace_rules, workspace_name } from "@/core/workspace"
+import { detect_branch, dirty_count } from "@/core/git"
+import { providers_config_path } from "@/core/sessions"
+import { StringVec } from "std/collections"
+import { quote as json_quote } from "std/json"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with,
+    split as str_split, split_count as str_split_count
+} from "std/string"
+
+function flag_value(name: string): string needs { Env } {
+    const n = arg_count()
+    let i: i32 = 1
+    while i < n {
+        const a = args(i)
+        if str_eq(a, name) && i + 1 < n { return args(i + 1) }
+        if str_starts_with(a, `${name}=`) {
+            return str_trim(str_split(a, "=", 1))
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+function has_flag(name: string): bool needs { Env } {
+    const n = arg_count()
+    let i: i32 = 1
+    while i < n {
+        if str_eq(args(i), name) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+function main() needs { Env, Fs, Process, Stdio } {
+    if has_flag("--help") || has_flag("-h") {
+        println("forge-agent --workspace <dir> --prompt <text> [--quiet]")
+        return
+    }
+    let ws = flag_value("--workspace")
+    if str_len(ws) == 0 { ws = current_dir() }
+    const prompt = flag_value("--prompt")
+    if str_len(prompt) == 0 {
+        println("forge-agent: --prompt is required")
+        return
+    }
+    const quiet = has_flag("--quiet")
+    const rules_paths = StringVec.new()
+    const rules = load_workspace_rules(ws, rules_paths)
+    rules_paths.free()
+    if !quiet {
+        println(`workspace=${workspace_name(ws)} branch=${detect_branch(ws)} dirty=${dirty_count(ws)}`)
+    }
+
+    const ids = StringVec.new(); const names = StringVec.new(); const urls = StringVec.new()
+    const keys = StringVec.new(); const models = StringVec.new()
+    const cfg = providers_config_path()
+    if fs_exists(cfg) {
+        const _n = parse_providers_json(fs_read(cfg), ids, names, urls, keys, models)
+    }
+    if models.len() == 0 {
+        ids.push("local-ollama"); names.push("Ollama")
+        urls.push("http://127.0.0.1:11434"); keys.push(""); models.push("qwen2.5-coder:7b")
+    }
+
+    const sys = if str_len(rules) > 0 {
+        `You are ForgeADE / RakitKode working in ${ws}. Follow workspace rules.\n${rules}`
+    } else {
+        `You are ForgeADE / RakitKode working in ${ws}. Be concise and accurate.`
+    }
+    const endpoint = build_chat_endpoint(urls.get(0))
+    const auth = build_auth_header(keys.get(0))
+    const roles = StringVec.new(); const contents = StringVec.new()
+    roles.push("user"); contents.push(prompt)
+    const body = `{"model":${json_quote(models.get(0))},"stream":false,"messages":[{"role":"system","content":${json_quote(sys)}},{"role":"user","content":${json_quote(prompt)}}]}`
+    roles.free(); contents.free()
+
+    const auth_h = if str_len(auth) > 0 { `-H "Authorization: ${auth}"` } else { "" }
+    const raw = proc_output(`curl -sS -X POST "${endpoint}" -H "Content-Type: application/json" ${auth_h} -d ${json_quote(body)}`)
+    const n = str_split_count(raw, "\n")
+    let printed = false
+    let i: i64 = 0
+    while i < n {
+        const line = str_split(raw, "\n", i)
+        if !is_stream_done(line) {
+            const delta = extract_stream_delta(line)
+            if str_len(delta) > 0 {
+                println(delta)
+                printed = true
+            }
+        }
+        i = i + 1
+    }
+    if !printed {
+        const delta = extract_stream_delta(raw)
+        if str_len(delta) > 0 { println(delta) }
+        else { println(raw) }
+    }
+
+    ids.free(); names.free(); urls.free(); keys.free(); models.free()
+}

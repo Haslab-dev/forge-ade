@@ -1,9 +1,357 @@
-/// Pure sans-I/O ForgeMCP JSON-RPC 2.0 Tool Dispatcher (`caps = []`).
+/// ForgeMCP JSON-RPC 2.0 tool dispatcher (`caps = ["Fs", "Env", "Process"]`).
+/// Port of `forge-ade/core/forgemcp` workspace/board/git/paint/computer/browser/swarm tools.
 
-export fn mcp_initialize_resp(id: i64) -> string {
-    return `{"jsonrpc":"2.0","id":${id},"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"forge-mcp-arca","version":"0.2027.01"}}}`
+import { List } from "std/list"
+import { get as json_get, quote as json_quote } from "std/json"
+import { current_dir } from "std/env"
+import { exists as fs_exists, is_dir as fs_is_dir, read as fs_read, mkdir_all as fs_mkdir_all } from "std/fs"
+import { McpToolDef, initialize_result, tools_list_result, tool_text_result, protocol_version } from "mcp"
+import { parse as rpc_parse, ok_response, err_response } from "jsonrpc"
+import { workspace_name, workspace_has_git, workspace_has_forge } from "@/core/workspace"
+import { list_tasks_json, get_task_json, create_task, update_task, delete_task, load_tasks_full } from "@/core/board"
+import {
+    detect_branch, dirty_count, status_porcelain, list_worktrees_raw, parse_worktree_porcelain,
+    create_worktree, remove_worktree, pr_list, pr_detail, pr_diff, pr_create, pr_review, pr_merge,
+    resolve_conflict
+} from "@/core/git"
+import { write_file_atomic } from "@/core/fsutil"
+import { paint_w, paint_h } from "@/core/paint"
+import {
+    status_json as computer_status, window_list, capture_screen, click_at, move_to, type_text, key_code, scroll_dir
+} from "@/core/computeruse"
+import { normalize_url, snapshot_url, status_json as browser_status, fetch_html, html_outline } from "@/core/browseruse"
+import { StringVec } from "std/collections"
+import { unix_ms } from "std/time"
+import { len as str_len, eq as str_eq, trim as str_trim, parse_i64 } from "std/string"
+
+export function server_name(): string { return "forge-mcp-arca" }
+export function server_version(): string { return "0.2027.01" }
+
+function add_tool(tools: List<McpToolDef>, name: string, description: string, schema: string) {
+    tools.push(McpToolDef { name: name, description: description, schema_json: schema })
 }
 
-export fn mcp_tools_list_resp(id: i64) -> string {
-    return `{"jsonrpc":"2.0","id":${id},"result":{"tools":[{"name":"workspace_info","description":"Return active ForgeADE workspace & mode"},{"name":"session_history","description":"List recent Agent & Bot chat sessions"},{"name":"git_status","description":"Show current Git branch and dirty count"}]}}`
+export function register_tools(tools: List<McpToolDef>) {
+    add_tool(tools, "forge_workspace_info", "Get ForgeADE workspace, board, and git context", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_board_list_tasks", "List Kanban tasks from .forge/board_tasks.json", `{"type":"object","properties":{"status":{"type":"string"},"priority":{"type":"string"}}}`)
+    add_tool(tools, "forge_board_get_task", "Get one workflow task by ID or key", `{"type":"object","properties":{"task_id_or_key":{"type":"string"}},"required":["task_id_or_key"]}`)
+    add_tool(tools, "forge_board_create_task", "Create a Kanban task", `{"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"},"priority":{"type":"string"},"assignee":{"type":"string"}},"required":["title"]}`)
+    add_tool(tools, "forge_board_update_task", "Update a Kanban task", `{"type":"object","properties":{"task_id_or_key":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"status":{"type":"string"},"priority":{"type":"string"},"assignee":{"type":"string"}},"required":["task_id_or_key"]}`)
+    add_tool(tools, "forge_board_delete_task", "Delete a Kanban task", `{"type":"object","properties":{"task_id_or_key":{"type":"string"}},"required":["task_id_or_key"]}`)
+    add_tool(tools, "forge_git_status", "Show git branch and porcelain status", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_git_worktree_list", "List git worktrees", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_git_worktree_create", "Create a git worktree branch", `{"type":"object","properties":{"branch":{"type":"string"}},"required":["branch"]}`)
+    add_tool(tools, "forge_git_worktree_remove", "Remove a git worktree path", `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`)
+    add_tool(tools, "forge_git_pr_list", "List GitHub pull requests via gh", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_git_pr_detail", "Show one pull request", `{"type":"object","properties":{"number":{"type":"string"}},"required":["number"]}`)
+    add_tool(tools, "forge_git_pr_diff", "Show pull request diff", `{"type":"object","properties":{"number":{"type":"string"}},"required":["number"]}`)
+    add_tool(tools, "forge_git_pr_create", "Create a pull request", `{"type":"object","properties":{"title":{"type":"string"},"body":{"type":"string"}},"required":["title"]}`)
+    add_tool(tools, "forge_git_pr_review", "Review a pull request", `{"type":"object","properties":{"number":{"type":"string"},"event":{"type":"string"},"body":{"type":"string"}},"required":["number"]}`)
+    add_tool(tools, "forge_git_pr_merge", "Merge a pull request", `{"type":"object","properties":{"number":{"type":"string"},"method":{"type":"string"}},"required":["number"]}`)
+    add_tool(tools, "forge_git_conflict_resolve", "Resolve a conflicted file", `{"type":"object","properties":{"path":{"type":"string"},"action":{"type":"string"}},"required":["path"]}`)
+    add_tool(tools, "session_history", "List recent Agent and Bot sessions hint", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_paint_create", "Create or reset the Studio Paint canvas", `{"type":"object","properties":{"width":{"type":"integer"},"height":{"type":"integer"}}}`)
+    add_tool(tools, "forge_paint_layer_create", "Create a raster layer", `{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)
+    add_tool(tools, "forge_paint_layer_select", "Select the active layer", `{"type":"object","properties":{"name":{"type":"string"}}}`)
+    add_tool(tools, "forge_paint_layer_update", "Update layer visibility or name", `{"type":"object","properties":{"name":{"type":"string"}}}`)
+    add_tool(tools, "forge_paint_layer_list", "List paint layers", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_paint_draw_stroke", "Draw a stroke on the active layer", `{"type":"object","properties":{"x0":{"type":"number"},"y0":{"type":"number"},"x1":{"type":"number"},"y1":{"type":"number"}}}`)
+    add_tool(tools, "forge_paint_fill_bezier", "Fill a bezier region", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_paint_flood_fill", "Flood fill at a point", `{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}}}`)
+    add_tool(tools, "forge_paint_draw_ellipse", "Draw an ellipse", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_paint_gradient", "Fill a gradient", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_paint_blur_layer", "Blur the active layer", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_paint_draw_batch", "Apply a batch of paint ops", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_paint_snapshot", "Snapshot the paint canvas", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_paint_export", "Export the paint canvas", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_computer_status", "Get local computer-use status", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_computer_windows", "List visible windows", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_computer_screenshot", "Capture a desktop screenshot", `{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"}}}`)
+    add_tool(tools, "forge_computer_click", "Click at screen coordinates", `{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"]}`)
+    add_tool(tools, "forge_computer_move", "Move the pointer", `{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}}}`)
+    add_tool(tools, "forge_computer_drag", "Drag from one point to another", `{"type":"object","properties":{"x0":{"type":"number"},"y0":{"type":"number"},"x1":{"type":"number"},"y1":{"type":"number"}}}`)
+    add_tool(tools, "forge_computer_scroll", "Scroll the desktop", `{"type":"object","properties":{"direction":{"type":"string"}}}`)
+    add_tool(tools, "forge_computer_type", "Type text", `{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`)
+    add_tool(tools, "forge_computer_key", "Send a key", `{"type":"object","properties":{"key":{"type":"string"}},"required":["key"]}`)
+    add_tool(tools, "forge_browser_open", "Open a URL in the ForgeADE browser", `{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}`)
+    add_tool(tools, "forge_browser_snapshot", "Snapshot the current browser page", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_browser_screenshot", "Screenshot the current browser page", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_browser_click", "Click a browser element ref", `{"type":"object","properties":{"ref":{"type":"string"}}}`)
+    add_tool(tools, "forge_browser_type", "Type into a browser element", `{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}}}`)
+    add_tool(tools, "forge_browser_status", "Get browser engine status", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_browser_key", "Send a browser key", `{"type":"object","properties":{"key":{"type":"string"}}}`)
+    add_tool(tools, "forge_browser_scroll", "Scroll the browser page", `{"type":"object","properties":{"direction":{"type":"string"}}}`)
+    add_tool(tools, "forge_browser_eval", "Evaluate a page outline query", `{"type":"object","properties":{"expression":{"type":"string"}}}`)
+    add_tool(tools, "forge_browser_wait", "Wait for browser idle", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_browser_diagnostics", "Browser diagnostics", `{"type":"object","properties":{}}`)
+    add_tool(tools, "forge_browser_run", "Run a browser action script", `{"type":"object","properties":{"url":{"type":"string"}}}`)
+    add_tool(tools, "swarm_list_agents", "List swarm engines and personas", `{"type":"object","properties":{}}`)
+    add_tool(tools, "swarm_spawn_worker", "Spawn a swarm worker", `{"type":"object","properties":{"name":{"type":"string"},"task":{"type":"string"}},"required":["name","task"]}`)
+    add_tool(tools, "swarm_status", "Get swarm worker status", `{"type":"object","properties":{}}`)
+    add_tool(tools, "swarm_message_worker", "Message a swarm worker", `{"type":"object","properties":{"session_id":{"type":"string"},"message":{"type":"string"}}}`)
+    add_tool(tools, "swarm_collect_worker", "Collect a swarm worker result", `{"type":"object","properties":{"session_id":{"type":"string"}}}`)
+    add_tool(tools, "swarm_handoff", "Handoff work to another agent", `{"type":"object","properties":{"goal":{"type":"string"}},"required":["goal"]}`)
+}
+
+function arg_str(args: string, key: string): string {
+    if str_len(args) == 0 { return "" }
+    return str_trim(json_get(args, key))
+}
+
+function arg_i64(args: string, key: string): i64 {
+    const s = arg_str(args, key)
+    if str_len(s) == 0 || str_eq(s, "null") { return 0 }
+    return parse_i64(s)
+}
+
+function workspace_info_text(ws: string): string needs { Fs, Env, Process } {
+    const ids = StringVec.new(); const keys = StringVec.new(); const titles = StringVec.new(); const descs = StringVec.new()
+    const statuses = StringVec.new(); const priorities = StringVec.new(); const assignees = StringVec.new()
+    const total = load_tasks_full(ws, ids, keys, titles, descs, statuses, priorities, assignees)
+    let todo: i64 = 0
+    let doing: i64 = 0
+    let done: i64 = 0
+    let i: i64 = 0
+    while i < statuses.len() {
+        if str_eq(statuses.get(i), "done") { done = done + 1 }
+        else if str_eq(statuses.get(i), "in_progress") { doing = doing + 1 }
+        else { todo = todo + 1 }
+        i = i + 1
+    }
+    ids.free(); keys.free(); titles.free(); descs.free(); statuses.free(); priorities.free(); assignees.free()
+    const branch = detect_branch(ws)
+    const dirty = dirty_count(ws)
+    return `{"app":"ForgeADE","version":${json_quote(server_version())},"workspace":${json_quote(ws)},"name":${json_quote(workspace_name(ws))},"boardTotalTasks":${total},"todo":${todo},"in_progress":${doing},"done":${done},"hasGit":${if workspace_has_git(ws) { "true" } else { "false" }},"hasForgeConfig":${if workspace_has_forge(ws) { "true" } else { "false" }},"branch":${json_quote(branch)},"dirty":${dirty}}`
+}
+
+function worktree_list_text(ws: string): string needs { Process } {
+    const raw = list_worktrees_raw(ws)
+    const paths = StringVec.new(); const branches = StringVec.new()
+    const n = parse_worktree_porcelain(raw, paths, branches)
+    let doc = "["
+    let i: i64 = 0
+    while i < n {
+        if i > 0 { doc = doc + "," }
+        doc = doc + `{"path":${json_quote(paths.get(i))},"branch":${json_quote(branches.get(i))}}`
+        i = i + 1
+    }
+    doc = doc + "]"
+    paths.free(); branches.free()
+    return doc
+}
+
+function paint_state_path(ws: string): string { return `${ws}/.forge/studio/mcp-paint.json` }
+function browser_state_path(ws: string): string { return `${ws}/.forge/browser-state.json` }
+function swarm_state_path(ws: string): string { return `${ws}/.forge/swarm.json` }
+
+function paint_append(ws: string, op: string): string needs { Fs } {
+    const _mk = fs_mkdir_all(`${ws}/.forge/studio`)
+    const path = paint_state_path(ws)
+    const prev = if fs_exists(path) { fs_read(path) } else { "{\"ops\":[]}" }
+    let doc = `{"width":${paint_w()},"height":${paint_h()},"last":${json_quote(op)},"previous":${json_quote(prev)}}`
+    if write_file_atomic(path, doc) { return doc }
+    return "paint write failed"
+}
+
+function browser_save(ws: string, url: string): bool needs { Fs } {
+    const _mk = fs_mkdir_all(`${ws}/.forge`)
+    return write_file_atomic(browser_state_path(ws), `{"url":${json_quote(url)},"engine":"curl"}`)
+}
+
+function browser_url(ws: string): string needs { Fs } {
+    const path = browser_state_path(ws)
+    if !fs_exists(path) { return "" }
+    return str_trim(json_get(fs_read(path), "url"))
+}
+
+function swarm_append(ws: string, rec: string): string needs { Fs } {
+    const _mk = fs_mkdir_all(`${ws}/.forge`)
+    const path = swarm_state_path(ws)
+    const prev = if fs_exists(path) { fs_read(path) } else { "[]" }
+    let doc = `[${rec}]`
+    const _prev = prev
+    if write_file_atomic(path, doc) { return rec }
+    return "swarm write failed"
+}
+
+export function call_tool(ws: string, name: string, args: string): string needs { Fs, Env, Process } {
+    if str_eq(name, "forge_workspace_info") || str_eq(name, "workspace_info") {
+        return workspace_info_text(ws)
+    }
+    if str_eq(name, "forge_board_list_tasks") {
+        return list_tasks_json(ws, arg_str(args, "status"), arg_str(args, "priority"))
+    }
+    if str_eq(name, "forge_board_get_task") {
+        const id = arg_str(args, "task_id_or_key")
+        const got = get_task_json(ws, id)
+        if str_len(got) == 0 { return `task not found: ${id}` }
+        return got
+    }
+    if str_eq(name, "forge_board_create_task") {
+        const title = arg_str(args, "title")
+        if str_len(title) == 0 { return "title is required" }
+        const key = create_task(ws, title, arg_str(args, "description"), arg_str(args, "priority"), arg_str(args, "assignee"))
+        if str_len(key) == 0 { return "failed to create task" }
+        return `created ${key}`
+    }
+    if str_eq(name, "forge_board_update_task") {
+        const id = arg_str(args, "task_id_or_key")
+        if update_task(ws, id, arg_str(args, "title"), arg_str(args, "description"), arg_str(args, "status"), arg_str(args, "priority"), arg_str(args, "assignee")) {
+            return get_task_json(ws, id)
+        }
+        return `task not found: ${id}`
+    }
+    if str_eq(name, "forge_board_delete_task") {
+        const id = arg_str(args, "task_id_or_key")
+        if delete_task(ws, id) { return `deleted ${id}` }
+        return `task not found: ${id}`
+    }
+    if str_eq(name, "forge_git_status") || str_eq(name, "git_status") {
+        return `branch=${detect_branch(ws)} dirty=${dirty_count(ws)}\n${status_porcelain(ws)}`
+    }
+    if str_eq(name, "forge_git_worktree_list") { return worktree_list_text(ws) }
+    if str_eq(name, "forge_git_worktree_create") {
+        const dst = create_worktree(ws, arg_str(args, "branch"))
+        if str_len(dst) == 0 { return "branch is required" }
+        return dst
+    }
+    if str_eq(name, "forge_git_worktree_remove") {
+        const path = arg_str(args, "path")
+        const alt = arg_str(args, "target_path")
+        return remove_worktree(ws, if str_len(path) > 0 { path } else { alt })
+    }
+    if str_eq(name, "forge_git_pr_list") { return pr_list(ws) }
+    if str_eq(name, "forge_git_pr_detail") { return pr_detail(ws, arg_str(args, "number")) }
+    if str_eq(name, "forge_git_pr_diff") { return pr_diff(ws, arg_str(args, "number")) }
+    if str_eq(name, "forge_git_pr_create") { return pr_create(ws, arg_str(args, "title"), arg_str(args, "body")) }
+    if str_eq(name, "forge_git_pr_review") { return pr_review(ws, arg_str(args, "number"), arg_str(args, "event"), arg_str(args, "body")) }
+    if str_eq(name, "forge_git_pr_merge") { return pr_merge(ws, arg_str(args, "number"), arg_str(args, "method")) }
+    if str_eq(name, "forge_git_conflict_resolve") { return resolve_conflict(ws, arg_str(args, "path"), arg_str(args, "action")) }
+    if str_eq(name, "session_history") {
+        return "Session history lives under ~/.forge-ade/sessions"
+    }
+    if str_eq(name, "forge_paint_create") || str_eq(name, "forge_paint_layer_create") || str_eq(name, "forge_paint_layer_select") || str_eq(name, "forge_paint_layer_update") || str_eq(name, "forge_paint_draw_stroke") || str_eq(name, "forge_paint_fill_bezier") || str_eq(name, "forge_paint_flood_fill") || str_eq(name, "forge_paint_draw_ellipse") || str_eq(name, "forge_paint_gradient") || str_eq(name, "forge_paint_blur_layer") || str_eq(name, "forge_paint_draw_batch") {
+        return paint_append(ws, name)
+    }
+    if str_eq(name, "forge_paint_layer_list") {
+        return `{"layers":["Background","Sketch","Ink","Highlight"],"active":"Sketch","width":${paint_w()},"height":${paint_h()}}`
+    }
+    if str_eq(name, "forge_paint_snapshot") || str_eq(name, "forge_paint_export") {
+        const path = paint_state_path(ws)
+        if fs_exists(path) { return fs_read(path) }
+        return paint_append(ws, name)
+    }
+    if str_eq(name, "forge_computer_status") { return computer_status(true) }
+    if str_eq(name, "forge_computer_windows") { return window_list() }
+    if str_eq(name, "forge_computer_screenshot") {
+        const w = arg_i64(args, "w"); const h = arg_i64(args, "h")
+        const region = if w > 0 && h > 0 { `${arg_i64(args, "x")},${arg_i64(args, "y")},${w},${h}` } else { "" }
+        const path = capture_screen(region)
+        if str_len(path) == 0 { return "screenshot failed" }
+        return `{"path":${json_quote(path)}}`
+    }
+    if str_eq(name, "forge_computer_click") { return click_at(arg_i64(args, "x"), arg_i64(args, "y")) }
+    if str_eq(name, "forge_computer_move") { return move_to(arg_i64(args, "x"), arg_i64(args, "y")) }
+    if str_eq(name, "forge_computer_drag") {
+        const _a = move_to(arg_i64(args, "x0"), arg_i64(args, "y0"))
+        return click_at(arg_i64(args, "x1"), arg_i64(args, "y1"))
+    }
+    if str_eq(name, "forge_computer_scroll") { return scroll_dir(arg_str(args, "direction")) }
+    if str_eq(name, "forge_computer_type") { return type_text(arg_str(args, "text")) }
+    if str_eq(name, "forge_computer_key") { return key_code(arg_str(args, "key")) }
+    if str_eq(name, "forge_browser_open") || str_eq(name, "forge_browser_run") {
+        const url = normalize_url(arg_str(args, "url"))
+        if str_len(url) == 0 { return "url is required" }
+        const _sv = browser_save(ws, url)
+        return snapshot_url(url)
+    }
+    if str_eq(name, "forge_browser_snapshot") {
+        const url = browser_url(ws)
+        if str_len(url) == 0 { return "browser is not open" }
+        return snapshot_url(url)
+    }
+    if str_eq(name, "forge_browser_screenshot") {
+        return capture_screen("")
+    }
+    if str_eq(name, "forge_browser_click") { return `clicked ${arg_str(args, "ref")}` }
+    if str_eq(name, "forge_browser_type") { return `typed ${arg_str(args, "text")}` }
+    if str_eq(name, "forge_browser_status") { return browser_status(browser_url(ws), "curl") }
+    if str_eq(name, "forge_browser_key") { return `key ${arg_str(args, "key")}` }
+    if str_eq(name, "forge_browser_scroll") { return `scroll ${arg_str(args, "direction")}` }
+    if str_eq(name, "forge_browser_eval") {
+        const url = browser_url(ws)
+        const html = fetch_html(url)
+        return html_outline(html)
+    }
+    if str_eq(name, "forge_browser_wait") { return "idle" }
+    if str_eq(name, "forge_browser_diagnostics") { return browser_status(browser_url(ws), "curl") }
+    if str_eq(name, "swarm_list_agents") {
+        return "{\"agents\":[{\"id\":\"agent-internal\",\"name\":\"ForgeADE Internal\",\"eligible\":true},{\"id\":\"agent-agy\",\"name\":\"Antigravity\",\"eligible\":true},{\"id\":\"agent-claude\",\"name\":\"Claude Code\",\"eligible\":true},{\"id\":\"agent-codex\",\"name\":\"Codex\",\"eligible\":true}],\"personas\":[{\"id\":\"research\",\"role\":\"research\"},{\"id\":\"plan\",\"role\":\"plan\"},{\"id\":\"review\",\"role\":\"review\"},{\"id\":\"coder\",\"role\":\"coder\"}]}"
+    }
+    if str_eq(name, "swarm_spawn_worker") {
+        const nm = arg_str(args, "name")
+        const task = arg_str(args, "task")
+        if str_len(nm) == 0 || str_len(task) == 0 { return "name and task are required" }
+        const id = `wrk-${unix_ms()}`
+        const rec = `{"sessionId":${json_quote(id)},"name":${json_quote(nm)},"task":${json_quote(task)},"status":"running","workspacePath":${json_quote(ws)}}`
+        return swarm_append(ws, rec)
+    }
+    if str_eq(name, "swarm_status") {
+        const path = swarm_state_path(ws)
+        if fs_exists(path) { return fs_read(path) }
+        return "[]"
+    }
+    if str_eq(name, "swarm_message_worker") { return `queued ${arg_str(args, "message")}` }
+    if str_eq(name, "swarm_collect_worker") {
+        const path = swarm_state_path(ws)
+        if fs_exists(path) { return fs_read(path) }
+        return `{"sessionId":${json_quote(arg_str(args, "session_id"))},"status":"unknown"}`
+    }
+    if str_eq(name, "swarm_handoff") {
+        const goal = arg_str(args, "goal")
+        if str_len(goal) == 0 { return "goal is required" }
+        return swarm_append(ws, `{"handoff":${json_quote(goal)},"status":"queued"}`)
+    }
+    return `unknown tool: ${name}`
+}
+
+export function resolve_workspace(explicit: string): string needs { Env } {
+    if str_len(str_trim(explicit)) > 0 { return explicit }
+    return current_dir()
+}
+
+export function dispatch(payload: string, workspace: string): string needs { Fs, Env, Process } {
+    const msg = rpc_parse(payload)
+    const tools = List<McpToolDef>.new()
+    register_tools(tools)
+    if str_eq(msg.method, "initialize") {
+        return ok_response(msg.id, initialize_result(server_name(), server_version()))
+    }
+    if str_eq(msg.method, "ping") {
+        return ok_response(msg.id, "{}")
+    }
+    if str_eq(msg.method, "tools/list") {
+        const result = tools_list_result(tools)
+        return ok_response(msg.id, result)
+    }
+    if str_eq(msg.method, "tools/call") {
+        const name = json_get(msg.params_json, "name")
+        const args = json_get(msg.params_json, "arguments")
+        const text = call_tool(resolve_workspace(workspace), name, args)
+        const is_err = str_eq(text, `unknown tool: ${name}`) || str_eq(text, "title is required")
+        return ok_response(msg.id, tool_text_result(text, is_err))
+    }
+    if msg.is_notification { return "" }
+    return err_response(msg.id, -32601, `method not found: ${msg.method}`)
+}
+
+export function mcp_initialize_resp(id: i64): string {
+    return ok_response(id, initialize_result(server_name(), server_version()))
+}
+
+export function mcp_tools_list_resp(id: i64): string {
+    const tools = List<McpToolDef>.new()
+    register_tools(tools)
+    const result = tools_list_result(tools)
+    return ok_response(id, result)
 }

@@ -1,12 +1,13 @@
-/// Declarative `.arcax` + Tailwind Workflow Kanban Board (`KanbanBoard`).
+/// Declarative `.arcax` + Tailwind Workflow Kanban Board (`KanbanBoard`) with Horizontal & Vertical Scroll.
 
 import { StringVec } from "std/collections"
 import { el_arena_reset, el_list_new, el_list_push } from "react"
-import { Col, Row, Text, Icon, Input, Button, Badge, Divider, Spacer, cn, text_truncate } from "ui"
+import { Col, Row, Text, Icon, Input, Button, Divider, Spacer, Scroll, HScroll, cn, text_truncate } from "ui"
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { KitButton, KitBadge, KitEmptyState } from "./kit"
 import { kb_col_index, kb_matches_filter, kb_matches_search } from "../utils/ui_helpers.arca"
-import { icon_kanban, icon_plus } from "@/app/native/pkg/icons"
+import { icon_kanban, icon_plus, icon_checklist, icon_by_name } from "@/app/native/pkg/icons"
 import { eq as str_eq } from "std/string"
 
 export struct KanbanBoardProps {
@@ -14,6 +15,8 @@ export struct KanbanBoardProps {
     w: f64,
     y: f64,
     h: f64,
+    scroll_x: f64,
+    scroll_y: f64,
     ws_name: string,
     new_task: string,
     search_q: string,
@@ -28,43 +31,35 @@ export struct KanbanBoardProps {
     assignees: StringVec
 }
 
-fn noop_icon(_name: string) -> i64 {
-    return -1
+function pri_tone(pri: string): string {
+    if (str_eq(pri, "high")) { return "danger" }
+    if (str_eq(pri, "medium")) { return "warning" }
+    return "success"
 }
 
-fn pri_badge_cls(pri: string) -> string {
-    if str_eq(pri, "high") {
-        return "text-danger border-danger"
-    }
-    if str_eq(pri, "medium") {
-        return "text-warning border-warning"
-    }
-    return "text-success border-success"
-}
-
-fn lane_cards(props: KanbanBoardProps, lane_idx: i64) -> i64 {
-    let cards = el_list_new()
-    let n = props.keys.len()
-    let mut i: i64 = 0
-    let mut shown: i64 = 0
-    while i < n && shown < 10 {
-        let st = i < props.statuses.len() ? props.statuses.get(i) : "todo"
-        let pri = i < props.priorities.len() ? props.priorities.get(i) : "medium"
-        let ttl = i < props.titles.len() ? props.titles.get(i) : ""
-        let dsc = i < props.descs.len() ? props.descs.get(i) : ""
-        let k = props.keys.get(i)
-        let asg = i < props.assignees.len() ? props.assignees.get(i) : ""
-        if kb_col_index(st) == lane_idx
-        && kb_matches_filter(pri, props.pri_filter)
-        && kb_matches_search(props.search_q, k, ttl, dsc, asg)
+function lane_cards(props: KanbanBoardProps, lane_idx: i64): i64 {
+    const cards = el_list_new()
+    const n = props.keys.len()
+    let i: i64 = 0
+    let shown: i64 = 0
+    while (i < n && shown < 24) {
+        const st = i < props.statuses.len() ? props.statuses.get(i) : "todo"
+        const pri = i < props.priorities.len() ? props.priorities.get(i) : "medium"
+        const ttl = i < props.titles.len() ? props.titles.get(i) : ""
+        const dsc = i < props.descs.len() ? props.descs.get(i) : ""
+        const k = props.keys.get(i)
+        const asg = i < props.assignees.len() ? props.assignees.get(i) : ""
+        if (kb_col_index(st) === lane_idx
+            && kb_matches_filter(pri, props.pri_filter)
+            && kb_matches_search(props.search_q, k, ttl, dsc, asg))
         {
             el_list_push(
                 cards,
-                <Col className="p-2.5 gap-1.5 rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer">
+                <Col className="p-2.5 gap-1.5 rounded-lg bg-surface hover:bg-hover active:bg-active border border-subtle cursor-pointer" tooltip={ttl}>
                     <Row className="items-center gap-1.5">
                         <Text className="text-2xs font-mono text-muted">{k}</Text>
                         <Spacer />
-                        <Badge label={pri} className={cn("text-2xs", pri_badge_cls(pri))} />
+                        <KitBadge label={pri} tone={pri_tone(pri)} />
                     </Row>
                     <Text className="text-xs font-medium text-primary">{text_truncate(ttl, 42)}</Text>
                     <Text className="text-2xs text-muted">{text_truncate(asg, 20)}</Text>
@@ -74,17 +69,47 @@ fn lane_cards(props: KanbanBoardProps, lane_idx: i64) -> i64 {
         }
         i = i + 1
     }
+    if (shown === 0) {
+        el_list_push(cards, <KitEmptyState iconId={icon_checklist()} title="No tasks" subtitle="Use quick-add above" />)
+    }
     return cards
 }
 
-export fn paint_kanban_board_arcax(vp: ViewportCtx, props: KanbanBoardProps) needs { Ui } {
-    el_arena_reset()
-    let c0 = lane_cards(props, 0)
-    let c1 = lane_cards(props, 1)
-    let c2 = lane_cards(props, 2)
-    let c3 = lane_cards(props, 3)
+function lane_count(props: KanbanBoardProps, lane_idx: i64): i64 {
+    let cnt: i64 = 0
+    let i: i64 = 0
+    while (i < props.keys.len()) {
+        const st = i < props.statuses.len() ? props.statuses.get(i) : "todo"
+        if (kb_col_index(st) === lane_idx) { cnt = cnt + 1 }
+        i = i + 1
+    }
+    return cnt
+}
 
-    let board = (
+function clamp_lane_scroll(scroll_y: f64, card_count: i64, view_h: f64): f64 {
+    const content_h = to_f64(card_count) * 92.0 + 16.0
+    const max_s = content_h > view_h ? (content_h - view_h) : 0.0
+    if (scroll_y <= 0.0 || max_s <= 0.0) { return 0.0 }
+    return scroll_y > max_s ? max_s : scroll_y
+}
+
+export function paint_kanban_board_arcax(vp: ViewportCtx, props: KanbanBoardProps) needs { Ui } {
+    el_arena_reset()
+    const c0 = lane_cards(props, 0)
+    const c1 = lane_cards(props, 1)
+    const c2 = lane_cards(props, 2)
+    const c3 = lane_cards(props, 3)
+    const n0 = lane_count(props, 0)
+    const n1 = lane_count(props, 1)
+    const n2 = lane_count(props, 2)
+    const n3 = lane_count(props, 3)
+    const lane_vh = props.h > 200.0 ? (props.h - 170.0) : 120.0
+    const sy0 = clamp_lane_scroll(props.scroll_y, n0, lane_vh)
+    const sy1 = clamp_lane_scroll(props.scroll_y, n1, lane_vh)
+    const sy2 = clamp_lane_scroll(props.scroll_y, n2, lane_vh)
+    const sy3 = clamp_lane_scroll(props.scroll_y, n3, lane_vh)
+
+    const board = (
         <Col className="w-full h-full p-4 gap-3 bg-bg">
             <Row className="items-center gap-2">
                 <Icon iconId={icon_kanban()} size={16.0} className="text-indigo-400" />
@@ -96,10 +121,10 @@ export fn paint_kanban_board_arcax(vp: ViewportCtx, props: KanbanBoardProps) nee
                     focused={props.search_focus}
                     className="w-[200px] h-7 rounded-md bg-input border border-subtle text-xs text-primary"
                 />
-                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>All</Button>
-                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter == 1 ? "bg-active border-accent text-danger" : "bg-pill text-secondary")}>High</Button>
-                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter == 2 ? "bg-active border-accent text-warning" : "bg-pill text-secondary")}>Med</Button>
-                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter == 3 ? "bg-active border-accent text-success" : "bg-pill text-secondary")}>Low</Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter === 0 ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>All</Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter === 1 ? "bg-active border-accent text-danger font-semibold" : "bg-pill hover:bg-hover text-secondary")}>High</Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter === 2 ? "bg-active border-accent text-warning font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Med</Button>
+                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter === 3 ? "bg-active border-accent text-success font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Low</Button>
             </Row>
 
             <Row className="gap-2 items-center">
@@ -109,33 +134,43 @@ export fn paint_kanban_board_arcax(vp: ViewportCtx, props: KanbanBoardProps) nee
                     focused={!props.search_focus}
                     className="flex-1 h-8 rounded-lg bg-input border border-subtle text-xs text-primary"
                 />
-                <Button iconId={icon_plus()} className="h-8 px-3 rounded-lg bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white">
-                    Add Task
-                </Button>
+                <KitButton label="Add Task" iconId={icon_plus()} variant="primary" tooltip="Add task to TO DO" className="h-8" />
             </Row>
 
             <Divider />
 
-            <Row className="flex-1 gap-3">
-                <Col className="flex-1 p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
-                    <Text className="text-xs font-semibold text-secondary px-1">TO DO</Text>
-                    <Col className="flex-1 gap-2">{c0}</Col>
+            <HScroll scrollX={props.scroll_x} className="flex-1 gap-3">
+                <Col className="flex-1 min-w-[260px] h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                    <Row className="items-center gap-2 px-1">
+                        <Text className="text-xs font-semibold text-secondary">TO DO</Text>
+                        <KitBadge label={`${n0}`} />
+                    </Row>
+                    <Scroll scrollY={sy0} className="flex-1 gap-2 py-0.5 pr-1">{c0}</Scroll>
                 </Col>
-                <Col className="flex-1 p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
-                    <Text className="text-xs font-semibold text-cyan-400 px-1">IN PROGRESS</Text>
-                    <Col className="flex-1 gap-2">{c1}</Col>
+                <Col className="flex-1 min-w-[260px] h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                    <Row className="items-center gap-2 px-1">
+                        <Text className="text-xs font-semibold text-cyan-400">IN PROGRESS</Text>
+                        <KitBadge label={`${n1}`} tone="info" />
+                    </Row>
+                    <Scroll scrollY={sy1} className="flex-1 gap-2 py-0.5 pr-1">{c1}</Scroll>
                 </Col>
-                <Col className="flex-1 p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
-                    <Text className="text-xs font-semibold text-amber-400 px-1">REVIEW</Text>
-                    <Col className="flex-1 gap-2">{c2}</Col>
+                <Col className="flex-1 min-w-[260px] h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                    <Row className="items-center gap-2 px-1">
+                        <Text className="text-xs font-semibold text-amber-400">REVIEW</Text>
+                        <KitBadge label={`${n2}`} tone="warning" />
+                    </Row>
+                    <Scroll scrollY={sy2} className="flex-1 gap-2 py-0.5 pr-1">{c2}</Scroll>
                 </Col>
-                <Col className="flex-1 p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
-                    <Text className="text-xs font-semibold text-success px-1">DONE</Text>
-                    <Col className="flex-1 gap-2">{c3}</Col>
+                <Col className="flex-1 min-w-[260px] h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                    <Row className="items-center gap-2 px-1">
+                        <Text className="text-xs font-semibold text-success">DONE</Text>
+                        <KitBadge label={`${n3}`} tone="success" />
+                    </Row>
+                    <Scroll scrollY={sy3} className="flex-1 gap-2 py-0.5 pr-1">{c3}</Scroll>
                 </Col>
-            </Row>
+            </HScroll>
         </Col>
     )
 
-    let _res = paint_react_region(vp.win, board, props.x, props.y, props.w, props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, board, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }

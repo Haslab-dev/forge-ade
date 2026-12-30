@@ -7,11 +7,11 @@
 import { rt_slot_get, rt_slot_set } from "std/cell"
 import { Store, createStore, useStore, useSelector } from "react"
 
-fn slot_forge_store_cell() -> i64 {
+function slot_forge_store_cell(): i64 {
     return 80
 }
 
-fn slot_forge_store_listeners() -> i64 {
+function slot_forge_store_listeners(): i64 {
     return 81
 }
 
@@ -25,7 +25,7 @@ export struct ForgeStoreState {
     toast_msg: string
 }
 
-fn initial_forge_state() -> ForgeStoreState {
+function initial_forge_state(): ForgeStoreState {
     return ForgeStoreState {
         mode: 0,
         is_dark: true,
@@ -37,22 +37,22 @@ fn initial_forge_state() -> ForgeStoreState {
     }
 }
 
-export fn forge_store() -> Store < ForgeStoreState > {
-    let ch = rt_slot_get(slot_forge_store_cell())
-    let lh = rt_slot_get(slot_forge_store_listeners())
+export function forge_store(): Store < ForgeStoreState > {
+    const ch = rt_slot_get(slot_forge_store_cell())
+    const lh = rt_slot_get(slot_forge_store_listeners())
     if ch != 0 && lh != 0 {
         return Store < ForgeStoreState > {
             cell_handle: ch,
             listeners_handle: lh
         }
     }
-    let st = createStore < ForgeStoreState > (initial_forge_state())
+    const st = createStore < ForgeStoreState > (initial_forge_state())
     rt_slot_set(slot_forge_store_cell(), st.cell_handle)
     rt_slot_set(slot_forge_store_listeners(), st.listeners_handle)
     return st
 }
 
-export fn forge_store_sync(
+export function forge_store_sync(
 mode: i64,
 is_dark: bool,
 workspace_dir: string,
@@ -61,8 +61,8 @@ session_title: string,
 modal_kind: i64,
 toast_msg: string
 ) {
-    let st = forge_store()
-    let cur = st.get()
+    const st = forge_store()
+    const cur = st.get()
     if cur.mode != mode
     || cur.is_dark != is_dark
     || cur.workspace_dir != workspace_dir
@@ -83,11 +83,11 @@ toast_msg: string
     }
 }
 
-export fn useForgeStore() -> ForgeStoreState {
+export function useForgeStore(): ForgeStoreState {
     return useStore < ForgeStoreState > (forge_store())
 }
 
-export fn useForgeIsDark() -> bool {
+export function useForgeIsDark(): bool {
     return useSelector < ForgeStoreState, bool > (
     forge_store(),
     (s: ForgeStoreState) => s.is_dark

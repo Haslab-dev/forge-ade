@@ -1,128 +1,95 @@
-/// Declarative `.arcax` + Tailwind Bottom Status Bar, Music Pill & Pet Widget.
+/// Slim native status rail: Local, branch, and diff stats.
 
 import { el_arena_reset } from "react"
 import { Row, Text, Icon, Spacer, cn, text_truncate } from "ui"
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
 import { rail_width, statusbar_height } from "@/app/native/pkg/theme"
-import { icon_git_branch } from "@/app/native/pkg/icons"
-import { harness_short } from "@/core/acp"
+import { icon_git_branch, icon_by_name } from "@/app/native/pkg/icons"
 
 export struct StatusBarProps {
     git_branch: string,
     harness: i64,
     status_msg: string,
     tps: i64,
-    streaming: bool
+    streaming: bool,
+    changed_cnt: i64,
+    git_adds: i64,
+    git_dels: i64
 }
 
-fn noop_icon(_name: string) -> i64 {
-    return -1
-}
-
-export fn paint_status_bar_arcax(vp: ViewportCtx, props: StatusBarProps) needs { Ui } {
+export function paint_status_bar_arcax(vp: ViewportCtx, props: StatusBarProps) needs { Ui } {
     el_arena_reset()
-    let rx = rail_width()
-    let sh = statusbar_height()
-    let sy = vp.wh - sh
-    let right_lbl = props.tps > 0 ? `${props.tps} tok/s · ArcaX Metal` : "ArcaX · Metal GPU"
-    let h_cls = cn("text-2xs font-semibold", props.harness >= 1 ? "text-violet-400" : "text-indigo-400")
-    let msg_cls = cn("text-xs", props.streaming ? "text-cyan-400" : "text-muted")
+    const rx = rail_width()
+    const sh = statusbar_height()
+    const sy = vp.wh - sh
+    const branch = text_truncate(props.git_branch, 22)
+    const _h = props.harness
+    const msg_cls = cn("text-2xs", props.streaming ? "text-cyan-400" : "text-muted")
 
-    let bar = (
+    const bar = (
         <Row className="w-full h-full px-3 gap-3 items-center bg-rail border-t border-subtle">
+            <Text className="text-2xs text-muted">Local</Text>
             <Row className="gap-1.5 items-center">
-                <Icon iconId={icon_git_branch()} size={12.5} className="text-cyan-400" />
-                <Text className="text-xs font-medium text-secondary">{text_truncate(props.git_branch, 22)}</Text>
+                <Icon iconId={icon_git_branch()} size={11.0} className="text-muted" />
+                <Text className="text-2xs text-secondary">{branch}</Text>
             </Row>
-            <Text className={h_cls}>{harness_short(props.harness)}</Text>
-            <Text className={msg_cls}>{text_truncate(props.status_msg, 56)}</Text>
+            {props.changed_cnt > 0 && <Text className="text-2xs font-mono text-success">+{props.git_adds}</Text>}
+            {props.changed_cnt > 0 && <Text className="text-2xs font-mono text-danger">-{props.git_dels}</Text>}
+            <Text className={msg_cls}>{text_truncate(props.status_msg, 48)}</Text>
             <Spacer />
-            <Text className="text-xs font-medium text-muted">{right_lbl}</Text>
+            {props.tps > 0 && <Text className="text-2xs text-muted">{props.tps} tok/s</Text>}
         </Row>
     )
 
-    let _res = paint_react_region(
-        vp.win,
-        bar,
-        rx,
-        sy,
-        vp.ww - rx,
-        sh,
-        vp.mx,
-        vp.my,
-        false,
-        false,
-        false,
-        active_ui_theme(vp.is_dark),
-        noop_icon
+    const _res = paint_react_region(
+        vp.win, bar, rx, sy, vp.ww - rx, sh,
+        vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name
     )
 }
 
-export fn paint_music_pill_arcax(vp: ViewportCtx, playing: bool, track_idx: i64) needs { Ui } {
+export function paint_music_pill_arcax(vp: ViewportCtx, playing: bool, track_idx: i64) needs { Ui } {
     el_arena_reset()
-    let mw: f64 = 166.0
-    let mh: f64 = 20.0
-    let mx0 = vp.ww - 360.0
-    let my0 = vp.wh - 23.0
-    let glyph = playing ? "♫" : "♪"
-    let tname = track_idx == 0 ? "Lo-Fi Focus" : (track_idx == 1 ? "Ambient Synth" : "Deep Work")
-    let lbl = playing ? text_truncate(tname, 18) : "Music"
-    let pill = (
-        <Row className="w-full h-full px-2.5 gap-1.5 items-center rounded-full bg-pill hover:bg-hover border border-subtle cursor-pointer">
+    const mw: f64 = 166.0
+    const mh: f64 = 20.0
+    const mx0 = vp.ww - 360.0
+    const my0 = vp.wh - 23.0
+    const glyph = playing ? "♫" : "♪"
+    const tname = track_idx == 0 ? "Lo-Fi Focus" : (track_idx == 1 ? "Ambient Synth" : "Deep Work")
+    const lbl = playing ? text_truncate(tname, 18) : "Music"
+    const pill = (
+        <Row className="w-full h-full px-2.5 gap-1.5 items-center rounded-full bg-pill hover:bg-hover active:bg-active border border-subtle cursor-pointer">
             <Text className={cn("text-2xs font-semibold", playing ? "text-success" : "text-muted")}>{glyph}</Text>
             <Text className="text-2xs text-secondary">{lbl}</Text>
         </Row>
     )
-    let _res = paint_react_region(
-        vp.win,
-        pill,
-        mx0,
-        my0,
-        mw,
-        mh,
-        vp.mx,
-        vp.my,
-        false,
-        false,
-        false,
-        active_ui_theme(vp.is_dark),
-        noop_icon
+    const _res = paint_react_region(
+        vp.win, pill, mx0, my0, mw, mh,
+        vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name
     )
 }
 
-export fn paint_pet_widget_arcax(
+export function paint_pet_widget_arcax(
     vp: ViewportCtx,
     streaming: bool,
     happy: bool,
     mood_idx: i64
 ) needs { Ui } {
     el_arena_reset()
-    let pw: f64 = 104.0
-    let ph: f64 = 24.0
-    let px = vp.ww - pw - 16.0
-    let py = vp.wh - statusbar_height() - ph - 10.0
-    let face = streaming ? "(•̀ᴗ•́)و" : (happy ? "(ᵔᴥᵔ)" : "(•ᴗ•)")
-    let mood = mood_idx == 0 ? "Chill" : (mood_idx == 1 ? "Focus" : "Happy")
-    let pill = (
-        <Row className="w-full h-full px-2.5 gap-1.5 items-center justify-center rounded-full bg-elevated hover:bg-hover border border-subtle cursor-pointer">
+    const pw: f64 = 104.0
+    const ph: f64 = 24.0
+    const px = vp.ww - pw - 16.0
+    const py = vp.wh - statusbar_height() - ph - 10.0
+    const face = streaming ? "(•̀ᴗ•́)و" : (happy ? "(ᵔᴥᵔ)" : "(•ᴗ•)")
+    const mood = mood_idx == 0 ? "Chill" : (mood_idx == 1 ? "Focus" : "Happy")
+    const pill = (
+        <Row className="w-full h-full px-2.5 gap-1.5 items-center justify-center rounded-full bg-elevated hover:bg-hover active:bg-active border border-subtle cursor-pointer">
             <Text className="text-2xs font-mono text-amber-400">{face}</Text>
             <Text className="text-2xs text-muted">{mood}</Text>
         </Row>
     )
-    let _res = paint_react_region(
-        vp.win,
-        pill,
-        px,
-        py,
-        pw,
-        ph,
-        vp.mx,
-        vp.my,
-        false,
-        false,
-        false,
-        active_ui_theme(vp.is_dark),
-        noop_icon
+    const _res = paint_react_region(
+        vp.win, pill, px, py, pw, ph,
+        vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name
     )
 }

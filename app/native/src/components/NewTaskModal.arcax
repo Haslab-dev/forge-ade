@@ -1,13 +1,13 @@
-/// Declarative `.arcax` + Tailwind New Task with Agent / CLI Modal.
+/// Declarative `.arcax` + Tailwind New Task Modal with KitButton & entrance animation.
 
 import { Element, el_arena_reset } from "react"
-import { Col, Row, Text, Icon, Button, TextArea, Divider, Spacer, Modal, cn } from "ui"
+import { Col, Row, Text, Icon, Button, TextArea, Divider, Spacer, Modal, cn, anim_enter, ease_out_cubic } from "ui"
 import { paint_react_region } from "native"
 import { active_ui_theme } from "../context/ThemeContext"
-import { icon_sparkles } from "@/app/native/pkg/icons"
+import { KitButton, KitIconButton } from "./kit"
+import { icon_sparkles, icon_x, icon_by_name } from "@/app/native/pkg/icons"
 import { harness_name, harness_glyph } from "@/core/acp"
 import { permission_label, effort_label } from "@/core/rakitkode"
-import { eq as str_eq } from "std/string"
 
 export struct NewTaskProps {
     projectName: string,
@@ -17,59 +17,43 @@ export struct NewTaskProps {
     prompt: string
 }
 
-fn resolve_icon(name: string) -> i64 {
-    if str_eq(name, "sparkles") {
-        return icon_sparkles()
-    }
-    return -1
-}
-
-fn option_pill_cls(active: bool) -> string {
+function option_pill_cls(active: bool): string {
     return cn(
-        "flex-1 h-7 rounded-md border text-xs font-medium cursor-pointer",
-        active ? "bg-active border-accent text-white" : "bg-surface hover:bg-hover border-subtle text-secondary"
+        "flex-1 h-7 rounded-md border text-xs font-medium cursor-pointer transition-colors duration-150",
+        active ? "bg-active border-accent text-primary font-semibold" : "bg-surface hover:bg-hover active:bg-active border-subtle text-secondary"
     )
 }
 
-export fn NewTaskModal(
-    { projectName, harness, permMode, effortIdx, prompt }: NewTaskProps
-) -> Element {
+export function NewTaskModal({ projectName, harness, permMode, effortIdx, prompt }: NewTaskProps): Element {
     return (
         <Modal open={true}>
-            <Col className="w-[560px] p-5 gap-3 bg-modal border border-strong rounded-xl shadow-xl">
+            <Col className="w-[560px] p-5 gap-3 bg-modal border border-strong rounded-2xl shadow-xl">
                 <Row className="items-center gap-2">
-                    <Icon name="sparkles" size={16.0} className="text-violet-400" />
-                    <Text className="text-base font-semibold text-primary">
+                    <Icon iconId={icon_sparkles()} size={16.0} className="text-violet-400" />
+                    <Text className="text-base font-semibold text-primary flex-1">
                         New Task · {projectName}
                     </Text>
+                    <KitIconButton iconId={icon_x()} size={13.0} tooltip="Close (Esc)" className="w-7 h-7" />
                 </Row>
                 <Divider />
 
                 <Col className="gap-1.5">
                     <Text className="text-2xs font-semibold text-muted">AGENT HARNESS</Text>
                     <Row className="gap-1.5">
-                        <Button className={option_pill_cls(harness == 0)}>
-                            {harness_glyph(0)} {harness_name(0)}
-                        </Button>
-                        <Button className={option_pill_cls(harness == 1)}>
-                            {harness_glyph(1)} {harness_name(1)}
-                        </Button>
-                        <Button className={option_pill_cls(harness == 2)}>
-                            {harness_glyph(2)} {harness_name(2)}
-                        </Button>
-                        <Button className={option_pill_cls(harness == 3)}>
-                            {harness_glyph(3)} {harness_name(3)}
-                        </Button>
+                        <Button className={option_pill_cls(harness === 0)}>{harness_glyph(0)} Internal</Button>
+                        <Button className={option_pill_cls(harness === 1)}>{harness_glyph(1)} Antigravity</Button>
+                        <Button className={option_pill_cls(harness === 2)}>{harness_glyph(2)} Claude Code</Button>
+                        <Button className={option_pill_cls(harness === 3)}>{harness_glyph(3)} OpenCode</Button>
                     </Row>
                 </Col>
 
                 <Col className="gap-1.5">
                     <Text className="text-2xs font-semibold text-muted">PERMISSION & EFFORT</Text>
                     <Row className="gap-1.5">
-                        <Button className={option_pill_cls(permMode == 0)}>{permission_label(0)}</Button>
-                        <Button className={option_pill_cls(permMode == 1)}>{permission_label(1)}</Button>
-                        <Button className={option_pill_cls(permMode == 2)}>{permission_label(2)}</Button>
-                        <Button className={option_pill_cls(permMode == 3)}>{permission_label(3)}</Button>
+                        <Button className={option_pill_cls(permMode === 0)}>{permission_label(0)}</Button>
+                        <Button className={option_pill_cls(permMode === 1)}>{permission_label(1)}</Button>
+                        <Button className={option_pill_cls(permMode === 2)}>{permission_label(2)}</Button>
+                        <Button className={option_pill_cls(permMode === 3)}>{permission_label(3)}</Button>
                         <Button className="w-[96px] h-7 rounded-md bg-pill hover:bg-hover border border-subtle text-xs font-medium text-cyan-400">
                             Effort: {effort_label(effortIdx)}
                         </Button>
@@ -88,42 +72,26 @@ export fn NewTaskModal(
 
                 <Row className="items-center gap-2">
                     <Spacer />
-                    <Button className="h-8 px-3.5 rounded-md bg-pill hover:bg-hover border border-subtle text-xs font-medium text-secondary">
-                        Cancel
-                    </Button>
-                    <Button className="h-8 px-4 rounded-md bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white">
-                        Start Task
-                    </Button>
+                    <KitButton label="Cancel" variant="secondary" />
+                    <KitButton label="Start Task" iconId={icon_sparkles()} variant="primary" />
                 </Row>
             </Col>
         </Modal>
     )
 }
 
-export fn paint_new_task_modal_arcax(
+export function paint_new_task_modal_arcax(
     win: i64,
     ww: f64,
     wh: f64,
     mx: f64,
     my: f64,
     is_dark: bool,
-    props: NewTaskProps
+    props: NewTaskProps,
+    mouse_down: bool = false
 ) needs { Ui } {
     el_arena_reset()
-    let tree = <NewTaskModal {...props} />
-    let _res = paint_react_region(
-        win,
-        tree,
-        0.0,
-        0.0,
-        ww,
-        wh,
-        mx,
-        my,
-        false,
-        false,
-        false,
-        active_ui_theme(is_dark),
-        resolve_icon
-    )
+    const prog = ease_out_cubic(anim_enter("overlay:modal", true, 18.0))
+    const tree = <NewTaskModal {...props} />
+    const _res = paint_react_region(win, tree, 0.0, (1.0 - prog) * 12.0, ww, wh, mx, my, mouse_down, false, false, active_ui_theme(is_dark), icon_by_name)
 }

@@ -8,37 +8,37 @@ import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_star
 import { unix_ms } from "std/time"
 import { StringVec, arena_begin, arena_end } from "std/collections"
 
-fn home_dir() -> string {
-    let h = env_get("HOME")
+function home_dir(): string {
+    const h = env_get("HOME")
     if str_len(h) == 0 { return ".forge-ade" }
     return `${h}/.forge-ade`
 }
 
-fn ok_str(s: string) -> bool {
+function ok_str(s: string): bool {
     return str_len(s) > 0 && !str_eq(s, "null")
 }
 
 /// Load `~/.forge-ade/bot_groups.json`.
-export fn load_bot_groups(
+export function load_bot_groups(
     ids: StringVec, names: StringVec, leads: StringVec, policies: StringVec
-) -> i64 {
+): i64 {
     ids.clear(); names.clear(); leads.clear(); policies.clear()
     arena_begin()
-    let p = `${home_dir()}/bot_groups.json`
+    const p = `${home_dir()}/bot_groups.json`
     if fs_exists(p) {
-        let raw = fs_read(p)
+        const raw = fs_read(p)
         if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = 0
+            const n = json_array_len(raw)
+            let i: i64 = 0
             while i < n {
-                let it = json_array_get(raw, i)
-                let nm = str_trim(json_get(it, "name"))
+                const it = json_array_get(raw, i)
+                const nm = str_trim(json_get(it, "name"))
                 if ok_str(nm) {
                     ids.push(str_trim(json_get(it, "id")))
                     names.push(nm)
                     leads.push(str_trim(json_get(it, "leadBotId")))
-                    let who = str_trim(json_get(it, "whoAnswers"))
-                    let bef = str_trim(json_get(it, "beforeAct"))
+                    const who = str_trim(json_get(it, "whoAnswers"))
+                    const bef = str_trim(json_get(it, "beforeAct"))
                     policies.push(`${if ok_str(who) { who } else { "lead" }} · ${if ok_str(bef) { bef } else { "ask" }}`)
                 }
                 i = i + 1
@@ -50,28 +50,28 @@ export fn load_bot_groups(
 }
 
 /// Load `~/.forge-ade/background_tasks.json` (Bot/Agent activity log).
-export fn load_background_jobs(
+export function load_background_jobs(
     ids: StringVec, cmds: StringVec, cwds: StringVec, statuses: StringVec
-) -> i64 {
+): i64 {
     ids.clear(); cmds.clear(); cwds.clear(); statuses.clear()
     arena_begin()
-    let p = `${home_dir()}/background_tasks.json`
+    const p = `${home_dir()}/background_tasks.json`
     if fs_exists(p) {
-        let raw = fs_read(p)
+        const raw = fs_read(p)
         if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut start: i64 = 0
+            const n = json_array_len(raw)
+            let start: i64 = 0
             if n > 30 { start = n - 30 }
-            let mut i: i64 = n - 1
+            let i: i64 = n - 1
             while i >= start {
-                let it = json_array_get(raw, i)
-                let cmd = str_trim(json_get(it, "command"))
+                const it = json_array_get(raw, i)
+                const cmd = str_trim(json_get(it, "command"))
                 if ok_str(cmd) {
                     ids.push(str_trim(json_get(it, "id")))
                     cmds.push(str_left(cmd, 120))
-                    let cwd = str_trim(json_get(it, "cwd"))
+                    const cwd = str_trim(json_get(it, "cwd"))
                     cwds.push(if ok_str(cwd) { cwd } else { "~" })
-                    let st = str_trim(json_get(it, "status"))
+                    const st = str_trim(json_get(it, "status"))
                     statuses.push(if ok_str(st) { st } else { "done" })
                 }
                 i = i - 1
@@ -83,27 +83,27 @@ export fn load_background_jobs(
 }
 
 /// Load `~/.forge-ade/schedules.json` (Recurring Bot Jobs / Routines).
-export fn load_schedules(
+export function load_schedules(
     ids: StringVec, prompts: StringVec, intervals: StringVec, enableds: StringVec
-) -> i64 {
+): i64 {
     ids.clear(); prompts.clear(); intervals.clear(); enableds.clear()
     arena_begin()
-    let p = `${home_dir()}/schedules.json`
+    const p = `${home_dir()}/schedules.json`
     if fs_exists(p) {
-        let raw = fs_read(p)
+        const raw = fs_read(p)
         if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = 0
+            const n = json_array_len(raw)
+            let i: i64 = 0
             while i < n {
-                let it = json_array_get(raw, i)
-                let pr = str_trim(json_get(it, "prompt"))
+                const it = json_array_get(raw, i)
+                const pr = str_trim(json_get(it, "prompt"))
                 if ok_str(pr) {
-                    let mut id = str_trim(json_get(it, "id"))
+                    let id = str_trim(json_get(it, "id"))
                     if !ok_str(id) { id = `sched-${i}` }
-                    let mut iv = str_trim(json_get(it, "cron"))
+                    let iv = str_trim(json_get(it, "cron"))
                     if !ok_str(iv) { iv = str_trim(json_get(it, "interval")) }
                     if !ok_str(iv) { iv = "Every 15m" }
-                    let en = str_trim(json_get(it, "enabled"))
+                    const en = str_trim(json_get(it, "enabled"))
                     ids.push(id)
                     prompts.push(pr)
                     intervals.push(iv)
@@ -118,121 +118,121 @@ export fn load_schedules(
 }
 
 /// Save schedules back to `~/.forge-ade/schedules.json`.
-export fn save_schedules(
+export function save_schedules(
     ids: StringVec, prompts: StringVec, intervals: StringVec, enableds: StringVec
-) -> bool {
+): bool {
     arena_begin()
-    let p = `${home_dir()}/schedules.json`
-    let mut doc = "[\n"
-    let n = ids.len()
-    let mut i: i64 = 0
+    const p = `${home_dir()}/schedules.json`
+    let doc = "[\n"
+    const n = ids.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { doc = doc + ",\n" }
-        let en = if str_eq(enableds.get(i), "0") { "false" } else { "true" }
+        const en = if str_eq(enableds.get(i), "0") { "false" } else { "true" }
         doc = doc + `  {"id":${json_quote(ids.get(i))},"prompt":${json_quote(prompts.get(i))},"interval":${json_quote(intervals.get(i))},"enabled":${en}}`
         i = i + 1
     }
     doc = doc + "\n]\n"
-    let ok = fs_write(p, doc) >= 0
+    const ok = fs_write(p, doc) >= 0
     arena_end()
     return ok
 }
 
 /// Persist all bots back to `~/.forge-ade/bots.json` (used after editing Profile or creating a Bot).
-export fn save_bots_config(
+export function save_bots_config(
     ids: StringVec, names: StringVec, roles: StringVec,
     prompts: StringVec, workspaces: StringVec, home_sessions: StringVec
-) -> bool {
+): bool {
     arena_begin()
-    let p = `${home_dir()}/bots.json`
-    let mut doc = "[\n"
-    let n = ids.len()
-    let mut i: i64 = 0
+    const p = `${home_dir()}/bots.json`
+    let doc = "[\n"
+    const n = ids.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { doc = doc + ",\n" }
-        let bid = if str_len(ids.get(i)) > 0 { ids.get(i) } else { `bot-${unix_ms()}-${i}` }
+        const bid = if str_len(ids.get(i)) > 0 { ids.get(i) } else { `bot-${unix_ms()}-${i}` }
         doc = doc + `  {"id":${json_quote(bid)},"name":${json_quote(names.get(i))},"role":${json_quote(roles.get(i))},"systemPrompt":${json_quote(prompts.get(i))},"workspacePath":${json_quote(workspaces.get(i))},"homeSessionId":${json_quote(home_sessions.get(i))}}`
         i = i + 1
     }
     doc = doc + "\n]\n"
-    let ok = fs_write(p, doc) >= 0
+    const ok = fs_write(p, doc) >= 0
     arena_end()
     return ok
 }
 
 /// Persist MCP servers back to `~/.forge-ade/mcp_servers.json`.
-export fn save_mcp_servers(names: StringVec, cmds: StringVec, enableds: StringVec) -> bool {
+export function save_mcp_servers(names: StringVec, cmds: StringVec, enableds: StringVec): bool {
     arena_begin()
-    let p = `${home_dir()}/mcp_servers.json`
-    let mut doc = "[\n"
-    let n = names.len()
-    let mut i: i64 = 0
+    const p = `${home_dir()}/mcp_servers.json`
+    let doc = "[\n"
+    const n = names.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { doc = doc + ",\n" }
-        let en = if str_eq(enableds.get(i), "0") { "false" } else { "true" }
+        const en = if str_eq(enableds.get(i), "0") { "false" } else { "true" }
         doc = doc + `  {"name":${json_quote(names.get(i))},"command":${json_quote(cmds.get(i))},"enabled":${en}}`
         i = i + 1
     }
     doc = doc + "\n]\n"
-    let ok = fs_write(p, doc) >= 0
+    const ok = fs_write(p, doc) >= 0
     arena_end()
     return ok
 }
 
 /// Persist internal LLM providers back to `~/.forge-ade/providers_config.json`.
-export fn save_providers_config(
+export function save_providers_config(
     ids: StringVec, names: StringVec, urls: StringVec, keys: StringVec, models: StringVec
-) -> bool {
+): bool {
     arena_begin()
-    let p = `${home_dir()}/providers_config.json`
-    let mut doc = "[\n"
-    let n = ids.len()
-    let mut i: i64 = 0
+    const p = `${home_dir()}/providers_config.json`
+    let doc = "[\n"
+    const n = ids.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { doc = doc + ",\n" }
         doc = doc + `  {"id":${json_quote(ids.get(i))},"name":${json_quote(names.get(i))},"baseUrl":${json_quote(urls.get(i))},"apiKey":${json_quote(keys.get(i))},"models":[${json_quote(models.get(i))}]}`
         i = i + 1
     }
     doc = doc + "\n]\n"
-    let ok = fs_write(p, doc) >= 0
+    const ok = fs_write(p, doc) >= 0
     arena_end()
     return ok
 }
 
 /// Persist background jobs log to `~/.forge-ade/background_tasks.json`.
-export fn save_background_jobs(
+export function save_background_jobs(
     ids: StringVec, cmds: StringVec, cwds: StringVec, statuses: StringVec
-) -> bool {
+): bool {
     arena_begin()
-    let p = `${home_dir()}/background_tasks.json`
-    let mut doc = "[\n"
-    let n = ids.len()
-    let mut i: i64 = 0
+    const p = `${home_dir()}/background_tasks.json`
+    let doc = "[\n"
+    const n = ids.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { doc = doc + ",\n" }
         doc = doc + `  {"id":${json_quote(ids.get(i))},"command":${json_quote(cmds.get(i))},"cwd":${json_quote(cwds.get(i))},"status":${json_quote(statuses.get(i))}}`
         i = i + 1
     }
     doc = doc + "\n]\n"
-    let ok = fs_write(p, doc) >= 0
+    const ok = fs_write(p, doc) >= 0
     arena_end()
     return ok
 }
-export fn load_mcp_servers(names: StringVec, cmds: StringVec, enableds: StringVec) -> i64 {
+export function load_mcp_servers(names: StringVec, cmds: StringVec, enableds: StringVec): i64 {
     names.clear(); cmds.clear(); enableds.clear()
     arena_begin()
-    let p = `${home_dir()}/mcp_servers.json`
+    const p = `${home_dir()}/mcp_servers.json`
     if fs_exists(p) {
-        let raw = fs_read(p)
+        const raw = fs_read(p)
         if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = 0
+            const n = json_array_len(raw)
+            let i: i64 = 0
             while i < n {
-                let it = json_array_get(raw, i)
-                let nm = str_trim(json_get(it, "name"))
+                const it = json_array_get(raw, i)
+                const nm = str_trim(json_get(it, "name"))
                 if ok_str(nm) {
-                    let cmd = str_trim(json_get(it, "command"))
-                    let en = str_trim(json_get(it, "enabled"))
+                    const cmd = str_trim(json_get(it, "command"))
+                    const en = str_trim(json_get(it, "enabled"))
                     names.push(nm)
                     cmds.push(if ok_str(cmd) { cmd } else { "stdio" })
                     enableds.push(if str_eq(en, "false") { "0" } else { "1" })
@@ -246,16 +246,16 @@ export fn load_mcp_servers(names: StringVec, cmds: StringVec, enableds: StringVe
 }
 
 /// Load directory names from `~/.forge-ade/<subdir>` (`skills`, `plugins`, `memory`).
-export fn load_forge_subdir(subdir: string, out: StringVec) -> i64 {
+export function load_forge_subdir(subdir: string, out: StringVec): i64 {
     out.clear()
     arena_begin()
-    let d = `${home_dir()}/${subdir}`
+    const d = `${home_dir()}/${subdir}`
     if fs_exists(d) {
-        let listing = fs_list_dir(d)
-        let n = str_split_count(listing, "\n")
-        let mut i: i64 = 0
+        const listing = fs_list_dir(d)
+        const n = str_split_count(listing, "\n")
+        let i: i64 = 0
         while i < n && out.len() < 80 {
-            let e = str_trim(str_split(listing, "\n", i))
+            const e = str_trim(str_split(listing, "\n", i))
             if str_len(e) > 0 && !str_starts_with(e, ".") { out.push(e) }
             i = i + 1
         }

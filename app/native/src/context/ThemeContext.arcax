@@ -29,11 +29,11 @@ import {
     border_strong
 } from "@/app/native/pkg/theme"
 
-fn slot_theme_ctx_stack() -> i64 {
+function slot_theme_ctx_stack(): i64 {
     return 82
 }
 
-fn slot_theme_ctx_default() -> i64 {
+function slot_theme_ctx_default(): i64 {
     return 83
 }
 
@@ -43,10 +43,11 @@ export struct ViewportCtx {
     wh: f64,
     mx: f64,
     my: f64,
+    mouse_down: bool,
     is_dark: bool
 }
 
-export fn active_ui_theme(is_dark: bool) -> Theme {
+export function active_ui_theme(is_dark: bool): Theme {
     return Theme {
         is_dark: is_dark,
         bg: bg_canvas(),
@@ -76,28 +77,28 @@ export fn active_ui_theme(is_dark: bool) -> Theme {
     }
 }
 
-export fn theme_context() -> Context<Theme> {
-    let sh = rt_slot_get(slot_theme_ctx_stack())
-    let dh = rt_slot_get(slot_theme_ctx_default())
+export function theme_context(): Context<Theme> {
+    const sh = rt_slot_get(slot_theme_ctx_stack())
+    const dh = rt_slot_get(slot_theme_ctx_default())
     if sh != 0 && dh != 0 {
         return Context<Theme> {
             stack_handle: sh,
             default_handle: dh
         }
     }
-    let ctx = createContext<Theme>(active_ui_theme(true))
+    const ctx = createContext<Theme>(active_ui_theme(true))
     rt_slot_set(slot_theme_ctx_stack(), ctx.stack_handle)
     rt_slot_set(slot_theme_ctx_default(), ctx.default_handle)
     return ctx
 }
 
-export fn useTheme() -> Theme {
+export function useTheme(): Theme {
     return useContext<Theme>(theme_context())
 }
 
-export fn ThemeProvider(isDark: bool = true, children: i64 = 0) -> Element {
-    let ctx = theme_context()
-    let theme = active_ui_theme(isDark)
+export function ThemeProvider(isDark: bool = true, children: i64 = 0): Element {
+    const ctx = theme_context()
+    const theme = active_ui_theme(isDark)
     return (
         <ctx.Provider value={theme}>
             {children}

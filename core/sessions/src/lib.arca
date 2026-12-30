@@ -8,88 +8,103 @@ import { get as json_get, is_array as json_is_array, array_len as json_array_len
 import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, ends_with as str_ends_with, left as str_left, split as str_split, split_count as str_split_count, parse_i64, contains as str_contains, replace as str_replace } from "std/string"
 import { unix_ms } from "std/time"
 import { StringVec, StringMap, Vec, arena_begin, arena_end } from "std/collections"
+import { write_file_atomic } from "@/core/fsutil"
+import {
+    board_mtime as board_mtime_core, load_tasks_full, save_tasks_full
+} from "@/core/board"
 
-export fn forge_home_dir() -> string {
-    let home = env_get("HOME")
+export function forge_home_dir(): string {
+    const home = env_get("HOME")
     if str_len(home) == 0 { return ".forge-ade" }
     return `${home}/.forge-ade`
 }
 
-export fn providers_config_path() -> string { return `${forge_home_dir()}/providers_config.json` }
-export fn bots_config_path() -> string      { return `${forge_home_dir()}/bots.json` }
-export fn recent_workspaces_path() -> string { return `${forge_home_dir()}/recent-workspaces.json` }
-export fn agent_sessions_path() -> string   { return `${forge_home_dir()}/agent_sessions.json` }
-export fn ag_accounts_path() -> string      { return `${forge_home_dir()}/antigravity_accounts.json` }
-export fn sessions_dir() -> string          { return `${forge_home_dir()}/sessions` }
+export function providers_config_path(): string { return `${forge_home_dir()}/providers_config.json` }
+export function bots_config_path(): string      { return `${forge_home_dir()}/bots.json` }
+export function recent_workspaces_path(): string { return `${forge_home_dir()}/recent-workspaces.json` }
+export function agent_sessions_path(): string   { return `${forge_home_dir()}/agent_sessions.json` }
+export function ag_accounts_path(): string      { return `${forge_home_dir()}/antigravity_accounts.json` }
+export function sessions_dir(): string          { return `${forge_home_dir()}/sessions` }
 
-fn valid_str(s: string) -> bool {
+function valid_str(s: string): bool {
     return str_len(s) > 0 && !str_eq(s, "null")
 }
 
-fn is_uuid_like(name: string) -> bool {
+function round_pct(raw: string): i64 {
+    if !valid_str(raw) { return 0 }
+    const whole = parse_i64(str_split(raw, ".", 0))
+    if str_split_count(raw, ".") < 2 { return whole }
+    const frac = str_split(raw, ".", 1)
+    if str_len(frac) == 0 { return whole }
+    const digit = parse_i64(str_split(frac, "", 0))
+    if digit >= 5 { return whole + 1 }
+    return whole
+}
+
+function is_uuid_like(name: string): bool {
     return str_len(name) == 36 && str_contains(name, "-")
 }
 
-fn fmt_seconds(sec: i64) -> string {
+function fmt_seconds(sec: i64): string {
     if sec < 60 { return `${sec}s` }
-    let m = sec / 60
-    let s = sec % 60
+    const m = sec / 60
+    const s = sec % 60
     return `${m}m ${s}s`
 }
 
-fn fmt_rel_time(mtime_ms: i64, now_ms: i64) -> string {
-    let diff = (now_ms - mtime_ms) / 1000
+function fmt_rel_time(mtime_ms: i64, now_ms: i64): string {
+    const diff = (now_ms - mtime_ms) / 1000
     if diff < 60 { return "now" }
     if diff < 3600 { return `${diff / 60}m` }
     if diff < 86400 { return `${diff / 3600}h` }
-    let days = diff / 86400
+    const days = diff / 86400
     if days < 30 { return `${days}d` }
     return `${days / 30}mo`
 }
 
-fn path_leaf(p: string) -> string {
-    let n = str_split_count(p, "/")
+function path_leaf(p: string): string {
+    const n = str_split_count(p, "/")
     if n <= 1 { return p }
     return str_split(p, "/", n - 1)
 }
 
-fn path_parent_short(p: string) -> string {
-    let n = str_split_count(p, "/")
+function path_parent_short(p: string): string {
+    const n = str_split_count(p, "/")
     if n <= 2 { return "" }
-    let p1 = str_split(p, "/", n - 2)
+    const p1 = str_split(p, "/", n - 2)
     if n >= 4 {
-        let p2 = str_split(p, "/", n - 3)
+        const p2 = str_split(p, "/", n - 3)
         return `${p2}/${p1}`
     }
     return p1
 }
 
-fn clean_pipe(s: string) -> string {
-    let mut out = str_trim(s)
+function clean_pipe(s: string): string {
+    let out = str_trim(s)
     // Strip newlines/pipes so structured row stays single-line
-    let n = str_split_count(out, "\n")
+    const n = str_split_count(out, "\n")
     if n > 1 { out = str_trim(str_split(out, "\n", 0)) }
-    let pn = str_split_count(out, "|")
+    const pn = str_split_count(out, "|")
     if pn > 1 { out = str_trim(str_split(out, "|", 0)) }
     return out
 }
 
-fn encode_preview(s: string) -> string {
-    let trimmed = str_left(str_trim(s), 480)
+function encode_preview(s: string): string {
+    const trimmed = str_left(str_trim(s), 480)
     return str_replace(str_replace(str_replace(trimmed, "|", "/"), "\r", ""), "\n", "\t")
 }
 
-fn extract_tool_target(tname: string, cmd_raw: string) -> string {
-    let mut target = ""
+function extract_tool_target(tname: string, cmd_raw: string): string {
+    let target = ""
     if str_starts_with(cmd_raw, "{") {
-        let p1 = str_trim(json_get(cmd_raw, "Path"))
-        let p2 = str_trim(json_get(cmd_raw, "file_path"))
-        let p3 = str_trim(json_get(cmd_raw, "path"))
-        let c1 = str_trim(json_get(cmd_raw, "CommandLine"))
-        let c2 = str_trim(json_get(cmd_raw, "command"))
-        let q1 = str_trim(json_get(cmd_raw, "query"))
-        let q2 = str_trim(json_get(cmd_raw, "pattern"))
-        let r1 = str_trim(json_get(cmd_raw, "Role"))
+        const p1 = str_trim(json_get(cmd_raw, "Path"))
+        const p2 = str_trim(json_get(cmd_raw, "file_path"))
+        const p3 = str_trim(json_get(cmd_raw, "path"))
+        const c1 = str_trim(json_get(cmd_raw, "CommandLine"))
+        const c2 = str_trim(json_get(cmd_raw, "command"))
+        const q1 = str_trim(json_get(cmd_raw, "query"))
+        const q2 = str_trim(json_get(cmd_raw, "pattern"))
+        const r1 = str_trim(json_get(cmd_raw, "Role"))
         if valid_str(p1) { target = p1 }
         else if valid_str(p2) { target = p2 }
         else if valid_str(p3) { target = p3 }
@@ -102,11 +117,11 @@ fn extract_tool_target(tname: string, cmd_raw: string) -> string {
     if str_len(target) == 0 && valid_str(cmd_raw) && !str_starts_with(cmd_raw, "{") {
         target = cmd_raw
     }
-    let _tn = tname
+    const _tn = tname
     return clean_pipe(target)
 }
 
-fn classify_tool_kind(tname: string) -> string {
+function classify_tool_kind(tname: string): string {
     if str_eq(tname, "read_file") || str_eq(tname, "Read") || str_eq(tname, "view_file") { return "Read" }
     if str_eq(tname, "edit_file") || str_eq(tname, "Edit") || str_eq(tname, "write_file") || str_eq(tname, "Write") || str_eq(tname, "replace_file_content") { return "Edit" }
     if str_eq(tname, "run_command") || str_eq(tname, "Bash") || str_eq(tname, "bash") || str_eq(tname, "exec") { return "Run" }
@@ -117,23 +132,23 @@ fn classify_tool_kind(tname: string) -> string {
 
 /// Extract main text, collapsible `work_summary`, and structured `work_detail` from a session message JSON object.
 /// Called inside an active `arena_begin()` scope; results are deep-copied into `StringVec`.
-fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_out: StringVec) {
-    let mut content = str_trim(json_get(item, "content"))
+function extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_out: StringVec) {
+    let content = str_trim(json_get(item, "content"))
     if str_eq(content, "null") { content = "" }
 
-    let mut work_det = ""
-    let mut tool_cnt: i64 = 0
-    let mut think_cnt: i64 = 0
-    let mut edit_cnt: i64 = 0
+    let work_det = ""
+    let tool_cnt: i64 = 0
+    let think_cnt: i64 = 0
+    let edit_cnt: i64 = 0
 
     if json_is_array(content) {
-        let cn = json_array_len(content)
-        let mut ci: i64 = 0
-        let mut acc = ""
+        const cn = json_array_len(content)
+        let ci: i64 = 0
+        let acc = ""
         while ci < cn {
-            let part = json_array_get(content, ci)
-            let ptype = str_trim(json_get(part, "type"))
-            let ptext = str_trim(json_get(part, "text"))
+            const part = json_array_get(content, ci)
+            const ptype = str_trim(json_get(part, "type"))
+            const ptext = str_trim(json_get(part, "text"))
             if (str_eq(ptype, "text") || str_len(ptype) == 0) && valid_str(ptext) {
                 if str_len(acc) > 0 { acc = acc + "\n\n" }
                 acc = acc + ptext
@@ -141,10 +156,10 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
                 think_cnt = think_cnt + 1
                 work_det = work_det + `THINK|Thought|${str_left(clean_pipe(ptext), 140)}||0\n`
             } else if str_eq(ptype, "tool_use") {
-                let tn = str_trim(json_get(part, "name"))
+                const tn = str_trim(json_get(part, "name"))
                 if valid_str(tn) {
                     tool_cnt = tool_cnt + 1
-                    let kind = classify_tool_kind(tn)
+                    const kind = classify_tool_kind(tn)
                     if str_eq(kind, "Edit") { edit_cnt = edit_cnt + 1 }
                     work_det = work_det + `TOOL|${kind}|ok|${tn}||0\n`
                 }
@@ -154,25 +169,25 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
         content = str_trim(acc)
     }
 
-    let tex = json_get(item, "toolExecutions")
+    const tex = json_get(item, "toolExecutions")
     if json_is_array(tex) {
-        let tn = json_array_len(tex)
-        let mut ti: i64 = 0
+        const tn = json_array_len(tex)
+        let ti: i64 = 0
         while ti < tn {
-            let t = json_array_get(tex, ti)
-            let tname = str_trim(json_get(t, "toolName"))
-            let tstat = str_trim(json_get(t, "status"))
-            let dur_ms = parse_i64(str_trim(json_get(t, "durationMs")))
-            let cmd = str_trim(json_get(t, "command"))
-            let tout = str_trim(json_get(t, "output"))
+            const t = json_array_get(tex, ti)
+            const tname = str_trim(json_get(t, "toolName"))
+            const tstat = str_trim(json_get(t, "status"))
+            const dur_ms = parse_i64(str_trim(json_get(t, "durationMs")))
+            const cmd = str_trim(json_get(t, "command"))
+            const tout = str_trim(json_get(t, "output"))
             if valid_str(tname) {
                 tool_cnt = tool_cnt + 1
-                let kind = classify_tool_kind(tname)
+                const kind = classify_tool_kind(tname)
                 if str_eq(kind, "Edit") { edit_cnt = edit_cnt + 1 }
                 let st = if str_eq(tstat, "error") || str_eq(tstat, "failed") { "fail" } else { "ok" }
-                let raw_target = extract_tool_target(tname, cmd)
-                let mut leaf = raw_target
-                let mut sub_dir = ""
+                const raw_target = extract_tool_target(tname, cmd)
+                let leaf = raw_target
+                let sub_dir = ""
                 if (str_eq(kind, "Read") || str_eq(kind, "Edit")) && str_contains(raw_target, "/") {
                     leaf = path_leaf(raw_target)
                     sub_dir = path_parent_short(raw_target)
@@ -180,23 +195,23 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
                     leaf = str_left(raw_target, 74)
                 }
                 if str_len(leaf) == 0 { leaf = tname }
-                let out_enc = if valid_str(tout) { encode_preview(tout) } else { "" }
+                const out_enc = if valid_str(tout) { encode_preview(tout) } else { "" }
                 work_det = work_det + `TOOL|${kind}|${st}|${leaf}|${sub_dir}|${dur_ms}|${raw_target}|${out_enc}\n`
             }
             ti = ti + 1
         }
     }
 
-    let blocks = json_get(item, "blocks")
+    const blocks = json_get(item, "blocks")
     if json_is_array(blocks) {
-        let bn = json_array_len(blocks)
-        let mut bi: i64 = 0
-        let mut text_acc = ""
+        const bn = json_array_len(blocks)
+        let bi: i64 = 0
+        let text_acc = ""
         while bi < bn {
-            let blk = json_array_get(blocks, bi)
-            let mut btype = str_trim(json_get(blk, "kind"))
+            const blk = json_array_get(blocks, bi)
+            let btype = str_trim(json_get(blk, "kind"))
             if !valid_str(btype) { btype = str_trim(json_get(blk, "block_type")) }
-            let btext = str_trim(json_get(blk, "text"))
+            const btext = str_trim(json_get(blk, "text"))
             if (str_eq(btype, "text") || str_len(btype) == 0) && valid_str(btext) {
                 if str_len(text_acc) > 0 { text_acc = text_acc + "\n\n" }
                 text_acc = text_acc + btext
@@ -204,10 +219,10 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
                 think_cnt = think_cnt + 1
                 work_det = work_det + `THINK|Thought|${str_left(clean_pipe(btext), 140)}||0\n`
             } else if str_eq(btype, "tool_use") {
-                let tn = str_trim(json_get(blk, "name"))
+                const tn = str_trim(json_get(blk, "name"))
                 if valid_str(tn) && tool_cnt == 0 {
                     tool_cnt = tool_cnt + 1
-                    let kind = classify_tool_kind(tn)
+                    const kind = classify_tool_kind(tn)
                     work_det = work_det + `TOOL|${kind}|ok|${tn}||0\n`
                 }
             }
@@ -217,15 +232,15 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
     }
 
     // Check structured file changes array on message
-    let chgs = json_get(item, "changes")
-    let mut chg_files: i64 = 0
-    let mut chg_add: i64 = 0
-    let mut chg_del: i64 = 0
+    const chgs = json_get(item, "changes")
+    let chg_files: i64 = 0
+    let chg_add: i64 = 0
+    let chg_del: i64 = 0
     if json_is_array(chgs) {
         chg_files = json_array_len(chgs)
-        let mut ci: i64 = 0
+        let ci: i64 = 0
         while ci < chg_files {
-            let co = json_array_get(chgs, ci)
+            const co = json_array_get(chgs, ci)
             chg_add = chg_add + parse_i64(str_trim(json_get(co, "additions")))
             chg_del = chg_del + parse_i64(str_trim(json_get(co, "deletions")))
             ci = ci + 1
@@ -237,18 +252,18 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
         work_det = work_det + `FILES|${chg_files}|${chg_add}|${chg_del}|0\n`
     }
 
-    let think_sec = parse_i64(str_trim(json_get(item, "thinkingTimeSec")))
-    let dur_ms2 = parse_i64(str_trim(json_get(item, "duration_ms")))
-    let sec = if think_sec > 0 { think_sec } else if dur_ms2 >= 1000 { dur_ms2 / 1000 } else { 0 }
-    let ts_raw = str_trim(json_get(item, "timestamp"))
-    let ts_str = if valid_str(ts_raw) && str_len(ts_raw) >= 16 { str_left(ts_raw, 16) } else { "" }
+    const think_sec = parse_i64(str_trim(json_get(item, "thinkingTimeSec")))
+    const dur_ms2 = parse_i64(str_trim(json_get(item, "duration_ms")))
+    const sec = if think_sec > 0 { think_sec } else if dur_ms2 >= 1000 { dur_ms2 / 1000 } else { 0 }
+    const ts_raw = str_trim(json_get(item, "timestamp"))
+    const ts_str = if valid_str(ts_raw) && str_len(ts_raw) >= 16 { str_left(ts_raw, 16) } else { "" }
 
-    let mut summary = ""
+    let summary = ""
     if sec > 0 || tool_cnt > 0 || think_cnt > 0 {
-        let time_part = if sec > 0 { `Worked for ${fmt_seconds(sec)}` } else { "Worked" }
-        let mut count_part = ""
+        const time_part = if sec > 0 { `Worked for ${fmt_seconds(sec)}` } else { "Worked" }
+        let count_part = ""
         if tool_cnt > 0 {
-            let unit = if tool_cnt == 1 { "tool call" } else { "tool calls" }
+            const unit = if tool_cnt == 1 { "tool call" } else { "tool calls" }
             count_part = `${tool_cnt} ${unit}`
         } else {
             count_part = "thinking"
@@ -265,44 +280,44 @@ fn extract_msg_parts(item: string, text_out: StringVec, sum_out: StringVec, det_
 }
 
 /// Discover real ForgeADE project groups under `~/.forge-ade/sessions/<project>/` (0-leak per-file arena).
-export fn load_project_groups(
+export function load_project_groups(
     names_out: StringVec,
     counts_out: Vec,
     ws_paths_out: StringVec,
     max_projects: i64
-) -> i64 {
+): i64 {
     names_out.clear()
-    while counts_out.len() > 0 { let _p = counts_out.pop() }
+    while counts_out.len() > 0 { const _p = counts_out.pop() }
     ws_paths_out.clear()
 
-    let dir = sessions_dir()
+    const dir = sessions_dir()
     if !fs_exists(dir) { return 0 }
 
-    let cand_names = StringVec.new()
-    let cand_counts = Vec.new()
-    let cand_mtimes = Vec.new()
-    let cand_sample = StringVec.new()
+    const cand_names = StringVec.new()
+    const cand_counts = Vec.new()
+    const cand_mtimes = Vec.new()
+    const cand_sample = StringVec.new()
 
     arena_begin()
-    let listing = fs_list_dir(dir)
-    let n = str_split_count(listing, "\n")
-    let mut i: i64 = 0
+    const listing = fs_list_dir(dir)
+    const n = str_split_count(listing, "\n")
+    let i: i64 = 0
     while i < n {
-        let sub = str_trim(str_split(listing, "\n", i))
+        const sub = str_trim(str_split(listing, "\n", i))
         if str_len(sub) > 0 && !str_starts_with(sub, ".") && !is_uuid_like(sub) {
-            let sp = `${dir}/${sub}`
+            const sp = `${dir}/${sub}`
             if fs_is_dir(sp) {
-                let files = fs_list_dir(sp)
-                let fn_cnt = str_split_count(files, "\n")
-                let mut j: i64 = 0
-                let mut valid_cnt: i64 = 0
-                let mut max_mt: i64 = 0
-                let mut sample_path = ""
+                const files = fs_list_dir(sp)
+                const fn_cnt = str_split_count(files, "\n")
+                let j: i64 = 0
+                let valid_cnt: i64 = 0
+                let max_mt: i64 = 0
+                let sample_path = ""
                 while j < fn_cnt {
-                    let f = str_trim(str_split(files, "\n", j))
+                    const f = str_trim(str_split(files, "\n", j))
                     if str_len(f) > 5 && str_ends_with(f, ".json") && !str_eq(f, "info.json") {
-                        let full = `${sp}/${f}`
-                        let mt = fs_mtime(full)
+                        const full = `${sp}/${f}`
+                        const mt = fs_mtime(full)
                         valid_cnt = valid_cnt + 1
                         if mt > max_mt { max_mt = mt; sample_path = full }
                     }
@@ -320,33 +335,33 @@ export fn load_project_groups(
     }
     arena_end()
 
-    let used = StringMap.new()
-    let total = cand_names.len()
+    const used = StringMap.new()
+    const total = cand_names.len()
     while names_out.len() < max_projects && used.len() < total {
-        let mut best: i64 = -1
-        let mut best_mt: i64 = -1
-        let mut k: i64 = 0
+        let best: i64 = -1
+        let best_mt: i64 = -1
+        let k: i64 = 0
         while k < total {
-            let nm = cand_names.get(k)
+            const nm = cand_names.get(k)
             if !used.contains(nm) {
-                let mt = cand_mtimes.get(k)
+                const mt = cand_mtimes.get(k)
                 if best == -1 || mt > best_mt { best_mt = mt; best = k }
             }
             k = k + 1
         }
         if best < 0 { break }
-        let bnm = cand_names.get(best)
+        const bnm = cand_names.get(best)
         used.set(bnm, "1")
         names_out.push(bnm)
         counts_out.push(cand_counts.get(best))
 
         // Per-file arena so sample JSON is freed immediately!
         arena_begin()
-        let spath = cand_sample.get(best)
-        let mut wsp = ""
+        const spath = cand_sample.get(best)
+        let wsp = ""
         if str_len(spath) > 0 {
-            let raw = fs_read(spath)
-            let wp = str_trim(json_get(raw, "workspacePath"))
+            const raw = fs_read(spath)
+            const wp = str_trim(json_get(raw, "workspacePath"))
             if valid_str(wp) { wsp = wp }
         }
         ws_paths_out.push(wsp)
@@ -358,28 +373,28 @@ export fn load_project_groups(
 }
 
 /// Load sessions belonging to ONE project (`~/.forge-ade/sessions/<project>/*.json`), 0-leak per-file arena.
-export fn load_project_sessions(
+export function load_project_sessions(
     project: string,
     paths_out: StringVec,
     titles_out: StringVec,
     metas_out: StringVec,
     kinds_out: StringVec,
     max_count: i64
-) -> i64 {
+): i64 {
     paths_out.clear(); titles_out.clear(); metas_out.clear(); kinds_out.clear()
-    let all_p = StringVec.new()
-    let all_mt = Vec.new()
+    const all_p = StringVec.new()
+    const all_mt = Vec.new()
 
     arena_begin()
-    let sp = `${sessions_dir()}/${project}`
+    const sp = `${sessions_dir()}/${project}`
     if fs_exists(sp) {
-        let listing = fs_list_dir(sp)
-        let n = str_split_count(listing, "\n")
-        let mut i: i64 = 0
+        const listing = fs_list_dir(sp)
+        const n = str_split_count(listing, "\n")
+        let i: i64 = 0
         while i < n {
-            let f = str_trim(str_split(listing, "\n", i))
+            const f = str_trim(str_split(listing, "\n", i))
             if str_len(f) > 5 && str_ends_with(f, ".json") && !str_eq(f, "info.json") {
-                let full = `${sp}/${f}`
+                const full = `${sp}/${f}`
                 all_p.push(full)
                 all_mt.push(fs_mtime(full))
             }
@@ -388,38 +403,38 @@ export fn load_project_sessions(
     }
     arena_end()
 
-    let now_ms = unix_ms()
-    let used = StringMap.new()
-    let total = all_p.len()
+    const now_ms = unix_ms()
+    const used = StringMap.new()
+    const total = all_p.len()
     while paths_out.len() < max_count && used.len() < total {
-        let mut best: i64 = -1
-        let mut best_mt: i64 = -1
-        let mut k: i64 = 0
+        let best: i64 = -1
+        let best_mt: i64 = -1
+        let k: i64 = 0
         while k < total {
-            let p = all_p.get(k)
+            const p = all_p.get(k)
             if !used.contains(p) {
-                let mt = all_mt.get(k)
+                const mt = all_mt.get(k)
                 if best == -1 || mt > best_mt { best_mt = mt; best = k }
             }
             k = k + 1
         }
         if best < 0 { break }
-        let bp = all_p.get(best)
-        let bmt = all_mt.get(best)
+        const bp = all_p.get(best)
+        const bmt = all_mt.get(best)
         used.set(bp, "1")
 
         arena_begin()
-        let raw = fs_read(bp)
-        let bid = str_trim(json_get(raw, "botId"))
-        let bid2 = str_trim(json_get(raw, "bot_id"))
+        const raw = fs_read(bp)
+        const bid = str_trim(json_get(raw, "botId"))
+        const bid2 = str_trim(json_get(raw, "bot_id"))
         if !valid_str(bid) && !valid_str(bid2) {
-            let mut title = str_trim(json_get(raw, "title"))
+            let title = str_trim(json_get(raw, "title"))
             if !valid_str(title) { title = str_trim(json_get(raw, "name")) }
             if !valid_str(title) { title = "Untitled Session" }
-            let atype = str_trim(json_get(raw, "agentType"))
-            let aid = str_trim(json_get(raw, "agentId"))
-            let kind = if str_eq(atype, "acp") || str_eq(aid, "agent-agy") { "ACP" } else { "Internal" }
-            let rel = fmt_rel_time(bmt, now_ms)
+            const atype = str_trim(json_get(raw, "agentType"))
+            const aid = str_trim(json_get(raw, "agentId"))
+            const kind = if str_eq(atype, "acp") || str_eq(aid, "agent-agy") { "ACP" } else { "Internal" }
+            const rel = fmt_rel_time(bmt, now_ms)
             paths_out.push(bp)
             titles_out.push(title)
             metas_out.push(rel)
@@ -432,39 +447,39 @@ export fn load_project_sessions(
 }
 
 /// Load unified recent sessions across ALL project subdirectories (0-leak per-file arena).
-export fn load_all_recent_sessions(
+export function load_all_recent_sessions(
     paths_out: StringVec,
     titles_out: StringVec,
     projs_out: StringVec,
     kinds_out: StringVec,
     is_today_out: Vec,
     max_count: i64
-) -> i64 {
+): i64 {
     paths_out.clear(); titles_out.clear(); projs_out.clear(); kinds_out.clear()
-    while is_today_out.len() > 0 { let _p = is_today_out.pop() }
+    while is_today_out.len() > 0 { const _p = is_today_out.pop() }
 
-    let all_p = StringVec.new()
-    let all_proj = StringVec.new()
-    let all_mt = Vec.new()
+    const all_p = StringVec.new()
+    const all_proj = StringVec.new()
+    const all_mt = Vec.new()
 
     arena_begin()
-    let dir = sessions_dir()
+    const dir = sessions_dir()
     if fs_exists(dir) {
-        let top_list = fs_list_dir(dir)
-        let n = str_split_count(top_list, "\n")
-        let mut i: i64 = 0
+        const top_list = fs_list_dir(dir)
+        const n = str_split_count(top_list, "\n")
+        let i: i64 = 0
         while i < n {
-            let entry = str_trim(str_split(top_list, "\n", i))
+            const entry = str_trim(str_split(top_list, "\n", i))
             if str_len(entry) > 0 && !str_starts_with(entry, ".") && !is_uuid_like(entry) {
-                let full = `${dir}/${entry}`
+                const full = `${dir}/${entry}`
                 if fs_is_dir(full) {
-                    let sub_list = fs_list_dir(full)
-                    let sn = str_split_count(sub_list, "\n")
-                    let mut j: i64 = 0
+                    const sub_list = fs_list_dir(full)
+                    const sn = str_split_count(sub_list, "\n")
+                    let j: i64 = 0
                     while j < sn {
-                        let f = str_trim(str_split(sub_list, "\n", j))
+                        const f = str_trim(str_split(sub_list, "\n", j))
                         if str_len(f) > 5 && str_ends_with(f, ".json") && !str_eq(f, "info.json") {
-                            let fp = `${full}/${f}`
+                            const fp = `${full}/${f}`
                             all_p.push(fp)
                             all_proj.push(entry)
                             all_mt.push(fs_mtime(fp))
@@ -480,38 +495,38 @@ export fn load_all_recent_sessions(
     }
     arena_end()
 
-    let cutoff_ms = unix_ms() - 86400000
-    let used = StringMap.new()
-    let total = all_p.len()
+    const cutoff_ms = unix_ms() - 86400000
+    const used = StringMap.new()
+    const total = all_p.len()
     while paths_out.len() < max_count && used.len() < total {
-        let mut best: i64 = -1
-        let mut best_mt: i64 = -1
-        let mut k: i64 = 0
+        let best: i64 = -1
+        let best_mt: i64 = -1
+        let k: i64 = 0
         while k < total {
-            let p = all_p.get(k)
+            const p = all_p.get(k)
             if !used.contains(p) {
-                let mt = all_mt.get(k)
+                const mt = all_mt.get(k)
                 if best == -1 || mt > best_mt { best_mt = mt; best = k }
             }
             k = k + 1
         }
         if best < 0 { break }
-        let bp = all_p.get(best)
-        let bproj = all_proj.get(best)
-        let bmt = all_mt.get(best)
+        const bp = all_p.get(best)
+        const bproj = all_proj.get(best)
+        const bmt = all_mt.get(best)
         used.set(bp, "1")
 
         arena_begin()
-        let raw = fs_read(bp)
-        let bid = str_trim(json_get(raw, "botId"))
-        let bid2 = str_trim(json_get(raw, "bot_id"))
+        const raw = fs_read(bp)
+        const bid = str_trim(json_get(raw, "botId"))
+        const bid2 = str_trim(json_get(raw, "bot_id"))
         if !valid_str(bid) && !valid_str(bid2) {
-            let mut title = str_trim(json_get(raw, "title"))
+            let title = str_trim(json_get(raw, "title"))
             if !valid_str(title) { title = str_trim(json_get(raw, "name")) }
             if valid_str(title) {
-                let atype = str_trim(json_get(raw, "agentType"))
-                let aid = str_trim(json_get(raw, "agentId"))
-                let kind = if str_eq(atype, "acp") || str_eq(aid, "agent-agy") { "ACP" } else { "Internal" }
+                const atype = str_trim(json_get(raw, "agentType"))
+                const aid = str_trim(json_get(raw, "agentId"))
+                const kind = if str_eq(atype, "acp") || str_eq(aid, "agent-agy") { "ACP" } else { "Internal" }
                 paths_out.push(bp)
                 titles_out.push(title)
                 projs_out.push(bproj)
@@ -527,41 +542,41 @@ export fn load_all_recent_sessions(
 }
 
 /// Load ALL real sessions for a specific Bot across `~/.forge-ade/sessions/<project>/` (0-leak arena).
-export fn load_bot_sessions(
+export function load_bot_sessions(
     bot_id: string,
     home_sess_id: string,
     paths_out: StringVec,
     titles_out: StringVec,
     metas_out: StringVec
-) -> i64 {
+): i64 {
     paths_out.clear(); titles_out.clear(); metas_out.clear()
-    let cand_p = StringVec.new()
-    let cand_mt = Vec.new()
+    const cand_p = StringVec.new()
+    const cand_mt = Vec.new()
 
     arena_begin()
-    let dir = sessions_dir()
+    const dir = sessions_dir()
     if fs_exists(dir) {
-        let home_fname = if str_len(home_sess_id) > 0 { `${home_sess_id}.json` } else { "" }
-        let bot_prefix = `arca_bot_${bot_id}_`
-        let top_list = fs_list_dir(dir)
-        let n = str_split_count(top_list, "\n")
-        let mut i: i64 = 0
+        const home_fname = if str_len(home_sess_id) > 0 { `${home_sess_id}.json` } else { "" }
+        const bot_prefix = `arca_bot_${bot_id}_`
+        const top_list = fs_list_dir(dir)
+        const n = str_split_count(top_list, "\n")
+        let i: i64 = 0
         while i < n {
-            let entry = str_trim(str_split(top_list, "\n", i))
+            const entry = str_trim(str_split(top_list, "\n", i))
             if str_len(entry) > 0 && !str_starts_with(entry, ".") && !is_uuid_like(entry) {
-                let full = `${dir}/${entry}`
+                const full = `${dir}/${entry}`
                 if fs_is_dir(full) {
                     if str_len(home_fname) > 0 {
-                        let hf = `${full}/${home_fname}`
+                        const hf = `${full}/${home_fname}`
                         if fs_exists(hf) { cand_p.push(hf); cand_mt.push(fs_mtime(hf)) }
                     }
-                    let sub_list = fs_list_dir(full)
-                    let sn = str_split_count(sub_list, "\n")
-                    let mut j: i64 = 0
+                    const sub_list = fs_list_dir(full)
+                    const sn = str_split_count(sub_list, "\n")
+                    let j: i64 = 0
                     while j < sn {
-                        let f = str_trim(str_split(sub_list, "\n", j))
+                        const f = str_trim(str_split(sub_list, "\n", j))
                         if str_starts_with(f, bot_prefix) && str_ends_with(f, ".json") {
-                            let fp = `${full}/${f}`
+                            const fp = `${full}/${f}`
                             cand_p.push(fp); cand_mt.push(fs_mtime(fp))
                         }
                         j = j + 1
@@ -575,30 +590,30 @@ export fn load_bot_sessions(
     }
     arena_end()
 
-    let used = StringMap.new()
-    let total = cand_p.len()
+    const used = StringMap.new()
+    const total = cand_p.len()
     while used.len() < total {
-        let mut best: i64 = -1
-        let mut best_mt: i64 = -1
-        let mut k: i64 = 0
+        let best: i64 = -1
+        let best_mt: i64 = -1
+        let k: i64 = 0
         while k < total {
-            let p = cand_p.get(k)
+            const p = cand_p.get(k)
             if !used.contains(p) {
-                let mt = cand_mt.get(k)
+                const mt = cand_mt.get(k)
                 if best == -1 || mt > best_mt { best_mt = mt; best = k }
             }
             k = k + 1
         }
         if best < 0 { break }
-        let bp = cand_p.get(best)
+        const bp = cand_p.get(best)
         used.set(bp, "1")
 
         arena_begin()
-        let raw = fs_read(bp)
-        let mut title = str_trim(json_get(raw, "title"))
+        const raw = fs_read(bp)
+        let title = str_trim(json_get(raw, "title"))
         if !valid_str(title) { title = str_trim(json_get(raw, "name")) }
         if !valid_str(title) { title = "Bot Home Session" }
-        let msgs = json_get(raw, "messages")
+        const msgs = json_get(raw, "messages")
         let cnt = if json_is_array(msgs) { json_array_len(msgs) } else { 0 }
         paths_out.push(bp)
         titles_out.push(title)
@@ -612,41 +627,41 @@ export fn load_bot_sessions(
 
 /// Load rich messages (`role`, `content`, `work_summary`, `work_detail`) inside a single reclaimable arena.
 /// Frees 100% of raw JSON + temporary parse strings immediately upon return!
-export fn load_session_messages_rich(
+export function load_session_messages_rich(
     path: string,
     roles_out: StringVec,
     contents_out: StringVec,
     work_sum_out: StringVec,
     work_det_out: StringVec,
     expanded_out: Vec
-) -> i64 {
+): i64 {
     roles_out.clear(); contents_out.clear(); work_sum_out.clear(); work_det_out.clear()
-    while expanded_out.len() > 0 { let _p = expanded_out.pop() }
+    while expanded_out.len() > 0 { const _p = expanded_out.pop() }
     if !fs_exists(path) { return 0 }
 
-    let tmp_t = StringVec.new()
-    let tmp_s = StringVec.new()
-    let tmp_d = StringVec.new()
-    let mut loaded: i64 = 0
+    const tmp_t = StringVec.new()
+    const tmp_s = StringVec.new()
+    const tmp_d = StringVec.new()
+    let loaded: i64 = 0
 
     arena_begin()
-    let raw = fs_read(path)
+    const raw = fs_read(path)
     if str_len(raw) > 0 {
-        let msgs = json_get(raw, "messages")
+        const msgs = json_get(raw, "messages")
         if json_is_array(msgs) {
-            let n = json_array_len(msgs)
-            let mut i: i64 = 0
+            const n = json_array_len(msgs)
+            let i: i64 = 0
             while i < n {
-                let item = json_array_get(msgs, i)
-                let role = str_trim(json_get(item, "role"))
+                const item = json_array_get(msgs, i)
+                const role = str_trim(json_get(item, "role"))
                 if valid_str(role) && !str_eq(role, "system") {
                     tmp_t.clear(); tmp_s.clear(); tmp_d.clear()
                     extract_msg_parts(item, tmp_t, tmp_s, tmp_d)
-                    let txt = tmp_t.get(0)
-                    let wsum = tmp_s.get(0)
-                    let wdet = tmp_d.get(0)
+                    const txt = tmp_t.get(0)
+                    const wsum = tmp_s.get(0)
+                    const wdet = tmp_d.get(0)
                     if str_len(txt) > 0 || str_len(wsum) > 0 {
-                        let norm_role = if str_eq(role, "agent") { "assistant" } else { role }
+                        const norm_role = if str_eq(role, "agent") { "assistant" } else { role }
                         roles_out.push(norm_role)
                         contents_out.push(if str_len(txt) > 0 { txt } else { "(Tool execution step)" })
                         work_sum_out.push(wsum)
@@ -665,32 +680,32 @@ export fn load_session_messages_rich(
     return loaded
 }
 
-export fn save_arca_session(
+export function save_arca_session(
     session_id: string, title: string, model: string, project: string,
     roles: StringVec, contents: StringVec
-) -> bool {
-    let empty_d = StringVec.new()
-    let ok = save_arca_session_rich(session_id, title, model, project, "", "internal", roles, contents, empty_d)
+): bool {
+    const empty_d = StringVec.new()
+    const ok = save_arca_session_rich(session_id, title, model, project, "", "internal", roles, contents, empty_d)
     empty_d.free()
     return ok
 }
 
-fn build_tool_execs_json(wdet: string) -> string {
+function build_tool_execs_json(wdet: string): string {
     if str_len(wdet) == 0 { return "[]" }
-    let mut out = "["
-    let mut cnt: i64 = 0
-    let n = str_split_count(wdet, "\n")
-    let mut i: i64 = 0
+    let out = "["
+    let cnt: i64 = 0
+    const n = str_split_count(wdet, "\n")
+    let i: i64 = 0
     while i < n {
-        let ln = str_trim(str_split(wdet, "\n", i))
+        const ln = str_trim(str_split(wdet, "\n", i))
         if str_starts_with(ln, "TOOL|") {
-            let kind = str_split(ln, "|", 1)
+            const kind = str_split(ln, "|", 1)
             let st = str_split(ln, "|", 2)
             let leaf = str_split(ln, "|", 3)
-            let parts = str_split_count(ln, "|")
-            let dur = if parts > 5 { parse_i64(str_split(ln, "|", 5)) } else { 0 }
-            let raw_t = if parts > 6 { str_split(ln, "|", 6) } else { leaf }
-            let tstat = if str_eq(st, "fail") { "error" } else { "completed" }
+            const parts = str_split_count(ln, "|")
+            const dur = if parts > 5 { parse_i64(str_split(ln, "|", 5)) } else { 0 }
+            const raw_t = if parts > 6 { str_split(ln, "|", 6) } else { leaf }
+            const tstat = if str_eq(st, "fail") { "error" } else { "completed" }
             if cnt > 0 { out = out + "," }
             out = out + `{"toolName":${json_quote(kind)},"status":${json_quote(tstat)},"command":${json_quote(raw_t)},"durationMs":${dur}}`
             cnt = cnt + 1
@@ -701,75 +716,75 @@ fn build_tool_execs_json(wdet: string) -> string {
 }
 
 /// Save session in full ForgeADE Go-compatible schema inside `~/.forge-ade/sessions/<project>/`.
-export fn save_arca_session_rich(
+export function save_arca_session_rich(
     session_id: string, title: string, model: string, project: string,
     ws_dir: string, agent_type: string,
     roles: StringVec, contents: StringVec, work_dets: StringVec
-) -> bool {
+): bool {
     arena_begin()
-    let safe_proj = if str_len(project) > 0 { str_replace(str_replace(project, "/", "_"), " ", "_") } else { "General" }
-    let dir = `${sessions_dir()}/${safe_proj}`
+    const safe_proj = if str_len(project) > 0 { str_replace(str_replace(project, "/", "_"), " ", "_") } else { "General" }
+    const dir = `${sessions_dir()}/${safe_proj}`
     fs_mkdir_all(dir)
-    let path = `${dir}/arca_${session_id}.json`
-    let mut msgs_json = "["
-    let n = roles.len()
-    let mut i: i64 = 0
+    const path = `${dir}/arca_${session_id}.json`
+    let msgs_json = "["
+    const n = roles.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { msgs_json = msgs_json + "," }
-        let wdet = if i < work_dets.len() { work_dets.get(i) } else { "" }
-        let tjson = build_tool_execs_json(wdet)
+        const wdet = if i < work_dets.len() { work_dets.get(i) } else { "" }
+        const tjson = build_tool_execs_json(wdet)
         msgs_json = msgs_json + `{"id":"m-${i}","role":${json_quote(roles.get(i))},"content":${json_quote(contents.get(i))},"toolExecutions":${tjson}}`
         i = i + 1
     }
     msgs_json = msgs_json + "]"
     let doc = `{"id":${json_quote(`arca_${session_id}`)},"title":${json_quote(title)},"model":${json_quote(model)},"project_name":${json_quote(safe_proj)},"workspacePath":${json_quote(ws_dir)},"agentType":${json_quote(agent_type)},"messages":${msgs_json}}`
-    let ok = fs_write(path, doc) >= 0
+    const ok = fs_write(path, doc) >= 0
     arena_end()
     return ok
 }
 
 /// Rename a saved session's `"title"` field in-place on disk.
-export fn rename_session_title(sess_path: string, new_title: string) -> bool {
+export function rename_session_title(sess_path: string, new_title: string): bool {
     if !fs_exists(sess_path) || str_len(str_trim(new_title)) == 0 { return false }
     arena_begin()
-    let raw = fs_read(sess_path)
-    let old_t = str_trim(json_get(raw, "title"))
-    let mut updated = raw
+    const raw = fs_read(sess_path)
+    const old_t = str_trim(json_get(raw, "title"))
+    let updated = raw
     if valid_str(old_t) {
-        let needle = `"title":${json_quote(old_t)}`
-        let needle_sp = `"title": ${json_quote(old_t)}`
-        let repl = `"title":${json_quote(str_trim(new_title))}`
+        const needle = `"title":${json_quote(old_t)}`
+        const needle_sp = `"title": ${json_quote(old_t)}`
+        const repl = `"title":${json_quote(str_trim(new_title))}`
         if str_contains(raw, needle) { updated = str_replace(raw, needle, repl) }
         else if str_contains(raw, needle_sp) { updated = str_replace(raw, needle_sp, repl) }
     }
-    let ok = fs_write(sess_path, updated) >= 0
+    const ok = fs_write(sess_path, updated) >= 0
     arena_end()
     return ok
 }
 
 /// Load & save Bot Group Chat messages at `~/.forge-ade/sessions/groups/<group_id>.json`.
-export fn load_bot_group_messages(
+export function load_bot_group_messages(
     grp_id: string, roles_out: StringVec, contents_out: StringVec, wsums_out: StringVec, wdets_out: StringVec, exp_out: Vec
-) -> i64 {
-    let p = `${sessions_dir()}/groups/${grp_id}.json`
+): i64 {
+    const p = `${sessions_dir()}/groups/${grp_id}.json`
     if !fs_exists(p) {
         roles_out.clear(); contents_out.clear(); wsums_out.clear(); wdets_out.clear()
-        while exp_out.len() > 0 { let _x = exp_out.pop() }
+        while exp_out.len() > 0 { const _x = exp_out.pop() }
         return 0
     }
     return load_session_messages_rich(p, roles_out, contents_out, wsums_out, wdets_out, exp_out)
 }
 
-export fn save_bot_group_messages(
+export function save_bot_group_messages(
     grp_id: string, grp_name: string, roles: StringVec, contents: StringVec
-) -> bool {
+): bool {
     arena_begin()
-    let dir = `${sessions_dir()}/groups`
+    const dir = `${sessions_dir()}/groups`
     fs_mkdir_all(dir)
-    let p = `${dir}/${grp_id}.json`
-    let mut msgs_json = "["
-    let n = roles.len()
-    let mut i: i64 = 0
+    const p = `${dir}/${grp_id}.json`
+    let msgs_json = "["
+    const n = roles.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { msgs_json = msgs_json + "," }
         msgs_json = msgs_json + `{"id":"gm-${i}","role":${json_quote(roles.get(i))},"content":${json_quote(contents.get(i))}}`
@@ -777,22 +792,22 @@ export fn save_bot_group_messages(
     }
     msgs_json = msgs_json + "]"
     let doc = `{"id":${json_quote(grp_id)},"title":${json_quote(grp_name)},"groupId":${json_quote(grp_id)},"messages":${msgs_json}}`
-    let ok = fs_write(p, doc) >= 0
+    const ok = fs_write(p, doc) >= 0
     arena_end()
     return ok
 }
 
-export fn save_arca_bot_session(
+export function save_arca_bot_session(
     bot_id: string, session_id: string, title: string, model: string, project: string,
     roles: StringVec, contents: StringVec
-) -> bool {
+): bool {
     arena_begin()
-    let dir = sessions_dir()
+    const dir = sessions_dir()
     fs_mkdir_all(dir)
-    let path = `${dir}/arca_bot_${bot_id}_${session_id}.json`
-    let mut msgs_json = "["
-    let n = roles.len()
-    let mut i: i64 = 0
+    const path = `${dir}/arca_bot_${bot_id}_${session_id}.json`
+    let msgs_json = "["
+    const n = roles.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { msgs_json = msgs_json + "," }
         msgs_json = msgs_json + `{"id":"m-${i}","role":${json_quote(roles.get(i))},"content":${json_quote(contents.get(i))}}`
@@ -800,22 +815,22 @@ export fn save_arca_bot_session(
     }
     msgs_json = msgs_json + "]"
     let doc = `{"id":${json_quote(`arca_bot_${bot_id}_${session_id}`)},"botId":${json_quote(bot_id)},"title":${json_quote(title)},"model":${json_quote(model)},"project_name":${json_quote(project)},"messages":${msgs_json}}`
-    let ok = fs_write(path, doc) >= 0
+    const ok = fs_write(path, doc) >= 0
     arena_end()
     return ok
 }
 
-export fn load_recent_workspaces(out: StringVec) -> i64 {
+export function load_recent_workspaces(out: StringVec): i64 {
     out.clear()
     arena_begin()
-    let p = recent_workspaces_path()
+    const p = recent_workspaces_path()
     if fs_exists(p) {
-        let raw = fs_read(p)
+        const raw = fs_read(p)
         if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = 0
+            const n = json_array_len(raw)
+            let i: i64 = 0
             while i < n {
-                let ws = str_trim(json_array_get(raw, i))
+                const ws = str_trim(json_array_get(raw, i))
                 if valid_str(ws) { out.push(ws) }
                 i = i + 1
             }
@@ -825,102 +840,52 @@ export fn load_recent_workspaces(out: StringVec) -> i64 {
     return out.len()
 }
 
-export fn board_tasks_mtime(ws_dir: string) -> i64 {
-    let p = `${ws_dir}/.forge/board_tasks.json`
-    if !fs_exists(p) { return 0 }
-    return fs_mtime(p)
+export function board_tasks_mtime(ws_dir: string): i64 needs { Fs, Env } {
+    return board_mtime_core(ws_dir)
 }
 
-export fn load_board_tasks_full(
+export function load_board_tasks_full(
     ws_dir: string,
     ids: StringVec, keys: StringVec, titles: StringVec, descs: StringVec,
     statuses: StringVec, priorities: StringVec, assignees: StringVec
-) -> i64 {
-    ids.clear(); keys.clear(); titles.clear(); descs.clear()
-    statuses.clear(); priorities.clear(); assignees.clear()
-    arena_begin()
-    let p = `${ws_dir}/.forge/board_tasks.json`
-    if fs_exists(p) {
-        let raw = fs_read(p)
-        if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = 0
-            while i < n {
-                let item = json_array_get(raw, i)
-                let title = str_trim(json_get(item, "title"))
-                if valid_str(title) {
-                    let mut id = str_trim(json_get(item, "id"))
-                    if !valid_str(id) { id = `task-${i}` }
-                    let mut key = str_trim(json_get(item, "key"))
-                    if !valid_str(key) { key = `ADE-${i + 1}` }
-                    let mut desc = str_trim(json_get(item, "description"))
-                    if !valid_str(desc) { desc = "" }
-                    let mut st = str_trim(json_get(item, "status"))
-                    if !valid_str(st) { st = "todo" }
-                    let mut pri = str_trim(json_get(item, "priority"))
-                    if !valid_str(pri) { pri = "medium" }
-                    let mut asg = str_trim(json_get(item, "assignee"))
-                    if !valid_str(asg) { asg = "Unassigned" }
-                    ids.push(id); keys.push(key); titles.push(title); descs.push(desc)
-                    statuses.push(st); priorities.push(pri); assignees.push(asg)
-                }
-                i = i + 1
-            }
-        }
-    }
-    arena_end()
-    return ids.len()
+): i64 needs { Fs, Env } {
+    return load_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
 }
 
-export fn save_board_tasks_full(
+export function save_board_tasks_full(
     ws_dir: string,
     ids: StringVec, keys: StringVec, titles: StringVec, descs: StringVec,
     statuses: StringVec, priorities: StringVec, assignees: StringVec
-) -> bool {
-    arena_begin()
-    let dir = `${ws_dir}/.forge`
-    fs_mkdir_all(dir)
-    let p = `${dir}/board_tasks.json`
-    let mut doc = "[\n"
-    let n = ids.len()
-    let mut i: i64 = 0
-    while i < n {
-        if i > 0 { doc = doc + ",\n" }
-        doc = doc + `  {"id":${json_quote(ids.get(i))},"key":${json_quote(keys.get(i))},"title":${json_quote(titles.get(i))},"description":${json_quote(descs.get(i))},"status":${json_quote(statuses.get(i))},"priority":${json_quote(priorities.get(i))},"assignee":${json_quote(assignees.get(i))}}`
-        i = i + 1
-    }
-    doc = doc + "\n]\n"
-    let ok = fs_write(p, doc) >= 0
-    arena_end()
-    return ok
+): bool needs { Fs, Env } {
+    return save_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
 }
 
-export fn load_board_tasks(
+export function load_board_tasks(
     ws_dir: string,
     ids: StringVec, keys: StringVec, titles: StringVec,
     statuses: StringVec, priorities: StringVec, assignees: StringVec
-) -> i64 {
+): i64 {
     ids.clear(); keys.clear(); titles.clear(); statuses.clear(); priorities.clear(); assignees.clear()
     arena_begin()
-    let p = `${ws_dir}/.forge/board_tasks.json`
+    const p = `${ws_dir}/.forge/board_tasks.json`
     if fs_exists(p) {
-        let raw = fs_read(p)
+        const raw = fs_read(p)
         if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = 0
+            const n = json_array_len(raw)
+            let i: i64 = 0
             while i < n {
-                let item = json_array_get(raw, i)
+                const item = json_array_get(raw, i)
                 let title = str_trim(json_get(item, "title"))
                 if valid_str(title) {
-                    let mut id = str_trim(json_get(item, "id"))
+                    let id = str_trim(json_get(item, "id"))
                     if !valid_str(id) { id = `task-${i}` }
-                    let mut key = str_trim(json_get(item, "key"))
+                    let key = str_trim(json_get(item, "key"))
                     if !valid_str(key) { key = `ADE-${i + 1}` }
-                    let mut st = str_trim(json_get(item, "status"))
+                    let st = str_trim(json_get(item, "status"))
                     if !valid_str(st) { st = "todo" }
-                    let mut pri = str_trim(json_get(item, "priority"))
+                    let pri = str_trim(json_get(item, "priority"))
                     if !valid_str(pri) { pri = "medium" }
-                    let mut asg = str_trim(json_get(item, "assignee"))
+                    let asg = str_trim(json_get(item, "assignee"))
                     if !valid_str(asg) { asg = "Unassigned" }
                     ids.push(id); keys.push(key); titles.push(title)
                     statuses.push(st); priorities.push(pri); assignees.push(asg)
@@ -933,69 +898,69 @@ export fn load_board_tasks(
     return ids.len()
 }
 
-export fn save_board_tasks(
+export function save_board_tasks(
     ws_dir: string,
     ids: StringVec, keys: StringVec, titles: StringVec,
     statuses: StringVec, priorities: StringVec, assignees: StringVec
-) -> bool {
+): bool needs { Fs } {
     arena_begin()
-    let dir = `${ws_dir}/.forge`
+    const dir = `${ws_dir}/.forge`
     fs_mkdir_all(dir)
-    let p = `${dir}/board_tasks.json`
-    let mut doc = "[\n"
-    let n = ids.len()
-    let mut i: i64 = 0
+    const p = `${dir}/board_tasks.json`
+    let doc = "[\n"
+    const n = ids.len()
+    let i: i64 = 0
     while i < n {
         if i > 0 { doc = doc + ",\n" }
         doc = doc + `  {"id":${json_quote(ids.get(i))},"key":${json_quote(keys.get(i))},"title":${json_quote(titles.get(i))},"status":${json_quote(statuses.get(i))},"priority":${json_quote(priorities.get(i))},"assignee":${json_quote(assignees.get(i))}}`
         i = i + 1
     }
     doc = doc + "\n]\n"
-    let ok = fs_write(p, doc) >= 0
+    const ok = write_file_atomic(p, doc)
     arena_end()
     return ok
 }
 
-export fn load_ag_accounts_rich(
+export function load_ag_accounts_rich(
     emails: StringVec, tiers: StringVec, actives: StringVec, statuses: StringVec,
     q5h_pcts: Vec, q5h_resets: StringVec, qwk_pcts: Vec, qwk_resets: StringVec,
     qcl_pcts: Vec, qcl_resets: StringVec
-) -> i64 {
+): i64 {
     emails.clear(); tiers.clear(); actives.clear(); statuses.clear()
-    while q5h_pcts.len() > 0 { let _x = q5h_pcts.pop() }
+    while q5h_pcts.len() > 0 { const _x = q5h_pcts.pop() }
     q5h_resets.clear()
-    while qwk_pcts.len() > 0 { let _x = qwk_pcts.pop() }
+    while qwk_pcts.len() > 0 { const _x = qwk_pcts.pop() }
     qwk_resets.clear()
-    while qcl_pcts.len() > 0 { let _x = qcl_pcts.pop() }
+    while qcl_pcts.len() > 0 { const _x = qcl_pcts.pop() }
     qcl_resets.clear()
 
     arena_begin()
-    let p = ag_accounts_path()
+    const p = ag_accounts_path()
     if fs_exists(p) {
-        let raw = fs_read(p)
+        const raw = fs_read(p)
         if json_is_array(raw) {
-            let n = json_array_len(raw)
-            let mut i: i64 = 0
+            const n = json_array_len(raw)
+            let i: i64 = 0
             while i < n {
-                let item = json_array_get(raw, i)
-                let email = str_trim(json_get(item, "email"))
+                const item = json_array_get(raw, i)
+                const email = str_trim(json_get(item, "email"))
                 if valid_str(email) {
-                    let mut tier = str_trim(json_get(item, "tier"))
+                    let tier = str_trim(json_get(item, "tier"))
                     if !valid_str(tier) { tier = "FREE" }
-                    let act = str_trim(json_get(item, "isActive"))
-                    let mut st = str_trim(json_get(item, "status"))
+                    const act = str_trim(json_get(item, "isActive"))
+                    let st = str_trim(json_get(item, "status"))
                     if !valid_str(st) { st = "Ready" }
                     emails.push(email); tiers.push(tier)
                     actives.push(if str_eq(act, "true") { "Active" } else { "Standby" })
                     statuses.push(st)
 
-                    let q = json_get(item, "quota")
-                    let p5 = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "gemini5hPercent")), ".", 0)) } else { 100 }
-                    let r5 = if valid_str(q) { str_trim(json_get(q, "gemini5hReset")) } else { "Ready" }
-                    let pw = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "geminiWeeklyPercent")), ".", 0)) } else { 100 }
-                    let rw = if valid_str(q) { str_trim(json_get(q, "geminiWeeklyReset")) } else { "Ready" }
-                    let pc = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "claudeWeeklyPercent")), ".", 0)) } else { 100 }
-                    let rc = if valid_str(q) { str_trim(json_get(q, "claudeWeeklyReset")) } else { "Quota available" }
+                    const q = json_get(item, "quota")
+                    const p5 = if valid_str(q) { round_pct(str_trim(json_get(q, "gemini5hPercent"))) } else { 100 }
+                    const r5 = if valid_str(q) { str_trim(json_get(q, "gemini5hReset")) } else { "Ready" }
+                    const pw = if valid_str(q) { round_pct(str_trim(json_get(q, "geminiWeeklyPercent"))) } else { 100 }
+                    const rw = if valid_str(q) { str_trim(json_get(q, "geminiWeeklyReset")) } else { "Ready" }
+                    const pc = if valid_str(q) { round_pct(str_trim(json_get(q, "claudeWeeklyPercent"))) } else { 0 }
+                    const rc = if valid_str(q) { str_trim(json_get(q, "claudeWeeklyReset")) } else { "Quota available" }
 
                     q5h_pcts.push(if p5 < 0 { 0 } else if p5 > 100 { 100 } else { p5 })
                     q5h_resets.push(if valid_str(r5) { r5 } else { "Window reset · Ready" })
@@ -1012,13 +977,13 @@ export fn load_ag_accounts_rich(
     return emails.len()
 }
 
-export fn load_ag_accounts(
+export function load_ag_accounts(
     emails: StringVec, tiers: StringVec, actives: StringVec, statuses: StringVec
-) -> i64 {
-    let p5 = Vec.new(); let r5 = StringVec.new()
-    let pw = Vec.new(); let rw = StringVec.new()
-    let pc = Vec.new(); let rc = StringVec.new()
-    let n = load_ag_accounts_rich(emails, tiers, actives, statuses, p5, r5, pw, rw, pc, rc)
+): i64 {
+    const p5 = Vec.new(); const r5 = StringVec.new()
+    const pw = Vec.new(); const rw = StringVec.new()
+    const pc = Vec.new(); const rc = StringVec.new()
+    const n = load_ag_accounts_rich(emails, tiers, actives, statuses, p5, r5, pw, rw, pc, rc)
     p5.free(); r5.free(); pw.free(); rw.free(); pc.free(); rc.free()
     return n
 }
@@ -1027,32 +992,32 @@ export fn load_ag_accounts(
 /// 1) `~/.forge-ade/studio/artifacts/*/artifact.json` (+ `cover.png`)
 /// 2) `~/.forge-ade/slides`, `~/.forge-ade/motion`, `~/.forge-ade/studio_outputs`
 /// 3) `<ws>/.forge/studio` & `~/.forge-ade/artifacts`
-export fn load_studio_vault_rich(
+export function load_studio_vault_rich(
     ws_dir: string, names: StringVec, paths: StringVec, kinds: StringVec, covers: StringVec
-) -> i64 {
+): i64 {
     names.clear(); paths.clear(); kinds.clear(); covers.clear()
     arena_begin()
 
     // 1. Primary Studio v2 Artifacts Vault (`~/.forge-ade/studio/artifacts/<id>/artifact.json`)
-    let art_root = `${forge_home_dir()}/studio/artifacts`
+    const art_root = `${forge_home_dir()}/studio/artifacts`
     if fs_exists(art_root) {
-        let listing = fs_list_dir(art_root)
-        let n = str_split_count(listing, "\n")
-        let mut i: i64 = 0
+        const listing = fs_list_dir(art_root)
+        const n = str_split_count(listing, "\n")
+        let i: i64 = 0
         while i < n && names.len() < 40 {
-            let sub = str_trim(str_split(listing, "\n", i))
+            const sub = str_trim(str_split(listing, "\n", i))
             if str_len(sub) > 0 && !str_starts_with(sub, ".") {
-                let sdir = `${art_root}/${sub}`
-                let meta_p = `${sdir}/artifact.json`
-                let cov_p = `${sdir}/cover.png`
-                let has_cov = fs_exists(cov_p)
+                const sdir = `${art_root}/${sub}`
+                const meta_p = `${sdir}/artifact.json`
+                const cov_p = `${sdir}/cover.png`
+                const has_cov = fs_exists(cov_p)
                 if fs_exists(meta_p) {
-                    let raw = fs_read(meta_p)
-                    let mut ttl = str_trim(json_get(raw, "title"))
+                    const raw = fs_read(meta_p)
+                    let ttl = str_trim(json_get(raw, "title"))
                     if !valid_str(ttl) { ttl = sub }
-                    let mut knd = str_trim(json_get(raw, "kind"))
+                    let knd = str_trim(json_get(raw, "kind"))
                     if !valid_str(knd) { knd = "studio" }
-                    let mut src = str_trim(json_get(raw, "source_path"))
+                    let src = str_trim(json_get(raw, "source_path"))
                     if !valid_str(src) || !fs_exists(src) {
                         src = if has_cov { cov_p } else { sdir }
                     }
@@ -1067,23 +1032,23 @@ export fn load_studio_vault_rich(
     }
 
     // 2. Shared `~/.forge-ade/slides`, `~/.forge-ade/motion`, `~/.forge-ade/studio_outputs`
-    let mut di: i64 = 0
+    let di: i64 = 0
     while di < 4 && names.len() < 56 {
-        let dpath = if di == 0 { `${forge_home_dir()}/slides` }
+        const dpath = if di == 0 { `${forge_home_dir()}/slides` }
             else if di == 1 { `${forge_home_dir()}/motion` }
             else if di == 2 { `${forge_home_dir()}/studio_outputs` }
             else { `${ws_dir}/.forge/studio` }
-        let dkind = if di == 0 { "slides" } else if di == 1 { "motion" } else if di == 2 { "output" } else { "workspace" }
+        const dkind = if di == 0 { "slides" } else if di == 1 { "motion" } else if di == 2 { "output" } else { "workspace" }
         if fs_exists(dpath) {
-            let listing = fs_list_dir(dpath)
-            let n = str_split_count(listing, "\n")
-            let mut i: i64 = 0
+            const listing = fs_list_dir(dpath)
+            const n = str_split_count(listing, "\n")
+            let i: i64 = 0
             while i < n && names.len() < 56 {
-                let f = str_trim(str_split(listing, "\n", i))
+                const f = str_trim(str_split(listing, "\n", i))
                 if str_len(f) > 0 && !str_starts_with(f, ".") {
-                    let full = `${dpath}/${f}`
+                    const full = `${dpath}/${f}`
                     if !fs_is_dir(full) {
-                        let is_img = str_ends_with(f, ".png") || str_ends_with(f, ".jpg") || str_ends_with(f, ".jpeg") || str_ends_with(f, ".webp")
+                        const is_img = str_ends_with(f, ".png") || str_ends_with(f, ".jpg") || str_ends_with(f, ".jpeg") || str_ends_with(f, ".webp")
                         names.push(f); paths.push(full); kinds.push(dkind)
                         covers.push(if is_img { full } else { "" })
                     }
@@ -1098,36 +1063,36 @@ export fn load_studio_vault_rich(
     return names.len()
 }
 
-export fn load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec) -> i64 {
-    let ks = StringVec.new(); let cs = StringVec.new()
-    let n = load_studio_vault_rich(ws_dir, names, paths, ks, cs)
+export function load_studio_vault(ws_dir: string, names: StringVec, paths: StringVec): i64 {
+    const ks = StringVec.new(); const cs = StringVec.new()
+    const n = load_studio_vault_rich(ws_dir, names, paths, ks, cs)
     ks.free(); cs.free()
     return n
 }
 
 /// Load custom project icon image paths from `~/.forge-ade/ui-prefs.json` + local overrides.
-export fn load_project_icon_paths(proj_names: StringVec, icon_paths_out: StringVec) {
+export function load_project_icon_paths(proj_names: StringVec, icon_paths_out: StringVec) {
     icon_paths_out.clear()
     arena_begin()
-    let p = `${forge_home_dir()}/ui-prefs.json`
-    let raw = if fs_exists(p) { fs_read(p) } else { "" }
-    let picons = if str_len(raw) > 0 { json_get(raw, "project_icons") } else { "" }
+    const p = `${forge_home_dir()}/ui-prefs.json`
+    const raw = if fs_exists(p) { fs_read(p) } else { "" }
+    const picons = if str_len(raw) > 0 { json_get(raw, "project_icons") } else { "" }
 
-    let op = `${forge_home_dir()}/arca_icon_overrides.json`
-    let oraw = if fs_exists(op) { fs_read(op) } else { "" }
+    const op = `${forge_home_dir()}/arca_icon_overrides.json`
+    const oraw = if fs_exists(op) { fs_read(op) } else { "" }
 
-    let mut i: i64 = 0
+    let i: i64 = 0
     while i < proj_names.len() {
-        let nm = proj_names.get(i)
-        let mut img = ""
+        const nm = proj_names.get(i)
+        let img = ""
         if str_len(oraw) > 0 {
-            let oimg = str_trim(json_get(oraw, nm))
+            const oimg = str_trim(json_get(oraw, nm))
             if valid_str(oimg) && fs_exists(oimg) { img = oimg }
         }
         if str_len(img) == 0 && valid_str(picons) {
-            let entry = json_get(picons, nm)
+            const entry = json_get(picons, nm)
             if valid_str(entry) {
-                let ip = str_trim(json_get(entry, "image_path"))
+                const ip = str_trim(json_get(entry, "image_path"))
                 if valid_str(ip) && fs_exists(ip) { img = ip }
             }
         }
@@ -1138,53 +1103,53 @@ export fn load_project_icon_paths(proj_names: StringVec, icon_paths_out: StringV
 }
 
 /// Save custom project icon override to `~/.forge-ade/arca_icon_overrides.json`.
-export fn save_project_icon_override(proj_name: string, img_path: string) -> bool {
+export function save_project_icon_override(proj_name: string, img_path: string): bool {
     arena_begin()
-    let op = `${forge_home_dir()}/arca_icon_overrides.json`
-    let prev = if fs_exists(op) { str_trim(fs_read(op)) } else { "" }
-    let mut doc = ""
+    const op = `${forge_home_dir()}/arca_icon_overrides.json`
+    const prev = if fs_exists(op) { str_trim(fs_read(op)) } else { "" }
+    let doc = ""
     if str_len(prev) > 2 && str_starts_with(prev, "{") && str_ends_with(prev, "}") {
-        let inner = str_trim(str_left(prev, str_len(prev) - 1))
+        const inner = str_trim(str_left(prev, str_len(prev) - 1))
         doc = `${inner}, ${json_quote(proj_name)}: ${json_quote(img_path)}}`
     } else {
         doc = `{${json_quote(proj_name)}: ${json_quote(img_path)}}`
     }
-    let ok = fs_write(op, doc) >= 0
+    const ok = fs_write(op, doc) >= 0
     arena_end()
     return ok
 }
 
 /// Load pinned Rail Shortcut project names from `~/.forge-ade/arca_rail_shortcuts.txt` (or seed from `ui-prefs.json`).
-export fn load_rail_shortcuts(proj_names: StringVec, out: StringVec) {
+export function load_rail_shortcuts(proj_names: StringVec, out: StringVec) {
     out.clear()
     arena_begin()
-    let p = `${forge_home_dir()}/arca_rail_shortcuts.txt`
+    const p = `${forge_home_dir()}/arca_rail_shortcuts.txt`
     if fs_exists(p) {
-        let raw = fs_read(p)
-        let n = str_split_count(raw, "\n")
-        let mut i: i64 = 0
+        const raw = fs_read(p)
+        const n = str_split_count(raw, "\n")
+        let i: i64 = 0
         while i < n && out.len() < 8 {
-            let s = str_trim(str_split(raw, "\n", i))
+            const s = str_trim(str_split(raw, "\n", i))
             if str_len(s) > 0 { out.push(s) }
             i = i + 1
         }
     } else {
-        let up = `${forge_home_dir()}/ui-prefs.json`
+        const up = `${forge_home_dir()}/ui-prefs.json`
         if fs_exists(up) {
-            let raw = fs_read(up)
-            let arr = json_get(raw, "rail_shortcuts")
+            const raw = fs_read(up)
+            const arr = json_get(raw, "rail_shortcuts")
             if json_is_array(arr) {
-                let n = json_array_len(arr)
-                let mut i: i64 = 0
+                const n = json_array_len(arr)
+                let i: i64 = 0
                 while i < n && out.len() < 8 {
-                    let s = str_trim(json_array_get(arr, i))
+                    const s = str_trim(json_array_get(arr, i))
                     if valid_str(s) { out.push(s) }
                     i = i + 1
                 }
             }
         }
         if out.len() == 0 {
-            let mut i: i64 = 0
+            let i: i64 = 0
             while i < proj_names.len() && i < 6 {
                 out.push(proj_names.get(i))
                 i = i + 1
@@ -1194,46 +1159,46 @@ export fn load_rail_shortcuts(proj_names: StringVec, out: StringVec) {
     arena_end()
 }
 
-export fn save_rail_shortcuts(shortcuts: StringVec) -> bool {
+export function save_rail_shortcuts(shortcuts: StringVec): bool {
     arena_begin()
-    let p = `${forge_home_dir()}/arca_rail_shortcuts.txt`
-    let mut body = ""
-    let mut i: i64 = 0
+    const p = `${forge_home_dir()}/arca_rail_shortcuts.txt`
+    let body = ""
+    let i: i64 = 0
     while i < shortcuts.len() {
         if i > 0 { body = body + "\n" }
         body = body + shortcuts.get(i)
         i = i + 1
     }
-    let ok = fs_write(p, body) >= 0
+    const ok = fs_write(p, body) >= 0
     arena_end()
     return ok
 }
 
 /// Load scratchpad notes from `~/.forge-ade/arca_notes.md` (falls back to `~/.forge-ade/notes.json`).
-export fn load_workspace_notes() -> string {
-    let p = `${forge_home_dir()}/arca_notes.md`
+export function load_workspace_notes(): string {
+    const p = `${forge_home_dir()}/arca_notes.md`
     if fs_exists(p) { return fs_read(p) }
     return "# Workspace Notes\n\n- Click here to jot down architecture notes, prompts, or reminders.\n- Automatically saved to ~/.forge-ade/arca_notes.md.\n"
 }
 
-export fn save_workspace_notes(text: string) -> bool {
-    let p = `${forge_home_dir()}/arca_notes.md`
+export function save_workspace_notes(text: string): bool {
+    const p = `${forge_home_dir()}/arca_notes.md`
     return fs_write(p, text) >= 0
 }
 
 /// Fork an existing session JSON file into a new timestamped copy.
-export fn fork_session_file(src_path: string) -> string {
+export function fork_session_file(src_path: string): string {
     if !fs_exists(src_path) { return "" }
     arena_begin()
-    let raw = fs_read(src_path)
-    let dst = `${sessions_dir()}/arca_fork_${unix_ms()}.json`
-    let ok = fs_write(dst, raw) >= 0
+    const raw = fs_read(src_path)
+    const dst = `${sessions_dir()}/arca_fork_${unix_ms()}.json`
+    const ok = fs_write(dst, raw) >= 0
     let out = if ok { `${dst}` } else { "" }
     arena_end()
     return out
 }
 
-export fn delete_session_file(path: string) -> bool {
+export function delete_session_file(path: string): bool {
     if !fs_exists(path) { return false }
     return fs_remove(path) == 0
 }

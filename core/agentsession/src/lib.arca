@@ -1,0 +1,61 @@
+/// Terminal Session mode metadata for external agent CLIs.
+/// Port of `forge-ade/core/agentsession`.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read, mkdir_all as fs_mkdir_all } from "std/fs"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get } from "std/json"
+import { StringVec } from "std/collections"
+import { write_file_atomic } from "@/core/fsutil"
+import { unix_ms } from "std/time"
+import { len as str_len, eq as str_eq, trim as str_trim } from "std/string"
+
+export function status_starting(): string { return "starting" }
+export function status_running(): string { return "running" }
+export function status_exited(): string { return "exited" }
+export function status_failed(): string { return "failed" }
+export function status_terminated(): string { return "terminated" }
+
+export function is_running(status: string): bool {
+    return str_eq(status, "starting") || str_eq(status, "running")
+}
+
+export function sessions_dir(): string needs { Env } {
+    const home = env_get("HOME")
+    if str_len(home) == 0 { return ".forge-ade/agent-sessions" }
+    return `${home}/.forge-ade/agent-sessions`
+}
+
+export function sessions_index_path(): string needs { Env } {
+    return `${sessions_dir()}/index.json`
+}
+
+export function create_session_record(agent_id: string, title: string, cwd: string): string needs { Fs, Env } {
+    const dir = sessions_dir()
+    const _mk = fs_mkdir_all(dir)
+    const id = `ags-${unix_ms()}`
+    const path = `${dir}/${id}.json`
+    const doc = `{"id":"${id}","agentId":"${agent_id}","title":"${title}","workingDirectory":"${cwd}","status":"starting","createdAt":${unix_ms()}}`
+    if write_file_atomic(path, doc) { return id }
+    return ""
+}
+
+export function load_session_ids(ids: StringVec, titles: StringVec, statuses: StringVec): i64 needs { Fs, Env } {
+    ids.clear(); titles.clear(); statuses.clear()
+    const idx = sessions_index_path()
+    if !fs_exists(idx) { return 0 }
+    const raw = fs_read(idx)
+    if !json_is_array(raw) { return 0 }
+    const n = json_array_len(raw)
+    let i: i64 = 0
+    while i < n {
+        const it = json_array_get(raw, i)
+        const id = str_trim(json_get(it, "id"))
+        if str_len(id) > 0 && !str_eq(id, "null") {
+            ids.push(id)
+            titles.push(str_trim(json_get(it, "title")))
+            statuses.push(str_trim(json_get(it, "status")))
+        }
+        i = i + 1
+    }
+    return ids.len()
+}

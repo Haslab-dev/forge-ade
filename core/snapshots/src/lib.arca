@@ -1,0 +1,37 @@
+/// Workspace snapshot store under `.forge/snapshots` (`caps = ["Fs", "Process"]`).
+/// Port of `forge-ade/core/snapshots`.
+
+import { exists as fs_exists, mkdir_all as fs_mkdir_all, list_dir as fs_list_dir, is_dir as fs_is_dir } from "std/fs"
+import { output as proc_output } from "std/process"
+import { StringVec } from "std/collections"
+import { unix_ms } from "std/time"
+import { len as str_len, trim as str_trim, split as str_split, split_count as str_split_count, starts_with as str_starts_with } from "std/string"
+
+export function store_dir(ws_dir: string): string {
+    return `${ws_dir}/.forge/snapshots`
+}
+
+export function list_snapshots(ws_dir: string, ids: StringVec): i64 needs { Fs } {
+    ids.clear()
+    const dir = store_dir(ws_dir)
+    if !fs_is_dir(dir) { return 0 }
+    const listing = fs_list_dir(dir)
+    const n = str_split_count(listing, "\n")
+    let i: i64 = 0
+    while i < n {
+        const name = str_trim(str_split(listing, "\n", i))
+        if str_len(name) > 0 && !str_starts_with(name, ".") { ids.push(name) }
+        i = i + 1
+    }
+    return ids.len()
+}
+
+export function create_snapshot(ws_dir: string, name: string): string needs { Fs, Process } {
+    const dir = store_dir(ws_dir)
+    fs_mkdir_all(dir)
+    const id = if str_len(str_trim(name)) > 0 { str_trim(name) } else { `snap-${unix_ms()}` }
+    const dest = `${dir}/${id}.tar.gz`
+    const _out = proc_output(`tar -czf "${dest}" -C "${ws_dir}" --exclude .git --exclude .forge/snapshots . 2>&1`)
+    if fs_exists(dest) { return dest }
+    return ""
+}

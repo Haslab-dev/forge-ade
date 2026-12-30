@@ -1,0 +1,62 @@
+/// SQLite/DuckDB/RocksDB inspector via magic bytes and `sqlite3`.
+/// Port of `forge-ade/core/dbviewer`.
+
+import { exists as fs_exists, is_dir as fs_is_dir, is_file as fs_is_file, read_head_tail as fs_head, size as fs_size, list_dir as fs_list_dir } from "std/fs"
+import { output as proc_output } from "std/process"
+import { filename, extension } from "std/path"
+import { quote_ident } from "sql"
+import { StringVec } from "std/collections"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower,
+    starts_with as str_starts_with, ends_with as str_ends_with, contains as str_contains,
+    split as str_split, split_count as str_split_count
+} from "std/string"
+
+export function detect_type(path: string): string needs { Fs } {
+    if !fs_exists(path) { return "missing" }
+    if fs_is_dir(path) {
+        const listing = fs_list_dir(path)
+        if str_contains(listing, "CURRENT") && str_contains(listing, "MANIFEST") { return "rocksdb" }
+        if str_contains(listing, ".sst") || str_contains(listing, ".ldb") { return "rocksdb" }
+        return "unknown"
+    }
+    const head = fs_head(path, 32, 0)
+    if str_starts_with(head, "SQLite format 3") { return "sqlite" }
+    if str_starts_with(head, "DUCK") { return "duckdb" }
+    const ext = str_lower(extension(path))
+    if str_eq(ext, ".duckdb") { return "duckdb" }
+    if str_eq(ext, ".ldb") || str_eq(ext, ".sst") || str_eq(ext, ".rocksdb") { return "rocksdb" }
+    if str_eq(ext, ".sqlite") || str_eq(ext, ".sqlite3") || str_eq(ext, ".db") || str_eq(ext, ".db3") { return "sqlite" }
+    return "unknown"
+}
+
+export function inspect_summary(path: string): string needs { Fs, Process } {
+    const kind = detect_type(path)
+    const sz = if fs_is_file(path) { fs_size(path) } else { 0 }
+    let tables = ""
+    if str_eq(kind, "sqlite") {
+        tables = str_trim(proc_output(`sqlite3 "${path}" ".tables" 2>/dev/null`))
+    }
+    return `{"path":"${path}","fileName":"${filename(path)}","type":"${kind}","size":${sz},"tables":"${tables}"}`
+}
+
+export function list_tables(path: string, out: StringVec): i64 needs { Fs, Process } {
+    out.clear()
+    if !str_eq(detect_type(path), "sqlite") { return 0 }
+    const raw = str_trim(proc_output(`sqlite3 "${path}" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null`))
+    if str_len(raw) == 0 { return 0 }
+    const n = str_split_count(raw, "\n")
+    let i: i64 = 0
+    while i < n {
+        const name = str_trim(str_split(raw, "\n", i))
+        if str_len(name) > 0 { out.push(name) }
+        i = i + 1
+    }
+    return out.len()
+}
+
+export function query_table(path: string, table: string, limit: i64): string needs { Process } {
+    const lim = if limit > 0 { limit } else { 50 }
+    const ident = quote_ident(table)
+    return proc_output(`sqlite3 -header -separator ' | ' "${path}" "SELECT * FROM ${ident} LIMIT ${lim};" 2>&1`)
+}

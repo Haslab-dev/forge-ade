@@ -1,14 +1,15 @@
-/// Declarative `.arcax` + Tailwind Git Client View (Zed/MyGo-style Diff & Branch Manager).
+/// Declarative `.arcax` + Tailwind Git Client View (Zed/MyGo-style Diff & Branch Manager) with H+V Scroll.
 
 import { StringVec } from "std/collections"
 import { el_arena_reset, el_list_new, el_list_push } from "react"
 import {
-    Col, Row, Text, Icon, Input, Button, Badge, Divider, Spacer, Scroll,
+    Col, Row, Text, CodeLine, Icon, Input, Button, Divider, Spacer, Scroll,
     cn, text_truncate
 } from "ui"
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { icon_git_branch, icon_plus } from "@/app/native/pkg/icons"
+import { KitButton, KitBadge, KitResizeHandle } from "./kit"
+import { icon_git_branch, icon_plus, icon_download, icon_upload, icon_by_name } from "@/app/native/pkg/icons"
 import {
     eq as str_eq, starts_with as str_starts_with,
     split as str_split, split_count as str_split_count
@@ -21,6 +22,7 @@ export struct GitClientProps {
     h: f64,
     list_scroll: f64,
     diff_scroll: f64,
+    diff_scroll_x: f64,
     ws_name: string,
     branch: string,
     remote: string,
@@ -47,13 +49,9 @@ export struct GitClientProps {
     diff_text: string
 }
 
-fn noop_icon(_name: string) -> i64 {
-    return -1
-}
-
-fn build_git_left_rows(props: GitClientProps) -> i64 {
-    let left_rows = el_list_new()
-    if props.sub_tab == 0 {
+function build_git_left_rows(props: GitClientProps): i64 {
+    const left_rows = el_list_new()
+    if (props.sub_tab === 0) {
         el_list_push(
             left_rows,
             <Col className="gap-1.5 pb-2">
@@ -64,20 +62,20 @@ fn build_git_left_rows(props: GitClientProps) -> i64 {
                     className="w-full h-8 rounded-md bg-input border border-subtle text-xs text-primary"
                 />
                 <Row className="gap-1.5">
-                    <Button className="flex-1 h-7 rounded-md bg-accent hover:bg-accent-hover text-xs font-semibold text-white">Commit</Button>
-                    <Button className="h-7 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">Stage All</Button>
+                    <KitButton label="Commit" variant="primary" compact={true} className="flex-1" tooltip="Commit staged changes" />
+                    <KitButton label="Stage All" variant="secondary" compact={true} tooltip="Stage all modified files" />
                 </Row>
             </Col>
         )
         el_list_push(left_rows, <Text className="text-2xs font-semibold text-success">STAGED ({props.staged_p.len()})</Text>)
-        let mut si: i64 = 0
-        while si < props.staged_p.len() && si < 25 {
-            let p = props.staged_p.get(si)
-            let code = si < props.staged_c.len() ? props.staged_c.get(si) : "M"
-            let sel = props.sel_staged && str_eq(p, props.sel_path)
+        let si: i64 = 0
+        while (si < props.staged_p.len() && si < 30) {
+            const p = props.staged_p.get(si)
+            const code = si < props.staged_c.len() ? props.staged_c.get(si) : "M"
+            const sel = props.sel_staged && str_eq(p, props.sel_path)
             el_list_push(
                 left_rows,
-                <Row className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Row className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")} tooltip={p}>
                     <Text className="text-2xs font-mono text-success">{code}</Text>
                     <Text className="text-xs font-mono text-primary flex-1">{text_truncate(p, 26)}</Text>
                 </Row>
@@ -85,21 +83,21 @@ fn build_git_left_rows(props: GitClientProps) -> i64 {
             si = si + 1
         }
         el_list_push(left_rows, <Text className="text-2xs font-semibold text-amber-400 pt-2">CHANGES ({props.unstaged_p.len()})</Text>)
-        let mut ui: i64 = 0
-        while ui < props.unstaged_p.len() && ui < 30 {
-            let p = props.unstaged_p.get(ui)
-            let code = ui < props.unstaged_c.len() ? props.unstaged_c.get(ui) : "M"
-            let sel = !props.sel_staged && str_eq(p, props.sel_path)
+        let ui: i64 = 0
+        while (ui < props.unstaged_p.len() && ui < 40) {
+            const p = props.unstaged_p.get(ui)
+            const code = ui < props.unstaged_c.len() ? props.unstaged_c.get(ui) : "M"
+            const sel = !props.sel_staged && str_eq(p, props.sel_path)
             el_list_push(
                 left_rows,
-                <Row className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Row className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")} tooltip={p}>
                     <Text className="text-2xs font-mono text-amber-400">{code}</Text>
                     <Text className="text-xs font-mono text-secondary flex-1">{text_truncate(p, 26)}</Text>
                 </Row>
             )
             ui = ui + 1
         }
-    } else if props.sub_tab == 1 {
+    } else if (props.sub_tab === 1) {
         el_list_push(
             left_rows,
             <Input
@@ -109,14 +107,14 @@ fn build_git_left_rows(props: GitClientProps) -> i64 {
                 className="w-full h-7 rounded bg-input border border-subtle text-xs text-primary"
             />
         )
-        let mut ci: i64 = 0
-        while ci < props.chashes.len() && ci < 25 {
-            let sel = str_eq(props.chashes.get(ci), props.sel_commit)
-            let msg = ci < props.cmsgs.len() ? props.cmsgs.get(ci) : ""
-            let tm = ci < props.ctimes.len() ? props.ctimes.get(ci) : ""
+        let ci: i64 = 0
+        while (ci < props.chashes.len() && ci < 30) {
+            const sel = str_eq(props.chashes.get(ci), props.sel_commit)
+            const msg = ci < props.cmsgs.len() ? props.cmsgs.get(ci) : ""
+            const tm = ci < props.ctimes.len() ? props.ctimes.get(ci) : ""
             el_list_push(
                 left_rows,
-                <Col className={cn("p-2 gap-0.5 rounded-md cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Col className={cn("p-2 gap-0.5 rounded-md cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
                     <Text className="text-xs text-primary">{text_truncate(msg, 30)}</Text>
                     <Row className="items-center gap-2">
                         <Text className="text-2xs font-mono text-cyan-400">{text_truncate(props.chashes.get(ci), 8)}</Text>
@@ -137,19 +135,19 @@ fn build_git_left_rows(props: GitClientProps) -> i64 {
                     focused={props.branch_focused}
                     className="flex-1 h-7 rounded bg-input border border-subtle text-xs text-primary"
                 />
-                <Button iconId={icon_plus()} className="h-7 px-2.5 rounded bg-accent text-xs font-semibold text-white">Add</Button>
+                <KitButton label="Add" iconId={icon_plus()} variant="primary" compact={true} />
             </Row>
         )
-        let mut bi: i64 = 0
-        while bi < props.branches.len() && bi < 25 {
-            let br = props.branches.get(bi)
-            let cur = str_eq(br, props.branch)
+        let bi: i64 = 0
+        while (bi < props.branches.len() && bi < 30) {
+            const br = props.branches.get(bi)
+            const cur = str_eq(br, props.branch)
             el_list_push(
                 left_rows,
-                <Row className={cn("h-7 px-2 gap-2 items-center rounded cursor-pointer", cur ? "bg-active border border-accent" : "hover:bg-hover")}>
+                <Row className={cn("h-7 px-2 gap-2 items-center rounded cursor-pointer", cur ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
                     <Icon iconId={icon_git_branch()} size={12.0} className="text-cyan-400" />
-                    <Text className={cn("text-xs flex-1", cur ? "text-white font-semibold" : "text-secondary")}>{text_truncate(br, 24)}</Text>
-                    {cur && <Badge label="HEAD" className="text-2xs" />}
+                    <Text className={cn("text-xs flex-1", cur ? "text-primary font-semibold" : "text-secondary")}>{text_truncate(br, 24)}</Text>
+                    {cur && <KitBadge label="HEAD" tone="info" />}
                 </Row>
             )
             bi = bi + 1
@@ -158,62 +156,70 @@ fn build_git_left_rows(props: GitClientProps) -> i64 {
     return left_rows
 }
 
-export fn paint_git_client_arcax(vp: ViewportCtx, props: GitClientProps) -> f64 needs { Ui } {
+export function paint_git_client_arcax(vp: ViewportCtx, props: GitClientProps): f64 needs { Ui } {
     el_arena_reset()
-    let left_rows = build_git_left_rows(props)
+    const left_rows = build_git_left_rows(props)
 
-    // Right pane: Zed/MyGo-style diff lines (filtering noisy @@ hunk headers)
-    let diff_rows = el_list_new()
-    let total_lines = str_split_count(props.diff_text, "\n")
-    let start_ln = to_i64(props.diff_scroll / 20.0)
-    let first = start_ln > 0 ? start_ln : 0
-    let last = first + 60 < total_lines ? first + 60 : total_lines
-    let mut di: i64 = first
-    while di < last {
-        let ln = str_split(props.diff_text, "\n", di)
-        if !str_starts_with(ln, "@@") && !str_starts_with(ln, "diff --git") && !str_starts_with(ln, "index ") {
-            let is_add = str_starts_with(ln, "+") && !str_starts_with(ln, "+++")
-            let is_del = str_starts_with(ln, "-") && !str_starts_with(ln, "---")
+    const diff_rows = el_list_new()
+    const total_lines = str_split_count(props.diff_text, "\n")
+    const line_h: f64 = 20.0
+    const start_ln = to_i64(props.diff_scroll / line_h)
+    const first = start_ln > 0 ? start_ln : 0
+    const sub_y = props.diff_scroll - to_f64(first) * line_h
+    const last = first + 60 < total_lines ? first + 60 : total_lines
+    let di: i64 = first
+    while (di < last) {
+        const ln = str_split(props.diff_text, "\n", di)
+        if (!str_starts_with(ln, "@@") && !str_starts_with(ln, "diff --git") && !str_starts_with(ln, "index ")) {
+            const is_add = str_starts_with(ln, "+") && !str_starts_with(ln, "+++")
+            const is_del = str_starts_with(ln, "-") && !str_starts_with(ln, "---")
             el_list_push(
                 diff_rows,
-                <Row className={cn("w-full h-5 px-2.5 gap-3 items-center", is_add ? "bg-emerald-900/30" : (is_del ? "bg-red-900/30" : ""))}>
+                <Row className={cn("h-5 px-2.5 gap-3 items-center hover:bg-hover cursor-text", is_add ? "bg-emerald-900/30" : (is_del ? "bg-red-900/30" : ""))}>
                     <Text className="w-8 text-2xs font-mono text-muted text-right">{di + 1}</Text>
-                    <Text className={cn("flex-1 text-xs font-mono", is_add ? "text-success" : (is_del ? "text-danger" : "text-secondary"))}>
-                        {text_truncate(ln, 118)}
-                    </Text>
+                    {(is_add || is_del) ? (
+                        <Text className={cn("text-xs font-mono", is_add ? "text-success" : "text-danger")}>
+                            {text_truncate(ln, 240)}
+                        </Text>
+                    ) : (
+                        <CodeLine className="text-xs">{text_truncate(ln, 240)}</CodeLine>
+                    )}
                 </Row>
             )
         }
         di = di + 1
     }
 
-    let git_ui = (
+    const git_ui = (
         <Col className="w-full h-full bg-bg">
             <Row className="h-10 px-4 gap-2 items-center bg-sidebar border-b border-subtle">
                 <Icon iconId={icon_git_branch()} size={14.0} className="text-cyan-400" />
                 <Text className="text-sm font-semibold text-primary">{props.ws_name}</Text>
-                <Badge label={props.branch} className="text-cyan-400" />
+                <KitBadge label={props.branch} tone="info" />
                 <Spacer />
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Changes</Button>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab == 1 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>History</Button>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab == 2 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Branches</Button>
-                <Button className="h-7 px-2.5 rounded bg-pill hover:bg-hover border border-subtle text-xs text-secondary">Pull</Button>
-                <Button className="h-7 px-2.5 rounded bg-pill hover:bg-hover border border-subtle text-xs text-secondary">Push</Button>
+                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab === 0 ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Changes</Button>
+                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab === 1 ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>History</Button>
+                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab === 2 ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Branches</Button>
+                <KitButton label="Pull" iconId={icon_download()} variant="secondary" compact={true} tooltip="git pull" />
+                <KitButton label="Push" iconId={icon_upload()} variant="secondary" compact={true} tooltip="git push" />
             </Row>
-            <Row className="flex-1">
+            <Row className="flex-1 overflow-hidden">
                 <Col className="w-[290px] p-2.5 gap-1 bg-sidebar border-r border-subtle">
                     <Scroll scrollY={props.list_scroll} className="flex-1 gap-1">{left_rows}</Scroll>
                 </Col>
-                <Col className="flex-1 bg-bg">
+                <KitResizeHandle vertical={true} />
+                <Col className="flex-1 bg-bg overflow-hidden">
                     <Row className="h-8 px-3 items-center bg-surface border-b border-subtle">
                         <Text className="text-xs font-mono text-primary flex-1">{text_truncate(props.sel_path, 60)}</Text>
-                        <Badge label={props.diff_split ? "Split" : "Unified"} />
+                        <KitBadge label={props.diff_split ? "Split" : "Unified"} />
                     </Row>
-                    <Col className="flex-1 py-1 overflow-hidden">{diff_rows}</Col>
+                    <Scroll scrollX={props.diff_scroll_x} scrollY={sub_y} className="flex-1 py-1 cursor-text">
+                        <Col className="min-w-[1400px]">{diff_rows}</Col>
+                    </Scroll>
                 </Col>
             </Row>
         </Col>
     )
-    let _res = paint_react_region(vp.win, git_ui, props.x, props.y, props.w, props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, git_ui, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
     return to_f64(total_lines) * 20.0 + 40.0
 }

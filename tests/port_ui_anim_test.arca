@@ -1,0 +1,129 @@
+/// Sans-I/O tests for Arca UI Animation Engine, Scroll/Tooltip Hit-Testing, and 174-icon Tabler Catalog.
+
+import {
+    anim_begin_frame, anim_is_active, anim_spring, anim_ease, anim_color, anim_enter,
+    anim_pulse, anim_set_reduced_motion, scroll_smooth_step, lerp_rgba, scale_rgba_alpha,
+    ease_out_cubic, Col, Row, Scroll, HScroll, Button, Modal,
+    react_layout_tree, react_hit_test, react_scroll_hit_test, react_tooltip_hit_test
+} from "ui"
+import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { icon_count, icon_name, icon_by_name, icon_sparkles, icon_shield_alert, icon_zoom_in } from "@/app/native/pkg/icons"
+import { eq as str_eq } from "std/string"
+
+struct TestStats {
+    checks: i64,
+    failed: i64
+}
+
+function check(st: TestStats, cond: bool, label: string): TestStats {
+    if (!cond) {
+        console.log(`FAIL: ${label}`)
+        return TestStats { checks: st.checks + 1, failed: st.failed + 1 }
+    }
+    return TestStats { checks: st.checks + 1, failed: st.failed }
+}
+
+function main(): i32 {
+    let st = TestStats { checks: 0, failed: 0 }
+    // 1. Tabler SVG catalog checks
+    st = check(st, icon_count() >= 170, "tabler catalog has 170+ vector icons")
+    st = check(st, str_eq(icon_name(icon_sparkles()), "sparkles"), "sparkles icon name")
+    st = check(st, icon_by_name("sparkles") === icon_sparkles(), "sparkles lookup by name")
+    st = check(st, icon_by_name("shield-alert") === icon_shield_alert(), "shield-alert lookup")
+    st = check(st, icon_by_name("zoom-in") === icon_zoom_in(), "zoom-in lookup")
+
+    // 2. Animation spring physics & zero-idle-CPU settling
+    anim_set_reduced_motion(false)
+    let t_ms: i64 = 1000
+    const _dt0 = anim_begin_frame(t_ms)
+    const s0 = anim_spring("test:switch", 0.0, 280.0, 28.0)
+    st = check(st, s0 === 0.0, "spring initializes at target")
+    st = check(st, !anim_is_active(), "initialized spring is idle (0% CPU)")
+
+    t_ms = t_ms + 16
+    const _dt1 = anim_begin_frame(t_ms)
+    const s1 = anim_spring("test:switch", 1.0, 280.0, 28.0)
+    st = check(st, s1 > 0.0 && s1 < 1.0, "spring moves smoothly toward target")
+    st = check(st, anim_is_active(), "moving spring marks anim active")
+
+    let step = 0
+    let s_last = s1
+    while (step < 120) {
+        t_ms = t_ms + 16
+        const _dt = anim_begin_frame(t_ms)
+        s_last = anim_spring("test:switch", 1.0, 280.0, 28.0)
+        step = step + 1
+    }
+    st = check(st, s_last === 1.0, "spring converges cleanly to 1.0")
+    st = check(st, !anim_is_active(), "settled spring returns to idle (0% CPU)")
+
+    // 3. Overlay entrance animation (open -> 0..1 -> close reset)
+    t_ms = t_ms + 16
+    const _dte0 = anim_begin_frame(t_ms)
+    const e0 = anim_enter("test:modal", true, 18.0)
+    st = check(st, e0 > 0.0 && e0 < 1.0, "modal entrance starts smoothly")
+    st = check(st, anim_is_active(), "modal entrance active")
+    let em = e0
+    let ek = 0
+    while (ek < 60) {
+        t_ms = t_ms + 16
+        const _d = anim_begin_frame(t_ms)
+        em = anim_enter("test:modal", true, 18.0)
+        ek = ek + 1
+    }
+    st = check(st, em === 1.0, "modal entrance settles at 1.0")
+    st = check(st, !anim_is_active(), "settled modal returns to idle")
+    const _closed = anim_enter("test:modal", false, 18.0)
+    t_ms = t_ms + 16
+    const _dte2 = anim_begin_frame(t_ms)
+    const reopened = anim_enter("test:modal", true, 18.0)
+    st = check(st, reopened < 0.9, "reopened modal animates cleanly from 0 again")
+
+    // 4. Color transition & alpha scaling
+    t_ms = t_ms + 16
+    const _dtc0 = anim_begin_frame(t_ms)
+    const c_init = anim_color("test:btn", 0x102030FF, 18.0)
+    st = check(st, c_init === 0x102030FF, "color initializes to target")
+    t_ms = t_ms + 16
+    const _dtc1 = anim_begin_frame(t_ms)
+    const c_mid = anim_color("test:btn", 0xF02030FF, 18.0)
+    st = check(st, c_mid !== 0x102030FF && c_mid !== 0xF02030FF, "color smoothly lerps mid-frame")
+    st = check(st, scale_rgba_alpha(0xFFFFFF80, 0.5) === 0xFFFFFF40, "scale_rgba_alpha halves alpha")
+    st = check(st, lerp_rgba(0x000000FF, 0xFFFFFF00, 0.5) !== 0x000000FF, "lerp_rgba interpolates all 4 channels")
+
+    // 5. Pulse wave & smooth scroll
+    t_ms = t_ms + 16
+    const _dtp = anim_begin_frame(t_ms)
+    const pv = anim_pulse(0.4, 1.0, 1400)
+    st = check(st, pv >= 0.4 && pv <= 1.0, "pulse wave stays within [0.4, 1.0]")
+    const sc = scroll_smooth_step(0.0, 200.0, 18.0)
+    st = check(st, sc > 0.0 && sc < 200.0, "scroll_smooth_step glides toward target")
+    st = check(st, ease_out_cubic(0.5) > 0.5, "ease_out_cubic accelerates cleanly")
+
+    // 6. Reduced motion instant settle
+    anim_set_reduced_motion(true)
+    t_ms = t_ms + 16
+    const _dtr = anim_begin_frame(t_ms)
+    st = check(st, anim_spring("test:rm", 1.0, 280.0, 28.0) === 1.0, "reduced motion snaps spring")
+    st = check(st, anim_enter("test:rm_m", true, 18.0) === 1.0, "reduced motion snaps entrance")
+    st = check(st, !anim_is_active(), "reduced motion stays idle")
+    anim_set_reduced_motion(false)
+
+    // 7. Horizontal Scroll + Tooltip + Modal Hit-Testing
+    el_arena_reset()
+    const row_items = el_list_new()
+    el_list_push(row_items, Button(label: "Tab 1", tooltip: "First Tab", w: 180.0, h: 32.0))
+    el_list_push(row_items, Button(label: "Tab 2", tooltip: "Second Tab", w: 180.0, h: 32.0))
+    const hs = HScroll(scrollX: 0.0, children: row_items)
+    const root_ch = el_list_new()
+    el_list_push(root_ch, hs)
+    const root = Col(w: 240.0, h: 120.0, children: root_ch)
+    const boxes = react_layout_tree(root, 240.0, 120.0)
+    st = check(st, boxes.len() >= 4, "HScroll lays out container + children")
+    st = check(st, react_scroll_hit_test(boxes, 50.0, 16.0) >= 0, "react_scroll_hit_test finds HScroll")
+    st = check(st, react_tooltip_hit_test(boxes, 50.0, 16.0) >= 0, "react_tooltip_hit_test finds Tab 1 tooltip")
+    st = check(st, react_hit_test(boxes, 50.0, 16.0) >= 0, "react_hit_test finds Tab 1 button")
+
+    console.log(`port_ui_anim_test: ${st.checks} checks, ${st.failed} failed`)
+    return st.failed === 0 ? 0 : 1
+}

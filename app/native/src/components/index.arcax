@@ -1,5 +1,14 @@
 /// Declarative `.arcax` + Tailwind Component Barrel Exports for ForgeADE-Arca.
 
+export {
+    KitButton,
+    KitIconButton,
+    KitBadge,
+    KitEmptyState,
+    KitModalShell,
+    KitPopoverCard,
+    KitResizeHandle
+} from "./kit"
 export { TopBarProps, paint_top_bar_arcax } from "./TopBar"
 export { LeftRailProps, paint_left_rail_arcax } from "./LeftRail"
 export { StatusBarProps, paint_status_bar_arcax, paint_music_pill_arcax, paint_pet_widget_arcax } from "./StatusBar"
@@ -29,8 +38,10 @@ export {
     BotInspectorProps,
     paint_bot_left_nav_arcax,
     paint_bot_header_arcax,
+    paint_bot_floating_avatar_arcax,
     paint_bot_dashboard_arcax,
     paint_bot_right_inspector_arcax,
+    paint_bot_task_modal_arcax,
     paint_bot_reset_modal_arcax
 } from "./BotsView"
 export { KanbanBoardProps, paint_kanban_board_arcax } from "./KanbanBoard"
@@ -45,3 +56,4 @@ export { paint_worktree_modal_arcax } from "./WorktreeModal"
 export { paint_context_menu_arcax } from "./ContextMenuOverlay"
 export { paint_composer_menu_arcax } from "./ComposerMenuOverlay"
 export { ToastBanner, paint_toast_banner_arcax, paint_command_palette_arcax } from "./CommandPaletteOverlay"
+export { paint_workspace_overlay_arcax } from "./Overlays"

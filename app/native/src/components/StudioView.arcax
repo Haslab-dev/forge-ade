@@ -9,7 +9,7 @@ import {
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
 import { paint_swatch_rgba, studio_side_w_fit } from "../utils/ui_helpers.arca"
-import { icon_palette, icon_sparkles, icon_arrow_up } from "@/app/native/pkg/icons"
+import { icon_palette, icon_sparkles, icon_arrow_up, icon_by_name } from "@/app/native/pkg/icons"
 import { eq as str_eq, len as str_len } from "std/string"
 
 export struct StudioViewProps {
@@ -43,29 +43,25 @@ export struct StudioViewProps {
     vault_texs: Vec
 }
 
-fn noop_icon(_name: string) -> i64 {
-    return -1
-}
-
-export fn paint_studio_view_arcax(vp: ViewportCtx, props: StudioViewProps) -> f64 needs { Ui } {
+export function paint_studio_view_arcax(vp: ViewportCtx, props: StudioViewProps): f64 needs { Ui } {
     el_arena_reset()
-    let side_w = studio_side_w_fit(props.w, props.side_open)
+    const side_w = studio_side_w_fit(props.w, props.side_open)
 
     // Left Vault / Stage area
-    let stage = el_list_new()
+    const stage = el_list_new()
     if props.sub_mode == 2 {
         // Vault grid
-        let vn = props.vault_names.len()
+        const vn = props.vault_names.len()
         if vn == 0 {
             el_list_push(stage, <Text className="text-sm text-muted">No files in .forge/studio vault yet.</Text>)
         } else {
-            let mut vi: i64 = 0
+            let vi: i64 = 0
             while vi < vn && vi < 12 {
-                let tid = vi < props.vault_texs.len() ? props.vault_texs.get(vi) : 0
-                let kind = vi < props.vault_kinds.len() ? props.vault_kinds.get(vi) : "html"
+                const tid = vi < props.vault_texs.len() ? props.vault_texs.get(vi) : 0
+                const kind = vi < props.vault_kinds.len() ? props.vault_kinds.get(vi) : "html"
                 el_list_push(
                     stage,
-                    <Row className="p-2.5 gap-3 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer">
+                    <Row className="p-2.5 gap-3 items-center rounded-lg bg-surface hover:bg-hover active:bg-active border border-subtle cursor-pointer">
                         {tid > 0 && <Image texId={tid} className="w-12 h-9 rounded border border-subtle" />}
                         <Col className="flex-1 gap-0.5">
                             <Text className="text-xs font-semibold text-primary">{text_truncate(props.vault_names.get(vi), 36)}</Text>
@@ -79,10 +75,10 @@ export fn paint_studio_view_arcax(vp: ViewportCtx, props: StudioViewProps) -> f6
         }
     } else if props.sub_mode == 1 {
         // Paint Canvas + Swatch Toolbar
-        let swatches = el_list_new()
-        let mut si: i64 = 0
+        const swatches = el_list_new()
+        let si: i64 = 0
         while si < 8 {
-            let rgba = paint_swatch_rgba(si)
+            const rgba = paint_swatch_rgba(si)
             el_list_push(
                 swatches,
                 <Button bgColor={rgba} className={cn("w-6 h-6 px-0 rounded-full border", props.paint_color == rgba ? "border-accent" : "border-subtle")} />
@@ -93,9 +89,9 @@ export fn paint_studio_view_arcax(vp: ViewportCtx, props: StudioViewProps) -> f6
             stage,
             <Col className="w-full flex-1 gap-2">
                 <Row className="h-9 px-3 gap-2 items-center rounded-lg bg-surface border border-subtle">
-                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Brush</Button>
-                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 1 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Eraser</Button>
-                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 2 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Fill</Button>
+                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 0 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Brush</Button>
+                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 1 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Eraser</Button>
+                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 2 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Fill</Button>
                     <Row className="gap-1 items-center pl-2">{swatches}</Row>
                     <Spacer />
                     <Badge label={`${props.paint_size}px`} />
@@ -120,11 +116,11 @@ export fn paint_studio_view_arcax(vp: ViewportCtx, props: StudioViewProps) -> f6
     }
 
     // Right Studio AI Agent chat panel
-    let chat_rows = el_list_new()
-    let mut mi: i64 = 0
+    const chat_rows = el_list_new()
+    let mi: i64 = 0
     while mi < props.roles.len() {
-        let is_u = str_eq(props.roles.get(mi), "user")
-        let body = mi < props.msgs.len() ? props.msgs.get(mi) : ""
+        const is_u = str_eq(props.roles.get(mi), "user")
+        const body = mi < props.msgs.len() ? props.msgs.get(mi) : ""
         el_list_push(
             chat_rows,
             <Col className={cn("p-2.5 rounded-lg border", is_u ? "bg-elevated border-subtle" : "bg-surface border-subtle")}>
@@ -135,16 +131,16 @@ export fn paint_studio_view_arcax(vp: ViewportCtx, props: StudioViewProps) -> f6
         mi = mi + 1
     }
 
-    let studio = (
+    const studio = (
         <Col className="w-full h-full bg-bg">
             <Row className="h-11 px-3 gap-2 items-center bg-sidebar border-b border-subtle">
                 <Icon iconId={icon_palette()} size={15.0} className="text-violet-400" />
                 <Text className="text-sm font-semibold text-primary">Forge Studio</Text>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>HTML Preview</Button>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 1 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Paint Canvas</Button>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 2 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Vault ({props.vault_names.len()})</Button>
+                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 0 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>HTML Preview</Button>
+                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 1 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Paint Canvas</Button>
+                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 2 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Vault ({props.vault_names.len()})</Button>
                 <Spacer />
-                <Button iconId={icon_sparkles()} className={cn("h-7 px-2.5 rounded text-xs", props.side_open ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Agent</Button>
+                <Button iconId={icon_sparkles()} className={cn("h-7 px-2.5 rounded text-xs", props.side_open ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Agent</Button>
             </Row>
             <Row className="flex-1">
                 <Col className="flex-1 p-3 gap-2">{stage}</Col>
@@ -171,6 +167,6 @@ export fn paint_studio_view_arcax(vp: ViewportCtx, props: StudioViewProps) -> f6
             </Row>
         </Col>
     )
-    let res = paint_react_region(vp.win, studio, props.x, props.y, props.w, props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const res = paint_react_region(vp.win, studio, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
     return res.content_h
 }

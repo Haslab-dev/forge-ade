@@ -1,0 +1,45 @@
+/// TCP listener discovery via `lsof` (`caps = ["Process"]`).
+/// Port of `forge-ade/core/ports`.
+
+import { output as proc_output } from "std/process"
+import { StringVec } from "std/collections"
+import {
+    len as str_len, trim as str_trim, split as str_split, split_count as str_split_count,
+    contains as str_contains, starts_with as str_starts_with
+} from "std/string"
+
+export function scan_listeners(ports_out: StringVec, cmds_out: StringVec, pids_out: StringVec): i64 needs { Process } {
+    ports_out.clear(); cmds_out.clear(); pids_out.clear()
+    const raw = proc_output("lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null")
+    const n = str_split_count(raw, "\n")
+    let i: i64 = 0
+    while i < n {
+        const ln = str_trim(str_split(raw, "\n", i))
+        if str_len(ln) > 0 && !str_starts_with(ln, "COMMAND") {
+            const cmd = str_split(ln, " ", 0)
+            const pid = str_split(ln, " ", 1)
+            let port = ""
+            const cols = str_split_count(ln, " ")
+            let c: i64 = 0
+            while c < cols {
+                const tok = str_trim(str_split(ln, " ", c))
+                if str_contains(tok, ":") && !str_contains(tok, "->") {
+                    const pc = str_split_count(tok, ":")
+                    if pc > 0 { port = str_split(tok, ":", pc - 1) }
+                }
+                c = c + 1
+            }
+            if str_len(port) > 0 {
+                ports_out.push(port)
+                cmds_out.push(cmd)
+                pids_out.push(pid)
+            }
+        }
+        i = i + 1
+    }
+    return ports_out.len()
+}
+
+export function listener_url(port: string): string {
+    return `http://127.0.0.1:${port}`
+}

@@ -1,0 +1,273 @@
+/// Kanban workflow board for `.forge/board_tasks.json` (`caps = ["Fs"]`).
+/// Port of `forge-ade/core/board`.
+
+import { exists as fs_exists, read as fs_read, mkdir_all as fs_mkdir_all, modified_ms as fs_mtime, rename as fs_rename, remove as fs_remove } from "std/fs"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
+import { StringVec, arena_begin, arena_end } from "std/collections"
+import { unix_ms } from "std/time"
+import { get as env_get } from "std/env"
+import { write_file_atomic } from "@/core/fsutil"
+import { resolve_main_repo_path } from "@/core/git"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower,
+    starts_with as str_starts_with, slice as str_slice, parse_i64, to_string as i64_to_str
+} from "std/string"
+
+function valid_str(s: string): bool {
+    return str_len(s) > 0 && !str_eq(s, "null")
+}
+
+/// Mirrors Go `Manager.ResolveBoardDir`: empty workspace falls back to
+/// `~/.forge-ade/board`; otherwise linked worktrees resolve to the main repo.
+export function board_dir(ws_dir: string): string needs { Fs, Env } {
+    if str_len(str_trim(ws_dir)) == 0 {
+        return `${env_get("HOME")}/.forge-ade/board`
+    }
+    return `${resolve_main_repo_path(ws_dir)}/.forge`
+}
+
+export function board_path(ws_dir: string): string needs { Fs, Env } {
+    return `${board_dir(ws_dir)}/board_tasks.json`
+}
+
+export function board_mtime(ws_dir: string): i64 needs { Fs, Env } {
+    const p = board_path(ws_dir)
+    if !fs_exists(p) { return 0 }
+    return fs_mtime(p)
+}
+
+export function normalize_status(st: string): string {
+    const low = str_lower(str_trim(st))
+    if str_eq(low, "todo") || str_eq(low, "in_progress") || str_eq(low, "in_review") || str_eq(low, "in_testing") || str_eq(low, "done") {
+        return low
+    }
+    if str_eq(low, "doing") { return "in_progress" }
+    if str_eq(low, "review") { return "in_review" }
+    if str_eq(low, "testing") { return "in_testing" }
+    if str_eq(low, "completed") { return "done" }
+    return "todo"
+}
+
+export function normalize_priority(pri: string): string {
+    const low = str_lower(str_trim(pri))
+    if str_eq(low, "low") || str_eq(low, "medium") || str_eq(low, "high") || str_eq(low, "urgent") {
+        return low
+    }
+    return "medium"
+}
+
+function max_ade_key(keys: StringVec): i64 {
+    let max_n: i64 = 0
+    let i: i64 = 0
+    while i < keys.len() {
+        let key = str_trim(keys.get(i))
+        const up = str_lower(key)
+        if str_starts_with(up, "ade-") {
+            const n = parse_i64(str_trim(str_slice(key, 4)))
+            if n > max_n { max_n = n }
+        }
+        i = i + 1
+    }
+    return max_n
+}
+
+function quarantine_corrupt(path: string): string needs { Fs } {
+    const backup = `${path}.corrupt-${unix_ms()}`
+    if fs_rename(path, backup) != 0 { return "" }
+    return backup
+}
+
+export function load_tasks_full(
+    ws_dir: string,
+    ids: StringVec, keys: StringVec, titles: StringVec, descs: StringVec,
+    statuses: StringVec, priorities: StringVec, assignees: StringVec
+): i64 needs { Fs, Env } {
+    ids.clear(); keys.clear(); titles.clear(); descs.clear()
+    statuses.clear(); priorities.clear(); assignees.clear()
+    arena_begin()
+    const p = board_path(ws_dir)
+    let raw = ""
+    if fs_exists(p) {
+        raw = fs_read(p)
+    } else {
+        // Migrate legacy `jira_tasks.json` (Go `Manager.ListTasks`): copy the
+        // raw bytes to `board_tasks.json`, then drop the legacy file.
+        const legacy = `${board_dir(ws_dir)}/jira_tasks.json`
+        if fs_exists(legacy) {
+            const legacy_raw = fs_read(legacy)
+            if json_is_array(legacy_raw) {
+                if write_file_atomic(p, legacy_raw) {
+                    const _r = fs_remove(legacy)
+                    raw = legacy_raw
+                }
+            }
+        }
+    }
+    if str_len(raw) > 0 {
+        if json_is_array(raw) {
+            const n = json_array_len(raw)
+            let i: i64 = 0
+            while i < n {
+                const item = json_array_get(raw, i)
+                const title = str_trim(json_get(item, "title"))
+                if valid_str(title) {
+                    let id = str_trim(json_get(item, "id"))
+                    if !valid_str(id) { id = `task-${i}` }
+                    let key = str_trim(json_get(item, "key"))
+                    if !valid_str(key) { key = `ADE-${i + 1}` }
+                    let desc = str_trim(json_get(item, "description"))
+                    if !valid_str(desc) { desc = "" }
+                    ids.push(id); keys.push(key); titles.push(title); descs.push(desc)
+                    statuses.push(normalize_status(json_get(item, "status")))
+                    priorities.push(normalize_priority(json_get(item, "priority")))
+                    let asg = str_trim(json_get(item, "assignee"))
+                    if !valid_str(asg) { asg = "Unassigned" }
+                    assignees.push(asg)
+                }
+                i = i + 1
+            }
+        } else if str_len(str_trim(raw)) > 0 {
+            const _q = quarantine_corrupt(p)
+        }
+    }
+    arena_end()
+    return ids.len()
+}
+
+export function save_tasks_full(
+    ws_dir: string,
+    ids: StringVec, keys: StringVec, titles: StringVec, descs: StringVec,
+    statuses: StringVec, priorities: StringVec, assignees: StringVec
+): bool needs { Fs, Env } {
+    arena_begin()
+    const dir = board_dir(ws_dir)
+    fs_mkdir_all(dir)
+    let doc = "[\n"
+    const n = ids.len()
+    let i: i64 = 0
+    while i < n {
+        if i > 0 { doc = doc + ",\n" }
+        doc = doc + `  {"id":${json_quote(ids.get(i))},"key":${json_quote(keys.get(i))},"title":${json_quote(titles.get(i))},"description":${json_quote(descs.get(i))},"status":${json_quote(normalize_status(statuses.get(i)))},"priority":${json_quote(normalize_priority(priorities.get(i)))},"assignee":${json_quote(assignees.get(i))}}`
+        i = i + 1
+    }
+    doc = doc + "\n]\n"
+    const ok = write_file_atomic(board_path(ws_dir), doc)
+    arena_end()
+    return ok
+}
+
+export function create_task(ws_dir: string, title: string, description: string, priority: string, assignee: string): string needs { Fs, Env } {
+    const ids = StringVec.new(); const keys = StringVec.new(); const titles = StringVec.new(); const descs = StringVec.new()
+    const statuses = StringVec.new(); const priorities = StringVec.new(); const assignees = StringVec.new()
+    const _n = load_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
+    const next = max_ade_key(keys) + 1
+    let id = `task-${unix_ms()}`
+    let key = `ADE-${next}`
+    ids.push(id); keys.push(key); titles.push(str_trim(title)); descs.push(description)
+    statuses.push("todo"); priorities.push(normalize_priority(priority))
+    assignees.push(if str_len(str_trim(assignee)) > 0 { assignee } else { "Unassigned" })
+    const ok = save_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
+    ids.free(); keys.free(); titles.free(); descs.free(); statuses.free(); priorities.free(); assignees.free()
+    if !ok { return "" }
+    return key
+}
+
+function find_task_index(ids: StringVec, keys: StringVec, id_or_key: string): i64 {
+    const needle = str_trim(id_or_key)
+    const needle_low = str_lower(needle)
+    let i: i64 = 0
+    while i < ids.len() {
+        // ID is an exact match; Key is compared case-insensitively
+        // (Go `strings.EqualFold`).
+        if str_eq(ids.get(i), needle) || str_eq(str_lower(keys.get(i)), needle_low) { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+export function update_task(ws_dir: string, id_or_key: string, title: string, description: string, status: string, priority: string, assignee: string): bool needs { Fs, Env } {
+    const ids = StringVec.new(); const keys = StringVec.new(); const titles = StringVec.new(); const descs = StringVec.new()
+    const statuses = StringVec.new(); const priorities = StringVec.new(); const assignees = StringVec.new()
+    const _n = load_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
+    const idx = find_task_index(ids, keys, id_or_key)
+    if idx < 0 {
+        ids.free(); keys.free(); titles.free(); descs.free(); statuses.free(); priorities.free(); assignees.free()
+        return false
+    }
+    if str_len(str_trim(title)) > 0 { titles.set(idx, title) }
+    if str_len(description) > 0 { descs.set(idx, description) }
+    if str_len(str_trim(status)) > 0 { statuses.set(idx, normalize_status(status)) }
+    if str_len(str_trim(priority)) > 0 { priorities.set(idx, normalize_priority(priority)) }
+    if str_len(str_trim(assignee)) > 0 { assignees.set(idx, assignee) }
+    const ok = save_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
+    ids.free(); keys.free(); titles.free(); descs.free(); statuses.free(); priorities.free(); assignees.free()
+    return ok
+}
+
+export function delete_task(ws_dir: string, id_or_key: string): bool needs { Fs, Env } {
+    const ids = StringVec.new(); const keys = StringVec.new(); const titles = StringVec.new(); const descs = StringVec.new()
+    const statuses = StringVec.new(); const priorities = StringVec.new(); const assignees = StringVec.new()
+    const _n = load_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
+    const idx = find_task_index(ids, keys, id_or_key)
+    if idx < 0 {
+        ids.free(); keys.free(); titles.free(); descs.free(); statuses.free(); priorities.free(); assignees.free()
+        return false
+    }
+    const nids = StringVec.new(); const nkeys = StringVec.new(); const ntitles = StringVec.new(); const ndescs = StringVec.new()
+    const nst = StringVec.new(); const npri = StringVec.new(); const nasg = StringVec.new()
+    let i: i64 = 0
+    while i < ids.len() {
+        if i != idx {
+            nids.push(ids.get(i)); nkeys.push(keys.get(i)); ntitles.push(titles.get(i)); ndescs.push(descs.get(i))
+            nst.push(statuses.get(i)); npri.push(priorities.get(i)); nasg.push(assignees.get(i))
+        }
+        i = i + 1
+    }
+    const ok = save_tasks_full(ws_dir, nids, nkeys, ntitles, ndescs, nst, npri, nasg)
+    ids.free(); keys.free(); titles.free(); descs.free(); statuses.free(); priorities.free(); assignees.free()
+    nids.free(); nkeys.free(); ntitles.free(); ndescs.free(); nst.free(); npri.free(); nasg.free()
+    return ok
+}
+
+export function task_json_at(
+    i: i64,
+    ids: StringVec, keys: StringVec, titles: StringVec, descs: StringVec,
+    statuses: StringVec, priorities: StringVec, assignees: StringVec
+): string {
+    if i < 0 || i >= ids.len() { return "{}" }
+    return `{"id":${json_quote(ids.get(i))},"key":${json_quote(keys.get(i))},"title":${json_quote(titles.get(i))},"description":${json_quote(descs.get(i))},"status":${json_quote(statuses.get(i))},"priority":${json_quote(priorities.get(i))},"assignee":${json_quote(assignees.get(i))}}`
+}
+
+export function list_tasks_json(ws_dir: string, status_filter: string, priority_filter: string): string needs { Fs, Env } {
+    const ids = StringVec.new(); const keys = StringVec.new(); const titles = StringVec.new(); const descs = StringVec.new()
+    const statuses = StringVec.new(); const priorities = StringVec.new(); const assignees = StringVec.new()
+    const n = load_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
+    const sf = str_lower(str_trim(status_filter))
+    const pf = str_lower(str_trim(priority_filter))
+    let doc = "["
+    let kept: i64 = 0
+    let i: i64 = 0
+    while i < n {
+        const st_ok = str_len(sf) == 0 || str_eq(str_lower(statuses.get(i)), sf)
+        const pr_ok = str_len(pf) == 0 || str_eq(str_lower(priorities.get(i)), pf)
+        if st_ok && pr_ok {
+            if kept > 0 { doc = doc + "," }
+            doc = doc + task_json_at(i, ids, keys, titles, descs, statuses, priorities, assignees)
+            kept = kept + 1
+        }
+        i = i + 1
+    }
+    doc = doc + "]"
+    ids.free(); keys.free(); titles.free(); descs.free(); statuses.free(); priorities.free(); assignees.free()
+    return doc
+}
+
+export function get_task_json(ws_dir: string, id_or_key: string): string needs { Fs, Env } {
+    const ids = StringVec.new(); const keys = StringVec.new(); const titles = StringVec.new(); const descs = StringVec.new()
+    const statuses = StringVec.new(); const priorities = StringVec.new(); const assignees = StringVec.new()
+    const _n = load_tasks_full(ws_dir, ids, keys, titles, descs, statuses, priorities, assignees)
+    const idx = find_task_index(ids, keys, id_or_key)
+    const out = if idx >= 0 { task_json_at(idx, ids, keys, titles, descs, statuses, priorities, assignees) } else { "" }
+    ids.free(); keys.free(); titles.free(); descs.free(); statuses.free(); priorities.free(); assignees.free()
+    return out
+}

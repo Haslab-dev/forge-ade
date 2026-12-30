@@ -1,10 +1,39 @@
-/// Pure sans-I/O ForgeADE Editor & Unified Diff Core (`caps = []`).
+/// ForgeADE editor core: status line, language guess, unified diff (`caps = []`).
+/// Port of `forge-ade/core/editor` plus native editor helpers.
 
-export fn status_line(file_path: string, line: i64, col: i64, modified: bool) -> string {
+import { unified_diff, diff_stats, DiffStats } from "diff"
+import { extension } from "std/path"
+import { lower as str_lower, len as str_len, eq as str_eq } from "std/string"
+
+export function status_line(file_path: string, line: i64, col: i64, modified: bool): string {
     if modified { return `${file_path} [+] Ln ${line}, Col ${col}` }
     return `${file_path} Ln ${line}, Col ${col}`
 }
 
-export fn diff_hunk(old_line: i64, new_line: i64) -> string {
+export function diff_hunk(old_line: i64, new_line: i64): string {
     return `@@ -${old_line},1 +${new_line},1 @@`
+}
+
+export function language_for_path(path: string): string {
+    const ext = str_lower(extension(path))
+    if str_eq(ext, ".arca") || str_eq(ext, ".arcax") { return "arca" }
+    if str_eq(ext, ".go") { return "go" }
+    if str_eq(ext, ".rs") { return "rust" }
+    if str_eq(ext, ".py") { return "python" }
+    if str_eq(ext, ".js") || str_eq(ext, ".jsx") || str_eq(ext, ".ts") || str_eq(ext, ".tsx") { return "javascript" }
+    if str_eq(ext, ".json") { return "json" }
+    if str_eq(ext, ".md") { return "markdown" }
+    if str_eq(ext, ".toml") { return "toml" }
+    if str_eq(ext, ".yml") || str_eq(ext, ".yaml") { return "yaml" }
+    if str_eq(ext, ".c") || str_eq(ext, ".h") { return "c" }
+    if str_len(ext) == 0 { return "text" }
+    return "text"
+}
+
+export function file_unified_diff(old_text: string, new_text: string): string {
+    return unified_diff(old_text, new_text)
+}
+
+export function file_diff_stats(old_text: string, new_text: string): DiffStats {
+    return diff_stats(old_text, new_text)
 }

@@ -1,21 +1,27 @@
-/// Declarative `.arcax` + Tailwind Bots Mode Views:
-/// - Left Navigation (`paint_bot_left_nav_arcax`)
-/// - Chat Header (`paint_bot_header_arcax`)
+/// Declarative `.arcax` + Tailwind Bots Mode Views (ForgeADE Go Parity):
+/// - Left Navigation (`paint_bot_left_nav_arcax`): Today / Schedule / Activity + GROUPS + BOTS with real avatars
+/// - Chat Header (`paint_bot_header_arcax`): Bot avatar + Quick actions + Simple/Detailed toggle + Close inspector
+/// - Floating Bot Avatar Pill (`paint_bot_floating_avatar_arcax`): Muse-style floating avatar toggle when inspector closed
 /// - Dashboard / Jobs / Schedules (`paint_bot_dashboard_arcax`)
-/// - Right Inspector (`paint_bot_right_inspector_arcax`)
+/// - Right Centered Profile Inspector (`paint_bot_right_inspector_arcax`): 64px avatar + Connected + Tasks/Sched/Profile
+/// - Subagent Task Detail Modal (`paint_bot_task_modal_arcax`)
 /// - Reset Confirmation Modal (`paint_bot_reset_modal_arcax`)
 
-import { StringVec } from "std/collections"
+import { StringVec, Vec } from "std/collections"
 import { el_arena_reset, el_list_new, el_list_push } from "react"
 import {
-    Col, Row, Text, Icon, Input, TextArea, Button, Badge, Avatar, Divider, Spacer, Scroll, Modal,
-    cn, text_truncate
+    Col, Row, View, Text, Icon, IconButton, Image, Input, TextArea, Button, Badge, Avatar, CodeBlock, Divider, Spacer, Scroll, Modal,
+    cn, text_truncate, anim_enter, ease_out_cubic
 } from "ui"
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
+import { KitEmptyState, KitBadge } from "./kit"
 import { drawer_width } from "@/app/native/pkg/theme"
-import { icon_users, icon_sparkles, icon_plus, icon_x } from "@/app/native/pkg/icons"
-import { len as str_len, eq as str_eq } from "std/string"
+import {
+    icon_users, icon_sparkles, icon_plus, icon_x, icon_checklist, icon_clock,
+    icon_shield_check, icon_bolt, icon_refresh, icon_check, icon_sun, icon_activity, icon_copy, icon_by_name
+} from "@/app/native/pkg/icons"
+import { len as str_len, eq as str_eq, sub as str_sub, upper as str_upper } from "std/string"
 
 export struct BotLeftNavProps {
     x: f64,
@@ -30,6 +36,7 @@ export struct BotLeftNavProps {
     grp_policies: StringVec,
     bot_names: StringVec,
     bot_roles: StringVec,
+    bot_texs: Vec,
     bot_sess_titles: StringVec,
     bot_sess_metas: StringVec
 }
@@ -56,7 +63,15 @@ export struct BotInspectorProps {
     x: f64,
     y: f64,
     h: f64,
+    scroll_y: f64,
     tab: i64,
+    bot_name: string,
+    bot_role: string,
+    bot_model: string,
+    bot_tex: i64,
+    bot_sess_titles: StringVec,
+    bot_sess_metas: StringVec,
+    active_bot_sess: i64,
     kb_keys: StringVec,
     kb_titles: StringVec,
     kb_statuses: StringVec,
@@ -68,127 +83,178 @@ export struct BotInspectorProps {
     prof_name: string,
     prof_role: string,
     prof_prompt: string,
-    prof_focus: i64
+    prof_focus: i64,
+    prof_prompt_scroll: f64
 }
 
-fn noop_icon(_name: string) -> i64 {
-    return -1
+function bot_initial(name: string): string {
+    if (str_len(name) === 0) { return "B" }
+    return str_upper(str_sub(name, 0, 1))
 }
 
-export fn paint_bot_left_nav_arcax(vp: ViewportCtx, props: BotLeftNavProps) needs { Ui } {
+export function paint_bot_left_nav_arcax(vp: ViewportCtx, props: BotLeftNavProps) needs { Ui } {
     el_arena_reset()
-    let rows = el_list_new()
+    const rows = el_list_new()
 
-    // Navigation views
+    // Navigation views matching ForgeADE Go (Today / Schedule / Activity)
     el_list_push(
         rows,
-        <Col className="gap-1">
-            <Row className={cn("h-7 px-2.5 items-center rounded-md cursor-pointer", props.view_tab == 1 ? "bg-active text-white" : "hover:bg-hover text-secondary")}>
-                <Text className="text-xs font-medium">Overview</Text>
+        <Col className="gap-0.5">
+            <Row key="bot:nav:1" className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", props.view_tab === 1 ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary")}>
+                <Icon iconId={icon_sun()} size={14.0} className={props.view_tab === 1 ? "text-amber-400" : "text-muted"} />
+                <Text className="text-xs font-medium">Today</Text>
             </Row>
-            <Row className={cn("h-7 px-2.5 items-center rounded-md cursor-pointer", props.view_tab == 2 ? "bg-active text-white" : "hover:bg-hover text-secondary")}>
-                <Text className="text-xs font-medium">Background Jobs</Text>
+            <Row key="bot:nav:3" className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", props.view_tab === 3 ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary")}>
+                <Icon iconId={icon_clock()} size={14.0} className={props.view_tab === 3 ? "text-cyan-400" : "text-muted"} />
+                <Text className="text-xs font-medium">Schedule</Text>
             </Row>
-            <Row className={cn("h-7 px-2.5 items-center rounded-md cursor-pointer", props.view_tab == 3 ? "bg-active text-white" : "hover:bg-hover text-secondary")}>
-                <Text className="text-xs font-medium">Schedules</Text>
+            <Row key="bot:nav:2" className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", props.view_tab === 2 ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary")}>
+                <Icon iconId={icon_activity()} size={14.0} className={props.view_tab === 2 ? "text-violet-400" : "text-muted"} />
+                <Text className="text-xs font-medium">Activity</Text>
             </Row>
         </Col>
     )
 
-    // Channels / Groups
-    el_list_push(rows, <Text className="text-2xs font-semibold text-muted pt-2 px-1">CHANNELS</Text>)
-    let mut gi: i64 = 0
-    while gi < props.grp_names.len() {
-        let act = props.view_tab == 4 && gi == props.active_grp
+    // GROUPS
+    el_list_push(
+        rows,
+        <Row className="items-center px-1.5 pt-3 pb-1">
+            <Text className="text-2xs font-semibold text-muted flex-1">GROUPS</Text>
+            <IconButton key="bot:add_grp" iconId={icon_plus()} size={11.0} tooltip="New Group" className="w-5 h-5 rounded hover:bg-hover text-muted" />
+        </Row>
+    )
+    let gi: i64 = 0
+    while (gi < props.grp_names.len()) {
+        const act = props.view_tab === 4 && gi === props.active_grp
         el_list_push(
             rows,
-            <Row className={cn("h-7 px-2.5 items-center rounded-md cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}>
-                <Text className={cn("text-xs", act ? "text-white font-semibold" : "text-secondary")}>
-                    # {text_truncate(props.grp_names.get(gi), 22)}
+            <Row key={`bot:grp:${gi}`} className={cn("h-8 px-2 gap-2 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
+                <Row className="w-6 h-6 rounded-md bg-violet-500/20 items-center justify-center">
+                    <Icon iconId={icon_users()} size={12.0} className="text-violet-400" />
+                </Row>
+                <Text className={cn("text-xs font-medium", act ? "text-primary font-semibold" : "text-secondary")}>
+                    {text_truncate(props.grp_names.get(gi), 20)}
                 </Text>
             </Row>
         )
         gi = gi + 1
     }
 
-    // Bots + Per-Bot Sessions
-    el_list_push(rows, <Text className="text-2xs font-semibold text-muted pt-2 px-1">BOTS</Text>)
-    let mut bi: i64 = 0
-    while bi < props.bot_names.len() {
-        let act = props.view_tab == 0 && bi == props.active_bot
-        let role = bi < props.bot_roles.len() ? props.bot_roles.get(bi) : ""
+    // BOTS Directory with real Avatar textures
+    el_list_push(
+        rows,
+        <Row className="items-center px-1.5 pt-3 pb-1">
+            <Text className="text-2xs font-semibold text-muted flex-1">BOTS</Text>
+            <IconButton key="bot:add" iconId={icon_plus()} size={11.0} tooltip="Create New Bot" className="w-5 h-5 rounded hover:bg-hover text-muted" />
+        </Row>
+    )
+    let bi: i64 = 0
+    while (bi < props.bot_names.len()) {
+        const act = props.view_tab === 0 && bi === props.active_bot
+        const bname = props.bot_names.get(bi)
+        const role = bi < props.bot_roles.len() ? props.bot_roles.get(bi) : ""
+        const tid = bi < props.bot_texs.len() ? props.bot_texs.get(bi) : 0
         el_list_push(
             rows,
-            <Col className={cn("p-2 gap-0.5 rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}>
-                <Text className={cn("text-xs font-semibold", act ? "text-white" : "text-primary")}>
-                    {text_truncate(props.bot_names.get(bi), 22)}
-                </Text>
-                <Text className="text-2xs text-muted">{text_truncate(role, 26)}</Text>
-            </Col>
+            <Row key={`bot:sel:${bi}`} className={cn("px-2 py-1.5 gap-2.5 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
+                {tid > 0 ? (
+                    <Image texId={tid} className="w-8 h-8 rounded-lg" />
+                ) : (
+                    <Avatar label={bot_initial(bname)} className="w-8 h-8 rounded-lg bg-violet-500 text-white" />
+                )}
+                <Col className="flex-1 gap-0.5 overflow-hidden">
+                    <Text className={cn("text-xs font-semibold", act ? "text-primary" : "text-primary")}>
+                        {text_truncate(bname, 20)}
+                    </Text>
+                    <Text className="text-2xs text-muted">{text_truncate(role, 24)}</Text>
+                </Col>
+            </Row>
         )
-        if act && props.bot_sess_titles.len() > 0 {
-            let lim = props.bot_sess_titles.len() > 6 ? 6 : props.bot_sess_titles.len()
-            let mut si: i64 = 0
-            while si < lim {
-                let s_act = si == props.active_bot_sess
-                el_list_push(
-                    rows,
-                    <Row className={cn("ml-3 h-6 px-2 items-center rounded cursor-pointer", s_act ? "bg-accent-soft text-accent" : "hover:bg-hover text-muted")}>
-                        <Text className="text-2xs">{text_truncate(props.bot_sess_titles.get(si), 24)}</Text>
-                    </Row>
-                )
-                si = si + 1
-            }
-        }
         bi = bi + 1
     }
 
-    let nav = (
-        <Col className="w-full h-full p-2.5 gap-2 bg-sidebar border-r border-subtle">
-            <Row className="items-center gap-2 px-1">
-                <Icon iconId={icon_users()} size={14.0} className="text-violet-400" />
-                <Text className="text-xs font-semibold text-primary">BOTS WORKSPACE</Text>
-            </Row>
-            <Divider />
-            <Scroll scrollY={props.scroll_y} className="flex-1 gap-1">{rows}</Scroll>
+    const nav = (
+        <Col className="w-full h-full px-2.5 py-2 gap-1 bg-sidebar border-r border-subtle">
+            <Scroll scrollY={props.scroll_y} className="flex-1 gap-0.5 pr-0.5">{rows}</Scroll>
         </Col>
     )
-    let _res = paint_react_region(vp.win, nav, props.x, props.y, drawer_width(), props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, nav, props.x, props.y, drawer_width(), props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export fn paint_bot_header_arcax(
+export function paint_bot_header_arcax(
     vp: ViewportCtx,
     x: f64,
     y: f64,
     w: f64,
     title: string,
     sub: string,
+    bot_tex: i64,
     detailed: bool,
     insp_open: bool
 ) needs { Ui } {
     el_arena_reset()
-    let hdr = (
-        <Row className="w-full h-full px-4 gap-3 items-center bg-surface border-b border-subtle">
-            <Avatar label="B" className="bg-violet-500 text-white" />
-            <Col className="flex-1 gap-0.5">
-                <Text className="text-sm font-semibold text-primary">{text_truncate(title, 32)}</Text>
-                <Text className="text-2xs text-muted">{text_truncate(sub, 56)}</Text>
-            </Col>
-            <Button className={cn("h-7 px-2.5 rounded-md text-xs", detailed ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>
-                Detailed
-            </Button>
-            <Button className={cn("h-7 px-2.5 rounded-md text-xs", insp_open ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>
-                Inspector
-            </Button>
+    const hdr = (
+        <Row className="w-full h-full px-4 gap-2.5 items-center bg-bg border-b border-subtle">
+            {bot_tex > 0 ? (
+                <Image texId={bot_tex} className="w-6 h-6 rounded-md" />
+            ) : (
+                <Avatar label={bot_initial(title)} className="w-6 h-6 bg-violet-500 text-white text-2xs" />
+            )}
+            <Text className="text-sm font-semibold text-primary">{text_truncate(title, 24)}</Text>
+            <Text className="text-xs text-muted flex-1">{text_truncate(sub, 40)}</Text>
+            <IconButton key="bot:quick" iconId={icon_bolt()} size={13.0} tooltip="Run Quick Bot Task" className="w-7 h-7 rounded-md hover:bg-hover active:bg-active text-muted" />
+            <IconButton key="bot:reset" iconId={icon_refresh()} size={13.0} tooltip="Reset Bot Thread" className="w-7 h-7 rounded-md hover:bg-hover active:bg-active text-muted" />
+            <Row className="h-7 p-0.5 gap-0.5 items-center rounded-lg bg-surface border border-subtle">
+                <Row key="bot:simple" className={cn("h-6 px-2.5 items-center rounded-md cursor-pointer", !detailed ? "bg-active text-primary" : "hover:bg-hover text-muted")}>
+                    <Text className={cn("text-2xs font-medium", !detailed ? "text-primary font-semibold" : "text-muted")}>Simple</Text>
+                </Row>
+                <Row key="bot:detailed" className={cn("h-6 px-2.5 items-center rounded-md cursor-pointer", detailed ? "bg-active text-primary" : "hover:bg-hover text-muted")}>
+                    <Text className={cn("text-2xs font-medium", detailed ? "text-primary font-semibold" : "text-muted")}>Detailed</Text>
+                </Row>
+            </Row>
+            {insp_open && (
+                <IconButton key="bot:close_insp" iconId={icon_x()} size={13.0} tooltip="Hide Bot Inspector" className="w-7 h-7 rounded-md hover:bg-hover active:bg-active text-muted" />
+            )}
         </Row>
     )
-    let _res = paint_react_region(vp.win, hdr, x, y, w, 52.0, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, hdr, x, y, w, 48.0, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export fn paint_bot_dashboard_arcax(vp: ViewportCtx, props: BotDashboardProps) needs { Ui } {
+/// Meta Muse-style floating circular Bot Avatar trigger centered at top of chat (shown when Right Bot Inspector is closed).
+export function paint_bot_floating_avatar_arcax(
+    vp: ViewportCtx,
+    main_x: f64,
+    main_w: f64,
+    top_y: f64,
+    bot_name: string,
+    bot_tex: i64
+) needs { Ui } {
     el_arena_reset()
-    let cards = el_list_new()
-    if props.view_tab == 1 {
+    const pw: f64 = 104.0
+    const ph: f64 = 68.0
+    const px = main_x + (main_w - pw) * 0.5
+    const py = top_y + 8.0
+    const pill = (
+        <Col key="bot:open_insp" tooltip={`Open ${bot_name} info & tasks`} className="w-full h-full items-center justify-center gap-0.5 cursor-pointer">
+            <Row className="w-11 h-11 rounded-full bg-elevated hover:bg-hover border-2 border-strong items-center justify-center shadow-xl overflow-hidden">
+                {bot_tex > 0 ? (
+                    <Image texId={bot_tex} className="w-10 h-10 rounded-full" />
+                ) : (
+                    <Avatar label={bot_initial(bot_name)} className="w-10 h-10 rounded-full bg-violet-500 text-white" />
+                )}
+            </Row>
+            <Row className="px-2.5 py-0.5 rounded-full bg-elevated border border-subtle shadow-md">
+                <Text className="text-2xs font-semibold text-primary">{text_truncate(bot_name, 14)}</Text>
+            </Row>
+        </Col>
+    )
+    const _res = paint_react_region(vp.win, pill, px, py, pw, ph, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
+}
+
+export function paint_bot_dashboard_arcax(vp: ViewportCtx, props: BotDashboardProps) needs { Ui } {
+    el_arena_reset()
+    const cards = el_list_new()
+    if (props.view_tab === 1) {
         el_list_push(
             cards,
             <Row className="gap-3">
@@ -210,10 +276,10 @@ export fn paint_bot_dashboard_arcax(vp: ViewportCtx, props: BotDashboardProps) n
                 </Col>
             </Row>
         )
-    } else if props.view_tab == 2 {
-        let mut i: i64 = 0
-        while i < props.bg_cmds.len() && i < 12 {
-            let st = i < props.bg_statuses.len() ? props.bg_statuses.get(i) : "idle"
+    } else if (props.view_tab === 2) {
+        let i: i64 = 0
+        while (i < props.bg_cmds.len() && i < 12) {
+            const st = i < props.bg_statuses.len() ? props.bg_statuses.get(i) : "idle"
             el_list_push(
                 cards,
                 <Row className="p-3 gap-2 items-center rounded-lg bg-surface border border-subtle">
@@ -232,16 +298,16 @@ export fn paint_bot_dashboard_arcax(vp: ViewportCtx, props: BotDashboardProps) n
                     placeholder="New scheduled prompt (e.g. Check build every 30m)..."
                     className="flex-1 h-8 rounded-md bg-input border border-subtle text-xs text-primary"
                 />
-                <Button iconId={icon_plus()} className="h-8 px-3 rounded-md bg-accent hover:bg-accent-hover text-xs font-semibold text-white">
+                <Button key="bot:add_sched" iconId={icon_plus()} className="h-8 px-3 rounded-md bg-accent hover:bg-accent-hover text-xs font-semibold text-white">
                     Add Schedule
                 </Button>
             </Row>
         )
-        let mut i: i64 = 0
-        while i < props.sched_prompts.len() && i < 12 {
-            let iv = i < props.sched_intervals.len() ? props.sched_intervals.get(i) : "1h"
-            let on = i < props.sched_enableds.len()
-            && (str_eq(props.sched_enableds.get(i), "1") || str_eq(props.sched_enableds.get(i), "true"))
+        let i: i64 = 0
+        while (i < props.sched_prompts.len() && i < 12) {
+            const iv = i < props.sched_intervals.len() ? props.sched_intervals.get(i) : "1h"
+            const on = i < props.sched_enableds.len()
+                && (str_eq(props.sched_enableds.get(i), "1") || str_eq(props.sched_enableds.get(i), "true"))
             el_list_push(
                 cards,
                 <Row className="p-3 gap-2 items-center rounded-lg bg-surface border border-subtle">
@@ -254,8 +320,8 @@ export fn paint_bot_dashboard_arcax(vp: ViewportCtx, props: BotDashboardProps) n
         }
     }
 
-    let heading = props.view_tab == 1 ? "Bots Overview" : (props.view_tab == 2 ? "Background Jobs" : "Scheduled Automations")
-    let dash = (
+    const heading = props.view_tab === 1 ? "Today Overview" : (props.view_tab === 2 ? "Activity & Background Jobs" : "Scheduled Automations")
+    const dash = (
         <Col className="w-full h-full p-5 gap-4 bg-bg">
             <Row className="items-center gap-2">
                 <Icon iconId={icon_sparkles()} size={16.0} className="text-violet-400" />
@@ -265,53 +331,53 @@ export fn paint_bot_dashboard_arcax(vp: ViewportCtx, props: BotDashboardProps) n
             <Col className="flex-1 gap-2">{cards}</Col>
         </Col>
     )
-    let _res = paint_react_region(vp.win, dash, props.x, props.y, props.w, props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, dash, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export fn paint_bot_right_inspector_arcax(vp: ViewportCtx, props: BotInspectorProps) needs { Ui } {
+export function paint_bot_right_inspector_arcax(vp: ViewportCtx, props: BotInspectorProps) needs { Ui } {
     el_arena_reset()
-    let body = el_list_new()
-    if props.tab == 0 {
-        let mut i: i64 = 0
-        while i < props.kb_titles.len() && i < 10 {
-            let k = i < props.kb_keys.len() ? props.kb_keys.get(i) : ""
-            let st = i < props.kb_statuses.len() ? props.kb_statuses.get(i) : "todo"
-            el_list_push(
-                body,
-                <Col className="p-2 gap-1 rounded-lg bg-surface border border-subtle">
-                    <Row className="items-center gap-1.5">
-                        <Text className="text-2xs font-mono text-muted">{k}</Text>
-                        <Spacer />
-                        <Badge label={st} className="text-2xs" />
-                    </Row>
-                    <Text className="text-xs text-primary">{text_truncate(props.kb_titles.get(i), 28)}</Text>
-                </Col>
-            )
-            i = i + 1
-        }
-    } else if props.tab == 1 {
-        let mut i: i64 = 0
-        while i < props.sched_prompts.len() && i < 10 {
-            el_list_push(
-                body,
-                <Col className="p-2 gap-1 rounded-lg bg-surface border border-subtle">
-                    <Text className="text-xs text-primary">{text_truncate(props.sched_prompts.get(i), 30)}</Text>
-                    <Text className="text-2xs text-muted">{i < props.sched_intervals.len() ? props.sched_intervals.get(i) : ""}</Text>
-                </Col>
-            )
-            i = i + 1
-        }
-    } else if props.tab == 2 {
-        if props.appr_titles.len() == 0 {
-            el_list_push(body, <Text className="text-xs text-muted">No pending approvals.</Text>)
+    const body = el_list_new()
+
+    if (props.tab === 0) {
+        const s_cnt = props.bot_sess_titles.len()
+        el_list_push(
+            body,
+            <Row className="items-center pb-1.5 px-0.5">
+                <Text className="text-2xs font-medium text-muted flex-1">{`${s_cnt} subagent tasks`}</Text>
+                <Button key="bot:new_sess" iconId={icon_plus()} className="h-6 px-2 rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle text-2xs text-primary">New</Button>
+            </Row>
+        )
+        if (s_cnt === 0) {
+            el_list_push(body, <KitEmptyState iconId={icon_checklist()} title="No Subagent Tasks" subtitle="Bot sessions and delegated tasks appear here." />)
         } else {
-            let mut i: i64 = 0
-            while i < props.appr_titles.len() && i < 6 {
+            let i: i64 = 0
+            while (i < s_cnt && i < 24) {
+                const is_act = i === props.active_bot_sess
+                const meta = i < props.bot_sess_metas.len() ? props.bot_sess_metas.get(i) : ""
                 el_list_push(
                     body,
-                    <Col className="p-2 gap-1 rounded-lg bg-surface border border-warning">
-                        <Text className="text-xs font-semibold text-primary">{props.appr_titles.get(i)}</Text>
-                        <Text className="text-2xs text-muted">{i < props.appr_descs.len() ? props.appr_descs.get(i) : ""}</Text>
+                    <Row key={`bot:task:${i}`} className={cn("p-2 gap-2 items-center rounded-lg cursor-pointer", is_act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
+                        <Icon iconId={icon_check()} size={12.0} className="text-success" />
+                        <Col className="flex-1 gap-0.5 overflow-hidden">
+                            <Text className={cn("text-xs font-medium", is_act ? "text-primary font-semibold" : "text-primary")}>{text_truncate(props.bot_sess_titles.get(i), 24)}</Text>
+                            <Text className="text-2xs text-muted">{text_truncate(meta, 26)}</Text>
+                        </Col>
+                    </Row>
+                )
+                i = i + 1
+            }
+        }
+    } else if (props.tab === 1) {
+        if (props.sched_prompts.len() === 0) {
+            el_list_push(body, <KitEmptyState iconId={icon_clock()} title="No Scheduled Jobs" subtitle="Create recurring tasks from Schedule." />)
+        } else {
+            let i: i64 = 0
+            while (i < props.sched_prompts.len() && i < 12) {
+                el_list_push(
+                    body,
+                    <Col className="p-2.5 gap-1 rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer">
+                        <Text className="text-xs text-primary">{text_truncate(props.sched_prompts.get(i), 30)}</Text>
+                        <Text className="text-2xs text-muted">{i < props.sched_intervals.len() ? props.sched_intervals.get(i) : ""}</Text>
                     </Col>
                 )
                 i = i + 1
@@ -322,49 +388,111 @@ export fn paint_bot_right_inspector_arcax(vp: ViewportCtx, props: BotInspectorPr
             body,
             <Col className="gap-2">
                 <Text className="text-2xs text-muted">NAME</Text>
-                <Input value={props.prof_name} focused={props.prof_focus == 1} className="w-full h-8 rounded bg-input border border-subtle text-xs text-primary" />
+                <Input key="bot:prof_name" value={props.prof_name} focused={props.prof_focus === 1} className="w-full h-8 rounded bg-input border border-subtle text-xs text-primary" />
                 <Text className="text-2xs text-muted">ROLE</Text>
-                <Input value={props.prof_role} focused={props.prof_focus == 2} className="w-full h-8 rounded bg-input border border-subtle text-xs text-primary" />
+                <Input key="bot:prof_role" value={props.prof_role} focused={props.prof_focus === 2} className="w-full h-8 rounded bg-input border border-subtle text-xs text-primary" />
                 <Text className="text-2xs text-muted">SYSTEM PROMPT</Text>
-                <TextArea value={props.prof_prompt} focused={props.prof_focus == 3} className="w-full h-32 rounded bg-input border border-subtle text-xs text-primary" />
-                <Button className="h-8 rounded-md bg-accent hover:bg-accent-hover text-xs font-semibold text-white">Save Profile</Button>
+                <TextArea key="bot:prof_prompt" value={props.prof_prompt} focused={props.prof_focus === 3} scrollY={props.prof_prompt_scroll} className="w-full h-40 rounded bg-input border border-subtle text-xs text-primary" />
+                <Button key="bot:save_prof" className="h-8 rounded-md bg-accent hover:bg-accent-hover text-xs font-semibold text-white">Save Profile</Button>
             </Col>
         )
     }
 
-    let insp = (
-        <Col className="w-full h-full p-2.5 gap-2 bg-sidebar border-l border-subtle">
-            <Row className="gap-1">
-                <Button className={cn("flex-1 h-7 px-1 rounded text-2xs", props.tab == 0 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Tasks</Button>
-                <Button className={cn("flex-1 h-7 px-1 rounded text-2xs", props.tab == 1 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Jobs</Button>
-                <Button className={cn("flex-1 h-7 px-1 rounded text-2xs", props.tab == 2 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Appr</Button>
-                <Button className={cn("flex-1 h-7 px-1 rounded text-2xs", props.tab == 3 ? "bg-active border-accent text-white" : "bg-pill text-secondary")}>Profile</Button>
+    const insp = (
+        <Col className="w-full h-full px-3 pt-2.5 pb-3 gap-2.5 bg-sidebar border-l border-subtle">
+            <Col className="items-center gap-1.5 pt-1 pb-1">
+                <Row className="w-16 h-16 rounded-full bg-surface border-2 border-subtle items-center justify-center overflow-hidden shadow-md">
+                    {props.bot_tex > 0 ? (
+                        <Image texId={props.bot_tex} className="w-16 h-16 rounded-full" />
+                    ) : (
+                        <Avatar label={bot_initial(props.bot_name)} className="w-16 h-16 rounded-full bg-violet-500 text-white text-lg" />
+                    )}
+                </Row>
+                <Text className="text-base font-bold text-primary pt-1">{text_truncate(props.bot_name, 22)}</Text>
+                <Row className="items-center gap-1.5">
+                    <View className="w-1.5 h-1.5 rounded-full bg-success" />
+                    <Text className="text-2xs font-medium text-success">Connected</Text>
+                </Row>
+                <Text className="text-2xs font-mono text-muted">{text_truncate(props.bot_model, 28)}</Text>
+            </Col>
+            <Row className="p-0.5 gap-0.5 rounded-lg bg-surface border border-subtle">
+                <Row key="bot:itab:0" className={cn("flex-1 h-7 items-center justify-center rounded-md cursor-pointer", props.tab === 0 ? "bg-active text-primary" : "hover:bg-hover text-muted")}>
+                    <Text className={cn("text-2xs font-medium", props.tab === 0 ? "text-primary font-semibold" : "text-muted")}>Tasks</Text>
+                </Row>
+                <Row key="bot:itab:1" className={cn("flex-1 h-7 items-center justify-center rounded-md cursor-pointer", props.tab === 1 ? "bg-active text-primary" : "hover:bg-hover text-muted")}>
+                    <Text className={cn("text-2xs font-medium", props.tab === 1 ? "text-primary font-semibold" : "text-muted")}>Sched</Text>
+                </Row>
+                <Row key="bot:itab:3" className={cn("flex-1 h-7 items-center justify-center rounded-md cursor-pointer", props.tab === 3 ? "bg-active text-primary" : "hover:bg-hover text-muted")}>
+                    <Text className={cn("text-2xs font-medium", props.tab === 3 ? "text-primary font-semibold" : "text-muted")}>Profile</Text>
+                </Row>
             </Row>
             <Divider />
-            <Col className="flex-1 gap-1.5 overflow-hidden">{body}</Col>
+            <Scroll scrollY={props.scroll_y} className="flex-1 gap-1 pr-0.5">{body}</Scroll>
         </Col>
     )
-    let _res = paint_react_region(vp.win, insp, props.x, props.y, 260.0, props.h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, insp, props.x, props.y, 260.0, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export fn paint_bot_reset_modal_arcax(vp: ViewportCtx, bot_name: string) needs { Ui } {
+/// Subagent Task Execution Detail Modal (ForgeADE Go Parity: STEPS list + Output Terminal Viewer).
+export function paint_bot_task_modal_arcax(
+    vp: ViewportCtx,
+    title: string,
+    meta: string,
+    output_text: string
+) needs { Ui } {
     el_arena_reset()
-    let modal = (
+    const prog = ease_out_cubic(anim_enter("overlay:modal", true, 18.0))
+    const modal = (
+        <Modal open={true}>
+            <Col className="w-[760px] h-[480px] bg-modal border border-strong rounded-2xl shadow-2xl overflow-hidden">
+                <Row className="h-11 px-4 gap-2.5 items-center bg-rail border-b border-subtle">
+                    <KitBadge label="COMPLETE" tone="success" />
+                    <Text className="text-sm font-semibold text-primary flex-1">{text_truncate(title, 54)}</Text>
+                    <IconButton key="bot:task_close" iconId={icon_x()} size={14.0} tooltip="Close (Esc)" className="w-7 h-7 rounded-md hover:bg-hover text-muted" />
+                </Row>
+                <Row className="flex-1 overflow-hidden">
+                    <Col className="w-[230px] p-3 gap-1.5 bg-sidebar border-r border-subtle">
+                        <Text className="text-2xs font-semibold text-muted pb-1">STEPS</Text>
+                        <Row className="h-8 px-2.5 gap-2 items-center rounded-lg bg-active border border-accent">
+                            <Icon iconId={icon_check()} size={12.0} className="text-success" />
+                            <Text className="text-xs font-medium text-primary">{text_truncate(title, 22)}</Text>
+                        </Row>
+                        <Text className="text-2xs text-muted px-2 pt-1">{text_truncate(meta, 28)}</Text>
+                    </Col>
+                    <Col className="flex-1 p-4 gap-2 bg-bg overflow-hidden">
+                        <Scroll scrollY={0.0} className="flex-1">
+                            <CodeBlock className="w-full text-xs font-mono text-secondary">{text_truncate(output_text, 2800)}</CodeBlock>
+                        </Scroll>
+                        <Row className="h-8 items-center border-t border-subtle pt-2">
+                            <Text className="text-2xs font-mono text-muted flex-1">Completed · Bot Subagent Session</Text>
+                            <Button key="bot:task_copy" iconId={icon_copy()} className="h-7 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary">Copy Output</Button>
+                        </Row>
+                    </Col>
+                </Row>
+            </Col>
+        </Modal>
+    )
+    const _res = paint_react_region(vp.win, modal, 0.0, (1.0 - prog) * 10.0, vp.ww, vp.wh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
+}
+
+export function paint_bot_reset_modal_arcax(vp: ViewportCtx, bot_name: string) needs { Ui } {
+    el_arena_reset()
+    const modal = (
         <Modal open={true}>
             <Col className="w-[400px] p-5 gap-3 bg-modal border border-strong rounded-xl shadow-xl">
                 <Row className="items-center gap-2">
                     <Text className="text-base font-semibold text-primary">Reset {str_len(bot_name) > 0 ? bot_name : "Bot"} Session?</Text>
                     <Spacer />
-                    <Button iconId={icon_x()} className="w-7 h-7 px-0 rounded bg-pill text-muted" />
+                    <Button key="bot:reset_cancel" iconId={icon_x()} className="w-7 h-7 px-0 rounded bg-pill hover:bg-hover text-muted" />
                 </Row>
                 <Text className="text-xs text-secondary">This clears the active bot conversation thread and starts fresh.</Text>
                 <Row className="gap-2 pt-1">
                     <Spacer />
-                    <Button className="h-8 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-secondary">Cancel</Button>
-                    <Button className="h-8 px-3.5 rounded-md bg-danger hover:bg-red-600 border border-danger text-xs font-semibold text-white">Reset</Button>
+                    <Button key="bot:reset_cancel" className="h-8 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-secondary">Cancel</Button>
+                    <Button key="bot:reset_confirm" className="h-8 px-3.5 rounded-md bg-danger hover:bg-red-600 border border-danger text-xs font-semibold text-white">Reset</Button>
                 </Row>
             </Col>
         </Modal>
     )
-    let _res = paint_react_region(vp.win, modal, 0.0, 0.0, vp.ww, vp.wh, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, modal, 0.0, 0.0, vp.ww, vp.wh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }

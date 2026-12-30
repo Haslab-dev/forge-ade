@@ -1,0 +1,455 @@
+/// Feedback-loop tests for the ForgeADE → Arca core port.
+
+import { assert_eq, assert_eq_str, assert_true, report } from "std/testing"
+import { parse_porcelain_v1_line, parse_porcelain_v2_line, xy_is_unstaged } from "git"
+import {
+    default_ignore_segment,
+    default_ignored,
+    gitignore_match,
+    gitignored,
+    is_ignored,
+    filter_events,
+} from "@/core/watcher"
+import { parse_status_v1, parse_worktree_porcelain, branch_badge, resolve_main_repo_path, parse_hunk_header, parse_diff_hunks, build_hunk_patch, find_repo_root, clean_commit_hash, parse_git_remote, enriched_path, status_code_for, merge_status_code, gitlab_state_from_text, glab_mr_list_args, numstat_rename_path, count_untracked_lines, create_checkpoint, create_checkpoint_ex, checkpoint_count, list_checkpoints_raw } from "@/core/git"
+import { normalize_status, normalize_priority, create_task, update_task, delete_task, list_tasks_json, get_task_json, board_dir } from "@/core/board"
+import { language_for_path, status_line } from "@/core/editor"
+import { workspace_name, rule_file_rel } from "@/core/workspace"
+import { strip_ansi } from "@/core/terminal"
+import { used_pct_from_remain } from "@/core/quota"
+import { slugify } from "@/core/studio"
+import { scrub_response } from "@/core/commitmsg"
+import { parse_suggestion } from "@/core/nextprompt"
+import { mcp_initialize_resp, mcp_tools_list_resp, dispatch } from "@/core/forgemcp"
+import { write_file_atomic } from "@/core/fsutil"
+import { parse_auto_send, auto_send_should_submit, auto_send_text } from "@/core/voice"
+import { classify_task, group_id } from "@/core/taskinbox"
+import { language_id_for_path, supports_path, initialize_request } from "@/core/lsp"
+import { normalize_url, html_outline } from "@/core/browseruse"
+import { is_audio_ext } from "@/core/music"
+import { role_can_mutate, pairing_code, protocol_version } from "@/core/remote"
+import { ssh_target } from "@/core/remotefs"
+import { cli_id, cli_count } from "@/core/agentclirc"
+import { is_running } from "@/core/agentsession"
+import { make_request, cancel_tool } from "@/core/browserbridge"
+import { panic_log_line } from "@/core/safe"
+import { provider_id } from "@/core/accounts"
+import { exists, read, remove, mkdir_all, write, remove_dir } from "std/fs"
+import { get as env_get } from "std/env"
+import { StringVec } from "std/collections"
+import { contains, len as str_len } from "std/string"
+import { List } from "std/list"
+import { WatchEvent } from "watch"
+import {
+    is_heavy_dir,
+    skip_name,
+    gi_match_text,
+    gi_match,
+    read_dir_sorted,
+    list_tree,
+    list_files_flat,
+} from "@/core/explorer"
+
+function main() needs { Fs, Env, Process } {
+    const e = parse_porcelain_v1_line(" M src/main.arca")
+    assert_true(e.ok, "v1 ok")
+    assert_eq_str(e.path, "src/main.arca")
+    assert_true(xy_is_unstaged(e.xy), "v1 unstaged")
+
+    const u = parse_porcelain_v2_line("? notes.md")
+    assert_true(u.ok, "v2 untracked")
+    assert_eq_str(u.path, "notes.md")
+
+    const r = parse_porcelain_v2_line("2 R. N... 100644 100644 100644 aaa bbb R100 new name.arca\told.arca")
+    assert_true(r.ok, "v2 rename")
+    assert_eq_str(r.path, "new name.arca")
+    assert_eq_str(r.orig_path, "old.arca")
+
+    const sp = StringVec.new(); const sc = StringVec.new()
+    const up = StringVec.new(); const uc = StringVec.new()
+    const n = parse_status_v1("M  staged.arca\n M dirty.arca\n?? new.arca\n", sp, sc, up, uc)
+    assert_eq(n, 3)
+    assert_eq(sp.len(), 1)
+    assert_eq(up.len(), 2)
+    sp.free(); sc.free(); up.free(); uc.free()
+
+    const paths = StringVec.new(); const branches = StringVec.new()
+    const wn = parse_worktree_porcelain("worktree /repo\nHEAD abc\nbranch refs/heads/main\n\nworktree /repo-wt\nHEAD def\nbranch refs/heads/feat\n", paths, branches)
+    assert_eq(wn, 2)
+    assert_eq_str(branches.get(0), "main")
+    assert_eq_str(branches.get(1), "feat")
+    paths.free(); branches.free()
+
+    assert_eq_str(branch_badge("main", 0), "main (clean)")
+    assert_eq_str(normalize_status("doing"), "in_progress")
+    assert_eq_str(normalize_priority(""), "medium")
+    assert_eq_str(language_for_path("src/main.arca"), "arca")
+    assert_eq_str(status_line("a.arca", 2, 4, true), "a.arca [+] Ln 2, Col 4")
+    assert_eq_str(workspace_name("/tmp/forge-ade"), "forge-ade")
+    assert_eq_str(rule_file_rel(0), "AGENTS.md")
+    assert_eq_str(strip_ansi("hello"), "hello")
+    assert_eq(used_pct_from_remain(80), 20)
+    assert_eq_str(slugify("Hello Studio!"), "hello-studio")
+    assert_eq_str(scrub_response("feat(core): port board\n\nmore"), "feat(core): port board")
+    assert_eq_str(parse_suggestion("{\"message\":\"Fix the failing test\"}"), "Fix the failing test")
+    assert_eq_str(parse_suggestion("{\"message\":null}"), "")
+
+    const init = mcp_initialize_resp(1)
+    assert_true(contains(init, "forge-mcp-arca"), "init server name")
+    const listed = mcp_tools_list_resp(2)
+    assert_true(contains(listed, "forge_board_list_tasks"), "lists board tool")
+    assert_true(contains(listed, "forge_git_worktree_list"), "lists worktree tool")
+    assert_true(contains(listed, "forge_git_pr_detail"), "lists pr detail")
+    assert_true(contains(listed, "forge_paint_create"), "lists paint tool")
+    assert_true(contains(listed, "forge_computer_status"), "lists computer tool")
+    assert_true(contains(listed, "forge_browser_open"), "lists browser tool")
+    assert_true(contains(listed, "swarm_spawn_worker"), "lists swarm tool")
+
+    const sent = parse_auto_send("tolong review sudah")
+    assert_true(auto_send_should_submit(sent), "voice auto send")
+    assert_eq_str(auto_send_text(sent), "tolong review")
+    assert_eq_str(classify_task("working", "", true, false), "needs_you")
+    assert_eq_str(group_id(0), "needs_you")
+    assert_eq_str(language_id_for_path("main.go"), "go")
+    assert_true(supports_path("src/app.ts"), "lsp ts")
+    assert_true(contains(initialize_request(1, "/tmp/ws"), "initialize"), "lsp init")
+    assert_eq_str(normalize_url("localhost:3000"), "http://localhost:3000")
+    assert_true(contains(html_outline("<html><title>Hi</title><a href='/'>x</a></html>"), "title: Hi"), "html outline")
+    assert_true(is_audio_ext("song.mp3"), "audio ext")
+    assert_true(role_can_mutate("full_control"), "remote mutate")
+    assert_eq(protocol_version(), 1)
+    assert_eq_str(pairing_code(42), "000042")
+    assert_eq_str(ssh_target("git", "example.com"), "git@example.com")
+    assert_eq(cli_count(), 8)
+    assert_eq_str(cli_id(4), "claude-code")
+    assert_true(is_running("running"), "session running")
+    assert_true(contains(make_request("1", "a", "open", "{}"), "browser") || contains(make_request("1", "a", "open", "{}"), "open"), "bridge req")
+    assert_eq_str(cancel_tool(), "browser_cancel")
+    assert_true(contains(panic_log_line("acp", "boom"), "acp"), "safe log")
+    assert_eq_str(provider_id(3), "grok")
+
+    const ping = dispatch("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}", ".")
+    assert_true(contains(ping, "\"result\":{}"), "ping")
+
+    const tmp = "/tmp/forge-ade-arca-atomic-test.txt"
+    assert_true(write_file_atomic(tmp, "atomic-ok"), "atomic write")
+    assert_true(exists(tmp), "atomic exists")
+    assert_eq_str(read(tmp), "atomic-ok")
+    const _rm = remove(tmp)
+
+    // Watcher ignore-filter parity vs Go core/watcher + core/explorer.
+    assert_true(default_ignore_segment("node_modules"), "ignore node_modules")
+    assert_true(default_ignore_segment(".git"), "ignore .git")
+    assert_true(!default_ignore_segment("src"), "src not ignored")
+    assert_true(default_ignored("repo/node_modules/pkg.js"), "ignore nested node_modules")
+    assert_true(!default_ignored("repo/src/main.arca"), "src path not ignored")
+    assert_true(gitignore_match("node_modules/", "repo/node_modules/pkg.js"), "dir rule")
+    assert_true(!gitignore_match("node_modules/", "repo/src/node_modules_x.js"), "dir rule boundary")
+    assert_true(gitignore_match("*.log", "repo/debug.log"), "glob rule")
+    assert_true(!gitignore_match("*.log", "repo/debug.txt"), "glob miss")
+    assert_true(gitignore_match("# comment", "repo/debug.log") == false, "comment rule")
+    assert_true(gitignored("repo/build/out.o", ".forge/\nnode_modules/\n*.o\n"), "gitignored multi-rule")
+    assert_true(is_ignored(".git/config", ""), "dot git segment ignored")
+    assert_true(!is_ignored("repo/src/main.arca", ".forge/\nnode_modules/\n"), "clean path kept")
+
+    const evs = List<WatchEvent>.new()
+    evs.push(WatchEvent { kind: "created", path: "repo/node_modules/pkg.js" })
+    evs.push(WatchEvent { kind: "modified", path: "repo/src/main.arca" })
+    evs.push(WatchEvent { kind: "deleted", path: "repo/debug.log" })
+    const kept = filter_events(evs, "node_modules/\n*.log\n")
+    assert_eq(kept.len(), 1)
+    assert_eq_str(kept.get(0).path, "repo/src/main.arca")
+
+    // Explorer parity vs Go core/explorer (isHeavyDir, gitignore Match, sort order).
+    assert_true(is_heavy_dir("node_modules"), "heavy node_modules")
+    assert_true(is_heavy_dir("Node_Modules"), "heavy dir case-insensitive")
+    assert_true(!is_heavy_dir("src"), "src not heavy")
+    assert_true(skip_name(".hidden", false), "hidden skipped")
+    assert_true(!skip_name(".hidden", true), "hidden shown when enabled")
+    assert_true(skip_name("node_modules", true), "ignored dir always skipped")
+    assert_true(!skip_name("main.arca", false), "normal file kept")
+
+    assert_true(gi_match_text("node_modules/\n", "node_modules", true), "gi dir rule")
+    assert_true(!gi_match_text("node_modules/\n", "node_modules", false), "gi dir rule needs dir")
+    assert_true(gi_match_text("*.log\n", "debug.log", false), "gi glob rule")
+    assert_true(!gi_match_text("*.log\n", "debug.txt", false), "gi glob miss")
+    assert_true(gi_match_text("dist\n!dist\n", "dist", true) == false, "gi negation wins")
+    assert_true(!gi_match_text("", "anything", false), "gi empty text")
+
+    const root = "/tmp/forge-ade-arca-explorer-test"
+    const _mk = mkdir_all(`${root}/src`)
+    const _mk2 = mkdir_all(`${root}/node_modules/dep`)
+    const _mk3 = mkdir_all(`${root}/alpha`)
+    const _w1 = write(`${root}/zeta.arca`, "z")
+    const _w2 = write(`${root}/alpha.arca`, "a")
+    const _w3 = write(`${root}/src/main.arca`, "m")
+    const _w4 = write(`${root}/node_modules/dep/index.js`, "j")
+    const _w5 = write(`${root}/.gitignore`, "*.log\n")
+    const _w6 = write(`${root}/beta`, "b")
+    const _w7 = write(`${root}/skip.log`, "l")
+
+    const entries = read_dir_sorted(root, false)
+    let saw_alpha_dir = false
+    let saw_skip_log = false
+    let pos_alpha_dir: i64 = -1
+    let pos_alpha_file: i64 = -1
+    let pos_zeta_file: i64 = -1
+    let k: i64 = 0
+    while k < entries.len() {
+        const nm = entries.get(k)
+        if nm == "alpha" { saw_alpha_dir = true; pos_alpha_dir = k }
+        if nm == "alpha.arca" { pos_alpha_file = k }
+        if nm == "zeta.arca" { pos_zeta_file = k }
+        if nm == "skip.log" { saw_skip_log = true }
+        k = k + 1
+    }
+    assert_true(saw_alpha_dir, "explorer lists alpha dir")
+    assert_true(!saw_skip_log, "explorer filters *.log from .gitignore")
+    assert_true(pos_alpha_dir < pos_alpha_file, "dirs sort before files")
+    assert_true(pos_alpha_file < pos_zeta_file, "names sorted ascending")
+
+    const flat = StringVec.new()
+    const fn_n = list_files_flat(root, flat)
+    assert_true(fn_n > 0, "flat listing non-empty")
+    let saw_main = false
+    let saw_node_mod = false
+    let fi: i64 = 0
+    while fi < flat.len() {
+        if flat.get(fi) == "src/main.arca" { saw_main = true }
+        if contains(flat.get(fi), "node_modules") { saw_node_mod = true }
+        fi = fi + 1
+    }
+    assert_true(saw_main, "flat listing includes src/main.arca")
+    assert_true(!saw_node_mod, "flat listing skips heavy node_modules")
+
+    const tree = StringVec.new()
+    const ex = StringVec.new()
+    ex.push("src")
+    const tn = list_tree(root, ex, false, tree)
+    assert_true(tn > 0, "tree listing non-empty")
+    const _r1 = remove(`${root}/zeta.arca`)
+    const _r2 = remove(`${root}/alpha.arca`)
+    const _r3 = remove(`${root}/src/main.arca`)
+    const _r4 = remove(`${root}/node_modules/dep/index.js`)
+    const _r5 = remove(`${root}/.gitignore`)
+    const _r6 = remove_dir(`${root}/node_modules/dep`)
+    const _r7 = remove_dir(`${root}/node_modules`)
+    const _r8 = remove_dir(`${root}/src`)
+    const _r9 = remove_dir(`${root}/alpha`)
+    const _r10 = remove_dir(root)
+
+    // Board parity vs Go core/board: worktree-aware dir, case-insensitive key
+    // lookup, and legacy `jira_tasks.json` migration.
+    const main_repo = "/tmp/forge-ade-arca-board-main"
+    const wt = "/tmp/forge-ade-arca-board-wt"
+    mkdir_all(`${main_repo}/.git/worktrees/wt`)
+    mkdir_all(wt)
+    const _w1 = write(`${wt}/.git`, "gitdir: /tmp/forge-ade-arca-board-main/.git/worktrees/wt\n")
+    const _w2 = write(`${main_repo}/.git/worktrees/wt/commondir`, "../..")
+    assert_eq_str(resolve_main_repo_path(wt), main_repo)
+    assert_eq_str(resolve_main_repo_path(main_repo), main_repo)
+    assert_eq_str(resolve_main_repo_path("/tmp/not-a-repo-xyz"), "/tmp/not-a-repo-xyz")
+    const _b1 = remove(`${wt}/.git`)
+    const _b2 = remove(`${main_repo}/.git/worktrees/wt/commondir`)
+    const _b3 = remove_dir(`${main_repo}/.git/worktrees/wt`)
+    const _b4 = remove_dir(`${main_repo}/.git/worktrees`)
+    const _b5 = remove_dir(`${main_repo}/.git`)
+    const _b6 = remove_dir(wt)
+    const _b7 = remove_dir(main_repo)
+
+    assert_eq_str(board_dir(""), `${env_get("HOME")}/.forge-ade/board`)
+    assert_true(contains(board_dir("/tmp/ws-x"), "/tmp/ws-x/.forge"), "board dir default")
+
+    const bws = "/tmp/forge-ade-arca-board-test"
+    mkdir_all(bws)
+    const k1 = create_task(bws, "First task", "desc", "high", "Unassigned")
+    assert_eq_str(k1, "ADE-1")
+    const k2 = create_task(bws, "Second task", "", "", "")
+    assert_eq_str(k2, "ADE-2")
+    assert_true(contains(get_task_json(bws, "ade-1"), "First task"), "case-insensitive key lookup")
+    assert_true(update_task(bws, "ade-1", "", "", "in_progress", "", ""), "update by lowercase key")
+    assert_true(contains(list_tasks_json(bws, "in_progress", ""), "First task"), "status filter")
+    assert_true(!contains(list_tasks_json(bws, "done", ""), "First task"), "status filter excludes")
+    assert_true(delete_task(bws, "ADE-2"), "delete task")
+    assert_true(!contains(list_tasks_json(bws, "", ""), "Second task"), "deleted task gone")
+    const _c1 = remove(`${bws}/.forge/board_tasks.json`)
+    const _c2 = write(`${bws}/.forge/jira_tasks.json`, "[{\"key\":\"LEG-1\",\"title\":\"Legacy task\",\"status\":\"todo\"}]")
+    assert_true(contains(list_tasks_json(bws, "", ""), "Legacy task"), "legacy jira_tasks migrated")
+    assert_true(!exists(`${bws}/.forge/jira_tasks.json`), "legacy file removed after migration")
+    assert_true(exists(`${bws}/.forge/board_tasks.json`), "migrated board file written")
+    const _c3 = remove(`${bws}/.forge/board_tasks.json`)
+    const _c4 = remove_dir(`${bws}/.forge`)
+    const _c5 = remove_dir(bws)
+
+    // Git parity vs Go core/git: hunk header/diff parsing, hunk patch rebuild,
+    // repo-root walk-up, graph commit-ref parsing, remote URL parsing.
+    const h1 = parse_hunk_header("@@ -12,7 +12,9 @@ func foo()")
+    assert_eq(h1.old_start, 12)
+    assert_eq(h1.old_lines, 7)
+    assert_eq(h1.new_start, 12)
+    assert_eq(h1.new_lines, 9)
+    const h2 = parse_hunk_header("@@ -1 +1 @@")
+    assert_eq(h2.old_start, 1)
+    assert_eq(h2.old_lines, 1)
+    assert_eq(h2.new_start, 1)
+    assert_eq(h2.new_lines, 1)
+    const h3 = parse_hunk_header("not a hunk")
+    assert_eq(h3.old_start, 0)
+    assert_eq(h3.old_lines, 0)
+    assert_eq(h3.old_start, 0)
+
+    const hdrs = StringVec.new(); const bds = StringVec.new()
+    const diff_text = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx\n@@ -9,1 +9,1 @@\n-x\n+y\n"
+    const nh = parse_diff_hunks(diff_text, hdrs, bds)
+    assert_eq(nh, 2)
+    assert_eq_str(hdrs.get(0), "@@ -1,2 +1,2 @@")
+    assert_eq_str(hdrs.get(1), "@@ -9,1 +9,1 @@")
+    assert_true(contains(bds.get(0), "-old"), "hunk body keeps removed line")
+    assert_true(contains(bds.get(0), "+new"), "hunk body keeps added line")
+    assert_eq_str(build_hunk_patch("src/a.txt", "@@ -1 +1 @@", "-a\n+b"),
+        "diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n@@ -1 +1 @@\n-a\n+b\n")
+    assert_eq_str(build_hunk_patch("f", "@@ -1 +1 @@", ""), "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n")
+
+    const groot = "/tmp/forge-ade-arca-root-walk"
+    mkdir_all(`${groot}/.git`)
+    mkdir_all(`${groot}/a/b/c`)
+    assert_eq_str(find_repo_root(`${groot}/a/b/c`), groot)
+    assert_eq_str(find_repo_root(groot), groot)
+    assert_eq_str(find_repo_root("/tmp"), "")
+    const _g1 = remove_dir(`${groot}/a/b/c`)
+    const _g2 = remove_dir(`${groot}/a/b`)
+    const _g3 = remove_dir(`${groot}/a`)
+    const _g4 = remove_dir(`${groot}/.git`)
+    const _g5 = remove_dir(groot)
+
+    const cr1 = clean_commit_hash("  commit-abc123  ")
+    assert_eq_str(cr1.hash, "abc123")
+    assert_eq_str(cr1.sub_path, "")
+    const cr2 = clean_commit_hash("commitfile-deadbeef|src/main.arca")
+    assert_eq_str(cr2.hash, "deadbeef")
+    assert_eq_str(cr2.sub_path, "src/main.arca")
+    const cr3 = clean_commit_hash("commitfile-cafe")
+    assert_eq_str(cr3.hash, "cafe")
+    assert_eq_str(cr3.sub_path, "")
+    const cr4 = clean_commit_hash("abc|path/with/slash.txt")
+    assert_eq_str(cr4.hash, "abc")
+    assert_eq_str(cr4.sub_path, "path/with/slash.txt")
+
+    const r1 = parse_git_remote("origin", "https://github.com/Haslab-dev/arca.git")
+    assert_eq_str(r1.provider, "github")
+    assert_eq_str(r1.host, "github.com")
+    assert_eq_str(r1.owner, "Haslab-dev")
+    assert_eq_str(r1.repo, "arca")
+    assert_eq_str(r1.web_url, "https://github.com/Haslab-dev/arca")
+    assert_eq_str(r1.pulls_url, "https://github.com/Haslab-dev/arca/pulls")
+    assert_true(r1.is_github, "github flag")
+    assert_true(!r1.is_gitlab, "not gitlab")
+    const r2 = parse_git_remote("origin", "git@gitlab.com:mygroup/sub/proj.git")
+    assert_eq_str(r2.provider, "gitlab")
+    assert_eq_str(r2.host, "gitlab.com")
+    assert_eq_str(r2.owner, "mygroup/sub")
+    assert_eq_str(r2.repo, "proj")
+    assert_eq_str(r2.pulls_url, "https://gitlab.com/mygroup/sub/proj/-/merge_requests")
+    const r3 = parse_git_remote("upstream", "ssh://git@example.com:2222/team/thing")
+    assert_eq_str(r3.provider, "generic")
+    assert_eq_str(r3.host, "example.com")
+    assert_eq_str(r3.owner, "team")
+    assert_eq_str(r3.repo, "thing")
+    assert_eq_str(r3.web_url, "https://example.com/team/thing")
+    assert_eq_str(r3.pulls_url, r3.web_url)
+    const r4 = parse_git_remote("origin", "")
+    assert_eq_str(r4.provider, "generic")
+    assert_eq_str(r4.web_url, "")
+    assert_eq_str(r4.remote_name, "origin")
+
+    assert_eq_str(status_code_for("?"), "U")
+    assert_eq_str(status_code_for("A"), "U")
+    assert_eq_str(status_code_for("MD"), "D")
+    assert_eq_str(status_code_for("M"), "M")
+    assert_eq_str(merge_status_code("", "U"), "U")
+    assert_eq_str(merge_status_code("M", "U"), "U")
+    assert_eq_str(merge_status_code("U", "D"), "D")
+    assert_eq_str(merge_status_code("D", "M"), "D")
+    assert_eq_str(merge_status_code("D", "U"), "D")
+
+    const ep = enriched_path()
+    assert_true(contains(ep, "/opt/homebrew/bin"), "enriched path has homebrew bin")
+    assert_true(contains(ep, "/usr/bin"), "enriched path has usr bin")
+    assert_true(contains(ep, env_get("PATH")), "enriched path keeps original PATH")
+
+    // GitLab MR state mapping mirrors Go gitlabStateFromText.
+    assert_eq_str(gitlab_state_from_text("state: opened\n"), "OPEN")
+    assert_eq_str(gitlab_state_from_text("STATE: Open"), "OPEN")
+    assert_eq_str(gitlab_state_from_text("state: closed"), "CLOSED")
+    assert_eq_str(gitlab_state_from_text("state: merged"), "MERGED")
+    assert_eq_str(gitlab_state_from_text("state: locked"), "UNKNOWN")
+    assert_eq_str(gitlab_state_from_text("title: no state line"), "UNKNOWN")
+
+    // glab MR list args mirror Go glabMRListArgs.
+    const a0 = glab_mr_list_args("")
+    assert_eq(a0.len(), 6)
+    assert_eq_str(a0.get(0), "mr")
+    assert_eq_str(a0.get(1), "list")
+    assert_eq_str(a0.get(5), "50")
+    const a1 = glab_mr_list_args(" ALL ")
+    assert_eq(a1.len(), 7)
+    assert_eq_str(a1.get(6), "--all")
+    const a2 = glab_mr_list_args("closed")
+    assert_eq_str(a2.get(6), "--closed")
+    const a3 = glab_mr_list_args("merged")
+    assert_eq_str(a3.get(6), "--merged")
+    const a4 = glab_mr_list_args("opened")
+    assert_eq(a4.len(), 6)
+
+    // numstat rename path resolution mirrors Go numstatRenamePath.
+    assert_eq_str(numstat_rename_path("src/a.go"), "src/a.go")
+    assert_eq_str(numstat_rename_path("dir/{old.go => new.go}"), "dir/new.go")
+    assert_eq_str(numstat_rename_path("{a.go => b.go}"), "b.go")
+    assert_eq_str(numstat_rename_path("src/{ => pkg}/main.arca"), "src/pkg/main.arca")
+    assert_eq_str(numstat_rename_path("old.go => new.go"), "new.go")
+
+    // count_untracked_lines parity: trailing newline, no trailing newline, binary,
+    // empty and directory inputs.
+    const tdir = "/tmp/forge-ade-arca-count-test"
+    mkdir_all(tdir)
+    const _w1 = write(`${tdir}/three.txt`, "a\nb\nc\n")
+    assert_eq(count_untracked_lines(tdir, "three.txt"), 3)
+    const _w2 = write(`${tdir}/nonl.txt`, "a\nb")
+    assert_eq(count_untracked_lines(tdir, "nonl.txt"), 2)
+    const _w3 = write(`${tdir}/empty.txt`, "")
+    assert_eq(count_untracked_lines(tdir, "empty.txt"), 0)
+    assert_eq(count_untracked_lines(tdir, "missing.txt"), 0)
+    assert_eq(count_untracked_lines(tdir, "."), 0)
+    const _r1 = remove(`${tdir}/three.txt`)
+    const _r2 = remove(`${tdir}/nonl.txt`)
+    const _r3 = remove(`${tdir}/empty.txt`)
+    const _d1 = remove_dir(tdir)
+
+    // create_checkpoint appends to the index instead of overwriting it.
+    const cdir = "/tmp/forge-ade-arca-ckpt-test"
+    mkdir_all(cdir)
+    const cid1 = create_checkpoint(cdir, "first")
+    assert_true(str_len(cid1) > 0, "first checkpoint returns an id")
+    assert_eq(checkpoint_count(cdir), 1)
+    const cid2 = create_checkpoint(cdir, "second")
+    assert_true(str_len(cid2) > 0, "second checkpoint returns an id")
+    assert_eq(checkpoint_count(cdir), 2)
+    const raw = list_checkpoints_raw(cdir)
+    assert_true(contains(raw, `"description":"first"`), "index keeps the first record")
+    assert_true(contains(raw, `"description":"second"`), "index holds the second record")
+    assert_true(contains(raw, `"sessionId":"general"`), "record carries the default session")
+    assert_true(contains(raw, `"turnId":`), "record carries a turn id")
+
+    // Explicit session/turn ids are recorded verbatim.
+    const cid3 = create_checkpoint_ex(cdir, "sess-a", "turn-7", "third")
+    assert_true(str_len(cid3) > 0, "explicit checkpoint returns an id")
+    assert_eq(checkpoint_count(cdir), 3)
+    const raw3 = list_checkpoints_raw(cdir)
+    assert_true(contains(raw3, `"sessionId":"sess-a"`), "explicit session id is kept")
+    assert_true(contains(raw3, `"turnId":"turn-7"`), "explicit turn id is kept")
+
+    const _c1 = remove(`${cdir}/.forge/checkpoints.json`)
+    const _c2 = remove_dir(`${cdir}/.forge`)
+    const _c3 = remove_dir(cdir)
+
+    report("port_core_test")
+}

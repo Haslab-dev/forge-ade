@@ -2,31 +2,27 @@
 
 import { StringVec } from "std/collections"
 import { el_arena_reset, el_list_new, el_list_push } from "react"
-import { Col, Row, Text, Input, Button, CodeBlock, Divider, Spacer, Modal, text_truncate } from "ui"
+import { Col, Row, Text, Input, Button, CodeBlock, Divider, Spacer, Scroll, Modal, text_truncate } from "ui"
 import { paint_react_region } from "native"
 import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { icon_terminal, icon_external_link, icon_x } from "@/app/native/pkg/icons"
+import { icon_terminal, icon_external_link, icon_x, icon_by_name } from "@/app/native/pkg/icons"
 
-fn noop_icon(_name: string) -> i64 {
-    return -1
-}
-
-export fn paint_ssh_modal_arcax(
+export function paint_ssh_modal_arcax(
     vp: ViewportCtx,
     custom_host: string,
     hosts: StringVec,
     metas: StringVec
 ) needs { Ui } {
     el_arena_reset()
-    let rows = el_list_new()
-    let n = hosts.len()
-    let show_n = n > 6 ? 6 : n
-    let mut i: i64 = 0
+    const rows = el_list_new()
+    const n = hosts.len()
+    const show_n = n > 6 ? 6 : n
+    let i: i64 = 0
     while i < show_n {
-        let meta = i < metas.len() ? metas.get(i) : "ssh"
+        const meta = i < metas.len() ? metas.get(i) : "ssh"
         el_list_push(
             rows,
-            <Row className="h-9 px-3 gap-2 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer">
+            <Row className="h-9 px-3 gap-2 items-center rounded-lg bg-surface hover:bg-hover active:bg-active border border-subtle cursor-pointer">
                 <Text className="text-xs font-semibold text-primary">{text_truncate(hosts.get(i), 24)}</Text>
                 <Text className="text-2xs font-mono text-muted flex-1">{text_truncate(meta, 32)}</Text>
                 <Button className="h-6 px-2.5 rounded bg-accent hover:bg-accent-hover text-2xs font-semibold text-white">Connect</Button>
@@ -35,7 +31,7 @@ export fn paint_ssh_modal_arcax(
         i = i + 1
     }
 
-    let modal = (
+    const modal = (
         <Modal open={true}>
             <Col className="w-[540px] p-5 gap-3 bg-modal border border-strong rounded-xl shadow-xl">
                 <Row className="items-center gap-2">
@@ -61,10 +57,10 @@ export fn paint_ssh_modal_arcax(
             </Col>
         </Modal>
     )
-    let _res = paint_react_region(vp.win, modal, 0.0, 0.0, vp.ww, vp.wh, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, modal, 0.0, 0.0, vp.ww, vp.wh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export fn paint_browser_chrome_arcax(
+export function paint_browser_chrome_arcax(
     vp: ViewportCtx,
     x: f64,
     w: f64,
@@ -73,7 +69,7 @@ export fn paint_browser_chrome_arcax(
     url: string
 ) needs { Ui } {
     el_arena_reset()
-    let chrome = (
+    const chrome = (
         <Col className="w-full h-full bg-bg">
             <Row className="h-11 px-3 gap-2 items-center bg-sidebar border-b border-subtle">
                 <Button className="w-7 h-7 px-0 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-secondary">←</Button>
@@ -91,29 +87,31 @@ export fn paint_browser_chrome_arcax(
             </Row>
         </Col>
     )
-    let _res = paint_react_region(vp.win, chrome, x, y, w, h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, chrome, x, y, w, h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export fn paint_split_file_pane_arcax(
+export function paint_split_file_pane_arcax(
     vp: ViewportCtx,
     x: f64,
     y: f64,
     w: f64,
     h: f64,
+    scroll_x: f64,
+    scroll_y: f64,
     file_name: string,
     content: string
 ) needs { Ui } {
     el_arena_reset()
-    let pane = (
+    const pane = (
         <Col className="w-full h-full bg-surface border-l border-subtle">
             <Row className="h-9 px-3 items-center bg-sidebar border-b border-subtle">
                 <Text className="text-xs font-semibold text-primary flex-1">{text_truncate(file_name, 36)}</Text>
                 <Button iconId={icon_x()} className="w-6 h-6 px-0 rounded hover:bg-hover text-muted" />
             </Row>
-            <Col className="flex-1 p-3 overflow-hidden">
-                <CodeBlock className="w-full flex-1 text-xs font-mono text-secondary">{text_truncate(content, 3000)}</CodeBlock>
-            </Col>
+            <Scroll scrollX={scroll_x} scrollY={scroll_y} className="flex-1 p-3">
+                <CodeBlock className="min-w-[1100px] text-xs font-mono text-secondary">{text_truncate(content, 4800)}</CodeBlock>
+            </Scroll>
         </Col>
     )
-    let _res = paint_react_region(vp.win, pane, x, y, w, h, vp.mx, vp.my, false, false, false, active_ui_theme(vp.is_dark), noop_icon)
+    const _res = paint_react_region(vp.win, pane, x, y, w, h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }

@@ -1,0 +1,22 @@
+/// Commit-message prompt builder and response scrubber (`caps = []`).
+/// Port of `forge-ade/core/commitmsg`.
+
+import { trim as str_trim, len as str_len, starts_with as str_starts_with, split as str_split, left as str_left } from "std/string"
+
+export function system_prompt(): string {
+    return "CRITICAL: You are a Git commit message generator. Your output MUST be ONLY a concise 1 to 2 line Git commit message following conventional commits format (e.g., 'docs(readme): rewrite architecture guide and update tech stack'). DO NOT include any analysis, section headings, Markdown tables, or explanations. ONLY output the raw commit message text."
+}
+
+export function build_prompt(diff: string, diff_stat: string): string {
+    return `Summarize this git diff into a conventional commit message.\n\nDiff stat:\n${diff_stat}\n\nDiff:\n${diff}`
+}
+
+export function scrub_response(raw: string): string {
+    let t = str_trim(raw)
+    if str_starts_with(t, "```") {
+        t = str_trim(str_split(t, "\n", 1))
+    }
+    const first = str_trim(str_split(t, "\n", 0))
+    if str_len(first) > 72 { return str_left(first, 72) }
+    return first
+}

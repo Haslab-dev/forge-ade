@@ -1,0 +1,100 @@
+/// Agent account/tier quota parsing (`caps = ["Fs", "Env"]`).
+/// Port of `forge-ade/core/quota` account snapshot reader.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read } from "std/fs"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get } from "std/json"
+import { StringVec, Vec } from "std/collections"
+import { len as str_len, eq as str_eq, trim as str_trim, split as str_split, parse_i64 } from "std/string"
+
+function valid_str(s: string): bool {
+    return str_len(s) > 0 && !str_eq(s, "null")
+}
+
+export function ag_accounts_path(): string needs { Env } {
+    const home = env_get("HOME")
+    if str_len(home) == 0 { return ".forge-ade/antigravity_accounts.json" }
+    return `${home}/.forge-ade/antigravity_accounts.json`
+}
+
+export function remaining_pct(used_or_remain: i64): i64 {
+    if used_or_remain < 0 { return 0 }
+    if used_or_remain > 100 { return 100 }
+    return used_or_remain
+}
+
+export function used_pct_from_remain(remain: i64): i64 {
+    const r = remaining_pct(remain)
+    return 100 - r
+}
+
+export function load_accounts(
+    emails: StringVec, tiers: StringVec, actives: StringVec, statuses: StringVec,
+    q5h_pcts: Vec, q5h_resets: StringVec, qwk_pcts: Vec, qwk_resets: StringVec,
+    qcl_pcts: Vec, qcl_resets: StringVec
+): i64 needs { Fs, Env } {
+    emails.clear(); tiers.clear(); actives.clear(); statuses.clear()
+    while q5h_pcts.len() > 0 { const _x = q5h_pcts.pop() }
+    q5h_resets.clear()
+    while qwk_pcts.len() > 0 { const _x = qwk_pcts.pop() }
+    qwk_resets.clear()
+    while qcl_pcts.len() > 0 { const _x = qcl_pcts.pop() }
+    qcl_resets.clear()
+
+    const p = ag_accounts_path()
+    if !fs_exists(p) { return 0 }
+    const raw = fs_read(p)
+    if !json_is_array(raw) { return 0 }
+    const n = json_array_len(raw)
+    let i: i64 = 0
+    while i < n {
+        const item = json_array_get(raw, i)
+        const email = str_trim(json_get(item, "email"))
+        if valid_str(email) {
+            let tier = str_trim(json_get(item, "tier"))
+            if !valid_str(tier) { tier = "FREE" }
+            const act = str_trim(json_get(item, "isActive"))
+            let st = str_trim(json_get(item, "status"))
+            if !valid_str(st) { st = "Ready" }
+            emails.push(email); tiers.push(tier)
+            actives.push(if str_eq(act, "true") { "Active" } else { "Standby" })
+            statuses.push(st)
+            const q = json_get(item, "quota")
+            const p5 = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "gemini5hPercent")), ".", 0)) } else { 100 }
+            const r5 = if valid_str(q) { str_trim(json_get(q, "gemini5hReset")) } else { "Ready" }
+            const pw = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "geminiWeeklyPercent")), ".", 0)) } else { 100 }
+            const rw = if valid_str(q) { str_trim(json_get(q, "geminiWeeklyReset")) } else { "Ready" }
+            const pc = if valid_str(q) { parse_i64(str_split(str_trim(json_get(q, "claudeWeeklyPercent")), ".", 0)) } else { 100 }
+            const rc = if valid_str(q) { str_trim(json_get(q, "claudeWeeklyReset")) } else { "Quota available" }
+            q5h_pcts.push(remaining_pct(p5)); q5h_resets.push(if valid_str(r5) { r5 } else { "Ready" })
+            qwk_pcts.push(remaining_pct(pw)); qwk_resets.push(if valid_str(rw) { rw } else { "Ready" })
+            qcl_pcts.push(remaining_pct(pc)); qcl_resets.push(if valid_str(rc) { rc } else { "Quota available" })
+        }
+        i = i + 1
+    }
+    return emails.len()
+}
+
+export function load_ag_account_meta(labels: StringVec, updated: Vec): i64 needs { Fs, Env } {
+    labels.clear()
+    while updated.len() > 0 { const _x = updated.pop() }
+    const p = ag_accounts_path()
+    if !fs_exists(p) { return 0 }
+    const raw = fs_read(p)
+    if !json_is_array(raw) { return 0 }
+    const n = json_array_len(raw)
+    let i: i64 = 0
+    while i < n {
+        const item = json_array_get(raw, i)
+        const email = str_trim(json_get(item, "email"))
+        if valid_str(email) {
+            let label = str_trim(json_get(item, "label"))
+            if !valid_str(label) { label = email }
+            labels.push(label)
+            const ts = parse_i64(str_split(str_trim(json_get(item, "lastUpdated")), ".", 0))
+            updated.push(if ts < 0 { 0 } else { ts })
+        }
+        i = i + 1
+    }
+    return labels.len()
+}

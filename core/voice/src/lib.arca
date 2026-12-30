@@ -1,0 +1,60 @@
+/// Spoken transcript auto-send parser and macOS dictation probe.
+/// Port of `forge-ade/core/voice`.
+
+import { output as proc_output } from "std/process"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower,
+    ends_with as str_ends_with, sub as str_sub
+} from "std/string"
+
+function strip_trail_punct(s: string): string {
+    let out = s
+    while str_len(out) > 0 {
+        const ch = str_sub(out, str_len(out) - 1, str_len(out))
+        if str_eq(ch, ".") || str_eq(ch, ",") || str_eq(ch, "!") || str_eq(ch, "?") || str_eq(ch, ";") || str_eq(ch, ":") || str_eq(ch, " ") {
+            out = str_sub(out, 0, str_len(out) - 1)
+        } else {
+            return out
+        }
+    }
+    return out
+}
+
+function send_mark(): string { return "\n#SEND" }
+
+/// Returns cleaned prompt. Auto-submit is marked with a trailing `#SEND` line.
+export function parse_auto_send(raw: string): string {
+    const trimmed = str_trim(raw)
+    if str_len(trimmed) == 0 { return "" }
+    const no_punct = strip_trail_punct(trimmed)
+    const lower = str_lower(no_punct)
+    if str_eq(lower, "sudah") || str_eq(lower, "kirim") || str_eq(lower, "enter") {
+        return send_mark()
+    }
+    if str_ends_with(lower, " sudah") || str_ends_with(lower, " kirim") || str_ends_with(lower, " enter") {
+        const cut = str_len(no_punct) - 6
+        const cleaned = str_trim(strip_trail_punct(str_sub(no_punct, 0, cut)))
+        return `${cleaned}${send_mark()}`
+    }
+    return trimmed
+}
+
+export function auto_send_should_submit(parsed: string): bool {
+    return str_ends_with(parsed, send_mark())
+}
+
+export function auto_send_text(parsed: string): string {
+    if auto_send_should_submit(parsed) {
+        return str_sub(parsed, 0, str_len(parsed) - str_len(send_mark()))
+    }
+    return parsed
+}
+
+export function dictation_available(): bool needs { Process } {
+    const swift = str_trim(proc_output("command -v swift 2>/dev/null"))
+    return str_len(swift) > 0
+}
+
+export function start_hint(): string {
+    return "Voice dictation uses macOS Speech Recognition via swift"
+}
