@@ -144,6 +144,7 @@ export function KitPopoverCard(
     top: f64 = -99999.0,
     right: f64 = -99999.0,
     bottom: f64 = -99999.0,
+    onHover: () -> void = noop,
     children: i64 = 0
 ): Element {
     return (
@@ -154,6 +155,7 @@ export function KitPopoverCard(
             top={top}
             right={right}
             bottom={bottom}
+            onHover={onHover}
             className={cn("rounded-xl bg-elevated border border-strong shadow-lg overflow-hidden", className)}
         >
             {children}

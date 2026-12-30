@@ -1,11 +1,13 @@
-/// Pure React + Tailwind `.arcax` Reusable Multi-Tab Interactive PTY Terminal (`<TerminalPanel />`, `<TerminalSnippetsModal />`).
-/// Supports direct raw keystrokes (`Ctrl+C`, `Ctrl+L`, `Tab`, arrow history), multi-tab shell sessions,
-/// SSH remote shells, ANSI-aware color lines, drag-resize handle, and Terminal Snippets (`⌥S`).
+/// Pure React + Tailwind `.arcax` Reusable Multi-Tab Interactive VT100 PTY Terminal
+/// (`<TerminalPanel />`, `<TerminalSnippetsModal />`) — ZCode Dock Parity with ForgeADE Go.
+/// Backed by native stateful VT100/ANSI screen emulator in `pkg/native/csrc/native_term.c`:
+/// zero raw escape leaks, direct keyboard input (`^C`, `^D`, `^L`, `Tab`, arrows, Backspace, Enter),
+/// multi-tab shells + SSH tabs, drag-resize handle, and Terminal Snippets (`⌥S`).
 
 import { Element, mapRange } from "react"
 import { Col, Row, View, Text, Icon, IconButton, Button, Input, Scroll, Spacer, cn, text_truncate } from "ui"
 import { KitModalShell, KitResizeHandle } from "./kit"
-import { forge_get, forge_save, forge_clamp_scroll } from "../store/forge_state.arca"
+import { forge_get, forge_save, path_basename } from "../store/forge_state.arca"
 import {
     act_term_new_tab, act_term_close_tab, act_term_clear, act_term_restart,
     act_term_send_raw, act_resize_bottom_term, act_open_ctx_menu, act_ssh_open_modal
@@ -44,14 +46,16 @@ export function TerminalPanel(showResizeTop: bool = true, onCloseDock: () -> voi
     const s = forge_get()
     const tn = s.term_titles.len()
     const active_idx = s.term_active >= 0 && s.term_active < tn ? s.term_active : 0
-    const buf = active_idx < s.term_bufs.len() ? s.term_bufs.get(active_idx) : "Click here or press Enter to start interactive zsh..."
-    const lcnt = str_split_count(buf, "\n")
-    const start_l = lcnt > 90 ? lcnt - 90 : 0
+    const active_ttl = active_idx < tn ? s.term_titles.get(active_idx) : "zsh"
+    const buf = active_idx < s.term_bufs.len() ? s.term_bufs.get(active_idx) : ""
+    const lcnt = str_len(buf) > 0 ? str_split_count(buf, "\n") : 1
+    const start_l = lcnt > 120 ? lcnt - 120 : 0
     const show_l = lcnt - start_l
     const focused = str_eq(s.focus_id, "pty_term")
+    const proj_title = path_basename(s.workspace_dir)
 
     return (
-        <Col h={showResizeTop ? s.bottom_term_h : -1.0} className={cn("w-full bg-sidebar overflow-hidden", showResizeTop ? "" : "flex-1")}>
+        <Col h={showResizeTop ? s.bottom_term_h : -1.0} className={cn("w-full bg-bg overflow-hidden", showResizeTop ? "" : "flex-1")}>
             {showResizeTop && (
                 <KitResizeHandle
                     key="resize:bottom-term"
@@ -61,105 +65,98 @@ export function TerminalPanel(showResizeTop: bool = true, onCloseDock: () -> voi
                 />
             )}
 
-            {/* Terminal Tab Strip */}
-            <Row className="h-9 px-2.5 gap-1.5 items-center bg-rail border-b border-subtle">
-                <Icon iconId={icon_terminal()} size={13.0} className="text-success" />
-                {mapRange(tn, (ti: i64) => {
-                    const act = ti === active_idx
-                    const ttl = s.term_titles.get(ti)
-                    return (
-                        <Row
-                            className={cn(
-                                "h-6 px-2.5 gap-1.5 items-center rounded-full cursor-pointer border",
-                                act ? "bg-active border-strong" : "border-transparent hover:bg-hover"
-                            )}
-                            onClick={() => { const st = forge_get(); st.term_active = ti; st.focus_id = "pty_term"; forge_save(st) }}
-                            onRightClick={() => act_open_ctx_menu(9, ttl, ti, ttl, "", "Terminal Snippets (⌥S)|New Shell Tab|---|Clear Terminal|Restart Shell|---|Close Tab")}
-                        >
-                            <View className={cn("w-1.5 h-1.5 rounded-full", str_starts_with(ttl, "ssh:") ? "bg-cyan-400" : "bg-success")} />
-                            <Text className={cn("text-2xs", act ? "text-primary font-semibold" : "text-muted")}>{text_truncate(ttl, 16)}</Text>
-                            <IconButton
-                                iconId={icon_x()}
-                                size={9.0}
-                                className="w-4 h-4 rounded-full text-muted hover:bg-hover"
-                                onClick={() => act_term_close_tab(ti)}
-                            />
-                        </Row>
-                    )
-                })}
-                <IconButton
-                    iconId={icon_plus()}
-                    size={12.0}
-                    tooltip="New Shell Tab"
-                    className="w-6 h-6 rounded-md text-muted hover:bg-hover"
-                    onClick={() => act_term_new_tab("", "")}
-                />
+            {/* ZCode-Style Terminal Dock Header (Project · Shell · Active Badge · Pill Tabs · Actions) */}
+            <Row
+                className="h-9 px-3 gap-2 items-center bg-rail border-b border-subtle"
+                onRightClick={() => act_open_ctx_menu(9, "Terminal Dock", active_idx, active_ttl, "", "Terminal Snippets (⌥S)|New Shell Tab|---|Clear Terminal|Restart Shell")}
+            >
+                <Icon iconId={icon_terminal()} size={13.5} className="text-success" />
+                <Text className="text-xs font-semibold text-primary">{text_truncate(proj_title, 18)}</Text>
+                <Text className="text-2xs text-muted">{str_starts_with(active_ttl, "ssh:") ? active_ttl : "zsh"}</Text>
+                {focused && (
+                    <Row className="h-[18px] px-1.5 gap-1 items-center rounded-full bg-accent-soft border border-accent">
+                        <View className="w-1.5 h-1.5 rounded-full bg-success" />
+                        <Text className="text-2xs font-semibold text-accent">Active</Text>
+                    </Row>
+                )}
+
+                <Row className="gap-1 items-center pl-1">
+                    {mapRange(tn, (ti: i64) => {
+                        const act = ti === active_idx
+                        const ttl = s.term_titles.get(ti)
+                        return (
+                            <Row
+                                className={cn(
+                                    "h-6 px-2.5 gap-1.5 items-center rounded-full cursor-pointer border",
+                                    act ? "bg-surface border-strong" : "border-transparent hover:bg-hover"
+                                )}
+                                onClick={() => { const st = forge_get(); st.term_active = ti; st.focus_id = "pty_term"; forge_save(st) }}
+                                onRightClick={() => act_open_ctx_menu(9, ttl, ti, ttl, "", "Terminal Snippets (⌥S)|New Shell Tab|---|Clear Terminal|Restart Shell|---|Close Tab")}
+                            >
+                                <View className={cn("w-1.5 h-1.5 rounded-full", str_starts_with(ttl, "ssh:") ? "bg-cyan-400" : "bg-success")} />
+                                <Text className={cn("text-2xs", act ? "text-primary font-medium" : "text-muted")}>{text_truncate(ttl, 16)}</Text>
+                                <IconButton
+                                    iconId={icon_x()}
+                                    size={9.0}
+                                    className="w-4 h-4 rounded-full text-muted hover:bg-hover"
+                                    onClick={() => act_term_close_tab(ti)}
+                                />
+                            </Row>
+                        )
+                    })}
+                    <IconButton
+                        iconId={icon_plus()}
+                        size={12.0}
+                        tooltip="New Shell Tab"
+                        className="w-6 h-6 rounded-md text-muted hover:bg-hover"
+                        onClick={() => act_term_new_tab("", "")}
+                    />
+                </Row>
 
                 <Spacer />
 
                 <Button
                     iconId={icon_bolt()}
                     tooltip="Terminal Snippets (⌥S)"
-                    className="h-6 px-2 rounded bg-pill hover:bg-hover border border-subtle text-2xs text-secondary"
+                    className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary"
                     onClick={() => { const st = forge_get(); st.term_snippets_open = true; forge_save(st) }}
                 >Snippets</Button>
                 <Button
                     iconId={icon_server()}
                     tooltip="SSH Remote Connections"
-                    className="h-6 px-2 rounded bg-pill hover:bg-hover border border-subtle text-2xs text-secondary"
+                    className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary"
                     onClick={() => act_ssh_open_modal()}
                 >SSH</Button>
-                <IconButton iconId={icon_trash()} size={12.0} tooltip="Clear (Ctrl+L)" className="w-6 h-6 rounded text-muted hover:bg-hover" onClick={() => act_term_clear()} />
+                <Button
+                    tooltip="Send Ctrl+C (SIGINT)"
+                    className="h-6 px-1.5 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs font-mono text-danger"
+                    onClick={() => act_term_send_raw("\x03")}
+                >^C</Button>
+                <IconButton iconId={icon_trash()} size={12.0} tooltip="Clear Terminal (Ctrl+L)" className="w-6 h-6 rounded text-muted hover:bg-hover" onClick={() => act_term_clear()} />
                 <IconButton iconId={icon_refresh()} size={12.0} tooltip="Restart Shell" className="w-6 h-6 rounded text-muted hover:bg-hover" onClick={() => act_term_restart()} />
                 {showResizeTop && (
-                    <IconButton iconId={icon_x()} size={12.5} tooltip="Hide Terminal (⌘`)" className="w-6 h-6 rounded text-muted hover:bg-hover" onClick={onCloseDock} />
+                    <IconButton iconId={icon_x()} size={12.5} tooltip="Close Terminal Dock (⌘`)" className="w-6 h-6 rounded text-muted hover:bg-hover" onClick={onCloseDock} />
                 )}
             </Row>
 
-            {/* Interactive PTY Output Surface (click to type raw keys directly!) */}
+            {/* Authentic Direct VT100 Interactive Terminal Viewport (click to focus & type directly) */}
             <Scroll
-                className={cn("flex-1 p-2.5 gap-0.5 bg-input cursor-text border-l-2", focused ? "border-accent" : "border-transparent")}
+                className="flex-1 px-3.5 py-2.5 gap-0.5 bg-bg cursor-text"
                 onClick={() => { const st = forge_get(); st.focus_id = "pty_term"; forge_save(st) }}
-                onRightClick={() => act_open_ctx_menu(9, "Terminal", active_idx, "zsh", "", "Terminal Snippets (⌥S)|New Shell Tab|---|Clear Terminal|Restart Shell")}
+                onRightClick={() => act_open_ctx_menu(9, "Terminal", active_idx, active_ttl, "", "Terminal Snippets (⌥S)|New Shell Tab|---|Clear Terminal|Restart Shell")}
             >
                 {mapRange(show_l, (off: i64) => {
-                    const ln = str_split(buf, "\n", start_l + off)
-                    const low = str_lower(ln)
+                    const raw_ln = str_len(buf) > 0 ? str_split(buf, "\n", start_l + off) : ""
+                    const is_last = off === show_l - 1
+                    const disp_ln = is_last && focused ? `${raw_ln}█` : raw_ln
+                    const low = str_lower(raw_ln)
                     let cls = "text-xs font-mono text-primary"
-                    if (str_contains(low, "error") || str_contains(low, "failed")) { cls = "text-xs font-mono text-danger" }
-                    else if (str_contains(low, "success") || str_contains(low, "passed") || str_contains(low, "ok")) { cls = "text-xs font-mono text-success" }
-                    else if (str_contains(low, "warning") || str_contains(low, "warn")) { cls = "text-xs font-mono text-amber-400" }
-                    else if (str_starts_with(ln, "ForgeADE")) { cls = "text-xs font-mono text-cyan-400" }
-                    return <Text className={cls}>{ln}</Text>
+                    if (str_contains(low, "error:") || str_contains(low, "failed")) { cls = "text-xs font-mono text-danger" }
+                    else if (str_contains(low, "success") || str_contains(low, "passed")) { cls = "text-xs font-mono text-success" }
+                    else if (str_contains(low, "warning:")) { cls = "text-xs font-mono text-amber-400" }
+                    return <Text className={cls}>{str_len(disp_ln) > 0 ? disp_ln : " "}</Text>
                 })}
             </Scroll>
-
-            {/* Direct Command Bar + Quick Ctrl+C */}
-            <Row className="h-8 px-2.5 gap-1.5 items-center bg-rail border-t border-subtle">
-                <Text className="text-2xs font-mono text-success">❯</Text>
-                <Input
-                    value={s.term_input}
-                    placeholder={focused ? "Interactive PTY focused (type directly or run command)..." : "Run shell command (Enter)..."}
-                    focused={str_eq(s.focus_id, "term_cmd_bar")}
-                    className="flex-1 h-6 px-1 bg-transparent border-0 text-xs font-mono text-primary"
-                    onClick={() => { const st = forge_get(); st.focus_id = "term_cmd_bar"; forge_save(st) }}
-                    onChange={(next: string) => { const st = forge_get(); st.term_input = next; forge_save(st) }}
-                    onKeyDown={(key: i64) => {
-                        if (key === 36 || key === 76) {
-                            const st = forge_get()
-                            const cmd = st.term_input
-                            st.term_input = ""
-                            forge_save(st)
-                            act_term_send_raw(`${cmd}\n`)
-                        }
-                    }}
-                />
-                <Button
-                    tooltip="Send Ctrl+C (SIGINT)"
-                    className="h-5 px-2 rounded bg-pill hover:bg-hover border border-subtle text-2xs font-mono text-danger"
-                    onClick={() => act_term_send_raw("\x03")}
-                >^C</Button>
-            </Row>
         </Col>
     )
 }
@@ -198,6 +195,7 @@ export function TerminalSnippetsModal(): Element {
                                     const st = forge_get()
                                     st.term_snippets_open = false
                                     if (st.mode === 2) { st.term_open = true } else { st.agent_term_open = true }
+                                    st.focus_id = "pty_term"
                                     forge_save(st)
                                     act_term_send_raw(`${cmd}\n`)
                                 }}

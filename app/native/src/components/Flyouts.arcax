@@ -6,6 +6,7 @@ import { KitBadge, KitPopoverCard, KitEmptyState } from "./kit"
 import {
     forge_get, forge_save, forge_clamp_scroll, act_open_session
 } from "../store/forge_state.arca"
+import { act_keep_project_flyout, act_open_ctx_menu } from "../store/forge_actions.arca"
 import { icon_history, icon_search, icon_folder, icon_plus, icon_x } from "@/app/native/pkg/icons"
 import { len as str_len, eq as str_eq, lower as str_lower, contains as str_contains } from "std/string"
 
@@ -97,6 +98,7 @@ export function HistoryFlyout(): Element {
                                     is_act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active"
                                 )}
                                 onClick={() => act_open_session(sp, title, proj, kind)}
+                                onRightClick={() => act_open_ctx_menu(2, text_truncate(title, 20), i, title, sp, "Rename Session...|Fork Session|Copy Session Path|---|Delete Session")}
                             >
                                 <Row className="items-center gap-1.5">
                                     <Text className="text-xs font-medium text-primary flex-1">{text_truncate(title, 26)}</Text>
@@ -124,10 +126,18 @@ export function ProjectFlyout(): Element {
     const cap = total > 40 ? 40 : total
 
     return (
-        <KitPopoverCard className="top-[110px] left-[62px] w-[308px] h-[380px] p-3 gap-2 z-40">
+        <KitPopoverCard
+            left={58.0}
+            top={s.proj_flyout_y}
+            w={296.0}
+            h={368.0}
+            onHover={() => act_keep_project_flyout()}
+            className="p-3 gap-2 z-40"
+        >
             <Row className="items-center gap-2">
                 <Icon iconId={icon_folder()} size={15.0} className="text-indigo-400" />
                 <Text className="text-xs font-semibold text-primary flex-1">{text_truncate(pnm, 22)}</Text>
+                <KitBadge label={`${total}`} />
                 <IconButton
                     iconId={icon_plus()}
                     size={13.0}
@@ -136,6 +146,7 @@ export function ProjectFlyout(): Element {
                     onClick={() => {
                         const st = forge_get()
                         st.proj_flyout_idx = -1
+                        st.proj_flyout_hover = false
                         st.modal_kind = 2
                         st.modal_target_proj = pnm
                         st.modal_target_path = pws
@@ -152,6 +163,7 @@ export function ProjectFlyout(): Element {
                     onClick={() => {
                         const st = forge_get()
                         st.proj_flyout_idx = -1
+                        st.proj_flyout_hover = false
                         forge_save(st)
                     }}
                 />
@@ -179,6 +191,7 @@ export function ProjectFlyout(): Element {
                             <Col
                                 className={cn("px-2.5 py-2 gap-0.5 rounded-lg cursor-pointer", is_act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}
                                 onClick={() => act_open_session(sp, title, pnm, kind)}
+                                onRightClick={() => act_open_ctx_menu(2, text_truncate(title, 20), i, title, sp, "Rename Session...|Fork Session|Copy Session Path|---|Delete Session")}
                             >
                                 <Row className="items-center gap-1.5">
                                     <Text className="text-xs font-medium text-primary flex-1">{text_truncate(title, 24)}</Text>

@@ -129,6 +129,8 @@ export struct ForgeState {
 
     proj_flyout_idx: i64,
     proj_flyout_y: f64,
+    proj_flyout_hover: bool,
+    proj_flyout_hover_ms: i64,
     proj_flyout_scroll: f64,
     pfly_paths: StringVec,
     pfly_titles: StringVec,
@@ -507,6 +509,8 @@ function empty_forge_state(): ForgeState {
 
         proj_flyout_idx: -1,
         proj_flyout_y: 120.0,
+        proj_flyout_hover: false,
+        proj_flyout_hover_ms: 0,
         proj_flyout_scroll: 0.0,
         pfly_paths: StringVec.new(),
         pfly_titles: StringVec.new(),
@@ -834,6 +838,10 @@ export function forge_save(next: ForgeState) {
     react_mark_dirty()
 }
 
+export function forge_save_silent(next: ForgeState) {
+    ensure_forge_cell().set(next)
+}
+
 export function forge_notify() {
     react_mark_dirty()
 }
@@ -1142,10 +1150,18 @@ export function forge_setup_capture_scene(scene: string) needs { Ui, Fs, Process
             extract_symbols(s.ed_tb, s.ed_sym_names, s.ed_sym_lines)
         }
     } else if (str_eq(scene, "terminal")) {
-        s.mode = 0; s.agent_term_open = true
-        s.term_fds.push(-1); s.term_titles.push("zsh"); s.term_bufs.push("forge-ade-arca % cargo --version\ncargo 1.85.0\nforge-ade-arca % arca check app/native/src/main.arca\n✓ Checked 32 modules in 42ms (0 errors)\nforge-ade-arca % ")
-        s.term_fds.push(-1); s.term_titles.push("ssh:prod-api"); s.term_bufs.push("Connected to root@10.0.1.24\n")
+        s.mode = 0; s.agent_term_open = true; s.focus_id = "pty_term"
+        s.term_fds.push(-1); s.term_titles.push("zsh"); s.term_bufs.push("hy4-mac-002@Mac forge-ade-arca % arca check app/native/src/main.arca\n[arca] Type & Borrow checking 'app/native/src/main.arca': SUCCESS (0 errors)\nhy4-mac-002@Mac forge-ade-arca % git status -sb\n## build/arca...origin/build/arca\nhy4-mac-002@Mac forge-ade-arca % ")
+        s.term_fds.push(-1); s.term_titles.push("ssh:prod-api"); s.term_bufs.push("deploy@prod-api:/srv/app$ ")
         s.term_active = 0
+    } else if (str_eq(scene, "hover-flyout")) {
+        s.mode = 0
+        if (s.proj_names.len() > 0) {
+            s.proj_flyout_idx = 0
+            s.proj_flyout_y = 260.0
+            s.proj_flyout_hover = true
+            const _pc = load_project_sessions(s.proj_names.get(0), s.pfly_paths, s.pfly_titles, s.pfly_metas, s.pfly_kinds, 24)
+        }
     } else if (str_eq(scene, "ssh")) {
         s.ssh_open = true
         const _h = load_ssh_hosts(s.ssh_hosts, s.ssh_metas)
@@ -1394,11 +1410,15 @@ export function act_open_project_flyout(ri: i64) needs { Fs } {
         k = k + 1
     }
     if (pi < 0) { return }
-    if (s.proj_flyout_idx === pi) {
+    if (s.proj_flyout_idx === pi && !s.proj_flyout_hover) {
         s.proj_flyout_idx = -1
+        s.proj_flyout_hover = false
     } else {
         s.proj_flyout_idx = pi
-        s.proj_flyout_y = max_f64(48.0, react_mouse_y() - 24.0)
+        s.proj_flyout_hover = false
+        const wh = react_win_h()
+        const max_y = wh > 440.0 ? wh - 390.0 : 48.0
+        s.proj_flyout_y = clamp_f64(react_mouse_y() - 24.0, 48.0, max_y)
         s.proj_flyout_scroll = 0.0
         s.history_flyout = false
         s.quota_open = false

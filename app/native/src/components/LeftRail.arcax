@@ -5,7 +5,7 @@ import { Col, Row, View, Text, IconButton, Image, Divider, Spacer, cn } from "ui
 import {
     forge_get, forge_save, act_set_mode, act_toggle_history, act_open_project_flyout, act_new_tab
 } from "../store/forge_state.arca"
-import { act_open_ctx_menu, act_toggle_agent_term, act_term_ensure } from "../store/forge_actions.arca"
+import { act_open_ctx_menu, act_toggle_agent_term, act_term_ensure, act_hover_project_rail } from "../store/forge_actions.arca"
 import {
     icon_search, icon_bolt, icon_users, icon_kanban, icon_code, icon_palette,
     icon_history, icon_plus, icon_terminal, icon_settings
@@ -99,14 +99,15 @@ export function LeftRail(): Element {
                         const is_fly = pi >= 0 && pi === s.proj_flyout_idx
                         const tid = pi >= 0 && pi < s.proj_texs.len() ? s.proj_texs.get(pi) : 0
                         const box_cls = cn(
-                            "w-8 h-8 rounded-lg items-center justify-center border cursor-pointer",
+                            "w-8 h-8 rounded-lg items-center justify-center border",
                             is_act ? "bg-active border-accent" : (is_fly ? "bg-active border-cyan-400" : "bg-surface hover:bg-hover active:bg-active border-subtle")
                         )
                         const ind_cls = cn("w-[3px] h-5 rounded-full", is_act ? "bg-accent" : (is_fly ? "bg-cyan-400" : "bg-transparent"))
                         return (
                             <Row
                                 className="w-full h-8 items-center gap-1.5 cursor-pointer"
-                                tooltip={pnm}
+                                tooltip={s.proj_flyout_idx >= 0 ? "" : pnm}
+                                onHover={() => act_hover_project_rail(ri)}
                                 onClick={() => act_open_project_flyout(ri)}
                                 onRightClick={() => act_open_ctx_menu(1, pnm, ri, pnm, pws, `New task in ${pnm}|Explore Project Files|Reveal in Finder|---|Remove from Shortcuts`)}
                             >

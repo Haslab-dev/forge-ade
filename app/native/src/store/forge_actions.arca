@@ -19,8 +19,8 @@ import { clamp_f64, text_truncate, has_mod } from "ui"
 import { text_buffer_from } from "ui/text_buffer"
 import {
     clipboard_read, clipboard_write, exec_capture, open_file_dialog_path,
-    pty_spawn, pty_read, pty_write, pty_resize, pty_close,
-    http_stream_open, react_win_w, react_win_h, react_mouse_x, react_mouse_y
+    pty_spawn_cwd, pty_feed, pty_screen, pty_clear, pty_write, pty_resize, pty_close,
+    http_stream_open, request_anim_frame, react_win_w, react_win_h, react_mouse_x, react_mouse_y
 } from "native"
 import {
     forge_home_dir, load_project_sessions, save_rail_shortcuts, rename_session_title,
@@ -31,7 +31,7 @@ import { list_tree } from "@/core/explorer"
 import { build_chat_endpoint, build_auth_header, build_chat_payload } from "@/core/rakitkode"
 import { strip_ansi_simple, load_ssh_hosts, extract_symbols, get_work_row_line } from "../utils/ui_helpers.arca"
 import {
-    forge_get, forge_save, forge_is_streaming, path_basename,
+    forge_get, forge_save, forge_save_silent, forge_is_streaming, path_basename,
     forge_on_tick, forge_on_global_key,
     act_show_toast, act_cycle_theme, act_new_tab, act_close_tab, act_select_tab,
     act_open_session, act_open_file_path, act_close_editor_tab, act_switch_workspace,
@@ -308,34 +308,31 @@ export function act_exec_ctx_item(lbl: string) needs { Ui, Clipboard, Fs, Net, P
     }
 }
 
-// ─── 3. Multi-Tab Interactive PTY Terminal Actions (Wave 7) ──────────────────
+// ─── 3. Multi-Tab Interactive PTY Terminal Actions (Real VT100 Emulator) ─────
 
 export function act_term_ensure() needs { Process, Tty } {
     const s = forge_get()
     if (s.term_fds.len() === 0) {
-        const fd = pty_spawn("/bin/zsh", 110, 14)
+        const rows = to_i64(s.bottom_term_h / 18.0)
+        const fd = pty_spawn_cwd("/bin/zsh", s.workspace_dir, 110, rows > 6 ? rows : 14)
         s.term_fds.push(fd)
         s.term_titles.push("zsh")
-        s.term_bufs.push(`ForgeADE Interactive PTY (${s.workspace_dir})\n`)
+        s.term_bufs.push("")
         s.term_active = 0
-        if (fd >= 0) { const _w = pty_write(fd, `cd "${s.workspace_dir}"\n`) }
         forge_save(s)
     }
 }
 
 export function act_term_new_tab(title: string, init_cmd: string) needs { Process, Tty } {
     const s = forge_get()
-    const fd = pty_spawn("/bin/zsh", 110, 14)
+    const rows = to_i64(s.bottom_term_h / 18.0)
+    const fd = pty_spawn_cwd("/bin/zsh", s.workspace_dir, 110, rows > 6 ? rows : 14)
     s.term_fds.push(fd)
     s.term_titles.push(str_len(title) > 0 ? title : `zsh ${s.term_fds.len()}`)
     s.term_bufs.push("")
     s.term_active = s.term_fds.len() - 1
-    if (fd >= 0) {
-        if (str_len(init_cmd) > 0) {
-            const _w = pty_write(fd, `${init_cmd}\n`)
-        } else {
-            const _w = pty_write(fd, `cd "${s.workspace_dir}"\n`)
-        }
+    if (fd >= 0 && str_len(init_cmd) > 0) {
+        const _w = pty_write(fd, `${init_cmd}\n`)
     }
     s.focus_id = "pty_term"
     forge_save(s)
@@ -411,9 +408,12 @@ export function act_term_send_raw(data: string) needs { Process, Tty } {
 export function act_term_clear() needs { Process, Tty } {
     const s = forge_get()
     if (s.term_active >= 0 && s.term_active < s.term_bufs.len()) {
-        s.term_bufs.set(s.term_active, "")
         const fd = s.term_fds.get(s.term_active)
-        if (fd >= 0) { const _w = pty_write(fd, "\x0c") }
+        if (fd >= 0) {
+            pty_clear(fd)
+            const _w = pty_write(fd, "\x0c")
+        }
+        s.term_bufs.set(s.term_active, "")
         forge_save(s)
     }
 }
@@ -423,7 +423,8 @@ export function act_term_restart() needs { Process, Tty } {
     if (s.term_active >= 0 && s.term_active < s.term_fds.len()) {
         const old_fd = s.term_fds.get(s.term_active)
         if (old_fd >= 0) { pty_close(old_fd) }
-        const nfd = pty_spawn("/bin/zsh", 110, 14)
+        const rows = to_i64(s.bottom_term_h / 18.0)
+        const nfd = pty_spawn_cwd("/bin/zsh", s.workspace_dir, 110, rows > 6 ? rows : 14)
         // Rebuild term_fds with updated slot
         const tmp_f = StringVec.new()
         let i: i64 = 0
@@ -435,8 +436,7 @@ export function act_term_restart() needs { Process, Tty } {
         let k: i64 = 0
         while (k < tmp_f.len()) { s.term_fds.push(exec_parse_i64(tmp_f.get(k))); k = k + 1 }
         tmp_f.free()
-        s.term_bufs.set(s.term_active, "Restarted shell.\n")
-        if (nfd >= 0) { const _w = pty_write(nfd, `cd "${s.workspace_dir}"\n`) }
+        s.term_bufs.set(s.term_active, "")
         forge_save(s)
     }
 }
@@ -460,16 +460,9 @@ export function act_term_drain_all(): bool needs { Process, Tty } {
     let i: i64 = 0
     while (i < s.term_fds.len()) {
         const fd = s.term_fds.get(i)
-        if (fd >= 0) {
-            const chunk = pty_read(fd)
-            if (str_len(chunk) > 0) {
-                let next_b = s.term_bufs.get(i) + strip_ansi_simple(chunk)
-                if (str_len(next_b) > 20000) {
-                    next_b = str_slice(next_b, str_len(next_b) - 14000)
-                }
-                s.term_bufs.set(i, next_b)
-                any_dirty = true
-            }
+        if (fd >= 0 && pty_feed(fd)) {
+            s.term_bufs.set(i, pty_screen(fd))
+            any_dirty = true
         }
         i = i + 1
     }
@@ -834,12 +827,74 @@ export function act_toggle_tool_inspector(mi: i64, ri: i64) needs { Fs } {
     forge_save(s)
 }
 
+// ─── 8b. Left Rail Project Hover Flyout (Hover Modal) ────────────────────────
+
+export function act_hover_project_rail(ri: i64) needs { Fs } {
+    const s = forge_get()
+    if (s.ctx_open || s.drawer_open || s.settings_open || s.palette_open || s.modal_kind !== 0 || s.ssh_open) { return }
+    if (ri < 0 || ri >= s.rail_shortcuts.len()) { return }
+    const pnm = s.rail_shortcuts.get(ri)
+    let pi: i64 = -1
+    let k: i64 = 0
+    while (k < s.proj_names.len()) {
+        if (str_eq(str_lower(s.proj_names.get(k)), str_lower(pnm))) { pi = k; break }
+        k = k + 1
+    }
+    if (pi < 0) { return }
+    s.proj_flyout_hover_ms = now_ms()
+    if (s.proj_flyout_idx === pi) {
+        forge_save_silent(s)
+        return
+    }
+    const wh = react_win_h()
+    const max_y = wh > 440.0 ? wh - 390.0 : 48.0
+    s.proj_flyout_idx = pi
+    s.proj_flyout_y = clamp_f64(react_mouse_y() - 28.0, 48.0, max_y)
+    s.proj_flyout_hover = true
+    s.proj_flyout_scroll = 0.0
+    s.history_flyout = false
+    s.quota_open = false
+    s.popover_open = 0
+    const _pc = load_project_sessions(s.proj_names.get(pi), s.pfly_paths, s.pfly_titles, s.pfly_metas, s.pfly_kinds, 48)
+    forge_save(s)
+}
+
+export function act_keep_project_flyout() {
+    const s = forge_get()
+    if (s.proj_flyout_idx >= 0) {
+        s.proj_flyout_hover_ms = now_ms()
+        forge_save_silent(s)
+    }
+}
+
 // ─── 9. Unified Tick & Global/Raw Key Router ─────────────────────────────────
 
 export function forge_tick_all(win: i64): bool needs { Ui, Fs, Net, Process, Tty, Env } {
     const a = forge_on_tick(win)
     const b = act_term_drain_all()
-    return a || b
+    let c = false
+    const s = forge_get()
+    if (s.proj_flyout_idx >= 0 && s.proj_flyout_hover) {
+        const mx = react_mouse_x()
+        const my = react_mouse_y()
+        const in_rail_proj = mx >= 0.0 && mx <= 62.0 && my >= 210.0 && my <= react_win_h() - 110.0
+        const in_flyout = mx >= 54.0 && mx <= 368.0 && my >= s.proj_flyout_y - 12.0 && my <= s.proj_flyout_y + 388.0
+        if (in_rail_proj || in_flyout) {
+            s.proj_flyout_hover_ms = now_ms()
+            forge_save_silent(s)
+        } else if (now_ms() - s.proj_flyout_hover_ms > 220) {
+            s.proj_flyout_idx = -1
+            s.proj_flyout_hover = false
+            forge_save(s)
+            c = true
+        } else {
+            c = true
+        }
+    }
+    if (s.agent_term_open || s.term_open || (s.right_drawer_open && s.right_drawer_tab === 3) || c) {
+        request_anim_frame(win)
+    }
+    return a || b || c
 }
 
 export function forge_key_all(win: i64, key: i64, mods: i64, txt: string): bool needs { Ui, Clipboard, Fs, Net, Process, Tty, Env } {
