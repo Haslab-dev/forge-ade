@@ -1,37 +1,447 @@
-/// Declarative `.arcax` overlays for PDF, deck, orchestrator, automations, DB, snapshots, voice, LSP, and ports.
+/// Pure React + Tailwind `.arcax` Overlays & Modals Host:
+/// `<CommandPaletteOverlay />`, `<ContextMenuOverlay />`, `<ModalsHost />`.
+/// Includes cursor-anchored context menus, Rename Session, New File/Folder, Worktrees,
+/// Full SSH Connections Manager (Saved + ~/.ssh/config + Test + Live SSH Shell + Remote Files),
+/// Generic Inspector Overlay, and Image Lightbox.
 
-import { el_arena_reset } from "react"
-import { Col, Row, Text, Divider, Spacer, Modal, Scroll, text_truncate, anim_enter, ease_out_cubic } from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitIconButton } from "./kit"
-import { icon_x, icon_by_name } from "@/app/native/pkg/icons"
-import { len as str_len } from "std/string"
+import { Element, mapRange } from "react"
+import { View, Col, Row, Text, Icon, IconButton, Button, Input, Image, Scroll, Divider, Spacer, Modal, ContextMenu, cn, text_truncate } from "ui"
+import { KitModalShell, KitBadge } from "./kit"
+import {
+    forge_get, forge_save, path_basename,
+    act_run_palette_cmd, act_switch_workspace, act_show_toast, act_new_tab, act_open_file_path
+} from "../store/forge_state.arca"
+import {
+    act_exec_ctx_item, act_ssh_save_form, act_ssh_delete_saved,
+    act_ssh_test_target, act_ssh_connect_shell, act_ssh_browse_remote
+} from "../store/forge_actions.arca"
+import { rename_session_title } from "@/core/sessions"
+import { list_tree } from "@/core/explorer"
+import { create_git_worktree } from "../services/git_service.arca"
+import { palette_cmd_count, palette_cmd_label } from "../utils/ui_helpers.arca"
+import { write as fs_write, mkdir_all as fs_mkdir_all } from "std/fs"
+import {
+    icon_search, icon_x, icon_plus, icon_git_branch, icon_server,
+    icon_database, icon_pencil, icon_zoom_in, icon_zoom_out,
+    icon_terminal, icon_folder, icon_trash, icon_file_code, icon_plug
+} from "@/app/native/pkg/icons"
+import { len as str_len, eq as str_eq, lower as str_lower, contains as str_contains, starts_with as str_starts_with, trim as str_trim } from "std/string"
 
-export function paint_workspace_overlay_arcax(
-    vp: ViewportCtx,
-    title: string,
-    subtitle: string,
-    body: string,
-    scroll_y: f64 = 0.0
-) needs { Ui } {
-    el_arena_reset()
-    const prog = ease_out_cubic(anim_enter("overlay:workspace", true, 18.0))
-    const shown = str_len(body) > 0 ? body : "No data yet."
-    const overlay = (
-        <Modal open={true}>
-            <Col className="w-[720px] max-h-[560px] p-5 gap-3 bg-modal border border-strong rounded-2xl shadow-xl">
-                <Row className="items-center gap-2">
-                    <Text className="text-base font-semibold text-primary flex-1">{title}</Text>
-                    <KitIconButton iconId={icon_x()} size={13.0} tooltip="Close (Esc)" className="w-7 h-7" />
+export function CommandPaletteOverlay(): Element {
+    const s = forge_get()
+    if (!s.palette_open) { return <></> }
+    const qlow = str_lower(s.palette_q)
+    const has_q = str_len(qlow) > 0
+    const total = palette_cmd_count()
+
+    return (
+        <Modal
+            open={true}
+            onBackdropClick={() => { const st = forge_get(); st.palette_open = false; st.focus_id = "composer"; forge_save(st) }}
+        >
+            <Col className="w-[540px] h-[420px] rounded-2xl bg-modal border border-strong shadow-xl overflow-hidden">
+                <Row className="h-12 px-4 gap-2.5 items-center border-b border-subtle">
+                    <Icon iconId={icon_search()} size={15.0} className="text-indigo-400" />
+                    <Input
+                        value={s.palette_q}
+                        placeholder="Type a command or search..."
+                        focused={true}
+                        className="flex-1 h-8 px-0 bg-transparent border-0 text-sm text-primary"
+                        onChange={(next: string) => { const st = forge_get(); st.palette_q = next; forge_save(st) }}
+                        onKeyDown={(key: i64) => {
+                            if (key === 36 || key === 76) {
+                                let first_match: i64 = 0
+                                let i: i64 = 0
+                                while (i < total) {
+                                    if (!has_q || str_contains(str_lower(palette_cmd_label(i)), qlow)) { first_match = i; break }
+                                    i = i + 1
+                                }
+                                act_run_palette_cmd(first_match)
+                            }
+                        }}
+                    />
+                    <IconButton iconId={icon_x()} size={13.0} className="w-6 h-6 rounded text-muted hover:bg-hover" onClick={() => { const st = forge_get(); st.palette_open = false; st.focus_id = "composer"; forge_save(st) }} />
                 </Row>
-                {str_len(subtitle) > 0 && <Text className="text-xs text-muted">{text_truncate(subtitle, 96)}</Text>}
-                <Divider />
-                <Scroll scrollY={scroll_y} className="flex-1">
-                    <Text className="text-xs font-mono text-secondary">{text_truncate(shown, 2200)}</Text>
+
+                <Scroll className="flex-1 p-2 gap-1">
+                    {mapRange(total, (ci: i64) => {
+                        const lbl = palette_cmd_label(ci)
+                        if (has_q && !str_contains(str_lower(lbl), qlow)) { return <></> }
+                        return (
+                            <Row
+                                className="h-9 px-3 gap-2 items-center rounded-lg hover:bg-hover cursor-pointer"
+                                onClick={() => act_run_palette_cmd(ci)}
+                            >
+                                <Text className="text-xs text-primary flex-1">{lbl}</Text>
+                            </Row>
+                        )
+                    })}
                 </Scroll>
             </Col>
         </Modal>
     )
-    const _res = paint_react_region(vp.win, overlay, 0.0, (1.0 - prog) * 12.0, vp.ww, vp.wh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
+}
+
+export function ContextMenuOverlay(): Element {
+    const s = forge_get()
+    if (!s.ctx_open || s.ctx_items.len() === 0) { return <></> }
+    return (
+        <>
+            {/* Transparent click-outside dismissal layer */}
+            <View
+                className="absolute inset-0 z-50 bg-transparent"
+                onClick={() => { const st = forge_get(); st.ctx_open = false; forge_save(st) }}
+                onRightClick={() => { const st = forge_get(); st.ctx_open = false; forge_save(st) }}
+            />
+            <ContextMenu left={s.ctx_x} top={s.ctx_y} w={224.0} className="z-50 p-1.5 shadow-xl">
+                {str_len(s.ctx_title) > 0 && (
+                    <Row className="h-6 px-2 items-center border-b border-subtle mb-1">
+                        <Text className="text-2xs font-semibold text-muted">{text_truncate(s.ctx_title, 28)}</Text>
+                    </Row>
+                )}
+                {mapRange(s.ctx_items.len(), (i: i64) => {
+                    const lbl = s.ctx_items.get(i)
+                    if (str_eq(lbl, "---")) { return <Divider className="my-1" /> }
+                    const is_danger = str_starts_with(lbl, "Delete") || str_starts_with(lbl, "Remove")
+                    return (
+                        <Row
+                            className="h-7 px-2.5 items-center rounded-md hover:bg-hover active:bg-active cursor-pointer"
+                            onClick={() => act_exec_ctx_item(lbl)}
+                        >
+                            <Text className={cn("text-xs", is_danger ? "text-danger font-medium" : "text-primary")}>{lbl}</Text>
+                        </Row>
+                    )
+                })}
+            </ContextMenu>
+        </>
+    )
+}
+
+export function ModalsHost(): Element {
+    const s = forge_get()
+    return (
+        <>
+            {/* Rename Session Modal (modal_kind === 1) */}
+            {s.modal_kind === 1 && (
+                <KitModalShell
+                    title="Rename Session"
+                    subtitle={text_truncate(s.modal_target_path, 48)}
+                    iconId={icon_pencil()}
+                    cardClass="w-[460px] h-[220px]"
+                    onBackdropClick={() => { const st = forge_get(); st.modal_kind = 0; st.focus_id = "composer"; forge_save(st) }}
+                    onClose={() => { const st = forge_get(); st.modal_kind = 0; st.focus_id = "composer"; forge_save(st) }}
+                    body={
+                        <Input
+                            value={s.modal_text}
+                            placeholder="New session title..."
+                            focused={true}
+                            className="h-9 rounded-lg bg-input border border-accent text-xs text-primary"
+                            onChange={(next: string) => { const st = forge_get(); st.modal_text = next; forge_save(st) }}
+                        />
+                    }
+                    footer={
+                        <Row className="gap-2">
+                            <Button className="h-7 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st) }}>Cancel</Button>
+                            <Button className="h-7 px-3 rounded-md bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white" onClick={() => {
+                                const st = forge_get()
+                                const nxt = str_trim(st.modal_text)
+                                if (str_len(nxt) > 0) {
+                                    if (str_len(st.modal_target_path) > 0) { const _ok = rename_session_title(st.modal_target_path, nxt) }
+                                    st.session_title = nxt
+                                    if (st.active_tab >= 0 && st.active_tab < st.tab_titles.len()) { st.tab_titles.set(st.active_tab, nxt) }
+                                }
+                                st.modal_kind = 0; st.modal_text = ""
+                                forge_save(st)
+                                act_show_toast(`Renamed session → ${nxt}`, 2000)
+                            }}>Save</Button>
+                        </Row>
+                    }
+                />
+            )}
+
+            {/* New Task Modal (modal_kind === 2) */}
+            {s.modal_kind === 2 && (
+                <KitModalShell
+                    title={`New Task · ${s.modal_target_proj}`}
+                    subtitle={text_truncate(s.modal_target_path, 48)}
+                    iconId={icon_plus()}
+                    cardClass="w-[460px] h-[230px]"
+                    onBackdropClick={() => { const st = forge_get(); st.modal_kind = 0; st.focus_id = "composer"; forge_save(st) }}
+                    onClose={() => { const st = forge_get(); st.modal_kind = 0; st.focus_id = "composer"; forge_save(st) }}
+                    body={
+                        <Input
+                            value={s.modal_text}
+                            placeholder="Task title or initial prompt..."
+                            focused={true}
+                            className="h-9 rounded-lg bg-input border border-accent text-xs text-primary"
+                            onChange={(next: string) => { const st = forge_get(); st.modal_text = next; forge_save(st) }}
+                        />
+                    }
+                    footer={
+                        <Row className="gap-2">
+                            <Button className="h-7 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st) }}>Cancel</Button>
+                            <Button className="h-7 px-3 rounded-md bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white" onClick={() => {
+                                const st = forge_get()
+                                const txt = str_trim(st.modal_text)
+                                st.modal_kind = 0; st.modal_text = ""
+                                forge_save(st)
+                                act_new_tab()
+                                if (str_len(txt) > 0) {
+                                    const st2 = forge_get(); st2.input_text = txt; st2.focus_id = "composer"; forge_save(st2)
+                                }
+                            }}>Create</Button>
+                        </Row>
+                    }
+                />
+            )}
+
+            {/* Worktree Modal (modal_kind === 3) */}
+            {s.modal_kind === 3 && (
+                <KitModalShell
+                    title="Git Worktrees & Branches"
+                    subtitle={path_basename(s.workspace_dir)}
+                    iconId={icon_git_branch()}
+                    cardClass="w-[500px] h-[360px]"
+                    onBackdropClick={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st) }}
+                    onClose={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st) }}
+                    body={
+                        <Col className="gap-2.5">
+                            <Row className="gap-2">
+                                <Input
+                                    value={s.modal_text}
+                                    placeholder="New branch worktree name..."
+                                    focused={true}
+                                    className="flex-1 h-8 rounded-lg bg-input border border-subtle text-xs text-primary"
+                                    onChange={(next: string) => { const st = forge_get(); st.modal_text = next; forge_save(st) }}
+                                />
+                                <Button className="h-8 px-3 rounded-lg bg-accent border border-accent text-xs text-white" onClick={() => {
+                                    const st = forge_get()
+                                    if (str_len(str_trim(st.modal_text)) > 0) {
+                                        const out = create_git_worktree(st.workspace_dir, str_trim(st.modal_text))
+                                        st.modal_text = ""; st.modal_kind = 0
+                                        forge_save(st); act_show_toast(text_truncate(out, 46), 2400)
+                                    }
+                                }}>Create</Button>
+                            </Row>
+                            {mapRange(s.worktrees.len(), (wi: i64) => {
+                                const wt = s.worktrees.get(wi)
+                                return (
+                                    <Row
+                                        className="h-9 px-3 gap-2 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer"
+                                        onClick={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st); act_switch_workspace(wt.path) }}
+                                    >
+                                        <Icon iconId={icon_git_branch()} size={13.0} className="text-indigo-400" />
+                                        <Text className="text-xs font-medium text-primary flex-1">{wt.branch}</Text>
+                                        <Text className="text-2xs font-mono text-muted">{text_truncate(wt.path, 26)}</Text>
+                                    </Row>
+                                )
+                            })}
+                        </Col>
+                    }
+                    footer={<Button className="h-7 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st) }}>Close</Button>}
+                />
+            )}
+
+            {/* New File Modal (modal_kind === 4) & New Folder Modal (modal_kind === 5) */}
+            {(s.modal_kind === 4 || s.modal_kind === 5) && (
+                <KitModalShell
+                    title={s.modal_kind === 4 ? "New File" : "New Folder"}
+                    subtitle={path_basename(s.workspace_dir)}
+                    iconId={s.modal_kind === 4 ? icon_file_code() : icon_folder()}
+                    cardClass="w-[460px] h-[220px]"
+                    onBackdropClick={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st) }}
+                    onClose={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st) }}
+                    body={
+                        <Input
+                            value={s.modal_text}
+                            placeholder={s.modal_kind === 4 ? "Relative file path (e.g. src/utils.arca)..." : "Relative folder path (e.g. src/hooks)..."}
+                            focused={true}
+                            className="h-9 rounded-lg bg-input border border-accent text-xs font-mono text-primary"
+                            onChange={(next: string) => { const st = forge_get(); st.modal_text = next; forge_save(st) }}
+                        />
+                    }
+                    footer={
+                        <Row className="gap-2">
+                            <Button className="h-7 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.modal_kind = 0; forge_save(st) }}>Cancel</Button>
+                            <Button className="h-7 px-3 rounded-md bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white" onClick={() => {
+                                const st = forge_get()
+                                const rel = str_trim(st.modal_text)
+                                const is_file = st.modal_kind === 4
+                                st.modal_kind = 0; st.modal_text = ""
+                                if (str_len(rel) > 0) {
+                                    const full = `${st.workspace_dir}/${rel}`
+                                    if (is_file) {
+                                        const _ok = fs_write(full, "")
+                                    } else {
+                                        const _mk = fs_mkdir_all(full)
+                                    }
+                                    st.ws_files.clear()
+                                    const _lt = list_tree(st.workspace_dir, st.expanded_dirs, false, st.ws_files)
+                                    forge_save(st)
+                                    if (is_file) { act_open_file_path(full, st.mode !== 2) }
+                                    act_show_toast(`Created ${rel}`, 2000)
+                                } else {
+                                    forge_save(st)
+                                }
+                            }}>Create</Button>
+                        </Row>
+                    }
+                />
+            )}
+
+            {/* Full SSH Connections & Remote Workspace Modal (Wave 8) */}
+            {s.ssh_open && (
+                <KitModalShell
+                    title="SSH Connections & Remote Workspaces"
+                    subtitle={str_len(s.ssh_active_conn) > 0 ? `Active: ${s.ssh_active_conn}` : "Saved Servers + ~/.ssh/config"}
+                    iconId={icon_server()}
+                    cardClass="w-[720px] h-[540px]"
+                    onBackdropClick={() => { const st = forge_get(); st.ssh_open = false; forge_save(st) }}
+                    onClose={() => { const st = forge_get(); st.ssh_open = false; forge_save(st) }}
+                    body={
+                        <Col className="gap-3">
+                            {/* Toolbar */}
+                            <Row className="items-center gap-2">
+                                <Button
+                                    iconId={icon_plus()}
+                                    className="h-7 px-3 rounded-lg bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white"
+                                    onClick={() => { const st = forge_get(); st.ssh_form_open = !st.ssh_form_open; st.focus_id = "ssh_label"; forge_save(st) }}
+                                >{s.ssh_form_open ? "Hide Form" : "Add Server"}</Button>
+                                {str_len(s.ssh_test_status) > 0 && <KitBadge label={s.ssh_test_status} tone="accent" />}
+                                <Spacer />
+                                <KitBadge label={`${s.ssh_saved_hosts.len()} saved · ${s.ssh_hosts.len()} config`} />
+                            </Row>
+
+                            {/* Add New SSH Server Form */}
+                            {s.ssh_form_open && (
+                                <Col className="p-3 gap-2 rounded-xl bg-surface border border-accent">
+                                    <Row className="gap-2">
+                                        <Col className="flex-1 gap-1">
+                                            <Text className="text-2xs font-semibold text-muted">LABEL</Text>
+                                            <Input value={s.ssh_f_label} placeholder="prod-api" focused={str_eq(s.focus_id, "ssh_label")} className="h-7 rounded-md bg-input border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.focus_id = "ssh_label"; forge_save(st) }} onChange={(v: string) => { const st = forge_get(); st.ssh_f_label = v; forge_save(st) }} />
+                                        </Col>
+                                        <Col className="flex-1 gap-1">
+                                            <Text className="text-2xs font-semibold text-muted">HOST / IP</Text>
+                                            <Input value={s.ssh_f_host} placeholder="10.0.1.24 or server.dev" focused={str_eq(s.focus_id, "ssh_host")} className="h-7 rounded-md bg-input border border-subtle text-xs font-mono text-primary" onClick={() => { const st = forge_get(); st.focus_id = "ssh_host"; forge_save(st) }} onChange={(v: string) => { const st = forge_get(); st.ssh_f_host = v; forge_save(st) }} />
+                                        </Col>
+                                        <Col className="w-[70px] gap-1">
+                                            <Text className="text-2xs font-semibold text-muted">PORT</Text>
+                                            <Input value={s.ssh_f_port} placeholder="22" focused={str_eq(s.focus_id, "ssh_port")} className="h-7 rounded-md bg-input border border-subtle text-xs font-mono text-primary" onClick={() => { const st = forge_get(); st.focus_id = "ssh_port"; forge_save(st) }} onChange={(v: string) => { const st = forge_get(); st.ssh_f_port = v; forge_save(st) }} />
+                                        </Col>
+                                    </Row>
+                                    <Row className="gap-2">
+                                        <Col className="w-[120px] gap-1">
+                                            <Text className="text-2xs font-semibold text-muted">USER</Text>
+                                            <Input value={s.ssh_f_user} placeholder="root" focused={str_eq(s.focus_id, "ssh_user")} className="h-7 rounded-md bg-input border border-subtle text-xs font-mono text-primary" onClick={() => { const st = forge_get(); st.focus_id = "ssh_user"; forge_save(st) }} onChange={(v: string) => { const st = forge_get(); st.ssh_f_user = v; forge_save(st) }} />
+                                        </Col>
+                                        <Col className="flex-1 gap-1">
+                                            <Text className="text-2xs font-semibold text-muted">IDENTITY KEY</Text>
+                                            <Input value={s.ssh_f_key} placeholder="~/.ssh/id_ed25519" focused={str_eq(s.focus_id, "ssh_key")} className="h-7 rounded-md bg-input border border-subtle text-xs font-mono text-primary" onClick={() => { const st = forge_get(); st.focus_id = "ssh_key"; forge_save(st) }} onChange={(v: string) => { const st = forge_get(); st.ssh_f_key = v; forge_save(st) }} />
+                                        </Col>
+                                        <Col className="flex-1 gap-1">
+                                            <Text className="text-2xs font-semibold text-muted">REMOTE PATH</Text>
+                                            <Input value={s.ssh_f_path} placeholder="/var/www/app" focused={str_eq(s.focus_id, "ssh_path")} className="h-7 rounded-md bg-input border border-subtle text-xs font-mono text-primary" onClick={() => { const st = forge_get(); st.focus_id = "ssh_path"; forge_save(st) }} onChange={(v: string) => { const st = forge_get(); st.ssh_f_path = v; forge_save(st) }} />
+                                        </Col>
+                                    </Row>
+                                    <Row className="gap-2 pt-1">
+                                        <Spacer />
+                                        <Button className="h-7 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.ssh_form_open = false; forge_save(st) }}>Cancel</Button>
+                                        <Button className="h-7 px-3 rounded-md bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white" onClick={() => act_ssh_save_form()}>Save Connection</Button>
+                                    </Row>
+                                </Col>
+                            )}
+
+                            {/* Saved Connections */}
+                            <Col className="gap-1.5">
+                                <Text className="text-2xs font-semibold text-muted">SAVED CONNECTIONS</Text>
+                                {s.ssh_saved_hosts.len() === 0 && (
+                                    <Row className="p-3 rounded-lg bg-surface border border-subtle items-center">
+                                        <Text className="text-xs text-muted">No saved servers yet. Click "+ Add Server" above or connect directly to a ~/.ssh/config host below.</Text>
+                                    </Row>
+                                )}
+                                {mapRange(s.ssh_saved_hosts.len(), (i: i64) => {
+                                    const lbl = s.ssh_saved_labels.get(i)
+                                    const host = s.ssh_saved_hosts.get(i)
+                                    const port = s.ssh_saved_ports.get(i)
+                                    const usr = s.ssh_saved_users.get(i)
+                                    const keyf = s.ssh_saved_keys.get(i)
+                                    const rpath = s.ssh_saved_paths.get(i)
+                                    const target = `${usr}@${host}`
+                                    return (
+                                        <Row className="h-11 px-3 gap-2 items-center rounded-xl bg-surface hover:bg-hover border border-subtle">
+                                            <Icon iconId={icon_server()} size={14.0} className="text-emerald-400" />
+                                            <Col className="flex-1 gap-0.5">
+                                                <Text className="text-xs font-semibold text-primary">{lbl}</Text>
+                                                <Text className="text-2xs font-mono text-muted">{`${target}:${port} · ${rpath}`}</Text>
+                                            </Col>
+                                            <Button iconId={icon_plug()} className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => act_ssh_test_target(target, port)}>Test</Button>
+                                            <Button iconId={icon_terminal()} className="h-6 px-2 rounded-md bg-accent hover:bg-accent-hover border border-accent text-2xs text-white" onClick={() => act_ssh_connect_shell(lbl, target, port, keyf)}>Shell</Button>
+                                            <Button iconId={icon_folder()} className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => act_ssh_browse_remote(lbl, target, port, rpath)}>Files</Button>
+                                            <IconButton iconId={icon_trash()} size={12.0} tooltip="Delete connection" className="w-6 h-6 rounded hover:bg-hover text-danger" onClick={() => act_ssh_delete_saved(i)} />
+                                        </Row>
+                                    )
+                                })}
+                            </Col>
+
+                            {/* ~/.ssh/config Hosts */}
+                            <Col className="gap-1.5">
+                                <Text className="text-2xs font-semibold text-muted">~/.SSH/CONFIG HOSTS</Text>
+                                {s.ssh_hosts.len() === 0 && (
+                                    <Text className="text-xs text-muted px-1">No hosts found in ~/.ssh/config.</Text>
+                                )}
+                                {mapRange(s.ssh_hosts.len(), (i: i64) => {
+                                    const h = s.ssh_hosts.get(i)
+                                    const meta = i < s.ssh_metas.len() ? s.ssh_metas.get(i) : ""
+                                    return (
+                                        <Row className="h-10 px-3 gap-2 items-center rounded-xl bg-surface hover:bg-hover border border-subtle">
+                                            <Icon iconId={icon_server()} size={13.5} className="text-indigo-400" />
+                                            <Text className="text-xs font-semibold text-primary flex-1">{h}</Text>
+                                            <Text className="text-2xs font-mono text-muted">{text_truncate(meta, 28)}</Text>
+                                            <Button className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => act_ssh_test_target(h, "22")}>Test</Button>
+                                            <Button iconId={icon_terminal()} className="h-6 px-2 rounded-md bg-accent hover:bg-accent-hover border border-accent text-2xs text-white" onClick={() => act_ssh_connect_shell(h, h, "22", "")}>Shell</Button>
+                                            <Button iconId={icon_folder()} className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => act_ssh_browse_remote(h, h, "22", "~")}>Files</Button>
+                                        </Row>
+                                    )
+                                })}
+                            </Col>
+                        </Col>
+                    }
+                    footer={<Button className="h-7 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.ssh_open = false; forge_save(st) }}>Close</Button>}
+                />
+            )}
+
+            {/* Generic Inspector Overlay (DB / Ports / Snapshots / Remote SSH Files) */}
+            {s.overlay_kind !== 0 && (
+                <KitModalShell
+                    title={s.overlay_title}
+                    subtitle={s.overlay_sub}
+                    iconId={icon_database()}
+                    cardClass="w-[580px] h-[440px]"
+                    scrollY={s.overlay_scroll}
+                    onBackdropClick={() => { const st = forge_get(); st.overlay_kind = 0; forge_save(st) }}
+                    onClose={() => { const st = forge_get(); st.overlay_kind = 0; forge_save(st) }}
+                    body={<Text className="text-xs font-mono text-primary">{s.overlay_body}</Text>}
+                    footer={<Button className="h-7 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.overlay_kind = 0; forge_save(st) }}>Close</Button>}
+                />
+            )}
+
+            {/* Image Viewer Lightbox */}
+            {s.img_view_open && s.img_view_tex > 0 && (
+                <Modal open={true} onBackdropClick={() => { const st = forge_get(); st.img_view_open = false; forge_save(st) }}>
+                    <Col className="w-[780px] h-[580px] rounded-2xl bg-modal border border-strong shadow-xl overflow-hidden">
+                        <Row className="h-11 px-4 gap-2 items-center border-b border-subtle bg-rail">
+                            <Text className="text-xs font-semibold text-primary flex-1">{path_basename(s.img_view_path)}</Text>
+                            <KitBadge label={`${s.img_view_w}x${s.img_view_h}`} />
+                            <IconButton iconId={icon_zoom_out()} size={13.0} className="w-7 h-7 rounded hover:bg-hover text-muted" onClick={() => { const st = forge_get(); st.img_view_zoom = st.img_view_zoom > 0.5 ? st.img_view_zoom - 0.2 : 0.4; forge_save(st) }} />
+                            <IconButton iconId={icon_zoom_in()} size={13.0} className="w-7 h-7 rounded hover:bg-hover text-muted" onClick={() => { const st = forge_get(); st.img_view_zoom = st.img_view_zoom < 3.0 ? st.img_view_zoom + 0.2 : 3.0; forge_save(st) }} />
+                            <IconButton iconId={icon_x()} size={13.0} className="w-7 h-7 rounded hover:bg-hover text-muted" onClick={() => { const st = forge_get(); st.img_view_open = false; forge_save(st) }} />
+                        </Row>
+                        <Col className="flex-1 items-center justify-center p-4 bg-bg">
+                            <Image texId={s.img_view_tex} className="w-[680px] h-[480px] rounded-lg" />
+                        </Col>
+                    </Col>
+                </Modal>
+            )}
+        </>
+    )
 }

@@ -1,39 +1,16 @@
-/// Declarative `.arcax` + Tailwind Left Adaptive Rail (`LeftRail`).
+/// Pure React + Tailwind `.arcax` Left Adaptive Rail (`<LeftRail />`) with Right-Click Shortcut Menus.
 
-import { StringVec, Vec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Element, mapRange } from "react"
 import { Col, Row, View, Text, IconButton, Image, Divider, Spacer, cn } from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { rail_width, topbar_height } from "@/app/native/pkg/theme"
 import {
-    icon_search,
-    icon_bolt,
-    icon_users,
-    icon_kanban,
-    icon_code,
-    icon_palette,
-    icon_history,
-    icon_plus,
-    icon_terminal,
-    icon_settings,
-    icon_by_name
+    forge_get, forge_save, act_set_mode, act_toggle_history, act_open_project_flyout, act_new_tab
+} from "../store/forge_state.arca"
+import { act_open_ctx_menu, act_toggle_agent_term, act_term_ensure } from "../store/forge_actions.arca"
+import {
+    icon_search, icon_bolt, icon_users, icon_kanban, icon_code, icon_palette,
+    icon_history, icon_plus, icon_terminal, icon_settings
 } from "@/app/native/pkg/icons"
 import { len as str_len, eq as str_eq, lower as str_lower, sub as str_sub, upper as str_upper } from "std/string"
-
-export struct LeftRailProps {
-    mode: i64,
-    history_flyout: bool,
-    proj_flyout_idx: i64,
-    quota_open: bool,
-    settings_open: bool,
-    term_open: bool,
-    quota_used_pct: i64,
-    active_proj_name: string,
-    rail_names: StringVec,
-    proj_names: StringVec,
-    proj_texs: Vec
-}
 
 function rail_btn_cls(active: bool): string {
     return cn(
@@ -49,115 +26,155 @@ function proj_initials(name: string): string {
     return str_upper(str_sub(name, 0, 2))
 }
 
-export function paint_left_rail_arcax(vp: ViewportCtx, props: LeftRailProps) needs { Ui } {
-    el_arena_reset()
-    const rw = rail_width()
-    const th = topbar_height()
-    const shortcuts = el_list_new()
+function RailModeBtn(iconId: i64, size: f64, active: bool, tooltip: string, onClick: () -> void): Element {
+    return (
+        <Row className="w-full h-[34px] items-center gap-1.5">
+            <View className={cn("w-[3px] h-5 rounded-full", active ? "bg-accent" : "bg-transparent")} />
+            <IconButton iconId={iconId} size={size} tooltip={tooltip} className={rail_btn_cls(active)} onClick={onClick} />
+        </Row>
+    )
+}
 
-    let ri: i64 = 0
-    while (ri < props.rail_names.len() && ri < 8) {
-        const pnm = props.rail_names.get(ri)
-        let pi: i64 = -1
-        let k: i64 = 0
-        while (k < props.proj_names.len()) {
-            if (str_eq(str_lower(props.proj_names.get(k)), str_lower(pnm))) {
-                pi = k
-                break
-            }
-            k = k + 1
-        }
-        const is_active_proj = str_len(props.active_proj_name) > 0
-            && str_eq(str_lower(pnm), str_lower(props.active_proj_name))
-        const is_flyout = pi >= 0 && pi === props.proj_flyout_idx
-        const tid = pi >= 0 && pi < props.proj_texs.len() ? props.proj_texs.get(pi) : 0
-        const box_cls = cn(
-            "w-8 h-8 rounded-lg items-center justify-center border cursor-pointer",
-            is_active_proj
-                ? "bg-active border-accent"
-                : (is_flyout ? "bg-active border-cyan-400" : "bg-surface hover:bg-hover active:bg-active border-subtle")
-        )
-        const ind_cls = cn(
-            "w-[3px] h-5 rounded-full",
-            is_active_proj ? "bg-accent" : (is_flyout ? "bg-cyan-400" : "bg-transparent")
-        )
-        el_list_push(
-            shortcuts,
-            <Row key={`rail:proj:${ri}`} className="w-full h-8 items-center gap-1.5 cursor-pointer" tooltip={pnm}>
-                <View className={ind_cls} />
-                <Row className={box_cls}>
-                    {tid > 0 && <Image texId={tid} className="w-7 h-7 rounded-md" />}
-                    {tid <= 0 && <Text className="text-2xs font-semibold text-primary">{proj_initials(pnm)}</Text>}
-                </Row>
-            </Row>
-        )
-        ri = ri + 1
-    }
-
-    const q_border = props.quota_used_pct > 80
-        ? "border-danger"
-        : (props.quota_used_pct > 55 ? "border-warning" : "border-success")
+export function LeftRail(): Element {
+    const s = forge_get()
+    const rail_n = s.rail_shortcuts.len() > 8 ? 8 : s.rail_shortcuts.len()
+    const quota_pct = s.ag_q5h_pcts.len() > 0 ? s.ag_q5h_pcts.get(0) : 82
+    const q_border = quota_pct > 80 ? "border-danger" : (quota_pct > 55 ? "border-warning" : "border-success")
     const q_cls = cn(
         "w-8 h-8 rounded-full border-2 items-center justify-center cursor-pointer",
-        cn(props.quota_open ? "bg-active" : "bg-surface hover:bg-hover active:bg-active", q_border)
+        cn(s.quota_open ? "bg-active" : "bg-surface hover:bg-hover active:bg-active", q_border)
     )
 
-    const rail = (
-        <Col className="w-full h-full pt-2.5 pb-2.5 items-center gap-1.5 bg-rail border-r border-subtle">
+    return (
+        <Col className="w-[54px] h-full pt-2.5 pb-2.5 items-center gap-1.5 bg-rail border-r border-subtle">
             <Row className="w-full h-[34px] items-center gap-1.5">
                 <View className="w-[3px] h-5 rounded-full bg-transparent" />
-                <IconButton key="rail:search" iconId={icon_search()} size={16.0} tooltip="Search & Command Palette (⌘K)" className="w-9 h-[34px] rounded-lg cursor-pointer bg-surface hover:bg-hover active:bg-active border border-subtle text-cyan-400" />
+                <IconButton
+                    iconId={icon_search()}
+                    size={16.0}
+                    tooltip="Search & Command Palette (⌘K)"
+                    className="w-9 h-[34px] rounded-lg cursor-pointer bg-surface hover:bg-hover active:bg-active border border-subtle text-cyan-400"
+                    onClick={() => {
+                        const st = forge_get()
+                        st.palette_open = !st.palette_open
+                        st.palette_q = ""
+                        st.palette_sel = 0
+                        st.focus_id = st.palette_open ? "palette" : "composer"
+                        forge_save(st)
+                    }}
+                    onRightClick={() => act_open_ctx_menu(3, "ForgeADE Rail", -1, "", "", "Command Palette (⌘K)|Toggle Light / Dark Theme|Workspace Switcher|---|Toggle Bottom Terminal (⌘`)|SSH Connections...|Open Settings")}
+                />
             </Row>
-            <Row className="w-full h-[34px] items-center gap-1.5">
-                <View className={cn("w-[3px] h-5 rounded-full", props.mode === 0 ? "bg-accent" : "bg-transparent")} />
-                <IconButton key="rail:agent" iconId={icon_bolt()} size={17.0} tooltip="Agent Mode (⌘1)" className={rail_btn_cls(props.mode === 0)} />
-            </Row>
-            <Row className="w-full h-[34px] items-center gap-1.5">
-                <View className={cn("w-[3px] h-5 rounded-full", props.mode === 1 ? "bg-accent" : "bg-transparent")} />
-                <IconButton key="rail:bots" iconId={icon_users()} size={17.0} tooltip="Bots Workspace (⌘2)" className={rail_btn_cls(props.mode === 1)} />
-            </Row>
-            <Row className="w-full h-[34px] items-center gap-1.5">
-                <View className={cn("w-[3px] h-5 rounded-full", props.mode === 3 ? "bg-accent" : "bg-transparent")} />
-                <IconButton key="rail:kanban" iconId={icon_kanban()} size={17.0} tooltip="Workflow Kanban (⌘3)" className={rail_btn_cls(props.mode === 3)} />
-            </Row>
-            <Row className="w-full h-[34px] items-center gap-1.5">
-                <View className={cn("w-[3px] h-5 rounded-full", props.mode === 2 ? "bg-accent" : "bg-transparent")} />
-                <IconButton key="rail:editor" iconId={icon_code()} size={17.0} tooltip="Code Editor (⌘4)" className={rail_btn_cls(props.mode === 2)} />
-            </Row>
-            <Row className="w-full h-[34px] items-center gap-1.5">
-                <View className={cn("w-[3px] h-5 rounded-full", props.mode === 4 ? "bg-accent" : "bg-transparent")} />
-                <IconButton key="rail:studio" iconId={icon_palette()} size={17.0} tooltip="Studio v2 (⌘5)" className={rail_btn_cls(props.mode === 4)} />
-            </Row>
-            <Divider className="w-7 my-1" />
-            {props.mode === 0 && (
-                <IconButton key="rail:history" iconId={icon_history()} size={17.0} tooltip="Session History" className={rail_btn_cls(props.history_flyout)} />
-            )}
-            {props.mode === 0 && (
-                <Col className="w-full items-center gap-1.5 pt-1">{shortcuts}</Col>
-            )}
-            <Spacer />
-            <IconButton key="rail:new" iconId={icon_plus()} size={15.0} tooltip="New Session Tab (⌘T)" className={rail_btn_cls(false)} />
-            <Row key="rail:quota" className={q_cls} tooltip={`AI Quota Used: ${props.quota_used_pct}%`}>
-                <Text className="text-2xs font-bold text-primary">{props.quota_used_pct}</Text>
-            </Row>
-            <IconButton key="rail:term" iconId={icon_terminal()} size={15.0} tooltip="Integrated PTY Terminal" className={rail_btn_cls(props.term_open)} />
-            <IconButton key="rail:settings" iconId={icon_settings()} size={15.0} tooltip="Preferences (⌘,)" className={rail_btn_cls(props.settings_open)} />
-        </Col>
-    )
 
-    const _res = paint_react_region(
-        vp.win,
-        rail,
-        0.0,
-        th,
-        rw,
-        vp.wh - th,
-        vp.mx,
-        vp.my,
-        vp.mouse_down,
-        false,
-        false,
-        active_ui_theme(vp.is_dark),
-        icon_by_name
+            <RailModeBtn iconId={icon_bolt()} size={17.0} active={s.mode === 0} tooltip="Agent Mode (⌘1)" onClick={() => act_set_mode(0)} />
+            <RailModeBtn iconId={icon_users()} size={17.0} active={s.mode === 1} tooltip="Bots Workspace (⌘2)" onClick={() => act_set_mode(1)} />
+            <RailModeBtn iconId={icon_kanban()} size={17.0} active={s.mode === 3} tooltip="Workflow Kanban (⌘3)" onClick={() => act_set_mode(3)} />
+            <RailModeBtn iconId={icon_code()} size={17.0} active={s.mode === 2} tooltip="Code Editor (⌘4)" onClick={() => act_set_mode(2)} />
+            <RailModeBtn iconId={icon_palette()} size={17.0} active={s.mode === 4} tooltip="Studio v2 (⌘5)" onClick={() => act_set_mode(4)} />
+
+            <Divider className="w-7 my-1" />
+
+            {s.mode === 0 && (
+                <IconButton
+                    iconId={icon_history()}
+                    size={17.0}
+                    tooltip="Session History"
+                    className={rail_btn_cls(s.history_flyout)}
+                    onClick={() => act_toggle_history()}
+                />
+            )}
+
+            {s.mode === 0 && rail_n > 0 && (
+                <Col className="w-full items-center gap-1.5 pt-1">
+                    {mapRange(rail_n, (ri: i64) => {
+                        const pnm = s.rail_shortcuts.get(ri)
+                        let pi: i64 = -1
+                        let k: i64 = 0
+                        while (k < s.proj_names.len()) {
+                            if (str_eq(str_lower(s.proj_names.get(k)), str_lower(pnm))) { pi = k; break }
+                            k = k + 1
+                        }
+                        const pws = pi >= 0 && pi < s.proj_ws.len() ? s.proj_ws.get(pi) : s.workspace_dir
+                        const is_act = str_len(s.active_proj_name) > 0 && str_eq(str_lower(pnm), str_lower(s.active_proj_name))
+                        const is_fly = pi >= 0 && pi === s.proj_flyout_idx
+                        const tid = pi >= 0 && pi < s.proj_texs.len() ? s.proj_texs.get(pi) : 0
+                        const box_cls = cn(
+                            "w-8 h-8 rounded-lg items-center justify-center border cursor-pointer",
+                            is_act ? "bg-active border-accent" : (is_fly ? "bg-active border-cyan-400" : "bg-surface hover:bg-hover active:bg-active border-subtle")
+                        )
+                        const ind_cls = cn("w-[3px] h-5 rounded-full", is_act ? "bg-accent" : (is_fly ? "bg-cyan-400" : "bg-transparent"))
+                        return (
+                            <Row
+                                className="w-full h-8 items-center gap-1.5 cursor-pointer"
+                                tooltip={pnm}
+                                onClick={() => act_open_project_flyout(ri)}
+                                onRightClick={() => act_open_ctx_menu(1, pnm, ri, pnm, pws, `New task in ${pnm}|Explore Project Files|Reveal in Finder|---|Remove from Shortcuts`)}
+                            >
+                                <View className={ind_cls} />
+                                <Row className={box_cls}>
+                                    {tid > 0 ? <Image texId={tid} className="w-7 h-7 rounded-md" /> : <Text className="text-2xs font-semibold text-primary">{proj_initials(pnm)}</Text>}
+                                </Row>
+                            </Row>
+                        )
+                    })}
+                </Col>
+            )}
+
+            <Spacer />
+
+            <IconButton
+                iconId={icon_plus()}
+                size={15.0}
+                tooltip="New Session Tab (⌘T)"
+                className={rail_btn_cls(false)}
+                onClick={() => act_new_tab()}
+            />
+            <Row
+                className={q_cls}
+                tooltip={`AI Quota Used: ${quota_pct}%`}
+                onClick={() => {
+                    const st = forge_get()
+                    st.quota_open = !st.quota_open
+                    st.history_flyout = false
+                    st.proj_flyout_idx = -1
+                    st.popover_open = 0
+                    forge_save(st)
+                }}
+            >
+                <Text className="text-2xs font-bold text-primary">{quota_pct}</Text>
+            </Row>
+            <IconButton
+                iconId={icon_terminal()}
+                size={15.0}
+                tooltip="Toggle Bottom PTY Terminal (⌘`)"
+                className={rail_btn_cls(s.agent_term_open || s.term_open)}
+                onClick={() => {
+                    const st = forge_get()
+                    if (st.mode === 2) {
+                        st.term_open = !st.term_open
+                        if (st.term_open) { st.focus_id = "pty_term"; forge_save(st); act_term_ensure() } else { forge_save(st) }
+                    } else {
+                        act_toggle_agent_term()
+                    }
+                }}
+                onRightClick={() => act_open_ctx_menu(9, "Terminal", 0, "zsh", "", "Terminal Snippets (⌥S)|New Shell Tab|---|Clear Terminal|Restart Shell")}
+            />
+            <IconButton
+                iconId={icon_settings()}
+                size={15.0}
+                tooltip="Preferences (⌘,)"
+                className={rail_btn_cls(s.settings_open)}
+                onClick={() => {
+                    const st = forge_get()
+                    st.settings_open = !st.settings_open
+                    st.settings_scroll = 0.0
+                    st.quota_open = false
+                    st.history_flyout = false
+                    st.proj_flyout_idx = -1
+                    st.popover_open = 0
+                    forge_save(st)
+                }}
+            />
+        </Col>
     )
 }

@@ -1,59 +1,20 @@
-/// Declarative `.arcax` + Tailwind Component Barrel Exports for ForgeADE-Arca.
+/// Barrel exports for 100% Pure React + Tailwind `.arcax` ForgeADE components.
 
-export {
-    KitButton,
-    KitIconButton,
-    KitBadge,
-    KitEmptyState,
-    KitModalShell,
-    KitPopoverCard,
-    KitResizeHandle
-} from "./kit"
-export { TopBarProps, paint_top_bar_arcax } from "./TopBar"
-export { LeftRailProps, paint_left_rail_arcax } from "./LeftRail"
-export { StatusBarProps, paint_status_bar_arcax, paint_music_pill_arcax, paint_pet_widget_arcax } from "./StatusBar"
-export {
-    ModelPopoverProps,
-    QuotaPopoverProps,
-    paint_model_popover_arcax,
-    paint_perm_popover_arcax,
-    paint_workspace_popover_arcax,
-    paint_quota_popover_arcax
-} from "./Popovers"
-export {
-    HistoryFlyoutProps,
-    ProjectFlyoutProps,
-    paint_history_flyout_arcax,
-    paint_project_flyout_arcax
-} from "./Flyouts"
-export { SidebarDrawerProps, paint_sidebar_drawer_arcax } from "./SidebarDrawer"
-export { RightDrawerProps, paint_right_drawer_arcax } from "./RightDrawer"
-export { ImageViewerProps, paint_image_viewer_arcax } from "./ImageViewerModal"
-export { paint_ssh_modal_arcax, paint_browser_chrome_arcax, paint_split_file_pane_arcax } from "./SshAndBrowser"
-export { ChatComposerProps, ThreadFindProps, paint_review_bar_arcax, paint_thread_find_bar_arcax, paint_composer_arcax } from "./ChatComposer"
-export { ChatViewProps, paint_chat_view_arcax } from "./ChatView"
-export {
-    BotLeftNavProps,
-    BotDashboardProps,
-    BotInspectorProps,
-    paint_bot_left_nav_arcax,
-    paint_bot_header_arcax,
-    paint_bot_floating_avatar_arcax,
-    paint_bot_dashboard_arcax,
-    paint_bot_right_inspector_arcax,
-    paint_bot_task_modal_arcax,
-    paint_bot_reset_modal_arcax
-} from "./BotsView"
-export { KanbanBoardProps, paint_kanban_board_arcax } from "./KanbanBoard"
-export { EditorSidebarProps, EditorFullProps, paint_editor_sidebar_arcax, paint_editor_full_arcax } from "./EditorView"
-export { GitClientProps, paint_git_client_arcax } from "./GitClientView"
-export { StudioViewProps, paint_studio_view_arcax } from "./StudioView"
-export { SettingsPageProps, paint_settings_page_arcax } from "./SettingsPage"
-export { KanbanDetailProps, KanbanDetailModal, paint_kanban_detail_modal_arcax } from "./KanbanDetailModal"
-export { RenameSessionProps, RenameSessionModal, paint_rename_modal_arcax } from "./RenameSessionModal"
-export { NewTaskProps, NewTaskModal, paint_new_task_modal_arcax } from "./NewTaskModal"
-export { paint_worktree_modal_arcax } from "./WorktreeModal"
-export { paint_context_menu_arcax } from "./ContextMenuOverlay"
-export { paint_composer_menu_arcax } from "./ComposerMenuOverlay"
-export { ToastBanner, paint_toast_banner_arcax, paint_command_palette_arcax } from "./CommandPaletteOverlay"
-export { paint_workspace_overlay_arcax } from "./Overlays"
+export { KitButton, KitIconButton, KitBadge, KitEmptyState, KitModalShell, KitPopoverCard, KitResizeHandle } from "./kit"
+export { TopBar } from "./TopBar"
+export { LeftRail } from "./LeftRail"
+export { StatusBar, ToastBanner } from "./StatusBar"
+export { SidebarDrawer } from "./SidebarDrawer"
+export { HistoryFlyout, ProjectFlyout } from "./Flyouts"
+export { ReviewBar, ThreadFindBar, ChatComposer } from "./ChatComposer"
+export { ChatView } from "./ChatView"
+export { RightDrawer } from "./RightDrawer"
+export { BotsWorkspace, BotModals } from "./BotsView"
+export { EditorWorkspace } from "./EditorView"
+export { GitClientView } from "./GitClientView"
+export { KanbanBoard, KanbanDetailModal } from "./KanbanBoard"
+export { StudioView } from "./StudioView"
+export { ModelPopover, PermissionPopover, WorkspacePopover, QuotaPopover } from "./Popovers"
+export { SettingsPage } from "./SettingsPage"
+export { TerminalPanel, TerminalSnippetsModal } from "./TerminalPanel"
+export { CommandPaletteOverlay, ContextMenuOverlay, ModalsHost } from "./Overlays"

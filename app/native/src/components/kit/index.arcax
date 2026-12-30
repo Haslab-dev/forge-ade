@@ -3,7 +3,7 @@
 /// Standardized Crisp Rounded (6-8px radius), semantic Dark/Light tokens,
 /// hover/active press feedback, pointer cursors, and hover tooltips.
 
-import { Element, noop } from "react"
+import { Element, el_empty, noop, noop_f64_2 } from "react"
 import { Col, Row, View, Text, Icon, IconButton, Button, Badge, Divider, Spacer, Modal, Popover, Scroll, cn } from "ui"
 import { icon_x } from "@/app/native/pkg/icons"
 import { len as str_len, eq as str_eq } from "std/string"
@@ -108,8 +108,8 @@ export function KitModalShell(
     scrollY: f64 = 0.0,
     onBackdropClick: () -> void = noop,
     onClose: () -> void = noop,
-    body: i64 = 0,
-    footer: i64 = 0
+    body: Element = el_empty(),
+    footer: Element = el_empty()
 ): Element {
     return (
         <Modal open={true} onBackdropClick={onBackdropClick}>
@@ -125,7 +125,7 @@ export function KitModalShell(
                 <Scroll scrollY={scrollY} className="flex-1 p-4 gap-3">
                     {body}
                 </Scroll>
-                {footer !== 0 && (
+                {footer.id >= 0 && (
                     <Row className="px-4 py-2.5 gap-2 items-center justify-end border-t border-subtle bg-sidebar">
                         {footer}
                     </Row>
@@ -138,19 +138,47 @@ export function KitModalShell(
 /// Standardized Floating Popover Surface with strong hairline border & drop shadow.
 export function KitPopoverCard(
     className: string = "",
+    w: f64 = -1.0,
+    h: f64 = -1.0,
+    left: f64 = -99999.0,
+    top: f64 = -99999.0,
+    right: f64 = -99999.0,
+    bottom: f64 = -99999.0,
     children: i64 = 0
 ): Element {
     return (
-        <Popover className={cn("rounded-xl bg-elevated border border-strong shadow-lg overflow-hidden", className)}>
+        <Popover
+            w={w}
+            h={h}
+            left={left}
+            top={top}
+            right={right}
+            bottom={bottom}
+            className={cn("rounded-xl bg-elevated border border-strong shadow-lg overflow-hidden", className)}
+        >
             {children}
         </Popover>
     )
 }
 
-/// Standardized Resize Handle (`vertical` for horizontal splitters, `horizontal` for vertical splitters).
-export function KitResizeHandle(vertical: bool = true): Element {
+/// Interactive draggable resize handle matching `forge-ade` (`LeftResizeHandle`, `RightResizeHandle`, `TopResizeHandle`).
+/// Double-click resets the panel to its default size.
+export function KitResizeHandle(
+    key: string = "resize:default",
+    vertical: bool = true,
+    onDrag: (f64, f64) -> void = noop_f64_2,
+    onReset: () -> void = noop
+): Element {
     const cls = vertical
-        ? "w-[4px] h-full bg-transparent hover:bg-accent cursor-ew-resize"
-        : "w-full h-[4px] bg-transparent hover:bg-accent cursor-ns-resize"
-    return <View className={cls} />
+        ? "w-[5px] h-full bg-subtle hover:bg-accent active:bg-accent cursor-ew-resize"
+        : "w-full h-[5px] bg-subtle hover:bg-accent active:bg-accent cursor-ns-resize"
+    return (
+        <View
+            key={key}
+            className={cls}
+            tooltip="Drag to resize · Double-click to reset"
+            onDrag={onDrag}
+            onDoubleClick={onReset}
+        />
+    )
 }

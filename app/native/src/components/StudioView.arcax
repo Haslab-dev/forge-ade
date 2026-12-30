@@ -1,172 +1,116 @@
-/// Declarative `.arcax` + Tailwind Studio Mode (HTML Live Preview + Paint Canvas + Vault + AI Agent).
+/// Pure React + Tailwind `.arcax` Studio v2 Workspace (`<StudioView />`).
 
-import { StringVec, Vec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
-import {
-    Col, Row, Text, Icon, Image, Input, Button, Badge, Markdown, Divider, Spacer, Scroll,
-    cn, text_truncate
-} from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { paint_swatch_rgba, studio_side_w_fit } from "../utils/ui_helpers.arca"
-import { icon_palette, icon_sparkles, icon_arrow_up, icon_by_name } from "@/app/native/pkg/icons"
-import { eq as str_eq, len as str_len } from "std/string"
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, Button, Input, Image, CodeBlock, Scroll, Spacer, cn, text_truncate } from "ui"
+import { KitBadge, KitEmptyState } from "./kit"
+import { forge_get, forge_save, forge_clamp_scroll } from "../store/forge_state.arca"
+import { icon_palette, icon_brush, icon_sparkles, icon_folder } from "@/app/native/pkg/icons"
+import { eq as str_eq } from "std/string"
 
-export struct StudioViewProps {
-    x: f64,
-    w: f64,
-    y: f64,
-    h: f64,
-    anim_tick: i64,
-    caret_vis: bool,
-    sub_mode: i64,
-    side_open: bool,
-    canvas_view: i64,
-    viewport_idx: i64,
-    slide_idx: i64,
-    paint_zoom_pct: i64,
-    html_path: string,
-    html_src: string,
-    model_disp: string,
-    co_prompt: string,
-    streaming: bool,
-    chat_scroll: f64,
-    roles: StringVec,
-    msgs: StringVec,
-    paint_tex_id: i64,
-    paint_tool: i64,
-    paint_color: i64,
-    paint_size: i64,
-    vault_names: StringVec,
-    vault_paths: StringVec,
-    vault_kinds: StringVec,
-    vault_texs: Vec
-}
+export function StudioView(): Element {
+    const s = forge_get()
+    const vn = s.vault_names.len() > 16 ? 16 : s.vault_names.len()
 
-export function paint_studio_view_arcax(vp: ViewportCtx, props: StudioViewProps): f64 needs { Ui } {
-    el_arena_reset()
-    const side_w = studio_side_w_fit(props.w, props.side_open)
-
-    // Left Vault / Stage area
-    const stage = el_list_new()
-    if props.sub_mode == 2 {
-        // Vault grid
-        const vn = props.vault_names.len()
-        if vn == 0 {
-            el_list_push(stage, <Text className="text-sm text-muted">No files in .forge/studio vault yet.</Text>)
-        } else {
-            let vi: i64 = 0
-            while vi < vn && vi < 12 {
-                const tid = vi < props.vault_texs.len() ? props.vault_texs.get(vi) : 0
-                const kind = vi < props.vault_kinds.len() ? props.vault_kinds.get(vi) : "html"
-                el_list_push(
-                    stage,
-                    <Row className="p-2.5 gap-3 items-center rounded-lg bg-surface hover:bg-hover active:bg-active border border-subtle cursor-pointer">
-                        {tid > 0 && <Image texId={tid} className="w-12 h-9 rounded border border-subtle" />}
-                        <Col className="flex-1 gap-0.5">
-                            <Text className="text-xs font-semibold text-primary">{text_truncate(props.vault_names.get(vi), 36)}</Text>
-                            <Text className="text-2xs font-mono text-muted">{vi < props.vault_paths.len() ? text_truncate(props.vault_paths.get(vi), 44) : ""}</Text>
-                        </Col>
-                        <Badge label={kind} />
-                    </Row>
-                )
-                vi = vi + 1
-            }
-        }
-    } else if props.sub_mode == 1 {
-        // Paint Canvas + Swatch Toolbar
-        const swatches = el_list_new()
-        let si: i64 = 0
-        while si < 8 {
-            const rgba = paint_swatch_rgba(si)
-            el_list_push(
-                swatches,
-                <Button bgColor={rgba} className={cn("w-6 h-6 px-0 rounded-full border", props.paint_color == rgba ? "border-accent" : "border-subtle")} />
-            )
-            si = si + 1
-        }
-        el_list_push(
-            stage,
-            <Col className="w-full flex-1 gap-2">
-                <Row className="h-9 px-3 gap-2 items-center rounded-lg bg-surface border border-subtle">
-                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 0 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Brush</Button>
-                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 1 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Eraser</Button>
-                    <Button className={cn("h-7 px-2.5 rounded text-xs", props.paint_tool == 2 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Fill</Button>
-                    <Row className="gap-1 items-center pl-2">{swatches}</Row>
-                    <Spacer />
-                    <Badge label={`${props.paint_size}px`} />
-                    <Badge label={`${props.paint_zoom_pct}%`} />
-                </Row>
-                <Col className="flex-1 items-center justify-center rounded-xl bg-surface border border-subtle p-2">
-                    {props.paint_tex_id > 0 && <Image texId={props.paint_tex_id} className="w-full h-full rounded-lg" />}
-                </Col>
-            </Col>
-        )
-    } else {
-        // HTML Live Preview header (WKWebView renders directly over the stage below)
-        el_list_push(
-            stage,
-            <Row className="h-8 px-3 gap-2 items-center rounded-lg bg-surface border border-subtle">
-                <Text className="text-2xs font-mono text-muted flex-1">
-                    {str_len(props.html_path) > 0 ? text_truncate(props.html_path, 52) : "Live Read-Only HTML Preview (edited by Studio Agent)"}
-                </Text>
-                <Badge label={props.viewport_idx == 0 ? "Desktop" : (props.viewport_idx == 1 ? "Tablet" : "Mobile")} />
-            </Row>
-        )
-    }
-
-    // Right Studio AI Agent chat panel
-    const chat_rows = el_list_new()
-    let mi: i64 = 0
-    while mi < props.roles.len() {
-        const is_u = str_eq(props.roles.get(mi), "user")
-        const body = mi < props.msgs.len() ? props.msgs.get(mi) : ""
-        el_list_push(
-            chat_rows,
-            <Col className={cn("p-2.5 rounded-lg border", is_u ? "bg-elevated border-subtle" : "bg-surface border-subtle")}>
-                <Text className="text-2xs font-semibold text-muted">{is_u ? "You" : "Studio Agent"}</Text>
-                <Markdown className="text-xs text-primary">{text_truncate(body, 900)}</Markdown>
-            </Col>
-        )
-        mi = mi + 1
-    }
-
-    const studio = (
-        <Col className="w-full h-full bg-bg">
-            <Row className="h-11 px-3 gap-2 items-center bg-sidebar border-b border-subtle">
+    return (
+        <Col className="flex-1 h-full bg-bg overflow-hidden">
+            {/* Top Sub-Mode Bar */}
+            <Row className="h-11 px-4 gap-2 items-center border-b border-subtle bg-rail">
                 <Icon iconId={icon_palette()} size={15.0} className="text-violet-400" />
-                <Text className="text-sm font-semibold text-primary">Forge Studio</Text>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 0 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>HTML Preview</Button>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 1 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Paint Canvas</Button>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_mode == 2 ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Vault ({props.vault_names.len()})</Button>
+                <Text className="text-xs font-bold text-primary">Forge Studio v2</Text>
+                <Row className="ml-2 p-0.5 gap-1 rounded-lg bg-surface border border-subtle">
+                    <Button className={cn("h-6 px-2.5 rounded border-0 text-xs", s.studio_sub === 0 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.studio_sub = 0; forge_save(st) }}>Canvas</Button>
+                    <Button className={cn("h-6 px-2.5 rounded border-0 text-xs", s.studio_sub === 1 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.studio_sub = 1; forge_save(st) }}>Paint</Button>
+                    <Button className={cn("h-6 px-2.5 rounded border-0 text-xs", s.studio_sub === 2 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.studio_sub = 2; forge_save(st) }}>Vault</Button>
+                </Row>
                 <Spacer />
-                <Button iconId={icon_sparkles()} className={cn("h-7 px-2.5 rounded text-xs", props.side_open ? "bg-active border-accent text-white" : "bg-pill hover:bg-hover text-secondary")}>Agent</Button>
+                <Button className="h-7 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary" onClick={() => { const st = forge_get(); st.studio_side_open = !st.studio_side_open; forge_save(st) }}>
+                    {s.studio_side_open ? "Hide Co-Pilot" : "Show Co-Pilot"}
+                </Button>
             </Row>
-            <Row className="flex-1">
-                <Col className="flex-1 p-3 gap-2">{stage}</Col>
-                {props.side_open && side_w > 0.0 && (
-                        <Col w={side_w} className="p-3 gap-2 bg-sidebar border-l border-subtle">
-                            <Row className="items-center gap-1.5">
-                                <Icon iconId={icon_sparkles()} size={13.0} className="text-accent" />
-                                <Text className="text-xs font-semibold text-primary flex-1">Studio Agent</Text>
-                                <Badge label={text_truncate(props.model_disp, 14)} className="text-2xs" />
-                            </Row>
-                            <Divider />
-                            <Scroll scrollY={props.chat_scroll} className="flex-1 gap-2">{chat_rows}</Scroll>
-                            <Row className="gap-1.5 items-center">
-                                <Input
-                                    value={props.co_prompt}
-                                    placeholder="Ask Studio Agent to edit HTML/UI..."
-                                    focused={props.caret_vis}
-                                    className="flex-1 h-8 rounded-md bg-input border border-subtle text-xs text-primary"
-                                />
-                                <Button iconId={icon_arrow_up()} className="h-8 px-2.5 rounded-md bg-accent text-xs font-semibold text-white" />
-                            </Row>
-                        </Col>
+
+            <Row className="flex-1 overflow-hidden">
+                {s.studio_side_open && (
+                    <Col className="w-[270px] h-full p-3 gap-2.5 bg-sidebar border-r border-subtle">
+                        <Row className="items-center gap-1.5">
+                            <Icon iconId={icon_sparkles()} size={14.0} className="text-violet-400" />
+                            <Text className="text-xs font-semibold text-primary">Design Co-Pilot</Text>
+                        </Row>
+                        <Scroll
+                            scrollY={s.studio_chat_scroll}
+                            onScroll={(dy: f64) => { const st = forge_get(); st.studio_chat_scroll = forge_clamp_scroll(st.studio_chat_scroll, dy); forge_save(st) }}
+                            className="flex-1 gap-2"
+                        >
+                            {s.studio_msgs.len() === 0 ? (
+                                <Text className="text-xs text-muted">Describe a UI layout, slide deck, or visual asset to generate.</Text>
+                            ) : mapRange(s.studio_msgs.len(), (i: i64) => (
+                                <Col className="p-2.5 rounded-lg bg-surface border border-subtle">
+                                    <Text className="text-xs text-primary">{s.studio_msgs.get(i)}</Text>
+                                </Col>
+                            ))}
+                        </Scroll>
+                        <Input
+                            value={s.studio_co_prompt}
+                            placeholder="Ask Studio Co-Pilot..."
+                            focused={str_eq(s.focus_id, "studio_co")}
+                            className="h-8 rounded-lg bg-input border border-subtle text-xs text-primary"
+                            onClick={() => { const st = forge_get(); st.focus_id = "studio_co"; forge_save(st) }}
+                            onChange={(next: string) => { const st = forge_get(); st.studio_co_prompt = next; forge_save(st) }}
+                            onKeyDown={(key: i64) => {
+                                if (key === 36 || key === 76) {
+                                    const st = forge_get()
+                                    if (st.studio_co_prompt !== "") {
+                                        st.studio_roles.push("user"); st.studio_msgs.push(st.studio_co_prompt)
+                                        st.studio_co_prompt = ""
+                                        forge_save(st)
+                                    }
+                                }
+                            }}
+                        />
+                    </Col>
                 )}
+
+                <Col className="flex-1 h-full p-5 gap-3 overflow-hidden">
+                    {s.studio_sub === 0 && (
+                        <Col className="flex-1 rounded-2xl bg-surface border border-subtle p-4 gap-3">
+                            <Row className="items-center gap-2">
+                                <Text className="text-xs font-semibold text-primary">Interactive Canvas Source</Text>
+                                <Spacer />
+                                <KitBadge label="HTML/ArcaX" tone="accent" />
+                            </Row>
+                            <Scroll className="flex-1 rounded-xl bg-input p-3">
+                                <CodeBlock className="w-full text-xs" text={s.studio_html_src} />
+                            </Scroll>
+                        </Col>
+                    )}
+
+                    {s.studio_sub === 1 && (
+                        <Col className="flex-1 items-center justify-center rounded-2xl bg-surface border border-subtle gap-3">
+                            <Icon iconId={icon_brush()} size={26.0} className="text-violet-400" />
+                            <Text className="text-sm font-semibold text-primary">Raster Paint Canvas (Metal GPU)</Text>
+                            <Text className="text-xs text-muted">{`Brush size ${s.paint_size}px · Zoom ${s.paint_zoom_pct}%`}</Text>
+                        </Col>
+                    )}
+
+                    {s.studio_sub === 2 && (
+                        <Scroll className="flex-1 gap-2">
+                            {vn === 0 ? (
+                                <KitEmptyState iconId={icon_folder()} title="Vault is empty" subtitle="Generated images & decks appear here" />
+                            ) : mapRange(vn, (vi: i64) => {
+                                const tid = vi < s.vault_texs.len() ? s.vault_texs.get(vi) : 0
+                                return (
+                                    <Row className="p-3 gap-3 items-center rounded-xl bg-surface border border-subtle">
+                                        {tid > 0 ? <Image texId={tid} className="w-12 h-12 rounded-lg" /> : <Icon iconId={icon_palette()} size={20.0} className="text-muted" />}
+                                        <Col className="flex-1 gap-0.5">
+                                            <Text className="text-xs font-semibold text-primary">{text_truncate(s.vault_names.get(vi), 40)}</Text>
+                                            <Text className="text-2xs text-muted">{vi < s.vault_kinds.len() ? s.vault_kinds.get(vi) : "Asset"}</Text>
+                                        </Col>
+                                    </Row>
+                                )
+                            })}
+                        </Scroll>
+                    )}
+                </Col>
             </Row>
         </Col>
     )
-    const res = paint_react_region(vp.win, studio, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
-    return res.content_h
 }

@@ -1,95 +1,89 @@
-/// Slim native status rail: Local, branch, and diff stats.
+/// Pure React + Tailwind `.arcax` StatusBar & Floating Toast Banner (`<StatusBar />`, `<ToastBanner />`).
 
-import { el_arena_reset } from "react"
-import { Row, Text, Icon, Spacer, cn, text_truncate } from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { rail_width, statusbar_height } from "@/app/native/pkg/theme"
-import { icon_git_branch, icon_by_name } from "@/app/native/pkg/icons"
+import { Element } from "react"
+import { Row, View, Text, Icon, Spacer, cn, text_truncate } from "ui"
+import { forge_get, forge_save, forge_is_streaming, forge_active_model_label, path_basename, act_cycle_theme, act_open_changes_sidebar } from "../store/forge_state.arca"
+import { act_toggle_agent_term, act_ssh_open_modal } from "../store/forge_actions.arca"
+import { theme_name } from "@/app/native/pkg/theme"
+import { icon_git_branch, icon_sparkles, icon_folder, icon_sun, icon_check, icon_terminal, icon_server } from "@/app/native/pkg/icons"
+import { len as str_len } from "std/string"
 
-export struct StatusBarProps {
-    git_branch: string,
-    harness: i64,
-    status_msg: string,
-    tps: i64,
-    streaming: bool,
-    changed_cnt: i64,
-    git_adds: i64,
-    git_dels: i64
-}
-
-export function paint_status_bar_arcax(vp: ViewportCtx, props: StatusBarProps) needs { Ui } {
-    el_arena_reset()
-    const rx = rail_width()
-    const sh = statusbar_height()
-    const sy = vp.wh - sh
-    const branch = text_truncate(props.git_branch, 22)
-    const _h = props.harness
-    const msg_cls = cn("text-2xs", props.streaming ? "text-cyan-400" : "text-muted")
-
-    const bar = (
-        <Row className="w-full h-full px-3 gap-3 items-center bg-rail border-t border-subtle">
-            <Text className="text-2xs text-muted">Local</Text>
-            <Row className="gap-1.5 items-center">
-                <Icon iconId={icon_git_branch()} size={11.0} className="text-muted" />
-                <Text className="text-2xs text-secondary">{branch}</Text>
+export function StatusBar(): Element {
+    const s = forge_get()
+    const streaming = forge_is_streaming(s)
+    return (
+        <Row className="w-full h-[26px] px-3 gap-3 items-center bg-rail border-t border-subtle">
+            <Row className="items-center gap-1.5">
+                <View className={cn("w-2 h-2 rounded-full", streaming ? "bg-cyan-400 animate-pulse" : "bg-success")} />
+                <Text className="text-2xs text-secondary">{text_truncate(s.status_msg, 40)}</Text>
             </Row>
-            {props.changed_cnt > 0 && <Text className="text-2xs font-mono text-success">+{props.git_adds}</Text>}
-            {props.changed_cnt > 0 && <Text className="text-2xs font-mono text-danger">-{props.git_dels}</Text>}
-            <Text className={msg_cls}>{text_truncate(props.status_msg, 48)}</Text>
+            <Row
+                className="px-1.5 py-0.5 items-center gap-1 rounded hover:bg-hover cursor-pointer"
+                tooltip="Switch Workspace"
+                onClick={() => { const st = forge_get(); st.popover_open = st.popover_open === 3 ? 0 : 3; forge_save(st) }}
+            >
+                <Icon iconId={icon_folder()} size={11.0} className="text-muted" />
+                <Text className="text-2xs text-muted">{text_truncate(path_basename(s.workspace_dir), 20)}</Text>
+            </Row>
+            <Row
+                className="px-1.5 py-0.5 items-center gap-1 rounded hover:bg-hover cursor-pointer"
+                tooltip="Open Git Changes"
+                onClick={() => act_open_changes_sidebar()}
+            >
+                <Icon iconId={icon_git_branch()} size={11.0} className="text-cyan-400" />
+                <Text className="text-2xs text-muted">{text_truncate(s.git_branch, 20)}</Text>
+                {s.review_changed_cnt > 0 && <Text className="text-2xs font-mono text-amber-400">{`(${s.review_changed_cnt})`}</Text>}
+            </Row>
+            <Row
+                className="px-1.5 py-0.5 items-center gap-1 rounded hover:bg-hover cursor-pointer"
+                tooltip="Toggle Bottom PTY Terminal (⌘`)"
+                onClick={() => act_toggle_agent_term()}
+            >
+                <Icon iconId={icon_terminal()} size={11.0} className={s.agent_term_open || s.term_open ? "text-success" : "text-muted"} />
+                <Text className="text-2xs text-muted">{s.term_fds.len() > 0 ? `Shell (${s.term_fds.len()})` : "Shell"}</Text>
+            </Row>
+            <Row
+                className="px-1.5 py-0.5 items-center gap-1 rounded hover:bg-hover cursor-pointer"
+                tooltip="SSH Remote Connections"
+                onClick={() => act_ssh_open_modal()}
+            >
+                <Icon iconId={icon_server()} size={11.0} className={str_len(s.ssh_active_conn) > 0 ? "text-cyan-400" : "text-muted"} />
+                <Text className="text-2xs text-muted">{str_len(s.ssh_active_conn) > 0 ? text_truncate(s.ssh_active_conn, 14) : "SSH"}</Text>
+            </Row>
             <Spacer />
-            {props.tps > 0 && <Text className="text-2xs text-muted">{props.tps} tok/s</Text>}
+            <Row
+                className="px-1.5 py-0.5 items-center gap-1 rounded hover:bg-hover cursor-pointer"
+                tooltip="Select Model"
+                onClick={() => {
+                    const st = forge_get()
+                    st.popover_open = st.popover_open === 1 ? 0 : 1
+                    st.model_search = ""
+                    st.focus_id = st.popover_open === 1 ? "model_search" : "composer"
+                    forge_save(st)
+                }}
+            >
+                <Icon iconId={icon_sparkles()} size={11.0} className="text-violet-400" />
+                <Text className="text-2xs text-secondary">{text_truncate(forge_active_model_label(s), 24)}</Text>
+            </Row>
+            <Row
+                className="px-1.5 py-0.5 items-center gap-1 rounded hover:bg-hover cursor-pointer"
+                tooltip="Cycle Theme"
+                onClick={() => act_cycle_theme()}
+            >
+                <Icon iconId={icon_sun()} size={11.0} className="text-muted" />
+                <Text className="text-2xs text-muted">{theme_name()}</Text>
+            </Row>
         </Row>
-    )
-
-    const _res = paint_react_region(
-        vp.win, bar, rx, sy, vp.ww - rx, sh,
-        vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name
     )
 }
 
-export function paint_music_pill_arcax(vp: ViewportCtx, playing: bool, track_idx: i64) needs { Ui } {
-    el_arena_reset()
-    const mw: f64 = 166.0
-    const mh: f64 = 20.0
-    const mx0 = vp.ww - 360.0
-    const my0 = vp.wh - 23.0
-    const glyph = playing ? "♫" : "♪"
-    const tname = track_idx == 0 ? "Lo-Fi Focus" : (track_idx == 1 ? "Ambient Synth" : "Deep Work")
-    const lbl = playing ? text_truncate(tname, 18) : "Music"
-    const pill = (
-        <Row className="w-full h-full px-2.5 gap-1.5 items-center rounded-full bg-pill hover:bg-hover active:bg-active border border-subtle cursor-pointer">
-            <Text className={cn("text-2xs font-semibold", playing ? "text-success" : "text-muted")}>{glyph}</Text>
-            <Text className="text-2xs text-secondary">{lbl}</Text>
+export function ToastBanner(): Element {
+    const s = forge_get()
+    if (str_len(s.toast_msg) === 0) { return <></> }
+    return (
+        <Row className="absolute bottom-9 right-5 px-3.5 py-2 gap-2 items-center rounded-xl bg-elevated border border-strong shadow-lg z-50">
+            <Icon iconId={icon_check()} size={13.0} className="text-success" />
+            <Text className="text-xs font-medium text-primary">{text_truncate(s.toast_msg, 56)}</Text>
         </Row>
-    )
-    const _res = paint_react_region(
-        vp.win, pill, mx0, my0, mw, mh,
-        vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name
-    )
-}
-
-export function paint_pet_widget_arcax(
-    vp: ViewportCtx,
-    streaming: bool,
-    happy: bool,
-    mood_idx: i64
-) needs { Ui } {
-    el_arena_reset()
-    const pw: f64 = 104.0
-    const ph: f64 = 24.0
-    const px = vp.ww - pw - 16.0
-    const py = vp.wh - statusbar_height() - ph - 10.0
-    const face = streaming ? "(•̀ᴗ•́)و" : (happy ? "(ᵔᴥᵔ)" : "(•ᴗ•)")
-    const mood = mood_idx == 0 ? "Chill" : (mood_idx == 1 ? "Focus" : "Happy")
-    const pill = (
-        <Row className="w-full h-full px-2.5 gap-1.5 items-center justify-center rounded-full bg-elevated hover:bg-hover active:bg-active border border-subtle cursor-pointer">
-            <Text className="text-2xs font-mono text-amber-400">{face}</Text>
-            <Text className="text-2xs text-muted">{mood}</Text>
-        </Row>
-    )
-    const _res = paint_react_region(
-        vp.win, pill, px, py, pw, ph,
-        vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name
     )
 }

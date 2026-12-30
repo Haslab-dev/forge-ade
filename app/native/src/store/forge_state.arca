@@ -1,0 +1,2031 @@
+/// Pure Reactive Application Store & Domain Actions for ForgeADE-Arca.
+/// Replaces the 6,400-line imperative event loop with a clean React-compatible store
+/// backed by `BoxCell<ForgeState>` + `react_mark_dirty()`.
+
+import { BoxCell, rt_slot_get, rt_slot_set } from "std/cell"
+import { List } from "std/list"
+import { StringVec, Vec, arena_begin, arena_end } from "std/collections"
+import { exists as fs_exists, read as fs_read, write as fs_write, is_file as fs_is_file, is_dir as fs_is_dir, mkdir_all as fs_mkdir_all } from "std/fs"
+import { current_dir as env_cwd } from "std/env"
+import { now_ms, unix_ms } from "std/time"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains,
+    starts_with as str_starts_with, ends_with as str_ends_with, left as str_left, slice as str_slice, rfind as str_rfind,
+    split as str_split, parse_i64, to_string as i64_to_str
+} from "std/string"
+import { react_mark_dirty } from "react"
+import {
+    min_f64, max_f64, clamp_f64, text_truncate, has_mod, anim_set_reduced_motion
+} from "ui"
+import { TextBuffer, text_buffer_from } from "ui/text_buffer"
+import {
+    register_font, load_svg_icon, clipboard_read, clipboard_write, clipboard_save_png,
+    open_file_dialog_path, open_folder_dialog_path, exec_capture, open_url,
+    scratch_begin, scratch_end,
+    http_stream_open, http_stream_has_line, http_stream_poll_line, http_stream_status, http_stream_error, http_stream_close,
+    proc_stream_open, proc_stream_has_line, proc_stream_poll_line, proc_stream_status, proc_stream_close,
+    pty_spawn, pty_read, pty_write, pty_close,
+    tex_create, tex_upload_bytes, tex_load_file, tex_load_thumb, tex_width, tex_height, tex_destroy,
+    pty_resize, react_scroll_max_y, react_scroll_max_x, react_win_w, react_win_h, react_mouse_x, react_mouse_y
+} from "native"
+import {
+    theme_mode, set_theme_mode, cycle_theme_mode, theme_name
+} from "@/app/native/pkg/theme"
+import { icon_count, icon_name } from "@/app/native/pkg/icons"
+import {
+    parse_providers_json, parse_bots_json, parse_bots_extra, build_chat_endpoint,
+    build_auth_header, build_chat_payload, extract_stream_delta,
+    is_stream_done, effort_label
+} from "@/core/rakitkode"
+import {
+    harness_count, harness_name, harness_cli_bin, harness_model_count,
+    harness_model_label, harness_model_id,
+    build_acp_command, extract_acp_conv_id, extract_acp_delta, extract_acp_tool, extract_acp_tool_arg
+} from "@/core/acp"
+import {
+    load_bot_groups, load_background_jobs, load_schedules, save_bots_config,
+    load_mcp_servers, save_mcp_servers, save_providers_config
+} from "@/core/automations"
+import {
+    forge_home_dir, providers_config_path, bots_config_path,
+    load_project_groups, load_project_sessions, load_all_recent_sessions,
+    load_bot_sessions, load_session_messages_rich,
+    rename_session_title, load_bot_group_messages, load_recent_workspaces,
+    board_tasks_mtime, load_board_tasks_full, save_board_tasks_full, load_ag_accounts_rich, load_studio_vault_rich,
+    load_project_icon_paths, load_rail_shortcuts, save_rail_shortcuts,
+    load_workspace_notes, save_workspace_notes, fork_session_file, delete_session_file
+} from "@/core/sessions"
+import { list_tree } from "@/core/explorer"
+import { load_workspace_rules } from "@/core/workspace"
+import { paint_w, paint_h, PaintDoc, paint_doc_empty, paint_doc_new } from "@/core/paint"
+import { inspect_summary } from "@/core/dbviewer"
+import { WorktreeItem, AttachmentItem } from "../models.arca"
+import {
+    load_git_worktrees, create_git_worktree,
+    git_refresh_all, git_load_file_diff, git_load_commit_diff,
+    git_stage_file, git_unstage_file, git_discard_file, git_stage_all, git_unstage_all,
+    git_commit, git_checkout, git_create_branch, git_remote_op, git_stash_op, git_remote_host
+} from "../services/git_service.arca"
+import {
+    extract_symbols, strip_ansi_simple, load_ssh_hosts, is_image_path,
+    studio_starter_html, music_toggle_system, palette_cmd_label
+} from "../utils/ui_helpers.arca"
+import { active_ui_theme } from "../context/ThemeContext"
+import { Theme } from "ui"
+
+function slot_forge_app_cell(): i64 { return 85 }
+
+export struct ForgeState {
+    win: i64,
+    mode: i64,
+    theme_id: i64,
+    workspace_dir: string,
+    active_proj_name: string,
+    session_id: string,
+    session_title: string,
+    active_sess_path: string,
+    agy_conv_id: string,
+    status_msg: string,
+    toast_msg: string,
+    toast_until_ms: i64,
+
+    // Focus target (`"composer"`, `"history_search"`, `"model_search"`, `"palette"`, `"modal"`,
+    // `"rd_notes"`, `"rd_commit"`, `"bot_prof_name"`, `"bot_prof_role"`, `"bot_prof_prompt"`,
+    // `"git_commit"`, `"git_branch"`, `"git_hist"`, `"ed_new_file"`, `"ed_find"`, `"ed_repl"`,
+    // `"ed_term"`, `"kb_new"`, `"kb_search"`, `"kb_d_title"`, `"kb_d_desc"`, `"kb_d_assignee"`, `"studio_co"`, `"settings_search"`)
+    focus_id: string,
+
+    // Tabs & Navigation
+    tab_paths: StringVec,
+    tab_titles: StringVec,
+    tab_projs: StringVec,
+    tab_kinds: StringVec,
+    active_tab: i64,
+
+    // Projects, Sidebar, Flyouts
+    drawer_open: bool,
+    sidebar_scroll: f64,
+    proj_names: StringVec,
+    proj_counts: Vec,
+    proj_ws: StringVec,
+    proj_texs: Vec,
+    rail_shortcuts: StringVec,
+    expanded_proj: i64,
+    exp_paths: StringVec,
+    exp_titles: StringVec,
+    exp_metas: StringVec,
+    exp_kinds: StringVec,
+    exp_show_limit: i64,
+
+    history_flyout: bool,
+    history_search: string,
+    history_scroll: f64,
+    hist_paths: StringVec,
+    hist_titles: StringVec,
+    hist_projs: StringVec,
+    hist_kinds: StringVec,
+    hist_today: Vec,
+    hist_show_limit: i64,
+
+    proj_flyout_idx: i64,
+    proj_flyout_y: f64,
+    proj_flyout_scroll: f64,
+    pfly_paths: StringVec,
+    pfly_titles: StringVec,
+    pfly_metas: StringVec,
+    pfly_kinds: StringVec,
+    pfly_show_limit: i64,
+
+    // Chat Messages & Streaming
+    msg_roles: StringVec,
+    msg_contents: StringVec,
+    msg_wsums: StringVec,
+    msg_wdets: StringVec,
+    msg_expanded: StringVec,
+    chat_scroll: f64,
+    scroll_to_bottom: bool,
+    insp_msg: i64,
+    insp_row: i64,
+    insp_lines: StringVec,
+    insp_file_path: string,
+    thread_find_open: bool,
+    thread_find_q: string,
+
+    // Composer & Models
+    input_text: string,
+    attachments: List<AttachmentItem>,
+    perm_mode: i64,
+    harness: i64,
+    active_prov: i64,
+    active_agy: i64,
+    effort_idx: i64,
+    cli_avail: Vec,
+    prov_ids: StringVec,
+    prov_names: StringVec,
+    prov_urls: StringVec,
+    prov_keys: StringVec,
+    prov_models: StringVec,
+    http_handle: i64,
+    proc_handle: i64,
+    agy_streamed_any: bool,
+    active_tool: string,
+    live_tool_count: i64,
+    stream_start_ms: i64,
+    stream_tokens: i64,
+    review_changed_cnt: i64,
+    review_git_adds: i64,
+    review_git_dels: i64,
+    review_first_file: string,
+    review_dismissed: bool,
+    git_summary_dirty: bool,
+
+    // Right Drawer (Files / Changes / Notes / Terminal / Launcher)
+    right_drawer_open: bool,
+    right_drawer_tab: i64,
+    right_drawer_pinned: bool,
+    right_drawer_expanded: bool,
+    right_show_tree: bool,
+    right_file_diff: bool,
+    right_drawer_scroll: f64,
+    right_drawer_scroll_x: f64,
+    right_changes_scroll: f64,
+    notes_text: string,
+    notes_scroll: f64,
+    rd_commit_msg: string,
+
+    // Git Client
+    git_client_open: bool,
+    git_sub_tab: i64,
+    git_branch: string,
+    git_remote: string,
+    git_diff_split: bool,
+    git_list_scroll: f64,
+    git_diff_scroll: f64,
+    git_diff_scroll_x: f64,
+    git_staged_p: StringVec,
+    git_staged_c: StringVec,
+    git_unstaged_p: StringVec,
+    git_unstaged_c: StringVec,
+    git_branches: StringVec,
+    git_chashes: StringVec,
+    git_cauthors: StringVec,
+    git_ctimes: StringVec,
+    git_cmsgs: StringVec,
+    git_sel_path: string,
+    git_sel_staged: bool,
+    git_sel_commit: string,
+    git_commit_msg: string,
+    git_new_branch: string,
+    git_hist_search: string,
+    git_diff_text: string,
+
+    // Editor & Terminal
+    ws_files: StringVec,
+    expanded_dirs: StringVec,
+    ed_side_tab: i64,
+    ed_file_path: string,
+    ed_file_name: string,
+    ed_tb: TextBuffer,
+    ed_tab_paths: StringVec,
+    ed_tab_names: StringVec,
+    active_ed_tab: i64,
+    ed_sym_names: StringVec,
+    ed_sym_lines: Vec,
+    ed_search_q: string,
+    ed_search_hits: StringVec,
+    ed_git_files: StringVec,
+    ed_new_file_name: string,
+    ed_show_diff: bool,
+    ed_diff_cache: string,
+    ed_find_open: bool,
+    ed_find_q: string,
+    ed_repl_q: string,
+    ed_scroll: f64,
+    ed_scroll_x: f64,
+    ed_tab_scroll_x: f64,
+    term_open: bool,
+    term_fd: i64,
+    term_buf: string,
+    term_input: string,
+
+    // Bots Mode
+    bot_ids: StringVec,
+    bot_names: StringVec,
+    bot_roles: StringVec,
+    bot_prompts: StringVec,
+    bot_ws: StringVec,
+    bot_home_sess: StringVec,
+    bot_avatars: StringVec,
+    bot_models: StringVec,
+    bot_texs: Vec,
+    active_bot: i64,
+    bot_view_tab: i64,
+    bot_detailed: bool,
+    bot_insp_open: bool,
+    bot_insp_tab: i64,
+    bot_nav_scroll: f64,
+    bot_insp_scroll: f64,
+    prof_name: string,
+    prof_role: string,
+    prof_prompt: string,
+    prof_prompt_scroll: f64,
+    bot_sess_paths: StringVec,
+    bot_sess_titles: StringVec,
+    bot_sess_metas: StringVec,
+    active_bot_sess: i64,
+    bot_task_modal_idx: i64,
+    bot_task_modal_out: string,
+    bot_reset_open: bool,
+    grp_ids: StringVec,
+    grp_names: StringVec,
+    grp_policies: StringVec,
+    active_grp: i64,
+    sched_ids: StringVec,
+    sched_prompts: StringVec,
+    sched_intervals: StringVec,
+    sched_enableds: StringVec,
+    bg_ids: StringVec,
+    bg_cmds: StringVec,
+    bg_cwds: StringVec,
+    bg_statuses: StringVec,
+
+    // Kanban Mode
+    kb_ids: StringVec,
+    kb_keys: StringVec,
+    kb_titles: StringVec,
+    kb_descs: StringVec,
+    kb_statuses: StringVec,
+    kb_priorities: StringVec,
+    kb_assignees: StringVec,
+    kb_mtime: i64,
+    kb_new_task: string,
+    kb_search_q: string,
+    kb_view_mode: i64,
+    kb_pri_filter: i64,
+    kb_scroll_x: f64,
+    kb_scroll_y: f64,
+    kb_detail_idx: i64,
+    kb_ed_title: string,
+    kb_ed_desc: string,
+    kb_ed_status: string,
+    kb_ed_pri: string,
+    kb_ed_assignee: string,
+
+    // Studio v2
+    studio_sub: i64,
+    studio_side_open: bool,
+    studio_canvas_view: i64,
+    studio_viewport: i64,
+    studio_slide_idx: i64,
+    studio_html_path: string,
+    studio_html_src: string,
+    studio_co_prompt: string,
+    studio_chat_scroll: f64,
+    studio_roles: StringVec,
+    studio_msgs: StringVec,
+    paint_doc: PaintDoc,
+    paint_tex_id: i64,
+    paint_tool: i64,
+    paint_color: i64,
+    paint_size: i64,
+    paint_zoom_pct: i64,
+    vault_names: StringVec,
+    vault_paths: StringVec,
+    vault_kinds: StringVec,
+    vault_covers: StringVec,
+    vault_texs: Vec,
+
+    // Popovers, Settings, Modals, Overlays, Context Menu
+    popover_open: i64,
+    popover_scroll: f64,
+    model_search: string,
+    quota_open: bool,
+    quota_scroll: f64,
+    ag_emails: StringVec,
+    ag_tiers: StringVec,
+    ag_actives: StringVec,
+    ag_statuses: StringVec,
+    ag_q5h_pcts: Vec,
+    ag_q5h_resets: StringVec,
+    ag_qwk_pcts: Vec,
+    ag_qwk_resets: StringVec,
+    ag_qcl_pcts: Vec,
+    ag_qcl_resets: StringVec,
+    workspaces: StringVec,
+    worktrees: List<WorktreeItem>,
+    mcp_names: StringVec,
+    mcp_cmds: StringVec,
+    mcp_enableds: StringVec,
+    settings_open: bool,
+    settings_tab: i64,
+    settings_search: string,
+    settings_scroll: f64,
+    pet_enabled: bool,
+    palette_open: bool,
+    palette_q: string,
+    palette_sel: i64,
+    modal_kind: i64,
+    modal_text: string,
+    modal_target_proj: string,
+    modal_target_path: string,
+    modal_scroll: f64,
+    ssh_open: bool,
+    ssh_hosts: StringVec,
+    ssh_metas: StringVec,
+    browser_open: bool,
+    browser_url: string,
+    overlay_kind: i64,
+    overlay_title: string,
+    overlay_sub: string,
+    overlay_body: string,
+    overlay_scroll: f64,
+    img_view_open: bool,
+    img_view_path: string,
+    img_view_tex: i64,
+    img_view_w: i64,
+    img_view_h: i64,
+    img_view_zoom: f64,
+    ctx_open: bool,
+    ctx_x: f64,
+    ctx_y: f64,
+    ctx_kind: i64,
+    ctx_title: string,
+    ctx_target_idx: i64,
+    ctx_target_name: string,
+    ctx_target_path: string,
+    ctx_items: StringVec,
+    music_playing: bool,
+    music_track: string,
+
+    // Resizable Panel Dimensions (Wave 2)
+    left_sidebar_w: f64,
+    right_drawer_w: f64,
+    editor_sidebar_w: f64,
+    bot_nav_w: f64,
+    bot_insp_w: f64,
+    bottom_term_h: f64,
+    git_split_w: f64,
+
+    // Agent Extras (Wave 3)
+    agent_term_open: bool,
+    split_view_open: bool,
+    cmenu_sel: i64,
+
+    // Bots Extras (Wave 4)
+    appr_titles: StringVec,
+    appr_descs: StringVec,
+    bot_group_modal_open: bool,
+    bot_new_grp_name: string,
+    bot_new_grp_policy: string,
+
+    // Editor Extras (Wave 5)
+    ed_dirty: bool,
+    ed_cursor_line: i64,
+    ed_cursor_col: i64,
+
+    // Multi-Tab Interactive PTY Terminal (Wave 7)
+    term_fds: Vec,
+    term_titles: StringVec,
+    term_bufs: StringVec,
+    term_active: i64,
+    term_snippets_open: bool,
+    term_snippet_filter: string,
+
+    // SSH Connections & Remote Browser (Wave 8)
+    ssh_saved_labels: StringVec,
+    ssh_saved_hosts: StringVec,
+    ssh_saved_ports: StringVec,
+    ssh_saved_users: StringVec,
+    ssh_saved_keys: StringVec,
+    ssh_saved_paths: StringVec,
+    ssh_form_open: bool,
+    ssh_f_label: string,
+    ssh_f_host: string,
+    ssh_f_port: string,
+    ssh_f_user: string,
+    ssh_f_key: string,
+    ssh_f_path: string,
+    ssh_active_conn: string,
+    ssh_test_status: string,
+    ssh_remote_dir: string,
+    ssh_remote_entries: StringVec
+}
+
+export function path_basename(p: string): string {
+    const n = str_len(p)
+    if (n === 0) { return "workspace" }
+    const idx = str_rfind(p, "/")
+    if (idx < 0 || idx + 1 >= n) { return p }
+    return str_slice(p, idx + 1)
+}
+
+function empty_forge_state(): ForgeState {
+    return ForgeState {
+        win: 0,
+        mode: 0,
+        theme_id: 0,
+        workspace_dir: env_cwd(),
+        active_proj_name: path_basename(env_cwd()),
+        session_id: i64_to_str(unix_ms()),
+        session_title: "New Session",
+        active_sess_path: "",
+        agy_conv_id: "",
+        status_msg: "ForgeADE · Pure ArcaX",
+        toast_msg: "",
+        toast_until_ms: 0,
+        focus_id: "composer",
+
+        tab_paths: StringVec.new(),
+        tab_titles: StringVec.new(),
+        tab_projs: StringVec.new(),
+        tab_kinds: StringVec.new(),
+        active_tab: 0,
+
+        drawer_open: false,
+        sidebar_scroll: 0.0,
+        proj_names: StringVec.new(),
+        proj_counts: Vec.new(),
+        proj_ws: StringVec.new(),
+        proj_texs: Vec.new(),
+        rail_shortcuts: StringVec.new(),
+        expanded_proj: -1,
+        exp_paths: StringVec.new(),
+        exp_titles: StringVec.new(),
+        exp_metas: StringVec.new(),
+        exp_kinds: StringVec.new(),
+        exp_show_limit: 8,
+
+        history_flyout: false,
+        history_search: "",
+        history_scroll: 0.0,
+        hist_paths: StringVec.new(),
+        hist_titles: StringVec.new(),
+        hist_projs: StringVec.new(),
+        hist_kinds: StringVec.new(),
+        hist_today: Vec.new(),
+        hist_show_limit: 20,
+
+        proj_flyout_idx: -1,
+        proj_flyout_y: 120.0,
+        proj_flyout_scroll: 0.0,
+        pfly_paths: StringVec.new(),
+        pfly_titles: StringVec.new(),
+        pfly_metas: StringVec.new(),
+        pfly_kinds: StringVec.new(),
+        pfly_show_limit: 12,
+
+        msg_roles: StringVec.new(),
+        msg_contents: StringVec.new(),
+        msg_wsums: StringVec.new(),
+        msg_wdets: StringVec.new(),
+        msg_expanded: StringVec.new(),
+        chat_scroll: 0.0,
+        scroll_to_bottom: false,
+        insp_msg: -1,
+        insp_row: -1,
+        insp_lines: StringVec.new(),
+        insp_file_path: "",
+        thread_find_open: false,
+        thread_find_q: "",
+
+        input_text: "",
+        attachments: List<AttachmentItem>.new(),
+        perm_mode: 0,
+        harness: 1,
+        active_prov: 0,
+        active_agy: 0,
+        effort_idx: 2,
+        cli_avail: Vec.new(),
+        prov_ids: StringVec.new(),
+        prov_names: StringVec.new(),
+        prov_urls: StringVec.new(),
+        prov_keys: StringVec.new(),
+        prov_models: StringVec.new(),
+        http_handle: 0,
+        proc_handle: 0,
+        agy_streamed_any: false,
+        active_tool: "",
+        live_tool_count: 0,
+        stream_start_ms: 0,
+        stream_tokens: 0,
+        review_changed_cnt: 0,
+        review_git_adds: 0,
+        review_git_dels: 0,
+        review_first_file: "",
+        review_dismissed: false,
+        git_summary_dirty: true,
+
+        right_drawer_open: false,
+        right_drawer_tab: 0,
+        right_drawer_pinned: false,
+        right_drawer_expanded: false,
+        right_show_tree: true,
+        right_file_diff: false,
+        right_drawer_scroll: 0.0,
+        right_drawer_scroll_x: 0.0,
+        right_changes_scroll: 0.0,
+        notes_text: "",
+        notes_scroll: 0.0,
+        rd_commit_msg: "",
+
+        git_client_open: false,
+        git_sub_tab: 0,
+        git_branch: "main",
+        git_remote: "local",
+        git_diff_split: false,
+        git_list_scroll: 0.0,
+        git_diff_scroll: 0.0,
+        git_diff_scroll_x: 0.0,
+        git_staged_p: StringVec.new(),
+        git_staged_c: StringVec.new(),
+        git_unstaged_p: StringVec.new(),
+        git_unstaged_c: StringVec.new(),
+        git_branches: StringVec.new(),
+        git_chashes: StringVec.new(),
+        git_cauthors: StringVec.new(),
+        git_ctimes: StringVec.new(),
+        git_cmsgs: StringVec.new(),
+        git_sel_path: "",
+        git_sel_staged: false,
+        git_sel_commit: "",
+        git_commit_msg: "",
+        git_new_branch: "",
+        git_hist_search: "",
+        git_diff_text: "Select a modified file on the left to inspect its diff.",
+
+        ws_files: StringVec.new(),
+        expanded_dirs: StringVec.new(),
+        ed_side_tab: 0,
+        ed_file_path: "",
+        ed_file_name: "",
+        ed_tb: text_buffer_from(""),
+        ed_tab_paths: StringVec.new(),
+        ed_tab_names: StringVec.new(),
+        active_ed_tab: -1,
+        ed_sym_names: StringVec.new(),
+        ed_sym_lines: Vec.new(),
+        ed_search_q: "",
+        ed_search_hits: StringVec.new(),
+        ed_git_files: StringVec.new(),
+        ed_new_file_name: "",
+        ed_show_diff: false,
+        ed_diff_cache: "",
+        ed_find_open: false,
+        ed_find_q: "",
+        ed_repl_q: "",
+        ed_scroll: 0.0,
+        ed_scroll_x: 0.0,
+        ed_tab_scroll_x: 0.0,
+        term_open: false,
+        term_fd: -1,
+        term_buf: "",
+        term_input: "",
+
+        bot_ids: StringVec.new(),
+        bot_names: StringVec.new(),
+        bot_roles: StringVec.new(),
+        bot_prompts: StringVec.new(),
+        bot_ws: StringVec.new(),
+        bot_home_sess: StringVec.new(),
+        bot_avatars: StringVec.new(),
+        bot_models: StringVec.new(),
+        bot_texs: Vec.new(),
+        active_bot: 0,
+        bot_view_tab: 0,
+        bot_detailed: false,
+        bot_insp_open: true,
+        bot_insp_tab: 0,
+        bot_nav_scroll: 0.0,
+        bot_insp_scroll: 0.0,
+        prof_name: "",
+        prof_role: "",
+        prof_prompt: "",
+        prof_prompt_scroll: 0.0,
+        bot_sess_paths: StringVec.new(),
+        bot_sess_titles: StringVec.new(),
+        bot_sess_metas: StringVec.new(),
+        active_bot_sess: -1,
+        bot_task_modal_idx: -1,
+        bot_task_modal_out: "",
+        bot_reset_open: false,
+        grp_ids: StringVec.new(),
+        grp_names: StringVec.new(),
+        grp_policies: StringVec.new(),
+        active_grp: 0,
+        sched_ids: StringVec.new(),
+        sched_prompts: StringVec.new(),
+        sched_intervals: StringVec.new(),
+        sched_enableds: StringVec.new(),
+        bg_ids: StringVec.new(),
+        bg_cmds: StringVec.new(),
+        bg_cwds: StringVec.new(),
+        bg_statuses: StringVec.new(),
+
+        kb_ids: StringVec.new(),
+        kb_keys: StringVec.new(),
+        kb_titles: StringVec.new(),
+        kb_descs: StringVec.new(),
+        kb_statuses: StringVec.new(),
+        kb_priorities: StringVec.new(),
+        kb_assignees: StringVec.new(),
+        kb_mtime: 0,
+        kb_new_task: "",
+        kb_search_q: "",
+        kb_view_mode: 0,
+        kb_pri_filter: 0,
+        kb_scroll_x: 0.0,
+        kb_scroll_y: 0.0,
+        kb_detail_idx: -1,
+        kb_ed_title: "",
+        kb_ed_desc: "",
+        kb_ed_status: "todo",
+        kb_ed_pri: "medium",
+        kb_ed_assignee: "",
+
+        studio_sub: 0,
+        studio_side_open: true,
+        studio_canvas_view: 0,
+        studio_viewport: 0,
+        studio_slide_idx: 0,
+        studio_html_path: "",
+        studio_html_src: studio_starter_html(),
+        studio_co_prompt: "",
+        studio_chat_scroll: 0.0,
+        studio_roles: StringVec.new(),
+        studio_msgs: StringVec.new(),
+        paint_doc: paint_doc_empty(),
+        paint_tex_id: 0,
+        paint_tool: 0,
+        paint_color: 0,
+        paint_size: 4,
+        paint_zoom_pct: 100,
+        vault_names: StringVec.new(),
+        vault_paths: StringVec.new(),
+        vault_kinds: StringVec.new(),
+        vault_covers: StringVec.new(),
+        vault_texs: Vec.new(),
+
+        popover_open: 0,
+        popover_scroll: 0.0,
+        model_search: "",
+        quota_open: false,
+        quota_scroll: 0.0,
+        ag_emails: StringVec.new(),
+        ag_tiers: StringVec.new(),
+        ag_actives: StringVec.new(),
+        ag_statuses: StringVec.new(),
+        ag_q5h_pcts: Vec.new(),
+        ag_q5h_resets: StringVec.new(),
+        ag_qwk_pcts: Vec.new(),
+        ag_qwk_resets: StringVec.new(),
+        ag_qcl_pcts: Vec.new(),
+        ag_qcl_resets: StringVec.new(),
+        workspaces: StringVec.new(),
+        worktrees: List<WorktreeItem>.new(),
+        mcp_names: StringVec.new(),
+        mcp_cmds: StringVec.new(),
+        mcp_enableds: StringVec.new(),
+        settings_open: false,
+        settings_tab: 0,
+        settings_search: "",
+        settings_scroll: 0.0,
+        pet_enabled: false,
+        palette_open: false,
+        palette_q: "",
+        palette_sel: 0,
+        modal_kind: 0,
+        modal_text: "",
+        modal_target_proj: "",
+        modal_target_path: "",
+        modal_scroll: 0.0,
+        ssh_open: false,
+        ssh_hosts: StringVec.new(),
+        ssh_metas: StringVec.new(),
+        browser_open: false,
+        browser_url: "https://github.com/ProjectArca/arca",
+        overlay_kind: 0,
+        overlay_title: "",
+        overlay_sub: "",
+        overlay_body: "",
+        overlay_scroll: 0.0,
+        img_view_open: false,
+        img_view_path: "",
+        img_view_tex: 0,
+        img_view_w: 0,
+        img_view_h: 0,
+        img_view_zoom: 1.0,
+        ctx_open: false,
+        ctx_x: 100.0,
+        ctx_y: 100.0,
+        ctx_kind: 0,
+        ctx_title: "",
+        ctx_target_idx: -1,
+        ctx_target_name: "",
+        ctx_target_path: "",
+        ctx_items: StringVec.new(),
+        music_playing: false,
+        music_track: "Lo-Fi Focus · Arca Radio",
+
+        left_sidebar_w: 272.0,
+        right_drawer_w: 480.0,
+        editor_sidebar_w: 248.0,
+        bot_nav_w: 236.0,
+        bot_insp_w: 268.0,
+        bottom_term_h: 240.0,
+        git_split_w: 310.0,
+
+        agent_term_open: false,
+        split_view_open: false,
+        cmenu_sel: 0,
+
+        appr_titles: StringVec.new(),
+        appr_descs: StringVec.new(),
+        bot_group_modal_open: false,
+        bot_new_grp_name: "",
+        bot_new_grp_policy: "Round-robin specialist routing",
+
+        ed_dirty: false,
+        ed_cursor_line: 0,
+        ed_cursor_col: 0,
+
+        term_fds: Vec.new(),
+        term_titles: StringVec.new(),
+        term_bufs: StringVec.new(),
+        term_active: 0,
+        term_snippets_open: false,
+        term_snippet_filter: "",
+
+        ssh_saved_labels: StringVec.new(),
+        ssh_saved_hosts: StringVec.new(),
+        ssh_saved_ports: StringVec.new(),
+        ssh_saved_users: StringVec.new(),
+        ssh_saved_keys: StringVec.new(),
+        ssh_saved_paths: StringVec.new(),
+        ssh_form_open: false,
+        ssh_f_label: "",
+        ssh_f_host: "",
+        ssh_f_port: "22",
+        ssh_f_user: "root",
+        ssh_f_key: "~/.ssh/id_ed25519",
+        ssh_f_path: "/root",
+        ssh_active_conn: "",
+        ssh_test_status: "",
+        ssh_remote_dir: "",
+        ssh_remote_entries: StringVec.new()
+    }
+}
+
+function ensure_forge_cell(): BoxCell<ForgeState> {
+    const h = rt_slot_get(slot_forge_app_cell())
+    if (h !== 0) {
+        return BoxCell<ForgeState>.from_handle(h)
+    }
+    const cell = BoxCell<ForgeState>.new(empty_forge_state())
+    rt_slot_set(slot_forge_app_cell(), cell.handle)
+    return cell
+}
+
+export function forge_get(): ForgeState {
+    return ensure_forge_cell().get()
+}
+
+export function forge_save(next: ForgeState) {
+    ensure_forge_cell().set(next)
+    react_mark_dirty()
+}
+
+export function forge_notify() {
+    react_mark_dirty()
+}
+
+export function forge_theme(): Theme {
+    return active_ui_theme(theme_mode() !== 2)
+}
+
+export function forge_clamp_scroll(cur: f64, dy: f64): f64 {
+    const max_y = react_scroll_max_y()
+    return clamp_f64(cur - dy, 0.0, max_y > 0.0 ? max_y : 0.0)
+}
+
+export function forge_clamp_scroll_x(cur: f64, dx: f64): f64 {
+    const max_x = react_scroll_max_x()
+    return clamp_f64(cur - dx, 0.0, max_x > 0.0 ? max_x : 0.0)
+}
+
+export function forge_active_model_label(s: ForgeState): string {
+    if (s.harness >= 1) {
+        return harness_model_label(s.harness, s.active_agy)
+    }
+    if (s.active_prov >= 0 && s.active_prov < s.prov_models.len()) {
+        return s.prov_models.get(s.active_prov)
+    }
+    return "qwen2.5-coder:7b"
+}
+
+export function forge_is_streaming(s: ForgeState): bool {
+    return s.http_handle !== 0 || s.proc_handle !== 0
+}
+
+export function act_show_toast(msg: string, ms: i64 = 2400) {
+    const s = forge_get()
+    s.toast_msg = msg
+    s.toast_until_ms = now_ms() + ms
+    s.status_msg = msg
+    forge_save(s)
+}
+
+export function act_set_focus(fid: string) {
+    const s = forge_get()
+    s.focus_id = fid
+    forge_save(s)
+}
+
+function load_all_fonts() needs { Ui, Fs } {
+    const f1a = "assets/fonts/Geist-Variable.ttf"
+    const f1b = "app/native/assets/fonts/Geist-Variable.ttf"
+    const f1c = "/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/fonts/Geist-Variable.ttf"
+    if (fs_exists(f1a)) { const _ok = register_font(f1a) }
+    else if (fs_exists(f1b)) { const _ok = register_font(f1b) }
+    else if (fs_exists(f1c)) { const _ok = register_font(f1c) }
+
+    const f2a = "assets/fonts/GeistMono-Variable.ttf"
+    const f2b = "app/native/assets/fonts/GeistMono-Variable.ttf"
+    const f2c = "/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/fonts/GeistMono-Variable.ttf"
+    if (fs_exists(f2a)) { const _ok = register_font(f2a) }
+    else if (fs_exists(f2b)) { const _ok = register_font(f2b) }
+    else if (fs_exists(f2c)) { const _ok = register_font(f2c) }
+}
+
+function load_all_icons(win: i64) needs { Ui, Fs } {
+    const n = icon_count()
+    let i: i64 = 0
+    while (i < n) {
+        const nm = icon_name(i)
+        const p1 = `assets/icons/${nm}.svg`
+        const p2 = `app/native/assets/icons/${nm}.svg`
+        const p3 = `/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/icons/${nm}.svg`
+        if (fs_exists(p1)) { const _ok = load_svg_icon(win, i, p1) }
+        else if (fs_exists(p2)) { const _ok = load_svg_icon(win, i, p2) }
+        else if (fs_exists(p3)) { const _ok = load_svg_icon(win, i, p3) }
+        i = i + 1
+    }
+}
+
+function refresh_workspace_tree_for(s: ForgeState) needs { Fs } {
+    s.ws_files.clear()
+    const _lt = list_tree(s.workspace_dir, s.expanded_dirs, false, s.ws_files)
+}
+
+function sync_expanded_svec(src: Vec, dst: StringVec) {
+    dst.clear()
+    let i: i64 = 0
+    while (i < src.len()) {
+        dst.push(src.get(i) === 1 ? "1" : "0")
+        i = i + 1
+    }
+}
+
+function clear_chat_messages(s: ForgeState): ForgeState {
+    s.msg_roles.clear()
+    s.msg_contents.clear()
+    s.msg_wsums.clear()
+    s.msg_wdets.clear()
+    s.msg_expanded.clear()
+    s.insp_msg = -1
+    s.insp_row = -1
+    s.insp_lines.clear()
+    return s
+}
+
+function push_chat_msg(s: ForgeState, role: string, content: string, wsum: string, wdet: string) {
+    s.msg_roles.push(role)
+    s.msg_contents.push(content)
+    s.msg_wsums.push(wsum)
+    s.msg_wdets.push(wdet)
+    s.msg_expanded.push("0")
+}
+
+function refresh_git_summary_into(s: ForgeState): ForgeState needs { Process } {
+    s.git_branch = git_refresh_all(
+        s.workspace_dir, s.git_staged_p, s.git_staged_c, s.git_unstaged_p, s.git_unstaged_c,
+        s.git_branches, s.git_chashes, s.git_cauthors, s.git_ctimes, s.git_cmsgs
+    )
+    s.review_changed_cnt = s.git_staged_p.len() + s.git_unstaged_p.len()
+    s.review_first_file = s.git_unstaged_p.len() > 0
+        ? path_basename(s.git_unstaged_p.get(0))
+        : (s.git_staged_p.len() > 0 ? path_basename(s.git_staged_p.get(0)) : "")
+    const stat = str_trim(exec_capture(`git -C "${s.workspace_dir}" diff --shortstat 2>/dev/null`))
+    let adds: i64 = 0
+    let dels: i64 = 0
+    if (str_len(stat) > 0) {
+        const sc = str_split(stat, ",", 1)
+        const sd = str_split(stat, ",", 2)
+        if (str_contains(sc, "insertion")) { adds = parse_i64(str_trim(str_split(str_trim(sc), " ", 0))) }
+        else if (str_contains(sc, "deletion")) { dels = parse_i64(str_trim(str_split(str_trim(sc), " ", 0))) }
+        if (str_contains(sd, "deletion")) { dels = parse_i64(str_trim(str_split(str_trim(sd), " ", 0))) }
+    }
+    s.review_git_adds = adds
+    s.review_git_dels = dels
+    s.git_summary_dirty = false
+    return s
+}
+
+export function forge_init_app(win: i64) needs { Ui, Fs, Process, Env } {
+    load_all_fonts()
+    load_all_icons(win)
+
+    let s = forge_get()
+    s.win = win
+
+    // Projects & Rail shortcuts
+    const pcnt = load_project_groups(s.proj_names, s.proj_counts, s.proj_ws, 16)
+    const ipaths = StringVec.new()
+    load_project_icon_paths(s.proj_names, ipaths)
+    let pi: i64 = 0
+    while (pi < ipaths.len()) {
+        const ip = ipaths.get(pi)
+        if (str_len(ip) > 0 && fs_exists(ip) && pi < 12) {
+            s.proj_texs.push(tex_load_thumb(win, ip, 96))
+        } else {
+            s.proj_texs.push(0)
+        }
+        pi = pi + 1
+    }
+    ipaths.free()
+    load_rail_shortcuts(s.proj_names, s.rail_shortcuts)
+
+    if (pcnt > 0) {
+        s.expanded_proj = 0
+        const _ec = load_project_sessions(s.proj_names.get(0), s.exp_paths, s.exp_titles, s.exp_metas, s.exp_kinds, 48)
+    }
+
+    // Recent sessions across all projects
+    const hcnt = load_all_recent_sessions(s.hist_paths, s.hist_titles, s.hist_projs, s.hist_kinds, s.hist_today, 60)
+
+    // Providers
+    arena_begin()
+    const _pm = parse_providers_json(fs_read(providers_config_path()), s.prov_ids, s.prov_names, s.prov_urls, s.prov_keys, s.prov_models)
+    arena_end()
+    if (s.prov_models.len() === 0) {
+        s.prov_ids.push("local-ollama"); s.prov_names.push("Ollama")
+        s.prov_urls.push("http://127.0.0.1:11434"); s.prov_keys.push(""); s.prov_models.push("qwen2.5-coder:7b")
+    }
+
+    // CLI Harness availability
+    let hi: i64 = 0
+    while (hi < harness_count()) {
+        const bin = harness_cli_bin(hi)
+        if (str_len(bin) === 0) {
+            s.cli_avail.push(1)
+        } else {
+            const wh_out = str_trim(exec_capture(`which ${bin} 2>/dev/null`))
+            s.cli_avail.push(str_len(wh_out) > 0 ? 1 : 0)
+        }
+        hi = hi + 1
+    }
+    if (s.cli_avail.len() <= 1 || s.cli_avail.get(1) === 0) {
+        s.harness = 0
+    }
+
+    // Bots & Avatars
+    arena_begin()
+    const raw_bots = fs_read(bots_config_path())
+    const _bc = parse_bots_json(raw_bots, s.bot_ids, s.bot_names, s.bot_roles, s.bot_prompts, s.bot_ws, s.bot_home_sess)
+    const _be = parse_bots_extra(raw_bots, s.bot_avatars, s.bot_models)
+    arena_end()
+    if (s.bot_names.len() === 0) {
+        s.bot_ids.push("default"); s.bot_names.push("RakitKode"); s.bot_roles.push("Pure Arca Coding Agent")
+        s.bot_prompts.push("You are RakitKode, a concise systems programming assistant.")
+        s.bot_ws.push(""); s.bot_home_sess.push("")
+        s.bot_avatars.push("01_grok_futuristic_bot.png"); s.bot_models.push("default")
+    }
+    let bti: i64 = 0
+    while (bti < s.bot_names.len()) {
+        const av_f = bti < s.bot_avatars.len() ? s.bot_avatars.get(bti) : "01_grok_futuristic_bot.png"
+        const p1 = `app/native/assets/avatars/${av_f}`
+        const p2 = `/Users/hy4-mac-002/hasdev/personal/forge-ade-arca/app/native/assets/avatars/${av_f}`
+        let tid: i64 = 0
+        if (fs_exists(p1)) { tid = tex_load_thumb(win, p1, 128) }
+        else if (fs_exists(p2)) { tid = tex_load_thumb(win, p2, 128) }
+        else if (fs_exists(av_f)) { tid = tex_load_thumb(win, av_f, 128) }
+        s.bot_texs.push(tid)
+        bti = bti + 1
+    }
+    s.prof_name = str_trim(s.bot_names.get(0))
+    s.prof_role = str_trim(s.bot_roles.get(0))
+    s.prof_prompt = str_trim(s.bot_prompts.get(0))
+    const tmp_leads = StringVec.new()
+    const _bg = load_bot_groups(s.grp_ids, s.grp_names, tmp_leads, s.grp_policies)
+    tmp_leads.free()
+    const _sc = load_schedules(s.sched_ids, s.sched_prompts, s.sched_intervals, s.sched_enableds)
+    const _bj = load_background_jobs(s.bg_ids, s.bg_cmds, s.bg_cwds, s.bg_statuses)
+    const _bs = load_bot_sessions(s.bot_ids.get(0), s.bot_home_sess.get(0), s.bot_sess_paths, s.bot_sess_titles, s.bot_sess_metas)
+
+    // Accounts, Workspaces, MCP, Notes, Kanban, Vault
+    const _ag = load_ag_accounts_rich(
+        s.ag_emails, s.ag_tiers, s.ag_actives, s.ag_statuses,
+        s.ag_q5h_pcts, s.ag_q5h_resets, s.ag_qwk_pcts, s.ag_qwk_resets, s.ag_qcl_pcts, s.ag_qcl_resets
+    )
+    const _ws = load_recent_workspaces(s.workspaces)
+    const _mc = load_mcp_servers(s.mcp_names, s.mcp_cmds, s.mcp_enableds)
+    s.notes_text = load_workspace_notes()
+    const _kb = load_board_tasks_full(s.workspace_dir, s.kb_ids, s.kb_keys, s.kb_titles, s.kb_descs, s.kb_statuses, s.kb_priorities, s.kb_assignees)
+    s.kb_mtime = board_tasks_mtime(s.workspace_dir)
+    const _vl = load_studio_vault_rich(s.workspace_dir, s.vault_names, s.vault_paths, s.vault_kinds, s.vault_covers)
+    let vi: i64 = 0
+    while (vi < s.vault_covers.len() && vi < 16) {
+        const vp = s.vault_covers.get(vi)
+        if (str_len(vp) > 0 && is_image_path(vp) && fs_exists(vp)) {
+            s.vault_texs.push(tex_load_thumb(win, vp, 384))
+        } else {
+            s.vault_texs.push(0)
+        }
+        vi = vi + 1
+    }
+
+    // Load initial tab with most recent session
+    if (hcnt > 0) {
+        s.active_sess_path = str_trim(s.hist_paths.get(0))
+        s.session_title = str_trim(s.hist_titles.get(0))
+        s.active_proj_name = str_trim(s.hist_projs.get(0))
+        s.tab_paths.push(s.active_sess_path)
+        s.tab_titles.push(s.session_title)
+        s.tab_projs.push(s.active_proj_name)
+        s.tab_kinds.push(s.hist_kinds.get(0))
+        s.active_tab = 0
+        const tmp_exp = Vec.new()
+        const _ld = load_session_messages_rich(s.active_sess_path, s.msg_roles, s.msg_contents, s.msg_wsums, s.msg_wdets, tmp_exp)
+        sync_expanded_svec(tmp_exp, s.msg_expanded)
+        tmp_exp.free()
+    } else {
+        s.tab_paths.push("")
+        s.tab_titles.push("New Session")
+        s.tab_projs.push(s.active_proj_name)
+        s.tab_kinds.push("ACP")
+        s.active_tab = 0
+    }
+
+    refresh_workspace_tree_for(s)
+    s = refresh_git_summary_into(s)
+    forge_save(s)
+}
+
+export function forge_setup_capture_scene(scene: string) needs { Ui, Fs, Process } {
+    anim_set_reduced_motion(true)
+    let s = forge_get()
+    if (s.msg_roles.len() === 0) {
+        push_chat_msg(s, "user", "Review ForgeADE-Arca UI components and check hover, scroll, modals, and Tabler icons.", "", "")
+        push_chat_msg(
+            s,
+            "assistant",
+            "Semua layer UI sekarang berjalan di **100% Pure React + Tailwind ArcaX** di atas **Apple Metal GPU + CoreText + Tabler SVG** tanpa WebView:\n\n• **Zero `el_list_push` / `paint_react_region`**: satu pohon `<App />` dengan `useState`, `mapRange`, dan `onClick`/`onChange`/`onScroll` langsung di JSX.\n• **Interaksi lengkap**: `hover:bg-*`, `active:bg-*`, macOS cursors, blinking caret, dan klik link file seperti [App.arcax](file:///Users/hy4-mac-002/hasdev/research/arca/examples/native-chat-ui/src/App.arcax).",
+            "Worked for 4s|3 tool calls|",
+            "TOOL|Read|ok|app/native/src/App.arcax||0|app/native/src/App.arcax|\nTOOL|Edit|ok|pkg/native/src/react_mount.arca||0|pkg/native/src/react_mount.arca|\n"
+        )
+        s.msg_expanded.set(s.msg_expanded.len() - 1, "1")
+    }
+    if (str_eq(scene, "agent-light")) {
+        set_theme_mode(2); s.theme_id = 2
+    } else if (str_eq(scene, "agent-midnight")) {
+        set_theme_mode(1); s.theme_id = 1
+    } else if (str_eq(scene, "bots")) {
+        s.mode = 1; s.bot_insp_open = true
+    } else if (str_eq(scene, "bots-float")) {
+        s.mode = 1; s.bot_insp_open = false
+    } else if (str_eq(scene, "editor")) {
+        s.mode = 2; s.drawer_open = true; refresh_workspace_tree_for(s)
+        const sample = `${s.workspace_dir}/app/native/src/App.arcax`
+        if (fs_exists(sample)) {
+            s.ed_file_path = sample; s.ed_file_name = "App.arcax"
+            s.ed_tab_paths.push(sample); s.ed_tab_names.push("App.arcax"); s.active_ed_tab = 0
+            s.ed_tb.free(); s.ed_tb = text_buffer_from(fs_read(sample))
+            extract_symbols(s.ed_tb, s.ed_sym_names, s.ed_sym_lines)
+        }
+    } else if (str_eq(scene, "terminal")) {
+        s.mode = 0; s.agent_term_open = true
+        s.term_fds.push(-1); s.term_titles.push("zsh"); s.term_bufs.push("forge-ade-arca % cargo --version\ncargo 1.85.0\nforge-ade-arca % arca check app/native/src/main.arca\n✓ Checked 32 modules in 42ms (0 errors)\nforge-ade-arca % ")
+        s.term_fds.push(-1); s.term_titles.push("ssh:prod-api"); s.term_bufs.push("Connected to root@10.0.1.24\n")
+        s.term_active = 0
+    } else if (str_eq(scene, "ssh")) {
+        s.ssh_open = true
+        const _h = load_ssh_hosts(s.ssh_hosts, s.ssh_metas)
+        if (s.ssh_saved_hosts.len() === 0) {
+            s.ssh_saved_labels.push("prod-api"); s.ssh_saved_hosts.push("10.0.1.24"); s.ssh_saved_ports.push("22")
+            s.ssh_saved_users.push("deploy"); s.ssh_saved_keys.push("~/.ssh/id_ed25519"); s.ssh_saved_paths.push("/srv/app")
+            s.ssh_saved_labels.push("gpu-worker"); s.ssh_saved_hosts.push("192.168.1.88"); s.ssh_saved_ports.push("2222")
+            s.ssh_saved_users.push("ubuntu"); s.ssh_saved_keys.push("~/.ssh/id_ed25519"); s.ssh_saved_paths.push("~/arca")
+        }
+    } else if (str_eq(scene, "context-menu")) {
+        s.mode = 0; s.ctx_open = true; s.ctx_x = 260.0; s.ctx_y = 68.0
+        s.ctx_title = "Session Tab Actions"
+        s.ctx_items.push("Toggle Split View"); s.ctx_items.push("Rename Session..."); s.ctx_items.push("Fork Session")
+        s.ctx_items.push("---"); s.ctx_items.push("Close Tab"); s.ctx_items.push("Close Other Tabs")
+    } else if (str_eq(scene, "kanban")) {
+        s.mode = 3
+        if (s.kb_keys.len() === 0) {
+            s.kb_ids.push("t1"); s.kb_keys.push("FORGE-1"); s.kb_titles.push("Resizable drawers & drag handles"); s.kb_descs.push("Smooth Metal drag-resize across all 7 panels"); s.kb_statuses.push("done"); s.kb_priorities.push("high"); s.kb_assignees.push("Agent")
+            s.kb_ids.push("t2"); s.kb_keys.push("FORGE-2"); s.kb_titles.push("Multi-tab interactive PTY shell"); s.kb_descs.push("Raw Ctrl+C, Tab, arrow history & Snippets modal"); s.kb_statuses.push("review"); s.kb_priorities.push("high"); s.kb_assignees.push("Bewustein")
+            s.kb_ids.push("t3"); s.kb_keys.push("FORGE-3"); s.kb_titles.push("SSH saved connections & remote browse"); s.kb_descs.push("Live SSH shell tabs + ~/.ssh/config import"); s.kb_statuses.push("in_progress"); s.kb_priorities.push("medium"); s.kb_assignees.push("Agent")
+            s.kb_ids.push("t4"); s.kb_keys.push("FORGE-4"); s.kb_titles.push("Studio Mode v3 upgrade"); s.kb_descs.push("Deferred for next milestone"); s.kb_statuses.push("todo"); s.kb_priorities.push("low"); s.kb_assignees.push("Design")
+        }
+    } else if (str_eq(scene, "studio")) {
+        s.mode = 4; s.studio_sub = 1; s.studio_side_open = true
+    } else if (str_eq(scene, "git")) {
+        s.mode = 2; s.git_client_open = true; s.git_sub_tab = 0
+        s = refresh_git_summary_into(s)
+        if (s.git_unstaged_p.len() > 0) {
+            s.git_sel_path = str_trim(s.git_unstaged_p.get(0)); s.git_sel_staged = false
+            s.git_diff_text = git_load_file_diff(s.workspace_dir, s.git_sel_path, false, s.git_unstaged_c.get(0))
+        }
+    } else if (str_eq(scene, "settings")) {
+        s.settings_open = true; s.settings_tab = 0
+    } else if (str_eq(scene, "model-popover")) {
+        s.popover_open = 1
+    } else if (str_eq(scene, "command-palette")) {
+        s.palette_open = true; s.focus_id = "palette"
+    } else if (str_eq(scene, "sidebar-open")) {
+        s.drawer_open = true
+    } else if (str_eq(scene, "right-drawer")) {
+        s.right_drawer_open = true; s.right_drawer_tab = 0; s.right_show_tree = true; refresh_workspace_tree_for(s)
+    } else if (str_eq(scene, "right-changes")) {
+        s.right_drawer_open = true; s.right_drawer_tab = 2
+        s = refresh_git_summary_into(s)
+        if (s.git_unstaged_p.len() > 0) {
+            s.git_sel_path = str_trim(s.git_unstaged_p.get(0)); s.git_sel_staged = false
+            const df = git_load_file_diff(s.workspace_dir, s.git_sel_path, false, s.git_unstaged_c.get(0))
+            s.ed_diff_cache = df; s.git_diff_text = df
+        }
+    } else if (str_eq(scene, "history-flyout")) {
+        s.history_flyout = true; s.focus_id = "history_search"
+    } else if (str_eq(scene, "quota-popover")) {
+        s.quota_open = true
+    } else if (str_eq(scene, "new-task-modal")) {
+        s.modal_kind = 2; s.modal_target_proj = path_basename(s.workspace_dir); s.focus_id = "modal"
+    }
+    forge_save(s)
+}
+
+// ─── Domain Actions (Called directly from React `onClick` / `onChange` / `onScroll`) ───
+
+export function act_set_mode(new_mode: i64) needs { Fs, Process, Env } {
+    let s = forge_get()
+    const was_other = s.mode !== new_mode
+    s.mode = new_mode
+    s.git_client_open = false
+    s.history_flyout = false
+    s.proj_flyout_idx = -1
+    s.popover_open = 0
+    s.ctx_open = false
+    if (new_mode === 0) {
+        if (was_other && s.active_tab >= 0 && s.active_tab < s.tab_paths.len()) {
+            s.active_sess_path = str_trim(s.tab_paths.get(s.active_tab))
+            s.session_title = str_trim(s.tab_titles.get(s.active_tab))
+            s.active_proj_name = str_trim(s.tab_projs.get(s.active_tab))
+            if (str_len(s.active_sess_path) > 0) {
+                const tmp_e = Vec.new()
+                const _ld = load_session_messages_rich(s.active_sess_path, s.msg_roles, s.msg_contents, s.msg_wsums, s.msg_wdets, tmp_e)
+                sync_expanded_svec(tmp_e, s.msg_expanded)
+                tmp_e.free()
+            } else {
+                s = clear_chat_messages(s)
+            }
+            s.chat_scroll = 0.0
+        }
+        s.focus_id = "composer"
+        s.status_msg = "Agent Mode"
+    } else if (new_mode === 1) {
+        s.prof_name = str_trim(s.bot_names.get(s.active_bot))
+        s.prof_role = str_trim(s.bot_roles.get(s.active_bot))
+        s.prof_prompt = str_trim(s.bot_prompts.get(s.active_bot))
+        const bcnt = load_bot_sessions(s.bot_ids.get(s.active_bot), s.bot_home_sess.get(s.active_bot), s.bot_sess_paths, s.bot_sess_titles, s.bot_sess_metas)
+        if (bcnt > 0) {
+            s.active_bot_sess = 0
+            s.session_title = str_trim(s.bot_sess_titles.get(0))
+            const tmp_e = Vec.new()
+            const _ld = load_session_messages_rich(s.bot_sess_paths.get(0), s.msg_roles, s.msg_contents, s.msg_wsums, s.msg_wdets, tmp_e)
+            sync_expanded_svec(tmp_e, s.msg_expanded)
+            tmp_e.free()
+        }
+        s.focus_id = "composer"
+        s.status_msg = `Bot Mode · ${s.bot_names.get(s.active_bot)}`
+    } else if (new_mode === 2) {
+        s.drawer_open = true
+        refresh_workspace_tree_for(s)
+        s.status_msg = "Editor Mode"
+    } else if (new_mode === 3) {
+        const _kb = load_board_tasks_full(s.workspace_dir, s.kb_ids, s.kb_keys, s.kb_titles, s.kb_descs, s.kb_statuses, s.kb_priorities, s.kb_assignees)
+        s.kb_mtime = board_tasks_mtime(s.workspace_dir)
+        s.status_msg = `Kanban Board · ${s.kb_ids.len()} tasks`
+    } else if (new_mode === 4) {
+        s.status_msg = "Studio Mode v2"
+    }
+    forge_save(s)
+}
+
+export function act_select_tab(ti: i64) needs { Fs } {
+    let s = forge_get()
+    if (ti < 0 || ti >= s.tab_titles.len()) { return }
+    s.active_tab = ti
+    s.mode = 0
+    s.git_client_open = false
+    s.active_sess_path = str_trim(s.tab_paths.get(ti))
+    s.session_title = str_trim(s.tab_titles.get(ti))
+    s.active_proj_name = str_trim(s.tab_projs.get(ti))
+    s.insp_msg = -1; s.insp_row = -1
+    if (str_len(s.active_sess_path) > 0) {
+        const tmp_e = Vec.new()
+        const _ld = load_session_messages_rich(s.active_sess_path, s.msg_roles, s.msg_contents, s.msg_wsums, s.msg_wdets, tmp_e)
+        sync_expanded_svec(tmp_e, s.msg_expanded)
+        tmp_e.free()
+    } else {
+        s = clear_chat_messages(s)
+    }
+    s.chat_scroll = 0.0
+    forge_save(s)
+}
+
+export function act_close_tab(ti: i64) needs { Fs } {
+    const s = forge_get()
+    if (ti < 0 || ti >= s.tab_titles.len() || s.tab_titles.len() <= 1) { return }
+    const np = StringVec.new(); const nt = StringVec.new(); const nj = StringVec.new(); const nk = StringVec.new()
+    let k: i64 = 0
+    while (k < s.tab_titles.len()) {
+        if (k !== ti) {
+            np.push(s.tab_paths.get(k)); nt.push(s.tab_titles.get(k)); nj.push(s.tab_projs.get(k)); nk.push(s.tab_kinds.get(k))
+        }
+        k = k + 1
+    }
+    s.tab_paths.clear(); s.tab_titles.clear(); s.tab_projs.clear(); s.tab_kinds.clear()
+    let m: i64 = 0
+    while (m < nt.len()) {
+        s.tab_paths.push(np.get(m)); s.tab_titles.push(nt.get(m)); s.tab_projs.push(nj.get(m)); s.tab_kinds.push(nk.get(m))
+        m = m + 1
+    }
+    np.free(); nt.free(); nj.free(); nk.free()
+    if (s.active_tab >= s.tab_titles.len()) { s.active_tab = s.tab_titles.len() - 1 }
+    forge_save(s)
+    act_select_tab(s.active_tab)
+}
+
+export function act_new_tab() needs { Net, Process } {
+    let s = forge_get()
+    if (s.http_handle !== 0) { http_stream_close(s.http_handle); s.http_handle = 0 }
+    if (s.proc_handle !== 0) { proc_stream_close(s.proc_handle); s.proc_handle = 0 }
+    s = clear_chat_messages(s)
+    s.mode = 0
+    s.git_client_open = false
+    s.active_sess_path = ""
+    s.agy_conv_id = ""
+    s.session_id = i64_to_str(unix_ms())
+    s.session_title = "New Session"
+    if (s.tab_titles.len() < 10) {
+        s.tab_paths.push(""); s.tab_titles.push("New Session"); s.tab_projs.push(s.active_proj_name); s.tab_kinds.push("ACP")
+        s.active_tab = s.tab_titles.len() - 1
+    }
+    s.chat_scroll = 0.0
+    s.focus_id = "composer"
+    s.status_msg = "Opened new session tab"
+    forge_save(s)
+}
+
+export function act_open_session(path: string, title: string, proj: string, kind: string) needs { Fs, Net, Process } {
+    let s = forge_get()
+    if (s.http_handle !== 0) { http_stream_close(s.http_handle); s.http_handle = 0 }
+    if (s.proc_handle !== 0) { proc_stream_close(s.proc_handle); s.proc_handle = 0 }
+    s.mode = 0
+    s.git_client_open = false
+    s.history_flyout = false
+    s.proj_flyout_idx = -1
+    s.drawer_open = false
+    s.active_sess_path = str_trim(path)
+    s.session_title = str_trim(title)
+    s.active_proj_name = str_trim(proj)
+    s.agy_conv_id = ""
+
+    let ftab: i64 = -1
+    let tk: i64 = 0
+    while (tk < s.tab_paths.len()) {
+        if (str_eq(s.tab_paths.get(tk), s.active_sess_path)) { ftab = tk; break }
+        tk = tk + 1
+    }
+    if (ftab >= 0) {
+        s.active_tab = ftab
+    } else if (s.tab_titles.len() < 10) {
+        s.tab_paths.push(s.active_sess_path); s.tab_titles.push(s.session_title); s.tab_projs.push(s.active_proj_name); s.tab_kinds.push(kind)
+        s.active_tab = s.tab_titles.len() - 1
+    } else {
+        s.tab_paths.set(s.active_tab, s.active_sess_path); s.tab_titles.set(s.active_tab, s.session_title); s.tab_projs.set(s.active_tab, s.active_proj_name); s.tab_kinds.set(s.active_tab, kind)
+    }
+    const tmp_e = Vec.new()
+    const ld = load_session_messages_rich(s.active_sess_path, s.msg_roles, s.msg_contents, s.msg_wsums, s.msg_wdets, tmp_e)
+    sync_expanded_svec(tmp_e, s.msg_expanded)
+    tmp_e.free()
+    s.chat_scroll = 0.0
+    s.focus_id = "composer"
+    s.status_msg = `Opened "${text_truncate(s.session_title, 28)}" (${ld} msgs)`
+    forge_save(s)
+}
+
+export function act_toggle_history() {
+    const s = forge_get()
+    s.history_flyout = !s.history_flyout
+    s.proj_flyout_idx = -1
+    s.quota_open = false
+    s.popover_open = 0
+    s.ctx_open = false
+    if (s.history_flyout) {
+        s.history_search = ""
+        s.history_scroll = 0.0
+        s.focus_id = "history_search"
+    } else {
+        s.focus_id = "composer"
+    }
+    forge_save(s)
+}
+
+export function act_open_project_flyout(ri: i64) needs { Fs } {
+    const s = forge_get()
+    if (ri < 0 || ri >= s.rail_shortcuts.len()) { return }
+    const pnm = s.rail_shortcuts.get(ri)
+    let pi: i64 = -1
+    let k: i64 = 0
+    while (k < s.proj_names.len()) {
+        if (str_eq(str_lower(s.proj_names.get(k)), str_lower(pnm))) { pi = k; break }
+        k = k + 1
+    }
+    if (pi < 0) { return }
+    if (s.proj_flyout_idx === pi) {
+        s.proj_flyout_idx = -1
+    } else {
+        s.proj_flyout_idx = pi
+        s.proj_flyout_y = max_f64(48.0, react_mouse_y() - 24.0)
+        s.proj_flyout_scroll = 0.0
+        s.history_flyout = false
+        s.quota_open = false
+        s.popover_open = 0
+        const _pc = load_project_sessions(s.proj_names.get(pi), s.pfly_paths, s.pfly_titles, s.pfly_metas, s.pfly_kinds, 48)
+    }
+    forge_save(s)
+}
+
+export function act_open_file_path(full_path: string, open_in_drawer: bool = true) needs { Ui, Fs } {
+    const s = forge_get()
+    if (!fs_exists(full_path) || !fs_is_file(full_path)) { return }
+    if (is_image_path(full_path)) {
+        if (s.img_view_tex > 0) { tex_destroy(s.win, s.img_view_tex); s.img_view_tex = 0 }
+        s.img_view_path = full_path
+        s.img_view_tex = tex_load_file(s.win, full_path)
+        s.img_view_w = tex_width(s.win, s.img_view_tex)
+        s.img_view_h = tex_height(s.win, s.img_view_tex)
+        s.img_view_zoom = 1.0
+        s.img_view_open = true
+        forge_save(s)
+        return
+    }
+    s.ed_file_path = full_path
+    s.ed_file_name = path_basename(full_path)
+    s.ed_tb.free()
+    s.ed_tb = text_buffer_from(fs_read(full_path))
+    extract_symbols(s.ed_tb, s.ed_sym_names, s.ed_sym_lines)
+    let found_t: i64 = -1
+    let k: i64 = 0
+    while (k < s.ed_tab_paths.len()) {
+        if (str_eq(s.ed_tab_paths.get(k), full_path)) { found_t = k; break }
+        k = k + 1
+    }
+    if (found_t >= 0) {
+        s.active_ed_tab = found_t
+    } else if (s.ed_tab_paths.len() < 12) {
+        s.ed_tab_paths.push(full_path); s.ed_tab_names.push(s.ed_file_name)
+        s.active_ed_tab = s.ed_tab_paths.len() - 1
+    } else {
+        s.ed_tab_paths.set(s.active_ed_tab, full_path); s.ed_tab_names.set(s.active_ed_tab, s.ed_file_name)
+    }
+    if (open_in_drawer) {
+        s.right_drawer_open = true
+        s.right_drawer_tab = 0
+        s.right_show_tree = false
+        s.right_file_diff = false
+        s.right_drawer_scroll = 0.0
+        s.right_drawer_scroll_x = 0.0
+    } else {
+        s.ed_show_diff = false
+        s.ed_scroll = 0.0
+        s.ed_scroll_x = 0.0
+    }
+    s.status_msg = `Opened ${s.ed_file_name}`
+    forge_save(s)
+}
+
+export function act_click_ws_entry(fi: i64, open_in_drawer: bool) needs { Ui, Fs } {
+    const s = forge_get()
+    if (fi < 0 || fi >= s.ws_files.len()) { return }
+    const fnm = s.ws_files.get(fi)
+    if (str_starts_with(fnm, "▸ ") || str_starts_with(fnm, "▾ ")) {
+        const rel = str_trim(str_slice(fnm, 4))
+        let found: i64 = -1
+        let k: i64 = 0
+        while (k < s.expanded_dirs.len()) {
+            if (str_eq(s.expanded_dirs.get(k), rel)) { found = k; break }
+            k = k + 1
+        }
+        if (found >= 0) {
+            const tmp = StringVec.new()
+            let j: i64 = 0
+            while (j < s.expanded_dirs.len()) {
+                if (j !== found) { tmp.push(s.expanded_dirs.get(j)) }
+                j = j + 1
+            }
+            s.expanded_dirs.clear()
+            let m: i64 = 0
+            while (m < tmp.len()) { s.expanded_dirs.push(tmp.get(m)); m = m + 1 }
+            tmp.free()
+        } else {
+            s.expanded_dirs.push(rel)
+        }
+        refresh_workspace_tree_for(s)
+        forge_save(s)
+        return
+    }
+    act_open_file_path(`${s.workspace_dir}/${str_trim(fnm)}`, open_in_drawer)
+}
+
+export function act_close_editor_tab(ti: i64) needs { Fs } {
+    const s = forge_get()
+    if (ti < 0 || ti >= s.ed_tab_paths.len()) { return }
+    const np = StringVec.new(); const nn = StringVec.new()
+    let k: i64 = 0
+    while (k < s.ed_tab_paths.len()) {
+        if (k !== ti) { np.push(s.ed_tab_paths.get(k)); nn.push(s.ed_tab_names.get(k)) }
+        k = k + 1
+    }
+    s.ed_tab_paths.clear(); s.ed_tab_names.clear()
+    let m: i64 = 0
+    while (m < np.len()) { s.ed_tab_paths.push(np.get(m)); s.ed_tab_names.push(nn.get(m)); m = m + 1 }
+    np.free(); nn.free()
+    if (s.ed_tab_paths.len() === 0) {
+        s.active_ed_tab = -1; s.ed_file_name = ""; s.ed_file_path = ""
+        s.ed_tb.free(); s.ed_tb = text_buffer_from(""); s.right_show_tree = true
+    } else {
+        if (s.active_ed_tab >= s.ed_tab_paths.len()) { s.active_ed_tab = s.ed_tab_paths.len() - 1 }
+        s.ed_file_path = str_trim(s.ed_tab_paths.get(s.active_ed_tab))
+        s.ed_file_name = str_trim(s.ed_tab_names.get(s.active_ed_tab))
+        s.ed_tb.free(); s.ed_tb = text_buffer_from(fs_read(s.ed_file_path))
+        extract_symbols(s.ed_tb, s.ed_sym_names, s.ed_sym_lines)
+    }
+    forge_save(s)
+}
+
+export function act_select_editor_tab(ti: i64) needs { Fs } {
+    const s = forge_get()
+    if (ti < 0 || ti >= s.ed_tab_paths.len()) { return }
+    s.active_ed_tab = ti
+    s.ed_file_path = str_trim(s.ed_tab_paths.get(ti))
+    s.ed_file_name = str_trim(s.ed_tab_names.get(ti))
+    s.ed_tb.free(); s.ed_tb = text_buffer_from(fs_read(s.ed_file_path))
+    extract_symbols(s.ed_tb, s.ed_sym_names, s.ed_sym_lines)
+    s.right_show_tree = false; s.ed_scroll = 0.0; s.right_drawer_scroll = 0.0
+    forge_save(s)
+}
+
+export function act_open_changes_sidebar() needs { Process } {
+    let s = forge_get()
+    s.right_drawer_open = true
+    s.right_drawer_tab = 2
+    s.right_drawer_scroll = 0.0
+    s.right_drawer_scroll_x = 0.0
+    s = refresh_git_summary_into(s)
+    if (s.git_unstaged_p.len() > 0) {
+        s.git_sel_path = str_trim(s.git_unstaged_p.get(0)); s.git_sel_staged = false
+        const df = git_load_file_diff(s.workspace_dir, s.git_sel_path, false, s.git_unstaged_c.get(0))
+        s.ed_diff_cache = df; s.git_diff_text = df
+    } else {
+        const d = str_trim(exec_capture(`git -C "${s.workspace_dir}" diff 2>&1`))
+        s.ed_diff_cache = str_len(d) === 0 ? "Working tree clean." : d
+    }
+    forge_save(s)
+}
+
+export function act_open_git_topbar() needs { Process } {
+    let s = forge_get()
+    if (s.mode === 2) {
+        s.git_client_open = !s.git_client_open
+        s.browser_open = false
+        s.right_drawer_open = false
+        if (s.git_client_open) {
+            s.git_remote = git_remote_host(s.workspace_dir)
+            s = refresh_git_summary_into(s)
+            if (s.git_unstaged_p.len() > 0) {
+                s.git_sel_path = str_trim(s.git_unstaged_p.get(0)); s.git_sel_staged = false
+                s.git_diff_text = git_load_file_diff(s.workspace_dir, s.git_sel_path, false, s.git_unstaged_c.get(0))
+            }
+        }
+        forge_save(s)
+        return
+    }
+    if (s.right_drawer_open && s.right_drawer_tab === 2) {
+        s.right_drawer_open = false
+        forge_save(s)
+        return
+    }
+    act_open_changes_sidebar()
+}
+
+export function act_select_changed_file(gi: i64, staged: bool) needs { Process } {
+    const s = forge_get()
+    if (staged) {
+        if (gi < 0 || gi >= s.git_staged_p.len()) { return }
+        s.git_sel_path = str_trim(s.git_staged_p.get(gi)); s.git_sel_staged = true
+        const df = git_load_file_diff(s.workspace_dir, s.git_sel_path, true, s.git_staged_c.get(gi))
+        s.ed_diff_cache = df; s.git_diff_text = df
+    } else {
+        if (gi < 0 || gi >= s.git_unstaged_p.len()) { return }
+        s.git_sel_path = str_trim(s.git_unstaged_p.get(gi)); s.git_sel_staged = false
+        const df = git_load_file_diff(s.workspace_dir, s.git_sel_path, false, s.git_unstaged_c.get(gi))
+        s.ed_diff_cache = df; s.git_diff_text = df
+    }
+    s.right_drawer_scroll = 0.0; s.git_diff_scroll = 0.0
+    forge_save(s)
+}
+
+export function act_stage_all() needs { Process } {
+    let s = forge_get()
+    git_stage_all(s.workspace_dir)
+    s = refresh_git_summary_into(s)
+    s.toast_msg = "Staged all workspace changes"; s.toast_until_ms = now_ms() + 2200
+    forge_save(s)
+}
+
+export function act_revert_all() needs { Process } {
+    let s = forge_get()
+    const _r = exec_capture(`git -C "${s.workspace_dir}" checkout -- . 2>&1`)
+    s = refresh_git_summary_into(s)
+    s.toast_msg = "Reverted unstaged changes"; s.toast_until_ms = now_ms() + 2200
+    forge_save(s)
+}
+
+export function act_commit_drawer() needs { Process } {
+    let s = forge_get()
+    const cm = str_trim(s.rd_commit_msg)
+    if (str_len(cm) === 0) {
+        s.focus_id = "rd_commit"
+        s.toast_msg = "Enter a commit message first"; s.toast_until_ms = now_ms() + 1800
+        forge_save(s)
+        return
+    }
+    git_stage_all(s.workspace_dir)
+    const out = git_commit(s.workspace_dir, cm)
+    s.rd_commit_msg = ""
+    s = refresh_git_summary_into(s)
+    s.toast_msg = text_truncate(out, 48); s.toast_until_ms = now_ms() + 2600
+    forge_save(s)
+}
+
+export function act_stop_stream() needs { Net, Process } {
+    let s = forge_get()
+    if (s.http_handle !== 0) { http_stream_close(s.http_handle); s.http_handle = 0 }
+    if (s.proc_handle !== 0) { proc_stream_close(s.proc_handle); s.proc_handle = 0 }
+    s.active_tool = ""
+    s.status_msg = "Stopped streaming"
+    forge_save(s)
+}
+
+export function act_submit_prompt() needs { Fs, Net, Process } {
+    let s = forge_get()
+    if (forge_is_streaming(s)) {
+        act_stop_stream()
+        return
+    }
+    const prompt = str_trim(s.input_text)
+    if (str_len(prompt) === 0) { return }
+    s.input_text = ""
+    if (str_eq(prompt, "/clear")) {
+        s = clear_chat_messages(s); forge_save(s); return
+    }
+    if (str_eq(prompt, "/settings")) {
+        s.settings_open = true; forge_save(s); return
+    }
+    if (str_eq(prompt, "/notes")) {
+        s.right_drawer_open = true; s.right_drawer_tab = 1; s.focus_id = "rd_notes"; forge_save(s); return
+    }
+    if (str_eq(prompt, "/model")) {
+        s.popover_open = 1; s.model_search = ""; s.focus_id = "model_search"; forge_save(s); return
+    }
+
+    let full_prompt = prompt
+    let ai: i64 = 0
+    while (ai < s.attachments.len()) {
+        const ap = s.attachments.get(ai).path
+        if (fs_exists(ap)) {
+            if (is_image_path(ap)) {
+                full_prompt = `${full_prompt}\n\n[Attached image: ${ap}]`
+            } else {
+                const body = text_truncate(fs_read(ap), 2200)
+                full_prompt = `${full_prompt}\n\n[Attached file: ${ap}]\n\`\`\`\n${body}\n\`\`\``
+            }
+        }
+        ai = ai + 1
+    }
+    s.attachments.clear()
+
+    if (s.msg_roles.len() === 0) {
+        s.session_title = text_truncate(prompt, 36)
+        if (s.active_tab >= 0 && s.active_tab < s.tab_titles.len()) {
+            s.tab_titles.set(s.active_tab, s.session_title)
+        }
+    }
+    push_chat_msg(s, "user", prompt, "", "")
+    if (s.harness >= 1 && s.mode === 0) {
+        const cmd = build_acp_command(s.harness, harness_model_id(s.harness, s.active_agy), s.effort_idx, s.perm_mode, s.agy_conv_id, full_prompt)
+        push_chat_msg(s, "assistant", "", "Working...", "")
+        s.agy_streamed_any = false; s.active_tool = ""; s.live_tool_count = 0
+        s.proc_handle = proc_stream_open(s.workspace_dir, cmd)
+        s.stream_start_ms = now_ms(); s.stream_tokens = 0
+        s.status_msg = `Running ${harness_name(s.harness)} (${harness_model_label(s.harness, s.active_agy)})...`
+    } else {
+        const rule_paths = StringVec.new()
+        const rules = load_workspace_rules(s.workspace_dir, rule_paths)
+        rule_paths.free()
+        const sys_p = s.mode === 1
+            ? s.bot_prompts.get(s.active_bot)
+            : (str_len(rules) > 0 ? `You are ForgeADE working in ${s.workspace_dir}.\n${rules}` : `You are ForgeADE working in ${s.workspace_dir}. Be concise and accurate.`)
+        const endpoint = build_chat_endpoint(s.prov_urls.get(s.active_prov))
+        const auth = build_auth_header(s.prov_keys.get(s.active_prov))
+        const body = build_chat_payload(s.prov_models.get(s.active_prov), sys_p, s.msg_roles, s.msg_contents)
+        push_chat_msg(s, "assistant", "", "", "")
+        s.http_handle = http_stream_open(endpoint, auth, body)
+        s.stream_start_ms = now_ms(); s.stream_tokens = 0
+        s.status_msg = `Connecting to ${s.prov_names.get(s.active_prov)}...`
+    }
+    s.scroll_to_bottom = true
+    forge_save(s)
+}
+
+export function act_select_bot(bi: i64) needs { Fs } {
+    let s = forge_get()
+    if (bi < 0 || bi >= s.bot_names.len()) { return }
+    s.active_bot = bi
+    s.bot_view_tab = 0
+    s.prof_name = str_trim(s.bot_names.get(bi))
+    s.prof_role = str_trim(s.bot_roles.get(bi))
+    s.prof_prompt = str_trim(s.bot_prompts.get(bi))
+    s.prof_prompt_scroll = 0.0
+    const bcnt = load_bot_sessions(s.bot_ids.get(bi), s.bot_home_sess.get(bi), s.bot_sess_paths, s.bot_sess_titles, s.bot_sess_metas)
+    if (bcnt > 0) {
+        s.active_bot_sess = 0
+        s.session_title = str_trim(s.bot_sess_titles.get(0))
+        const tmp_e = Vec.new()
+        const _ld = load_session_messages_rich(s.bot_sess_paths.get(0), s.msg_roles, s.msg_contents, s.msg_wsums, s.msg_wdets, tmp_e)
+        sync_expanded_svec(tmp_e, s.msg_expanded)
+        tmp_e.free()
+    } else {
+        s = clear_chat_messages(s)
+    }
+    s.chat_scroll = 0.0
+    s.status_msg = `Bot: ${s.bot_names.get(bi)}`
+    forge_save(s)
+}
+
+export function act_save_bot_profile() needs { Fs } {
+    const s = forge_get()
+    s.bot_names.set(s.active_bot, s.prof_name)
+    s.bot_roles.set(s.active_bot, s.prof_role)
+    s.bot_prompts.set(s.active_bot, s.prof_prompt)
+    const _ok = save_bots_config(s.bot_ids, s.bot_names, s.bot_roles, s.bot_prompts, s.bot_ws, s.bot_home_sess)
+    s.toast_msg = `Saved ${s.prof_name} to bots.json`; s.toast_until_ms = now_ms() + 2400
+    s.focus_id = "composer"
+    forge_save(s)
+}
+
+export function act_add_bot() needs { Fs } {
+    const s = forge_get()
+    const bid = `bot-${unix_ms()}`
+    const bnm = `Bot ${s.bot_names.len() + 1}`
+    s.bot_ids.push(bid); s.bot_names.push(bnm); s.bot_roles.push("Custom Assistant")
+    s.bot_prompts.push("You are a helpful specialist assistant.")
+    s.bot_ws.push(s.workspace_dir); s.bot_home_sess.push("")
+    s.bot_avatars.push("01_grok_futuristic_bot.png"); s.bot_models.push("default"); s.bot_texs.push(0)
+    s.active_bot = s.bot_names.len() - 1
+    s.bot_view_tab = 0; s.bot_insp_open = true; s.bot_insp_tab = 2
+    s.prof_name = bnm; s.prof_role = "Custom Assistant"; s.prof_prompt = "You are a helpful specialist assistant."
+    s.focus_id = "bot_prof_name"
+    const _ok = save_bots_config(s.bot_ids, s.bot_names, s.bot_roles, s.bot_prompts, s.bot_ws, s.bot_home_sess)
+    s.toast_msg = `Created ${bnm}`; s.toast_until_ms = now_ms() + 2400
+    forge_save(s)
+}
+
+export function act_open_bot_task(ti: i64) needs { Fs } {
+    const s = forge_get()
+    if (ti < 0 || ti >= s.bot_sess_paths.len()) { return }
+    s.active_bot_sess = ti
+    const tmp_e = Vec.new()
+    const _lm = load_session_messages_rich(s.bot_sess_paths.get(ti), s.msg_roles, s.msg_contents, s.msg_wsums, s.msg_wdets, tmp_e)
+    sync_expanded_svec(tmp_e, s.msg_expanded)
+    tmp_e.free()
+    s.bot_task_modal_idx = ti
+    s.bot_task_modal_out = s.msg_contents.len() > 0 ? str_trim(s.msg_contents.get(s.msg_contents.len() - 1)) : "No output captured."
+    s.chat_scroll = 0.0
+    forge_save(s)
+}
+
+export function act_set_theme(tid: i64) needs { Ui } {
+    set_theme_mode(tid)
+    const s = forge_get()
+    s.theme_id = tid
+    s.toast_msg = `Theme: ${theme_name()}`; s.toast_until_ms = now_ms() + 2000
+    forge_save(s)
+}
+
+export function act_cycle_theme() needs { Ui } {
+    const nt = cycle_theme_mode()
+    const s = forge_get()
+    s.theme_id = nt
+    s.toast_msg = `Theme: ${theme_name()}`; s.toast_until_ms = now_ms() + 2000
+    forge_save(s)
+}
+
+export function act_switch_workspace(nw: string) needs { Fs, Process, Env } {
+    let s = forge_get()
+    if (!fs_exists(nw)) { return }
+    s.workspace_dir = nw
+    s.active_proj_name = path_basename(nw)
+    s.popover_open = 0
+    refresh_workspace_tree_for(s)
+    s = refresh_git_summary_into(s)
+    const _kb = load_board_tasks_full(nw, s.kb_ids, s.kb_keys, s.kb_titles, s.kb_descs, s.kb_statuses, s.kb_priorities, s.kb_assignees)
+    s.kb_mtime = board_tasks_mtime(nw)
+    s.toast_msg = `Workspace: ${path_basename(nw)}`; s.toast_until_ms = now_ms() + 2200
+    forge_save(s)
+}
+
+export function act_run_palette_cmd(ci: i64) needs { Ui, Fs, Net, Process, Tty, Env } {
+    const s = forge_get()
+    s.palette_open = false; s.palette_q = ""; s.focus_id = "composer"
+    forge_save(s)
+    if (ci === 0) { act_new_tab() }
+    else if (ci === 1) { act_set_mode(0) }
+    else if (ci === 2) { act_set_mode(1) }
+    else if (ci === 3) { act_set_mode(3) }
+    else if (ci === 4) { act_set_mode(2) }
+    else if (ci === 5) { act_set_mode(4) }
+    else if (ci === 6) { act_toggle_history() }
+    else if (ci === 7) { const st = forge_get(); st.drawer_open = !st.drawer_open; forge_save(st) }
+    else if (ci === 8) { const st = forge_get(); st.right_drawer_open = !st.right_drawer_open; forge_save(st) }
+    else if (ci === 9) { act_open_changes_sidebar() }
+    else if (ci === 10) { const st = forge_get(); st.settings_open = true; st.settings_tab = 0; forge_save(st) }
+    else if (ci === 11) { const st = forge_get(); st.popover_open = 1; st.focus_id = "model_search"; forge_save(st) }
+    else if (ci === 12) { act_cycle_theme() }
+    else if (ci === 13) { const st = forge_get(); st.browser_open = !st.browser_open; forge_save(st) }
+    else if (ci === 14) { const st = forge_get(); st.ssh_open = true; const _h = load_ssh_hosts(st.ssh_hosts, st.ssh_metas); forge_save(st) }
+    else if (ci === 15) {
+        const st = forge_get()
+        st.mode = 2; st.term_open = true; st.focus_id = "ed_term"
+        if (st.term_fd < 0) {
+            st.term_fd = pty_spawn("/bin/zsh", 100, 14)
+            if (st.term_fd >= 0) { const _w = pty_write(st.term_fd, `cd "${st.workspace_dir}"\n`) }
+        }
+        forge_save(st)
+    } else if (ci === 16) {
+        const picked = str_trim(open_file_dialog_path("Open File"))
+        if (str_len(picked) > 0) { act_open_file_path(picked, true) }
+    } else if (ci === 17) {
+        const picked = str_trim(open_folder_dialog_path("Switch Workspace"))
+        if (str_len(picked) > 0) { act_switch_workspace(picked) }
+    } else {
+        act_show_toast(palette_cmd_label(ci), 2000)
+    }
+}
+
+export function forge_on_link_click(url: string): bool needs { Ui, Fs } {
+    if (str_len(url) === 0) { return false }
+    if (str_starts_with(url, "http://") || str_starts_with(url, "https://")) {
+        const _o = open_url(url)
+        act_show_toast(`Opened ${text_truncate(url, 38)}`, 2000)
+        return true
+    }
+    const s = forge_get()
+    let fp = url
+    if (str_starts_with(fp, "file://")) { fp = str_slice(fp, 7) }
+    const hash_pos = str_rfind(fp, "#")
+    if (hash_pos > 0) { fp = str_left(fp, hash_pos) }
+    if (!str_starts_with(fp, "/")) {
+        const cand = `${s.workspace_dir}/${fp}`
+        if (fs_exists(cand)) { fp = cand }
+    }
+    if (fs_exists(fp) && fs_is_file(fp)) {
+        act_open_file_path(fp, true)
+        return true
+    }
+    act_show_toast(`File not found: ${path_basename(url)}`, 2000)
+    return true
+}
+
+export function forge_on_tick(win: i64): bool needs { Ui, Fs, Net, Process, Tty, Env } {
+    const s = forge_get()
+    let dirty = false
+
+    // 1. Drain HTTP SSE Stream
+    if (s.http_handle !== 0) {
+        scratch_begin()
+        let drained: i64 = 0
+        while (http_stream_has_line(s.http_handle) && drained < 64) {
+            const line = http_stream_poll_line(s.http_handle)
+            if (!is_stream_done(line)) {
+                const delta = extract_stream_delta(line)
+                if (str_len(delta) > 0 && s.msg_contents.len() > 0) {
+                    const last = s.msg_contents.len() - 1
+                    s.msg_contents.set(last, s.msg_contents.get(last) + delta)
+                    s.stream_tokens = s.stream_tokens + 1
+                    dirty = true
+                }
+            }
+            drained = drained + 1
+        }
+        scratch_end()
+        const st_code = http_stream_status(s.http_handle)
+        if (st_code !== 0) {
+            if (st_code < 0) {
+                const err = http_stream_error(s.http_handle)
+                s.status_msg = `Stream error: ${text_truncate(err, 48)}`
+            } else {
+                s.status_msg = "Response complete"
+            }
+            http_stream_close(s.http_handle)
+            s.http_handle = 0
+            dirty = true
+        }
+    }
+
+    // 2. Drain ACP Process Stream
+    if (s.proc_handle !== 0) {
+        scratch_begin()
+        let drained: i64 = 0
+        while (proc_stream_has_line(s.proc_handle) && drained < 64) {
+            const line = proc_stream_poll_line(s.proc_handle)
+            const cid = extract_acp_conv_id(s.harness, line)
+            if (str_len(cid) > 0) { s.agy_conv_id = cid }
+            const tool = extract_acp_tool(s.harness, line)
+            if (str_len(tool) > 0) {
+                s.active_tool = tool
+                s.live_tool_count = s.live_tool_count + 1
+                const arg = extract_acp_tool_arg(s.harness, line)
+                if (s.msg_wdets.len() > 0) {
+                    const last = s.msg_wdets.len() - 1
+                    s.msg_wdets.set(last, `${s.msg_wdets.get(last)}TOOL|${tool}|ok|${arg}||0|${arg}|\n`)
+                    s.msg_wsums.set(last, `Working...|${s.live_tool_count} tool calls|`)
+                }
+                dirty = true
+            }
+            const delta = extract_acp_delta(s.harness, line, s.agy_streamed_any)
+            if (str_len(delta) > 0 && s.msg_contents.len() > 0) {
+                const last = s.msg_contents.len() - 1
+                s.msg_contents.set(last, s.msg_contents.get(last) + delta)
+                s.agy_streamed_any = true
+                s.stream_tokens = s.stream_tokens + 1
+                dirty = true
+            }
+            drained = drained + 1
+        }
+        scratch_end()
+        if (proc_stream_status(s.proc_handle) !== 0) {
+            proc_stream_close(s.proc_handle)
+            s.proc_handle = 0
+            s.active_tool = ""
+            s.git_summary_dirty = true
+            s.status_msg = "Agent turn finished"
+            dirty = true
+        }
+    }
+
+    // 3. Drain PTY Terminal
+    if (s.term_fd >= 0 && (s.term_open || (s.right_drawer_open && s.right_drawer_tab === 3))) {
+        const chunk = pty_read(s.term_fd)
+        if (str_len(chunk) > 0) {
+            s.term_buf = s.term_buf + strip_ansi_simple(chunk)
+            if (str_len(s.term_buf) > 16000) {
+                s.term_buf = str_slice(s.term_buf, str_len(s.term_buf) - 12000)
+            }
+            dirty = true
+        }
+    }
+
+    // 4. Live Kanban mtime watcher
+    if (s.mode === 3 && s.kb_detail_idx < 0) {
+        const cur_mt = board_tasks_mtime(s.workspace_dir)
+        if (cur_mt !== s.kb_mtime) {
+            s.kb_mtime = cur_mt
+            const _kb = load_board_tasks_full(s.workspace_dir, s.kb_ids, s.kb_keys, s.kb_titles, s.kb_descs, s.kb_statuses, s.kb_priorities, s.kb_assignees)
+            dirty = true
+        }
+    }
+
+    // 5. Toast auto-expire
+    if (str_len(s.toast_msg) > 0 && s.toast_until_ms > 0 && now_ms() >= s.toast_until_ms) {
+        s.toast_msg = ""
+        s.toast_until_ms = 0
+        dirty = true
+    }
+
+    const _w = win
+    if (dirty) {
+        forge_save(s)
+    }
+    return dirty || forge_is_streaming(s)
+}
+
+export function forge_on_global_key(win: i64, key: i64, mods: i64, txt: string): bool needs { Ui, Clipboard, Fs, Net, Process, Env } {
+    const is_cmd = has_mod(mods, 1)
+    const s = forge_get()
+    const _w = win
+    const _t = txt
+
+    // Escape closes top overlay / modal / flyout / popover
+    if (key === 53) {
+        if (s.ctx_open) { s.ctx_open = false; forge_save(s); return true }
+        if (s.img_view_open) { s.img_view_open = false; forge_save(s); return true }
+        if (s.palette_open) { s.palette_open = false; s.focus_id = "composer"; forge_save(s); return true }
+        if (s.modal_kind !== 0) { s.modal_kind = 0; s.focus_id = "composer"; forge_save(s); return true }
+        if (s.kb_detail_idx >= 0) { s.kb_detail_idx = -1; forge_save(s); return true }
+        if (s.bot_task_modal_idx >= 0) { s.bot_task_modal_idx = -1; forge_save(s); return true }
+        if (s.bot_reset_open) { s.bot_reset_open = false; forge_save(s); return true }
+        if (s.ssh_open) { s.ssh_open = false; forge_save(s); return true }
+        if (s.overlay_kind !== 0) { s.overlay_kind = 0; forge_save(s); return true }
+        if (s.popover_open !== 0) { s.popover_open = 0; s.focus_id = "composer"; forge_save(s); return true }
+        if (s.quota_open) { s.quota_open = false; forge_save(s); return true }
+        if (s.history_flyout) { s.history_flyout = false; s.focus_id = "composer"; forge_save(s); return true }
+        if (s.proj_flyout_idx >= 0) { s.proj_flyout_idx = -1; forge_save(s); return true }
+        if (s.settings_open) { s.settings_open = false; forge_save(s); return true }
+        if (s.thread_find_open) { s.thread_find_open = false; forge_save(s); return true }
+        return false
+    }
+
+    if (is_cmd) {
+        if (key === 40) {
+            // Cmd+K: Command Palette
+            s.palette_open = !s.palette_open; s.palette_q = ""; s.palette_sel = 0
+            s.focus_id = s.palette_open ? "palette" : "composer"
+            forge_save(s); return true
+        }
+        if (key === 18) { act_set_mode(0); return true } // Cmd+1 Agent
+        if (key === 19) { act_set_mode(1); return true } // Cmd+2 Bots
+        if (key === 20) { act_set_mode(3); return true } // Cmd+3 Kanban
+        if (key === 21) { act_set_mode(2); return true } // Cmd+4 Editor
+        if (key === 23) { act_set_mode(4); return true } // Cmd+5 Studio
+        if (key === 17) { act_new_tab(); return true }   // Cmd+T New Tab
+        if (key === 43) { s.settings_open = !s.settings_open; forge_save(s); return true } // Cmd+, Settings
+        if (key === 11) { s.drawer_open = !s.drawer_open; forge_save(s); return true }     // Cmd+B Sidebar
+        if (key === 44) { s.right_drawer_open = !s.right_drawer_open; forge_save(s); return true } // Cmd+/ Right Drawer
+        if (key === 9 && str_eq(s.focus_id, "composer")) {
+            // Cmd+V clipboard image paste into attachments
+            const att_dir = `${forge_home_dir()}/attachments`
+            fs_mkdir_all(att_dir)
+            const img_p = `${att_dir}/paste_${unix_ms()}.png`
+            if (clipboard_save_png(img_p) && s.attachments.len() < 5) {
+                s.attachments.push(AttachmentItem { path: img_p, name: path_basename(img_p) })
+                s.toast_msg = `Attached image: ${path_basename(img_p)}`; s.toast_until_ms = now_ms() + 2200
+                forge_save(s); return true
+            }
+        }
+    }
+    return false
+}

@@ -1,413 +1,326 @@
-/// Declarative `.arcax` + Tailwind Code Editor Sidebar & Full Editor View
-/// (ForgeADE Go Parity: Collapsible Folder Tree, Underline Tabs, Breadcrumb Bar,
-///  Real Token-Level Syntax Highlighting `<CodeLine>`, 2D Scroll, and Code Minimap).
+/// Pure React + Tailwind `.arcax` Full Code Editor Workspace (`<EditorWorkspace />`) — Wave 5 Parity.
+/// Features resizable 4-tab sidebar (`Files`, `Symbols`, `Search`, `Git`), inline New File/Folder,
+/// interactive `TextBuffer` editing (`⌘S` save, `⌘F` Find & Replace), and embedded multi-tab `<TerminalPanel />`.
 
-import { StringVec, Vec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, IconButton, Button, Input, CodeLine, Scroll, HScroll, Spacer, cn, text_truncate } from "ui"
+import { open_file_dialog_path, exec_capture } from "native"
+import { exists as fs_exists } from "std/fs"
+import { KitEmptyState, KitResizeHandle } from "./kit"
+import { TerminalPanel } from "./TerminalPanel"
 import {
-    Col, Row, View, Text, Icon, Input, Button, Badge, CodeLine, Divider, Spacer, Scroll, HScroll,
-    cn, text_truncate
-} from "ui"
-import { TextBuffer } from "ui/text_buffer"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitButton, KitBadge } from "./kit"
+    forge_get, forge_save, forge_clamp_scroll, forge_clamp_scroll_x, path_basename,
+    act_click_ws_entry, act_open_file_path, act_select_editor_tab, act_close_editor_tab,
+    act_open_git_topbar, act_show_toast
+} from "../store/forge_state.arca"
 import {
-    icon_code, icon_folder, icon_search, icon_git_branch, icon_terminal, icon_x,
-    icon_file_code, icon_chevron_right, icon_chevron_down, icon_sparkles, icon_by_name
+    act_resize_editor_sidebar, act_open_ctx_menu, act_ed_save, act_ed_search_workspace, act_term_ensure
+} from "../store/forge_actions.arca"
+import { extract_symbols } from "../utils/ui_helpers.arca"
+import {
+    icon_folder, icon_file_code, icon_code, icon_search, icon_git_branch, icon_file_diff,
+    icon_terminal, icon_sparkles, icon_x, icon_folder_open, icon_floppy, icon_plus
 } from "@/app/native/pkg/icons"
-import {
-    eq as str_eq, starts_with as str_starts_with, ends_with as str_ends_with,
-    len as str_len, split as str_split, split_count as str_split_count,
-    rfind as str_rfind, slice as str_slice, count as str_count
-} from "std/string"
+import { len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with, split as str_split, split_count as str_split_count, parse_i64 } from "std/string"
 
-export struct EditorSidebarProps {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    scroll_y: f64,
-    side_tab: i64,
-    ws_files: StringVec,
-    ed_file_name: string,
-    new_file: string,
-    new_file_focus: bool,
-    sym_names: StringVec,
-    sym_lines: Vec,
-    search_q: string,
-    search_hits: StringVec,
-    git_files: StringVec,
-    git_msg: string,
-    git_focus: bool
-}
+export function EditorWorkspace(): Element {
+    const s = forge_get()
+    const has_file = str_len(s.ed_file_name) > 0
+    const total_lines = s.ed_tb.line_count()
+    const show_lines = total_lines > 280 ? 280 : total_lines
+    const ws_n = s.ws_files.len() > 160 ? 160 : s.ws_files.len()
+    const tab_n = s.ed_tab_names.len() > 10 ? 10 : s.ed_tab_names.len()
+    const sym_n = s.ed_sym_names.len() > 80 ? 80 : s.ed_sym_names.len()
+    const hit_n = s.ed_search_hits.len() > 40 ? 40 : s.ed_search_hits.len()
+    const code_focused = str_eq(s.focus_id, "ed_code")
 
-export struct EditorFullProps {
-    x: f64,
-    w: f64,
-    y: f64,
-    h: f64,
-    scroll_x: f64,
-    scroll_y: f64,
-    tab_scroll_x: f64,
-    file_name: string,
-    tab_names: StringVec,
-    active_tab: i64,
-    tb: TextBuffer,
-    show_diff: bool,
-    diff_cache: string,
-    find_open: bool,
-    find_q: string,
-    repl_q: string,
-    repl_focus: i64,
-    term_open: bool,
-    term_buf: string,
-    term_input: string,
-    term_focused: bool
-}
-
-function file_icon_color(name: string): string {
-    if (str_ends_with(name, ".arca") || str_ends_with(name, ".arcax")) { return "text-violet-400" }
-    if (str_ends_with(name, ".rs")) { return "text-amber-400" }
-    if (str_ends_with(name, ".ts") || str_ends_with(name, ".tsx") || str_ends_with(name, ".js")) { return "text-cyan-400" }
-    if (str_ends_with(name, ".md")) { return "text-sky-400" }
-    if (str_ends_with(name, ".json") || str_ends_with(name, ".toml")) { return "text-emerald-400" }
-    if (str_ends_with(name, ".sh")) { return "text-success" }
-    return "text-muted"
-}
-
-function file_lang_name(name: string): string {
-    if (str_ends_with(name, ".arca") || str_ends_with(name, ".arcax")) { return "Arca" }
-    if (str_ends_with(name, ".rs")) { return "Rust" }
-    if (str_ends_with(name, ".ts") || str_ends_with(name, ".tsx")) { return "TypeScript" }
-    if (str_ends_with(name, ".js")) { return "JavaScript" }
-    if (str_ends_with(name, ".go")) { return "Go" }
-    if (str_ends_with(name, ".md")) { return "Markdown" }
-    if (str_ends_with(name, ".json")) { return "JSON" }
-    if (str_ends_with(name, ".toml")) { return "TOML" }
-    if (str_ends_with(name, ".c") || str_ends_with(name, ".m") || str_ends_with(name, ".h")) { return "C / Obj-C" }
-    return "Plain Text"
-}
-
-function leaf_name(path: string): string {
-    const idx = str_rfind(path, "/")
-    if (idx < 0 || idx + 1 >= str_len(path)) { return path }
-    return str_slice(path, idx + 1)
-}
-
-function parent_dir(path: string): string {
-    const idx = str_rfind(path, "/")
-    if (idx <= 0) { return "" }
-    return str_split(path, "/", 0)
-}
-
-export function paint_editor_sidebar_arcax(vp: ViewportCtx, props: EditorSidebarProps) needs { Ui } {
-    el_arena_reset()
-    const rows = el_list_new()
-    if (props.side_tab === 0) {
-        const n = props.ws_files.len()
-        const show_n = n > 300 ? 300 : n
-        let i: i64 = 0
-        while (i < show_n) {
-            const raw = props.ws_files.get(i)
-            const is_closed_dir = str_starts_with(raw, "▸ ")
-            const is_open_dir = str_starts_with(raw, "▾ ")
-            const is_dir_row = is_closed_dir || is_open_dir
-            const clean = is_dir_row ? str_slice(raw, 4) : raw
-            const depth = str_count(clean, "/")
-            const pad_l = depth === 0 ? "pl-1.5" : (depth === 1 ? "pl-4" : (depth === 2 ? "pl-7" : "pl-10"))
-            const disp = leaf_name(clean)
-            const act = !is_dir_row && str_eq(clean, props.ed_file_name)
-            if (is_dir_row) {
-                el_list_push(
-                    rows,
-                    <Row key={`ed:file:${i}`} className={cn("h-6 pr-2 gap-1.5 items-center rounded-md hover:bg-hover active:bg-active cursor-pointer", pad_l)} tooltip={clean}>
-                        <Icon iconId={is_open_dir ? icon_chevron_down() : icon_chevron_right()} size={11.0} className="text-muted" />
-                        <Icon iconId={icon_folder()} size={13.0} className={is_open_dir ? "text-indigo-400" : "text-secondary"} />
-                        <Text className="text-xs font-medium text-primary">{text_truncate(disp, 24)}</Text>
-                    </Row>
-                )
-            } else {
-                el_list_push(
-                    rows,
-                    <Row key={`ed:file:${i}`} className={cn("h-6 pr-2 gap-1.5 items-center rounded-md cursor-pointer", cn(pad_l, act ? "bg-active" : "hover:bg-hover active:bg-active"))} tooltip={clean}>
-                        <View className="w-2.5 h-2.5" />
-                        <Icon iconId={icon_file_code()} size={12.5} className={act ? "text-accent" : file_icon_color(disp)} />
-                        <Text className={cn("text-xs", act ? "text-primary font-semibold" : "text-secondary")}>{text_truncate(disp, 25)}</Text>
-                    </Row>
-                )
-            }
-            i = i + 1
-        }
-    } else if (props.side_tab === 1) {
-        const n = props.sym_names.len()
-        let i: i64 = 0
-        while (i < n && i < 120) {
-            const ln = i < props.sym_lines.len() ? props.sym_lines.get(i) : 0
-            el_list_push(
-                rows,
-                <Row key={`ed:sym:${i}`} className="h-6 px-2 items-center rounded-md hover:bg-hover active:bg-active cursor-pointer">
-                    <Text className="text-xs font-mono text-cyan-400 flex-1">{text_truncate(props.sym_names.get(i), 22)}</Text>
-                    <Text className="text-2xs font-mono text-muted">:{ln}</Text>
-                </Row>
-            )
-            i = i + 1
-        }
-    } else if (props.side_tab === 2) {
-        let i: i64 = 0
-        while (i < props.search_hits.len() && i < 80) {
-            el_list_push(
-                rows,
-                <Row key={`ed:search:${i}`} className="h-6 px-2 items-center rounded-md hover:bg-hover active:bg-active cursor-pointer">
-                    <Text className="text-2xs font-mono text-secondary">{text_truncate(props.search_hits.get(i), 30)}</Text>
-                </Row>
-            )
-            i = i + 1
-        }
-    } else {
-        let i: i64 = 0
-        while (i < props.git_files.len() && i < 80) {
-            el_list_push(
-                rows,
-                <Row key={`ed:git:${i}`} className="h-6 px-2 items-center rounded-md hover:bg-hover active:bg-active cursor-pointer">
-                    <Text className="text-2xs font-mono text-amber-400">{text_truncate(props.git_files.get(i), 30)}</Text>
-                </Row>
-            )
-            i = i + 1
-        }
-    }
-
-    const side = (
-        <Col className="w-full h-full pt-2 pb-2 px-2 gap-1.5 bg-sidebar border-r border-subtle">
-            <Row className="h-7 px-1 gap-3 items-center border-b border-subtle">
-                <Col key="ed:side_tab:0" className="h-full justify-center cursor-pointer">
-                    <Text className={cn("text-xs font-semibold", props.side_tab === 0 ? "text-primary" : "text-muted hover:text-secondary")}>Files</Text>
-                </Col>
-                <Col key="ed:side_tab:1" className="h-full justify-center cursor-pointer">
-                    <Text className={cn("text-xs font-semibold", props.side_tab === 1 ? "text-primary" : "text-muted hover:text-secondary")}>Symbols</Text>
-                </Col>
-                <Col key="ed:side_tab:2" className="h-full justify-center cursor-pointer">
-                    <Text className={cn("text-xs font-semibold", props.side_tab === 2 ? "text-primary" : "text-muted hover:text-secondary")}>Search</Text>
-                </Col>
-                <Col key="ed:side_tab:3" className="h-full justify-center cursor-pointer">
-                    <Text className={cn("text-xs font-semibold", props.side_tab === 3 ? "text-primary" : "text-muted hover:text-secondary")}>Git</Text>
-                </Col>
-            </Row>
-            {props.side_tab === 0 && (
-                <Row className="h-7 px-2 gap-1.5 items-center rounded-md bg-input border border-subtle">
-                    <Icon iconId={icon_search()} size={11.5} className="text-muted" />
-                    <Input
-                        value={props.new_file}
-                        placeholder="Filter or + new file..."
-                        focused={props.new_file_focus}
-                        className="flex-1 h-6 px-0 bg-transparent border-0 text-xs text-primary"
-                    />
-                </Row>
-            )}
-            {props.side_tab === 2 && (
-                <Row className="h-7 px-2 gap-1.5 items-center rounded-md bg-input border border-subtle">
-                    <Icon iconId={icon_search()} size={11.5} className="text-muted" />
-                    <Input
-                        value={props.search_q}
-                        placeholder="Search workspace..."
-                        className="flex-1 h-6 px-0 bg-transparent border-0 text-xs text-primary"
-                    />
-                </Row>
-            )}
-            {props.side_tab === 3 && (
-                <Input
-                    value={props.git_msg}
-                    placeholder="Commit message..."
-                    focused={props.git_focus}
-                    className="w-full h-7 rounded-md bg-input border border-subtle text-xs text-primary"
-                />
-            )}
-            <Scroll scrollY={props.scroll_y} className="flex-1 gap-0.5 pr-1">{rows}</Scroll>
-        </Col>
-    )
-    const _res = paint_react_region(vp.win, side, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
-}
-
-export function paint_editor_full_arcax(vp: ViewportCtx, props: EditorFullProps): f64 needs { Ui } {
-    el_arena_reset()
-    const tabs = el_list_new()
-    const tn = props.tab_names.len()
-    let ti: i64 = 0
-    while (ti < tn && ti < 12) {
-        const act = ti === props.active_tab
-        const fnm = props.tab_names.get(ti)
-        el_list_push(
-            tabs,
-            <Row key={`ed:tab:${ti}`} className={cn("h-7 px-2.5 gap-1.5 items-center rounded-md cursor-pointer border", act ? "bg-active border-strong" : "bg-transparent border-transparent hover:bg-hover active:bg-active")}>
-                <Icon iconId={icon_file_code()} size={11.5} className={act ? "text-violet-400" : file_icon_color(fnm)} />
-                <Text className={cn("text-xs", act ? "text-primary font-semibold" : "text-muted")}>
-                    {text_truncate(fnm, 20)}
-                </Text>
-                <Row key={`ed:tab_close:${ti}`} className="w-4 h-4 items-center justify-center rounded-full hover:bg-hover cursor-pointer" tooltip="Close tab">
-                    <Icon iconId={icon_x()} size={9.5} className="text-muted hover:text-primary" />
-                </Row>
-            </Row>
-        )
-        ti = ti + 1
-    }
-
-    const lc = props.tb.line_count()
-    const line_h: f64 = 21.0
-    const diff_n = str_split_count(props.diff_cache, "\n")
-    const total_lines = props.show_diff ? diff_n : lc
-    const start_line = to_i64(props.scroll_y / line_h)
-    const first = start_line > 0 ? start_line : 0
-    const sub_y = props.scroll_y - to_f64(first) * line_h
-    const vis_count: i64 = 48
-
-    const lines_el = el_list_new()
-    if (props.show_diff) {
-        const last_d = first + vis_count < diff_n ? first + vis_count : diff_n
-        let i: i64 = first
-        while (i < last_d) {
-            const ln = str_split(props.diff_cache, "\n", i)
-            const is_add = str_starts_with(ln, "+")
-            const is_del = str_starts_with(ln, "-")
-            const is_hdr = str_starts_with(ln, "@@") || str_starts_with(ln, "diff ")
-            el_list_push(
-                lines_el,
-                <Row className={cn("min-w-[1600px] h-[21px] px-3 items-center", is_add ? "bg-emerald-900/30" : (is_del ? "bg-red-900/30" : (is_hdr ? "bg-elevated" : "")))}>
-                    <Text className={cn("text-xs font-mono", is_add ? "text-success" : (is_del ? "text-danger" : (is_hdr ? "text-cyan-400 font-semibold" : "text-secondary")))}>
-                        {text_truncate(ln, 260)}
-                    </Text>
-                </Row>
-            )
-            i = i + 1
-        }
-    } else {
-        const last = first + vis_count < lc ? first + vis_count : lc
-        let i: i64 = first
-        while (i < last) {
-            const ln = props.tb.line_at(i)
-            const is_cur = i === props.tb.cursor_line
-            el_list_push(
-                lines_el,
-                <Row className={cn("min-w-[1600px] h-[21px] px-2 gap-4 items-center", is_cur ? "bg-surface" : "")}>
-                    <Text className={cn("w-10 text-xs font-mono text-right", is_cur ? "text-primary font-semibold" : "text-muted")}>{`${i + 1}`}</Text>
-                    <CodeLine className="text-[12.5px]">{text_truncate(ln, 260)}</CodeLine>
-                </Row>
-            )
-            i = i + 1
-        }
-    }
-
-    // Build compact Code Minimap bars (ForgeADE Go style)
-    const mini_bars = el_list_new()
-    const mini_rows: i64 = 56
-    const step = total_lines > mini_rows ? (total_lines / mini_rows) : 1
-    let mi: i64 = 0
-    while (mi < mini_rows && mi * step < total_lines) {
-        const src_idx = mi * step
-        const sample = props.show_diff ? str_split(props.diff_cache, "\n", src_idx) : props.tb.line_at(src_idx)
-        const slen = str_len(sample)
-        const bw_cls = slen > 68 ? "w-11" : (slen > 38 ? "w-8" : (slen > 14 ? "w-5" : (slen > 0 ? "w-2.5" : "w-0")))
-        const in_vp = src_idx >= first && src_idx <= first + 36
-        const bcol = in_vp ? "bg-indigo-400/50" : "bg-muted/35"
-        el_list_push(
-            mini_bars,
-            <Row className="w-full h-[3px] items-center">
-                {slen > 0 && <View className={cn("h-[2px] rounded-full", cn(bw_cls, bcol))} />}
-            </Row>
-        )
-        mi = mi + 1
-    }
-
-    const term_lines = el_list_new()
-    if (props.term_open) {
-        const tn_cnt = str_split_count(props.term_buf, "\n")
-        const start_t = tn_cnt > 8 ? tn_cnt - 8 : 0
-        let k: i64 = start_t
-        while (k < tn_cnt) {
-            el_list_push(term_lines, <Text className="text-2xs font-mono text-secondary">{text_truncate(str_split(props.term_buf, "\n", k), 110)}</Text>)
-            k = k + 1
-        }
-    }
-
-    const has_file = str_len(props.file_name) > 0 && !str_eq(props.file_name, "Untitled")
-    const dir_crumb = parent_dir(props.file_name)
-    const leaf_crumb = leaf_name(props.file_name)
-    const lang_lbl = file_lang_name(props.file_name)
-
-    const editor = (
-        <Col className="w-full h-full bg-bg">
-            <Row className="h-9 px-2 gap-1.5 items-center bg-sidebar border-b border-subtle">
-                <HScroll scrollX={props.tab_scroll_x} className="flex-1 h-7 gap-1 items-center">{tabs}</HScroll>
-                <KitBadge label={`Ln ${props.tb.cursor_line + 1}, Col ${props.tb.cursor_col + 1}`} className="font-mono" />
-                <Button key="ed:diff" tooltip="Toggle Git Diff" className={cn("h-6 px-2 rounded-md text-2xs cursor-pointer", props.show_diff ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Diff</Button>
-                <Button key="ed:term" iconId={icon_terminal()} tooltip="Toggle Integrated Terminal" className={cn("h-6 px-2 rounded-md text-2xs cursor-pointer", props.term_open ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Term</Button>
-                <Row key="ed:ai" className="h-6 px-2.5 gap-1.5 items-center rounded-md bg-accent-soft border border-accent cursor-pointer" tooltip="Ask Agent to edit this file">
-                    <Icon iconId={icon_sparkles()} size={11.0} className="text-accent" />
-                    <Text className="text-2xs font-semibold text-primary">AI Edit</Text>
-                </Row>
-            </Row>
-            {has_file && (
-                <Row className="h-7 px-3 gap-1.5 items-center bg-bg border-b border-subtle">
-                    {str_len(dir_crumb) > 0 && (
-                        <Row className="gap-1.5 items-center">
-                            <Icon iconId={icon_folder()} size={12.0} className="text-muted" />
-                            <Text className="text-xs text-muted">{dir_crumb}</Text>
-                            <Icon iconId={icon_chevron_right()} size={10.0} className="text-muted" />
+    return (
+        <Row className="flex-1 h-full overflow-hidden">
+            {/* Resizable 4-Tab Editor Sidebar */}
+            {s.drawer_open && (
+                <>
+                    <Col w={s.editor_sidebar_w} className="h-full bg-sidebar">
+                        <Row className="h-9 px-1.5 gap-0.5 items-center border-b border-subtle bg-rail">
+                            <Button className={cn("flex-1 h-6 px-1 rounded border-0 text-2xs", s.ed_side_tab === 0 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.ed_side_tab = 0; forge_save(st) }}>Files</Button>
+                            <Button className={cn("flex-1 h-6 px-1 rounded border-0 text-2xs", s.ed_side_tab === 1 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.ed_side_tab = 1; extract_symbols(st.ed_tb, st.ed_sym_names, st.ed_sym_lines); forge_save(st) }}>Syms</Button>
+                            <Button className={cn("flex-1 h-6 px-1 rounded border-0 text-2xs", s.ed_side_tab === 2 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.ed_side_tab = 2; st.focus_id = "ed_search"; forge_save(st) }}>Search</Button>
+                            <Button className={cn("flex-1 h-6 px-1 rounded border-0 text-2xs", s.ed_side_tab === 3 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.ed_side_tab = 3; forge_save(st) }}>Git</Button>
                         </Row>
-                    )}
-                    <Icon iconId={icon_file_code()} size={12.0} className={file_icon_color(leaf_crumb)} />
-                    <Text className="text-xs font-semibold text-primary">{leaf_crumb}</Text>
-                    <Spacer />
-                    <Text className="text-2xs text-muted">{`${total_lines} lines · ${lang_lbl} · UTF-8`}</Text>
-                </Row>
-            )}
-            {props.find_open && (
-                <Row className="h-9 px-3 gap-2 items-center bg-surface border-b border-subtle">
-                    <Input value={props.find_q} placeholder="Find..." focused={props.repl_focus === 0} className="w-[200px] h-7 rounded bg-input border border-subtle text-xs text-primary" />
-                    <Input value={props.repl_q} placeholder="Replace..." focused={props.repl_focus === 1} className="w-[200px] h-7 rounded bg-input border border-subtle text-xs text-primary" />
-                    <KitButton label="Replace" variant="primary" compact={true} />
-                </Row>
-            )}
-            {!has_file && !props.show_diff && (
-                <Col className="flex-1 items-center justify-center gap-3">
-                    <Row className="w-11 h-11 rounded-xl bg-surface border border-subtle items-center justify-center">
-                        <Icon iconId={icon_file_code()} size={20.0} className="text-muted" />
-                    </Row>
-                    <Text className="text-base font-semibold text-primary">No file open</Text>
-                    <Text className="text-xs text-muted">Pick a file from Explorer or press ⌘P to jump straight in.</Text>
-                    <Row className="gap-2 pt-1">
-                        <KitButton label="Open File (⌘P)" iconId={icon_search()} variant="primary" />
-                        <KitButton label="Symbols" iconId={icon_code()} variant="secondary" />
-                        <KitButton label="Open Shell" iconId={icon_terminal()} variant="secondary" />
-                    </Row>
-                </Col>
-            )}
-            {(has_file || props.show_diff) && (
-                <Row className="flex-1 overflow-hidden">
-                    <Scroll scrollX={props.scroll_x} scrollY={sub_y} className="flex-1 py-1.5 cursor-text">
-                        {lines_el}
-                    </Scroll>
-                    <Col className="w-[62px] h-full py-2 px-2 gap-0.5 bg-sidebar border-l border-subtle overflow-hidden">
-                        {mini_bars}
+
+                        {s.ed_side_tab === 0 && (
+                            <Col className="flex-1 overflow-hidden">
+                                <Row className="h-8 px-2 gap-1 items-center border-b border-subtle bg-surface">
+                                    <Text className="text-2xs font-semibold text-muted flex-1">{text_truncate(path_basename(s.workspace_dir), 18)}</Text>
+                                    <IconButton iconId={icon_plus()} size={11.5} tooltip="New File..." className="w-5 h-5 rounded text-muted hover:bg-hover" onClick={() => { const st = forge_get(); st.modal_kind = 4; st.modal_text = ""; st.modal_target_path = st.workspace_dir; st.focus_id = "modal"; forge_save(st) }} />
+                                </Row>
+                                <Scroll
+                                    scrollY={s.sidebar_scroll}
+                                    onScroll={(dy: f64) => { const st = forge_get(); st.sidebar_scroll = forge_clamp_scroll(st.sidebar_scroll, dy); forge_save(st) }}
+                                    className="flex-1 p-2 gap-0.5"
+                                >
+                                    {mapRange(ws_n, (fi: i64) => {
+                                        const fnm = s.ws_files.get(fi)
+                                        const is_dir = str_starts_with(fnm, "▸ ") || str_starts_with(fnm, "▾ ")
+                                        const is_cur = str_eq(str_trim(fnm), s.ed_file_name)
+                                        const ffull = `${s.workspace_dir}/${str_trim(fnm)}`
+                                        return (
+                                            <Row
+                                                className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", is_cur ? "bg-active border border-accent" : "hover:bg-hover")}
+                                                onClick={() => act_click_ws_entry(fi, false)}
+                                                onRightClick={() => act_open_ctx_menu(6, path_basename(fnm), fi, fnm, ffull, "Open in Full Editor|Open in Right Drawer|---|New File...|New Folder...|Copy Path|Reveal in Finder|---|Delete File")}
+                                            >
+                                                <Icon iconId={is_dir ? icon_folder() : icon_file_code()} size={12.5} className={is_dir ? "text-indigo-400" : "text-muted"} />
+                                                <Text className="text-xs font-mono text-primary flex-1">{text_truncate(fnm, 26)}</Text>
+                                            </Row>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+
+                        {s.ed_side_tab === 1 && (
+                            <Scroll className="flex-1 p-2 gap-0.5">
+                                {sym_n === 0 ? (
+                                    <KitEmptyState iconId={icon_code()} title="No symbols" subtitle="Open a source file" />
+                                ) : mapRange(sym_n, (si: i64) => (
+                                    <Row
+                                        className="h-7 px-2 gap-2 items-center rounded hover:bg-hover cursor-pointer"
+                                        onClick={() => {
+                                            const st = forge_get()
+                                            if (si < st.ed_sym_lines.len()) {
+                                                const ln = st.ed_sym_lines.get(si)
+                                                st.ed_tb = st.ed_tb.set_cursor(ln, 0)
+                                                st.ed_scroll = to_f64(ln) * 20.0
+                                                st.ed_show_diff = false
+                                                forge_save(st)
+                                            }
+                                        }}
+                                    >
+                                        <Text className="text-xs font-mono text-primary flex-1">{text_truncate(s.ed_sym_names.get(si), 24)}</Text>
+                                        <Text className="text-2xs font-mono text-muted">{si < s.ed_sym_lines.len() ? `${s.ed_sym_lines.get(si) + 1}` : ""}</Text>
+                                    </Row>
+                                ))}
+                            </Scroll>
+                        )}
+
+                        {s.ed_side_tab === 2 && (
+                            <Col className="flex-1 p-2 gap-2 overflow-hidden">
+                                <Row className="h-8 px-2 gap-1.5 items-center rounded-lg bg-input border border-accent">
+                                    <Icon iconId={icon_search()} size={12.0} className="text-muted" />
+                                    <Input
+                                        value={s.ed_search_q}
+                                        placeholder="Search in workspace (Enter)..."
+                                        focused={str_eq(s.focus_id, "ed_search")}
+                                        className="flex-1 h-7 px-0 bg-transparent border-0 text-xs text-primary"
+                                        onClick={() => { const st = forge_get(); st.focus_id = "ed_search"; forge_save(st) }}
+                                        onChange={(next: string) => { const st = forge_get(); st.ed_search_q = next; forge_save(st) }}
+                                        onKeyDown={(key: i64) => { if (key === 36 || key === 76) { act_ed_search_workspace(s.ed_search_q) } }}
+                                    />
+                                </Row>
+                                <Scroll className="flex-1 gap-1">
+                                    {hit_n === 0 ? (
+                                        <KitEmptyState iconId={icon_search()} title="Workspace Search" subtitle="Press Enter to ripgrep files" />
+                                    ) : mapRange(hit_n, (hi: i64) => {
+                                        const h = s.ed_search_hits.get(hi)
+                                        const fpart = str_split(h, ":", 0)
+                                        const lnum = parse_i64(str_split(h, ":", 1))
+                                        return (
+                                            <Col
+                                                className="p-2 gap-0.5 rounded hover:bg-hover cursor-pointer"
+                                                onClick={() => {
+                                                    act_open_file_path(`${s.workspace_dir}/${fpart}`, false)
+                                                    const st = forge_get()
+                                                    const tl = lnum > 0 ? lnum - 1 : 0
+                                                    st.ed_tb = st.ed_tb.set_cursor(tl, 0)
+                                                    st.ed_scroll = to_f64(tl) * 20.0
+                                                    forge_save(st)
+                                                }}
+                                            >
+                                                <Text className="text-2xs font-mono font-semibold text-accent">{`${path_basename(fpart)}:${lnum}`}</Text>
+                                                <Text className="text-2xs font-mono text-muted">{text_truncate(h, 34)}</Text>
+                                            </Col>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+
+                        {s.ed_side_tab === 3 && (
+                            <Col className="flex-1 p-3 gap-2">
+                                <Text className="text-xs font-semibold text-primary">{`Branch: ${s.git_branch}`}</Text>
+                                <Text className="text-2xs text-muted">{`${s.review_changed_cnt} modified files`}</Text>
+                                <Button iconId={icon_git_branch()} className="h-8 rounded-lg bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white" onClick={() => act_open_git_topbar()}>Open Full Git Client</Button>
+                            </Col>
+                        )}
                     </Col>
-                </Row>
-            )}
-            {props.term_open && (
-                <Col className="h-[180px] p-2.5 gap-1 bg-sidebar border-t border-strong">
-                    <Row className="items-center gap-2">
-                        <Icon iconId={icon_terminal()} size={12.0} className="text-success" />
-                        <Text className="text-2xs font-semibold text-secondary">INTEGRATED TERMINAL</Text>
-                    </Row>
-                    <Col className="flex-1 gap-0.5 overflow-hidden">{term_lines}</Col>
-                    <Input
-                        value={props.term_input}
-                        placeholder="$ type shell command..."
-                        focused={props.term_focused}
-                        className="w-full h-7 rounded bg-input border border-subtle text-xs font-mono text-primary"
+
+                    <KitResizeHandle
+                        key="resize:ed-sidebar"
+                        vertical={true}
+                        onDrag={(dx: f64, _dy: f64) => act_resize_editor_sidebar(dx)}
+                        onReset={() => { const st = forge_get(); st.editor_sidebar_w = 248.0; forge_save(st) }}
                     />
-                </Col>
+                </>
             )}
-        </Col>
+
+            {/* Center Editor Pane */}
+            <Col className="flex-1 h-full relative bg-bg overflow-hidden">
+                <Row className="h-9 px-2.5 gap-1.5 items-center border-b border-subtle bg-rail">
+                    <HScroll
+                        scrollX={s.ed_tab_scroll_x}
+                        onScrollX={(dx: f64) => { const st = forge_get(); st.ed_tab_scroll_x = forge_clamp_scroll_x(st.ed_tab_scroll_x, dx); forge_save(st) }}
+                        className="flex-1 h-7 gap-1 items-center"
+                    >
+                        {mapRange(tab_n, (ti: i64) => {
+                            const act = ti === s.active_ed_tab
+                            const tnm = s.ed_tab_names.get(ti)
+                            const tp = ti < s.ed_tab_paths.len() ? s.ed_tab_paths.get(ti) : ""
+                            return (
+                                <Row
+                                    className={cn("h-6 px-2.5 gap-1.5 items-center rounded-md cursor-pointer border", act ? "bg-active border-strong" : "border-transparent hover:bg-hover")}
+                                    onClick={() => act_select_editor_tab(ti)}
+                                    onRightClick={() => act_open_ctx_menu(7, tnm, ti, tnm, tp, "Close|Close Others|---|Copy Path|Reveal in Finder")}
+                                >
+                                    <Text className={cn("text-xs", act ? "text-primary font-medium" : "text-muted")}>
+                                        {act && s.ed_dirty ? `● ${text_truncate(tnm, 16)}` : text_truncate(tnm, 18)}
+                                    </Text>
+                                    <IconButton iconId={icon_x()} size={9.0} className="w-4 h-4 rounded-full text-muted hover:bg-hover" onClick={() => act_close_editor_tab(ti)} />
+                                </Row>
+                            )
+                        })}
+                    </HScroll>
+                    {has_file && (
+                        <>
+                            <Button iconId={icon_floppy()} tooltip="Save (⌘S)" className={cn("h-6 px-2 rounded border text-2xs", s.ed_dirty ? "bg-accent border-accent text-white" : "bg-pill border-subtle text-secondary hover:bg-hover")} onClick={() => act_ed_save()}>Save</Button>
+                            <IconButton iconId={icon_search()} size={12.0} active={s.ed_find_open} tooltip="Find & Replace (⌘F)" className="w-6 h-6 rounded hover:bg-hover text-muted" onClick={() => { const st = forge_get(); st.ed_find_open = !st.ed_find_open; st.focus_id = st.ed_find_open ? "ed_find" : "ed_code"; forge_save(st) }} />
+                        </>
+                    )}
+                    <Button
+                        iconId={icon_file_diff()}
+                        className={cn("h-6 px-2 rounded border text-2xs", s.ed_show_diff ? "bg-active border-accent text-primary" : "bg-pill border-subtle text-secondary hover:bg-hover")}
+                        onClick={() => {
+                            const st = forge_get()
+                            st.ed_show_diff = !st.ed_show_diff
+                            if (st.ed_show_diff) {
+                                const d = str_trim(exec_capture(`git -C "${st.workspace_dir}" diff -- "${st.ed_file_path}" 2>&1`))
+                                st.ed_diff_cache = str_len(d) === 0 ? "No diff for this file." : d
+                            }
+                            forge_save(st)
+                        }}
+                    >Diff</Button>
+                    <Button
+                        iconId={icon_terminal()}
+                        className={cn("h-6 px-2 rounded border text-2xs", s.term_open ? "bg-active border-accent text-primary" : "bg-pill border-subtle text-secondary hover:bg-hover")}
+                        onClick={() => {
+                            const st = forge_get()
+                            st.term_open = !st.term_open
+                            if (st.term_open) { st.focus_id = "pty_term"; forge_save(st); act_term_ensure() } else { forge_save(st) }
+                        }}
+                    >Term</Button>
+                    <Button
+                        iconId={icon_sparkles()}
+                        className="h-6 px-2 rounded bg-accent-soft hover:bg-hover border border-accent text-2xs text-accent"
+                        onClick={() => {
+                            const st = forge_get()
+                            st.mode = 0
+                            st.input_text = has_file ? `Edit @${st.ed_file_name} ` : ""
+                            st.focus_id = "composer"
+                            forge_save(st)
+                        }}
+                    >Ask AI</Button>
+                </Row>
+
+                {/* Floating Find & Replace Bar (`⌘F`) */}
+                {s.ed_find_open && has_file && (
+                    <Col className="absolute top-11 right-4 w-[320px] p-2.5 gap-1.5 rounded-xl bg-elevated border border-strong shadow-lg z-30">
+                        <Row className="gap-1.5 items-center">
+                            <Input value={s.ed_find_q} placeholder="Find..." focused={str_eq(s.focus_id, "ed_find")} className="flex-1 h-7 rounded bg-input border border-accent text-xs text-primary" onClick={() => { const st = forge_get(); st.focus_id = "ed_find"; forge_save(st) }} onChange={(next: string) => { const st = forge_get(); st.ed_find_q = next; forge_save(st) }} />
+                            <IconButton iconId={icon_x()} size={11.0} className="w-6 h-6 rounded text-muted hover:bg-hover" onClick={() => { const st = forge_get(); st.ed_find_open = false; st.focus_id = "ed_code"; forge_save(st) }} />
+                        </Row>
+                        <Row className="gap-1.5 items-center">
+                            <Input value={s.ed_repl_q} placeholder="Replace with..." focused={str_eq(s.focus_id, "ed_repl")} className="flex-1 h-7 rounded bg-input border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.focus_id = "ed_repl"; forge_save(st) }} onChange={(next: string) => { const st = forge_get(); st.ed_repl_q = next; forge_save(st) }} />
+                            <Button className="h-7 px-2.5 rounded bg-accent border border-accent text-2xs text-white" onClick={() => {
+                                const st = forge_get()
+                                if (str_len(st.ed_find_q) > 0) {
+                                    st.ed_tb = st.ed_tb.replace_all(st.ed_find_q, st.ed_repl_q)
+                                    st.ed_dirty = true
+                                    forge_save(st)
+                                    act_show_toast(`Replaced "${st.ed_find_q}"`, 1800)
+                                }
+                            }}>Replace All</Button>
+                        </Row>
+                    </Col>
+                )}
+
+                {!has_file && !s.ed_show_diff ? (
+                    <Col className="flex-1 items-center justify-center gap-4">
+                        <Icon iconId={icon_code()} size={28.0} className="text-muted" />
+                        <Text className="text-sm font-semibold text-primary">No file open in Editor</Text>
+                        <Row className="gap-2">
+                            <Button iconId={icon_folder_open()} className="h-8 px-3 rounded-lg bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => {
+                                const p = str_trim(open_file_dialog_path("Open File in Editor"))
+                                if (str_len(p) > 0 && fs_exists(p)) { act_open_file_path(p, false) }
+                            }}>Open File</Button>
+                            <Button iconId={icon_git_branch()} className="h-8 px-3 rounded-lg bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => act_open_git_topbar()}>Git Client</Button>
+                            <Button iconId={icon_terminal()} className="h-8 px-3 rounded-lg bg-pill hover:bg-hover border border-subtle text-xs text-primary" onClick={() => {
+                                const st = forge_get(); st.term_open = true; st.focus_id = "pty_term"; forge_save(st); act_term_ensure()
+                            }}>Terminal</Button>
+                        </Row>
+                    </Col>
+                ) : s.ed_show_diff ? (
+                    <Scroll
+                        scrollY={s.ed_scroll}
+                        scrollX={s.ed_scroll_x}
+                        onScroll={(dy: f64) => { const st = forge_get(); st.ed_scroll = forge_clamp_scroll(st.ed_scroll, dy); forge_save(st) }}
+                        onScrollX={(dx: f64) => { const st = forge_get(); st.ed_scroll_x = forge_clamp_scroll_x(st.ed_scroll_x, dx); forge_save(st) }}
+                        className="flex-1 p-3 gap-0.5 bg-input"
+                    >
+                        {mapRange(str_split_count(s.ed_diff_cache, "\n") > 220 ? 220 : str_split_count(s.ed_diff_cache, "\n"), (li: i64) => {
+                            const ln = str_split(s.ed_diff_cache, "\n", li)
+                            let cls = "text-xs font-mono text-secondary"
+                            if (str_starts_with(ln, "+") && !str_starts_with(ln, "+++")) { cls = "text-xs font-mono text-success" }
+                            else if (str_starts_with(ln, "-") && !str_starts_with(ln, "---")) { cls = "text-xs font-mono text-danger" }
+                            else if (str_starts_with(ln, "@@")) { cls = "text-xs font-mono text-cyan-400" }
+                            return <Text className={cls}>{ln}</Text>
+                        })}
+                    </Scroll>
+                ) : (
+                    <Scroll
+                        scrollY={s.ed_scroll}
+                        scrollX={s.ed_scroll_x}
+                        onClick={() => { const st = forge_get(); st.focus_id = "ed_code"; forge_save(st) }}
+                        onScroll={(dy: f64) => { const st = forge_get(); st.ed_scroll = forge_clamp_scroll(st.ed_scroll, dy); forge_save(st) }}
+                        onScrollX={(dx: f64) => { const st = forge_get(); st.ed_scroll_x = forge_clamp_scroll_x(st.ed_scroll_x, dx); forge_save(st) }}
+                        className={cn("flex-1 p-3 gap-0.5 bg-input cursor-text border-l-2", code_focused ? "border-accent" : "border-transparent")}
+                    >
+                        {mapRange(show_lines, (li: i64) => {
+                            const is_cur_line = li === s.ed_tb.cursor_line
+                            return (
+                                <Row
+                                    className={cn("gap-3 items-center rounded px-1 cursor-text", is_cur_line && code_focused ? "bg-active" : "")}
+                                    onClick={() => {
+                                        const st = forge_get()
+                                        st.focus_id = "ed_code"
+                                        st.ed_tb = st.ed_tb.set_cursor(li, str_len(st.ed_tb.line_at(li)))
+                                        forge_save(st)
+                                    }}
+                                >
+                                    <Text className="w-10 text-2xs font-mono text-muted text-right">{`${li + 1}`}</Text>
+                                    <CodeLine className="text-xs" text={s.ed_tb.line_at(li)} />
+                                </Row>
+                            )
+                        })}
+                    </Scroll>
+                )}
+
+                {/* Resizable Multi-Tab Interactive Bottom PTY Terminal */}
+                {s.term_open && (
+                    <TerminalPanel
+                        showResizeTop={true}
+                        onCloseDock={() => { const st = forge_get(); st.term_open = false; st.focus_id = "ed_code"; forge_save(st) }}
+                    />
+                )}
+            </Col>
+        </Row>
     )
-    const _res = paint_react_region(vp.win, editor, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
-    return to_f64(total_lines) * line_h + 64.0
 }

@@ -1,477 +1,416 @@
-/// Declarative `.arcax` + Tailwind Right Side Tools Drawer (ForgeADE Go Parity):
-/// - Floating by default (Pin toggle to dock, Maximize for split Explorer + Code view)
-/// - Multi-tool header tabs: Files (Workspace Explorer Tree + Open File Sub-Tabs), Changes (Diffs),
-///   Notes (Scratchpad + Save), Terminal (Integrated PTY), and `+` Open-a-Pane Launcher!
+/// Pure React + Tailwind `.arcax` Resizable Floating Right Inspector Drawer (`<RightDrawer />`).
+/// Features left-edge drag resize, Files Explorer with right-click CRUD, Working Tree Changes + inline Commit,
+/// Notes TextArea, embedded multi-tab `<TerminalPanel />`, and `+` Open-a-Pane Launcher.
 
-import { StringVec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, IconButton, Button, Input, TextArea, CodeLine, Scroll, Spacer, cn, text_truncate } from "ui"
+import { clipboard_write, open_file_dialog_path, exec_capture } from "native"
+import { exists as fs_exists } from "std/fs"
+import { KitPopoverCard, KitEmptyState, KitResizeHandle } from "./kit"
+import { TerminalPanel } from "./TerminalPanel"
 import {
-    Col, Row, View, Text, Icon, IconButton, Button, Input, TextArea, CodeBlock, CodeLine, Divider, Spacer, Scroll, HScroll,
-    cn, text_truncate, anim_enter, ease_out_cubic
-} from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitBadge, KitPopoverCard } from "./kit"
-import { topbar_height } from "@/app/native/pkg/theme"
-import { right_drawer_width } from "../utils/ui_helpers.arca"
+    forge_get, forge_save, forge_clamp_scroll, forge_clamp_scroll_x, path_basename,
+    act_click_ws_entry, act_open_file_path, act_select_editor_tab, act_close_editor_tab,
+    act_open_changes_sidebar, act_select_changed_file, act_stage_all, act_commit_drawer, act_show_toast
+} from "../store/forge_state.arca"
+import { act_resize_right_drawer, act_open_ctx_menu, act_term_ensure, act_ssh_open_modal } from "../store/forge_actions.arca"
+import { save_workspace_notes } from "@/core/sessions"
+import { inspect_summary } from "@/core/dbviewer"
 import {
-    icon_x, icon_pin, icon_maximize, icon_plus, icon_file_text, icon_git_branch,
-    icon_code, icon_folder, icon_file_code, icon_chevron_right, icon_chevron_down,
-    icon_external_link, icon_terminal, icon_copy, icon_globe, icon_database,
-    icon_refresh, icon_check, icon_panel_left, icon_by_name
+    icon_folder, icon_git_branch, icon_file_text, icon_file_code, icon_file_diff,
+    icon_terminal, icon_plus, icon_pin, icon_maximize, icon_x, icon_copy, icon_refresh,
+    icon_external_link, icon_floppy, icon_globe, icon_server, icon_database, icon_folder_open
 } from "@/app/native/pkg/icons"
 import {
-    len as str_len, eq as str_eq, starts_with as str_starts_with, ends_with as str_ends_with,
-    split as str_split, split_count as str_split_count, rfind as str_rfind,
-    sub as str_sub, slice as str_slice, count as str_count, upper as str_upper
+    len as str_len, eq as str_eq, trim as str_trim, starts_with as str_starts_with,
+    split as str_split, split_count as str_split_count
 } from "std/string"
 
-export struct RightDrawerProps {
-    scroll_x: f64,
-    scroll_y: f64,
-    tab: i64,
-    pinned: bool,
-    expanded: bool,
-    show_tree: bool,
-    ws_files: StringVec,
-    ed_file_name: string,
-    ed_file_path: string,
-    ed_text: string,
-    ed_tab_names: StringVec,
-    active_ed_tab: i64,
-    file_diff: bool,
-    notes_text: string,
-    notes_focused: bool,
-    diff_cache: string,
-    changed_cnt: i64,
-    term_buf: string,
-    git_files: StringVec,
-    git_codes: StringVec,
-    git_sel_path: string,
-    git_commit_msg: string,
-    git_commit_focused: bool
+function DiffViewer(diff_text: string, scrollY: f64, scrollX: f64, onScrollY: (f64) -> void, onScrollX: (f64) -> void): Element {
+    const lcnt = str_split_count(diff_text, "\n")
+    const cap = lcnt > 180 ? 180 : lcnt
+    return (
+        <Scroll scrollY={scrollY} scrollX={scrollX} onScroll={onScrollY} onScrollX={onScrollX} className="flex-1 p-2.5 gap-0.5 bg-input">
+            {mapRange(cap, (li: i64) => {
+                const ln = str_split(diff_text, "\n", li)
+                let col_cls = "text-xs font-mono text-secondary"
+                if (str_starts_with(ln, "+") && !str_starts_with(ln, "+++")) { col_cls = "text-xs font-mono text-success" }
+                else if (str_starts_with(ln, "-") && !str_starts_with(ln, "---")) { col_cls = "text-xs font-mono text-danger" }
+                else if (str_starts_with(ln, "@@") || str_starts_with(ln, "diff ")) { col_cls = "text-xs font-mono text-cyan-400" }
+                return <Text className={col_cls}>{ln}</Text>
+            })}
+        </Scroll>
+    )
 }
 
-function file_ext_badge(name: string): string {
-    const dot = str_rfind(name, ".")
-    if (dot < 0 || dot + 1 >= str_len(name)) { return "TXT" }
-    return str_upper(str_sub(name, dot + 1, str_len(name)))
-}
+export function RightDrawer(): Element {
+    const s = forge_get()
+    if (!s.right_drawer_open) { return <></> }
 
-function file_leaf(path: string): string {
-    const idx = str_rfind(path, "/")
-    if (idx < 0 || idx + 1 >= str_len(path)) { return path }
-    return str_slice(path, idx + 1)
-}
+    const total_lines = s.ed_tb.line_count()
+    const has_file = str_len(s.ed_file_name) > 0
+    const chg_n = s.git_unstaged_p.len() > 24 ? 24 : s.git_unstaged_p.len()
+    const ws_n = s.ws_files.len() > 140 ? 140 : s.ws_files.len()
+    const et_n = s.ed_tab_names.len() > 8 ? 8 : s.ed_tab_names.len()
 
-function rd_file_tone(name: string): string {
-    if (str_ends_with(name, ".arca") || str_ends_with(name, ".arcax")) { return "text-violet-400" }
-    if (str_ends_with(name, ".rs")) { return "text-amber-400" }
-    if (str_ends_with(name, ".ts") || str_ends_with(name, ".tsx") || str_ends_with(name, ".js")) { return "text-cyan-400" }
-    if (str_ends_with(name, ".md")) { return "text-sky-400" }
-    if (str_ends_with(name, ".json") || str_ends_with(name, ".toml")) { return "text-emerald-400" }
-    return "text-muted"
-}
+    return (
+        <KitPopoverCard w={s.right_drawer_w} className="top-[44px] right-[8px] bottom-[32px] bg-sidebar z-30">
+            <Row className="flex-1 h-full overflow-hidden">
+                {/* Interactive Left-Edge Resize Handle */}
+                <KitResizeHandle
+                    key="resize:right-drawer"
+                    vertical={true}
+                    onDrag={(dx: f64, _dy: f64) => act_resize_right_drawer(dx)}
+                    onReset={() => { const st = forge_get(); st.right_drawer_w = 480.0; st.right_drawer_expanded = false; forge_save(st) }}
+                />
 
-function build_explorer_rows(props: RightDrawerProps): i64 {
-    const rows = el_list_new()
-    const n = props.ws_files.len()
-    const show_n = n > 250 ? 250 : n
-    let i: i64 = 0
-    while (i < show_n) {
-        const raw = props.ws_files.get(i)
-        const is_closed = str_starts_with(raw, "▸ ")
-        const is_open = str_starts_with(raw, "▾ ")
-        const is_dir = is_closed || is_open
-        const clean = is_dir ? str_slice(raw, 4) : raw
-        const depth = str_count(clean, "/")
-        const pad_l = depth === 0 ? "pl-2" : (depth === 1 ? "pl-5" : (depth === 2 ? "pl-8" : "pl-11"))
-        const disp = file_leaf(clean)
-        const act = !is_dir && str_len(props.ed_file_name) > 0 && str_eq(clean, props.ed_file_name)
-        if (is_dir) {
-            el_list_push(
-                rows,
-                <Row key={`rd:ws_file:${i}`} className={cn("h-7 pr-2 gap-1.5 items-center rounded-md hover:bg-hover active:bg-active cursor-pointer", pad_l)} tooltip={clean}>
-                    <Icon iconId={is_open ? icon_chevron_down() : icon_chevron_right()} size={11.0} className="text-muted" />
-                    <Icon iconId={icon_folder()} size={13.0} className={is_open ? "text-indigo-400" : "text-secondary"} />
-                    <Text className="text-xs font-medium text-primary">{text_truncate(disp, 28)}</Text>
-                </Row>
-            )
-        } else {
-            el_list_push(
-                rows,
-                <Row key={`rd:ws_file:${i}`} className={cn("h-7 pr-2 gap-1.5 items-center rounded-md cursor-pointer", cn(pad_l, act ? "bg-active" : "hover:bg-hover active:bg-active"))} tooltip={clean}>
-                    <View className="w-2.5 h-2.5" />
-                    <Icon iconId={icon_file_code()} size={12.5} className={act ? "text-accent" : rd_file_tone(disp)} />
-                    <Text className={cn("text-xs", act ? "text-primary font-semibold" : "text-secondary")}>{text_truncate(disp, 30)}</Text>
-                </Row>
-            )
-        }
-        i = i + 1
-    }
-    return rows
-}
-
-function build_code_rows(props: RightDrawerProps): i64 {
-    const body = el_list_new()
-    if (props.file_diff) {
-        const dn = str_split_count(props.diff_cache, "\n")
-        const show_n = dn > 400 ? 400 : dn
-        let i: i64 = 0
-        while (i < show_n) {
-            const ln = str_split(props.diff_cache, "\n", i)
-            const is_add = str_starts_with(ln, "+")
-            const is_del = str_starts_with(ln, "-")
-            const is_hdr = str_starts_with(ln, "@@") || str_starts_with(ln, "diff ")
-            const cls = cn(
-                "min-w-[1040px] px-2.5 py-0.5 font-mono text-2xs cursor-text",
-                is_add
-                    ? "bg-emerald-900/30 text-success"
-                    : (is_del ? "bg-red-900/30 text-danger" : (is_hdr ? "bg-elevated text-cyan-400 font-semibold" : "text-secondary"))
-            )
-            el_list_push(body, <Text className={cls}>{text_truncate(ln, 200)}</Text>)
-            i = i + 1
-        }
-        return body
-    }
-    const ln_cnt = str_split_count(props.ed_text, "\n")
-    const show_n = ln_cnt > 400 ? 400 : ln_cnt
-    let i: i64 = 0
-    while (i < show_n) {
-        const ln = str_split(props.ed_text, "\n", i)
-        el_list_push(
-            body,
-            <Row className="min-w-[1040px] h-5 px-2 gap-3 items-center hover:bg-hover cursor-text">
-                <Text className="w-8 text-2xs font-mono text-muted text-right">{`${i + 1}`}</Text>
-                <CodeLine className="text-xs">{text_truncate(ln, 200)}</CodeLine>
-            </Row>
-        )
-        i = i + 1
-    }
-    return body
-}
-
-export function paint_right_drawer_arcax(vp: ViewportCtx, props: RightDrawerProps): f64 needs { Ui } {
-    el_arena_reset()
-    const prog = ease_out_cubic(anim_enter("overlay:right_drawer", true, 16.0))
-    const dw = right_drawer_width(vp.ww, props.expanded)
-    const base_x = props.pinned ? vp.ww - dw : vp.ww - dw - 10.0
-    const dx = base_x + (1.0 - prog) * 20.0
-    const dy = props.pinned ? topbar_height() : topbar_height() + 10.0
-    const dh = props.pinned ? vp.wh - topbar_height() : vp.wh - topbar_height() - 20.0
-
-    const has_open_file = str_len(props.ed_file_path) > 0 && str_len(props.ed_file_name) > 0 && !str_eq(props.ed_file_name, "Untitled")
-    const showing_tree_only = props.tab === 0 && (props.show_tree || !has_open_file) && !props.expanded
-    const stn = props.ed_tab_names.len()
-
-    // Sub-tabs for opened files (only real opened files!)
-    const sub_tabs = el_list_new()
-    let si: i64 = 0
-    while (si < stn && si < 10) {
-        const is_act = si === props.active_ed_tab && !showing_tree_only
-        const fnm = props.ed_tab_names.get(si)
-        el_list_push(
-            sub_tabs,
-            <Row key={`rd:subtab:${si}`} className={cn("h-6 px-2 gap-1.5 items-center rounded-md cursor-pointer border", is_act ? "bg-active border-strong" : "bg-transparent border-transparent hover:bg-hover")}>
-                <Icon iconId={icon_file_code()} size={11.0} className={is_act ? "text-violet-400" : rd_file_tone(fnm)} />
-                <Text className={cn("text-2xs font-medium", is_act ? "text-primary" : "text-muted")}>{text_truncate(fnm, 18)}</Text>
-                <Row key={`rd:subtab_close:${si}`} className="w-3.5 h-3.5 items-center justify-center rounded-full hover:bg-hover cursor-pointer" tooltip="Close file tab">
-                    <Icon iconId={icon_x()} size={9.0} className="text-muted hover:text-primary" />
-                </Row>
-            </Row>
-        )
-        si = si + 1
-    }
-
-    let footer_left = has_open_file ? props.ed_file_path : `${props.ws_files.len()} workspace items`
-    let footer_right = "UTF-8"
-
-    const content_area = el_list_new()
-    if (props.tab === 0) {
-        if (props.expanded) {
-            // Maximized Split Mode: Workspace File Tree + Open File Viewer side-by-side (ForgeADE Go parity)
-            const tree_rows = build_explorer_rows(props)
-            const code_rows = has_open_file ? build_code_rows(props) : el_list_new()
-            const ln_cnt = has_open_file ? str_split_count(props.ed_text, "\n") : 0
-            footer_right = has_open_file ? `${ln_cnt} lines · UTF-8` : "Explorer"
-            el_list_push(
-                content_area,
-                <Row className="flex-1 overflow-hidden">
-                    <Col className="w-[216px] bg-sidebar border-r border-subtle">
-                        <Row className="h-8 px-3 items-center border-b border-subtle">
-                            <Text className="text-2xs font-semibold text-muted flex-1">EXPLORER</Text>
-                            <IconButton key="rd:open_file" iconId={icon_plus()} size={11.5} tooltip="Open File from Disk..." className="w-5 h-5 rounded hover:bg-hover text-muted" />
+                <Col className="flex-1 h-full overflow-hidden">
+                    {/* Top Tab Strip */}
+                    <Row className="h-10 px-2.5 gap-1 items-center border-b border-subtle bg-rail">
+                        <Row
+                            className={cn("h-7 px-2.5 gap-1.5 items-center rounded-md cursor-pointer", s.right_drawer_tab === 0 ? "bg-active border border-strong text-primary" : "hover:bg-hover text-muted")}
+                            onClick={() => { const st = forge_get(); st.right_drawer_tab = 0; st.right_drawer_scroll = 0.0; forge_save(st) }}
+                        >
+                            <Icon iconId={icon_folder()} size={13.0} className="text-secondary" />
+                            <Text className="text-xs font-medium text-primary">Files</Text>
                         </Row>
-                        <Scroll scrollY={props.scroll_y} className="flex-1 p-1.5 gap-0.5">{tree_rows}</Scroll>
-                    </Col>
-                    <Col className="flex-1 bg-bg overflow-hidden">
-                        {has_open_file ? (
-                            <Col className="flex-1 overflow-hidden">
-                                <Row className="h-9 px-3 gap-2 items-center bg-elevated border-b border-subtle">
-                                    <Icon iconId={icon_file_code()} size={13.0} className="text-violet-400" />
-                                    <Text className="text-xs font-semibold text-primary">{text_truncate(props.ed_file_name, 30)}</Text>
-                                    <KitBadge label={file_ext_badge(props.ed_file_name)} tone="accent" />
-                                    <Spacer />
-                                    <Button key="rd:copy_file" iconId={icon_copy()} tooltip="Copy file content" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">Copy</Button>
-                                    <Button key="rd:diff" tooltip="Toggle File Diff" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary">{props.file_diff ? "Code" : "Diff"}</Button>
-                                    <Button key="rd:open_editor" iconId={icon_external_link()} tooltip="Open in Full Editor" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary">Editor</Button>
-                                </Row>
-                                <Scroll scrollX={props.scroll_x} scrollY={props.scroll_y} className="flex-1 p-2 gap-0.5 bg-bg">{code_rows}</Scroll>
-                            </Col>
-                        ) : (
-                            <Col className="flex-1 items-center justify-center gap-2 p-6">
-                                <Icon iconId={icon_code()} size={26.0} className="text-muted" />
-                                <Text className="text-sm font-medium text-secondary">Select a file from Explorer</Text>
-                                <Text className="text-xs text-muted">Click any file on the left to inspect with syntax highlighting</Text>
-                            </Col>
-                        )}
-                    </Col>
-                </Row>
-            )
-        } else if (showing_tree_only) {
-            const tree_rows = build_explorer_rows(props)
-            footer_left = "Workspace Files Explorer"
-            footer_right = `${props.ws_files.len()} items`
-            el_list_push(
-                content_area,
-                <Col className="flex-1 overflow-hidden">
-                    <Row className="h-8 px-3 gap-2 items-center bg-surface border-b border-subtle">
-                        <Icon iconId={icon_folder()} size={12.0} className="text-indigo-400" />
-                        <Text className="text-xs font-semibold text-primary flex-1">Workspace Files</Text>
-                        <Button key="rd:open_file" iconId={icon_plus()} tooltip="Browse File from Disk..." className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">Browse</Button>
-                        <Button key="rd:open_editor" iconId={icon_external_link()} tooltip="Open Full Code Editor" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">Editor</Button>
-                    </Row>
-                    <Scroll scrollY={props.scroll_y} className="flex-1 p-2 gap-0.5 bg-bg">{tree_rows}</Scroll>
-                </Col>
-            )
-        } else {
-            const code_rows = build_code_rows(props)
-            const ln_cnt = str_split_count(props.ed_text, "\n")
-            footer_right = `${ln_cnt} lines · UTF-8`
-            el_list_push(
-                content_area,
-                <Col className="flex-1 overflow-hidden">
-                    <Row className="h-9 px-2.5 gap-2 items-center bg-elevated border-b border-subtle">
-                        <IconButton key="rd:toggle_tree" iconId={icon_panel_left()} size={13.0} tooltip="Show Workspace File Explorer" className="w-6 h-6 rounded-md hover:bg-hover active:bg-active text-secondary" />
-                        <Icon iconId={icon_file_code()} size={13.0} className="text-violet-400" />
-                        <Text className="text-xs font-semibold text-primary">{text_truncate(props.ed_file_name, 22)}</Text>
-                        <KitBadge label={file_ext_badge(props.ed_file_name)} tone="accent" />
+                        <Row
+                            className={cn("h-7 px-2.5 gap-1.5 items-center rounded-md cursor-pointer", s.right_drawer_tab === 2 ? "bg-active border border-strong text-primary" : "hover:bg-hover text-muted")}
+                            onClick={() => act_open_changes_sidebar()}
+                        >
+                            <Icon iconId={icon_git_branch()} size={13.0} className="text-amber-400" />
+                            <Text className="text-xs font-medium text-primary">
+                                {s.review_changed_cnt > 0 ? `Changes (${s.review_changed_cnt})` : "Changes"}
+                            </Text>
+                        </Row>
+                        <Row
+                            className={cn("h-7 px-2.5 gap-1.5 items-center rounded-md cursor-pointer", s.right_drawer_tab === 1 ? "bg-active border border-strong text-primary" : "hover:bg-hover text-muted")}
+                            onClick={() => { const st = forge_get(); st.right_drawer_tab = 1; st.focus_id = "rd_notes"; forge_save(st) }}
+                        >
+                            <Icon iconId={icon_file_text()} size={13.0} className="text-secondary" />
+                            <Text className="text-xs font-medium text-primary">Notes</Text>
+                        </Row>
+                        <Row
+                            className={cn("h-7 px-2 gap-1 items-center rounded-md cursor-pointer", s.right_drawer_tab === 3 ? "bg-active border border-strong text-primary" : "hover:bg-hover text-muted")}
+                            tooltip="PTY Terminal"
+                            onClick={() => { const st = forge_get(); st.right_drawer_tab = 3; st.focus_id = "pty_term"; forge_save(st); act_term_ensure() }}
+                        >
+                            <Icon iconId={icon_terminal()} size={13.0} className="text-success" />
+                        </Row>
+                        <IconButton
+                            iconId={icon_plus()}
+                            size={13.0}
+                            active={s.right_drawer_tab === 4}
+                            tooltip="Open a pane"
+                            className="w-7 h-7 rounded-md hover:bg-hover text-muted"
+                            onClick={() => { const st = forge_get(); st.right_drawer_tab = 4; forge_save(st) }}
+                        />
+
                         <Spacer />
-                        <Button key="rd:copy_file" iconId={icon_copy()} tooltip="Copy file content" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">Copy</Button>
-                        <Button key="rd:diff" tooltip="Toggle File Diff" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary">{props.file_diff ? "Code" : "Diff"}</Button>
-                        <Button key="rd:open_editor" iconId={icon_external_link()} tooltip="Open in Full Editor" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary">Editor</Button>
+
+                        <IconButton
+                            iconId={icon_pin()}
+                            size={12.5}
+                            active={s.right_drawer_pinned}
+                            tooltip="Pin drawer"
+                            className="w-6 h-6 rounded text-muted hover:bg-hover"
+                            onClick={() => { const st = forge_get(); st.right_drawer_pinned = !st.right_drawer_pinned; forge_save(st) }}
+                        />
+                        <IconButton
+                            iconId={icon_maximize()}
+                            size={12.5}
+                            active={s.right_drawer_expanded}
+                            tooltip="Toggle wide width"
+                            className="w-6 h-6 rounded text-muted hover:bg-hover"
+                            onClick={() => {
+                                const st = forge_get()
+                                st.right_drawer_expanded = !st.right_drawer_expanded
+                                st.right_drawer_w = st.right_drawer_expanded ? 700.0 : 480.0
+                                forge_save(st)
+                            }}
+                        />
+                        <IconButton
+                            iconId={icon_x()}
+                            size={13.0}
+                            tooltip="Close drawer"
+                            className="w-6 h-6 rounded text-muted hover:bg-hover"
+                            onClick={() => { const st = forge_get(); st.right_drawer_open = false; st.focus_id = "composer"; forge_save(st) }}
+                        />
                     </Row>
-                    <Scroll scrollX={props.scroll_x} scrollY={props.scroll_y} className="flex-1 p-2 gap-0.5 bg-bg">{code_rows}</Scroll>
-                </Col>
-            )
-        }
-    } else if (props.tab === 2) {
-        // Working Tree Changes + Commit + Diff Viewer (ForgeADE Go parity!)
-        const chg_rows = el_list_new()
-        const gn = props.git_files.len()
-        const show_g = gn > 24 ? 24 : gn
-        let gi: i64 = 0
-        while (gi < show_g) {
-            const gp = props.git_files.get(gi)
-            const gc = gi < props.git_codes.len() ? props.git_codes.get(gi) : "M"
-            const sel = str_eq(gp, props.git_sel_path)
-            el_list_push(
-                chg_rows,
-                <Row key={`rd:chg_file:${gi}`} className={cn("h-7 px-2 gap-2 items-center rounded-md cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                    <Icon iconId={icon_file_code()} size={12.0} className={sel ? "text-accent" : "text-muted"} />
-                    <Text className={cn("text-xs font-mono flex-1", sel ? "text-primary font-semibold" : "text-secondary")}>{text_truncate(file_leaf(gp), 28)}</Text>
-                    <KitBadge label={gc} tone={str_eq(gc, "?") ? "info" : "warning"} />
-                </Row>
-            )
-            gi = gi + 1
-        }
-        const diff_rows = el_list_new()
-        const dn = str_split_count(props.diff_cache, "\n")
-        const show_n = dn > 400 ? 400 : dn
-        footer_left = str_len(props.git_sel_path) > 0 ? props.git_sel_path : `${props.changed_cnt} changed files in workspace`
-        footer_right = `${dn} diff lines`
-        let i: i64 = 0
-        while (i < show_n) {
-            const ln = str_split(props.diff_cache, "\n", i)
-            const is_add = str_starts_with(ln, "+")
-            const is_del = str_starts_with(ln, "-")
-            const is_hdr = str_starts_with(ln, "@@") || str_starts_with(ln, "diff ")
-            const cls = cn(
-                "min-w-[1040px] px-2.5 py-0.5 font-mono text-2xs cursor-text",
-                is_add
-                    ? "bg-emerald-900/30 text-success"
-                    : (is_del ? "bg-red-900/30 text-danger" : (is_hdr ? "bg-elevated text-cyan-400 font-semibold" : "text-secondary"))
-            )
-            el_list_push(diff_rows, <Text className={cls}>{text_truncate(ln, 200)}</Text>)
-            i = i + 1
-        }
-        el_list_push(
-            content_area,
-            <Col className="flex-1 overflow-hidden">
-                <Row className="h-9 px-3 gap-2 items-center bg-surface border-b border-subtle">
-                    <Text className="text-xs font-semibold text-primary flex-1">Working Tree</Text>
-                    <Button key="rd:stage_all" tooltip="Stage all modified files" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">Stage All</Button>
-                    <Button key="rd:refresh_diff" iconId={icon_refresh()} tooltip="Refresh git diff" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">{`${props.changed_cnt} changes`}</Button>
-                </Row>
-                {gn > 0 && (
-                    <Col className="h-[144px] px-2 py-1.5 gap-0.5 bg-sidebar border-b border-subtle overflow-hidden">
-                        <Scroll scrollY={0.0} className="flex-1 gap-0.5">{chg_rows}</Scroll>
-                    </Col>
-                )}
-                <Row className="px-2.5 py-2 gap-1.5 items-center bg-sidebar border-b border-subtle">
-                    <Input
-                        key="rd:commit_input"
-                        value={props.git_commit_msg}
-                        placeholder="Message (⌘↵ to commit)"
-                        focused={props.git_commit_focused}
-                        className="flex-1 h-7 rounded-md bg-input border border-subtle text-xs text-primary"
-                    />
-                    <Button key="rd:commit_btn" className="h-7 px-2.5 rounded-md bg-accent hover:bg-accent-hover text-2xs font-semibold text-white">Commit</Button>
-                </Row>
-                <Row className="h-8 px-3 gap-2 items-center bg-elevated border-b border-subtle">
-                    <Icon iconId={icon_file_code()} size={12.0} className="text-muted" />
-                    <Text className="text-2xs font-mono text-primary flex-1">{str_len(props.git_sel_path) > 0 ? text_truncate(props.git_sel_path, 32) : "All Workspace Diff"}</Text>
-                    <Button key="rd:open_chg_file" iconId={icon_external_link()} tooltip="Open file in Editor" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary">Open</Button>
-                </Row>
-                <Scroll scrollX={props.scroll_x} scrollY={props.scroll_y} className="flex-1 p-2 gap-0.5 bg-bg">{diff_rows}</Scroll>
-            </Col>
-        )
-    } else if (props.tab === 1) {
-        // Workspace Notes Tab
-        footer_left = "Workspace Notes (.forge/notes.md)"
-        footer_right = `${str_len(props.notes_text)} chars`
-        el_list_push(
-            content_area,
-            <Col className="flex-1 overflow-hidden">
-                <Row className="h-9 px-3 gap-2 items-center bg-surface border-b border-subtle">
-                    <Icon iconId={icon_file_text()} size={12.5} className="text-accent" />
-                    <Text className="text-xs font-semibold text-primary flex-1">Scratchpad & Notes</Text>
-                    <Button key="rd:save_notes" iconId={icon_check()} tooltip="Save workspace notes" className="h-6 px-2.5 rounded-md bg-accent hover:bg-accent-hover text-2xs font-semibold text-white">Save</Button>
-                </Row>
-                <Col className="flex-1 p-3 bg-bg">
-                    <TextArea
-                        key="rd:notes_area"
-                        value={props.notes_text}
-                        placeholder="Write workspace notes, scratchpad, or TODOs..."
-                        focused={props.notes_focused}
-                        scrollY={props.scroll_y}
-                        className="w-full flex-1 min-h-[240px] rounded-lg bg-input border border-subtle text-xs text-primary"
-                    />
-                </Col>
-            </Col>
-        )
-    } else if (props.tab === 3) {
-        // Integrated Terminal Tab
-        footer_left = "Integrated PTY Terminal"
-        footer_right = "/bin/zsh"
-        const tlines = el_list_new()
-        const tcnt = str_split_count(props.term_buf, "\n")
-        const st0 = tcnt > 80 ? tcnt - 80 : 0
-        let ti: i64 = st0
-        while (ti < tcnt) {
-            el_list_push(tlines, <Text className="text-xs font-mono text-secondary">{text_truncate(str_split(props.term_buf, "\n", ti), 160)}</Text>)
-            ti = ti + 1
-        }
-        el_list_push(
-            content_area,
-            <Col className="flex-1 overflow-hidden">
-                <Row className="h-9 px-3 gap-2 items-center bg-surface border-b border-subtle">
-                    <Icon iconId={icon_terminal()} size={12.5} className="text-success" />
-                    <Text className="text-xs font-semibold text-primary flex-1">Shell PTY</Text>
-                    <Button key="rd:open_editor_term" iconId={icon_external_link()} tooltip="Open Full Terminal in Editor" className="h-6 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary">Full PTY</Button>
-                </Row>
-                <Scroll scrollY={props.scroll_y} className="flex-1 p-3 gap-0.5 bg-bg">{tlines}</Scroll>
-            </Col>
-        )
-    } else {
-        // ForgeADE Go Parity: "+" Open a Pane Launcher!
-        footer_left = "Side Tools Launcher"
-        footer_right = "ForgeADE"
-        el_list_push(
-            content_area,
-            <Scroll scrollY={props.scroll_y} className="flex-1 p-4 gap-1.5 bg-bg">
-                <Text className="text-2xs font-semibold text-muted px-2 pb-1">Open a pane</Text>
-                <Row key="rd:launch:files" className="h-9 px-2.5 gap-2.5 items-center rounded-lg hover:bg-hover active:bg-active cursor-pointer">
-                    <Icon iconId={icon_folder()} size={15.0} className="text-indigo-400" />
-                    <Text className="text-xs font-medium text-primary flex-1">Files Explorer</Text>
-                    <Text className="text-2xs text-muted">Workspace tree</Text>
-                </Row>
-                <Row key="rd:launch:changes" className="h-9 px-2.5 gap-2.5 items-center rounded-lg hover:bg-hover active:bg-active cursor-pointer">
-                    <Icon iconId={icon_git_branch()} size={15.0} className="text-amber-400" />
-                    <Text className="text-xs font-medium text-primary flex-1">Changes</Text>
-                    <Text className="text-2xs text-muted">Diffs & review</Text>
-                </Row>
-                <Row key="rd:launch:notes" className="h-9 px-2.5 gap-2.5 items-center rounded-lg hover:bg-hover active:bg-active cursor-pointer">
-                    <Icon iconId={icon_file_text()} size={15.0} className="text-accent" />
-                    <Text className="text-xs font-medium text-primary flex-1">Notes</Text>
-                    <Text className="text-2xs text-muted">Scratchpad</Text>
-                </Row>
-                <Row key="rd:launch:term" className="h-9 px-2.5 gap-2.5 items-center rounded-lg hover:bg-hover active:bg-active cursor-pointer">
-                    <Icon iconId={icon_terminal()} size={15.0} className="text-success" />
-                    <Text className="text-xs font-medium text-primary flex-1">Terminal</Text>
-                    <Text className="text-2xs text-muted">Shell PTY</Text>
-                </Row>
-                <Divider className="my-1.5" />
-                <Text className="text-2xs font-semibold text-muted px-2 pb-1">More tools</Text>
-                <Row key="rd:launch:browser" className="h-9 px-2.5 gap-2.5 items-center rounded-lg hover:bg-hover active:bg-active cursor-pointer">
-                    <Icon iconId={icon_globe()} size={15.0} className="text-cyan-400" />
-                    <Text className="text-xs font-medium text-primary flex-1">Preview Browser</Text>
-                    <Text className="text-2xs text-muted">WKWebView</Text>
-                </Row>
-                <Row key="rd:launch:ssh" className="h-9 px-2.5 gap-2.5 items-center rounded-lg hover:bg-hover active:bg-active cursor-pointer">
-                    <Icon iconId={icon_code()} size={15.0} className="text-violet-400" />
-                    <Text className="text-xs font-medium text-primary flex-1">SSH & Ports</Text>
-                    <Text className="text-2xs text-muted">Remote hosts</Text>
-                </Row>
-                <Row key="rd:launch:db" className="h-9 px-2.5 gap-2.5 items-center rounded-lg hover:bg-hover active:bg-active cursor-pointer">
-                    <Icon iconId={icon_database()} size={15.0} className="text-emerald-400" />
-                    <Text className="text-xs font-medium text-primary flex-1">Database</Text>
-                    <Text className="text-2xs text-muted">SQLite / DuckDB</Text>
-                </Row>
-            </Scroll>
-        )
-    }
 
-    const card_cls = props.pinned
-        ? "w-full h-full p-0 gap-0 bg-sidebar rounded-none border-l border-subtle overflow-hidden"
-        : "w-full h-full p-0 gap-0 bg-sidebar rounded-xl border border-strong shadow-xl overflow-hidden"
+                    {/* Tab 0: Files Explorer & File Inspector */}
+                    {s.right_drawer_tab === 0 && (
+                        <Col className="flex-1 overflow-hidden">
+                            <Row className="h-9 px-2.5 gap-1.5 items-center border-b border-subtle bg-surface">
+                                <Button
+                                    iconId={icon_folder_open()}
+                                    className="h-6 px-2 rounded bg-pill hover:bg-hover border border-subtle text-2xs text-primary"
+                                    onClick={() => { const st = forge_get(); st.right_show_tree = !st.right_show_tree; forge_save(st) }}
+                                >{s.right_show_tree ? "Code" : "Tree"}</Button>
+                                <Button
+                                    className="h-6 px-2 rounded bg-pill hover:bg-hover border border-subtle text-2xs text-secondary"
+                                    onClick={() => {
+                                        const picked = str_trim(open_file_dialog_path("Inspect File"))
+                                        if (str_len(picked) > 0 && fs_exists(picked)) { act_open_file_path(picked, true) }
+                                    }}
+                                >Open...</Button>
+                                <Spacer />
+                                {has_file && (
+                                    <>
+                                        <IconButton iconId={icon_copy()} size={12.0} tooltip="Copy file" className="w-6 h-6 rounded hover:bg-hover text-muted" onClick={() => { const _c = clipboard_write(s.ed_tb.to_text()); act_show_toast(`Copied ${s.ed_file_name}`, 1600) }} />
+                                        <IconButton
+                                            iconId={icon_file_diff()}
+                                            size={12.0}
+                                            active={s.right_file_diff}
+                                            tooltip="Toggle git diff"
+                                            className="w-6 h-6 rounded hover:bg-hover text-muted"
+                                            onClick={() => {
+                                                const st = forge_get()
+                                                st.right_file_diff = !st.right_file_diff
+                                                if (st.right_file_diff) {
+                                                    const d = str_trim(exec_capture(`git -C "${st.workspace_dir}" diff -- "${st.ed_file_path}" 2>&1`))
+                                                    st.ed_diff_cache = str_len(d) === 0 ? "No diff for this file." : d
+                                                }
+                                                forge_save(st)
+                                            }}
+                                        />
+                                        <IconButton
+                                            iconId={icon_external_link()}
+                                            size={12.0}
+                                            tooltip="Open in full Editor"
+                                            className="w-6 h-6 rounded hover:bg-hover text-muted"
+                                            onClick={() => { const st = forge_get(); st.mode = 2; st.drawer_open = true; st.right_drawer_open = false; forge_save(st) }}
+                                        />
+                                    </>
+                                )}
+                            </Row>
 
-    const drawer = (
-        <KitPopoverCard className={card_cls}>
-            <Row className="h-9 px-2.5 gap-1 items-center bg-rail border-b border-subtle">
-                <Row key="rd:tab:0" className={cn("h-7 px-2.5 gap-1.5 items-center rounded-full cursor-pointer border", props.tab === 0 ? "bg-active border-strong text-primary" : "bg-transparent border-transparent hover:bg-hover text-secondary")}>
-                    <Icon iconId={icon_folder()} size={12.0} className={props.tab === 0 ? "text-violet-400" : "text-muted"} />
-                    <Text className={cn("text-xs font-medium", props.tab === 0 ? "text-primary font-semibold" : "text-secondary")}>Files</Text>
-                </Row>
-                <Row key="rd:tab:2" className={cn("h-7 px-2.5 gap-1.5 items-center rounded-full cursor-pointer border", props.tab === 2 ? "bg-active border-strong text-primary" : "bg-transparent border-transparent hover:bg-hover text-secondary")}>
-                    <Icon iconId={icon_git_branch()} size={12.0} className={props.tab === 2 ? "text-amber-400" : "text-muted"} />
-                    <Text className={cn("text-xs font-medium", props.tab === 2 ? "text-primary font-semibold" : "text-secondary")}>
-                        {props.changed_cnt > 0 ? `Changes (${props.changed_cnt})` : "Changes"}
-                    </Text>
-                </Row>
-                <Row key="rd:tab:1" className={cn("h-7 px-2.5 gap-1.5 items-center rounded-full cursor-pointer border", props.tab === 1 ? "bg-active border-strong text-primary" : "bg-transparent border-transparent hover:bg-hover text-secondary")}>
-                    <Icon iconId={icon_file_text()} size={12.0} className={props.tab === 1 ? "text-accent" : "text-muted"} />
-                    <Text className={cn("text-xs font-medium", props.tab === 1 ? "text-primary font-semibold" : "text-secondary")}>Notes</Text>
-                </Row>
-                <IconButton key="rd:tab:4" iconId={icon_plus()} size={12.5} active={props.tab === 4} tooltip="New Pane / Tool Launcher" className={cn("w-6 h-6 rounded-md cursor-pointer", props.tab === 4 ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-muted")} />
-                <Spacer />
-                <IconButton key="rd:pin" iconId={icon_pin()} size={12.0} active={props.pinned} tooltip={props.pinned ? "Unpin Drawer" : "Pin Drawer"} className={cn("w-6 h-6 rounded-md cursor-pointer", props.pinned ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-muted")} />
-                <IconButton key="rd:expand" iconId={icon_maximize()} size={12.0} active={props.expanded} tooltip={props.expanded ? "Restore Drawer Width" : "Expand Split Explorer + File"} className={cn("w-6 h-6 rounded-md cursor-pointer", props.expanded ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-muted")} />
-                <IconButton key="rd:close" iconId={icon_x()} size={12.0} tooltip="Close Right Sidebar (Esc)" className="w-6 h-6 rounded-md hover:bg-hover active:bg-active text-muted" />
-            </Row>
-            {props.tab === 0 && stn > 0 && (
-                <Row className="h-8 px-2 gap-1 items-center bg-surface border-b border-subtle">
-                    <HScroll scrollX={0.0} className="flex-1 h-7 gap-1 items-center">{sub_tabs}</HScroll>
-                </Row>
-            )}
-            <Col className="flex-1 overflow-hidden">{content_area}</Col>
-            <Row className="h-7 px-3 gap-2 items-center bg-rail border-t border-subtle">
-                <Text className="text-2xs font-mono text-muted flex-1">{text_truncate(footer_left, 44)}</Text>
-                <Text className="text-2xs text-muted">{footer_right}</Text>
+                            {et_n > 0 && (
+                                <Row className="h-8 px-2 gap-1 items-center border-b border-subtle bg-rail overflow-hidden">
+                                    {mapRange(et_n, (ti: i64) => {
+                                        const act = ti === s.active_ed_tab
+                                        const tnm = s.ed_tab_names.get(ti)
+                                        const tp = ti < s.ed_tab_paths.len() ? s.ed_tab_paths.get(ti) : ""
+                                        return (
+                                            <Row
+                                                className={cn("h-6 px-2 gap-1 items-center rounded cursor-pointer", act ? "bg-active border border-strong" : "hover:bg-hover")}
+                                                onClick={() => act_select_editor_tab(ti)}
+                                                onRightClick={() => act_open_ctx_menu(7, tnm, ti, tnm, tp, "Close|Close Others|---|Copy Path|Reveal in Finder")}
+                                            >
+                                                <Text className={cn("text-2xs", act ? "text-primary font-medium" : "text-muted")}>
+                                                    {text_truncate(tnm, 14)}
+                                                </Text>
+                                                <IconButton iconId={icon_x()} size={9.0} className="w-4 h-4 rounded-full text-muted hover:bg-hover" onClick={() => act_close_editor_tab(ti)} />
+                                            </Row>
+                                        )
+                                    })}
+                                </Row>
+                            )}
+
+                            {s.right_show_tree || !has_file ? (
+                                <Scroll
+                                    scrollY={s.right_drawer_scroll}
+                                    onScroll={(dy: f64) => { const st = forge_get(); st.right_drawer_scroll = forge_clamp_scroll(st.right_drawer_scroll, dy); forge_save(st) }}
+                                    className="flex-1 p-2 gap-0.5"
+                                >
+                                    {mapRange(ws_n, (fi: i64) => {
+                                        const fnm = s.ws_files.get(fi)
+                                        const is_dir = str_starts_with(fnm, "▸ ") || str_starts_with(fnm, "▾ ")
+                                        const ffull = `${s.workspace_dir}/${str_trim(fnm)}`
+                                        return (
+                                            <Row
+                                                className="h-7 px-2 gap-2 items-center rounded hover:bg-hover cursor-pointer"
+                                                onClick={() => act_click_ws_entry(fi, true)}
+                                                onRightClick={() => act_open_ctx_menu(6, path_basename(fnm), fi, fnm, ffull, "Open in Right Drawer|Open in Full Editor|---|New File...|New Folder...|Copy Path|Reveal in Finder|---|Delete File")}
+                                            >
+                                                <Icon iconId={is_dir ? icon_folder() : icon_file_code()} size={13.0} className={is_dir ? "text-indigo-400" : "text-muted"} />
+                                                <Text className="text-xs font-mono text-primary flex-1">{text_truncate(fnm, 44)}</Text>
+                                            </Row>
+                                        )
+                                    })}
+                                </Scroll>
+                            ) : s.right_file_diff ? (
+                                <DiffViewer
+                                    diff_text={s.ed_diff_cache}
+                                    scrollY={s.right_drawer_scroll}
+                                    scrollX={s.right_drawer_scroll_x}
+                                    onScrollY={(dy: f64) => { const st = forge_get(); st.right_drawer_scroll = forge_clamp_scroll(st.right_drawer_scroll, dy); forge_save(st) }}
+                                    onScrollX={(dx: f64) => { const st = forge_get(); st.right_drawer_scroll_x = forge_clamp_scroll_x(st.right_drawer_scroll_x, dx); forge_save(st) }}
+                                />
+                            ) : (
+                                <Scroll
+                                    scrollY={s.right_drawer_scroll}
+                                    scrollX={s.right_drawer_scroll_x}
+                                    onScroll={(dy: f64) => { const st = forge_get(); st.right_drawer_scroll = forge_clamp_scroll(st.right_drawer_scroll, dy); forge_save(st) }}
+                                    onScrollX={(dx: f64) => { const st = forge_get(); st.right_drawer_scroll_x = forge_clamp_scroll_x(st.right_drawer_scroll_x, dx); forge_save(st) }}
+                                    className="flex-1 p-2.5 gap-0.5 bg-input"
+                                >
+                                    {mapRange(total_lines > 220 ? 220 : total_lines, (li: i64) => (
+                                        <Row className="gap-2.5 items-center">
+                                            <Text className="w-8 text-2xs font-mono text-muted text-right">{`${li + 1}`}</Text>
+                                            <CodeLine className="text-xs" text={s.ed_tb.line_at(li)} />
+                                        </Row>
+                                    ))}
+                                </Scroll>
+                            )}
+                        </Col>
+                    )}
+
+                    {/* Tab 2: Working Tree Changes + Inline Commit + Diff */}
+                    {s.right_drawer_tab === 2 && (
+                        <Col className="flex-1 overflow-hidden">
+                            <Row className="h-9 px-3 gap-2 items-center border-b border-subtle bg-surface">
+                                <Text className="text-xs font-semibold text-primary">Working Tree</Text>
+                                <Spacer />
+                                <Button className="h-6 px-2.5 rounded bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => act_stage_all()}>Stage All</Button>
+                                <Button iconId={icon_refresh()} className="h-6 px-2 rounded bg-pill hover:bg-hover border border-subtle text-2xs text-secondary" onClick={() => act_open_changes_sidebar()}>
+                                    {`${s.review_changed_cnt} changes`}
+                                </Button>
+                            </Row>
+
+                            <Scroll
+                                scrollY={s.right_changes_scroll}
+                                onScroll={(dy: f64) => { const st = forge_get(); st.right_changes_scroll = forge_clamp_scroll(st.right_changes_scroll, dy); forge_save(st) }}
+                                className="h-[156px] p-2 gap-1 border-b border-subtle"
+                            >
+                                {chg_n === 0 ? (
+                                    <KitEmptyState iconId={icon_git_branch()} title="Working tree clean" subtitle="No unstaged edits" />
+                                ) : (
+                                    mapRange(chg_n, (gi: i64) => {
+                                        const fp = s.git_unstaged_p.get(gi)
+                                        const code = gi < s.git_unstaged_c.len() ? s.git_unstaged_c.get(gi) : "M"
+                                        const sel = str_eq(fp, s.git_sel_path)
+                                        return (
+                                            <Row
+                                                className={cn("h-7 px-2.5 gap-2 items-center rounded-md cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover")}
+                                                onClick={() => act_select_changed_file(gi, false)}
+                                            >
+                                                <Icon iconId={icon_file_code()} size={12.5} className="text-muted" />
+                                                <Text className="text-xs font-mono text-primary flex-1">{text_truncate(path_basename(fp), 34)}</Text>
+                                                <Row className="w-5 h-5 rounded-full border border-amber-400 items-center justify-center">
+                                                    <Text className="text-2xs font-bold text-amber-400">{code}</Text>
+                                                </Row>
+                                            </Row>
+                                        )
+                                    })
+                                )}
+                            </Scroll>
+
+                            <Row className="px-2.5 py-2 gap-2 items-center border-b border-subtle bg-surface">
+                                <Input
+                                    value={s.rd_commit_msg}
+                                    placeholder="Message (⌘↵ to commit)"
+                                    focused={str_eq(s.focus_id, "rd_commit")}
+                                    className="flex-1 h-8 rounded-lg bg-input border border-subtle text-xs text-primary"
+                                    onClick={() => { const st = forge_get(); st.focus_id = "rd_commit"; forge_save(st) }}
+                                    onChange={(next: string) => { const st = forge_get(); st.rd_commit_msg = next; forge_save(st) }}
+                                    onKeyDown={(key: i64) => { if (key === 36 || key === 76) { act_commit_drawer() } }}
+                                />
+                                <Button className="h-8 px-3 rounded-lg bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white" onClick={() => act_commit_drawer()}>
+                                    Commit
+                                </Button>
+                            </Row>
+
+                            {str_len(s.git_sel_path) > 0 && (
+                                <Row className="h-8 px-3 gap-2 items-center border-b border-subtle bg-rail">
+                                    <Icon iconId={icon_file_diff()} size={12.0} className="text-muted" />
+                                    <Text className="text-2xs font-mono text-secondary flex-1">{text_truncate(s.git_sel_path, 42)}</Text>
+                                    <Button
+                                        iconId={icon_external_link()}
+                                        className="h-6 px-2 rounded bg-pill hover:bg-hover border border-subtle text-2xs text-primary"
+                                        onClick={() => act_open_file_path(`${s.workspace_dir}/${s.git_sel_path}`, true)}
+                                    >Open</Button>
+                                </Row>
+                            )}
+
+                            <DiffViewer
+                                diff_text={s.ed_diff_cache}
+                                scrollY={s.right_drawer_scroll}
+                                scrollX={s.right_drawer_scroll_x}
+                                onScrollY={(dy: f64) => { const st = forge_get(); st.right_drawer_scroll = forge_clamp_scroll(st.right_drawer_scroll, dy); forge_save(st) }}
+                                onScrollX={(dx: f64) => { const st = forge_get(); st.right_drawer_scroll_x = forge_clamp_scroll_x(st.right_drawer_scroll_x, dx); forge_save(st) }}
+                            />
+                        </Col>
+                    )}
+
+                    {/* Tab 1: Workspace Notes */}
+                    {s.right_drawer_tab === 1 && (
+                        <Col className="flex-1 p-3 gap-2.5">
+                            <Row className="items-center gap-2">
+                                <Text className="text-xs font-semibold text-primary">Workspace Scratchpad</Text>
+                                <Spacer />
+                                <Button
+                                    iconId={icon_floppy()}
+                                    className="h-7 px-2.5 rounded-md bg-accent hover:bg-accent-hover border border-accent text-2xs font-semibold text-white"
+                                    onClick={() => {
+                                        const st = forge_get()
+                                        const _ok = save_workspace_notes(st.notes_text)
+                                        act_show_toast("Saved workspace notes", 1800)
+                                    }}
+                                >Save</Button>
+                            </Row>
+                            <TextArea
+                                value={s.notes_text}
+                                placeholder="Jot down notes, ideas, or snippets..."
+                                focused={str_eq(s.focus_id, "rd_notes")}
+                                scrollY={s.notes_scroll}
+                                className="flex-1 w-full rounded-xl bg-input border border-subtle text-xs text-primary"
+                                onClick={() => { const st = forge_get(); st.focus_id = "rd_notes"; forge_save(st) }}
+                                onChange={(next: string) => { const st = forge_get(); st.notes_text = next; forge_save(st) }}
+                                onScroll={(dy: f64) => { const st = forge_get(); st.notes_scroll = forge_clamp_scroll(st.notes_scroll, dy); forge_save(st) }}
+                            />
+                        </Col>
+                    )}
+
+                    {/* Tab 3: Embedded Multi-Tab Interactive PTY Terminal */}
+                    {s.right_drawer_tab === 3 && (
+                        <TerminalPanel showResizeTop={false} />
+                    )}
+
+                    {/* Tab 4: Open a Pane Launcher */}
+                    {s.right_drawer_tab === 4 && (
+                        <Col className="flex-1 p-4 gap-2">
+                            <Text className="text-xs font-semibold text-muted pb-1">OPEN A PANE</Text>
+                            <Row className="h-10 px-3 gap-2.5 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer" onClick={() => { const st = forge_get(); st.right_drawer_tab = 0; st.right_show_tree = true; forge_save(st) }}>
+                                <Icon iconId={icon_folder()} size={15.0} className="text-indigo-400" />
+                                <Text className="text-xs font-medium text-primary">Files Explorer</Text>
+                            </Row>
+                            <Row className="h-10 px-3 gap-2.5 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer" onClick={() => act_open_changes_sidebar()}>
+                                <Icon iconId={icon_git_branch()} size={15.0} className="text-amber-400" />
+                                <Text className="text-xs font-medium text-primary">Git Changes</Text>
+                            </Row>
+                            <Row className="h-10 px-3 gap-2.5 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer" onClick={() => { const st = forge_get(); st.right_drawer_tab = 1; st.focus_id = "rd_notes"; forge_save(st) }}>
+                                <Icon iconId={icon_file_text()} size={15.0} className="text-cyan-400" />
+                                <Text className="text-xs font-medium text-primary">Workspace Notes</Text>
+                            </Row>
+                            <Row className="h-10 px-3 gap-2.5 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer" onClick={() => {
+                                const st = forge_get(); st.right_drawer_tab = 3; st.focus_id = "pty_term"; forge_save(st); act_term_ensure()
+                            }}>
+                                <Icon iconId={icon_terminal()} size={15.0} className="text-success" />
+                                <Text className="text-xs font-medium text-primary">Interactive PTY Terminal</Text>
+                            </Row>
+                            <Row className="h-10 px-3 gap-2.5 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer" onClick={() => { const st = forge_get(); st.right_drawer_open = false; st.browser_open = true; forge_save(st) }}>
+                                <Icon iconId={icon_globe()} size={15.0} className="text-violet-400" />
+                                <Text className="text-xs font-medium text-primary">Browser Preview</Text>
+                            </Row>
+                            <Row className="h-10 px-3 gap-2.5 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer" onClick={() => { const st = forge_get(); st.right_drawer_open = false; forge_save(st); act_ssh_open_modal() }}>
+                                <Icon iconId={icon_server()} size={15.0} className="text-cyan-400" />
+                                <Text className="text-xs font-medium text-primary">SSH Remote Connections</Text>
+                            </Row>
+                            <Row className="h-10 px-3 gap-2.5 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer" onClick={() => {
+                                const p = str_trim(open_file_dialog_path("Open SQLite / DuckDB"))
+                                const st = forge_get()
+                                st.right_drawer_open = false; st.overlay_kind = 5; st.overlay_title = "Database Viewer"; st.overlay_sub = path_basename(p)
+                                st.overlay_body = str_len(p) > 0 ? inspect_summary(p) : "No database selected."
+                                forge_save(st)
+                            }}>
+                                <Icon iconId={icon_database()} size={15.0} className="text-amber-400" />
+                                <Text className="text-xs font-medium text-primary">Database Inspector</Text>
+                            </Row>
+                        </Col>
+                    )}
+                </Col>
             </Row>
         </KitPopoverCard>
     )
-
-    const res = paint_react_region(vp.win, drawer, dx, dy, dw, dh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
-    return res.content_h
 }

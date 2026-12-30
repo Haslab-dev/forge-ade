@@ -1,176 +1,388 @@
-/// Declarative `.arcax` + Tailwind Workflow Kanban Board (`KanbanBoard`) with Horizontal & Vertical Scroll.
+/// Pure React + Tailwind `.arcax` Kanban Board (`<KanbanBoard />`, `<KanbanDetailModal />`).
+/// Supports Board & List views, Priority Filter Pills, Per-Column Count Badges,
+/// Quick-Move `←`/`→`, Right-Click Context Menus, and Full Detail Modal.
 
-import { StringVec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
-import { Col, Row, Text, Icon, Input, Button, Divider, Spacer, Scroll, HScroll, cn, text_truncate } from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitButton, KitBadge, KitEmptyState } from "./kit"
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, IconButton, Button, Input, TextArea, Scroll, Spacer, cn, text_truncate } from "ui"
+import { KitBadge, KitModalShell } from "./kit"
+import { forge_get, forge_save, forge_clamp_scroll, path_basename, act_show_toast, ForgeState } from "../store/forge_state.arca"
+import { act_open_ctx_menu, act_kb_move_col, act_kb_delete_task } from "../store/forge_actions.arca"
+import { save_board_tasks_full, board_tasks_mtime } from "@/core/sessions"
 import { kb_col_index, kb_matches_filter, kb_matches_search } from "../utils/ui_helpers.arca"
-import { icon_kanban, icon_plus, icon_checklist, icon_by_name } from "@/app/native/pkg/icons"
-import { eq as str_eq } from "std/string"
+import { unix_ms } from "std/time"
+import {
+    icon_kanban, icon_plus, icon_search, icon_trash, icon_bolt,
+    icon_chevron_left, icon_chevron_right, icon_list, icon_layout_grid
+} from "@/app/native/pkg/icons"
+import { len as str_len, eq as str_eq, trim as str_trim } from "std/string"
 
-export struct KanbanBoardProps {
-    x: f64,
-    w: f64,
-    y: f64,
-    h: f64,
-    scroll_x: f64,
-    scroll_y: f64,
-    ws_name: string,
-    new_task: string,
-    search_q: string,
-    search_focus: bool,
-    view_mode: i64,
-    pri_filter: i64,
-    keys: StringVec,
-    titles: StringVec,
-    descs: StringVec,
-    statuses: StringVec,
-    priorities: StringVec,
-    assignees: StringVec
+function col_title(ci: i64): string {
+    if (ci === 0) { return "Todo" }
+    if (ci === 1) { return "In Progress" }
+    if (ci === 2) { return "Review" }
+    return "Done"
 }
 
-function pri_tone(pri: string): string {
-    if (str_eq(pri, "high")) { return "danger" }
-    if (str_eq(pri, "medium")) { return "warning" }
-    return "success"
+function col_code(ci: i64): string {
+    if (ci === 0) { return "todo" }
+    if (ci === 1) { return "in_progress" }
+    if (ci === 2) { return "review" }
+    return "done"
 }
 
-function lane_cards(props: KanbanBoardProps, lane_idx: i64): i64 {
-    const cards = el_list_new()
-    const n = props.keys.len()
-    let i: i64 = 0
-    let shown: i64 = 0
-    while (i < n && shown < 24) {
-        const st = i < props.statuses.len() ? props.statuses.get(i) : "todo"
-        const pri = i < props.priorities.len() ? props.priorities.get(i) : "medium"
-        const ttl = i < props.titles.len() ? props.titles.get(i) : ""
-        const dsc = i < props.descs.len() ? props.descs.get(i) : ""
-        const k = props.keys.get(i)
-        const asg = i < props.assignees.len() ? props.assignees.get(i) : ""
-        if (kb_col_index(st) === lane_idx
-            && kb_matches_filter(pri, props.pri_filter)
-            && kb_matches_search(props.search_q, k, ttl, dsc, asg))
-        {
-            el_list_push(
-                cards,
-                <Col className="p-2.5 gap-1.5 rounded-lg bg-surface hover:bg-hover active:bg-active border border-subtle cursor-pointer" tooltip={ttl}>
-                    <Row className="items-center gap-1.5">
-                        <Text className="text-2xs font-mono text-muted">{k}</Text>
-                        <Spacer />
-                        <KitBadge label={pri} tone={pri_tone(pri)} />
-                    </Row>
-                    <Text className="text-xs font-medium text-primary">{text_truncate(ttl, 42)}</Text>
-                    <Text className="text-2xs text-muted">{text_truncate(asg, 20)}</Text>
-                </Col>
-            )
-            shown = shown + 1
+function pri_filter_label(pf: i64): string {
+    if (pf === 1) { return "High" }
+    if (pf === 2) { return "Med" }
+    if (pf === 3) { return "Low" }
+    return "All"
+}
+
+function count_col(s: ForgeState, ci: i64): i64 {
+    const total = s.kb_keys.len()
+    let c: i64 = 0
+    let ti: i64 = 0
+    while (ti < total) {
+        const st_s = ti < s.kb_statuses.len() ? s.kb_statuses.get(ti) : "todo"
+        if (kb_col_index(st_s) === ci) {
+            const k = s.kb_keys.get(ti)
+            const ttl = ti < s.kb_titles.len() ? s.kb_titles.get(ti) : ""
+            const dsc = ti < s.kb_descs.len() ? s.kb_descs.get(ti) : ""
+            const pri = ti < s.kb_priorities.len() ? s.kb_priorities.get(ti) : "medium"
+            const asg = ti < s.kb_assignees.len() ? s.kb_assignees.get(ti) : ""
+            if (kb_matches_filter(pri, s.kb_pri_filter) && kb_matches_search(s.kb_search_q, k, ttl, dsc, asg)) {
+                c = c + 1
+            }
         }
-        i = i + 1
+        ti = ti + 1
     }
-    if (shown === 0) {
-        el_list_push(cards, <KitEmptyState iconId={icon_checklist()} title="No tasks" subtitle="Use quick-add above" />)
-    }
-    return cards
+    return c
 }
 
-function lane_count(props: KanbanBoardProps, lane_idx: i64): i64 {
-    let cnt: i64 = 0
-    let i: i64 = 0
-    while (i < props.keys.len()) {
-        const st = i < props.statuses.len() ? props.statuses.get(i) : "todo"
-        if (kb_col_index(st) === lane_idx) { cnt = cnt + 1 }
-        i = i + 1
+export function KanbanBoard(): Element {
+    const s = forge_get()
+    const total = s.kb_keys.len()
+
+    const add_task = () => {
+        const st = forge_get()
+        const t = str_trim(st.kb_new_task)
+        if (str_len(t) === 0) { return }
+        const n = st.kb_ids.len() + 1
+        st.kb_ids.push(`task-${unix_ms()}`)
+        st.kb_keys.push(`FORGE-${n}`)
+        st.kb_titles.push(t)
+        st.kb_descs.push("")
+        st.kb_statuses.push("todo")
+        st.kb_priorities.push("medium")
+        st.kb_assignees.push("Agent")
+        st.kb_new_task = ""
+        const _ok = save_board_tasks_full(st.workspace_dir, st.kb_ids, st.kb_keys, st.kb_titles, st.kb_descs, st.kb_statuses, st.kb_priorities, st.kb_assignees)
+        st.kb_mtime = board_tasks_mtime(st.workspace_dir)
+        forge_save(st)
+        act_show_toast(`Created FORGE-${n}`, 2000)
     }
-    return cnt
-}
 
-function clamp_lane_scroll(scroll_y: f64, card_count: i64, view_h: f64): f64 {
-    const content_h = to_f64(card_count) * 92.0 + 16.0
-    const max_s = content_h > view_h ? (content_h - view_h) : 0.0
-    if (scroll_y <= 0.0 || max_s <= 0.0) { return 0.0 }
-    return scroll_y > max_s ? max_s : scroll_y
-}
+    return (
+        <Col className="flex-1 h-full p-4 gap-3 bg-bg overflow-hidden">
+            {/* Header Bar */}
+            <Row className="h-10 gap-2 items-center">
+                <Icon iconId={icon_kanban()} size={17.0} className="text-indigo-400" />
+                <Text className="text-sm font-bold text-primary">{`${path_basename(s.workspace_dir)} · Workflow Board`}</Text>
+                <KitBadge label={`${total} tasks`} />
 
-export function paint_kanban_board_arcax(vp: ViewportCtx, props: KanbanBoardProps) needs { Ui } {
-    el_arena_reset()
-    const c0 = lane_cards(props, 0)
-    const c1 = lane_cards(props, 1)
-    const c2 = lane_cards(props, 2)
-    const c3 = lane_cards(props, 3)
-    const n0 = lane_count(props, 0)
-    const n1 = lane_count(props, 1)
-    const n2 = lane_count(props, 2)
-    const n3 = lane_count(props, 3)
-    const lane_vh = props.h > 200.0 ? (props.h - 170.0) : 120.0
-    const sy0 = clamp_lane_scroll(props.scroll_y, n0, lane_vh)
-    const sy1 = clamp_lane_scroll(props.scroll_y, n1, lane_vh)
-    const sy2 = clamp_lane_scroll(props.scroll_y, n2, lane_vh)
-    const sy3 = clamp_lane_scroll(props.scroll_y, n3, lane_vh)
+                {/* Board | List View Toggle */}
+                <Row className="p-0.5 rounded-lg bg-sidebar border border-subtle gap-0.5 ml-1">
+                    <Button
+                        iconId={icon_layout_grid()}
+                        className={cn("h-6 px-2 rounded-md text-2xs", s.kb_view_mode === 0 ? "bg-active text-primary font-semibold" : "bg-transparent border-0 text-muted hover:bg-hover")}
+                        onClick={() => { const st = forge_get(); st.kb_view_mode = 0; forge_save(st) }}
+                    >Board</Button>
+                    <Button
+                        iconId={icon_list()}
+                        className={cn("h-6 px-2 rounded-md text-2xs", s.kb_view_mode === 1 ? "bg-active text-primary font-semibold" : "bg-transparent border-0 text-muted hover:bg-hover")}
+                        onClick={() => { const st = forge_get(); st.kb_view_mode = 1; forge_save(st) }}
+                    >List</Button>
+                </Row>
 
-    const board = (
-        <Col className="w-full h-full p-4 gap-3 bg-bg">
-            <Row className="items-center gap-2">
-                <Icon iconId={icon_kanban()} size={16.0} className="text-indigo-400" />
-                <Text className="text-base font-semibold text-primary">Workflow Board · {props.ws_name}</Text>
+                {/* Priority Filter Pills */}
+                <Row className="gap-1 ml-1">
+                    {mapRange(4, (pf: i64) => (
+                        <Button
+                            className={cn("h-6 px-2 rounded-md border text-2xs", s.kb_pri_filter === pf ? "bg-active border-accent text-primary font-semibold" : "bg-pill border-subtle text-muted hover:bg-hover")}
+                            onClick={() => { const st = forge_get(); st.kb_pri_filter = pf; forge_save(st) }}
+                        >{pri_filter_label(pf)}</Button>
+                    ))}
+                </Row>
+
                 <Spacer />
-                <Input
-                    value={props.search_q}
-                    placeholder="Filter tasks..."
-                    focused={props.search_focus}
-                    className="w-[200px] h-7 rounded-md bg-input border border-subtle text-xs text-primary"
-                />
-                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter === 0 ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>All</Button>
-                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter === 1 ? "bg-active border-accent text-danger font-semibold" : "bg-pill hover:bg-hover text-secondary")}>High</Button>
-                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter === 2 ? "bg-active border-accent text-warning font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Med</Button>
-                <Button className={cn("h-7 px-2.5 rounded-md text-2xs", props.pri_filter === 3 ? "bg-active border-accent text-success font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Low</Button>
+                <Row className="w-[180px] h-8 px-2.5 gap-1.5 items-center rounded-lg bg-input border border-subtle">
+                    <Icon iconId={icon_search()} size={12.5} className="text-muted" />
+                    <Input
+                        value={s.kb_search_q}
+                        placeholder="Filter tasks..."
+                        focused={str_eq(s.focus_id, "kb_search")}
+                        className="flex-1 h-7 px-0 bg-transparent border-0 text-xs text-primary"
+                        onClick={() => { const st = forge_get(); st.focus_id = "kb_search"; forge_save(st) }}
+                        onChange={(next: string) => { const st = forge_get(); st.kb_search_q = next; forge_save(st) }}
+                    />
+                </Row>
+                <Row className="w-[220px] gap-1.5 items-center">
+                    <Input
+                        value={s.kb_new_task}
+                        placeholder="Quick add task..."
+                        focused={str_eq(s.focus_id, "kb_new")}
+                        className="flex-1 h-8 rounded-lg bg-input border border-subtle text-xs text-primary"
+                        onClick={() => { const st = forge_get(); st.focus_id = "kb_new"; forge_save(st) }}
+                        onChange={(next: string) => { const st = forge_get(); st.kb_new_task = next; forge_save(st) }}
+                        onKeyDown={(key: i64) => { if (key === 36 || key === 76) { add_task() } }}
+                    />
+                    <Button iconId={icon_plus()} className="h-8 px-2.5 rounded-lg bg-accent hover:bg-accent-hover border border-accent text-xs text-white" onClick={() => add_task()}>Add</Button>
+                </Row>
             </Row>
 
-            <Row className="gap-2 items-center">
-                <Input
-                    value={props.new_task}
-                    placeholder="Quick add task title and press Enter..."
-                    focused={!props.search_focus}
-                    className="flex-1 h-8 rounded-lg bg-input border border-subtle text-xs text-primary"
-                />
-                <KitButton label="Add Task" iconId={icon_plus()} variant="primary" tooltip="Add task to TO DO" className="h-8" />
-            </Row>
+            {/* Board View: 4 Kanban Columns */}
+            {s.kb_view_mode === 0 && (
+                <Row className="flex-1 gap-3 overflow-hidden">
+                    {mapRange(4, (ci: i64) => (
+                        <Col className="flex-1 h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
+                            <Row className="px-1 items-center gap-2">
+                                <Text className="text-xs font-semibold text-primary flex-1">{col_title(ci)}</Text>
+                                <KitBadge label={`${count_col(s, ci)}`} />
+                            </Row>
+                            <Scroll
+                                scrollY={s.kb_scroll_y}
+                                onScroll={(dy: f64) => { const st = forge_get(); st.kb_scroll_y = forge_clamp_scroll(st.kb_scroll_y, dy); forge_save(st) }}
+                                className="flex-1 gap-2 pr-0.5"
+                            >
+                                {mapRange(total, (ti: i64) => {
+                                    const st_s = ti < s.kb_statuses.len() ? s.kb_statuses.get(ti) : "todo"
+                                    if (kb_col_index(st_s) !== ci) { return <></> }
+                                    const k = s.kb_keys.get(ti)
+                                    const ttl = ti < s.kb_titles.len() ? s.kb_titles.get(ti) : ""
+                                    const dsc = ti < s.kb_descs.len() ? s.kb_descs.get(ti) : ""
+                                    const pri = ti < s.kb_priorities.len() ? s.kb_priorities.get(ti) : "medium"
+                                    const asg = ti < s.kb_assignees.len() ? s.kb_assignees.get(ti) : ""
+                                    if (!kb_matches_filter(pri, s.kb_pri_filter) || !kb_matches_search(s.kb_search_q, k, ttl, dsc, asg)) { return <></> }
+                                    const tone = str_eq(pri, "high") ? "danger" : (str_eq(pri, "low") ? "neutral" : "warning")
+                                    return (
+                                        <Col
+                                            className="p-3 gap-1.5 rounded-xl bg-surface hover:bg-hover border border-subtle cursor-pointer"
+                                            onClick={() => {
+                                                const st = forge_get()
+                                                st.kb_detail_idx = ti
+                                                st.kb_ed_title = ttl; st.kb_ed_desc = dsc; st.kb_ed_status = st_s; st.kb_ed_pri = pri; st.kb_ed_assignee = asg
+                                                st.focus_id = "kb_d_title"
+                                                forge_save(st)
+                                            }}
+                                            onRightClick={() => act_open_ctx_menu(8, k, ti, ttl, "", "Move to Todo|Move to In Progress|Move to Review|Move to Done|---|Dispatch to Agent|---|Delete Task")}
+                                        >
+                                            <Row className="items-center gap-1.5">
+                                                <Text className="text-2xs font-mono text-muted flex-1">{k}</Text>
+                                                <KitBadge label={pri} tone={tone} />
+                                            </Row>
+                                            <Text className="text-xs font-semibold text-primary">{text_truncate(ttl, 48)}</Text>
+                                            {str_len(dsc) > 0 && <Text className="text-2xs text-muted">{text_truncate(dsc, 72)}</Text>}
+                                            <Row className="items-center gap-1 pt-1">
+                                                {str_len(asg) > 0 && <KitBadge label={asg} />}
+                                                <Spacer />
+                                                {ci > 0 && (
+                                                    <IconButton
+                                                        iconId={icon_chevron_left()}
+                                                        size={11.0}
+                                                        tooltip={`Move to ${col_title(ci - 1)}`}
+                                                        className="w-5 h-5 rounded hover:bg-active text-muted"
+                                                        onClick={() => act_kb_move_col(ti, col_code(ci - 1))}
+                                                    />
+                                                )}
+                                                {ci < 3 && (
+                                                    <IconButton
+                                                        iconId={icon_chevron_right()}
+                                                        size={11.0}
+                                                        tooltip={`Move to ${col_title(ci + 1)}`}
+                                                        className="w-5 h-5 rounded hover:bg-active text-muted"
+                                                        onClick={() => act_kb_move_col(ti, col_code(ci + 1))}
+                                                    />
+                                                )}
+                                            </Row>
+                                        </Col>
+                                    )
+                                })}
+                            </Scroll>
+                        </Col>
+                    ))}
+                </Row>
+            )}
 
-            <Divider />
-
-            <HScroll scrollX={props.scroll_x} className="flex-1 gap-3">
-                <Col className="flex-1 min-w-[260px] h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
-                    <Row className="items-center gap-2 px-1">
-                        <Text className="text-xs font-semibold text-secondary">TO DO</Text>
-                        <KitBadge label={`${n0}`} />
+            {/* List View */}
+            {s.kb_view_mode === 1 && (
+                <Col className="flex-1 rounded-xl bg-sidebar border border-subtle overflow-hidden">
+                    <Row className="h-9 px-3 items-center gap-3 border-b border-subtle bg-rail">
+                        <Text className="w-[90px] text-2xs font-semibold text-muted">KEY</Text>
+                        <Text className="flex-1 text-2xs font-semibold text-muted">TITLE</Text>
+                        <Text className="w-[100px] text-2xs font-semibold text-muted">STATUS</Text>
+                        <Text className="w-[80px] text-2xs font-semibold text-muted">PRIORITY</Text>
+                        <Text className="w-[90px] text-2xs font-semibold text-muted">ASSIGNEE</Text>
                     </Row>
-                    <Scroll scrollY={sy0} className="flex-1 gap-2 py-0.5 pr-1">{c0}</Scroll>
+                    <Scroll
+                        scrollY={s.kb_scroll_y}
+                        onScroll={(dy: f64) => { const st = forge_get(); st.kb_scroll_y = forge_clamp_scroll(st.kb_scroll_y, dy); forge_save(st) }}
+                        className="flex-1 p-1.5 gap-1"
+                    >
+                        {mapRange(total, (ti: i64) => {
+                            const st_s = ti < s.kb_statuses.len() ? s.kb_statuses.get(ti) : "todo"
+                            const ci = kb_col_index(st_s)
+                            const k = s.kb_keys.get(ti)
+                            const ttl = ti < s.kb_titles.len() ? s.kb_titles.get(ti) : ""
+                            const dsc = ti < s.kb_descs.len() ? s.kb_descs.get(ti) : ""
+                            const pri = ti < s.kb_priorities.len() ? s.kb_priorities.get(ti) : "medium"
+                            const asg = ti < s.kb_assignees.len() ? s.kb_assignees.get(ti) : ""
+                            if (!kb_matches_filter(pri, s.kb_pri_filter) || !kb_matches_search(s.kb_search_q, k, ttl, dsc, asg)) { return <></> }
+                            const tone = str_eq(pri, "high") ? "danger" : (str_eq(pri, "low") ? "neutral" : "warning")
+                            return (
+                                <Row
+                                    className="h-9 px-2.5 gap-3 items-center rounded-lg bg-surface hover:bg-hover border border-subtle cursor-pointer"
+                                    onClick={() => {
+                                        const st = forge_get()
+                                        st.kb_detail_idx = ti
+                                        st.kb_ed_title = ttl; st.kb_ed_desc = dsc; st.kb_ed_status = st_s; st.kb_ed_pri = pri; st.kb_ed_assignee = asg
+                                        st.focus_id = "kb_d_title"
+                                        forge_save(st)
+                                    }}
+                                    onRightClick={() => act_open_ctx_menu(8, k, ti, ttl, "", "Move to Todo|Move to In Progress|Move to Review|Move to Done|---|Dispatch to Agent|---|Delete Task")}
+                                >
+                                    <Text className="w-[90px] text-2xs font-mono text-muted">{k}</Text>
+                                    <Text className="flex-1 text-xs font-medium text-primary">{text_truncate(ttl, 64)}</Text>
+                                    <Row className="w-[100px] items-center"><KitBadge label={col_title(ci)} /></Row>
+                                    <Row className="w-[80px] items-center"><KitBadge label={pri} tone={tone} /></Row>
+                                    <Text className="w-[90px] text-2xs text-muted">{str_len(asg) > 0 ? asg : "Unassigned"}</Text>
+                                </Row>
+                            )
+                        })}
+                    </Scroll>
                 </Col>
-                <Col className="flex-1 min-w-[260px] h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
-                    <Row className="items-center gap-2 px-1">
-                        <Text className="text-xs font-semibold text-cyan-400">IN PROGRESS</Text>
-                        <KitBadge label={`${n1}`} tone="info" />
-                    </Row>
-                    <Scroll scrollY={sy1} className="flex-1 gap-2 py-0.5 pr-1">{c1}</Scroll>
-                </Col>
-                <Col className="flex-1 min-w-[260px] h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
-                    <Row className="items-center gap-2 px-1">
-                        <Text className="text-xs font-semibold text-amber-400">REVIEW</Text>
-                        <KitBadge label={`${n2}`} tone="warning" />
-                    </Row>
-                    <Scroll scrollY={sy2} className="flex-1 gap-2 py-0.5 pr-1">{c2}</Scroll>
-                </Col>
-                <Col className="flex-1 min-w-[260px] h-full p-2.5 gap-2 rounded-xl bg-sidebar border border-subtle">
-                    <Row className="items-center gap-2 px-1">
-                        <Text className="text-xs font-semibold text-success">DONE</Text>
-                        <KitBadge label={`${n3}`} tone="success" />
-                    </Row>
-                    <Scroll scrollY={sy3} className="flex-1 gap-2 py-0.5 pr-1">{c3}</Scroll>
-                </Col>
-            </HScroll>
+            )}
         </Col>
     )
+}
 
-    const _res = paint_react_region(vp.win, board, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
+export function KanbanDetailModal(): Element {
+    const s = forge_get()
+    if (s.kb_detail_idx < 0 || s.kb_detail_idx >= s.kb_keys.len()) { return <></> }
+    const idx = s.kb_detail_idx
+    const key = s.kb_keys.get(idx)
+
+    return (
+        <KitModalShell
+            title={`Edit Task ${key}`}
+            subtitle=".forge/board_tasks.json"
+            iconId={icon_kanban()}
+            cardClass="w-[560px] h-[510px]"
+            onBackdropClick={() => { const st = forge_get(); st.kb_detail_idx = -1; forge_save(st) }}
+            onClose={() => { const st = forge_get(); st.kb_detail_idx = -1; forge_save(st) }}
+            body={
+                <Col className="gap-3">
+                    <Col className="gap-1">
+                        <Text className="text-2xs font-semibold text-muted">TITLE</Text>
+                        <Input
+                            value={s.kb_ed_title}
+                            focused={str_eq(s.focus_id, "kb_d_title")}
+                            className="h-8 rounded-lg bg-input border border-subtle text-xs text-primary"
+                            onClick={() => { const st = forge_get(); st.focus_id = "kb_d_title"; forge_save(st) }}
+                            onChange={(next: string) => { const st = forge_get(); st.kb_ed_title = next; forge_save(st) }}
+                        />
+                    </Col>
+                    <Row className="gap-3">
+                        <Col className="flex-1 gap-1">
+                            <Text className="text-2xs font-semibold text-muted">STATUS</Text>
+                            <Row className="gap-1">
+                                {mapRange(4, (si: i64) => {
+                                    const code = col_code(si)
+                                    const act = str_eq(s.kb_ed_status, code)
+                                    return (
+                                        <Button
+                                            className={cn("h-7 px-2 rounded-md border text-2xs", act ? "bg-active border-accent text-primary font-semibold" : "bg-pill border-subtle text-muted hover:bg-hover")}
+                                            onClick={() => { const st = forge_get(); st.kb_ed_status = code; forge_save(st) }}
+                                        >{col_title(si)}</Button>
+                                    )
+                                })}
+                            </Row>
+                        </Col>
+                    </Row>
+                    <Row className="gap-3">
+                        <Col className="flex-1 gap-1">
+                            <Text className="text-2xs font-semibold text-muted">PRIORITY</Text>
+                            <Row className="gap-1">
+                                {mapRange(3, (pi: i64) => {
+                                    const pc = pi === 0 ? "high" : (pi === 1 ? "medium" : "low")
+                                    const act = str_eq(s.kb_ed_pri, pc)
+                                    return (
+                                        <Button
+                                            className={cn("h-7 px-2.5 rounded-md border text-2xs", act ? "bg-active border-accent text-primary font-semibold" : "bg-pill border-subtle text-muted hover:bg-hover")}
+                                            onClick={() => { const st = forge_get(); st.kb_ed_pri = pc; forge_save(st) }}
+                                        >{pc}</Button>
+                                    )
+                                })}
+                            </Row>
+                        </Col>
+                        <Col className="flex-1 gap-1">
+                            <Text className="text-2xs font-semibold text-muted">ASSIGNEE</Text>
+                            <Input
+                                value={s.kb_ed_assignee}
+                                focused={str_eq(s.focus_id, "kb_d_asg")}
+                                className="h-7 rounded-lg bg-input border border-subtle text-xs text-primary"
+                                onClick={() => { const st = forge_get(); st.focus_id = "kb_d_asg"; forge_save(st) }}
+                                onChange={(next: string) => { const st = forge_get(); st.kb_ed_assignee = next; forge_save(st) }}
+                            />
+                        </Col>
+                    </Row>
+                    <Col className="gap-1">
+                        <Text className="text-2xs font-semibold text-muted">DESCRIPTION</Text>
+                        <TextArea
+                            value={s.kb_ed_desc}
+                            focused={str_eq(s.focus_id, "kb_d_desc")}
+                            className="h-[120px] rounded-lg bg-input border border-subtle text-xs text-primary"
+                            onClick={() => { const st = forge_get(); st.focus_id = "kb_d_desc"; forge_save(st) }}
+                            onChange={(next: string) => { const st = forge_get(); st.kb_ed_desc = next; forge_save(st) }}
+                        />
+                    </Col>
+                </Col>
+            }
+            footer={
+                <Row className="w-full gap-2 items-center">
+                    <Button
+                        iconId={icon_trash()}
+                        className="h-7 px-2.5 rounded-md bg-surface hover:bg-hover border border-danger text-xs text-danger"
+                        onClick={() => act_kb_delete_task(idx)}
+                    >Delete</Button>
+                    <Spacer />
+                    <Button
+                        iconId={icon_bolt()}
+                        className="h-7 px-3 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary"
+                        onClick={() => {
+                            const st = forge_get()
+                            st.kb_statuses.set(idx, "in_progress")
+                            const _ok = save_board_tasks_full(st.workspace_dir, st.kb_ids, st.kb_keys, st.kb_titles, st.kb_descs, st.kb_statuses, st.kb_priorities, st.kb_assignees)
+                            st.kb_detail_idx = -1; st.mode = 0
+                            st.input_text = `Work on Kanban task ${key}: ${st.kb_ed_title}. ${st.kb_ed_desc}`
+                            st.focus_id = "composer"
+                            forge_save(st)
+                        }}
+                    >Dispatch Agent</Button>
+                    <Button
+                        className="h-7 px-3 rounded-md bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white"
+                        onClick={() => {
+                            const st = forge_get()
+                            st.kb_titles.set(idx, st.kb_ed_title); st.kb_descs.set(idx, st.kb_ed_desc)
+                            st.kb_statuses.set(idx, st.kb_ed_status); st.kb_priorities.set(idx, st.kb_ed_pri)
+                            st.kb_assignees.set(idx, st.kb_ed_assignee)
+                            const _ok = save_board_tasks_full(st.workspace_dir, st.kb_ids, st.kb_keys, st.kb_titles, st.kb_descs, st.kb_statuses, st.kb_priorities, st.kb_assignees)
+                            st.kb_mtime = board_tasks_mtime(st.workspace_dir)
+                            st.kb_detail_idx = -1
+                            forge_save(st)
+                            act_show_toast(`Saved ${key}`, 1800)
+                        }}
+                    >Save</Button>
+                </Row>
+            }
+        />
+    )
 }

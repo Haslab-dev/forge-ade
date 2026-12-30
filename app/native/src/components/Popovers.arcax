@@ -1,343 +1,240 @@
-/// Declarative `.arcax` + Tailwind Popovers & Model Picker Modal:
-/// 1. 2-Pane Multi-Harness & Model Selector Modal (`paint_model_popover_arcax`)
-/// 2. Permission Mode Popover (`paint_perm_popover_arcax`)
-/// 3. Workspace Switcher Popover (`paint_workspace_popover_arcax`)
-/// 4. Quota Tracker Popover (`paint_quota_popover_arcax`)
+/// Pure React + Tailwind `.arcax` Popovers (`<ModelPopover />`, `<PermissionPopover />`, `<WorkspacePopover />`, `<QuotaPopover />`).
 
-import { StringVec, Vec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, IconButton, Button, Input, ProgressBar, Scroll, Divider, Spacer, Modal, cn, text_truncate } from "ui"
+import { KitBadge, KitPopoverCard } from "./kit"
 import {
-    Col, Row, View, Text, Icon, IconButton, Input, Button, Badge, Divider, Spacer, Modal, Scroll, ProgressBar,
-    cn, clamp_f64, popover_clamp_x, popover_above_y, text_truncate, fuzzy_score, anim_enter, ease_out_cubic
-} from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitButton, KitIconButton, KitBadge, KitPopoverCard } from "./kit"
-import { rail_width } from "@/app/native/pkg/theme"
-import {
-    harness_name, harness_glyph, harness_picker_count, harness_picker_id,
-    harness_model_count, harness_model_label, harness_model_id
-} from "@/core/acp"
+    forge_get, forge_save, forge_clamp_scroll, path_basename,
+    act_switch_workspace, act_show_toast
+} from "../store/forge_state.arca"
+import { harness_name, harness_model_count, harness_model_label } from "@/core/acp"
 import { permission_label } from "@/core/rakitkode"
-import { model_display_name } from "../utils/ui_helpers.arca"
-import { icon_search, icon_settings, icon_check, icon_x, icon_shield_check, icon_folder, icon_refresh, icon_by_name } from "@/app/native/pkg/icons"
-import { len as str_len, eq as str_eq, ends_with as str_ends_with } from "std/string"
+import { load_ag_accounts_rich } from "@/core/sessions"
+import {
+    icon_sparkles, icon_search, icon_x, icon_check, icon_shield_alert,
+    icon_folder, icon_refresh, icon_settings
+} from "@/app/native/pkg/icons"
+import { len as str_len, lower as str_lower, contains as str_contains, eq as str_eq } from "std/string"
 
-export struct ModelPopoverProps {
-    anchor_x: f64,
-    anchor_y: f64,
-    scroll_y: f64,
-    search_q: string,
-    active_harness: i64,
-    active_prov: i64,
-    active_acp_model: i64,
-    effort_idx: i64,
-    cli_avail: Vec,
-    pnames: StringVec,
-    pmodels: StringVec
-}
+export function ModelPopover(): Element {
+    const s = forge_get()
+    if (s.popover_open !== 1) { return <></> }
+    const qlow = str_lower(s.model_search)
+    const has_q = str_len(qlow) > 0
+    const mcount = s.harness >= 1 ? harness_model_count(s.harness) : s.prov_models.len()
 
-export struct QuotaPopoverProps {
-    scroll_y: f64,
-    emails: StringVec,
-    tiers: StringVec,
-    actives: StringVec,
-    q5h_pcts: Vec,
-    qwk_pcts: Vec
-}
-
-function model_effort_tag(mid: string): string {
-    if (str_ends_with(mid, "-xhigh")) { return "XHigh" }
-    if (str_ends_with(mid, "-high")) { return "High" }
-    if (str_ends_with(mid, "-medium")) { return "Med" }
-    if (str_ends_with(mid, "-low")) { return "Low" }
-    return ""
-}
-
-export function paint_model_popover_arcax(vp: ViewportCtx, props: ModelPopoverProps) needs { Ui } {
-    el_arena_reset()
-    const h_rows = el_list_new()
-    let slot: i64 = 0
-    while (slot < harness_picker_count()) {
-        const hi = harness_picker_id(slot)
-        const avail = hi === 0 || (hi < props.cli_avail.len() && props.cli_avail.get(hi) === 1)
-        if (avail) {
-            const h_act = props.active_harness === hi
-            el_list_push(
-                h_rows,
-                <Row key={`pop:harness:${hi}`} className={cn("h-7 px-2 gap-2 items-center rounded-lg cursor-pointer", h_act ? "bg-active border border-subtle" : "hover:bg-hover active:bg-active")}>
-                    <Text className={cn("text-xs", h_act ? "text-primary font-semibold" : "text-secondary")}>
-                        {harness_glyph(hi)} {text_truncate(harness_name(hi), 20)}
-                    </Text>
+    return (
+        <Modal
+            open={true}
+            onBackdropClick={() => { const st = forge_get(); st.popover_open = 0; st.focus_id = "composer"; forge_save(st) }}
+        >
+            <Col className="w-[640px] h-[480px] rounded-2xl bg-modal border border-strong shadow-xl overflow-hidden">
+                <Row className="h-11 px-4 gap-2 items-center border-b border-subtle bg-rail">
+                    <Icon iconId={icon_sparkles()} size={15.0} className="text-violet-400" />
+                    <Text className="text-xs font-semibold text-primary">Select Harness & Model</Text>
                     <Spacer />
-                    {h_act && <View className="w-1.5 h-1.5 rounded-full bg-accent" />}
-                </Row>
-            )
-        }
-        slot = slot + 1
-    }
-
-    const m_rows = el_list_new()
-    let shown: i64 = 0
-    const group_title = props.active_harness === 0 ? "FORGEADE INTERNAL"
-        : (props.active_harness === 1 ? "GOOGLE ANTIGRAVITY (AGY)"
-        : (props.active_harness === 2 ? "CLAUDE CODE"
-        : (props.active_harness === 3 ? "OPENCODE"
-        : (props.active_harness === 4 ? "CODEX CLI"
-        : (props.active_harness === 5 ? "GROK BUILD" : "COMMAND CODE")))))
-
-    if (props.active_harness === 0) {
-        let i: i64 = 0
-        while (i < props.pmodels.len() && shown < 24) {
-            const mid = props.pmodels.get(i)
-            const lbl = model_display_name(mid)
-            if (str_len(props.search_q) === 0 || fuzzy_score(props.search_q, lbl) >= 0 || fuzzy_score(props.search_q, mid) >= 0) {
-                const is_act = i === props.active_prov
-                el_list_push(
-                    m_rows,
-                    <Row key={`pop:model:${i}`} className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", is_act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                        <Text className={cn("text-xs flex-1", is_act ? "text-primary font-semibold" : "text-primary")}>
-                            {text_truncate(lbl, 34)}
-                        </Text>
-                        {is_act && <Icon iconId={icon_check()} size={13.0} className="text-accent" />}
-                    </Row>
-                )
-                shown = shown + 1
-            }
-            i = i + 1
-        }
-    } else {
-        const mc = harness_model_count(props.active_harness)
-        let i: i64 = 0
-        while (i < mc && shown < 24) {
-            const lbl = harness_model_label(props.active_harness, i)
-            const mid = harness_model_id(props.active_harness, i)
-            const tag = model_effort_tag(mid)
-            if (str_len(props.search_q) === 0 || fuzzy_score(props.search_q, lbl) >= 0 || fuzzy_score(props.search_q, mid) >= 0) {
-                const is_act = i === props.active_acp_model
-                el_list_push(
-                    m_rows,
-                    <Row key={`pop:model:${i}`} className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", is_act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                        <Text className={cn("text-xs flex-1", is_act ? "text-primary font-semibold" : "text-primary")}>
-                            {text_truncate(lbl, 28)}
-                        </Text>
-                        {str_len(tag) > 0 && <KitBadge label={tag} tone={is_act ? "accent" : "neutral"} />}
-                        {is_act && <Icon iconId={icon_check()} size={13.0} className="text-accent" />}
-                    </Row>
-                )
-                shown = shown + 1
-            }
-            i = i + 1
-        }
-    }
-    const group_count = shown === 1 ? "1 model" : `${shown} models`
-
-    const pop = (
-        <Modal open={true}>
-            <Col className="w-[640px] h-[480px] rounded-2xl bg-elevated border border-strong shadow-xl overflow-hidden">
-                <Row className="h-11 px-3 gap-2 items-center border-b border-subtle">
-                    <Icon iconId={icon_search()} size={14.0} className="text-muted" />
-                    <Input
-                        value={props.search_q}
-                        placeholder="Search models, providers, or harnesses..."
-                        focused={true}
-                        className="flex-1 h-8 bg-transparent border-0 text-xs text-primary"
+                    <Button
+                        className="h-6 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary"
+                        onClick={() => { const st = forge_get(); st.popover_open = 0; st.settings_open = true; st.settings_tab = 3; forge_save(st) }}
+                    >Providers</Button>
+                    <IconButton
+                        iconId={icon_x()}
+                        size={13.0}
+                        className="w-6 h-6 rounded-md text-muted hover:bg-hover"
+                        onClick={() => { const st = forge_get(); st.popover_open = 0; st.focus_id = "composer"; forge_save(st) }}
                     />
-                    <Button key="pop:providers" iconId={icon_settings()} tooltip="Configure Providers" className="h-7 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary">Providers</Button>
-                    <IconButton key="pop:close" iconId={icon_x()} size={13.0} tooltip="Close (Esc)" className="w-7 h-7 rounded-md hover:bg-hover text-muted" />
                 </Row>
+
                 <Row className="flex-1 overflow-hidden">
-                    <Col className="w-[184px] h-full p-2 gap-0.5 bg-sidebar border-r border-subtle">
-                        <Text className="text-2xs font-bold text-muted px-1.5 pb-1">HARNESSES</Text>
-                        <Scroll scrollY={0.0} className="flex-1 gap-0.5">{h_rows}</Scroll>
+                    <Col className="w-[178px] h-full p-2 gap-1 bg-sidebar border-r border-subtle">
+                        <Text className="px-2 py-1 text-2xs font-semibold text-muted">HARNESS</Text>
+                        {mapRange(7, (hi: i64) => {
+                            const avail = hi === 0 || (hi < s.cli_avail.len() && s.cli_avail.get(hi) === 1)
+                            if (!avail) { return <></> }
+                            const act = s.harness === hi
+                            return (
+                                <Row
+                                    className={cn("h-8 px-2.5 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}
+                                    onClick={() => { const st = forge_get(); st.harness = hi; st.active_agy = 0; st.popover_scroll = 0.0; forge_save(st) }}
+                                >
+                                    <Text className={cn("text-xs", act ? "text-primary font-semibold" : "text-secondary")}>
+                                        {harness_name(hi)}
+                                    </Text>
+                                </Row>
+                            )
+                        })}
                     </Col>
-                    <Col className="flex-1 h-full p-2 gap-1 overflow-hidden">
-                        <Row className="h-6 px-1.5 items-center gap-2">
-                            <Text className="text-2xs font-bold text-muted flex-1">{group_title}</Text>
-                            <Text className="text-2xs text-muted">{group_count}</Text>
+
+                    <Col className="flex-1 h-full p-3 gap-2 overflow-hidden">
+                        <Row className="h-8 px-2.5 gap-2 items-center rounded-lg bg-input border border-accent">
+                            <Icon iconId={icon_search()} size={12.5} className="text-muted" />
+                            <Input
+                                value={s.model_search}
+                                placeholder="Filter models..."
+                                focused={true}
+                                className="flex-1 h-7 px-0 bg-transparent border-0 text-xs text-primary"
+                                onChange={(next: string) => { const st = forge_get(); st.model_search = next; forge_save(st) }}
+                            />
                         </Row>
-                        <Scroll scrollY={props.scroll_y} className="flex-1 gap-0.5 pr-1">
-                            {m_rows}
+
+                        <Scroll
+                            scrollY={s.popover_scroll}
+                            onScroll={(dy: f64) => { const st = forge_get(); st.popover_scroll = forge_clamp_scroll(st.popover_scroll, dy); forge_save(st) }}
+                            className="flex-1 gap-1"
+                        >
+                            {mapRange(mcount, (mi: i64) => {
+                                const lbl = s.harness >= 1 ? harness_model_label(s.harness, mi) : s.prov_models.get(mi)
+                                if (has_q && !str_contains(str_lower(lbl), qlow)) { return <></> }
+                                const act = s.harness >= 1 ? (mi === s.active_agy) : (mi === s.active_prov)
+                                return (
+                                    <Row
+                                        className={cn("h-8 px-3 gap-2 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}
+                                        onClick={() => {
+                                            const st = forge_get()
+                                            if (st.harness >= 1) { st.active_agy = mi } else { st.active_prov = mi }
+                                            st.popover_open = 0; st.model_search = ""; st.focus_id = "composer"
+                                            forge_save(st)
+                                        }}
+                                    >
+                                        <Text className="text-xs text-primary flex-1">{lbl}</Text>
+                                        {act && <Icon iconId={icon_check()} size={12.0} className="text-accent" />}
+                                    </Row>
+                                )
+                            })}
                         </Scroll>
                     </Col>
                 </Row>
-                <Row className="h-10 px-3 gap-2 items-center border-t border-subtle bg-sidebar">
-                    <View className="w-1.5 h-1.5 rounded-full bg-success" />
-                    <Text className="text-2xs text-muted flex-1">ACP Agents & Local LLMs ready</Text>
-                    <Text className="text-2xs text-muted">Reasoning</Text>
-                    <Button key="pop:effort:4" className={cn("h-6 px-2 rounded text-2xs", props.effort_idx === 4 ? "bg-active border border-accent text-primary font-semibold" : "bg-transparent border-0 hover:bg-hover text-secondary")}>Off</Button>
-                    <Button key="pop:effort:0" className={cn("h-6 px-2 rounded text-2xs", props.effort_idx === 0 ? "bg-active border border-accent text-primary font-semibold" : "bg-transparent border-0 hover:bg-hover text-secondary")}>Low</Button>
-                    <Button key="pop:effort:2" className={cn("h-6 px-2.5 rounded-md text-2xs", props.effort_idx === 2 ? "bg-active border border-accent text-primary font-semibold" : "bg-transparent border-0 hover:bg-hover text-secondary")}>High</Button>
+
+                <Row className="h-10 px-4 gap-2 items-center border-t border-subtle bg-sidebar">
+                    <Text className="text-2xs text-muted">Reasoning Effort</Text>
+                    <Spacer />
+                    <Button className={cn("h-6 px-2.5 rounded border text-2xs", s.effort_idx === 4 ? "bg-active border-accent text-primary" : "bg-pill border-subtle text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.effort_idx = 4; forge_save(st) }}>Low</Button>
+                    <Button className={cn("h-6 px-2.5 rounded border text-2xs", s.effort_idx === 0 ? "bg-active border-accent text-primary" : "bg-pill border-subtle text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.effort_idx = 0; forge_save(st) }}>Med</Button>
+                    <Button className={cn("h-6 px-2.5 rounded border text-2xs", s.effort_idx === 2 ? "bg-active border-accent text-primary" : "bg-pill border-subtle text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.effort_idx = 2; forge_save(st) }}>High</Button>
                 </Row>
             </Col>
         </Modal>
     )
-    const _ax = props.anchor_x
-    const _ay = props.anchor_y
-    const _ap = props.active_prov
-    const prog = ease_out_cubic(anim_enter("overlay:model_pop", true, 18.0))
-    const slide_y = (1.0 - prog) * 10.0
-    const _res = paint_react_region(vp.win, pop, 0.0, slide_y, vp.ww, vp.wh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export function paint_perm_popover_arcax(
-    vp: ViewportCtx,
-    anchor_x: f64,
-    anchor_y: f64,
-    active_perm: i64
-) needs { Ui } {
-    el_arena_reset()
-    const pop_w: f64 = 244.0
-    const pop_h: f64 = 156.0
-    const px = popover_clamp_x(anchor_x, pop_w, vp.ww, 12.0)
-    const py = popover_above_y(anchor_y, pop_h, vp.wh, 46.0)
-    const rows = el_list_new()
-    let i: i64 = 0
-    while (i < 4) {
-        const act = i === active_perm
-        el_list_push(
-            rows,
-            <Row key={`perm:${i}`} className={cn("h-7 px-2.5 gap-2 items-center rounded-md cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                <Icon iconId={icon_shield_check()} size={12.0} className={act ? "text-accent" : "text-muted"} />
-                <Text className={cn("text-xs font-medium flex-1", act ? "text-primary font-semibold" : "text-primary")}>{permission_label(i)}</Text>
-                {act && <Icon iconId={icon_check()} size={12.0} className="text-accent" />}
+export function PermissionPopover(): Element {
+    const s = forge_get()
+    if (s.popover_open !== 2) { return <></> }
+    return (
+        <KitPopoverCard className="bottom-[138px] left-[190px] w-[236px] p-2 gap-1 z-40">
+            <Row className="px-2 py-1 items-center gap-1.5">
+                <Icon iconId={icon_shield_alert()} size={13.0} className="text-amber-400" />
+                <Text className="text-2xs font-semibold text-muted flex-1">PERMISSION MODE</Text>
+                <IconButton iconId={icon_x()} size={11.0} className="w-5 h-5 rounded text-muted hover:bg-hover" onClick={() => { const st = forge_get(); st.popover_open = 0; forge_save(st) }} />
             </Row>
-        )
-        i = i + 1
-    }
-    const pop = (
-        <KitPopoverCard className="w-full h-full p-2.5 gap-1.5">
-            <Text className="text-2xs font-semibold text-muted px-1">PERMISSION MODE</Text>
-            <Col className="gap-1">{rows}</Col>
+            {mapRange(4, (pi: i64) => {
+                const act = s.perm_mode === pi
+                return (
+                    <Row
+                        className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}
+                        onClick={() => { const st = forge_get(); st.perm_mode = pi; st.popover_open = 0; forge_save(st) }}
+                    >
+                        <Text className="text-xs text-primary flex-1">{permission_label(pi)}</Text>
+                        {act && <Icon iconId={icon_check()} size={12.0} className="text-accent" />}
+                    </Row>
+                )
+            })}
         </KitPopoverCard>
     )
-    const _res = paint_react_region(vp.win, pop, px, py, pop_w, pop_h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export function paint_workspace_popover_arcax(
-    vp: ViewportCtx,
-    workspaces: StringVec,
-    active_ws: string
-) needs { Ui } {
-    el_arena_reset()
-    const pop_w: f64 = 340.0
-    const n = workspaces.len()
-    const show_n = n > 8 ? 8 : n
-    const pop_h = 46.0 + to_f64(show_n) * 30.0
-    const px = popover_clamp_x(186.0, pop_w, vp.ww, 12.0)
-    const py: f64 = 44.0
-    const rows = el_list_new()
-    let i: i64 = 0
-    while (i < show_n) {
-        const ws = workspaces.get(i)
-        const act = str_eq(ws, active_ws)
-        el_list_push(
-            rows,
-            <Row key={`ws:${i}`} className={cn("h-7 px-2.5 gap-2 items-center rounded-md cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                <Icon iconId={icon_folder()} size={12.0} className={act ? "text-accent" : "text-muted"} />
-                <Text className={cn("text-xs flex-1", act ? "text-primary font-semibold" : "text-primary")}>{text_truncate(ws, 36)}</Text>
-                {act && <Icon iconId={icon_check()} size={12.0} className="text-accent" />}
+export function WorkspacePopover(): Element {
+    const s = forge_get()
+    if (s.popover_open !== 3) { return <></> }
+    const wn = s.workspaces.len() > 10 ? 10 : s.workspaces.len()
+    return (
+        <KitPopoverCard className="bottom-[34px] left-[140px] w-[320px] max-h-[300px] p-2.5 gap-1 z-40">
+            <Row className="px-1 pb-1 items-center">
+                <Text className="text-2xs font-semibold text-muted flex-1">RECENT WORKSPACES</Text>
+                <IconButton iconId={icon_x()} size={11.0} className="w-5 h-5 rounded text-muted hover:bg-hover" onClick={() => { const st = forge_get(); st.popover_open = 0; forge_save(st) }} />
             </Row>
-        )
-        i = i + 1
-    }
-    const pop = (
-        <KitPopoverCard className="w-full h-full p-2.5 gap-1.5">
-            <Text className="text-2xs font-semibold text-muted px-1">RECENT WORKSPACES</Text>
-            <Col className="gap-1">{rows}</Col>
-        </KitPopoverCard>
-    )
-    const _res = paint_react_region(vp.win, pop, px, py, pop_w, pop_h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
-}
-
-export function paint_quota_popover_arcax(vp: ViewportCtx, props: QuotaPopoverProps) needs { Ui } {
-    el_arena_reset()
-    const prog = ease_out_cubic(anim_enter("overlay:quota_pop", true, 18.0))
-    const pop_w: f64 = 320.0
-    const pop_h = clamp_f64(420.0, 280.0, vp.wh - 90.0)
-    const px = rail_width() + 8.0 - (1.0 - prog) * 12.0
-    const py = vp.wh - pop_h - 42.0
-
-    let ag_5h_left: i64 = 62
-    let ag_wk_left: i64 = 23
-    let ag_peak: i64 = 77
-    let i: i64 = 0
-    while (i < props.emails.len()) {
-        const is_act = i < props.actives.len() && (str_eq(props.actives.get(i), "1") || str_eq(props.actives.get(i), "true") || str_eq(props.actives.get(i), "Active"))
-        if (is_act || i === 0) {
-            const p5 = i < props.q5h_pcts.len() ? props.q5h_pcts.get(i) : 62
-            const pw = i < props.qwk_pcts.len() ? props.qwk_pcts.get(i) : 23
-            ag_5h_left = p5
-            ag_wk_left = pw
-            const used5 = 100 - p5
-            const usedw = 100 - pw
-            ag_peak = used5 > usedw ? used5 : usedw
-            if (is_act) { break }
-        }
-        i = i + 1
-    }
-
-    const pop = (
-        <KitPopoverCard className="w-full h-full p-3.5 gap-2.5 bg-modal">
-            <Row className="items-center gap-1.5">
-                <Text className="text-sm font-semibold text-primary flex-1">Quota & Accounts</Text>
-                <IconButton key="quota:refresh" iconId={icon_refresh()} size={12.0} tooltip="Refresh Quota" className="w-6 h-6 rounded-md hover:bg-hover text-muted" />
-                <IconButton key="quota:close" iconId={icon_x()} size={12.0} tooltip="Close (Esc)" className="w-6 h-6 rounded-md hover:bg-hover text-muted" />
-            </Row>
-            <Scroll scrollY={props.scroll_y} className="flex-1 gap-3 pr-0.5">
-                <Col className="gap-1.5">
-                    <Row className="items-center">
-                        <Text className="text-2xs font-bold text-muted flex-1">ANTIGRAVITY</Text>
-                        <Text className="text-2xs font-semibold text-amber-400">{`${ag_peak}% peak used`}</Text>
-                    </Row>
-                    <Row className="items-center">
-                        <Text className="text-xs text-secondary flex-1">5h Window</Text>
-                        <Text className="text-xs font-medium text-primary">{`${ag_5h_left}% left`}</Text>
-                    </Row>
-                    <ProgressBar value={to_f64(ag_5h_left) / 100.0} fillColor={-21} className="w-full h-1" />
-                    <Row className="items-center pt-1">
-                        <Text className="text-xs text-secondary flex-1">Weekly</Text>
-                        <Text className="text-xs font-medium text-primary">{`${ag_wk_left}% left`}</Text>
-                    </Row>
-                    <ProgressBar value={to_f64(ag_wk_left) / 100.0} fillColor={-22} className="w-full h-1" />
-                </Col>
-                <Divider />
-                <Col className="gap-1.5">
-                    <Row className="items-center">
-                        <Text className="text-2xs font-bold text-muted flex-1">Z.AI GLM CODING PLAN</Text>
-                        <Text className="text-2xs font-semibold text-success">1% peak used</Text>
-                    </Row>
-                    <Row className="items-center">
-                        <Text className="text-xs text-secondary flex-1">MCP / Web Tool</Text>
-                        <Text className="text-2xs font-medium text-primary">100% left · 30d</Text>
-                    </Row>
-                    <ProgressBar value={1.0} fillColor={-21} className="w-full h-1" />
-                    <Row className="items-center pt-1">
-                        <Text className="text-xs text-secondary flex-1">5-Hour Token Quota</Text>
-                        <Text className="text-2xs font-medium text-primary">99% left · 2h</Text>
-                    </Row>
-                    <ProgressBar value={0.99} fillColor={-21} className="w-full h-1" />
-                </Col>
-                <Divider />
-                <Col className="gap-1">
-                    <Row className="items-center">
-                        <Text className="text-2xs font-bold text-muted flex-1">CLAUDE</Text>
-                        <Text className="text-2xs text-muted">Signed in</Text>
-                    </Row>
-                    <Text className="text-2xs text-muted">No live quota windows reported yet</Text>
-                </Col>
-                <Divider />
-                <Col className="gap-1">
-                    <Row className="items-center">
-                        <Text className="text-2xs font-bold text-muted flex-1">CODEX</Text>
-                        <Text className="text-2xs text-muted">Signed in</Text>
-                    </Row>
-                    <Text className="text-2xs text-muted">No live quota windows reported yet</Text>
-                </Col>
+            <Scroll className="flex-1 gap-1">
+                {mapRange(wn, (wi: i64) => {
+                    const ws = s.workspaces.get(wi)
+                    const act = str_eq(ws, s.workspace_dir)
+                    return (
+                        <Row
+                            className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}
+                            onClick={() => act_switch_workspace(ws)}
+                        >
+                            <Icon iconId={icon_folder()} size={13.0} className="text-indigo-400" />
+                            <Text className="text-xs text-primary flex-1">{text_truncate(path_basename(ws), 26)}</Text>
+                            {act && <Icon iconId={icon_check()} size={12.0} className="text-accent" />}
+                        </Row>
+                    )
+                })}
             </Scroll>
-            <Divider />
-            <Button key="quota:settings" tooltip="Open Accounts & Quota Settings" className="w-full h-8 rounded-lg bg-pill hover:bg-hover border border-subtle text-xs font-medium text-primary">Usage & Accounts</Button>
         </KitPopoverCard>
     )
-    const _res = paint_react_region(vp.win, pop, px, py, pop_w, pop_h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
+}
+
+export function QuotaPopover(): Element {
+    const s = forge_get()
+    if (!s.quota_open) { return <></> }
+    const an = s.ag_emails.len() > 6 ? 6 : s.ag_emails.len()
+
+    return (
+        <KitPopoverCard className="bottom-[38px] left-[64px] w-[332px] h-[360px] p-3 gap-2.5 z-40">
+            <Row className="items-center gap-2">
+                <Text className="text-xs font-semibold text-primary flex-1">AI Quota & Accounts</Text>
+                <IconButton
+                    iconId={icon_refresh()}
+                    size={12.5}
+                    tooltip="Refresh quota"
+                    className="w-6 h-6 rounded text-muted hover:bg-hover"
+                    onClick={() => {
+                        const st = forge_get()
+                        const _ag = load_ag_accounts_rich(
+                            st.ag_emails, st.ag_tiers, st.ag_actives, st.ag_statuses,
+                            st.ag_q5h_pcts, st.ag_q5h_resets, st.ag_qwk_pcts, st.ag_qwk_resets, st.ag_qcl_pcts, st.ag_qcl_resets
+                        )
+                        forge_save(st)
+                        act_show_toast("Refreshed account quota", 1800)
+                    }}
+                />
+                <IconButton iconId={icon_x()} size={12.5} className="w-6 h-6 rounded text-muted hover:bg-hover" onClick={() => { const st = forge_get(); st.quota_open = false; forge_save(st) }} />
+            </Row>
+            <Divider />
+            <Scroll
+                scrollY={s.quota_scroll}
+                onScroll={(dy: f64) => { const st = forge_get(); st.quota_scroll = forge_clamp_scroll(st.quota_scroll, dy); forge_save(st) }}
+                className="flex-1 gap-2"
+            >
+                {mapRange(an, (i: i64) => {
+                    const email = s.ag_emails.get(i)
+                    const tier = i < s.ag_tiers.len() ? s.ag_tiers.get(i) : "Pro"
+                    const p5 = i < s.ag_q5h_pcts.len() ? s.ag_q5h_pcts.get(i) : 0
+                    const pw = i < s.ag_qwk_pcts.len() ? s.ag_qwk_pcts.get(i) : 0
+                    return (
+                        <Col className="p-2.5 gap-1.5 rounded-xl bg-surface border border-subtle">
+                            <Row className="items-center gap-1.5">
+                                <Text className="text-xs font-semibold text-primary flex-1">{text_truncate(email, 24)}</Text>
+                                <KitBadge label={tier} tone="accent" />
+                            </Row>
+                            <Row className="items-center gap-2">
+                                <Text className="text-2xs text-muted w-14">5h Window</Text>
+                                <ProgressBar value={to_f64(p5) / 100.0} className="flex-1 h-1.5" />
+                                <Text className="text-2xs font-mono text-secondary">{`${p5}%`}</Text>
+                            </Row>
+                            <Row className="items-center gap-2">
+                                <Text className="text-2xs text-muted w-14">Weekly</Text>
+                                <ProgressBar value={to_f64(pw) / 100.0} className="flex-1 h-1.5" />
+                                <Text className="text-2xs font-mono text-secondary">{`${pw}%`}</Text>
+                            </Row>
+                        </Col>
+                    )
+                })}
+            </Scroll>
+            <Button
+                iconId={icon_settings()}
+                className="h-8 rounded-lg bg-pill hover:bg-hover border border-subtle text-xs text-primary"
+                onClick={() => { const st = forge_get(); st.quota_open = false; st.settings_open = true; st.settings_tab = 4; forge_save(st) }}
+            >Usage & Accounts Settings</Button>
+        </KitPopoverCard>
+    )
 }

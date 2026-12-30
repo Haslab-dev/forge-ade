@@ -1,0 +1,132 @@
+/// ForgeADE Root Component — 100% Pure React + Tailwind ArcaX (`<App />`).
+/// Identical declarative developer experience to React + Tailwind CSS, compiled AOT
+/// to zero-GC native Apple Metal GPU + CoreText + Retina Tabler SVG!
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, IconButton, Scroll, Spacer, text_truncate } from "ui"
+import { forge_get, forge_save, path_basename, act_open_file_path } from "./store/forge_state.arca"
+import { icon_columns, icon_x, icon_file_code } from "@/app/native/pkg/icons"
+import {
+    TopBar,
+    LeftRail,
+    StatusBar,
+    ToastBanner,
+    SidebarDrawer,
+    HistoryFlyout,
+    ProjectFlyout,
+    ReviewBar,
+    ThreadFindBar,
+    ChatComposer,
+    ChatView,
+    RightDrawer,
+    BotsWorkspace,
+    BotModals,
+    EditorWorkspace,
+    GitClientView,
+    KanbanBoard,
+    KanbanDetailModal,
+    StudioView,
+    ModelPopover,
+    PermissionPopover,
+    WorkspacePopover,
+    QuotaPopover,
+    SettingsPage,
+    TerminalPanel,
+    TerminalSnippetsModal,
+    CommandPaletteOverlay,
+    ContextMenuOverlay,
+    ModalsHost
+} from "./components"
+
+export function AgentWorkspace(): Element {
+    const s = forge_get()
+    return (
+        <Col className="flex-1 h-full relative bg-bg overflow-hidden">
+            <Row className="flex-1 overflow-hidden">
+                {/* Primary Agent Chat Pane */}
+                <Col className="flex-1 h-full relative bg-bg overflow-hidden">
+                    <ThreadFindBar />
+                    <ChatView />
+                    <Col className="w-full px-5 pb-3 pt-1 items-center gap-2">
+                        <ReviewBar />
+                        <ChatComposer />
+                    </Col>
+                </Col>
+
+                {/* Optional 2-Pane Split View Reference Pane */}
+                {s.split_view_open && (
+                    <Col className="w-[420px] h-full bg-sidebar border-l border-subtle overflow-hidden">
+                        <Row className="h-9 px-3 gap-2 items-center border-b border-subtle bg-rail">
+                            <Icon iconId={icon_columns()} size={13.0} className="text-indigo-400" />
+                            <Text className="text-xs font-semibold text-primary flex-1">Split Reference Pane</Text>
+                            <IconButton iconId={icon_x()} size={12.0} className="w-6 h-6 rounded hover:bg-hover text-muted" onClick={() => { const st = forge_get(); st.split_view_open = false; forge_save(st) }} />
+                        </Row>
+                        <Scroll className="flex-1 p-3 gap-2">
+                            <Text className="text-2xs font-semibold text-muted">{`WORKSPACE · ${path_basename(s.workspace_dir)}`}</Text>
+                            <Text className="text-2xs text-muted">{`${s.git_unstaged_p.len()} unstaged · ${s.git_staged_p.len()} staged · ${s.ws_files.len()} files`}</Text>
+                            {mapRange(s.git_unstaged_p.len(), (gi: i64) => {
+                                const fp = s.git_unstaged_p.get(gi)
+                                return (
+                                    <Row
+                                        className="h-7 px-2 gap-2 items-center rounded-md bg-surface hover:bg-hover border border-subtle cursor-pointer"
+                                        onClick={() => act_open_file_path(`${s.workspace_dir}/${fp}`, true)}
+                                    >
+                                        <Icon iconId={icon_file_code()} size={12.0} className="text-amber-400" />
+                                        <Text className="text-2xs font-mono text-primary flex-1">{text_truncate(fp, 44)}</Text>
+                                    </Row>
+                                )
+                            })}
+                        </Scroll>
+                    </Col>
+                )}
+            </Row>
+
+            {/* Agent Mode Resizable Bottom Interactive PTY Terminal Dock (Cmd+`) */}
+            {s.agent_term_open && (
+                <TerminalPanel
+                    showResizeTop={true}
+                    onCloseDock={() => { const st = forge_get(); st.agent_term_open = false; st.focus_id = "composer"; forge_save(st) }}
+                />
+            )}
+        </Col>
+    )
+}
+
+export function App(): Element {
+    const s = forge_get()
+    return (
+        <Col className="w-full h-full relative bg-bg overflow-hidden">
+            <TopBar />
+
+            <Row className="w-full flex-1 overflow-hidden">
+                <LeftRail />
+
+                {s.mode === 0 && <AgentWorkspace />}
+                {s.mode === 1 && <BotsWorkspace />}
+                {s.mode === 2 && (s.git_client_open ? <GitClientView /> : <EditorWorkspace />)}
+                {s.mode === 3 && <KanbanBoard />}
+                {s.mode === 4 && <StudioView />}
+            </Row>
+
+            <StatusBar />
+
+            {/* Floating Drawers, Flyouts, Popovers, Full-Page Settings, Modals & Toasts */}
+            <SidebarDrawer />
+            <RightDrawer />
+            <HistoryFlyout />
+            <ProjectFlyout />
+            <PermissionPopover />
+            <WorkspacePopover />
+            <QuotaPopover />
+            <ModelPopover />
+            <SettingsPage />
+            <TerminalSnippetsModal />
+            <CommandPaletteOverlay />
+            <ContextMenuOverlay />
+            <KanbanDetailModal />
+            <BotModals />
+            <ModalsHost />
+            <ToastBanner />
+        </Col>
+    )
+}

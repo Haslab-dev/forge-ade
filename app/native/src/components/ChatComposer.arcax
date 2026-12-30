@@ -1,219 +1,332 @@
-/// Native-style composer, review bar, and thread find bar (`KitButton` + Tabler SVG icons).
+/// Pure React + Tailwind `.arcax` ReviewBar, ThreadFindBar, and ChatComposer.
 
+import { Element, mapRange } from "react"
+import { Col, Row, View, Text, Icon, IconButton, Button, Input, TextArea, Spacer, cn, text_truncate } from "ui"
+import { open_file_dialog_path } from "native"
+import { exists as fs_exists } from "std/fs"
+import { KitBadge, KitIconButton } from "./kit"
+import { AttachmentItem, ComposerMenuItem } from "../models.arca"
+import { StringVec } from "std/collections"
 import { List } from "std/list"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { composer_menu_mode, composer_menu_query, build_composer_suggestions } from "../utils/ui_helpers.arca"
 import {
-    Col, Row, View, Text, Icon, IconButton, Button, Input, TextArea, Spacer,
-    cn, bounds, responsive_centered, text_truncate
-} from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitButton, KitIconButton, KitBadge } from "./kit"
-import { AttachmentItem } from "../models.arca"
-import { composer_height, chat_max_width } from "@/app/native/pkg/theme"
+    forge_get, forge_save, forge_is_streaming, forge_active_model_label, path_basename,
+    act_open_changes_sidebar, act_stage_all, act_revert_all, act_submit_prompt, act_show_toast
+} from "../store/forge_state.arca"
+import { act_toggle_agent_term } from "../store/forge_actions.arca"
+import { load_git_worktrees } from "../services/git_service.arca"
 import { permission_label, effort_label } from "@/core/rakitkode"
+import { theme_mode } from "@/app/native/pkg/theme"
 import {
     icon_plus, icon_git_branch, icon_arrow_up, icon_search, icon_x, icon_check,
-    icon_shield_alert, icon_sparkles, icon_chevron_down, icon_microphone, icon_globe, icon_by_name
+    icon_shield_alert, icon_sparkles, icon_chevron_down, icon_microphone, icon_globe
 } from "@/app/native/pkg/icons"
-import { len as str_len } from "std/string"
+import { len as str_len, eq as str_eq, trim as str_trim, rfind as str_rfind, left as str_left, slice as str_slice } from "std/string"
 
-export struct ChatComposerProps {
-    main_x: f64,
-    main_w: f64,
-    comp_y: f64,
-    caret_vis: bool,
-    mode: i64,
-    harness: i64,
-    bot_name: string,
-    input_text: string,
-    input_cursor: i64,
-    perm_mode: i64,
-    model_disp: string,
-    effort_idx: i64,
-    streaming: bool,
-    attachments: List<AttachmentItem>,
-    ctx_pct: i64,
-    git_branch: string,
-    changed_cnt: i64,
-    git_adds: i64,
-    git_dels: i64
-}
-
-export struct ThreadFindProps {
-    main_x: f64,
-    main_w: f64,
-    view_y: f64,
-    query: string,
-    match_idx: i64,
-    match_total: i64
-}
-
-export function paint_review_bar_arcax(
-    vp: ViewportCtx,
-    main_x: f64,
-    main_w: f64,
-    review_y: f64,
-    changed_cnt: i64,
-    summary: string,
-    adds: i64,
-    dels: i64,
-    file_name: string
-) needs { Ui } {
-    el_arena_reset()
-    const cbox = responsive_centered(bounds(main_x, review_y, main_w, 36.0), chat_max_width(), min_pad_x: 16.0)
-    const count_lbl = changed_cnt === 1 ? "1 file changed" : `${changed_cnt} files changed`
-    const bar = (
-        <Row className="w-full h-full px-3 gap-2 items-center rounded-xl bg-elevated border border-subtle">
+export function ReviewBar(): Element {
+    const s = forge_get()
+    if (s.mode !== 0 || s.review_changed_cnt <= 0 || s.review_dismissed) {
+        return <></>
+    }
+    const count_lbl = s.review_changed_cnt === 1 ? "1 file changed" : `${s.review_changed_cnt} files changed`
+    return (
+        <Row className="w-full max-w-[780px] h-9 px-3 gap-2 items-center rounded-xl bg-elevated border border-subtle">
             <Icon iconId={icon_git_branch()} size={12.0} className="text-indigo-400" />
             <Text className="text-xs font-semibold text-primary">{count_lbl}</Text>
-            {adds > 0 && <Text className="text-2xs font-mono text-success">+{adds}</Text>}
-            {dels > 0 && <Text className="text-2xs font-mono text-danger">-{dels}</Text>}
-            <Text className="text-xs font-mono text-muted flex-1">{text_truncate(file_name, 28)}</Text>
-            <Button key="rev:show" tooltip="Show changed files in sidebar" className="h-6 px-2 rounded-md bg-transparent hover:bg-hover active:bg-active border-0 text-xs text-secondary">{`Show ${changed_cnt}`}</Button>
-            <Button key="rev:diff" tooltip="Open Diff in Right Drawer" className="h-6 px-2 rounded-md bg-transparent hover:bg-hover active:bg-active border-0 text-xs text-secondary">Review Diff</Button>
-            <Button key="rev:revert" tooltip="Discard unstaged changes" className="h-6 px-2.5 rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle text-xs text-primary">Revert</Button>
-            <Button key="rev:accept" iconId={icon_check()} tooltip="Stage all workspace changes" className="h-6 px-2.5 rounded-md bg-success hover:bg-emerald-600 border border-success text-xs font-semibold text-white">Accept All</Button>
+            {s.review_git_adds > 0 && <Text className="text-2xs font-mono text-success">{`+${s.review_git_adds}`}</Text>}
+            {s.review_git_dels > 0 && <Text className="text-2xs font-mono text-danger">{`-${s.review_git_dels}`}</Text>}
+            <Text className="text-xs font-mono text-muted flex-1">{text_truncate(s.review_first_file, 28)}</Text>
+            <Button
+                tooltip="Show changed files in sidebar"
+                className="h-6 px-2 rounded-md bg-transparent hover:bg-hover active:bg-active border-0 text-xs text-secondary"
+                onClick={() => act_open_changes_sidebar()}
+            >{`Show ${s.review_changed_cnt}`}</Button>
+            <Button
+                tooltip="Open Diff in Right Drawer"
+                className="h-6 px-2 rounded-md bg-transparent hover:bg-hover active:bg-active border-0 text-xs text-secondary"
+                onClick={() => act_open_changes_sidebar()}
+            >Review Diff</Button>
+            <Button
+                tooltip="Discard unstaged changes"
+                className="h-6 px-2.5 rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle text-xs text-primary"
+                onClick={() => act_revert_all()}
+            >Revert</Button>
+            <Button
+                iconId={icon_check()}
+                tooltip="Stage all workspace changes"
+                className="h-6 px-2.5 rounded-md bg-success hover:bg-emerald-600 border border-success text-xs font-semibold text-white"
+                onClick={() => {
+                    act_stage_all()
+                    const st = forge_get()
+                    st.review_dismissed = true
+                    forge_save(st)
+                }}
+            >Accept All</Button>
         </Row>
     )
-    const _sum = summary
-    const _res = paint_react_region(vp.win, bar, cbox.x, review_y, cbox.w, 36.0, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export function paint_thread_find_bar_arcax(vp: ViewportCtx, props: ThreadFindProps) needs { Ui } {
-    el_arena_reset()
-    const fw: f64 = 320.0
-    const fx = props.main_x + props.main_w - fw - 16.0
-    const fy = props.view_y + 8.0
-    const stat = props.match_total > 0 ? `${props.match_idx + 1}/${props.match_total}` : "0/0"
-    const bar = (
-        <Row className="w-full h-full px-2.5 py-1.5 gap-2 items-center rounded-lg bg-elevated border border-strong shadow-md">
+export function ThreadFindBar(): Element {
+    const s = forge_get()
+    if (!s.thread_find_open) { return <></> }
+    return (
+        <Row className="absolute top-2 right-4 w-[320px] h-[38px] px-2.5 py-1.5 gap-2 items-center rounded-lg bg-elevated border border-strong shadow-md z-30">
             <Icon iconId={icon_search()} size={13.0} className="text-muted" />
             <Input
-                value={props.query}
+                value={s.thread_find_q}
                 placeholder="Find in thread..."
-                focused={true}
+                focused={str_eq(s.focus_id, "thread_find")}
                 className="flex-1 h-7 rounded bg-input border border-accent text-xs text-primary"
+                onClick={() => {
+                    const st = forge_get(); st.focus_id = "thread_find"; forge_save(st)
+                }}
+                onChange={(next: string) => {
+                    const st = forge_get(); st.thread_find_q = next; forge_save(st)
+                }}
             />
-            <Text className="text-2xs font-mono text-muted">{stat}</Text>
-            <KitIconButton iconId={icon_x()} size={12.0} tooltip="Close Find (Esc)" className="w-6 h-6" />
+            <KitIconButton
+                iconId={icon_x()}
+                size={12.0}
+                tooltip="Close Find (Esc)"
+                className="w-6 h-6"
+                onClick={() => {
+                    const st = forge_get(); st.thread_find_open = false; st.focus_id = "composer"; forge_save(st)
+                }}
+            />
         </Row>
     )
-    const _res = paint_react_region(vp.win, bar, fx, fy, fw, 38.0, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }
 
-export function paint_composer_arcax(vp: ViewportCtx, props: ChatComposerProps) needs { Ui } {
-    el_arena_reset()
-    const ch = composer_height()
-    const cbox = responsive_centered(bounds(props.main_x, props.comp_y, props.main_w, ch), chat_max_width(), min_pad_x: 16.0)
-    const placeholder = props.mode === 1
-        ? `Message ${props.bot_name}...`
-        : (props.streaming ? "Keep typing to queue follow-up changes..." : "Ask anything, @ threads or files, $ skills, or / commands")
+export function ChatComposer(): Element {
+    const s = forge_get()
+    const streaming = forge_is_streaming(s)
+    const is_dark = theme_mode() !== 2
+    const an = s.attachments.len()
+    const show_an = an > 4 ? 4 : an
+    const has_text = str_len(s.input_text) > 0 || an > 0
+    const bot_name = s.active_bot >= 0 && s.active_bot < s.bot_names.len() ? s.bot_names.get(s.active_bot) : "Assistant"
+    const placeholder = s.mode === 1
+        ? `Message ${bot_name}...`
+        : (streaming ? "Keep typing to queue follow-up changes..." : "Ask anything, @ threads or files, $ skills, or / commands")
 
-    const att_chips = el_list_new()
-    const an = props.attachments.len()
-    let ai: i64 = 0
-    while (ai < an && ai < 4) {
-        const att = props.attachments.get(ai)
-        el_list_push(att_chips, <KitBadge label={text_truncate(att.name, 16)} tone="accent" />)
-        ai = ai + 1
-    }
-
-    const has_text = str_len(props.input_text) > 0 || an > 0
     const send_cls = cn(
         "w-7 h-7 rounded-full border cursor-pointer",
-        props.streaming
+        streaming
             ? "bg-danger border-danger text-white"
             : (has_text
-                ? (vp.is_dark ? "bg-white border-white text-[#15141F]" : "bg-[#1C1917] border-[#1C1917] text-white")
+                ? (is_dark ? "bg-white border-white text-[#15141F]" : "bg-[#1C1917] border-[#1C1917] text-white")
                 : "bg-pill border-subtle text-secondary hover:bg-hover")
     )
-    const branch = str_len(props.git_branch) > 0 ? props.git_branch : "main"
-    const _cur = props.input_cursor
-    const _h = props.harness
+    const branch = str_len(s.git_branch) > 0 ? s.git_branch : "main"
+    const ctx_pct = s.msg_roles.len() > 0 ? (s.msg_roles.len() * 4 > 95 ? 95 : s.msg_roles.len() * 4) : 8
 
-    const composer = (
-        <Col className="w-full h-full px-4 pt-3 pb-2 gap-1.5 rounded-2xl bg-surface border border-strong shadow-md">
-            {an > 0 && <Row className="gap-1.5 items-center">{att_chips}</Row>}
+    // Live `@file` and `/slash` autocomplete suggestions above Composer
+    const cm_mode = composer_menu_mode(s.input_text)
+    const cm_items = List<ComposerMenuItem>.new()
+    if (cm_mode > 0) {
+        const cm_q = composer_menu_query(s.input_text, cm_mode)
+        const empty_skills = StringVec.new()
+        const _cnt = build_composer_suggestions(cm_mode, cm_q, s.ws_files, s.mcp_names, empty_skills, cm_items)
+        empty_skills.free()
+    }
+    const cm_n = cm_items.len() > 6 ? 6 : cm_items.len()
+
+    return (
+        <Col className="w-full max-w-[780px] gap-1.5">
+            {cm_n > 0 && (
+                <Col className="w-full p-2 gap-0.5 rounded-xl bg-elevated border border-strong shadow-lg">
+                    <Text className="px-2 py-0.5 text-2xs font-semibold text-muted">
+                        {cm_mode === 1 ? "SLASH COMMANDS" : "ATTACH WORKSPACE FILE (@)"}
+                    </Text>
+                    {mapRange(cm_n, (ci: i64) => {
+                        const it = cm_items.get(ci)
+                        const nm = it.name
+                        return (
+                            <Row
+                                className="h-7 px-2.5 gap-2 items-center rounded-md hover:bg-hover cursor-pointer"
+                                onClick={() => {
+                                    const st = forge_get()
+                                    if (cm_mode === 1) {
+                                        st.input_text = `${nm} `
+                                    } else {
+                                        const at = str_rfind(st.input_text, "@")
+                                        const pref = at > 0 ? str_left(st.input_text, at) : ""
+                                        st.input_text = `${pref}${nm} `
+                                        const frel = str_slice(nm, 1)
+                                        const ffull = `${st.workspace_dir}/${frel}`
+                                        if (fs_exists(ffull) && st.attachments.len() < 5) {
+                                            st.attachments.push(AttachmentItem { path: ffull, name: path_basename(ffull) })
+                                        }
+                                    }
+                                    st.focus_id = "composer"
+                                    forge_save(st)
+                                }}
+                            >
+                                <Text className="text-xs font-mono font-medium text-accent">{nm}</Text>
+                                <Text className="text-2xs text-muted flex-1">{text_truncate(it.desc, 48)}</Text>
+                                <KitBadge label={it.category} />
+                            </Row>
+                        )
+                    })}
+                </Col>
+            )}
+
+        <Col className="w-full px-4 pt-3 pb-2 gap-1.5 rounded-2xl bg-surface border border-strong shadow-md">
+            {show_an > 0 && (
+                <Row className="gap-1.5 items-center">
+                    {mapRange(show_an, (ai: i64) => {
+                        const att = s.attachments.get(ai)
+                        return (
+                            <Row
+                                className="px-2 py-0.5 gap-1 items-center rounded-md bg-accent-soft border border-accent cursor-pointer"
+                                tooltip="Click to remove attachment"
+                                onClick={() => {
+                                    const st = forge_get()
+                                    if (ai < st.attachments.len()) { st.attachments.remove(ai) }
+                                    forge_save(st)
+                                }}
+                            >
+                                <Text className="text-2xs text-accent">{text_truncate(att.name, 16)}</Text>
+                                <Icon iconId={icon_x()} size={9.0} className="text-accent" />
+                            </Row>
+                        )
+                    })}
+                </Row>
+            )}
+
             <TextArea
-                key="comp:input"
-                value={props.input_text}
+                value={s.input_text}
                 placeholder={placeholder}
-                focused={props.caret_vis}
-                className="w-full flex-1 min-h-[26px] px-0 pt-0.5 pb-0.5 bg-transparent border-0 text-sm text-primary"
+                focused={str_eq(s.focus_id, "composer")}
+                className="w-full h-[54px] px-0 pt-0.5 pb-0.5 bg-transparent border-0 text-sm text-primary"
+                onClick={() => {
+                    const st = forge_get(); st.focus_id = "composer"; forge_save(st)
+                }}
+                onChange={(next: string) => {
+                    const st = forge_get(); st.input_text = next; forge_save(st)
+                }}
+                onKeyDown={(key: i64) => {
+                    if (key === 36 || key === 76) {
+                        act_submit_prompt()
+                    }
+                }}
             />
+
             <Row className="h-8 gap-1.5 items-center">
                 <IconButton
-                    key="comp:attach"
                     iconId={icon_plus()}
                     size={13.0}
                     tooltip="Attach file or image"
                     className="w-7 h-7 rounded-full bg-pill hover:bg-hover active:bg-active border border-subtle text-secondary"
+                    onClick={() => {
+                        const picked = str_trim(open_file_dialog_path("Attach File or Image"))
+                        if (str_len(picked) > 0 && fs_exists(picked)) {
+                            const st = forge_get()
+                            st.attachments.push(AttachmentItem { name: path_basename(picked), path: picked })
+                            forge_save(st)
+                            act_show_toast(`Attached ${path_basename(picked)}`, 2000)
+                        }
+                    }}
                 />
                 <Row
-                    key="comp:perm"
                     className="h-7 px-2 gap-1.5 items-center rounded-md hover:bg-hover active:bg-active cursor-pointer"
                     tooltip="Switch Permission Mode"
+                    onClick={() => {
+                        const st = forge_get()
+                        st.popover_open = st.popover_open === 2 ? 0 : 2
+                        forge_save(st)
+                    }}
                 >
                     <Icon iconId={icon_shield_alert()} size={13.0} className="text-amber-400" />
-                    <Text className="text-xs font-medium text-amber-400">{permission_label(props.perm_mode)}</Text>
+                    <Text className="text-xs font-medium text-amber-400">{permission_label(s.perm_mode)}</Text>
                     <Icon iconId={icon_chevron_down()} size={11.0} className="text-muted" />
                 </Row>
+
                 <Spacer />
-                <Row className="items-center gap-1 pr-1" tooltip={`Context window: ${props.ctx_pct}% used`}>
+
+                <Row className="px-1.5 gap-1.5 items-center" tooltip={`Context window usage: ${ctx_pct}%`}>
                     <View className="w-3 h-3 rounded-full bg-transparent border border-success" />
-                    <Text className="text-2xs text-muted">{props.ctx_pct}%</Text>
+                    <Text className="text-2xs text-muted">{`${ctx_pct}%`}</Text>
                 </Row>
                 <Row
-                    key="comp:model"
                     className="h-7 px-2 gap-1.5 items-center rounded-md hover:bg-hover active:bg-active cursor-pointer"
-                    tooltip="Select Model & Harness"
+                    tooltip="Select Harness & Model"
+                    onClick={() => {
+                        const st = forge_get()
+                        st.popover_open = st.popover_open === 1 ? 0 : 1
+                        st.model_search = ""
+                        st.popover_scroll = 0.0
+                        st.focus_id = st.popover_open === 1 ? "model_search" : "composer"
+                        forge_save(st)
+                    }}
                 >
                     <Icon iconId={icon_sparkles()} size={13.0} className="text-violet-400" />
-                    <Text className="text-xs font-medium text-primary">{text_truncate(props.model_disp, 22)}</Text>
+                    <Text className="text-xs font-medium text-primary">{text_truncate(forge_active_model_label(s), 24)}</Text>
                     <Icon iconId={icon_chevron_down()} size={11.0} className="text-muted" />
                 </Row>
                 <Row
-                    key="comp:effort"
-                    className="h-7 px-2 gap-1 items-center rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle cursor-pointer"
+                    className="h-7 px-2.5 gap-1 items-center rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle cursor-pointer"
                     tooltip="Cycle Reasoning Effort"
+                    onClick={() => {
+                        const st = forge_get()
+                        st.effort_idx = (st.effort_idx + 1) % 5
+                        forge_save(st)
+                        act_show_toast(`Reasoning Effort: ${effort_label(st.effort_idx)}`, 1600)
+                    }}
                 >
-                    <Text className="text-2xs text-secondary">{effort_label(props.effort_idx)}</Text>
-                    <Icon iconId={icon_chevron_down()} size={10.0} className="text-muted" />
+                    <Text className="text-xs text-secondary">{effort_label(s.effort_idx)}</Text>
+                    <Icon iconId={icon_chevron_down()} size={10.5} className="text-muted" />
                 </Row>
                 <IconButton
-                    key="comp:voice"
                     iconId={icon_microphone()}
-                    size={13.0}
-                    tooltip="Voice Input"
-                    className="w-7 h-7 rounded-full bg-pill hover:bg-hover active:bg-active border border-subtle text-muted"
+                    size={13.5}
+                    tooltip="Voice Input (Fn Fn)"
+                    className="w-7 h-7 rounded-full bg-pill hover:bg-hover active:bg-active border border-subtle text-secondary"
+                    onClick={() => act_show_toast("Voice dictation ready (macOS Dictation: Fn Fn)", 2200)}
                 />
                 <IconButton
-                    key="comp:send"
-                    iconId={props.streaming ? icon_x() : icon_arrow_up()}
-                    size={14.0}
-                    tooltip={props.streaming ? "Stop streaming" : "Send message (Enter)"}
+                    iconId={streaming ? icon_x() : icon_arrow_up()}
+                    size={13.5}
+                    tooltip={streaming ? "Stop streaming" : "Send prompt (Enter)"}
                     className={send_cls}
+                    onClick={() => act_submit_prompt()}
                 />
             </Row>
-            <Row className="h-5 gap-3 items-center">
-                <Row className="items-center gap-1">
+
+            <Row className="h-5 gap-3 items-center pt-0.5">
+                <Row className="gap-1 items-center">
                     <Icon iconId={icon_globe()} size={11.0} className="text-muted" />
                     <Text className="text-2xs text-muted">Local</Text>
                 </Row>
-                <Row key="comp:branch" className="items-center gap-1 hover:bg-hover rounded px-1 cursor-pointer" tooltip="Switch Git Worktree">
+                <Row
+                    className="gap-1 items-center cursor-pointer hover:text-primary"
+                    tooltip="Switch Git Worktree / Branch"
+                    onClick={() => {
+                        const st = forge_get()
+                        st.modal_kind = 3
+                        st.modal_text = ""
+                        st.focus_id = "modal"
+                        const _wt = load_git_worktrees(st.workspace_dir, st.worktrees)
+                        forge_save(st)
+                    }}
+                >
                     <Icon iconId={icon_git_branch()} size={11.0} className="text-muted" />
                     <Text className="text-2xs text-muted">{text_truncate(branch, 22)}</Text>
                 </Row>
-                {props.changed_cnt > 0 && (
-                    <Row key="comp:git" className="items-center gap-1 hover:bg-hover rounded px-1 cursor-pointer" tooltip="Open Git Diff in Sidebar">
-                        <Text className="text-2xs text-muted">{props.changed_cnt} files</Text>
-                        <Text className="text-2xs font-mono text-success">+{props.git_adds}</Text>
-                        <Text className="text-2xs font-mono text-danger">-{props.git_dels}</Text>
+                {s.review_changed_cnt > 0 && (
+                    <Row
+                        className="gap-1.5 items-center cursor-pointer hover:bg-hover px-1.5 rounded"
+                        tooltip="Open Git Changes in Right Sidebar"
+                        onClick={() => act_open_changes_sidebar()}
+                    >
+                        <Text className="text-2xs text-muted">{s.review_changed_cnt === 1 ? "1 file" : `${s.review_changed_cnt} files`}</Text>
+                        <Text className="text-2xs font-mono text-success">{`+${s.review_git_adds}`}</Text>
+                        <Text className="text-2xs font-mono text-danger">{`-${s.review_git_dels}`}</Text>
                     </Row>
                 )}
+                <Spacer />
             </Row>
         </Col>
+        </Col>
     )
-    const _res = paint_react_region(vp.win, composer, cbox.x, props.comp_y, cbox.w, ch, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }

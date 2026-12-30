@@ -1,0 +1,898 @@
+/// Rich Domain Actions for ForgeADE-Arca (Waves 2–8):
+/// - Cursor-anchored Context Menus across all 10 UI surfaces
+/// - Interactive Panel Resize Handlers
+/// - Multi-Tab Interactive PTY Terminal & Raw Keystrokes
+/// - Interactive Code Editor (`TextBuffer`, `⌘S`, `⌘Z`, `⌘F`, Workspace Search, Explorer CRUD)
+/// - SSH Saved Connections, Test, Live SSH Shell Tab, and Remote File Browser
+/// - Bot Approvals, Schedule Run Now, Group Creation, Bot Deletion
+/// - Kanban Quick Move & Tool Inspector
+
+import { StringVec } from "std/collections"
+import { exists as fs_exists, read as fs_read, write as fs_write, mkdir_all as fs_mkdir_all } from "std/fs"
+import { now_ms, unix_ms } from "std/time"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains,
+    starts_with as str_starts_with, slice as str_slice, left as str_left, split as str_split,
+    split_count as str_split_count, replace as str_replace, to_string as i64_to_str
+} from "std/string"
+import { clamp_f64, text_truncate, has_mod } from "ui"
+import { text_buffer_from } from "ui/text_buffer"
+import {
+    clipboard_read, clipboard_write, exec_capture, open_file_dialog_path,
+    pty_spawn, pty_read, pty_write, pty_resize, pty_close,
+    http_stream_open, react_win_w, react_win_h, react_mouse_x, react_mouse_y
+} from "native"
+import {
+    forge_home_dir, load_project_sessions, save_rail_shortcuts, rename_session_title,
+    fork_session_file, delete_session_file, save_board_tasks_full, board_tasks_mtime
+} from "@/core/sessions"
+import { save_bots_config } from "@/core/automations"
+import { list_tree } from "@/core/explorer"
+import { build_chat_endpoint, build_auth_header, build_chat_payload } from "@/core/rakitkode"
+import { strip_ansi_simple, load_ssh_hosts, extract_symbols, get_work_row_line } from "../utils/ui_helpers.arca"
+import {
+    forge_get, forge_save, forge_is_streaming, path_basename,
+    forge_on_tick, forge_on_global_key,
+    act_show_toast, act_cycle_theme, act_new_tab, act_close_tab, act_select_tab,
+    act_open_session, act_open_file_path, act_close_editor_tab, act_switch_workspace,
+    act_set_mode
+} from "./forge_state.arca"
+
+// ─── 1. Resizable Panel Actions ──────────────────────────────────────────────
+
+export function act_resize_left_sidebar(dx: f64) {
+    const s = forge_get()
+    s.left_sidebar_w = clamp_f64(s.left_sidebar_w + dx, 200.0, 480.0)
+    forge_save(s)
+}
+
+export function act_resize_right_drawer(dx: f64) {
+    const s = forge_get()
+    const max_w = clamp_f64(react_win_w() * 0.65, 360.0, 900.0)
+    s.right_drawer_w = clamp_f64(s.right_drawer_w - dx, 300.0, max_w)
+    s.right_drawer_expanded = s.right_drawer_w > 600.0
+    forge_save(s)
+}
+
+export function act_resize_editor_sidebar(dx: f64) {
+    const s = forge_get()
+    s.editor_sidebar_w = clamp_f64(s.editor_sidebar_w + dx, 180.0, 460.0)
+    forge_save(s)
+}
+
+export function act_resize_bot_nav(dx: f64) {
+    const s = forge_get()
+    s.bot_nav_w = clamp_f64(s.bot_nav_w + dx, 180.0, 360.0)
+    forge_save(s)
+}
+
+export function act_resize_bot_insp(dx: f64) {
+    const s = forge_get()
+    s.bot_insp_w = clamp_f64(s.bot_insp_w - dx, 220.0, 420.0)
+    forge_save(s)
+}
+
+export function act_resize_bottom_term(dy: f64) needs { Process, Tty } {
+    const s = forge_get()
+    s.bottom_term_h = clamp_f64(s.bottom_term_h - dy, 120.0, 520.0)
+    const rows = to_i64(s.bottom_term_h / 18.0)
+    if (s.term_active >= 0 && s.term_active < s.term_fds.len()) {
+        const fd = s.term_fds.get(s.term_active)
+        if (fd >= 0) { const _ok = pty_resize(fd, 110, rows > 4 ? rows : 4) }
+    }
+    forge_save(s)
+}
+
+export function act_resize_git_split(dx: f64) {
+    const s = forge_get()
+    s.git_split_w = clamp_f64(s.git_split_w + dx, 220.0, 520.0)
+    forge_save(s)
+}
+
+// ─── 2. Cursor-Anchored Right-Click Context Menus (All 10 Surfaces) ──────────
+
+export function act_open_ctx_menu(
+    kind: i64,
+    title: string,
+    target_idx: i64,
+    target_name: string,
+    target_path: string,
+    items_pipe: string
+) {
+    const s = forge_get()
+    const ww = react_win_w()
+    const wh = react_win_h()
+    const mx = react_mouse_x()
+    const my = react_mouse_y()
+    s.ctx_open = true
+    s.ctx_x = clamp_f64(mx > 0.0 ? mx : 180.0, 12.0, ww > 260.0 ? ww - 236.0 : 12.0)
+    s.ctx_y = clamp_f64(my > 0.0 ? my : 60.0, 40.0, wh > 340.0 ? wh - 300.0 : 40.0)
+    s.ctx_kind = kind
+    s.ctx_title = title
+    s.ctx_target_idx = target_idx
+    s.ctx_target_name = target_name
+    s.ctx_target_path = target_path
+    s.ctx_items.clear()
+    const n = str_split_count(items_pipe, "|")
+    let i: i64 = 0
+    while (i < n) {
+        const it = str_trim(str_split(items_pipe, "|", i))
+        if (str_len(it) > 0) { s.ctx_items.push(it) }
+        i = i + 1
+    }
+    forge_save(s)
+}
+
+export function act_exec_ctx_item(lbl: string) needs { Ui, Clipboard, Fs, Net, Process, Tty, Env } {
+    const s = forge_get()
+    const kind = s.ctx_kind
+    const tidx = s.ctx_target_idx
+    const tname = s.ctx_target_name
+    const tpath = s.ctx_target_path
+    s.ctx_open = false
+    forge_save(s)
+
+    // Global / Rail Brand / Quick Actions
+    if (str_eq(lbl, "Command Palette (⌘K)")) {
+        const st = forge_get(); st.palette_open = true; st.palette_q = ""; st.focus_id = "palette"; forge_save(st); return
+    }
+    if (str_eq(lbl, "Toggle Light / Dark Theme") || str_eq(lbl, "Cycle Theme")) { act_cycle_theme(); return }
+    if (str_eq(lbl, "Toggle Left Sidebar")) { const st = forge_get(); st.drawer_open = !st.drawer_open; forge_save(st); return }
+    if (str_eq(lbl, "Toggle Right Sidebar")) { const st = forge_get(); st.right_drawer_open = !st.right_drawer_open; forge_save(st); return }
+    if (str_eq(lbl, "Toggle Bottom Terminal (⌘`)")) { act_toggle_agent_term(); return }
+    if (str_eq(lbl, "SSH Connections...")) { act_ssh_open_modal(); return }
+    if (str_eq(lbl, "Workspace Switcher")) { const st = forge_get(); st.popover_open = 3; forge_save(st); return }
+    if (str_eq(lbl, "Open Settings")) { const st = forge_get(); st.settings_open = true; forge_save(st); return }
+
+    // Rail Project Shortcut / Sidebar Project Header
+    if (str_starts_with(lbl, "New task in ")) {
+        const st = forge_get()
+        st.modal_kind = 2; st.modal_target_proj = tname; st.modal_target_path = tpath; st.modal_text = ""; st.focus_id = "modal"
+        forge_save(st); return
+    }
+    if (str_eq(lbl, "Remove from Shortcuts") || str_eq(lbl, "Remove from Rail Shortcuts")) {
+        const st = forge_get()
+        const next_r = StringVec.new()
+        let i: i64 = 0
+        while (i < st.rail_shortcuts.len()) {
+            if (!str_eq(str_lower(st.rail_shortcuts.get(i)), str_lower(tname))) { next_r.push(st.rail_shortcuts.get(i)) }
+            i = i + 1
+        }
+        st.rail_shortcuts.clear()
+        let m: i64 = 0
+        while (m < next_r.len()) { st.rail_shortcuts.push(next_r.get(m)); m = m + 1 }
+        next_r.free()
+        const _ok = save_rail_shortcuts(st.rail_shortcuts)
+        forge_save(st)
+        act_show_toast(`Removed ${tname} from rail`, 2000)
+        return
+    }
+    if (str_eq(lbl, "Add to Rail Shortcuts")) {
+        const st = forge_get()
+        st.rail_shortcuts.push(tname)
+        const _ok = save_rail_shortcuts(st.rail_shortcuts)
+        forge_save(st)
+        act_show_toast(`Pinned ${tname} to rail`, 2000)
+        return
+    }
+    if (str_eq(lbl, "Explore Project Files")) {
+        if (str_len(tpath) > 0 && fs_exists(tpath)) { act_switch_workspace(tpath) }
+        const st = forge_get(); st.right_drawer_open = true; st.right_drawer_tab = 0; st.right_show_tree = true; forge_save(st)
+        return
+    }
+    if (str_eq(lbl, "Reveal in Finder")) {
+        const target = str_len(tpath) > 0 ? tpath : s.workspace_dir
+        const _o = exec_capture(`open -R "${target}" 2>/dev/null || open "${target}" 2>/dev/null`)
+        act_show_toast(`Revealed ${path_basename(target)} in Finder`, 1800)
+        return
+    }
+
+    // Session Tab / Sidebar Session
+    if (str_eq(lbl, "Toggle Split View")) {
+        const st = forge_get(); st.split_view_open = !st.split_view_open; forge_save(st); return
+    }
+    if (str_eq(lbl, "Rename Session...")) {
+        const st = forge_get()
+        st.modal_kind = 1; st.modal_text = tname; st.modal_target_path = tpath; st.focus_id = "modal"
+        forge_save(st); return
+    }
+    if (str_eq(lbl, "Fork Session")) {
+        if (str_len(tpath) > 0) {
+            const fk = fork_session_file(tpath)
+            if (str_len(fk) > 0) { act_open_session(fk, `Fork · ${tname}`, s.active_proj_name, "ACP") }
+        }
+        return
+    }
+    if (str_eq(lbl, "Copy Path") || str_eq(lbl, "Copy Session Path")) {
+        const _c = clipboard_write(tpath)
+        act_show_toast("Copied path to clipboard", 1800)
+        return
+    }
+    if (str_eq(lbl, "Delete Session")) {
+        if (str_len(tpath) > 0) {
+            const _d = delete_session_file(tpath)
+            act_show_toast(`Deleted session "${text_truncate(tname, 22)}"`, 2200)
+        }
+        return
+    }
+    if (str_eq(lbl, "Close Tab") && kind === 5) { act_close_tab(tidx); return }
+    if (str_eq(lbl, "Close Other Tabs") && kind === 5) {
+        const st = forge_get()
+        if (tidx >= 0 && tidx < st.tab_titles.len()) {
+            const kp = st.tab_paths.get(tidx); const kt = st.tab_titles.get(tidx); const kj = st.tab_projs.get(tidx); const kk = st.tab_kinds.get(tidx)
+            st.tab_paths.clear(); st.tab_titles.clear(); st.tab_projs.clear(); st.tab_kinds.clear()
+            st.tab_paths.push(kp); st.tab_titles.push(kt); st.tab_projs.push(kj); st.tab_kinds.push(kk)
+            st.active_tab = 0
+            forge_save(st)
+            act_select_tab(0)
+        }
+        return
+    }
+
+    // Explorer File Row (kind == 6)
+    if (kind === 6) {
+        if (str_eq(lbl, "Open in Right Drawer")) { act_open_file_path(tpath, true); return }
+        if (str_eq(lbl, "Open in Full Editor")) { act_set_mode(2); act_open_file_path(tpath, false); return }
+        if (str_eq(lbl, "New File...")) {
+            const st = forge_get(); st.modal_kind = 4; st.modal_text = ""; st.modal_target_path = st.workspace_dir; st.focus_id = "modal"; forge_save(st); return
+        }
+        if (str_eq(lbl, "New Folder...")) {
+            const st = forge_get(); st.modal_kind = 5; st.modal_text = ""; st.modal_target_path = st.workspace_dir; st.focus_id = "modal"; forge_save(st); return
+        }
+        if (str_eq(lbl, "Delete File")) {
+            if (str_len(tpath) > 0 && fs_exists(tpath)) {
+                const _r = exec_capture(`rm -rf "${tpath}" 2>&1`)
+                const st = forge_get()
+                st.ws_files.clear()
+                const _lt = list_tree(st.workspace_dir, st.expanded_dirs, false, st.ws_files)
+                forge_save(st)
+                act_show_toast(`Deleted ${path_basename(tpath)}`, 2000)
+            }
+            return
+        }
+    }
+
+    // Editor Tab (kind == 7)
+    if (kind === 7) {
+        if (str_eq(lbl, "Close")) { act_close_editor_tab(tidx); return }
+        if (str_eq(lbl, "Close Others")) {
+            const st = forge_get()
+            if (tidx >= 0 && tidx < st.ed_tab_paths.len()) {
+                const kp = st.ed_tab_paths.get(tidx); const kn = st.ed_tab_names.get(tidx)
+                st.ed_tab_paths.clear(); st.ed_tab_names.clear()
+                st.ed_tab_paths.push(kp); st.ed_tab_names.push(kn); st.active_ed_tab = 0
+                forge_save(st)
+            }
+            return
+        }
+    }
+
+    // Kanban Card (kind == 8)
+    if (kind === 8) {
+        if (str_eq(lbl, "Move to Todo")) { act_kb_move_col(tidx, "todo"); return }
+        if (str_eq(lbl, "Move to In Progress")) { act_kb_move_col(tidx, "in_progress"); return }
+        if (str_eq(lbl, "Move to Review")) { act_kb_move_col(tidx, "review"); return }
+        if (str_eq(lbl, "Move to Done")) { act_kb_move_col(tidx, "done"); return }
+        if (str_eq(lbl, "Dispatch to Agent")) {
+            const st = forge_get()
+            if (tidx >= 0 && tidx < st.kb_keys.len()) {
+                const k = st.kb_keys.get(tidx); const ttl = st.kb_titles.get(tidx); const dsc = st.kb_descs.get(tidx)
+                st.kb_statuses.set(tidx, "in_progress")
+                const _ok = save_board_tasks_full(st.workspace_dir, st.kb_ids, st.kb_keys, st.kb_titles, st.kb_descs, st.kb_statuses, st.kb_priorities, st.kb_assignees)
+                st.mode = 0; st.input_text = `Work on ${k}: ${ttl}. ${dsc}`; st.focus_id = "composer"
+                forge_save(st)
+            }
+            return
+        }
+        if (str_eq(lbl, "Delete Task")) { act_kb_delete_task(tidx); return }
+    }
+
+    // Terminal Tab (kind == 9)
+    if (kind === 9) {
+        if (str_eq(lbl, "Terminal Snippets (⌥S)")) { const st = forge_get(); st.term_snippets_open = true; forge_save(st); return }
+        if (str_eq(lbl, "New Shell Tab")) { act_term_new_tab("zsh", ""); return }
+        if (str_eq(lbl, "Clear Terminal")) { act_term_clear(); return }
+        if (str_eq(lbl, "Restart Shell")) { act_term_restart(); return }
+        if (str_eq(lbl, "Close Tab")) { act_term_close_tab(tidx); return }
+    }
+
+    // Bot Row (kind == 10)
+    if (kind === 10) {
+        if (str_eq(lbl, "Edit Profile & Prompt")) {
+            const st = forge_get(); st.bot_insp_open = true; st.bot_insp_tab = 3; st.focus_id = "bot_prof_name"; forge_save(st); return
+        }
+        if (str_eq(lbl, "Reset Bot Session")) {
+            const st = forge_get(); st.bot_reset_open = true; forge_save(st); return
+        }
+        if (str_eq(lbl, "Delete Bot")) { act_bot_delete_active(); return }
+    }
+}
+
+// ─── 3. Multi-Tab Interactive PTY Terminal Actions (Wave 7) ──────────────────
+
+export function act_term_ensure() needs { Process, Tty } {
+    const s = forge_get()
+    if (s.term_fds.len() === 0) {
+        const fd = pty_spawn("/bin/zsh", 110, 14)
+        s.term_fds.push(fd)
+        s.term_titles.push("zsh")
+        s.term_bufs.push(`ForgeADE Interactive PTY (${s.workspace_dir})\n`)
+        s.term_active = 0
+        if (fd >= 0) { const _w = pty_write(fd, `cd "${s.workspace_dir}"\n`) }
+        forge_save(s)
+    }
+}
+
+export function act_term_new_tab(title: string, init_cmd: string) needs { Process, Tty } {
+    const s = forge_get()
+    const fd = pty_spawn("/bin/zsh", 110, 14)
+    s.term_fds.push(fd)
+    s.term_titles.push(str_len(title) > 0 ? title : `zsh ${s.term_fds.len()}`)
+    s.term_bufs.push("")
+    s.term_active = s.term_fds.len() - 1
+    if (fd >= 0) {
+        if (str_len(init_cmd) > 0) {
+            const _w = pty_write(fd, `${init_cmd}\n`)
+        } else {
+            const _w = pty_write(fd, `cd "${s.workspace_dir}"\n`)
+        }
+    }
+    s.focus_id = "pty_term"
+    forge_save(s)
+}
+
+export function act_term_close_tab(idx: i64) needs { Process, Tty } {
+    const s = forge_get()
+    if (idx < 0 || idx >= s.term_fds.len()) { return }
+    const fd = s.term_fds.get(idx)
+    if (fd >= 0) { pty_close(fd) }
+    const nf = StringVec.new()
+    const nt = StringVec.new()
+    const nb = StringVec.new()
+    let i: i64 = 0
+    while (i < s.term_fds.len()) {
+        if (i !== idx) {
+            nf.push(i64_to_str(s.term_fds.get(i)))
+            nt.push(s.term_titles.get(i))
+            nb.push(s.term_bufs.get(i))
+        }
+        i = i + 1
+    }
+    while (s.term_fds.len() > 0) { const _p = s.term_fds.pop() }
+    s.term_titles.clear(); s.term_bufs.clear()
+    let k: i64 = 0
+    while (k < nt.len()) {
+        s.term_fds.push(str_len(nf.get(k)) > 0 ? exec_parse_i64(nf.get(k)) : -1)
+        s.term_titles.push(nt.get(k))
+        s.term_bufs.push(nb.get(k))
+        k = k + 1
+    }
+    nf.free(); nt.free(); nb.free()
+    if (s.term_fds.len() === 0) {
+        s.agent_term_open = false; s.term_open = false; s.term_active = 0
+    } else if (s.term_active >= s.term_fds.len()) {
+        s.term_active = s.term_fds.len() - 1
+    }
+    forge_save(s)
+}
+
+function exec_parse_i64(s: string): i64 {
+    let acc: i64 = 0
+    let neg = false
+    let i: i64 = 0
+    const n = str_len(s)
+    if (n > 0 && str_eq(str_slice(s, 0), "-")) { neg = true; i = 1 }
+    while (i < n) {
+        const ch = str_left(str_slice(s, i), 1)
+        if (str_eq(ch, "0")) { acc = acc * 10 + 0 }
+        else if (str_eq(ch, "1")) { acc = acc * 10 + 1 }
+        else if (str_eq(ch, "2")) { acc = acc * 10 + 2 }
+        else if (str_eq(ch, "3")) { acc = acc * 10 + 3 }
+        else if (str_eq(ch, "4")) { acc = acc * 10 + 4 }
+        else if (str_eq(ch, "5")) { acc = acc * 10 + 5 }
+        else if (str_eq(ch, "6")) { acc = acc * 10 + 6 }
+        else if (str_eq(ch, "7")) { acc = acc * 10 + 7 }
+        else if (str_eq(ch, "8")) { acc = acc * 10 + 8 }
+        else if (str_eq(ch, "9")) { acc = acc * 10 + 9 }
+        i = i + 1
+    }
+    return neg ? (0 - acc) : acc
+}
+
+export function act_term_send_raw(data: string) needs { Process, Tty } {
+    act_term_ensure()
+    const s = forge_get()
+    if (s.term_active >= 0 && s.term_active < s.term_fds.len()) {
+        const fd = s.term_fds.get(s.term_active)
+        if (fd >= 0) { const _w = pty_write(fd, data) }
+    }
+}
+
+export function act_term_clear() needs { Process, Tty } {
+    const s = forge_get()
+    if (s.term_active >= 0 && s.term_active < s.term_bufs.len()) {
+        s.term_bufs.set(s.term_active, "")
+        const fd = s.term_fds.get(s.term_active)
+        if (fd >= 0) { const _w = pty_write(fd, "\x0c") }
+        forge_save(s)
+    }
+}
+
+export function act_term_restart() needs { Process, Tty } {
+    const s = forge_get()
+    if (s.term_active >= 0 && s.term_active < s.term_fds.len()) {
+        const old_fd = s.term_fds.get(s.term_active)
+        if (old_fd >= 0) { pty_close(old_fd) }
+        const nfd = pty_spawn("/bin/zsh", 110, 14)
+        // Rebuild term_fds with updated slot
+        const tmp_f = StringVec.new()
+        let i: i64 = 0
+        while (i < s.term_fds.len()) {
+            tmp_f.push(i64_to_str(i === s.term_active ? nfd : s.term_fds.get(i)))
+            i = i + 1
+        }
+        while (s.term_fds.len() > 0) { const _p = s.term_fds.pop() }
+        let k: i64 = 0
+        while (k < tmp_f.len()) { s.term_fds.push(exec_parse_i64(tmp_f.get(k))); k = k + 1 }
+        tmp_f.free()
+        s.term_bufs.set(s.term_active, "Restarted shell.\n")
+        if (nfd >= 0) { const _w = pty_write(nfd, `cd "${s.workspace_dir}"\n`) }
+        forge_save(s)
+    }
+}
+
+export function act_toggle_agent_term() needs { Process, Tty } {
+    const s = forge_get()
+    s.agent_term_open = !s.agent_term_open
+    if (s.agent_term_open) {
+        s.focus_id = "pty_term"
+        forge_save(s)
+        act_term_ensure()
+    } else {
+        s.focus_id = "composer"
+        forge_save(s)
+    }
+}
+
+export function act_term_drain_all(): bool needs { Process, Tty } {
+    const s = forge_get()
+    let any_dirty = false
+    let i: i64 = 0
+    while (i < s.term_fds.len()) {
+        const fd = s.term_fds.get(i)
+        if (fd >= 0) {
+            const chunk = pty_read(fd)
+            if (str_len(chunk) > 0) {
+                let next_b = s.term_bufs.get(i) + strip_ansi_simple(chunk)
+                if (str_len(next_b) > 20000) {
+                    next_b = str_slice(next_b, str_len(next_b) - 14000)
+                }
+                s.term_bufs.set(i, next_b)
+                any_dirty = true
+            }
+        }
+        i = i + 1
+    }
+    if (any_dirty) { forge_save(s) }
+    return any_dirty
+}
+
+export function act_term_handle_key(key: i64, mods: i64, txt: string): bool needs { Process, Tty } {
+    const is_cmd = has_mod(mods, 1)
+    const is_ctrl = has_mod(mods, 8)
+    if (is_cmd) { return false }
+    if (is_ctrl && key === 8) { act_term_send_raw("\x03"); return true }  // Ctrl+C
+    if (is_ctrl && key === 2) { act_term_send_raw("\x04"); return true }  // Ctrl+D
+    if (is_ctrl && key === 37) { act_term_clear(); return true }          // Ctrl+L
+    if (key === 36 || key === 76) { act_term_send_raw("\n"); return true }
+    if (key === 51) { act_term_send_raw("\x7f"); return true }            // Backspace
+    if (key === 48) { act_term_send_raw("\t"); return true }              // Tab
+    if (key === 126) { act_term_send_raw("\x1b[A"); return true }         // Up
+    if (key === 125) { act_term_send_raw("\x1b[B"); return true }         // Down
+    if (key === 124) { act_term_send_raw("\x1b[C"); return true }         // Right
+    if (key === 123) { act_term_send_raw("\x1b[D"); return true }         // Left
+    if (str_len(txt) > 0) { act_term_send_raw(txt); return true }
+    return false
+}
+
+// ─── 4. Interactive Editor Actions (Wave 5) ──────────────────────────────────
+
+export function act_ed_save() needs { Fs } {
+    const s = forge_get()
+    if (str_len(s.ed_file_path) === 0) { return }
+    const _ok = fs_write(s.ed_file_path, s.ed_tb.to_text())
+    s.ed_dirty = false
+    forge_save(s)
+    act_show_toast(`Saved ${s.ed_file_name}`, 1800)
+}
+
+export function act_ed_search_workspace(q: string) needs { Process } {
+    const s = forge_get()
+    s.ed_search_q = q
+    s.ed_search_hits.clear()
+    const trimmed = str_trim(q)
+    if (str_len(trimmed) >= 2) {
+        const out = exec_capture(`rg -n --no-heading --max-count 3 "${trimmed}" "${s.workspace_dir}" 2>/dev/null | head -n 40`)
+        const n = str_split_count(out, "\n")
+        let i: i64 = 0
+        while (i < n) {
+            const ln = str_trim(str_split(out, "\n", i))
+            if (str_len(ln) > 0) {
+                const rel = str_starts_with(ln, `${s.workspace_dir}/`)
+                    ? str_slice(ln, str_len(s.workspace_dir) + 1)
+                    : ln
+                s.ed_search_hits.push(rel)
+            }
+            i = i + 1
+        }
+    }
+    forge_save(s)
+}
+
+export function act_ed_handle_key(key: i64, mods: i64, txt: string): bool needs { Clipboard, Fs } {
+    const s = forge_get()
+    if (str_len(s.ed_file_path) === 0) { return false }
+    const is_cmd = has_mod(mods, 1)
+    if (is_cmd && key === 1) { act_ed_save(); return true }               // Cmd+S
+    if (is_cmd && key === 3) {                                             // Cmd+F
+        s.ed_find_open = !s.ed_find_open
+        s.focus_id = s.ed_find_open ? "ed_find" : "ed_code"
+        forge_save(s); return true
+    }
+    const clip = is_cmd && key === 9 ? clipboard_read() : ""
+    s.ed_tb = s.ed_tb.apply_key(key, mods, txt, clip)
+    s.ed_dirty = true
+    extract_symbols(s.ed_tb, s.ed_sym_names, s.ed_sym_lines)
+    forge_save(s)
+    return true
+}
+
+// ─── 5. SSH Connections & Remote Browser Actions (Wave 8) ────────────────────
+
+function ssh_saved_path(): string {
+    return `${forge_home_dir()}/ssh_saved_hosts.tsv`
+}
+
+export function act_ssh_load_saved() needs { Fs } {
+    const s = forge_get()
+    const _h = load_ssh_hosts(s.ssh_hosts, s.ssh_metas)
+    s.ssh_saved_labels.clear(); s.ssh_saved_hosts.clear(); s.ssh_saved_ports.clear()
+    s.ssh_saved_users.clear(); s.ssh_saved_keys.clear(); s.ssh_saved_paths.clear()
+    const p = ssh_saved_path()
+    if (fs_exists(p)) {
+        const raw = fs_read(p)
+        const n = str_split_count(raw, "\n")
+        let i: i64 = 0
+        while (i < n) {
+            const ln = str_trim(str_split(raw, "\n", i))
+            if (str_len(ln) > 0 && str_split_count(ln, "|") >= 4) {
+                s.ssh_saved_labels.push(str_split(ln, "|", 0))
+                s.ssh_saved_hosts.push(str_split(ln, "|", 1))
+                s.ssh_saved_ports.push(str_split(ln, "|", 2))
+                s.ssh_saved_users.push(str_split(ln, "|", 3))
+                s.ssh_saved_keys.push(str_split_count(ln, "|") > 4 ? str_split(ln, "|", 4) : "")
+                s.ssh_saved_paths.push(str_split_count(ln, "|") > 5 ? str_split(ln, "|", 5) : "~")
+            }
+            i = i + 1
+        }
+    }
+    forge_save(s)
+}
+
+export function act_ssh_open_modal() needs { Fs } {
+    act_ssh_load_saved()
+    const s = forge_get()
+    s.ssh_open = true
+    s.ssh_form_open = false
+    s.ssh_test_status = ""
+    forge_save(s)
+}
+
+function ssh_persist_saved() needs { Fs } {
+    const s = forge_get()
+    fs_mkdir_all(forge_home_dir())
+    let out = ""
+    let i: i64 = 0
+    while (i < s.ssh_saved_hosts.len()) {
+        out = `${out}${s.ssh_saved_labels.get(i)}|${s.ssh_saved_hosts.get(i)}|${s.ssh_saved_ports.get(i)}|${s.ssh_saved_users.get(i)}|${s.ssh_saved_keys.get(i)}|${s.ssh_saved_paths.get(i)}\n`
+        i = i + 1
+    }
+    const _ok = fs_write(ssh_saved_path(), out)
+}
+
+export function act_ssh_save_form() needs { Fs } {
+    const s = forge_get()
+    const host = str_trim(s.ssh_f_host)
+    if (str_len(host) === 0) { act_show_toast("Host is required", 1800); return }
+    const lbl = str_len(str_trim(s.ssh_f_label)) > 0 ? str_trim(s.ssh_f_label) : host
+    const port = str_len(str_trim(s.ssh_f_port)) > 0 ? str_trim(s.ssh_f_port) : "22"
+    const user = str_len(str_trim(s.ssh_f_user)) > 0 ? str_trim(s.ssh_f_user) : "root"
+    s.ssh_saved_labels.push(lbl); s.ssh_saved_hosts.push(host); s.ssh_saved_ports.push(port)
+    s.ssh_saved_users.push(user); s.ssh_saved_keys.push(str_trim(s.ssh_f_key)); s.ssh_saved_paths.push(str_trim(s.ssh_f_path))
+    s.ssh_form_open = false
+    s.ssh_f_label = ""; s.ssh_f_host = ""
+    forge_save(s)
+    ssh_persist_saved()
+    act_show_toast(`Saved SSH host: ${lbl}`, 2000)
+}
+
+export function act_ssh_delete_saved(idx: i64) needs { Fs } {
+    const s = forge_get()
+    if (idx < 0 || idx >= s.ssh_saved_hosts.len()) { return }
+    const nl = StringVec.new(); const nh = StringVec.new(); const np = StringVec.new()
+    const nu = StringVec.new(); const nk = StringVec.new(); const nr = StringVec.new()
+    let i: i64 = 0
+    while (i < s.ssh_saved_hosts.len()) {
+        if (i !== idx) {
+            nl.push(s.ssh_saved_labels.get(i)); nh.push(s.ssh_saved_hosts.get(i)); np.push(s.ssh_saved_ports.get(i))
+            nu.push(s.ssh_saved_users.get(i)); nk.push(s.ssh_saved_keys.get(i)); nr.push(s.ssh_saved_paths.get(i))
+        }
+        i = i + 1
+    }
+    s.ssh_saved_labels.clear(); s.ssh_saved_hosts.clear(); s.ssh_saved_ports.clear()
+    s.ssh_saved_users.clear(); s.ssh_saved_keys.clear(); s.ssh_saved_paths.clear()
+    let m: i64 = 0
+    while (m < nh.len()) {
+        s.ssh_saved_labels.push(nl.get(m)); s.ssh_saved_hosts.push(nh.get(m)); s.ssh_saved_ports.push(np.get(m))
+        s.ssh_saved_users.push(nu.get(m)); s.ssh_saved_keys.push(nk.get(m)); s.ssh_saved_paths.push(nr.get(m))
+        m = m + 1
+    }
+    nl.free(); nh.free(); np.free(); nu.free(); nk.free(); nr.free()
+    forge_save(s)
+    ssh_persist_saved()
+}
+
+export function act_ssh_test_target(target: string, port: string) needs { Process } {
+    const s = forge_get()
+    const pflag = str_len(port) > 0 && !str_eq(port, "22") ? `-p ${port} ` : ""
+    const out = str_trim(exec_capture(`ssh -o BatchMode=yes -o ConnectTimeout=3 ${pflag}${target} "echo OK" 2>&1`))
+    s.ssh_test_status = str_contains(out, "OK") ? `Connected to ${target}` : `Test: ${text_truncate(out, 48)}`
+    forge_save(s)
+}
+
+export function act_ssh_connect_shell(label: string, target: string, port: string, key_file: string) needs { Process, Tty } {
+    const pflag = str_len(port) > 0 && !str_eq(port, "22") ? `-p ${port} ` : ""
+    const kflag = str_len(key_file) > 0 ? `-i "${key_file}" ` : ""
+    const cmd = `ssh -t ${pflag}${kflag}${target}`
+    const s = forge_get()
+    s.ssh_open = false
+    s.ssh_active_conn = label
+    if (s.mode === 2) { s.term_open = true } else { s.agent_term_open = true }
+    forge_save(s)
+    act_term_new_tab(`ssh:${label}`, cmd)
+    act_show_toast(`Connecting SSH shell → ${label}`, 2200)
+}
+
+export function act_ssh_browse_remote(label: string, target: string, port: string, remote_path: string) needs { Process } {
+    const pflag = str_len(port) > 0 && !str_eq(port, "22") ? `-p ${port} ` : ""
+    const rdir = str_len(remote_path) > 0 ? remote_path : "~"
+    const out = exec_capture(`ssh -o BatchMode=yes -o ConnectTimeout=4 ${pflag}${target} "ls -1p ${rdir}" 2>&1 | head -n 60`)
+    const s = forge_get()
+    s.ssh_active_conn = label
+    s.ssh_remote_dir = `${target}:${rdir}`
+    s.ssh_remote_entries.clear()
+    const n = str_split_count(out, "\n")
+    let i: i64 = 0
+    while (i < n) {
+        const ln = str_trim(str_split(out, "\n", i))
+        if (str_len(ln) > 0) { s.ssh_remote_entries.push(ln) }
+        i = i + 1
+    }
+    s.ssh_open = false
+    s.overlay_kind = 6
+    s.overlay_title = `Remote Files · ${label}`
+    s.overlay_sub = s.ssh_remote_dir
+    s.overlay_body = str_len(str_trim(out)) > 0 ? out : "Empty directory or authentication required (connect via SSH Shell)."
+    forge_save(s)
+}
+
+// ─── 6. Bot Approvals, Schedule Run Now, Group CRUD, Bot Delete (Wave 4) ─────
+
+export function act_bot_resolve_approval(idx: i64, approved: bool) {
+    const s = forge_get()
+    if (idx < 0 || idx >= s.appr_titles.len()) { return }
+    const ttl = s.appr_titles.get(idx)
+    const nt = StringVec.new(); const nd = StringVec.new()
+    let i: i64 = 0
+    while (i < s.appr_titles.len()) {
+        if (i !== idx) { nt.push(s.appr_titles.get(i)); nd.push(s.appr_descs.get(i)) }
+        i = i + 1
+    }
+    s.appr_titles.clear(); s.appr_descs.clear()
+    let m: i64 = 0
+    while (m < nt.len()) { s.appr_titles.push(nt.get(m)); s.appr_descs.push(nd.get(m)); m = m + 1 }
+    nt.free(); nd.free()
+    forge_save(s)
+    act_show_toast(approved ? `Approved: ${ttl}` : `Denied: ${ttl}`, 2200)
+}
+
+export function act_bot_run_schedule(idx: i64) needs { Net } {
+    const s = forge_get()
+    if (idx < 0 || idx >= s.sched_prompts.len() || forge_is_streaming(s)) { return }
+    const jp = s.sched_prompts.get(idx)
+    s.bot_view_tab = 0
+    s.msg_roles.push("user"); s.msg_contents.push(`[Scheduled Job] ${jp}`); s.msg_wsums.push(""); s.msg_wdets.push(""); s.msg_expanded.push("0")
+    const endpoint = build_chat_endpoint(s.prov_urls.get(s.active_prov))
+    const auth = build_auth_header(s.prov_keys.get(s.active_prov))
+    const body = build_chat_payload(s.prov_models.get(s.active_prov), s.bot_prompts.get(s.active_bot), s.msg_roles, s.msg_contents)
+    s.msg_roles.push("assistant"); s.msg_contents.push(""); s.msg_wsums.push(""); s.msg_wdets.push(""); s.msg_expanded.push("0")
+    s.http_handle = http_stream_open(endpoint, auth, body)
+    s.stream_start_ms = now_ms(); s.stream_tokens = 0
+    forge_save(s)
+    act_show_toast(`Running job: ${text_truncate(jp, 28)}`, 2400)
+}
+
+export function act_bot_create_group() {
+    const s = forge_get()
+    const nm = str_trim(s.bot_new_grp_name)
+    if (str_len(nm) === 0) { return }
+    s.grp_ids.push(`grp-${unix_ms()}`)
+    s.grp_names.push(nm)
+    s.grp_policies.push(str_len(str_trim(s.bot_new_grp_policy)) > 0 ? str_trim(s.bot_new_grp_policy) : "Specialist routing")
+    s.bot_group_modal_open = false
+    s.bot_new_grp_name = ""
+    s.active_grp = s.grp_names.len() - 1
+    s.bot_view_tab = 4
+    forge_save(s)
+    act_show_toast(`Created bot group #${nm}`, 2200)
+}
+
+export function act_bot_delete_active() needs { Fs } {
+    const s = forge_get()
+    if (s.bot_names.len() <= 1) { act_show_toast("Cannot delete the last remaining bot", 2000); return }
+    const del_nm = s.bot_names.get(s.active_bot)
+    const ni = StringVec.new(); const nn = StringVec.new(); const nr = StringVec.new()
+    const np = StringVec.new(); const nw = StringVec.new(); const nh = StringVec.new()
+    let k: i64 = 0
+    while (k < s.bot_names.len()) {
+        if (k !== s.active_bot) {
+            ni.push(s.bot_ids.get(k)); nn.push(s.bot_names.get(k)); nr.push(s.bot_roles.get(k))
+            np.push(s.bot_prompts.get(k)); nw.push(s.bot_ws.get(k)); nh.push(s.bot_home_sess.get(k))
+        }
+        k = k + 1
+    }
+    s.bot_ids.clear(); s.bot_names.clear(); s.bot_roles.clear(); s.bot_prompts.clear(); s.bot_ws.clear(); s.bot_home_sess.clear()
+    let m: i64 = 0
+    while (m < ni.len()) {
+        s.bot_ids.push(ni.get(m)); s.bot_names.push(nn.get(m)); s.bot_roles.push(nr.get(m))
+        s.bot_prompts.push(np.get(m)); s.bot_ws.push(nw.get(m)); s.bot_home_sess.push(nh.get(m))
+        m = m + 1
+    }
+    ni.free(); nn.free(); nr.free(); np.free(); nw.free(); nh.free()
+    if (s.active_bot >= s.bot_names.len()) { s.active_bot = s.bot_names.len() - 1 }
+    s.prof_name = s.bot_names.get(s.active_bot); s.prof_role = s.bot_roles.get(s.active_bot); s.prof_prompt = s.bot_prompts.get(s.active_bot)
+    const _ok = save_bots_config(s.bot_ids, s.bot_names, s.bot_roles, s.bot_prompts, s.bot_ws, s.bot_home_sess)
+    forge_save(s)
+    act_show_toast(`Deleted bot ${del_nm}`, 2200)
+}
+
+// ─── 7. Kanban Quick Move & Delete (Wave 6) ──────────────────────────────────
+
+export function act_kb_move_col(idx: i64, status: string) needs { Fs, Env } {
+    const s = forge_get()
+    if (idx < 0 || idx >= s.kb_statuses.len()) { return }
+    s.kb_statuses.set(idx, status)
+    const _ok = save_board_tasks_full(s.workspace_dir, s.kb_ids, s.kb_keys, s.kb_titles, s.kb_descs, s.kb_statuses, s.kb_priorities, s.kb_assignees)
+    s.kb_mtime = board_tasks_mtime(s.workspace_dir)
+    forge_save(s)
+}
+
+export function act_kb_delete_task(idx: i64) needs { Fs, Env } {
+    const s = forge_get()
+    if (idx < 0 || idx >= s.kb_ids.len()) { return }
+    const kdel = s.kb_keys.get(idx)
+    const ni = StringVec.new(); const nk = StringVec.new(); const nt = StringVec.new(); const nd = StringVec.new()
+    const ns = StringVec.new(); const np = StringVec.new(); const na = StringVec.new()
+    let k: i64 = 0
+    while (k < s.kb_ids.len()) {
+        if (k !== idx) {
+            ni.push(s.kb_ids.get(k)); nk.push(s.kb_keys.get(k)); nt.push(s.kb_titles.get(k)); nd.push(s.kb_descs.get(k))
+            ns.push(s.kb_statuses.get(k)); np.push(s.kb_priorities.get(k)); na.push(s.kb_assignees.get(k))
+        }
+        k = k + 1
+    }
+    s.kb_ids.clear(); s.kb_keys.clear(); s.kb_titles.clear(); s.kb_descs.clear(); s.kb_statuses.clear(); s.kb_priorities.clear(); s.kb_assignees.clear()
+    let m: i64 = 0
+    while (m < ni.len()) {
+        s.kb_ids.push(ni.get(m)); s.kb_keys.push(nk.get(m)); s.kb_titles.push(nt.get(m)); s.kb_descs.push(nd.get(m))
+        s.kb_statuses.push(ns.get(m)); s.kb_priorities.push(np.get(m)); s.kb_assignees.push(na.get(m))
+        m = m + 1
+    }
+    ni.free(); nk.free(); nt.free(); nd.free(); ns.free(); np.free(); na.free()
+    const _ok = save_board_tasks_full(s.workspace_dir, s.kb_ids, s.kb_keys, s.kb_titles, s.kb_descs, s.kb_statuses, s.kb_priorities, s.kb_assignees)
+    s.kb_mtime = board_tasks_mtime(s.workspace_dir)
+    s.kb_detail_idx = -1
+    forge_save(s)
+    act_show_toast(`Deleted ${kdel}`, 1800)
+}
+
+// ─── 8. Inline Tool Inspector Loader (Wave 3) ────────────────────────────────
+
+export function act_toggle_tool_inspector(mi: i64, ri: i64) needs { Fs } {
+    const s = forge_get()
+    if (s.insp_msg === mi && s.insp_row === ri) {
+        s.insp_msg = -1; s.insp_row = -1; s.insp_lines.clear(); s.insp_file_path = ""
+        forge_save(s); return
+    }
+    s.insp_msg = mi; s.insp_row = ri; s.insp_lines.clear(); s.insp_file_path = ""
+    if (mi >= 0 && mi < s.msg_wdets.len()) {
+        const ln = get_work_row_line(s.msg_wdets.get(mi), ri)
+        const arg = str_trim(str_split(ln, "|", 3))
+        let fp = arg
+        if (str_len(fp) > 0 && !str_starts_with(fp, "/")) { fp = `${s.workspace_dir}/${fp}` }
+        if (str_len(fp) > 0 && fs_exists(fp)) {
+            s.insp_file_path = fp
+            const raw = fs_read(fp)
+            const n = str_split_count(raw, "\n")
+            const cap = n > 24 ? 24 : n
+            let i: i64 = 0
+            while (i < cap) { s.insp_lines.push(str_split(raw, "\n", i)); i = i + 1 }
+        } else {
+            s.insp_lines.push(str_len(arg) > 0 ? arg : ln)
+        }
+    }
+    forge_save(s)
+}
+
+// ─── 9. Unified Tick & Global/Raw Key Router ─────────────────────────────────
+
+export function forge_tick_all(win: i64): bool needs { Ui, Fs, Net, Process, Tty, Env } {
+    const a = forge_on_tick(win)
+    const b = act_term_drain_all()
+    return a || b
+}
+
+export function forge_key_all(win: i64, key: i64, mods: i64, txt: string): bool needs { Ui, Clipboard, Fs, Net, Process, Tty, Env } {
+    const is_cmd = has_mod(mods, 1)
+    const is_opt = has_mod(mods, 4)
+    const s = forge_get()
+
+    // Cmd+` (key 50): toggle Agent/Editor Bottom Terminal Dock
+    if (is_cmd && key === 50) {
+        if (s.mode === 2) {
+            s.term_open = !s.term_open
+            if (s.term_open) { s.focus_id = "pty_term"; forge_save(s); act_term_ensure() } else { forge_save(s) }
+        } else {
+            act_toggle_agent_term()
+        }
+        return true
+    }
+
+    // Opt+S (key 1): Terminal Snippets Modal
+    if (is_opt && key === 1) {
+        s.term_snippets_open = !s.term_snippets_open
+        forge_save(s)
+        return true
+    }
+
+    // Cmd+F (key 3): Thread Find in Agent Mode or Editor Find in Editor Mode
+    if (is_cmd && key === 3) {
+        if (s.mode === 0) {
+            s.thread_find_open = !s.thread_find_open
+            s.focus_id = s.thread_find_open ? "thread_find" : "composer"
+            forge_save(s); return true
+        }
+        if (s.mode === 2) {
+            s.ed_find_open = !s.ed_find_open
+            s.focus_id = s.ed_find_open ? "ed_find" : "ed_code"
+            forge_save(s); return true
+        }
+    }
+
+    // Escape closes terminal snippets too
+    if (key === 53 && s.term_snippets_open) {
+        s.term_snippets_open = false; forge_save(s); return true
+    }
+
+    // Raw interactive PTY keystroke forwarding when terminal surface is focused
+    if (str_eq(s.focus_id, "pty_term") && (s.agent_term_open || s.term_open || (s.right_drawer_open && s.right_drawer_tab === 3))) {
+        if (act_term_handle_key(key, mods, txt)) { return true }
+    }
+
+    // Interactive Code Editor keystroke forwarding when editor canvas is focused
+    if (s.mode === 2 && str_eq(s.focus_id, "ed_code") && !s.ed_show_diff && !s.git_client_open) {
+        if (act_ed_handle_key(key, mods, txt)) { return true }
+    }
+
+    return forge_on_global_key(win, key, mods, txt)
+}

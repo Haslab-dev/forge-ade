@@ -1,225 +1,218 @@
-/// Declarative `.arcax` + Tailwind Git Client View (Zed/MyGo-style Diff & Branch Manager) with H+V Scroll.
+/// Pure React + Tailwind `.arcax` Full Git Client (`<GitClientView />`, Editor Mode) — Wave 5 Parity.
+/// Features resizable left split, Discard file, Stash/Pop, Unified vs Split Diff, and Commit History search.
 
-import { StringVec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, IconButton, Button, Input, Scroll, Spacer, cn, text_truncate } from "ui"
+import { KitBadge, KitResizeHandle } from "./kit"
 import {
-    Col, Row, Text, CodeLine, Icon, Input, Button, Divider, Spacer, Scroll,
-    cn, text_truncate
-} from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitButton, KitBadge, KitResizeHandle } from "./kit"
-import { icon_git_branch, icon_plus, icon_download, icon_upload, icon_by_name } from "@/app/native/pkg/icons"
+    forge_get, forge_save, forge_clamp_scroll, forge_clamp_scroll_x, path_basename,
+    act_select_changed_file, act_stage_all, act_show_toast
+} from "../store/forge_state.arca"
+import { act_resize_git_split } from "../store/forge_actions.arca"
 import {
-    eq as str_eq, starts_with as str_starts_with,
-    split as str_split, split_count as str_split_count
-} from "std/string"
+    git_refresh_all, git_stage_file, git_unstage_file, git_discard_file, git_unstage_all,
+    git_commit, git_checkout, git_create_branch, git_remote_op, git_stash_op, git_load_commit_diff
+} from "../services/git_service.arca"
+import { icon_git_branch, icon_refresh, icon_x, icon_file_code, icon_trash } from "@/app/native/pkg/icons"
+import { len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains, starts_with as str_starts_with, split as str_split, split_count as str_split_count } from "std/string"
 
-export struct GitClientProps {
-    x: f64,
-    w: f64,
-    y: f64,
-    h: f64,
-    list_scroll: f64,
-    diff_scroll: f64,
-    diff_scroll_x: f64,
-    ws_name: string,
-    branch: string,
-    remote: string,
-    sub_tab: i64,
-    diff_split: bool,
-    hist_search: string,
-    hist_focused: bool,
-    staged_p: StringVec,
-    staged_c: StringVec,
-    unstaged_p: StringVec,
-    unstaged_c: StringVec,
-    sel_path: string,
-    sel_staged: bool,
-    commit_msg: string,
-    commit_focused: bool,
-    branches: StringVec,
-    new_branch: string,
-    branch_focused: bool,
-    chashes: StringVec,
-    cauthors: StringVec,
-    ctimes: StringVec,
-    cmsgs: StringVec,
-    sel_commit: string,
-    diff_text: string
-}
+export function GitClientView(): Element {
+    const s = forge_get()
+    const stg_n = s.git_staged_p.len() > 60 ? 60 : s.git_staged_p.len()
+    const uns_n = s.git_unstaged_p.len() > 60 ? 60 : s.git_unstaged_p.len()
+    const br_n = s.git_branches.len() > 40 ? 40 : s.git_branches.len()
+    const cm_n = s.git_chashes.len() > 40 ? 40 : s.git_chashes.len()
+    const diff_lines = str_split_count(s.git_diff_text, "\n")
+    const show_diff = diff_lines > 240 ? 240 : diff_lines
+    const hq = str_lower(s.git_hist_search)
+    const has_hq = str_len(hq) > 0
 
-function build_git_left_rows(props: GitClientProps): i64 {
-    const left_rows = el_list_new()
-    if (props.sub_tab === 0) {
-        el_list_push(
-            left_rows,
-            <Col className="gap-1.5 pb-2">
-                <Input
-                    value={props.commit_msg}
-                    placeholder="Commit message..."
-                    focused={props.commit_focused}
-                    className="w-full h-8 rounded-md bg-input border border-subtle text-xs text-primary"
-                />
-                <Row className="gap-1.5">
-                    <KitButton label="Commit" variant="primary" compact={true} className="flex-1" tooltip="Commit staged changes" />
-                    <KitButton label="Stage All" variant="secondary" compact={true} tooltip="Stage all modified files" />
-                </Row>
-            </Col>
-        )
-        el_list_push(left_rows, <Text className="text-2xs font-semibold text-success">STAGED ({props.staged_p.len()})</Text>)
-        let si: i64 = 0
-        while (si < props.staged_p.len() && si < 30) {
-            const p = props.staged_p.get(si)
-            const code = si < props.staged_c.len() ? props.staged_c.get(si) : "M"
-            const sel = props.sel_staged && str_eq(p, props.sel_path)
-            el_list_push(
-                left_rows,
-                <Row className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")} tooltip={p}>
-                    <Text className="text-2xs font-mono text-success">{code}</Text>
-                    <Text className="text-xs font-mono text-primary flex-1">{text_truncate(p, 26)}</Text>
-                </Row>
-            )
-            si = si + 1
-        }
-        el_list_push(left_rows, <Text className="text-2xs font-semibold text-amber-400 pt-2">CHANGES ({props.unstaged_p.len()})</Text>)
-        let ui: i64 = 0
-        while (ui < props.unstaged_p.len() && ui < 40) {
-            const p = props.unstaged_p.get(ui)
-            const code = ui < props.unstaged_c.len() ? props.unstaged_c.get(ui) : "M"
-            const sel = !props.sel_staged && str_eq(p, props.sel_path)
-            el_list_push(
-                left_rows,
-                <Row className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")} tooltip={p}>
-                    <Text className="text-2xs font-mono text-amber-400">{code}</Text>
-                    <Text className="text-xs font-mono text-secondary flex-1">{text_truncate(p, 26)}</Text>
-                </Row>
-            )
-            ui = ui + 1
-        }
-    } else if (props.sub_tab === 1) {
-        el_list_push(
-            left_rows,
-            <Input
-                value={props.hist_search}
-                placeholder="Filter commits..."
-                focused={props.hist_focused}
-                className="w-full h-7 rounded bg-input border border-subtle text-xs text-primary"
-            />
-        )
-        let ci: i64 = 0
-        while (ci < props.chashes.len() && ci < 30) {
-            const sel = str_eq(props.chashes.get(ci), props.sel_commit)
-            const msg = ci < props.cmsgs.len() ? props.cmsgs.get(ci) : ""
-            const tm = ci < props.ctimes.len() ? props.ctimes.get(ci) : ""
-            el_list_push(
-                left_rows,
-                <Col className={cn("p-2 gap-0.5 rounded-md cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                    <Text className="text-xs text-primary">{text_truncate(msg, 30)}</Text>
-                    <Row className="items-center gap-2">
-                        <Text className="text-2xs font-mono text-cyan-400">{text_truncate(props.chashes.get(ci), 8)}</Text>
-                        <Spacer />
-                        <Text className="text-2xs text-muted">{tm}</Text>
-                    </Row>
-                </Col>
-            )
-            ci = ci + 1
-        }
-    } else {
-        el_list_push(
-            left_rows,
-            <Row className="gap-1.5 pb-2">
-                <Input
-                    value={props.new_branch}
-                    placeholder="New branch..."
-                    focused={props.branch_focused}
-                    className="flex-1 h-7 rounded bg-input border border-subtle text-xs text-primary"
-                />
-                <KitButton label="Add" iconId={icon_plus()} variant="primary" compact={true} />
-            </Row>
-        )
-        let bi: i64 = 0
-        while (bi < props.branches.len() && bi < 30) {
-            const br = props.branches.get(bi)
-            const cur = str_eq(br, props.branch)
-            el_list_push(
-                left_rows,
-                <Row className={cn("h-7 px-2 gap-2 items-center rounded cursor-pointer", cur ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                    <Icon iconId={icon_git_branch()} size={12.0} className="text-cyan-400" />
-                    <Text className={cn("text-xs flex-1", cur ? "text-primary font-semibold" : "text-secondary")}>{text_truncate(br, 24)}</Text>
-                    {cur && <KitBadge label="HEAD" tone="info" />}
-                </Row>
-            )
-            bi = bi + 1
-        }
-    }
-    return left_rows
-}
-
-export function paint_git_client_arcax(vp: ViewportCtx, props: GitClientProps): f64 needs { Ui } {
-    el_arena_reset()
-    const left_rows = build_git_left_rows(props)
-
-    const diff_rows = el_list_new()
-    const total_lines = str_split_count(props.diff_text, "\n")
-    const line_h: f64 = 20.0
-    const start_ln = to_i64(props.diff_scroll / line_h)
-    const first = start_ln > 0 ? start_ln : 0
-    const sub_y = props.diff_scroll - to_f64(first) * line_h
-    const last = first + 60 < total_lines ? first + 60 : total_lines
-    let di: i64 = first
-    while (di < last) {
-        const ln = str_split(props.diff_text, "\n", di)
-        if (!str_starts_with(ln, "@@") && !str_starts_with(ln, "diff --git") && !str_starts_with(ln, "index ")) {
-            const is_add = str_starts_with(ln, "+") && !str_starts_with(ln, "+++")
-            const is_del = str_starts_with(ln, "-") && !str_starts_with(ln, "---")
-            el_list_push(
-                diff_rows,
-                <Row className={cn("h-5 px-2.5 gap-3 items-center hover:bg-hover cursor-text", is_add ? "bg-emerald-900/30" : (is_del ? "bg-red-900/30" : ""))}>
-                    <Text className="w-8 text-2xs font-mono text-muted text-right">{di + 1}</Text>
-                    {(is_add || is_del) ? (
-                        <Text className={cn("text-xs font-mono", is_add ? "text-success" : "text-danger")}>
-                            {text_truncate(ln, 240)}
-                        </Text>
-                    ) : (
-                        <CodeLine className="text-xs">{text_truncate(ln, 240)}</CodeLine>
-                    )}
-                </Row>
-            )
-        }
-        di = di + 1
+    const do_refresh = () => {
+        const st = forge_get()
+        st.git_branch = git_refresh_all(st.workspace_dir, st.git_staged_p, st.git_staged_c, st.git_unstaged_p, st.git_unstaged_c, st.git_branches, st.git_chashes, st.git_cauthors, st.git_ctimes, st.git_cmsgs)
+        st.review_changed_cnt = st.git_staged_p.len() + st.git_unstaged_p.len()
+        forge_save(st)
     }
 
-    const git_ui = (
-        <Col className="w-full h-full bg-bg">
-            <Row className="h-10 px-4 gap-2 items-center bg-sidebar border-b border-subtle">
-                <Icon iconId={icon_git_branch()} size={14.0} className="text-cyan-400" />
-                <Text className="text-sm font-semibold text-primary">{props.ws_name}</Text>
-                <KitBadge label={props.branch} tone="info" />
+    return (
+        <Col className="flex-1 h-full bg-bg overflow-hidden">
+            <Row className="h-11 px-4 gap-2 items-center border-b border-subtle bg-rail">
+                <Icon iconId={icon_git_branch()} size={15.0} className="text-indigo-400" />
+                <Text className="text-xs font-bold text-primary">{path_basename(s.workspace_dir)}</Text>
+                <KitBadge label={s.git_branch} tone="accent" />
+                <Row className="ml-2 p-0.5 gap-1 rounded-lg bg-surface border border-subtle">
+                    <Button className={cn("h-6 px-2.5 rounded border-0 text-xs", s.git_sub_tab === 0 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.git_sub_tab = 0; forge_save(st) }}>Changes</Button>
+                    <Button className={cn("h-6 px-2.5 rounded border-0 text-xs", s.git_sub_tab === 1 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.git_sub_tab = 1; forge_save(st) }}>Branches</Button>
+                    <Button className={cn("h-6 px-2.5 rounded border-0 text-xs", s.git_sub_tab === 2 ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.git_sub_tab = 2; forge_save(st) }}>History</Button>
+                </Row>
                 <Spacer />
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab === 0 ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Changes</Button>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab === 1 ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>History</Button>
-                <Button className={cn("h-7 px-2.5 rounded text-xs", props.sub_tab === 2 ? "bg-active border-accent text-primary font-semibold" : "bg-pill hover:bg-hover text-secondary")}>Branches</Button>
-                <KitButton label="Pull" iconId={icon_download()} variant="secondary" compact={true} tooltip="git pull" />
-                <KitButton label="Push" iconId={icon_upload()} variant="secondary" compact={true} tooltip="git push" />
+                <Row className="p-0.5 gap-0.5 rounded-lg bg-surface border border-subtle">
+                    <Button className={cn("h-6 px-2 rounded border-0 text-2xs", !s.git_diff_split ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.git_diff_split = false; forge_save(st) }}>Unified</Button>
+                    <Button className={cn("h-6 px-2 rounded border-0 text-2xs", s.git_diff_split ? "bg-active text-primary font-semibold" : "bg-transparent text-muted hover:bg-hover")} onClick={() => { const st = forge_get(); st.git_diff_split = true; forge_save(st) }}>Split</Button>
+                </Row>
+                <Button className="h-7 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => { const out = git_stash_op(s.workspace_dir, false); do_refresh(); act_show_toast(str_len(out) > 0 ? out : "Stashed", 2200) }}>Stash</Button>
+                <Button className="h-7 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => { const out = git_stash_op(s.workspace_dir, true); do_refresh(); act_show_toast(str_len(out) > 0 ? out : "Popped stash", 2200) }}>Pop</Button>
+                <Button className="h-7 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => { const out = git_remote_op(s.workspace_dir, "fetch"); do_refresh(); act_show_toast(str_len(out) > 0 ? out : "Fetched", 2200) }}>Fetch</Button>
+                <Button className="h-7 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => { const out = git_remote_op(s.workspace_dir, "pull"); do_refresh(); act_show_toast(str_len(out) > 0 ? out : "Pulled", 2200) }}>Pull</Button>
+                <Button className="h-7 px-2 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary" onClick={() => { const out = git_remote_op(s.workspace_dir, "push"); do_refresh(); act_show_toast(str_len(out) > 0 ? out : "Pushed", 2200) }}>Push</Button>
+                <IconButton iconId={icon_refresh()} size={13.0} tooltip="Refresh Git" className="w-7 h-7 rounded-md hover:bg-hover text-muted" onClick={() => do_refresh()} />
+                <IconButton iconId={icon_x()} size={14.0} tooltip="Close Git Client" className="w-7 h-7 rounded-md hover:bg-hover text-muted" onClick={() => { const st = forge_get(); st.git_client_open = false; forge_save(st) }} />
             </Row>
+
             <Row className="flex-1 overflow-hidden">
-                <Col className="w-[290px] p-2.5 gap-1 bg-sidebar border-r border-subtle">
-                    <Scroll scrollY={props.list_scroll} className="flex-1 gap-1">{left_rows}</Scroll>
+                <Col w={s.git_split_w} className="h-full p-3 gap-2.5 bg-sidebar">
+                    {s.git_sub_tab === 0 && (
+                        <>
+                            <Row className="gap-1.5 items-center">
+                                <Input value={s.git_commit_msg} placeholder="Commit message..." focused={str_eq(s.focus_id, "git_commit")} className="flex-1 h-8 rounded-lg bg-input border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.focus_id = "git_commit"; forge_save(st) }} onChange={(next: string) => { const st = forge_get(); st.git_commit_msg = next; forge_save(st) }} />
+                                <Button className="h-8 px-3 rounded-lg bg-accent hover:bg-accent-hover border border-accent text-xs font-semibold text-white" onClick={() => {
+                                    const st = forge_get()
+                                    if (str_len(str_trim(st.git_commit_msg)) > 0) {
+                                        const out = git_commit(st.workspace_dir, str_trim(st.git_commit_msg))
+                                        st.git_commit_msg = ""; forge_save(st); do_refresh(); act_show_toast(text_truncate(out, 48), 2600)
+                                    }
+                                }}>Commit</Button>
+                            </Row>
+
+                            <Scroll scrollY={s.git_list_scroll} onScroll={(dy: f64) => { const st = forge_get(); st.git_list_scroll = forge_clamp_scroll(st.git_list_scroll, dy); forge_save(st) }} className="flex-1 gap-1.5">
+                                <Row className="items-center px-1 pt-1">
+                                    <Text className="text-2xs font-semibold text-muted flex-1">{`STAGED (${stg_n})`}</Text>
+                                    <Button className="h-5 px-2 rounded bg-transparent hover:bg-hover border-0 text-2xs text-secondary" onClick={() => { git_unstage_all(s.workspace_dir); do_refresh() }}>Unstage All</Button>
+                                </Row>
+                                {mapRange(stg_n, (i: i64) => {
+                                    const fp = s.git_staged_p.get(i)
+                                    const sel = s.git_sel_staged && str_eq(fp, s.git_sel_path)
+                                    return (
+                                        <Row className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover")} onClick={() => act_select_changed_file(i, true)}>
+                                            <Icon iconId={icon_file_code()} size={12.0} className="text-success" />
+                                            <Text className="text-xs font-mono text-primary flex-1">{text_truncate(path_basename(fp), 22)}</Text>
+                                            <Button tooltip="Unstage" className="h-5 px-1.5 rounded bg-pill hover:bg-hover border-0 text-2xs text-muted" onClick={() => { git_unstage_file(s.workspace_dir, fp); do_refresh() }}>-</Button>
+                                        </Row>
+                                    )
+                                })}
+
+                                <Row className="items-center px-1 pt-2">
+                                    <Text className="text-2xs font-semibold text-muted flex-1">{`CHANGES (${uns_n})`}</Text>
+                                    <Button className="h-5 px-2 rounded bg-transparent hover:bg-hover border-0 text-2xs text-secondary" onClick={() => act_stage_all()}>Stage All</Button>
+                                </Row>
+                                {mapRange(uns_n, (i: i64) => {
+                                    const fp = s.git_unstaged_p.get(i)
+                                    const code = i < s.git_unstaged_c.len() ? s.git_unstaged_c.get(i) : "M"
+                                    const sel = !s.git_sel_staged && str_eq(fp, s.git_sel_path)
+                                    return (
+                                        <Row className={cn("h-7 px-2 gap-1.5 items-center rounded cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover")} onClick={() => act_select_changed_file(i, false)}>
+                                            <Icon iconId={icon_file_code()} size={12.0} className="text-amber-400" />
+                                            <Text className="text-xs font-mono text-primary flex-1">{text_truncate(path_basename(fp), 20)}</Text>
+                                            <IconButton iconId={icon_trash()} size={10.5} tooltip="Discard changes" className="w-5 h-5 rounded text-danger hover:bg-hover" onClick={() => { git_discard_file(s.workspace_dir, fp, code); do_refresh(); act_show_toast(`Discarded ${path_basename(fp)}`, 1800) }} />
+                                            <Button tooltip="Stage" className="h-5 px-1.5 rounded bg-pill hover:bg-hover border-0 text-2xs text-muted" onClick={() => { git_stage_file(s.workspace_dir, fp); do_refresh() }}>+</Button>
+                                        </Row>
+                                    )
+                                })}
+                            </Scroll>
+                        </>
+                    )}
+
+                    {s.git_sub_tab === 1 && (
+                        <>
+                            <Row className="gap-1.5">
+                                <Input value={s.git_new_branch} placeholder="New branch name..." focused={str_eq(s.focus_id, "git_branch")} className="flex-1 h-8 rounded-lg bg-input border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.focus_id = "git_branch"; forge_save(st) }} onChange={(next: string) => { const st = forge_get(); st.git_new_branch = next; forge_save(st) }} />
+                                <Button className="h-8 px-2.5 rounded-lg bg-accent border border-accent text-xs text-white" onClick={() => {
+                                    const st = forge_get()
+                                    if (str_len(str_trim(st.git_new_branch)) > 0) {
+                                        const out = git_create_branch(st.workspace_dir, str_trim(st.git_new_branch))
+                                        st.git_new_branch = ""; forge_save(st); do_refresh(); act_show_toast(out, 2400)
+                                    }
+                                }}>Create</Button>
+                            </Row>
+                            <Scroll className="flex-1 gap-1">
+                                {mapRange(br_n, (i: i64) => {
+                                    const br = s.git_branches.get(i)
+                                    const act = str_eq(br, s.git_branch)
+                                    return (
+                                        <Row className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")} onClick={() => { const out = git_checkout(s.workspace_dir, br); do_refresh(); act_show_toast(out, 2200) }}>
+                                            <Icon iconId={icon_git_branch()} size={12.5} className={act ? "text-accent" : "text-muted"} />
+                                            <Text className="text-xs font-mono text-primary flex-1">{text_truncate(br, 26)}</Text>
+                                        </Row>
+                                    )
+                                })}
+                            </Scroll>
+                        </>
+                    )}
+
+                    {s.git_sub_tab === 2 && (
+                        <>
+                            <Input value={s.git_hist_search} placeholder="Filter commits..." focused={str_eq(s.focus_id, "git_hist")} className="h-8 rounded-lg bg-input border border-subtle text-xs text-primary" onClick={() => { const st = forge_get(); st.focus_id = "git_hist"; forge_save(st) }} onChange={(next: string) => { const st = forge_get(); st.git_hist_search = next; forge_save(st) }} />
+                            <Scroll className="flex-1 gap-1">
+                                {mapRange(cm_n, (i: i64) => {
+                                    const h = s.git_chashes.get(i)
+                                    const msg = i < s.git_cmsgs.len() ? s.git_cmsgs.get(i) : h
+                                    const auth = i < s.git_cauthors.len() ? s.git_cauthors.get(i) : ""
+                                    if (has_hq && !str_contains(str_lower(msg), hq) && !str_contains(str_lower(h), hq) && !str_contains(str_lower(auth), hq)) { return <></> }
+                                    const sel = str_eq(h, s.git_sel_commit)
+                                    return (
+                                        <Col className={cn("p-2 gap-0.5 rounded-lg cursor-pointer", sel ? "bg-active border border-accent" : "hover:bg-hover")} onClick={() => {
+                                            const st = forge_get()
+                                            st.git_sel_commit = h; st.git_diff_text = git_load_commit_diff(st.workspace_dir, h); st.git_diff_scroll = 0.0
+                                            forge_save(st)
+                                        }}>
+                                            <Text className="text-xs font-medium text-primary">{text_truncate(msg, 34)}</Text>
+                                            <Text className="text-2xs font-mono text-muted">{`${text_truncate(h, 8)} · ${auth}`}</Text>
+                                        </Col>
+                                    )
+                                })}
+                            </Scroll>
+                        </>
+                    )}
                 </Col>
-                <KitResizeHandle vertical={true} />
-                <Col className="flex-1 bg-bg overflow-hidden">
-                    <Row className="h-8 px-3 items-center bg-surface border-b border-subtle">
-                        <Text className="text-xs font-mono text-primary flex-1">{text_truncate(props.sel_path, 60)}</Text>
-                        <KitBadge label={props.diff_split ? "Split" : "Unified"} />
+
+                <KitResizeHandle
+                    key="resize:git-split"
+                    vertical={true}
+                    onDrag={(dx: f64, _dy: f64) => act_resize_git_split(dx)}
+                    onReset={() => { const st = forge_get(); st.git_split_w = 310.0; forge_save(st) }}
+                />
+
+                {/* Right Diff Pane (Unified or Split Side-by-Side) */}
+                {s.git_diff_split ? (
+                    <Row className="flex-1 h-full overflow-hidden">
+                        <Scroll scrollY={s.git_diff_scroll} onScroll={(dy: f64) => { const st = forge_get(); st.git_diff_scroll = forge_clamp_scroll(st.git_diff_scroll, dy); forge_save(st) }} className="flex-1 p-3 gap-0.5 bg-input border-r border-subtle">
+                            <Text className="text-2xs font-semibold text-danger pb-1">BEFORE (-)</Text>
+                            {mapRange(show_diff, (li: i64) => {
+                                const ln = str_split(s.git_diff_text, "\n", li)
+                                if (str_starts_with(ln, "+") && !str_starts_with(ln, "+++")) { return <></> }
+                                const cls = str_starts_with(ln, "-") && !str_starts_with(ln, "---") ? "text-xs font-mono text-danger" : "text-xs font-mono text-secondary"
+                                return <Text className={cls}>{ln}</Text>
+                            })}
+                        </Scroll>
+                        <Scroll scrollY={s.git_diff_scroll} onScroll={(dy: f64) => { const st = forge_get(); st.git_diff_scroll = forge_clamp_scroll(st.git_diff_scroll, dy); forge_save(st) }} className="flex-1 p-3 gap-0.5 bg-input">
+                            <Text className="text-2xs font-semibold text-success pb-1">AFTER (+)</Text>
+                            {mapRange(show_diff, (li: i64) => {
+                                const ln = str_split(s.git_diff_text, "\n", li)
+                                if (str_starts_with(ln, "-") && !str_starts_with(ln, "---")) { return <></> }
+                                const cls = str_starts_with(ln, "+") && !str_starts_with(ln, "+++") ? "text-xs font-mono text-success" : "text-xs font-mono text-secondary"
+                                return <Text className={cls}>{ln}</Text>
+                            })}
+                        </Scroll>
                     </Row>
-                    <Scroll scrollX={props.diff_scroll_x} scrollY={sub_y} className="flex-1 py-1 cursor-text">
-                        <Col className="min-w-[1400px]">{diff_rows}</Col>
+                ) : (
+                    <Scroll
+                        scrollY={s.git_diff_scroll}
+                        scrollX={s.git_diff_scroll_x}
+                        onScroll={(dy: f64) => { const st = forge_get(); st.git_diff_scroll = forge_clamp_scroll(st.git_diff_scroll, dy); forge_save(st) }}
+                        onScrollX={(dx: f64) => { const st = forge_get(); st.git_diff_scroll_x = forge_clamp_scroll_x(st.git_diff_scroll_x, dx); forge_save(st) }}
+                        className="flex-1 p-4 gap-0.5 bg-input"
+                    >
+                        {mapRange(show_diff, (li: i64) => {
+                            const ln = str_split(s.git_diff_text, "\n", li)
+                            let cls = "text-xs font-mono text-secondary"
+                            if (str_starts_with(ln, "+") && !str_starts_with(ln, "+++")) { cls = "text-xs font-mono text-success" }
+                            else if (str_starts_with(ln, "-") && !str_starts_with(ln, "---")) { cls = "text-xs font-mono text-danger" }
+                            else if (str_starts_with(ln, "@@") || str_starts_with(ln, "diff ")) { cls = "text-xs font-mono text-cyan-400" }
+                            return <Text className={cls}>{ln}</Text>
+                        })}
                     </Scroll>
-                </Col>
+                )}
             </Row>
         </Col>
     )
-    const _res = paint_react_region(vp.win, git_ui, props.x, props.y, props.w, props.h, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
-    return to_f64(total_lines) * 20.0 + 40.0
 }

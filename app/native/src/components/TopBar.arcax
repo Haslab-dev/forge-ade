@@ -1,96 +1,24 @@
-/// Declarative `.arcax` + Tailwind Seamless Flush-Top Header Bar (`TopBar`).
+/// Pure React + Tailwind `.arcax` TopBar (`<TopBar />`) with Right-Click Tab Menus & Split View Toggle.
 
-import { StringVec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push, tw_empty } from "react"
-import { Row, View, Stack, Text, IconButton, HScroll, Spacer, cn, text_truncate } from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitIconButton } from "./kit"
-import { topbar_height } from "@/app/native/pkg/theme"
+import { Element, mapRange, tw_empty, useState } from "react"
+import { Row, View, Stack, Text, Icon, IconButton, HScroll, cn, text_truncate } from "ui"
 import {
-    icon_panel_left,
-    icon_panel_right,
-    icon_git_branch,
-    icon_file_text,
-    icon_layout_grid,
-    icon_dots,
-    icon_plus,
-    icon_x,
-    icon_by_name
+    forge_get, forge_save, forge_is_streaming, forge_clamp_scroll_x, path_basename,
+    act_select_tab, act_close_tab, act_new_tab, act_open_git_topbar
+} from "../store/forge_state.arca"
+import { act_open_ctx_menu, act_ssh_open_modal } from "../store/forge_actions.arca"
+import {
+    icon_panel_left, icon_panel_right, icon_git_branch, icon_file_text,
+    icon_layout_grid, icon_dots, icon_plus, icon_x, icon_columns, icon_server
 } from "@/app/native/pkg/icons"
-import { eq as str_eq } from "std/string"
+import { len as str_len, eq as str_eq } from "std/string"
 
-export struct TopBarProps {
-    mode: i64,
-    harness: i64,
-    drawer_open: bool,
-    right_drawer_open: bool,
-    changed_cnt: i64,
-    session_title: string,
-    workspace_name: string,
-    streaming: bool,
-    tab_titles: StringVec,
-    tab_kinds: StringVec,
-    active_tab: i64,
-    tab_scroll_x: f64
-}
-
-export function paint_top_bar_arcax(vp: ViewportCtx, props: TopBarProps): f64 needs { Ui } {
-    el_arena_reset()
-    const th = topbar_height()
-    const tabs = el_list_new()
-
-    if (props.mode === 0 && props.tab_titles.len() > 0) {
-        const tn = props.tab_titles.len()
-        const show_n = tn > 10 ? 10 : tn
-        let ti: i64 = 0
-        while (ti < show_n) {
-            const is_act = ti === props.active_tab
-            const lbl = text_truncate(props.tab_titles.get(ti), 17)
-            const is_acp = ti < props.tab_kinds.len()
-                ? str_eq(props.tab_kinds.get(ti), "ACP")
-                : props.harness >= 1
-            const tab_cls = cn(
-                "h-6 px-2.5 gap-1.5 items-center rounded-full cursor-pointer border",
-                is_act ? "bg-active border-strong" : "bg-transparent border-transparent hover:bg-hover active:bg-active"
-            )
-            const dot_cls = cn(
-                "w-1.5 h-1.5 rounded-full",
-                is_act && props.streaming ? "bg-cyan-400 animate-pulse" : "bg-success"
-            )
-            const glyph_cls = cn(
-                "text-xs font-semibold",
-                is_acp ? "text-violet-400" : "text-primary"
-            )
-            const title_cls = cn(
-                "text-xs font-medium",
-                is_act ? "text-primary" : "text-muted"
-            )
-            el_list_push(
-                tabs,
-                <Row key={`top:tab:${ti}`} className={tab_cls} tooltip={props.tab_titles.get(ti)}>
-                    <View className={dot_cls} />
-                    <Text className={glyph_cls}>{is_acp ? "Λ" : "F"}</Text>
-                    <Text className={title_cls}>{lbl}</Text>
-                    {show_n > 1 && <IconButton key={`top:tab_close:${ti}`} iconId={icon_x()} size={9.5} tooltip="Close tab" className="w-4 h-4 rounded-full text-muted hover:text-primary hover:bg-hover" />}
-                </Row>
-            )
-            ti = ti + 1
-        }
-        el_list_push(
-            tabs,
-            <IconButton key="top:tab_new" iconId={icon_plus()} size={13.0} tooltip="New Session Tab (⌘T)" className="w-6 h-6 rounded-full hover:bg-hover active:bg-active text-muted" />
-        )
-    } else {
-        const label = text_truncate(props.session_title, 34)
-        el_list_push(
-            tabs,
-            <Row className="h-6 px-3 gap-2 items-center rounded-full bg-pill border border-subtle">
-                <Text className="text-xs font-medium text-primary">{label}</Text>
-                <Text className="text-2xs text-muted">· {text_truncate(props.workspace_name, 18)}</Text>
-            </Row>
-        )
-    }
+export function TopBar(): Element {
+    const s = forge_get()
+    const [tabScrollX, setTabScrollX] = useState<f64>(0.0)
+    const streaming = forge_is_streaming(s)
+    const tn = s.tab_titles.len()
+    const show_n = tn > 10 ? 10 : tn
 
     const git_dot_tw = tw_empty()
     git_dot_tw.left = 18.0
@@ -98,80 +26,186 @@ export function paint_top_bar_arcax(vp: ViewportCtx, props: TopBarProps): f64 ne
     git_dot_tw.w = 6.0
     git_dot_tw.h = 6.0
 
-    const bar = (
-        <Row className="w-full h-full pl-[78px] pr-3 gap-2 items-center bg-rail border-b border-subtle">
-            <Row className="items-center gap-1.5 pr-1">
+    return (
+        <Row className="w-full h-[38px] pl-[78px] pr-3 gap-2 items-center bg-rail border-b border-subtle">
+            <Row
+                className="items-center gap-1.5 pr-1 cursor-pointer"
+                onRightClick={() => act_open_ctx_menu(3, "ForgeADE", -1, "", "", "Command Palette (⌘K)|Toggle Light / Dark Theme|Workspace Switcher|---|Toggle Bottom Terminal (⌘`)|SSH Connections...|Open Settings")}
+            >
                 <Text className="text-xs font-bold text-primary">ForgeADE</Text>
                 <IconButton
-                    key="top:drawer"
                     iconId={icon_panel_left()}
                     size={14.0}
-                    active={props.drawer_open}
+                    active={s.drawer_open}
                     tooltip="Toggle Projects Sidebar (⌘B)"
-                    className={cn("w-[26px] h-6 rounded-md cursor-pointer", props.drawer_open ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary")}
+                    className={cn(
+                        "w-[26px] h-6 rounded-md cursor-pointer",
+                        s.drawer_open ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary"
+                    )}
+                    onClick={() => {
+                        const st = forge_get()
+                        st.drawer_open = !st.drawer_open
+                        forge_save(st)
+                    }}
                 />
             </Row>
-            <HScroll scrollX={props.mode === 0 ? props.tab_scroll_x : 0.0} className="flex-1 h-7 gap-1 items-center">
-                {tabs}
+
+            <HScroll
+                scrollX={s.mode === 0 ? tabScrollX : 0.0}
+                onScrollX={(dx: f64) => setTabScrollX(forge_clamp_scroll_x(tabScrollX, dx))}
+                className="flex-1 h-7 gap-1 items-center"
+            >
+                {s.mode === 0 && show_n > 0 ? (
+                    <>
+                        {mapRange(show_n, (ti: i64) => {
+                            const is_act = ti === s.active_tab
+                            const raw_t = s.tab_titles.get(ti)
+                            const raw_p = ti < s.tab_paths.len() ? s.tab_paths.get(ti) : ""
+                            const lbl = text_truncate(raw_t, 17)
+                            const is_acp = ti < s.tab_kinds.len()
+                                ? str_eq(s.tab_kinds.get(ti), "ACP")
+                                : s.harness >= 1
+                            const tab_cls = cn(
+                                "h-6 px-2.5 gap-1.5 items-center rounded-full cursor-pointer border",
+                                is_act ? "bg-active border-strong" : "bg-transparent border-transparent hover:bg-hover active:bg-active"
+                            )
+                            const dot_cls = cn(
+                                "w-1.5 h-1.5 rounded-full",
+                                is_act && streaming ? "bg-cyan-400 animate-pulse" : "bg-success"
+                            )
+                            return (
+                                <Row
+                                    className={tab_cls}
+                                    tooltip={raw_t}
+                                    onClick={() => act_select_tab(ti)}
+                                    onRightClick={() => act_open_ctx_menu(5, text_truncate(raw_t, 20), ti, raw_t, raw_p, "Toggle Split View|Rename Session...|Fork Session|Copy Session Path|---|Close Tab|Close Other Tabs")}
+                                >
+                                    <View className={dot_cls} />
+                                    <Text className={cn("text-xs font-semibold", is_acp ? "text-violet-400" : "text-primary")}>
+                                        {is_acp ? "Λ" : "F"}
+                                    </Text>
+                                    <Text className={cn("text-xs font-medium", is_act ? "text-primary" : "text-muted")}>
+                                        {lbl}
+                                    </Text>
+                                    {show_n > 1 && (
+                                        <IconButton
+                                            iconId={icon_x()}
+                                            size={9.5}
+                                            tooltip="Close tab"
+                                            className="w-4 h-4 rounded-full text-muted hover:text-primary hover:bg-hover"
+                                            onClick={() => act_close_tab(ti)}
+                                        />
+                                    )}
+                                </Row>
+                            )
+                        })}
+                        <IconButton
+                            iconId={icon_plus()}
+                            size={13.0}
+                            tooltip="New Session Tab (⌘T)"
+                            className="w-6 h-6 rounded-full hover:bg-hover active:bg-active text-muted"
+                            onClick={() => act_new_tab()}
+                        />
+                    </>
+                ) : (
+                    <Row className="h-6 px-3 gap-2 items-center rounded-full bg-pill border border-subtle">
+                        <Text className="text-xs font-medium text-primary">{text_truncate(s.session_title, 34)}</Text>
+                        <Text className="text-2xs text-muted">· {text_truncate(path_basename(s.workspace_dir), 18)}</Text>
+                    </Row>
+                )}
             </HScroll>
+
             <Row className="gap-1 items-center">
-                <IconButton
-                    key="top:dots"
-                    iconId={icon_dots()}
-                    size={14.0}
-                    tooltip="Workspace & Session Actions"
-                    className="w-[26px] h-6 rounded-full bg-pill hover:bg-hover active:bg-active border border-subtle text-secondary"
-                />
-                <Stack className="w-[26px] h-6">
+                {str_len(s.ssh_active_conn) > 0 && (
+                    <Row
+                        className="h-6 px-2 gap-1 items-center rounded-full bg-accent-soft border border-accent cursor-pointer"
+                        tooltip={`Connected SSH: ${s.ssh_active_conn}`}
+                        onClick={() => act_ssh_open_modal()}
+                    >
+                        <Icon iconId={icon_server()} size={11.0} className="text-cyan-400" />
+                        <Text className="text-2xs font-medium text-primary">{text_truncate(s.ssh_active_conn, 14)}</Text>
+                    </Row>
+                )}
+                {s.mode === 0 && (
                     <IconButton
-                        key="top:git"
+                        iconId={icon_columns()}
+                        size={13.5}
+                        active={s.split_view_open}
+                        tooltip="Toggle 2-Pane Split View"
+                        className={cn("w-[26px] h-[26px] rounded-md cursor-pointer", s.split_view_open ? "bg-active text-primary" : "hover:bg-hover text-secondary")}
+                        onClick={() => { const st = forge_get(); st.split_view_open = !st.split_view_open; forge_save(st) }}
+                    />
+                )}
+                <IconButton
+                    iconId={icon_dots()}
+                    size={13.0}
+                    tooltip="More Actions"
+                    className="w-[26px] h-[26px] rounded-full bg-surface hover:bg-hover active:bg-active border border-subtle text-secondary"
+                    onClick={() => act_open_ctx_menu(3, "Quick Actions", -1, "", "", "Toggle Left Sidebar|Toggle Right Sidebar|Toggle Bottom Terminal (⌘`)|SSH Connections...|---|Open Settings|Cycle Theme")}
+                />
+                <Stack className="w-[26px] h-[26px]">
+                    <IconButton
                         iconId={icon_git_branch()}
                         size={14.0}
-                        tooltip="Git Client & Diff Review"
-                        className="w-[26px] h-6 rounded-md hover:bg-hover active:bg-active text-secondary"
+                        active={(s.right_drawer_open && s.right_drawer_tab === 2) || s.git_client_open}
+                        tooltip={s.mode === 2 ? "Full Git Client" : "Git Changes Sidebar"}
+                        className={cn(
+                            "w-[26px] h-[26px] rounded-md cursor-pointer",
+                            (s.right_drawer_open && s.right_drawer_tab === 2) || s.git_client_open
+                                ? "bg-active text-primary"
+                                : "hover:bg-hover active:bg-active text-secondary"
+                        )}
+                        onClick={() => act_open_git_topbar()}
                     />
-                    {props.changed_cnt > 0 && <View className="rounded-full bg-amber-400" tw={git_dot_tw} />}
+                    {s.review_changed_cnt > 0 && <View tw={git_dot_tw} className="rounded-full bg-amber-400" />}
                 </Stack>
                 <IconButton
-                    key="top:notes"
                     iconId={icon_file_text()}
                     size={14.0}
-                    tooltip="Workspace Notes & Files"
-                    className="w-[26px] h-6 rounded-md hover:bg-hover active:bg-active text-secondary"
+                    active={s.right_drawer_open && s.right_drawer_tab === 1}
+                    tooltip="Workspace Notes"
+                    className={cn(
+                        "w-[26px] h-[26px] rounded-md cursor-pointer",
+                        s.right_drawer_open && s.right_drawer_tab === 1 ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary"
+                    )}
+                    onClick={() => {
+                        const st = forge_get()
+                        st.right_drawer_open = true
+                        st.right_drawer_tab = 1
+                        st.focus_id = "rd_notes"
+                        forge_save(st)
+                    }}
                 />
                 <IconButton
-                    key="top:palette"
                     iconId={icon_layout_grid()}
                     size={14.0}
                     tooltip="Command Palette (⌘K)"
-                    className="w-[26px] h-6 rounded-md hover:bg-hover active:bg-active text-secondary"
+                    className="w-[26px] h-[26px] rounded-md hover:bg-hover active:bg-active text-secondary"
+                    onClick={() => {
+                        const st = forge_get()
+                        st.palette_open = !st.palette_open
+                        st.palette_q = ""
+                        st.palette_sel = 0
+                        st.focus_id = st.palette_open ? "palette" : "composer"
+                        forge_save(st)
+                    }}
                 />
                 <IconButton
-                    key="top:right"
                     iconId={icon_panel_right()}
                     size={14.0}
-                    active={props.right_drawer_open}
-                    tooltip="Toggle Right Inspector Drawer"
-                    className={cn("w-[26px] h-6 rounded-md cursor-pointer", props.right_drawer_open ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary")}
+                    active={s.right_drawer_open}
+                    tooltip="Toggle Right Inspector (⌘/)"
+                    className={cn(
+                        "w-[26px] h-[26px] rounded-md cursor-pointer",
+                        s.right_drawer_open ? "bg-active text-primary" : "hover:bg-hover active:bg-active text-secondary"
+                    )}
+                    onClick={() => {
+                        const st = forge_get()
+                        st.right_drawer_open = !st.right_drawer_open
+                        forge_save(st)
+                    }}
                 />
             </Row>
         </Row>
     )
-
-    const res = paint_react_region(
-        vp.win,
-        bar,
-        0.0,
-        0.0,
-        vp.ww,
-        th,
-        vp.mx,
-        vp.my,
-        vp.mouse_down,
-        false,
-        false,
-        active_ui_theme(vp.is_dark),
-        icon_by_name
-    )
-    return res.content_w
 }

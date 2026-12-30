@@ -1,119 +1,171 @@
-/// Declarative `.arcax` + Tailwind Floating Grouped Projects Sidebar Drawer.
+/// Pure React + Tailwind `.arcax` Resizable Floating Projects Sidebar Drawer (`<SidebarDrawer />`).
 
-import { StringVec, Vec } from "std/collections"
-import { el_arena_reset, el_list_new, el_list_push } from "react"
-import { Col, Row, Text, Icon, Image, Button, Badge, Divider, Spacer, Scroll, cn, text_truncate, anim_enter, ease_out_cubic } from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitButton, KitBadge, KitPopoverCard } from "./kit"
-import { rail_width, drawer_width, topbar_height, statusbar_height } from "@/app/native/pkg/theme"
-import { icon_folder, icon_git_branch, icon_plus, icon_chevron_right, icon_chevron_down, icon_by_name } from "@/app/native/pkg/icons"
-import { eq as str_eq } from "std/string"
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, Image, Button, Divider, Spacer, Scroll, cn, text_truncate } from "ui"
+import { KitBadge, KitPopoverCard, KitResizeHandle } from "./kit"
+import {
+    forge_get, forge_save, forge_clamp_scroll, path_basename,
+    act_open_session, act_switch_workspace, act_cycle_theme
+} from "../store/forge_state.arca"
+import { act_resize_left_sidebar, act_open_ctx_menu, act_ssh_open_modal } from "../store/forge_actions.arca"
+import { load_project_sessions } from "@/core/sessions"
+import { icon_folder, icon_git_branch, icon_plus, icon_chevron_right, icon_chevron_down, icon_server, icon_sun } from "@/app/native/pkg/icons"
+import { len as str_len, eq as str_eq, lower as str_lower } from "std/string"
 
-export struct SidebarDrawerProps {
-    mode: i64,
-    scroll_y: f64,
-    git_branch: string,
-    proj_names: StringVec,
-    proj_counts: Vec,
-    proj_texs: Vec,
-    expanded_proj: i64,
-    exp_paths: StringVec,
-    exp_titles: StringVec,
-    exp_metas: StringVec,
-    exp_kinds: StringVec,
-    exp_show_limit: i64,
-    active_sess_path: string,
-    bot_names: StringVec,
-    bot_roles: StringVec,
-    active_bot: i64,
-    bot_sess_titles: StringVec,
-    bot_sess_metas: StringVec,
-    active_bot_sess: i64,
-    ws_files: StringVec,
-    ed_file_name: string
-}
+export function SidebarDrawer(): Element {
+    const s = forge_get()
+    if (!s.drawer_open || s.mode !== 0) { return <></> }
+    const pn = s.proj_names.len()
 
-export function paint_sidebar_drawer_arcax(vp: ViewportCtx, props: SidebarDrawerProps) needs { Ui } {
-    el_arena_reset()
-    const prog = ease_out_cubic(anim_enter("overlay:sidebar", true, 16.0))
-    const sx = rail_width() + 6.0 - (1.0 - prog) * 18.0
-    const sy = topbar_height() + 6.0
-    const sw = drawer_width() + 26.0
-    const sh = vp.wh - topbar_height() - statusbar_height() - 12.0
+    return (
+        <KitPopoverCard w={s.left_sidebar_w} className="top-[44px] left-[60px] bottom-[32px] bg-sidebar z-30">
+            <Row className="flex-1 h-full overflow-hidden">
+                <Col className="flex-1 h-full p-2.5 gap-2 overflow-hidden">
+                    <Row className="items-center gap-2 px-1">
+                        <Text className="text-xs font-semibold text-primary">PROJECTS</Text>
+                        <KitBadge label={`${pn}`} />
+                        <Spacer />
+                        <Button
+                            iconId={icon_plus()}
+                            tooltip="New task in workspace"
+                            className="h-6 px-2 rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle text-2xs text-primary"
+                            onClick={() => {
+                                const st = forge_get()
+                                st.modal_kind = 2
+                                st.modal_target_proj = path_basename(st.workspace_dir)
+                                st.modal_target_path = st.workspace_dir
+                                st.modal_text = ""
+                                st.drawer_open = false
+                                st.focus_id = "modal"
+                                forge_save(st)
+                            }}
+                        >New</Button>
+                    </Row>
+                    <Row className="items-center gap-1.5 px-1">
+                        <Icon iconId={icon_git_branch()} size={11.5} className="text-cyan-400" />
+                        <Text className="text-2xs text-muted">{text_truncate(s.git_branch, 26)}</Text>
+                    </Row>
+                    <Divider />
+                    <Scroll
+                        scrollY={s.sidebar_scroll}
+                        onScroll={(dy: f64) => {
+                            const st = forge_get()
+                            st.sidebar_scroll = forge_clamp_scroll(st.sidebar_scroll, dy)
+                            forge_save(st)
+                        }}
+                        className="flex-1 gap-1 pr-1"
+                    >
+                        {mapRange(pn, (pi: i64) => {
+                            const is_exp = pi === s.expanded_proj
+                            const cnt = pi < s.proj_counts.len() ? s.proj_counts.get(pi) : 0
+                            const tid = pi < s.proj_texs.len() ? s.proj_texs.get(pi) : 0
+                            const pnm = s.proj_names.get(pi)
+                            const pws = pi < s.proj_ws.len() ? s.proj_ws.get(pi) : s.workspace_dir
+                            let pinned = false
+                            let rk: i64 = 0
+                            while (rk < s.rail_shortcuts.len()) {
+                                if (str_eq(str_lower(s.rail_shortcuts.get(rk)), str_lower(pnm))) { pinned = true; break }
+                                rk = rk + 1
+                            }
+                            const pin_lbl = pinned ? "Remove from Rail Shortcuts" : "Add to Rail Shortcuts"
+                            const total = is_exp ? s.exp_titles.len() : 0
+                            const lim = s.exp_show_limit > 0 ? s.exp_show_limit : 6
+                            const show_n = total > lim ? lim : total
+                            return (
+                                <Col className="w-full gap-1">
+                                    <Row
+                                        className={cn("h-8 px-2 gap-1.5 items-center rounded-lg cursor-pointer", is_exp ? "bg-active" : "hover:bg-hover active:bg-active")}
+                                        onClick={() => {
+                                            const st = forge_get()
+                                            if (pi === st.expanded_proj) {
+                                                st.expanded_proj = -1
+                                            } else {
+                                                st.expanded_proj = pi
+                                                st.exp_show_limit = 6
+                                                const _ec = load_project_sessions(st.proj_names.get(pi), st.exp_paths, st.exp_titles, st.exp_metas, st.exp_kinds, 48)
+                                                const wsp = st.proj_ws.get(pi)
+                                                if (str_len(wsp) > 0 && !str_eq(wsp, st.workspace_dir)) {
+                                                    forge_save(st)
+                                                    act_switch_workspace(wsp)
+                                                    return
+                                                }
+                                            }
+                                            forge_save(st)
+                                        }}
+                                        onRightClick={() => act_open_ctx_menu(4, pnm, pi, pnm, pws, `New task in ${pnm}|---|${pin_lbl}|Explore Project Files|Reveal in Finder`)}
+                                    >
+                                        <Icon iconId={is_exp ? icon_chevron_down() : icon_chevron_right()} size={12.0} className="text-muted" />
+                                        {tid > 0 ? <Image texId={tid} className="w-4 h-4 rounded" /> : <Icon iconId={icon_folder()} size={14.0} className="text-indigo-400" />}
+                                        <Text className={cn("text-xs font-medium flex-1", is_exp ? "text-primary font-semibold" : "text-primary")}>
+                                            {text_truncate(pnm, 18)}
+                                        </Text>
+                                        <KitBadge label={`${cnt}`} />
+                                    </Row>
 
-    const rows = el_list_new()
-    const pn = props.proj_names.len()
-    let pi: i64 = 0
-    while (pi < pn) {
-        const is_exp = pi === props.expanded_proj
-        const cnt = pi < props.proj_counts.len() ? props.proj_counts.get(pi) : 0
-        const tid = pi < props.proj_texs.len() ? props.proj_texs.get(pi) : 0
-        el_list_push(
-            rows,
-            <Row key={`sb:proj:${pi}`} className={cn("h-8 px-2 gap-1.5 items-center rounded-lg cursor-pointer", is_exp ? "bg-active" : "hover:bg-hover active:bg-active")}>
-                <Icon iconId={is_exp ? icon_chevron_down() : icon_chevron_right()} size={12.0} className="text-muted" />
-                {tid > 0 && <Image texId={tid} className="w-4 h-4 rounded" />}
-                {tid <= 0 && <Icon iconId={icon_folder()} size={14.0} className="text-indigo-400" />}
-                <Text className={cn("text-xs font-medium flex-1", is_exp ? "text-primary font-semibold" : "text-primary")}>
-                    {text_truncate(props.proj_names.get(pi), 18)}
-                </Text>
-                <KitBadge label={`${cnt}`} />
+                                    {is_exp && mapRange(show_n, (si: i64) => {
+                                        const sp = si < s.exp_paths.len() ? s.exp_paths.get(si) : ""
+                                        const is_act = str_eq(sp, s.active_sess_path)
+                                        const stitle = s.exp_titles.get(si)
+                                        const smeta = si < s.exp_metas.len() ? s.exp_metas.get(si) : ""
+                                        const skind = si < s.exp_kinds.len() ? s.exp_kinds.get(si) : "Forge"
+                                        return (
+                                            <Col
+                                                className={cn("ml-2 mr-1 px-2 py-1.5 gap-0.5 rounded-md cursor-pointer", is_act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}
+                                                onClick={() => act_open_session(sp, stitle, pnm, skind)}
+                                                onRightClick={() => act_open_ctx_menu(2, text_truncate(stitle, 20), si, stitle, sp, "Rename Session...|Fork Session|Copy Session Path|---|Delete Session")}
+                                            >
+                                                <Row className="items-center gap-1.5">
+                                                    <Text className={cn("text-xs flex-1", is_act ? "text-primary font-semibold" : "text-secondary")}>
+                                                        {text_truncate(stitle, 17)}
+                                                    </Text>
+                                                    <KitBadge label={text_truncate(skind, 8)} tone={is_act ? "accent" : "neutral"} />
+                                                </Row>
+                                                <Text className="text-2xs text-muted">{text_truncate(smeta, 26)}</Text>
+                                            </Col>
+                                        )
+                                    })}
+
+                                    {is_exp && total > show_n && (
+                                        <Button
+                                            className="ml-2 mr-1 h-7 rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle text-2xs text-secondary"
+                                            onClick={() => {
+                                                const st = forge_get()
+                                                st.exp_show_limit = st.exp_show_limit + 6
+                                                forge_save(st)
+                                            }}
+                                        >{`View more (${total - show_n})`}</Button>
+                                    )}
+                                </Col>
+                            )
+                        })}
+                    </Scroll>
+
+                    {/* Footer: SSH Remote & Theme */}
+                    <Divider />
+                    <Row className="gap-1.5 items-center">
+                        <Button
+                            iconId={icon_server()}
+                            tooltip="Remote SSH / SFTP Servers"
+                            className="flex-1 h-7 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-primary"
+                            onClick={() => act_ssh_open_modal()}
+                        >SSH Remote</Button>
+                        <Button
+                            iconId={icon_sun()}
+                            tooltip="Cycle Theme"
+                            className="h-7 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-2xs text-secondary"
+                            onClick={() => act_cycle_theme()}
+                        >Theme</Button>
+                    </Row>
+                </Col>
+
+                {/* Draggable Right Edge Resize Handle */}
+                <KitResizeHandle
+                    key="resize:left-sidebar"
+                    vertical={true}
+                    onDrag={(dx: f64, _dy: f64) => act_resize_left_sidebar(dx)}
+                    onReset={() => { const st = forge_get(); st.left_sidebar_w = 272.0; forge_save(st) }}
+                />
             </Row>
-        )
-        if (is_exp) {
-            const total = props.exp_titles.len()
-            const lim = props.exp_show_limit > 0 ? props.exp_show_limit : 6
-            const show_n = total > lim ? lim : total
-            let si: i64 = 0
-            while (si < show_n) {
-                const is_act = si < props.exp_paths.len() && str_eq(props.exp_paths.get(si), props.active_sess_path)
-                const meta = si < props.exp_metas.len() ? props.exp_metas.get(si) : ""
-                const kind = si < props.exp_kinds.len() ? props.exp_kinds.get(si) : "Forge"
-                el_list_push(
-                    rows,
-                    <Col key={`sb:sess:${si}`} className={cn("ml-2 mr-2 px-2 py-1.5 gap-0.5 rounded-md cursor-pointer", is_act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                        <Row className="items-center gap-1.5">
-                            <Text className={cn("text-xs flex-1", is_act ? "text-primary font-semibold" : "text-secondary")}>
-                                {text_truncate(props.exp_titles.get(si), 17)}
-                            </Text>
-                            <KitBadge label={text_truncate(kind, 8)} tone={is_act ? "accent" : "neutral"} />
-                        </Row>
-                        <Text className="text-2xs text-muted">{text_truncate(meta, 26)}</Text>
-                    </Col>
-                )
-                si = si + 1
-            }
-            if (total > show_n) {
-                el_list_push(
-                    rows,
-                    <Button key="sb:more" className="ml-2.5 mr-1 h-7 rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle text-2xs text-secondary">
-                        {`View more (${total - show_n})`}
-                    </Button>
-                )
-            }
-        }
-        pi = pi + 1
-    }
-
-    const drawer = (
-        <KitPopoverCard className="w-full h-full p-2.5 gap-2 bg-sidebar">
-            <Row className="items-center gap-2 px-1">
-                <Text className="text-xs font-semibold text-primary">PROJECTS</Text>
-                <KitBadge label={`${pn}`} />
-                <Spacer />
-                <Button key="sb:new" iconId={icon_plus()} tooltip="New task in workspace" className="h-6 px-2 rounded-md bg-pill hover:bg-hover active:bg-active border border-subtle text-2xs text-primary">New</Button>
-            </Row>
-            <Row className="items-center gap-1.5 px-1">
-                <Icon iconId={icon_git_branch()} size={11.5} className="text-cyan-400" />
-                <Text className="text-2xs text-muted">{text_truncate(props.git_branch, 26)}</Text>
-            </Row>
-            <Divider />
-            <Scroll scrollY={props.scroll_y} className="flex-1 gap-1 pr-1">
-                {rows}
-            </Scroll>
         </KitPopoverCard>
     )
-
-    const _res = paint_react_region(vp.win, drawer, sx, sy, sw, sh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
 }

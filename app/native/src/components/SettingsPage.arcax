@@ -1,553 +1,192 @@
-/// Full-screen Preferences surface matching native ForgeADE Settings.
+/// Pure React + Tailwind `.arcax` Full-Page Preferences Screen (`<SettingsPage />`).
 
-import { StringVec, Vec } from "std/collections"
-import { Element, el_arena_reset, el_list_new, el_list_push } from "react"
-import {
-    Col, Row, Text, Icon, IconButton, Input, Button, Badge, Switch, ProgressBar, Divider, Spacer, Scroll,
-    cn, text_truncate
-} from "ui"
-import { paint_react_region } from "native"
-import { ViewportCtx, active_ui_theme } from "../context/ThemeContext"
-import { KitButton, KitIconButton } from "./kit"
-import { theme_name } from "@/app/native/pkg/theme"
-import {
-    settings_section_count, settings_section_name, settings_section_group, settings_breadcrumb
-} from "../utils/ui_helpers.arca"
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, IconButton, Button, Switch, Scroll, Spacer, cn, text_truncate } from "ui"
+import { KitBadge } from "./kit"
+import { forge_get, forge_save, forge_clamp_scroll, act_set_theme, act_show_toast } from "../store/forge_state.arca"
+import { settings_section_count, settings_section_name } from "../utils/ui_helpers.arca"
 import { harness_count, harness_name } from "@/core/acp"
-import { permission_label, effort_label } from "@/core/rakitkode"
-import {
-    icon_search, icon_x, icon_plus, icon_settings, icon_refresh, icon_check, icon_cpu,
-    icon_keyboard, icon_users, icon_clock, icon_plug, icon_brain, icon_sparkles, icon_palette, icon_by_name
-} from "@/app/native/pkg/icons"
-import { eq as str_eq, len as str_len, contains as str_contains, lower as str_lower } from "std/string"
+import { save_mcp_servers } from "@/core/automations"
+import { theme_mode } from "@/app/native/pkg/theme"
+import { icon_arrow_left, icon_x, icon_settings, icon_check } from "@/app/native/pkg/icons"
+import { eq as str_eq } from "std/string"
 
-export struct SettingsPageProps {
-    tab: i64,
-    scroll_y: f64,
-    search: string,
-    workspace_dir: string,
-    harness: i64,
-    active_prov: i64,
-    perm_mode: i64,
-    effort_idx: i64,
-    pet_enabled: bool,
-    cli_avail: Vec,
-    prov_names: StringVec,
-    prov_urls: StringVec,
-    prov_models: StringVec,
-    new_prov_name: string,
-    new_prov_url: string,
-    new_prov_model: string,
-    prov_form_focus: i64,
-    ag_emails: StringVec,
-    ag_labels: StringVec,
-    ag_tiers: StringVec,
-    ag_actives: StringVec,
-    ag_statuses: StringVec,
-    ag_updated: StringVec,
-    ag_q5h_pcts: Vec,
-    ag_q5h_resets: StringVec,
-    ag_qwk_pcts: Vec,
-    ag_qwk_resets: StringVec,
-    ag_qcl_pcts: Vec,
-    ag_qcl_resets: StringVec,
-    zai_name: string,
-    zai_mcp_used: i64,
-    zai_5h_used: i64,
-    zai_mcp_reset: string,
-    zai_5h_reset: string,
-    cli_acc_providers: StringVec,
-    cli_acc_names: StringVec,
-    sched_prompts: StringVec,
-    sched_intervals: StringVec,
-    mcp_names: StringVec,
-    mcp_cmds: StringVec,
-    mcp_enableds: StringVec,
-    ext_skills: StringVec,
-    ext_plugins: StringVec,
-    ext_memories: StringVec,
-    proj_count: i64,
-    hist_count: i64,
-    bot_count: i64
-}
+export function SettingsPage(): Element {
+    const s = forge_get()
+    if (!s.settings_open) { return <></> }
+    const sec_n = settings_section_count()
+    const cur_theme = theme_mode()
 
-function section_icon(idx: i64): i64 {
-    if (idx === 0) { return icon_settings() }
-    if (idx === 1) { return icon_palette() }
-    if (idx === 2) { return icon_keyboard() }
-    if (idx === 3) { return icon_cpu() }
-    if (idx === 4) { return icon_users() }
-    if (idx === 5) { return icon_clock() }
-    if (idx === 6) { return icon_plug() }
-    if (idx === 7) { return icon_brain() }
-    return icon_sparkles()
-}
-
-function quota_fill(pct: i64): i64 {
-    if pct <= 15 { return -23 }
-    if pct <= 40 { return -22 }
-    return -21
-}
-
-function cli_group_count(props: SettingsPageProps, provider: string): i64 {
-    let n: i64 = 0
-    let i: i64 = 0
-    while i < props.cli_acc_providers.len() {
-        if str_eq(props.cli_acc_providers.get(i), provider) { n = n + 1 }
-        i = i + 1
-    }
-    return n
-}
-
-function accounts_total(props: SettingsPageProps): i64 {
-    const ag = props.ag_emails.len()
-    const zai = if str_len(props.zai_name) > 0 { 1 } else { 0 }
-    let extra: i64 = 0
-    let i: i64 = 0
-    while i < props.cli_acc_providers.len() {
-        const p = props.cli_acc_providers.get(i)
-        if str_eq(p, "antigravity") && ag > 0 {
-            extra = extra + 0
-        } else {
-            extra = extra + 1
-        }
-        i = i + 1
-    }
-    return ag + zai + extra
-}
-
-function quota_meter(label: string, pct: i64, reset: string): Element {
     return (
-        <Col className="flex-1 p-2.5 gap-1.5 rounded-lg bg-bg border border-subtle">
-            <Row className="items-center gap-2">
-                <Text className="text-2xs text-muted flex-1">{label}</Text>
-                <Text className="text-2xs font-semibold text-success">{pct}% left</Text>
-            </Row>
-            <ProgressBar value={to_f64(pct) / 100.0} fillColor={quota_fill(pct)} className="h-1.5" />
-            <Text className="text-2xs text-muted">{reset}</Text>
-        </Col>
-    )
-}
-
-function build_accounts_content(props: SettingsPageProps): i64 {
-    const content = el_list_new()
-    const total = accounts_total(props)
-    const zai_n = if str_len(props.zai_name) > 0 { 1 } else { 0 }
-    el_list_push(
-        content,
-        <Row className="items-center gap-3">
-            <Col className="flex-1 gap-0.5">
-                <Text className="text-lg font-bold text-primary">Accounts & Quota</Text>
-                <Text className="text-xs text-muted">Connected logins, Z.AI Coding Plan API keys, and live quota limits.</Text>
-            </Col>
-            <Button iconId={icon_refresh()} className="h-8 px-3 rounded-md bg-surface hover:bg-hover border border-subtle text-xs text-primary">
-                Refresh All
-            </Button>
-        </Row>
-    )
-    el_list_push(
-        content,
-        <Row className="gap-1 p-1 rounded-lg bg-surface border border-subtle">
-            <Button className="h-7 px-3 rounded-md bg-active text-xs font-semibold text-primary">Accounts & Quota</Button>
-            <Button className="h-7 px-3 rounded-md text-xs text-muted">Usage Stats</Button>
-        </Row>
-    )
-    el_list_push(
-        content,
-        <Row className="p-3 items-center rounded-xl bg-surface border border-subtle">
-            <Col className="flex-1 gap-0.5">
-                <Text className="text-2xs text-muted">Connected</Text>
-                <Text className="text-sm font-bold text-primary">{total} / {total} accounts</Text>
-            </Col>
-            <Col className="w-px h-6 bg-subtle" />
-            <Col className="flex-1 gap-0.5 px-3">
-                <Text className="text-2xs text-muted">Z.AI Coding Plan</Text>
-                <Text className="text-sm font-bold text-accent">{zai_n} configured</Text>
-            </Col>
-            <Col className="w-px h-6 bg-subtle" />
-            <Col className="flex-1 gap-0.5 px-3">
-                <Text className="text-2xs text-muted">Quota Health</Text>
-                <Text className="text-sm font-bold text-success">All Healthy</Text>
-            </Col>
-        </Row>
-    )
-
-    const ag_cards = el_list_new()
-    let ai: i64 = 0
-    while ai < props.ag_emails.len() && ai < 6 {
-        const p5 = ai < props.ag_q5h_pcts.len() ? props.ag_q5h_pcts.get(ai) : 0
-        const pw = ai < props.ag_qwk_pcts.len() ? props.ag_qwk_pcts.get(ai) : 0
-        const pc = ai < props.ag_qcl_pcts.len() ? props.ag_qcl_pcts.get(ai) : 0
-        const r5 = ai < props.ag_q5h_resets.len() ? props.ag_q5h_resets.get(ai) : "Ready"
-        const rw = ai < props.ag_qwk_resets.len() ? props.ag_qwk_resets.get(ai) : "Ready"
-        const rc = ai < props.ag_qcl_resets.len() ? props.ag_qcl_resets.get(ai) : "Quota available"
-        const tier = ai < props.ag_tiers.len() ? props.ag_tiers.get(ai) : "FREE"
-        let label = ai < props.ag_labels.len() ? props.ag_labels.get(ai) : ""
-        const active = ai < props.ag_actives.len() && str_eq(props.ag_actives.get(ai), "Active")
-        const updated = ai < props.ag_updated.len() ? props.ag_updated.get(ai) : ""
-        const tier_bit = if str_eq(tier, "FREE") || str_len(tier) == 0 { "" } else { tier }
-        const meta = if str_len(tier_bit) > 0 && str_len(label) > 0 && str_len(updated) > 0 { `${tier_bit} · ${label} · ${updated}` }
-        else if str_len(tier_bit) > 0 && str_len(updated) > 0 { `${tier_bit} · ${updated}` }
-        else if str_len(label) > 0 && str_len(updated) > 0 && !str_eq(label, props.ag_emails.get(ai)) { `${label} · ${updated}` }
-        else if str_len(updated) > 0 { updated }
-        else { tier_bit }
-        if pc > 0 {
-            el_list_push(
-                ag_cards,
-                <Col className="px-3.5 py-3 gap-2">
-                    <Row className="items-center gap-2">
-                        <Col className="w-2 h-2 rounded-full bg-success" />
-                        <Text className="text-sm font-semibold text-primary">{props.ag_emails.get(ai)}</Text>
-                        {str_len(meta) > 0 && <Text className="text-2xs text-muted">{meta}</Text>}
-                        {active && <Badge label="Active" className="text-accent border-accent" />}
-                        <Spacer />
-                        <Button iconId={active ? icon_refresh() : icon_check()} className="h-7 px-2.5 rounded-md bg-bg hover:bg-hover border border-subtle text-2xs text-primary">
-                            {active ? "Check" : "Switch"}
-                        </Button>
-                        <Text className="text-sm text-muted">⋯</Text>
-                    </Row>
-                    <Row className="gap-2">
-                        {quota_meter("Gemini 5h", p5, r5)}
-                        {quota_meter("Gemini Weekly", pw, rw)}
-                        {quota_meter("Claude Weekly", pc, rc)}
-                    </Row>
-                </Col>
-            )
-        } else {
-            el_list_push(
-                ag_cards,
-                <Col className="px-3.5 py-3 gap-2">
-                    <Row className="items-center gap-2">
-                        <Col className="w-2 h-2 rounded-full bg-success" />
-                        <Text className="text-sm font-semibold text-primary">{props.ag_emails.get(ai)}</Text>
-                        {str_len(meta) > 0 && <Text className="text-2xs text-muted">{meta}</Text>}
-                        {active && <Badge label="Active" className="text-accent border-accent" />}
-                        <Spacer />
-                        <Button iconId={active ? icon_refresh() : icon_check()} className="h-7 px-2.5 rounded-md bg-bg hover:bg-hover border border-subtle text-2xs text-primary">
-                            {active ? "Check" : "Switch"}
-                        </Button>
-                        <Text className="text-sm text-muted">⋯</Text>
-                    </Row>
-                    <Row className="gap-2">
-                        {quota_meter("Gemini 5h", p5, r5)}
-                        {quota_meter("Gemini Weekly", pw, rw)}
-                    </Row>
-                </Col>
-            )
-        }
-        ai = ai + 1
-    }
-    el_list_push(
-        content,
-        <Col className="rounded-xl bg-surface border border-subtle">
-            <Row className="px-3.5 py-3 items-center gap-2 border-b border-subtle">
-                <Text className="text-sm font-semibold text-primary">Antigravity</Text>
-                <Text className="text-xs text-muted">({props.ag_emails.len()})</Text>
-                <Text className="text-2xs text-muted flex-1">Google & Gemini Enterprise (GEMINI_HOME)</Text>
-                <Button className="h-7 px-2.5 rounded-md border border-subtle text-2xs text-muted">Project: Default</Button>
-                <Button iconId={icon_plus()} className="h-7 px-2.5 rounded-md bg-accent-soft border border-accent text-2xs text-accent">Add</Button>
-            </Row>
-            <Col>{ag_cards}</Col>
-        </Col>
-    )
-
-    if str_len(props.zai_name) > 0 {
-        el_list_push(
-            content,
-            <Col className="rounded-xl bg-surface border border-subtle">
-                <Row className="px-3.5 py-3 items-center gap-2 border-b border-subtle">
-                    <Text className="text-sm font-semibold text-primary">Zhipu / Z.AI Coding Plan</Text>
-                    <Text className="text-xs text-muted">(1)</Text>
-                    <Text className="text-2xs text-muted flex-1">API key plans with 5h & weekly quota</Text>
-                    <Button iconId={icon_plus()} className="h-7 px-2.5 rounded-md bg-accent-soft border border-accent text-2xs text-accent">Add</Button>
-                </Row>
-                <Col className="px-3.5 py-3 gap-2">
-                    <Row className="items-center gap-2">
-                        <Col className="w-2 h-2 rounded-full bg-success" />
-                        <Text className="text-sm font-semibold text-primary flex-1">{props.zai_name}</Text>
-                        <Button iconId={icon_refresh()} className="h-7 px-2.5 rounded-md bg-bg hover:bg-hover border border-subtle text-2xs text-primary">Check</Button>
-                    </Row>
-                    <Row className="gap-2">
-                        <Col className="flex-1 p-2.5 gap-1.5 rounded-lg bg-bg border border-subtle">
-                            <Row className="items-center gap-2">
-                                <Text className="text-2xs text-muted flex-1">MCP / Web Tool Quota</Text>
-                                <Text className="text-2xs font-semibold text-primary">{props.zai_mcp_used}% used</Text>
-                            </Row>
-                            <ProgressBar value={to_f64(props.zai_mcp_used) / 100.0} fillColor={-21} className="h-1.5" />
-                            <Text className="text-2xs text-muted">{props.zai_mcp_reset}</Text>
-                        </Col>
-                        <Col className="flex-1 p-2.5 gap-1.5 rounded-lg bg-bg border border-subtle">
-                            <Row className="items-center gap-2">
-                                <Text className="text-2xs text-muted flex-1">5-Hour Token Quota</Text>
-                                <Text className="text-2xs font-semibold text-primary">{props.zai_5h_used}% used</Text>
-                            </Row>
-                            <ProgressBar value={to_f64(props.zai_5h_used) / 100.0} fillColor={-21} className="h-1.5" />
-                            <Text className="text-2xs text-muted">{props.zai_5h_reset}</Text>
-                        </Col>
-                    </Row>
-                </Col>
-            </Col>
-        )
-    }
-
-    const groups = el_list_new()
-    const gprov = el_list_new()
-    // Render Claude / Codex / Grok groups from saved CLI accounts.
-    let gi: i64 = 0
-    while gi < 3 {
-        const provider = gi == 0 ? "claude" : (gi == 1 ? "codex" : "grok")
-        const title = gi == 0 ? "Claude Code" : (gi == 1 ? "Codex" : "Grok Build")
-        const sub = gi == 0 ? "Anthropic subscriptions (CLAUDE_CONFIG_DIR)" : (gi == 1 ? "ChatGPT logins (CODEX_HOME)" : "Grok Build CLI logins & quota (GROK_HOME)")
-        let n = cli_group_count(props, provider)
-        if n > 0 {
-            const rows = el_list_new()
-            let ci: i64 = 0
-            while ci < props.cli_acc_providers.len() {
-                if str_eq(props.cli_acc_providers.get(ci), provider) {
-                    const nm = ci < props.cli_acc_names.len() ? props.cli_acc_names.get(ci) : "Default"
-                    el_list_push(
-                        rows,
-                        <Row className="px-3.5 py-3 items-center gap-2">
-                            <Col className="w-2 h-2 rounded-full bg-success" />
-                            <Text className="text-sm font-semibold text-primary flex-1">{nm}</Text>
-                            <Badge label="Signed in" className="text-success" />
-                        </Row>
-                    )
-                }
-                ci = ci + 1
-            }
-            el_list_push(
-                groups,
-                <Col className="rounded-xl bg-surface border border-subtle">
-                    <Row className="px-3.5 py-3 items-center gap-2 border-b border-subtle">
-                        <Text className="text-sm font-semibold text-primary">{title}</Text>
-                        <Text className="text-xs text-muted">({n})</Text>
-                        <Text className="text-2xs text-muted flex-1">{sub}</Text>
-                        <Button iconId={icon_plus()} className="h-7 px-2.5 rounded-md bg-accent-soft border border-accent text-2xs text-accent">Add</Button>
-                    </Row>
-                    <Col>{rows}</Col>
-                </Col>
-            )
-        }
-        gi = gi + 1
-    }
-    const _gp = gprov
-    el_list_push(content, <Col className="gap-3">{groups}</Col>)
-    return content
-}
-
-function build_settings_content(props: SettingsPageProps): i64 {
-    const content = el_list_new()
-    if props.tab == 0 {
-        el_list_push(content, <Text className="text-lg font-bold text-primary">General</Text>)
-        el_list_push(
-            content,
-            <Row className="p-3.5 items-center rounded-xl bg-surface border border-subtle">
-                <Col className="flex-1 gap-0.5">
-                    <Text className="text-sm font-semibold text-primary">Default Permission & Effort</Text>
-                    <Text className="text-xs text-muted">{permission_label(props.perm_mode)} · Effort: {effort_label(props.effort_idx)}</Text>
-                </Col>
-                <Badge label={permission_label(props.perm_mode)} />
-            </Row>
-        )
-        el_list_push(
-            content,
-            <Row className="p-3.5 items-center rounded-xl bg-surface border border-subtle">
-                <Col className="flex-1 gap-0.5">
-                    <Text className="text-sm font-semibold text-primary">Desktop Companion Pet</Text>
-                    <Text className="text-xs text-muted">Show reactive pet indicator in bottom-right status corner</Text>
-                </Col>
-                <Switch checked={props.pet_enabled} />
-            </Row>
-        )
-        el_list_push(
-            content,
-            <Row className="gap-3">
-                <Col className="flex-1 p-3 rounded-xl bg-surface border border-subtle">
-                    <Text className="text-2xs text-muted">PROJECTS</Text>
-                    <Text className="text-lg font-bold text-primary">{props.proj_count}</Text>
-                </Col>
-                <Col className="flex-1 p-3 rounded-xl bg-surface border border-subtle">
-                    <Text className="text-2xs text-muted">SESSIONS</Text>
-                    <Text className="text-lg font-bold text-cyan-400">{props.hist_count}</Text>
-                </Col>
-                <Col className="flex-1 p-3 rounded-xl bg-surface border border-subtle">
-                    <Text className="text-2xs text-muted">BOTS</Text>
-                    <Text className="text-lg font-bold text-violet-400">{props.bot_count}</Text>
-                </Col>
-            </Row>
-        )
-    } else if props.tab == 1 {
-        el_list_push(content, <Text className="text-lg font-bold text-primary">Appearance</Text>)
-        el_list_push(
-            content,
-            <Row className="p-3.5 items-center rounded-xl bg-surface border border-subtle">
-                <Col className="flex-1 gap-0.5">
-                    <Text className="text-sm font-semibold text-primary">Appearance Theme</Text>
-                    <Text className="text-xs text-muted">Active: {theme_name()} · click a theme to switch</Text>
-                </Col>
-                <Button className="h-8 px-3 rounded-md bg-accent text-xs font-semibold text-white">{theme_name()}</Button>
-            </Row>
-        )
-    } else if props.tab == 2 {
-        el_list_push(content, <Text className="text-lg font-bold text-primary">Shortcuts</Text>)
-        el_list_push(content, <Text className="text-sm text-secondary">⌘K Command Palette · ⌘, Settings · ⌘J Terminal · ⌘N New Session</Text>)
-    } else if props.tab == 3 {
-        el_list_push(content, <Text className="text-lg font-bold text-primary">Providers & Agents</Text>)
-        el_list_push(content, <Text className="text-xs text-muted">Providers & Models, plus installed ACP harnesses.</Text>)
-        let i: i64 = 0
-        let seen = ""
-        while i < props.prov_names.len() && i < 16 {
-            const act = i == props.active_prov
-            const pname = props.prov_names.get(i)
-            if !str_eq(pname, seen) {
-                el_list_push(content, <Text className="text-2xs font-semibold text-muted pt-1">{pname}</Text>)
-                seen = pname
-            }
-            el_list_push(
-                content,
-                <Row className={cn("p-3 items-center gap-3 rounded-xl border", act ? "bg-active border-accent" : "bg-surface border-subtle")}>
-                    <Col className="flex-1 gap-0.5">
-                        <Text className="text-sm font-semibold text-primary">{i < props.prov_models.len() ? props.prov_models.get(i) : ""}</Text>
-                        <Text className="text-xs font-mono text-muted">{i < props.prov_urls.len() ? text_truncate(props.prov_urls.get(i), 54) : ""}</Text>
-                    </Col>
-                    {act && <Badge label="Active" className="text-success border-success" />}
-                </Row>
-            )
-            i = i + 1
-        }
-        el_list_push(
-            content,
-            <Row className="gap-2 pt-2">
-                <Input value={props.new_prov_name} placeholder="Provider name" focused={props.prov_form_focus == 1} className="flex-1 h-8 rounded bg-input border border-subtle text-xs text-primary" />
-                <Input value={props.new_prov_model} placeholder="Model ID" focused={props.prov_form_focus == 3} className="flex-1 h-8 rounded bg-input border border-subtle text-xs text-primary" />
-                <Button iconId={icon_plus()} className="h-8 px-3 rounded bg-accent text-xs font-semibold text-white">Add</Button>
-            </Row>
-        )
-        let hi: i64 = 0
-        while hi < harness_count() {
-            const avail = hi == 0 || (hi < props.cli_avail.len() && props.cli_avail.get(hi) == 1)
-            el_list_push(
-                content,
-                <Row className={cn("p-3 items-center rounded-xl border", props.harness == hi ? "bg-active border-accent" : "bg-surface border-subtle")}>
-                    <Text className="text-sm font-semibold text-primary flex-1">{harness_name(hi)}</Text>
-                    <Badge label={avail ? "Available" : "Not Found"} className={avail ? "text-success" : "text-muted"} />
-                </Row>
-            )
-            hi = hi + 1
-        }
-    } else if props.tab == 4 {
-        return build_accounts_content(props)
-    } else if props.tab == 5 {
-        el_list_push(content, <Text className="text-lg font-bold text-primary">Automations</Text>)
-        let si: i64 = 0
-        while si < props.sched_prompts.len() && si < 8 {
-            el_list_push(
-                content,
-                <Row className="p-3 items-center rounded-xl bg-surface border border-subtle">
-                    <Text className="text-sm text-primary flex-1">{text_truncate(props.sched_prompts.get(si), 64)}</Text>
-                    <Text className="text-2xs text-muted">{si < props.sched_intervals.len() ? props.sched_intervals.get(si) : ""}</Text>
-                </Row>
-            )
-            si = si + 1
-        }
-    } else if props.tab == 6 {
-        el_list_push(content, <Text className="text-lg font-bold text-primary">Extensions</Text>)
-        let mi: i64 = 0
-        while mi < props.mcp_names.len() && mi < 10 {
-            const en = mi < props.mcp_enableds.len()
-            && (str_eq(props.mcp_enableds.get(mi), "1") || str_eq(props.mcp_enableds.get(mi), "true"))
-            el_list_push(
-                content,
-                <Row className="p-3 items-center gap-2 rounded-xl bg-surface border border-subtle">
-                    <Col className="flex-1 gap-0.5">
-                        <Text className="text-sm font-semibold text-primary">{props.mcp_names.get(mi)}</Text>
-                        <Text className="text-2xs font-mono text-muted">{mi < props.mcp_cmds.len() ? text_truncate(props.mcp_cmds.get(mi), 54) : ""}</Text>
-                    </Col>
-                    <Switch checked={en} />
-                </Row>
-            )
-            mi = mi + 1
-        }
-    } else if props.tab == 7 {
-        el_list_push(content, <Text className="text-lg font-bold text-primary">Tools & Context</Text>)
-        el_list_push(content, <Text className="text-sm text-secondary">Memory facts: {props.ext_memories.len()} · Skills: {props.ext_skills.len()} · Plugins: {props.ext_plugins.len()}</Text>)
-    } else {
-        el_list_push(content, <Text className="text-lg font-bold text-primary">Studio</Text>)
-        el_list_push(content, <Text className="text-sm text-secondary">Generative media, canvas, and workspace studio defaults.</Text>)
-    }
-    const _ws = props.workspace_dir
-    const _st = props.ag_statuses
-    const _lo = str_lower
-    const _ct = str_contains
-    return content
-}
-
-export function paint_settings_page_arcax(vp: ViewportCtx, props: SettingsPageProps): f64 needs { Ui } {
-    el_arena_reset()
-    const nav_items = el_list_new()
-    const has_q = str_len(props.search) > 0
-    let last_group = ""
-    let si: i64 = 0
-    while si < settings_section_count() {
-        const name = settings_section_name(si)
-        const grp = settings_section_group(si)
-        if !has_q || str_contains(str_lower(name), str_lower(props.search)) || str_contains(str_lower(grp), str_lower(props.search)) {
-            if !has_q && !str_eq(grp, last_group) {
-                el_list_push(nav_items, <Text className="text-2xs font-semibold text-muted px-2 pt-2">{grp}</Text>)
-                last_group = grp
-            }
-            const act = si == props.tab
-            el_list_push(
-                nav_items,
-                <Row key={`set:nav:${si}`} className={cn("h-8 px-2.5 gap-2 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover active:bg-active")}>
-                    <Icon iconId={section_icon(si)} size={14.0} className={act ? "text-white" : "text-muted"} />
-                    <Text className={cn("text-xs font-medium", act ? "text-white font-semibold" : "text-secondary")}>{name}</Text>
-                </Row>
-            )
-        }
-        si = si + 1
-    }
-
-    const content = build_settings_content(props)
-    const parent = settings_section_name(props.tab)
-    const leaf = settings_breadcrumb(props.tab)
-    const show_parent = props.tab == 4
-
-    const page = (
-        <Col className="w-full h-full bg-bg">
-            <Row className="h-[38px] pl-[78px] pr-4 gap-2.5 items-center bg-rail border-b border-subtle">
-                <Button key="set:back" tooltip="Return to Workspace (Esc)" className="h-6 px-2.5 rounded-full bg-pill hover:bg-hover border border-subtle text-xs text-primary">← Back</Button>
-                <Text className="text-xs text-muted">Preferences</Text>
-                <Text className="text-xs text-muted">›</Text>
-                {show_parent && <Text className="text-xs text-muted">{parent}</Text>}
-                {show_parent && <Text className="text-xs text-muted">›</Text>}
-                <Text className="text-xs font-semibold text-primary">{leaf}</Text>
+        <Col className="absolute inset-0 bg-bg z-40 overflow-hidden">
+            {/* Top Settings Header */}
+            <Row className="h-[42px] pl-[78px] pr-4 gap-3 items-center bg-rail border-b border-subtle">
+                <Button
+                    iconId={icon_arrow_left()}
+                    className="h-7 px-2.5 rounded-md bg-pill hover:bg-hover border border-subtle text-xs text-primary"
+                    onClick={() => { const st = forge_get(); st.settings_open = false; forge_save(st) }}
+                >Back</Button>
+                <Icon iconId={icon_settings()} size={14.0} className="text-indigo-400" />
+                <Text className="text-xs font-bold text-primary">Preferences</Text>
+                <Text className="text-xs text-muted">{`· ${settings_section_name(s.settings_tab)}`}</Text>
                 <Spacer />
-                <KitButton label="Advanced" variant="secondary" compact={true} tooltip="Toggle Advanced Settings" className="rounded-full text-muted" />
-                <IconButton key="set:close" iconId={icon_x()} size={13.0} tooltip="Close Preferences (Esc)" className="w-7 h-7 rounded-full bg-pill hover:bg-hover border border-subtle text-muted" />
+                <IconButton
+                    iconId={icon_x()}
+                    size={14.0}
+                    tooltip="Close Settings (Esc)"
+                    className="w-7 h-7 rounded-md text-muted hover:bg-hover"
+                    onClick={() => { const st = forge_get(); st.settings_open = false; forge_save(st) }}
+                />
             </Row>
+
             <Row className="flex-1 overflow-hidden">
-                <Col className="w-[224px] bg-sidebar border-r border-subtle">
-                    <Row className="px-3 pt-2 pb-1.5">
-                        <Row className="w-full h-[30px] px-2 gap-1.5 items-center rounded-lg bg-surface border border-subtle">
-                            <Icon iconId={icon_search()} size={12.0} className="text-muted" />
-                            <Input
-                                value={props.search}
-                                placeholder="Filter settings… (/)"
-                                focused={true}
-                                className="flex-1 h-7 bg-transparent border-0 text-xs text-primary"
-                            />
-                        </Row>
-                    </Row>
-                    <Scroll scrollY={0.0} className="flex-1 px-2.5 gap-0.5">{nav_items}</Scroll>
+                {/* Left Section Navigation */}
+                <Col className="w-[228px] h-full p-3 gap-1 bg-sidebar border-r border-subtle">
+                    {mapRange(sec_n, (si: i64) => {
+                        const act = s.settings_tab === si
+                        return (
+                            <Row
+                                className={cn("h-8 px-3 items-center rounded-lg cursor-pointer", act ? "bg-active border border-accent" : "hover:bg-hover")}
+                                onClick={() => { const st = forge_get(); st.settings_tab = si; st.settings_scroll = 0.0; forge_save(st) }}
+                            >
+                                <Text className={cn("text-xs", act ? "text-primary font-semibold" : "text-secondary")}>
+                                    {settings_section_name(si)}
+                                </Text>
+                            </Row>
+                        )
+                    })}
                 </Col>
-                <Scroll scrollY={props.scroll_y} className="flex-1 px-6 py-5">
-                    <Col className="gap-3 max-w-4xl">{content}</Col>
+
+                {/* Right Settings Content */}
+                <Scroll
+                    scrollY={s.settings_scroll}
+                    onScroll={(dy: f64) => { const st = forge_get(); st.settings_scroll = forge_clamp_scroll(st.settings_scroll, dy); forge_save(st) }}
+                    className="flex-1 p-8 items-center gap-5"
+                >
+                    <Col className="w-full max-w-[680px] gap-4">
+                        <Text className="text-lg font-bold text-primary">{settings_section_name(s.settings_tab)}</Text>
+
+                        {/* Appearance / Theme */}
+                        {(s.settings_tab === 0 || s.settings_tab === 1) && (
+                            <Col className="p-4 gap-3 rounded-xl bg-surface border border-subtle">
+                                <Text className="text-xs font-semibold text-primary">Color Theme</Text>
+                                <Row className="gap-2">
+                                    <Button
+                                        iconId={cur_theme === 0 ? icon_check() : -1}
+                                        className={cn("h-8 px-3.5 rounded-lg border text-xs", cur_theme === 0 ? "bg-active border-accent text-primary font-semibold" : "bg-pill border-subtle text-secondary hover:bg-hover")}
+                                        onClick={() => act_set_theme(0)}
+                                    >Obsidian Dark</Button>
+                                    <Button
+                                        iconId={cur_theme === 1 ? icon_check() : -1}
+                                        className={cn("h-8 px-3.5 rounded-lg border text-xs", cur_theme === 1 ? "bg-active border-accent text-primary font-semibold" : "bg-pill border-subtle text-secondary hover:bg-hover")}
+                                        onClick={() => act_set_theme(1)}
+                                    >Midnight Iris</Button>
+                                    <Button
+                                        iconId={cur_theme === 2 ? icon_check() : -1}
+                                        className={cn("h-8 px-3.5 rounded-lg border text-xs", cur_theme === 2 ? "bg-active border-accent text-primary font-semibold" : "bg-pill border-subtle text-secondary hover:bg-hover")}
+                                        onClick={() => act_set_theme(2)}
+                                    >Warm Stone Light</Button>
+                                </Row>
+                                <Row className="pt-2 items-center gap-3">
+                                    <Col className="flex-1 gap-0.5">
+                                        <Text className="text-xs font-medium text-primary">Desktop Companion Widget</Text>
+                                        <Text className="text-2xs text-muted">Show ambient status indicator in corner</Text>
+                                    </Col>
+                                    <Switch
+                                        checked={s.pet_enabled}
+                                        onToggle={(v: bool) => { const st = forge_get(); st.pet_enabled = v; forge_save(st) }}
+                                    />
+                                </Row>
+                            </Col>
+                        )}
+
+                        {/* Providers & Harnesses */}
+                        {s.settings_tab === 3 && (
+                            <Col className="gap-3">
+                                <Col className="p-4 gap-2 rounded-xl bg-surface border border-subtle">
+                                    <Text className="text-xs font-semibold text-primary">Active Agent Harness</Text>
+                                    <Row className="gap-2">
+                                        {mapRange(harness_count() > 5 ? 5 : harness_count(), (hi: i64) => (
+                                            <Button
+                                                className={cn("h-8 px-3 rounded-lg border text-xs", s.harness === hi ? "bg-active border-accent text-primary font-semibold" : "bg-pill border-subtle text-secondary hover:bg-hover")}
+                                                onClick={() => { const st = forge_get(); st.harness = hi; st.active_agy = 0; forge_save(st); act_show_toast(`Harness: ${harness_name(hi)}`, 1800) }}
+                                            >{harness_name(hi)}</Button>
+                                        ))}
+                                    </Row>
+                                </Col>
+
+                                <Col className="p-4 gap-2 rounded-xl bg-surface border border-subtle">
+                                    <Text className="text-xs font-semibold text-primary">Configured Providers</Text>
+                                    {mapRange(s.prov_models.len(), (pi: i64) => {
+                                        const act = s.harness === 0 && pi === s.active_prov
+                                        return (
+                                            <Row
+                                                className={cn("h-10 px-3 gap-2 items-center rounded-lg cursor-pointer border", act ? "bg-active border-accent" : "border-subtle hover:bg-hover")}
+                                                onClick={() => { const st = forge_get(); st.harness = 0; st.active_prov = pi; forge_save(st) }}
+                                            >
+                                                <Text className="text-xs font-semibold text-primary">{s.prov_names.get(pi)}</Text>
+                                                <Text className="text-xs font-mono text-muted flex-1">{text_truncate(s.prov_models.get(pi), 36)}</Text>
+                                                {act && <KitBadge label="Active" tone="accent" />}
+                                            </Row>
+                                        )
+                                    })}
+                                </Col>
+                            </Col>
+                        )}
+
+                        {/* Extensions / MCP */}
+                        {s.settings_tab === 6 && (
+                            <Col className="p-4 gap-2 rounded-xl bg-surface border border-subtle">
+                                <Text className="text-xs font-semibold text-primary">MCP Servers</Text>
+                                {mapRange(s.mcp_names.len(), (mi: i64) => {
+                                    const en = mi < s.mcp_enableds.len() && str_eq(s.mcp_enableds.get(mi), "1")
+                                    return (
+                                        <Row className="h-11 px-3 gap-2 items-center rounded-lg bg-input border border-subtle">
+                                            <Col className="flex-1 gap-0.5">
+                                                <Text className="text-xs font-medium text-primary">{s.mcp_names.get(mi)}</Text>
+                                                <Text className="text-2xs font-mono text-muted">{mi < s.mcp_cmds.len() ? text_truncate(s.mcp_cmds.get(mi), 48) : ""}</Text>
+                                            </Col>
+                                            <Switch
+                                                checked={en}
+                                                onToggle={(next: bool) => {
+                                                    const st = forge_get()
+                                                    if (mi < st.mcp_enableds.len()) {
+                                                        st.mcp_enableds.set(mi, next ? "1" : "0")
+                                                        const _sm = save_mcp_servers(st.mcp_names, st.mcp_cmds, st.mcp_enableds)
+                                                        forge_save(st)
+                                                    }
+                                                }}
+                                            />
+                                        </Row>
+                                    )
+                                })}
+                            </Col>
+                        )}
+
+                        {/* Accounts / Usage */}
+                        {s.settings_tab === 4 && (
+                            <Col className="p-4 gap-2 rounded-xl bg-surface border border-subtle">
+                                <Text className="text-xs font-semibold text-primary">{`${s.ag_emails.len()} Connected Accounts`}</Text>
+                                {mapRange(s.ag_emails.len(), (ai: i64) => (
+                                    <Row className="h-10 px-3 gap-2 items-center rounded-lg bg-input border border-subtle">
+                                        <Text className="text-xs text-primary flex-1">{s.ag_emails.get(ai)}</Text>
+                                        <KitBadge label={ai < s.ag_tiers.len() ? s.ag_tiers.get(ai) : "Pro"} tone="accent" />
+                                    </Row>
+                                ))}
+                            </Col>
+                        )}
+
+                        {/* Fallback info card for other sections */}
+                        {s.settings_tab !== 0 && s.settings_tab !== 1 && s.settings_tab !== 3 && s.settings_tab !== 4 && s.settings_tab !== 6 && (
+                            <Col className="p-4 gap-1.5 rounded-xl bg-surface border border-subtle">
+                                <Text className="text-xs font-semibold text-primary">ForgeADE · Pure ArcaX Native</Text>
+                                <Text className="text-xs text-muted">100% declarative React + Tailwind ArcaX on Apple Metal GPU + CoreText + Tabler SVG.</Text>
+                                <Text className="text-2xs font-mono text-muted">{`Workspace: ${s.workspace_dir}`}</Text>
+                            </Col>
+                        )}
+                    </Col>
                 </Scroll>
             </Row>
         </Col>
     )
-    const res = paint_react_region(vp.win, page, 0.0, 0.0, vp.ww, vp.wh, vp.mx, vp.my, vp.mouse_down, false, false, active_ui_theme(vp.is_dark), icon_by_name)
-    return res.content_h
 }
