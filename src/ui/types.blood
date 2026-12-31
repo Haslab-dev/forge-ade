@@ -367,6 +367,8 @@ pub enum PendingAction {
     PickBackgroundImage
     ShowGitBlame { rel_path: str }
     ShowFileHistory { rel_path: str }
+    GitApplyHunk { hunk_idx: u64, reverse: bool }
+    SshForgetHostKey
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -860,6 +862,8 @@ pub enum Msg {
     ShowGitBlame { rel_path: str }
     ShowFileHistory { rel_path: str }
     SshRefreshRemoteFiles
+    GitApplyHunk { hunk_idx: u64, reverse: bool }
+    SshForgetHostKey
 }
 
 /// Complete desktop application state (holds engine + view drafts).

@@ -1110,6 +1110,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .ShowFileHistory { rel_path }
         }
         .SshRefreshRemoteFiles => s.pending = .SshRefreshRemoteFiles,
+        .GitApplyHunk { hunk_idx, reverse } => s.pending = .GitApplyHunk { hunk_idx, reverse },
+        .SshForgetHostKey => s.pending = .SshForgetHostKey,
         .SaveStudioSettings => {
             s.pending = .SaveStudioSettings
         }
@@ -4833,6 +4835,28 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.git_tab = .History
             s.toast_message = "History for ${rel_path} (${s.commits.len()} commits)"
             s.toast_tone = .Info
+        }
+        .GitApplyHunk { hunk_idx, reverse } => {
+            let patch = forge_ade_blood.core.git.extract_hunk_patch(s.git_diff_text, hunk_idx)
+            if patch.is_empty() {
+                s.toast_message = "Could not isolate hunk #${hunk_idx + 1}"
+                s.toast_tone = .Warning
+            } else {
+                let msg = s.eng.git.apply_patch_text(s.eng.workspace_root, patch, !reverse, reverse)
+                s.eng.refresh_git()
+                if !s.git_selected_path.is_empty() {
+                    s.git_diff_text = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, false)
+                }
+                s.toast_message = msg
+                s.toast_tone = .Info
+            }
+        }
+        .SshForgetHostKey => {
+            let port = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_draft_port) ?? 22
+            let removed = forge_ade_blood.core.ssh.forget_host_key(s.eng.data_dir, s.ssh_draft_host, port)
+            s.ssh_test_status = if removed { "Cleared pinned host key — test connection again to re-trust." } else { "No pinned host key found for ${s.ssh_draft_host}:${port}." }
+            s.toast_message = s.ssh_test_status.clone()
+            s.toast_tone = if removed { .Success } else { .Warning }
         }
         .GitLoadCommitDetail { hash } => {
             s.git_commit_detail = s.eng.git.commit_show(s.eng.workspace_root, hash)

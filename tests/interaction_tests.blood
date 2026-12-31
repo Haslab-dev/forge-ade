@@ -351,3 +351,12 @@ test "ACP JSON-RPC 2.0 codec encodes MCP/permission/elicitation replies and deco
     let e5 = forge_ade_blood.rakit.acp.parse_jsonrpc_line("{\"type\":\"turn.completed\",\"cost_micro_usd\":4200}")
     assert(e5.kind == .TurnCompleted && e5.cost_micro_usd == 4200)
 }
+
+test "extract_hunk_patch isolates individual unified diff hunks cleanly" {
+    let diff = "diff --git a/foo.txt b/foo.txt\n--- a/foo.txt\n+++ b/foo.txt\n@@ -1,2 +1,2 @@\n-old1\n+new1\n@@ -10,2 +10,2 @@\n-old2\n+new2\n"
+    let h0 = forge_ade_blood.core.git.extract_hunk_patch(diff, 0)
+    assert(h0.contains("--- a/foo.txt") && h0.contains("+new1") && !h0.contains("+new2"))
+    let h1 = forge_ade_blood.core.git.extract_hunk_patch(diff, 1)
+    assert(h1.contains("--- a/foo.txt") && h1.contains("+new2") && !h1.contains("+new1"))
+    assert(forge_ade_blood.core.git.extract_hunk_patch(diff, 5).is_empty())
+}

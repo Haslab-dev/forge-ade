@@ -312,8 +312,9 @@ pub fn draw_git_surface(
                                     }
                                 }
                             } else {
-                                // Unified Diff with tinted add/del/hunk bands (zero silent line cap!)
+                                // Unified Diff with tinted add/del/hunk bands + per-hunk Stage/Revert!
                                 let li: u64 = 0
+                                let hk_i: u64 = 0
                                 for line in s.git_diff_text.lines() {
                                     if line.starts_with("+") && !line.starts_with("+++") {
                                         v.row("gdu-a-$li", ui.Box { w: .Fill, style: st_add_row }) { mut v =>
@@ -324,9 +325,15 @@ pub fn draw_git_surface(
                                             v.text("gd-l-$li", line, st_del)
                                         }
                                     } else if line.starts_with("@@") {
-                                        v.row("gdu-h-$li", ui.Box { w: .Fill, style: st_hunk_row }) { mut v =>
+                                        let cur_hk = hk_i
+                                        v.row("gdu-h-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_hunk_row }) { mut v =>
                                             v.text("gd-l-$li", line, st_hunk)
+                                            v.row("gdu-ha-$li", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                                chip_btn(mut v, "gdu-hs-$li", "Stage Hunk", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_hk, reverse: false })
+                                                chip_btn(mut v, "gdu-hr-$li", "Revert", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_hk, reverse: true })
+                                            }
                                         }
+                                        hk_i += 1
                                     } else {
                                         v.row("gdu-c-$li", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 1.0) }) { mut v =>
                                             v.text("gd-l-$li", line, st_mono)

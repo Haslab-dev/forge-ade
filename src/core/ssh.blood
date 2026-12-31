@@ -150,6 +150,13 @@ pub fn host_key_file(data_dir: str, host: str, port: u64) -> str {
     std.path.join(std.path.join(data_dir, "ssh_host_keys"), "${safe_h}_${port}.key")
 }
 
+/// Remove a pinned TOFU host key so the user can re-trust after a verified server key rotation.
+pub fn forget_host_key(data_dir: str, host: str, port: u64) -> bool needs { std.sys.Fs } {
+    let hk = host_key_file(data_dir, host, port)
+    if !(std.sys.Fs.exists(hk) ?? false) { return false }
+    (try std.sys.Fs.remove(hk)) is .Ok(_)
+}
+
 pub fn expand_tilde(path: str, home: str) -> str {
     if path.starts_with("~/") && !home.is_empty() {
         return std.path.join(home, path[2..path.len()].clone())

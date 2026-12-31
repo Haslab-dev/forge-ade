@@ -504,6 +504,32 @@ pub fn parse_diff_hunks(diff_text: str) -> Vec<DiffHunk> {
     out
 }
 
+/// Extract a standalone apply-able unified patch for hunk `hunk_idx` (0-based) from `full_diff`.
+pub fn extract_hunk_patch(full_diff: str, hunk_idx: u64) -> str {
+    let header = ""
+    let body = ""
+    let cur_hunk: u64 = 0
+    let seen_hunk = false
+    let in_target = false
+    for line in full_diff.lines() {
+        if line.starts_with("@@") {
+            if seen_hunk { cur_hunk += 1 }
+            seen_hunk = true
+            in_target = cur_hunk == hunk_idx
+            if in_target {
+                body = "${body}${line}\n"
+            }
+        } else if !seen_hunk {
+            header = "${header}${line}\n"
+        } else if in_target {
+            if line.starts_with("diff --git ") { break }
+            body = "${body}${line}\n"
+        }
+    }
+    if body.is_empty() { return "" }
+    "${header}${body}"
+}
+
 pub fn GitEngine.apply_patch_text(_g: GitEngine, repo_path: str, patch_text: str, cached: bool, reverse: bool) -> str needs { std.sys.Fs, std.sys.Process } {
     let tmp = forge_ade_blood.core.fsutil.temp_path("hunk", "patch")
     std.sys.write_text(tmp, patch_text) catch { _ => return "failed to write patch" }
