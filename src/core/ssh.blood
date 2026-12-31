@@ -19,6 +19,7 @@ pub struct SshHostProfile {
     pub auth_method: str = "key_file"
     pub key_path: str = "~/.ssh/id_ed25519"
     pub remote_path: str = "/home"
+    pub proxy_jump: str = ""
     pub connected: bool = false
 }
 
@@ -149,7 +150,8 @@ pub fn load_profiles(data_dir: str) -> Vec<SshHostProfile> needs { std.sys.Fs } 
         let auth_method = it.str_or("authMethod", it.str_or("authType", "key_file") catch { _ => "key_file" }) catch { _ => "key_file" }
         let key_path = it.str_or("keyPath", "~/.ssh/id_ed25519") catch { _ => "~/.ssh/id_ed25519" }
         let remote_path = it.str_or("remotePath", "/home") catch { _ => "/home" }
-        out.push(SshHostProfile { id, label, host, port, username, auth_method, key_path, remote_path })
+        let proxy_jump = it.str_or("proxyJump", "") catch { _ => "" }
+        out.push(SshHostProfile { id, label, host, port, username, auth_method, key_path, remote_path, proxy_jump })
         continue(i + 1)
     }
     out
@@ -162,7 +164,7 @@ pub fn save_profiles(data_dir: str, profiles: [SshHostProfile]) needs { std.sys.
     for i in 0..profiles.len() {
         let h = profiles[i]
         let sep = if i + 1 < profiles.len() { "," } else { "" }
-        out = "${out}  {\"id\":\"${esc_json(h.id)}\",\"name\":\"${esc_json(h.label)}\",\"host\":\"${esc_json(h.host)}\",\"port\":${h.port},\"username\":\"${esc_json(h.username)}\",\"authMethod\":\"${esc_json(h.auth_method)}\",\"keyPath\":\"${esc_json(h.key_path)}\",\"remotePath\":\"${esc_json(h.remote_path)}\"}$sep\n"
+        out = "${out}  {\"id\":\"${esc_json(h.id)}\",\"name\":\"${esc_json(h.label)}\",\"host\":\"${esc_json(h.host)}\",\"port\":${h.port},\"username\":\"${esc_json(h.username)}\",\"authMethod\":\"${esc_json(h.auth_method)}\",\"keyPath\":\"${esc_json(h.key_path)}\",\"remotePath\":\"${esc_json(h.remote_path)}\",\"proxyJump\":\"${esc_json(h.proxy_jump)}\"}$sep\n"
     }
     out = "${out}]\n"
     let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(data_dir, "ssh_saved_hosts.json"), out)
@@ -255,6 +257,10 @@ pub fn run_sftp_batch(
     cmd.args.push("UserKnownHostsFile=${hk}")
     cmd.args.push("-o")
     cmd.args.push("StrictHostKeyChecking=accept-new")
+    if !prof.proxy_jump.trim().is_empty() {
+        cmd.args.push("-o")
+        cmd.args.push("ProxyJump=${prof.proxy_jump.trim()}")
+    }
     if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
         let kp = expand_tilde(prof.key_path.trim(), home)
         if std.sys.Fs.exists(kp) ?? false {
@@ -357,6 +363,10 @@ pub fn build_ssh_base_args(data_dir: str, home: str, prof: SshHostProfile) -> Ve
     args.push("ControlPersist=600")
     args.push("-o")
     args.push("ControlPath=${control_socket_path(data_dir)}")
+    if !prof.proxy_jump.trim().is_empty() {
+        args.push("-J")
+        args.push(prof.proxy_jump.trim())
+    }
     if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
         args.push("-i")
         args.push(expand_tilde(prof.key_path.trim(), home))
@@ -410,15 +420,15 @@ pub fn build_interactive_ssh_shell_cmd(data_dir: str, home: str, prof: SshHostPr
     "${cmd}; rc=$$?; if [ $$rc -ne 0 ]; then printf '\\r\\n\\033[31mSSH exited (code %s). Check host reachability, port, or SSH key, then click Reconnect.\\033[0m\\r\\n' \"$$rc\"; fi; exit $$rc"
 }
 
-/// Import host definitions from `~/.ssh/config`.
+/// Import host definitions from `~/.ssh/config` (parses `Host`, `HostName`, `User`, `Port`, `IdentityFile`, `ProxyJump`).
 pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
     let out: Vec<SshHostProfile> = []
-    let out_aliases: Vec<str> = []
     let cur_aliases: Vec<str> = []
     let cur_host = ""
     let cur_user = "root"
     let cur_port: u64 = 22
     let cur_key = ""
+    let cur_jump = ""
     for line in raw.lines() {
         let tr = line.trim()
         if tr.is_empty() || tr.starts_with("#") { continue }
@@ -436,6 +446,7 @@ pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
                         auth_method: if cur_key.is_empty() { "agent" } else { "key_file" },
                         key_path: if cur_key.is_empty() { "~/.ssh/id_ed25519" } else { cur_key.clone() },
                         remote_path: "~",
+                        proxy_jump: cur_jump.clone(),
                     })
                 }
             }
@@ -448,6 +459,7 @@ pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
             cur_user = "root"
             cur_port = 22
             cur_key = ""
+            cur_jump = ""
         } else if low.starts_with("hostname ") {
             cur_host = tr[9..tr.len()].trim()
         } else if low.starts_with("user ") {
@@ -462,9 +474,10 @@ pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
             if pv >= 1 && pv <= 65535 { cur_port = pv }
         } else if low.starts_with("identityfile ") {
             cur_key = tr[13..tr.len()].trim()
+        } else if low.starts_with("proxyjump ") {
+            cur_jump = tr[10..tr.len()].trim()
         }
     }
-    let _ = out_aliases
     for al in cur_aliases {
         if !al.is_empty() && !al.contains("*") && !al.contains("?") {
             let h = if cur_host.is_empty() { al.clone() } else { cur_host.clone() }
@@ -477,7 +490,43 @@ pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
                 auth_method: if cur_key.is_empty() { "agent" } else { "key_file" },
                 key_path: if cur_key.is_empty() { "~/.ssh/id_ed25519" } else { cur_key.clone() },
                 remote_path: "~",
+                proxy_jump: cur_jump.clone(),
             })
+        }
+    }
+    out
+}
+
+/// Expand `Include <file|dir/*>` directives recursively (bounded depth <= 4) and parse all hosts.
+pub fn parse_ssh_config_with_includes(raw: str, base_dir: str, home: str, depth: u64 = 0) -> Vec<SshHostProfile> needs { std.sys.Fs } {
+    let out = parse_ssh_config(raw)
+    if depth >= 4 { return out }
+    for line in raw.lines() {
+        let tr = line.trim()
+        let low = forge_ade_blood.rakit.permission.to_lower_ascii(tr)
+        if !low.starts_with("include ") { continue }
+        for tok in tr[8..tr.len()].trim().split(" ") {
+            let pat = expand_tilde(tok.trim(), home)
+            if pat.is_empty() { continue }
+            let abs_pat = if pat.starts_with("/") { pat } else { std.path.join(base_dir, pat) }
+            if abs_pat.ends_with("/*") {
+                let dir = abs_pat[0..(abs_pat.len() - 2)].clone()
+                let entries = std.sys.Fs.list(dir) catch { _ => continue }
+                for e in entries {
+                    if e.kind is .Dir || e.name.starts_with(".") { continue }
+                    let child = std.path.join(dir, e.name)
+                    let body = std.sys.Fs.read_text(child) catch { _ => continue }
+                    for hp in parse_ssh_config_with_includes(body, dir, home, depth + 1) {
+                        out.push(hp.clone())
+                    }
+                }
+            } else if std.sys.Fs.exists(abs_pat) ?? false {
+                let body = std.sys.Fs.read_text(abs_pat) catch { _ => continue }
+                let parent = std.path.parent(abs_pat) ?? base_dir.clone()
+                for hp in parse_ssh_config_with_includes(body, parent, home, depth + 1) {
+                    out.push(hp.clone())
+                }
+            }
         }
     }
     out

@@ -645,3 +645,21 @@ test "bot delete requires 2-step confirmation state transition" {
     ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.CancelDeleteBot, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
     assert(st.bot_confirm_delete_id.is_empty())
 }
+
+test "ssh config parser supports ProxyJump and recursive Include expansion" {
+    provide { std.sys.Host } {
+        let tmp = forge_ade_blood.core.fsutil.temp_path("blood-ssh", "dir")
+        let sub = std.path.join(tmp, "config.d")
+        std.sys.Fs.make_dir_all(sub) catch { _ => assert(false) }
+        std.sys.write_text(
+            std.path.join(sub, "prod"),
+            "Host prod-app\n  HostName 10.0.1.5\n  User deploy\n  Port 2222\n  ProxyJump bastion.example.com\n",
+        ) catch { _ => assert(false) }
+        let root_cfg = "Include config.d/*\nHost bastion\n  HostName bastion.example.com\n"
+        let hosts = forge_ade_blood.core.ssh.parse_ssh_config_with_includes(root_cfg, tmp, tmp, 0)
+        std.sys.Fs.remove_tree(tmp) catch { _ => {} }
+        assert(hosts.len() == 2)
+        assert(hosts[0].label == "bastion")
+        assert(hosts[1].label == "prod-app" && hosts[1].port == 2222 && hosts[1].proxy_jump == "bastion.example.com")
+    }
+}

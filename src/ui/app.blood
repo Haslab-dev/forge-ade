@@ -5938,7 +5938,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.ssh_status_msg = "No entries found in ~/.ssh/config"
                 return true
             }
-            let parsed = forge_ade_blood.core.ssh.parse_ssh_config(raw)
+            let parsed = forge_ade_blood.core.ssh.parse_ssh_config_with_includes(raw, std.path.join(home, ".ssh"), home, 0)
             let added: u64 = 0
             for ph in parsed {
                 let exists = false
