@@ -1446,15 +1446,23 @@ pub fn draw_agent_surface(
                         }
                         .None => 0,
                     }
-                    let c_ok_ring = forge_ade_blood.core.theme.rgb(pal.ok)
-                    let st_ctx_ring = v.style(ui.Style {
-                        border: .Some(c_ok_ring),
-                        border_w: 1.5,
-                        radius: 999.0,
-                    })
+                    let ring_col = if ctx_pct >= 85 {
+                        forge_ade_blood.core.theme.rgb(pal.danger)
+                    } else if ctx_pct >= 65 {
+                        forge_ade_blood.core.theme.rgb(pal.warn)
+                    } else {
+                        forge_ade_blood.core.theme.rgb(pal.ok)
+                    }
+                    let ring_track = pal.c_border_strong()
+                    let sweep = (ctx_pct.to_f32() / 100.0) * 6.283185
                     v.row("cp-ctx", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                         v.on_click(Msg.ToggleQuotaPopover)
-                        v.rect("cp-ctx-r", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: st_ctx_ring })
+                        v.canvas_static("cp-ctx-r", ui.Size { w: 14.0, h: 14.0 }, { mut ctx =>
+                            ctx.arc(ui.canvas.Pt.new(7.0, 7.0), 5.0, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 1.6, ink: ring_track })
+                            if ctx_pct > 0 {
+                                ctx.arc(ui.canvas.Pt.new(7.0, 7.0), 5.0, -1.570796, -1.570796 + sweep, ui.canvas.StrokeStyle { width: 1.9, ink: ring_col })
+                            }
+                        })
                         v.text("cp-ctx-t", "${ctx_pct}%", st_muted)
                     }
                     let act_model = match s.eng.rakit.agents.get_session(s.active_session_id) {
@@ -1462,6 +1470,9 @@ pub fn draw_agent_surface(
                         .None => s.eng.rakit.llm.active_model(),
                     }
                     let mdisp = model_display_name(act_model)
+                    if s.composer_expanded && !has_draft && s.attached_files.is_empty() && !sess_running {
+                        hdr_tabler_btn(s, mut v, "cp-collapse", "ChevronDown", false, pal, Msg.CollapseComposer)
+                    }
                     let st_mbtn = v.style(ui.Style {
                         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
                         radius: 7.0,
@@ -2451,13 +2462,15 @@ pub fn draw_project_context_menu(
             v.rect("ctx-sep-at", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
             context_menu_item(s, mut v, "ctx-at-cl", "Close Tab", "X", "⌘W", false, pal, Msg.CloseSession { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-at-co", "Close Other Tabs", "X", "", false, pal, Msg.CloseOtherSessions { keep_id: sid.clone() })
-            context_menu_item(s, mut v, "ctx-at-arc", "Archive Session", "Trash", "", true, pal, Msg.ArchiveSession { session_id: sid })
+            context_menu_item(s, mut v, "ctx-at-arc", "Archive Session", "Folder", "", false, pal, Msg.ArchiveSession { session_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-at-del", "Delete Session", "Trash", "", true, pal, Msg.DeleteSession { session_id: sid })
         } else if kind == "session" {
             let sid = s.context_session_id.clone()
             context_menu_item(s, mut v, "ctx-pin", "Toggle Pin Session", "PinFilled", "", false, pal, Msg.TogglePinSession { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-fk", "Fork Session", "GitFork", "", false, pal, Msg.ForkSessionFromMsg { msg_id: "" })
             context_menu_item(s, mut v, "ctx-ex", "Export Markdown...", "Download", "", false, pal, Msg.ExportSessionMd { session_id: sid.clone() })
-            context_menu_item(s, mut v, "ctx-arc", "Archive Session", "Trash", "", true, pal, Msg.ArchiveSession { session_id: sid })
+            context_menu_item(s, mut v, "ctx-arc", "Archive Session", "Folder", "", false, pal, Msg.ArchiveSession { session_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-del", "Delete Session", "Trash", "", true, pal, Msg.DeleteSession { session_id: sid })
         } else if kind == "brand" {
             context_menu_item(s, mut v, "ctx-cmd", "Command Palette", "Command", "⌘K", false, pal, Msg.OpenModal { modal: .CommandPalette })
             context_menu_item(s, mut v, "ctx-set", "Settings", "Settings", "⌘,", false, pal, Msg.SetMode { mode: .Settings })

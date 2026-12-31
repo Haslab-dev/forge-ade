@@ -1003,6 +1003,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .GitStashPop => s.pending = .GitStashPop,
         .GitMergeBranch { branch } => s.pending = .GitMergeBranch { branch },
         .GitDeleteBranch { branch } => s.pending = .GitDeleteBranch { branch },
+        .GitCherryPick { hash } => s.pending = .GitCherryPick { hash },
+        .GitRevertCommit { hash } => s.pending = .GitRevertCommit { hash },
+        .GitRebaseBranch { branch } => s.pending = .GitRebaseBranch { branch },
+        .GitResolveConflict { path, mode } => s.pending = .GitResolveConflict { path, mode },
         .GitRemoveWorktree { path } => s.pending = .GitRemoveWorktree { path },
         .DisconnectSshWorkspace => {
             s.show_ssh_popover = false
@@ -5349,6 +5353,33 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.git_branches = s.eng.git.branches(s.eng.workspace_root)
             s.toast_message = s.git_status_msg.clone()
             s.toast_tone = .Info
+        }
+        .GitCherryPick { hash } => {
+            s.git_status_msg = s.eng.git.cherry_pick(s.eng.workspace_root, hash)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitRevertCommit { hash } => {
+            s.git_status_msg = s.eng.git.revert_commit(s.eng.workspace_root, hash)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitRebaseBranch { branch } => {
+            s.git_status_msg = s.eng.git.rebase(s.eng.workspace_root, branch)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitResolveConflict { path, mode } => {
+            s.git_status_msg = s.eng.git.resolve_conflict(s.eng.workspace_root, path, mode)
+            s.eng.refresh_git()
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
         }
         .GitRemoveWorktree { path } => {
             s.git_status_msg = s.eng.git.worktree_remove(s.eng.workspace_root, path, false)

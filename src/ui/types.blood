@@ -337,6 +337,10 @@ pub enum PendingAction {
     GitWorktreePrune
     GitMergeBranch { branch: str }
     GitDeleteBranch { branch: str }
+    GitCherryPick { hash: str }
+    GitRevertCommit { hash: str }
+    GitRebaseBranch { branch: str }
+    GitResolveConflict { path: str, mode: str }
     GitRemoveWorktree { path: str }
     GitCommitAmend
     GitStashPush
@@ -484,6 +488,10 @@ pub enum Msg {
     GitStashPop
     GitMergeBranch { branch: str }
     GitDeleteBranch { branch: str }
+    GitCherryPick { hash: str }
+    GitRevertCommit { hash: str }
+    GitRebaseBranch { branch: str }
+    GitResolveConflict { path: str, mode: str }
     GitRemoveWorktree { path: str }
     DisconnectSshWorkspace
     RequestDeleteSshProfile { id: str }

@@ -182,16 +182,22 @@ pub fn draw_git_surface(
                                             v.text("gfup-${f.path}", workspace_leaf(f.path), st_text)
                                         }
                                         v.row("gfur-${f.path}", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
-                                            v.text("gfust-${f.path}", st_code_lbl, st_warn)
-                                            if st_code_lbl != "?" {
-                                                if s.confirm_discard_path == f.path {
-                                                    chip_btn(mut v, "gfudy-${f.path}", "Yes", "", true, pal, Msg.DiscardFile { path: f.path.clone() })
-                                                    chip_btn(mut v, "gfudn-${f.path}", "No", "", false, pal, Msg.CancelDiscardFile)
-                                                } else {
-                                                    hdr_tabler_btn(s, mut v, "gfuds-${f.path}", "Refresh", false, pal, Msg.ConfirmDiscardFile { path: f.path.clone() })
+                                            if f.conflict {
+                                                chip_btn(mut v, "gfuo-${f.path}", "Ours", "", false, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "ours" })
+                                                chip_btn(mut v, "gfut-${f.path}", "Theirs", "", false, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "theirs" })
+                                                chip_btn(mut v, "gfum-${f.path}", "Resolved", "", true, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "mark" })
+                                            } else {
+                                                v.text("gfust-${f.path}", st_code_lbl, st_warn)
+                                                if st_code_lbl != "?" {
+                                                    if s.confirm_discard_path == f.path {
+                                                        chip_btn(mut v, "gfudy-${f.path}", "Yes", "", true, pal, Msg.DiscardFile { path: f.path.clone() })
+                                                        chip_btn(mut v, "gfudn-${f.path}", "No", "", false, pal, Msg.CancelDiscardFile)
+                                                    } else {
+                                                        hdr_tabler_btn(s, mut v, "gfuds-${f.path}", "Refresh", false, pal, Msg.ConfirmDiscardFile { path: f.path.clone() })
+                                                    }
                                                 }
+                                                hdr_tabler_btn(s, mut v, "gfuad-${f.path}", "Plus", false, pal, Msg.StageFile { path: f.path.clone() })
                                             }
-                                            hdr_tabler_btn(s, mut v, "gfuad-${f.path}", "Plus", false, pal, Msg.StageFile { path: f.path.clone() })
                                         }
                                     }
                                 }
@@ -460,6 +466,7 @@ pub fn draw_git_surface(
                                         v.row("gbr-acts-$bi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                                             chip_btn(mut v, "gbr-co-$bi", "Checkout", "", false, pal, Msg.CheckoutBranch { branch: b.clone() })
                                             chip_btn(mut v, "gbr-mg-$bi", "Merge", "", false, pal, Msg.GitMergeBranch { branch: b.clone() })
+                                            chip_btn(mut v, "gbr-rb-$bi", "Rebase", "", false, pal, Msg.GitRebaseBranch { branch: b.clone() })
                                             chip_btn(mut v, "gbr-dl-$bi", "Delete", "", false, pal, Msg.GitDeleteBranch { branch: b.clone() })
                                         }
                                     }
@@ -744,7 +751,16 @@ priv fn draw_commit_detail_viewer(
             }
         }
         if !author.is_empty() || !date.is_empty() {
-            v.text("ghd-meta", "${author}  ·  ${date}", st_meta)
+            v.row("ghd-meta-r", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("ghd-meta", "${author}  ·  ${date}", st_meta)
+                if !hash.is_empty() {
+                    v.row("ghd-acts", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        chip_btn(mut v, "ghd-cp", "Cherry-Pick", "", false, pal, Msg.GitCherryPick { hash: hash.clone() })
+                        chip_btn(mut v, "ghd-rv", "Revert", "", false, pal, Msg.GitRevertCommit { hash: hash.clone() })
+                        chip_btn(mut v, "ghd-cpp", "Copy Patch", "", false, pal, Msg.CopyText { text: patch_text.clone() })
+                    }
+                }
+            }
         }
         for bli in 0..body_lines.len() {
             v.text("ghd-b-$bli", body_lines[bli], st_body)
