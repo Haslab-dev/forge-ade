@@ -76,17 +76,8 @@ pub fn draw_live_terminal_pane(
     let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: kt_tm.font(11.5, .Medium) })
     let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt_tm.font(11.0, .Regular) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt_tm.font_mono(10.5, .SemiBold) })
-    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: kt_tm.font_mono(10.5, .SemiBold) })
-    let st_field = v.style(ui.Style {
-        bg: .Some(c_canvas),
-        border: .Some(pal.c_border_subtle()),
-        border_w: 1.0,
-        radius: 6.0,
-        color: .Some(c_text),
-        pad: ui.Insets.xy(8.0, 4.0),
-        font: kt_tm.font_mono(12.0, .Regular),
-    })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt_tm.font_mono(10.0, .SemiBold) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: kt_tm.font_mono(10.0, .SemiBold) })
 
     let st_tabs_clip = v.style(ui.Style { clip_children: true })
     v.col("${key_prefix}-root", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
@@ -119,9 +110,12 @@ pub fn draw_live_terminal_pane(
                         } else {
                             v.text("${key_prefix}-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tab.title, 18), if is_act { st_tx } else { st_mu })
                         }
-                        v.row("${key_prefix}-tx-$ti", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                            v.on_click(Msg.TermCloseTab { index: ti })
-                            v.text("${key_prefix}-txt-$ti", "×", st_mu)
+                        if is_act {
+                            let st_tx_x = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgba(pal.text, 26u8)), radius: 4.0 })
+                            v.row("${key_prefix}-tx-$ti", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: st_tx_x }) { mut v =>
+                                v.on_click(Msg.TermCloseTab { index: ti })
+                                let _ = draw_tabler_icon(s, mut v, "${key_prefix}-txi-$ti", "X", "m", 10.0)
+                            }
                         }
                     }
                 }

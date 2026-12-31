@@ -69,22 +69,7 @@ pub fn draw_agent_sidebar(
 
     let st_sb = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.sidebar)),
-        border: .Some(c_border),
-        border_w: 1.0,
-        pad: ui.Insets.all(10.0),
-    })
-    let st_search_wrap = v.style(ui.Style {
-        bg: .Some(c_pane),
-        border: .Some(c_border),
-        border_w: 1.0,
-        radius: 16.0,
-        pad: ui.Insets.xy(10.0, 2.0),
-    })
-    let st_search = v.style(ui.Style {
-        bg: .Some(c_pane),
-        color: .Some(c_text),
-        pad: ui.Insets.xy(4.0, 4.0),
-        font: s.kit_theme().font(12.0, .Regular),
+        pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 10.0, specified: true },
     })
     let st_hdr = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(10.0, .Bold) })
     let st_text = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })

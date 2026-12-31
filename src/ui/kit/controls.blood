@@ -327,6 +327,7 @@ pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, checked: bool, t: KitTheme, mo
         hover_bg: .Some(hover_fill(track_bg, t.text)),
         radius: 999.0,
         pad: ui.Insets.all(2.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let st_knob = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),

@@ -24,7 +24,7 @@ pub fn draw_ssh_connections_modal(
     let kt = s.kit_theme()
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_strong()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         shadow_blur: 32.0,

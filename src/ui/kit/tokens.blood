@@ -157,7 +157,7 @@ pub fn theme_from_manager(
         text_inverse: ui.Color.from_rgb(pal.accent_fg, 1.0),
         accent: c_acc,
         accent_fg: ui.Color.from_rgb(pal.accent_fg, 1.0),
-        accent_bg: ui.Color.from_rgb(pal.accent_bg, 1.0),
+        accent_bg: pal.c_accent_bg(),
         running: c_run,
         running_bg: ui.Color.from_rgb(pal.running, 0.14),
         ok: c_ok,
@@ -309,6 +309,17 @@ pub fn KitTheme.font_code(t: KitTheme, base_pt: f32, weight: FontWeight) -> ui.F
         explicit_face: t.use_geist,
         line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_CODE,
         trim_line_height: true,
+    }
+}
+
+/// Scaled tabular-digits font for counters, diff stats, quotas, timestamps, and line numbers.
+@inline
+pub fn KitTheme.font_tabular(t: KitTheme, base_pt: f32, weight: FontWeight) -> ui.Font {
+    ui.Font {
+        size_pt: t.pt(base_pt),
+        face: sans_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+        tabular_digits: true,
     }
 }
 

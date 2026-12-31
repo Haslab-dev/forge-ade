@@ -2568,14 +2568,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.split_grid.set_layout(.Single)
         }
         .CloseSplitPane { session_id } => {
-            s.eng.forget_open_tab(session_id)
-            if s.active_session_id == session_id {
-                s.active_session_id = last_agent_session_id(s)
-            }
-            if s.eng.agent_open_tabs.len() <= 1 {
-                s.split_layout_mode = 0u8
-                s.split_grid.set_layout(.Single)
-            }
+            let _ = session_id
+            s.split_layout_mode = 0u8
+            s.split_grid.set_layout(.Single)
         }
         .ToggleBotsSidebar => s.bots_left_sidebar_hidden = !s.bots_left_sidebar_hidden,
         .ToggleBotsInspector => s.bots_inspector_open = !s.bots_inspector_open,
@@ -6538,8 +6533,8 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
     let kt_root = s.kit_theme()
     let st_root = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.canvas } else { c_canvas }), color: .Some(c_text) })
     let st_rail = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.rail } else { c_rail }) })
-    let st_divider_v = v.style(ui.Style { bg: .Some(c_border_sub) })
-    let st_divider_h = v.style(ui.Style { bg: .Some(c_border) })
+    let st_divider_v = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+    let st_divider_h = v.style(ui.Style { bg: .Some(pal.c_border()) })
     let st_topbar = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.toolbar } else { c_toolbar }), pad: ui.Insets { left: 12.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true } })
     let st_brand = v.style(ui.Style { color: .Some(c_text), font: kt_root.font(13.0, .Regular) })
     let st_muted = v.style(ui.Style { color: .Some(c_muted), font: kt_root.font(10.8, .Regular) })
@@ -6648,7 +6643,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         // Responsive Compact-Viewport Left Sidebar Overlay (`< 1024px`)
         if sidebar_overlay {
             let st_sb_scrim = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0x000000, 0.28)),
+                bg: .Some(kt_root.drawer_scrim),
                 overlay: true,
                 blocks_input: true,
             })
@@ -6663,11 +6658,11 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         // Floating Right Drawer overlay (Right 10 / Top 44 / Bottom 10, radius 14) or Compact auto-overlay
         if drawer_overlay {
             let st_dr_scrim = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0x000000, 0.34)),
+                bg: .Some(kt_root.drawer_scrim),
                 overlay: true,
                 blocks_input: true,
             })
-            v.row("ov-dr-scrim", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: forge_ade_blood.core.theme.DRAWER_TOP_V2, right: forge_ade_blood.core.theme.DRAWER_INSET_V2, bottom: forge_ade_blood.core.theme.DRAWER_INSET_V2, specified: true }, style: st_dr_scrim }) { mut v =>
+            v.row("ov-dr-scrim", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 1.0, top: forge_ade_blood.core.theme.DRAWER_TOP_V2, right: forge_ade_blood.core.theme.DRAWER_INSET_V2, bottom: forge_ade_blood.core.theme.DRAWER_INSET_V2, specified: true }, style: st_dr_scrim }) { mut v =>
                 v.col("ov-dr-dismiss", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.on_click(Msg.ToggleRightDrawer)
                 }
@@ -6681,7 +6676,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
             let st_pop = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-                border: .Some(pal.c_border_subtle()),
+                border: .Some(pal.c_border_strong()),
                 border_w: 1.0,
                 radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
                 pad: ui.Insets.all(12.0),
@@ -6745,7 +6740,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
             let st_pop = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-                border: .Some(pal.c_border_subtle()),
+                border: .Some(pal.c_border_strong()),
                 border_w: 1.0,
                 radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
                 pad: ui.Insets.all(8.0),
@@ -6785,8 +6780,10 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if !s.rail_project_popover_dir.is_empty() || !s.rail_popover_name.is_empty() {
+            let vh_p = v.height()
+            let max_top = if vh_p > 330.0 { vh_p - 280.0 } else { 200.0 }
             let top = s.rail_popover_anchor_y
-            let top_clamped = if top < 48.0 { 48.0 } else if top > 480.0 { 480.0 } else { top }
+            let top_clamped = if top < 48.0 { 48.0 } else if top > max_top { max_top } else { top }
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
             v.col("ov-rproj-wrap", ui.Box { w: .Hug, h: .Hug, justify: .Start, align: .Start, pad: ui.Insets { left: forge_ade_blood.core.theme.RAIL_WIDTH_V2 - 4.0, top: top_clamped, right: 0.0, bottom: 0.0, specified: true }, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ClearRailPopoverHover)
@@ -6797,7 +6794,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             let st_ov = v.style(ui.Style {
                 overlay: true,
                 blocks_input: true,
-                bg: .Some(ui.Color.from_rgb(0x000000, 0.24)),
+                bg: .Some(kt_root.drawer_scrim),
                 fade_enter: true,
                 transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
             })
@@ -6827,7 +6824,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             let vw = v.width()
             let vh = v.height()
             let menu_w: f32 = 232.0
-            let est_h: f32 = 260.0
+            let est_h: f32 = if s.context_menu_kind == "editor-pane" { 360.0 } else { 260.0 }
             let raw_x = if s.context_menu_x > 8.0 { s.context_menu_x } else if s.context_menu_kind == "rail" { 62.0 } else { 96.0 }
             let raw_y = if s.context_menu_y > 8.0 { s.context_menu_y } else { 140.0 }
             let max_x = if vw > menu_w + 16.0 { vw - menu_w - 12.0 } else { 12.0 }
@@ -7030,19 +7027,19 @@ priv fn resolve_ui_font_paths(
             resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Bold.ttf"),
         )
     }
-    if family == "Geist" {
+    if family == "Plus Jakarta Sans" {
         return (
-            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Regular.ttf"),
-            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Medium.ttf"),
-            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-SemiBold.ttf"),
-            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Bold.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf"),
         )
     }
     (
-        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf"),
-        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf"),
-        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf"),
-        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Regular.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Medium.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-SemiBold.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Bold.ttf"),
     )
 }
 

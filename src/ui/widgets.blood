@@ -236,7 +236,7 @@ pub fn seg_tab(
         transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let fg = if active { forge_ade_blood.core.theme.rgb(pal.text) } else { forge_ade_blood.core.theme.rgb(pal.text_muted) }
-    let st_tx = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_regular(11.8) })
+    let st_tx = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_regular(12.0) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)
         v.text("${key}-tx", label, st_tx)
@@ -408,23 +408,28 @@ pub fn rail_tabler_btn(
     let st_dot = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(dot_hex)), radius: 999.0 })
     v.row("${key}-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
         v.rect("${key}-bar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 20.0 }, style: if active { st_bar } else { st_bar_empty } })
-        v.row(key, ui.Box {
+        v.stack(key, ui.Box {
             w: .Fixed { pt: 40.0 },
             h: .Fixed { pt: 36.0 },
             align: .Center,
             justify: .Center,
-            gap: 2.0,
             style: st_id,
         }) { mut v =>
             v.on_click(move msg)
             let tone = if active { "t" } else { "m" }
-            let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_RAIL)
+            v.row("${key}-icw", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_RAIL)
+            }
             if show_dot && !active {
-                v.rect("${key}-dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
+                v.row("${key}-dotw", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 0.0, top: 5.0, right: 6.0, bottom: 0.0, specified: true } }) { mut v =>
+                    v.decorative()
+                    v.rect("${key}-dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
+                }
             }
         }
         v.rect("${key}-bal", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 20.0 }, style: st_bar_empty })
     }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
 /// Compact 28x28 top header Tabler icon button.
@@ -455,6 +460,7 @@ pub fn hdr_tabler_btn(
         let tone = if active { "t" } else { "m" }
         let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_MD)
     }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
 /// Compact 24x24 inline Tabler icon action button (message actions, row controls, inline close/add).
@@ -485,6 +491,7 @@ pub fn compact_tabler_btn(
         let tone = if active { "t" } else { "m" }
         let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_SM)
     }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
 /// Crisp Rounded pill chip button with optional authentic Tabler SVG icon.
@@ -534,6 +541,7 @@ pub fn chip_tabler_btn(
             v.text("${key}-tx", label, st_lbl)
         }
     }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
 /// Pill chip button with a crisp trailing Tabler SVG icon (e.g. `ChevronDown`, `ChevronRight`).

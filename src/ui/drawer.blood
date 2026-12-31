@@ -94,7 +94,7 @@ pub fn draw_right_drawer(
     } else {
         v.style(ui.Style {
             bg: .Some(dr_bg),
-            border: .Some(pal.c_border_subtle()),
+            border: .Some(pal.c_border_strong()),
             border_w: 1.0,
             radius: forge_ade_blood.core.theme.RADIUS_XL,
             shadow_blur: 28.0,
@@ -119,15 +119,6 @@ pub fn draw_right_drawer(
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(11.0, .SemiBold) })
     let st_warn = v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font_mono(11.0, .SemiBold) })
     let st_danger = v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(11.0, .SemiBold) })
-    let st_field = v.style(ui.Style {
-        bg: .Some(c_canvas),
-        border: .Some(pal.c_border_subtle()),
-        border_w: 1.0,
-        radius: 7.0,
-        color: .Some(c_text),
-        pad: ui.Insets.xy(8.0, 5.0),
-        font: s.kit_theme().font(12.0, .Regular),
-    })
     let st_card = v.style(ui.Style {
         bg: .Some(c_canvas),
         border: .Some(pal.c_border_subtle()),
@@ -185,9 +176,10 @@ pub fn draw_right_drawer(
                         v.text("rdtl-$ti", lbl, if is_act { st_med } else { st_muted })
                     }
                     if tab_n > 1 && is_act {
-                        v.row("rdtx-$ti", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                        let st_rdx = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgba(pal.text, 26u8)), radius: 4.0 })
+                        v.row("rdtx-$ti", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: st_rdx }) { mut v =>
                             v.on_click(Msg.CloseDrawerTab { index: ti })
-                            v.text("rdtxt-$ti", "×", st_muted)
+                            let _ = draw_tabler_icon(s, mut v, "rdtxi-$ti", "X", "m", 10.0)
                         }
                     }
                 }
@@ -556,9 +548,12 @@ pub fn draw_right_drawer(
                                         v.on_click(Msg.PreviewDrawerFile { rel_path: df.clone() })
                                         draw_lang_icon(s, mut v, "rdfti-$di", workspace_leaf(df), 13.0)
                                         v.text("rdftn-$di", workspace_leaf(df), if is_cur { st_med } else { st_muted })
-                                        v.row("rdftx-$di", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                                            v.on_click(Msg.CloseDrawerFile { rel_path: df.clone() })
-                                            v.text("rdftxt-$di", "×", st_muted)
+                                        if is_cur {
+                                            let st_fx = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgba(pal.text, 26u8)), radius: 4.0 })
+                                            v.row("rdftx-$di", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: st_fx }) { mut v =>
+                                                v.on_click(Msg.CloseDrawerFile { rel_path: df.clone() })
+                                                let _ = draw_tabler_icon(s, mut v, "rdftxi-$di", "X", "m", 10.0)
+                                            }
                                         }
                                     }
                                 }

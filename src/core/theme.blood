@@ -46,7 +46,7 @@ pub const GUTTER_WIDTH_V2: f32 = 6.0
 pub const SIDEBAR_WIDTH_V2: f32 = 248.0
 pub const DRAWER_WIDTH_V2: f32 = 344.0
 pub const SIDEBAR_MIN_V2: f32 = 200.0
-pub const SIDEBAR_MAX_V2: f32 = 600.0
+pub const SIDEBAR_MAX_V2: f32 = 480.0
 pub const DRAWER_MIN_V2: f32 = 280.0
 pub const DRAWER_MAX_V2: f32 = 750.0
 pub const TERMINAL_DEFAULT_H_V2: f32 = 240.0
@@ -81,12 +81,12 @@ pub const FACE_GEIST_MONO_MEDIUM: u8 = 21
 pub const FACE_GEIST_MONO_SEMIBOLD: u8 = 22
 pub const FACE_GEIST_MONO_BOLD: u8 = 23
 
-// ForgeADE v2 Line-Height multipliers (matching `app/native/pkg/theme/theme.go` & `editor_theme.go`).
+// ForgeADE v2 Line-Height multipliers (exact match to `app/native/pkg/theme/theme.go:46` & `editor_theme.go:150`).
 pub const LINE_HEIGHT_TIGHT: f32 = 1.25
-pub const LINE_HEIGHT_BODY: f32 = 1.48
-pub const LINE_HEIGHT_CHAT: f32 = 1.50
+pub const LINE_HEIGHT_BODY: f32 = 1.45
+pub const LINE_HEIGHT_CHAT: f32 = 1.55
 pub const LINE_HEIGHT_CODE: f32 = 1.50
-pub const LINE_HEIGHT_MD_CODE: f32 = 1.52
+pub const LINE_HEIGHT_MD_CODE: f32 = 1.60
 
 /// Crisp UI label font with explicit Geist face binding (never falls back to SF Pro).
 pub fn font_ui(size_pt: f32, face: u8) -> ui.Font {
@@ -361,6 +361,26 @@ pub fn ColorPalette.c_active(p: ColorPalette) -> ui.Color {
     }
 }
 
+/// Alpha-blended accent background matching Go `tokens.go` (`#38BDF8 @ 12%` dark / `#0284C7 @ 12%` light).
+pub fn ColorPalette.c_accent_bg(p: ColorPalette) -> ui.Color {
+    if p.accent == 0xE6ECF5u32 {
+        rgbaf(0x38BDF8u32, 0.12)
+    } else if p.accent == 0x1C1917u32 {
+        rgbaf(0x0284C7u32, 0.12)
+    } else {
+        rgbaf(p.accent, 0.14)
+    }
+}
+
+/// Alpha-blended diff gutter tints matching Go `tokens.go:189-190, 244-245` (`@ 25%`).
+pub fn ColorPalette.c_diff_add_gutter(p: ColorPalette) -> ui.Color {
+    rgbaf(p.diff_add, 0.25)
+}
+
+pub fn ColorPalette.c_diff_del_gutter(p: ColorPalette) -> ui.Color {
+    rgbaf(p.diff_del, 0.25)
+}
+
 /// ForgeADE v2 Obsidian Dark palette (exact values from `tokens.go:196-247`).
 /// Monochrome Accent (#E6ECF5), cyan Running (#38BDF8), alpha hairlines (#FFFFFF @ 9%/6%/16%).
 pub fn obsidian_dark() -> ColorPalette {
@@ -381,7 +401,7 @@ pub fn obsidian_dark() -> ColorPalette {
         border_strong: 0x353E4F,
         text: 0xE6ECF5,
         text_muted: 0x9BA7B8,
-        placeholder: 0x5E6A7D,
+        placeholder: 0x647084,
         accent: 0xE6ECF5,
         accent_bg: 0x1E2533,
         accent_fg: 0x0B0E14,
@@ -402,8 +422,8 @@ pub fn obsidian_dark() -> ColorPalette {
         code_bg: 0x0C0F14,
         focus_pane_ring: 0x38BDF8,
         focus_input_ring: 0x38BDF8,
-        studio_mat: 0x090B0F,
-        studio_mat_alt: 0x10141C,
+        studio_mat: 0x0D1016,
+        studio_mat_alt: 0x1E222B,
         diff_add_gutter: 0x143322,
         diff_del_gutter: 0x3B1823,
         success_surface: 0x12291E,
@@ -439,7 +459,7 @@ pub fn obsidian_light() -> ColorPalette {
         border_strong: 0xD6D3D1,
         text: 0x1C1917,
         text_muted: 0x57534E,
-        placeholder: 0x8F8882,
+        placeholder: 0x78716C,
         accent: 0x1C1917,
         accent_bg: 0xEFEFED,
         accent_fg: 0xFFFFFF,
@@ -460,14 +480,14 @@ pub fn obsidian_light() -> ColorPalette {
         code_bg: 0xFAFAF9,
         focus_pane_ring: 0x0284C7,
         focus_input_ring: 0x0284C7,
-        studio_mat: 0xF0EFED,
-        studio_mat_alt: 0xE7E5E4,
+        studio_mat: 0xEAE8E4,
+        studio_mat_alt: 0x22262F,
         diff_add_gutter: 0xBBF7D0,
         diff_del_gutter: 0xFECDD3,
         success_surface: 0xDCFCE7,
         full_access: 0xEA580C,
         hud_bg: 0xFFFFFF,
-        gutter: 0xF5F5F4,
+        gutter: 0xE7E5E4,
         hairline_tint: 0x1C1917,
         border_alpha: 23u8,        // ~9%
         border_subtle_alpha: 15u8, // ~6%
@@ -627,7 +647,7 @@ pub struct ThemeManager {
     dark: bool = true
     palette: PaletteId = .Obsidian
     font_size: f32 = DEFAULT_FONT_SIZE
-    font_family: str = "Plus Jakarta Sans"
+    font_family: str = "Geist"
     chat_width: str = "full"
     diff_scheme: str = "classic"
     glass_enabled: bool = false
@@ -636,7 +656,7 @@ pub struct ThemeManager {
     background_preset: str = "aurora"
     background_image_path: str = ""
     background_blur: f32 = 0.0
-    background_opacity: f32 = 0.45
+    background_opacity: f32 = 0.85
 }
 
 pub fn ThemeManager.new() -> ThemeManager {

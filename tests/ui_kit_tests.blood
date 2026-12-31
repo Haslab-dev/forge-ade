@@ -929,3 +929,50 @@ test "ssh connect opens main pane alongside agent tabs and preserves Go schema f
     ui.dispatch_with(mut w2, mut st2, forge_ade_blood.ui.Msg.SelectSession { session_id: "s-none" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
     assert(st2.agent_pane == .Chat)
 }
+
+test "wave 1-2 Geist defaults, GeistMono-Bold asset, line heights, and active-only tab close X" {
+    let tm = forge_ade_blood.core.theme.ThemeManager.new()
+    assert(tm.font_family == "Geist")
+    assert(forge_ade_blood.core.theme.LINE_HEIGHT_BODY == 1.45)
+    assert(forge_ade_blood.core.theme.LINE_HEIGHT_CHAT == 1.55)
+    assert(forge_ade_blood.core.theme.SIDEBAR_MAX_V2 == 480.0)
+    assert(tm.background_opacity == 0.85)
+    provide { std.sys.Host } {
+        assert(std.sys.Fs.exists("assets/fonts/GeistMono-Bold.ttf") ?? false)
+    }
+
+    // Active-only close X across two SSH tabs + two Agent tabs.
+    let eng = forge_ade_blood.core.engine.ForgeEngine.new("/tmp/forge-active-x-test", "/tmp/forge-active-x-test")
+    let st = forge_ade_blood.ui.AppState.new(move eng)
+    st.mode = .Agent
+    st.agent_pane = .SshShell
+    st.show_sidebar = false
+    let tk: ui.terminal.ThemeKind = .Dark
+    st.term_rt.tabs.push(forge_ade_blood.core.terminal.PtyTab {
+        id: "t-a",
+        title: "host-a",
+        cwd: "/tmp",
+        is_ssh: true,
+        ssh_host: "host-a",
+        running: true,
+        pane: ui.terminal.PaneState.new(24, 80, tk),
+    })
+    st.term_rt.tabs.push(forge_ade_blood.core.terminal.PtyTab {
+        id: "t-b",
+        title: "host-b",
+        cwd: "/tmp",
+        is_ssh: true,
+        ssh_host: "host-b",
+        running: true,
+        pane: ui.terminal.PaneState.new(24, 80, tk),
+    })
+    st.term_rt.active_tab = 0
+    let w = ui.Scene.open<forge_ade_blood.ui.Msg>(2048, 1280.0, 800.0)
+    defer w.close()
+    let sh = ui.FakeShell {}
+    let tx = ui.OutlineText {}
+    let _ = w.step_outline_with(st, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+    let hdr_tabs = ui.Id.root().child("win-stack").child("root").child("workspace-col").child("header").child("hdr-tabs")
+    assert(w.rect_of(hdr_tabs.child("ssh-tab-t-a").child("ssh-tab-x-t-a")) is .Some(_))
+    assert(w.rect_of(hdr_tabs.child("ssh-tab-t-b").child("ssh-tab-x-t-b")) is .None)
+}

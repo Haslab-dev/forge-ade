@@ -47,7 +47,7 @@ pub fn draw_bg_shells_modal(
 
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
-        border: .Some(pal.c_border_subtle()),
+        border: .Some(pal.c_border_strong()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         pad: ui.Insets.all(14.0),
@@ -72,7 +72,9 @@ pub fn draw_bg_shells_modal(
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(10.5, .SemiBold) })
 
     let shells = s.term_rt.list_bg_shells()
-    v.col("bgs-modal", ui.Box { w: .Fixed { pt: 620.0 }, max_h: 480.0, gap: 10.0, style: st_card }) { mut v =>
+    let mw = forge_ade_blood.ui.kit.responsive_modal_w(620.0, v.width())
+    let mh = forge_ade_blood.ui.kit.responsive_modal_h(480.0, v.height())
+    v.col("bgs-modal", ui.Box { w: .Fixed { pt: mw }, max_h: mh, gap: 10.0, style: st_card }) { mut v =>
         v.row("bgs-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
             v.text("bgs-t", "Background Shells & Live PTYs (${shells.len()})", st_h)
             v.row("bgs-ha", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>

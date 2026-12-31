@@ -146,7 +146,7 @@ pub fn draw_active_modal(
     let c_elev = forge_ade_blood.core.theme.rgb(pal.elevated)
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
-        border: .Some(pal.c_border_subtle()),
+        border: .Some(pal.c_border_strong()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         pad: ui.Insets.all(18.0),
@@ -159,7 +159,6 @@ pub fn draw_active_modal(
         transition: ui.Transition.Curve(motion.Spring { duration: 0.20, bounce: 0.0 }),
     })
     let st_sub = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 7.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt_m.font(12.5, .Regular) })
     let st_h = v.style(ui.Style { color: .Some(c_text), font: kt_m.font_heading(15.0, .SemiBold) })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: kt_m.font(12.5, .Regular) })
     let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt_m.font(11.2, .Regular) })
@@ -173,11 +172,14 @@ pub fn draw_active_modal(
         transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
 
+    let is_list_modal = s.active_modal == .CommandPalette || s.active_modal == .ProjectSwitcher || s.active_modal == .SessionFinder || s.active_modal == .Branch
     v.stack("modal-scrim", ui.Box { w: .Fill, h: .Fill, style: st_scrim }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
-        v.key(ui.KeyIn.Up, ui.Mods {}, Msg.ModalStepSel { delta: -1 })
-        v.key(ui.KeyIn.Down, ui.Mods {}, Msg.ModalStepSel { delta: 1 })
-        v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.ModalConfirmSel)
+        if is_list_modal {
+            v.key(ui.KeyIn.Up, ui.Mods {}, Msg.ModalStepSel { delta: -1 })
+            v.key(ui.KeyIn.Down, ui.Mods {}, Msg.ModalStepSel { delta: 1 })
+            v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.ModalConfirmSel)
+        }
         v.col("modal-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.on_click(Msg.CloseOverlays)
         }
@@ -1156,8 +1158,8 @@ pub fn draw_active_modal(
                     v.col("tp-app", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                         v.text("tp-appl", "APPEARANCE", st_mu)
                         v.row("tp-appr", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                            chip_btn(mut v, "tp-dk", "Dark", "", s.eng.theme.dark, pal, if s.eng.theme.dark { Msg.Noop } else { Msg.ToggleTheme })
-                            chip_btn(mut v, "tp-lt", "Light", "", !s.eng.theme.dark, pal, if !s.eng.theme.dark { Msg.Noop } else { Msg.ToggleTheme })
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "tp-dk", "Dark", forge_ade_blood.ui.kit.ButtonProps { variant: if s.eng.theme.dark { .Primary } else { .Secondary }, size: .Sm, icon: .Some(.Moon), disabled: s.eng.theme.dark }, kt, Msg.ToggleTheme)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "tp-lt", "Light", forge_ade_blood.ui.kit.ButtonProps { variant: if !s.eng.theme.dark { .Primary } else { .Secondary }, size: .Sm, icon: .Some(.Sun), disabled: !s.eng.theme.dark }, kt, Msg.ToggleTheme)
                         }
                     }
                     v.col("tp-pal", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
@@ -1178,9 +1180,10 @@ pub fn draw_active_modal(
                     v.col("tp-fnt", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                         v.text("tp-fntl", "UI FONT FAMILY", st_mu)
                         v.row("tp-fntr", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                            chip_btn(mut v, "tp-ff-pj", "Plus Jakarta Sans", "", cur_ff != "Geist" && cur_ff != "Inter", pal, Msg.SetFontFamily { family: "Plus Jakarta Sans" })
-                            chip_btn(mut v, "tp-ff-gs", "Geist", "", cur_ff == "Geist", pal, Msg.SetFontFamily { family: "Geist" })
+                            chip_btn(mut v, "tp-ff-gs", "Geist", "", cur_ff == "Geist" || cur_ff.is_empty(), pal, Msg.SetFontFamily { family: "Geist" })
                             chip_btn(mut v, "tp-ff-in", "Inter", "", cur_ff == "Inter", pal, Msg.SetFontFamily { family: "Inter" })
+                            chip_btn(mut v, "tp-ff-pj", "Plus Jakarta Sans", "", cur_ff == "Plus Jakarta Sans", pal, Msg.SetFontFamily { family: "Plus Jakarta Sans" })
+                            chip_btn(mut v, "tp-ff-sy", "System", "", cur_ff == "System", pal, Msg.SetFontFamily { family: "System" })
                         }
                     }
                 }

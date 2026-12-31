@@ -84,7 +84,7 @@ pub fn draw_studio_surface(
     let st_run = v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font(11.5, .SemiBold) })
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(11.0, .SemiBold) })
     let st_warn = v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font(11.0, .Medium) })
-    let st_code = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_code(12.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_code(13.0, .Regular) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
         border: .Some(pal.c_border_subtle()),

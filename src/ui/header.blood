@@ -27,9 +27,9 @@ pub fn draw_unified_header(
 
     let is_seamless = s.mode == .Agent || s.mode == .Studio
     let hdr_bg_col = if kt_h.glass_enabled {
-        if is_seamless { kt_h.canvas } else { kt_h.toolbar }
+        if is_seamless { kt_h.canvas } else { kt_h.chrome }
     } else {
-        forge_ade_blood.core.theme.rgb(if is_seamless { pal.canvas } else { pal.toolbar })
+        forge_ade_blood.core.theme.rgb(if is_seamless { pal.canvas } else { pal.chrome })
     }
     let st_hdr_bg = v.style(ui.Style {
         bg: .Some(hdr_bg_col),
@@ -51,7 +51,7 @@ pub fn draw_unified_header(
                 transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
             })
             let st_proj_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .SemiBold) })
-            v.row("hdr-ed-proj", ui.Box { w: .Fixed { pt: 176.0 }, h: .Fixed { pt: 26.0 }, justify: .SpaceBetween, align: .Center, style: st_proj_pick }) { mut v =>
+            v.row("hdr-ed-proj", ui.Box { w: .Hug, max_w: 156.0, h: .Fixed { pt: 24.0 }, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_proj_pick }) { mut v =>
                 v.on_click(Msg.ToggleWorkspacePicker)
                 v.row("hdr-ed-pl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     let _ = draw_tabler_icon(s, mut v, "hdr-ed-fic", "Folder", "m", 14.0)
@@ -160,10 +160,12 @@ pub fn draw_unified_header(
                                 v.rect("tab-dot-${sess.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
                                 let _ = draw_cached_icon(s, mut v, "tab-ic-${sess.id}", drv_icon, 13.0)
                                 v.text("tab-tx-${sess.id}", tlabel, if is_act { st_tx_act } else { st_tx_idle })
-                                let st_tab_x = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 4.0 })
-                                v.row("tab-x-${sess.id}", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: st_tab_x }) { mut v =>
-                                    v.on_click(Msg.CloseSession { session_id: sess.id.clone() })
-                                    v.text("tab-xt-${sess.id}", "×", st_muted)
+                                if is_act {
+                                    let st_tab_x = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgba(pal.text, 26u8)), radius: 4.0 })
+                                    v.row("tab-x-${sess.id}", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: st_tab_x }) { mut v =>
+                                        v.on_click(Msg.CloseSession { session_id: sess.id.clone() })
+                                        let _ = draw_tabler_icon(s, mut v, "tab-xi-${sess.id}", "X", "m", 10.0)
+                                    }
                                 }
                             }
                             v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
@@ -200,10 +202,12 @@ pub fn draw_unified_header(
                             v.rect("ssh-tab-dot-${stab.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_sdot })
                             let _ = draw_tabler_icon(s, mut v, "ssh-tab-ic-${stab.id}", "Terminal", if is_sact { "t" } else { "m" }, forge_ade_blood.core.theme.ICON_SM)
                             v.text("ssh-tab-tx-${stab.id}", slabel, if is_sact { st_tx_act } else { st_tx_idle })
-                            let st_sx = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 4.0 })
-                            v.row("ssh-tab-x-${stab.id}", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: st_sx }) { mut v =>
-                                v.on_click(Msg.TermCloseTab { index: tab_idx })
-                                v.text("ssh-tab-xt-${stab.id}", "×", st_muted)
+                            if is_sact {
+                                let st_sx = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgba(pal.text, 26u8)), radius: 4.0 })
+                                v.row("ssh-tab-x-${stab.id}", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: st_sx }) { mut v =>
+                                    v.on_click(Msg.TermCloseTab { index: tab_idx })
+                                    let _ = draw_tabler_icon(s, mut v, "ssh-tab-xi-${stab.id}", "X", "m", 10.0)
+                                }
                             }
                         }
                     }
@@ -267,11 +271,11 @@ pub fn draw_unified_header(
                                 let st_d = v.style(ui.Style { bg: .Some(c_warn), radius: 999.0 })
                                 v.rect("hetd-$ei", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_d })
                             }
-                            if !is_pin {
-                                let st_htx = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 4.0 })
-                                v.row("hetx-$ei", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: st_htx }) { mut v =>
+                            if is_act && !is_pin {
+                                let st_htx = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgba(pal.text, 26u8)), radius: 4.0 })
+                                v.row("hetx-$ei", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: st_htx }) { mut v =>
                                     v.on_click(Msg.CloseEditorTab { rel_path: tp.clone() })
-                                    v.text("hetxt-$ei", "×", st_muted)
+                                    let _ = draw_tabler_icon(s, mut v, "hetxi-$ei", "X", "m", 10.0)
                                 }
                             }
                         }
@@ -326,16 +330,23 @@ pub fn draw_unified_header(
             draw_bg_shell_pill(s, mut v, pal)
             hdr_tabler_btn(s, mut v, "h-more", "Dots", s.show_header_menu, pal, Msg.ToggleHeaderMenu)
             forge_ade_blood.ui.kit.attach_tooltip(mut v, "More Actions", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
-            v.stack("h-git-wrap", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+            v.stack("h-git-wrap", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
                 hdr_tabler_btn(s, mut v, "h-git", "GitBranch", s.show_right_drawer && s.right_drawer_tab == .Changes, pal, Msg.SetRightDrawerTab { tab: .Changes })
                 if !s.eng.git_status.files.is_empty() {
                     let st_gd = v.style(ui.Style { bg: .Some(c_warn), radius: 999.0 })
-                    v.rect("h-git-dot", ui.Box { w: .Fixed { pt: 5.5 }, h: .Fixed { pt: 5.5 }, style: st_gd })
+                    v.row("h-git-dotw", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 0.0, top: 4.0, right: 4.0, bottom: 0.0, specified: true } }) { mut v =>
+                        v.decorative()
+                        v.rect("h-git-dot", ui.Box { w: .Fixed { pt: 5.5 }, h: .Fixed { pt: 5.5 }, style: st_gd })
+                    }
                 }
             }
             forge_ade_blood.ui.kit.attach_tooltip(mut v, "Changes", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-notes", "FileText", s.show_right_drawer && s.right_drawer_tab == .Notes, pal, Msg.SetRightDrawerTab { tab: .Notes })
             forge_ade_blood.ui.kit.attach_tooltip(mut v, "Thread Notes", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
+            if s.split_layout_mode > 0u8 {
+                hdr_tabler_btn(s, mut v, "h-split-x", "X", false, pal, Msg.SetSplitLayout { layout: 0u8 })
+                forge_ade_blood.ui.kit.attach_tooltip(mut v, "Exit Split View", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
+            }
             hdr_tabler_btn(s, mut v, "h-split", "LayoutGrid", s.show_split_menu || s.split_layout_mode > 0u8, pal, Msg.ToggleSplitMenu)
             forge_ade_blood.ui.kit.attach_tooltip(mut v, "Split Panes", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-rdraw", "PanelRight", s.show_right_drawer, pal, Msg.ToggleRightDrawer)
