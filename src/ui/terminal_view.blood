@@ -1,5 +1,19 @@
 namespace forge_ade_blood.ui
 
+/// Encode terminal character + modifiers into VT100/xterm bytes (returns `.None` when unhandled).
+pub fn encode_terminal_char_seq(ch: u32, ctrl: bool, alt: bool) -> Option<str> {
+    if ctrl && ch >= 97u32 && ch <= 122u32 {
+        let ctrl_b: u8 = (ch - 96u32).to_u8()
+        let bs: [u8; 1] = [ctrl_b]
+        return .Some(std.text.from_utf8_lossy(bs))
+    }
+    if alt && ch >= 32u32 && ch <= 126u32 {
+        let bs: [u8; 2] = [27u8, ch.to_u8()]
+        return .Some(std.text.from_utf8_lossy(bs))
+    }
+    .None
+}
+
 // Real GPU-Rendered Multi-Tab PTY + VT100/ANSI Terminal View
 // backed by Blood's `ui.terminal.view_pane` + `pty` + `vt`, ported from
 // `../forge-ade/app/native/pkg/ui/terminal_view.go` and `terminal_snippets_modal.go`.
@@ -98,7 +112,13 @@ pub fn draw_live_terminal_pane(
                         v.on_click(Msg.TermSelectTab { index: ti })
                         let st_dot = v.style(ui.Style { bg: .Some(dot_col), radius: 999.0 })
                         v.rect("${key_prefix}-td-$ti", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
-                        v.text("${key_prefix}-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tab.title, 18), if is_act { st_tx } else { st_mu })
+                        if s.term_rename_idx == ti.to_i64() {
+                            v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.TermCommitRenameTab)
+                            v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.TermCancelRenameTab)
+                            v.field("term-rn-in", "Tab name...", s.term_rename_draft, ui.FieldSpec { style: st_field, w: .Fixed { pt: 108.0 }, h: .Fixed { pt: 20.0 } }, { move val => Msg.TermSetRenameDraft { value: val } })
+                        } else {
+                            v.text("${key_prefix}-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tab.title, 18), if is_act { st_tx } else { st_mu })
+                        }
                         v.row("${key_prefix}-tx-$ti", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
                             v.on_click(Msg.TermCloseTab { index: ti })
                             v.text("${key_prefix}-txt-$ti", "×", st_mu)
@@ -219,23 +239,38 @@ pub fn draw_live_terminal_pane(
             v.col("${key_prefix}-vp", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
                 v.on_input { move ev =>
                     match ev.kind {
-                        .Text { text } => .Send(Msg.TermSendText { text }),
+                        .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt {
+                            kind: "terminal",
+                            name: "",
+                            dir: "",
+                            payload: "",
+                            x: ev.rect.x + ev.x,
+                            y: ev.rect.y + ev.y,
+                        }),
+                        .Text { text } => .Send(Msg.TermSendText { text: text.clone() }),
                         .Key { key, .. } => {
                             match key {
                                 .Enter => .Send(Msg.TermSendText { text: "\r" }),
                                 .Backspace => .Send(Msg.TermSendText { text: "\x7f" }),
-                                .Tab => .Send(Msg.TermSendText { text: "\t" }),
+                                .Tab => .Send(Msg.TermSendText { text: if ev.mods.shift { "\x1b[Z" } else { "\t" } }),
                                 .Escape => .Send(Msg.TermSendText { text: "\x1b" }),
                                 .Space => .Send(Msg.TermSendText { text: " " }),
                                 .Up => .Send(Msg.TermSendText { text: "\x1b[A" }),
                                 .Down => .Send(Msg.TermSendText { text: "\x1b[B" }),
                                 .Right => .Send(Msg.TermSendText { text: "\x1b[C" }),
                                 .Left => .Send(Msg.TermSendText { text: "\x1b[D" }),
+                                .Home => .Send(Msg.TermSendText { text: "\x1b[H" }),
+                                .End => .Send(Msg.TermSendText { text: "\x1b[F" }),
+                                .PageUp => .Send(Msg.TermSendText { text: "\x1b[5~" }),
+                                .PageDown => .Send(Msg.TermSendText { text: "\x1b[6~" }),
+                                .Delete => .Send(Msg.TermSendText { text: "\x1b[3~" }),
                                 .Char { ch } => {
-                                    if ev.mods.ctrl && ch >= 97u32 && ch <= 122u32 {
-                                        let ctrl_b: u8 = (ch - 96u32).to_u8()
-                                        let bs: [u8; 1] = [ctrl_b]
-                                        .Send(Msg.TermSendText { text: std.text.from_utf8_lossy(bs) })
+                                    if ev.mods.cmd && ch == 99u32 {
+                                        .Send(Msg.TermCopyOutput)
+                                    } else if ev.mods.cmd && ch == 118u32 {
+                                        .Send(Msg.TermPasteClipboard)
+                                    } else if encode_terminal_char_seq(ch, ev.mods.ctrl, ev.mods.opt) is .Some(seq) {
+                                        .Send(Msg.TermSendText { text: seq })
                                     } else {
                                         .Pass
                                     }

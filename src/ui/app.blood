@@ -2734,6 +2734,43 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         // Phase 2: Real PTY Terminal, Background Shells & SSH/SFTP
         .TermNewLocalTab => s.pending = .TermSpawnLocal,
+        .TermCopyOutput => {
+            s.context_menu_kind = ""
+            if !s.term_rt.tabs.is_empty() {
+                let idx = if s.term_rt.active_tab < s.term_rt.tabs.len() { s.term_rt.active_tab } else { 0 }
+                s.pending_clipboard_text = forge_ade_blood.core.terminal.strip_ansi(s.term_rt.tabs[idx].recent_text.clone())
+                s.toast_message = "Copied terminal output"
+                s.toast_tone = .Info
+            }
+        }
+        .TermPasteClipboard => {
+            s.context_menu_kind = ""
+            s.pending_term_paste = true
+        }
+        .TermBeginRenameTab => {
+            s.context_menu_kind = ""
+            if !s.term_rt.tabs.is_empty() {
+                let idx = if s.term_rt.active_tab < s.term_rt.tabs.len() { s.term_rt.active_tab } else { 0 }
+                s.term_rename_idx = idx.to_i64()
+                s.term_rename_draft = s.term_rt.tabs[idx].title.clone()
+                cmds.focus(ui.key("term-rn-in"))
+            }
+        }
+        .TermSetRenameDraft { value } => s.term_rename_draft = value,
+        .TermCommitRenameTab => {
+            if s.term_rename_idx >= 0 && s.term_rename_idx.to_u64() < s.term_rt.tabs.len() {
+                let nm = s.term_rename_draft.trim()
+                if !nm.is_empty() {
+                    s.term_rt.tabs[s.term_rename_idx.to_u64()].title = nm
+                }
+            }
+            s.term_rename_idx = -1
+            s.term_rename_draft = ""
+        }
+        .TermCancelRenameTab => {
+            s.term_rename_idx = -1
+            s.term_rename_draft = ""
+        }
         .TermSelectTab { index } => {
             if index < s.term_rt.tabs.len() {
                 s.term_rt.active_tab = index
@@ -6870,6 +6907,17 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             app_state.pending_clipboard_text = ""
             let _ = r.with_window(ui.app.MAIN) { mut win =>
                 let _ = win.clipboard_write(clip_txt)
+            }
+        }
+        if app_state.pending_term_paste && r.window_handle(ui.app.MAIN) != 0 {
+            app_state.pending_term_paste = false
+            let pasted = ""
+            let _ = r.with_window(ui.app.MAIN) { mut win =>
+                pasted = win.clipboard_read() ?? ""
+            }
+            if !pasted.is_empty() {
+                let _ = forge_ade_blood.core.terminal.write_active_pty(app_state.term_rt, mut live_ptys, pasted)
+                r.invalidate_all()
             }
         }
         if forge_ade_blood.core.terminal.poll_all_ptys(mut app_state.term_rt, mut live_ptys, r.now_ns()) {

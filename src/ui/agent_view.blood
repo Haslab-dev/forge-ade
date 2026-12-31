@@ -2555,6 +2555,15 @@ pub fn draw_project_context_menu(
             context_menu_item(s, mut v, "ctx-ex", "Export Markdown...", "Download", "", false, pal, Msg.ExportSessionMd { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-arc", "Archive Session", "Folder", "", false, pal, Msg.ArchiveSession { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-del", "Delete Session", "Trash", "", true, pal, Msg.DeleteSession { session_id: sid })
+        } else if kind == "terminal" {
+            context_menu_item(s, mut v, "ctx-tm-cp", "Copy Visible Output", "Copy", "⌘C", false, pal, Msg.TermCopyOutput)
+            context_menu_item(s, mut v, "ctx-tm-pa", "Paste Clipboard", "Clipboard", "⌘V", false, pal, Msg.TermPasteClipboard)
+            context_menu_item(s, mut v, "ctx-tm-rn", "Rename Active Tab", "Pencil", "", false, pal, Msg.TermBeginRenameTab)
+            v.rect("ctx-tm-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-tm-sn", "Snippets", "Book", "⌥S", false, pal, Msg.OpenModal { modal: .TerminalSnippets })
+            context_menu_item(s, mut v, "ctx-tm-ai", "Ask AI About Output", "Sparkles", "", false, pal, Msg.TermExplainWithAi)
+            context_menu_item(s, mut v, "ctx-tm-cl", "Clear Terminal", "Trash", "", false, pal, Msg.TermSendText { text: "\u{000c}" })
+            context_menu_item(s, mut v, "ctx-tm-nw", "New Shell Tab", "Plus", "", false, pal, Msg.TermNewLocalTab)
         } else if kind == "brand" {
             context_menu_item(s, mut v, "ctx-cmd", "Command Palette", "Command", "⌘K", false, pal, Msg.OpenModal { modal: .CommandPalette })
             context_menu_item(s, mut v, "ctx-set", "Settings", "Settings", "⌘,", false, pal, Msg.SetMode { mode: .Settings })

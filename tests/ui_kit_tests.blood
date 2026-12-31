@@ -528,3 +528,9 @@ test "composer slash and @ autocomplete keyboard navigation selects and complete
     ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.ComposerMenuAcceptOrSend, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
     assert(st.prompt_draft == "check @src/main.blood ")
 }
+
+test "terminal char key encoding handles ctrl and alt sequences" {
+    assert(forge_ade_blood.ui.encode_terminal_char_seq(99u32, true, false) == .Some("\u{0003}"))
+    assert(forge_ade_blood.ui.encode_terminal_char_seq(102u32, false, true) == .Some("\x1bf"))
+    assert(forge_ade_blood.ui.encode_terminal_char_seq(97u32, false, false) is .None)
+}
