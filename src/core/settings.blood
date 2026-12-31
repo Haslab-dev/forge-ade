@@ -40,6 +40,7 @@ pub struct IntegrationLists {
     browser_headless: bool = true
     browser_autofollow: bool = true
     computer_use_enabled: bool = false
+    safety_whitelist: Vec<str> = []
 }
 
 /// Manages ForgeADE settings, custom commands, hooks, and provider form drafts.
@@ -103,6 +104,7 @@ pub fn SettingsManager.save(sm: SettingsManager) needs { std.sys.Fs } fails { st
         browser_headless: sm.integrations.browser_headless,
         browser_autofollow: sm.integrations.browser_autofollow,
         computer_use_enabled: sm.integrations.computer_use_enabled,
+        safety_whitelist: sm.integrations.safety_whitelist.clone(),
     }
     let path = sm.integrations_path()
     let tmp = "${path}.tmp"
@@ -112,6 +114,19 @@ pub fn SettingsManager.save(sm: SettingsManager) needs { std.sys.Fs } fails { st
 
 pub fn SettingsManager.save_best_effort(sm: SettingsManager) needs { std.sys.Fs } {
     sm.save() catch { _ => {} }
+}
+
+/// Return true if `cmd` starts with or matches any non-empty user-whitelisted prefix (case-insensitive).
+pub fn command_matches_whitelist(cmd: str, whitelist: [str]) -> bool {
+    let c = forge_ade_blood.rakit.permission.to_lower_ascii(cmd.trim())
+    if c.is_empty() { return false }
+    for pat in whitelist {
+        let p = forge_ade_blood.rakit.permission.to_lower_ascii(pat.trim())
+        if !p.is_empty() && (c == p || c.starts_with("${p} ") || c.starts_with("${p}\t")) {
+            return true
+        }
+    }
+    false
 }
 
 pub fn SettingsManager.add_command(mut sm: SettingsManager, name: str, description: str, prompt: str) {

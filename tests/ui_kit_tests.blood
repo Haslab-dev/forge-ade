@@ -674,3 +674,20 @@ test "studio motion seek updates live scrubber timecode and ssh draft jump field
     ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SshSetDraftField { field: "jump", value: "ops@jump.internal" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
     assert(st.ssh_draft_jump == "ops@jump.internal")
 }
+
+test "safety whitelist prefix matching and legacy json decode work reliably" {
+    let wl: Vec<str> = ["git status", "blood test"]
+    assert(forge_ade_blood.core.settings.command_matches_whitelist("git status -sb", wl.view_of()))
+    assert(forge_ade_blood.core.settings.command_matches_whitelist("BLOOD TEST", wl.view_of()))
+    assert(!forge_ade_blood.core.settings.command_matches_whitelist("git status2", wl.view_of()))
+    assert(!forge_ade_blood.core.settings.command_matches_whitelist("rm -rf /", wl.view_of()))
+
+    let st = forge_ade_blood.ui.AppState.new(forge_ade_blood.core.engine.ForgeEngine.new("", ""))
+    let w = ui.Scene.open<forge_ade_blood.ui.Msg>(256, 1280.0, 760.0)
+    defer w.close()
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SetSafetyWlDraft { value: "cargo check" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.AddSafetyWlEntry, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.eng.settings.integrations.safety_whitelist.len() == 1)
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.RemoveSafetyWlEntry { index: 0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.eng.settings.integrations.safety_whitelist.is_empty())
+}

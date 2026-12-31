@@ -627,12 +627,28 @@ pub fn draw_settings_surface(
                                     forge_ade_blood.ui.kit.switch_card(mut v, "g-auto", "Auto Save Files", "Automatically persist modified buffers to disk every 30 seconds.", s.eng.settings.auto_save, kt, Msg.ToggleAutoSave)
                                     forge_ade_blood.ui.kit.switch_card(mut v, "g-snap", "Workspace Snapshots", "Create automatic pre-turn checkpoints under session storage.", s.eng.settings.enable_snapshots, kt, Msg.ToggleSnapshots)
                                     if s.settings_advanced_mode {
-                                        v.col("g-adv-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                                        v.col("g-adv-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                                             v.row("g-adv-r", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                                 v.text("g-adv-t", "Full-Access Safety Whitelist", st_hdr)
-                                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "g-adv-b", "Advanced", .Accent, .None, kt)
+                                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "g-adv-b", "${s.eng.settings.integrations.safety_whitelist.len()} rules", .Accent, .None, kt)
                                             }
-                                            v.text("g-adv-d", "High-risk commands (rm -rf, git push --force, DROP TABLE) and out-of-workspace writes require approval even in Full access mode.", st_muted)
+                                            v.text("g-adv-d", "High-risk commands (rm -rf, git push --force, DROP TABLE) and out-of-workspace writes require approval even in Full access mode. Whitelisted command prefixes run without prompts.", st_muted)
+                                            v.row("g-swl-inrow", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                                v.field("g-swl-in", "Command prefix (e.g. git status, blood test)...", s.safety_wl_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSafetyWlDraft { value: val } })
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "g-swl-add", "Add", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.AddSafetyWlEntry)
+                                            }
+                                            if s.eng.settings.integrations.safety_whitelist.is_empty() {
+                                                v.text("g-swl-empty", "No whitelisted prefixes yet.", st_muted)
+                                            } else {
+                                                let st_swl_row = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(10.0, 5.0) })
+                                                for wi in 0..s.eng.settings.integrations.safety_whitelist.len() {
+                                                    let rule_p = s.eng.settings.integrations.safety_whitelist[wi]
+                                                    v.row("g-swl-r-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_swl_row }) { mut v =>
+                                                        v.text("g-swl-t-$wi", rule_p, v.style(ui.Style { color: .Some(c_text), font: kt.font_mono(11.5, .Regular) }))
+                                                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "g-swl-del-$wi", .Trash, .Ghost, .Xs, false, kt, Msg.RemoveSafetyWlEntry { index: wi })
+                                                    }
+                                                }
+                                            }
                                         }
                                     } else {
                                         v.row("g-adv-hint", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>

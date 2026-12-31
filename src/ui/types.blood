@@ -563,6 +563,9 @@ pub enum Msg {
     TestActiveProvider
     DeleteActiveProvider
     ResetGeneralSettings
+    SetSafetyWlDraft { value: str }
+    AddSafetyWlEntry
+    RemoveSafetyWlEntry { index: u64 }
     OpenExternalUrl { url: str }
     AddRailShortcut { name: str }
     RemoveRailShortcut { name: str }
@@ -1161,6 +1164,7 @@ pub struct AppState {
     settings_sched_name: str = ""
     settings_sched_cron: str = "0 9 * * *"
     settings_sched_prompt: str = ""
+    safety_wl_draft: str = ""
     settings_mcp_name: str = ""
     settings_mcp_cmd: str = ""
     settings_skill_name: str = ""

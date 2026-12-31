@@ -1370,6 +1370,35 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.toast_tone = .Info
             s.pending = .SaveUiPrefs
         }
+        .SetSafetyWlDraft { value } => s.safety_wl_draft = value,
+        .AddSafetyWlEntry => {
+            let pat = s.safety_wl_draft.trim()
+            if !pat.is_empty() {
+                let dup = false
+                for ex in s.eng.settings.integrations.safety_whitelist {
+                    if forge_ade_blood.rakit.permission.eq_ignore_case(ex, pat) { dup = true; break }
+                }
+                if !dup {
+                    s.eng.settings.integrations.safety_whitelist.push(pat)
+                    s.pending = .SaveIntegrations
+                    s.toast_message = "Added whitelist prefix"
+                    s.toast_tone = .Success
+                }
+                s.safety_wl_draft = ""
+            }
+        }
+        .RemoveSafetyWlEntry { index } => {
+            if index < s.eng.settings.integrations.safety_whitelist.len() {
+                let next: Vec<str> = []
+                for wi in 0..s.eng.settings.integrations.safety_whitelist.len() {
+                    if wi != index { next.push(s.eng.settings.integrations.safety_whitelist[wi].clone()) }
+                }
+                s.eng.settings.integrations.safety_whitelist = next
+                s.pending = .SaveIntegrations
+                s.toast_message = "Removed whitelist prefix"
+                s.toast_tone = .Info
+            }
+        }
         .OpenExternalUrl { url } => s.pending = .OpenExternalUrl { url },
         .AddRailShortcut { name } => {
             s.eng.add_project_to_rail_shortcut(name)
