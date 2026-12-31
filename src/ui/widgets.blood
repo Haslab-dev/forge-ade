@@ -919,17 +919,20 @@ pub fn draw_markdown_message(
                     pad: ui.Insets.xy(7.0, 2.0),
                 })
                 let st_run_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST) })
+                let blk_id = "${msg_id}-${bi}"
+                let blk_px = s.code_block_hscroll.get_cloned(blk_id) ?? 0.0
+                let blk_cols = (blk_px / 8.0).to_u64()
                 v.col("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 6.0, style: st_code_card }) { mut v =>
                     v.row("md-ch-$msg_id-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_cb_hdr }) { mut v =>
                         v.row("md-clb-$msg_id-$bi", ui.Box { w: .Hug, style: st_lang_pill }) { mut v =>
                             v.text("md-cl-$msg_id-$bi", disp_lang, st_lang)
                         }
                         v.row("md-cr-$msg_id-$bi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                            if s.pane_hscroll_cols > 0 {
+                            if blk_cols > 0 {
                                 v.row("md-chsc-$msg_id-$bi", ui.Box { w: .Hug, gap: 3.0, align: .Center, style: st_lang_pill }) { mut v =>
-                                    v.on_click(Msg.ResetPaneHScroll)
+                                    v.on_click(Msg.ResetCodeBlockHScroll { block_id: blk_id.clone() })
                                     let _ = draw_tabler_icon(s, mut v, "md-chsci-$msg_id-$bi", "ArrowLeft", "m", 10.5)
-                                    v.text("md-chsct-$msg_id-$bi", "+${s.pane_hscroll_cols}", st_lang)
+                                    v.text("md-chsct-$msg_id-$bi", "+${blk_cols}", st_lang)
                                 }
                             }
                             v.text("md-cln-$msg_id-$bi", line_lbl, st_lang)
@@ -947,12 +950,12 @@ pub fn draw_markdown_message(
                         }
                     }
                     let syn_lang = forge_ade_blood.core.syntax.detect_lang(raw_l)
-                    let st_code_sc = v.style(ui.Style { clip_children: true })
+                    let st_code_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
                     v.scroll("md-csc-$msg_id-$bi", ui.Box { w: .Fill, max_h: 360.0, gap: 2.0, style: st_code_sc }) { mut v =>
                         let li: u64 = 0
                         for cline in code.lines() {
-                            let disp_cl = if s.pane_hscroll_cols > 0 {
-                                forge_ade_blood.core.syntax.slice_from_col(cline, s.pane_hscroll_cols)
+                            let disp_cl = if blk_cols > 0 {
+                                forge_ade_blood.core.syntax.slice_from_col(cline, blk_cols)
                             } else {
                                 cline
                             }
@@ -960,11 +963,12 @@ pub fn draw_markdown_message(
                             li += 1
                         }
                     }
+                    let blk_wh = blk_id.clone()
                     v.on_input_masked(ui.InputMask.of(.Wheel), { move ev =>
                         match ev.kind {
                             .Wheel { dx, dy, .. } => {
-                                if dx.abs() > 2.5 && dx.abs() > dy.abs() * 2.2 {
-                                    .Send(Msg.PaneHScroll { dx })
+                                if dx.abs() > 2.0 && dx.abs() > dy.abs() * 1.8 {
+                                    .Send(Msg.CodeBlockHScroll { block_id: blk_wh.clone(), dx })
                                 } else {
                                     .Pass
                                 }

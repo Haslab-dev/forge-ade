@@ -472,22 +472,34 @@ pub fn draw_right_drawer(
                             }
                         }
                         if s.drawer_preview_path.is_empty() || !s.drawer_file_filter.trim().is_empty() {
-                            v.scroll("rdf-list", ui.Box { w: .Fill, h: if s.drawer_preview_path.is_empty() { .Fill } else { .Fixed { pt: 180.0 } }, gap: 2.0, style: st_card }) { mut v =>
-                                let q = forge_ade_blood.rakit.permission.to_lower_ascii(s.drawer_file_filter.trim())
-                                for fi in 0..s.eng.workspace.files.len() {
-                                    let rel = s.eng.workspace.files[fi].relative_path
-                                    if !q.is_empty() && !forge_ade_blood.rakit.permission.to_lower_ascii(rel).contains(q) {
-                                        continue
-                                    }
+                            v.scroll("rdf-list", ui.Box { w: .Fill, h: if s.drawer_preview_path.is_empty() { .Fill } else { .Fixed { pt: 180.0 } }, gap: 1.0, style: st_card }) { mut v =>
+                                let rows = forge_ade_blood.core.workspace.build_tree_rows(
+                                    s.eng.workspace.files,
+                                    s.editor_expanded_dirs,
+                                    s.drawer_file_filter,
+                                    1000,
+                                )
+                                for fi in 0..rows.len() {
+                                    let row = rows[fi]
+                                    let indent_px = 6.0 + row.depth.to_f32() * 14.0
                                     let st_r = v.style(ui.Style {
                                         hover_bg: .Some(pal.c_hover()),
                                         radius: 5.0,
-                                        pad: ui.Insets.xy(6.0, 3.5),
+                                        pad: ui.Insets { left: indent_px, top: 3.5, right: 6.0, bottom: 3.5, specified: true },
                                     })
-                                    v.row("rdfl-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_r }) { mut v =>
-                                        v.on_click(Msg.PreviewDrawerFile { rel_path: rel.clone() })
-                                        draw_lang_icon(s, mut v, "rdfli-$fi", workspace_leaf(rel), 13.5)
-                                        v.text("rdflt-$fi", rel, st_text)
+                                    if row.is_dir {
+                                        v.row("rdfl-d-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_r }) { mut v =>
+                                            v.on_click(Msg.ToggleEditorDir { rel_path: row.rel_path.clone() })
+                                            let _ = draw_tabler_icon(s, mut v, "rdfch-$fi", if row.expanded { "ChevronDown" } else { "ChevronRight" }, "m", 11.5)
+                                            let _ = draw_tabler_icon(s, mut v, "rdfdi-$fi", if row.expanded { "FolderOpen" } else { "Folder" }, "a", 13.0)
+                                            v.text("rdflt-$fi", row.label, st_med)
+                                        }
+                                    } else {
+                                        v.row("rdfl-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_r }) { mut v =>
+                                            v.on_click(Msg.PreviewDrawerFile { rel_path: row.rel_path.clone() })
+                                            draw_lang_icon(s, mut v, "rdfli-$fi", row.label, 13.5)
+                                            v.text("rdflt-$fi", row.label, st_text)
+                                        }
                                     }
                                 }
                             }

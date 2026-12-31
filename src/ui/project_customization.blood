@@ -1,0 +1,34 @@
+namespace forge_ade_blood.ui.project_customization
+
+/// Curated accent swatch colors for custom project badges (matches Go `project_customization.go`).
+pub fn color_swatches() -> Vec<u32> {
+    [
+        0x818CF8, // Iris
+        0x38BDF8, // Sky
+        0x22C55E, // Emerald
+        0xF59E0B, // Amber
+        0xF43F5E, // Rose
+        0xA78BFA, // Violet
+        0x2DD4BF, // Teal
+        0xFB923C, // Orange
+    ]
+}
+
+/// Curated Tabler icon names allowed for custom project icon overrides (zero emojis).
+pub fn icon_presets() -> Vec<str> {
+    [
+        "Folder", "Code", "Terminal", "Bolt", "Sparkles",
+        "Globe", "Package", "Server", "Brain", "Palette",
+        "ShieldCheck", "LayoutKanban", "Book", "GitBranch",
+    ]
+}
+
+/// Deterministic project badge color from project name when no explicit override is configured.
+pub fn default_color_for_project(name: str) -> u32 {
+    let swatches = color_swatches()
+    let h: u64 = 0
+    for i in 0..name.len() {
+        h = (h * 31 + name.byte(i).to_u64()) % swatches.len()
+    }
+    swatches[h]
+}

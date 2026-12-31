@@ -681,7 +681,7 @@ pub fn list_all_sessions(
         let per_proj: u64 = 0
         for e in files {
             if out.len() >= max_items || per_proj >= 40 { break }
-            if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" {
+            if e.kind == .Dir || !e.name.ends_with(".json") || e.name.ends_with(".blood.json") || e.name == "info.json" {
                 continue
             }
             let full = std.path.join(sub, e.name)

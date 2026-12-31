@@ -136,17 +136,8 @@ pub fn draw_editor_surface(
                                 })
                                 let ef_path = r.rel_path.clone()
                                 let ef_is_dir = r.is_dir
+                                let ef_lbl = r.label.clone()
                                 v.row("ef-$i", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 5.0, align: .Center, style: st_row }) { mut v =>
-                                    if !ef_is_dir {
-                                        v.on_right_click(Msg.OpenContextMenuAt {
-                                            kind: "editor-file",
-                                            name: r.label.clone(),
-                                            dir: "",
-                                            payload: ef_path.clone(),
-                                            x: 240.0,
-                                            y: 160.0 + (i % 16).to_f32() * 24.0,
-                                        })
-                                    }
                                     v.row("efl-$i", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
                                         if r.is_dir {
                                             v.on_click(Msg.ToggleEditorDir { rel_path: r.rel_path.clone() })
@@ -205,6 +196,7 @@ pub fn draw_editor_surface(
                         v.row("es-bar", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
                             v.field("es-in", "Search workspace...", s.editor_search_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetEditorSearchQuery { value: val } })
                             chip_btn(mut v, "es-case", "Aa", "", s.editor_search_case, pal, Msg.EditorToggleCaseSensitive)
+                            chip_btn(mut v, "es-re", ".*", "", s.editor_search_regex, pal, Msg.EditorToggleRegex)
                             chip_btn(mut v, "es-go", "Find", "", true, pal, Msg.RunEditorSearch)
                         }
                         v.scroll("es-hits", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: st_scroll }) { mut v =>
@@ -361,23 +353,7 @@ pub fn draw_editor_surface(
                         let st_cur_row = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(syn_pal.line_highlight)) })
                         let ed_ctx_rc = s.editor_path.clone()
                         v.scroll("ed-code-scroll", ui.Box { w: .Fill, h: .Fill, style: st_scroll }) { mut v =>
-                            v.on_right_click(Msg.OpenContextMenuAt {
-                                kind: "editor-pane",
-                                name: ed_ctx_rc.clone(),
-                                dir: "",
-                                payload: "",
-                                x: 420.0,
-                                y: 200.0,
-                            })
                             v.col("ed-code-inner", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.xy(6.0, 10.0) }) { mut v =>
-                            v.on_right_click(Msg.OpenContextMenuAt {
-                                kind: "editor-pane",
-                                name: ed_ctx_rc.clone(),
-                                dir: "",
-                                payload: "",
-                                x: 420.0,
-                                y: 200.0,
-                            })
                             if s.editor_draft.is_empty() {
                                 v.col("ed-empty", ui.Box { w: .Fill, pad: ui.Insets.all(40.0), align: .Center }) { mut v =>
                                     v.text("ed-et", "Select a file from the explorer tree to view or edit its source code.", st_muted)
@@ -387,14 +363,6 @@ pub fn draw_editor_surface(
                                     let is_cur = i == s.editor_cursor_line
                                     v.row("ed-row-$i", ui.Box { w: .Fill, gap: 16.0, align: .Center, style: if is_cur { st_cur_row } else { ui.StyleId.none() } }) { mut v =>
                                         v.on_click(Msg.EditorJumpLine { line: i })
-                                        v.on_right_click(Msg.OpenContextMenuAt {
-                                            kind: "editor-pane",
-                                            name: ed_ctx_rc.clone(),
-                                            dir: "",
-                                            payload: "",
-                                            x: 420.0,
-                                            y: 180.0 + (i % 20).to_f32() * 18.0,
-                                        })
                                         v.row("ed-g-$i", ui.Box { w: .Fixed { pt: 46.0 }, justify: .End }) { mut v =>
                                             v.text("ed-gn-$i", "${i + 1}", if is_cur { st_lnum_act } else { st_lnum })
                                         }
@@ -412,14 +380,6 @@ pub fn draw_editor_surface(
                                     let is_cur = li == s.editor_cursor_line
                                     v.row("ed-row-$li", ui.Box { w: .Fill, gap: 16.0, align: .Center, style: if is_cur { st_cur_row } else { ui.StyleId.none() } }) { mut v =>
                                         v.on_click(Msg.EditorJumpLine { line: li })
-                                        v.on_right_click(Msg.OpenContextMenuAt {
-                                            kind: "editor-pane",
-                                            name: ed_ctx_rc.clone(),
-                                            dir: "",
-                                            payload: "",
-                                            x: 420.0,
-                                            y: 180.0 + (li % 20).to_f32() * 18.0,
-                                        })
                                         v.row("ed-g-$li", ui.Box { w: .Fixed { pt: 46.0 }, justify: .End }) { mut v =>
                                             v.text("ed-gn-$li", "${li + 1}", if is_cur { st_lnum_act } else { st_lnum })
                                         }

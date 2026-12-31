@@ -286,23 +286,7 @@ pub fn draw_bots_surface(
                                     v.stack("bot-body-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                                     let st_bot_scroll = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
                                     v.scroll("bot-body", ui.Box { w: .Fill, h: .Fill, style: st_bot_scroll }) { mut v =>
-                                    v.on_right_click(Msg.OpenContextMenuAt {
-                                        kind: "bots-pane",
-                                        name: "Bots Pane",
-                                        dir: "",
-                                        payload: "",
-                                        x: 520.0,
-                                        y: 220.0,
-                                    })
                                     v.row("bot-center", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
-                                    v.on_right_click(Msg.OpenContextMenuAt {
-                                        kind: "bots-pane",
-                                        name: "Bots Pane",
-                                        dir: "",
-                                        payload: "",
-                                        x: 520.0,
-                                        y: 220.0,
-                                    })
                                     v.col("bot-lane", ui.Box { w: .Fill, h: .Hug, max_w: 780.0, gap: 10.0, pad: ui.Insets { left: 16.0, top: if !s.bots_inspector_open { 64.0 } else { 20.0 }, right: 16.0, bottom: 20.0, specified: true } }) { mut v =>
                                         if s.bots_detailed {
                                             v.col("bot-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>

@@ -224,14 +224,6 @@ pub fn draw_unified_header(
                         let tp_rc = tp.clone()
                         v.row("het-$ei", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: if is_act { st_et_act } else { st_et_idle } }) { mut v =>
                             v.on_click(Msg.SelectFile { rel_path: tp.clone() })
-                            v.on_right_click(Msg.OpenContextMenuAt {
-                                kind: "editor-tab",
-                                name: lbl.clone(),
-                                dir: "",
-                                payload: tp_rc.clone(),
-                                x: 300.0 + (ei % 6).to_f32() * 90.0,
-                                y: 42.0,
-                            })
                             draw_lang_icon(s, mut v, "heti-$ei", lbl, 13.5)
                             if is_pin {
                                 let _ = draw_tabler_icon(s, mut v, "hetp-$ei", "PinFilled", "a", 11.0)

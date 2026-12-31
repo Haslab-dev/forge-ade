@@ -137,3 +137,26 @@ test "Worked block stays rendered above final prose when collapsed after turn co
         }
     }
 }
+
+test "Per-block horizontal code scroll isolates blocks and resets independently" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CodeBlockHScroll { block_id: "m1-0", dx: 64.0 }, ui.Cmds.new())
+        assert((st.code_block_hscroll.get_cloned("m1-0") ?? 0.0) == 64.0)
+        assert((st.code_block_hscroll.get_cloned("m2-0") ?? 0.0) == 0.0)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ResetCodeBlockHScroll { block_id: "m1-0" }, ui.Cmds.new())
+        assert((st.code_block_hscroll.get_cloned("m1-0") ?? 0.0) == 0.0)
+    }
+}
+
+test "project_customization provides valid Tabler icon presets and deterministic colors" {
+    let presets = forge_ade_blood.ui.project_customization.icon_presets()
+    assert(presets.len() >= 10)
+    for nm in presets {
+        assert(forge_ade_blood.ui.tabler.from_name(nm) is .Some(_))
+    }
+    let c1 = forge_ade_blood.ui.project_customization.default_color_for_project("forge-ade-blood")
+    let c2 = forge_ade_blood.ui.project_customization.default_color_for_project("forge-ade-blood")
+    assert(c1 == c2 && c1 != 0)
+}

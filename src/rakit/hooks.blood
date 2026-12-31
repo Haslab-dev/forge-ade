@@ -63,6 +63,36 @@ pub fn Runner.new(workspace: str = "") -> Runner {
     Runner { entries: [], workspace: workspace.clone() }
 }
 
+/// Load lifecycle hooks from `<data_dir>/hooks.json` or `<workspace>/.forge/hooks.json` (array or `{hooks: [...]}`).
+pub fn Runner.load_from_disk(mut r: Runner, data_dir: str) needs { std.sys.Fs } {
+    r.entries.clear()
+    let cands: Vec<str> = []
+    if !data_dir.is_empty() { cands.push(std.path.join(data_dir, "hooks.json")) }
+    if !r.workspace.is_empty() { cands.push(std.path.join(r.workspace, ".forge/hooks.json")) }
+    for path in cands {
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        let raw = std.sys.Fs.read_text(path) catch { _ => continue }
+        let tr = raw.trim()
+        if tr.starts_with("[") {
+            let cur = std.json.Cursor.new(tr)
+            loop (i: u64 = 0) {
+                let it = cur.index(i) catch { _ => break }
+                let ev = it.str_or("event", "") catch { _ => "" }
+                let cmd = it.str_or("command", "") catch { _ => "" }
+                if !ev.is_empty() && !cmd.is_empty() {
+                    r.entries.push(HookEntry {
+                        event: ev,
+                        matcher: it.str_or("matcher", "") catch { _ => "" },
+                        command: cmd,
+                        timeout_secs: it.u64_or("timeout_secs", 30) catch { _ => 30 },
+                    })
+                }
+                continue(i + 1)
+            }
+        }
+    }
+}
+
 pub fn Runner.add(mut r: Runner, move entry: HookEntry) {
     r.entries.push(move entry)
 }

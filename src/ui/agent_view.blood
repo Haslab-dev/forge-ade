@@ -535,14 +535,6 @@ pub fn draw_agent_surface(
                                 let att_paths = forge_ade_blood.ui.markdown.user_attachment_paths(txt)
                                 v.col("um-wrap-${m.id}", ui.Box { w: .Fill, gap: 4.0, align: .End }) { mut v =>
                                     v.col("um-bub-${m.id}", ui.Box { w: .Hug, max_w: 580.0, gap: 8.0, style: st_user_bubble }) { mut v =>
-                                        v.on_right_click(Msg.OpenContextMenuAt {
-                                            kind: "agent-msg",
-                                            name: "User Message",
-                                            dir: "",
-                                            payload: txt.clone(),
-                                            x: 540.0,
-                                            y: 220.0,
-                                        })
                                         if !prompt_tx.is_empty() {
                                             v.text("um-tx-${m.id}", prompt_tx, st_user)
                                         }
@@ -681,14 +673,6 @@ pub fn draw_agent_surface(
                                     if has_final_prose {
                                         // Final prose renders cleanly separate from Worked tool trace (matches Go `12.38.40.png`).
                                         v.col("am-card-${m.id}", ui.Box { w: .Fill, gap: 8.0, style: st_resp_card }) { mut v =>
-                                            v.on_right_click(Msg.OpenContextMenuAt {
-                                                kind: "agent-msg",
-                                                name: "Assistant Message",
-                                                dir: "",
-                                                payload: txt.clone(),
-                                                x: 520.0,
-                                                y: 260.0,
-                                            })
                                             if tc_count > 0 {
                                                 for bi in (last_tool_idx + 1)..m.blocks.len() {
                                                     if m.blocks[bi].block_type == "text" && !m.blocks[bi].text.trim().is_empty() {

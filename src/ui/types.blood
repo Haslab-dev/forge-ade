@@ -422,6 +422,9 @@ pub enum Msg {
     ResetEditorHScroll
     PaneHScroll { dx: f32 }
     ResetPaneHScroll
+    CodeBlockHScroll { block_id: str, dx: f32 }
+    ResetCodeBlockHScroll { block_id: str }
+    EditorToggleRegex
     CopyActiveThread
     ClearActiveSession
     ToggleFollowAgentEdits
@@ -905,6 +908,8 @@ pub struct AppState {
     editor_hscroll_cols: u64 = 0
     pane_hscroll_px: f32 = 0.0
     pane_hscroll_cols: u64 = 0
+    code_block_hscroll: Map<str, f32> = Map.new()
+    editor_search_regex: bool = false
     preview_image_slot: u64 = 0
     follow_agent_edits: bool = false
     git_new_branch_draft: str = ""

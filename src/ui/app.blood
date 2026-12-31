@@ -878,6 +878,19 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pane_hscroll_px = 0.0
             s.pane_hscroll_cols = 0
         }
+        .CodeBlockHScroll { block_id, dx } => {
+            if dx.abs() < 2.0 { return }
+            let cur = s.code_block_hscroll.get_cloned(block_id) ?? 0.0
+            let next = cur + dx
+            let clamped = if next < 0.0 { 0.0 } else if next > 1600.0 { 1600.0 } else { next }
+            s.code_block_hscroll.insert(block_id, clamped)
+        }
+        .ResetCodeBlockHScroll { block_id } => {
+            s.code_block_hscroll.insert(block_id, 0.0)
+        }
+        .EditorToggleRegex => {
+            s.editor_search_regex = !s.editor_search_regex
+        }
         .CopyActiveThread => {
             s.context_menu_kind = ""
             if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(ss) {
@@ -3390,6 +3403,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .RunEditorSearch => {
             s.editor_search_hits = s.eng.workspace.search_files(forge_ade_blood.core.workspace.FileSearchOptions {
                 query: s.editor_search_query.clone(),
+                match_case: s.editor_search_case,
                 max_hits: 80,
             })
         }
@@ -3612,8 +3626,18 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             } else {
                 s.eng.rakit.finish_turn()
                 s.streaming_msg_id = ""
-                s.status_banner = "Ready"
+                let wait_appr = false
+                let turn_title = "Task completed"
+                if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(fsess) {
+                    turn_title = forge_ade_blood.core.fsutil.clip_ellipsis(fsess.name, 42)
+                    wait_appr = fsess.state == .WaitingApproval
+                }
+                s.status_banner = if wait_appr { "Waiting Approval" } else { "Ready" }
                 s.eng.rakit.agents.save() catch { _ => {} }
+                let _ = forge_ade_blood.core.notify.send_desktop_notification(
+                    if wait_appr { "ForgeADE · Approval Needed" } else { "ForgeADE · Turn Finished" },
+                    turn_title,
+                )
                 if !s.queued_prompts.is_empty() {
                     let next_q = s.queued_prompts[0].clone()
                     let rest: Vec<str> = []
@@ -4806,6 +4830,26 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
 
     if s.mode == .Settings {
         draw_settings_surface(s, mut v, pal)
+        if s.dragging_file {
+            let kt_d = s.kit_theme()
+            let st_drop_ov = v.style(ui.Style {
+                overlay: true,
+                blocks_input: false,
+                bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.14)),
+                border: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
+                border_w: 2.0,
+                radius: 14.0,
+                pad: ui.Insets.all(24.0),
+            })
+            let st_drop_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt_d.font_heading(16.0, .SemiBold) })
+            let st_drop_sub = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt_d.font(12.5, .Regular) })
+            v.col("ov-file-drop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0, style: st_drop_ov }) { mut v =>
+                v.decorative()
+                let _ = draw_tabler_icon(s, mut v, "ov-drop-ic", "Download", "a", 28.0)
+                v.text("ov-drop-t", "Drop files or images to attach", st_drop_tx)
+                v.text("ov-drop-s", "Files attach directly to the active composer", st_drop_sub)
+            }
+        }
         if s.tooltip.active {
             forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme())
         }
@@ -5159,6 +5203,26 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                     kt_t,
                     Msg.DismissToast,
                 )
+            }
+        }
+        if s.dragging_file {
+            let kt_d = s.kit_theme()
+            let st_drop_ov = v.style(ui.Style {
+                overlay: true,
+                blocks_input: false,
+                bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.14)),
+                border: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
+                border_w: 2.0,
+                radius: 14.0,
+                pad: ui.Insets.all(24.0),
+            })
+            let st_drop_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt_d.font_heading(16.0, .SemiBold) })
+            let st_drop_sub = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt_d.font(12.5, .Regular) })
+            v.col("ov-file-drop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0, style: st_drop_ov }) { mut v =>
+                v.decorative()
+                let _ = draw_tabler_icon(s, mut v, "ov-drop-ic", "Download", "a", 28.0)
+                v.text("ov-drop-t", "Drop files or images to attach", st_drop_tx)
+                v.text("ov-drop-s", "Files attach directly to the active composer", st_drop_sub)
             }
         }
         if s.tooltip.active {

@@ -92,6 +92,7 @@ pub fn RakitEngine.load(mut e: RakitEngine) needs { std.sys.Env, std.sys.Fs, std
     e.acp.load()
     e.memory.reload()
     e.skills.reload()
+    e.hooks.load_from_disk(e.home)
     e.canonical = forge_ade_blood.rakit.agentconfig.load_canonical_config(e.workspace, e.home)
     e.mcp.load_from_canonical(e.canonical)
 }
