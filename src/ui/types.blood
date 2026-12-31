@@ -224,6 +224,9 @@ pub struct PaintSegment {
     y1: f32
     color_hex: u32
     radius: f32
+    layer_idx: u64 = 0
+    stroke_id: u64 = 0
+    is_eraser: bool = false
 }
 
 /// One simple paint dot/stroke mark on the Studio Paint canvas.
@@ -553,6 +556,9 @@ pub enum Msg {
     SelectBotTaskStep { step_key: str }
     OpenNewBotTask
     SaveBotsProfile
+    ToggleBotPaused { bot_id: str }
+    DeleteBot { bot_id: str }
+    ApproveSessionTool { session_id: str }
     SetBotProfileEdit { value: str }
     SwitchAntigravityAccount { account_id: str }
     RefreshAccounts
@@ -739,6 +745,8 @@ pub enum Msg {
     PaintAddLayer
     PaintSelectLayer { index: u64 }
     PaintToggleLayerVis { index: u64 }
+    PaintToggleLayerLock { index: u64 }
+    PaintAdjustLayerOpacity { index: u64, delta: f32 }
     // Phase 4: Editor Multi-Pane Split, Cursor/Jump, In-File Find/Replace, Diff, Preview & In-Place Inline AI
     EditorJumpLine { line: u64 }
     EditorCollapseAllDirs
@@ -800,6 +808,9 @@ pub enum Msg {
     SetBoardEditDesc { value: str }
     SetBoardEditPriority { priority: str }
     SetBoardEditStatus { status: str }
+    SetBoardEditLabels { value: str }
+    SetBoardEditAssignee { value: str }
+    SetBoardEditBranch { value: str }
     SaveBoardTaskEdit
     DismissToast
     ShowTooltip { label: str, shortcut: str, x: f32, y: f32, w: f32, h: f32 }
@@ -1115,6 +1126,9 @@ pub struct AppState {
     board_edit_desc: str = ""
     board_edit_priority: str = "medium"
     board_edit_status: str = "todo"
+    board_edit_labels: str = ""
+    board_edit_assignee: str = ""
+    board_edit_branch: str = ""
     board_disk_sig: str = ""
     board_watch_last_ns: u64 = 0
     last_stream_poll_ns: u64 = 0
@@ -1252,6 +1266,7 @@ pub struct AppState {
     paint_pointer_down: bool = false
     paint_last_x: f32 = 0.0
     paint_last_y: f32 = 0.0
+    paint_stroke_seq: u64 = 0
     paint_segments: Vec<PaintSegment> = []
     paint_layers: forge_ade_blood.core.paint_layers.PaintLayerStack = forge_ade_blood.core.paint_layers.PaintLayerStack.new()
     // Phase 4: Editor Pane Parity (unlimited lines, cursor, sticky scope, split pane, find/replace, inline AI diff)

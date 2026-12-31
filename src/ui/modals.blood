@@ -282,6 +282,11 @@ pub fn draw_active_modal(
                     }
                     v.field("met-title", "Task title...", s.board_edit_title, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBoardEditTitle { value: val } })
                     v.field("met-desc", "Task description / acceptance criteria...", s.board_edit_desc, ui.FieldSpec { style: st_field, h: .Fixed { pt: 64.0 } }, { move val => Msg.SetBoardEditDesc { value: val } })
+                    v.row("met-meta", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        v.field("met-lbls", "Labels (comma-separated)...", s.board_edit_labels, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetBoardEditLabels { value: val } })
+                        v.field("met-asgn", "Assignee...", s.board_edit_assignee, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetBoardEditAssignee { value: val } })
+                    }
+                    v.field("met-br", "Git branch (optional)...", s.board_edit_branch, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetBoardEditBranch { value: val } })
                     v.row("met-pri", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
                         v.text("metp-l", "Priority:", st_mu)
                         for pr in ["low", "medium", "high", "urgent"] {

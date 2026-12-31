@@ -297,6 +297,30 @@ pub fn BoardManager.update_task(
     false
 }
 
+/// Update labels (comma-separated), assignee, and branch metadata on an existing board task.
+pub fn BoardManager.update_task_meta(
+    mut bm: BoardManager,
+    task_id: str,
+    labels_csv: str,
+    assignee: str,
+    branch: str,
+) -> bool {
+    for i in 0..bm.tasks.len() {
+        if bm.tasks[i].id == task_id || bm.tasks[i].key == task_id {
+            let lbls: Vec<str> = []
+            for part in labels_csv.split(",") {
+                let p = part.trim()
+                if !p.is_empty() { lbls.push(p) }
+            }
+            bm.tasks[i].labels = lbls
+            bm.tasks[i].assignee = assignee.trim()
+            bm.tasks[i].branch = branch.trim()
+            return true
+        }
+    }
+    false
+}
+
 /// Return a fast content signature of `{workspace}/.forge/board_tasks.json` for real-time watching.
 pub fn BoardManager.disk_signature(bm: BoardManager) -> str needs { std.sys.Fs } {
     let path = bm.store_path()

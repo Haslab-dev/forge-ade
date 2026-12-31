@@ -148,6 +148,7 @@ pub fn draw_bots_right_inspector(
                                 v.col("bi-ap-${bs.id}", ui.Box { w: .Fill, gap: 4.0, style: st_row }) { mut v =>
                                     v.text("bi-apt-${bs.id}", forge_ade_blood.core.fsutil.clip_ellipsis(bs.name, 26), st_tx)
                                     v.row("bi-apa-${bs.id}", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                        chip_btn(mut v, "bi-apy-${bs.id}", "Approve", "", true, pal, Msg.ApproveSessionTool { session_id: bs.id.clone() })
                                         chip_btn(mut v, "bi-apo-${bs.id}", "Open", "", false, pal, Msg.OpenAgentDiskSession { session_id: bs.id.clone(), title: bs.name.clone(), workspace_path: bs.folder.clone(), agent_id: bs.agent_id.clone() })
                                     }
                                 }
@@ -176,7 +177,11 @@ pub fn draw_bots_right_inspector(
                         if !b.agent_id.is_empty() {
                             v.text("bi-ag", "Harness: ${b.agent_id}", st_mu)
                         }
-                        chip_btn(mut v, "bi-save", "Save profile", "", true, pal, Msg.SaveBotsProfile)
+                        v.row("bi-pf-acts", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            chip_btn(mut v, "bi-save", "Save profile", "", true, pal, Msg.SaveBotsProfile)
+                            chip_btn(mut v, "bi-pause", if b.paused { "Resume" } else { "Pause" }, "", b.paused, pal, Msg.ToggleBotPaused { bot_id: b.id.clone() })
+                            chip_btn(mut v, "bi-del", "Delete", "", false, pal, Msg.DeleteBot { bot_id: b.id.clone() })
+                        }
                     }
                 }
             }

@@ -324,11 +324,17 @@ pub fn draw_studio_surface(
                                 let st_g = ui.canvas.StrokeStyle { width: 1.0, ink: forge_ade_blood.core.theme.rgbaf(0xFFFFFF, 0.05) }
                                 c.line(ui.canvas.Pt.new(0.0, 220.0), ui.canvas.Pt.new(640.0, 220.0), st_g)
                                 c.line(ui.canvas.Pt.new(320.0, 0.0), ui.canvas.Pt.new(320.0, 440.0), st_g)
-                                // Continuous mouse-drawn segments
-                                for si in 0..s.paint_segments.len() {
-                                    let seg = s.paint_segments[si]
-                                    let st = ui.canvas.StrokeStyle { width: seg.radius, ink: forge_ade_blood.core.theme.rgb(seg.color_hex) }
-                                    c.line(ui.canvas.Pt.new(seg.x0, seg.y0), ui.canvas.Pt.new(seg.x1, seg.y1), st)
+                                // Render visible layers bottom-to-top honoring per-layer opacity & order
+                                for l_i in 0..s.paint_layers.layers.len() {
+                                    let lyr_r = s.paint_layers.layers[l_i]
+                                    if !lyr_r.visible || lyr_r.opacity <= 0.0 { continue }
+                                    for si in 0..s.paint_segments.len() {
+                                        let seg = s.paint_segments[si]
+                                        if seg.layer_idx != l_i { continue }
+                                        let draw_col = if seg.is_eraser { 0x11151E } else { seg.color_hex }
+                                        let st = ui.canvas.StrokeStyle { width: seg.radius, ink: forge_ade_blood.core.theme.rgbaf(draw_col, lyr_r.opacity) }
+                                        c.line(ui.canvas.Pt.new(seg.x0, seg.y0), ui.canvas.Pt.new(seg.x1, seg.y1), st)
+                                    }
                                 }
                                 // Legacy marks compatibility
                                 for i in 0..s.paint_marks.len() {
@@ -360,11 +366,24 @@ pub fn draw_studio_surface(
                                     radius: 7.0,
                                     pad: ui.Insets.xy(8.0, 6.0),
                                 })
-                                v.row("spl-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_lr }) { mut v =>
-                                    v.on_click(Msg.PaintSelectLayer { index: li })
-                                    v.text("spl-n-$li", lyr.name, st_text)
-                                    v.row("spl-a-$li", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-                                        chip_btn(mut v, "spl-v-$li", if lyr.visible { "👁" } else { "○" }, "", lyr.visible, pal, Msg.PaintToggleLayerVis { index: li })
+                                v.col("spl-$li", ui.Box { w: .Fill, gap: 4.0, style: st_lr }) { mut v =>
+                                    v.row("spl-t-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                        v.row("spl-nl-$li", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                            v.on_click(Msg.PaintSelectLayer { index: li })
+                                            v.text("spl-n-$li", lyr.name, st_text)
+                                        }
+                                        v.row("spl-a-$li", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                                            chip_btn(mut v, "spl-v-$li", if lyr.visible { "👁" } else { "○" }, "", lyr.visible, pal, Msg.PaintToggleLayerVis { index: li })
+                                            chip_btn(mut v, "spl-l-$li", if lyr.locked { "🔒" } else { "🔓" }, "", lyr.locked, pal, Msg.PaintToggleLayerLock { index: li })
+                                        }
+                                    }
+                                    v.row("spl-op-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                        let op_pct = (lyr.opacity * 100.0 + 0.5).to_u64()
+                                        v.text("spl-opt-$li", "Opacity ${op_pct}%", st_muted)
+                                        v.row("spl-opb-$li", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                                            chip_btn(mut v, "spl-om-$li", "-", "", false, pal, Msg.PaintAdjustLayerOpacity { index: li, delta: -0.2 })
+                                            chip_btn(mut v, "spl-op-$li", "+", "", false, pal, Msg.PaintAdjustLayerOpacity { index: li, delta: 0.2 })
+                                        }
                                     }
                                 }
                             }

@@ -251,3 +251,45 @@ test "SSH tunnel_pid_file lives inside private data_dir/ssh_sockets instead of /
     assert(p == "/Users/demo/.forge-ade/ssh_sockets/tunnel-5432.pid")
     assert(!p.starts_with("/tmp/forge-ade-ssh-tunnel-"))
 }
+
+test "PaintUndo removes entire stroke, respects locked layers, and BoardManager.update_task_meta persists metadata" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintPointerDown { x: 10.0, y: 10.0 }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintPointerMove { x: 20.0, y: 20.0 }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintPointerMove { x: 30.0, y: 30.0 }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintPointerUp, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintPointerDown { x: 50.0, y: 50.0 }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintPointerUp, ui.Cmds.new())
+        assert(st.paint_segments.len() == 4)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintUndo, ui.Cmds.new())
+        assert(st.paint_segments.len() == 3)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintUndo, ui.Cmds.new())
+        assert(st.paint_segments.is_empty())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintToggleLayerLock { index: 0 }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.PaintPointerDown { x: 5.0, y: 5.0 }, ui.Cmds.new())
+        assert(st.paint_segments.is_empty())
+        let t = st.eng.board.add_task("Meta Task", "todo", "high", "/tmp")
+        assert(st.eng.board.update_task_meta(t.id, "ui, parity", "hana", "feat/meta"))
+        assert(st.eng.board.tasks[0].labels.len() == 2 && st.eng.board.tasks[0].assignee == "hana" && st.eng.board.tasks[0].branch == "feat/meta")
+        let pal = forge_ade_blood.core.theme.obsidian_dark()
+        assert(pal.full_access == 0xF97316)
+    }
+}
+
+test "Bots ToggleBotPaused, DeleteBot, and ApproveSessionTool wire real state transitions" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let b = st.eng.bots.add_bot("QA Bot", "tester", "Test everything")
+        st.active_bot_id = b.id.clone()
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ToggleBotPaused { bot_id: b.id.clone() }, ui.Cmds.new())
+        assert(st.eng.bots.bots[0].paused && (st.pending is .SaveBots))
+        st.pending = .None
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ApproveSessionTool { session_id: "bs-1" }, ui.Cmds.new())
+        assert(st.active_session_id == "bs-1" && (st.pending is .ApprovePendingTool))
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.DeleteBot { bot_id: b.id.clone() }, ui.Cmds.new())
+        assert(st.eng.bots.bots.is_empty() && (st.pending is .SaveBots))
+    }
+}

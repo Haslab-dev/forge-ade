@@ -1579,6 +1579,26 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.pending = .SaveBots
             }
         }
+        .ToggleBotPaused { bot_id } => {
+            let paused = s.eng.bots.toggle_paused(bot_id)
+            s.toast_message = if paused { "Bot paused" } else { "Bot resumed" }
+            s.toast_tone = .Info
+            s.pending = .SaveBots
+        }
+        .DeleteBot { bot_id } => {
+            if s.eng.bots.delete_bot(bot_id) {
+                if s.active_bot_id == bot_id {
+                    s.active_bot_id = if !s.eng.bots.bots.is_empty() { s.eng.bots.bots[0].id.clone() } else { "" }
+                }
+                s.toast_message = "Bot deleted"
+                s.toast_tone = .Info
+                s.pending = .SaveBots
+            }
+        }
+        .ApproveSessionTool { session_id } => {
+            s.active_session_id = session_id.clone()
+            s.pending = .ApprovePendingTool
+        }
         .SwitchAntigravityAccount { account_id } => {
             if s.eng.accounts.set_active(account_id) {
                 s.status_banner = "Active account switched (session only — use native agy to persist)"
@@ -2722,28 +2742,55 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PaintSetEraser { enabled } => s.paint_eraser_mode = enabled,
         .PaintToggleSymmetry => s.paint_symmetry_x = !s.paint_symmetry_x,
         .PaintUndo => {
-            let trim_n: u64 = if s.paint_segments.len() > 8 { 8 } else { s.paint_segments.len() }
-            for _ in 0..trim_n {
-                let _ = try s.paint_segments.pop()
+            if !s.paint_segments.is_empty() {
+                let last_sid = s.paint_segments[s.paint_segments.len() - 1].stroke_id
+                while !s.paint_segments.is_empty() && s.paint_segments[s.paint_segments.len() - 1].stroke_id == last_sid {
+                    let _ = try s.paint_segments.pop()
+                }
             }
         }
         .PaintPointerDown { x, y } => {
+            let act_idx: u64 = 0
+            let is_locked = false
+            for li in 0..s.paint_layers.layers.len() {
+                if s.paint_layers.layers[li].id == s.paint_layers.active_id {
+                    act_idx = li
+                    is_locked = s.paint_layers.layers[li].locked
+                    break
+                }
+            }
+            if is_locked {
+                s.toast_message = "Active layer is locked"
+                s.toast_tone = .Warning
+                return
+            }
             s.paint_pointer_down = true
+            s.paint_stroke_seq += 1
             s.paint_last_x = x
             s.paint_last_y = y
             let col = if s.paint_eraser_mode { 0x11151E } else { s.paint_color_hex }
-            s.paint_segments.push(PaintSegment { x0: x, y0: y, x1: x + 0.8, y1: y + 0.8, color_hex: col, radius: s.paint_brush_px })
+            s.paint_segments.push(PaintSegment { x0: x, y0: y, x1: x + 0.8, y1: y + 0.8, color_hex: col, radius: s.paint_brush_px, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
             if s.paint_symmetry_x {
                 let mx = 640.0 - x
-                s.paint_segments.push(PaintSegment { x0: mx, y0: y, x1: mx - 0.8, y1: y + 0.8, color_hex: col, radius: s.paint_brush_px })
+                s.paint_segments.push(PaintSegment { x0: mx, y0: y, x1: mx - 0.8, y1: y + 0.8, color_hex: col, radius: s.paint_brush_px, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
             }
         }
         .PaintPointerMove { x, y } => {
             if s.paint_pointer_down {
+                let act_idx: u64 = 0
+                let is_locked = false
+                for li in 0..s.paint_layers.layers.len() {
+                    if s.paint_layers.layers[li].id == s.paint_layers.active_id {
+                        act_idx = li
+                        is_locked = s.paint_layers.layers[li].locked
+                        break
+                    }
+                }
+                if is_locked { return }
                 let col = if s.paint_eraser_mode { 0x11151E } else { s.paint_color_hex }
-                s.paint_segments.push(PaintSegment { x0: s.paint_last_x, y0: s.paint_last_y, x1: x, y1: y, color_hex: col, radius: s.paint_brush_px })
+                s.paint_segments.push(PaintSegment { x0: s.paint_last_x, y0: s.paint_last_y, x1: x, y1: y, color_hex: col, radius: s.paint_brush_px, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
                 if s.paint_symmetry_x {
-                    s.paint_segments.push(PaintSegment { x0: 640.0 - s.paint_last_x, y0: s.paint_last_y, x1: 640.0 - x, y1: y, color_hex: col, radius: s.paint_brush_px })
+                    s.paint_segments.push(PaintSegment { x0: 640.0 - s.paint_last_x, y0: s.paint_last_y, x1: 640.0 - x, y1: y, color_hex: col, radius: s.paint_brush_px, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
                 }
                 s.paint_last_x = x
                 s.paint_last_y = y
@@ -2763,6 +2810,19 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if index < s.paint_layers.layers.len() {
                 let lid = s.paint_layers.layers[index].id.clone()
                 s.paint_layers.toggle_visible(lid)
+            }
+        }
+        .PaintToggleLayerLock { index } => {
+            if index < s.paint_layers.layers.len() {
+                let lid = s.paint_layers.layers[index].id.clone()
+                s.paint_layers.toggle_locked(lid)
+            }
+        }
+        .PaintAdjustLayerOpacity { index, delta } => {
+            if index < s.paint_layers.layers.len() {
+                let lid = s.paint_layers.layers[index].id.clone()
+                let cur = s.paint_layers.layers[index].opacity
+                s.paint_layers.set_opacity(lid, cur + delta)
             }
         }
         // Phase 4: Editor Pane Handlers
@@ -3071,6 +3131,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.board_edit_desc = t.description.clone()
                     s.board_edit_priority = t.priority.clone()
                     s.board_edit_status = t.status.clone()
+                    s.board_edit_labels = std.text.join(t.labels, ", ")
+                    s.board_edit_assignee = t.assignee.clone()
+                    s.board_edit_branch = t.branch.clone()
                     s.active_modal = .EditTask
                     break
                 }
@@ -3080,6 +3143,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetBoardEditDesc { value } => s.board_edit_desc = value,
         .SetBoardEditPriority { priority } => s.board_edit_priority = priority,
         .SetBoardEditStatus { status } => s.board_edit_status = status,
+        .SetBoardEditLabels { value } => s.board_edit_labels = value,
+        .SetBoardEditAssignee { value } => s.board_edit_assignee = value,
+        .SetBoardEditBranch { value } => s.board_edit_branch = value,
         .SaveBoardTaskEdit => {
             if s.eng.board.update_task(
                 s.board_edit_id,
@@ -3088,6 +3154,12 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.board_edit_priority,
                 s.board_edit_status,
             ) {
+                let _ = s.eng.board.update_task_meta(
+                    s.board_edit_id,
+                    s.board_edit_labels,
+                    s.board_edit_assignee,
+                    s.board_edit_branch,
+                )
                 s.active_modal = .None
                 s.toast_message = "Board task updated"
                 s.toast_tone = .Success

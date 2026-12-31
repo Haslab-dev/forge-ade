@@ -275,7 +275,7 @@ pub struct ColorPalette {
     diff_add_gutter: u32 = 0x163826
     diff_del_gutter: u32 = 0x3D1B26
     success_surface: u32 = 0x12291E
-    full_access: u32 = 0x38BDF8
+    full_access: u32 = 0xF97316
     hud_bg: u32
     gutter: u32
     graph_0: u32 = 0x38BDF8
@@ -398,7 +398,7 @@ pub fn obsidian_dark() -> ColorPalette {
         diff_add_gutter: 0x143322,
         diff_del_gutter: 0x3B1823,
         success_surface: 0x12291E,
-        full_access: 0x38BDF8,
+        full_access: 0xF97316,
         hud_bg: 0x131720,
         gutter: 0x080A0E,
         hairline_tint: 0xFFFFFF,
@@ -456,7 +456,7 @@ pub fn obsidian_light() -> ColorPalette {
         diff_add_gutter: 0xBBF7D0,
         diff_del_gutter: 0xFECDD3,
         success_surface: 0xDCFCE7,
-        full_access: 0x0284C7,
+        full_access: 0xEA580C,
         hud_bg: 0xFFFFFF,
         gutter: 0xF5F5F4,
         hairline_tint: 0x1C1917,
