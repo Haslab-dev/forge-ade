@@ -1380,6 +1380,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
                 if !dup {
                     s.eng.settings.integrations.safety_whitelist.push(pat)
+                    s.eng.rakit.safety_whitelist = s.eng.settings.integrations.safety_whitelist.clone()
                     s.pending = .SaveIntegrations
                     s.toast_message = "Added whitelist prefix"
                     s.toast_tone = .Success
@@ -1394,6 +1395,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     if wi != index { next.push(s.eng.settings.integrations.safety_whitelist[wi].clone()) }
                 }
                 s.eng.settings.integrations.safety_whitelist = next
+                s.eng.rakit.safety_whitelist = s.eng.settings.integrations.safety_whitelist.clone()
                 s.pending = .SaveIntegrations
                 s.toast_message = "Removed whitelist prefix"
                 s.toast_tone = .Info
@@ -4271,6 +4273,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.eng.settings.integrations.browser_headless = s.settings_browser_headless
             s.eng.settings.integrations.browser_autofollow = s.settings_browser_autofollow
             s.eng.settings.integrations.computer_use_enabled = s.settings_computer_use
+            s.eng.rakit.safety_whitelist = s.eng.settings.integrations.safety_whitelist.clone()
             s.eng.settings.save_best_effort()
         }
         .SaveSchedulesDisk => {

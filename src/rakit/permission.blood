@@ -122,6 +122,7 @@ pub struct PermContext {
     rules: Ruleset = Ruleset {}
     session_allow: Vec<Rule> = []
     disallowed: Vec<str> = []
+    safety_whitelist: Vec<str> = []
 }
 
 /// Result of `check(...)`.
@@ -384,6 +385,22 @@ priv fn check_compound_bash(sub_cmds: [str], meta: ToolMeta, ctx: PermContext) -
     }
 }
 
+/// Detect high-risk shell commands that must require explicit approval even in Full access (`Yolo`) mode.
+pub fn is_high_risk_bash(cmd: str) -> bool {
+    let c = to_lower_ascii(cmd.trim())
+    c.contains("rm -rf")
+        || c.contains("rm -fr")
+        || c.contains("git push --force")
+        || c.contains("git push -f")
+        || c.contains("git reset --hard")
+        || c.contains("drop table")
+        || c.contains("drop database")
+        || c.contains("truncate table")
+        || c.contains("sudo rm")
+        || c.contains("mkfs.")
+        || c.contains("dd if=")
+}
+
 priv fn is_edit_tool(tool: str) -> bool {
     tool == "Write"
         || tool == "Edit"
@@ -441,6 +458,29 @@ pub fn check(tool: str, meta: ToolMeta, input: Map<str, str>, ctx: PermContext) 
             return Decision { action: .Allow }
         }
         return Decision { action: .Deny, message: "plan mode allows read-only tools only" }
+    }
+    if eq_ignore_case(tool, "bash") {
+        let cmd = match input.get_view("command") {
+            .Some(v) => v.to_owned(),
+            .None => match input.get_view("cmd") {
+                .Some(v2) => v2.to_owned(),
+                .None => "",
+            },
+        }
+        let wl_hit = forge_ade_blood.core.settings.command_matches_whitelist(cmd, ctx.safety_whitelist.view_of())
+        if ctx.mode == .Yolo {
+            if !wl_hit && is_high_risk_bash(cmd) {
+                return Decision {
+                    action: .Ask,
+                    message: "high-risk command requires approval (or add prefix to Safety Whitelist)",
+                    always_ask: true,
+                }
+            }
+            return Decision { action: .Allow }
+        }
+        if wl_hit && !is_high_risk_bash(cmd) && ctx.mode != .Auto {
+            return Decision { action: .Allow }
+        }
     }
     if ctx.mode == .Yolo {
         return Decision { action: .Allow }

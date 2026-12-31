@@ -48,6 +48,7 @@ pub struct RakitEngine {
     plan_mode: forge_ade_blood.rakit.tools_ext.PlanModeState
     file_state: forge_ade_blood.rakit.tools_ext.FileStateTracker
     perm_settings: forge_ade_blood.rakit.permission.Settings = forge_ade_blood.rakit.permission.Settings {}
+    safety_whitelist: Vec<str> = []
     session_allow: Vec<str> = []
     turns: Vec<SessionTurnState> = []
     checkpoint_turn: u64 = 0
@@ -215,6 +216,7 @@ pub fn RakitEngine.execute_tool_checked(
         rules: e.perm_settings.permissions.clone(),
         session_allow: sa_rules,
         disallowed: e.perm_settings.disallowed_tools.clone(),
+        safety_whitelist: e.safety_whitelist.clone(),
     }
     let decision = forge_ade_blood.rakit.permission.check(canon, spec.to_perm_meta(), args, perm_ctx)
     match decision.action {

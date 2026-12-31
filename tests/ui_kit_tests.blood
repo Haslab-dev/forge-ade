@@ -690,4 +690,19 @@ test "safety whitelist prefix matching and legacy json decode work reliably" {
     assert(st.eng.settings.integrations.safety_whitelist.len() == 1)
     ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.RemoveSafetyWlEntry { index: 0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
     assert(st.eng.settings.integrations.safety_whitelist.is_empty())
+    assert(st.eng.rakit.safety_whitelist.is_empty())
+
+    // Runtime permission enforcement: high-risk bash asks even in Yolo mode unless whitelisted!
+    let meta = forge_ade_blood.rakit.permission.ToolMeta { name: "bash", read_only: false, destructive: true }
+    let m1: Map<str, str> = Map.new()
+    m1.insert("command", "rm -rf /tmp/danger")
+    let ctx_yolo = forge_ade_blood.rakit.permission.PermContext { mode: .Yolo }
+    assert(forge_ade_blood.rakit.permission.check("bash", meta, m1, ctx_yolo).action == .Ask)
+
+    let m2: Map<str, str> = Map.new()
+    m2.insert("command", "git push --force origin main")
+    assert(forge_ade_blood.rakit.permission.check("bash", meta, m2, ctx_yolo).action == .Ask)
+
+    let ctx_wl = forge_ade_blood.rakit.permission.PermContext { mode: .Yolo, safety_whitelist: ["rm -rf /tmp/danger"] }
+    assert(forge_ade_blood.rakit.permission.check("bash", meta, m1, ctx_wl).action == .Allow)
 }

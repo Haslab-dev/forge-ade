@@ -643,6 +643,7 @@ pub fn ForgeEngine.bootstrap(mut eng: ForgeEngine) needs { std.sys.Env, std.sys.
     }
     eng.rakit.load()
     eng.settings.load()
+    eng.rakit.safety_whitelist = eng.settings.integrations.safety_whitelist.clone()
     eng.board.bind_workspace(eng.workspace_root, eng.data_dir)
     eng.board.load()
     eng.bots.load()
