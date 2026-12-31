@@ -38,6 +38,9 @@ pub extern service WkWebViewSys {
     fn editor_mark_clean() = "forge_editor_mark_clean"
     fn editor_caret_line() -> i32 = "forge_editor_caret_line"
     fn editor_caret_col() -> i32 = "forge_editor_caret_col"
+    fn editor_set_spans(spans: [u8]) = "forge_editor_set_spans"
+    fn editor_select_range(utf8_start: i32, utf8_len: i32) = "forge_editor_select_range"
+    fn editor_replace_all(find: [u8], repl: [u8]) -> i32 = "forge_editor_replace_all"
 }
 
 pub const CURSOR_ARROW: i32 = 0
@@ -132,6 +135,18 @@ pub fn editor_caret_line() -> u64 needs { WkWebViewSys } {
 pub fn editor_caret_col() -> u64 needs { WkWebViewSys } {
     let col = WkWebViewSys.editor_caret_col()
     if col < 1 { 1 } else { col.to_u64() }
+}
+
+pub fn editor_set_spans(spans_spec: str) needs { WkWebViewSys } {
+    WkWebViewSys.editor_set_spans(std.bytes.of_str(spans_spec))
+}
+
+pub fn editor_select_range(utf8_start: u64, utf8_len: u64) needs { WkWebViewSys } {
+    WkWebViewSys.editor_select_range(utf8_start.to_i32(), utf8_len.to_i32())
+}
+
+pub fn editor_replace_all(find: str, repl: str) -> i32 needs { WkWebViewSys } {
+    WkWebViewSys.editor_replace_all(std.bytes.of_str(find), std.bytes.of_str(repl))
 }
 
 pub fn poll_dropped_file() -> Option<str> needs { WkWebViewSys } {

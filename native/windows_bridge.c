@@ -177,3 +177,9 @@ int32_t forge_editor_is_dirty(void) { return 0; }
 void forge_editor_mark_clean(void) {}
 int32_t forge_editor_caret_line(void) { return 1; }
 int32_t forge_editor_caret_col(void) { return 1; }
+void forge_editor_set_spans(const uint8_t *ptr, size_t len) { (void)ptr; (void)len; }
+void forge_editor_select_range(int32_t utf8_start, int32_t utf8_len) { (void)utf8_start; (void)utf8_len; }
+int32_t forge_editor_replace_all(const uint8_t *find_ptr, size_t find_len, const uint8_t *repl_ptr, size_t repl_len) {
+    (void)find_ptr; (void)find_len; (void)repl_ptr; (void)repl_len;
+    return 0;
+}

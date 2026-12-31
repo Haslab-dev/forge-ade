@@ -151,6 +151,7 @@ pub fn draw_nav_rail(
                 v.on_click(Msg.ToggleHistoryFlyout)
                 let _ = draw_tabler_icon(s, mut v, "r-auto-ic", "History", if s.show_history_flyout { "t" } else { "m" }, 16.0)
             }
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "History", "⌘H", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         }
 
         let st_rail_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
@@ -167,6 +168,7 @@ pub fn draw_nav_rail(
                     v.on_click(Msg.ToggleSidebar)
                     let _ = draw_tabler_icon(s, mut v, "r-bp-ic", "PanelLeft", if sb_vis { "t" } else { "m" }, 16.0)
                 }
+                forge_ade_blood.ui.kit.attach_tooltip(mut v, "Toggle Sidebar", "⌘B", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             }
             if s.mode == .Editor || s.mode == .Git {
                 // Native Editor Rail Zone C: Git Branch (with centered icon + top-right dirty pill) + Workspace Search
@@ -200,7 +202,9 @@ pub fn draw_nav_rail(
                         }
                     }
                 }
+                forge_ade_blood.ui.kit.attach_tooltip(mut v, "Git Changes", "⇧⌘G", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
                 rail_tabler_btn(s, mut v, "r-ed-search", "Search", s.mode == .Editor && s.editor_tab == .Search, false, pal.ok, pal, Msg.OpenModal { modal: .ProjectSearch })
+                forge_ade_blood.ui.kit.attach_tooltip(mut v, "Search Project", "⇧⌘F", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             }
             if s.mode == .Agent && s.agent_pane == .Chat {
                 let shortcuts = s.eng.cached_rail_shortcuts
@@ -298,6 +302,7 @@ pub fn draw_nav_rail(
                 v.on_click(Msg.NewSession { persona_id: "orchestrator" })
                 let _ = draw_tabler_icon(s, mut v, "r-new-ic", "Plus", "m", 15.0)
             }
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "New Session", "⌘N", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         }
 
         // Zone C / Zone D Divider
@@ -329,9 +334,12 @@ pub fn draw_nav_rail(
                 v.rect("r-ssh-dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_ssh_dot })
             }
         }
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "SSH Hosts & Tunnels", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
 
         rail_tabler_btn(s, mut v, "r-music", "Music", s.active_modal == .Music, false, pal.accent, pal, Msg.OpenModal { modal: .Music })
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "Music Player", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         rail_tabler_btn(s, mut v, "r-settings", "Settings", s.mode == .Settings, false, pal.ok, pal, Msg.SetMode { mode: .Settings })
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "Settings", "⌘,", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         v.rect("rail-bot-pad", ui.Box { w: .Fill, h: .Fixed { pt: 10.0 } })
     }
 }

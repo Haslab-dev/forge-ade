@@ -44,8 +44,10 @@ pub fn draw_tooltip_overlay<Msg>(
     mut v: ui.View<Msg>,
     ts: TooltipState,
     t: KitTheme,
+    now_ns: u64 = 0,
 ) {
     if !ts.active || ts.label.trim().is_empty() { return }
+    if ts.show_at_ns > 0 && now_ns > 0 && now_ns < ts.show_at_ns { return }
     let vw = v.width()
     let vh = v.height()
     let est_w = (ts.label.len() + ts.shortcut.len() + 4).to_f32() * 6.8 + 16.0

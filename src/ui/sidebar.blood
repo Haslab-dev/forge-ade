@@ -337,8 +337,8 @@ pub fn draw_agent_sidebar(
                     let menu_name = leaf.clone()
                     let menu_dir = wp.clone()
                     v.row("ag-p-$i", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_proj }) { mut v =>
-                        v.on_click(Msg.ToggleProject { name: leaf.clone() })
                         v.row("ag-pl-$i", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                            v.on_click(Msg.ToggleProject { name: leaf.clone() })
                             let _ = draw_tabler_icon(s, mut v, "ag-pc-$i", if expanded { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
                             let _ = draw_cached_icon(s, mut v, "ag-pa-$i", "proj-${leaf}", 18.0)
                             if !icon_ready(s, "proj-${leaf}") {

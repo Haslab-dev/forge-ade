@@ -68,6 +68,47 @@ pub fn detect_lang(path_or_lang: str) -> str {
     "plain"
 }
 
+/// Encode highlighted lines into compact `"byteStart,byteLen,rgbU32\n"` spans
+/// consumed by macOS native `NSTextView` syntax coloring (`forge_editor_set_spans`).
+pub fn encode_native_spans(hl_lines: [Vec<Span>], dark: bool) -> str {
+    let pal = if dark {
+        forge_ade_blood.core.editor_theme.syntax_dark()
+    } else {
+        forge_ade_blood.core.editor_theme.syntax_light()
+    }
+    let out = ""
+    let byte_pos: u64 = 0
+    let emitted: u64 = 0
+    for li in 0..hl_lines.len() {
+        let line_spans = hl_lines[li]
+        for si in 0..line_spans.len() {
+            let sp = line_spans[si]
+            let slen = sp.text.len()
+            if slen > 0 && emitted < 12000 {
+                let rgb: u32 = match sp.kind {
+                    .Plain => 0u32,
+                    .Keyword => pal.keyword,
+                    .TypeName => pal.type_name,
+                    .FuncName => pal.func_name,
+                    .StringLit => pal.string_lit,
+                    .Comment => pal.comment,
+                    .NumberLit => pal.number_lit,
+                    .Operator => pal.operator,
+                    .PropKey => pal.property,
+                }
+                if rgb != 0u32 {
+                    out.push("${byte_pos},${slen},${rgb}\n")
+                    emitted += 1
+                }
+            }
+            byte_pos += slen
+        }
+        // Account for `\n` line separator between highlighted lines.
+        byte_pos += 1
+    }
+    out
+}
+
 pub fn lang_display_label(path_or_lang: str) -> str {
     let l = detect_lang(path_or_lang)
     if l == "blood" { "Blood" }

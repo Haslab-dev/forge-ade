@@ -1258,6 +1258,10 @@ pub struct AppState {
     editor_cursor_col: u64 = 1
     native_editor_loaded_path: str = ""
     native_editor_loaded_dark: bool = true
+    native_editor_spans_sig: str = ""
+    editor_find_select_pending: bool = false
+    editor_replace_pending: bool = false
+    frame_now_ns: u64 = 0
     native_editor_was_open: bool = false
     dragging_file: bool = false
     editor_dirty: bool = false

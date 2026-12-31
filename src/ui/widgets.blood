@@ -163,6 +163,7 @@ pub fn chip_btn(
         v.on_click(move msg)
         v.text("${key}-tx", label, st_lbl)
     }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
 /// Primary accent button (e.g., `New Task`, `Save Provider`) with Crisp Rounded tokens.
@@ -188,6 +189,7 @@ pub fn primary_btn(
         v.on_click(move msg)
         v.text("${key}-tx", label, st_lbl)
     }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
 /// Segmented control tab item (e.g. `Kanban | List`, `Preview | Split | Code`, `Canvas | Paint | Vault`).
@@ -213,6 +215,7 @@ pub fn seg_tab(
         v.on_click(move msg)
         v.text("${key}-tx", label, st_tx)
     }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
 /// Pill toggle switch matching original ForgeADE's General Settings switches.
@@ -247,6 +250,7 @@ pub fn toggle_switch(
         v.on_click(move msg)
         v.rect("${key}-knob", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: st_knob })
     }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
 /// Horizontal quota/usage progress bar matching Accounts & Quota cards.

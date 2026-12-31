@@ -176,6 +176,7 @@ pub fn draw_unified_header(
                     }
                 }
                 hdr_tabler_btn(s, mut v, "h-new-tab", "Plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+                forge_ade_blood.ui.kit.attach_tooltip(mut v, "New Session", "⌘N", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
                 v.rect("hdr-tabs-flex", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
             } else if s.mode == .Editor {
                 // Clean ForgeADE/VSCode-style flush open file tabs directly in the unified header (no duplicate bar!).
@@ -298,9 +299,13 @@ pub fn draw_unified_header(
                     v.rect("h-git-dot", ui.Box { w: .Fixed { pt: 5.5 }, h: .Fixed { pt: 5.5 }, style: st_gd })
                 }
             }
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Changes", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-notes", "FileText", s.show_right_drawer && s.right_drawer_tab == .Notes, pal, Msg.SetRightDrawerTab { tab: .Notes })
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Thread Notes", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-split", "LayoutGrid", s.show_split_menu || s.split_layout_mode > 0u8, pal, Msg.ToggleSplitMenu)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Split Panes", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-rdraw", "PanelRight", s.show_right_drawer, pal, Msg.ToggleRightDrawer)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Right Drawer", "⌘J", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         }
     }
 }

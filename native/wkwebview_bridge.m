@@ -773,15 +773,114 @@ int32_t forge_macos_poll_dropped_file(uint8_t *out_buf, size_t out_cap) {
 @interface ForgeEditorDelegate : NSObject <NSTextViewDelegate>
 @end
 
+@interface ForgeLineNumberRuler : NSRulerView
+@property (nonatomic, weak) NSTextView *editorView;
+@property (nonatomic, strong) NSColor *bgColor;
+@property (nonatomic, strong) NSColor *fgColor;
+@property (nonatomic, strong) NSColor *activeFgColor;
+@property (nonatomic, strong) NSColor *sepColor;
+@property (nonatomic, strong) NSFont *rulerFont;
+@end
+
 static NSScrollView *g_ed_scroll = nil;
 static NSTextView *g_ed_text = nil;
 static ForgeEditorDelegate *g_ed_del = nil;
+static ForgeLineNumberRuler *g_ed_ruler = nil;
 static int32_t g_ed_dirty = 0;
 static int32_t g_ed_has_frame = 0;
 static double g_ed_lx = 0, g_ed_ly = 0, g_ed_lw = 0, g_ed_lh = 0;
 static int32_t g_ed_lvis = -1;
 static int32_t g_ed_caret_line = 1;
 static int32_t g_ed_caret_col = 1;
+
+@implementation ForgeLineNumberRuler
+- (instancetype)initWithScrollView:(NSScrollView *)sv editorView:(NSTextView *)tv {
+    self = [super initWithScrollView:sv orientation:NSVerticalRuler];
+    if (self) {
+        self.editorView = tv;
+        self.clientView = tv;
+        self.ruleThickness = 46.0;
+        self.bgColor = [NSColor colorWithSRGBRed:0.05 green:0.06 blue:0.08 alpha:1.0];
+        self.fgColor = [NSColor colorWithSRGBRed:0.35 green:0.38 blue:0.44 alpha:1.0];
+        self.activeFgColor = [NSColor colorWithSRGBRed:0.92 green:0.94 blue:0.97 alpha:1.0];
+        self.sepColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.08];
+        self.rulerFont = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightRegular];
+    }
+    return self;
+}
+- (void)drawHashMarksAndLabelsInRect:(NSRect)rect {
+    (void)rect;
+    NSRect bounds = self.bounds;
+    [self.bgColor setFill];
+    NSRectFill(bounds);
+    [self.sepColor setFill];
+    NSRectFill(NSMakeRect(bounds.size.width - 1.0, 0.0, 1.0, bounds.size.height));
+    NSTextView *tv = self.editorView;
+    if (!tv || !tv.layoutManager || !tv.textContainer) return;
+    NSString *s = tv.string ?: @"";
+    NSLayoutManager *lm = tv.layoutManager;
+    NSTextContainer *tc = tv.textContainer;
+    NSRect visRect = self.scrollView.contentView.bounds;
+    NSRange glyphRange = [lm glyphRangeForBoundingRect:visRect inTextContainer:tc];
+    NSRange charRange = [lm characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
+    CGFloat yOff = tv.textContainerInset.height - visRect.origin.y;
+    NSUInteger lineNo = 1;
+    for (NSUInteger i = 0; i < charRange.location && i < s.length; i++) {
+        if ([s characterAtIndex:i] == '\n') lineNo += 1;
+    }
+    NSDictionary *attrsNormal = @{ NSFontAttributeName: self.rulerFont, NSForegroundColorAttributeName: self.fgColor };
+    NSDictionary *attrsActive = @{ NSFontAttributeName: self.rulerFont, NSForegroundColorAttributeName: self.activeFgColor };
+    NSUInteger pos = charRange.location;
+    NSUInteger endPos = NSMaxRange(charRange);
+    if (s.length == 0) {
+        NSString *lbl = @"1";
+        NSSize sz = [lbl sizeWithAttributes:attrsActive];
+        [lbl drawAtPoint:NSMakePoint(bounds.size.width - sz.width - 9.0, tv.textContainerInset.height - visRect.origin.y) withAttributes:attrsActive];
+        return;
+    }
+    while (pos <= endPos && pos <= s.length) {
+        NSRange lineRange = [s lineRangeForRange:NSMakeRange(pos < s.length ? pos : s.length, 0)];
+        NSUInteger glyphIdx = [lm glyphIndexForCharacterAtIndex:(lineRange.location < s.length ? lineRange.location : s.length - 1)];
+        NSRect lRect = [lm lineFragmentRectForGlyphAtIndex:glyphIdx effectiveRange:NULL];
+        NSString *lbl = [NSString stringWithFormat:@"%lu", (unsigned long)lineNo];
+        NSDictionary *attrs = ((int32_t)lineNo == g_ed_caret_line) ? attrsActive : attrsNormal;
+        NSSize sz = [lbl sizeWithAttributes:attrs];
+        CGFloat py = lRect.origin.y + yOff + (lRect.size.height - sz.height) * 0.5;
+        [lbl drawAtPoint:NSMakePoint(bounds.size.width - sz.width - 9.0, py) withAttributes:attrs];
+        if (NSMaxRange(lineRange) <= pos) break;
+        pos = NSMaxRange(lineRange);
+        lineNo += 1;
+        if (pos == s.length) {
+            if (s.length > 0 && [s characterAtIndex:s.length - 1] == '\n') {
+                NSRect exRect = [lm extraLineFragmentRect];
+                if (exRect.size.height > 0) {
+                    NSString *elbl = [NSString stringWithFormat:@"%lu", (unsigned long)lineNo];
+                    NSDictionary *ea = ((int32_t)lineNo == g_ed_caret_line) ? attrsActive : attrsNormal;
+                    NSSize esz = [elbl sizeWithAttributes:ea];
+                    CGFloat epy = exRect.origin.y + yOff + (exRect.size.height - esz.height) * 0.5;
+                    [elbl drawAtPoint:NSMakePoint(bounds.size.width - esz.width - 9.0, epy) withAttributes:ea];
+                }
+            }
+            break;
+        }
+    }
+}
+@end
+
+static NSUInteger forge_utf8_to_utf16_offset(const char *utf8, size_t utf8_len, size_t target_byte) {
+    if (target_byte > utf8_len) target_byte = utf8_len;
+    NSUInteger u16 = 0;
+    size_t i = 0;
+    while (i < target_byte) {
+        unsigned char c = (unsigned char)utf8[i];
+        if (c < 0x80) { i += 1; u16 += 1; }
+        else if ((c & 0xE0) == 0xC0) { i += 2; u16 += 1; }
+        else if ((c & 0xF0) == 0xE0) { i += 3; u16 += 1; }
+        else if ((c & 0xF8) == 0xF0) { i += 4; u16 += 2; }
+        else { i += 1; u16 += 1; }
+    }
+    return u16;
+}
 
 static void forge_ed_update_caret(NSTextView *tv) {
     NSString *s = tv.string ?: @"";
@@ -797,6 +896,7 @@ static void forge_ed_update_caret(NSTextView *tv) {
     }
     g_ed_caret_line = line;
     g_ed_caret_col = (int32_t)(loc - lineStart) + 1;
+    if (g_ed_ruler) [g_ed_ruler setNeedsDisplay:YES];
 }
 
 @implementation ForgeEditorDelegate
@@ -804,6 +904,7 @@ static void forge_ed_update_caret(NSTextView *tv) {
     (void)notification;
     g_ed_dirty = 1;
     if (g_ed_text) forge_ed_update_caret(g_ed_text);
+    if (g_ed_ruler) [g_ed_ruler setNeedsDisplay:YES];
     forge_post_wakeup_event();
 }
 - (void)textViewDidChangeSelection:(NSNotification *)notification {
@@ -847,6 +948,18 @@ static void forge_ed_ensure_created(void) {
     g_ed_del = [[ForgeEditorDelegate alloc] init];
     tv.delegate = g_ed_del;
     sv.documentView = tv;
+    g_ed_ruler = [[ForgeLineNumberRuler alloc] initWithScrollView:sv editorView:tv];
+    sv.verticalRulerView = g_ed_ruler;
+    sv.hasVerticalRuler = YES;
+    sv.rulersVisible = YES;
+    [[sv contentView] setPostsBoundsChangedNotifications:YES];
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSViewBoundsDidChangeNotification
+                                                      object:[sv contentView]
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *n) {
+        (void)n;
+        if (g_ed_ruler) [g_ed_ruler setNeedsDisplay:YES];
+    }];
     [sv setHidden:YES];
     [parent addSubview:sv positioned:NSWindowAbove relativeTo:nil];
     g_ed_scroll = sv;
@@ -905,6 +1018,19 @@ void forge_editor_set_text(const uint8_t *ptr, size_t len, int32_t dark, double 
         g_ed_text.textColor = fgCol;
         g_ed_text.insertionPointColor = fgCol;
         g_ed_text.font = font;
+        if (g_ed_ruler) {
+            g_ed_ruler.bgColor = dark
+                ? [NSColor colorWithSRGBRed:0.047 green:0.059 blue:0.078 alpha:1.0]
+                : [NSColor colorWithSRGBRed:0.98 green:0.98 blue:0.976 alpha:1.0];
+            g_ed_ruler.fgColor = dark
+                ? [NSColor colorWithSRGBRed:0.36 green:0.39 blue:0.46 alpha:1.0]
+                : [NSColor colorWithSRGBRed:0.55 green:0.55 blue:0.62 alpha:1.0];
+            g_ed_ruler.activeFgColor = fgCol;
+            g_ed_ruler.sepColor = dark
+                ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.08]
+                : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.08];
+            g_ed_ruler.rulerFont = [NSFont monospacedDigitSystemFontOfSize:(fsz - 1.5 > 9.5 ? fsz - 1.5 : 9.5) weight:NSFontWeightRegular];
+        }
         if (@available(macOS 10.14, *)) {
             g_ed_scroll.appearance = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
         }
@@ -912,7 +1038,110 @@ void forge_editor_set_text(const uint8_t *ptr, size_t len, int32_t dark, double 
         g_ed_dirty = 0;
         g_ed_caret_line = 1;
         g_ed_caret_col = 1;
+        if (g_ed_ruler) [g_ed_ruler setNeedsDisplay:YES];
     });
+}
+
+void forge_editor_set_spans(const uint8_t *ptr, size_t len) {
+    NSString *spansStr = forge_wv_nsstring(ptr, len);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_ed_text || !g_ed_text.textStorage) return;
+        NSString *doc = g_ed_text.string ?: @"";
+        if (doc.length == 0) return;
+        const char *utf8 = [doc UTF8String];
+        if (!utf8) return;
+        size_t utf8_len = strlen(utf8);
+        NSTextStorage *ts = g_ed_text.textStorage;
+        NSColor *baseFg = g_ed_text.textColor ?: [NSColor whiteColor];
+        [ts beginEditing];
+        [ts addAttribute:NSForegroundColorAttributeName value:baseFg range:NSMakeRange(0, doc.length)];
+        const char *sp = [spansStr UTF8String];
+        if (sp) {
+            size_t last_b = 0;
+            NSUInteger last_u16 = 0;
+            const char *p = sp;
+            while (*p) {
+                char *end1 = NULL;
+                unsigned long b_start = strtoul(p, &end1, 10);
+                if (!end1 || *end1 != ',') break;
+                char *end2 = NULL;
+                unsigned long b_len = strtoul(end1 + 1, &end2, 10);
+                if (!end2 || *end2 != ',') break;
+                char *end3 = NULL;
+                unsigned long rgb = strtoul(end2 + 1, &end3, 10);
+                p = end3;
+                while (*p && *p != '\n') p++;
+                if (*p == '\n') p++;
+                if (b_len == 0 || b_start >= utf8_len) continue;
+                size_t b_end = b_start + b_len;
+                if (b_end > utf8_len) b_end = utf8_len;
+                NSUInteger u_start = 0;
+                if (b_start >= last_b) {
+                    u_start = last_u16 + forge_utf8_to_utf16_offset(utf8 + last_b, utf8_len - last_b, b_start - last_b);
+                } else {
+                    u_start = forge_utf8_to_utf16_offset(utf8, utf8_len, b_start);
+                }
+                NSUInteger u_len = forge_utf8_to_utf16_offset(utf8 + b_start, utf8_len - b_start, b_end - b_start);
+                last_b = b_end;
+                last_u16 = u_start + u_len;
+                if (u_start < doc.length && u_len > 0) {
+                    if (u_start + u_len > doc.length) u_len = doc.length - u_start;
+                    NSColor *col = [NSColor colorWithSRGBRed:((rgb >> 16) & 0xFF) / 255.0
+                                                       green:((rgb >> 8) & 0xFF) / 255.0
+                                                        blue:(rgb & 0xFF) / 255.0
+                                                       alpha:1.0];
+                    [ts addAttribute:NSForegroundColorAttributeName value:col range:NSMakeRange(u_start, u_len)];
+                }
+            }
+        }
+        [ts endEditing];
+    });
+}
+
+void forge_editor_select_range(int32_t utf8_start, int32_t utf8_len) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_ed_text) return;
+        NSString *doc = g_ed_text.string ?: @"";
+        const char *utf8 = [doc UTF8String];
+        if (!utf8) return;
+        size_t total = strlen(utf8);
+        size_t bs = utf8_start < 0 ? 0 : (size_t)utf8_start;
+        size_t bl = utf8_len < 0 ? 0 : (size_t)utf8_len;
+        if (bs > total) bs = total;
+        if (bs + bl > total) bl = total - bs;
+        NSUInteger us = forge_utf8_to_utf16_offset(utf8, total, bs);
+        NSUInteger ul = forge_utf8_to_utf16_offset(utf8 + bs, total - bs, bl);
+        if (us + ul > doc.length) ul = doc.length > us ? doc.length - us : 0;
+        NSRange rng = NSMakeRange(us, ul);
+        [g_ed_text setSelectedRange:rng];
+        [g_ed_text scrollRangeToVisible:rng];
+        forge_ed_update_caret(g_ed_text);
+    });
+}
+
+int32_t forge_editor_replace_all(const uint8_t *find_ptr, size_t find_len, const uint8_t *repl_ptr, size_t repl_len) {
+    NSString *findStr = forge_wv_nsstring(find_ptr, find_len);
+    NSString *replStr = forge_wv_nsstring(repl_ptr, repl_len);
+    if (findStr.length == 0) return 0;
+    __block int32_t count = 0;
+    void (^replBlk)(void) = ^{
+        if (!g_ed_text) return;
+        NSString *doc = g_ed_text.string ?: @"";
+        NSMutableString *next = [doc mutableCopy];
+        NSUInteger n = [next replaceOccurrencesOfString:findStr withString:replStr options:0 range:NSMakeRange(0, next.length)];
+        if (n > 0) {
+            NSRange full = NSMakeRange(0, doc.length);
+            if ([g_ed_text shouldChangeTextInRange:full replacementString:next]) {
+                [g_ed_text replaceCharactersInRange:full withString:next];
+                [g_ed_text didChangeText];
+                g_ed_dirty = 1;
+                count = (int32_t)n;
+            }
+        }
+    };
+    if ([NSThread isMainThread]) replBlk();
+    else dispatch_sync(dispatch_get_main_queue(), replBlk);
+    return count;
 }
 
 int32_t forge_editor_get_text(uint8_t *out_buf, size_t out_cap) {

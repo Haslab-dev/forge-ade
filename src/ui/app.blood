@@ -92,23 +92,6 @@ priv fn resolve_asset_path(workspace_root: str, resource_dir: str, rel: str) -> 
     rel.clone()
 }
 
-priv fn ensure_editor_document(mut s: AppState, window: u64) {
-    if !s.editor_doc_ready || s.editor_doc_path != s.editor_path {
-        if ui.SharedDocument.new(ui.key("forge-editor-${s.editor_path}"), s.editor_draft.clone(), ui.doc.HistoryLimit {}, 2) is .Some(doc) {
-            s.editor_doc = doc
-            s.editor_doc_ready = true
-            s.editor_doc_path = s.editor_path.clone()
-            s.editor_pane_ready = false
-        }
-    }
-    if s.editor_doc_ready && !s.editor_pane_ready {
-        if s.editor_doc.mount(ui.key("forge-editor-pane"), window) is .Some(owner) {
-            s.editor_pane = owner
-            s.editor_pane_ready = true
-        }
-    }
-}
-
 priv fn bot_history_ready(s: AppState, bot_id: str) -> bool {
     for id in s.bot_hist_cache_ids {
         if id == bot_id { return true }
@@ -456,6 +439,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CloseRequested => cmds.quit(),
         .SetMode { mode } => {
             s.hovered_cursor = 0
+            s.tooltip.active = false
+            s.tooltip.label = ""
             s.show_quota_popover = false
             s.show_header_menu = false
             if mode == .Settings && s.mode != .Settings {
@@ -1282,6 +1267,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 && (s.tooltip.anchor_x - x).abs() < 2.0 && (s.tooltip.anchor_y - y).abs() < 2.0 {
                 return
             }
+            s.hovered_cursor = 1
+            let delay_at = if s.frame_now_ns > 0 { s.frame_now_ns + 350_000_000u64 } else { 0u64 }
             s.tooltip = forge_ade_blood.ui.kit.TooltipState {
                 active: !label.is_empty(),
                 label,
@@ -1290,14 +1277,18 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 anchor_y: y,
                 anchor_w: w,
                 anchor_h: h,
+                show_at_ns: delay_at,
             }
         }
         .HideTooltip => {
+            if s.hovered_cursor == 1 { s.hovered_cursor = 0 }
             if !s.tooltip.active { return }
             s.tooltip.active = false
             s.tooltip.label = ""
+            s.tooltip.show_at_ns = 0
         }
         .SetCursor { kind } => {
+            if s.hovered_cursor == kind { return }
             s.hovered_cursor = kind
         }
         .PickLocalWorkspace => {
@@ -1398,6 +1389,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.selected_bot_task_id = ""
         }
         .OpenModal { modal } => {
+            s.tooltip.active = false
+            s.tooltip.label = ""
+            s.hovered_cursor = 0
             s.show_quota_popover = false
             s.show_header_menu = false
             s.show_model_picker = false
@@ -2810,14 +2804,21 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
                 let ln = hits[s.editor_find_match_idx]
                 s.editor_cursor_line = if ln > 0 { ln - 1 } else { 0 }
+                s.editor_find_select_pending = true
             }
         }
         .EditorReplaceAll => {
             if !s.editor_find_query.is_empty() {
-                s.editor_draft = forge_ade_blood.core.editor_scope.replace_all_in_file(s.editor_draft, s.editor_find_query, s.editor_replace_draft)
-                s.editor_dirty = s.editor_draft != s.editor_disk_baseline
-                recompute_editor_hl(mut s)
-                s.editor_status = "Replaced all occurrences"
+                if s.native_editor_was_open && s.native_editor_loaded_path == s.editor_path {
+                    s.editor_replace_pending = true
+                    s.editor_status = "Replacing in native editor..."
+                } else {
+                    s.editor_draft = forge_ade_blood.core.editor_scope.replace_all_in_file(s.editor_draft, s.editor_find_query, s.editor_replace_draft)
+                    s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                    s.native_editor_spans_sig = ""
+                    recompute_editor_hl(mut s)
+                    s.editor_status = "Replaced all occurrences"
+                }
             }
         }
         .EditorToggleDiffMode => s.editor_diff_mode = !s.editor_diff_mode,
@@ -2827,6 +2828,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !s.inline_ai_proposed.is_empty() {
                 s.editor_draft = std.mem.take(mut s.inline_ai_proposed)
                 s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                s.native_editor_loaded_path = ""
+                s.native_editor_spans_sig = ""
                 recompute_editor_hl(mut s)
                 s.show_inline_ai = false
                 s.inline_ai_draft = ""
@@ -3613,9 +3616,9 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.toast_tone = .Info
         }
         .PickBackgroundImage => {
-            let paths = forge_ade_blood.core.wkwebview.pick_files("Choose Wallpaper Image")
-            if !paths.is_empty() {
-                s.eng.theme.background_image_path = paths[0].clone()
+            let picked = forge_ade_blood.core.wkwebview.pick_file("Choose Wallpaper Image", "png,jpg,jpeg,webp,gif,bmp,heic")
+            if !picked.is_empty() {
+                s.eng.theme.background_image_path = picked
                 s.eng.theme.background_kind = "image"
                 s.eng.save_ui_prefs()
                 s.toast_message = "Wallpaper updated"
@@ -5409,7 +5412,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
     if s.mode == .Settings {
         draw_settings_surface(s, mut v, pal)
         if s.tooltip.active {
-            forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme())
+            forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme(), s.frame_now_ns)
         }
         return
     }
@@ -5784,7 +5787,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if s.tooltip.active {
-            forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme())
+            forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme(), s.frame_now_ns)
         }
     }
 }
@@ -6213,6 +6216,11 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         }
         // Real-time `.forge/board_tasks.json` watcher (1s cadence) & Toast auto-dismiss (4s)
         let now_watch_ns = r.now_ns()
+        app_state.frame_now_ns = now_watch_ns
+        if app_state.tooltip.active && app_state.tooltip.show_at_ns > 0 && now_watch_ns >= app_state.tooltip.show_at_ns {
+            app_state.tooltip.show_at_ns = 0
+            r.invalidate_all()
+        }
         if !app_state.toast_message.is_empty() {
             if app_state.toast_shown_ns == 0 {
                 app_state.toast_shown_ns = now_watch_ns
@@ -6247,12 +6255,17 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 r.invalidate_all()
             }
         }
+        let any_bg_running = false
+        for bg_s in app_state.eng.rakit.agents.sessions {
+            if bg_s.state == .Running { any_bg_running = true; break }
+        }
         let is_streaming = !app_state.streaming_msg_id.is_empty()
             || app_state.eng.rakit.acp.stream_active
             || app_state.eng.rakit.stream_started
             || app_state.inline_ai_stream_active
             || app_state.studio_stream_active
             || app_state.bot_async_active
+            || any_bg_running
         let has_pty = !app_state.term_rt.tabs.is_empty()
         r.set_idle_wait_ms(if is_streaming || has_pty { 16u64 } else { 64u64 })
         if is_streaming {
@@ -6312,34 +6325,96 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 || app_state.show_acp_picker
                 || !app_state.context_menu_kind.is_empty()
                 || (app_state.show_right_drawer && !app_state.drawer_pinned)
-            // Option A: Native macOS NSScrollView + NSTextView for raw editing (lossless save, 120Hz H/V momentum scroll!)
-            let show_nat_ed = app_state.mode == .Editor && app_state.editor_raw_mode && !app_state.editor_path.is_empty() && !app_state.editor_diff_mode && !app_state.editor_md_preview && !overlay_open
+            // Option A: Native macOS NSScrollView + NSTextView for raw editing (syntax colors, line-number ruler, undo-safe find/replace!)
+            let ed_low_ext = forge_ade_blood.rakit.permission.to_lower_ascii(app_state.editor_path)
+            let ed_is_media = ed_low_ext.ends_with(".png") || ed_low_ext.ends_with(".jpg") || ed_low_ext.ends_with(".jpeg") || ed_low_ext.ends_with(".webp") || ed_low_ext.ends_with(".gif") || ed_low_ext.ends_with(".svg") || ed_low_ext.ends_with(".pdf")
+            let show_nat_ed = app_state.mode == .Editor && app_state.editor_raw_mode && !app_state.editor_path.is_empty() && !ed_is_media && !app_state.editor_diff_mode && !app_state.editor_md_preview && !overlay_open
             if show_nat_ed {
                 let sb_w: f32 = if app_state.show_sidebar && win_w >= 1024.0 { app_state.sidebar_width_px + 4.0 } else { 0.0 }
                 let dr_w: f32 = if app_state.show_right_drawer && app_state.drawer_pinned { app_state.drawer_width_px + 4.0 } else { 0.0 }
                 let term_h: f32 = if app_state.show_terminal { app_state.terminal_height_px + 4.0 } else { 0.0 }
+                let find_h: f32 = if app_state.editor_show_find { 37.0 } else { 0.0 }
+                let ai_h: f32 = if app_state.show_inline_ai {
+                    54.0 + (if !app_state.inline_ai_proposed.is_empty() { 196.0 } else { 0.0 })
+                } else { 0.0 }
+                let mm_w: f32 = if !app_state.editor_draft.is_empty() && !app_state.editor_md_preview && !app_state.editor_diff_mode { 69.0 } else { 0.0 }
                 let ed_x: f32 = forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 1.0 + sb_w
-                let ed_y: f32 = forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 + 30.0
-                let ed_w: f32 = win_w - ed_x - dr_w
+                let ed_y: f32 = forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 + 30.0 + find_h + ai_h
+                let total_ed_w: f32 = win_w - ed_x - dr_w
+                let ed_w: f32 = if app_state.editor_split_open {
+                    (total_ed_w - 4.0) * 0.5 - mm_w
+                } else {
+                    total_ed_w - mm_w
+                }
                 let ed_h: f32 = win_h - ed_y - 28.0 - term_h
                 let ed_pal = app_state.eng.theme.colors()
-                if app_state.native_editor_loaded_path != app_state.editor_path || app_state.native_editor_loaded_dark != app_state.eng.theme.dark || !app_state.native_editor_was_open {
-                    forge_ade_blood.core.wkwebview.editor_set_text(app_state.editor_draft, app_state.eng.theme.dark, 13.0, ed_pal.canvas, ed_pal.text)
+                let ed_font_sz: f32 = if app_state.eng.theme.font_size >= 11.0 { app_state.eng.theme.font_size - 1.0 } else { 12.5 }
+                if app_state.native_editor_loaded_path != app_state.editor_path || app_state.native_editor_loaded_dark != app_state.eng.theme.dark {
+                    forge_ade_blood.core.wkwebview.editor_set_text(app_state.editor_draft, app_state.eng.theme.dark, ed_font_sz, ed_pal.canvas, ed_pal.text)
                     app_state.native_editor_loaded_path = app_state.editor_path.clone()
                     app_state.native_editor_loaded_dark = app_state.eng.theme.dark
+                    app_state.native_editor_spans_sig = ""
+                }
+                let spans_sig = "${app_state.editor_path}|${app_state.editor_draft.len()}|${app_state.eng.theme.dark}"
+                if app_state.native_editor_spans_sig != spans_sig && !app_state.editor_hl_lines.is_empty() {
+                    let encoded = forge_ade_blood.core.syntax.encode_native_spans(app_state.editor_hl_lines, app_state.eng.theme.dark)
+                    forge_ade_blood.core.wkwebview.editor_set_spans(encoded)
+                    app_state.native_editor_spans_sig = spans_sig
                 }
                 forge_ade_blood.core.wkwebview.editor_set_frame(ed_x, ed_y, ed_w, ed_h, true)
                 app_state.native_editor_was_open = true
-                let nline = forge_ade_blood.core.wkwebview.editor_caret_line()
-                let ncol = forge_ade_blood.core.wkwebview.editor_caret_col()
-                if nline > 0 && (nline - 1 != app_state.editor_cursor_line || ncol != app_state.editor_cursor_col) {
-                    app_state.editor_cursor_line = nline - 1
-                    app_state.editor_cursor_col = ncol
+                if app_state.editor_replace_pending && !app_state.editor_find_query.is_empty() {
+                    app_state.editor_replace_pending = false
+                    let n_rep = forge_ade_blood.core.wkwebview.editor_replace_all(app_state.editor_find_query, app_state.editor_replace_draft)
+                    let pulled_r = forge_ade_blood.core.wkwebview.editor_get_text()
+                    if !pulled_r.is_empty() || n_rep > 0 {
+                        app_state.editor_draft = pulled_r
+                        app_state.editor_dirty = app_state.editor_draft != app_state.editor_disk_baseline
+                        recompute_editor_hl(mut app_state)
+                        app_state.native_editor_spans_sig = ""
+                    }
+                    app_state.editor_status = "Replaced ${n_rep} occurrence(s)"
                     r.invalidate_all()
                 }
-                if forge_ade_blood.core.wkwebview.editor_is_dirty() && !app_state.editor_dirty {
+                if app_state.editor_find_select_pending && !app_state.editor_find_query.is_empty() {
+                    app_state.editor_find_select_pending = false
+                    let hits = forge_ade_blood.core.editor_scope.find_in_file(app_state.editor_draft, app_state.editor_find_query)
+                    if app_state.editor_find_match_idx < hits.len() {
+                        let target_ln = hits[app_state.editor_find_match_idx]
+                        let cur_ln: u64 = 1
+                        let byte_off: u64 = 0
+                        let found_pos: Option<u64> = .None
+                        for ln_txt in app_state.editor_draft.lines() {
+                            if cur_ln == target_ln {
+                                let rel_i = ln_txt.find(app_state.editor_find_query) catch { _ => 0u64 }
+                                found_pos = .Some(byte_off + rel_i)
+                                break
+                            }
+                            byte_off += ln_txt.len() + 1
+                            cur_ln += 1
+                        }
+                        if found_pos is .Some(bs) {
+                            forge_ade_blood.core.wkwebview.editor_select_range(bs, app_state.editor_find_query.len())
+                        }
+                    }
+                } else {
+                    let nline = forge_ade_blood.core.wkwebview.editor_caret_line()
+                    let ncol = forge_ade_blood.core.wkwebview.editor_caret_col()
+                    if nline > 0 && (nline - 1 != app_state.editor_cursor_line || ncol != app_state.editor_cursor_col) {
+                        app_state.editor_cursor_line = nline - 1
+                        app_state.editor_cursor_col = ncol
+                        r.invalidate_all()
+                    }
+                }
+                if forge_ade_blood.core.wkwebview.editor_is_dirty() {
                     app_state.editor_dirty = true
-                    r.invalidate_all()
+                    let pulled = forge_ade_blood.core.wkwebview.editor_get_text()
+                    if pulled.len() != app_state.editor_draft.len() {
+                        app_state.editor_draft = pulled
+                        recompute_editor_hl(mut app_state)
+                        app_state.native_editor_spans_sig = ""
+                        r.invalidate_all()
+                    }
                 }
             } else {
                 if app_state.native_editor_was_open {

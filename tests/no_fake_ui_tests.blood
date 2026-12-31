@@ -163,3 +163,23 @@ test "Explicit empty background_preset and background_opacity persist across rel
         std.sys.Fs.remove_tree(dir) catch { _ => {} }
     }
 }
+
+test "encode_native_spans emits UTF-8 byte offsets and theme RGB colors for syntax highlighting" {
+    let hl = forge_ade_blood.core.syntax.highlight_lines_stateful(["pub fn hi() {", "  let x = 42", "}"], "blood")
+    let enc = forge_ade_blood.core.syntax.encode_native_spans(hl, true)
+    assert(enc.contains("0,3,"))
+    assert(!enc.is_empty())
+}
+
+test "SetMode and OpenModal clear active tooltip and hover cursor cleanly" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.frame_now_ns = 1_000_000_000u64
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ShowTooltip { label: "Agent", shortcut: "⌘1", x: 10.0, y: 10.0, w: 32.0, h: 32.0 }, ui.Cmds.new())
+        assert(st.tooltip.active && st.tooltip.show_at_ns == 1_350_000_000u64)
+        assert(st.hovered_cursor == 1)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.SetMode { mode: .Editor }, ui.Cmds.new())
+        assert(!st.tooltip.active && st.hovered_cursor == 0)
+    }
+}
