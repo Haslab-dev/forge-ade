@@ -362,6 +362,8 @@ pub enum PendingAction {
     MusicSaveVolume { volume: u64 }
     StudioToggleStar { index: u64 }
     StudioDeleteAsset { index: u64 }
+    SshStartTunnel
+    SshStopTunnel { local_port: u64 }
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -845,6 +847,10 @@ pub enum Msg {
     SetSettingsStudioVidProvider { value: str }
     SetSettingsStudioVidModel { value: str }
     SetSettingsStudioVidKey { value: str }
+    SetSshTunnelLocalDraft { value: str }
+    SetSshTunnelRemoteDraft { value: str }
+    SshStartTunnel
+    SshStopTunnel { local_port: u64 }
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -1167,6 +1173,9 @@ pub struct AppState {
     ssh_draft_key: str = "~/.ssh/id_ed25519"
     ssh_draft_path: str = "/home"
     ssh_status_msg: str = ""
+    ssh_tunnel_local_draft: str = ""
+    ssh_tunnel_remote_draft: str = ""
+    ssh_tunnels: Vec<forge_ade_blood.core.ssh.SshTunnel> = []
     browser_url: str = "http://127.0.0.1:3000"
     // Phase 3: Real macOS WKWebView surfaces (Studio HTML Player & Browser Viewer)
     studio_wv: forge_ade_blood.core.wkwebview.WebViewSurface = forge_ade_blood.core.wkwebview.WebViewSurface.new("studio", "", forge_ade_blood.core.wkwebview.SLOT_STUDIO)

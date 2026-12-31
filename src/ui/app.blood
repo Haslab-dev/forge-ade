@@ -1086,6 +1086,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetSettingsStudioVidKey { value } => s.settings_studio_vid_key = value,
         .StudioToggleStar { index } => s.pending = .StudioToggleStar { index },
         .StudioDeleteAsset { index } => s.pending = .StudioDeleteAsset { index },
+        .SetSshTunnelLocalDraft { value } => s.ssh_tunnel_local_draft = value,
+        .SetSshTunnelRemoteDraft { value } => s.ssh_tunnel_remote_draft = value,
+        .SshStartTunnel => s.pending = .SshStartTunnel,
+        .SshStopTunnel { local_port } => s.pending = .SshStopTunnel { local_port },
         .SaveStudioSettings => {
             s.pending = .SaveStudioSettings
         }
@@ -3313,6 +3317,56 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.toast_message = "Deleted Studio artifact"
                 s.toast_tone = .Success
             }
+        }
+        .SshStartTunnel => {
+            let lp_opt = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_tunnel_local_draft)
+            let rp_opt = forge_ade_blood.core.ssh.parse_valid_port(s.ssh_tunnel_remote_draft)
+            if lp_opt is .Some(lp) && rp_opt is .Some(rp) {
+                let prof = forge_ade_blood.core.ssh.SshHostProfile {
+                    id: s.ssh_selected_id.clone(),
+                    label: s.ssh_draft_label.clone(),
+                    host: s.ssh_draft_host.clone(),
+                    port: forge_ade_blood.core.ssh.parse_valid_port(s.ssh_draft_port) ?? 22,
+                    username: s.ssh_draft_user.clone(),
+                    auth_method: s.ssh_draft_auth.clone(),
+                    key_path: s.ssh_draft_key.clone(),
+                    remote_path: s.ssh_draft_path.clone(),
+                }
+                let home = std.sys.Env.var("HOME") ?? ""
+                match forge_ade_blood.core.ssh.start_tunnel(s.eng.data_dir, home, prof, lp, rp) {
+                    .Ok(tun) => {
+                        let next_t: Vec<forge_ade_blood.core.ssh.SshTunnel> = []
+                        for prev in s.ssh_tunnels {
+                            if prev.local_port != lp { next_t.push(prev.clone()) }
+                        }
+                        next_t.push(tun)
+                        s.ssh_tunnels = next_t
+                        s.ssh_status_msg = "Tunnel active: 127.0.0.1:${lp} -> remote:${rp}"
+                        s.toast_message = s.ssh_status_msg.clone()
+                        s.toast_tone = .Success
+                    }
+                    .Err(e) => {
+                        s.ssh_status_msg = e.clone()
+                        s.toast_message = e
+                        s.toast_tone = .Danger
+                    }
+                }
+            } else {
+                s.ssh_status_msg = "Enter valid local & remote ports (1..65535)"
+                s.toast_message = s.ssh_status_msg.clone()
+                s.toast_tone = .Warning
+            }
+        }
+        .SshStopTunnel { local_port } => {
+            forge_ade_blood.core.ssh.stop_tunnel(local_port)
+            let next_t: Vec<forge_ade_blood.core.ssh.SshTunnel> = []
+            for prev in s.ssh_tunnels {
+                if prev.local_port != local_port { next_t.push(prev.clone()) }
+            }
+            s.ssh_tunnels = next_t
+            s.ssh_status_msg = "Stopped tunnel on port ${local_port}"
+            s.toast_message = s.ssh_status_msg.clone()
+            s.toast_tone = .Info
         }
         .SaveIntegrations => {
             s.eng.settings.integrations.search_parallel_enabled = s.settings_web_parallel

@@ -875,6 +875,9 @@ pub fn RakitEngine.finish_turn(mut e: RakitEngine) needs { std.sys.Process, std.
         e.agents.sessions[idx].messages[mi].duration_ms = if elapsed < 1000 { 1000 } else { elapsed }
     }
     e.agents.save() catch { _ => {} }
+    if !waiting_approval {
+        let _ = e.hooks.run(forge_ade_blood.rakit.hooks.STOP, "", e.turn_session)
+    }
     e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, e.turn_session))
     e.turn_session = ""
     e.turn_msg_id = ""

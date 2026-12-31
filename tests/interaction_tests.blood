@@ -252,3 +252,13 @@ test "StudioManager persists vault stars and preserves media API keys across par
         std.sys.Fs.remove_tree(dir) catch { _ => {} }
     }
 }
+
+test "SSH start_tunnel validates port range and rejects empty host" {
+    provide { std.sys.Host } {
+        let prof = forge_ade_blood.core.ssh.SshHostProfile { id: "h1", label: "Test", host: "example.com", port: 22, username: "root" }
+        assert(forge_ade_blood.core.ssh.start_tunnel("/tmp", "/tmp", prof, 0, 5432) is .Err(_))
+        assert(forge_ade_blood.core.ssh.start_tunnel("/tmp", "/tmp", prof, 5432, 70000) is .Err(_))
+        let bad_prof = forge_ade_blood.core.ssh.SshHostProfile { id: "h2", label: "Empty", host: "  ", port: 22, username: "root" }
+        assert(forge_ade_blood.core.ssh.start_tunnel("/tmp", "/tmp", bad_prof, 5432, 5432) is .Err(_))
+    }
+}

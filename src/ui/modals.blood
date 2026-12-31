@@ -466,6 +466,7 @@ pub fn draw_active_modal(
                         v.field("psr-q", "Search in project...", s.editor_search_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 36.0 } }, { move val => Msg.SetEditorSearchQuery { value: val } })
                         chip_btn(mut v, "psr-aa", "Aa", "", s.project_search_case, pal, Msg.ToggleProjectSearchCase)
                         chip_btn(mut v, "psr-ww", "ab", "", s.project_search_whole_word, pal, Msg.ToggleProjectSearchWholeWord)
+                        chip_btn(mut v, "psr-re", ".*", "", s.editor_search_regex, pal, Msg.EditorToggleRegex)
                         chip_btn(mut v, "psr-dt", "···", "", s.project_search_details, pal, Msg.ToggleProjectSearchDetails)
                         primary_btn(mut v, "psr-go", "Search", "", pal, Msg.RunProjectSearch)
                         hdr_tabler_btn(s, mut v, "psr-x", "X", false, pal, Msg.CloseOverlays)

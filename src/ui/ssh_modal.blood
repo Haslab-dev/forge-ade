@@ -202,6 +202,24 @@ pub fn draw_ssh_connections_modal(
                 if !s.ssh_status_msg.is_empty() {
                     v.text("ssh-f-st", s.ssh_status_msg, st_ok)
                 }
+                let st_tun_box = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(10.0) })
+                v.col("ssh-tun-box", ui.Box { w: .Fill, gap: 6.0, style: st_tun_box }) { mut v =>
+                    v.row("ssh-tun-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("ssh-tun-t", "LOCAL PORT FORWARDING (${s.ssh_tunnels.len()} active)", st_ey)
+                    }
+                    v.row("ssh-tun-form", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.field("ssh-tlp", "Local port (e.g. 5432)", s.ssh_tunnel_local_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetSshTunnelLocalDraft { value: val } })
+                        v.field("ssh-trp", "Remote port (e.g. 5432)", s.ssh_tunnel_remote_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetSshTunnelRemoteDraft { value: val } })
+                        chip_btn(mut v, "ssh-tgo", "Forward", "", true, pal, Msg.SshStartTunnel)
+                    }
+                    for ti in 0..s.ssh_tunnels.len() {
+                        let tun = s.ssh_tunnels[ti]
+                        v.row("ssh-trow-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("ssh-trtxt-$ti", "127.0.0.1:${tun.local_port}  →  remote:${tun.remote_port}", st_ok)
+                            chip_btn(mut v, "ssh-tstp-$ti", "Stop", "", false, pal, Msg.SshStopTunnel { local_port: tun.local_port })
+                        }
+                    }
+                }
                 v.row("ssh-f-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
                     v.row("ssh-f-al", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
                         chip_tabler_btn(s, mut v, "ssh-f-test", "Test Connection", "Plug", false, pal, Msg.TestSshConnection)
