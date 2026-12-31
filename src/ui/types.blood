@@ -403,6 +403,7 @@ pub enum PendingAction {
     SaveMcpServersDisk
     SaveSkillsDisk { name: str, body: str }
     SaveMemoryScope { scope: str }
+    SaveMsgFeedback
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -982,6 +983,8 @@ pub enum Msg {
     GitApplyHunk { hunk_idx: u64, reverse: bool }
     SshForgetHostKey
     StudioExportAssetHtml { index: u64 }
+    StepThreadFind { delta: i32 }
+    SetMsgFeedback { msg_id: str, vote: i8 }
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -1198,6 +1201,8 @@ pub struct AppState {
     pending_image_decode_path: str = ""
     show_thread_find: bool = false
     thread_find_query: str = ""
+    thread_find_idx: u64 = 0
+    msg_feedback: Map<str, i8> = Map.new()
     git_tab: GitTab = .Changes
     show_inline_ai: bool = false
     inline_ai_draft: str = ""

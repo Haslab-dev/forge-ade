@@ -2453,7 +2453,33 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
-        .SetThreadFindQuery { value } => s.thread_find_query = value,
+        .SetThreadFindQuery { value } => {
+            s.thread_find_query = value
+            s.thread_find_idx = 0
+        }
+        .StepThreadFind { delta } => {
+            if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(ss) && !s.thread_find_query.trim().is_empty() {
+                let hit_idxs: Vec<u64> = []
+                for mi in 0..ss.messages.len() {
+                    if msg_matches_thread_find(ss.messages[mi], s.thread_find_query) {
+                        hit_idxs.push(mi)
+                    }
+                }
+                if !hit_idxs.is_empty() {
+                    let n = hit_idxs.len()
+                    let cur = s.thread_find_idx % n
+                    let next = if delta >= 0 { (cur + 1) % n } else { (cur + n - 1) % n }
+                    s.thread_find_idx = next
+                    s.chat_anchor_msg_idx = .Some(hit_idxs[next])
+                    s.chat_up_offset_px = 0.0
+                    s.chat_follow_bottom = false
+                }
+            }
+        }
+        .SetMsgFeedback { msg_id, vote } => {
+            s.msg_feedback.insert(msg_id, vote)
+            s.pending = .SaveMsgFeedback
+        }
         .InsertComposerText { text } => {
             s.prompt_draft = text
             s.composer_menu_sel = 0
@@ -6508,6 +6534,9 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 }
             }
         }
+        .SaveMsgFeedback => {
+            save_msg_feedback(s.eng.data_dir, s.msg_feedback)
+        }
         .OpenExternalUrl { url } => {
             if !url.trim().is_empty() {
                 let cmd = std.sys.command("open")
@@ -7066,12 +7095,50 @@ priv fn resolve_ui_font_paths(
     )
 }
 
+priv fn load_msg_feedback(data_dir: str) -> Map<str, i8> needs { std.sys.Fs } {
+    let out: Map<str, i8> = Map.new()
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "msg_feedback.json")
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let el = cur.index(i) catch { _ => break }
+        let id = el.str_or("id", "") catch { _ => "" }
+        let v = el.i64_or("vote", 0) catch { _ => 0 }
+        if !id.is_empty() && v != 0 {
+            out.insert(id, if v > 0 { 1i8 } else { -1i8 })
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+priv fn save_msg_feedback(data_dir: str, fb: Map<str, i8>) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let p = std.path.join(data_dir, "msg_feedback.json")
+    let body = "["
+    let first = true
+    for entry in fb.entries() {
+        let (k, v) = entry
+        if v == 0i8 { continue }
+        if !first { body.push(",") }
+        first = false
+        let iv: i64 = if v > 0i8 { 1 } else { -1 }
+        body.push("{\"id\":${std.json.encode<str>(k)},\"vote\":${iv}}")
+    }
+    body.push("]")
+    std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
+}
+
 /// Launch the native ForgeADE Blood desktop window in a specific independent process mode.
 pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
     let data_dir = forge_ade_blood.core.engine.resolve_data_dir("")
     let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, cfg.workspace_root)
     eng.bootstrap()
     let app_state = AppState.new(move eng)
+    app_state.msg_feedback = load_msg_feedback(app_state.eng.data_dir)
     if std.sys.Env.var("FORGE_FONT_FAMILY") is .Some(env_ff) {
         let trimmed_ff = env_ff.trim()
         if !trimmed_ff.is_empty() {

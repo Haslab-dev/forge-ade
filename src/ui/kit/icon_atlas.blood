@@ -199,7 +199,7 @@ pub fn TablerAtlas.sync_theme(
         .ArrowLeft, .ArrowRight, .ArrowUp, .ArrowDown,
         .LayoutGrid, .List, .Columns, .FileDiff, .Eye, .Cpu, .Server, .Plug, .Unplug, .Brain, .Robot,
         .Keyboard, .Command, .Clock, .Package, .User, .Sun, .Moon, .Key, .Lock, .Shield,
-        .Upload, .Download, .ExternalLink, .ArrowRight, .Refresh,
+        .Upload, .ExternalLink, .Rotate, .ThumbUp, .ThumbDown,
         .Filter, .Volume, .Music, .ShieldCheck, .ShieldAlert,
         .Photo, .Activity, .ChartBar, .Compass, .Globe, .Book,
         .PlayerPlay, .PlayerPause, .ArrowsExchange, .Checklist, .InfoCircle, .AlertTriangle, .AlertCircle,
@@ -209,7 +209,7 @@ pub fn TablerAtlas.sync_theme(
         .Plus, .Terminal, .Settings, .GitBranch, .Search, .PanelLeft, .PanelRight,
         .X, .Check, .CircleCheck, .Folder, .FileText, .FilePen, .Pencil,
         .List, .LayoutGrid, .Keyboard, .Clock, .Package, .User, .Brain, .Plug, .Music, .Activity,
-        .Key, .Lock, .Upload, .Download, .ExternalLink, .Unplug, .ArrowRight, .Refresh, .Shield,
+        .Key, .Lock, .Upload, .Download, .ExternalLink, .Unplug, .ArrowRight, .ArrowDown, .Refresh, .Shield,
     ]
     let accent_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
         .Sparkles, .Bolt, .LayoutKanban, .Folder, .FolderOpen, .GitBranch,
@@ -220,9 +220,9 @@ pub fn TablerAtlas.sync_theme(
         .Plus, .ArrowUp, .ArrowRight, .Bolt, .DeviceFloppy, .PlayerPlay,
         .Moon, .Sun, .Check, .Settings, .Plug, .Refresh, .Terminal, .Upload,
     ]
-    let ok_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.CircleCheck, .Check, .Refresh, .ShieldCheck]
+    let ok_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.CircleCheck, .Check, .Refresh, .ShieldCheck, .ThumbUp]
     let warn_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.ShieldCheck, .AlertTriangle]
-    let danger_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.Trash, .AlertCircle]
+    let danger_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.Trash, .AlertCircle, .ThumbDown]
 
     for ic in muted_icons {
         a.upload_one(host, ic, .Muted, t, workspace_root, resource_dir)

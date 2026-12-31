@@ -188,7 +188,7 @@ test "scroll_and_rail_popover_hover_interaction" {
         // 1. Verify Chat (`msgs-stack` -> `msgs-scroll` Kind.List bottom-anchor) aligns pixel-for-pixel
         //    with `composer-card` AND smoothly scrolls up/down on Wheel with zero jump!
         let ag_surf_id = ui.Id.root().child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface")
-        let list_id = ag_surf_id.child("msgs-stack").child("msgs-scroll")
+        let list_id = ag_surf_id.child("msgs-row").child("msgs-stack").child("msgs-scroll")
         let mid0 = ""
         let mid4 = ""
         if state.eng.rakit.agents.get_session(state.active_session_id) is .Some(cs0) {
@@ -196,7 +196,7 @@ test "scroll_and_rail_popover_hover_interaction" {
             mid4 = cs0.messages[4].id.clone()
         }
         let lane_rect = w.rect_of(list_id.child("mc-${mid0}").child("ml-${mid0}"))
-        let comp_rect = w.rect_of(ag_surf_id.child("composer-card"))
+        let comp_rect = w.rect_of(ag_surf_id.child("comp-lane-pad").child("composer-card"))
         assert(lane_rect is .Some(_) && comp_rect is .Some(_))
         if lane_rect is .Some(lr) && comp_rect is .Some(cr) {
             let dx_align = (lr.x - cr.x).abs()

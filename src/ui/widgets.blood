@@ -874,7 +874,12 @@ priv fn push_span_word(
     max_cols: u64,
     move sp: forge_ade_blood.ui.markdown.InlineSpan,
 ) -> u64 {
-    let w_len = sp.text.len()
+    let extra: u64 = match sp.kind {
+        .Code => 3,
+        .Link => 4,
+        _ => 0,
+    }
+    let w_len = sp.text.len() + extra
     let next_cols = cur_cols
     if next_cols > 0 && next_cols + w_len > max_cols {
         rows.push(cur_row.clone())
@@ -882,6 +887,13 @@ priv fn push_span_word(
         next_cols = 0
         if sp.text == " " {
             return next_cols
+        }
+    }
+    if !cur_row.is_empty() && !(sp.kind is .Code) && !(sp.kind is .Link) {
+        let last_i = cur_row.len() - 1
+        if cur_row[last_i].kind == sp.kind && cur_row[last_i].url == sp.url {
+            cur_row[last_i].text.push(sp.text)
+            return next_cols + w_len
         }
     }
     cur_row.push(move sp)
@@ -955,16 +967,19 @@ priv fn draw_rich_inline_text(
         return
     }
     let avail = v.width()
-    let max_cols: u64 = if avail > 320.0 {
-        ((avail - 48.0) / 7.4).to_u64()
+    let fscale = kt.font_size / 14.0
+    let max_cols: u64 = if avail > 540.0 {
+        let lane_est = avail - 440.0
+        let raw_cols = (lane_est / (8.4 * fscale)).to_u64()
+        if raw_cols < 52 { 52 } else if raw_cols > 96 { 96 } else { raw_cols }
     } else {
-        86
+        64
     }
     let wrapped = wrap_inline_spans(spans.view_of(), max_cols)
     v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
         for ri in 0..wrapped.len() {
             let line_spans = wrapped[ri]
-            v.row("${key}-ln$ri", ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
+            v.row("${key}-ln$ri", ui.Box { w: .Hug, gap: 0.0, align: .Center }) { mut v =>
                 for si in 0..line_spans.len() {
                     let sp = line_spans[si]
                     match sp.kind {

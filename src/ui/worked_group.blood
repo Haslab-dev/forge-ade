@@ -27,7 +27,7 @@ priv fn tool_is_bash(name: str) -> bool {
     l.contains("bash") || l.contains("shell") || l.contains("exec") || l.contains("terminal") || l.contains("run_command") || l.contains("command")
 }
 
-priv fn tool_is_edit(name: str) -> bool {
+pub fn tool_is_edit(name: str) -> bool {
     let l = lower_name(name)
     l.contains("edit") || l.contains("write") || l.contains("patch") || l.contains("create") || l.contains("delete") || l.contains("remove") || l.contains("replace")
 }
@@ -75,7 +75,7 @@ pub fn tool_kind_label(name: str) -> str {
     if name.trim().is_empty() { "Tool" } else { name.clone() }
 }
 
-priv fn tool_full_path(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
+pub fn tool_full_path(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
     let raw = b.arguments_json.trim()
     if !raw.starts_with("{") {
         // ACP stream-json sometimes stores a plain absolute/relative path directly in `arguments_json`.
@@ -125,7 +125,7 @@ priv fn shorten_path_dynamic(full_path: str, ws_root: str) -> str {
     full_path.clone()
 }
 
-priv fn rel_dir_hint(full_path: str, ws_root: str) -> str {
+pub fn rel_dir_hint(full_path: str, ws_root: str) -> str {
     if full_path.is_empty() { return "" }
     let rel = shorten_path_dynamic(full_path, ws_root)
     let parent = std.path.parent(rel) ?? ""
@@ -384,8 +384,22 @@ priv fn draw_tool_diff_card(
     }
 }
 
-priv fn is_unified_diff_text(text: str) -> bool {
+pub fn is_unified_diff_text(text: str) -> bool {
     text.contains("@@") || (text.starts_with("--- ") && text.contains("\n+++ "))
+}
+
+/// Count real added and deleted lines in a unified diff block (skips headers).
+pub fn count_diff_stats(diff_text: str) -> (u64, u64) {
+    let adds: u64 = 0
+    let dels: u64 = 0
+    for line in diff_text.lines() {
+        if line.starts_with("+++") || line.starts_with("---") || line.starts_with("@@") || line.starts_with("diff ") || line.starts_with("index ") {
+            continue
+        }
+        if line.starts_with("+") { adds += 1 }
+        else if line.starts_with("-") { dels += 1 }
+    }
+    (adds, dels)
 }
 
 priv fn find_str_opt(s: str, needle: str) -> Option<u64> {
@@ -421,7 +435,7 @@ priv fn parse_hunk_starts(hunk: str) -> (u64, u64) {
     (old_s, new_s)
 }
 
-priv fn build_synthetic_edit_diff(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
+pub fn build_synthetic_edit_diff(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
     if is_unified_diff_text(b.text) {
         return b.text.clone()
     }
@@ -551,6 +565,7 @@ priv fn draw_tool_row(
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
     nested: bool,
+    is_live: bool = false,
 ) {
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
@@ -580,11 +595,27 @@ priv fn draw_tool_row(
     let tl = lower_name(target)
     let is_img = tl.ends_with(".png") || tl.ends_with(".jpg") || tl.ends_with(".jpeg") || tl.ends_with(".webp") || tl.ends_with(".gif")
 
+    let is_edit_stat_op = tool_is_edit(b.name)
+    let row_adds: u64 = 0
+    let row_dels: u64 = 0
+    if is_edit_stat_op {
+        let dsrc = build_synthetic_edit_diff(b)
+        if !dsrc.is_empty() {
+            let (ra, rd) = count_diff_stats(dsrc)
+            row_adds = ra
+            row_dels = rd
+        }
+    }
+    let spin_glyphs: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    let spin_g = spin_glyphs[s.anim_tick % 10]
+    let st_spin = v.style(ui.Style { color: .Some(c_accent), font: kt.font_mono(11.5, .Medium) })
     v.col("tc-${bkey}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
         v.row("tch-${bkey}", ui.Box { w: .Fill, h: .Fixed { pt: if nested { 28.0 } else { 30.0 } }, gap: 8.0, align: .Center, style: st_row }) { mut v =>
             v.row("tchl-${bkey}", ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
-                if !nested && !is_file_op {
+                if is_live {
+                    v.text("tcsp-${bkey}", spin_g, st_spin)
+                } else if !nested && !is_file_op {
                     let icon = if tool_is_bash(b.name) { "Terminal" } else if tool_is_plan(b.name) { "Checklist" } else if tool_is_mcp(b.name) { "Plug" } else { "Search" }
                     let _ = draw_tabler_icon(s, mut v, "tci-${bkey}", icon, if b.is_error { "d" } else { "m" }, 14.0)
                 }
@@ -594,7 +625,7 @@ priv fn draw_tool_row(
                 if is_file_op {
                     let open_target = if !full_path.is_empty() { full_path.clone() } else { target.clone() }
                     let st_file_link = v.style(ui.Style {
-                        hover_bg: .Some(ui.Color.from_rgb(0x60A5FA, 0.16)),
+                        hover_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.14)),
                         radius: 4.0,
                         pad: ui.Insets.xy(4.0, 2.0),
                     })
@@ -619,6 +650,12 @@ priv fn draw_tool_row(
             }
             v.row("tchr-${bkey}", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, gap: 6.0 }) { mut v =>
                 v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
+                if row_adds > 0 {
+                    v.text("tcad-${bkey}", "+${row_adds}", st_add)
+                }
+                if row_dels > 0 {
+                    v.text("tcdl-${bkey}", "-${row_dels}", st_del)
+                }
                 if b.is_error && !open {
                     let err_snip = forge_ade_blood.core.fsutil.clip_ellipsis(b.text.trim().replace("\n", " "), 42)
                     if !err_snip.is_empty() {
@@ -703,6 +740,7 @@ pub fn draw_worked_blocks(
     last_tool_idx: u64,
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
+    is_streaming: bool = false,
 ) {
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
@@ -736,7 +774,13 @@ pub fn draw_worked_blocks(
                     v.row("th-hd-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_row }) { mut v =>
                         v.on_click(Msg.ToggleToolBlock { block_key: th_key.clone(), file_path: "" })
                         let _ = draw_tabler_icon(s, mut v, "th-ic-${msg_id}-${bi}", if th_open { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
-                        v.text("th-lb-${msg_id}-${bi}", "Thought", st_muted)
+                        let th_prev = if !th_open {
+                            let lp = tt.replace("\n", " ").trim()
+                            if lp.is_empty() { "" } else { "  ·  ${forge_ade_blood.core.fsutil.clip_ellipsis(lp, 68)}" }
+                        } else {
+                            ""
+                        }
+                        v.text("th-lb-${msg_id}-${bi}", "Thought${th_prev}", st_muted)
                     }
                     if th_open {
                         v.row("th-seg-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(10.0, 2.0) }) { mut v =>
@@ -755,7 +799,7 @@ pub fn draw_worked_blocks(
         }
         let fam = tool_family(blk.name)
         if fam != "explore" && fam != "run" && fam != "change" {
-            draw_tool_row(s, blk, "${msg_id}-tc-${bi}", mut v, pal, false)
+            draw_tool_row(s, blk, "${msg_id}-tc-${bi}", mut v, pal, false, is_streaming && bi == last_tool_idx)
             bi += 1
             continue
         }
@@ -772,13 +816,25 @@ pub fn draw_worked_blocks(
             let open = worked_in_list(s.expanded_tools, gkey)
             let kind = group_kind(blocks, start, j)
             let stats = group_stats(blocks, start, j)
+            let grp_live = is_streaming && j > last_tool_idx
+            let live_tail = if grp_live {
+                let lt = tool_target_label(blocks[j - 1])
+                if lt.is_empty() { "" } else { "  ·  ${forge_ade_blood.core.fsutil.clip_ellipsis(lt, 38)}" }
+            } else {
+                ""
+            }
             v.col("tcg-${gkey}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                 v.row("tcgh-${gkey}", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: st_row }) { mut v =>
                     v.on_click(Msg.ToggleToolBlock { block_key: gkey.clone(), file_path: "" })
-                    let _ = draw_tabler_icon(s, mut v, "tcgi-${gkey}", if kind == "Ran" { "Terminal" } else if kind == "Edit" { "File" } else { "Search" }, "m", 14.0)
+                    if grp_live {
+                        let spin_glyphs: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+                        v.text("tcgs-sp-${gkey}", spin_glyphs[s.anim_tick % 10], v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: s.kit_theme().font_mono(11.5, .Medium) }))
+                    } else {
+                        let _ = draw_tabler_icon(s, mut v, "tcgi-${gkey}", if kind == "Ran" { "Terminal" } else if kind == "Edit" { "File" } else { "Search" }, "m", 14.0)
+                    }
                     v.text("tcgk-${gkey}", kind, st_kind)
                     if !stats.is_empty() {
-                        v.text("tcgs-${gkey}", "·  ${stats}", st_muted)
+                        v.text("tcgs-${gkey}", "·  ${stats}${live_tail}", st_muted)
                     }
                     v.rect("tcgg-${gkey}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
                     let _ = draw_tabler_icon(s, mut v, "tcgc-${gkey}", if open { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
@@ -786,16 +842,16 @@ pub fn draw_worked_blocks(
                 if open {
                     v.row("tcgb-${gkey}", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: 10.0, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
                         v.rect("tcgr-${gkey}", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_rail })
-                        v.col("tcgc-list-${gkey}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.scroll("tcgc-list-${gkey}", ui.Box { w: .Fill, max_h: 460.0, gap: 2.0 }) { mut v =>
                             for ci in start..j {
-                                draw_tool_row(s, blocks[ci], "${msg_id}-tc-${ci}", mut v, pal, true)
+                                draw_tool_row(s, blocks[ci], "${msg_id}-tc-${ci}", mut v, pal, true, is_streaming && ci == last_tool_idx)
                             }
                         }
                     }
                 }
             }
         } else {
-            draw_tool_row(s, blocks[start], "${msg_id}-tc-${start}", mut v, pal, false)
+            draw_tool_row(s, blocks[start], "${msg_id}-tc-${start}", mut v, pal, false, is_streaming && start == last_tool_idx)
         }
         bi = j
     }

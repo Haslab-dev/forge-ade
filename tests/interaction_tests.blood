@@ -122,11 +122,11 @@ test "Worked block stays rendered above final prose when collapsed after turn co
         let _ = w.step_outline_with(st, mut sh, tx, forge_ade_blood.ui.draw_app_test)
         let wrk_id = ui.Id.root()
             .child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface")
-            .child("msgs-stack").child("msgs-scroll").child("mc-m-w1").child("ml-m-w1")
+            .child("msgs-row").child("msgs-stack").child("msgs-scroll").child("mc-m-w1").child("ml-m-w1")
             .child("am-wrap-m-w1").child("am-wrk-box-m-w1")
         let card_id = ui.Id.root()
             .child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface")
-            .child("msgs-stack").child("msgs-scroll").child("mc-m-w1").child("ml-m-w1")
+            .child("msgs-row").child("msgs-stack").child("msgs-scroll").child("mc-m-w1").child("ml-m-w1")
             .child("am-wrap-m-w1").child("am-card-m-w1")
         let wrk_r = w.rect_of(wrk_id)
         let card_r = w.rect_of(card_id)
@@ -148,6 +148,13 @@ test "Per-block horizontal code scroll isolates blocks and resets independently"
         let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ResetCodeBlockHScroll { block_id: "m1-0" }, ui.Cmds.new())
         assert((st.code_block_hscroll.get_cloned("m1-0") ?? 0.0) == 0.0)
     }
+}
+
+test "count_diff_stats tallies real additions and deletions ignoring diff headers" {
+    let sample = "diff --git a/x.blood b/x.blood\n--- a/x.blood\n+++ b/x.blood\n@@ -1,3 +1,4 @@\n-old line\n+new line 1\n+new line 2\n context\n"
+    let (adds, dels) = forge_ade_blood.ui.count_diff_stats(sample)
+    assert(adds == 2)
+    assert(dels == 1)
 }
 
 test "project_customization provides valid Tabler icon presets and deterministic colors" {
