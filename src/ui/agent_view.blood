@@ -289,6 +289,84 @@ pub fn extract_active_at_token(draft: str) -> Option<(str, str)> {
     .Some((trimmed_r[0..idx].clone(), q))
 }
 
+/// Build ordered slash-command & matching skill autocomplete entries `(label, insert_text, desc)`.
+pub fn build_composer_slash_items(s: AppState, pd_trim: str) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    let cmds: [(str, str); 19] = [
+        ("/help", "List all built-in slash commands"),
+        ("/status", "Show workspace, git, provider, and ACP summary"),
+        ("/acp", "List installed ACP CLI drivers"),
+        ("/skills", "List discovered SKILL.md bundles"),
+        ("/memory", "Show persistent workspace memory entries"),
+        ("/cost", "Show session token usage and cost"),
+        ("/undo", "Restore last file checkpoint"),
+        ("/compact", "Compact conversation history"),
+        ("/fork", "Fork active session from current state"),
+        ("/export", "Export active session to Markdown (.md)"),
+        ("/handoff", "Hand off context to another persona/agent"),
+        ("/plan", "Enter read-only planning mode"),
+        ("/goal", "Run autonomous goal loop until verified"),
+        ("/diff", "Show working tree git diff"),
+        ("/usage", "Show account quota & token usage"),
+        ("/settings", "Open Preferences overlay"),
+        ("/provider", "Open model & provider picker"),
+        ("/tasks", "Open Board Kanban view"),
+        ("/clear", "Clear messages in active session"),
+    ]
+    for ci in 0..cmds.len() {
+        let (cmd_name, cmd_desc) = cmds[ci]
+        if str_matches_filter(cmd_name, pd_trim) {
+            out.push((cmd_name.clone(), cmd_name.clone(), cmd_desc.clone()))
+        }
+    }
+    let sks = s.eng.rakit.skills.list()
+    let sk_shown: u64 = 0
+    for si in 0..sks.len() {
+        let sk_cmd = "/skill:${sks[si].name}"
+        if str_matches_filter(sk_cmd, pd_trim) || str_matches_filter(sks[si].description, pd_trim) {
+            if sk_shown >= 6 { break }
+            out.push((sk_cmd.clone(), "${sk_cmd} ", forge_ade_blood.core.fsutil.clip_ellipsis(sks[si].description, 52)))
+            sk_shown += 1
+        }
+    }
+    out
+}
+
+/// Build ordered `@` mention autocomplete entries `(kind, insert_text, display_label)`.
+pub fn build_composer_at_items(s: AppState, at_prefix: str, fq: str) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    let shown: u64 = 0
+    for fi in 0..s.eng.workspace.files.len() {
+        let rel = s.eng.workspace.files[fi].relative_path
+        if str_matches_filter(rel, fq) {
+            if shown >= 5 { break }
+            out.push(("file", "${at_prefix}@$rel ", rel.clone()))
+            shown += 1
+        }
+    }
+    let t_shown: u64 = 0
+    for ti in 0..s.eng.all_sessions.len() {
+        let ds = s.eng.all_sessions[ti]
+        let tok = "thread:${ds.title}"
+        if str_matches_filter(tok, fq) && !ds.title.trim().is_empty() {
+            if t_shown >= 3 { break }
+            out.push(("thread", "${at_prefix}@thread:${ds.id} ", forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 44)))
+            t_shown += 1
+        }
+    }
+    let m_shown: u64 = 0
+    for mi in 0..s.eng.rakit.memory.entries.len() {
+        let me = s.eng.rakit.memory.entries[mi]
+        let tok = "note:${me.key}"
+        if str_matches_filter(tok, fq) || str_matches_filter(me.content, fq) {
+            if m_shown >= 3 { break }
+            out.push(("note", "${at_prefix}@note:${me.key} ", me.key.clone()))
+            m_shown += 1
+        }
+    }
+    out
+}
+
 /// Mode Agent main chat pane with Enter-to-send, structured Tool Call Cards,
 /// collapsible Thinking, and in-composer ACP & Model Selector popovers.
 pub fn draw_agent_surface(
@@ -1190,8 +1268,10 @@ pub fn draw_agent_surface(
         }
         // Composer Slash (`/`) & File Mention (`@`) Live Autocomplete Menu (matches Go `composer_menu.go`)
         let pd_trim = s.prompt_draft.trim()
-        let at_opt = extract_active_at_token(s.prompt_draft)
-        if pd_trim.starts_with("/") && !pd_trim.contains(" ") {
+        let slash_open = pd_trim.starts_with("/") && !pd_trim.contains(" ") && !s.prompt_draft.ends_with(" ")
+        let at_opt: Option<(str, str)> = if !s.prompt_draft.ends_with(" ") && !s.prompt_draft.ends_with("\n") { extract_active_at_token(s.prompt_draft) } else { .None }
+        let ac_menu_open = slash_open || (at_opt is .Some(_))
+        if slash_open {
             let st_ac = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
                 border: .Some(pal.c_border_subtle()),
@@ -1209,53 +1289,34 @@ pub fn draw_agent_surface(
                 pad: ui.Insets.xy(10.0, 5.0),
                 transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
             })
-            let cmds: [(str, str); 19] = [
-                ("/help", "List all built-in slash commands"),
-                ("/status", "Show workspace, git, provider, and ACP summary"),
-                ("/acp", "List installed ACP CLI drivers"),
-                ("/skills", "List discovered SKILL.md bundles"),
-                ("/memory", "Show persistent workspace memory entries"),
-                ("/cost", "Show session token usage and cost"),
-                ("/undo", "Restore last file checkpoint"),
-                ("/compact", "Compact conversation history"),
-                ("/fork", "Fork active session from current state"),
-                ("/export", "Export active session to Markdown (.md)"),
-                ("/handoff", "Hand off context to another persona/agent"),
-                ("/plan", "Enter read-only planning mode"),
-                ("/goal", "Run autonomous goal loop until verified"),
-                ("/diff", "Show working tree git diff"),
-                ("/usage", "Show account quota & token usage"),
-                ("/settings", "Open Preferences overlay"),
-                ("/provider", "Open model & provider picker"),
-                ("/tasks", "Open Board Kanban view"),
-                ("/clear", "Clear messages in active session"),
-            ]
-            let sks = s.eng.rakit.skills.list()
-            v.col("comp-slash-menu", ui.Box { w: .Fill, max_w: 800.0, gap: 2.0, style: st_ac }) { mut v =>
-                for ci in 0..cmds.len() {
-                    let (cmd_name, cmd_desc) = cmds[ci]
-                    if str_matches_filter(cmd_name, pd_trim) {
-                        v.row("csm-$ci", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_acr }) { mut v =>
-                            v.on_click(Msg.InsertComposerText { text: cmd_name.clone() })
-                            v.text("csmn-$ci", cmd_name, st_body)
+            let st_acr_sel = v.style(ui.Style {
+                bg: .Some(pal.c_active()),
+                hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                pressed_bg: .Some(pal.c_active()),
+                radius: 6.0,
+                pad: ui.Insets.xy(10.0, 5.0),
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+            })
+            let sitems = build_composer_slash_items(s, pd_trim)
+            if !sitems.is_empty() {
+                let s_sel = if s.composer_menu_sel < sitems.len() { s.composer_menu_sel } else { sitems.len() - 1 }
+                v.col("comp-slash-menu", ui.Box { w: .Fill, max_w: 800.0, gap: 2.0, style: st_ac }) { mut v =>
+                    for ci in 0..sitems.len() {
+                        let (cmd_name, ins_tx, cmd_desc) = sitems[ci]
+                        let is_skill = cmd_name.starts_with("/skill:")
+                        let rst = if ci == s_sel { st_acr_sel } else { st_acr }
+                        v.row("csm-$ci", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: rst }) { mut v =>
+                            v.on_click(Msg.InsertComposerText { text: ins_tx.clone() })
+                            if is_skill {
+                                v.row("cskl-$ci", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    let _ = draw_tabler_icon(s, mut v, "cski-$ci", "Sparkles", "a", 12.0)
+                                    v.text("cskn-$ci", cmd_name, st_body)
+                                }
+                            } else {
+                                v.text("csmn-$ci", cmd_name, st_body)
+                            }
                             v.text("csmd-$ci", cmd_desc, st_muted)
                         }
-                    }
-                }
-                let sk_shown: u64 = 0
-                for si in 0..sks.len() {
-                    let sk_cmd = "/skill:${sks[si].name}"
-                    if str_matches_filter(sk_cmd, pd_trim) || str_matches_filter(sks[si].description, pd_trim) {
-                        if sk_shown >= 6 { break }
-                        v.row("csk-$si", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_acr }) { mut v =>
-                            v.on_click(Msg.InsertComposerText { text: "${sk_cmd} " })
-                            v.row("cskl-$si", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                let _ = draw_tabler_icon(s, mut v, "cski-$si", "Sparkles", "a", 12.0)
-                                v.text("cskn-$si", sk_cmd, st_body)
-                            }
-                            v.text("cskd-$si", forge_ade_blood.core.fsutil.clip_ellipsis(sks[si].description, 52), st_muted)
-                        }
-                        sk_shown += 1
                     }
                 }
             }
@@ -1277,52 +1338,37 @@ pub fn draw_agent_surface(
                 pad: ui.Insets.xy(10.0, 5.0),
                 transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
             })
-            v.col("comp-at-menu", ui.Box { w: .Fill, max_w: 800.0, gap: 2.0, style: st_ac }) { mut v =>
-                let shown: u64 = 0
-                for fi in 0..s.eng.workspace.files.len() {
-                    let rel = s.eng.workspace.files[fi].relative_path
-                    if str_matches_filter(rel, fq) {
-                        if shown >= 5 { break }
-                        v.row("cam-$fi", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
-                            v.on_click(Msg.InsertComposerText { text: "${at_prefix}@$rel " })
-                            draw_lang_icon(s, mut v, "cami-$fi", workspace_leaf(rel), 13.0)
-                            v.text("camt-$fi", rel, st_body)
-                        }
-                        shown += 1
-                    }
-                }
-                let t_shown: u64 = 0
-                for ti in 0..s.eng.all_sessions.len() {
-                    let ds = s.eng.all_sessions[ti]
-                    let tok = "thread:${ds.title}"
-                    if str_matches_filter(tok, fq) && !ds.title.trim().is_empty() {
-                        if t_shown >= 3 { break }
-                        v.row("cat-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
-                            v.on_click(Msg.InsertComposerText { text: "${at_prefix}@thread:${ds.id} " })
-                            v.row("catl-$ti", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                let _ = draw_tabler_icon(s, mut v, "cati-$ti", "History", "a", 12.5)
-                                v.text("catt-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 44), st_body)
+            let st_acr_sel = v.style(ui.Style {
+                bg: .Some(pal.c_active()),
+                hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                pressed_bg: .Some(pal.c_active()),
+                radius: 6.0,
+                pad: ui.Insets.xy(10.0, 5.0),
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+            })
+            let aitems = build_composer_at_items(s, at_prefix, fq)
+            if !aitems.is_empty() {
+                let a_sel = if s.composer_menu_sel < aitems.len() { s.composer_menu_sel } else { aitems.len() - 1 }
+                v.col("comp-at-menu", ui.Box { w: .Fill, max_w: 800.0, gap: 2.0, style: st_ac }) { mut v =>
+                    for ai in 0..aitems.len() {
+                        let (kind, ins_tx, disp) = aitems[ai]
+                        let rst = if ai == a_sel { st_acr_sel } else { st_acr }
+                        v.row("cam-$ai", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: rst }) { mut v =>
+                            v.on_click(Msg.InsertComposerText { text: ins_tx.clone() })
+                            v.row("caml-$ai", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                if kind == "file" {
+                                    draw_lang_icon(s, mut v, "cami-$ai", workspace_leaf(disp), 13.0)
+                                } else if kind == "thread" {
+                                    let _ = draw_tabler_icon(s, mut v, "cami-$ai", "History", "a", 12.5)
+                                } else {
+                                    let _ = draw_tabler_icon(s, mut v, "cami-$ai", "Book", "ok", 12.5)
+                                }
+                                v.text("camt-$ai", disp, st_body)
                             }
-                            v.text("catm-$ti", "thread", st_muted)
-                        }
-                        t_shown += 1
-                    }
-                }
-                let m_shown: u64 = 0
-                for mi in 0..s.eng.rakit.memory.entries.len() {
-                    let me = s.eng.rakit.memory.entries[mi]
-                    let tok = "note:${me.key}"
-                    if str_matches_filter(tok, fq) || str_matches_filter(me.content, fq) {
-                        if m_shown >= 3 { break }
-                        v.row("can-$mi", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
-                            v.on_click(Msg.InsertComposerText { text: "${at_prefix}@note:${me.key} " })
-                            v.row("canl-$mi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                let _ = draw_tabler_icon(s, mut v, "cani-$mi", "Book", "ok", 12.5)
-                                v.text("cant-$mi", me.key, st_body)
+                            if kind != "file" {
+                                v.text("camm-$ai", kind, st_muted)
                             }
-                            v.text("canm-$mi", "note", st_muted)
                         }
-                        m_shown += 1
                     }
                 }
             }
@@ -1430,7 +1476,14 @@ pub fn draw_agent_surface(
             // Persistent `prompt-in` slot — NEVER changes parent path across collapsed <-> expanded so focus & keystrokes stay rock-solid!
             v.row("comp-in-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 v.on_click(Msg.ExpandComposer)
-                v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendPrompt)
+                if ac_menu_open {
+                    v.key(ui.KeyIn.Up, ui.Mods {}, Msg.ComposerMenuStep { delta: -1 })
+                    v.key(ui.KeyIn.Down, ui.Mods {}, Msg.ComposerMenuStep { delta: 1 })
+                    v.key(ui.KeyIn.Tab, ui.Mods {}, Msg.ComposerMenuAccept)
+                    v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.ComposerMenuAcceptOrSend)
+                } else {
+                    v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendPrompt)
+                }
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ComposerEscape)
                 v.field("prompt-in", placeholder_tx, s.prompt_draft, ui.FieldSpec { style: st_comp_in_clean, h: .Fixed { pt: if comp_idle { 30.0 } else { 36.0 } } }, { move val =>
                     Msg.SetPromptDraft { value: val }

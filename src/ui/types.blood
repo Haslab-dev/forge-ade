@@ -354,6 +354,11 @@ pub enum PendingAction {
     SshTestProfile
     SshDisconnectWs
     SshRefreshRemoteFiles
+    SftpMkdir { name: str }
+    SftpRename { old_path: str, new_name: str }
+    SftpUpload
+    SftpDownload { remote_path: str, name: str }
+    SftpDelete { remote_path: str }
     DrawerDiscoverDbs
     DrawerRunSql { query: str }
     DrawerSendSideChat { query: str }
@@ -907,6 +912,20 @@ pub enum Msg {
     ShowGitBlame { rel_path: str }
     ShowFileHistory { rel_path: str }
     SshRefreshRemoteFiles
+    SftpBeginMkdir
+    SftpBeginRename { remote_path: str, cur_name: str }
+    SftpSetNameDraft { value: str }
+    SftpCancelInput
+    SftpConfirmMkdir
+    SftpConfirmRename
+    SftpUploadFile
+    SftpDownloadFile { remote_path: str, name: str }
+    SftpRequestDelete { remote_path: str }
+    SftpCancelDelete
+    SftpConfirmDelete { remote_path: str }
+    ComposerMenuStep { delta: i32 }
+    ComposerMenuAccept
+    ComposerMenuAcceptOrSend
     GitApplyHunk { hunk_idx: u64, reverse: bool }
     SshForgetHostKey
     StudioExportAssetHtml { index: u64 }
@@ -1275,6 +1294,12 @@ pub struct AppState {
     ssh_tunnel_local_draft: str = ""
     ssh_tunnel_remote_draft: str = ""
     ssh_tunnels: Vec<forge_ade_blood.core.ssh.SshTunnel> = []
+    sftp_mode: str = ""
+    sftp_name_draft: str = ""
+    sftp_target_path: str = ""
+    sftp_confirm_rm_path: str = ""
+    sftp_status_msg: str = ""
+    composer_menu_sel: u64 = 0
     browser_url: str = "http://127.0.0.1:3000"
     // Phase 3: Real macOS WKWebView surfaces (Studio HTML Player & Browser Viewer)
     studio_wv: forge_ade_blood.core.wkwebview.WebViewSurface = forge_ade_blood.core.wkwebview.WebViewSurface.new("studio", "", forge_ade_blood.core.wkwebview.SLOT_STUDIO)

@@ -1122,6 +1122,116 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .ShowFileHistory { rel_path }
         }
         .SshRefreshRemoteFiles => s.pending = .SshRefreshRemoteFiles,
+        .SftpBeginMkdir => {
+            s.sftp_mode = "mkdir"
+            s.sftp_name_draft = ""
+            s.sftp_target_path = ""
+            s.sftp_status_msg = ""
+            cmds.focus(ui.key("sftp-name-in"))
+        }
+        .SftpBeginRename { remote_path, cur_name } => {
+            s.sftp_mode = "rename"
+            s.sftp_target_path = remote_path
+            s.sftp_name_draft = cur_name
+            s.sftp_status_msg = ""
+            cmds.focus(ui.key("sftp-name-in"))
+        }
+        .SftpSetNameDraft { value } => s.sftp_name_draft = value,
+        .SftpCancelInput => {
+            s.sftp_mode = ""
+            s.sftp_name_draft = ""
+            s.sftp_target_path = ""
+        }
+        .SftpConfirmMkdir => {
+            let nm = s.sftp_name_draft.trim()
+            if !nm.is_empty() {
+                s.sftp_mode = ""
+                s.sftp_name_draft = ""
+                s.pending = .SftpMkdir { name: nm }
+            }
+        }
+        .SftpConfirmRename => {
+            let nm = s.sftp_name_draft.trim()
+            let old = s.sftp_target_path.clone()
+            if !nm.is_empty() && !old.is_empty() {
+                s.sftp_mode = ""
+                s.sftp_name_draft = ""
+                s.sftp_target_path = ""
+                s.pending = .SftpRename { old_path: old, new_name: nm }
+            }
+        }
+        .SftpUploadFile => s.pending = .SftpUpload,
+        .SftpDownloadFile { remote_path, name } => s.pending = .SftpDownload { remote_path, name },
+        .SftpRequestDelete { remote_path } => s.sftp_confirm_rm_path = remote_path,
+        .SftpCancelDelete => s.sftp_confirm_rm_path = "",
+        .SftpConfirmDelete { remote_path } => {
+            s.sftp_confirm_rm_path = ""
+            s.pending = .SftpDelete { remote_path }
+        }
+        .ComposerMenuStep { delta } => {
+            let pd_trim = s.prompt_draft.trim()
+            let count: u64 = if pd_trim.starts_with("/") && !pd_trim.contains(" ") && !s.prompt_draft.ends_with(" ") {
+                build_composer_slash_items(s, pd_trim).len()
+            } else if !s.prompt_draft.ends_with(" ") && !s.prompt_draft.ends_with("\n") {
+                match extract_active_at_token(s.prompt_draft) {
+                    .Some((ap, fq)) => build_composer_at_items(s, ap, fq).len(),
+                    .None => 0,
+                }
+            } else { 0 }
+            if count == 0 {
+                s.composer_menu_sel = 0
+            } else if delta > 0 {
+                if s.composer_menu_sel + 1 < count { s.composer_menu_sel += 1 }
+            } else if delta < 0 && s.composer_menu_sel > 0 {
+                s.composer_menu_sel -= 1
+            }
+        }
+        .ComposerMenuAccept => {
+            let pd_trim = s.prompt_draft.trim()
+            if pd_trim.starts_with("/") && !pd_trim.contains(" ") && !s.prompt_draft.ends_with(" ") {
+                let items = build_composer_slash_items(s, pd_trim)
+                if !items.is_empty() {
+                    let idx = if s.composer_menu_sel < items.len() { s.composer_menu_sel } else { items.len() - 1 }
+                    s.prompt_draft = items[idx].1.clone()
+                    s.composer_menu_sel = 0
+                }
+            } else if !s.prompt_draft.ends_with(" ") && !s.prompt_draft.ends_with("\n") {
+                if extract_active_at_token(s.prompt_draft) is .Some((ap, fq)) {
+                    let items = build_composer_at_items(s, ap, fq)
+                    if !items.is_empty() {
+                        let idx = if s.composer_menu_sel < items.len() { s.composer_menu_sel } else { items.len() - 1 }
+                        s.prompt_draft = items[idx].1.clone()
+                        s.composer_menu_sel = 0
+                    }
+                }
+            }
+        }
+        .ComposerMenuAcceptOrSend => {
+            let pd_trim = s.prompt_draft.trim()
+            if pd_trim.starts_with("/") && !pd_trim.contains(" ") && !s.prompt_draft.ends_with(" ") {
+                let items = build_composer_slash_items(s, pd_trim)
+                if !items.is_empty() {
+                    let idx = if s.composer_menu_sel < items.len() { s.composer_menu_sel } else { items.len() - 1 }
+                    let ins = items[idx].1.clone()
+                    if pd_trim != ins.trim() {
+                        s.prompt_draft = ins
+                        s.composer_menu_sel = 0
+                        return
+                    }
+                }
+            } else if !s.prompt_draft.ends_with(" ") && !s.prompt_draft.ends_with("\n") {
+                if extract_active_at_token(s.prompt_draft) is .Some((ap, fq)) {
+                    let items = build_composer_at_items(s, ap, fq)
+                    if !items.is_empty() {
+                        let idx = if s.composer_menu_sel < items.len() { s.composer_menu_sel } else { items.len() - 1 }
+                        s.prompt_draft = items[idx].1.clone()
+                        s.composer_menu_sel = 0
+                        return
+                    }
+                }
+            }
+            update_state(mut s, Msg.SendPrompt, mut cmds)
+        }
         .GitApplyHunk { hunk_idx, reverse } => s.pending = .GitApplyHunk { hunk_idx, reverse },
         .SshForgetHostKey => s.pending = .SshForgetHostKey,
         .StudioExportAssetHtml { index } => s.pending = .StudioExportAssetHtml { index },
@@ -1782,7 +1892,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.editor_dirty = s.editor_draft != s.editor_disk_baseline
         }
         .SaveFile => s.pending = .SaveFile,
-        .SetPromptDraft { value } => s.prompt_draft = value,
+        .SetPromptDraft { value } => { s.prompt_draft = value; s.composer_menu_sel = 0 }
         .QueuePrompt => {
             let p = s.prompt_draft.trim()
             if !p.is_empty() {
@@ -2201,6 +2311,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetThreadFindQuery { value } => s.thread_find_query = value,
         .InsertComposerText { text } => {
             s.prompt_draft = text
+            s.composer_menu_sel = 0
         }
         .UndoCheckpoint => s.pending = .UndoCheckpoint,
         .SetGitTab { tab } => {
@@ -3728,6 +3839,50 @@ priv fn poll_async_llm_jobs(mut s: AppState) -> bool needs { std.sys.Env, std.sy
         }
     }
     changed
+}
+
+priv fn join_remote_path(dir: str, name: str) -> str {
+    let clean = dir.trim()
+    while clean.ends_with("/") && clean.len() > 1 {
+        clean = clean[0..(clean.len() - 1)].clone()
+    }
+    if clean.is_empty() || clean == "/" { "/${name}" } else { "${clean}/${name}" }
+}
+
+priv fn remote_parent_dir(path: str) -> str {
+    let last: i64 = -1
+    let i: u64 = 0
+    while i < path.len() {
+        if path.byte(i) == 47u8 { last = i.to_i64() }
+        i += 1
+    }
+    if last <= 0 { "" } else { path[0..last.to_u64()].clone() }
+}
+
+priv fn active_ssh_profile_and_dir(s: AppState) -> Option<(forge_ade_blood.core.ssh.SshHostProfile, str)> {
+    for sp in s.ssh_profiles {
+        let prefix = "ssh://${sp.id}"
+        if s.eng.workspace_root.starts_with(prefix) {
+            let dir = s.eng.workspace_root[prefix.len()..s.eng.workspace_root.len()].clone()
+            return .Some((sp.clone(), dir))
+        }
+    }
+    .None
+}
+
+priv fn refresh_ssh_remote_files(mut s: AppState, home: str) needs { std.sys.Fs, std.sys.Process } {
+    if active_ssh_profile_and_dir(s) is .Some((sp, dir)) {
+        let entries = forge_ade_blood.core.ssh.list_remote_dir(s.eng.data_dir, home, sp, dir)
+        s.eng.workspace.files = []
+        for re in entries {
+            s.eng.workspace.files.push(forge_ade_blood.core.workspace.WorkspaceFile {
+                relative_path: re.name.clone(),
+                full_path: re.path.clone(),
+                is_dir: re.is_dir,
+                size: re.size_bytes,
+            })
+        }
+    }
 }
 
 priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
@@ -5567,21 +5722,109 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         }
         .SshRefreshRemoteFiles => {
             let home = std.sys.Env.var("HOME") ?? ""
-            for sp in s.ssh_profiles {
-                let prefix = "ssh://${sp.id}"
-                if s.eng.workspace_root.starts_with(prefix) {
-                    let dir = s.eng.workspace_root[prefix.len()..s.eng.workspace_root.len()].clone()
-                    let entries = forge_ade_blood.core.ssh.list_remote_dir(s.eng.data_dir, home, sp, dir)
-                    s.eng.workspace.files = []
-                    for re in entries {
-                        s.eng.workspace.files.push(forge_ade_blood.core.workspace.WorkspaceFile {
-                            relative_path: re.name.clone(),
-                            full_path: re.path.clone(),
-                            is_dir: re.is_dir,
-                            size: re.size_bytes,
-                        })
+            refresh_ssh_remote_files(mut s, home)
+        }
+        .SftpMkdir { name } => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, dir)) {
+                let target = join_remote_path(dir, name)
+                match forge_ade_blood.core.ssh.sftp_mkdir(s.eng.data_dir, home, sp, target) {
+                    .Ok(_) => {
+                        s.sftp_status_msg = "Created folder ${name}"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Success
+                        refresh_ssh_remote_files(mut s, home)
                     }
-                    break
+                    .Err(e) => {
+                        s.sftp_status_msg = "mkdir failed: $e"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Danger
+                    }
+                }
+            }
+        }
+        .SftpRename { old_path, new_name } => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, _dir)) {
+                let dst = if new_name.starts_with("/") {
+                    new_name.clone()
+                } else {
+                    let parent = remote_parent_dir(old_path)
+                    "${parent}/${new_name}"
+                }
+                match forge_ade_blood.core.ssh.sftp_rename(s.eng.data_dir, home, sp, old_path, dst) {
+                    .Ok(_) => {
+                        s.sftp_status_msg = "Renamed to ${new_name}"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Success
+                        refresh_ssh_remote_files(mut s, home)
+                    }
+                    .Err(e) => {
+                        s.sftp_status_msg = "rename failed: $e"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Danger
+                    }
+                }
+            }
+        }
+        .SftpUpload => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, dir)) {
+                let local_path = forge_ade_blood.core.wkwebview.pick_file("Upload File via SFTP", "")
+                if !local_path.trim().is_empty() {
+                    let leaf = workspace_leaf(local_path.trim())
+                    let dst = join_remote_path(dir, leaf)
+                    match forge_ade_blood.core.ssh.sftp_upload(s.eng.data_dir, home, sp, local_path.trim(), dst) {
+                        .Ok(_) => {
+                            s.sftp_status_msg = "Uploaded ${leaf}"
+                            s.toast_message = s.sftp_status_msg.clone()
+                            s.toast_tone = .Success
+                            refresh_ssh_remote_files(mut s, home)
+                        }
+                        .Err(e) => {
+                            s.sftp_status_msg = "upload failed: $e"
+                            s.toast_message = s.sftp_status_msg.clone()
+                            s.toast_tone = .Danger
+                        }
+                    }
+                }
+            }
+        }
+        .SftpDownload { remote_path, name } => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, _dir)) {
+                let local_dst = forge_ade_blood.core.wkwebview.save_panel("Download Remote File via SFTP", name)
+                if !local_dst.trim().is_empty() {
+                    match forge_ade_blood.core.ssh.sftp_download(s.eng.data_dir, home, sp, remote_path, local_dst.trim()) {
+                        .Ok(_) => {
+                            s.sftp_status_msg = "Downloaded ${name}"
+                            s.toast_message = s.sftp_status_msg.clone()
+                            s.toast_tone = .Success
+                        }
+                        .Err(e) => {
+                            s.sftp_status_msg = "download failed: $e"
+                            s.toast_message = s.sftp_status_msg.clone()
+                            s.toast_tone = .Danger
+                        }
+                    }
+                }
+            }
+        }
+        .SftpDelete { remote_path } => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if active_ssh_profile_and_dir(s) is .Some((sp, _dir)) {
+                match forge_ade_blood.core.ssh.sftp_rm(s.eng.data_dir, home, sp, remote_path) {
+                    .Ok(_) => {
+                        s.sftp_status_msg = "Deleted ${workspace_leaf(remote_path)}"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Info
+                        refresh_ssh_remote_files(mut s, home)
+                    }
+                    .Err(e) => {
+                        s.sftp_status_msg = "delete failed: $e"
+                        s.toast_message = s.sftp_status_msg.clone()
+                        s.toast_tone = .Danger
+                    }
                 }
             }
         }

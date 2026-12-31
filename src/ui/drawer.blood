@@ -436,12 +436,35 @@ pub fn draw_right_drawer(
                 .Files => {
                     v.col("rd-files", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
                         if s.eng.workspace_root.starts_with("ssh://") {
-                            v.row("rdf-ssh-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
-                                v.row("rdf-sshl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                    let _ = draw_tabler_icon(s, mut v, "rdf-sshi", "Server", "ok", 13.0)
-                                    v.text("rdf-ssht", "Remote SFTP Workspace", st_med)
+                            v.col("rdf-ssh-wrap", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                                v.row("rdf-ssh-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 4.0, style: st_card }) { mut v =>
+                                    v.row("rdf-sshl", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                                        let _ = draw_tabler_icon(s, mut v, "rdf-sshi", "Server", "ok", 13.0)
+                                        v.text("rdf-ssht", "Remote SFTP", st_med)
+                                    }
+                                    v.row("rdf-sshrg", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                        hdr_tabler_btn(s, mut v, "rdf-sftp-mkd", "FolderPlus", false, pal, Msg.SftpBeginMkdir)
+                                        chip_tabler_btn(s, mut v, "rdf-sftp-up", "Upload", "Upload", false, pal, Msg.SftpUploadFile)
+                                        hdr_tabler_btn(s, mut v, "rdf-sshr", "Refresh", false, pal, Msg.SshRefreshRemoteFiles)
+                                    }
                                 }
-                                chip_tabler_btn(s, mut v, "rdf-sshr", "Refresh", "Refresh", false, pal, Msg.SshRefreshRemoteFiles)
+                                if s.sftp_mode == "mkdir" || s.sftp_mode == "rename" {
+                                    let is_ren = s.sftp_mode == "rename"
+                                    v.row("rdf-sftp-inrow", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_card }) { mut v =>
+                                        v.field(
+                                            "sftp-name-in",
+                                            if is_ren { "New name..." } else { "New folder name..." },
+                                            s.sftp_name_draft,
+                                            ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } },
+                                            { move val => Msg.SftpSetNameDraft { value: val } },
+                                        )
+                                        chip_btn(mut v, "sftp-name-ok", if is_ren { "Rename" } else { "Create" }, "", true, pal, if is_ren { Msg.SftpConfirmRename } else { Msg.SftpConfirmMkdir })
+                                        hdr_tabler_btn(s, mut v, "sftp-name-x", "X", false, pal, Msg.SftpCancelInput)
+                                    }
+                                }
+                                if !s.sftp_status_msg.is_empty() {
+                                    v.text("rdf-sftp-st", forge_ade_blood.core.fsutil.clip_ellipsis(s.sftp_status_msg, 48), st_muted)
+                                }
                             }
                         }
                         v.field("rdf-q", "Filter workspace files...", s.drawer_file_filter, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetDrawerFileFilter { value: val } })
@@ -520,10 +543,37 @@ pub fn draw_right_drawer(
                                         }
                                     } else {
                                         let df_rc = row.rel_path.clone()
-                                        v.row("rdfl-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_r }) { mut v =>
-                                            v.on_click(Msg.PreviewDrawerFile { rel_path: row.rel_path.clone() })
-                                            draw_lang_icon(s, mut v, "rdfli-$fi", row.label, 13.5)
-                                            v.text("rdflt-$fi", row.label, st_text)
+                                        let is_ssh_ws = s.eng.workspace_root.starts_with("ssh://")
+                                        v.row("rdfl-$fi", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 4.0, align: .Center, style: st_r }) { mut v =>
+                                            v.row("rdfll-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                                                v.on_click(Msg.PreviewDrawerFile { rel_path: row.rel_path.clone() })
+                                                draw_lang_icon(s, mut v, "rdfli-$fi", row.label, 13.5)
+                                                v.text("rdflt-$fi", row.label, st_text)
+                                            }
+                                            if is_ssh_ws {
+                                                let rpath = if row.rel_path.starts_with("/") { row.rel_path.clone() } else {
+                                                    let pfx = s.eng.workspace_root
+                                                    let slash_i = pfx.find("://") ?? 0
+                                                    let rest = pfx[(slash_i + 3)..pfx.len()].clone()
+                                                    let dir_i = rest.find("/") ?? rest.len()
+                                                    let rdir = if dir_i < rest.len() { rest[dir_i..rest.len()].clone() } else { "" }
+                                                    let clean_dir = rdir.clone()
+                                                    while clean_dir.ends_with("/") && clean_dir.len() > 1 {
+                                                        clean_dir = clean_dir[0..(clean_dir.len() - 1)].clone()
+                                                    }
+                                                    if clean_dir.is_empty() || clean_dir == "/" { "/${row.rel_path}" } else { "${clean_dir}/${row.rel_path}" }
+                                                }
+                                                v.row("rdfla-$fi", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                                                    hdr_tabler_btn(s, mut v, "sftp-dl-$fi", "Download", false, pal, Msg.SftpDownloadFile { remote_path: rpath.clone(), name: row.label.clone() })
+                                                    hdr_tabler_btn(s, mut v, "sftp-rn-$fi", "Pencil", false, pal, Msg.SftpBeginRename { remote_path: rpath.clone(), cur_name: row.label.clone() })
+                                                    if s.sftp_confirm_rm_path == rpath {
+                                                        chip_btn(mut v, "sftp-rmy-$fi", "Sure?", "", true, pal, Msg.SftpConfirmDelete { remote_path: rpath.clone() })
+                                                        hdr_tabler_btn(s, mut v, "sftp-rmn-$fi", "X", false, pal, Msg.SftpCancelDelete)
+                                                    } else {
+                                                        hdr_tabler_btn(s, mut v, "sftp-rm-$fi", "Trash", false, pal, Msg.SftpRequestDelete { remote_path: rpath.clone() })
+                                                    }
+                                                }
+                                            }
                                         }
                                         v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
                                             match ev.kind {
