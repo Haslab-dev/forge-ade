@@ -6,7 +6,7 @@ Package {
     ffi: Ffi {
         macos: Link {
             c_sources: ["native/wkwebview_bridge.m"]
-            frameworks: ["Cocoa", "WebKit", "UniformTypeIdentifiers"]
+            frameworks: ["Cocoa", "WebKit", "UniformTypeIdentifiers", "AVFoundation"]
             c_flags: ["-fobjc-arc"]
         }
         linux: Link {

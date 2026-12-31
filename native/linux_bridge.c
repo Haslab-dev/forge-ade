@@ -195,3 +195,9 @@ int32_t forge_editor_replace_all(const uint8_t *find_ptr, size_t find_len, const
     (void)find_ptr; (void)find_len; (void)repl_ptr; (void)repl_len;
     return 0;
 }
+int32_t forge_macos_audio_play(const uint8_t *ptr, size_t len, double volume) { (void)ptr; (void)len; (void)volume; return 0; }
+int32_t forge_macos_audio_toggle_pause(const uint8_t *ptr, size_t len, double volume) { (void)ptr; (void)len; (void)volume; return 0; }
+void forge_macos_audio_stop(void) {}
+void forge_macos_audio_set_volume(double volume) { (void)volume; }
+int32_t forge_macos_audio_is_playing(void) { return 0; }
+int32_t forge_macos_audio_poll_finished(void) { return 0; }

@@ -14,6 +14,7 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #include <float.h>
 #include <math.h>
@@ -1177,4 +1178,120 @@ int32_t forge_editor_caret_line(void) {
 
 int32_t forge_editor_caret_col(void) {
     return g_ed_caret_col;
+}
+
+// ============================================================================
+// Native macOS AVAudioPlayer Music Backend (`player_darwin.m` parity)
+// True pause/resume preserving playback position, live volume, and delegate auto-advance.
+// ============================================================================
+
+@interface ForgeAudioDelegate : NSObject <AVAudioPlayerDelegate>
+@end
+
+static AVAudioPlayer *g_audio_player = nil;
+static ForgeAudioDelegate *g_audio_del = nil;
+static NSString *g_audio_path = nil;
+static volatile int32_t g_audio_finished = 0;
+
+@implementation ForgeAudioDelegate
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
+    (void)player;
+    if (flag) {
+        g_audio_finished = 1;
+        forge_post_wakeup_event();
+    }
+}
+@end
+
+int32_t forge_macos_audio_play(const uint8_t *ptr, size_t len, double volume) {
+    NSString *path = forge_wv_nsstring(ptr, len);
+    if (path.length == 0) return 0;
+    float vol = (float)(volume < 0.0 ? 0.0 : (volume > 1.0 ? 1.0 : volume));
+    __block int32_t ok = 0;
+    void (^blk)(void) = ^{
+        NSURL *url = [NSURL fileURLWithPath:path];
+        NSError *err = nil;
+        AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:&err];
+        if (!p || err) { ok = 0; return; }
+        if (!g_audio_del) g_audio_del = [[ForgeAudioDelegate alloc] init];
+        if (g_audio_player) { [g_audio_player stop]; }
+        p.delegate = g_audio_del;
+        p.volume = vol;
+        [p prepareToPlay];
+        g_audio_finished = 0;
+        g_audio_player = p;
+        g_audio_path = [path copy];
+        ok = [p play] ? 1 : 0;
+    };
+    if ([NSThread isMainThread]) blk();
+    else dispatch_sync(dispatch_get_main_queue(), blk);
+    return ok;
+}
+
+int32_t forge_macos_audio_toggle_pause(const uint8_t *ptr, size_t len, double volume) {
+    NSString *path = forge_wv_nsstring(ptr, len);
+    float vol = (float)(volume < 0.0 ? 0.0 : (volume > 1.0 ? 1.0 : volume));
+    __block int32_t playing = 0;
+    void (^blk)(void) = ^{
+        if (g_audio_player && g_audio_path && [g_audio_path isEqualToString:path]) {
+            if ([g_audio_player isPlaying]) {
+                [g_audio_player pause];
+                playing = 0;
+            } else {
+                g_audio_player.volume = vol;
+                g_audio_finished = 0;
+                playing = [g_audio_player play] ? 1 : 0;
+            }
+            return;
+        }
+        if (path.length == 0) { playing = 0; return; }
+        NSURL *url = [NSURL fileURLWithPath:path];
+        NSError *err = nil;
+        AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:&err];
+        if (!p || err) { playing = 0; return; }
+        if (!g_audio_del) g_audio_del = [[ForgeAudioDelegate alloc] init];
+        if (g_audio_player) [g_audio_player stop];
+        p.delegate = g_audio_del;
+        p.volume = vol;
+        [p prepareToPlay];
+        g_audio_finished = 0;
+        g_audio_player = p;
+        g_audio_path = [path copy];
+        playing = [p play] ? 1 : 0;
+    };
+    if ([NSThread isMainThread]) blk();
+    else dispatch_sync(dispatch_get_main_queue(), blk);
+    return playing;
+}
+
+void forge_macos_audio_stop(void) {
+    void (^blk)(void) = ^{
+        if (g_audio_player) {
+            [g_audio_player stop];
+            g_audio_player = nil;
+            g_audio_path = nil;
+        }
+        g_audio_finished = 0;
+    };
+    if ([NSThread isMainThread]) blk();
+    else dispatch_sync(dispatch_get_main_queue(), blk);
+}
+
+void forge_macos_audio_set_volume(double volume) {
+    float vol = (float)(volume < 0.0 ? 0.0 : (volume > 1.0 ? 1.0 : volume));
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_audio_player) g_audio_player.volume = vol;
+    });
+}
+
+int32_t forge_macos_audio_is_playing(void) {
+    return (g_audio_player && [g_audio_player isPlaying]) ? 1 : 0;
+}
+
+int32_t forge_macos_audio_poll_finished(void) {
+    if (g_audio_finished) {
+        g_audio_finished = 0;
+        return 1;
+    }
+    return 0;
 }

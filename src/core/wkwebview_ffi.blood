@@ -41,6 +41,12 @@ pub extern service WkWebViewSys {
     fn editor_set_spans(spans: [u8]) = "forge_editor_set_spans"
     fn editor_select_range(utf8_start: i32, utf8_len: i32) = "forge_editor_select_range"
     fn editor_replace_all(find: [u8], repl: [u8]) -> i32 = "forge_editor_replace_all"
+    fn audio_play(path: [u8], volume: f64) -> i32 = "forge_macos_audio_play"
+    fn audio_toggle_pause(path: [u8], volume: f64) -> i32 = "forge_macos_audio_toggle_pause"
+    fn audio_stop() = "forge_macos_audio_stop"
+    fn audio_set_volume(volume: f64) = "forge_macos_audio_set_volume"
+    fn audio_is_playing() -> i32 = "forge_macos_audio_is_playing"
+    fn audio_poll_finished() -> i32 = "forge_macos_audio_poll_finished"
 }
 
 pub const CURSOR_ARROW: i32 = 0
@@ -147,6 +153,33 @@ pub fn editor_select_range(utf8_start: u64, utf8_len: u64) needs { WkWebViewSys 
 
 pub fn editor_replace_all(find: str, repl: str) -> i32 needs { WkWebViewSys } {
     WkWebViewSys.editor_replace_all(std.bytes.of_str(find), std.bytes.of_str(repl))
+}
+
+pub fn audio_play(path: str, volume_pct: u64) -> bool needs { WkWebViewSys } {
+    let v = (if volume_pct > 100 { 100 } else { volume_pct }).to_f64() / 100.0
+    WkWebViewSys.audio_play(std.bytes.of_str(path), v) != 0
+}
+
+pub fn audio_toggle_pause(path: str, volume_pct: u64) -> bool needs { WkWebViewSys } {
+    let v = (if volume_pct > 100 { 100 } else { volume_pct }).to_f64() / 100.0
+    WkWebViewSys.audio_toggle_pause(std.bytes.of_str(path), v) != 0
+}
+
+pub fn audio_stop() needs { WkWebViewSys } {
+    WkWebViewSys.audio_stop()
+}
+
+pub fn audio_set_volume(volume_pct: u64) needs { WkWebViewSys } {
+    let v = (if volume_pct > 100 { 100 } else { volume_pct }).to_f64() / 100.0
+    WkWebViewSys.audio_set_volume(v)
+}
+
+pub fn audio_is_playing() -> bool needs { WkWebViewSys } {
+    WkWebViewSys.audio_is_playing() != 0
+}
+
+pub fn audio_poll_finished() -> bool needs { WkWebViewSys } {
+    WkWebViewSys.audio_poll_finished() != 0
 }
 
 pub fn poll_dropped_file() -> Option<str> needs { WkWebViewSys } {

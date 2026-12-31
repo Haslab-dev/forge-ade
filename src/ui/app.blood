@@ -5032,15 +5032,25 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.music_current_idx = index
                 let tr = s.music_tracks[index]
                 s.music_title = tr.title.clone()
-                s.music_playing = forge_ade_blood.core.music.play_local_track(tr.path, s.music_volume)
+                forge_ade_blood.core.music.stop_local_audio()
+                s.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, s.music_volume)
             }
         }
         .MusicPlayPause => {
-            let snap = forge_ade_blood.core.music.toggle_play_pause_local(s.eng.data_dir, s.music_current_idx, s.music_volume)
-            s.music_playing = snap.playing
-            s.music_title = snap.title
-            s.music_tracks = snap.tracks
-            s.music_current_idx = snap.current_idx
+            if s.music_tracks.is_empty() {
+                let snap = forge_ade_blood.core.music.load_playlist(s.eng.data_dir)
+                s.music_tracks = snap.tracks
+                s.music_current_idx = snap.current_idx
+                s.music_title = snap.title
+            }
+            if !s.music_tracks.is_empty() {
+                let idx = if s.music_current_idx < s.music_tracks.len() { s.music_current_idx } else { 0 }
+                let tr = s.music_tracks[idx]
+                s.music_title = tr.title.clone()
+                s.music_playing = forge_ade_blood.core.wkwebview.audio_toggle_pause(tr.path, s.music_volume)
+            } else {
+                s.music_playing = false
+            }
         }
         .MusicNext => {
             if !s.music_tracks.is_empty() {
@@ -5048,7 +5058,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.music_current_idx = next_i
                 let tr = s.music_tracks[next_i]
                 s.music_title = tr.title.clone()
-                s.music_playing = forge_ade_blood.core.music.play_local_track(tr.path, s.music_volume)
+                s.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, s.music_volume)
             }
         }
         .MusicPrev => {
@@ -5057,7 +5067,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.music_current_idx = prev_i
                 let tr = s.music_tracks[prev_i]
                 s.music_title = tr.title.clone()
-                s.music_playing = forge_ade_blood.core.music.play_local_track(tr.path, s.music_volume)
+                s.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, s.music_volume)
             }
         }
         .MusicAddTracks => {
@@ -5096,6 +5106,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 } else if s.music_tracks.is_empty() {
                     s.music_current_idx = 0
                     s.music_playing = false
+                    forge_ade_blood.core.wkwebview.audio_stop()
                     forge_ade_blood.core.music.stop_local_audio()
                     s.music_title = "Playlist empty"
                     s.music_artist = ""
@@ -5112,6 +5123,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             }
         }
         .MusicSaveVolume { volume } => {
+            forge_ade_blood.core.wkwebview.audio_set_volume(volume)
             let mst = forge_ade_blood.core.music.MusicState {
                 playing: s.music_playing,
                 title: s.music_title.clone(),
@@ -6431,6 +6443,14 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             if changed {
                 r.invalidate_all()
             }
+            if forge_ade_blood.core.wkwebview.audio_poll_finished() && !app_state.music_tracks.is_empty() {
+                let next_i = (app_state.music_current_idx + 1) % app_state.music_tracks.len()
+                app_state.music_current_idx = next_i
+                let tr = app_state.music_tracks[next_i]
+                app_state.music_title = tr.title.clone()
+                app_state.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, app_state.music_volume)
+                r.invalidate_all()
+            }
         }
         // Real 30s Auto-Save timer honoring Settings -> General -> Auto Save
         if app_state.eng.settings.auto_save && app_state.editor_dirty && !app_state.editor_path.is_empty() {
@@ -6787,6 +6807,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     for tun in app_state.ssh_tunnels {
         forge_ade_blood.core.ssh.stop_tunnel(app_state.eng.data_dir, tun.local_port)
     }
+    forge_ade_blood.core.wkwebview.audio_stop()
     app_state.studio_wv.destroy()
     app_state.browser_wv.destroy()
     app_state.pdf_wv.destroy()
