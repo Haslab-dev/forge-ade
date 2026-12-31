@@ -19,6 +19,62 @@ priv fn ed_tab_is_pinned(s: AppState, path: str) -> bool {
     false
 }
 
+/// Detect real indentation style, EOL format, and UTF-8 BOM from buffer content (zero hardcoded fake labels).
+priv fn detect_indent_eol(text: str) -> str {
+    let eol = if text.contains("\r\n") { "CRLF" } else { "LF" }
+    let enc = if text.starts_with("\u{FEFF}") { "UTF-8 BOM" } else { "UTF-8" }
+    let tab_lines: u64 = 0
+    let sp2_lines: u64 = 0
+    let sp4_lines: u64 = 0
+    let scanned: u64 = 0
+    for ln in text.lines() {
+        if scanned >= 120 { break }
+        if ln.starts_with("\t") { tab_lines += 1 }
+        else if ln.starts_with("    ") { sp4_lines += 1 }
+        else if ln.starts_with("  ") && !ln.starts_with("   ") { sp2_lines += 1 }
+        scanned += 1
+    }
+    let ind = if tab_lines > sp4_lines && tab_lines > sp2_lines {
+        "Tabs"
+    } else if sp2_lines > sp4_lines {
+        "Spaces: 2"
+    } else {
+        "Spaces: 4"
+    }
+    "${ind} · ${eol} · ${enc}"
+}
+
+priv fn draw_ed_underline_tab(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    active: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    kt: forge_ade_blood.ui.kit.KitTheme,
+    msg: Msg,
+) {
+    let c_run = forge_ade_blood.core.theme.rgb(pal.running)
+    let st_t = v.style(ui.Style {
+        color: .Some(forge_ade_blood.core.theme.rgb(if active { pal.text } else { pal.text_muted })),
+        font: kt.font(11.5, if active { .SemiBold } else { .Medium }),
+    })
+    let st_ind = v.style(ui.Style { bg: .Some(c_run), radius: 999.0 })
+    let st_hit = v.style(ui.Style {
+        hover_bg: .Some(pal.c_hover()),
+        radius: 5.0,
+        pad: ui.Insets.xy(6.0, 4.0),
+    })
+    v.col(key, ui.Box { w: .Fill, align: .Center, gap: 3.0, style: st_hit }) { mut v =>
+        v.on_click(msg.clone())
+        v.text("${key}-tx", label, st_t)
+        if active {
+            v.rect("${key}-ul", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: st_ind })
+        } else {
+            v.rect("${key}-ul", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 } })
+        }
+    }
+}
+
 pub fn draw_editor_surface(
     s: AppState,
     mut v: ui.View<Msg>,
@@ -87,10 +143,14 @@ pub fn draw_editor_surface(
                 forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2
             }
             v.col("ed-sb", ui.Box { w: .Fixed { pt: sb_w }, h: .Fill, gap: 6.0, style: st_sb }) { mut v =>
-                v.row("ed-sb-tabs", ui.Box { w: .Fill, gap: 2.0, style: st_seg }) { mut v =>
-                    seg_tab(mut v, "est-f", "Files", s.editor_tab == .Files, pal, Msg.SetEditorTab { tab: .Files })
-                    seg_tab(mut v, "est-s", "Symbols", s.editor_tab == .Symbols, pal, Msg.SetEditorTab { tab: .Symbols })
-                    seg_tab(mut v, "est-q", "Search", s.editor_tab == .Search, pal, Msg.SetEditorTab { tab: .Search })
+                let kt_ed = s.kit_theme()
+                v.col("ed-sb-tabs-w", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                    v.row("ed-sb-tabs", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        draw_ed_underline_tab(mut v, "est-f", "Files", s.editor_tab == .Files, pal, kt_ed, Msg.SetEditorTab { tab: .Files })
+                        draw_ed_underline_tab(mut v, "est-s", "Symbols", s.editor_tab == .Symbols, pal, kt_ed, Msg.SetEditorTab { tab: .Symbols })
+                        draw_ed_underline_tab(mut v, "est-q", "Search", s.editor_tab == .Search, pal, kt_ed, Msg.SetEditorTab { tab: .Search })
+                    }
+                    v.rect("ed-sb-tsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
                 }
 
                 match s.editor_tab {
@@ -307,28 +367,31 @@ pub fn draw_editor_surface(
                                 chip_btn(mut v, "ed-ai-dis", "Discard", "", false, pal, Msg.InlineAiDiscard)
                             }
                         }
-                        v.scroll("ed-ai-diff-sc", ui.Box { w: .Fill, max_h: 160.0, gap: 1.0, style: st_ai_diff }) { mut v =>
-                            let shown_d: u64 = 0
+                        v.scroll("ed-ai-diff-sc", ui.Box { w: .Fill, max_h: 220.0, gap: 1.0, style: st_ai_diff }) { mut v =>
+                            let shown_del: u64 = 0
+                            let shown_add: u64 = 0
                             for dr_i in 0..dsum.rows.len() {
                                 let dr = dsum.rows[dr_i]
                                 if dr.kind == .Equal { continue }
-                                if shown_d >= 40 { break }
                                 match dr.kind {
                                     .Add => {
+                                        if shown_add >= 80 { continue }
                                         v.row("eaid-a-$dr_i", ui.Box { w: .Fill, style: st_ai_add }) { mut v =>
                                             v.text("eaidt-a-$dr_i", "+ ${dr.text}", st_ai_add_t)
                                         }
+                                        shown_add += 1
                                     }
                                     .Del => {
+                                        if shown_del >= 40 { continue }
                                         v.row("eaid-d-$dr_i", ui.Box { w: .Fill, style: st_ai_del }) { mut v =>
                                             v.text("eaidt-d-$dr_i", "- ${dr.text}", st_ai_del_t)
                                         }
+                                        shown_del += 1
                                     }
                                     .Equal => {
                                         v.text("eaidt-e-$dr_i", "  ${dr.text}", st_ai_eq_t)
                                     }
                                 }
-                                shown_d += 1
                             }
                         }
                     } else {
@@ -398,16 +461,40 @@ pub fn draw_editor_surface(
                             draw_markdown_message(s, "ed-md", s.editor_draft, mut v, pal)
                         }
                     } else if s.editor_diff_mode {
-                        // True LCS Diff View against disk baseline
-                        v.scroll("ed-diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.all(12.0), style: st_scroll }) { mut v =>
+                        // True LCS Diff View with colored bands, 2.5px accent bars, and line-number gutters
+                        let st_d_add_r = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(c_canvas, c_add, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
+                        let st_d_del_r = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(c_canvas, c_del, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
+                        let st_d_ctx_r = v.style(ui.Style { pad: ui.Insets.xy(4.0, 1.5) })
+                        let st_d_bar_a = v.style(ui.Style { bg: .Some(c_add) })
+                        let st_d_bar_d = v.style(ui.Style { bg: .Some(c_del) })
+                        let st_d_bar_n = v.style(ui.Style {})
+                        v.scroll("ed-diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.all(10.0), style: st_scroll }) { mut v =>
                             let diff_res = forge_ade_blood.core.diff.compute_lcs_diff(s.editor_disk_baseline, s.editor_draft)
                             v.text("edd-sum", "Diff vs disk: +${diff_res.additions}  -${diff_res.deletions} (${diff_res.rows.len()} rows)", st_muted)
                             for di in 0..diff_res.rows.len() {
                                 let row = diff_res.rows[di]
                                 match row.kind {
-                                    .Equal => v.text("edd-eq-$di", "  ${row.new_ln}  ${row.text}", st_code),
-                                    .Del => v.text("edd-rm-$di", "- ${row.old_ln}  ${row.text}", st_del),
-                                    .Add => v.text("edd-ad-$di", "+ ${row.new_ln}  ${row.text}", st_add),
+                                    .Equal => {
+                                        v.row("edd-eq-$di", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_d_ctx_r }) { mut v =>
+                                            v.rect("eddb-e-$di", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_d_bar_n })
+                                            v.row("eddn-e-$di", ui.Box { w: .Fixed { pt: 36.0 }, justify: .End }) { mut v => v.text("eddnt-e-$di", "${row.new_ln}", st_lnum) }
+                                            v.text("eddc-e-$di", row.text, st_code)
+                                        }
+                                    }
+                                    .Del => {
+                                        v.row("edd-rm-$di", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_d_del_r }) { mut v =>
+                                            v.rect("eddb-d-$di", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_d_bar_d })
+                                            v.row("eddn-d-$di", ui.Box { w: .Fixed { pt: 36.0 }, justify: .End }) { mut v => v.text("eddnt-d-$di", "${row.old_ln}", st_del) }
+                                            v.text("eddc-d-$di", "- ${row.text}", st_del)
+                                        }
+                                    }
+                                    .Add => {
+                                        v.row("edd-ad-$di", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_d_add_r }) { mut v =>
+                                            v.rect("eddb-a-$di", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_d_bar_a })
+                                            v.row("eddn-a-$di", ui.Box { w: .Fixed { pt: 36.0 }, justify: .End }) { mut v => v.text("eddnt-a-$di", "${row.new_ln}", st_add) }
+                                            v.text("eddc-a-$di", "+ ${row.text}", st_add)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -425,9 +512,29 @@ pub fn draw_editor_surface(
                         let ed_ctx_rc = s.editor_path.clone()
                         v.scroll("ed-code-scroll", ui.Box { w: .Fill, h: .Fill, style: st_scroll }) { mut v =>
                             v.col("ed-code-inner", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.xy(6.0, 10.0) }) { mut v =>
-                            if s.editor_draft.is_empty() {
+                            if s.editor_draft.is_empty() && s.editor_path.is_empty() {
+                                let st_wel = v.style(ui.Style {
+                                    bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                                    border: .Some(pal.c_border_strong()),
+                                    border_w: 1.0,
+                                    radius: 12.0,
+                                    pad: ui.Insets.all(24.0),
+                                })
+                                v.col("ed-welcome", ui.Box { w: .Fill, pad: ui.Insets.all(48.0), align: .Center, justify: .Center }) { mut v =>
+                                    v.col("ed-wel-card", ui.Box { w: .Hug, max_w: 440.0, gap: 12.0, align: .Center, style: st_wel }) { mut v =>
+                                        let _ = draw_tabler_icon(s, mut v, "ed-wel-ic", "Code", "a", 28.0)
+                                        v.text("ed-wel-t", "ForgeADE Editor", v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_heading(16.0, .SemiBold) }))
+                                        v.text("ed-wel-s", "Select a file from the explorer, search the workspace, or connect remotely.", st_muted)
+                                        v.row("ed-wel-acts", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                                            primary_btn(mut v, "ed-wel-op", "Open Folder…", "", pal, Msg.PickLocalWorkspace)
+                                            chip_tabler_btn(s, mut v, "ed-wel-ssh", "Connect SSH", "Server", false, pal, Msg.OpenModal { modal: .SshHosts })
+                                            chip_tabler_btn(s, mut v, "ed-wel-cmd", "Commands", "Command", false, pal, Msg.OpenModal { modal: .CommandPalette })
+                                        }
+                                    }
+                                }
+                            } else if s.editor_draft.is_empty() {
                                 v.col("ed-empty", ui.Box { w: .Fill, pad: ui.Insets.all(40.0), align: .Center }) { mut v =>
-                                    v.text("ed-et", "Select a file from the explorer tree to view or edit its source code.", st_muted)
+                                    v.text("ed-et", "Empty file — switch to Edit mode or open another file from the explorer.", st_muted)
                                 }
                             } else if !s.editor_hl_lines.is_empty() {
                                 for i in 0..s.editor_hl_lines.len() {
@@ -680,7 +787,8 @@ pub fn draw_editor_surface(
                         v.text("ef-pos", img_st, st_muted)
                     } else {
                         let col_disp = if s.editor_cursor_col > 0 { s.editor_cursor_col } else { s.editor_hscroll_cols + 1 }
-                        v.text("ef-pos", "Ln ${s.editor_cursor_line + 1}, Col ${col_disp} · Spaces: 4 · UTF-8 · ${line_count} lines · ${lang_lbl}", st_muted)
+                        let fmt_info = detect_indent_eol(s.editor_draft)
+                        v.text("ef-pos", "Ln ${s.editor_cursor_line + 1}, Col ${col_disp} · ${fmt_info} · ${line_count} lines · ${lang_lbl}", st_muted)
                     }
                     v.row("ef-mod", ui.Box { w: .Hug }) { mut v =>
                         v.on_click(Msg.ToggleModelPicker)

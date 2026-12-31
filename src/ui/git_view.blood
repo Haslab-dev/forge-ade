@@ -89,10 +89,11 @@ pub fn draw_git_surface(
                 }
                 v.rect("git-tb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: st_sep })
                 // 5 Clean Sub-Tabs (`Changes (N) | History | Branches | Pull Requests | Worktrees`)
+                let is_gitlab = forge_ade_blood.rakit.permission.to_lower_ascii(remote_lbl).contains("gitlab")
                 chip_btn(mut v, "gt-chg", "Changes (${s.eng.git_status.files.len()})", "", s.git_tab == .Changes, pal, Msg.SetGitTab { tab: .Changes })
                 chip_btn(mut v, "gt-his", "History", "", s.git_tab == .History, pal, Msg.SetGitTab { tab: .History })
                 chip_btn(mut v, "gt-br", "Branches", "", s.git_tab == .Branches, pal, Msg.SetGitTab { tab: .Branches })
-                chip_btn(mut v, "gt-pr", if compact_hdr { "PRs" } else { "Pull Requests" }, "", s.git_tab == .PullRequests, pal, Msg.SetGitTab { tab: .PullRequests })
+                chip_btn(mut v, "gt-pr", if is_gitlab { if compact_hdr { "MRs" } else { "Merge Requests" } } else { if compact_hdr { "PRs" } else { "Pull Requests" } }, "", s.git_tab == .PullRequests, pal, Msg.SetGitTab { tab: .PullRequests })
                 chip_btn(mut v, "gt-wt", "Worktrees", "", s.git_tab == .Worktrees, pal, Msg.SetGitTab { tab: .Worktrees })
             }
             v.row("git-tb-r", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
@@ -121,10 +122,41 @@ pub fn draw_git_surface(
                         }
                         v.rect("gl-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
                         v.scroll("git-files", ui.Box { w: .Fill, h: .Fill, gap: 3.0, style: st_scroll }) { mut v =>
+                            let conflict_cnt: u64 = 0
                             let staged_cnt: u64 = 0
                             let unstaged_cnt: u64 = 0
                             for f in s.eng.git_status.files {
-                                if f.staged { staged_cnt += 1 } else { unstaged_cnt += 1 }
+                                if f.conflict { conflict_cnt += 1 }
+                                else if f.staged { staged_cnt += 1 }
+                                else { unstaged_cnt += 1 }
+                            }
+                            if conflict_cnt > 0 {
+                                v.row("gf-cfhdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                                    v.text("gf-cfh", "MERGE CONFLICTS ($conflict_cnt)", v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.danger)), font: kt_g.font(10.2, .Bold) }))
+                                }
+                                for f in s.eng.git_status.files {
+                                    if !f.conflict { continue }
+                                    let is_sel = f.path == s.git_selected_path
+                                    let st_cfrow = v.style(ui.Style {
+                                        bg: if is_sel { .Some(forge_ade_blood.core.theme.rgbaf(pal.danger, 0.16)) } else { .Some(forge_ade_blood.core.theme.rgbaf(pal.danger, 0.08)) },
+                                        border: .Some(forge_ade_blood.core.theme.rgbaf(pal.danger, 0.35)),
+                                        border_w: 1.0,
+                                        radius: 6.0,
+                                        pad: ui.Insets.xy(6.0, 4.5),
+                                    })
+                                    v.col("gfc-${f.path}", ui.Box { w: .Fill, gap: 4.0, style: st_cfrow }) { mut v =>
+                                        v.row("gfcl-${f.path}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                            v.on_click(Msg.SelectGitFile { path: f.path.clone(), staged: false })
+                                            draw_lang_icon(s, mut v, "gfci-${f.path}", workspace_leaf(f.path), 13.0)
+                                            v.text("gfcp-${f.path}", workspace_leaf(f.path), st_text)
+                                        }
+                                        v.row("gfcr-${f.path}", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                                            chip_btn(mut v, "gfco-${f.path}", "Ours", "", false, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "ours" })
+                                            chip_btn(mut v, "gfct-${f.path}", "Theirs", "", false, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "theirs" })
+                                            chip_btn(mut v, "gfcm-${f.path}", "Resolved", "", true, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "mark" })
+                                        }
+                                    }
+                                }
                             }
                             if staged_cnt > 0 {
                                 v.row("gf-shdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
@@ -132,8 +164,10 @@ pub fn draw_git_surface(
                                     chip_btn(mut v, "gf-unall", "Unstage All", "", false, pal, Msg.UnstageAll)
                                 }
                                 for f in s.eng.git_status.files {
-                                    if !f.staged { continue }
+                                    if !f.staged || f.conflict { continue }
                                     let is_sel = f.path == s.git_selected_path
+                                    let cd_s = s.git_diff_cache.get_cloned("s:${f.path}") ?? ""
+                                    let (sa_n, sd_n) = if cd_s.is_empty() { (0u64, 0u64) } else { count_diff_stats(cd_s) }
                                     let st_frow = v.style(ui.Style {
                                         bg: if is_sel { .Some(c_accent_bg) } else { .None },
                                         hover_bg: .Some(pal.c_hover()),
@@ -147,6 +181,8 @@ pub fn draw_git_surface(
                                             v.text("gfsp-${f.path}", workspace_leaf(f.path), st_text)
                                         }
                                         v.row("gfsr-${f.path}", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                            if sa_n > 0 { v.text("gfsa-${f.path}", "+${sa_n}", st_ok) }
+                                            if sd_n > 0 { v.text("gfsd-${f.path}", "-${sd_n}", st_del) }
                                             v.text("gfsst-${f.path}", f.index_status, st_ok)
                                             hdr_tabler_btn(s, mut v, "gfsun-${f.path}", "Minus", false, pal, Msg.UnstageFile { path: f.path.clone() })
                                         }
@@ -160,14 +196,17 @@ pub fn draw_git_surface(
                                 }
                             }
                             if s.eng.git_status.files.is_empty() {
-                                v.col("gf-clean-w", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 24.0), align: .Center, gap: 6.0 }) { mut v =>
+                                v.col("gf-clean-w", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 32.0), align: .Center, gap: 8.0 }) { mut v =>
+                                    let _ = draw_tabler_icon(s, mut v, "gf-clean-ic", "FileDiff", "m", 34.0)
                                     v.text("gf-clean", "Working tree is clean.", st_muted)
                                     chip_btn(mut v, "gf-ref-c", "Refresh changes", "", false, pal, Msg.RefreshGit)
                                 }
                             } else {
                                 for f in s.eng.git_status.files {
-                                    if f.staged { continue }
+                                    if f.staged || f.conflict { continue }
                                     let is_sel = f.path == s.git_selected_path
+                                    let cd_u = s.git_diff_cache.get_cloned("u:${f.path}") ?? ""
+                                    let (ua_n, ud_n) = if cd_u.is_empty() { (0u64, 0u64) } else { count_diff_stats(cd_u) }
                                     let st_frow = v.style(ui.Style {
                                         bg: if is_sel { .Some(c_accent_bg) } else { .None },
                                         hover_bg: .Some(pal.c_hover()),
@@ -182,22 +221,18 @@ pub fn draw_git_surface(
                                             v.text("gfup-${f.path}", workspace_leaf(f.path), st_text)
                                         }
                                         v.row("gfur-${f.path}", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
-                                            if f.conflict {
-                                                chip_btn(mut v, "gfuo-${f.path}", "Ours", "", false, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "ours" })
-                                                chip_btn(mut v, "gfut-${f.path}", "Theirs", "", false, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "theirs" })
-                                                chip_btn(mut v, "gfum-${f.path}", "Resolved", "", true, pal, Msg.GitResolveConflict { path: f.path.clone(), mode: "mark" })
-                                            } else {
-                                                v.text("gfust-${f.path}", st_code_lbl, st_warn)
-                                                if st_code_lbl != "?" {
-                                                    if s.confirm_discard_path == f.path {
-                                                        chip_btn(mut v, "gfudy-${f.path}", "Yes", "", true, pal, Msg.DiscardFile { path: f.path.clone() })
-                                                        chip_btn(mut v, "gfudn-${f.path}", "No", "", false, pal, Msg.CancelDiscardFile)
-                                                    } else {
-                                                        hdr_tabler_btn(s, mut v, "gfuds-${f.path}", "Refresh", false, pal, Msg.ConfirmDiscardFile { path: f.path.clone() })
-                                                    }
+                                            if ua_n > 0 { v.text("gfua-${f.path}", "+${ua_n}", st_ok) }
+                                            if ud_n > 0 { v.text("gfud-${f.path}", "-${ud_n}", st_del) }
+                                            v.text("gfust-${f.path}", st_code_lbl, st_warn)
+                                            if st_code_lbl != "?" {
+                                                if s.confirm_discard_path == f.path {
+                                                    chip_btn(mut v, "gfudy-${f.path}", "Yes", "", true, pal, Msg.DiscardFile { path: f.path.clone() })
+                                                    chip_btn(mut v, "gfudn-${f.path}", "No", "", false, pal, Msg.CancelDiscardFile)
+                                                } else {
+                                                    hdr_tabler_btn(s, mut v, "gfuds-${f.path}", "Refresh", false, pal, Msg.ConfirmDiscardFile { path: f.path.clone() })
                                                 }
-                                                hdr_tabler_btn(s, mut v, "gfuad-${f.path}", "Plus", false, pal, Msg.StageFile { path: f.path.clone() })
                                             }
+                                            hdr_tabler_btn(s, mut v, "gfuad-${f.path}", "Plus", false, pal, Msg.StageFile { path: f.path.clone() })
                                         }
                                     }
                                 }
@@ -300,8 +335,10 @@ pub fn draw_git_surface(
                                         }
                                     }
                                 }
-                            } else if s.diff_split_mode {
-                                // Aligned 2-column Side-by-Side Split Diff pairing contiguous `-` and `+` runs!
+                            } else if s.diff_split_mode && (v.width() - 312.0 >= 520.0) {
+                                // Aligned 2-column Side-by-Side Split Diff pairing contiguous `-` and `+` runs with 2.5px accent bars!
+                                let st_bar_add_sp = v.style(ui.Style { bg: .Some(c_add) })
+                                let st_bar_del_sp = v.style(ui.Style { bg: .Some(c_del) })
                                 let all_lines: Vec<str> = []
                                 for ln in s.git_diff_text.lines() { all_lines.push(ln.clone()) }
                                 let idx: u64 = 0
@@ -340,14 +377,20 @@ pub fn draw_git_surface(
                                         for pk in 0..pair_n {
                                             let dl = if pk < dels.len() { dels[pk].clone() } else { "" }
                                             let al = if pk < adds.len() { adds[pk].clone() } else { "" }
-                                            v.row("gds-p-$row_k", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                            v.row("gds-p-$row_k", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                                                 if !dl.is_empty() {
-                                                    v.row("gds-pl-$row_k", ui.Box { w: .Fill, style: st_del_row }) { mut v => v.text("gds-plt-$row_k", dl, st_del) }
+                                                    v.row("gds-pl-$row_k", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_del_row }) { mut v =>
+                                                        v.rect("gds-plb-$row_k", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_bar_del_sp })
+                                                        v.text("gds-plt-$row_k", dl, st_del)
+                                                    }
                                                 } else {
                                                     v.row("gds-pl-$row_k", ui.Box { w: .Fill }) { mut v => v.text("gds-plt-$row_k", "", st_mono) }
                                                 }
                                                 if !al.is_empty() {
-                                                    v.row("gds-pr-$row_k", ui.Box { w: .Fill, style: st_add_row }) { mut v => v.text("gds-prt-$row_k", al, st_add) }
+                                                    v.row("gds-pr-$row_k", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_add_row }) { mut v =>
+                                                        v.rect("gds-prb-$row_k", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_bar_add_sp })
+                                                        v.text("gds-prt-$row_k", al, st_add)
+                                                    }
                                                 } else {
                                                     v.row("gds-pr-$row_k", ui.Box { w: .Fill }) { mut v => v.text("gds-prt-$row_k", "", st_mono) }
                                                 }
@@ -355,14 +398,17 @@ pub fn draw_git_surface(
                                             row_k += 1
                                         }
                                     } else if line.starts_with("+") && !line.starts_with("+++") {
-                                        v.row("gds-a-$row_k", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                        v.row("gds-a-$row_k", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                                             v.row("gds-al-$row_k", ui.Box { w: .Fill }) { mut v => v.text("gds-alt-$row_k", "", st_mono) }
-                                            v.row("gds-ar-$row_k", ui.Box { w: .Fill, style: st_add_row }) { mut v => v.text("gds-art-$row_k", line, st_add) }
+                                            v.row("gds-ar-$row_k", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_add_row }) { mut v =>
+                                                v.rect("gds-arb-$row_k", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_bar_add_sp })
+                                                v.text("gds-art-$row_k", line, st_add)
+                                            }
                                         }
                                         idx += 1
                                         row_k += 1
                                     } else {
-                                        v.row("gds-c-$row_k", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                        v.row("gds-c-$row_k", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                                             v.row("gds-cl-$row_k", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 1.0) }) { mut v => v.text("gds-clt-$row_k", line, st_mono) }
                                             v.row("gds-cr-$row_k", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 1.0) }) { mut v => v.text("gds-crt-$row_k", line, st_mono) }
                                         }
@@ -381,9 +427,13 @@ pub fn draw_git_surface(
                     }
                 }
                 .History => {
-                    // 2-Column History: Real Parent-SHA DAG Commit List | Structured Commit & Diff Viewer
+                    // 2-Column History: Responsive Parent-SHA DAG Commit List | Structured Commit & Diff Viewer
                     let graph_rows = forge_ade_blood.core.git.compute_commit_graph_lanes(s.commits.view_of())
-                    v.col("git-hist-l", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fill, gap: 8.0, style: st_sb }) { mut v =>
+                    let hist_l_w: f32 = if v.width() > 600.0 {
+                        let cw = v.width() * 0.30
+                        if cw < 280.0 { 280.0 } else if cw > 420.0 { 420.0 } else { cw }
+                    } else { 300.0 }
+                    v.col("git-hist-l", ui.Box { w: .Fixed { pt: hist_l_w }, h: .Fill, gap: 8.0, style: st_sb }) { mut v =>
                         forge_ade_blood.ui.kit.field_input(mut v, "gh-q", "Filter commits...", s.git_history_query, 30.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitHistoryQuery { value: val } })
                         v.scroll("git-history", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: st_scroll }) { mut v =>
                             let qlow = forge_ade_blood.rakit.permission.to_lower_ascii(s.git_history_query.trim())
@@ -540,6 +590,7 @@ pub fn draw_git_surface(
                         if s.git_pr_create_open {
                             let st_prc = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(10.0) })
                             v.col("gpr-create-card", ui.Box { w: .Fill, gap: 6.0, style: st_prc }) { mut v =>
+                                v.text("gpr-bh", "base: main  ←  head: ${br_name}", st_muted)
                                 forge_ade_blood.ui.kit.field_input(mut v, "gpr-nt", "PR title...", s.git_pr_title_draft, 30.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitPrTitleDraft { value: val } })
                                 forge_ade_blood.ui.kit.field_input(mut v, "gpr-nb", "PR description / summary...", s.git_pr_body_draft, 52.0, kt_g.font(12.0, .Regular), true, kt_g, { move val => Msg.SetGitPrBodyDraft { value: val } })
                                 v.row("gpr-na", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -738,7 +789,6 @@ priv fn draw_commit_detail_viewer(
         v.col("gbl-card", ui.Box { w: .Fill, gap: 1.0, style: st_card }) { mut v =>
             let bi: u64 = 0
             for ln in raw.lines() {
-                if bi >= 220 { break }
                 let disp = if hcols > 0 { forge_ade_blood.core.syntax.slice_from_col(ln, hcols) } else { ln }
                 v.text("gbl-l-$bi", disp, st_mono)
                 bi += 1
@@ -1000,7 +1050,6 @@ priv fn draw_git_patch_cards(
             let old_ln: u64 = 1
             let new_ln: u64 = 1
             for li in 0..lines.len() {
-                if li >= 400 { break }
                 let ln = lines[li]
                 if ln.starts_with("@@") {
                     let (os, ns) = git_parse_hunk_starts(ln)
