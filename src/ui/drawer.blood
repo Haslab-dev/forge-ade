@@ -367,8 +367,17 @@ pub fn draw_right_drawer(
                                             new_ln = hunks[cur_hunk].new_start
                                         }
                                         if s.git_selected_hunk == 0 || cur_hunk >= s.git_selected_hunk {
-                                            v.row("rdcd-hr-$li", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+                                            let dr_hk = cur_hunk
+                                            v.row("rdcd-hr-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
                                                 v.text("rdcd-h-$li", line, st_hunk)
+                                                v.row("rdcd-ha-$li", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                                    if s.git_selected_staged {
+                                                        chip_btn(mut v, "rdcd-hu-$li", "Unstage", "", false, pal, Msg.GitApplyHunk { hunk_idx: dr_hk, reverse: true })
+                                                    } else {
+                                                        chip_btn(mut v, "rdcd-hs-$li", "Stage", "", false, pal, Msg.GitApplyHunk { hunk_idx: dr_hk, reverse: false })
+                                                        chip_btn(mut v, "rdcd-hrv-$li", "Revert", "", false, pal, Msg.GitApplyHunk { hunk_idx: dr_hk, reverse: true })
+                                                    }
+                                                }
                                             }
                                         }
                                     } else if s.git_selected_hunk == 0 || cur_hunk >= s.git_selected_hunk {

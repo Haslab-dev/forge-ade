@@ -39,11 +39,17 @@ pub struct SshTunnel {
     pub active: bool = false
 }
 
-priv fn tunnel_pid_file(local_port: u64) -> str {
-    "/tmp/forge-ade-ssh-tunnel-${local_port}.pid"
+pub fn tunnel_pid_file(data_dir: str, local_port: u64) -> str {
+    let base = if !data_dir.trim().is_empty() {
+        std.path.join(data_dir, "ssh_sockets")
+    } else {
+        "/tmp/forge-ade-ssh-sockets"
+    }
+    std.path.join(base, "tunnel-${local_port}.pid")
 }
 
-/// Start a local SSH port-forwarding tunnel (`127.0.0.1:local_port -> 127.0.0.1:remote_port`).
+/// Start a local SSH port-forwarding tunnel (`127.0.0.1:local_port -> 127.0.0.1:remote_port`)
+/// using a private `0700` PID file and verifying the process stays alive after startup.
 pub fn start_tunnel(
     data_dir: str,
     home: str,
@@ -57,9 +63,9 @@ pub fn start_tunnel(
     if prof.host.trim().is_empty() {
         return .Err("Host is required")
     }
-    stop_tunnel(local_port)
     ensure_private_ssh_dirs(data_dir)
-    let pidf = tunnel_pid_file(local_port)
+    stop_tunnel(data_dir, local_port)
+    let pidf = tunnel_pid_file(data_dir, local_port)
     let hk = host_key_file(data_dir, prof.host, prof.port)
     let port_s = if prof.port == 0 { 22 } else { prof.port }
     let target = "${prof.username}@${prof.host}"
@@ -70,14 +76,19 @@ pub fn start_tunnel(
             cmd_str = "${cmd_str} -i ${shell_quote(kp)}"
         }
     }
-    cmd_str = "${cmd_str} ${shell_quote(target)} </dev/null >/dev/null 2>&1 & echo $! > ${shell_quote(pidf)}"
+    let q_pid = shell_quote(pidf.clone())
+    cmd_str = "${cmd_str} ${shell_quote(target)} </dev/null >/dev/null 2>&1 & pid=$$!; echo $$pid > ${q_pid}; sleep 0.35; kill -0 $$pid 2>/dev/null || { rm -f ${q_pid}; exit 42; }"
     let cmd = std.sys.command("sh")
     cmd.args.push("-c")
     cmd.args.push(cmd_str)
     let out = std.sys.Process.run_status(cmd) catch { e => return .Err("Failed to spawn tunnel: $e") }
-    let ok = match out.status { .Code { code } => code == 0, _ => false }
-    if !ok {
-        return .Err("SSH tunnel failed to start")
+    let code: u8 = match out.status { .Code { code } => code, _ => 255u8 }
+    if code != 0 {
+        let _ = std.sys.Fs.remove(pidf) catch { _ => {} }
+        if code == 42 {
+            return .Err("SSH tunnel exited immediately (check host, key, or local port ${local_port})")
+        }
+        return .Err("SSH tunnel failed to start (exit ${code})")
     }
     .Ok(SshTunnel {
         id: "tun-${local_port}-${remote_port}",
@@ -88,16 +99,28 @@ pub fn start_tunnel(
     })
 }
 
-/// Stop an active SSH local port-forwarding tunnel by local port.
-pub fn stop_tunnel(local_port: u64) needs { std.sys.Fs, std.sys.Process } {
-    let pidf = tunnel_pid_file(local_port)
+/// Stop an active SSH local port-forwarding tunnel after verifying PID owns an `ssh` process.
+pub fn stop_tunnel(data_dir: str, local_port: u64) needs { std.sys.Fs, std.sys.Process } {
+    let pidf = tunnel_pid_file(data_dir, local_port)
     if !(std.sys.Fs.exists(pidf) ?? false) { return }
     let raw = std.sys.Fs.read_text(pidf) catch { _ => "" }
     let pid = raw.trim()
     if !pid.is_empty() {
-        let cmd = std.sys.command("kill")
-        cmd.args.push(pid)
-        let _ = std.sys.Process.run_status(cmd) catch { _ => return }
+        let chk = std.sys.command("ps")
+        chk.args.push("-p")
+        chk.args.push(pid.clone())
+        chk.args.push("-o")
+        chk.args.push("comm=")
+        let comm = if (try std.sys.Process.run_status(chk)) is .Ok(po) {
+            forge_ade_blood.rakit.permission.to_lower_ascii(po.stdout.trim())
+        } else {
+            ""
+        }
+        if comm.contains("ssh") {
+            let cmd = std.sys.command("kill")
+            cmd.args.push(pid)
+            let _ = try std.sys.Process.run_status(cmd)
+        }
     }
     let _ = std.sys.Fs.remove(pidf) catch { _ => {} }
 }

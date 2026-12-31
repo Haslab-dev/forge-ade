@@ -238,3 +238,16 @@ test "RetryAssistantMsg truncates mid-thread at target index instead of appendin
         assert(st.pending_prompt_text == "First Q")
     }
 }
+
+test "extract_hunk_patch isolates the right file header in multi-file diffs" {
+    let mf = "diff --git a/first.txt b/first.txt\n--- a/first.txt\n+++ b/first.txt\n@@ -1,1 +1,1 @@\n-old1\n+new1\ndiff --git a/second.txt b/second.txt\n--- a/second.txt\n+++ b/second.txt\n@@ -10,1 +10,1 @@\n-old2\n+new2\n"
+    let p1 = forge_ade_blood.core.git.extract_hunk_patch(mf, 1)
+    assert(p1.contains("a/second.txt") && p1.contains("+new2"))
+    assert(!p1.contains("a/first.txt") && !p1.contains("+new1"))
+}
+
+test "SSH tunnel_pid_file lives inside private data_dir/ssh_sockets instead of /tmp" {
+    let p = forge_ade_blood.core.ssh.tunnel_pid_file("/Users/demo/.forge-ade", 5432)
+    assert(p == "/Users/demo/.forge-ade/ssh_sockets/tunnel-5432.pid")
+    assert(!p.starts_with("/tmp/forge-ade-ssh-tunnel-"))
+}

@@ -3607,7 +3607,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             }
         }
         .SshStopTunnel { local_port } => {
-            forge_ade_blood.core.ssh.stop_tunnel(local_port)
+            forge_ade_blood.core.ssh.stop_tunnel(s.eng.data_dir, local_port)
             let next_t: Vec<forge_ade_blood.core.ssh.SshTunnel> = []
             for prev in s.ssh_tunnels {
                 if prev.local_port != local_port { next_t.push(prev.clone()) }
@@ -5074,10 +5074,11 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.toast_message = "Could not isolate hunk #${hunk_idx + 1}"
                 s.toast_tone = .Warning
             } else {
-                let msg = s.eng.git.apply_patch_text(s.eng.workspace_root, patch, !reverse, reverse)
+                let use_cached = !reverse || s.git_selected_staged
+                let msg = s.eng.git.apply_patch_text(s.eng.workspace_root, patch, use_cached, reverse)
                 s.eng.refresh_git()
                 if !s.git_selected_path.is_empty() {
-                    s.git_diff_text = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, false)
+                    s.git_diff_text = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, s.git_selected_staged)
                 }
                 s.toast_message = msg
                 s.toast_tone = .Info
@@ -5236,6 +5237,10 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         }
         .SshDisconnectWs => {
             let home = std.sys.Env.var("HOME") ?? ""
+            for tun in s.ssh_tunnels {
+                forge_ade_blood.core.ssh.stop_tunnel(s.eng.data_dir, tun.local_port)
+            }
+            s.ssh_tunnels = []
             for i in 0..s.ssh_profiles.len() {
                 if s.ssh_profiles[i].connected {
                     forge_ade_blood.core.ssh.close_control_master(s.eng.data_dir, home, s.ssh_profiles[i])
@@ -5285,7 +5290,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             let dbs: Vec<str> = []
             for wf in s.eng.workspace.files {
                 let low = forge_ade_blood.rakit.permission.to_lower_ascii(wf.relative_path)
-                if low.ends_with(".db") || low.ends_with(".sqlite") || low.ends_with(".sqlite3") {
+                if low.ends_with(".db") || low.ends_with(".sqlite") || low.ends_with(".sqlite3") || low.ends_with(".duckdb") {
                     dbs.push(wf.relative_path.clone())
                 }
             }
@@ -5298,7 +5303,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             if s.drawer_db_files.is_empty() {
                 for wf in s.eng.workspace.files {
                     let low = forge_ade_blood.rakit.permission.to_lower_ascii(wf.relative_path)
-                    if low.ends_with(".db") || low.ends_with(".sqlite") || low.ends_with(".sqlite3") {
+                    if low.ends_with(".db") || low.ends_with(".sqlite") || low.ends_with(".sqlite3") || low.ends_with(".duckdb") {
                         s.drawer_db_files.push(wf.relative_path.clone())
                     }
                 }
@@ -5307,26 +5312,41 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 }
             }
             if s.drawer_db_active.is_empty() {
-                s.drawer_db_result = "No .db / .sqlite file found in workspace."
+                s.drawer_db_result = "No .db / .sqlite / .duckdb file found in workspace."
             } else {
                 let db_path = std.path.join(s.eng.workspace_root, s.drawer_db_active)
-                let cmd = std.sys.command("sqlite3")
-                cmd.args.push("-header")
-                cmd.args.push("-column")
-                cmd.args.push(db_path)
-                cmd.args.push(query.clone())
+                let is_duck = forge_ade_blood.rakit.permission.to_lower_ascii(s.drawer_db_active).ends_with(".duckdb")
+                let cmd = if is_duck { std.sys.command("duckdb") } else { std.sys.command("sqlite3") }
+                if is_duck {
+                    cmd.args.push("-readonly")
+                    cmd.args.push(db_path)
+                    cmd.args.push("-c")
+                    cmd.args.push(if query == ".tables" { "SHOW TABLES;" } else { query.clone() })
+                } else {
+                    if query != ".tables" {
+                        cmd.args.push("-header")
+                        cmd.args.push("-column")
+                    }
+                    cmd.args.push(db_path)
+                    cmd.args.push(query.clone())
+                }
                 let out = std.sys.Process.run(cmd) catch {
                     _ => {
-                        s.drawer_db_result = "sqlite3 error executing query"
+                        s.drawer_db_result = if is_duck { "duckdb CLI error executing query" } else { "sqlite3 error executing query" }
                         return true
                     }
                 }
                 let res = if !out.stdout.trim().is_empty() { out.stdout.trim() } else if !out.stderr.trim().is_empty() { out.stderr.trim() } else { "(0 rows)" }
                 if query == ".tables" {
                     s.drawer_db_tables = []
-                    for tok in res.split(" ") {
-                        let t = tok.trim()
-                        if !t.is_empty() { s.drawer_db_tables.push(t) }
+                    for ln in res.lines() {
+                        let clean_ln = ln.replace("\t", " ").replace("\r", " ")
+                        for tok in clean_ln.split(" ") {
+                            let t = tok.trim()
+                            if !t.is_empty() && !t.starts_with("┌") && !t.starts_with("└") && !t.starts_with("├") && t != "│" && t != "name" {
+                                s.drawer_db_tables.push(t)
+                            }
+                        }
                     }
                 } else {
                     s.drawer_db_result = res
@@ -6572,7 +6592,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         app_state.eng.rakit.llm.stop_stream_keyed("bot_grp")
     }
     for tun in app_state.ssh_tunnels {
-        forge_ade_blood.core.ssh.stop_tunnel(tun.local_port)
+        forge_ade_blood.core.ssh.stop_tunnel(app_state.eng.data_dir, tun.local_port)
     }
     app_state.studio_wv.destroy()
     app_state.browser_wv.destroy()

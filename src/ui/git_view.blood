@@ -258,12 +258,23 @@ pub fn draw_git_surface(
                                 for ln in s.git_diff_text.lines() { all_lines.push(ln.clone()) }
                                 let idx: u64 = 0
                                 let row_k: u64 = 0
+                                let sp_hk_i: u64 = 0
                                 while idx < all_lines.len() {
                                     let line = all_lines[idx]
                                     if line.starts_with("@@") {
-                                        v.row("gds-h-$row_k", ui.Box { w: .Fill, style: st_hunk_row }) { mut v =>
+                                        let cur_sp_hk = sp_hk_i
+                                        v.row("gds-h-$row_k", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_hunk_row }) { mut v =>
                                             v.text("gds-ht-$row_k", line, st_hunk)
+                                            v.row("gds-ha-$row_k", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                                if s.git_selected_staged {
+                                                    chip_btn(mut v, "gds-hu-$row_k", "Unstage Hunk", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_sp_hk, reverse: true })
+                                                } else {
+                                                    chip_btn(mut v, "gds-hs-$row_k", "Stage Hunk", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_sp_hk, reverse: false })
+                                                    chip_btn(mut v, "gds-hr-$row_k", "Revert", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_sp_hk, reverse: true })
+                                                }
+                                            }
                                         }
+                                        sp_hk_i += 1
                                         idx += 1
                                         row_k += 1
                                     } else if line.starts_with("-") && !line.starts_with("---") {
@@ -329,8 +340,12 @@ pub fn draw_git_surface(
                                         v.row("gdu-h-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_hunk_row }) { mut v =>
                                             v.text("gd-l-$li", line, st_hunk)
                                             v.row("gdu-ha-$li", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                                                chip_btn(mut v, "gdu-hs-$li", "Stage Hunk", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_hk, reverse: false })
-                                                chip_btn(mut v, "gdu-hr-$li", "Revert", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_hk, reverse: true })
+                                                if s.git_selected_staged {
+                                                    chip_btn(mut v, "gdu-hu-$li", "Unstage Hunk", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_hk, reverse: true })
+                                                } else {
+                                                    chip_btn(mut v, "gdu-hs-$li", "Stage Hunk", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_hk, reverse: false })
+                                                    chip_btn(mut v, "gdu-hr-$li", "Revert", "", false, pal, Msg.GitApplyHunk { hunk_idx: cur_hk, reverse: true })
+                                                }
                                             }
                                         }
                                         hk_i += 1
