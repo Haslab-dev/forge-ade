@@ -482,9 +482,13 @@ pub fn draw_studio_surface(
                                             radius: 8.0,
                                             pad: ui.Insets.all(8.0),
                                         })
-                                        v.col("sl-m-$mi", ui.Box { w: .Fill, gap: 3.0, style: st_msg }) { mut v =>
+                                        v.col("sl-m-$mi", ui.Box { w: .Fill, gap: 4.0, style: st_msg }) { mut v =>
                                             v.text("sl-mr-$mi", if is_user { "YOU" } else { "STUDIO AGENT" }, st_eyebrow)
-                                            v.text("sl-mb-$mi", forge_ade_blood.core.fsutil.clip_ellipsis(body, 600), st_reg)
+                                            if is_user {
+                                                v.text("sl-mb-$mi", body, st_reg)
+                                            } else {
+                                                draw_markdown_message(s, "sl-md-$mi", body, mut v, pal)
+                                            }
                                         }
                                     }
                                 }
@@ -546,7 +550,6 @@ pub fn draw_studio_surface(
                                                 v.scroll("sm-html-prev", ui.Box { w: .Fill, h: .Hug, max_h: 360.0, gap: 2.0 }) { mut v =>
                                                     let li: u64 = 0
                                                     for line in preview.lines() {
-                                                        if li >= 24 { break }
                                                         v.text("sm-hl-$li", line, v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.0, .Regular) }))
                                                         li += 1
                                                     }
@@ -565,14 +568,22 @@ pub fn draw_studio_surface(
                             // Code pane (`Split` or `Code`) — UNLIMITED lines with syntax highlighting!
                             if s.studio_view_mode != .Preview {
                                 let syn_lang = forge_ade_blood.core.syntax.detect_lang(selected_asset_path)
-                                v.scroll("stu-code", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_card }) { mut v =>
-                                    if s.studio_source_text.is_empty() {
-                                        v.text("sc-empty", "Select an HTML/SVG/JSON artifact to inspect its source.", st_muted)
-                                    } else {
-                                        let ci: u64 = 0
-                                        for cline in s.studio_source_text.lines() {
-                                            draw_syntax_line("sc-l-$ci", cline, syn_lang, s.eng.theme.dark, 12.5, mut v)
-                                            ci += 1
+                                v.col("stu-code-wrap", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                                    v.row("stu-code-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                        v.text("stu-code-lbl", if selected_asset_name.is_empty() { "SOURCE" } else { "${selected_asset_name} · ${s.studio_source_text.len()} bytes" }, st_eyebrow)
+                                        if !s.studio_source_text.is_empty() {
+                                            chip_tabler_btn(s, mut v, "stu-code-cp", "Copy", "Copy", false, pal, Msg.CopyText { text: s.studio_source_text.clone() })
+                                        }
+                                    }
+                                    v.scroll("stu-code", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                                        if s.studio_source_text.is_empty() {
+                                            v.text("sc-empty", "Select an HTML/SVG/JSON artifact to inspect its source.", st_muted)
+                                        } else {
+                                            let ci: u64 = 0
+                                            for cline in s.studio_source_text.lines() {
+                                                draw_syntax_line("sc-l-$ci", cline, syn_lang, s.eng.theme.dark, 12.5, mut v)
+                                                ci += 1
+                                            }
                                         }
                                     }
                                 }

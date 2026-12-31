@@ -31,7 +31,7 @@ pub fn draw_bot_task_modal(
     })
     let st_card = v.style(ui.Style {
         bg: .Some(c_pane),
-        border: .Some(pal.c_border_subtle()),
+        border: .Some(pal.c_border_strong()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         shadow_blur: 56.0,
@@ -73,7 +73,14 @@ pub fn draw_bot_task_modal(
         v.col("btm-card", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: bh }, style: st_card }) { mut v =>
             v.row("btm-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, justify: .SpaceBetween, gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
                 v.row("btm-hl", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                    let st_b = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.ok, 0.16)), radius: 6.0, pad: ui.Insets.xy(8.0, 2.0) })
+                    let badge_bg = if status == "running" || status == "working" {
+                        forge_ade_blood.core.theme.rgbaf(pal.running, 0.16)
+                    } else if status == "failed" {
+                        forge_ade_blood.core.theme.rgbaf(pal.danger, 0.16)
+                    } else {
+                        forge_ade_blood.core.theme.rgbaf(pal.ok, 0.16)
+                    }
+                    let st_b = v.style(ui.Style { bg: .Some(badge_bg), radius: 6.0, pad: ui.Insets.xy(8.0, 2.0) })
                     v.row("btm-badge", ui.Box { w: .Hug, style: st_b }) { mut v =>
                         let badge_lbl = if status == "complete" || status.is_empty() { "COMPLETE" } else { status.upper() }
                         v.text("btm-bt", badge_lbl, v.style(ui.Style { color: .Some(badge_col), font: s.kit_theme().font(10.5, .SemiBold) }))

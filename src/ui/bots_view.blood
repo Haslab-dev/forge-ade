@@ -71,10 +71,24 @@ pub fn draw_bots_surface(
                     let t_act = s.bots_nav_tab == .Today
                     let s_act = s.bots_nav_tab == .Schedule
                     let a_act = s.bots_nav_tab == .Activity
-                    v.row("bq-today", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: if t_act { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0), transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }) }) }) { mut v =>
+                    let bot_apr_cnt: u64 = 0
+                    for bs_c in s.eng.rakit.agents.sessions {
+                        if !bs_c.bot_id.is_empty() && bs_c.state == .WaitingApproval {
+                            bot_apr_cnt += 1
+                        }
+                    }
+                    v.row("bq-today", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { bg: if t_act { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0), transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }) }) }) { mut v =>
                         v.on_click(Msg.SetBotsNavTab { tab: .Today })
-                        let _ = draw_tabler_icon(s, mut v, "bqi-today", "Sun", if t_act { "a" } else { "m" }, 14.0)
-                        v.text("bqt-today", "Today", st_text)
+                        v.row("bq-tl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = draw_tabler_icon(s, mut v, "bqi-today", "Sun", if t_act { "a" } else { "m" }, 14.0)
+                            v.text("bqt-today", "Today", st_text)
+                        }
+                        if bot_apr_cnt > 0 {
+                            let st_apb = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.warn, 0.22)), radius: 999.0, pad: ui.Insets.xy(6.0, 1.0) })
+                            v.row("bqa-pill", ui.Box { w: .Hug, style: st_apb }) { mut v =>
+                                v.text("bqa-t", "${bot_apr_cnt}", v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font(10.0, .Bold) }))
+                            }
+                        }
                     }
                     v.row("bq-sched", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: if s_act { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(pal.c_hover()), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0) }) }) { mut v =>
                         v.on_click(Msg.SetBotsNavTab { tab: .Schedule })
@@ -168,12 +182,20 @@ pub fn draw_bots_surface(
                                     v.text("bk3v", "${s.eng.integrations.schedules.len()}", st_hdr)
                                 }
                             }
-                            v.col("btod-grp", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
-                                v.text("btod-gt", "Team Roster", st_hdr)
-                                for b in s.eng.bots.bots {
-                                    v.row("btod-b-${b.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                        v.text("btod-bn-${b.id}", "${b.name} — ${b.role}", st_text)
-                                        chip_btn(mut v, "btod-c-${b.id}", "Chat", "", false, pal, Msg.SelectBot { bot_id: b.id.clone() })
+                            v.row("btod-grp", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                v.col("btod-gcard", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                    v.row("btod-gh", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                        v.text("btod-gt", "Team Roster", st_hdr)
+                                        chip_btn(mut v, "btod-auto", "Open Automations", "", false, pal, Msg.SetSettingsSection { section: .Automations })
+                                    }
+                                    for b in s.eng.bots.bots {
+                                        v.row("btod-b-${b.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                            v.row("btod-bl-${b.id}", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                                                v.rect("btod-d-${b.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(if b.paused { c_warn } else { c_ok }), radius: 999.0 }) })
+                                                v.text("btod-bn-${b.id}", "${b.name} — ${b.role}", st_text)
+                                            }
+                                            chip_btn(mut v, "btod-c-${b.id}", "Chat", "", false, pal, Msg.SelectBot { bot_id: b.id.clone() })
+                                        }
                                     }
                                 }
                             }
@@ -209,7 +231,10 @@ pub fn draw_bots_surface(
                                 let start = if n > 30 { n - 30 } else { 0 }
                                 for i in start..n {
                                     let ev = s.eng.rakit.bus.history[i]
-                                    v.row("ba-ev-$i", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_card }) { mut v =>
+                                    v.row("ba-ev-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
+                                        if !ev.session_id.is_empty() {
+                                            v.on_click(Msg.OpenBotTask { session_id: ev.session_id.clone() })
+                                        }
                                         v.text("ba-et-$i", ev.event_type, st_text)
                                         v.text("ba-es-$i", ev.session_id, st_muted)
                                     }
@@ -229,8 +254,14 @@ pub fn draw_bots_surface(
                                             v.text("gt-name", g.name, st_hdr)
                                             v.text("gt-sub", "${g.member_bot_ids.len()} members · $lead_name leads", st_muted)
                                         }
-                                        if !s.bots_inspector_open {
-                                            chip_btn(mut v, "gt-insp-op", "Group Info", "", false, pal, Msg.ToggleBotsInspector)
+                                        v.row("gt-r", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            v.row("gt-seg", ui.Box { w: .Hug, gap: 2.0, style: st_seg }) { mut v =>
+                                                seg_tab(mut v, "gs-simp", "Simple", !s.bots_detailed, pal, Msg.SetBotsDetail { detailed: false })
+                                                seg_tab(mut v, "gs-det", "Detailed", s.bots_detailed, pal, Msg.SetBotsDetail { detailed: true })
+                                            }
+                                            if !s.bots_inspector_open {
+                                                chip_btn(mut v, "gt-insp-op", "Group Info", "", false, pal, Msg.ToggleBotsInspector)
+                                            }
                                         }
                                     }
                                     v.rect("gt-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })

@@ -14,7 +14,7 @@ pub fn draw_bots_right_inspector(
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
     let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
 
-    let st_side = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(pal.c_border_subtle()), border_w: 1.0 })
+    let st_side = v.style(ui.Style { bg: .Some(c_sidebar) })
     let st_hdr = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(13.0, .SemiBold) })
     let st_ey = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(10.0, .Bold) })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
@@ -91,20 +91,28 @@ pub fn draw_bots_right_inspector(
                         if s.bot_inspector_tasks.is_empty() {
                             v.text("bi-empty", "No bot task sessions yet. Click + New to start one.", st_mu)
                         } else {
-                            v.text("bi-old-ey", "OLDER", st_ey)
+                            let latest_day = if s.bot_inspector_tasks[0].updated_at.len() >= 10 {
+                                s.bot_inspector_tasks[0].updated_at[0..10].clone()
+                            } else {
+                                ""
+                            }
+                            let showed_today_hdr = false
+                            let showed_older_hdr = false
                             for ti in 0..s.bot_inspector_tasks.len() {
                                 let tk = s.bot_inspector_tasks[ti]
+                                let is_recent = !latest_day.is_empty() && tk.updated_at.starts_with(latest_day)
+                                if is_recent && !showed_today_hdr {
+                                    v.text("bi-td-ey", "RECENT", st_ey)
+                                    showed_today_hdr = true
+                                } else if !is_recent && !showed_older_hdr {
+                                    v.text("bi-old-ey", "OLDER", st_ey)
+                                    showed_older_hdr = true
+                                }
                                 let lbl = forge_ade_blood.core.fsutil.clip_ellipsis(tk.title, 26)
                                 let is_run = tk.status == "running" || tk.status == "working"
                                 let is_fail = tk.status == "failed" || tk.status == "error"
-                                let st_ic_col = if is_run {
-                                    c_running
-                                } else if is_fail {
-                                    forge_ade_blood.core.theme.rgb(pal.danger)
-                                } else {
-                                    c_ok
-                                }
-                                let ic_glyph = if is_run { "●" } else if is_fail { "×" } else { "✓" }
+                                let st_ic_name = if is_run { "Clock" } else if is_fail { "AlertCircle" } else { "CircleCheck" }
+                                let st_ic_tone = if is_run { "a" } else if is_fail { "d" } else { "ok" }
                                 let ts_short = if tk.updated_at.len() >= 16 {
                                     tk.updated_at[11..16].clone()
                                 } else {
@@ -112,7 +120,7 @@ pub fn draw_bots_right_inspector(
                                 }
                                 v.row("bi-tk-$ti", ui.Box { w: .Fill, gap: 7.0, align: .Start, style: st_row }) { mut v =>
                                     v.on_click(Msg.OpenBotTask { session_id: tk.id.clone() })
-                                    v.text("bi-tic-$ti", ic_glyph, v.style(ui.Style { color: .Some(st_ic_col), font: s.kit_theme().font(11.5, .Bold) }))
+                                    let _ = draw_tabler_icon(s, mut v, "bi-tic-$ti", st_ic_name, st_ic_tone, 13.0)
                                     v.col("bi-tc-$ti", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                         v.row("bi-ttr-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                             v.text("bi-tt-$ti", lbl, st_tx)
@@ -160,15 +168,6 @@ pub fn draw_bots_right_inspector(
                             v.text("bi-apr-e", "No pending approvals for ${b.name}.", st_mu)
                         }
                     } else {
-                        let st_field = v.style(ui.Style {
-                            bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
-                            border: .Some(c_border),
-                            border_w: 1.0,
-                            radius: 8.0,
-                            color: .Some(c_text),
-                            pad: ui.Insets.xy(10.0, 6.0),
-                            font: s.kit_theme().font(12.0, .Regular),
-                        })
                         v.text("bi-pf-h", "PERSONA & INSTRUCTIONS", st_ey)
                         forge_ade_blood.ui.kit.field_input(mut v, "bi-pf-in", "System prompt...", s.bot_profile_edit_prompt, 120.0, s.kit_theme().font(12.0, .Regular), true, s.kit_theme(), { move val => Msg.SetBotProfileEdit { value: val } })
                         if !b.limitations.is_empty() {

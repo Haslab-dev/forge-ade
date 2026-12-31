@@ -27,6 +27,19 @@ priv fn uppercase_label(col_id: str) -> str {
     }
 }
 
+priv fn priority_dot_color(pri: str, pal: forge_ade_blood.core.theme.ColorPalette) -> u32 {
+    let p = forge_ade_blood.rakit.permission.to_lower_ascii(pri.trim())
+    if p == "urgent" {
+        pal.danger
+    } else if p == "high" {
+        pal.warn
+    } else if p == "medium" {
+        pal.accent
+    } else {
+        pal.text_muted
+    }
+}
+
 priv fn priority_tone(pri: str) -> forge_ade_blood.ui.kit.BadgeTone {
     let p = forge_ade_blood.rakit.permission.to_lower_ascii(pri.trim())
     if p == "urgent" {
@@ -178,17 +191,12 @@ pub fn draw_board_surface(
                 for t in s.eng.board.tasks {
                     if !task_matches_filters(t, s.board_search, s.board_priority_filter) { continue }
                     shown += 1
-                    v.row("bl-${t.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 10.0, style: st_task }) { mut v =>
-                        v.row("bll-${t.id}", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                    v.row("bl-${t.id}", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, justify: .SpaceBetween, align: .Center, gap: 10.0, style: st_task }) { mut v =>
+                        v.row("bll-${t.id}", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                             v.on_click(Msg.OpenEditTask { id: t.id.clone() })
-                            forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "blp-${t.id}", t.priority, priority_tone(t.priority), .None, kt)
+                            v.rect("blpd-${t.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(priority_dot_color(t.priority, pal))), radius: 999.0 }) })
                             v.text("blk-${t.id}", t.key, st_key)
-                            v.col("blc-${t.id}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                v.text("blt-${t.id}", t.title, st_title)
-                                if !t.description.trim().is_empty() {
-                                    v.text("bld-${t.id}", forge_ade_blood.core.fsutil.clip_ellipsis(t.description, 90), st_desc)
-                                }
-                            }
+                            v.text("blt-${t.id}", forge_ade_blood.core.fsutil.clip_ellipsis(t.title, 72), st_title)
                         }
                         v.row("blr-${t.id}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                             forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bls-${t.id}", uppercase_label(t.status), .Muted, .None, kt)
@@ -256,18 +264,36 @@ pub fn draw_board_surface(
                                 .Some(Msg.OpenNewTaskInCol { status: col_id.clone() }),
                             )
                         } else {
+                            let col_dot_hex = if col_id == "in_progress" { pal.running } else if col_id == "in_review" { pal.warn } else if col_id == "done" { pal.ok } else { pal.text_muted }
                             for t in tasks {
-                                v.col("bt-${t.id}", ui.Box { w: .Fill, gap: 8.0, style: st_task }) { mut v =>
+                                let is_review = col_id == "in_review"
+                                let sess_run = false
+                                if !t.session_id.is_empty() {
+                                    if s.eng.rakit.agents.get_session(t.session_id) is .Some(ts) {
+                                        sess_run = ts.state == .Running
+                                    }
+                                }
+                                v.row("bt-wrap-${t.id}", ui.Box { w: .Fill, gap: 0.0, style: st_task }) { mut v =>
+                                if is_review {
+                                    v.rect("bt-wb-${t.id}", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.warn)), radius: 2.0 }) })
+                                }
+                                v.col("bt-${t.id}", ui.Box { w: .Fill, gap: 7.0, pad: if is_review { ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } } else { ui.Insets.all(0.0) } }) { mut v =>
                                     v.row("bt-top-${t.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                         v.row("bt-tl-${t.id}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                            v.rect("bt-pd-${t.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(priority_dot_color(t.priority, pal))), radius: 999.0 }) })
                                             v.text("bt-k-${t.id}", t.key, st_key)
-                                            forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-p-${t.id}", t.priority, priority_tone(t.priority), .None, kt)
                                         }
                                         v.row("bt-tr-${t.id}", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
                                             forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "bt-ed-${t.id}", .Pencil, .Ghost, .Xs, false, kt, Msg.OpenEditTask { id: t.id.clone() })
                                             forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "bt-rm-${t.id}", .X, .Ghost, .Xs, false, kt, Msg.DeleteBoardTask { id: t.id.clone() })
                                         }
                                     }
+                                    if sess_run {
+                                        forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-run-${t.id}", "Agent executing", .Accent, .Some(.Bolt), kt)
+                                    } else if is_review {
+                                        forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-rev-${t.id}", "Needs approval", .Warn, .Some(.ShieldCheck), kt)
+                                    }
+                                    let _ = col_dot_hex
                                     v.col("bt-body-${t.id}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                                         v.on_click(Msg.OpenEditTask { id: t.id.clone() })
                                         v.text("bt-t-${t.id}", t.title, st_title)
@@ -277,17 +303,18 @@ pub fn draw_board_surface(
                                         if !t.assignee.is_empty() || !t.branch.is_empty() || t.files_touched > 0 || !t.labels.is_empty() {
                                             v.row("bt-meta-${t.id}", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
                                                 if !t.assignee.is_empty() {
-                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-as-${t.id}", t.assignee, .Muted, .Some(.User), kt)
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-as-${t.id}", forge_ade_blood.core.fsutil.clip_ellipsis(t.assignee, 11), .Muted, .Some(.User), kt)
                                                 }
                                                 if !t.branch.is_empty() {
-                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-br-${t.id}", t.branch, .Muted, .Some(.GitBranch), kt)
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-br-${t.id}", forge_ade_blood.core.fsutil.clip_ellipsis(t.branch, 12), .Muted, .Some(.GitBranch), kt)
                                                 }
                                                 if t.files_touched > 0 {
                                                     forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-fl-${t.id}", "${t.files_touched} files", .Muted, .Some(.File), kt)
                                                 }
-                                                let max_lb = if t.labels.len() < 3 { t.labels.len() } else { 3 }
+                                                let lb_cap: u64 = if !t.assignee.is_empty() || !t.branch.is_empty() { 2 } else { 3 }
+                                                let max_lb = if t.labels.len() < lb_cap { t.labels.len() } else { lb_cap }
                                                 for li in 0..max_lb {
-                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-lb-${t.id}-$li", t.labels[li], .Accent, .None, kt)
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-lb-${t.id}-$li", forge_ade_blood.core.fsutil.clip_ellipsis(t.labels[li], 11), .Accent, .None, kt)
                                                 }
                                             }
                                         }
@@ -339,6 +366,7 @@ pub fn draw_board_surface(
                                             )
                                         }
                                     }
+                                }
                                 }
                             }
                         }
