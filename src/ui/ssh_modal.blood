@@ -185,6 +185,8 @@ pub fn draw_ssh_connections_modal(
                         chip_btn(mut v, "ssh-pc-5", "/root", "", false, pal, Msg.SshSetDraftField { field: "path", value: "/root" })
                         chip_btn(mut v, "ssh-pc-6", "/", "", false, pal, Msg.SshSetDraftField { field: "path", value: "/" })
                     }
+                    v.text("ssh-f-jumpl", "ProxyJump / Bastion (optional)", st_mu)
+                    v.field("ssh-f-jump", "user@bastion.example.com", s.ssh_draft_jump, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SshSetDraftField { field: "jump", value: val } })
                 }
                 if !s.ssh_test_status.is_empty() {
                     let is_testing = s.ssh_test_status.starts_with("Testing")

@@ -579,14 +579,39 @@ pub fn draw_studio_surface(
                                 chip_tabler_trailing_btn(s, mut v, "hud-sn", "Next", "ChevronRight", false, pal, Msg.StudioSlideStep { delta: 1 })
                                 chip_btn(mut v, "hud-prs", if s.studio_present_mode { "Exit" } else { "Present" }, "", s.studio_present_mode, pal, Msg.StudioTogglePresent)
                             } else if hud_kind == "motion" {
-                                let dur_s = if s.studio_selected_idx < s.eng.studio.assets.len() { s.eng.studio.assets[s.studio_selected_idx].duration_sec.to_u64() } else { 15u64 }
-                                let dm = dur_s / 60u64
-                                let ds = dur_s % 60u64
+                                let dur_s = if s.studio_selected_idx < s.eng.studio.assets.len() && s.eng.studio.assets[s.studio_selected_idx].duration_sec > 0.0 {
+                                    s.eng.studio.assets[s.studio_selected_idx].duration_sec
+                                } else { 15.0 }
+                                let cur_s = if s.studio_motion_time_sec < 0.0 { 0.0 } else if s.studio_motion_time_sec > dur_s { dur_s } else { s.studio_motion_time_sec }
+                                let dm = dur_s.to_u64() / 60u64
+                                let ds = dur_s.to_u64() % 60u64
+                                let cm = cur_s.to_u64() / 60u64
+                                let cs = cur_s.to_u64() % 60u64
+                                let cm_p = if cm < 10u64 { "0${cm}" } else { "${cm}" }
+                                let cs_p = if cs < 10u64 { "0${cs}" } else { "${cs}" }
                                 let dm_p = if dm < 10u64 { "0${dm}" } else { "${dm}" }
                                 let ds_p = if ds < 10u64 { "0${ds}" } else { "${ds}" }
+                                let prev_s = if cur_s > 1.0 { cur_s - 1.0 } else { 0.0 }
+                                let next_s = if cur_s + 1.0 < dur_s { cur_s + 1.0 } else { dur_s }
                                 chip_tabler_btn(s, mut v, "hud-mp", if s.studio_motion_playing { "Pause" } else { "Play" }, if s.studio_motion_playing { "PlayerPause" } else { "PlayerPlay" }, s.studio_motion_playing, pal, Msg.StudioToggleMotionPlay)
-                                v.row("hud-tcw", ui.Box { w: .Hug, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                                    v.text("hud-tc", "${dm_p}:${ds_p} clip", st_muted)
+                                chip_btn(mut v, "hud-mb", "-1s", "", false, pal, Msg.StudioMotionSeek { secs: prev_s })
+                                v.row("hud-scrub", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                                    for si in 0..8u64 {
+                                        let frac = (si.to_f32() + 0.5) / 8.0
+                                        let tgt = (si.to_f32() / 7.0) * dur_s
+                                        let active_seg = (cur_s / dur_s) >= frac
+                                        let st_seg_m = v.style(ui.Style {
+                                            bg: .Some(if active_seg { forge_ade_blood.core.theme.rgb(pal.accent) } else { pal.c_border() }),
+                                            radius: 999.0,
+                                        })
+                                        v.row("hud-sg-$si", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 6.0 }, style: st_seg_m }) { mut v =>
+                                            v.on_click(Msg.StudioMotionSeek { secs: tgt })
+                                        }
+                                    }
+                                }
+                                chip_btn(mut v, "hud-mf", "+1s", "", false, pal, Msg.StudioMotionSeek { secs: next_s })
+                                v.row("hud-tcw", ui.Box { w: .Hug, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                                    v.text("hud-tc", "${cm_p}:${cs_p}/${dm_p}:${ds_p}", st_muted)
                                 }
                                 chip_tabler_btn(s, mut v, "hud-mr", "Reset", "Refresh", false, pal, Msg.StudioMotionSeek { secs: 0.0 })
                                 chip_tabler_btn(s, mut v, "hud-ml", "Check", "CircleCheck", false, pal, Msg.StudioRunMotionLint)

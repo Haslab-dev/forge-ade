@@ -1354,6 +1354,7 @@ pub struct AppState {
     ssh_draft_auth: str = "key_file"
     ssh_draft_key: str = "~/.ssh/id_ed25519"
     ssh_draft_path: str = "/home"
+    ssh_draft_jump: str = ""
     ssh_status_msg: str = ""
     ssh_tunnel_local_draft: str = ""
     ssh_tunnel_remote_draft: str = ""
@@ -1385,6 +1386,7 @@ pub struct AppState {
     studio_aspect: str = "Responsive"
     studio_slide_idx: u64 = 0
     studio_motion_playing: bool = true
+    studio_motion_time_sec: f32 = 0.0
     studio_wireframe: bool = false
     studio_lint_summary: str = ""
     studio_params: Vec<forge_ade_blood.core.studio.StudioParamDef> = []

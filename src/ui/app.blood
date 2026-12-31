@@ -2905,6 +2905,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.ssh_draft_auth = "key_file"
             s.ssh_draft_key = "~/.ssh/id_ed25519"
             s.ssh_draft_path = "/home"
+            s.ssh_draft_jump = ""
             s.ssh_status_msg = ""
         }
         .SshSetSearch { value } => s.ssh_search_query = value,
@@ -2919,6 +2920,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.ssh_draft_auth = p.auth_method.clone()
                     s.ssh_draft_key = p.key_path.clone()
                     s.ssh_draft_path = p.remote_path.clone()
+                    s.ssh_draft_jump = p.proxy_jump.clone()
                     break
                 }
             }
@@ -2931,6 +2933,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             else if field == "auth" { s.ssh_draft_auth = value }
             else if field == "key" { s.ssh_draft_key = value }
             else if field == "path" { s.ssh_draft_path = value }
+            else if field == "jump" { s.ssh_draft_jump = value }
         }
         .SshSaveProfile => {
             let host = s.ssh_draft_host.trim()
@@ -2949,6 +2952,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                         s.ssh_profiles[i].auth_method = s.ssh_draft_auth.clone()
                         s.ssh_profiles[i].key_path = s.ssh_draft_key.clone()
                         s.ssh_profiles[i].remote_path = s.ssh_draft_path.clone()
+                        s.ssh_profiles[i].proxy_jump = s.ssh_draft_jump.trim()
                         updated = true
                         break
                     }
@@ -2963,6 +2967,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                         auth_method: s.ssh_draft_auth.clone(),
                         key_path: s.ssh_draft_key.clone(),
                         remote_path: s.ssh_draft_path.clone(),
+                        proxy_jump: s.ssh_draft_jump.trim(),
                     })
                     s.ssh_selected_id = id
                 }
@@ -2987,6 +2992,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                         s.ssh_profiles[i].auth_method = s.ssh_draft_auth.clone()
                         s.ssh_profiles[i].key_path = s.ssh_draft_key.clone()
                         s.ssh_profiles[i].remote_path = s.ssh_draft_path.clone()
+                        s.ssh_profiles[i].proxy_jump = s.ssh_draft_jump.trim()
                         found = true
                         break
                     }
@@ -3001,6 +3007,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                         auth_method: s.ssh_draft_auth.clone(),
                         key_path: s.ssh_draft_key.clone(),
                         remote_path: s.ssh_draft_path.clone(),
+                        proxy_jump: s.ssh_draft_jump.trim(),
                     })
                     s.ssh_selected_id = id.clone()
                 }
@@ -3065,7 +3072,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.studio_pending_js = js_cmd
         }
         .StudioMotionSeek { secs } => {
-            s.studio_pending_js = "window.forgeStudio && window.forgeStudio.seek(${secs});"
+            s.studio_motion_time_sec = if secs < 0.0 { 0.0 } else { secs }
+            s.studio_pending_js = "window.forgeStudio && window.forgeStudio.seek(${s.studio_motion_time_sec});"
         }
         .StudioRunMotionLint => {
             let warns = forge_ade_blood.core.studio.lint_motion_determinism(s.studio_source_text)
@@ -5994,6 +6002,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 auth_method: s.ssh_draft_auth.clone(),
                 key_path: s.ssh_draft_key.trim(),
                 remote_path: if s.ssh_draft_path.trim().is_empty() { "~" } else { s.ssh_draft_path.trim() },
+                proxy_jump: s.ssh_draft_jump.trim(),
             }
             let secret = if s.ssh_draft_auth == "password" { s.ssh_password_draft.clone() } else if s.ssh_draft_auth == "key_file" { s.ssh_passphrase_draft.clone() } else { "" }
             s.ssh_test_status = forge_ade_blood.core.ssh.test_connection_with_secret(s.eng.data_dir, home, prof, secret)
@@ -7267,6 +7276,14 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             let (changed, next_sig) = app_state.eng.board.reload_if_changed(app_state.board_disk_sig)
             app_state.board_disk_sig = next_sig
             if changed {
+                r.invalidate_all()
+            }
+            if app_state.mode == .Studio && app_state.studio_tab == .Canvas && app_state.studio_motion_playing {
+                let dur_s = if app_state.studio_selected_idx < app_state.eng.studio.assets.len() && app_state.eng.studio.assets[app_state.studio_selected_idx].duration_sec > 0.0 {
+                    app_state.eng.studio.assets[app_state.studio_selected_idx].duration_sec
+                } else { 15.0 }
+                let nxt_t = app_state.studio_motion_time_sec + 1.0
+                app_state.studio_motion_time_sec = if nxt_t > dur_s { 0.0 } else { nxt_t }
                 r.invalidate_all()
             }
             if forge_ade_blood.core.wkwebview.audio_poll_finished() && !app_state.music_tracks.is_empty() {
