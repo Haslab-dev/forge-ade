@@ -60,7 +60,8 @@ pub fn draw_automations_surface(
                             let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "auto-cic-$i", .Bolt, if is_act { .Accent } else { .Muted }, 15.0)
                             v.text("auto-cn-$i", sch.id, st_hdr)
                             if !sch.next_run.is_empty() {
-                                v.text("auto-cr-$i", sch.next_run, st_mono)
+                                let norm_cron = forge_ade_blood.core.integrations.parse_natural_cron(sch.next_run)
+                                v.text("auto-cr-$i", norm_cron, st_mono)
                             }
                         }
                         forge_ade_blood.ui.kit.badge(

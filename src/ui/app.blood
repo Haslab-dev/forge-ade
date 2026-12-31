@@ -7169,6 +7169,24 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 }
                 r.invalidate_all()
             }
+            // Real 5-field cron scheduler tick (evaluated at most once every 20s, fires at most once per minute)
+            if !app_state.eng.integrations.schedules.is_empty() && now_watch_ns >= app_state.last_cron_check_ns + 20_000_000_000u64 {
+                app_state.last_cron_check_ns = now_watch_ns
+                if forge_ade_blood.core.integrations.current_local_cron_clock() is .Some((cm, ch, cdom, cmon, cdow, ckey)) {
+                    if ckey != app_state.last_cron_minute_key {
+                        app_state.last_cron_minute_key = ckey
+                        for sc in app_state.eng.integrations.schedules {
+                            let active_sc = sc.status == "active" || sc.status == "scheduled"
+                            if active_sc && forge_ade_blood.core.integrations.cron_matches_local(sc.next_run, cm, ch, cdom, cmon, cdow) {
+                                queue_pending(mut app_state, .RunScheduleNow { id: sc.id.clone() })
+                                app_state.toast_message = "Cron triggered: ${sc.id}"
+                                app_state.toast_tone = .Info
+                                r.invalidate_all()
+                            }
+                        }
+                    }
+                }
+            }
         }
         // Real 30s Auto-Save timer honoring Settings -> General -> Auto Save
         if app_state.eng.settings.auto_save && app_state.editor_dirty && !app_state.editor_path.is_empty() {

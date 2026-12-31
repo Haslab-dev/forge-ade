@@ -582,3 +582,13 @@ test "git pull request row parser extracts number, state, title, head, and url" 
     assert(num == "42" && st == "OPEN" && title == "Fix scrolling")
     assert(head == "feat/scroll" && url == "https://github.com/org/repo/pull/42")
 }
+
+test "5-field cron evaluator supports steps, ranges, lists, sunday=7, and natural expressions" {
+    assert(forge_ade_blood.core.integrations.cron_matches_local("*/15 9-17 * * 1-5", 30, 10, 15, 5, 3))
+    assert(!forge_ade_blood.core.integrations.cron_matches_local("*/15 9-17 * * 1-5", 30, 18, 15, 5, 3))
+    assert(forge_ade_blood.core.integrations.cron_matches_local("0 0 * * 7", 0, 0, 1, 1, 0))
+    assert(forge_ade_blood.core.integrations.cron_matches_local("5,20,35 * * * *", 20, 4, 2, 3, 2))
+    assert(forge_ade_blood.core.integrations.cron_matches_local("tiap jam", 0, 14, 1, 1, 1))
+    assert(!forge_ade_blood.core.integrations.cron_matches_local("tiap jam", 5, 14, 1, 1, 1))
+    assert(forge_ade_blood.core.integrations.cron_matches_local("weekday", 0, 9, 1, 1, 4))
+}

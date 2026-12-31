@@ -1222,6 +1222,8 @@ pub struct AppState {
     board_edit_branch: str = ""
     board_disk_sig: str = ""
     board_watch_last_ns: u64 = 0
+    last_cron_check_ns: u64 = 0
+    last_cron_minute_key: str = ""
     last_autosave_ns: u64 = 0
     last_stream_poll_ns: u64 = 0
     last_anim_ns: u64 = 0
