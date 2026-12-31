@@ -367,6 +367,7 @@ pub enum PendingAction {
     SshStartTunnel
     SshStopTunnel { local_port: u64 }
     PickBackgroundImage
+    LoadShellHistory
     ShowGitBlame { rel_path: str }
     ShowFileHistory { rel_path: str }
     GitApplyHunk { hunk_idx: u64, reverse: bool }
@@ -1251,6 +1252,9 @@ pub struct AppState {
     // Phase 3: Real macOS WKWebView surfaces (Studio HTML Player & Browser Viewer)
     studio_wv: forge_ade_blood.core.wkwebview.WebViewSurface = forge_ade_blood.core.wkwebview.WebViewSurface.new("studio", "", forge_ade_blood.core.wkwebview.SLOT_STUDIO)
     browser_wv: forge_ade_blood.core.wkwebview.WebViewSurface = forge_ade_blood.core.wkwebview.WebViewSurface.new("browser", "", forge_ade_blood.core.wkwebview.SLOT_BROWSER)
+    pdf_wv: forge_ade_blood.core.wkwebview.WebViewSurface = forge_ade_blood.core.wkwebview.WebViewSurface.new("pdf", "", forge_ade_blood.core.wkwebview.SLOT_PDF)
+    pdf_loaded_path: str = ""
+    term_shell_history: Vec<str> = []
     studio_loaded_path: str = ""
     studio_pending_js: str = ""
     studio_pending_reload: bool = false

@@ -326,3 +326,12 @@ test "Modal search queries are isolated and Up/Down/Enter navigate and confirm s
         }
     }
 }
+
+test "Opening TerminalSnippets queues LoadShellHistory to populate live shell history" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.OpenModal { modal: .TerminalSnippets }, ui.Cmds.new())
+        assert(st.pending is .LoadShellHistory)
+    }
+}

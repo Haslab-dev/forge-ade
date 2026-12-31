@@ -768,6 +768,20 @@ pub fn draw_active_modal(
                                 v.text("sn-cat-$si", sn.category, st_acc)
                             }
                         }
+                        if !s.term_shell_history.is_empty() {
+                            v.text("sn-hh", "RECENT SHELL HISTORY", st_mu)
+                            let h_shown: u64 = 0
+                            for hi in 0..s.term_shell_history.len() {
+                                let hc = s.term_shell_history[hi]
+                                if !modal_matches(hc, s.snippet_query) { continue }
+                                if h_shown >= 40 { break }
+                                v.row("snh-$hi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                    v.on_click(Msg.TermSendText { text: "${hc}\r" })
+                                    v.text("snht-$hi", forge_ade_blood.core.fsutil.clip_ellipsis(hc, 64), st_tx)
+                                }
+                                h_shown += 1
+                            }
+                        }
                     }
                 }
             }

@@ -1452,6 +1452,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.focus(ui.key("psw-q"))
             } else if modal == .TerminalSnippets {
                 cmds.focus(ui.key("tsn-q"))
+                s.pending = .LoadShellHistory
             } else if modal == .CreateGroup {
                 cmds.focus(ui.key("cg-name"))
             } else if modal == .EditTask {
@@ -3773,6 +3774,10 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.toast_message = "Wallpaper updated"
                 s.toast_tone = .Success
             }
+        }
+        .LoadShellHistory => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            s.term_shell_history = forge_ade_blood.core.terminal.read_shell_history(home, 80)
         }
         .SaveIntegrations => {
             s.eng.settings.integrations.search_parallel_enabled = s.settings_web_parallel
@@ -6717,6 +6722,34 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             } else {
                 app_state.browser_wv.hide()
             }
+            // Real embedded macOS WKWebView PDF viewer (`SLOT_PDF`) when opening `.pdf` files in Editor mode.
+            let show_pdf_wv = app_state.mode == .Editor && ed_low_ext.ends_with(".pdf") && !app_state.editor_path.is_empty() && !overlay_open
+            if show_pdf_wv {
+                let sb_w_p: f32 = if app_state.show_sidebar && win_w >= 1024.0 { app_state.sidebar_width_px + 4.0 } else { 0.0 }
+                let dr_w_p: f32 = if app_state.show_right_drawer && app_state.drawer_pinned { app_state.drawer_width_px + 4.0 } else { 0.0 }
+                let term_h_p: f32 = if app_state.show_terminal { app_state.terminal_height_px + 4.0 } else { 0.0 }
+                let px: f32 = forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 1.0 + sb_w_p
+                let py: f32 = forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 + 30.0
+                let pw: f32 = win_w - px - dr_w_p
+                let ph: f32 = win_h - py - 28.0 - term_h_p
+                let pdf_full = if app_state.editor_path.starts_with("/") || app_state.eng.workspace_root.is_empty() {
+                    app_state.editor_path.clone()
+                } else {
+                    std.path.join(app_state.eng.workspace_root, app_state.editor_path)
+                }
+                if pw > 80.0 && ph > 80.0 && (std.sys.Fs.exists(pdf_full) ?? false) {
+                    app_state.pdf_wv.sync_frame(px, py, pw, ph, true)
+                    if app_state.pdf_loaded_path != pdf_full {
+                        let base_dir = std.path.parent(pdf_full) ?? "/"
+                        app_state.pdf_wv.load_file(pdf_full, base_dir)
+                        app_state.pdf_loaded_path = pdf_full
+                    }
+                } else {
+                    app_state.pdf_wv.hide()
+                }
+            } else {
+                app_state.pdf_wv.hide()
+            }
             if app_state.show_terminal && !app_state.term_rt.tabs.is_empty() {
                 let sb_ded: f32 = if app_state.show_sidebar && win_w >= 1024.0 { app_state.sidebar_width_px } else { 0.0 }
                 let dr_ded: f32 = if app_state.show_right_drawer && app_state.drawer_pinned { app_state.drawer_width_px } else { 0.0 }
@@ -6756,6 +6789,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     }
     app_state.studio_wv.destroy()
     app_state.browser_wv.destroy()
+    app_state.pdf_wv.destroy()
     0
 }
 
