@@ -1,0 +1,67 @@
+namespace forge_ade_blood.ui.session_export
+
+/// Format a full agent session into clean, portable Markdown matching Go `session_export.go`.
+pub fn format_session_markdown(sess: forge_ade_blood.rakit.agent.Session) -> str {
+    let out = "# ${sess.name}\n\n"
+    if !sess.folder.is_empty() {
+        out = "${out}- **Workspace:** `${sess.folder}`\n"
+    }
+    if !sess.model.is_empty() {
+        out = "${out}- **Model:** `${sess.model}`\n"
+    }
+    if !sess.agent_id.is_empty() {
+        out = "${out}- **Agent:** `${sess.agent_id}`\n"
+    }
+    if sess.prompt_tokens > 0 || sess.completion_tokens > 0 {
+        out = "${out}- **Tokens:** ${sess.prompt_tokens} in / ${sess.completion_tokens} out\n"
+    }
+    out = "${out}\n---\n\n"
+    for mi in 0..sess.messages.len() {
+        let m = sess.messages[mi]
+        let heading = if m.role == "user" { "## User" } else if m.role == "system" { "## System" } else { "## Assistant" }
+        out = "${out}${heading}\n\n"
+        let th = m.thinking()
+        if !th.trim().is_empty() {
+            out = "${out}<details>\n<summary>Thinking</summary>\n\n${th.trim()}\n\n</details>\n\n"
+        }
+        for b in m.blocks {
+            if b.block_type == "tool_call" {
+                let status = if b.is_error { "error" } else { "ok" }
+                out = "${out}<details>\n<summary>Tool: `${b.name}` (${status})</summary>\n\n"
+                if !b.arguments_json.trim().is_empty() {
+                    out = "${out}```json\n${b.arguments_json.trim()}\n```\n\n"
+                }
+                if !b.text.trim().is_empty() {
+                    out = "${out}```text\n${b.text.trim()}\n```\n\n"
+                }
+                out = "${out}</details>\n\n"
+            }
+        }
+        let prose = m.text().trim()
+        if !prose.is_empty() {
+            out = "${out}${prose}\n\n"
+        }
+        out = "${out}---\n\n"
+    }
+    out
+}
+
+/// Sanitize a session title into a safe `.md` filename (`slug.md`).
+pub fn default_export_filename(title: str) -> str {
+    let raw = forge_ade_blood.rakit.permission.to_lower_ascii(title.trim())
+    let out = ""
+    let last_dash = false
+    for i in 0..raw.len() {
+        if out.len() >= 48 { break }
+        let b = raw.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            out.push(raw[i..(i + 1)].clone())
+            last_dash = false
+        } else if !last_dash && !out.is_empty() {
+            out.push("-")
+            last_dash = true
+        }
+    }
+    if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { "session.md" } else { "${out}.md" }
+}

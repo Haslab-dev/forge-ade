@@ -170,6 +170,7 @@ pub enum BotsInspectorTab {
     Tasks
     Sched
     Profile
+    Approvals
 }
 
 /// Git Client surface tabs (matches Go ForgeADE `surfaces.go` & `git_pr_worktrees.go`).
@@ -272,6 +273,7 @@ pub enum PendingAction {
     UndoCheckpoint
     ApprovePendingTool
     PickAttachments
+    ExportSessionMd { session_id: str }
     RefreshGitStatusOnly
     SaveUiPrefs
     SaveStudioSettings
@@ -787,6 +789,7 @@ pub enum Msg {
     OpenChangesDrawer
     OpenChangesDrawerFile { path: str }
     PickAttachments
+    ExportSessionMd { session_id: str }
     TermToggleCmdBar
     TermReconnectSsh { profile_id: str }
     SelectDiffHunk { index: u64 }
@@ -798,6 +801,8 @@ pub enum Msg {
     SetAppearance { dark: bool }
     ToggleGlassEnabled
     SetGlassOpacityAbs { opacity: f32 }
+    ForkSessionFromMsg { msg_id: str }
+    CloseOtherSessions { keep_id: str }
     SetBackgroundKind { kind: str }
     SetDiffScheme { scheme: str }
     SetSettingsProviderView { view: str, provider_id: str }
@@ -1151,6 +1156,11 @@ pub struct AppState {
     paint_layers: forge_ade_blood.core.paint_layers.PaintLayerStack = forge_ade_blood.core.paint_layers.PaintLayerStack.new()
     // Phase 4: Editor Pane Parity (unlimited lines, cursor, sticky scope, split pane, find/replace, inline AI diff)
     editor_cursor_line: u64 = 0
+    editor_cursor_col: u64 = 1
+    native_editor_loaded_path: str = ""
+    native_editor_loaded_dark: bool = true
+    native_editor_was_open: bool = false
+    dragging_file: bool = false
     editor_dirty: bool = false
     editor_disk_baseline: str = ""
     editor_doc_ready: bool = false

@@ -372,15 +372,15 @@ test "scroll_and_rail_popover_hover_interaction" {
         ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.ToggleSettingsPet, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
         assert(state.settings_pet_enabled)
 
-        // 6. Verify smooth HScroll hysteresis (micro jitter < 2.5px ignored; advances 1 clean step per threshold)
+        // 6. Verify smooth HScroll hysteresis (micro jitter < 2.0px ignored; accum_px buffers sub-step deltas; offset_px stays cumulative)
         let hs = forge_ade_blood.ui.HScrollState {}
         hs.apply_wheel(1.5, 0.0, 10, 120.0)
-        assert(hs.first_idx == 0 && hs.offset_px == 0.0)
+        assert(hs.first_idx == 0 && hs.accum_px == 0.0 && hs.offset_px == 0.0)
         hs.apply_wheel(90.0, 0.0, 10, 120.0)
-        assert(hs.offset_px > 0.0 && hs.first_idx == 0)
+        assert(hs.accum_px > 0.0 && hs.first_idx == 0 && hs.offset_px == 0.0)
         hs.apply_wheel(90.0, 0.0, 10, 120.0)
         hs.apply_wheel(90.0, 0.0, 10, 120.0)
-        assert(hs.first_idx == 1 && hs.offset_px == 0.0)
+        assert(hs.first_idx == 1 && hs.offset_px == 120.0 && hs.accum_px == 0.0)
     }
 }
 

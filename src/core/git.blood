@@ -287,8 +287,10 @@ priv fn parse_shortstat_line(line: str) -> (u64, u64) {
 }
 
 pub fn GitEngine.status(_g: GitEngine, repo_path: str) -> GitStatus needs { std.sys.Process } {
-    let raw = run_git(repo_path, ["--no-optional-locks", "status", "--porcelain=v1", "-b"]) catch {
-        _ => return GitStatus {},
+    let raw = run_git(repo_path, ["--no-optional-locks", "status", "--porcelain=v2", "-b"]) catch {
+        _ => run_git(repo_path, ["--no-optional-locks", "status", "--porcelain=v1", "-b"]) catch {
+            _ => return GitStatus {},
+        },
     }
     let st = parse_status_porcelain(raw)
     let dirty = !st.files.is_empty()
@@ -316,7 +318,16 @@ pub fn GitEngine.status(_g: GitEngine, repo_path: str) -> GitStatus needs { std.
             }
         }
     }
-    GitStatus { branch: st.branch, dirty: dirty, files: files, insertions: ins, deletions: dels }
+    GitStatus {
+        branch: st.branch,
+        upstream: st.upstream,
+        ahead: st.ahead,
+        behind: st.behind,
+        dirty: dirty,
+        files: files,
+        insertions: ins,
+        deletions: dels,
+    }
 }
 
 pub fn GitEngine.staged_diff(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
@@ -494,7 +505,7 @@ pub fn parse_diff_hunks(diff_text: str) -> Vec<DiffHunk> {
 }
 
 pub fn GitEngine.apply_patch_text(_g: GitEngine, repo_path: str, patch_text: str, cached: bool, reverse: bool) -> str needs { std.sys.Fs, std.sys.Process } {
-    let tmp = "/tmp/forge_ade_blood_hunk.patch"
+    let tmp = forge_ade_blood.core.fsutil.temp_path("hunk", "patch")
     std.sys.write_text(tmp, patch_text) catch { _ => return "failed to write patch" }
     let args: Vec<str> = ["apply", "--unidiff-zero"]
     if cached { args.push("--cached") }

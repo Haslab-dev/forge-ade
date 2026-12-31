@@ -1,0 +1,139 @@
+namespace forge_ade_blood.tests.interactions
+
+test "HScrollState keeps cumulative offset_px consistent across nudge, wheel, clamp, and ensure_visible" {
+    let hs = forge_ade_blood.ui.HScrollState.new()
+    hs.nudge(1, 6, 120.0)
+    assert(hs.first_idx == 1)
+    assert(hs.offset_px == 120.0)
+    // Sub-step wheel delta stays inside accum_px without clobbering cumulative offset_px!
+    hs.apply_wheel(40.0, 0.0, 6, 120.0)
+    assert(hs.first_idx == 1)
+    assert(hs.offset_px == 120.0)
+    assert(hs.accum_px > 0.0)
+    // Crossing step threshold advances exactly 1 item and resets accum_px.
+    hs.apply_wheel(160.0, 0.0, 6, 120.0)
+    assert(hs.first_idx == 2)
+    assert(hs.offset_px == 240.0)
+    assert(hs.accum_px == 0.0)
+    // Right-edge ensure_visible scrolls active item into view.
+    hs.ensure_visible(5, 6, 120.0, 3)
+    assert(hs.first_idx == 3)
+    assert(hs.offset_px == 360.0)
+    // Left-edge ensure_visible pulls back cleanly.
+    hs.ensure_visible(1, 6, 120.0, 3)
+    assert(hs.first_idx == 1)
+    assert(hs.offset_px == 120.0)
+    // Clamp shrinks safely when items are removed.
+    hs.clamp(1, 120.0)
+    assert(hs.first_idx == 0)
+    assert(hs.offset_px == 0.0)
+}
+
+test "Phase 2 cursor resets on EndResize, SetMode, and CloseOverlays" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.hovered_cursor = forge_ade_blood.core.wkwebview.CURSOR_COL_RESIZE
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.EndResize { target: .LeftSidebar }, ui.Cmds.new())
+        assert(st.hovered_cursor == 0)
+        st.hovered_cursor = forge_ade_blood.core.wkwebview.CURSOR_CROSSHAIR
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.SetMode { mode: .Editor }, ui.Cmds.new())
+        assert(st.hovered_cursor == 0)
+        st.hovered_cursor = forge_ade_blood.core.wkwebview.CURSOR_POINTER
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CloseOverlays, ui.Cmds.new())
+        assert(st.hovered_cursor == 0)
+    }
+}
+
+test "Phase 2 tooltip deduplicates identical hover target updates and clears cleanly" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ShowTooltip { label: "Turn 1", shortcut: "", x: 20.0, y: 80.0, w: 16.0, h: 6.0 }, ui.Cmds.new())
+        assert(st.tooltip.active)
+        assert(st.tooltip.label == "Turn 1")
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.HideTooltip, ui.Cmds.new())
+        assert(!st.tooltip.active)
+        assert(st.tooltip.label.is_empty())
+    }
+}
+
+test "Phase 3 session_export formats markdown with thinking, tools, and safe filenames" {
+    let sess = forge_ade_blood.rakit.agent.Session {
+        id: "s-exp",
+        name: "Fix Scroll / Cursor!",
+        folder: "/repo",
+        model: "claude-sonnet-4",
+        prompt_tokens: 120,
+        completion_tokens: 80,
+        messages: [
+            forge_ade_blood.rakit.agent.AgentMessage {
+                id: "m1",
+                role: "user",
+                blocks: [forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Hello" }],
+            },
+            forge_ade_blood.rakit.agent.AgentMessage {
+                id: "m2",
+                role: "assistant",
+                blocks: [
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: "Checking state" },
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "tool_call", name: "read", arguments_json: "{\"path\":\"main.blood\"}", text: "pub fn main()" },
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "All done!" },
+                ],
+            },
+        ],
+    }
+    let md = forge_ade_blood.ui.session_export.format_session_markdown(sess)
+    assert(md.contains("# Fix Scroll / Cursor!"))
+    assert(md.contains("Checking state"))
+    assert(md.contains("Tool: `read` (ok)"))
+    assert(md.contains("All done!"))
+    assert(forge_ade_blood.ui.session_export.default_export_filename("Fix Scroll / Cursor!") == "fix-scroll-cursor.md")
+}
+
+test "Worked block stays rendered above final prose when collapsed after turn completion" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let s = eng.rakit.agents.create_session("orchestrator", "/tmp", "Worked test")
+        if eng.rakit.agents.get_session_index(s.id) is .Some(si) {
+            eng.rakit.agents.sessions[si].messages.push(forge_ade_blood.rakit.agent.AgentMessage {
+                id: "m-w1",
+                role: "assistant",
+                duration_ms: 4200,
+                blocks: [
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: "Plan step" },
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "tool_call", name: "read", arguments_json: "{\"path\":\"a.txt\"}", text: "ok" },
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Final answer prose." },
+                ],
+            })
+        }
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.mode = .Agent
+        st.agent_pane = .Chat
+        st.active_session_id = s.id.clone()
+        st.eng.remember_open_tab(s.id)
+        st.streaming_msg_id = ""
+        st.expanded_thinking = []
+        let w = ui.Scene.open<forge_ade_blood.ui.Msg>(2048, 1360.0, 860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let tx = ui.OutlineText {}
+        let _ = w.step_outline_with(st, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let _ = w.step_outline_with(st, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let wrk_id = ui.Id.root()
+            .child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface")
+            .child("msgs-stack").child("msgs-scroll").child("mc-m-w1").child("ml-m-w1")
+            .child("am-wrap-m-w1").child("am-wrk-box-m-w1")
+        let card_id = ui.Id.root()
+            .child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface")
+            .child("msgs-stack").child("msgs-scroll").child("mc-m-w1").child("ml-m-w1")
+            .child("am-wrap-m-w1").child("am-card-m-w1")
+        let wrk_r = w.rect_of(wrk_id)
+        let card_r = w.rect_of(card_id)
+        assert(wrk_r is .Some(_))
+        assert(card_r is .Some(_))
+        if wrk_r is .Some(wr) && card_r is .Some(cr) {
+            assert(wr.y < cr.y)
+        }
+    }
+}

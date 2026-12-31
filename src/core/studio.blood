@@ -292,16 +292,26 @@ pub fn StudioManager.save_settings(
     let tp = std.json.encode<str>(sm.settings.tts_provider)
     let te = std.json.encode<str>(sm.settings.tts_endpoint)
     let tv = std.json.encode<str>(sm.settings.tts_voice_id)
+    let prev_raw = if std.sys.Fs.exists(sp) ?? false {
+        let ptxt = std.sys.Fs.read_text(sp) catch { _ => "" }
+        if ptxt.trim().starts_with("{") { ptxt.trim() } else { "{}" }
+    } else {
+        "{}"
+    }
+    let prev_cur = std.json.Cursor.new(prev_raw)
+    let ik_val = prev_cur.str_or("imageApiKey", "") catch { _ => "" }
+    let vk_val = prev_cur.str_or("videoApiKey", "") catch { _ => "" }
     let tk_val = if !tts_api_key.trim().is_empty() {
         tts_api_key.trim()
-    } else if std.sys.Fs.exists(sp) ?? false {
-        let prev = std.sys.Fs.read_text(sp) catch { _ => "" }
-        if prev.trim().starts_with("{") {
-            std.json.Cursor.new(prev.trim()).str_or("ttsApiKey", "") catch { _ => "" }
-        } else { "" }
-    } else { "" }
+    } else {
+        prev_cur.str_or("ttsApiKey", "") catch { _ => "" }
+    }
+    if !ik_val.trim().is_empty() { sm.settings.has_image_key = true }
+    if !vk_val.trim().is_empty() { sm.settings.has_video_key = true }
+    let ik = std.json.encode<str>(ik_val)
+    let vk = std.json.encode<str>(vk_val)
     let tk = std.json.encode<str>(tk_val)
-    let json = "{\n  \"imageProvider\": ${ip},\n  \"imageEndpoint\": ${ie},\n  \"imageModel\": ${im},\n  \"videoProvider\": ${vp},\n  \"videoEndpoint\": ${ve},\n  \"videoModel\": ${vm},\n  \"ttsProvider\": ${tp},\n  \"ttsEndpoint\": ${te},\n  \"ttsVoiceId\": ${tv},\n  \"ttsApiKey\": ${tk}\n}\n"
+    let json = "{\n  \"imageProvider\": ${ip},\n  \"imageEndpoint\": ${ie},\n  \"imageModel\": ${im},\n  \"imageApiKey\": ${ik},\n  \"videoProvider\": ${vp},\n  \"videoEndpoint\": ${ve},\n  \"videoModel\": ${vm},\n  \"videoApiKey\": ${vk},\n  \"ttsProvider\": ${tp},\n  \"ttsEndpoint\": ${te},\n  \"ttsVoiceId\": ${tv},\n  \"ttsApiKey\": ${tk}\n}\n"
     let tmp = "${sp}.tmp"
     std.sys.write_text(tmp, json)?
     std.sys.Fs.rename(tmp, sp)?
@@ -326,7 +336,7 @@ pub fn decode_image_preview(path: str, max_px: u64 = 512) -> Option<DecodedImage
     if path.trim().is_empty() || !(std.sys.Fs.exists(path) ?? false) {
         return .None
     }
-    let tmp_bmp = "/tmp/forge_ade_blood_studio_preview.bmp"
+    let tmp_bmp = forge_ade_blood.core.fsutil.temp_path("studio-preview", "bmp")
     let cmd = std.sys.command("/usr/bin/sips")
     cmd.args.push("-s")
     cmd.args.push("format")
@@ -340,7 +350,11 @@ pub fn decode_image_preview(path: str, max_px: u64 = 512) -> Option<DecodedImage
     if !(std.sys.Fs.exists(tmp_bmp) ?? false) {
         return .None
     }
-    let bytes = std.sys.Fs.read(tmp_bmp) catch { _ => return .None }
+    let bytes = std.sys.Fs.read(tmp_bmp) catch { _ => {
+        std.sys.Fs.remove(tmp_bmp) catch { _ => {} }
+        return .None
+    } }
+    std.sys.Fs.remove(tmp_bmp) catch { _ => {} }
     if bytes.len() < 54 || bytes[0] != 66u8 || bytes[1] != 77u8 {
         return .None
     }

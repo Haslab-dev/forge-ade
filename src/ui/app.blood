@@ -451,6 +451,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Noop => {}
         .CloseRequested => cmds.quit(),
         .SetMode { mode } => {
+            s.hovered_cursor = 0
             s.show_quota_popover = false
             s.show_header_menu = false
             if mode == .Settings && s.mode != .Settings {
@@ -691,6 +692,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.show_header_menu = false
             if !s.show_model_picker {
                 s.model_search_query = ""
+            } else {
+                cmds.focus(ui.key("mp-q"))
             }
         }
         .SetModelSearch { value } => s.model_search_query = value,
@@ -766,6 +769,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.show_sidebar = false
                 s.show_quota_popover = false
                 s.show_header_menu = false
+                cmds.focus(ui.key("hf-q"))
             }
         }
         .SetHistoryFlyoutQuery { value } => s.history_flyout_query = value,
@@ -836,10 +840,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.show_workspace_picker = false
         }
         .OpenContextMenuAt { kind, name, dir, payload, x, y } => {
-            s.context_menu_kind = kind
+            s.context_menu_kind = kind.clone()
             s.context_menu_name = name
             s.context_menu_dir = dir
-            s.context_menu_payload = payload
+            s.context_menu_payload = payload.clone()
+            if kind == "session" || kind == "agent-tab" {
+                s.context_session_id = payload
+            }
             s.context_menu_x = x
             s.context_menu_y = y
             s.show_workspace_picker = false
@@ -1191,6 +1198,11 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.show_acp_picker = false
         }
         .ShowTooltip { label, shortcut, x, y, w, h } => {
+            // Dedup identical hover target updates to prevent 120Hz full-tree redraw storms.
+            if s.tooltip.active && s.tooltip.label == label && s.tooltip.shortcut == shortcut
+                && (s.tooltip.anchor_x - x).abs() < 2.0 && (s.tooltip.anchor_y - y).abs() < 2.0 {
+                return
+            }
             s.tooltip = forge_ade_blood.ui.kit.TooltipState {
                 active: !label.is_empty(),
                 label,
@@ -1202,6 +1214,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .HideTooltip => {
+            if !s.tooltip.active { return }
             s.tooltip.active = false
             s.tooltip.label = ""
         }
@@ -1254,7 +1267,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.chat_anchor_msg_idx = .None
             }
         }
-        .ExpandComposer => s.composer_expanded = true,
+        .ExpandComposer => {
+            s.composer_expanded = true
+            cmds.focus(ui.key("prompt-in"))
+        }
         .CollapseComposer => s.composer_expanded = false,
         .JumpToChatOffset { up_px } => {
             let clamped = if up_px < 0.0 { 0.0 } else if up_px > 16000.0 { 16000.0 } else { up_px }
@@ -1279,6 +1295,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .CloseOverlays => {
+            s.hovered_cursor = 0
             s.show_quota_popover = false
             s.show_ssh_popover = false
             s.show_split_menu = false
@@ -1309,8 +1326,24 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.active_modal = .None
                 s.show_sidebar = true
                 s.editor_tab = .Search
-            } else if modal == .ProjectSearch && !s.editor_search_query.trim().is_empty() {
-                s.pending = .RunProjectSearch
+                cmds.focus(ui.key("es-in"))
+            } else if modal == .ProjectSearch {
+                cmds.focus(ui.key("psr-q"))
+                if !s.editor_search_query.trim().is_empty() {
+                    s.pending = .RunProjectSearch
+                }
+            } else if modal == .SessionFinder {
+                cmds.focus(ui.key("sf-q"))
+            } else if modal == .NewFile {
+                cmds.focus(ui.key("nf-in"))
+            } else if modal == .NewFolder {
+                cmds.focus(ui.key("nd-in"))
+            } else if modal == .RenameFile {
+                cmds.focus(ui.key("rn-in"))
+            } else if modal == .Branch {
+                cmds.focus(ui.key("br-q"))
+            } else if modal == .NewTask {
+                cmds.focus(ui.key("mt-in"))
             }
             if modal == .Music {
                 s.pending = .MusicRefresh
@@ -1423,11 +1456,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .SaveUiPrefs
         }
         .ToggleEditorRaw => {
+            // If leaving native editor, pull edited buffer back first (never drop edits!).
             s.editor_raw_mode = !s.editor_raw_mode
-            if s.editor_raw_mode {
-                s.editor_doc_ready = false
-                s.editor_pane_ready = false
-            } else {
+            if !s.editor_raw_mode {
                 recompute_editor_hl(mut s)
             }
         }
@@ -1915,10 +1946,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleThreadFind => {
             if s.mode == .Editor {
                 s.editor_show_find = !s.editor_show_find
+                if s.editor_show_find { cmds.focus(ui.key("ed-f-in")) }
             } else {
                 s.show_thread_find = !s.show_thread_find
                 if !s.show_thread_find {
                     s.thread_find_query = ""
+                } else {
+                    cmds.focus(ui.key("tf-in"))
                 }
             }
         }
@@ -2010,6 +2044,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .EndResize { target } => {
             let _ = target
+            s.hovered_cursor = 0
             s.pending = .SaveUiPrefs
         }
         .ResetResize { target } => {
@@ -2094,6 +2129,47 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !found { next.push(session_id) }
             s.archived_session_ids = next
             s.context_session_id = ""
+            s.context_menu_kind = ""
+        }
+        .ForkSessionFromMsg { msg_id } => {
+            let src_sid = if !s.context_session_id.is_empty() && msg_id.is_empty() { s.context_session_id.clone() } else { s.active_session_id.clone() }
+            let forked_opt = if msg_id.is_empty() {
+                s.eng.rakit.agents.fork_session(src_sid, 0, "")
+            } else {
+                s.eng.rakit.agents.fork_session_from_message(src_sid, msg_id)
+            }
+            if forked_opt is .Some(forked) {
+                s.eng.remember_open_tab(forked.id.clone())
+                s.active_session_id = forked.id.clone()
+                s.chat_follow_bottom = true
+                s.chat_anchor_msg_idx = .None
+                s.toast_message = "Forked session: ${forked.name}"
+                s.toast_tone = .Success
+                s.pending = .SaveUiPrefs
+            }
+            s.context_menu_kind = ""
+            s.context_session_id = ""
+        }
+        .ExportSessionMd { session_id } => {
+            let sid = if session_id.trim().is_empty() { s.active_session_id.clone() } else { session_id }
+            s.pending = .ExportSessionMd { session_id: sid }
+            s.context_menu_kind = ""
+            s.context_session_id = ""
+        }
+        .CloseOtherSessions { keep_id } => {
+            let next: Vec<str> = []
+            for tid in s.eng.agent_open_tabs {
+                if tid == keep_id { next.push(tid.clone()) }
+            }
+            if next.is_empty() && !keep_id.is_empty() {
+                next.push(keep_id.clone())
+            }
+            s.eng.agent_open_tabs = next
+            s.active_session_id = keep_id
+            s.hs_agent_tabs.clamp(s.eng.agent_open_tabs.len(), 150.0)
+            s.context_menu_kind = ""
+            s.context_session_id = ""
+            s.pending = .SaveUiPrefs
         }
         .DeleteSession { session_id } => {
             let _ = s.eng.rakit.agents.delete_session(session_id)
@@ -3272,6 +3348,13 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         }
         .SaveFile => {
             if s.editor_path.is_empty() { return true }
+            // Always pull latest edits from the native macOS NSTextView before persisting!
+            if s.native_editor_was_open && s.native_editor_loaded_path == s.editor_path {
+                let live_buf = forge_ade_blood.core.wkwebview.editor_get_text()
+                if !live_buf.is_empty() || forge_ade_blood.core.wkwebview.editor_is_dirty() {
+                    s.editor_draft = live_buf
+                }
+            }
             if s.eng.workspace_root.starts_with("ssh://") {
                 let home = std.sys.Env.var("HOME") ?? ""
                 for sp in s.ssh_profiles {
@@ -3282,6 +3365,8 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                         if forge_ade_blood.core.ssh.write_remote_file(s.eng.data_dir, home, sp, rpath, s.editor_draft) {
                             s.editor_disk_baseline = s.editor_draft.clone()
                             s.editor_dirty = false
+                            forge_ade_blood.core.wkwebview.editor_mark_clean()
+                            recompute_editor_hl(mut s)
                             s.editor_status = "SSH Saved"
                         } else {
                             s.editor_status = "SSH save failed: ${s.editor_path}"
@@ -3298,6 +3383,8 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             }
             s.editor_disk_baseline = s.editor_draft.clone()
             s.editor_dirty = false
+            forge_ade_blood.core.wkwebview.editor_mark_clean()
+            recompute_editor_hl(mut s)
             s.editor_status = "Saved"
         }
         .RunEditorSearch => {
@@ -4034,6 +4121,22 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
                 s.toast_message = s.git_status_msg.clone()
                 s.toast_tone = .Success
+            }
+        }
+        .ExportSessionMd { session_id } => {
+            if s.eng.rakit.agents.get_session(session_id) is .Some(sess) {
+                let def_name = forge_ade_blood.ui.session_export.default_export_filename(sess.name)
+                let dst = forge_ade_blood.core.wkwebview.save_panel("Export Session as Markdown", def_name)
+                if !dst.trim().is_empty() {
+                    let md = forge_ade_blood.ui.session_export.format_session_markdown(sess)
+                    match forge_ade_blood.core.fsutil.write_text_atomic(dst.trim(), md) {
+                        .Ok(_) => { s.toast_message = "Exported ${def_name}"; s.toast_tone = .Success }
+                        .Err(e) => { s.toast_message = "Export failed: $e"; s.toast_tone = .Danger }
+                    }
+                }
+            } else {
+                s.toast_message = "No active session to export"
+                s.toast_tone = .Warning
             }
         }
         .PickAttachments => {
@@ -5460,27 +5563,28 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         }
         let is_streaming = !app_state.streaming_msg_id.is_empty() || app_state.eng.rakit.acp.stream_active || app_state.eng.rakit.stream_started
         let has_pty = !app_state.term_rt.tabs.is_empty()
-        r.set_idle_wait_ms(if is_streaming || has_pty { 40u64 } else { 250u64 })
+        r.set_idle_wait_ms(if is_streaming || has_pty { 16u64 } else { 64u64 })
         if is_streaming {
-            // Smooth 80ms cadence for spinner animation & non-blocking stream polling
-            // (never re-parse stream files on every 120Hz mouse/wheel event!).
+            // Smooth 80ms cadence for non-blocking stream polling; gentler 120ms spinner tick.
             let due_poll = now_watch_ns >= app_state.last_stream_poll_ns + 80_000_000u64
             let needs_kick = !app_state.pending_prompt_text.is_empty()
             if (due_poll || needs_kick) && (app_state.pending is .None) {
                 app_state.last_stream_poll_ns = now_watch_ns
                 app_state.pending = .ContinueTurn
             }
-            if now_watch_ns >= app_state.last_anim_ns + 80_000_000u64 {
+            if now_watch_ns >= app_state.last_anim_ns + 120_000_000u64 {
                 app_state.last_anim_ns = now_watch_ns
                 app_state.anim_tick += 1
                 r.invalidate_all()
             }
         }
-        if app_state.editor_raw_mode && !app_state.editor_path.is_empty() && r.window_handle(ui.app.MAIN) != 0 {
-            ensure_editor_document(mut app_state, r.window_handle(ui.app.MAIN))
-        }
-        // Sync real macOS cursor, vibrancy, dynamic traffic-light inset, Studio WKWebView & Browser WKWebView
+        // Sync real macOS cursor, drag state, vibrancy, dynamic traffic-light inset, Native Editor, Studio WKWebView & Browser WKWebView
         if r.window_handle(ui.app.MAIN) != 0 {
+            let drag_now = forge_ade_blood.core.wkwebview.is_dragging_file()
+            if drag_now != app_state.dragging_file {
+                app_state.dragging_file = drag_now
+                r.invalidate_all()
+            }
             if app_state.hovered_cursor != app_state.applied_cursor {
                 forge_ade_blood.core.wkwebview.set_cursor(app_state.hovered_cursor)
                 app_state.applied_cursor = app_state.hovered_cursor
@@ -5511,6 +5615,48 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 || app_state.show_acp_picker
                 || !app_state.context_menu_kind.is_empty()
                 || (app_state.show_right_drawer && !app_state.drawer_pinned)
+            // Option A: Native macOS NSScrollView + NSTextView for raw editing (lossless save, 120Hz H/V momentum scroll!)
+            let show_nat_ed = app_state.mode == .Editor && app_state.editor_raw_mode && !app_state.editor_path.is_empty() && !app_state.editor_diff_mode && !app_state.editor_md_preview && !overlay_open
+            if show_nat_ed {
+                let sb_w: f32 = if app_state.show_sidebar && win_w >= 1024.0 { app_state.sidebar_width_px + 4.0 } else { 0.0 }
+                let dr_w: f32 = if app_state.show_right_drawer && app_state.drawer_pinned { app_state.drawer_width_px + 4.0 } else { 0.0 }
+                let term_h: f32 = if app_state.show_terminal { app_state.terminal_height_px + 4.0 } else { 0.0 }
+                let ed_x: f32 = forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 1.0 + sb_w
+                let ed_y: f32 = forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 + 30.0
+                let ed_w: f32 = win_w - ed_x - dr_w
+                let ed_h: f32 = win_h - ed_y - 28.0 - term_h
+                let ed_pal = app_state.eng.theme.colors()
+                if app_state.native_editor_loaded_path != app_state.editor_path || app_state.native_editor_loaded_dark != app_state.eng.theme.dark || !app_state.native_editor_was_open {
+                    forge_ade_blood.core.wkwebview.editor_set_text(app_state.editor_draft, app_state.eng.theme.dark, 13.0, ed_pal.canvas, ed_pal.text)
+                    app_state.native_editor_loaded_path = app_state.editor_path.clone()
+                    app_state.native_editor_loaded_dark = app_state.eng.theme.dark
+                }
+                forge_ade_blood.core.wkwebview.editor_set_frame(ed_x, ed_y, ed_w, ed_h, true)
+                app_state.native_editor_was_open = true
+                let nline = forge_ade_blood.core.wkwebview.editor_caret_line()
+                let ncol = forge_ade_blood.core.wkwebview.editor_caret_col()
+                if nline > 0 && (nline - 1 != app_state.editor_cursor_line || ncol != app_state.editor_cursor_col) {
+                    app_state.editor_cursor_line = nline - 1
+                    app_state.editor_cursor_col = ncol
+                    r.invalidate_all()
+                }
+                if forge_ade_blood.core.wkwebview.editor_is_dirty() && !app_state.editor_dirty {
+                    app_state.editor_dirty = true
+                    r.invalidate_all()
+                }
+            } else {
+                if app_state.native_editor_was_open {
+                    if forge_ade_blood.core.wkwebview.editor_is_dirty() && !app_state.native_editor_loaded_path.is_empty() && app_state.native_editor_loaded_path == app_state.editor_path {
+                        let pulled = forge_ade_blood.core.wkwebview.editor_get_text()
+                        app_state.editor_draft = pulled
+                        app_state.editor_dirty = app_state.editor_draft != app_state.editor_disk_baseline
+                        recompute_editor_hl(mut app_state)
+                        r.invalidate_all()
+                    }
+                    forge_ade_blood.core.wkwebview.editor_set_frame(0.0, 0.0, 0.0, 0.0, false)
+                    app_state.native_editor_was_open = false
+                }
+            }
             // Docked Studio sidebar shrinks stage width instead of hiding live WKWebView!
             let show_stu_wv = app_state.mode == .Studio && app_state.studio_tab == .Canvas && app_state.studio_view_mode != .Code && !overlay_open && app_state.studio_selected_idx < app_state.eng.studio.assets.len()
             if show_stu_wv {

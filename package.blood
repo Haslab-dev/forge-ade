@@ -1,12 +1,12 @@
 Package {
     name: "forge_ade_blood"
     version: "0.2.0"
-    toolchain: "0.0.27"
+    toolchain: "0.0.28"
     entry: "forge_ade_blood.main"
     ffi: Ffi {
         macos: Link {
             c_sources: ["native/wkwebview_bridge.m"]
-            frameworks: ["Cocoa", "WebKit"]
+            frameworks: ["Cocoa", "WebKit", "UniformTypeIdentifiers"]
             c_flags: ["-fobjc-arc"]
         }
         linux: Link {
@@ -15,7 +15,7 @@ Package {
         windows: Link {
             c_sources: ["native/windows_bridge.c"]
         }
-        symbols: ["forge_wkwebview_*", "forge_macos_*"]
+        symbols: ["forge_wkwebview_*", "forge_macos_*", "forge_editor_*"]
     }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

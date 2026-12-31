@@ -460,12 +460,21 @@ pub fn RakitEngine.approve_pending_tool(mut e: RakitEngine, session_id: str, alw
             }],
         })
     }
-    e.turns[ti].wire.push(forge_ade_blood.rakit.llm.LLMMessage {
-        role: "tool",
-        content: out.output.clone(),
-        name: tname.clone(),
-        tool_call_id: tcid.clone(),
-    })
+    // Ensure we never push a duplicate role="tool" entry for the same tool_call_id.
+    let has_tool_result = false
+    for wm in e.turns[ti].wire {
+        if wm.role == "tool" && !tcid.is_empty() && wm.tool_call_id == tcid {
+            has_tool_result = true
+        }
+    }
+    if !has_tool_result {
+        e.turns[ti].wire.push(forge_ade_blood.rakit.llm.LLMMessage {
+            role: "tool",
+            content: out.output.clone(),
+            name: tname.clone(),
+            tool_call_id: tcid.clone(),
+        })
+    }
     if e.agents.get_session_index(session_id) is .Some(si) {
         let mid = e.turns[ti].msg_id.clone()
         for mi in 0..e.agents.sessions[si].messages.len() {
@@ -602,17 +611,51 @@ pub fn RakitEngine.begin_turn(mut e: RakitEngine, session_id: str, prompt: str, 
     e.bus.publish(forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_START, session_id))
 }
 
+priv fn resolve_session_profile(
+    llm: forge_ade_blood.rakit.llm.LLMClient,
+    session_model: str,
+) -> Option<forge_ade_blood.rakit.llm.ProviderProfile> needs { std.sys.Env } {
+    let m = session_model.trim()
+    if m.contains("/") {
+        let parts = m.split("/")
+        if parts.len() >= 2 && !parts[0].trim().is_empty() {
+            let pid = forge_ade_blood.rakit.permission.to_lower_ascii(parts[0].trim())
+            for p in llm.config.profiles {
+                if forge_ade_blood.rakit.permission.to_lower_ascii(p.id) == pid {
+                    return .Some(p.clone())
+                }
+            }
+        }
+    }
+    llm.active_profile()
+}
+
+priv fn effective_model_id(llm: forge_ade_blood.rakit.llm.LLMClient, session_model: str, profile_id: str) -> str {
+    let m = session_model.trim()
+    if m.contains("/") {
+        let parts = m.split("/")
+        if parts.len() >= 2 {
+            let pref = forge_ade_blood.rakit.permission.to_lower_ascii(parts[0].trim())
+            if pref == forge_ade_blood.rakit.permission.to_lower_ascii(profile_id.trim()) {
+                return m[(parts[0].len() + 1)..m.len()].trim()
+            }
+        }
+    }
+    if !m.is_empty() { m } else { llm.active_model() }
+}
+
 /// Run one model step. Returns true when another step is needed.
 pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if e.turn_session.is_empty() {
         return false
     }
     let .Some(idx) = e.agents.get_session_index(e.turn_session) else { return false }
-    let .Some(profile) = e.llm.active_profile() else {
+    let sess_model = e.agents.sessions[idx].model.clone()
+    let .Some(profile) = resolve_session_profile(e.llm, sess_model) else {
         e.finish_turn_error("No active provider configured.")
         return false
     }
-    let model = if !e.agents.sessions[idx].model.is_empty() { e.agents.sessions[idx].model.clone() } else { e.llm.active_model() }
+    let model = effective_model_id(e.llm, sess_model, profile.id)
     if model.is_empty() {
         e.finish_turn_error("No model selected.")
         return false
@@ -634,19 +677,31 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
     let polled = if stream_ok { e.llm.poll_stream() } else { forge_ade_blood.rakit.llm.LLMResponse { done: true } }
     if stream_ok && !polled.done {
         let msg_idx_live = e.assistant_msg_index(idx)
-        if msg_idx_live is .Some(mi) && polled.content.len() > e.stream_text.len() {
-            e.stream_text = polled.content.clone()
-            // Preserve prior tool_call and thinking blocks while streaming text!
-            let kept: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+        if msg_idx_live is .Some(mi) {
+            let changed_txt = polled.content.len() > e.stream_text.len()
+            let cur_th_len: u64 = 0
             for blk in e.agents.sessions[idx].messages[mi].blocks {
-                if blk.block_type != "text" || blk.text.trim() != "" {
-                    if blk.block_type != "text" {
+                if blk.block_type == "thinking" { cur_th_len += blk.text.len() }
+            }
+            let changed_th = polled.reasoning_content.len() > cur_th_len
+            if changed_txt || changed_th {
+                if changed_txt { e.stream_text = polled.content.clone() }
+                let kept: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+                for blk in e.agents.sessions[idx].messages[mi].blocks {
+                    if blk.block_type == "tool_call" {
+                        kept.push(blk.clone())
+                    } else if blk.block_type == "thinking" && !changed_th {
                         kept.push(blk.clone())
                     }
                 }
+                if changed_th && !polled.reasoning_content.is_empty() {
+                    kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: polled.reasoning_content.clone() })
+                }
+                if !e.stream_text.is_empty() {
+                    kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() })
+                }
+                e.agents.sessions[idx].messages[mi].blocks = kept
             }
-            kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() })
-            e.agents.sessions[idx].messages[mi].blocks = kept
         }
         return true
     }
@@ -693,6 +748,7 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
     e.turn_wire.push(forge_ade_blood.rakit.llm.LLMMessage {
         role: "assistant",
         content: resp.content.clone(),
+        reasoning_content: resp.reasoning_content.clone(),
         tool_calls: resp.tool_calls.clone(),
     })
     for tc in resp.tool_calls {
@@ -716,13 +772,9 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
                 is_error: tout.is_error,
             })
         }
-        e.turn_wire.push(forge_ade_blood.rakit.llm.LLMMessage {
-            role: "tool",
-            content: tout.output.clone(),
-            name: tc.function.name.clone(),
-            tool_call_id: tc.id.clone(),
-        })
         if tout.output.starts_with("APPROVAL_REQUIRED:") {
+            // Pause turn cleanly WITHOUT pushing an error tool result into `turn_wire`!
+            e.agents.sessions[idx].state = .WaitingApproval
             for ti in 0..e.turns.len() {
                 if e.turns[ti].session_id == e.turn_session {
                     e.turns[ti].pending_tool_name = tc.function.name.clone()
@@ -737,6 +789,12 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
             }
             return false
         }
+        e.turn_wire.push(forge_ade_blood.rakit.llm.LLMMessage {
+            role: "tool",
+            content: tout.output.clone(),
+            name: tc.function.name.clone(),
+            tool_call_id: tc.id.clone(),
+        })
         let thrash_warn = e.thrash.take()
         if !thrash_warn.is_empty() {
             e.turn_wire.push(forge_ade_blood.rakit.llm.LLMMessage {
@@ -773,10 +831,12 @@ pub fn RakitEngine.finish_turn(mut e: RakitEngine) needs { std.sys.Process, std.
         e.turn_session = ""
         return
     }
+    // Never clobber WaitingApproval back to Idle when a step pauses for user confirmation!
+    let waiting_approval = e.agents.sessions[idx].state == .WaitingApproval
     if e.agents.sessions[idx].state == .Running {
         e.agents.sessions[idx].state = .Idle
     }
-    if e.assistant_msg_index(idx) is .Some(mi) {
+    if e.assistant_msg_index(idx) is .Some(mi) && !waiting_approval {
         let finished = now_epoch_ms()
         let elapsed = if finished >= e.turn_started_ms && e.turn_started_ms > 0 { finished - e.turn_started_ms } else { 1000 }
         e.agents.sessions[idx].messages[mi].duration_ms = if elapsed < 1000 { 1000 } else { elapsed }

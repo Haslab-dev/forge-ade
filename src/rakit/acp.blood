@@ -225,6 +225,7 @@ priv fn default_cli_profiles() -> Vec<AcpCliProfile> {
         AcpCliProfile { id: "claude", name: "Claude Code", executable: "claude", protocol: "claude-stream", args: [], resume_args: ["--continue"], enabled: true },
         AcpCliProfile { id: "codex", name: "Codex CLI", executable: "codex", protocol: "codex-json", args: [], resume_args: [], enabled: true },
         AcpCliProfile { id: "gemini", name: "Gemini CLI", executable: "gemini", protocol: "jsonrpc", args: [], resume_args: [], enabled: true },
+        AcpCliProfile { id: "grok", name: "Grok CLI", executable: "grok", protocol: "grok-stream", args: [], resume_args: [], enabled: true },
     ]
 }
 
@@ -1040,7 +1041,12 @@ pub fn AcpManager.probe_jsonrpc_handshake(
         return AcpHandshakeResult { ok: false, error_msg: "CLI '${prof.executable}' not installed" }
     }
     let cmd = std.sys.command(prof.resolved_path.clone())
-    cmd.args.push("acp")
+    let did_l = forge_ade_blood.rakit.permission.to_lower_ascii(prof.id)
+    if did_l == "claude" || did_l == "gemini" || did_l == "opencode" || did_l == "grok" {
+        cmd.args.push("--acp")
+    } else {
+        cmd.args.push("acp")
+    }
     if !cwd.trim().is_empty() {
         cmd.cwd = cwd.trim()
     }

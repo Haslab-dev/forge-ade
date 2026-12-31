@@ -423,7 +423,13 @@ pub fn draw_right_drawer(
                         v.field("rdf-q", "Filter workspace files...", s.drawer_file_filter, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetDrawerFileFilter { value: val } })
                         if !s.drawer_open_files.is_empty() {
                             let df_n = s.drawer_open_files.len()
-                            v.row("rdf-subtabs-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+                            v.row("rdf-subtabs-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 2.0, align: .Center }) { mut v =>
+                                if df_n > 3 && s.hs_drawer_files.first_idx > 0 {
+                                    v.row("rdf-hl", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+                                        v.on_click(Msg.HScrollNudge { strip: .DrawerOpenFiles, dir: -1 })
+                                        let _ = draw_tabler_icon(s, mut v, "rdf-hli", "ChevronLeft", "m", 12.0)
+                                    }
+                                }
                                 let (hsg, start_idx) = open_hscroll_strip(
                                     mut v,
                                     "rd-files-sub",
@@ -457,6 +463,12 @@ pub fn draw_right_drawer(
                                     }
                                 }
                                 close_hscroll_strip(mut v, move hsg, .DrawerOpenFiles, { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } })
+                                if end_idx < df_n {
+                                    v.row("rdf-hr", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+                                        v.on_click(Msg.HScrollNudge { strip: .DrawerOpenFiles, dir: 1 })
+                                        let _ = draw_tabler_icon(s, mut v, "rdf-hri", "ChevronRight", "m", 12.0)
+                                    }
+                                }
                             }
                         }
                         if s.drawer_preview_path.is_empty() || !s.drawer_file_filter.trim().is_empty() {

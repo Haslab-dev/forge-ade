@@ -526,8 +526,8 @@ pub fn draw_studio_surface(
                                 chip_btn(mut v, "hud-prs", if s.studio_present_mode { "Exit" } else { "Present" }, "", s.studio_present_mode, pal, Msg.StudioTogglePresent)
                             } else if hud_kind == "motion" {
                                 chip_tabler_btn(s, mut v, "hud-mp", if s.studio_motion_playing { "Pause" } else { "Play" }, if s.studio_motion_playing { "PlayerPause" } else { "PlayerPlay" }, s.studio_motion_playing, pal, Msg.StudioToggleMotionPlay)
-                                v.row("hud-tcw", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                                    v.text("hud-tc", "00:00/00:15", st_muted)
+                                v.row("hud-tcw", ui.Box { w: .Hug, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                                    v.text("hud-tc", "00:00 / 00:15", st_muted)
                                 }
                                 chip_tabler_btn(s, mut v, "hud-mr", "Reset", "Refresh", false, pal, Msg.StudioMotionSeek { secs: 0.0 })
                                 chip_tabler_btn(s, mut v, "hud-ml", "Check", "CircleCheck", false, pal, Msg.StudioRunMotionLint)

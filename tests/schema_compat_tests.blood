@@ -134,3 +134,69 @@ test "ui-prefs persists all resize widths, glass_opacity, font_size, and shell a
         assert(eng2.coding_pet_enabled)
     }
 }
+
+test "phase1 schema compatibility, studio key preservation, board timestamps, MCP escape, and SHA-1 slug" {
+    provide { std.sys.Host } {
+        // 1. Providers config accepts Go `api_type` and legacy `protocol`
+        let pcfg = forge_ade_blood.rakit.llm.parse_providers_config("[{\"id\":\"p1\",\"name\":\"Custom\",\"api_type\":\"anthropic\",\"base_url\":\"https://example.com\"}]")
+        assert(pcfg.profiles.len() == 1)
+        assert(pcfg.profiles[0].protocol == "anthropic")
+
+        // 2. Anthropic non-stream tool_use preserves JSON object input & cache_read_input_tokens
+        let aresp = forge_ade_blood.rakit.llm.parse_anthropic_response("{\"model\":\"claude\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu_1\",\"name\":\"read\",\"input\":{\"path\":\"main.blood\"}}],\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"cache_read_input_tokens\":7}}") catch {
+            _ => forge_ade_blood.rakit.llm.LLMResponse {}
+        }
+        assert(aresp.tool_calls.len() == 1)
+        assert(aresp.tool_calls[0].function.arguments.contains("main.blood"))
+        assert(aresp.usage.cached_tokens == 7)
+
+        // 3. Ollama `/api/tags` models parsing
+        let omodels = forge_ade_blood.rakit.llm.parse_models_response("{\"models\":[{\"name\":\"qwen3:8b\"},{\"name\":\"llama3:8b\"}]}")
+        assert(omodels.len() == 2)
+
+        // 4. MCP tool_name JSON escaping & inputSchema preservation
+        let rpc = forge_ade_blood.rakit.mcp.build_tools_call_rpc(3, "bad\"name", "{\"a\":1}")
+        assert(rpc.contains("\"bad\\\"name\""))
+        let parsed_tools = forge_ade_blood.rakit.mcp.parse_tools_list_response("srv", "{\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"hi\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"msg\":{\"type\":\"string\"}}}}]}}")
+        assert(parsed_tools.len() == 1)
+        assert(parsed_tools[0].input_schema_json.contains("properties"))
+
+        // 5. Studio save_settings preserves imageApiKey and videoApiKey
+        let tmp = "/tmp/forge-ade-phase1-studio-test"
+        let _ = try std.sys.Fs.make_dir_all(tmp)
+        let sp = std.path.join(tmp, "studio_settings.json")
+        let _ = try std.sys.write_text(sp, "{\"imageProvider\":\"openai\",\"imageApiKey\":\"img-keep\",\"videoProvider\":\"runway\",\"videoApiKey\":\"vid-keep\",\"ttsProvider\":\"eleven\"}")
+        let sm = forge_ade_blood.core.studio.StudioManager.new(tmp)
+        sm.load()
+        let _ = try sm.save_settings("openai", "https://api.openai.com", "alloy", "")
+        let saved = std.sys.Fs.read_text(sp) catch { _ => "" }
+        assert(saved.contains("img-keep"))
+        assert(saved.contains("vid-keep"))
+        let _ = try std.sys.Fs.remove(sp)
+
+        // 6. Board normalizes status & records timestamps
+        let bm = forge_ade_blood.core.board.BoardManager.new("")
+        let t = bm.add_task("Verify Phase 1", "review", "high", "/repo", 1000i64)
+        assert(t.status == "in_review")
+        assert(t.created_at == 1000i64)
+        assert(bm.move_task(t.id, "completed", 2500i64))
+        assert(bm.tasks[0].status == "done")
+        assert(bm.tasks[0].completed_at == 2500i64)
+
+        // 7. SHA-1 project_slug yields 8-char lowercase hex hash matching Go RakitKode
+        let sh = forge_ade_blood.rakit.store.short_hash("hello")
+        assert(sh == "aaf4c61d")
+
+        // 8. Schedules loader reads Go active/next_run/duration keys
+        let idir = "/tmp/forge-ade-phase1-integ-test"
+        let _ = try std.sys.Fs.make_dir_all(idir)
+        let isp = std.path.join(idir, "schedules.json")
+        let _ = try std.sys.write_text(isp, "[{\"id\":\"sc1\",\"session_id\":\"s1\",\"prompt\":\"ping\",\"duration\":\"5m\",\"created_at\":1,\"next_run\":\"2026-12-31\",\"active\":false}]")
+        let im = forge_ade_blood.core.integrations.IntegrationsManager.new(idir)
+        im.load()
+        assert(im.schedules.len() == 1)
+        assert(im.schedules[0].status == "paused")
+        assert(im.schedules[0].next_run == "2026-12-31")
+        let _ = try std.sys.Fs.remove(isp)
+    }
+}

@@ -76,6 +76,7 @@ pub fn draw_bots_right_inspector(
                         seg_tab(mut v, "bit-tsk", "Tasks", s.bots_inspector_tab == .Tasks, pal, Msg.SetBotsInspectorTab { tab: .Tasks })
                         seg_tab(mut v, "bit-sch", "Sched", s.bots_inspector_tab == .Sched, pal, Msg.SetBotsInspectorTab { tab: .Sched })
                         seg_tab(mut v, "bit-prf", "Profile", s.bots_inspector_tab == .Profile, pal, Msg.SetBotsInspectorTab { tab: .Profile })
+                        seg_tab(mut v, "bit-apr", "Appr", s.bots_inspector_tab == .Approvals, pal, Msg.SetBotsInspectorTab { tab: .Approvals })
                     }
                 }
                 v.rect("bi-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border) }) })
@@ -135,6 +136,22 @@ pub fn draw_bots_right_inspector(
                                     v.text("bi-scp-${sc.id}", sc.prompt, st_mu)
                                 }
                             }
+                        }
+                    } else if s.bots_inspector_tab == .Approvals {
+                        v.text("bi-apr-h", "PENDING APPROVALS", st_ey)
+                        let pending_n: u64 = 0
+                        for si in 0..s.eng.rakit.agents.sessions.len() {
+                            let bs = s.eng.rakit.agents.sessions[si]
+                            if bs.state == .WaitingApproval {
+                                pending_n += 1
+                                v.col("bi-ap-${bs.id}", ui.Box { w: .Fill, gap: 4.0, style: st_row }) { mut v =>
+                                    v.text("bi-apt-${bs.id}", forge_ade_blood.core.fsutil.clip_ellipsis(bs.name, 26), st_tx)
+                                    chip_btn(mut v, "bi-apo-${bs.id}", "Open", "", false, pal, Msg.OpenAgentDiskSession { session_id: bs.id.clone(), title: bs.name.clone(), workspace_path: bs.folder.clone(), agent_id: bs.agent_id.clone() })
+                                }
+                            }
+                        }
+                        if pending_n == 0 {
+                            v.text("bi-apr-e", "No pending approvals for ${b.name}.", st_mu)
                         }
                     } else {
                         let st_field = v.style(ui.Style {

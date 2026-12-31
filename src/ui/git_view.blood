@@ -61,32 +61,31 @@ pub fn draw_git_surface(
 
     v.col("git-surface", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // 1. Go ForgeADE Integrated 38px Git Top Bar (`Screenshot 13.37.28.png`)
-        v.row("git-topbar", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 }, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_topbar }) { mut v =>
+        let compact_hdr = v.width() < 1260.0
+        v.row("git-topbar", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 }, justify: .SpaceBetween, align: .Center, gap: 10.0, style: st_topbar }) { mut v =>
             v.row("git-tb-l", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                v.rect("git-tl-pad", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 1.0 } })
-                // Project Switcher Trigger
-                let st_pick = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 6.0, pad: ui.Insets.xy(8.0, 4.0) })
-                v.row("git-proj-pick", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
+                v.rect("git-tl-pad", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 1.0 } })
+                // Project Switcher Trigger (fixed width prevents Blood hug-row text overlap with branch pill)
+                let st_pick = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 6.0, pad: ui.Insets.xy(7.0, 4.0), clip_children: true })
+                v.row("git-proj-pick", ui.Box { w: .Fixed { pt: 162.0 }, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
                     v.on_click(Msg.ToggleWorkspacePicker)
                     let _ = draw_tabler_icon(s, mut v, "git-pp-ic", "Folder", "m", 13.5)
-                    v.text("git-pp-t", forge_ade_blood.core.fsutil.clip_ellipsis(workspace_leaf(s.eng.workspace_root), 18), st_med)
+                    v.text("git-pp-t", forge_ade_blood.core.fsutil.clip_ellipsis(workspace_leaf(s.eng.workspace_root), 15), st_med)
                     let _ = draw_tabler_icon(s, mut v, "git-pp-ch", "ChevronDown", "m", 11.0)
                 }
-                // Branch Trigger
-                v.row("git-br-pick", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
+                // Branch Trigger (fixed width guarantees crisp gap before separator & Changes pill)
+                v.row("git-br-pick", ui.Box { w: .Fixed { pt: 102.0 }, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
                     v.on_click(Msg.SetGitTab { tab: .Branches })
-                    let _ = draw_tabler_icon(s, mut v, "git-bp-ic", "GitBranch", "a", 13.5)
-                    v.text("git-bp-t", br_name, st_med)
-                    if s.eng.git_status.ahead > 0 || s.eng.git_status.behind > 0 {
-                        v.text("git-bp-ab", "↑${s.eng.git_status.ahead} ↓${s.eng.git_status.behind}", st_muted)
-                    }
+                    let _ = draw_tabler_icon(s, mut v, "git-bp-ic", "GitBranch", "a", 13.0)
+                    v.text("git-bp-t", forge_ade_blood.core.fsutil.clip_ellipsis(br_name, 10), st_med)
                     let _ = draw_tabler_icon(s, mut v, "git-bp-ch", "ChevronDown", "m", 11.0)
                 }
+                v.rect("git-tb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: st_sep })
                 // 5 Clean Sub-Tabs (`Changes (N) | History | Branches | Pull Requests | Worktrees`)
                 chip_btn(mut v, "gt-chg", "Changes (${s.eng.git_status.files.len()})", "", s.git_tab == .Changes, pal, Msg.SetGitTab { tab: .Changes })
                 chip_btn(mut v, "gt-his", "History", "", s.git_tab == .History, pal, Msg.SetGitTab { tab: .History })
                 chip_btn(mut v, "gt-br", "Branches", "", s.git_tab == .Branches, pal, Msg.SetGitTab { tab: .Branches })
-                chip_btn(mut v, "gt-pr", "Pull Requests", "", s.git_tab == .PullRequests, pal, Msg.SetGitTab { tab: .PullRequests })
+                chip_btn(mut v, "gt-pr", if compact_hdr { "PRs" } else { "Pull Requests" }, "", s.git_tab == .PullRequests, pal, Msg.SetGitTab { tab: .PullRequests })
                 chip_btn(mut v, "gt-wt", "Worktrees", "", s.git_tab == .Worktrees, pal, Msg.SetGitTab { tab: .Worktrees })
             }
             v.row("git-tb-r", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
@@ -342,9 +341,27 @@ pub fn draw_git_surface(
                                 })
                                 v.row("gh-${c.short_hash}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_row }) { mut v =>
                                     v.on_click(Msg.SelectGitCommit { hash: c.hash.clone() })
-                                    v.rect("gh-d-$ci", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: st_dot })
+                                    // Multi-lane visual commit graph column (rails + node dot + parent connector)
+                                    let lane_idx = ci % 4
+                                    let next_col = forge_ade_blood.core.theme.rgb(graph_palette[(ci + 1) % 10])
+                                    let is_first_c = ci == 0
+                                    let is_last_c = ci + 1 == s.commits.len()
+                                    v.canvas_static("gh-gr-$ci", ui.Size { w: 28.0, h: 36.0 }, { mut ctx =>
+                                        let cx = 6.0 + lane_idx.to_f32() * 5.0
+                                        let rail_st = ui.canvas.StrokeStyle { width: 1.5, ink: lane_col }
+                                        let rail_n = ui.canvas.StrokeStyle { width: 1.3, ink: next_col }
+                                        if !is_first_c {
+                                            ctx.line(ui.canvas.Pt.new(cx, 0.0), ui.canvas.Pt.new(cx, 18.0), rail_st)
+                                        }
+                                        if !is_last_c {
+                                            let nx = 6.0 + ((ci + 1) % 4).to_f32() * 5.0
+                                            ctx.quad_bezier(ui.canvas.Pt.new(cx, 18.0), ui.canvas.Pt.new(cx, 28.0), ui.canvas.Pt.new(nx, 36.0), rail_n)
+                                        }
+                                        let dot_r: f32 = if is_sel { 2.8 } else { 2.2 }
+                                        ctx.arc(ui.canvas.Pt.new(cx, 18.0), dot_r, 0.0, 6.283185, ui.canvas.StrokeStyle { width: if is_sel { 3.6 } else { 2.8 }, ink: lane_col })
+                                    })
                                     v.col("gh-m-$ci", ui.Box { w: .Fill, gap: 1.5 }) { mut v =>
-                                        v.text("gh-s-$ci", forge_ade_blood.core.fsutil.clip_ellipsis(c.subject, 38), st_text)
+                                        v.text("gh-s-$ci", forge_ade_blood.core.fsutil.clip_ellipsis(c.subject, 34), st_text)
                                         v.text("gh-a-$ci", "${c.short_hash} · ${c.author} · ${c.date}", st_muted)
                                     }
                                 }

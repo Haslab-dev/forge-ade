@@ -74,7 +74,7 @@ pub fn parse_providers_config(raw: str) -> ProvidersConfig {
             }
             let name = item.str_or("name", id.clone()) catch { _ => id.clone() }
             let default_proto = if id == "anthropic" { "anthropic" } else { "openai" }
-            let protocol = item.str_or("protocol", default_proto) catch { _ => default_proto }
+            let protocol = item.str_or("api_type", item.str_or("protocol", default_proto) catch { _ => default_proto }) catch { _ => default_proto }
             let base_url = item.str_or("base_url", "") catch { _ => "" }
             let api_key = item.str_or("api_key", "") catch { _ => "" }
             let enabled = item.bool_or("enabled", true) catch { _ => true }
@@ -128,7 +128,9 @@ pub fn LLMClient.save(c: LLMClient) needs { std.sys.Fs } fails { std.sys.IoError
         std.sys.Fs.make_dir_all(c.data_dir)?
     }
     let arr_json = std.json.encode<Vec<ProviderProfile>>(c.config.profiles)
-    std.sys.write_text(c.config_path(), arr_json)?
+    let cp = c.config_path()
+    std.sys.write_text("${cp}.tmp", arr_json)?
+    std.sys.Fs.rename("${cp}.tmp", cp)?
     if !c.config.active_provider_id.is_empty() || !c.config.active_model.is_empty() {
         let prof_buf = std.bytes.Bytes.new()
         prof_buf.push_str("{\"provider_id\":")
@@ -137,7 +139,9 @@ pub fn LLMClient.save(c: LLMClient) needs { std.sys.Fs } fails { std.sys.IoError
         push_json_string(mut prof_buf, c.config.active_model)
         prof_buf.push_byte('}')
         let pjson = prof_buf.to_str() catch { _ => "{}" }
-        std.sys.write_text(c.profiles_path(), pjson)?
+        let pp = c.profiles_path()
+        std.sys.write_text("${pp}.tmp", pjson)?
+        std.sys.Fs.rename("${pp}.tmp", pp)?
     }
 }
 
@@ -450,22 +454,26 @@ pub fn retry_backoff_ms(attempt: u64) -> u64 {
 /// Extract model IDs from an OpenAI-compatible `/models` response body.
 pub fn parse_models_response(body: str) -> Vec<str> {
     let ids: Vec<str> = []
-    let res: Result<(), u64> = try {
-        let cur = std.json.Cursor.new(body)
-        let data = cur.field("data")?
+    let cur = std.json.Cursor.new(body)
+    if (cur.opt_field("data") catch { _ => .None }) is .Some(data) {
         loop (idx: u64 = 0) {
             let item = data.index(idx) catch { _ => break }
-            let id = item.field("id")?.as_str() catch { _ => "" }
+            let id = item.str_or("id", "") catch { _ => "" }
             if !id.is_empty() {
                 ids.push(id)
             }
             continue(idx + 1)
         }
-        Result.Ok(())
-    } catch {
-        _ => Result.Err(0)
+    } else if (cur.opt_field("models") catch { _ => .None }) is .Some(models) {
+        loop (idx: u64 = 0) {
+            let item = models.index(idx) catch { _ => break }
+            let nm = item.str_or("name", item.str_or("id", "") catch { _ => "" }) catch { _ => "" }
+            if !nm.is_empty() {
+                ids.push(nm)
+            }
+            continue(idx + 1)
+        }
     }
-    let _ = res
     ids.sort()
     ids
 }
@@ -493,11 +501,57 @@ priv fn trim_slash(url: str) -> str {
     }
 }
 
-/// Fetch available model IDs from `profile`'s OpenAI-compatible `/models` endpoint.
+priv fn write_curl_auth_cfg(path: str, url: str, api_key: str, anthropic: bool, include_content_type: bool) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let cfg = "url = ${std.json.encode<str>(url)}\n"
+    if include_content_type {
+        cfg = "${cfg}header = \"Content-Type: application/json\"\n"
+    }
+    if !api_key.is_empty() {
+        if anthropic {
+            cfg = "${cfg}header = ${std.json.encode<str>("x-api-key: ${api_key}")}\nheader = \"anthropic-version: 2023-06-01\"\n"
+        } else {
+            cfg = "${cfg}header = ${std.json.encode<str>("Authorization: Bearer ${api_key}")}\n"
+        }
+    }
+    std.sys.write_text(path, cfg) catch { _ => return false }
+    let chmod = std.sys.command("chmod")
+    chmod.args.push("0600")
+    chmod.args.push(path.clone())
+    let _ = try std.sys.Process.run_status(chmod)
+    true
+}
+
+priv fn split_curl_body_status(raw: str) -> (str, u64) {
+    let tr = raw.trim()
+    let last_nl: i64 = -1
+    for i in 0..tr.len() {
+        if tr.byte(i) == '\n' { last_nl = i.to_i64() }
+    }
+    if last_nl < 0 {
+        let code: u64 = 0
+        let all_d = !tr.is_empty()
+        for k in 0..tr.len() {
+            let b = tr.byte(k)
+            if b >= '0' && b <= '9' { code = code * 10 + (b - '0').to_u64() } else { all_d = false }
+        }
+        return if all_d && tr.len() == 3 { ("", code) } else { (raw.clone(), 0) }
+    }
+    let idx = last_nl.to_u64()
+    let code_s = tr[(idx + 1)..tr.len()].trim()
+    let code: u64 = 0
+    let ok_d = code_s.len() == 3
+    for k in 0..code_s.len() {
+        let b = code_s.byte(k)
+        if b >= '0' && b <= '9' { code = code * 10 + (b - '0').to_u64() } else { ok_d = false }
+    }
+    if !ok_d { (raw.clone(), 0) } else { (tr[0..idx].clone(), code) }
+}
+
+/// Fetch available model IDs from `profile`'s OpenAI-compatible `/models` endpoint (secure `0600` curl config).
 pub fn LLMClient.fetch_models(
     c: LLMClient,
     profile: ProviderProfile,
-) -> Vec<str> needs { std.sys.Process } fails { LLMError } {
+) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { LLMError } {
     let base = if !profile.base_url.is_empty() {
         trim_slash(profile.base_url)
     } else {
@@ -507,20 +561,34 @@ pub fn LLMClient.fetch_models(
         fail LLMError { kind: .Generic { code: "", message: "provider base URL is empty" } }
     }
     let url = "${base}/models"
+    let cfg_p = forge_ade_blood.core.fsutil.temp_path("models-cfg", "curlcfg")
+    if !write_curl_auth_cfg(cfg_p, url, profile.api_key, is_anthropic_proto(profile), false) {
+        fail LLMError { kind: .Generic { code: "", message: "cannot write curl config" } }
+    }
     let cmd = std.sys.command("curl")
     cmd.args.push("-sS")
     cmd.args.push("--max-time")
     cmd.args.push("${c.default_timeout_secs}")
-    if !profile.api_key.is_empty() {
-        cmd.args.push("-H")
-        cmd.args.push("Authorization: Bearer ${profile.api_key}")
-    }
-    cmd.args.push(url)
+    cmd.args.push("-K")
+    cmd.args.push(cfg_p.clone())
+    cmd.args.push("-w")
+    cmd.args.push("\n%{http_code}")
     let out = std.sys.Process.run(cmd) catch {
-        std.sys.IoError { path, .. } => fail LLMError { kind: .Generic { code: "", message: "curl failed ($path)" } },
-        std.sys.Nonzero { .. } => fail LLMError { kind: .Generic { code: "", message: "fetch models exited nonzero" } },
+        std.sys.IoError { path, .. } => {
+            std.sys.Fs.remove(cfg_p) catch { _ => {} }
+            fail LLMError { kind: .Generic { code: "", message: "curl failed ($path)" } }
+        },
+        std.sys.Nonzero { .. } => {
+            std.sys.Fs.remove(cfg_p) catch { _ => {} }
+            fail LLMError { kind: .Generic { code: "", message: "fetch models exited nonzero" } }
+        },
     }
-    parse_models_response(out.stdout)
+    std.sys.Fs.remove(cfg_p) catch { _ => {} }
+    let (body, status_code) = split_curl_body_status(out.stdout)
+    if status_code >= 400 {
+        fail LLMError { kind: .Generic { code: "${status_code}", message: "HTTP ${status_code} fetching models" } }
+    }
+    parse_models_response(body)
 }
 
 priv fn sanitize_stream_key(key: str) -> str {
@@ -671,6 +739,7 @@ pub fn parse_anthropic_response(body: str) -> LLMResponse fails { LLMError } {
     let thinking = ""
     let tcs: Vec<ToolCall> = []
     if (cur.opt_field("content") catch { _ => .None }) is .Some(arr) {
+        let scan_pos: u64 = 0
         loop (i: u64 = 0) {
             let blk = arr.index(i) catch { _ => break }
             let bt = blk.str_or("type", "") catch { _ => "" }
@@ -681,7 +750,9 @@ pub fn parse_anthropic_response(body: str) -> LLMResponse fails { LLMError } {
             } else if bt == "tool_use" {
                 let id = blk.str_or("id", "tu-$i") catch { _ => "tu-$i" }
                 let name = blk.str_or("name", "") catch { _ => "" }
-                let input_raw = blk.str_or("input", "{}") catch { _ => "{}" }
+                let anchor = trimmed.find_from(std.json.encode<str>(id), scan_pos) catch { _ => scan_pos }
+                let input_raw = extract_raw_json_obj_after(trimmed, "input", anchor)
+                scan_pos = anchor + id.len()
                 if !name.is_empty() {
                     tcs.push(ToolCall { id, call_type: "function", function: ToolFunction { name, arguments: input_raw } })
                 }
@@ -693,6 +764,7 @@ pub fn parse_anthropic_response(body: str) -> LLMResponse fails { LLMError } {
     if (cur.opt_field("usage") catch { _ => .None }) is .Some(u) {
         usage.prompt_tokens = u.u64_or("input_tokens", 0) catch { _ => 0 }
         usage.completion_tokens = u.u64_or("output_tokens", 0) catch { _ => 0 }
+        usage.cached_tokens = u.u64_or("cache_read_input_tokens", 0) catch { _ => 0 }
         usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
     }
     let model = cur.str_or("model", "") catch { _ => "" }
@@ -933,36 +1005,66 @@ pub fn LLMClient.chat(
         encode_openai_request(model, messages, max_tokens, tools_json, c.reasoning_effort)
     }
 
-    let cmd = std.sys.command("curl")
-    cmd.args.push("-sS")
-    cmd.args.push("--max-time")
-    cmd.args.push("${c.default_timeout_secs}")
-    cmd.args.push("-X")
-    cmd.args.push("POST")
-    cmd.args.push("-H")
-    cmd.args.push("Content-Type: application/json")
-    if !profile.api_key.is_empty() {
-        if anthropic {
-            cmd.args.push("-H")
-            cmd.args.push("x-api-key: ${profile.api_key}")
-            cmd.args.push("-H")
-            cmd.args.push("anthropic-version: 2023-06-01")
-        } else {
-            cmd.args.push("-H")
-            cmd.args.push("Authorization: Bearer ${profile.api_key}")
-        }
+    let cfg_p = forge_ade_blood.core.fsutil.temp_path("chat-cfg", "curlcfg")
+    let req_p = forge_ade_blood.core.fsutil.temp_path("chat-req", "json")
+    if !write_curl_auth_cfg(cfg_p, url, profile.api_key, anthropic, true) {
+        fail LLMError { kind: .Generic { code: "", message: "cannot write curl config" } }
     }
-    cmd.args.push("-d")
-    cmd.args.push(payload)
-    cmd.args.push(url)
-
-    let out = std.sys.Process.run(cmd) catch {
-        std.sys.IoError { path, .. } => fail LLMError { kind: .Generic { code: "", message: "curl failed ($path)" } },
-        std.sys.Nonzero { .. } => fail LLMError { kind: .Generic { code: "", message: "curl exited nonzero" } },
+    std.sys.write_text(req_p, payload) catch { _ => {
+        std.sys.Fs.remove(cfg_p) catch { _ => {} }
+        fail LLMError { kind: .Generic { code: "", message: "cannot write chat payload" } }
+    } }
+    let attempt: u64 = 0
+    let body = ""
+    let status_code: u64 = 0
+    while attempt < 3 {
+        let cmd = std.sys.command("curl")
+        cmd.args.push("-sS")
+        cmd.args.push("--max-time")
+        cmd.args.push("${c.default_timeout_secs}")
+        cmd.args.push("-X")
+        cmd.args.push("POST")
+        cmd.args.push("-K")
+        cmd.args.push(cfg_p.clone())
+        cmd.args.push("-d")
+        cmd.args.push("@${req_p}")
+        cmd.args.push("-w")
+        cmd.args.push("\n%{http_code}")
+        let out = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { path, .. } => {
+                std.sys.Fs.remove(cfg_p) catch { _ => {} }
+                std.sys.Fs.remove(req_p) catch { _ => {} }
+                fail LLMError { kind: .Generic { code: "", message: "curl failed ($path)" } }
+            },
+            std.sys.Nonzero { .. } => {
+                std.sys.Fs.remove(cfg_p) catch { _ => {} }
+                std.sys.Fs.remove(req_p) catch { _ => {} }
+                fail LLMError { kind: .Generic { code: "", message: "curl exited nonzero" } }
+            },
+        }
+        let pair = split_curl_body_status(out.stdout)
+        body = pair.0
+        status_code = pair.1
+        let retryable = status_code == 429 || status_code == 500 || status_code == 502 || status_code == 503 || status_code == 504
+        if retryable && attempt + 1 < 3 {
+            let wait_ms = retry_backoff_ms(attempt)
+            let secs_s = "${wait_ms / 1000}.${(wait_ms % 1000) / 100}"
+            let sl = std.sys.command("sleep")
+            sl.args.push(secs_s)
+            let _ = try std.sys.Process.run_status(sl)
+            attempt += 1
+            continue
+        }
+        break
+    }
+    std.sys.Fs.remove(cfg_p) catch { _ => {} }
+    std.sys.Fs.remove(req_p) catch { _ => {} }
+    if status_code >= 400 && !body.contains("\"error\"") {
+        fail LLMError { kind: .Generic { code: "${status_code}", message: "HTTP ${status_code} from ${profile.id}" } }
     }
     if anthropic {
-        parse_anthropic_response(out.stdout)?
+        parse_anthropic_response(body)?
     } else {
-        parse_openai_response(out.stdout)?
+        parse_openai_response(body)?
     }
 }

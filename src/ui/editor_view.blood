@@ -112,12 +112,6 @@ pub fn draw_editor_surface(
                             hdr_tabler_btn(s, mut v, "ed-rn-tog", "Pencil", false, pal, Msg.OpenModal { modal: .RenameFile })
                             hdr_tabler_btn(s, mut v, "ed-col-all", "ChevronsDownUp", false, pal, Msg.EditorCollapseAllDirs)
                         }
-                        if !s.new_file_draft.is_empty() {
-                            v.row("ed-new-row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                                v.field("ed-new-in", "Path (e.g. src/foo.blood)", s.new_file_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetNewFileDraft { value: val } })
-                                chip_tabler_btn(s, mut v, "ed-new-btn", "", "Check", true, pal, Msg.CreateNewFile)
-                            }
-                        }
                         v.scroll("ed-files", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: st_scroll }) { mut v =>
                             let rows = forge_ade_blood.core.workspace.build_tree_rows(
                                 s.eng.workspace.files,
@@ -355,18 +349,10 @@ pub fn draw_editor_surface(
                             }
                         }
                     } else if s.editor_raw_mode {
-                        v.col("ed-raw", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                            if s.editor_doc_ready && s.editor_pane_ready {
-                                v.editor_in_styled("ed-input", "Edit file contents...", .Fill, .Fill, st_ed_raw, s.editor_doc, s.editor_pane)
-                            } else {
-                                v.scroll("ed-edit-fallback", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.all(10.0) }) { mut v =>
-                                    let li: u64 = 0
-                                    for line in s.editor_draft.lines() {
-                                        v.text("ed-ef-$li", line, st_code)
-                                        li += 1
-                                    }
-                                }
-                            }
+                        // Native macOS `NSScrollView` + `NSTextView` mounts cleanly over this frame (Option A):
+                        // 120Hz momentum horizontal & vertical scroll, lossless editing, undo/redo, and caret Ln/Col.
+                        v.col("ed-raw", ui.Box { w: .Fill, h: .Fill, style: st_scroll }) { mut v =>
+                            v.text("ed-raw-hint", "Native Editor Active", st_muted)
                         }
                     } else {
                         // UNLIMITED-LINE One Dark Pro Syntax-Highlighted Code View (smooth scroll + zero per-frame line cloning)
@@ -640,7 +626,8 @@ pub fn draw_editor_surface(
                         }
                         v.text("ef-pos", img_st, st_muted)
                     } else {
-                        v.text("ef-pos", "Ln ${s.editor_cursor_line + 1}, Col ${s.editor_hscroll_cols + 1} · Spaces: 4 · UTF-8 · ${line_count} lines · ${lang_lbl}", st_muted)
+                        let col_disp = if s.editor_cursor_col > 0 { s.editor_cursor_col } else { s.editor_hscroll_cols + 1 }
+                        v.text("ef-pos", "Ln ${s.editor_cursor_line + 1}, Col ${col_disp} · Spaces: 4 · UTF-8 · ${line_count} lines · ${lang_lbl}", st_muted)
                     }
                     v.row("ef-mod", ui.Box { w: .Hug }) { mut v =>
                         v.on_click(Msg.ToggleModelPicker)

@@ -7,7 +7,10 @@ namespace forge_ade_blood.ui
 
 @derive(Copy, Eq, Show)
 pub struct HScrollState {
+    /// Canonical cumulative horizontal scroll position in points (`0 .. (total - 1) * step`).
     pub offset_px: f32 = 0.0
+    /// Residual sub-step trackpad accumulator strictly within `(-step, +step)`.
+    pub accum_px: f32 = 0.0
     pub first_idx: u64 = 0
 }
 
@@ -16,8 +19,9 @@ pub fn HScrollState.new() -> HScrollState {
 }
 
 /// Apply wheel/trackpad horizontal or vertical scroll delta onto `HScrollState`.
-/// Uses step-buffered hysteresis (deadzone 2.5px, max 1 item step per threshold crossing)
-/// so trackpad gestures never bounce/flicker items back and forth in Blood v0.0.27.
+/// Keeps `offset_px` strictly cumulative (`first_idx * step`) while `accum_px` absorbs
+/// sub-step trackpad deltas with hysteresis so `nudge`, `clamp`, and `ensure_visible`
+/// never conflict with wheel accumulation.
 pub fn HScrollState.apply_wheel(
     mut hs: HScrollState,
     dx: f32,
@@ -27,36 +31,39 @@ pub fn HScrollState.apply_wheel(
 ) {
     if total_items <= 1 {
         hs.offset_px = 0.0
+        hs.accum_px = 0.0
         hs.first_idx = 0
         return
     }
-    let step = if item_step_px > 64.0 { item_step_px } else { 96.0 }
-    let raw = if dx.abs() > 2.5 { dx } else if dy.abs() > 2.5 { dy } else { 0.0 }
+    let step = if item_step_px > 24.0 { item_step_px } else { 110.0 }
+    let raw = if dx.abs() > 2.0 { dx } else if dy.abs() > 2.0 { dy } else { 0.0 }
     if raw == 0.0 { return }
-    let next = hs.offset_px + raw * 0.50
+    let next = hs.accum_px + raw * 0.65
     if next >= step {
-        hs.offset_px = 0.0
+        hs.accum_px = 0.0
         if hs.first_idx + 1 < total_items {
             hs.first_idx += 1
         }
     } else if next <= 0.0 - step {
-        hs.offset_px = 0.0
+        hs.accum_px = 0.0
         if hs.first_idx > 0 {
             hs.first_idx -= 1
         }
     } else {
-        hs.offset_px = next
+        hs.accum_px = next
     }
+    hs.offset_px = hs.first_idx.to_f32() * step
 }
 
 /// Nudge left (-1) or right (+1) by one item step (used by overflow `<` / `>` buttons).
 pub fn HScrollState.nudge(mut hs: HScrollState, dir: i32, total_items: u64, item_step_px: f32) {
     if total_items <= 1 {
         hs.offset_px = 0.0
+        hs.accum_px = 0.0
         hs.first_idx = 0
         return
     }
-    let step = if item_step_px > 24.0 { item_step_px } else { 120.0 }
+    let step = if item_step_px > 24.0 { item_step_px } else { 110.0 }
     if dir < 0 {
         if hs.first_idx > 0 {
             hs.first_idx -= 1
@@ -66,6 +73,7 @@ pub fn HScrollState.nudge(mut hs: HScrollState, dir: i32, total_items: u64, item
             hs.first_idx += 1
         }
     }
+    hs.accum_px = 0.0
     hs.offset_px = hs.first_idx.to_f32() * step
 }
 
@@ -74,29 +82,30 @@ pub fn HScrollState.clamp(mut hs: HScrollState, total_items: u64, item_step_px: 
     if total_items == 0 {
         hs.first_idx = 0
         hs.offset_px = 0.0
+        hs.accum_px = 0.0
         return
     }
-    let step = if item_step_px > 24.0 { item_step_px } else { 120.0 }
+    let step = if item_step_px > 24.0 { item_step_px } else { 110.0 }
     if hs.first_idx >= total_items {
         hs.first_idx = total_items - 1
+        hs.accum_px = 0.0
     }
-    let max_px = (total_items - 1).to_f32() * step
-    if hs.offset_px > max_px {
-        hs.offset_px = max_px
-    }
-    if hs.offset_px < 0.0 {
-        hs.offset_px = 0.0
-    }
+    hs.offset_px = hs.first_idx.to_f32() * step
 }
 
-/// Ensure `active_idx` is scrolled into view (never hidden off-left).
-pub fn HScrollState.ensure_visible(mut hs: HScrollState, active_idx: u64, total_items: u64, item_step_px: f32) {
+/// Ensure `active_idx` is scrolled into view (both left and right edges when `visible_count > 0`).
+pub fn HScrollState.ensure_visible(mut hs: HScrollState, active_idx: u64, total_items: u64, item_step_px: f32, visible_count: u64 = 0) {
     hs.clamp(total_items, item_step_px)
     if total_items == 0 { return }
-    let step = if item_step_px > 24.0 { item_step_px } else { 120.0 }
+    let step = if item_step_px > 24.0 { item_step_px } else { 110.0 }
     if active_idx < hs.first_idx {
         hs.first_idx = active_idx
+        hs.accum_px = 0.0
         hs.offset_px = active_idx.to_f32() * step
+    } else if visible_count > 0 && active_idx >= hs.first_idx + visible_count {
+        hs.first_idx = active_idx + 1 - visible_count
+        hs.accum_px = 0.0
+        hs.offset_px = hs.first_idx.to_f32() * step
     }
 }
 

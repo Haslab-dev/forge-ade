@@ -66,10 +66,46 @@ pub fn build_tools_list_rpc(req_id: u64) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"tools/list\",\"params\":{}}"
 }
 
-/// Build a JSON-RPC 2.0 `tools/call` request payload.
+/// Build a JSON-RPC 2.0 `tools/call` request payload (safely JSON-escaping `tool_name`).
 pub fn build_tools_call_rpc(req_id: u64, tool_name: str, args_json: str) -> str {
-    let args = if args_json.trim().is_empty() { "{}" } else { args_json }
-    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"tools/call\",\"params\":{\"name\":\"${tool_name}\",\"arguments\":${args}}}"
+    let args = if args_json.trim().is_empty() { "{}" } else { args_json.trim() }
+    let tname_j = std.json.encode<str>(tool_name)
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"tools/call\",\"params\":{\"name\":${tname_j},\"arguments\":${args}}}"
+}
+
+priv fn extract_json_object_for_key(raw: str, key: str, from: u64) -> str {
+    let needle = "\"${key}\""
+    let at = raw.find_from(needle, from) catch { _ => return "{\"type\":\"object\"}" }
+    let colon = raw.find_from(":", at + needle.len()) catch { _ => return "{\"type\":\"object\"}" }
+    let i = colon + 1
+    while i < raw.len() && (raw.byte(i) == ' ' || raw.byte(i) == '\t' || raw.byte(i) == '\n' || raw.byte(i) == '\r') {
+        i += 1
+    }
+    if i >= raw.len() || raw.byte(i) != '{' { return "{\"type\":\"object\"}" }
+    let start = i
+    let depth: u64 = 1
+    i += 1
+    while i < raw.len() && depth > 0 {
+        let c = raw.byte(i)
+        if c == '"' {
+            i += 1
+            while i < raw.len() {
+                let s = raw.byte(i)
+                if s == '\\' && i + 1 < raw.len() { i += 2; continue }
+                if s == '"' { i += 1; break }
+                i += 1
+            }
+            continue
+        }
+        if c == '{' { depth += 1 }
+        else if c == '}' { depth -= 1 }
+        i += 1
+    }
+    if depth == 0 { raw[start..i].clone() } else { "{\"type\":\"object\"}" }
+}
+
+priv fn run_with_timeout_shell(cmd_str: str, timeout_secs: u64) -> str {
+    "if command -v timeout >/dev/null 2>&1; then timeout ${timeout_secs} ${cmd_str}; elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' ${timeout_secs} ${cmd_str}; else ${cmd_str}; fi"
 }
 
 /// Call an HTTP/SSE MCP server endpoint via `curl` (matching Blood's curl HTTPS transport).
@@ -122,16 +158,20 @@ pub fn parse_tools_list_response(server_name: str, body: str) -> Vec<MCPToolDef>
     let res = cur.opt_field("result") catch { _ => .None }
     let root = if res is .Some(r) { r } else { cur }
     if (root.opt_field("tools") catch { _ => .None }) is .Some(arr) {
+        let scan_pos: u64 = 0
         loop (i: u64 = 0) {
             let item = arr.index(i) catch { _ => break }
             let nm = item.str_or("name", "") catch { _ => "" }
             if !nm.is_empty() {
                 let desc = item.str_or("description", "") catch { _ => "" }
+                let nm_at = json_text.find_from(std.json.encode<str>(nm), scan_pos) catch { _ => scan_pos }
+                let schema = extract_json_object_for_key(json_text, "inputSchema", nm_at)
+                scan_pos = nm_at + nm.len()
                 out.push(MCPToolDef {
                     server_name: server_name.clone(),
                     name: nm,
                     description: desc,
-                    input_schema_json: "{\"type\":\"object\"}",
+                    input_schema_json: schema,
                 })
             }
             continue(i + 1)
@@ -167,7 +207,7 @@ pub fn MCPManager.refresh_connections(mut m: MCPManager) needs { std.sys.Process
             let list_rpc = build_tools_list_rpc(2)
             let sh = std.sys.command("sh")
             sh.args.push("-c")
-            sh.args.push("printf '%s\\n%s\\n' ${forge_ade_blood.core.ssh.shell_quote(init_rpc)} ${forge_ade_blood.core.ssh.shell_quote(list_rpc)} | timeout 5 ${cmd_str} 2>/dev/null || true")
+            sh.args.push("printf '%s\\n%s\\n' ${forge_ade_blood.core.ssh.shell_quote(init_rpc)} ${forge_ade_blood.core.ssh.shell_quote(list_rpc)} | ${run_with_timeout_shell(cmd_str, 5)} 2>&1")
             let out = std.sys.Process.run_status(sh) catch {
                 e => {
                     m.connections[i].connected = false
@@ -176,16 +216,25 @@ pub fn MCPManager.refresh_connections(mut m: MCPManager) needs { std.sys.Process
                 }
             }
             let parsed_any = false
+            let saw_init = false
             for ln in out.stdout.lines() {
                 let tr = ln.trim()
+                if tr.starts_with("{") && tr.contains("\"protocolVersion\"") {
+                    saw_init = true
+                }
                 if tr.starts_with("{") && tr.contains("\"tools\"") {
                     m.connections[i].tools = parse_tools_list_response(m.connections[i].name, tr)
                     parsed_any = true
                     break
                 }
             }
-            m.connections[i].connected = true
-            m.connections[i].last_error = if parsed_any { "" } else { "stdio server configured (no tools returned on probe)" }
+            m.connections[i].connected = parsed_any || saw_init
+            m.connections[i].last_error = if parsed_any || saw_init {
+                ""
+            } else {
+                let err_tail = forge_ade_blood.core.fsutil.clip_utf8(out.stdout.trim(), 200)
+                if err_tail.is_empty() { "stdio server did not respond to initialize/tools/list" } else { "stdio probe failed: ${err_tail}" }
+            }
         }
     }
 }
@@ -205,7 +254,8 @@ pub fn MCPManager.call_tool(m: MCPManager, server_name: str, tool_name: str, arg
             }
             let sh = std.sys.command("sh")
             sh.args.push("-c")
-            sh.args.push("printf '%s\\n' ${forge_ade_blood.core.ssh.shell_quote(payload)} | timeout 15 ${cmd_str} 2>&1")
+            let init_rpc = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"forge-ade-blood\",\"version\":\"0.2.0\"}}}"
+            sh.args.push("printf '%s\\n%s\\n' ${forge_ade_blood.core.ssh.shell_quote(init_rpc)} ${forge_ade_blood.core.ssh.shell_quote(payload)} | ${run_with_timeout_shell(cmd_str, 15)} 2>&1")
             let out = std.sys.Process.run_status(sh) catch { e => return .Err("stdio call failed: $e") }
             return .Ok(if !out.stdout.trim().is_empty() { out.stdout } else { out.stderr })
         }

@@ -544,13 +544,15 @@ priv fn draw_sidebar_session(
     let is_appr = st == .WaitingApproval
     let is_run = st == .Running
 
+    let is_subagent = !ds.parent_session_id.trim().is_empty()
+    let indent_l: f32 = if is_subagent { 20.0 } else { 7.0 }
     let st_row = v.style(ui.Style {
         bg: if is_act { .Some(pal.c_active()) } else { .None },
         hover_bg: .Some(pal.c_hover()),
         border: if is_act { .Some(pal.c_border_subtle()) } else { .None },
         border_w: if is_act { 1.0 } else { 0.0 },
         radius: 6.0,
-        pad: ui.Insets.xy(7.0, 4.5),
+        pad: ui.Insets { left: indent_l, top: 4.5, right: 7.0, bottom: 4.5, specified: true },
     })
     let st_bar = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.running)), radius: 2.0 })
     let st_appr_chip = v.style(ui.Style {
@@ -580,7 +582,6 @@ priv fn draw_sidebar_session(
                 _ => .Pass,
             }
         })
-        v.on_right_click(Msg.OpenSessionContextMenu { session_id: sid_menu.clone() })
         if is_act {
             v.rect("ag-dsbar-${ds.id}", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 16.0 }, style: st_bar })
         }
@@ -596,7 +597,12 @@ priv fn draw_sidebar_session(
         }
         v.col("ag-dsc-${ds.id}", ui.Box { w: .Fill, gap: 1.5 }) { mut v =>
             v.row("ag-dstw-${ds.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
-                v.text("ag-dst-${ds.id}", if is_pin { "📌 $title" } else { title }, st_text)
+                v.row("ag-dstl-${ds.id}", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    if is_pin {
+                        let _ = draw_tabler_icon(s, mut v, "ag-dspin-${ds.id}", "PinFilled", "a", 11.0)
+                    }
+                    v.text("ag-dst-${ds.id}", title, st_text)
+                }
                 if is_appr {
                     v.row("ag-dsap-${ds.id}", ui.Box { w: .Hug, style: st_appr_chip }) { mut v =>
                         v.text("ag-dsapt-${ds.id}", "Approval", st_appr_tx)

@@ -64,7 +64,15 @@ pub fn draggable_slider<Msg>(
                 v.rect("${key}-kn", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: st_knob })
             }
         }
-        v.on_input_masked(ui.InputMask.of(.Down).with(.Move), { move ev =>
+        v.on_drag({ dev =>
+            let next = if w > 0.0 { dev.x / w } else { 0.0 }
+            let nc = if next < 0.0 { 0.0 } else if next > 1.0 { 1.0 } else { next }
+            match dev.kind {
+                .Start | .Move | .End => .Some(on_change(nc)),
+                .Cancel => .None,
+            }
+        })
+        v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
             match ev.kind {
                 .Down { button: .Left, .. } => {
                     let next = if w > 0.0 { ev.x / w } else { 0.0 }

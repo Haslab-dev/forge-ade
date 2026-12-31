@@ -56,16 +56,20 @@ pub fn Manager.load(mut m: Manager) needs { std.sys.Fs } {
     }
 }
 
-/// Persist sessions atomically to `agent_sessions.json`.
+/// Persist sessions atomically to `agent_sessions.json` and `forgeade.orchestration.json`.
 pub fn Manager.save(m: Manager) needs { std.sys.Fs } fails { std.sys.IoError } {
     if m.data_dir.is_empty() {
         return
     }
     std.sys.Fs.make_dir_all(m.data_dir)?
     let sjson = std.json.encode<Vec<Session>>(m.sessions)
-    std.sys.write_text(m.sessions_path(), sjson)?
+    let sp = m.sessions_path()
+    std.sys.write_text("${sp}.tmp", sjson)?
+    std.sys.Fs.rename("${sp}.tmp", sp)?
     let ojson = std.json.encode<OrchestrationConfig>(m.orch_config)
-    std.sys.write_text(m.orchestration_path(), ojson)?
+    let op = m.orchestration_path()
+    std.sys.write_text("${op}.tmp", ojson)?
+    std.sys.Fs.rename("${op}.tmp", op)?
     m.save_native_session_files()?
 }
 
@@ -82,7 +86,48 @@ priv fn project_bucket(folder: str) -> str {
     if last.is_empty() { "General" } else { last }
 }
 
-/// Write native `~/.forge-ade/sessions/<project>/<id>.json` plus `info.json`.
+priv fn encode_go_native_session(sess: Session) -> str {
+    let msgs_j = "["
+    for mi in 0..sess.messages.len() {
+        let m = sess.messages[mi]
+        if mi > 0 { msgs_j = "${msgs_j}," }
+        let role_go = if m.role == "assistant" { "agent" } else { m.role.clone() }
+        let content_txt = m.text()
+        let blks_j = "["
+        let bw: u64 = 0
+        let texec_j = "["
+        let tw: u64 = 0
+        for bi in 0..m.blocks.len() {
+            let b = m.blocks[bi]
+            if b.block_type == "tool_call" {
+                let tid = if b.tool_call_id.is_empty() { "tc-${mi}-${bi}" } else { b.tool_call_id.clone() }
+                if bw > 0 { blks_j = "${blks_j}," }
+                blks_j = "${blks_j}{\"kind\":\"tool\",\"toolId\":${std.json.encode<str>(tid)}}"
+                bw += 1
+                if tw > 0 { texec_j = "${texec_j}," }
+                texec_j = "${texec_j}{\"id\":${std.json.encode<str>(tid)},\"name\":${std.json.encode<str>(b.name)},\"args\":${std.json.encode<str>(b.arguments_json)},\"output\":${std.json.encode<str>(b.text)},\"isError\":${if b.is_error { "true" } else { "false" }}}"
+                tw += 1
+            } else if b.block_type == "thinking" {
+                if bw > 0 { blks_j = "${blks_j}," }
+                blks_j = "${blks_j}{\"kind\":\"thinking\",\"text\":${std.json.encode<str>(b.text)}}"
+                bw += 1
+            } else if !b.text.is_empty() {
+                if bw > 0 { blks_j = "${blks_j}," }
+                blks_j = "${blks_j}{\"kind\":\"text\",\"text\":${std.json.encode<str>(b.text)}}"
+                bw += 1
+            }
+        }
+        blks_j = "${blks_j}]"
+        texec_j = "${texec_j}]"
+        let dur_sec = (m.duration_ms.to_f64()) / 1000.0
+        msgs_j = "${msgs_j}{\"id\":${std.json.encode<str>(m.id)},\"role\":${std.json.encode<str>(role_go)},\"content\":${std.json.encode<str>(content_txt)},\"blocks\":${blks_j},\"toolExecutions\":${texec_j},\"thinkingTimeSec\":${dur_sec}}"
+    }
+    msgs_j = "${msgs_j}]"
+    let mode_go = sess.permission_mode.as_str()
+    "{\"id\":${std.json.encode<str>(sess.id)},\"title\":${std.json.encode<str>(sess.name)},\"name\":${std.json.encode<str>(sess.name)},\"workspacePath\":${std.json.encode<str>(sess.folder)},\"model\":${std.json.encode<str>(sess.model)},\"executionMode\":${std.json.encode<str>(mode_go)},\"reasoningLevel\":${std.json.encode<str>(sess.reasoning_effort)},\"parentSessionId\":${std.json.encode<str>(sess.parent_session_id)},\"agentId\":${std.json.encode<str>(sess.agent_id)},\"updatedAt\":${sess.updated_at_ns},\"messages\":${msgs_j}}\n"
+}
+
+/// Write Go-compatible native `~/.forge-ade/sessions/<project>/<id>.json` plus per-bucket `info.json`.
 pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails { std.sys.IoError } {
     if m.data_dir.is_empty() {
         return
@@ -99,22 +144,38 @@ pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails 
         if sess.messages.is_empty() && (std.sys.Fs.exists(path) ?? false) {
             continue
         }
-        // Preserve Go sessions' `toolExecutions` in a `.blood.json` sidecar instead of dropping follow-up turns!
+        // Write Go-compatible camelCase schema (`title`, `workspacePath`, `executionMode`, `toolExecutions`, `blocks`)
+        // instead of unreadable `.blood.json` sidecars; skip overwriting only when disk has strictly more messages.
         if std.sys.Fs.exists(path) ?? false {
             let existing = std.sys.Fs.read_text(path) catch { _ => "" }
-            if existing.contains("\"toolExecutions\"") {
-                let sidecar = std.path.join(dir, "${sess.id}.blood.json")
-                let json = std.json.encode<Session>(sess)
-                std.sys.write_text("${sidecar}.tmp", json)?
-                std.sys.Fs.rename("${sidecar}.tmp", sidecar)?
-                continue
+            if existing.trim().starts_with("{") {
+                let ecur = std.json.Cursor.new(existing.trim())
+                let disk_count: u64 = 0
+                if (ecur.opt_field("messages") catch { _ => .None }) is .Some(marr) {
+                    loop (mi: u64 = 0) {
+                        let _ = marr.index(mi) catch { _ => break }
+                        disk_count += 1
+                        continue(mi + 1)
+                    }
+                }
+                if disk_count > sess.messages.len() {
+                    continue
+                }
             }
         }
-        let json = std.json.encode<Session>(sess)
+        let json = encode_go_native_session(sess)
         std.sys.write_text("${path}.tmp", json)?
         std.sys.Fs.rename("${path}.tmp", path)?
-        let info = "{\n  \"workspaceName\": \"${bucket}\",\n  \"projectPath\": \"${sess.folder}\",\n  \"projectName\": \"${bucket}\",\n  \"sessionCount\": ${m.sessions.len()}\n}\n"
-        std.sys.write_text(std.path.join(dir, "info.json"), info)?
+        let bucket_count: u64 = 0
+        for other in m.sessions {
+            if other.bot_id.trim().is_empty() && project_bucket(other.folder) == bucket {
+                bucket_count += 1
+            }
+        }
+        let info = "{\n  \"workspaceName\": ${std.json.encode<str>(bucket)},\n  \"projectPath\": ${std.json.encode<str>(sess.folder)},\n  \"projectName\": ${std.json.encode<str>(bucket)},\n  \"sessionCount\": ${bucket_count}\n}\n"
+        let info_p = std.path.join(dir, "info.json")
+        std.sys.write_text("${info_p}.tmp", info)?
+        std.sys.Fs.rename("${info_p}.tmp", info_p)?
     }
 }
 
@@ -372,6 +433,7 @@ pub fn Manager.fork_session(
     m.sessions[fi].permission_mode = src.permission_mode
     m.sessions[fi].system_prompt = src.system_prompt.clone()
     m.sessions[fi].bot_id = src.bot_id.clone()
+    m.sessions[fi].parent_session_id = src.id.clone()
     let limit = if up_to_len > 0 && up_to_len < src.messages.len() { up_to_len } else { src.messages.len() }
     for mi in 0..limit {
         m.sessions[fi].messages.push(src.messages[mi].clone())

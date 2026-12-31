@@ -286,8 +286,7 @@ pub fn draw_agent_surface(
     })
 
     v.col("agent-surface", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 10.0, top: 2.0, right: 10.0, bottom: 8.0, specified: true }, gap: 6.0 }) { mut v =>
-        v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendPrompt)
-        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.StopActiveTurn)
+        // Root `agent-surface` no longer steals bare `Enter`/`Escape` from Thread Find, modals, or sub-forms!
 
         // Thread Find Bar (⌘F, matches Go `thread_find.go`)
         if s.show_thread_find {
@@ -512,14 +511,25 @@ pub fn draw_agent_surface(
                         for mi in 0..sess.messages.len() {
                             let m = sess.messages[mi]
                             let txt = m.text()
-                            if s.show_thread_find && !s.thread_find_query.trim().is_empty() && !str_matches_filter(txt, s.thread_find_query) {
-                                v.rect("msg-skip-${m.id}", ui.Box { w: .Fill, h: .Fixed { pt: 0.0 } })
-                                continue
-                            }
+                            // Non-destructive Find in Thread (⌘F): highlight matching messages instead of hiding context!
+                            let is_find_hit = s.show_thread_find && !s.thread_find_query.trim().is_empty() && str_matches_filter(txt, s.thread_find_query)
                             let top_p: f32 = if mi == 0 { 12.0 } else { 0.0 }
                             let bot_p: f32 = if mi + 1 == sess.messages.len() { 32.0 } else { 10.0 }
                             v.row("mc-${m.id}", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets { left: 0.0, top: top_p, right: 0.0, bottom: bot_p, specified: true } }) { mut v =>
                             v.col("ml-${m.id}", ui.Box { w: .Fill, h: .Hug, max_w: lane, gap: 6.0 }) { mut v =>
+                            if is_find_hit {
+                                let st_hit_b = v.style(ui.Style {
+                                    bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.16)),
+                                    border: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.45)),
+                                    border_w: 1.0,
+                                    radius: 999.0,
+                                    pad: ui.Insets.xy(7.0, 2.0),
+                                })
+                                let st_hit_t = v.style(ui.Style { color: .Some(c_accent), font: s.kit_theme().font(10.0, .SemiBold) })
+                                v.row("mfh-${m.id}", ui.Box { w: .Hug, style: st_hit_b }) { mut v =>
+                                    v.text("mfht-${m.id}", "Match", st_hit_t)
+                                }
+                            }
                             if m.role == "user" {
                                 let prompt_tx = forge_ade_blood.ui.markdown.strip_user_attachments(txt)
                                 let att_paths = forge_ade_blood.ui.markdown.user_attachment_paths(txt)
@@ -570,9 +580,15 @@ pub fn draw_agent_surface(
                                             _ => .Pass,
                                         }
                                     })
-                                    v.row("um-act-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
-                                        v.on_click(Msg.CopyText { text: txt.clone() })
-                                        let _ = draw_tabler_icon(s, mut v, "um-cp-${m.id}", "Copy", "m", 12.5)
+                                    v.row("um-act-${m.id}", ui.Box { w: .Hug, gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                                        v.row("um-cp-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
+                                            v.on_click(Msg.CopyText { text: txt.clone() })
+                                            let _ = draw_tabler_icon(s, mut v, "um-cp-${m.id}", "Copy", "m", 12.5)
+                                        }
+                                        v.row("um-fk-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
+                                            v.on_click(Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
+                                            let _ = draw_tabler_icon(s, mut v, "um-fk-${m.id}", "GitFork", "m", 12.5)
+                                        }
                                     }
                                 }
                             } else if txt.starts_with("Error:") {
@@ -622,11 +638,12 @@ pub fn draw_agent_surface(
                                 } else {
                                     !txt.trim().is_empty()
                                 }
-                                if !has_work && !has_final_prose && running {
+                                if !has_work && !has_final_prose && txt.trim().is_empty() && running {
                                     // Hide empty assistant card while waiting for first token/tool (single spinner strip handles status).
                                 } else {
                                 v.col("am-wrap-${m.id}", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                                    if has_work && (running || expanded) {
+                                    // Always show Worked header card above final prose when `has_work` (matches Go `17.05.31.png`!).
+                                    if has_work {
                                         let tc_lbl = if tc_count == 1 { " · 1 tool call" } else if tc_count > 1 { " · ${tc_count} tool calls" } else { "" }
                                         let w_lbl = if running {
                                             if m.duration_ms > 0 { "Working for ${dur_str}${tc_lbl}" } else { "Working${tc_lbl}" }
@@ -645,6 +662,7 @@ pub fn draw_agent_surface(
                                         v.col("am-wrk-box-${m.id}", ui.Box { w: .Fill, gap: 8.0, style: st_worked_box }) { mut v =>
                                             v.row("am-wrk-${m.id}", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, style: st_worked_hdr }) { mut v =>
                                                 v.on_click(Msg.ToggleThinking { msg_id: m.id.clone() })
+                                                let _ = draw_tabler_icon(s, mut v, "am-wrk-i-${m.id}", "Terminal", if running { "a" } else { "m" }, 12.0)
                                                 v.text("am-wrk-h-${m.id}", w_lbl, st_work_lbl)
                                                 let _ = draw_tabler_icon(s, mut v, "am-wrk-c-${m.id}", if expanded { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
                                             }
@@ -681,6 +699,11 @@ pub fn draw_agent_surface(
                                                 draw_markdown_message(s, m.id, txt, mut v, pal)
                                             }
                                         }
+                                    } else if !txt.trim().is_empty() && tc_count > 0 && !expanded {
+                                        // If prose appeared only before tool calls (no trailing text), still show it so nothing disappears!
+                                        v.col("am-card-${m.id}", ui.Box { w: .Fill, gap: 8.0, style: st_resp_card }) { mut v =>
+                                            draw_markdown_message(s, m.id, txt, mut v, pal)
+                                        }
                                     }
                                     let am_ctx_txt = txt.clone()
                                     v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
@@ -706,22 +729,35 @@ pub fn draw_agent_surface(
                                             radius: 6.0,
                                             pad: ui.Insets.xy(8.0, 3.0),
                                         })
-                                        v.row("am-foot-${m.id}", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                                        v.row("am-foot-${m.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
                                             v.row("am-fcp-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
                                                 v.on_click(Msg.CopyText { text: txt.clone() })
                                                 let _ = draw_tabler_icon(s, mut v, "am-fcp-${m.id}", "Copy", "m", 12.5)
                                             }
-                                            if has_work && !expanded {
-                                                let tc_lbl = if tc_count == 1 { " · 1 tool call" } else if tc_count > 1 { " · ${tc_count} tool calls" } else { "" }
-                                                v.row("am-fpill-${m.id}", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_wpill }) { mut v =>
-                                                    v.on_click(Msg.ToggleThinking { msg_id: m.id.clone() })
-                                                    let _ = draw_tabler_icon(s, mut v, "am-fpill-i-${m.id}", "Terminal", "m", 11.5)
-                                                    v.text("am-fpill-t-${m.id}", "Worked for ${dur_str}${tc_lbl}", st_muted)
-                                                    let _ = draw_tabler_icon(s, mut v, "am-fpill-c-${m.id}", "ChevronRight", "m", 11.0)
-                                                }
+                                            v.row("am-fqt-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
+                                                let qtxt = "> ${forge_ade_blood.core.fsutil.clip_ellipsis(txt, 140)}\n\n"
+                                                v.on_click(Msg.InsertComposerText { text: qtxt })
+                                                let _ = draw_tabler_icon(s, mut v, "am-fqt-${m.id}", "Pencil", "m", 12.0)
+                                            }
+                                            v.row("am-ffk-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
+                                                v.on_click(Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
+                                                let _ = draw_tabler_icon(s, mut v, "am-ffk-${m.id}", "GitFork", "m", 12.0)
                                             }
                                             if !clock.is_empty() {
                                                 v.text("am-clk-${m.id}", clock, st_muted)
+                                            }
+                                            if mi + 1 == sess.messages.len() && (sess.prompt_tokens > 0 || sess.completion_tokens > 0) {
+                                                let tok_tot = sess.prompt_tokens + sess.completion_tokens
+                                                let tok_lbl = if tok_tot >= 1000 { "${tok_tot / 1000}k tok" } else { "${tok_tot} tok" }
+                                                let cost_c = (sess.estimated_cost_usd * 1000.0).to_i64()
+                                                let cost_lbl = if sess.estimated_cost_usd >= 0.001 {
+                                                    "${tok_lbl} · $$0.${if cost_c < 10 { "00${cost_c}" } else if cost_c < 100 { "0${cost_c}" } else { "${cost_c}" }}"
+                                                } else {
+                                                    tok_lbl
+                                                }
+                                                v.row("am-cost-${m.id}", ui.Box { w: .Hug, style: st_wpill }) { mut v =>
+                                                    v.text("am-cost-t-${m.id}", cost_lbl, st_muted)
+                                                }
                                             }
                                         }
                                     }
@@ -789,14 +825,14 @@ pub fn draw_agent_surface(
                         v.row("tn-hit-$ti", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 6.0 }, align: .Center, justify: .Start }) { mut v =>
                             v.on_click(Msg.JumpToChatMsg { msg_idx: msg_i })
                             v.rect("tn-tk-$ti", ui.Box { w: .Fixed { pt: tick_w }, h: .Fixed { pt: tick_h }, style: st_tk })
-                            v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
-                                match ev.kind {
-                                    .Move => .Send(Msg.ShowTooltip { label: tip_lbl.clone(), shortcut: "", x: ev.rect.x + 18.0, y: ev.rect.y, w: ev.rect.w, h: ev.rect.h }),
-                                    .Leave => .Send(Msg.HideTooltip),
-                                    _ => .Pass,
-                                }
-                            })
                         }
+                        v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
+                            match ev.kind {
+                                .Move => .Send(Msg.ShowTooltip { label: tip_lbl.clone(), shortcut: "", x: ev.rect.x + 18.0, y: ev.rect.y, w: ev.rect.w, h: ev.rect.h }),
+                                .Leave => .Send(Msg.HideTooltip),
+                                _ => .Pass,
+                            }
+                        })
                     }
                 }
             }
@@ -1175,6 +1211,8 @@ pub fn draw_agent_surface(
             // Persistent `prompt-in` slot — NEVER changes parent path across collapsed <-> expanded so focus & keystrokes stay rock-solid!
             v.row("comp-in-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 v.on_click(Msg.ExpandComposer)
+                v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendPrompt)
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.StopActiveTurn)
                 v.field("prompt-in", placeholder_tx, s.prompt_draft, ui.FieldSpec { style: st_comp_in_clean, h: .Fixed { pt: if comp_idle { 30.0 } else { 36.0 } } }, { move val =>
                     Msg.SetPromptDraft { value: val }
                 })
@@ -1998,9 +2036,7 @@ pub fn draw_rail_project_popover(
                     v.on_click(Msg.NewTaskInProject { name: leaf.clone(), dir: dir.clone() })
                     let _ = draw_tabler_icon(s, mut v, "rp-new-ic", "Plus", "t", 13.0)
                 }
-                v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
             }
-            v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
             v.rect("rp-hdiv", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_div })
             v.scroll("rp-list", ui.Box { w: .Fill, max_h: 280.0, gap: 2.0, pad: ui.Insets.all(4.0) }) { mut v =>
                 let found: u64 = 0
@@ -2034,14 +2070,12 @@ pub fn draw_rail_project_popover(
                             v.text("rpds-$di", meta, st_sub)
                         }
                     }
-                    v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
                     found += 1
                 }
                 if found == 0 {
                     v.row("rp-empty-w", ui.Box { w: .Fill, pad: ui.Insets.xy(9.0, 10.0) }) { mut v =>
                         v.text("rp-empty", "No recent sessions", st_sub)
                     }
-                    v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
                 }
             }
             v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
@@ -2185,9 +2219,22 @@ pub fn draw_project_context_menu(
             context_menu_item(s, mut v, "ctx-mod", "Switch Model", "Sparkles", "⌘M", false, pal, Msg.ToggleModelPicker)
             v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
             context_menu_item(s, mut v, "ctx-nb", "Create New Bot", "Plus", "", false, pal, Msg.ToggleCreateBotModal)
+        } else if kind == "agent-tab" {
+            let sid = payload.clone()
+            context_menu_item(s, mut v, "ctx-at-new", "New Task", "Plus", "⌘N", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+            context_menu_item(s, mut v, "ctx-at-fk", "Fork Session", "GitFork", "", false, pal, Msg.ForkSessionFromMsg { msg_id: "" })
+            context_menu_item(s, mut v, "ctx-at-ex", "Export Markdown...", "Download", "", false, pal, Msg.ExportSessionMd { session_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-at-pin", "Toggle Pin Session", "PinFilled", "", false, pal, Msg.TogglePinSession { session_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-at-cp", "Copy Tab Title", "Copy", "", false, pal, Msg.CopyText { text: name.clone() })
+            v.rect("ctx-sep-at", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-at-cl", "Close Tab", "X", "⌘W", false, pal, Msg.CloseSession { session_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-at-co", "Close Other Tabs", "X", "", false, pal, Msg.CloseOtherSessions { keep_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-at-arc", "Archive Session", "Trash", "", true, pal, Msg.ArchiveSession { session_id: sid })
         } else if kind == "session" {
             let sid = s.context_session_id.clone()
             context_menu_item(s, mut v, "ctx-pin", "Toggle Pin Session", "PinFilled", "", false, pal, Msg.TogglePinSession { session_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-fk", "Fork Session", "GitFork", "", false, pal, Msg.ForkSessionFromMsg { msg_id: "" })
+            context_menu_item(s, mut v, "ctx-ex", "Export Markdown...", "Download", "", false, pal, Msg.ExportSessionMd { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-arc", "Archive Session", "Trash", "", true, pal, Msg.ArchiveSession { session_id: sid })
         } else if kind == "brand" {
             context_menu_item(s, mut v, "ctx-cmd", "Command Palette", "Command", "⌘K", false, pal, Msg.OpenModal { modal: .CommandPalette })

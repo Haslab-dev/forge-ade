@@ -315,11 +315,50 @@ priv fn json_val_end(raw: str, start: u64) -> u64 {
     n
 }
 
+/// Find a top-level JSON object key strictly at depth 1 (never matches nested keys or string values).
+priv fn find_top_level_key(raw: str, key: str) -> Option<u64> {
+    let target = std.json.encode<str>(key)
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n && (raw.byte(i) == ' ' || raw.byte(i) == '\t' || raw.byte(i) == '\n' || raw.byte(i) == '\r') { i += 1 }
+    if i >= n || raw.byte(i) != '{' { return .None }
+    i += 1
+    let depth: u64 = 1
+    while i < n && depth >= 1 {
+        let c = raw.byte(i)
+        if c == '"' {
+            let ks = i
+            i += 1
+            while i < n {
+                let sc = raw.byte(i)
+                if sc == '\\' && i + 1 < n { i += 2; continue }
+                if sc == '"' { i += 1; break }
+                i += 1
+            }
+            if depth == 1 && raw[ks..i] == target {
+                let j = i
+                while j < n && (raw.byte(j) == ' ' || raw.byte(j) == '\t' || raw.byte(j) == '\n' || raw.byte(j) == '\r') { j += 1 }
+                if j < n && raw.byte(j) == ':' {
+                    return .Some(j)
+                }
+            }
+            continue
+        }
+        if c == '{' || c == '[' { depth += 1 }
+        else if c == '}' || c == ']' {
+            depth -= 1
+            if depth == 0 { break }
+        }
+        i += 1
+    }
+    .None
+}
+
 priv fn upsert_json_raw(raw: str, key: str, raw_val: str) -> str {
-    let needle = "\"${key}\""
-    let at = raw.find(needle) catch { _ => return insert_json_field(raw, "${needle}: ${raw_val}") }
-    let after = at + needle.len()
-    let colon = raw.find_from(":", after) catch { _ => return insert_json_field(raw, "${needle}: ${raw_val}") }
+    let needle = std.json.encode<str>(key)
+    let .Some(colon) = find_top_level_key(raw, key) else {
+        return insert_json_field(raw, "${needle}: ${raw_val}")
+    }
     let vs = colon + 1
     while vs < raw.len() && (raw.byte(vs) == ' ' || raw.byte(vs) == '\t') { vs += 1 }
     let ve = json_val_end(raw, vs)
@@ -404,6 +443,14 @@ pub fn ForgeEngine.save_ui_prefs(eng: ForgeEngine) needs { std.sys.Fs } {
     doc = upsert_json_raw(doc, "rail_hidden_projects", std.json.encode<Vec<str>>(eng.rail_hidden_projects))
     doc = upsert_json_raw(doc, "pinned_session_ids", std.json.encode<Vec<str>>(eng.pinned_session_ids))
     doc = upsert_json_raw(doc, "archived_session_ids", std.json.encode<Vec<str>>(eng.archived_session_ids))
+    doc = upsert_json_raw(doc, "agent_open_tabs", std.json.encode<Vec<str>>(eng.agent_open_tabs))
+    doc = upsert_json_raw(doc, "project_order", std.json.encode<Vec<str>>(eng.project_order))
+    if !eng.active_session_pref.is_empty() {
+        doc = upsert_json_str(doc, "active_session_id", eng.active_session_pref)
+    }
+    if !eng.active_agent_pref.is_empty() {
+        doc = upsert_json_str(doc, "active_agent_id", eng.active_agent_pref)
+    }
     write_file_atomic(path, doc) catch { _ => {} }
 }
 

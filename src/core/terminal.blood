@@ -47,6 +47,8 @@ pub struct PtyTab {
     pub exit_code: i32 = 0
     pub pane: ui.terminal.PaneState
     pub recent_text: str = ""
+    pub osc_tail: str = ""
+    pub agent_status: str = ""
 }
 
 pub struct TerminalRuntime {
@@ -150,7 +152,10 @@ pub fn spawn_local_tab(
     let pane = ui.terminal.PaneState.new(rows, cols, tk)
     let env = hydrated_env(home, cur_path)
     let size = vt.GridSize { rows, cols }
-    let running = match try ui.terminal.LocalSession.spawn_with_env(shell.clone(), ["-l"], work_dir.clone(), size, env.view_of()) {
+    let shell_leaf = forge_ade_blood.rakit.permission.to_lower_ascii(std.path.file_name(shell) ?? shell)
+    let is_posix_shell = shell_leaf == "zsh" || shell_leaf == "bash" || shell_leaf == "sh" || shell_leaf == "fish" || shell_leaf == "dash" || shell_leaf == "ksh"
+    let shell_args: Vec<str> = if is_posix_shell { ["-l"] } else { [] }
+    let running = match try ui.terminal.LocalSession.spawn_with_env(shell.clone(), shell_args.view_of(), work_dir.clone(), size, env.view_of()) {
         .Ok(ls) => {
             pool.slots.push(LivePtySlot { tab_id: id.clone(), session: move ls })
             true
@@ -490,8 +495,18 @@ pub fn poll_all_ptys(mut rt: TerminalRuntime, mut pool: LivePtyPool, now_ns: u64
                     rt.tabs[i].pane.feed(buf.view_of()[0..n], now_ns, mut actions)
                     rt.tabs[i].pane.flush_snapshot()
                     let chunk = std.text.from_utf8_lossy(buf.view_of()[0..n])
-                    if scan_osc7_cwd(chunk) is .Some(new_cwd) {
+                    let osc_buf = "${rt.tabs[i].osc_tail}${chunk}"
+                    if scan_osc7_cwd(osc_buf) is .Some(new_cwd) {
                         rt.tabs[i].cwd = new_cwd
+                    }
+                    if scan_osc7501_status(osc_buf) is .Some(st7501) {
+                        rt.tabs[i].agent_status = st7501
+                    }
+                    // Retain last 256 bytes so OSC-7 / OSC-7501 sequences split across reads still match.
+                    rt.tabs[i].osc_tail = if osc_buf.len() > 256 {
+                        osc_buf[osc_buf.len() - 256..osc_buf.len()].clone()
+                    } else {
+                        osc_buf
                     }
                     let combined = "${rt.tabs[i].recent_text}${chunk}"
                     rt.tabs[i].recent_text = if combined.len() > 4096 {

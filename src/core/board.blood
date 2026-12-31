@@ -129,7 +129,7 @@ pub fn BoardManager.load(mut bm: BoardManager) needs { std.sys.Fs } {
             key,
             title,
             description: it.str_or("description", "") catch { _ => "" },
-            status: it.str_or("status", "todo") catch { _ => "todo" },
+            status: normalize_status(it.str_or("status", "todo") catch { _ => "todo" }),
             priority: it.str_or("priority", "medium") catch { _ => "medium" },
             assignee: it.str_or("assignee", "") catch { _ => "" },
             labels,
@@ -175,16 +175,21 @@ pub fn BoardManager.save(bm: BoardManager) needs { std.sys.Fs } fails { std.sys.
     std.sys.Fs.rename("${p}.tmp", p)?
 }
 
-pub fn BoardManager.add_task(mut bm: BoardManager, title: str, status: str = "todo", priority: str = "medium", workspace_path: str = "") -> Task {
+pub fn BoardManager.add_task(mut bm: BoardManager, title: str, status: str = "todo", priority: str = "medium", workspace_path: str = "", now_ms: i64 = 0) -> Task {
     let seq = bm.next_seq
     bm.next_seq += 1
+    let norm = normalize_status(status)
+    let done_ts = if norm == "done" { now_ms } else { 0 }
     let t = Task {
         id: "task-${seq}",
         key: "ADE-${seq}",
         title: title.trim(),
-        status: status.clone(),
+        status: norm,
         priority: priority.clone(),
         workspace_path: workspace_path.clone(),
+        created_at: now_ms,
+        updated_at: now_ms,
+        completed_at: done_ts,
     }
     bm.tasks.push(t.clone())
     t
@@ -200,42 +205,56 @@ pub fn BoardManager.add_task_full(
     labels: [str],
     workspace_path: str,
     branch: str,
+    now_ms: i64 = 0,
 ) -> Task {
     let seq = bm.next_seq
     bm.next_seq += 1
     let lbls: Vec<str> = []
     for l in labels { if !l.trim().is_empty() { lbls.push(l.trim()) } }
+    let norm = if status.trim().is_empty() { "todo" } else { normalize_status(status) }
+    let done_ts = if norm == "done" { now_ms } else { 0 }
     let t = Task {
         id: "task-${seq}",
         key: "ADE-${seq}",
         title: title.trim(),
         description: description.trim(),
-        status: if status.trim().is_empty() { "todo" } else { status.trim() },
+        status: norm,
         priority: if priority.trim().is_empty() { "medium" } else { priority.trim() },
         assignee: assignee.trim(),
         labels: lbls,
         workspace_path: workspace_path.clone(),
         branch: branch.trim(),
+        created_at: now_ms,
+        updated_at: now_ms,
+        completed_at: done_ts,
     }
     bm.tasks.push(t.clone())
     t
 }
 
-pub fn BoardManager.link_session(mut bm: BoardManager, task_id: str, session_id: str, branch: str = "") -> bool {
+pub fn BoardManager.link_session(mut bm: BoardManager, task_id: str, session_id: str, branch: str = "", now_ms: i64 = 0) -> bool {
     for i in 0..bm.tasks.len() {
         if bm.tasks[i].id == task_id || bm.tasks[i].key == task_id {
             bm.tasks[i].session_id = session_id.clone()
             if !branch.trim().is_empty() { bm.tasks[i].branch = branch.trim() }
+            if now_ms > 0 { bm.tasks[i].updated_at = now_ms }
             return true
         }
     }
     false
 }
 
-pub fn BoardManager.move_task(mut bm: BoardManager, task_id: str, new_status: str) -> bool {
+pub fn BoardManager.move_task(mut bm: BoardManager, task_id: str, new_status: str, now_ms: i64 = 0) -> bool {
+    let norm = normalize_status(new_status)
     for i in 0..bm.tasks.len() {
         if bm.tasks[i].id == task_id || bm.tasks[i].key == task_id {
-            bm.tasks[i].status = new_status.clone()
+            bm.tasks[i].status = norm.clone()
+            if now_ms > 0 { bm.tasks[i].updated_at = now_ms }
+            if norm == "done" {
+                if now_ms > 0 { bm.tasks[i].completed_at = now_ms }
+            } else {
+                bm.tasks[i].completed_at = 0
+            }
             return true
         }
     }
@@ -250,6 +269,7 @@ pub fn BoardManager.update_task(
     description: str,
     priority: str,
     status: str,
+    now_ms: i64 = 0,
 ) -> bool {
     for i in 0..bm.tasks.len() {
         if bm.tasks[i].id == task_id || bm.tasks[i].key == task_id {
@@ -261,8 +281,15 @@ pub fn BoardManager.update_task(
                 bm.tasks[i].priority = priority.trim()
             }
             if !status.trim().is_empty() {
-                bm.tasks[i].status = status.trim()
+                let norm = normalize_status(status)
+                bm.tasks[i].status = norm.clone()
+                if norm == "done" {
+                    if now_ms > 0 { bm.tasks[i].completed_at = now_ms }
+                } else {
+                    bm.tasks[i].completed_at = 0
+                }
             }
+            if now_ms > 0 { bm.tasks[i].updated_at = now_ms }
             return true
         }
     }

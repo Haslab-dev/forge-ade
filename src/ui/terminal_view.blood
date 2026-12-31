@@ -74,10 +74,11 @@ pub fn draw_live_terminal_pane(
         font: kt_tm.font_mono(12.0, .Regular),
     })
 
+    let st_tabs_clip = v.style(ui.Style { clip_children: true })
     v.col("${key_prefix}-root", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
         // Multi-Tab Terminal Bar (opaque 34px, clean tab pills + compact actions — matches Go `terminal_view.go`)
         v.row("${key_prefix}-bar", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.TERMINAL_HEADER_H_V2 }, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_bar }) { mut v =>
-            v.row("${key_prefix}-tabs", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            v.row("${key_prefix}-tabs", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, style: st_tabs_clip }) { mut v =>
                 for ti in 0..s.term_rt.tabs.len() {
                     let tab = s.term_rt.tabs[ti]
                     let is_act = ti == s.term_rt.active_tab
@@ -89,9 +90,11 @@ pub fn draw_live_terminal_pane(
                         radius: 6.0,
                         pad: ui.Insets.xy(8.0, 3.0),
                     })
+                    let osc_busy = tab.agent_status.contains("working") || tab.agent_status.contains("running")
+                    let dot_col = if !tab.running { c_warn } else if osc_busy { forge_ade_blood.core.theme.rgb(pal.running) } else { c_ok }
                     v.row("${key_prefix}-t-$ti", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, gap: 5.0, align: .Center, style: st_tab }) { mut v =>
                         v.on_click(Msg.TermSelectTab { index: ti })
-                        let st_dot = v.style(ui.Style { bg: .Some(if tab.running { c_ok } else { c_warn }), radius: 999.0 })
+                        let st_dot = v.style(ui.Style { bg: .Some(dot_col), radius: 999.0 })
                         v.rect("${key_prefix}-td-$ti", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
                         v.text("${key_prefix}-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tab.title, 18), if is_act { st_tx } else { st_mu })
                         v.row("${key_prefix}-tx-$ti", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>

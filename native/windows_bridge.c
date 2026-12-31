@@ -156,7 +156,24 @@ int32_t forge_macos_pick_files(const uint8_t *title_ptr, size_t title_len, uint8
 
 void forge_macos_enable_file_drop(void) {}
 
+int32_t forge_macos_is_dragging_file(void) { return 0; }
+
 int32_t forge_macos_poll_dropped_file(uint8_t *out_buf, size_t out_cap) {
     (void)out_buf; (void)out_cap;
     return 0;
 }
+
+void forge_editor_set_frame(double x, double y, double w, double h, int32_t visible) {
+    (void)x; (void)y; (void)w; (void)h; (void)visible;
+}
+void forge_editor_set_text(const uint8_t *ptr, size_t len, int32_t dark, double font_size, uint32_t bg_rgb, uint32_t fg_rgb) {
+    (void)ptr; (void)len; (void)dark; (void)font_size; (void)bg_rgb; (void)fg_rgb;
+}
+int32_t forge_editor_get_text(uint8_t *out_buf, size_t out_cap) {
+    (void)out_buf; (void)out_cap;
+    return 0;
+}
+int32_t forge_editor_is_dirty(void) { return 0; }
+void forge_editor_mark_clean(void) {}
+int32_t forge_editor_caret_line(void) { return 1; }
+int32_t forge_editor_caret_col(void) { return 1; }

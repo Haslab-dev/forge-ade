@@ -48,12 +48,22 @@ pub fn IntegrationsManager.load(mut m: IntegrationsManager) needs { std.sys.Fs }
                 let it = cur.index(i) catch { _ => break }
                 let id = it.str_or("id", "") catch { _ => "" }
                 if id.is_empty() { continue(i + 1) }
+                let is_active = it.bool_or("active", true) catch { _ => true }
+                let raw_status = it.str_or("status", "") catch { _ => "" }
+                let status = if !raw_status.is_empty() {
+                    raw_status
+                } else if is_active {
+                    "active"
+                } else {
+                    "paused"
+                }
+                let next_run = it.str_or("next_run", it.str_or("cron_expr", it.str_or("run_at", it.str_or("cron", it.str_or("duration", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
                 m.schedules.push(ScheduleItem {
                     id,
                     session_id: it.str_or("session_id", "") catch { _ => "" },
                     prompt: it.str_or("prompt", "") catch { _ => "" },
-                    status: it.str_or("status", "scheduled") catch { _ => "scheduled" },
-                    next_run: it.str_or("run_at", it.str_or("cron", "") catch { _ => "" }) catch { _ => "" },
+                    status,
+                    next_run,
                     task_id: it.str_or("task_id", "") catch { _ => "" },
                 })
                 continue(i + 1)

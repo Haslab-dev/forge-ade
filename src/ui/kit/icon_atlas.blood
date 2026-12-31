@@ -190,7 +190,7 @@ pub fn TablerAtlas.sync_theme(
     // textures (~69) the total atlas stays well below Metal's 256-slot cap with headroom for previews.
     let muted_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
         .Sparkles, .Bolt, .Users, .LayoutKanban, .Code, .Palette, .History,
-        .Plus, .Minus, .Terminal, .Settings, .GitBranch, .GitPullRequest,
+        .Plus, .Minus, .Terminal, .Settings, .GitBranch, .GitFork, .GitPullRequest, .Download, .PinFilled,
         .Search, .PanelLeft, .PanelRight, .X, .Check, .CircleCheck, .Circle,
         .Bell, .Dots, .Folder, .FolderOpen, .FolderPlus,
         .File, .FileCode, .FileText, .FilePlus, .FilePen, .FileSearch,

@@ -27,16 +27,16 @@ pub fn hex_encode(bytes: [u8]) -> str {
     out.to_str() catch { _ => "" }
 }
 
-/// Hash UTF-8 text using BLAKE3 and return the first 8 hex characters.
+/// Hash UTF-8 text using SHA-1 and return the first 8 hex characters (matches Go RakitKode store slugs).
 pub fn short_hash(text: str) -> str {
-    let digest: [u8; 32] = std.hash.blake3(text)
+    let digest: [u8; 20] = std.crypto.sha1(std.bytes.of_str(text))
     let prefix = digest[0..4]
     hex_encode(prefix)
 }
 
-/// Hash UTF-8 text using BLAKE3 and return the full 64 hex characters.
+/// Hash UTF-8 text using SHA-1 and return the full 40 hex characters.
 pub fn full_hash(text: str) -> str {
-    let digest: [u8; 32] = std.hash.blake3(text)
+    let digest: [u8; 20] = std.crypto.sha1(std.bytes.of_str(text))
     hex_encode(digest[..])
 }
 

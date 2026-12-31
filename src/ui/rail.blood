@@ -269,15 +269,6 @@ pub fn draw_nav_rail(
                             }
                         })
                     }
-                    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move e =>
-                        match e.kind {
-                            ui.InputKind.Move => {
-                                ui.Reply.Send(Msg.SetRailPopoverHover { name: hover_name.clone(), dir: hover_dir.clone(), anchor_y: e.rect.y })
-                            }
-                            ui.InputKind.Leave => ui.Reply.Send(Msg.ScheduleRailPopoverClose)
-                            _ => ui.Reply.Pass,
-                        }
-                    })
                 }
             }
         }

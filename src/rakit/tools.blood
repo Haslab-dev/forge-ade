@@ -298,7 +298,24 @@ priv fn exec_read(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs {
         std.sys.IoError { path, .. } => return ToolOutput { tool: "read", output: "read failed: $path", is_error: true },
         std.Malformed { .. } => return ToolOutput { tool: "read", output: "read failed: invalid UTF-8 in $target", is_error: true },
     }
-    ToolOutput { tool: "read", output: text }
+    let off_s = args.lookup("offset") ?? (args.lookup("start_line") ?? "")
+    let lim_s = args.lookup("limit") ?? (args.lookup("max_lines") ?? "")
+    let offset = off_s.trim().parse_u64() catch { _ => 0 }
+    let limit = lim_s.trim().parse_u64() catch { _ => 0 }
+    if offset > 0 || limit > 0 {
+        let start = if offset > 0 { offset - 1 } else { 0 }
+        let out_lines: Vec<str> = []
+        let idx: u64 = 0
+        for ln in text.lines() {
+            if idx >= start {
+                if limit > 0 && out_lines.len() >= limit { break }
+                out_lines.push("${idx + 1}: ${ln}")
+            }
+            idx += 1
+        }
+        return ToolOutput { tool: "read", output: forge_ade_blood.core.fsutil.clip_utf8(std.text.join(out_lines, "\n"), 65536) }
+    }
+    ToolOutput { tool: "read", output: forge_ade_blood.core.fsutil.clip_utf8(text, 65536) }
 }
 
 priv fn exec_write(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
@@ -308,21 +325,30 @@ priv fn exec_write(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs 
     }
     let content = args.lookup("content") ?? ""
     let target = resolve_path(workspace_dir, raw)
-    if (try std.path.parent(target)) is .Ok(parent) {
-        std.sys.Fs.make_dir_all(parent) catch {
-            e => return ToolOutput { tool: "write", output: "mkdir failed: $e", is_error: true },
-        }
+    match forge_ade_blood.core.fsutil.write_text_atomic(target, content) {
+        .Ok(_) => ToolOutput { tool: "write", output: "wrote ${content.len()} bytes to $target" },
+        .Err(e) => ToolOutput { tool: "write", output: "write failed: $e", is_error: true },
     }
-    std.sys.write_text(target, content) catch {
-        e => return ToolOutput { tool: "write", output: "write failed: $e", is_error: true },
+}
+
+priv fn count_occurrences(haystack: str, needle: str) -> u64 {
+    if needle.is_empty() { return 0 }
+    let count: u64 = 0
+    let pos: u64 = 0
+    while pos + needle.len() <= haystack.len() {
+        let found = haystack.find_from(needle, pos) catch { _ => break }
+        count += 1
+        pos = found + needle.len()
     }
-    ToolOutput { tool: "write", output: "wrote ${content.len()} bytes to $target" }
+    count
 }
 
 priv fn exec_edit(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
     let raw = args.lookup("path") ?? (args.lookup("file_path") ?? "")
     let old_text = args.lookup("old") ?? (args.lookup("target") ?? "")
     let new_text = args.lookup("new") ?? (args.lookup("replacement") ?? "")
+    let replace_all_raw = forge_ade_blood.rakit.permission.to_lower_ascii((args.lookup("replace_all") ?? "").trim())
+    let replace_all = replace_all_raw == "true" || replace_all_raw == "1"
     if raw.trim().is_empty() || old_text.is_empty() {
         return ToolOutput { tool: "edit", output: "missing required parameter: path or old", is_error: true }
     }
@@ -331,14 +357,18 @@ priv fn exec_edit(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs {
         std.sys.IoError { path, .. } => return ToolOutput { tool: "edit", output: "read failed: $path", is_error: true },
         std.Malformed { .. } => return ToolOutput { tool: "edit", output: "read failed: invalid UTF-8 in $target", is_error: true },
     }
-    if !body.contains(old_text) {
+    let hits = count_occurrences(body, old_text)
+    if hits == 0 {
         return ToolOutput { tool: "edit", output: "target text not found in $target", is_error: true }
     }
-    let updated = body.replace(old_text, new_text)
-    std.sys.write_text(target, updated) catch {
-        e => return ToolOutput { tool: "edit", output: "write failed: $e", is_error: true },
+    if hits > 1 && !replace_all {
+        return ToolOutput { tool: "edit", output: "target text matched ${hits} times in $target — provide more context or set replace_all=true", is_error: true }
     }
-    ToolOutput { tool: "edit", output: "updated $target" }
+    let updated = body.replace(old_text, new_text)
+    match forge_ade_blood.core.fsutil.write_text_atomic(target, updated) {
+        .Ok(_) => ToolOutput { tool: "edit", output: "updated $target (${hits} replacement(s))" },
+        .Err(e) => ToolOutput { tool: "edit", output: "write failed: $e", is_error: true },
+    }
 }
 
 priv fn exec_bash(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Process } {
@@ -346,9 +376,13 @@ priv fn exec_bash(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs {
     if cmd_str.trim().is_empty() {
         return ToolOutput { tool: "bash", output: "missing required parameter: command", is_error: true }
     }
+    let timeout_secs = (args.lookup("timeout") ?? "").trim().parse_u64() catch { _ => 120 }
+    let tlim = if timeout_secs == 0 { 120 } else if timeout_secs > 600 { 600 } else { timeout_secs }
+    let q_cmd = forge_ade_blood.core.ssh.shell_quote(cmd_str)
+    let wrapped = "if command -v timeout >/dev/null 2>&1; then timeout ${tlim} sh -c ${q_cmd}; elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' ${tlim} sh -c ${q_cmd}; else sh -c ${q_cmd}; fi"
     let cmd = std.sys.command("sh")
     cmd.args.push("-c")
-    cmd.args.push(cmd_str)
+    cmd.args.push(wrapped)
     if !workspace_dir.is_empty() {
         cmd.cwd = workspace_dir.clone()
     }
@@ -366,7 +400,7 @@ priv fn exec_bash(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs {
         .Code { code } => code != 0,
         _ => true,
     }
-    ToolOutput { tool: "bash", output: combined, is_error: is_err }
+    ToolOutput { tool: "bash", output: forge_ade_blood.core.fsutil.clip_utf8(combined, 65536), is_error: is_err }
 }
 
 priv fn exec_search(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {

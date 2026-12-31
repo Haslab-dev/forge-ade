@@ -46,6 +46,18 @@ pub fn write_bytes_atomic(path: str, data: Vec<u8>) -> Result<bool, str> needs {
     .Ok(true)
 }
 
+/// Build a collision-resistant temporary file path under `/tmp` using the current PID and optional tag.
+pub fn temp_path(prefix: str, ext: str, tag: str = "") -> str needs { std.sys.Process } {
+    let pid = std.sys.Process.pid()
+    let clean_ext = if ext.starts_with(".") { ext[1..ext.len()].clone() } else { ext.clone() }
+    let suffix = if clean_ext.is_empty() { "" } else { ".${clean_ext}" }
+    if tag.trim().is_empty() {
+        "/tmp/forge-ade-blood-${prefix}-${pid}${suffix}"
+    } else {
+        "/tmp/forge-ade-blood-${prefix}-${pid}-${tag.trim()}${suffix}"
+    }
+}
+
 /// UTF-8 safe prefix slice (never traps on multi-byte character boundaries).
 pub fn clip_utf8(s: str, max_bytes: u64) -> str {
     if s.len() <= max_bytes {

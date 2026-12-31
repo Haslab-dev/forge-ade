@@ -95,7 +95,33 @@ pub fn load_playlist(data_dir: str) -> MusicState needs { std.sys.Fs, std.sys.Pr
     out
 }
 
-/// Start playing a local audio file via macOS `afplay` (never opens Apple Music.app).
+/// Persist local playlist JSON atomically to `~/.forge-ade/music_playlist.json`.
+pub fn save_playlist(data_dir: str, st: MusicState) -> Result<bool, str> needs { std.sys.Fs } {
+    if data_dir.is_empty() { return .Err("empty data_dir") }
+    let tracks_j = "["
+    for i in 0..st.tracks.len() {
+        let t = st.tracks[i]
+        if i > 0 { tracks_j = "${tracks_j}," }
+        tracks_j = "${tracks_j}{\"id\":${std.json.encode<str>(t.id)},\"path\":${std.json.encode<str>(t.path)},\"title\":${std.json.encode<str>(t.title)}}"
+    }
+    tracks_j = "${tracks_j}]"
+    let json = "{\n  \"volume\": ${st.volume},\n  \"currentIdx\": ${st.current_idx},\n  \"tracks\": ${tracks_j}\n}\n"
+    forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(data_dir, "music_playlist.json"), json)
+}
+
+/// Append a track to a playlist state (no duplicates by path).
+pub fn add_track(mut st: MusicState, path: str, title: str = "") {
+    let clean = path.trim()
+    if clean.is_empty() { return }
+    for t in st.tracks {
+        if t.path == clean { return }
+    }
+    let lbl = if !title.trim().is_empty() { title.trim() } else { std.path.file_name(clean) ?? clean }
+    let id = "t-${st.tracks.len() + 1}"
+    st.tracks.push(MusicTrack { id, path: clean, title: lbl })
+}
+
+/// Start playing a local audio file via macOS `afplay` (never opens Apple Music.app, shell-safe).
 pub fn play_local_track(track_path: str, volume_pct: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
     stop_local_audio()
     let tp = track_path.trim()
@@ -103,8 +129,8 @@ pub fn play_local_track(track_path: str, volume_pct: u64) -> bool needs { std.sy
         return false
     }
     let vol_f = (if volume_pct > 100 { 100 } else { volume_pct }).to_f32() / 100.0
-    let escaped = tp.replace("'", "'\\''")
-    let script = "nohup afplay -v ${vol_f} '${escaped}' >/dev/null 2>&1 & echo $! > ${pid_file_path()}"
+    let escaped = forge_ade_blood.core.ssh.shell_quote(tp)
+    let script = "nohup afplay -v ${vol_f} ${escaped} >/dev/null 2>&1 & echo $! > ${pid_file_path()}"
     let cmd = std.sys.command("/bin/sh")
     cmd.args.push("-c")
     cmd.args.push(script)

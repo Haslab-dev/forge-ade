@@ -60,7 +60,7 @@ pub fn load_profiles(data_dir: str) -> Vec<SshHostProfile> needs { std.sys.Fs } 
         let label = it.str_or("name", it.str_or("label", host.clone()) catch { _ => host.clone() }) catch { _ => host.clone() }
         let username = it.str_or("username", it.str_or("user", "root") catch { _ => "root" }) catch { _ => "root" }
         let port = it.u64_or("port", 22) catch { _ => 22 }
-        let auth_method = it.str_or("authMethod", "key_file") catch { _ => "key_file" }
+        let auth_method = it.str_or("authMethod", it.str_or("authType", "key_file") catch { _ => "key_file" }) catch { _ => "key_file" }
         let key_path = it.str_or("keyPath", "~/.ssh/id_ed25519") catch { _ => "~/.ssh/id_ed25519" }
         let remote_path = it.str_or("remotePath", "/home") catch { _ => "/home" }
         out.push(SshHostProfile { id, label, host, port, username, auth_method, key_path, remote_path })
@@ -79,7 +79,7 @@ pub fn save_profiles(data_dir: str, profiles: [SshHostProfile]) needs { std.sys.
         out = "${out}  {\"id\":\"${esc_json(h.id)}\",\"name\":\"${esc_json(h.label)}\",\"host\":\"${esc_json(h.host)}\",\"port\":${h.port},\"username\":\"${esc_json(h.username)}\",\"authMethod\":\"${esc_json(h.auth_method)}\",\"keyPath\":\"${esc_json(h.key_path)}\",\"remotePath\":\"${esc_json(h.remote_path)}\"}$sep\n"
     }
     out = "${out}]\n"
-    let _ = try std.sys.Fs.write(std.path.join(data_dir, "ssh_saved_hosts.json"), std.bytes.of_str(out))
+    let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(data_dir, "ssh_saved_hosts.json"), out)
 }
 
 pub fn host_key_file(data_dir: str, host: str, port: u64) -> str {
@@ -140,7 +140,7 @@ pub fn run_sftp_batch(
     batch_cmds: str,
 ) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
     ensure_private_ssh_dirs(data_dir)
-    let tmp_batch = std.path.join(control_socket_dir(data_dir), "sftp-batch-${prof.id}.tmp")
+    let tmp_batch = forge_ade_blood.core.fsutil.temp_path("sftp-batch", "tmp", prof.id)
     std.sys.write_text(tmp_batch, batch_cmds) catch { e => return .Err("batch write failed: $e") }
     let target = "${prof.username}@${prof.host}"
     let hk = host_key_file(data_dir, prof.host, prof.port)
@@ -320,7 +320,8 @@ pub fn build_interactive_ssh_shell_cmd(data_dir: str, home: str, prof: SshHostPr
 /// Import host definitions from `~/.ssh/config`.
 pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
     let out: Vec<SshHostProfile> = []
-    let cur_alias = ""
+    let out_aliases: Vec<str> = []
+    let cur_aliases: Vec<str> = []
     let cur_host = ""
     let cur_user = "root"
     let cur_port: u64 = 22
@@ -330,20 +331,26 @@ pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
         if tr.is_empty() || tr.starts_with("#") { continue }
         let low = forge_ade_blood.rakit.permission.to_lower_ascii(tr)
         if low.starts_with("host ") {
-            if !cur_alias.is_empty() && !cur_alias.contains("*") && !cur_alias.contains("?") {
-                let h = if cur_host.is_empty() { cur_alias.clone() } else { cur_host.clone() }
-                out.push(SshHostProfile {
-                    id: "sshcfg-${cur_alias}",
-                    label: cur_alias.clone(),
-                    host: h,
-                    port: cur_port,
-                    username: cur_user.clone(),
-                    auth_method: if cur_key.is_empty() { "agent" } else { "key_file" },
-                    key_path: if cur_key.is_empty() { "~/.ssh/id_ed25519" } else { cur_key.clone() },
-                    remote_path: "~",
-                })
+            for al in cur_aliases {
+                if !al.is_empty() && !al.contains("*") && !al.contains("?") {
+                    let h = if cur_host.is_empty() { al.clone() } else { cur_host.clone() }
+                    out.push(SshHostProfile {
+                        id: "sshcfg-${al}",
+                        label: al.clone(),
+                        host: h,
+                        port: cur_port,
+                        username: cur_user.clone(),
+                        auth_method: if cur_key.is_empty() { "agent" } else { "key_file" },
+                        key_path: if cur_key.is_empty() { "~/.ssh/id_ed25519" } else { cur_key.clone() },
+                        remote_path: "~",
+                    })
+                }
             }
-            cur_alias = tr[5..tr.len()].trim()
+            cur_aliases.clear()
+            for tok in tr[5..tr.len()].trim().split(" ") {
+                let a = tok.trim()
+                if !a.is_empty() { cur_aliases.push(a) }
+            }
             cur_host = ""
             cur_user = "root"
             cur_port = 22
@@ -364,20 +371,67 @@ pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
             cur_key = tr[13..tr.len()].trim()
         }
     }
-    if !cur_alias.is_empty() && !cur_alias.contains("*") && !cur_alias.contains("?") {
-        let h = if cur_host.is_empty() { cur_alias.clone() } else { cur_host.clone() }
-        out.push(SshHostProfile {
-            id: "sshcfg-${cur_alias}",
-            label: cur_alias.clone(),
-            host: h,
-            port: cur_port,
-            username: cur_user,
-            auth_method: if cur_key.is_empty() { "agent" } else { "key_file" },
-            key_path: if cur_key.is_empty() { "~/.ssh/id_ed25519" } else { cur_key },
-            remote_path: "~",
-        })
+    let _ = out_aliases
+    for al in cur_aliases {
+        if !al.is_empty() && !al.contains("*") && !al.contains("?") {
+            let h = if cur_host.is_empty() { al.clone() } else { cur_host.clone() }
+            out.push(SshHostProfile {
+                id: "sshcfg-${al}",
+                label: al.clone(),
+                host: h,
+                port: cur_port,
+                username: cur_user.clone(),
+                auth_method: if cur_key.is_empty() { "agent" } else { "key_file" },
+                key_path: if cur_key.is_empty() { "~/.ssh/id_ed25519" } else { cur_key.clone() },
+                remote_path: "~",
+            })
+        }
     }
     out
+}
+
+priv fn parse_ls_la_entry(line: str, target_dir: str) -> Option<RemoteFileEntry> {
+    let tr = line.trim()
+    if tr.is_empty() || tr.starts_with("total ") { return .None }
+    let c0 = tr.byte(0)
+    if c0 != 'd' && c0 != '-' && c0 != 'l' && c0 != 'c' && c0 != 'b' && c0 != 'p' && c0 != 's' {
+        return .None
+    }
+    // Extract whitespace-separated columns (perms links owner group size month day time/year name...).
+    let tokens: Vec<str> = []
+    let tok_ends: Vec<u64> = []
+    let i: u64 = 0
+    let n = tr.len()
+    while i < n && tokens.len() < 8 {
+        while i < n && (tr.byte(i) == ' ' || tr.byte(i) == '\t') { i += 1 }
+        if i >= n { break }
+        let s = i
+        while i < n && tr.byte(i) != ' ' && tr.byte(i) != '\t' { i += 1 }
+        tokens.push(tr[s..i].clone())
+        tok_ends.push(i)
+    }
+    if tokens.len() < 8 { return .None }
+    let name_start = tok_ends[7]
+    while name_start < n && (tr.byte(name_start) == ' ' || tr.byte(name_start) == '\t') { name_start += 1 }
+    if name_start >= n { return .None }
+    let raw_name = tr[name_start..n].trim()
+    if raw_name == "." || raw_name == ".." || raw_name == "./" || raw_name == "../" || raw_name.is_empty() {
+        return .None
+    }
+    let is_dir = c0 == 'd' || raw_name.ends_with("/")
+    let name = if raw_name.ends_with("/") { raw_name[0..raw_name.len() - 1].clone() } else { raw_name }
+    if name.contains(" -> ") {
+        let arrow = name.find(" -> ") catch { _ => 0 }
+        if arrow > 0 { name = name[0..arrow].clone() }
+    }
+    let sz: u64 = 0
+    let sz_s = tokens[4]
+    for si in 0..sz_s.len() {
+        let b = sz_s.byte(si)
+        if b >= '0' && b <= '9' { sz = sz * 10 + (b - '0').to_u64() } else { break }
+    }
+    let full = if target_dir.ends_with("/") { "${target_dir}${name}" } else { "${target_dir}/${name}" }
+    .Some(RemoteFileEntry { name, path: full, is_dir, size_bytes: sz })
 }
 
 /// List directory entries on remote SSH host with real size, dir flag, and POSIX quoting.
@@ -393,20 +447,17 @@ pub fn list_remote_dir(data_dir: str, home: str, prof: SshHostProfile, dir: str)
         cmd.args.push(a.clone())
     }
     let target = if dir.trim().is_empty() { prof.remote_path.clone() } else { dir.clone() }
-    cmd.args.push("ls -1Ap -- ${shell_quote(target)} 2>/dev/null")
+    cmd.args.push("LC_ALL=C ls -lAp -- ${shell_quote(target)} 2>/dev/null")
     let res = std.sys.Process.run(cmd) catch { _ => return out }
     for line in res.stdout.lines() {
-        let tr = line.trim()
-        if tr.is_empty() || tr == "./" || tr == "../" { continue }
-        let is_dir = tr.ends_with("/")
-        let name = if is_dir { tr[0..tr.len() - 1].clone() } else { tr.clone() }
-        let full = if target.ends_with("/") { "${target}${name}" } else { "${target}/${name}" }
-        out.push(RemoteFileEntry { name, path: full, is_dir, size_bytes: 0 })
+        if parse_ls_la_entry(line, target) is .Some(ent) {
+            out.push(ent)
+        }
     }
     out
 }
 
-/// Read a remote file over SSH with strict POSIX quoting.
+/// Read a remote file over SSH with strict POSIX quoting and exit-status verification.
 pub fn read_remote_file(data_dir: str, home: str, prof: SshHostProfile, remote_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     ensure_private_ssh_dirs(data_dir)
     let cmd = std.sys.command("ssh")
@@ -418,15 +469,17 @@ pub fn read_remote_file(data_dir: str, home: str, prof: SshHostProfile, remote_p
         cmd.args.push(a.clone())
     }
     cmd.args.push("cat -- ${shell_quote(remote_path)}")
-    let res = std.sys.Process.run(cmd) catch { _ => return .None }
-    let _ = res.status
-    .Some(res.stdout)
+    let res = std.sys.Process.run_status(cmd) catch { _ => return .None }
+    match res.status {
+        .Code { code } => if code == 0 { .Some(res.stdout) } else { .None },
+        _ => .None,
+    }
 }
 
-/// Write a remote file atomically via temp file + `mv` over SSH ControlMaster.
+/// Write a remote file atomically via unique temp file + `mv` over SSH ControlMaster.
 pub fn write_remote_file(data_dir: str, home: str, prof: SshHostProfile, remote_path: str, content: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     ensure_private_ssh_dirs(data_dir)
-    let tmp_local = "/tmp/forge_ssh_put.tmp"
+    let tmp_local = forge_ade_blood.core.fsutil.temp_path("ssh-put", "tmp", prof.id)
     std.sys.write_text(tmp_local, content) catch { _ => return false }
     let ok = upload_local_file(data_dir, home, prof, tmp_local, "${remote_path}.tmp")
     std.sys.Fs.remove(tmp_local) catch { _ => {} }

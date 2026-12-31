@@ -130,8 +130,6 @@ pub fn draw_bots_surface(
 
             // Center Main Pane
             v.col("bots-main", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendBotPrompt)
-                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
 
                 match s.bots_nav_tab {
                     .Today => {
@@ -245,6 +243,7 @@ pub fn draw_bots_surface(
                                     }
                                     v.col("grp-comp-wrap", ui.Box { w: .Fill, max_w: 780.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
                                         v.col("grp-comp", ui.Box { w: .Fill, gap: 8.0, style: st_composer }) { mut v =>
+                                            v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendBotPrompt)
                                             v.field("grp-in", "Message ${g.name} (@mention a bot)...", s.bot_msg_draft, ui.FieldSpec { style: st_cfield, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBotMsgDraft { value: val } })
                                             v.row("grp-cb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                                 v.text("grp-pol", "Routing: ${g.who_answers}", st_muted)
@@ -422,10 +421,11 @@ pub fn draw_bots_surface(
 
                                     v.col("bot-comp-wrap", ui.Box { w: .Fill, max_w: 780.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
                                         v.col("bot-comp", ui.Box { w: .Fill, gap: 8.0, style: st_composer }) { mut v =>
+                                            v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendBotPrompt)
                                             v.field("bot-in", "Message ${b.name}...", s.bot_msg_draft, ui.FieldSpec { style: st_cfield, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBotMsgDraft { value: val } })
                                             v.row("bot-cb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                                 v.row("bot-cl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                                    hdr_tabler_btn(s, mut v, "bc-plus", "Plus", false, pal, Msg.SetRightDrawerTab { tab: .Files })
+                                                    hdr_tabler_btn(s, mut v, "bc-plus", "Plus", false, pal, Msg.PickAttachments)
                                                     chip_tabler_trailing_btn(s, mut v, "bc-perm", "Full access", "ChevronDown", false, pal, Msg.CyclePermMode)
                                                 }
                                                 v.row("bot-cr", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>

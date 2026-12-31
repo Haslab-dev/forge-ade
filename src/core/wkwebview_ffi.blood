@@ -29,7 +29,15 @@ pub extern service WkWebViewSys {
     fn pick_files(title: [u8], mut out_buf: [u8]) -> i32 = "forge_macos_pick_files"
     fn save_panel(title: [u8], default_name: [u8], mut out_buf: [u8]) -> i32 = "forge_macos_save_panel"
     fn enable_file_drop() = "forge_macos_enable_file_drop"
+    fn is_dragging_file() -> i32 = "forge_macos_is_dragging_file"
     fn poll_dropped_file(mut out_buf: [u8]) -> i32 = "forge_macos_poll_dropped_file"
+    fn editor_set_frame(x: f64, y: f64, w: f64, h: f64, visible: i32) = "forge_editor_set_frame"
+    fn editor_set_text(text: [u8], dark: i32, font_size: f64, bg_rgb: u32, fg_rgb: u32) = "forge_editor_set_text"
+    fn editor_get_text(mut out_buf: [u8]) -> i32 = "forge_editor_get_text"
+    fn editor_is_dirty() -> i32 = "forge_editor_is_dirty"
+    fn editor_mark_clean() = "forge_editor_mark_clean"
+    fn editor_caret_line() -> i32 = "forge_editor_caret_line"
+    fn editor_caret_col() -> i32 = "forge_editor_caret_col"
 }
 
 pub const CURSOR_ARROW: i32 = 0
@@ -87,6 +95,43 @@ pub fn pick_files(title: str) -> Vec<str> needs { WkWebViewSys } {
 
 pub fn enable_file_drop() needs { WkWebViewSys } {
     WkWebViewSys.enable_file_drop()
+}
+
+pub fn is_dragging_file() -> bool needs { WkWebViewSys } {
+    WkWebViewSys.is_dragging_file() != 0
+}
+
+pub fn editor_set_frame(x: f32, y: f32, w: f32, h: f32, visible: bool) needs { WkWebViewSys } {
+    WkWebViewSys.editor_set_frame(x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64(), if visible { 1 } else { 0 })
+}
+
+pub fn editor_set_text(text: str, dark: bool, font_size: f32, bg_rgb: u32, fg_rgb: u32) needs { WkWebViewSys } {
+    WkWebViewSys.editor_set_text(std.bytes.of_str(text), if dark { 1 } else { 0 }, font_size.to_f64(), bg_rgb, fg_rgb)
+}
+
+pub fn editor_get_text(cap: u64 = 2097152) -> str needs { WkWebViewSys } {
+    let buf = std.bytes.Bytes.zeroed(cap)
+    let n = WkWebViewSys.editor_get_text(mut buf)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+}
+
+pub fn editor_is_dirty() -> bool needs { WkWebViewSys } {
+    WkWebViewSys.editor_is_dirty() != 0
+}
+
+pub fn editor_mark_clean() needs { WkWebViewSys } {
+    WkWebViewSys.editor_mark_clean()
+}
+
+pub fn editor_caret_line() -> u64 needs { WkWebViewSys } {
+    let ln = WkWebViewSys.editor_caret_line()
+    if ln < 1 { 1 } else { ln.to_u64() }
+}
+
+pub fn editor_caret_col() -> u64 needs { WkWebViewSys } {
+    let col = WkWebViewSys.editor_caret_col()
+    if col < 1 { 1 } else { col.to_u64() }
 }
 
 pub fn poll_dropped_file() -> Option<str> needs { WkWebViewSys } {

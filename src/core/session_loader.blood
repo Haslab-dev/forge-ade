@@ -16,6 +16,7 @@ pub struct DiskSessionSummary {
     updated_at: str = ""
     status: str = ""
     remote_session_id: str = ""
+    parent_session_id: str = ""
 }
 
 priv fn leaf_slug(path: str) -> str {
@@ -139,6 +140,7 @@ priv fn summary_from_cursor(cur: std.json.Cursor, id: str, file_path: str, works
         updated_at: read_updated_at(cur),
         status: cur.str_or("status", "") catch { _ => "" },
         remote_session_id: cur.str_or("remoteSessionId", "") catch { _ => "" },
+        parent_session_id: cur.str_or("parentSessionId", cur.str_or("parent_session_id", "") catch { _ => "" }) catch { _ => "" },
     }
 }
 
