@@ -56,8 +56,17 @@ pub fn GitEngine.new() -> GitEngine {
     GitEngine {}
 }
 
+priv fn is_readonly_git_cmd(args: [str]) -> bool {
+    if args.is_empty() { return false }
+    let c = args[0]
+    c == "status" || c == "diff" || c == "log" || c == "show" || c == "blame" || c == "rev-parse" || c == "ls-files"
+}
+
 priv fn run_git_capture(repo_path: str, args: [str]) -> (bool, str, str) needs { std.sys.Process } {
     let cmd = std.sys.command("git")
+    if is_readonly_git_cmd(args) {
+        cmd.args.push("--no-optional-locks")
+    }
     for a in args {
         cmd.args.push(a.clone())
     }

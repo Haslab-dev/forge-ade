@@ -1,0 +1,94 @@
+namespace forge_ade_blood.tests.no_fake_ui
+
+test "BoardManager.load clears stale tasks when board_tasks.json does not exist" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge-ade-board-empty-ws"
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+        std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+        let bm = forge_ade_blood.core.board.BoardManager.new(dir)
+        let _ = bm.add_task("Stale Task", "todo", "high", dir)
+        assert(bm.tasks.len() == 1)
+        bm.load()
+        assert(bm.tasks.is_empty())
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+    }
+}
+
+test "IntegrationsManager persists schedules.json and mcp_servers.json round-trip" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge-ade-integ-persist"
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+        std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+        let im = forge_ade_blood.core.integrations.IntegrationsManager.new(dir)
+        im.schedules.push(forge_ade_blood.core.integrations.ScheduleItem {
+            id: "nightly-audit",
+            prompt: "Run checks",
+            status: "paused",
+            next_run: "0 2 * * *",
+        })
+        im.mcp_servers.push(forge_ade_blood.core.integrations.McpServerSummary {
+            name: "context7",
+            command: "npx -y @upstash/context7-mcp",
+            server_type: "local",
+            enabled: true,
+        })
+        im.save_schedules()
+        im.save_mcp_servers()
+        let im2 = forge_ade_blood.core.integrations.IntegrationsManager.new(dir)
+        im2.load()
+        assert(im2.schedules.len() == 1 && im2.schedules[0].id == "nightly-audit" && im2.schedules[0].status == "paused")
+        assert(im2.mcp_servers.len() == 1 && im2.mcp_servers[0].name == "context7")
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+    }
+}
+
+test "worked_duration_str never fabricates fake duration when duration_ms is zero" {
+    let m = forge_ade_blood.rakit.agent.AgentMessage {
+        id: "m-hist",
+        role: "assistant",
+        blocks: [
+            forge_ade_blood.rakit.agent.ContentBlock { block_type: "tool_call", name: "read", text: "ok" },
+        ],
+        duration_ms: 0,
+    }
+    assert(m.worked_duration_str().is_empty())
+    let m2 = forge_ade_blood.rakit.agent.AgentMessage {
+        id: "m-real",
+        role: "assistant",
+        duration_ms: 4200,
+    }
+    assert(!m2.worked_duration_str().is_empty())
+}
+
+test "TogglePinSession, ArchiveSession, ToggleSettingsPet, and ToggleSettingsWebProvider schedule persistence" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.TogglePinSession { session_id: "s-pin" }, ui.Cmds.new())
+        assert(st.pinned_session_ids.len() == 1 && st.eng.pinned_session_ids.len() == 1)
+        assert(st.pending is .SaveUiPrefs)
+        st.pending = .None
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ArchiveSession { session_id: "s-arch" }, ui.Cmds.new())
+        assert(st.archived_session_ids.len() == 1 && st.eng.archived_session_ids.len() == 1)
+        assert(st.pending is .SaveUiPrefs)
+        st.pending = .None
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ToggleSettingsPet, ui.Cmds.new())
+        assert(st.pending is .SaveUiPrefs)
+        st.pending = .None
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ToggleSettingsWebProvider { provider: "exa" }, ui.Cmds.new())
+        assert(st.pending is .SaveIntegrations)
+    }
+}
+
+test "BrowserReload/Back/Forward emit real browser_nav_cmd instead of fake toasts" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.BrowserReload, ui.Cmds.new())
+        assert(st.browser_nav_cmd == 3u8)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.BrowserBack, ui.Cmds.new())
+        assert(st.browser_nav_cmd == 1u8)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.BrowserForward, ui.Cmds.new())
+        assert(st.browser_nav_cmd == 2u8)
+    }
+}

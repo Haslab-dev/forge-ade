@@ -1,0 +1,153 @@
+namespace forge_ade_blood.tests.rakit_runtime
+
+test "session_allow never bypasses Deny rules or disallowedTools in settings.json" {
+    provide { std.sys.Host } {
+        let home = "/tmp/forge-ade-rt-perm-home"
+        let ws = "/tmp/forge-ade-rt-perm-ws"
+        std.sys.Fs.remove_tree(home) catch { _ => {} }
+        std.sys.Fs.remove_tree(ws) catch { _ => {} }
+        std.sys.Fs.make_dir_all(home) catch { _ => {} }
+        std.sys.Fs.make_dir_all(ws) catch { _ => {} }
+        let json = "{\"permissions\":{\"deny\":[\"Bash(rm -rf:*)\"]},\"disallowedTools\":[\"web_fetch\"]}"
+        let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(home, "settings.json"), json)
+        let eng = forge_ade_blood.rakit.engine.RakitEngine.new(home, ws)
+        eng.load_permission_settings()
+        eng.session_allow.push("bash")
+        eng.session_allow.push("web_fetch")
+        let bargs: Map<str, str> = Map.new()
+        bargs.insert("command", "rm -rf /tmp/fake")
+        let bout = eng.execute_tool_checked("s1", "bash", bargs, .Yolo)
+        assert(bout.is_error && bout.output.contains("permission denied"))
+        let wargs: Map<str, str> = Map.new()
+        wargs.insert("url", "https://example.com")
+        let wout = eng.execute_tool_checked("s1", "web_fetch", wargs, .Yolo)
+        assert(wout.is_error && wout.output.contains("permission denied"))
+        std.sys.Fs.remove_tree(home) catch { _ => {} }
+        std.sys.Fs.remove_tree(ws) catch { _ => {} }
+    }
+}
+
+test "step_all_turns skips WaitingApproval turns so they never loop" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.rakit.engine.RakitEngine.new("/tmp/forge-ade-rt-wait", "/tmp")
+        let ns = eng.agents.create_session("orchestrator", "/tmp", "Wait Test")
+        let sid = ns.id.clone()
+        eng.turns.push(forge_ade_blood.rakit.engine.SessionTurnState {
+            session_id: sid.clone(),
+            msg_id: "m1",
+            stream_key: sid.clone(),
+            pending_tool_name: "bash",
+            pending_tool_args_json: "{\"command\":\"echo hi\"}",
+            pending_tool_call_id: "tc-1",
+        })
+        let left = eng.step_all_turns()
+        assert(left == 0)
+        assert(eng.turns.len() == 1)
+        assert(eng.turns[0].pending_tool_name == "bash")
+    }
+}
+
+test "edit tool accepts old_str/new_str aliases and tools_ext tools are registered" {
+    provide { std.sys.Host } {
+        let ws = "/tmp/forge-ade-rt-edit-ws"
+        std.sys.Fs.remove_tree(ws) catch { _ => {} }
+        std.sys.Fs.make_dir_all(ws) catch { _ => {} }
+        let fp = std.path.join(ws, "sample.txt")
+        let _ = forge_ade_blood.core.fsutil.write_text_atomic(fp, "alpha beta gamma")
+        let reg = forge_ade_blood.rakit.tools.Registry.new()
+        assert(reg.lookup("web_fetch") is .Some(_))
+        assert(reg.lookup("python_eval") is .Some(_))
+        assert(reg.lookup("tool_search") is .Some(_))
+        let args: Map<str, str> = Map.new()
+        args.insert("path", "sample.txt")
+        args.insert("old_str", "beta")
+        args.insert("new_str", "OMEGA")
+        let out = reg.execute("edit", args, ws)
+        assert(!out.is_error)
+        let after = std.sys.Fs.read_text(fp) catch { _ => "" }
+        assert(after == "alpha OMEGA gamma")
+        let sq: Map<str, str> = Map.new()
+        sq.insert("query", "python")
+        let sout = reg.execute("tool_search", sq, ws)
+        assert(!sout.is_error && sout.output.contains("python_eval"))
+        std.sys.Fs.remove_tree(ws) catch { _ => {} }
+    }
+}
+
+test "hooks.load_from_disk parses Claude nested schema and executes matching hooks" {
+    provide { std.sys.Host } {
+        let home = "/tmp/forge-ade-rt-hook-home"
+        let ws = "/tmp/forge-ade-rt-hook-ws"
+        std.sys.Fs.remove_tree(home) catch { _ => {} }
+        std.sys.Fs.remove_tree(ws) catch { _ => {} }
+        std.sys.Fs.make_dir_all(home) catch { _ => {} }
+        std.sys.Fs.make_dir_all(std.path.join(ws, ".rakit")) catch { _ => {} }
+        let nested = "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash|edit\",\"hooks\":[{\"command\":\"echo HOOK_FIRED\",\"timeout\":5}]}]}}"
+        let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(ws, ".rakit/hooks.json"), nested)
+        let runner = forge_ade_blood.rakit.hooks.Runner.new(ws)
+        runner.load_from_disk(home)
+        assert(runner.has(forge_ade_blood.rakit.hooks.PRE_TOOL_USE))
+        let res = runner.run(forge_ade_blood.rakit.hooks.PRE_TOOL_USE, "bash", "sess-hook")
+        assert(!res.blocked && res.output.contains("HOOK_FIRED"))
+        std.sys.Fs.remove_tree(home) catch { _ => {} }
+        std.sys.Fs.remove_tree(ws) catch { _ => {} }
+    }
+}
+
+test "agent_manager create_session sets agent_id, fork preserves it, and to_llm_messages keeps tool history" {
+    provide { std.sys.Host } {
+        let mgr = forge_ade_blood.rakit.agent.Manager.new("", "/tmp/ws")
+        let s = mgr.create_session("planner", "/tmp/ws", "Plan Task")
+        assert(s.agent_id == "planning")
+        let sid = s.id.clone()
+        if mgr.get_session_index(sid) is .Some(idx) {
+            mgr.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage {
+                id: "m1",
+                role: "assistant",
+                blocks: [
+                    forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Checking" },
+                    forge_ade_blood.rakit.agent.ContentBlock {
+                        block_type: "tool_call",
+                        tool_call_id: "tc-99",
+                        name: "read",
+                        arguments_json: "{\"path\":\"a.txt\"}",
+                        text: "file body",
+                    },
+                ],
+            })
+            let wire = mgr.sessions[idx].to_llm_messages()
+            let saw_tc = false
+            let saw_tr = false
+            for wm in wire {
+                if wm.role == "assistant" && !wm.tool_calls.is_empty() && wm.tool_calls[0].id == "tc-99" { saw_tc = true }
+                if wm.role == "tool" && wm.tool_call_id == "tc-99" && wm.content == "file body" { saw_tr = true }
+            }
+            assert(saw_tc && saw_tr)
+        } else {
+            assert(false)
+        }
+        let forked = mgr.fork_session(sid, 0, "Forked Plan")
+        assert(forked is .Some(fs) && fs.agent_id == "planning" && fs.parent_session_id == sid)
+    }
+}
+
+test "memory.Manager honors explicit global_dir and persists round-trip" {
+    provide { std.sys.Host } {
+        let home = "/tmp/forge-ade-rt-mem-home"
+        std.sys.Fs.remove_tree(home) catch { _ => {} }
+        std.sys.Fs.make_dir_all(home) catch { _ => {} }
+        let mm = forge_ade_blood.rakit.memory.Manager.new("/tmp/forge-ade-rt-mem-ws", home)
+        mm.save_entry(forge_ade_blood.rakit.memory.Entry {
+            id: "k1",
+            key: "build_cmd",
+            content: "blood test",
+            category: "project",
+            scope: "global",
+        }, 100)
+        mm.persist_scope("global") catch { _ => assert(false) }
+        let mm2 = forge_ade_blood.rakit.memory.Manager.new("/tmp/forge-ade-rt-mem-ws", home)
+        mm2.reload()
+        assert(mm2.list().len() == 1 && mm2.list()[0].content == "blood test")
+        std.sys.Fs.remove_tree(home) catch { _ => {} }
+    }
+}

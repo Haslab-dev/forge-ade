@@ -24,7 +24,7 @@ pub fn Manager.new(workspace_dir: str, global_dir: str = "") -> Manager {
     Manager {
         workspace_dir: workspace_dir.clone(),
         global_dir: global_dir.clone(),
-        store_cfg: forge_ade_blood.rakit.store.StoreConfig.default(),
+        store_cfg: forge_ade_blood.rakit.store.StoreConfig { root_override: global_dir.clone() },
         entries: [],
     }
 }

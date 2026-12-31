@@ -96,6 +96,7 @@ pub fn BoardManager.load(mut bm: BoardManager) needs { std.sys.Fs } {
     }
     let path = bm.store_path()
     if !(std.sys.Fs.exists(path) ?? false) {
+        bm.tasks.clear()
         return
     }
     let raw = std.sys.Fs.read_text(path) catch { _ => return }

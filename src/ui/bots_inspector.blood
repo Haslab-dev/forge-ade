@@ -142,11 +142,14 @@ pub fn draw_bots_right_inspector(
                         let pending_n: u64 = 0
                         for si in 0..s.eng.rakit.agents.sessions.len() {
                             let bs = s.eng.rakit.agents.sessions[si]
-                            if bs.state == .WaitingApproval {
+                            let belongs_to_bot = bs.bot_id == b.id || (!b.home_session_id.is_empty() && bs.id == b.home_session_id)
+                            if belongs_to_bot && bs.state == .WaitingApproval {
                                 pending_n += 1
                                 v.col("bi-ap-${bs.id}", ui.Box { w: .Fill, gap: 4.0, style: st_row }) { mut v =>
                                     v.text("bi-apt-${bs.id}", forge_ade_blood.core.fsutil.clip_ellipsis(bs.name, 26), st_tx)
-                                    chip_btn(mut v, "bi-apo-${bs.id}", "Open", "", false, pal, Msg.OpenAgentDiskSession { session_id: bs.id.clone(), title: bs.name.clone(), workspace_path: bs.folder.clone(), agent_id: bs.agent_id.clone() })
+                                    v.row("bi-apa-${bs.id}", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                        chip_btn(mut v, "bi-apo-${bs.id}", "Open", "", false, pal, Msg.OpenAgentDiskSession { session_id: bs.id.clone(), title: bs.name.clone(), workspace_path: bs.folder.clone(), agent_id: bs.agent_id.clone() })
+                                    }
                                 }
                             }
                         }

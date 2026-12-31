@@ -92,6 +92,35 @@ pub fn IntegrationsManager.load(mut m: IntegrationsManager) needs { std.sys.Fs }
     }
 }
 
+/// Persist `m.schedules` atomically to `<data_dir>/schedules.json` (Go-compatible schema).
+pub fn IntegrationsManager.save_schedules(m: IntegrationsManager) needs { std.sys.Fs } {
+    if m.data_dir.is_empty() { return }
+    std.sys.Fs.make_dir_all(m.data_dir) catch { _ => return }
+    let out = "[\n"
+    for i in 0..m.schedules.len() {
+        let sc = m.schedules[i]
+        let is_act = sc.status == "active" || sc.status == "scheduled"
+        let sep = if i + 1 < m.schedules.len() { "," } else { "" }
+        out = "${out}  {\"id\":${std.json.encode<str>(sc.id)},\"session_id\":${std.json.encode<str>(sc.session_id)},\"prompt\":${std.json.encode<str>(sc.prompt)},\"duration\":${std.json.encode<str>(sc.next_run)},\"next_run\":${std.json.encode<str>(sc.next_run)},\"active\":${if is_act { "true" } else { "false" }},\"status\":${std.json.encode<str>(sc.status)},\"task_id\":${std.json.encode<str>(sc.task_id)}}$sep\n"
+    }
+    out = "${out}]\n"
+    let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(m.data_dir, "schedules.json"), out)
+}
+
+/// Persist `m.mcp_servers` atomically to `<data_dir>/mcp_servers.json` (Go-compatible summary fields).
+pub fn IntegrationsManager.save_mcp_servers(m: IntegrationsManager) needs { std.sys.Fs } {
+    if m.data_dir.is_empty() { return }
+    std.sys.Fs.make_dir_all(m.data_dir) catch { _ => return }
+    let out = "[\n"
+    for i in 0..m.mcp_servers.len() {
+        let c = m.mcp_servers[i]
+        let sep = if i + 1 < m.mcp_servers.len() { "," } else { "" }
+        out = "${out}  {\"name\":${std.json.encode<str>(c.name)},\"command\":${std.json.encode<str>(c.command)},\"type\":${std.json.encode<str>(c.server_type)},\"enabled\":${if c.enabled { "true" } else { "false" }}}$sep\n"
+    }
+    out = "${out}]\n"
+    let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(m.data_dir, "mcp_servers.json"), out)
+}
+
 /// Convert natural-language schedule expressions (English + Indonesian) into standard 5-field cron.
 /// Passes existing 5-field cron expressions through unchanged.
 pub fn parse_natural_cron(raw: str) -> str {

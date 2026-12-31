@@ -989,10 +989,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SetBrowserViewport { vp } => s.browser_viewport = vp,
         .BrowserReload => {
-            s.toast_message = "Reloaded ${s.browser_url}"
-            s.toast_tone = .Info
+            s.browser_nav_cmd = 3u8
         }
         .BrowserBack => {
+            s.browser_nav_cmd = 1u8
             if s.browser_history.len() >= 2 {
                 let _ = try s.browser_history.pop()
                 if !s.browser_history.is_empty() {
@@ -1001,8 +1001,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .BrowserForward => {
-            s.toast_message = "At latest browser page"
-            s.toast_tone = .Info
+            s.browser_nav_cmd = 2u8
         }
         .SetSshPasswordDraft { value } => s.ssh_password_draft = value,
         .SetSshPassphraseDraft { value } => s.ssh_passphrase_draft = value,
@@ -1058,8 +1057,16 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings_shell = shell
             s.pending = .SaveUiPrefs
         }
-        .ToggleSettingsPet => s.settings_pet_enabled = !s.settings_pet_enabled,
-        .SetSettingsPetSize { size } => s.settings_pet_size = size,
+        .ToggleSettingsPet => {
+            s.settings_pet_enabled = !s.settings_pet_enabled
+            s.eng.coding_pet_enabled = s.settings_pet_enabled
+            s.pending = .SaveUiPrefs
+        }
+        .SetSettingsPetSize { size } => {
+            s.settings_pet_size = size.clone()
+            s.eng.coding_pet_size = size
+            s.pending = .SaveUiPrefs
+        }
         .SetSettingsUsageRange { range } => s.settings_usage_range = range,
         .SetSettingsUsageGroup { group } => s.settings_usage_group = group,
         .SetSettingsExtTab { tab } => s.settings_ext_tab = tab,
@@ -1068,13 +1075,21 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             else if provider == "exa" { s.settings_web_exa = !s.settings_web_exa }
             else if provider == "firecrawl" { s.settings_web_firecrawl = !s.settings_web_firecrawl }
             else if provider == "ddg" { s.settings_web_ddg = !s.settings_web_ddg }
+            s.pending = .SaveIntegrations
         }
-        .SetSettingsWebKey { value } => s.settings_web_key = value,
+        .SetSettingsWebKey { value } => {
+            s.settings_web_key = value
+            s.pending = .SaveIntegrations
+        }
         .ToggleSettingsBrowserOpt { opt } => {
             if opt == "headless" { s.settings_browser_headless = !s.settings_browser_headless }
             else if opt == "autofollow" { s.settings_browser_autofollow = !s.settings_browser_autofollow }
+            s.pending = .SaveIntegrations
         }
-        .ToggleSettingsComputerUse => s.settings_computer_use = !s.settings_computer_use,
+        .ToggleSettingsComputerUse => {
+            s.settings_computer_use = !s.settings_computer_use
+            s.pending = .SaveIntegrations
+        }
         .SetSettingsStudioTts { value } => s.settings_studio_tts_provider = value,
         .SetSettingsStudioVoice { value } => s.settings_studio_voice_id = value,
         .SetSettingsStudioKey { value } => s.settings_studio_api_key = value,
@@ -1112,6 +1127,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SshRefreshRemoteFiles => s.pending = .SshRefreshRemoteFiles,
         .GitApplyHunk { hunk_idx, reverse } => s.pending = .GitApplyHunk { hunk_idx, reverse },
         .SshForgetHostKey => s.pending = .SshForgetHostKey,
+        .StudioExportAssetHtml { index } => s.pending = .StudioExportAssetHtml { index },
         .SaveStudioSettings => {
             s.pending = .SaveStudioSettings
         }
@@ -1129,8 +1145,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 })
                 s.settings_sched_name = ""
                 s.settings_sched_prompt = ""
-                s.toast_message = "Schedule added"
+                s.toast_message = "Schedule added & saved"
                 s.toast_tone = .Success
+                s.pending = .SaveSchedulesDisk
             }
         }
         .DeleteSettingsSchedule { id } => {
@@ -1139,6 +1156,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if sc.id != id { next.push(sc.clone()) }
             }
             s.eng.integrations.schedules = next
+            s.pending = .SaveSchedulesDisk
         }
         .ToggleSettingsSchedule { id } => {
             for i in 0..s.eng.integrations.schedules.len() {
@@ -1148,6 +1166,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     break
                 }
             }
+            s.pending = .SaveSchedulesDisk
         }
         .RunSettingsScheduleNow { id } => s.pending = .RunScheduleNow { id },
         .SetSettingsMcpName { value } => s.settings_mcp_name = value,
@@ -1164,8 +1183,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 })
                 s.settings_mcp_name = ""
                 s.settings_mcp_cmd = ""
-                s.toast_message = "MCP server added"
+                s.toast_message = "MCP server added & saved"
                 s.toast_tone = .Success
+                s.pending = .SaveMcpServersDisk
             }
         }
         .DeleteSettingsMcpServer { name } => {
@@ -1174,22 +1194,25 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if c.name != name { next.push(c.clone()) }
             }
             s.eng.integrations.mcp_servers = next
+            s.pending = .SaveMcpServersDisk
         }
         .SetSettingsSkillName { value } => s.settings_skill_name = value,
         .SetSettingsSkillBody { value } => s.settings_skill_body = value,
         .AddSettingsSkill => {
             let nm = s.settings_skill_name.trim()
             if !nm.is_empty() {
+                let body_s = s.settings_skill_body.trim()
                 s.eng.rakit.skills.skills.insert(nm.clone(), forge_ade_blood.rakit.skills.Skill {
-                    name: nm,
-                    description: forge_ade_blood.core.fsutil.clip_ellipsis(s.settings_skill_body.trim(), 96),
-                    body: s.settings_skill_body.trim(),
+                    name: nm.clone(),
+                    description: forge_ade_blood.core.fsutil.clip_ellipsis(body_s, 96),
+                    body: body_s.clone(),
                     scope: "workspace",
                 })
                 s.settings_skill_name = ""
                 s.settings_skill_body = ""
-                s.toast_message = "Skill added"
+                s.toast_message = "Skill saved to disk"
                 s.toast_tone = .Success
+                s.pending = .SaveSkillsDisk { name: nm, body: body_s }
             }
         }
         .TestActiveProvider => {
@@ -1346,6 +1369,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .CloseOverlays => {
             s.hovered_cursor = 0
+            s.tooltip.active = false
             s.show_quota_popover = false
             s.show_ssh_popover = false
             s.show_split_menu = false
@@ -1353,6 +1377,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.show_model_picker = false
             s.show_acp_picker = false
             s.show_history_flyout = false
+            s.show_sidebar_filter_menu = false
+            s.show_thread_find = false
+            s.context_session_id = ""
+            s.context_menu_payload = ""
             s.rail_project_popover_dir = ""
             s.rail_popover_name = ""
             s.context_menu_kind = ""
@@ -1394,6 +1422,20 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.focus(ui.key("br-q"))
             } else if modal == .NewTask {
                 cmds.focus(ui.key("mt-in"))
+            } else if modal == .CommandPalette {
+                cmds.focus(ui.key("cp-q"))
+            } else if modal == .Shortcuts {
+                cmds.focus(ui.key("ms-q"))
+            } else if modal == .ProjectSwitcher {
+                cmds.focus(ui.key("psw-q"))
+            } else if modal == .TerminalSnippets {
+                cmds.focus(ui.key("tsn-q"))
+            } else if modal == .NewBot {
+                cmds.focus(ui.key("nb-name"))
+            } else if modal == .CreateGroup {
+                cmds.focus(ui.key("cg-name"))
+            } else if modal == .EditTask {
+                cmds.focus(ui.key("met-t"))
             }
             if modal == .Music {
                 s.pending = .MusicRefresh
@@ -1415,11 +1457,12 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CreateTaskFromModal { start_now } => {
             if !s.board_draft.trim().is_empty() {
                 let t = s.eng.board.add_task(s.board_draft, s.task_column_draft, s.task_priority_draft, s.eng.workspace_root)
-                s.pending = .SaveBoard
                 s.board_draft = ""
                 s.active_modal = .None
                 if start_now {
                     s.pending = .StartBoardTask { task_id: t.id.clone() }
+                } else {
+                    s.pending = .SaveBoard
                 }
             }
         }
@@ -1948,10 +1991,12 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 })
                 s.mem_key_draft = ""
                 s.mem_content_draft = ""
+                s.pending = .SaveMemoryScope { scope: "workspace" }
             }
         }
         .DeleteMemory { id } => {
             let _ = s.eng.rakit.memory.delete_entry(id)
+            s.pending = .SaveMemoryScope { scope: "workspace" }
         }
         .RevealInFinder => s.pending = .RevealInFinder,
         .OpenExternalTerminal => s.pending = .OpenExternalTerminal,
@@ -2182,7 +2227,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if !found { next.push(session_id) }
             s.pinned_session_ids = next
+            s.eng.pinned_session_ids = s.pinned_session_ids.clone()
             s.context_session_id = ""
+            s.pending = .SaveUiPrefs
         }
         .ArchiveSession { session_id } => {
             let next: Vec<str> = []
@@ -2192,8 +2239,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if !found { next.push(session_id) }
             s.archived_session_ids = next
+            s.eng.archived_session_ids = s.archived_session_ids.clone()
             s.context_session_id = ""
             s.context_menu_kind = ""
+            s.pending = .SaveUiPrefs
         }
         .ForkSessionFromMsg { msg_id } => {
             let src_sid = if !s.context_session_id.is_empty() && msg_id.is_empty() { s.context_session_id.clone() } else { s.active_session_id.clone() }
@@ -3411,6 +3460,24 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.eng.settings.integrations.computer_use_enabled = s.settings_computer_use
             s.eng.settings.save_best_effort()
         }
+        .SaveSchedulesDisk => {
+            s.eng.integrations.save_schedules()
+        }
+        .SaveMcpServersDisk => {
+            s.eng.integrations.save_mcp_servers()
+        }
+        .SaveSkillsDisk { name, body } => {
+            let safe = name.replace("/", "_").replace(" ", "-")
+            if !s.eng.workspace_root.is_empty() && !safe.is_empty() {
+                let sdir = std.path.join(std.path.join(s.eng.workspace_root, ".forge/skills"), safe)
+                std.sys.Fs.make_dir_all(sdir) catch { _ => {} }
+                let doc = "---\nname: ${name}\ndescription: ${forge_ade_blood.core.fsutil.clip_ellipsis(body, 96)}\n---\n\n${body}\n"
+                let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(sdir, "SKILL.md"), doc)
+            }
+        }
+        .SaveMemoryScope { scope } => {
+            s.eng.rakit.memory.persist_scope(scope) catch { _ => {} }
+        }
         .LaunchModeProcess { mode } => {
             let ok = forge_ade_blood.core.process.launch_or_focus_mode(s.eng.data_dir, mode, s.eng.workspace_root)
             refresh_mode_process_dots(mut s)
@@ -3685,7 +3752,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             }
         }
         .RunInlineAiEdit { instruction } => {
-            s.inline_ai_loading = false
+            s.inline_ai_loading = true
             if s.eng.rakit.llm.active_profile() is .Some(prof) {
                 let sys = "You are an expert inline code editor. Return ONLY the complete updated file contents with no markdown fences or explanation."
                 let user_msg = "File: ${s.editor_path}\nInstruction: ${instruction}\n\nCurrent contents:\n${s.editor_draft}"
@@ -3700,6 +3767,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     s.inline_ai_proposed = resp.content.trim()
                 }
             }
+            s.inline_ai_loading = false
         }
         .LoadStudioPreview { index } => {
             s.studio_preview_tris.clear()
@@ -4414,6 +4482,11 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             if s.git_selected_path == path {
                 s.git_diff_text = d
             }
+            let pl = forge_ade_blood.rakit.permission.to_lower_ascii(path)
+            if pl.ends_with(".png") || pl.ends_with(".jpg") || pl.ends_with(".jpeg") || pl.ends_with(".webp") || pl.ends_with(".gif") || pl.ends_with(".svg") {
+                s.pending_image_decode_key = "img-${path}"
+                s.pending_image_decode_path = std.path.join(s.eng.workspace_root, path)
+            }
         }
         .FetchModels => {
             if s.eng.rakit.llm.active_profile() is .Some(profile) {
@@ -4527,7 +4600,12 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.settings_provider_view = ""
         }
         .RevealInFinder => {
-            let _ = forge_ade_blood.core.platform.open_external(s.eng.workspace_root.clone())
+            let target = if s.mode == .Editor && !s.editor_path.trim().is_empty() && !s.eng.workspace_root.is_empty() {
+                if s.editor_path.starts_with("/") { s.editor_path.clone() } else { std.path.join(s.eng.workspace_root, s.editor_path) }
+            } else {
+                s.eng.workspace_root.clone()
+            }
+            let _ = forge_ade_blood.core.platform.open_external(target)
         }
         .OpenExternalTerminal => {
             let _ = forge_ade_blood.core.platform.open_external_terminal(s.eng.workspace_root.clone())
@@ -4541,7 +4619,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 std.path.join(s.eng.workspace_root, rel_path)
             }
             let pl = forge_ade_blood.rakit.permission.to_lower_ascii(full)
-            if pl.ends_with(".png") || pl.ends_with(".jpg") || pl.ends_with(".jpeg") || pl.ends_with(".webp") || pl.ends_with(".gif") {
+            if pl.ends_with(".png") || pl.ends_with(".jpg") || pl.ends_with(".jpeg") || pl.ends_with(".webp") || pl.ends_with(".gif") || pl.ends_with(".svg") {
                 s.drawer_preview_text = ""
                 s.drawer_hl_lines.clear()
                 s.pending_image_decode_key = "img-${rel_path}"
@@ -4858,6 +4936,25 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.toast_message = s.ssh_test_status.clone()
             s.toast_tone = if removed { .Success } else { .Warning }
         }
+        .StudioExportAssetHtml { index } => {
+            if index < s.eng.studio.assets.len() {
+                let a = s.eng.studio.assets[index]
+                let def_name = workspace_leaf(a.path)
+                let dst = forge_ade_blood.core.wkwebview.save_panel("Export Studio Artifact", def_name)
+                if !dst.trim().is_empty() {
+                    let body = std.sys.Fs.read_text(a.path) catch { _ => "" }
+                    if !body.is_empty() {
+                        match forge_ade_blood.core.fsutil.write_text_atomic(dst.trim(), body) {
+                            .Ok(_) => { s.toast_message = "Exported ${def_name}"; s.toast_tone = .Success }
+                            .Err(e) => { s.toast_message = "Export failed: $e"; s.toast_tone = .Danger }
+                        }
+                    } else {
+                        s.toast_message = "Could not read artifact file"
+                        s.toast_tone = .Warning
+                    }
+                }
+            }
+        }
         .GitLoadCommitDetail { hash } => {
             s.git_commit_detail = s.eng.git.commit_show(s.eng.workspace_root, hash)
         }
@@ -5165,26 +5262,6 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
 
     if s.mode == .Settings {
         draw_settings_surface(s, mut v, pal)
-        if s.dragging_file {
-            let kt_d = s.kit_theme()
-            let st_drop_ov = v.style(ui.Style {
-                overlay: true,
-                blocks_input: false,
-                bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.14)),
-                border: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
-                border_w: 2.0,
-                radius: 14.0,
-                pad: ui.Insets.all(24.0),
-            })
-            let st_drop_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt_d.font_heading(16.0, .SemiBold) })
-            let st_drop_sub = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt_d.font(12.5, .Regular) })
-            v.col("ov-file-drop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0, style: st_drop_ov }) { mut v =>
-                v.decorative()
-                let _ = draw_tabler_icon(s, mut v, "ov-drop-ic", "Download", "a", 28.0)
-                v.text("ov-drop-t", "Drop files or images to attach", st_drop_tx)
-                v.text("ov-drop-s", "Files attach directly to the active composer", st_drop_sub)
-            }
-        }
         if s.tooltip.active {
             forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme())
         }
@@ -5646,6 +5723,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 add_open_editor_tab(mut app_state.editor_open_tabs, pick.clone())
                 let raw = app_state.eng.workspace.read_file(pick) catch { _ => "" }
                 app_state.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(raw, 262144)
+                app_state.editor_disk_baseline = app_state.editor_draft.clone()
                 recompute_editor_hl(mut app_state)
             }
         } else if vname == "studio" {
@@ -5668,6 +5746,11 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 let d1 = app_state.eng.git.diff_file(app_state.eng.workspace_root, first_f.path, false)
                 let d2 = app_state.eng.git.diff_file(app_state.eng.workspace_root, first_f.path, true)
                 app_state.git_diff_text = if !d1.trim().is_empty() { d1 } else { d2 }
+                let gpl = forge_ade_blood.rakit.permission.to_lower_ascii(first_f.path)
+                if gpl.ends_with(".png") || gpl.ends_with(".jpg") || gpl.ends_with(".jpeg") || gpl.ends_with(".webp") || gpl.ends_with(".gif") || gpl.ends_with(".svg") {
+                    app_state.pending_image_decode_key = "img-${first_f.path}"
+                    app_state.pending_image_decode_path = std.path.join(app_state.eng.workspace_root, first_f.path)
+                }
             }
         } else if vname == "agent-chat" || vname == "agent" || vname == "history" || vname == "agent-new" || vname == "general" || vname == "drawer" {
             app_state.mode = .Agent
@@ -5988,7 +6071,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 forge_ade_blood.core.wkwebview.set_cursor(app_state.hovered_cursor)
                 app_state.applied_cursor = app_state.hovered_cursor
             }
-            let vib_sig = "${app_state.eng.theme.glass_enabled}:${app_state.eng.theme.glass_opacity}:${app_state.eng.theme.dark}"
+            let vib_sig = "${app_state.eng.theme.glass_enabled}:${app_state.eng.theme.glass_opacity}:${app_state.eng.theme.dark}:${app_state.eng.theme.palette.as_str()}"
             if app_state.applied_vibrancy_sig != vib_sig {
                 forge_ade_blood.core.wkwebview.set_vibrancy(app_state.eng.theme.glass_enabled || app_state.eng.theme.palette == .Glass, app_state.eng.theme.glass_opacity, app_state.eng.theme.dark)
                 app_state.applied_vibrancy_sig = vib_sig
@@ -6114,7 +6197,26 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 app_state.studio_wv.hide()
             }
             // Sync live Right Drawer Browser WKWebView (`SLOT_BROWSER`)
-            let modal_over_drawer = app_state.active_modal != .None || app_state.show_model_picker || app_state.show_workspace_picker || app_state.show_quota_popover || app_state.show_header_menu || app_state.show_split_menu || !app_state.context_menu_kind.is_empty()
+            let modal_over_drawer = app_state.active_modal != .None
+                || app_state.show_model_picker
+                || app_state.show_workspace_picker
+                || app_state.show_quota_popover
+                || app_state.show_header_menu
+                || app_state.show_split_menu
+                || app_state.show_history_flyout
+                || app_state.show_ssh_popover
+                || app_state.show_acp_picker
+                || !app_state.rail_project_popover_dir.is_empty()
+                || !app_state.rail_popover_name.is_empty()
+                || app_state.show_inline_ai
+                || !app_state.context_menu_kind.is_empty()
+            if app_state.browser_nav_cmd != 0u8 {
+                let nav_op = app_state.browser_nav_cmd
+                app_state.browser_nav_cmd = 0u8
+                if nav_op == 1u8 { app_state.browser_wv.go_back() }
+                else if nav_op == 2u8 { app_state.browser_wv.go_forward() }
+                else if nav_op == 3u8 { app_state.browser_wv.reload() }
+            }
             let show_br_wv = app_state.show_right_drawer && app_state.right_drawer_tab == .Browser && !modal_over_drawer
             if show_br_wv {
                 let dr_w: f32 = if app_state.drawer_maximized {
@@ -6141,11 +6243,22 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 app_state.browser_wv.hide()
             }
             if app_state.show_terminal && !app_state.term_rt.tabs.is_empty() {
-                let term_cols_f = (win_w - forge_ade_blood.core.theme.RAIL_WIDTH_V2 - 28.0) / 7.8
+                let sb_ded: f32 = if app_state.show_sidebar && win_w >= 1024.0 { app_state.sidebar_width_px } else { 0.0 }
+                let dr_ded: f32 = if app_state.show_right_drawer && app_state.drawer_pinned { app_state.drawer_width_px } else { 0.0 }
+                let term_cols_f = (win_w - forge_ade_blood.core.theme.RAIL_WIDTH_V2 - sb_ded - dr_ded - 28.0) / 7.8
                 let term_rows_f = (app_state.terminal_height_px - forge_ade_blood.core.theme.TERMINAL_HEADER_H_V2 - 10.0) / 16.5
                 let tcols = if term_cols_f < 24.0 { 24u64 } else { term_cols_f.to_u64() }
                 let trows = if term_rows_f < 6.0 { 6u64 } else { term_rows_f.to_u64() }
                 forge_ade_blood.core.terminal.resize_active_pty(mut app_state.term_rt, mut live_ptys, trows, tcols)
+            } else if app_state.show_right_drawer && app_state.right_drawer_tab == .Terminal && !app_state.term_rt.tabs.is_empty() {
+                let dr_w_t: f32 = if app_state.drawer_maximized {
+                    win_w - forge_ade_blood.core.theme.RAIL_WIDTH_V2 - 20.0
+                } else {
+                    forge_ade_blood.ui.kit.responsive_drawer_w(app_state.drawer_width_px, win_w)
+                }
+                let tcols_d = if (dr_w_t - 24.0) / 7.8 < 24.0 { 24u64 } else { ((dr_w_t - 24.0) / 7.8).to_u64() }
+                let trows_d = if (win_h - 140.0) / 16.5 < 8.0 { 8u64 } else { ((win_h - 140.0) / 16.5).to_u64() }
+                forge_ade_blood.core.terminal.resize_active_pty(mut app_state.term_rt, mut live_ptys, trows_d, tcols_d)
             }
         }
         if process_pending(mut app_state, mut live_ptys) {
@@ -6156,6 +6269,9 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 r.wake_now()
             }
         }
+    }
+    for tun in app_state.ssh_tunnels {
+        forge_ade_blood.core.ssh.stop_tunnel(tun.local_port)
     }
     app_state.studio_wv.destroy()
     app_state.browser_wv.destroy()

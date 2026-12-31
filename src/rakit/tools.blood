@@ -176,6 +176,34 @@ priv fn Registry.register_core_tools(mut r: Registry) {
         side_effect_scope: "session",
         category: "session",
     })
+    r.register(ToolSpec {
+        name: "web_fetch",
+        description: "Fetch HTTP/HTTPS content from a URL (capped at 32KB).",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"}},\"required\":[\"url\"]}",
+        cost: "moderate",
+        read_only: true,
+        side_effect_scope: "network",
+        category: "web",
+    })
+    r.register(ToolSpec {
+        name: "python_eval",
+        description: "Execute a short Python 3 snippet with a 30s POSIX timeout.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"]}",
+        cost: "moderate",
+        read_only: false,
+        needs_approval: true,
+        side_effect_scope: "process",
+        category: "exec",
+    })
+    r.register(ToolSpec {
+        name: "tool_search",
+        description: "Search registered tools by keyword.",
+        parameters_json: "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]}",
+        cost: "cheap",
+        read_only: true,
+        side_effect_scope: "none",
+        category: "meta",
+    })
 }
 
 priv fn Registry.register_legacy_aliases(mut r: Registry) {
@@ -249,6 +277,35 @@ pub fn Registry.execute(
     }
     if canon == "git_status" {
         return exec_git_status(workspace_dir)
+    }
+    if canon == "web_fetch" {
+        let u = args.lookup("url") ?? ""
+        return match forge_ade_blood.rakit.tools_ext.web_fetch(u) {
+            .Ok(body) => ToolOutput { tool: "web_fetch", output: body },
+            .Err(msg) => ToolOutput { tool: "web_fetch", output: msg, is_error: true },
+        }
+    }
+    if canon == "python_eval" {
+        let code = args.lookup("code") ?? ""
+        return match forge_ade_blood.rakit.tools_ext.python_eval(code, workspace_dir) {
+            .Ok(res) => ToolOutput { tool: "python_eval", output: forge_ade_blood.core.fsutil.clip_utf8(res, 65536) },
+            .Err(msg) => ToolOutput { tool: "python_eval", output: msg, is_error: true },
+        }
+    }
+    if canon == "tool_search" {
+        let q = args.lookup("query") ?? ""
+        let names: Vec<str> = []
+        let descs: Vec<str> = []
+        r.specs.for_each { _k, s =>
+            names.push(s.name.clone())
+            descs.push(s.description.clone())
+        }
+        let hits = forge_ade_blood.rakit.tools_ext.search_tools(names, descs, q)
+        let lines: Vec<str> = []
+        for h in hits {
+            lines.push("- ${h.name}: ${h.description}")
+        }
+        return ToolOutput { tool: "tool_search", output: if lines.is_empty() { "no matching tools" } else { std.text.join(lines, "\n") } }
     }
     if canon == "todo" {
         let title = args.lookup("title") ?? ""
@@ -345,8 +402,8 @@ priv fn count_occurrences(haystack: str, needle: str) -> u64 {
 
 priv fn exec_edit(args: Map<str, str>, workspace_dir: str) -> ToolOutput needs { std.sys.Fs } {
     let raw = args.lookup("path") ?? (args.lookup("file_path") ?? "")
-    let old_text = args.lookup("old") ?? (args.lookup("target") ?? "")
-    let new_text = args.lookup("new") ?? (args.lookup("replacement") ?? "")
+    let old_text = args.lookup("old_str") ?? (args.lookup("old_string") ?? (args.lookup("old") ?? (args.lookup("target") ?? "")))
+    let new_text = args.lookup("new_str") ?? (args.lookup("new_string") ?? (args.lookup("new") ?? (args.lookup("replacement") ?? "")))
     let replace_all_raw = forge_ade_blood.rakit.permission.to_lower_ascii((args.lookup("replace_all") ?? "").trim())
     let replace_all = replace_all_raw == "true" || replace_all_raw == "1"
     if raw.trim().is_empty() || old_text.is_empty() {

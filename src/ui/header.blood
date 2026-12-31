@@ -106,7 +106,10 @@ pub fn draw_unified_header(
                     let st_tx_act = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
                     let st_tx_idle = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.0, .Regular) })
 
-                    if tab_n > 6 && s.hs_agent_tabs.first_idx > 0 {
+                    let avail_tw = if v.width() > 380.0 { v.width() - 340.0 } else { 420.0 }
+                    let fit_tabs = (avail_tw / (tab_max_w * 0.85)).to_u64()
+                    let vis_tabs: u64 = if fit_tabs < 3 { 3 } else if fit_tabs > 16 { 16 } else { fit_tabs }
+                    if tab_n > vis_tabs && s.hs_agent_tabs.first_idx > 0 {
                         hdr_tabler_btn(s, mut v, "h-tl", "ChevronLeft", false, pal, Msg.HScrollNudge { strip: .AgentHeaderTabs, dir: -1 })
                     }
                     let (hsg, start_idx) = open_hscroll_strip_hug(
@@ -118,9 +121,6 @@ pub fn draw_unified_header(
                         4.0,
                         { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } },
                     )
-                    let avail_tw = if v.width() > 380.0 { v.width() - 340.0 } else { 420.0 }
-                    let fit_tabs = (avail_tw / (tab_max_w * 0.85)).to_u64()
-                    let vis_tabs: u64 = if fit_tabs < 3 { 3 } else if fit_tabs > 16 { 16 } else { fit_tabs }
                     let end_idx = if start_idx + vis_tabs < tab_n { start_idx + vis_tabs } else { tab_n }
                     for ti in start_idx..end_idx {
                         let .Some(sess) = s.eng.rakit.agents.get_session(agent_ids[ti]) else { continue }
@@ -171,7 +171,7 @@ pub fn draw_unified_header(
                         })
                     }
                     close_hscroll_strip(mut v, move hsg, .AgentHeaderTabs, { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } })
-                    if tab_n > 6 && start_idx + vis_tabs < tab_n {
+                    if tab_n > vis_tabs && start_idx + vis_tabs < tab_n {
                         hdr_tabler_btn(s, mut v, "h-tr", "ChevronRight", false, pal, Msg.HScrollNudge { strip: .AgentHeaderTabs, dir: 1 })
                     }
                 }
@@ -199,7 +199,8 @@ pub fn draw_unified_header(
                     })
                     let st_etx_act = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
                     let st_etx_idle = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.0, .Regular) })
-                    if ed_n > 6 && s.hs_editor_tabs.first_idx > 0 {
+                    let vis_ed: u64 = if v.width() < 960.0 { 4 } else if v.width() < 1240.0 { 7 } else { 14 }
+                    if ed_n > vis_ed && s.hs_editor_tabs.first_idx > 0 {
                         hdr_tabler_btn(s, mut v, "h-el", "ChevronLeft", false, pal, Msg.HScrollNudge { strip: .EditorPaneTabs, dir: -1 })
                     }
                     let (hsg, start_idx) = open_hscroll_strip_hug(
@@ -211,7 +212,6 @@ pub fn draw_unified_header(
                         3.0,
                         { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } },
                     )
-                    let vis_ed: u64 = if v.width() < 960.0 { 4 } else if v.width() < 1240.0 { 7 } else { 14 }
                     let end_idx = if start_idx + vis_ed < ed_n { start_idx + vis_ed } else { ed_n }
                     for ei in start_idx..end_idx {
                         let tp = s.editor_open_tabs[ei]
@@ -257,7 +257,7 @@ pub fn draw_unified_header(
                         })
                     }
                     close_hscroll_strip(mut v, move hsg, .EditorPaneTabs, { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } })
-                    if ed_n > 6 && start_idx + vis_ed < ed_n {
+                    if ed_n > vis_ed && start_idx + vis_ed < ed_n {
                         hdr_tabler_btn(s, mut v, "h-er", "ChevronRight", false, pal, Msg.HScrollNudge { strip: .EditorPaneTabs, dir: 1 })
                     }
                     v.rect("hdr-ed-flex", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
@@ -290,7 +290,8 @@ pub fn draw_unified_header(
         } else {
             draw_bg_shell_pill(s, mut v, pal)
             hdr_tabler_btn(s, mut v, "h-more", "Dots", s.show_header_menu, pal, Msg.ToggleHeaderMenu)
-            v.row("h-git-wrap", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "More Actions", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
+            v.stack("h-git-wrap", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
                 hdr_tabler_btn(s, mut v, "h-git", "GitBranch", s.show_right_drawer && s.right_drawer_tab == .Changes, pal, Msg.SetRightDrawerTab { tab: .Changes })
                 if !s.eng.git_status.files.is_empty() {
                     let st_gd = v.style(ui.Style { bg: .Some(c_warn), radius: 999.0 })

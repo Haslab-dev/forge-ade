@@ -63,18 +63,28 @@ pub fn Runner.new(workspace: str = "") -> Runner {
     Runner { entries: [], workspace: workspace.clone() }
 }
 
-/// Load lifecycle hooks from `<data_dir>/hooks.json` or `<workspace>/.forge/hooks.json` (array or `{hooks: [...]}`).
+/// Load lifecycle hooks from `<data_dir>/hooks.json`, `<data_dir>/settings.json`,
+/// `<workspace>/.rakit/hooks.json`, or `<workspace>/.forge/hooks.json`.
+/// Supports BOTH flat JSON arrays (`[{event, matcher, command}]`) AND Claude/RakitKode nested
+/// object schema (`{"hooks": {"PreToolUse": [{"matcher": "...", "hooks": [{"command": "..."}]}]}}`).
 pub fn Runner.load_from_disk(mut r: Runner, data_dir: str) needs { std.sys.Fs } {
     r.entries.clear()
     let cands: Vec<str> = []
-    if !data_dir.is_empty() { cands.push(std.path.join(data_dir, "hooks.json")) }
-    if !r.workspace.is_empty() { cands.push(std.path.join(r.workspace, ".forge/hooks.json")) }
+    if !data_dir.is_empty() {
+        cands.push(std.path.join(data_dir, "hooks.json"))
+        cands.push(std.path.join(data_dir, "settings.json"))
+    }
+    if !r.workspace.is_empty() {
+        cands.push(std.path.join(r.workspace, ".rakit/hooks.json"))
+        cands.push(std.path.join(r.workspace, ".forge/hooks.json"))
+    }
+    let event_names: [str; 7] = [PRE_TOOL_USE, POST_TOOL_USE, USER_PROMPT_SUBMIT, STOP, SESSION_START, SESSION_END, PRE_COMPACT]
     for path in cands {
         if !(std.sys.Fs.exists(path) ?? false) { continue }
         let raw = std.sys.Fs.read_text(path) catch { _ => continue }
         let tr = raw.trim()
+        let cur = std.json.Cursor.new(tr)
         if tr.starts_with("[") {
-            let cur = std.json.Cursor.new(tr)
             loop (i: u64 = 0) {
                 let it = cur.index(i) catch { _ => break }
                 let ev = it.str_or("event", "") catch { _ => "" }
@@ -84,10 +94,50 @@ pub fn Runner.load_from_disk(mut r: Runner, data_dir: str) needs { std.sys.Fs } 
                         event: ev,
                         matcher: it.str_or("matcher", "") catch { _ => "" },
                         command: cmd,
-                        timeout_secs: it.u64_or("timeout_secs", 30) catch { _ => 30 },
+                        timeout_secs: it.u64_or("timeout_secs", it.u64_or("timeout", 30) catch { _ => 30 }) catch { _ => 30 },
                     })
                 }
                 continue(i + 1)
+            }
+        } else if tr.starts_with("{") {
+            let hroot_opt = cur.opt_field("hooks") catch { _ => .None }
+            let hroot = match hroot_opt {
+                .Some(hc) => hc,
+                .None => cur,
+            }
+            for ev_name in event_names {
+                if (hroot.opt_field(ev_name) catch { _ => .None }) is .Some(marr) {
+                    loop (mi: u64 = 0) {
+                        let mobj = marr.index(mi) catch { _ => break }
+                        let matcher_pat = mobj.str_or("matcher", "") catch { _ => "" }
+                        if (mobj.opt_field("hooks") catch { _ => .None }) is .Some(carr) {
+                            loop (ci: u64 = 0) {
+                                let cobj = carr.index(ci) catch { _ => break }
+                                let cmd = cobj.str_or("command", "") catch { _ => "" }
+                                if !cmd.is_empty() {
+                                    r.entries.push(HookEntry {
+                                        event: ev_name.clone(),
+                                        matcher: matcher_pat.clone(),
+                                        command: cmd,
+                                        timeout_secs: cobj.u64_or("timeout_secs", cobj.u64_or("timeout", 30) catch { _ => 30 }) catch { _ => 30 },
+                                    })
+                                }
+                                continue(ci + 1)
+                            }
+                        } else {
+                            let cmd = mobj.str_or("command", "") catch { _ => "" }
+                            if !cmd.is_empty() {
+                                r.entries.push(HookEntry {
+                                    event: ev_name.clone(),
+                                    matcher: matcher_pat.clone(),
+                                    command: cmd,
+                                    timeout_secs: mobj.u64_or("timeout_secs", mobj.u64_or("timeout", 30) catch { _ => 30 }) catch { _ => 30 },
+                                })
+                            }
+                        }
+                        continue(mi + 1)
+                    }
+                }
             }
         }
     }
@@ -117,9 +167,18 @@ pub fn Runner.run(r: Runner, event: str, tool_name: str, session_id: str) -> Hoo
         if !match_tool(e.matcher, tool_name) {
             continue
         }
+        let tout = if e.timeout_secs > 0 { e.timeout_secs } else { 30 }
         let cmd = std.sys.command("sh")
         cmd.args.push("-c")
+        cmd.args.push("if command -v timeout >/dev/null 2>&1; then timeout \"$1\" sh -c \"$2\"; elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' -- \"$1\" sh -c \"$2\"; else sh -c \"$2\"; fi")
+        cmd.args.push("sh")
+        cmd.args.push("$tout")
         cmd.args.push(e.command.clone())
+        cmd.env = .Some([
+            "RAKIT_HOOK_EVENT=${event}",
+            "RAKIT_TOOL_NAME=${tool_name}",
+            "RAKIT_SESSION_ID=${session_id}",
+        ])
         if !r.workspace.is_empty() {
             cmd.cwd = r.workspace.clone()
         }

@@ -369,6 +369,11 @@ pub enum PendingAction {
     ShowFileHistory { rel_path: str }
     GitApplyHunk { hunk_idx: u64, reverse: bool }
     SshForgetHostKey
+    StudioExportAssetHtml { index: u64 }
+    SaveSchedulesDisk
+    SaveMcpServersDisk
+    SaveSkillsDisk { name: str, body: str }
+    SaveMemoryScope { scope: str }
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -864,6 +869,7 @@ pub enum Msg {
     SshRefreshRemoteFiles
     GitApplyHunk { hunk_idx: u64, reverse: bool }
     SshForgetHostKey
+    StudioExportAssetHtml { index: u64 }
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -979,6 +985,7 @@ pub struct AppState {
     drawer_db_tables: Vec<str> = []
     drawer_db_result: str = ""
     browser_viewport: str = "desktop"
+    browser_nav_cmd: u8 = 0u8
     browser_history: Vec<str> = []
     ssh_password_draft: str = ""
     ssh_passphrase_draft: str = ""

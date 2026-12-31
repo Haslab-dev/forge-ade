@@ -838,12 +838,14 @@ pub fn LLMClient.start_stream(
         }
     }
     std.sys.write_text(cfg_p, cfg) catch { _ => fail LLMError { kind: .Generic { code: "", message: "cannot write curl config" } } }
+    let err_p = "${req_p}.err"
     let q_cfg = forge_ade_blood.core.ssh.shell_quote(cfg_p)
     let q_req = forge_ade_blood.core.ssh.shell_quote(req_p)
     let q_out = forge_ade_blood.core.ssh.shell_quote(out_p)
+    let q_err = forge_ade_blood.core.ssh.shell_quote(err_p)
     let q_done = forge_ade_blood.core.ssh.shell_quote(done_p)
     let q_pid = forge_ade_blood.core.ssh.shell_quote(pid_p)
-    let script = "chmod 0600 ${q_cfg} ${q_req} 2>/dev/null || true; (curl -sS -N --max-time ${c.default_timeout_secs} -X POST -K ${q_cfg} -d @${q_req} </dev/null > ${q_out} 2>/dev/null; ec=$$?; rm -f ${q_cfg}; echo $$ec > ${q_done}) </dev/null >/dev/null 2>&1 & echo $$! > ${q_pid}"
+    let script = "chmod 0600 ${q_cfg} ${q_req} 2>/dev/null || true; (curl -sS -N --max-time ${c.default_timeout_secs} -X POST -K ${q_cfg} -d @${q_req} </dev/null > ${q_out} 2>${q_err}; ec=$$?; rm -f ${q_cfg} ${q_req}; echo $$ec > ${q_done}) </dev/null >/dev/null 2>&1 & echo $$! > ${q_pid}"
     let cmd = std.sys.command("sh")
     cmd.args.push("-c")
     cmd.args.push(script)
@@ -973,6 +975,13 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
         }
     }
     let done = std.sys.Fs.exists(stream_done_path(c.stream_key)) ?? false
+    if done && content.is_empty() && clean_tcs.is_empty() {
+        let ec_raw = (std.sys.Fs.read_text(stream_done_path(c.stream_key)) catch { _ => "0" }).trim()
+        if !ec_raw.is_empty() && ec_raw != "0" {
+            let err_txt = (std.sys.Fs.read_text("${stream_req_path(c.stream_key)}.err") catch { _ => "" }).trim()
+            content = "Error: LLM stream failed (curl exit ${ec_raw})${if err_txt.is_empty() { "" } else { ": ${err_txt}" }}"
+        }
+    }
     LLMResponse { content, reasoning_content: reasoning, tool_calls: clean_tcs, usage, finish_reason, done }
 }
 

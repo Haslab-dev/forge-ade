@@ -115,15 +115,15 @@ pub fn draw_nav_rail(
         })
         v.row("rail-logo", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BRAND_SIZE_V2 }, h: .Fixed { pt: forge_ade_blood.core.theme.BRAND_SIZE_V2 }, align: .Center, justify: .Center, style: st_logo }) { mut v =>
             v.on_click(Msg.OpenModal { modal: .CommandPalette })
-            v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
-                match ev.kind {
-                    .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt { kind: "brand", name: "ForgeADE", dir: "", payload: "", x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }),
-                    _ => .Pass,
-                }
-            })
-            v.on_right_click(Msg.OpenRailBrandMenu)
             let _ = draw_tabler_icon(s, mut v, "rail-logo-ic", "Sparkles", "a", 17.0)
         }
+        v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
+            match ev.kind {
+                .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt { kind: "brand", name: "ForgeADE", dir: "", payload: "", x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }),
+                _ => .Pass,
+            }
+        })
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "Command Palette", "⌘K", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
 
         // Zone B: Exact 5 Mode Switcher Buttons (`nav_rail.go:114-156`) with BloodUI tooltips
         rail_tabler_btn(s, mut v, "r-agent", "Bolt", s.mode == .Agent && s.agent_pane == .Chat, ag_dot_show, ag_dot_hex, pal, Msg.SetMode { mode: .Agent })

@@ -18,6 +18,7 @@ pub struct SessionTurnState {
     pub pending_tool_name: str = ""
     pub pending_tool_args_json: str = ""
     pub pending_tool_call_id: str = ""
+    pub pending_sibling_calls: Vec<forge_ade_blood.rakit.llm.ToolCall> = []
 }
 
 /// Tier-1 RakitKode composition root facade (mirrors `engine/engine.go`).
@@ -40,6 +41,7 @@ pub struct RakitEngine {
     harness: forge_ade_blood.rakit.harness.HarnessState
     brain: forge_ade_blood.rakit.orchestration.BrainState
     ledger: forge_ade_blood.rakit.orchestration.SessionLedger
+    session_ledgers: Map<str, forge_ade_blood.rakit.orchestration.SessionLedger> = Map.new()
     verification: forge_ade_blood.rakit.orchestration.VerificationGate
     swarm: forge_ade_blood.rakit.orchestration.SwarmCoordinator
     mcp: forge_ade_blood.rakit.mcp.MCPManager
@@ -99,24 +101,71 @@ pub fn RakitEngine.load(mut e: RakitEngine) needs { std.sys.Env, std.sys.Fs, std
     e.mcp.load_from_canonical(e.canonical)
 }
 
-/// Load permission rules (`allow`/`deny`/`ask`/`disallowed_tools`) from `<home>/permissions.json`
-/// and `<workspace>/.forge/permissions.json`.
+/// Load permission rules (`allow`/`deny`/`ask`/`disallowedTools`/`disallowed_tools`) from
+/// `<home>/settings.json`, `<home>/permissions.json`, `<workspace>/.rakit/settings.json`, and
+/// `<workspace>/.forge/permissions.json` (accepts both Go camelCase & legacy snake_case).
 pub fn RakitEngine.load_permission_settings(mut e: RakitEngine) needs { std.sys.Fs } {
     let merged = forge_ade_blood.rakit.permission.Settings {}
     let paths: Vec<str> = []
-    if !e.home.is_empty() { paths.push(std.path.join(e.home, "permissions.json")) }
-    if !e.workspace.is_empty() { paths.push(std.path.join(e.workspace, ".forge/permissions.json")) }
+    if !e.home.is_empty() {
+        paths.push(std.path.join(e.home, "settings.json"))
+        paths.push(std.path.join(e.home, "permissions.json"))
+    }
+    if !e.workspace.is_empty() {
+        paths.push(std.path.join(e.workspace, ".rakit/settings.json"))
+        paths.push(std.path.join(e.workspace, ".forge/permissions.json"))
+    }
     for p in paths {
         if !(std.sys.Fs.exists(p) ?? false) { continue }
         let raw = std.sys.Fs.read_text(p) catch { _ => continue }
-        let parsed = std.json.decode<forge_ade_blood.rakit.permission.Settings>(raw) catch { _ => continue }
-        for r in parsed.permissions.allow { merged.permissions.allow.push(r.clone()) }
-        for r in parsed.permissions.deny { merged.permissions.deny.push(r.clone()) }
-        for r in parsed.permissions.ask { merged.permissions.ask.push(r.clone()) }
-        for d in parsed.disallowed_tools { merged.disallowed_tools.push(d.clone()) }
-        if !parsed.mode.trim().is_empty() { merged.mode = parsed.mode }
+        let tr = raw.trim()
+        if !tr.starts_with("{") { continue }
+        let cur = std.json.Cursor.new(tr)
+        let mode_s = cur.str_or("mode", "") catch { _ => "" }
+        if !mode_s.trim().is_empty() { merged.mode = mode_s }
+        if (cur.opt_field("permissions") catch { _ => .None }) is .Some(pc) {
+            for r in parse_rule_list(pc, "allow") { merged.permissions.allow.push(r.clone()) }
+            for r in parse_rule_list(pc, "deny") { merged.permissions.deny.push(r.clone()) }
+            for r in parse_rule_list(pc, "ask") { merged.permissions.ask.push(r.clone()) }
+        }
+        for d in parse_str_list(cur, "disallowedTools") { merged.disallowed_tools.push(d.clone()) }
+        for d in parse_str_list(cur, "disallowed_tools") { merged.disallowed_tools.push(d.clone()) }
     }
     e.perm_settings = merged
+}
+
+priv fn parse_rule_list(cur: std.json.Cursor, key: str) -> Vec<forge_ade_blood.rakit.permission.Rule> {
+    let out: Vec<forge_ade_blood.rakit.permission.Rule> = []
+    if (cur.opt_field(key) catch { _ => .None }) is .Some(arr) {
+        loop (i: u64 = 0) {
+            let it = arr.index(i) catch { _ => break }
+            let as_s = it.as_str() catch { _ => "" }
+            if !as_s.trim().is_empty() {
+                out.push(forge_ade_blood.rakit.permission.Rule.parse(as_s))
+            } else {
+                let t = it.str_or("tool", "") catch { _ => "" }
+                let pat = it.str_or("pattern", "") catch { _ => "" }
+                if !t.trim().is_empty() {
+                    out.push(forge_ade_blood.rakit.permission.Rule { tool: t, pattern: pat })
+                }
+            }
+            continue(i + 1)
+        }
+    }
+    out
+}
+
+priv fn parse_str_list(cur: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if (cur.opt_field(key) catch { _ => .None }) is .Some(arr) {
+        loop (i: u64 = 0) {
+            let it = arr.index(i) catch { _ => break }
+            let s = it.as_str() catch { _ => "" }
+            if !s.trim().is_empty() { out.push(s.trim()) }
+            continue(i + 1)
+        }
+    }
+    out
 }
 
 /// Persist providers and sessions to disk.
@@ -168,14 +217,14 @@ pub fn RakitEngine.execute_tool_checked(
         disallowed: e.perm_settings.disallowed_tools.clone(),
     }
     let decision = forge_ade_blood.rakit.permission.check(canon, spec.to_perm_meta(), args, perm_ctx)
-    if !allowed_in_session {
-        match decision.action {
-            .Deny => return forge_ade_blood.rakit.tools.ToolOutput {
-                tool: canon,
-                output: "permission denied: ${decision.message}",
-                is_error: true,
-            },
-            .Ask => {
+    match decision.action {
+        .Deny => return forge_ade_blood.rakit.tools.ToolOutput {
+            tool: canon,
+            output: "permission denied: ${decision.message}",
+            is_error: true,
+        },
+        .Ask => {
+            if !allowed_in_session {
                 let ev_perm = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_PERMISSION, session_id)
                     .with_data("tool", canon.clone())
                     .with_data("reason", decision.message.clone())
@@ -188,9 +237,9 @@ pub fn RakitEngine.execute_tool_checked(
                     output: "APPROVAL_REQUIRED: approval required for '$canon' (${decision.message})",
                     is_error: true,
                 }
-            },
-            .Allow => {}
-        }
+            }
+        },
+        .Allow => {}
     }
 
     // 2. Doom-loop pre-check
@@ -538,6 +587,48 @@ pub fn RakitEngine.approve_pending_tool(mut e: RakitEngine, session_id: str, alw
         }
         e.agents.sessions[si].state = .Running
     }
+    // Drain any deferred sibling tool calls queued behind the approved call (prevents dangling tool_call_id!).
+    let siblings = std.mem.take(mut e.turns[ti].pending_sibling_calls)
+    for si_i in 0..siblings.len() {
+        let stc = siblings[si_i]
+        let samap = parse_tool_args_map(stc.function.arguments)
+        let s_perm = match e.agents.get_session(session_id) { .Some(ss) => ss.permission_mode, .None => forge_ade_blood.rakit.permission.Mode.Build }
+        let sout = e.execute_tool_checked(session_id, stc.function.name, samap, s_perm)
+        if e.agents.get_session_index(session_id) is .Some(sidx) {
+            let mid = e.turns[ti].msg_id.clone()
+            for mi in 0..e.agents.sessions[sidx].messages.len() {
+                if e.agents.sessions[sidx].messages[mi].id == mid || (mid.is_empty() && mi + 1 == e.agents.sessions[sidx].messages.len()) {
+                    e.agents.sessions[sidx].messages[mi].blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
+                        block_type: "tool_call",
+                        tool_call_id: stc.id.clone(),
+                        name: stc.function.name.clone(),
+                        arguments_json: stc.function.arguments.clone(),
+                        text: forge_ade_blood.core.fsutil.clip_utf8(sout.output, 1200),
+                        is_error: sout.is_error,
+                    })
+                    break
+                }
+            }
+        }
+        if sout.output.starts_with("APPROVAL_REQUIRED:") {
+            e.turns[ti].pending_tool_name = stc.function.name.clone()
+            e.turns[ti].pending_tool_args_json = stc.function.arguments.clone()
+            e.turns[ti].pending_tool_call_id = stc.id.clone()
+            let rest: Vec<forge_ade_blood.rakit.llm.ToolCall> = []
+            for ri in (si_i + 1)..siblings.len() { rest.push(siblings[ri].clone()) }
+            e.turns[ti].pending_sibling_calls = rest
+            if e.agents.get_session_index(session_id) is .Some(sidx) {
+                e.agents.sessions[sidx].state = .WaitingApproval
+            }
+            return true
+        }
+        e.turns[ti].wire.push(forge_ade_blood.rakit.llm.LLMMessage {
+            role: "tool",
+            content: sout.output.clone(),
+            name: stc.function.name.clone(),
+            tool_call_id: stc.id.clone(),
+        })
+    }
     e.turns[ti].stream_started = false
     e.turns[ti].stream_text = ""
     true
@@ -584,14 +675,21 @@ pub fn RakitEngine.send_with_tools(
     }
 
     e.begin_turn(session_id, prompt, extra_context)
-    loop (step: u64 = 0) {
-        if step >= max_steps {
+    let poll_cap: u64 = max_steps * 600
+    loop (tick: u64 = 0) {
+        if tick >= poll_cap || e.turn_step >= max_steps {
             break
         }
+        let was_streaming = e.stream_started
         if !e.step_turn() {
             break
         }
-        continue(step + 1)
+        if was_streaming && e.stream_started {
+            let sl = std.sys.command("sleep")
+            sl.args.push("0.05")
+            let _ = try std.sys.Process.run_status(sl)
+        }
+        continue(tick + 1)
     }
     e.finish_turn()
     if e.agents.get_session(session_id) is .Some(done) {
@@ -734,10 +832,15 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
             if changed_txt || changed_th {
                 if changed_txt { e.stream_text = polled.content.clone() }
                 let kept: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
-                for blk in e.agents.sessions[idx].messages[mi].blocks {
+                let last_text_idx: Option<u64> = .None
+                for bi in 0..e.agents.sessions[idx].messages[mi].blocks.len() {
+                    let blk = e.agents.sessions[idx].messages[mi].blocks[bi]
                     if blk.block_type == "tool_call" {
                         kept.push(blk.clone())
                     } else if blk.block_type == "thinking" && !changed_th {
+                        kept.push(blk.clone())
+                    } else if blk.block_type == "text" {
+                        last_text_idx = .Some(kept.len())
                         kept.push(blk.clone())
                     }
                 }
@@ -745,7 +848,11 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
                     kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: polled.reasoning_content.clone() })
                 }
                 if !e.stream_text.is_empty() {
-                    kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() })
+                    if last_text_idx is .Some(lti) && e.turn_step == 0 {
+                        kept[lti] = forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() }
+                    } else {
+                        kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() })
+                    }
                 }
                 e.agents.sessions[idx].messages[mi].blocks = kept
             }
@@ -798,7 +905,8 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
         reasoning_content: resp.reasoning_content.clone(),
         tool_calls: resp.tool_calls.clone(),
     })
-    for tc in resp.tool_calls {
+    for tci in 0..resp.tool_calls.len() {
+        let tc = resp.tool_calls[tci]
         let amap = parse_tool_args_map(tc.function.arguments)
         let cmd_txt = amap.lookup("command") ?? ""
         let path_txt = amap.lookup("path") ?? ""
@@ -820,13 +928,19 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
             })
         }
         if tout.output.starts_with("APPROVAL_REQUIRED:") {
-            // Pause turn cleanly WITHOUT pushing an error tool result into `turn_wire`!
+            // Pause turn cleanly WITHOUT pushing an error tool result into `turn_wire`,
+            // and save unexecuted sibling calls so approval resumes with ZERO dangling tool_call_id!
+            let rest: Vec<forge_ade_blood.rakit.llm.ToolCall> = []
+            for ri in (tci + 1)..resp.tool_calls.len() {
+                rest.push(resp.tool_calls[ri].clone())
+            }
             e.agents.sessions[idx].state = .WaitingApproval
             for ti in 0..e.turns.len() {
                 if e.turns[ti].session_id == e.turn_session {
                     e.turns[ti].pending_tool_name = tc.function.name.clone()
                     e.turns[ti].pending_tool_args_json = tc.function.arguments.clone()
                     e.turns[ti].pending_tool_call_id = tc.id.clone()
+                    e.turns[ti].pending_sibling_calls = rest
                     e.turns[ti].step = e.turn_step
                     e.turns[ti].wire = e.turn_wire.clone()
                     e.turns[ti].stream_started = false
@@ -895,11 +1009,12 @@ pub fn RakitEngine.finish_turn(mut e: RakitEngine) needs { std.sys.Process, std.
         let ss_in = e.agents.sessions[idx].prompt_tokens
         let ss_out = e.agents.sessions[idx].completion_tokens
         let ss_cost = e.agents.sessions[idx].estimated_cost_usd
-        let entry_in = if ss_in >= e.ledger.total_input_tokens { ss_in - e.ledger.total_input_tokens } else { 0 }
-        let entry_out = if ss_out >= e.ledger.total_output_tokens { ss_out - e.ledger.total_output_tokens } else { 0 }
-        let entry_cost = if ss_cost >= e.ledger.total_cost_usd { ss_cost - e.ledger.total_cost_usd } else { 0.0 }
-        e.ledger.record(forge_ade_blood.rakit.orchestration.LedgerEntry {
-            turn_index: e.ledger.entries.len() + 1,
+        let sl = e.session_ledgers.get_cloned(e.turn_session) ?? forge_ade_blood.rakit.orchestration.SessionLedger.new()
+        let entry_in = if ss_in >= sl.total_input_tokens { ss_in - sl.total_input_tokens } else { 0 }
+        let entry_out = if ss_out >= sl.total_output_tokens { ss_out - sl.total_output_tokens } else { 0 }
+        let entry_cost = if ss_cost >= sl.total_cost_usd { ss_cost - sl.total_cost_usd } else { 0.0 }
+        let entry = forge_ade_blood.rakit.orchestration.LedgerEntry {
+            turn_index: sl.entries.len() + 1,
             model: e.agents.sessions[idx].model.clone(),
             input_tokens: entry_in,
             output_tokens: entry_out,
@@ -907,7 +1022,10 @@ pub fn RakitEngine.finish_turn(mut e: RakitEngine) needs { std.sys.Process, std.
             duration_ms: dur_ms,
             tps: forge_ade_blood.rakit.orchestration.compute_tps(entry_out, dur_ms),
             tool_calls: tc_n,
-        })
+        }
+        sl.record(entry.clone())
+        e.session_ledgers.insert(e.turn_session.clone(), sl)
+        e.ledger.record(move entry)
     }
     if e.ledger.exceeds_budget() {
         e.finish_turn_error("Session budget limit reached ($${e.ledger.total_cost_usd} / $${e.ledger.max_budget_usd}).")
@@ -936,7 +1054,7 @@ pub fn can_run_in_parallel(tool_name: str) -> bool {
 pub fn RakitEngine.step_all_turns(mut e: RakitEngine) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let sids: Vec<str> = []
     for t in e.turns {
-        if !t.cancel_requested && !t.session_id.is_empty() {
+        if !t.cancel_requested && t.pending_tool_name.is_empty() && !t.session_id.is_empty() {
             sids.push(t.session_id.clone())
         }
     }

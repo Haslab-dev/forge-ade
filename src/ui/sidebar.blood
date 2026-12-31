@@ -511,6 +511,11 @@ priv fn sidebar_project_names(s: AppState) -> Vec<str> {
         }
         if !seen && !leaf.is_empty() { out.push(leaf) }
     }
+    if s.sidebar_sort == "title" {
+        out.sort_by { a, b =>
+            forge_ade_blood.rakit.permission.to_lower_ascii(a).cmp(forge_ade_blood.rakit.permission.to_lower_ascii(b))
+        }
+    }
     out
 }
 

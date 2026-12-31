@@ -207,7 +207,7 @@ test "tools registry resolves aliases and keeps deterministic order" {
     assert reg.resolve_name("rg") == "search"
     assert reg.resolve_name("run_command") == "bash"
     let defs = reg.definitions()
-    assert defs.len() == 9
+    assert defs.len() == 12
     assert defs[0].name == "read"
     assert defs[0].order < defs[1].order
 }

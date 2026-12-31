@@ -1382,8 +1382,6 @@ pub fn draw_agent_surface(
                             v.on_click(Msg.SteerPrompt { text: s.prompt_draft.clone() })
                             v.text("cp-steert", "Steer", st_steer_tx)
                         }
-                    } else if !sess_running {
-                        hdr_tabler_btn(s, mut v, "cp-mic", "Volume", false, pal, Msg.Noop)
                     }
                     v.row("comp-send", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_send_dyn }) { mut v =>
                         if sess_running {
