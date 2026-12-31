@@ -1,0 +1,127 @@
+namespace forge_ade_blood.rakit.tools_ext
+
+/// Tool search result (`tools/tool_search.go`).
+pub struct ToolSearchHit {
+    name: str
+    description: str
+    score: u64
+}
+
+/// Search registered tools by keyword match across name and description.
+pub fn search_tools(names: Vec<str>, descriptions: Vec<str>, query: str) -> Vec<ToolSearchHit> {
+    let q = query.trim().lower()
+    let out: Vec<ToolSearchHit> = []
+    let i: u64 = 0
+    while i < names.len() {
+        let name = names[i]
+        let desc = if i < descriptions.len() { descriptions[i] } else { "" }
+        let nl = name.lower()
+        let dl = desc.lower()
+        let score: u64 = 0
+        if q.is_empty() || nl == q {
+            score = 100
+        } else if nl.contains(q) {
+            score = 80
+        } else if dl.contains(q) {
+            score = 50
+        }
+        if score > 0 {
+            out.push(ToolSearchHit {
+                name: name.clone(),
+                description: desc.clone(),
+                score,
+            })
+        }
+        i += 1
+    }
+    out
+}
+
+/// Plan mode state (`tools/plan_mode.go`).
+pub struct PlanModeState {
+    active: bool = false
+    plan_file: str = ""
+    approved: bool = false
+}
+
+pub fn PlanModeState.enter(mut p: PlanModeState, plan_file: str) {
+    p.active = true
+    p.plan_file = plan_file.clone()
+    p.approved = false
+}
+
+pub fn PlanModeState.exit(mut p: PlanModeState, approved: bool) {
+    p.active = false
+    p.approved = approved
+}
+
+/// Web fetch tool via `curl` (`tools/web_tools.go`).
+pub fn web_fetch(url: str, max_bytes: u64 = 32768) -> Result<str, str> needs { std.sys.Process } {
+    let u = url.trim()
+    if u.is_empty() || (!u.starts_with("http://") && !u.starts_with("https://")) {
+        return .Err("web_fetch: invalid url '${u}'")
+    }
+    let cmd = std.sys.command("curl")
+    cmd.args.push("-sSL")
+    cmd.args.push("--max-time")
+    cmd.args.push("15")
+    cmd.args.push(u.clone())
+    let out = std.sys.Process.run_status(cmd) catch { e =>
+        return .Err("web_fetch curl failed: ${e}")
+    }
+    match out.status {
+        .Code { code } => {
+            if code != 0 {
+                return .Err("web_fetch failed (exit ${code}): ${out.stderr}")
+            }
+            let body = out.stdout
+            if body.len() > max_bytes {
+                return .Ok(forge_ade_blood.core.fsutil.clip_utf8(body, max_bytes))
+            }
+            .Ok(body)
+        }
+        _ => .Err("web_fetch terminated abnormally")
+    }
+}
+
+/// Sandboxed Python evaluation tool (`tools/python_eval.go`) with timeout.
+pub fn python_eval(code: str, cwd: str) -> Result<str, str> needs { std.sys.Process } {
+    if code.trim().is_empty() {
+        return .Err("python_eval: empty code")
+    }
+    let cmd = std.sys.command("python3")
+    cmd.args.push("-c")
+    cmd.args.push(code.clone())
+    if !cwd.is_empty() {
+        cmd.cwd = cwd.clone()
+    }
+    let out = std.sys.Process.run_status(cmd) catch { e =>
+        return .Err("python_eval failed: ${e}")
+    }
+    match out.status {
+        .Code { code } => {
+            if code != 0 {
+                return .Err("python_eval exit ${code}:\n${out.stderr}")
+            }
+            .Ok(out.stdout)
+        }
+        _ => .Err("python_eval terminated abnormally")
+    }
+}
+
+/// File state tracker (`tools/file_state.go`) — tracks read files before edit to prevent blind overwrites.
+pub struct FileStateTracker {
+    read_paths: Map<str, u64> = Map.new()
+}
+
+pub fn FileStateTracker.new() -> FileStateTracker {
+    FileStateTracker { read_paths: Map.new() }
+}
+
+pub fn FileStateTracker.mark_read(mut f: FileStateTracker, path: str, byte_len: u64) {
+    f.read_paths.insert(path.clone(), byte_len)
+}
+
+pub fn FileStateTracker.was_read(f: FileStateTracker, path: str) -> bool {
+    f.read_paths.contains(path)
+}

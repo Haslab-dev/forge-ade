@@ -40,9 +40,9 @@ pub fn draw_active_modal(
     })
     let st_sub = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 7.0) })
     let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_h = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(15.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_h = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_heading(15.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_ui(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_ui(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_acc = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
     let st_row = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(10.0, 6.5) })
@@ -53,97 +53,100 @@ pub fn draw_active_modal(
         match s.active_modal {
             .None => {}
             .CommandPalette => {
-                v.col("m-cmdpal", ui.Box { w: .Fixed { pt: 540.0 }, h: .Fixed { pt: 440.0 }, gap: 10.0, style: st_card }) { mut v =>
+                let kt = s.kit_theme()
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(560.0, v.width())
+                let mh = forge_ade_blood.ui.kit.responsive_modal_h(460.0, v.height())
+                v.col("m-cmdpal", ui.Box { w: .Fixed { pt: mw }, h: .Fixed { pt: mh }, gap: 10.0, style: st_card }) { mut v =>
                     v.row("cp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("cp-t", "Command Palette", st_h)
-                        hdr_icon_btn(mut v, "cp-x", "xmark", false, pal, Msg.CloseOverlays)
+                        v.row("cp-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "cp-ic", .Command, .Accent, 16.0)
+                            v.text("cp-t", "Command Palette", st_h)
+                        }
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "cp-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
                     }
-                    v.field("cp-q", "Type a command, mode, project, or modal...", s.palette_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetPaletteQuery { value: val } })
+                    forge_ade_blood.ui.kit.search_input(
+                        s.tabler_atlas,
+                        mut v,
+                        "cp-q",
+                        "Type a command, mode, project, or file...",
+                        s.palette_query,
+                        "⌘K",
+                        .Fill,
+                        34.0,
+                        kt,
+                        { move val => Msg.SetPaletteQuery { value: val } },
+                        .Some(Msg.SetPaletteQuery { value: "" }),
+                    )
                     v.scroll("cp-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
                         let q = s.palette_query
                         if modal_matches("New Agent Session", q) {
-                            v.row("cpa-new", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.NewSession { persona_id: "orchestrator" })
-                                v.text("cpan-t", "New Agent Session", st_tx)
-                                v.text("cpan-k", "⌘N", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-new", "New Agent Session", .Some(.Plus), "⌘N", false, false, kt, Msg.NewSession { persona_id: "orchestrator" })
                         }
                         if modal_matches("Switch Model Provider", q) {
-                            v.row("cpa-mod", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.ToggleModelPicker)
-                                v.text("cpam-t", "Select Model & Provider", st_tx)
-                                v.text("cpam-k", "Picker", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-mod", "Select Model & Provider", .Some(.Sparkles), "⌘M", false, false, kt, Msg.ToggleModelPicker)
                         }
                         if modal_matches("ACP Driver Antigravity OpenCode", q) {
-                            v.row("cpa-acp", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.ToggleAcpPicker)
-                                v.text("cpaa-t", "Switch ACP Driver (agy / opencode / claude)", st_tx)
-                                v.text("cpaa-k", "ACP", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-acp", "Switch ACP Driver (agy / opencode / claude)", .Some(.Bolt), "ACP", false, false, kt, Msg.ToggleAcpPicker)
                         }
                         if modal_matches("New Task Board", q) {
-                            v.row("cpa-tsk", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.OpenModal { modal: .NewTask })
-                                v.text("cpat-t", "Create New Board Task...", st_tx)
-                                v.text("cpat-k", "Modal", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-tsk", "Create New Board Task...", .Some(.LayoutKanban), "Board", false, false, kt, Msg.OpenModal { modal: .NewTask })
                         }
                         if modal_matches("Session Handoff", q) {
-                            v.row("cpa-ho", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.OpenModal { modal: .Handoff })
-                                v.text("cpaho-t", "Hand Off Session to Persona / ACP...", st_tx)
-                                v.text("cpaho-k", "Handoff", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-ho", "Hand Off Session to Persona / ACP...", .Some(.ArrowsExchange), "Handoff", false, false, kt, Msg.OpenModal { modal: .Handoff })
                         }
                         if modal_matches("Git Worktrees Manager", q) {
-                            v.row("cpa-wt", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.OpenModal { modal: .Worktrees })
-                                v.text("cpawt-t", "Git Worktree Manager (${s.eng.worktrees.len()})", st_tx)
-                                v.text("cpawt-k", "Git", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-wt", "Git Worktree Manager (${s.eng.worktrees.len()})", .Some(.GitBranch), "Git", false, false, kt, Msg.OpenModal { modal: .Worktrees })
                         }
                         if modal_matches("Workspace Rules AGENTS.md", q) {
-                            v.row("cpa-rl", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.OpenModal { modal: .Rules })
-                                v.text("cparl-t", "Edit Workspace Rules (AGENTS.md)", st_tx)
-                                v.text("cparl-k", "Rules", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-rl", "Edit Workspace Rules (AGENTS.md)", .Some(.Book), "Rules", false, false, kt, Msg.OpenModal { modal: .Rules })
                         }
                         if modal_matches("SSH Remote Hosts", q) {
-                            v.row("cpa-ssh", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.OpenModal { modal: .SshHosts })
-                                v.text("cpassh-t", "SSH Remote Hosts (${s.eng.ssh_hosts.len()})", st_tx)
-                                v.text("cpassh-k", "SSH", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-ssh", "SSH Remote Hosts (${s.eng.ssh_hosts.len()})", .Some(.Server), "⇧⌘R", false, false, kt, Msg.OpenModal { modal: .SshHosts })
                         }
                         if modal_matches("Keyboard Shortcuts", q) {
-                            v.row("cpa-sc", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.OpenModal { modal: .Shortcuts })
-                                v.text("cpasc-t", "Keyboard Shortcuts", st_tx)
-                                v.text("cpasc-k", "⌘/", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-sc", "Keyboard Shortcuts", .Some(.Keyboard), "⌘/", false, false, kt, Msg.OpenModal { modal: .Shortcuts })
+                        }
+                        if modal_matches("Project Search Find in Files", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-ps", "Search in Project", .Some(.FileSearch), "⇧⌘F", false, false, kt, Msg.OpenModal { modal: .ProjectSearch })
+                        }
+                        if modal_matches("Switch Project Workspace", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-pw", "Switch Project", .Some(.Folder), "Workspace", false, false, kt, Msg.OpenModal { modal: .ProjectSwitcher })
+                        }
+                        if modal_matches("Session Finder", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-sf", "Session Finder", .Some(.History), "⌘E", false, false, kt, Msg.OpenModal { modal: .SessionFinder })
+                        }
+                        if modal_matches("Music Player Playlist", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-mu", "Music Player", .Some(.Music), "Media", false, false, kt, Msg.OpenModal { modal: .Music })
+                        }
+                        if modal_matches("Usage Quota", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-uq", "Usage & Quota", .Some(.ChartBar), "Accounts", false, false, kt, Msg.OpenModal { modal: .UsageQuota })
+                        }
+                        if modal_matches("MCP Playground", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-mcp", "MCP Tool Playground", .Some(.Plug), "MCP", false, false, kt, Msg.OpenModal { modal: .McpPlayground })
+                        }
+                        if modal_matches("Terminal Snippets", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-sn", "Terminal Snippets", .Some(.Terminal), "⌥S", false, false, kt, Msg.OpenModal { modal: .TerminalSnippets })
+                        }
+                        if modal_matches("New File Folder Rename", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-nf", "New File...", .Some(.FilePlus), "Editor", false, false, kt, Msg.OpenModal { modal: .NewFile })
+                        }
+                        if modal_matches("Switch Branch Git", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-br", "Switch Branch", .Some(.GitBranch), "Git", false, false, kt, Msg.OpenModal { modal: .Branch })
+                        }
+                        if modal_matches("Thread Notes", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-tn", "Thread Notes", .Some(.FilePen), "Notes", false, false, kt, Msg.OpenModal { modal: .ThreadNotes })
+                        }
+                        if modal_matches("Approval Queue", q) {
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-aq", "Approval Queue", .Some(.ShieldAlert), "⌘Y", false, false, kt, Msg.OpenModal { modal: .ApprovalQueue })
                         }
                         if modal_matches("Toggle Right Action Drawer Changes Terminal Files", q) {
-                            v.row("cpa-rd", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.ToggleRightDrawer)
-                                v.text("cpard-t", "Toggle Right Action Drawer", st_tx)
-                                v.text("cpard-k", "⌘J", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-rd", "Toggle Right Action Drawer", .Some(.PanelRight), "⌘J", false, false, kt, Msg.ToggleRightDrawer)
                         }
                         if modal_matches("Find in Thread Search Chat", q) {
-                            v.row("cpa-tf", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.ToggleThreadFind)
-                                v.text("cpatf-t", "Find in Thread", st_tx)
-                                v.text("cpatf-k", "⌘F", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-tf", "Find in Thread", .Some(.Search), "⌘F", false, false, kt, Msg.ToggleThreadFind)
                         }
                         if modal_matches("Toggle Theme Light Dark", q) {
-                            v.row("cpa-th", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                v.on_click(Msg.ToggleTheme)
-                                v.text("cpath-t", if s.eng.theme.dark { "Switch to Light Mode" } else { "Switch to Dark Mode" }, st_tx)
-                                v.text("cpath-k", "Theme", st_mu)
-                            }
+                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-th", if s.eng.theme.dark { "Switch to Light Mode" } else { "Switch to Dark Mode" }, .Some(if s.eng.theme.dark { .Sun } else { .Moon }), "Theme", false, false, kt, Msg.ToggleTheme)
                         }
                         if !q.trim().is_empty() {
                             let fshown: u64 = 0
@@ -151,11 +154,7 @@ pub fn draw_active_modal(
                                 let rel = s.eng.workspace.files[fi].relative_path
                                 if modal_matches(rel, q) {
                                     if fshown >= 12 { break }
-                                    v.row("cpf-$fi", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                        v.on_click(Msg.SelectFile { rel_path: rel.clone() })
-                                        v.text("cpft-$fi", rel, st_tx)
-                                        v.text("cpfk-$fi", "File", st_mu)
-                                    }
+                                    forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpf-$fi", rel, .Some(.FileCode), "File", false, false, kt, Msg.SelectFile { rel_path: rel.clone() })
                                     fshown += 1
                                 }
                             }
@@ -164,73 +163,144 @@ pub fn draw_active_modal(
                             let wp = s.eng.recent_workspaces[wi]
                             let leaf = workspace_leaf(wp)
                             if modal_matches("Project $leaf", q) {
-                                v.row("cpw-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
-                                    v.on_click(Msg.SwitchWorkspace { dir: wp.clone() })
-                                    v.text("cpwt-$wi", "Switch Project: $leaf", st_tx)
-                                    v.text("cpwk-$wi", "Workspace", st_acc)
-                                }
+                                forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpw-$wi", "Switch Project: $leaf", .Some(.Folder), "Workspace", false, false, kt, Msg.SwitchWorkspace { dir: wp.clone() })
                             }
                         }
                     }
                 }
             }
             .Shortcuts => {
-                v.col("m-short", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                let kt = s.kit_theme()
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(560.0, v.width())
+                let mh = forge_ade_blood.ui.kit.responsive_modal_h(500.0, v.height())
+                v.col("m-short", ui.Box { w: .Fixed { pt: mw }, h: .Fixed { pt: mh }, gap: 10.0, style: st_card }) { mut v =>
                     v.row("ms-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("ms-t", "Keyboard Shortcuts", st_h)
-                        hdr_icon_btn(mut v, "ms-x", "xmark", false, pal, Msg.CloseOverlays)
+                        v.row("ms-hl", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "ms-ic", .Keyboard, .Accent, 16.0)
+                            v.col("ms-ht", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                v.text("ms-t", "Keyboard Shortcuts", st_h)
+                                v.text("ms-sub", "Search global navigation, editor, agent, and studio hotkeys", st_mu)
+                            }
+                        }
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "ms-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
                     }
-                    let items: [(str, str); 10] = [
-                        ("Command Palette", "⌘ K  /  ⌘ E"),
-                        ("Mode Agent", "⌘ 1"),
-                        ("Mode Bots", "⌘ 2"),
-                        ("Mode Board", "⌘ 3"),
-                        ("Mode Editor", "⌘ 4"),
-                        ("Mode Studio", "⌘ 5"),
-                        ("Toggle Sidebar", "⌘ B"),
-                        ("New Agent Session", "⌘ N"),
-                        ("Open Settings", "⌘ ,"),
-                        ("Send Prompt / Close Overlay", "Enter  /  Esc"),
-                    ]
-                    for it in items {
-                        v.row("msc-${it.0}", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_sub }) { mut v =>
-                            v.text("msct-${it.0}", it.0, st_tx)
-                            v.text("msck-${it.0}", it.1, st_acc)
+                    forge_ade_blood.ui.kit.search_input(
+                        s.tabler_atlas,
+                        mut v,
+                        "ms-q",
+                        "Filter keyboard shortcuts...",
+                        s.shortcuts_query,
+                        "⌘/",
+                        .Fill,
+                        32.0,
+                        kt,
+                        { move val => Msg.SetShortcutsQuery { value: val } },
+                        .Some(Msg.SetShortcutsQuery { value: "" }),
+                    )
+                    v.scroll("ms-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                        let items: [(str, str, str); 18] = [
+                            ("General", "⌘K / ⌘P", "Quick Open & Command Palette"),
+                            ("General", "⇧⌘P", "Open Commands Mode"),
+                            ("General", "⌘E", "Session Finder"),
+                            ("General", "⌘,", "Open Settings"),
+                            ("General", "⌘/", "Open Keyboard Shortcuts"),
+                            ("General", "⌘B", "Toggle Left Sidebar"),
+                            ("General", "⌘J", "Toggle Right Drawer"),
+                            ("General", "⌘`", "Toggle Bottom Terminal"),
+                            ("Navigation", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5", "Switch Mode: Agent / Bots / Board / Editor / Studio"),
+                            ("Composer", "⌘N", "New Task Session"),
+                            ("Composer", "⌘M", "Open Model & Provider Palette"),
+                            ("Composer", "⌥S", "Terminal Snippets"),
+                            ("Agent", "⌘F", "Find in Thread"),
+                            ("Agent", "⌘Y", "Approve Pending Tool Permission"),
+                            ("Editor", "⌘S", "Save Active File"),
+                            ("Editor", "⇧⌘F", "Project-Wide Search & Replace"),
+                            ("Editor", "⌘I", "Inline AI Edit"),
+                            ("Remote", "⇧⌘R", "SSH Remote Hosts"),
+                        ]
+                        for it in items {
+                            if !modal_matches("${it.0} ${it.1} ${it.2}", s.shortcuts_query) { continue }
+                            v.row("msc-${it.2}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sub }) { mut v =>
+                                v.col("mscc-${it.2}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                    v.text("msct-${it.2}", it.2, st_tx)
+                                    v.text("msccat-${it.2}", it.0, st_mu)
+                                }
+                                forge_ade_blood.ui.kit.kbd(mut v, "msck-${it.2}", it.1, kt)
+                            }
                         }
                     }
                 }
             }
             .NewTask => {
-                v.col("m-task", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                let kt = s.kit_theme()
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(480.0, v.width())
+                v.col("m-task", ui.Box { w: .Fixed { pt: mw }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
                     v.row("mt-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("mt-t", "New Board Task", st_h)
-                        hdr_icon_btn(mut v, "mt-x", "xmark", false, pal, Msg.CloseOverlays)
+                        v.row("mt-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "mt-ic", .LayoutKanban, .Accent, 16.0)
+                            v.text("mt-t", "New Board Task", st_h)
+                        }
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "mt-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
                     }
                     v.field("mt-in", "Task title...", s.board_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBoardDraft { value: val } })
                     v.row("mt-pri", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
                         v.text("mtp-l", "Priority:", st_mu)
-                        chip_btn(mut v, "mtp-lo", "Low", "", s.task_priority_draft == "low", pal, Msg.SetTaskPriority { priority: "low" })
-                        chip_btn(mut v, "mtp-md", "Medium", "", s.task_priority_draft == "medium", pal, Msg.SetTaskPriority { priority: "medium" })
-                        chip_btn(mut v, "mtp-hi", "High", "", s.task_priority_draft == "high", pal, Msg.SetTaskPriority { priority: "high" })
+                        for pr in [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("urgent", "Urgent")] {
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mtp-${pr.0}", pr.1, forge_ade_blood.ui.kit.ButtonProps { variant: .Outline, size: .Xs, active: s.task_priority_draft == pr.0 }, kt, Msg.SetTaskPriority { priority: pr.0.clone() })
+                        }
                     }
                     v.row("mt-col", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
                         v.text("mtc-l", "Column:", st_mu)
-                        chip_btn(mut v, "mtc-td", "To Do", "", s.task_column_draft == "todo", pal, Msg.SetTaskColumn { column: "todo" })
-                        chip_btn(mut v, "mtc-ip", "In Progress", "", s.task_column_draft == "in_progress", pal, Msg.SetTaskColumn { column: "in_progress" })
-                        chip_btn(mut v, "mtc-ir", "In Review", "", s.task_column_draft == "in_review", pal, Msg.SetTaskColumn { column: "in_review" })
+                        for col in [("todo", "To Do"), ("in_progress", "In Progress"), ("in_review", "In Review")] {
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mtc-${col.0}", col.1, forge_ade_blood.ui.kit.ButtonProps { variant: .Outline, size: .Xs, active: s.task_column_draft == col.0 }, kt, Msg.SetTaskColumn { column: col.0.clone() })
+                        }
                     }
                     v.row("mt-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
-                        chip_btn(mut v, "mt-c", "Cancel", "", false, pal, Msg.CloseOverlays)
-                        chip_btn(mut v, "mt-add", "Create Task", "plus", false, pal, Msg.CreateTaskFromModal { start_now: false })
-                        primary_btn(mut v, "mt-go", "Create & Start", "bolt.fill", pal, Msg.CreateTaskFromModal { start_now: true })
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mt-c", "Cancel", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.CloseOverlays)
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mt-add", "Create Task", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.CreateTaskFromModal { start_now: false })
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mt-go", "Create & Start", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Bolt) }, kt, Msg.CreateTaskFromModal { start_now: true })
+                    }
+                }
+            }
+            .EditTask => {
+                let kt = s.kit_theme()
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(520.0, v.width())
+                v.col("m-edit-task", ui.Box { w: .Fixed { pt: mw }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("met-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("met-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "met-ic", .Pencil, .Accent, 16.0)
+                            v.text("met-t", "Edit Board Task", st_h)
+                        }
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "met-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
+                    }
+                    v.field("met-title", "Task title...", s.board_edit_title, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBoardEditTitle { value: val } })
+                    v.field("met-desc", "Task description / acceptance criteria...", s.board_edit_desc, ui.FieldSpec { style: st_field, h: .Fixed { pt: 64.0 } }, { move val => Msg.SetBoardEditDesc { value: val } })
+                    v.row("met-pri", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("metp-l", "Priority:", st_mu)
+                        for pr in ["low", "medium", "high", "urgent"] {
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "metp-$pr", pr, forge_ade_blood.ui.kit.ButtonProps { variant: .Outline, size: .Xs, active: s.board_edit_priority == pr }, kt, Msg.SetBoardEditPriority { priority: pr.clone() })
+                        }
+                    }
+                    v.row("met-st", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("mets-l", "Status:", st_mu)
+                        for col in [("todo", "To Do"), ("in_progress", "In Progress"), ("in_review", "In Review"), ("done", "Done")] {
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mets-${col.0}", col.1, forge_ade_blood.ui.kit.ButtonProps { variant: .Outline, size: .Xs, active: s.board_edit_status == col.0 }, kt, Msg.SetBoardEditStatus { status: col.0.clone() })
+                        }
+                    }
+                    v.row("met-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "met-del", "Delete", forge_ade_blood.ui.kit.ButtonProps { variant: .DangerSoft, size: .Sm, icon: .Some(.Trash) }, kt, Msg.DeleteBoardTask { id: s.board_edit_id.clone() })
+                        v.row("met-ar", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "met-cancel", "Cancel", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.CloseOverlays)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "met-save", "Save Task", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.DeviceFloppy) }, kt, Msg.SaveBoardTaskEdit)
+                        }
                     }
                 }
             }
             .CreateGroup => {
-                v.col("m-grp", ui.Box { w: .Fixed { pt: 460.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                v.col("m-grp", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(460.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
                     v.row("mg-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.text("mg-t", "Create Bot Group", st_h)
-                        hdr_icon_btn(mut v, "mg-x", "xmark", false, pal, Msg.CloseOverlays)
+                        hdr_tabler_btn(s, mut v, "mg-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     v.field("mg-name", "Group name (e.g. Core Team)...", s.group_name_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetGroupNameDraft { value: val } })
                     v.text("mg-ll", "Lead Bot:", st_mu)
@@ -248,10 +318,10 @@ pub fn draw_active_modal(
                 }
             }
             .Handoff => {
-                v.col("m-ho", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                v.col("m-ho", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(480.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
                     v.row("mho-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.text("mho-t", "Session Handoff", st_h)
-                        hdr_icon_btn(mut v, "mho-x", "xmark", false, pal, Msg.CloseOverlays)
+                        hdr_tabler_btn(s, mut v, "mho-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     v.text("mho-d", "Transfer active session context to another persona.", st_mu)
                     v.row("mho-tgs", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
@@ -268,10 +338,16 @@ pub fn draw_active_modal(
                 }
             }
             .Worktrees => {
-                v.col("m-wt", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                v.col("m-wt", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(520.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
                     v.row("mwt-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("mwt-t", "Git Worktrees (${s.eng.worktrees.len()})", st_h)
-                        hdr_icon_btn(mut v, "mwt-x", "xmark", false, pal, Msg.CloseOverlays)
+                        v.col("mwt-ht", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                            v.text("mwt-t", "Git Worktrees", st_h)
+                            v.text("mwt-sub", "Switch workspace to a linked worktree or prune finished ones", st_mu)
+                        }
+                        v.row("mwt-ha", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            chip_btn(mut v, "mwt-pr", "Prune Stale", "", false, pal, Msg.PruneWorktrees)
+                            hdr_tabler_btn(s, mut v, "mwt-x", "X", false, pal, Msg.CloseOverlays)
+                        }
                     }
                     if s.eng.worktrees.is_empty() {
                         v.text("mwt-none", "No git worktrees detected in this workspace.", st_mu)
@@ -290,10 +366,10 @@ pub fn draw_active_modal(
                 }
             }
             .Rules => {
-                v.col("m-rl", ui.Box { w: .Fixed { pt: 560.0 }, h: .Fixed { pt: 380.0 }, gap: 10.0, style: st_card }) { mut v =>
+                v.col("m-rl", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(560.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(380.0, v.height()) }, gap: 10.0, style: st_card }) { mut v =>
                     v.row("mrl-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.text("mrl-t", "Workspace Rules (AGENTS.md)", st_h)
-                        hdr_icon_btn(mut v, "mrl-x", "xmark", false, pal, Msg.CloseOverlays)
+                        hdr_tabler_btn(s, mut v, "mrl-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     v.field("mrl-ed", "Workspace instructions for agents...", s.rules_draft, ui.FieldSpec { style: st_field, h: .Fill }, { move val => Msg.SetRulesDraft { value: val } })
                     v.row("mrl-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -306,24 +382,389 @@ pub fn draw_active_modal(
                 }
             }
             .SshHosts => {
-                v.col("m-ssh", ui.Box { w: .Fixed { pt: 480.0 }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
-                    v.row("mssh-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("mssh-t", "SSH Remote Hosts (${s.eng.ssh_hosts.len()})", st_h)
-                        hdr_icon_btn(mut v, "mssh-x", "xmark", false, pal, Msg.CloseOverlays)
+                draw_ssh_connections_modal(s, mut v, pal)
+            }
+            .BgShells => {
+                draw_bg_shells_modal(s, mut v, pal)
+            }
+            .SessionFinder => {
+                v.col("m-sfind", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(520.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(420.0, v.height()) }, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("sf-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("sf-t", "Session Finder", st_h)
+                        hdr_tabler_btn(s, mut v, "sf-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    if s.eng.ssh_hosts.is_empty() {
-                        v.text("mssh-none", "No saved SSH hosts in ~/.forge-ade/ssh_saved_hosts.json.", st_mu)
-                    } else {
-                        for hi in 0..s.eng.ssh_hosts.len() {
-                            let h = s.eng.ssh_hosts[hi]
-                            v.row("mssh-$hi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sub }) { mut v =>
-                                v.col("msshl-$hi", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                    v.text("msshn-$hi", h.label, st_tx)
-                                    v.text("msshd-$hi", "${h.user}@${h.host}:${h.port}", st_mu)
+                    v.field("sf-q", "Search sessions or projects...", s.palette_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetPaletteQuery { value: val } })
+                    v.scroll("sf-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        let shown: u64 = 0
+                        for ds in s.eng.all_sessions {
+                            if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+                            if !modal_matches("${ds.title} ${ds.workspace_path} ${ds.model}", s.palette_query) { continue }
+                            if shown >= 40 { break }
+                            v.row("sf-r-${ds.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
+                                v.col("sf-c-${ds.id}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                    v.text("sf-tt-${ds.id}", forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 42), st_tx)
+                                    v.text("sf-mt-${ds.id}", workspace_leaf(ds.workspace_path), st_mu)
                                 }
-                                v.text("msshs-$hi", "Saved", st_ok)
+                            }
+                            shown += 1
+                        }
+                        if shown == 0 {
+                            v.text("sf-empty", "No matching sessions", st_mu)
+                        }
+                    }
+                }
+            }
+            .ProjectSwitcher => {
+                v.col("m-pswitch", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(560.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(440.0, v.height()) }, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("psw-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("psw-t", "Switch Project", st_h)
+                        hdr_tabler_btn(s, mut v, "psw-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("psw-q", "Search recent projects...", s.palette_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetPaletteQuery { value: val } })
+                    v.scroll("psw-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("psw-cur-h", "THIS WINDOW", st_mu)
+                        v.row("psw-cur", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                            v.col("psw-curc", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                v.text("psw-curn", workspace_leaf(s.eng.workspace_root), st_tx)
+                                v.text("psw-curp", s.eng.workspace_root, st_mu)
+                            }
+                            v.text("psw-cura", "Active", st_acc)
+                        }
+                        v.text("psw-rec-h", "RECENT PROJECTS", st_mu)
+                        let shown: u64 = 0
+                        for wi in 0..s.eng.recent_workspaces.len() {
+                            let wp = s.eng.recent_workspaces[wi]
+                            if wp == s.eng.workspace_root { continue }
+                            let leaf = workspace_leaf(wp)
+                            if !modal_matches("${leaf} ${wp}", s.palette_query) { continue }
+                            v.row("psw-r-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                v.on_click(Msg.SwitchWorkspace { dir: wp.clone() })
+                                v.col("psw-c-$wi", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                    v.text("psw-n-$wi", leaf, st_tx)
+                                    v.text("psw-p-$wi", wp, st_mu)
+                                }
+                            }
+                            shown += 1
+                        }
+                        if shown == 0 {
+                            v.text("psw-empty", "No matching projects", st_mu)
+                        }
+                    }
+                }
+            }
+            .ProjectSearch => {
+                v.col("m-psearch", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(680.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(520.0, v.height()) }, gap: 8.0, style: st_card }) { mut v =>
+                    v.row("psr-bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        v.field("psr-q", "Search in project...", s.editor_search_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 36.0 } }, { move val => Msg.SetEditorSearchQuery { value: val } })
+                        chip_btn(mut v, "psr-aa", "Aa", "", s.project_search_case, pal, Msg.ToggleProjectSearchCase)
+                        chip_btn(mut v, "psr-ww", "ab", "", s.project_search_whole_word, pal, Msg.ToggleProjectSearchWholeWord)
+                        chip_btn(mut v, "psr-dt", "···", "", s.project_search_details, pal, Msg.ToggleProjectSearchDetails)
+                        primary_btn(mut v, "psr-go", "Search", "", pal, Msg.RunProjectSearch)
+                        hdr_tabler_btn(s, mut v, "psr-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.row("psr-modes", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        chip_btn(mut v, "psr-mc", "Content", "", s.project_search_mode == "content", pal, Msg.SetProjectSearchMode { mode: "content" })
+                        chip_btn(mut v, "psr-mf", "Files & Folders", "", s.project_search_mode == "files", pal, Msg.SetProjectSearchMode { mode: "files" })
+                        chip_btn(mut v, "psr-ms", "Symbols", "", s.project_search_mode == "symbols", pal, Msg.SetProjectSearchMode { mode: "symbols" })
+                    }
+                    if s.project_search_details && s.project_search_mode == "content" {
+                        v.col("psr-det", ui.Box { w: .Fill, gap: 6.0, style: st_sub }) { mut v =>
+                            v.field("psr-inc", "Include e.g. .blood", s.project_search_include, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetProjectSearchInclude { value: val } })
+                            v.row("psr-rep", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                v.field("psr-rp", "Replace with...", s.project_search_replace, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetProjectSearchReplace { value: val } })
+                                chip_btn(mut v, "psr-ra", "Replace All", "", false, pal, Msg.ReplaceProjectSearch)
                             }
                         }
+                    }
+                    v.scroll("psr-hits", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        if s.project_search_mode == "files" {
+                            let shown: u64 = 0
+                            for fi in 0..s.eng.workspace.files.len() {
+                                let f = s.eng.workspace.files[fi]
+                                if !modal_matches(f.relative_path, s.editor_search_query) { continue }
+                                if shown >= 80 { break }
+                                v.row("psr-f-$fi", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                    v.on_click(Msg.SelectFile { rel_path: f.relative_path.clone() })
+                                    v.text("psr-ft-$fi", f.relative_path, st_tx)
+                                    v.text("psr-fk-$fi", if f.is_dir { "Folder" } else { "File" }, st_mu)
+                                }
+                                shown += 1
+                            }
+                            if shown == 0 { v.text("psr-fe", "No matching files", st_mu) }
+                        } else if s.project_search_mode == "symbols" {
+                            if s.project_search_symbol_hits.is_empty() {
+                                v.text("psr-se", "Search symbols such as fn, struct, or type.", st_mu)
+                            } else {
+                                for hi in 0..s.project_search_symbol_hits.len() {
+                                    let hit = s.project_search_symbol_hits[hi]
+                                    v.row("psr-s-$hi", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                        v.on_click(Msg.JumpToSearchHit { rel_path: hit.path.clone(), line: hit.line })
+                                        v.col("psr-sc-$hi", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                            v.text("psr-st-$hi", hit.text, st_tx)
+                                            v.text("psr-sp-$hi", "${hit.path}:${hit.line}", st_mu)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if s.editor_search_hits.is_empty() {
+                            v.text("psr-ce", "Type a query and press Search. ⇧⌘F opens this modal.", st_mu)
+                        } else {
+                            for hi in 0..s.editor_search_hits.len() {
+                                let hit = s.editor_search_hits[hi]
+                                v.row("psr-c-$hi", ui.Box { w: .Fill, justify: .SpaceBetween, style: st_row }) { mut v =>
+                                    v.on_click(Msg.JumpToSearchHit { rel_path: hit.path.clone(), line: hit.line })
+                                    v.col("psr-cc-$hi", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                        v.text("psr-ct-$hi", forge_ade_blood.core.fsutil.clip_ellipsis(hit.text, 72), st_tx)
+                                        v.text("psr-cp-$hi", "${hit.path}:${hit.line}", st_mu)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .Music => {
+                v.col("m-music", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(500.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("mus-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("mus-t", "Local Music Playlist", st_h)
+                        hdr_tabler_btn(s, mut v, "mus-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.col("mus-now", ui.Box { w: .Fill, gap: 4.0, style: st_sub }) { mut v =>
+                        v.text("mus-title", if s.music_title.is_empty() { "No track selected" } else { s.music_title }, st_tx)
+                        v.text("mus-art", if s.music_artist.is_empty() { s.music_app } else { "${s.music_artist} · ${s.music_app}" }, st_mu)
+                        v.text("mus-st", if s.music_playing { "Playing" } else { "Paused" }, if s.music_playing { st_ok } else { st_mu })
+                    }
+                    v.row("mus-tr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        chip_btn(mut v, "mus-prev", "Prev", "", false, pal, Msg.MusicPrev)
+                        primary_btn(mut v, "mus-pp", if s.music_playing { "Pause" } else { "Play" }, "", pal, Msg.MusicPlayPause)
+                        chip_btn(mut v, "mus-next", "Next", "", false, pal, Msg.MusicNext)
+                        chip_btn(mut v, "mus-rf", "Refresh", "", false, pal, Msg.MusicRefresh)
+                    }
+                    v.text("mus-hint", "Controls macOS Music or Spotify through the system player.", st_mu)
+                }
+            }
+            .UsageQuota => {
+                v.col("m-usage", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(520.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("uq-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("uq-t", "Usage & Quota", st_h)
+                        hdr_tabler_btn(s, mut v, "uq-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    let health = forge_ade_blood.core.accounts.AccountsManager.quota_health_label(s.eng.accounts)
+                    v.text("uq-h", health, if health == "All Healthy" { st_ok } else { st_acc })
+                    for acc in s.eng.accounts.accounts {
+                        v.col("uq-a-${acc.id}", ui.Box { w: .Fill, gap: 4.0, style: st_sub }) { mut v =>
+                            v.text("uq-e-${acc.id}", acc.email, st_tx)
+                            v.text("uq-g-${acc.id}", "Gemini 5h ${acc.gemini_5h_pct}% · Weekly ${acc.gemini_weekly_pct}%", st_mu)
+                            v.text("uq-c-${acc.id}", "Claude 5h ${acc.claude_5h_pct}% · Weekly ${acc.claude_weekly_pct}%", st_mu)
+                        }
+                    }
+                    let tok: u64 = 0
+                    for sess in s.eng.rakit.agents.sessions {
+                        tok += sess.prompt_tokens + sess.completion_tokens
+                    }
+                    v.text("uq-tok", "Session tokens this window: $tok", st_mu)
+                    chip_btn(mut v, "uq-set", "Open Accounts & Usage", "", false, pal, Msg.SetMode { mode: .Settings })
+                }
+            }
+            .McpPlayground => {
+                v.col("m-mcp", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(580.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("mcp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.col("mcp-ht", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                            v.text("mcp-t", "MCP Tool Playground", st_h)
+                            v.text("mcp-d", "Validate tool names and JSON arguments before an agent turn.", st_mu)
+                        }
+                        hdr_tabler_btn(s, mut v, "mcp-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.row("mcp-in", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        v.field("mcp-srv", "Server name", s.mcp_play_server, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetMcpPlayServer { value: val } })
+                        v.field("mcp-tool", "Tool name", s.mcp_play_tool, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetMcpPlayTool { value: val } })
+                    }
+                    v.field("mcp-args", "{\"path\": \"README.md\"}", s.mcp_play_args, ui.FieldSpec { style: st_field, h: .Fixed { pt: 72.0 } }, { move val => Msg.SetMcpPlayArgs { value: val } })
+                    v.row("mcp-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "mcp-rf", "Refresh tools", "", false, pal, Msg.RefreshMcpTools)
+                        primary_btn(mut v, "mcp-run", "Test Payload", "", pal, Msg.RunMcpPlayground)
+                    }
+                    if !s.mcp_play_output.is_empty() {
+                        v.col("mcp-out", ui.Box { w: .Fill, style: st_sub }) { mut v =>
+                            v.text("mcp-ot", s.mcp_play_output, st_tx)
+                        }
+                    }
+                    v.text("mcp-tools", "Discovered tools: ${s.eng.rakit.mcp.all_tools().len()}", st_mu)
+                }
+            }
+            .TerminalSnippets => {
+                v.col("m-snip", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(540.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(440.0, v.height()) }, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("sn-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("sn-t", "Terminal Snippets", st_h)
+                        hdr_tabler_btn(s, mut v, "sn-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("sn-q", "Filter snippets...", s.snippet_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetSnippetQuery { value: val } })
+                    v.scroll("sn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                        for si in 0..s.term_rt.snippets.len() {
+                            let sn = s.term_rt.snippets[si]
+                            if !modal_matches("${sn.title} ${sn.command} ${sn.category}", s.snippet_query) { continue }
+                            v.row("sn-r-$si", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                v.on_click(Msg.TermSendText { text: "${sn.command}\r" })
+                                v.col("sn-c-$si", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                    v.text("sn-n-$si", sn.title, st_tx)
+                                    v.text("sn-cmd-$si", sn.command, st_mu)
+                                }
+                                v.text("sn-cat-$si", sn.category, st_acc)
+                            }
+                        }
+                    }
+                }
+            }
+            .NewFile => {
+                v.col("m-nf", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(440.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("nf-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("nf-t", "New File", st_h)
+                        hdr_tabler_btn(s, mut v, "nf-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("nf-in", "relative/path.blood", s.new_file_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetNewFileDraft { value: val } })
+                    v.row("nf-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "nf-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn(mut v, "nf-ok", "Create File", "", pal, Msg.CreateNewFile)
+                    }
+                }
+            }
+            .NewFolder => {
+                v.col("m-nd", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(440.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("nd-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("nd-t", "New Folder", st_h)
+                        hdr_tabler_btn(s, mut v, "nd-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("nd-in", "relative/folder", s.new_folder_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetNewFolderDraft { value: val } })
+                    v.row("nd-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "nd-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn(mut v, "nd-ok", "Create Folder", "", pal, Msg.CreateNewFolder)
+                    }
+                }
+            }
+            .RenameFile => {
+                v.col("m-rn", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(460.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("rn-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("rn-t", "Rename File", st_h)
+                        hdr_tabler_btn(s, mut v, "rn-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.text("rn-from", if s.rename_file_target.is_empty() { s.editor_path } else { s.rename_file_target }, st_mu)
+                    v.field("rn-in", "New relative path", s.rename_file_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetRenameFileDraft { value: val } })
+                    v.row("rn-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "rn-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn(mut v, "rn-ok", "Rename", "", pal, Msg.RenameWorkspaceFile)
+                    }
+                }
+            }
+            .Branch => {
+                v.col("m-br", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(480.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(400.0, v.height()) }, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("br-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("br-t", "Switch Branch", st_h)
+                        hdr_tabler_btn(s, mut v, "br-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.text("br-cur", "Current: ${s.eng.git_status.branch}", st_mu)
+                    v.field("br-q", "Filter branches...", s.branch_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBranchQuery { value: val } })
+                    v.scroll("br-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        for bi in 0..s.git_branches.len() {
+                            let b = s.git_branches[bi]
+                            if !modal_matches(b, s.branch_query) { continue }
+                            v.row("br-r-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                v.on_click(Msg.CheckoutBranch { branch: b.clone() })
+                                v.text("br-n-$bi", b, st_tx)
+                                if b == s.eng.git_status.branch {
+                                    v.text("br-a-$bi", "Active", st_acc)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .Snapshots => {
+                v.col("m-snap", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(480.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("snp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("snp-t", "Workspace Snapshots", st_h)
+                        hdr_tabler_btn(s, mut v, "snp-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.text("snp-d", "Restore the last pre-turn checkpoint captured by write/edit tools.", st_mu)
+                    v.row("snp-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "snp-c", "Close", "", false, pal, Msg.CloseOverlays)
+                        primary_btn(mut v, "snp-u", "Undo Last Checkpoint", "", pal, Msg.UndoCheckpoint)
+                    }
+                }
+            }
+            .ThreadNotes => {
+                v.col("m-tn", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(520.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(420.0, v.height()) }, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("tn-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("tn-t", "Thread Notes", st_h)
+                        hdr_tabler_btn(s, mut v, "tn-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("tn-title", "Note title...", s.note_title_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetNoteTitleDraft { value: val } })
+                    v.field("tn-body", "Take a note...", s.drawer_notes_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 72.0 } }, { move val => Msg.SetDrawerNotesDraft { value: val } })
+                    primary_btn(mut v, "tn-add", "Save Note", "", pal, Msg.AddNote)
+                    v.scroll("tn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                        for ni in 0..s.drawer_notes.len() {
+                            let n = s.drawer_notes[ni]
+                            v.col("tn-n-$ni", ui.Box { w: .Fill, gap: 2.0, style: st_sub }) { mut v =>
+                                v.text("tn-nt-$ni", n.title, st_tx)
+                                v.text("tn-nb-$ni", n.body, st_mu)
+                            }
+                        }
+                    }
+                }
+            }
+            .CustomCommands => {
+                v.col("m-cc", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(500.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("cc-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("cc-t", "Custom Commands", st_h)
+                        hdr_tabler_btn(s, mut v, "cc-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.text("cc-d", "Insert a slash command into the composer.", st_mu)
+                    v.field("cc-in", "/status", s.custom_cmd_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetCustomCmdDraft { value: val } })
+                    let cmds: [str; 8] = ["/status", "/tools", "/skills", "/memory", "/cost", "/acp", "/compact", "/undo"]
+                    for c in cmds {
+                        v.row("cc-$c", ui.Box { w: .Fill, style: st_row }) { mut v =>
+                            v.on_click(Msg.InsertComposerText { text: c.clone() })
+                            v.text("cct-$c", c, st_tx)
+                        }
+                    }
+                    primary_btn(mut v, "cc-go", "Insert Command", "", pal, Msg.InsertComposerText { text: s.custom_cmd_draft.clone() })
+                }
+            }
+            .ApprovalQueue => {
+                v.col("m-aq", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(500.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("aq-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("aq-t", "Approval Queue", st_h)
+                        hdr_tabler_btn(s, mut v, "aq-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    let waiting: u64 = 0
+                    for sess in s.eng.rakit.agents.sessions {
+                        if sess.state == .WaitingApproval {
+                            waiting += 1
+                            v.row("aq-${sess.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sub }) { mut v =>
+                                v.text("aqn-${sess.id}", sess.name, st_tx)
+                                chip_btn(mut v, "aqo-${sess.id}", "Open", "", false, pal, Msg.SelectSession { session_id: sess.id.clone() })
+                            }
+                        }
+                    }
+                    if waiting == 0 {
+                        v.text("aq-e", "No sessions are waiting for tool approval.", st_mu)
+                    } else {
+                        primary_btn(mut v, "aq-y", "Approve Pending (⌘Y)", "", pal, Msg.ApprovePendingTool)
+                    }
+                }
+            }
+            .NewBot => {
+                v.col("m-nb", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(460.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("nb-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("nb-t", "New Bot", st_h)
+                        hdr_tabler_btn(s, mut v, "nb-x", "X", false, pal, Msg.CloseOverlays)
+                    }
+                    v.field("nb-name", "Bot name", s.bot_name_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBotNameDraft { value: val } })
+                    v.field("nb-role", "Role", s.bot_role_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBotRoleDraft { value: val } })
+                    v.field("nb-pr", "System prompt", s.bot_prompt_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 64.0 } }, { move val => Msg.SetBotPromptDraft { value: val } })
+                    v.row("nb-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "nb-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn(mut v, "nb-ok", "Create Bot", "", pal, Msg.AddBot)
                     }
                 }
             }

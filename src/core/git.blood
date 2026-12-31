@@ -15,6 +15,8 @@ pub struct GitStatus {
     branch: str = ""
     dirty: bool = false
     files: Vec<GitFileEntry> = []
+    insertions: u64 = 0
+    deletions: u64 = 0
 }
 
 /// Recent commit entry.
@@ -115,11 +117,47 @@ pub fn parse_commit_log(output: str) -> Vec<GitCommit> {
     commits
 }
 
+priv fn first_uint_in_token(token: str) -> u64 {
+    for part in token.split(" ") {
+        let t = part.trim()
+        if t.is_empty() { continue }
+        let n = t.parse_u64() catch { _ => continue }
+        return n
+    }
+    0
+}
+
+priv fn parse_shortstat_line(line: str) -> (u64, u64) {
+    let adds: u64 = 0
+    let dels: u64 = 0
+    for p in line.split(",") {
+        let t = p.trim()
+        if t.contains("insertion") {
+            adds = first_uint_in_token(t)
+        } else if t.contains("deletion") {
+            dels = first_uint_in_token(t)
+        }
+    }
+    (adds, dels)
+}
+
 pub fn GitEngine.status(_g: GitEngine, repo_path: str) -> GitStatus needs { std.sys.Process } {
     let raw = run_git(repo_path, ["status", "--porcelain=v1", "-b"]) catch {
         _ => return GitStatus {},
     }
-    parse_status_porcelain(raw)
+    let st = parse_status_porcelain(raw)
+    let dirty = !st.files.is_empty()
+    let ins: u64 = 0
+    let dels: u64 = 0
+    let short = run_git(repo_path, ["diff", "HEAD", "--shortstat"]) catch {
+        _ => run_git(repo_path, ["diff", "--shortstat"]) catch { _ => "" },
+    }
+    for line in short.lines() {
+        let (a, d) = parse_shortstat_line(line)
+        ins = a
+        dels = d
+    }
+    GitStatus { branch: st.branch, dirty: dirty, files: st.files, insertions: ins, deletions: dels }
 }
 
 pub fn GitEngine.staged_diff(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
@@ -216,4 +254,106 @@ pub fn GitEngine.branches(_g: GitEngine, repo_path: str) -> Vec<str> needs { std
         }
     }
     out
+}
+
+pub fn GitEngine.create_branch(_g: GitEngine, repo_path: str, branch: str) -> str needs { std.sys.Process } {
+    let b = branch.trim()
+    if b.is_empty() { return "branch name is empty" }
+    let out = run_git(repo_path, ["checkout", "-b", b.clone()]) catch {
+        e => return "create branch failed: $e",
+    }
+    if out.trim().is_empty() { "Created & switched to '$b'" } else { out.trim() }
+}
+
+pub fn GitEngine.fetch(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    let out = run_git(repo_path, ["fetch", "--all", "--prune"]) catch {
+        e => return "fetch failed: $e",
+    }
+    if out.trim().is_empty() { "Fetched origin" } else { out.trim() }
+}
+
+pub fn GitEngine.pull(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    let out = run_git(repo_path, ["pull", "--ff-only"]) catch {
+        e => return "pull failed: $e",
+    }
+    if out.trim().is_empty() { "Already up to date" } else { out.trim() }
+}
+
+pub fn GitEngine.push(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    let out = run_git(repo_path, ["push"]) catch {
+        e => return "push failed: $e",
+    }
+    if out.trim().is_empty() { "Pushed to origin" } else { out.trim() }
+}
+
+pub fn GitEngine.commit_show(_g: GitEngine, repo_path: str, hash: str) -> str needs { std.sys.Process } {
+    let h = hash.trim()
+    if h.is_empty() { return "" }
+    run_git(repo_path, ["show", "--stat", "--patch", h]) catch { _ => "" }
+}
+
+pub fn GitEngine.remote_host(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    let url = (run_git(repo_path, ["remote", "get-url", "origin"]) catch { _ => "" }).trim()
+    if url.is_empty() { return "" }
+    if url.contains("github.com") { return "github.com" }
+    if url.contains("gitlab.com") { return "gitlab.com" }
+    if url.contains("bitbucket.org") { return "bitbucket.org" }
+    if url.contains("@") && url.contains(":") {
+        let parts = url.split("@")
+        if parts.len() >= 2 {
+            let hp = parts[1].split(":")
+            if !hp.is_empty() { return hp[0].clone() }
+        }
+    }
+    if url.starts_with("https://") || url.starts_with("http://") {
+        let rest = if url.starts_with("https://") { url[8..url.len()].clone() } else { url[7..url.len()].clone() }
+        let hp = rest.split("/")
+        if !hp.is_empty() { return hp[0].clone() }
+    }
+    "origin"
+}
+
+pub fn GitEngine.worktree_add(_g: GitEngine, repo_path: str, path: str, branch: str) -> str needs { std.sys.Process } {
+    let p = path.trim()
+    let b = branch.trim()
+    if p.is_empty() || b.is_empty() { return "path and branch required" }
+    let out = run_git(repo_path, ["worktree", "add", "-b", b.clone(), p.clone()]) catch {
+        _ => run_git(repo_path, ["worktree", "add", p.clone(), b.clone()]) catch {
+            e => return "worktree add failed: $e",
+        },
+    }
+    if out.trim().is_empty() { "Added worktree $p ($b)" } else { out.trim() }
+}
+
+pub fn GitEngine.worktree_prune(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
+    let _ = run_git(repo_path, ["worktree", "prune"]) catch { e => return "prune failed: $e" }
+    "Pruned stale worktrees"
+}
+
+/// List open/recent pull requests via `gh pr list` (returns `number|state|title|author|headRefName|url` lines).
+pub fn GitEngine.list_prs(_g: GitEngine, repo_path: str, state: str = "open") -> Vec<str> needs { std.sys.Process } {
+    let st = if state.trim().is_empty() { "open" } else { state.trim() }
+    let cmd = std.sys.command("gh")
+    cmd.args.push("pr")
+    cmd.args.push("list")
+    cmd.args.push("--state")
+    cmd.args.push(st)
+    cmd.args.push("--limit")
+    cmd.args.push("25")
+    cmd.args.push("--json")
+    cmd.args.push("number,state,title,headRefName,url")
+    cmd.args.push("--template")
+    cmd.args.push("{{range .}}{{.number}}|{{.state}}|{{.title}}|{{.headRefName}}|{{.url}}\n{{end}}")
+    if !repo_path.trim().is_empty() {
+        cmd.cwd = repo_path.trim()
+    }
+    let out = std.sys.Process.run(cmd) catch { _ => return [] }
+    let res: Vec<str> = []
+    for line in out.stdout.lines() {
+        let tr = line.trim()
+        if !tr.is_empty() && tr.contains("|") {
+            res.push(tr)
+        }
+    }
+    res
 }

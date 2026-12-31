@@ -103,6 +103,58 @@ pub fn BoardManager.move_task(mut bm: BoardManager, task_id: str, new_status: st
     false
 }
 
+/// Update editable fields of an existing task (title, description, priority, status).
+pub fn BoardManager.update_task(
+    mut bm: BoardManager,
+    task_id: str,
+    title: str,
+    description: str,
+    priority: str,
+    status: str,
+) -> bool {
+    for i in 0..bm.tasks.len() {
+        if bm.tasks[i].id == task_id || bm.tasks[i].key == task_id {
+            if !title.trim().is_empty() {
+                bm.tasks[i].title = title.trim()
+            }
+            bm.tasks[i].description = description.clone()
+            if !priority.trim().is_empty() {
+                bm.tasks[i].priority = priority.trim()
+            }
+            if !status.trim().is_empty() {
+                bm.tasks[i].status = status.trim()
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Return a fast content signature of `{workspace}/.forge/board_tasks.json` for real-time watching.
+pub fn BoardManager.disk_signature(bm: BoardManager) -> str needs { std.sys.Fs } {
+    let path = bm.store_path()
+    if path.is_empty() || !(std.sys.Fs.exists(path) ?? false) {
+        return ""
+    }
+    let raw = std.sys.Fs.read_text(path) catch { _ => return "" }
+    let digest: [u8; 32] = std.hash.blake3(raw)
+    "${raw.len()}:${digest[0]}-${digest[1]}-${digest[2]}-${digest[3]}-${digest[4]}-${digest[5]}-${digest[6]}-${digest[7]}"
+}
+
+/// Reload board tasks from disk when external tools edit `.forge/board_tasks.json`.
+pub fn BoardManager.reload_if_changed(mut bm: BoardManager, last_sig: str) -> (bool, str) needs { std.sys.Fs } {
+    let sig = bm.disk_signature()
+    if sig == last_sig {
+        return (false, last_sig.clone())
+    }
+    if sig.is_empty() {
+        bm.tasks = []
+        return (true, sig)
+    }
+    bm.load()
+    (true, sig)
+}
+
 pub fn BoardManager.delete_task(mut bm: BoardManager, task_id: str) -> bool {
     let next: Vec<Task> = []
     let removed = false

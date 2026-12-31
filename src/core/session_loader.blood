@@ -31,6 +31,20 @@ priv fn leaf_slug(path: str) -> str {
     }
 }
 
+/// Byte length of a session file, or 0 when the path cannot be stated.
+pub fn session_file_len(path: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { _ => return 0 }
+    st.len
+}
+
+/// Read a session JSON only when it is within `max_len`. Huge transcripts are skipped
+/// without pulling multi-megabyte files into memory.
+pub fn read_session_text_capped(path: str, max_len: u64) -> str needs { std.sys.Fs } {
+    let n = session_file_len(path)
+    if n == 0 || n > max_len { return "" }
+    std.sys.Fs.read_text(path) catch { _ => "" }
+}
+
 /// Locate `<session_id>.json` inside `~/.forge-ade/sessions/` (project subdir, root, or any project subdir).
 pub fn find_session_file(data_dir: str, workspace_path: str, session_id: str) -> Option<str> needs { std.sys.Fs } {
     if data_dir.is_empty() || session_id.trim().is_empty() {
@@ -87,7 +101,7 @@ priv fn cursor_text(c: std.json.Cursor) -> str {
 }
 
 priv fn clip_tool_output(raw: str) -> str {
-    if raw.len() > 480 { "${raw[0..479]}…" } else { raw.clone() }
+    forge_ade_blood.core.fsutil.clip_ellipsis(raw, 480)
 }
 
 priv fn tool_arguments(tool: std.json.Cursor) -> str {
@@ -159,7 +173,18 @@ priv fn tool_block_from_exec(tool: std.json.Cursor) -> forge_ade_blood.rakit.age
     }
 }
 
+priv fn message_timestamp_ns(it: std.json.Cursor) -> u64 {
+    let ns = it.u64_or("timestamp_ns", it.u64_or("timestampNs", 0) catch { _ => 0 }) catch { _ => 0 }
+    if ns > 0 { return ns }
+    let iso = it.str_or("timestamp", "") catch { _ => "" }
+    if iso.trim().is_empty() { return 0 }
+    let ts = std.time.parse_rfc3339(iso.trim()) catch { _ => return 0 }
+    if ts.ns <= 0 { 0 } else { ts.ns.to_u64() }
+}
+
 priv fn message_duration_ms(it: std.json.Cursor) -> u64 {
+    let stored = it.u64_or("duration_ms", it.u64_or("durationMs", 0) catch { _ => 0 }) catch { _ => 0 }
+    if stored > 0 { return stored }
     let secs = it.f64_or("thinkingTimeSec", 0.0) catch { _ => 0.0 }
     if secs >= 1.0 {
         return (secs * 1000.0).to_u64()
@@ -356,6 +381,7 @@ pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blo
             let last_idx = all.len() - 1
             all[last_idx].role = role
             all[last_idx].duration_ms = message_duration_ms(it)
+            all[last_idx].timestamp_ns = message_timestamp_ns(it)
         }
         continue(i + 1)
     }
@@ -394,7 +420,8 @@ pub fn load_session_messages(
     let .Some(path) = find_session_file(data_dir, workspace_path, session_id) else {
         return []
     }
-    let raw = std.sys.Fs.read_text(path) catch { _ => return [] }
+    let raw = read_session_text_capped(path, 2500000)
+    if raw.is_empty() { return [] }
     parse_session_messages(raw, max_msgs)
 }
 
@@ -711,8 +738,63 @@ priv fn text_already_seen(msgs: Vec<forge_ade_blood.rakit.agent.AgentMessage>, t
     false
 }
 
-/// Load a bot DM the way native ModeBots does: home transcript plus legacy
-/// replies from other sessions that still carry this bot's `botId`.
+priv fn session_title_of(cur: std.json.Cursor) -> str {
+    let title = cur.str_or("title", "") catch { _ => "" }
+    if !title.trim().is_empty() { return title }
+    cur.str_or("name", "") catch { _ => "" }
+}
+
+/// When the profile `homeSessionId` file is empty, recover the live `{Bot} · Home` transcript.
+priv fn load_bot_home_fallback(
+    data_dir: str,
+    bot_id: str,
+    home_session_id: str,
+    max_msgs: u64,
+) -> Vec<forge_ade_blood.rakit.agent.AgentMessage> needs { std.sys.Fs } {
+    let best: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+    if data_dir.is_empty() || bot_id.trim().is_empty() { return best }
+    let sessions_root = std.path.join(data_dir, "sessions")
+    if !(std.sys.Fs.exists(sessions_root) ?? false) { return best }
+    let dirs = std.sys.Fs.list(sessions_root) catch { _ => return best }
+    for d in dirs {
+        if d.kind == .Dir {
+            let sub = std.path.join(sessions_root, d.name)
+            let files = std.sys.Fs.list(sub) catch { _ => continue }
+            for e in files {
+                if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" { continue }
+                let full = std.path.join(sub, e.name)
+                let raw = read_session_text_capped(full, 750000)
+                if raw.is_empty() { continue }
+                let tr = raw.trim()
+                if !tr.starts_with("{") { continue }
+                let cur = std.json.Cursor.new(tr)
+                let id = cur.str_or("id", "") catch { _ => "" }
+                let bid = cur.str_or("botId", "") catch { _ => "" }
+                if id.is_empty() || id == home_session_id || bid != bot_id { continue }
+                if !session_title_of(cur).contains("Home") { continue }
+                let msgs = parse_session_messages(raw, max_msgs)
+                if msgs.len() > best.len() { best = msgs }
+            }
+        } else if d.name.ends_with(".json") && d.name != "info.json" {
+            let full = std.path.join(sessions_root, d.name)
+            let raw = read_session_text_capped(full, 750000)
+            if raw.is_empty() { continue }
+            let tr = raw.trim()
+            if !tr.starts_with("{") { continue }
+            let cur = std.json.Cursor.new(tr)
+            let id = cur.str_or("id", "") catch { _ => "" }
+            let bid = cur.str_or("botId", "") catch { _ => "" }
+            if id.is_empty() || id == home_session_id || bid != bot_id { continue }
+            if !session_title_of(cur).contains("Home") { continue }
+            let msgs = parse_session_messages(raw, max_msgs)
+            if msgs.len() > best.len() { best = msgs }
+        }
+    }
+    best
+}
+
+/// Load a bot DM the way native ModeBots does: the Home transcript first.
+/// Legacy last-reply merge runs only when no Home transcript exists.
 pub fn load_bot_dm_messages(
     data_dir: str,
     bot_id: str,
@@ -724,6 +806,12 @@ pub fn load_bot_dm_messages(
         []
     } else {
         load_session_messages(data_dir, workspace_path, home_session_id, max_msgs)
+    }
+    if out.is_empty() {
+        let recovered = load_bot_home_fallback(data_dir, bot_id, home_session_id, max_msgs)
+        if !recovered.is_empty() { return recovered }
+    } else {
+        return out
     }
     if data_dir.is_empty() || bot_id.trim().is_empty() {
         return out
@@ -743,8 +831,8 @@ pub fn load_bot_dm_messages(
             for e in files {
                 if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" { continue }
                 let full = std.path.join(sub, e.name)
-                let raw = std.sys.Fs.read_text(full) catch { _ => continue }
-                if raw.len() > 750000 { continue }
+                let raw = read_session_text_capped(full, 750000)
+                if raw.is_empty() { continue }
                 let tr = raw.trim()
                 if !tr.starts_with("{") { continue }
                 let cur = std.json.Cursor.new(tr)
@@ -761,7 +849,8 @@ pub fn load_bot_dm_messages(
             }
         } else if d.name.ends_with(".json") && d.name != "info.json" {
             let full = std.path.join(sessions_root, d.name)
-            let raw = std.sys.Fs.read_text(full) catch { _ => continue }
+            let raw = read_session_text_capped(full, 750000)
+            if raw.is_empty() { continue }
             let tr = raw.trim()
             if !tr.starts_with("{") { continue }
             let cur = std.json.Cursor.new(tr)
@@ -797,15 +886,121 @@ pub fn load_bot_dm_messages(
         if text_already_seen(out, replies_tx[i]) { continue }
         out.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("bot-legacy-${replies_id[i]}", replies_tx[i].clone()))
     }
-    if out.len() <= max_msgs {
+    out
+}
+
+priv fn try_bot_task_summary(full: str, bot_id: str) -> Option<DiskSessionSummary> needs { std.sys.Fs } {
+    // Fast header-only probe: skip non-matching sessions without reading 900KB of messages!
+    let head = read_session_text_capped(full, 8192)
+    if head.is_empty() || !head.contains(bot_id) { return .None }
+    let raw = read_session_text_capped(full, 262144)
+    if raw.is_empty() { return .None }
+    let tr = raw.trim()
+    if !tr.starts_with("{") { return .None }
+    let cur = std.json.Cursor.new(tr)
+    let id = cur.str_or("id", "") catch { _ => "" }
+    let bid = cur.str_or("botId", "") catch { _ => "" }
+    if id.is_empty() || bid != bot_id { return .None }
+    if cur.bool_or("archived", false) catch { _ => false } { return .None }
+    let parent = cur.str_or("parentSessionId", "") catch { _ => "" }
+    if !parent.is_empty() { return .None }
+    .Some(DiskSessionSummary {
+        id,
+        title: cur.str_or("title", "Untitled task") catch { _ => "Untitled task" },
+        workspace_path: cur.str_or("workspacePath", "") catch { _ => "" },
+        updated_at: cur.str_or("updatedAt", "") catch { _ => "" },
+        status: cur.str_or("status", "") catch { _ => "" },
+        bot_id: bot_id.clone(),
+    })
+}
+
+/// Task/session records owned by a bot (`botId` on disk), newest first — native Bots inspector Tasks tab.
+/// Instant in-memory filter of bot tasks from already-indexed `all_sessions` (zero disk I/O).
+pub fn list_bot_tasks_from_index(
+    all: [DiskSessionSummary],
+    bot_id: str,
+    limit: u64 = 16,
+) -> Vec<DiskSessionSummary> {
+    let out: Vec<DiskSessionSummary> = []
+    let want = bot_id.trim()
+    if want.is_empty() || limit == 0 {
         return out
     }
-    let trimmed: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
-    let start = out.len() - max_msgs
-    for i in start..out.len() {
-        trimmed.push(out[i].clone())
+    for ds in all {
+        if ds.bot_id == want {
+            out.push(ds.clone())
+            if out.len() >= limit {
+                break
+            }
+        }
     }
-    trimmed
+    out
+}
+
+/// Fast direct single-file message loader when `file_path` is already known (zero directory scan).
+pub fn load_session_messages_from_file(
+    path: str,
+    max_msgs: u64 = 80,
+) -> Vec<forge_ade_blood.rakit.agent.AgentMessage> needs { std.sys.Fs } {
+    if path.trim().is_empty() {
+        return []
+    }
+    let raw = read_session_text_capped(path, 524288)
+    if raw.is_empty() {
+        return []
+    }
+    parse_session_messages(raw, max_msgs)
+}
+
+pub fn list_bot_task_summaries(
+    data_dir: str,
+    bot_id: str,
+    limit: u64 = 24,
+) -> Vec<DiskSessionSummary> needs { std.sys.Fs } {
+    let bucket: Vec<DiskSessionSummary> = []
+    if data_dir.is_empty() || bot_id.trim().is_empty() || limit == 0 {
+        return bucket
+    }
+    let sessions_root = std.path.join(data_dir, "sessions")
+    if !(std.sys.Fs.exists(sessions_root) ?? false) {
+        return bucket
+    }
+    let dirs = std.sys.Fs.list(sessions_root) catch { _ => return bucket }
+    for d in dirs {
+        if d.kind == .Dir {
+            let sub = std.path.join(sessions_root, d.name)
+            let files = std.sys.Fs.list(sub) catch { _ => continue }
+            for e in files {
+                if e.kind == .Dir || !e.name.ends_with(".json") || e.name == "info.json" { continue }
+                if try_bot_task_summary(std.path.join(sub, e.name), bot_id) is .Some(ds) {
+                    bucket.push(ds)
+                }
+            }
+        } else if d.name.ends_with(".json") && d.name != "info.json" {
+            if try_bot_task_summary(std.path.join(sessions_root, d.name), bot_id) is .Some(ds) {
+                bucket.push(ds)
+            }
+        }
+    }
+    for i in 1..bucket.len() {
+        let j = i
+        loop {
+            if j == 0 { break }
+            if bucket[j - 1].updated_at >= bucket[j].updated_at { break }
+            let tmp = bucket[j].clone()
+            bucket[j] = bucket[j - 1].clone()
+            bucket[j - 1] = tmp
+            j -= 1
+        }
+    }
+    if bucket.len() <= limit {
+        return bucket
+    }
+    let out: Vec<DiskSessionSummary> = []
+    for i in 0..limit {
+        out.push(bucket[i].clone())
+    }
+    out
 }
 
 /// Read one persisted session summary by id.
@@ -813,7 +1008,8 @@ pub fn load_session_summary(data_dir: str, workspace_path: str, session_id: str)
     let .Some(path) = find_session_file(data_dir, workspace_path, session_id) else {
         return .None
     }
-    let raw = std.sys.Fs.read_text(path) catch { _ => return .None }
+    let raw = read_session_text_capped(path, 2500000)
+    if raw.is_empty() { return .None }
     let tr = raw.trim()
     if !tr.starts_with("{") { return .None }
     let cur = std.json.Cursor.new(tr)

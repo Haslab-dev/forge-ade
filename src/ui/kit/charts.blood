@@ -1,0 +1,108 @@
+namespace forge_ade_blood.ui.kit
+
+// ForgeADE Blood UI Kit — Data Visualization & Quota Charts (inspired by PoraUI Charts).
+// Pure retained `v.canvas_static` primitives for Accounts & Usage, Quota Modal, and Turn Telemetry.
+
+/// Horizontal quota bar with semantic thresholds (< 70% emerald, 70-89% amber, >= 90% rose).
+pub fn quota_meter<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    used_pct: u64,
+    reset_hint: str,
+    t: KitTheme,
+) {
+    let clamped = if used_pct > 100 { 100 } else { used_pct }
+    let bar_col = if clamped >= 90 { t.danger } else if clamped >= 70 { t.warn } else { t.ok }
+    let frac = clamped.to_f32() / 100.0
+    let st_lbl = v.style(ui.Style { color: .Some(t.text), font: t.font_xs(.Medium) })
+    let st_meta = v.style(ui.Style { color: .Some(t.text_muted), font: t.font_mono(11.0, .Regular) })
+    let st_pct = v.style(ui.Style { color: .Some(bar_col), font: t.font_mono(11.5, .SemiBold) })
+    let track_w: f32 = 220.0
+    let fill_w = frac * track_w
+    let st_trk = v.style(ui.Style { bg: .Some(t.border_subtle), radius: 999.0 })
+    let st_fl = v.style(ui.Style { bg: .Some(bar_col), radius: 999.0 })
+
+    v.col(key, ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+        v.row("${key}-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("${key}-l", label, st_lbl)
+            v.row("${key}-r", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                if !reset_hint.is_empty() {
+                    v.text("${key}-rst", reset_hint, st_meta)
+                }
+                v.text("${key}-pct", "${clamped}%", st_pct)
+            }
+        }
+        v.row("${key}-trk", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 6.0 }, style: st_trk }) { mut v =>
+            if fill_w > 1.0 {
+                v.rect("${key}-fl", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 6.0 }, style: st_fl })
+            }
+        }
+    }
+}
+
+/// Compact vector sparkline chart for token throughput / daily usage trends.
+pub fn sparkline<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    values: Vec<f32>,
+    w: f32,
+    h: f32,
+    stroke_col: ui.Color,
+    t: KitTheme,
+) {
+    let n = values.len()
+    let max_v: f32 = 1.0
+    for val in values {
+        if val > max_v { max_v = val }
+    }
+    let grid_col = t.border_subtle
+    v.canvas_static(key, ui.Size { w, h }) { mut ctx =>
+        let base_y = h - 3.0
+        ctx.line(ui.canvas.Pt.new(0.0, base_y), ui.canvas.Pt.new(w, base_y), ui.canvas.StrokeStyle { width: 1.0, ink: grid_col })
+        if n >= 2 {
+            let step_x = (w - 4.0) / (n - 1).to_f32()
+            let st = ui.canvas.StrokeStyle { width: 1.8, ink: stroke_col, caps: ui.CAP_ROUND }
+            for i in 0..(n - 1) {
+                let x0 = 2.0 + i.to_f32() * step_x
+                let y0 = base_y - (values[i] / max_v) * (h - 8.0)
+                let x1 = 2.0 + (i + 1).to_f32() * step_x
+                let y1 = base_y - (values[i + 1] / max_v) * (h - 8.0)
+                ctx.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), st)
+            }
+        }
+    }
+}
+
+/// Compact vertical bar chart for multi-provider usage comparison.
+pub fn mini_bar_chart<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    labels: Vec<str>,
+    values: Vec<u64>,
+    bar_col: ui.Color,
+    t: KitTheme,
+) {
+    let n = if labels.len() < values.len() { labels.len() } else { values.len() }
+    let max_v: u64 = 1
+    for i in 0..n {
+        if values[i] > max_v { max_v = values[i] }
+    }
+    let st_lbl = v.style(ui.Style { color: .Some(t.text_muted), font: t.font_mono(10.0, .Regular) })
+    let st_val = v.style(ui.Style { color: .Some(t.text), font: t.font_mono(10.0, .SemiBold) })
+    let st_bar = v.style(ui.Style { bg: .Some(bar_col), radius: 4.0 })
+    let st_trk = v.style(ui.Style { bg: .Some(t.border_subtle), radius: 4.0 })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 84.0 }, gap: 10.0, align: .End }) { mut v =>
+        for i in 0..n {
+            let pct = (values[i].to_f32() / max_v.to_f32())
+            let bh = if pct * 48.0 < 4.0 { 4.0 } else { pct * 48.0 }
+            v.col("${key}-c-$i", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .End }) { mut v =>
+                v.text("${key}-v-$i", "${values[i]}", st_val)
+                v.col("${key}-bw-$i", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 48.0 }, justify: .End, style: st_trk }) { mut v =>
+                    v.rect("${key}-b-$i", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: bh }, style: st_bar })
+                }
+                v.text("${key}-l-$i", labels[i], st_lbl)
+            }
+        }
+    }
+}

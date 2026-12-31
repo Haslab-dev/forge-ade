@@ -47,11 +47,17 @@ priv fn strip_md_links_plain(s: str) -> str {
     cur
 }
 
-/// Strip inline Markdown delimiters (`[label](url)`, `**`, `__`, `*`, `` ` ``) safely preserving UTF-8.
+/// Strip outer link syntax while keeping backticks intact so `extract_file_links` can turn
+/// inline `` `src/foo.blood` `` mentions into clickable file pills.
 pub fn strip_inline_md(s: str) -> str {
     let unlinked = strip_md_links(s)
-    let clean = unlinked.replace("**", "").replace("__", "").replace("`", "")
+    let clean = unlinked.replace("**", "").replace("__", "")
     clean.replace(" * ", " __STAR__ ").replace("*", "").replace(" __STAR__ ", " * ")
+}
+
+/// Strip ALL inline Markdown delimiters (including backticks) for plain-text headings/labels.
+pub fn strip_inline_plain(s: str) -> str {
+    strip_inline_md(s).replace("`", "")
 }
 
 /// Split `"1. **Title** — body"` into `(prefix, body)` if line begins with digits + `. `.
@@ -115,23 +121,37 @@ pub fn parse_blocks(raw: str) -> Vec<MdBlock> {
             if inner.replace("-", "").replace("|", "").replace(":", "").trim().is_empty() {
                 continue
             }
+            let safe = inner.replace("\\|", "__ESC_PIPE__")
             let cells: Vec<str> = []
-            for part in inner.split("|") {
-                cells.push(strip_inline_md(part.trim()))
+            for part in safe.split("|") {
+                cells.push(strip_inline_md(part.trim().replace("__ESC_PIPE__", "|")))
             }
             blocks.push(MdBlock.TableRow { cells })
             continue
         }
+        if trimmed.starts_with("###### ") || trimmed.starts_with("##### ") || trimmed.starts_with("#### ") {
+            let off = if trimmed.starts_with("###### ") { 7 } else if trimmed.starts_with("##### ") { 6 } else { 5 }
+            blocks.push(MdBlock.Heading { level: 3, text: strip_inline_plain(trimmed[off..trimmed.len()].trim()) })
+            continue
+        }
         if trimmed.starts_with("### ") {
-            blocks.push(MdBlock.Heading { level: 3, text: strip_inline_md(trimmed[4..trimmed.len()].trim()) })
+            blocks.push(MdBlock.Heading { level: 3, text: strip_inline_plain(trimmed[4..trimmed.len()].trim()) })
             continue
         }
         if trimmed.starts_with("## ") {
-            blocks.push(MdBlock.Heading { level: 2, text: strip_inline_md(trimmed[3..trimmed.len()].trim()) })
+            blocks.push(MdBlock.Heading { level: 2, text: strip_inline_plain(trimmed[3..trimmed.len()].trim()) })
             continue
         }
         if trimmed.starts_with("# ") {
-            blocks.push(MdBlock.Heading { level: 1, text: strip_inline_md(trimmed[2..trimmed.len()].trim()) })
+            blocks.push(MdBlock.Heading { level: 1, text: strip_inline_plain(trimmed[2..trimmed.len()].trim()) })
+            continue
+        }
+        if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") {
+            blocks.push(MdBlock.Bullet { text: "☑ ${strip_inline_md(trimmed[6..trimmed.len()].trim())}" })
+            continue
+        }
+        if trimmed.starts_with("- [ ] ") {
+            blocks.push(MdBlock.Bullet { text: "☐ ${strip_inline_md(trimmed[6..trimmed.len()].trim())}" })
             continue
         }
         if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
@@ -153,6 +173,68 @@ pub fn parse_blocks(raw: str) -> Vec<MdBlock> {
     blocks
 }
 
+/// Paths listed under a native `Attached files:` block (`@/abs/path` lines).
+pub fn user_attachment_paths(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let idx = text.find("Attached files:") catch { _ => return out }
+    let rest = text[idx..text.len()]
+    let in_block = false
+    for line in rest.lines() {
+        let trimmed = line.trim()
+        if !in_block {
+            if trimmed.starts_with("Attached files:") {
+                in_block = true
+            }
+            continue
+        }
+        if trimmed.is_empty() { break }
+        if trimmed.starts_with("@") {
+            out.push(trimmed[1..trimmed.len()].trim())
+        }
+    }
+    out
+}
+
+/// Drop the native `Attached files:` block so the user bubble shows only the prompt.
+pub fn strip_user_attachments(text: str) -> str {
+    let idx = text.find("Attached files:") catch { _ => return text.clone() }
+    let before = text[0..idx].trim()
+    let rest = text[idx..text.len()]
+    let in_block = false
+    let after: Vec<str> = []
+    let skipping = true
+    for line in rest.lines() {
+        let trimmed = line.trim()
+        if skipping {
+            if !in_block {
+                if trimmed.starts_with("Attached files:") {
+                    in_block = true
+                }
+                continue
+            }
+            if trimmed.is_empty() {
+                skipping = false
+                continue
+            }
+            if trimmed.starts_with("@") { continue }
+            skipping = false
+            after.push(line.clone())
+            continue
+        }
+        after.push(line.clone())
+    }
+    let tail = std.text.join(after, "\n").trim()
+    if before.is_empty() { tail } else if tail.is_empty() { before } else { "${before}\n${tail}" }
+}
+
+/// Wall-clock `HH:MM` for chat timestamps. Offset matches this host (UTC+7).
+pub fn clock_hhmm(timestamp_ns: u64) -> str {
+    if timestamp_ns == 0 { return "" }
+    let ts = std.time.Timestamp { ns: timestamp_ns.to_i64() }
+    let dt = std.time.at_offset(ts, 7 * 3600)
+    std.time.format_civil(dt, "%H:%M")
+}
+
 /// Mask an API key so secrets are never shown in plaintext unless toggled open.
 pub fn mask_secret(secret: str) -> str {
     let s = secret.trim()
@@ -162,7 +244,9 @@ pub fn mask_secret(secret: str) -> str {
     if s.len() <= 8 {
         return "••••••••"
     }
-    let prefix = s[0..4].clone()
-    let suffix = s[(s.len() - 4)..s.len()].clone()
+    let p_end = s.floor_char_boundary(4)
+    let s_start = s.floor_char_boundary(s.len() - 4)
+    let prefix = s[0..p_end].clone()
+    let suffix = s[s_start..s.len()].clone()
     "${prefix}••••••••${suffix}"
 }

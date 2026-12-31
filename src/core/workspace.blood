@@ -23,6 +23,7 @@ pub struct FileSearchOptions {
     include_ext: str = ""
     use_default_excludes: bool = true
     match_case: bool = false
+    whole_word: bool = false
     max_hits: u64 = 200
 }
 
@@ -291,7 +292,7 @@ pub fn WorkspaceState.search_files(ws: WorkspaceState, opts: FileSearchOptions) 
             } else {
                 forge_ade_blood.rakit.permission.to_lower_ascii(line)
             }
-            if hay.contains(needle) {
+            if hay.contains(needle) && (!opts.whole_word || line_has_whole_word(hay, needle)) {
                 hits.push(FileSearchHit {
                     path: f.relative_path.clone(),
                     line: line_no,
@@ -301,6 +302,51 @@ pub fn WorkspaceState.search_files(ws: WorkspaceState, opts: FileSearchOptions) 
                 if hits.len() >= max_hits || per_file >= 20 {
                     break
                 }
+            }
+        }
+    }
+    hits
+}
+
+priv fn is_word_char(ch: str) -> bool {
+    if ch.is_empty() { return false }
+    ch == "_" || (ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")
+}
+
+priv fn line_has_whole_word(hay: str, needle: str) -> bool {
+    if needle.is_empty() { return false }
+    loop (start: u64 = 0) {
+        if start >= hay.len() { break false }
+        let rest = hay[start..hay.len()]
+        let found = rest.find(needle) catch { _ => break false }
+        let at = start + found
+        let before_ok = if at == 0 { true } else { !is_word_char(hay[at - 1..at]) }
+        let after = at + needle.len()
+        let after_ok = if after >= hay.len() { true } else { !is_word_char(hay[after..after + 1]) }
+        if before_ok && after_ok { break true }
+        continue(at + 1)
+    }
+}
+
+/// Scan workspace files for outline symbols matching `query`.
+pub fn WorkspaceState.search_symbols(ws: WorkspaceState, query: str, max_hits: u64 = 80) -> Vec<FileSearchHit> needs { std.sys.Fs } {
+    let q = forge_ade_blood.rakit.permission.to_lower_ascii(query.trim())
+    let hits: Vec<FileSearchHit> = []
+    let cap = if max_hits == 0 { 80 } else { max_hits }
+    for f in ws.files {
+        if hits.len() >= cap { break }
+        if f.is_dir || !matches_search_filters(f.relative_path, "", true) { continue }
+        let body = std.sys.Fs.read_text(f.full_path) catch { _ => continue }
+        let clipped = if body.len() > 120000 { body[0..120000].clone() } else { body.clone() }
+        for sym in extract_symbols(f.relative_path, clipped) {
+            if hits.len() >= cap { break }
+            let name_l = forge_ade_blood.rakit.permission.to_lower_ascii(sym.name)
+            if q.is_empty() || name_l.contains(q) {
+                hits.push(FileSearchHit {
+                    path: f.relative_path.clone(),
+                    line: sym.line,
+                    text: "${sym.kind} ${sym.name}",
+                })
             }
         }
     }
@@ -407,9 +453,14 @@ pub fn build_tree_rows(
         return out
     }
 
-    let seen_dirs: Vec<str> = []
-    let seen_files: Vec<str> = []
+    let seen_dirs: Map<str, bool> = Map.new()
+    let seen_files: Map<str, bool> = Map.new()
+    let exp_map: Map<str, bool> = Map.new()
+    for d in expanded_dirs {
+        exp_map.insert(d.clone(), true)
+    }
     for f in files {
+        if out.len() >= max_rows { break }
         if f.relative_path.is_empty() { continue }
         let parts = f.relative_path.split("/")
         let parent_open = true
@@ -422,14 +473,14 @@ pub fn build_tree_rows(
             let is_leaf_file = i == last_idx && !f.is_dir
             if !parent_open { break }
             if is_leaf_file {
-                if !has_str(seen_files, prefix) && out.len() < max_rows {
-                    seen_files.push(prefix.clone())
+                if !seen_files.contains(prefix) && out.len() < max_rows {
+                    seen_files.insert(prefix.clone(), true)
                     out.push(TreeRow { label: seg, rel_path: prefix.clone(), depth: i, is_dir: false, expanded: false })
                 }
             } else {
-                let exp = has_str(expanded_dirs, prefix)
-                if !has_str(seen_dirs, prefix) && out.len() < max_rows {
-                    seen_dirs.push(prefix.clone())
+                let exp = exp_map.contains(prefix)
+                if !seen_dirs.contains(prefix) && out.len() < max_rows {
+                    seen_dirs.insert(prefix.clone(), true)
                     out.push(TreeRow { label: seg, rel_path: prefix.clone(), depth: i, is_dir: true, expanded: exp })
                 }
                 if !exp {

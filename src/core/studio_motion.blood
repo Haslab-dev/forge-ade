@@ -1,0 +1,50 @@
+namespace forge_ade_blood.core.studio_motion
+
+/// Maximum paint undo stack budget (32 MB cap, commit `1463ab7`).
+pub const PAINT_UNDO_CAP_BYTES: u64 = 33554432
+
+/// Clamp a paint clipBase alpha blend factor to [0.0, 1.0] (guards NaN/out-of-range, `1463ab7`).
+pub fn clamp_blend(alpha: f32) -> f32 {
+    if alpha < 0.0 {
+        return 0.0
+    }
+    if alpha > 1.0 {
+        return 1.0
+    }
+    alpha
+}
+
+/// Deterministic cubic-bezier / ease-out-cubic motion curve (`c465ae2`).
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let x = clamp_blend(t)
+    let inv = 1.0 - x
+    1.0 - (inv * inv * inv)
+}
+
+/// Studio v2 deterministic motion keyframe state.
+pub struct MotionTrack {
+    fps: u32 = 60
+    duration_ms: u64 = 3000
+    current_frame: u64 = 0
+    playing: bool = false
+}
+
+pub fn MotionTrack.new(fps: u32 = 60, duration_ms: u64 = 3000) -> MotionTrack {
+    MotionTrack {
+        fps,
+        duration_ms,
+        current_frame: 0,
+        playing: false,
+    }
+}
+
+pub fn MotionTrack.total_frames(m: MotionTrack) -> u64 {
+    let f = (m.duration_ms * m.fps.to_u64()) / 1000
+    if f == 0 { 1 } else { f }
+}
+
+pub fn MotionTrack.progress(m: MotionTrack) -> f32 {
+    let total = m.total_frames()
+    let raw = m.current_frame.to_f32() / total.to_f32()
+    clamp_blend(raw)
+}

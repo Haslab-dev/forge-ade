@@ -99,11 +99,12 @@ pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails 
         if sess.messages.is_empty() && (std.sys.Fs.exists(path) ?? false) {
             continue
         }
-        // Native sessions keep `toolExecutions` / `content`. Never replace that file
+        // Native Go sessions keep `toolExecutions`. Never replace those files
         // with the Blood in-memory shape, or worked groups disappear on reload.
+        // Blood-created sessions save follow-up turns normally!
         if std.sys.Fs.exists(path) ?? false {
             let existing = std.sys.Fs.read_text(path) catch { _ => "" }
-            if existing.contains("\"toolExecutions\"") || existing.contains("\"content\"") {
+            if existing.contains("\"toolExecutions\"") {
                 continue
             }
         }

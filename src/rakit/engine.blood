@@ -16,6 +16,15 @@ pub struct RakitEngine {
     acp: forge_ade_blood.rakit.acp.AcpManager
     loop_detector: forge_ade_blood.rakit.loop_detector.LoopDetector
     thrash: forge_ade_blood.rakit.loop_detector.ThrashState
+    canonical: forge_ade_blood.rakit.agentconfig.CanonicalConfig
+    harness: forge_ade_blood.rakit.harness.HarnessState
+    brain: forge_ade_blood.rakit.orchestration.BrainState
+    ledger: forge_ade_blood.rakit.orchestration.SessionLedger
+    verification: forge_ade_blood.rakit.orchestration.VerificationGate
+    swarm: forge_ade_blood.rakit.orchestration.SwarmCoordinator
+    mcp: forge_ade_blood.rakit.mcp.MCPManager
+    plan_mode: forge_ade_blood.rakit.tools_ext.PlanModeState
+    file_state: forge_ade_blood.rakit.tools_ext.FileStateTracker
     checkpoint_turn: u64 = 0
     turn_session: str = ""
     turn_msg_id: str = ""
@@ -42,6 +51,15 @@ pub fn RakitEngine.new(home: str, workspace: str) -> RakitEngine {
         acp: forge_ade_blood.rakit.acp.AcpManager.new(home.clone()),
         loop_detector: forge_ade_blood.rakit.loop_detector.LoopDetector.new(),
         thrash: forge_ade_blood.rakit.loop_detector.ThrashState.new(),
+        canonical: forge_ade_blood.rakit.agentconfig.CanonicalConfig.new(),
+        harness: forge_ade_blood.rakit.harness.HarnessState.new(),
+        brain: forge_ade_blood.rakit.orchestration.BrainState.new(),
+        ledger: forge_ade_blood.rakit.orchestration.SessionLedger.new(),
+        verification: forge_ade_blood.rakit.orchestration.VerificationGate.new(),
+        swarm: forge_ade_blood.rakit.orchestration.SwarmCoordinator.new(),
+        mcp: forge_ade_blood.rakit.mcp.MCPManager.new(),
+        plan_mode: forge_ade_blood.rakit.tools_ext.PlanModeState {},
+        file_state: forge_ade_blood.rakit.tools_ext.FileStateTracker.new(),
     }
 }
 
@@ -52,6 +70,8 @@ pub fn RakitEngine.load(mut e: RakitEngine) needs { std.sys.Env, std.sys.Fs, std
     e.acp.load()
     e.memory.reload()
     e.skills.reload()
+    e.canonical = forge_ade_blood.rakit.agentconfig.load_canonical_config(e.workspace, e.home)
+    e.mcp.load_from_canonical(e.canonical)
 }
 
 /// Persist providers and sessions to disk.
@@ -214,17 +234,18 @@ pub fn RakitEngine.tools_openai_json(e: RakitEngine) -> str {
 }
 
 /// Parse common flat string fields from a tool call's JSON arguments, normalizing common aliases.
-priv fn parse_tool_args_map(args_json: str) -> Map<str, str> {
+pub fn parse_tool_args_map(args_json: str) -> Map<str, str> {
     let m: Map<str, str> = Map.new()
     let tr = args_json.trim()
     if !tr.starts_with("{") {
         return m
     }
     let cur = std.json.Cursor.new(tr)
-    let keys: [str; 16] = [
+    let keys: [str; 20] = [
         "path", "file_path", "filePath", "TargetFile",
         "content", "command", "cmd", "CommandLine",
         "query", "pattern", "dir", "directory",
+        "old", "new", "target", "replacement",
         "old_str", "new_str", "old_string", "new_string",
     ]
     for k in keys {
@@ -243,10 +264,14 @@ priv fn parse_tool_args_map(args_json: str) -> Map<str, str> {
         else if m.lookup("CommandLine") is .Some(v) { m.insert("command", v) }
     }
     if m.lookup("old_str") is .None {
-        if m.lookup("old_string") is .Some(v) { m.insert("old_str", v) }
+        if m.lookup("old") is .Some(v) { m.insert("old_str", v) }
+        else if m.lookup("old_string") is .Some(v) { m.insert("old_str", v) }
+        else if m.lookup("target") is .Some(v) { m.insert("old_str", v) }
     }
     if m.lookup("new_str") is .None {
-        if m.lookup("new_string") is .Some(v) { m.insert("new_str", v) }
+        if m.lookup("new") is .Some(v) { m.insert("new_str", v) }
+        else if m.lookup("new_string") is .Some(v) { m.insert("new_str", v) }
+        else if m.lookup("replacement") is .Some(v) { m.insert("new_str", v) }
     }
     if m.lookup("dir") is .None {
         if m.lookup("directory") is .Some(v) { m.insert("dir", v) }
@@ -372,6 +397,8 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
     }
     let tools_json = e.tools_openai_json()
     let perm_mode = e.agents.sessions[idx].permission_mode
+    e.llm.stream_key = e.turn_session.clone()
+    e.llm.reasoning_effort = e.agents.sessions[idx].reasoning_effort.clone()
     if !e.stream_started {
         e.llm.start_stream(profile, model, e.turn_wire, 4096, tools_json) catch {
             _ => {}
@@ -384,13 +411,21 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
         let msg_idx_live = e.assistant_msg_index(idx)
         if msg_idx_live is .Some(mi) && polled.content.len() > e.stream_text.len() {
             e.stream_text = polled.content.clone()
-            let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
-            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() })
-            e.agents.sessions[idx].messages[mi].blocks = blocks
+            // Preserve prior tool_call and thinking blocks while streaming text!
+            let kept: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+            for blk in e.agents.sessions[idx].messages[mi].blocks {
+                if blk.block_type != "text" || blk.text.trim() != "" {
+                    if blk.block_type != "text" {
+                        kept.push(blk.clone())
+                    }
+                }
+            }
+            kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() })
+            e.agents.sessions[idx].messages[mi].blocks = kept
         }
         return true
     }
-    let resp = if !polled.content.is_empty() || !polled.tool_calls.is_empty() {
+    let resp = if !polled.content.is_empty() || !polled.tool_calls.is_empty() || !polled.reasoning_content.is_empty() {
         polled
     } else {
         e.llm.chat(profile, model, e.turn_wire, 4096, tools_json) catch {
@@ -401,6 +436,7 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
         }
     }
     e.stream_started = false
+    e.stream_text = ""
     e.agents.sessions[idx].prompt_tokens += resp.usage.prompt_tokens
     e.agents.sessions[idx].completion_tokens += resp.usage.completion_tokens
     e.turn_step += 1
@@ -410,12 +446,15 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
     }
     if resp.tool_calls.is_empty() {
         if msg_idx is .Some(mi) {
-            let blocks: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
-            if !resp.reasoning_content.is_empty() {
-                blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: resp.reasoning_content.clone() })
+            // Preserve all accumulated tool_call and thinking blocks across multi-step turns!
+            let kept: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+            for blk in e.agents.sessions[idx].messages[mi].blocks {
+                if blk.block_type != "text" {
+                    kept.push(blk.clone())
+                }
             }
-            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: resp.content.clone() })
-            e.agents.sessions[idx].messages[mi].blocks = blocks
+            kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: resp.content.clone() })
+            e.agents.sessions[idx].messages[mi].blocks = kept
         }
         return false
     }
@@ -434,7 +473,7 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
         } else {
             e.execute_tool_checked(e.turn_session, tc.function.name, amap, perm_mode)
         }
-        let out_preview = if tout.output.len() > 1200 { tout.output[0..1200].clone() } else { tout.output.clone() }
+        let out_preview = forge_ade_blood.core.fsutil.clip_utf8(tout.output, 1200)
         if msg_idx is .Some(mi) {
             e.agents.sessions[idx].messages[mi].blocks.push(forge_ade_blood.rakit.agent.ContentBlock {
                 block_type: "tool_call",

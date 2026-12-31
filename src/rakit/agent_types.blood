@@ -128,7 +128,7 @@ pub fn title_from_prompt(prompt: str) -> str {
         return "New task"
     }
     if t.len() > 48 {
-        return "${t[0..47]}…"
+        return forge_ade_blood.core.fsutil.clip_ellipsis(t, 48)
     }
     t
 }

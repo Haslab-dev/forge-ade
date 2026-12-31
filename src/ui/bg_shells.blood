@@ -1,0 +1,111 @@
+namespace forge_ade_blood.ui
+
+// Background Shells Composer Pill & Live Tail Popover Modal
+// ported from `../forge-ade/app/native/pkg/ui/bg_shells.go`.
+
+pub fn draw_bg_shell_pill(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let running_cnt: u64 = 0
+    for tab in s.term_rt.tabs {
+        if tab.running { running_cnt += 1 }
+    }
+    if running_cnt == 0 { return }
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let st_pill = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        hover_bg: .Some(pal.c_hover()),
+        border: .Some(pal.c_border()),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(10.0, 4.0),
+    })
+    let st_dot = v.style(ui.Style { bg: .Some(c_ok), radius: 999.0 })
+    let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: forge_ade_blood.core.theme.font_medium(11.0) })
+    v.row("bg-shell-pill", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_pill }) { mut v =>
+        v.on_click(Msg.ToggleBgShellsModal)
+        v.rect("bg-sp-dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
+        v.text("bg-sp-tx", "$running_cnt shell(s) running", st_tx)
+    }
+}
+
+pub fn draw_bg_shells_modal(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_elev = forge_ade_blood.core.theme.rgb(pal.elevated)
+    let c_border = pal.c_border()
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+
+    let st_card = v.style(ui.Style {
+        bg: .Some(c_elev),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
+        pad: ui.Insets.all(14.0),
+        shadow_blur: 28.0,
+        shadow_dy: 8.0,
+        shadow_alpha: 0.36,
+    })
+    let st_sub = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.all(10.0),
+    })
+    let st_h = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(14.0) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_mono(11.5) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(10.5) })
+
+    let shells = s.term_rt.list_bg_shells()
+    v.col("bgs-modal", ui.Box { w: .Fixed { pt: 620.0 }, max_h: 480.0, gap: 10.0, style: st_card }) { mut v =>
+        v.row("bgs-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("bgs-t", "Background Shells & Live PTYs (${shells.len()})", st_h)
+            v.row("bgs-ha", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                chip_btn(mut v, "bgs-new", "+ New Shell", "", true, pal, Msg.TermNewLocalTab)
+                hdr_tabler_btn(s, mut v, "bgs-x", "X", false, pal, Msg.CloseOverlays)
+            }
+        }
+        v.scroll("bgs-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            if shells.is_empty() {
+                v.text("bgs-empty", "No running PTY shells. Click '+ New Shell' to spawn a live terminal.", st_mu)
+            } else {
+                for si in 0..shells.len() {
+                    let sh = shells[si]
+                    v.col("bgs-i-$si", ui.Box { w: .Fill, gap: 6.0, style: st_sub }) { mut v =>
+                        v.row("bgs-ih-$si", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.row("bgs-ihl-$si", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("bgs-is-$si", if sh.running { "● LIVE" } else { "○ EXITED" }, if sh.running { st_ok } else { st_mu })
+                                v.text("bgs-in-$si", sh.label, st_tx)
+                                v.text("bgs-ic-$si", sh.command, st_mu)
+                            }
+                            v.row("bgs-iha-$si", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                chip_btn(mut v, "bgs-f-$si", "Focus", "", false, pal, Msg.TermSelectTab { index: si })
+                                chip_btn(mut v, "bgs-k-$si", "Kill", "", false, pal, Msg.TermCloseTab { index: si })
+                            }
+                        }
+                        if !sh.tail.trim().is_empty() {
+                            v.col("bgs-tail-$si", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                let lines: Vec<str> = []
+                                for l in sh.tail.lines() { lines.push(l.clone()) }
+                                let start = if lines.len() > 10 { lines.len() - 10 } else { 0 }
+                                for li in start..lines.len() {
+                                    v.text("bgs-tl-$si-$li", lines[li], st_mono)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

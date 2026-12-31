@@ -1,0 +1,172 @@
+namespace forge_ade_blood.tests.port_parity
+
+test "Phase 1: atomic write_text_atomic roundtrip without leftover temp" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("forge-atomic-")?
+        let target = std.path.join(tmp.path(), "state.json")
+        let res = forge_ade_blood.core.fsutil.write_text_atomic(target, "{\"ok\":true}")
+        assert(res is .Ok(_))
+        let got = std.sys.Fs.read_text(target) catch { _ => "" }
+        tmp.close()?
+        assert(got == "{\"ok\":true}")
+    }
+}
+
+test "Phase 1: canonical rakitkode.json validation and roundtrip" {
+    let cfg = forge_ade_blood.rakit.agentconfig.CanonicalConfig.new()
+    cfg.upsert_provider("openai", forge_ade_blood.rakit.agentconfig.CanonicalProvider {
+        id: "openai",
+        name: "OpenAI",
+        kind: "openai-compatible",
+        base_url: "https://api.openai.com/v1",
+        api_key: "",
+        api_key_env: "OPENAI_API_KEY",
+        protocol: forge_ade_blood.rakit.agentconfig.PROTOCOL_CHAT_COMPLETIONS,
+    })
+    cfg.upsert_mcp_server("fs", forge_ade_blood.rakit.agentconfig.CanonicalMCPServer {
+        name: "fs",
+        transport: forge_ade_blood.rakit.agentconfig.TRANSPORT_STDIO,
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-filesystem"],
+        env: Map.new(),
+        url: "",
+        headers: Map.new(),
+        enabled: true,
+    })
+    cfg.defaults.model = "openai/gpt-4o"
+    assert(cfg.validate() is .Ok(_))
+    let encoded = forge_ade_blood.rakit.agentconfig.encode_canonical_json(cfg)
+    let decoded = forge_ade_blood.rakit.agentconfig.parse_canonical_json(encoded)
+    assert(decoded.has_provider("openai"))
+    assert(decoded.defaults.model == "openai/gpt-4o")
+}
+
+test "Phase 2: RakitKode thought scanner, thrash detector, compaction, universal tools" {
+    let scan = forge_ade_blood.rakit.harness.scan_thoughts("<think>plan step 1</think>Hello user!")
+    assert(scan.has_thinking)
+    assert(scan.thinking == "plan step 1")
+    assert(scan.visible == "Hello user!")
+
+    let td = forge_ade_blood.rakit.harness.ThrashDetector.new(6, 3)
+    assert(!td.record_failure("edit:main.blood"))
+    assert(!td.record_failure("edit:main.blood"))
+    assert(td.record_failure("edit:main.blood"))
+
+    assert(forge_ade_blood.rakit.orchestration.is_universal_tool("load_mcp_tools"))
+    assert(forge_ade_blood.rakit.orchestration.is_universal_tool("swarm_spawn"))
+    let tps = forge_ade_blood.rakit.orchestration.compute_tps(500, 2000)
+    assert(tps > 249.0 && tps < 251.0)
+}
+
+test "Phase 3-8: Crisp Rounded UI Kit, Quota, SplitGrid, Bot Isolation, Studio Motion" {
+    assert(forge_ade_blood.ui.kit.button_height(true) == 28.0)
+    assert(forge_ade_blood.ui.kit.button_height(false) == 30.0)
+
+    let qt = forge_ade_blood.core.quota.QuotaTracker.new()
+    qt.upsert(forge_ade_blood.core.quota.ProviderQuota { provider_id: "anthropic", label: "Claude", used_pct: 64.5 })
+    assert(qt.peak_pct() > 64.0)
+
+    let grid = forge_ade_blood.ui.split_grid.SplitGridState.new()
+    grid.set_layout(.QuadGrid)
+    assert(grid.panes.len() == 4)
+
+    let iso = forge_ade_blood.core.bot_isolation.BotIsolationState.new()
+    assert(!iso.set_bot_model("muse", "openai", "gpt-4o"))
+    assert(iso.set_bot_model("muse", "anthropic", "claude-sonnet-4"))
+
+    let track = forge_ade_blood.core.studio_motion.MotionTrack.new(60, 2000)
+    assert(track.total_frames() == 120)
+    assert(forge_ade_blood.core.studio_motion.clamp_blend(1.5) == 1.0)
+    assert(forge_ade_blood.core.studio_motion.clamp_blend(-0.2) == 0.0)
+}
+
+test "Multi-language syntax tokenizer covers JS, TS, Go, Rust, Python, C, Arca, Blood" {
+    assert(forge_ade_blood.core.syntax.detect_lang("app.blood") == "blood")
+    assert(forge_ade_blood.core.syntax.detect_lang("actor.arca") == "arca")
+    assert(forge_ade_blood.core.syntax.detect_lang("main.go") == "go")
+    assert(forge_ade_blood.core.syntax.detect_lang("lib.rs") == "rust")
+    assert(forge_ade_blood.core.syntax.detect_lang("index.tsx") == "ts")
+    assert(forge_ade_blood.core.syntax.detect_lang("script.py") == "python")
+    assert(forge_ade_blood.core.syntax.detect_lang("bridge.m") == "c")
+
+    let spans = forge_ade_blood.core.syntax.highlight_line("pub fn hello(x: u64) -> str { \"hi\" } // ok", "blood")
+    assert(spans.len() >= 6)
+    assert(spans[0].kind == .Keyword)
+    assert(spans[0].text == "pub")
+}
+
+test "UTF-8 safe clip_utf8 and clip_ellipsis never trap on multi-byte boundaries" {
+    let s = "abc…✓→🔥def"
+    let c1 = forge_ade_blood.core.fsutil.clip_utf8(s, 4)
+    let c2 = forge_ade_blood.core.fsutil.clip_ellipsis(s, 5)
+    assert(c1 == "abc")
+    assert(c2.ends_with("…"))
+}
+
+test "Syntax tokenizer is UTF-8 safe on escaped multi-byte strings and huge lines" {
+    let tricky = "let x = \"hello \\— 🚀 world\" // comment — ✓"
+    let spans = forge_ade_blood.core.syntax.highlight_line(tricky, "blood")
+    assert(!spans.is_empty())
+    assert(spans[0].kind == .Keyword)
+
+    let huge = ""
+    for _ in 0..80 {
+        huge = "${huge}const alpha_beta_gamma = 12345; "
+    }
+    let bounded = forge_ade_blood.core.syntax.highlight_line(huge, "ts")
+    assert(bounded.len() == 1)
+    assert(bounded[0].text.len() <= 1024)
+}
+
+test "40 Language SVGs and 157 Tabler SVGs cover Blood, Arca, and core languages" {
+    let keys = forge_ade_blood.ui.all_lang_icon_keys()
+    assert(keys.len() >= 38)
+    assert(forge_ade_blood.ui.lang_icon_key("main.blood") == "lang-blood")
+    assert(forge_ade_blood.ui.lang_icon_key("actor.arca") == "lang-arca")
+    assert(forge_ade_blood.ui.lang_icon_key("server.go") == "lang-go")
+    assert(forge_ade_blood.ui.lang_icon_key("App.tsx") == "lang-reactts")
+    assert(forge_ade_blood.ui.lang_icon_key(".gitignore") == "lang-git")
+    assert(forge_ade_blood.ui.lang_icon_key("Dockerfile") == "lang-docker")
+    assert(forge_ade_blood.ui.lang_svg_for("lang-blood").starts_with("<svg"))
+    assert(forge_ade_blood.ui.lang_svg_for("lang-arca").starts_with("<svg"))
+    assert(forge_ade_blood.ui.tabler.svg_for("Bolt").starts_with("<svg"))
+    assert(forge_ade_blood.ui.tabler.svg_for("LayoutKanban").starts_with("<svg"))
+}
+
+test "Project search whole-word and symbol scan helpers" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("forge-search-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let file = std.path.join(tmp.path(), "demo.blood")
+        std.sys.write_text(file, "pub fn alpha() {}\nfn alphabet() {}\n")?
+        let ws = forge_ade_blood.core.workspace.WorkspaceState.new(tmp.path())
+        ws.refresh(40)
+        let hits = ws.search_files(forge_ade_blood.core.workspace.FileSearchOptions {
+            query: "alpha",
+            whole_word: true,
+            max_hits: 20,
+        })
+        assert(hits.len() == 1)
+        let loose = ws.search_files(forge_ade_blood.core.workspace.FileSearchOptions {
+            query: "alpha",
+            whole_word: false,
+            max_hits: 20,
+        })
+        assert(loose.len() >= 2)
+        let syms = ws.search_symbols("alpha", 20)
+        assert(syms.len() >= 1)
+    }
+}
+
+test "Music snapshot defaults stay idle without a player" {
+    let st = forge_ade_blood.core.music.MusicState.new()
+    assert(!st.playing)
+    assert(st.app_name == "Music")
+}
+
+test "Path normalization and UTF-8 secret masking" {
+    assert(forge_ade_blood.core.engine.normalize_ws_path("/tmp/demo/") == "/tmp/demo")
+    assert(forge_ade_blood.core.engine.normalize_ws_path("  /tmp/demo  ") == "/tmp/demo")
+    let masked = forge_ade_blood.ui.markdown.mask_secret("sk-🔥secret-key-9999")
+    assert(masked.contains("••••••••"))
+}

@@ -1,0 +1,45 @@
+namespace forge_ade_blood.core.bot_isolation
+
+/// Isolated model selection per Bot (prevents Bot model changes from mutating Agent model, commit `2db4996`).
+pub struct BotModelBinding {
+    bot_id: str
+    provider_id: str
+    model_id: str
+    last_divider_model: str = ""
+}
+
+/// Tracks Bot/Agent model isolation and lazy hydration status (`da2a1b2`).
+pub struct BotIsolationState {
+    bindings: Map<str, BotModelBinding> = Map.new()
+    hydrated_bots: Map<str, bool> = Map.new()
+}
+
+pub fn BotIsolationState.new() -> BotIsolationState {
+    BotIsolationState {
+        bindings: Map.new(),
+        hydrated_bots: Map.new(),
+    }
+}
+
+/// Bind a model to a specific bot; returns true if a model-change divider should be inserted in chat.
+pub fn BotIsolationState.set_bot_model(mut st: BotIsolationState, bot_id: str, provider_id: str, model_id: str) -> bool {
+    let changed = try {
+        let prev = st.bindings.get(bot_id)?
+        !prev.model_id.is_empty() && prev.model_id != model_id
+    } catch { _ => false }
+    st.bindings.insert(bot_id.clone(), BotModelBinding {
+        bot_id: bot_id.clone(),
+        provider_id: provider_id.clone(),
+        model_id: model_id.clone(),
+        last_divider_model: if changed { model_id.clone() } else { "" },
+    })
+    changed
+}
+
+pub fn BotIsolationState.mark_hydrated(mut st: BotIsolationState, bot_id: str) {
+    st.hydrated_bots.insert(bot_id.clone(), true)
+}
+
+pub fn BotIsolationState.is_hydrated(st: BotIsolationState, bot_id: str) -> bool {
+    st.hydrated_bots.contains(bot_id)
+}

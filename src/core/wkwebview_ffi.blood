@@ -1,0 +1,164 @@
+namespace forge_ade_blood.core.wkwebview
+
+// Real macOS WKWebView C/ObjC FFI binding (`native/wkwebview_bridge.m`, linked via `package.blood`).
+// Used for Studio HTML Player (Slides, Motion, 3D WebGL, HTML Art), Browser Viewer, Deck Viewer, and PDF Viewer.
+
+pub const SLOT_STUDIO: i32 = 0
+pub const SLOT_BROWSER: i32 = 1
+pub const SLOT_DECK: i32 = 2
+pub const SLOT_PDF: i32 = 3
+
+pub extern service WkWebViewSys {
+    fn create(slot: i32, x: f64, y: f64, w: f64, h: f64) -> i32 = "forge_wkwebview_create"
+    fn set_frame(slot: i32, x: f64, y: f64, w: f64, h: f64, visible: i32) = "forge_wkwebview_set_frame"
+    fn load_file(slot: i32, file_path: [u8], read_dir: [u8]) = "forge_wkwebview_load_file"
+    fn load_url(slot: i32, url: [u8]) = "forge_wkwebview_load_url"
+    fn load_html(slot: i32, html: [u8], base_url: [u8]) = "forge_wkwebview_load_html"
+    fn eval_js(slot: i32, js: [u8]) = "forge_wkwebview_eval_js"
+    fn nav(slot: i32, action: i32) = "forge_wkwebview_nav"
+    fn set_zoom(slot: i32, zoom: f64) = "forge_wkwebview_set_zoom"
+    fn poll_message(slot: i32, mut out_buf: [u8]) -> i32 = "forge_wkwebview_poll_message"
+    fn destroy(slot: i32) = "forge_wkwebview_destroy"
+    fn bundle_resource_path(mut out_buf: [u8]) -> i32 = "forge_wkwebview_bundle_resource_path"
+}
+
+/// Return the macOS `NSBundle.mainBundle.resourcePath` (e.g. `.../ForgeADE-Blood.app/Contents/Resources`),
+/// or empty string if unavailable.
+pub fn bundle_resource_path() -> str needs { WkWebViewSys } {
+    let buf = std.bytes.Bytes.zeroed(4096)
+    let n = WkWebViewSys.bundle_resource_path(mut buf)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+}
+
+pub struct WebViewSurface {
+    id: str
+    slot: i32 = 0
+    url: str = ""
+    file_path: str = ""
+    html: str = ""
+    x: f32 = 0.0
+    y: f32 = 0.0
+    width: f32 = 0.0
+    height: f32 = 0.0
+    visible: bool = false
+    attached: bool = false
+    zoom: f64 = 1.0
+}
+
+pub fn WebViewSurface.new(id: str, url: str = "", slot: i32 = 0) -> WebViewSurface {
+    WebViewSurface {
+        id: id.clone(),
+        slot,
+        url: url.clone(),
+    }
+}
+
+pub fn WebViewSurface.set_bounds(mut w: WebViewSurface, x: f32, y: f32, width: f32, height: f32) {
+    w.x = x
+    w.y = y
+    w.width = width
+    w.height = height
+}
+
+pub fn WebViewSurface.ensure_attached(mut w: WebViewSurface) -> bool needs { WkWebViewSys } {
+    if w.attached { return true }
+    let ok = WkWebViewSys.create(w.slot, w.x.to_f64(), w.y.to_f64(), w.width.to_f64(), w.height.to_f64())
+    if ok != 0 {
+        w.attached = true
+        return true
+    }
+    false
+}
+
+pub fn WebViewSurface.sync_frame(mut w: WebViewSurface, x: f32, y: f32, width: f32, height: f32, visible: bool) needs { WkWebViewSys } {
+    w.x = x
+    w.y = y
+    w.width = width
+    w.height = height
+    w.visible = visible
+    if visible && !w.attached {
+        let _ = w.ensure_attached()
+    }
+    if w.attached {
+        WkWebViewSys.set_frame(w.slot, x.to_f64(), y.to_f64(), width.to_f64(), height.to_f64(), if visible { 1 } else { 0 })
+    }
+}
+
+pub fn WebViewSurface.hide(mut w: WebViewSurface) needs { WkWebViewSys } {
+    w.visible = false
+    if w.attached {
+        WkWebViewSys.set_frame(w.slot, w.x.to_f64(), w.y.to_f64(), w.width.to_f64(), w.height.to_f64(), 0)
+    }
+}
+
+pub fn WebViewSurface.load_file(mut w: WebViewSurface, file_path: str, read_dir: str) needs { WkWebViewSys } {
+    w.file_path = file_path.clone()
+    if !w.attached {
+        let _ = w.ensure_attached()
+    }
+    if !w.attached { return }
+    WkWebViewSys.load_file(w.slot, std.bytes.of_str(file_path), std.bytes.of_str(read_dir))
+}
+
+pub fn WebViewSurface.load_url(mut w: WebViewSurface, url: str) needs { WkWebViewSys } {
+    w.url = url.clone()
+    if !w.attached {
+        let _ = w.ensure_attached()
+    }
+    if !w.attached { return }
+    WkWebViewSys.load_url(w.slot, std.bytes.of_str(url))
+}
+
+pub fn WebViewSurface.load_html(mut w: WebViewSurface, html: str, base_url: str = "") needs { WkWebViewSys } {
+    w.html = html.clone()
+    if !w.attached {
+        let _ = w.ensure_attached()
+    }
+    if !w.attached { return }
+    WkWebViewSys.load_html(w.slot, std.bytes.of_str(html), std.bytes.of_str(base_url))
+}
+
+pub fn WebViewSurface.eval_js(w: WebViewSurface, js: str) needs { WkWebViewSys } {
+    if !w.attached { return }
+    WkWebViewSys.eval_js(w.slot, std.bytes.of_str(js))
+}
+
+pub fn WebViewSurface.go_back(w: WebViewSurface) needs { WkWebViewSys } {
+    if w.attached { WkWebViewSys.nav(w.slot, 1) }
+}
+
+pub fn WebViewSurface.go_forward(w: WebViewSurface) needs { WkWebViewSys } {
+    if w.attached { WkWebViewSys.nav(w.slot, 2) }
+}
+
+pub fn WebViewSurface.reload(w: WebViewSurface) needs { WkWebViewSys } {
+    if w.attached { WkWebViewSys.nav(w.slot, 3) }
+}
+
+pub fn WebViewSurface.set_zoom(mut w: WebViewSurface, zoom: f64) needs { WkWebViewSys } {
+    w.zoom = zoom
+    if w.attached { WkWebViewSys.set_zoom(w.slot, zoom) }
+}
+
+pub fn WebViewSurface.poll_message(w: WebViewSurface) -> Option<str> needs { WkWebViewSys } {
+    if !w.attached { return .None }
+    let buf = std.bytes.Bytes.zeroed(4096)
+    let n = WkWebViewSys.poll_message(w.slot, mut buf)
+    if n <= 0 { return .None }
+    let out = std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+    .Some(out)
+}
+
+pub fn WebViewSurface.destroy(mut w: WebViewSurface) needs { WkWebViewSys } {
+    if w.attached {
+        WkWebViewSys.destroy(w.slot)
+        w.attached = false
+        w.visible = false
+    }
+}
+
+pub fn WebViewSurface.is_bridge_available(w: WebViewSurface) -> bool {
+    let _ = w
+    true
+}

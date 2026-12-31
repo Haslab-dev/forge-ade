@@ -1,7 +1,13 @@
 namespace forge_ade_blood
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide {
+        std.sys.Host,
+        ui.WindowHost,
+        pty.PtySys,
+        std.os.Libc,
+        forge_ade_blood.core.wkwebview.WkWebViewSys,
+    } {
         let args = std.os.args()
         if forge_ade_blood.cli.try_run(args) is .Some(code) {
             return code

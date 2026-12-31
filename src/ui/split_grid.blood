@@ -1,0 +1,63 @@
+namespace forge_ade_blood.ui.split_grid
+
+/// Multi-split grid layout mode (`app/native/pkg/ui/split_grid.go`).
+@derive(Copy, Eq, Hash, Show)
+pub enum SplitLayout {
+    Single
+    DualHorizontal
+    DualVertical
+    QuadGrid
+}
+
+/// A single pane slot in the multi-split workspace grid.
+pub struct SplitPane {
+    id: str
+    title: str = ""
+    session_id: str = ""
+    focused: bool = false
+}
+
+/// Multi-split grid state supporting 1, 2, or 4 concurrent panes (e.g. swarm 4-pane).
+pub struct SplitGridState {
+    layout: SplitLayout = .Single
+    panes: Vec<SplitPane> = []
+    focused_index: u64 = 0
+}
+
+pub fn SplitGridState.new() -> SplitGridState {
+    let panes: Vec<SplitPane> = []
+    panes.push(SplitPane {
+        id: "pane-0",
+        title: "Main",
+        session_id: "",
+        focused: true,
+    })
+    SplitGridState {
+        layout: .Single,
+        panes,
+        focused_index: 0,
+    }
+}
+
+/// Set layout and ensure enough panes exist for the selected grid.
+pub fn SplitGridState.set_layout(mut g: SplitGridState, layout: SplitLayout) {
+    g.layout = layout
+    let target: u64 = match layout {
+        .Single => 1,
+        .DualHorizontal => 2,
+        .DualVertical => 2,
+        .QuadGrid => 4,
+    }
+    while g.panes.len() < target {
+        let idx = g.panes.len()
+        g.panes.push(SplitPane {
+            id: "pane-${idx}",
+            title: "Pane ${idx + 1}",
+            session_id: "",
+            focused: false,
+        })
+    }
+    if g.focused_index >= target {
+        g.focused_index = 0
+    }
+}

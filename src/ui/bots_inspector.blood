@@ -1,0 +1,171 @@
+namespace forge_ade_blood.ui
+
+/// Right inspector column (292px) for standalone Bots mode — Tasks / Sched / Profile & Group Inspector.
+pub fn draw_bots_right_inspector(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_sidebar = forge_ade_blood.core.theme.rgb(pal.sidebar)
+    let c_border = pal.c_border()
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_running = forge_ade_blood.core.theme.rgb(pal.running)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+
+    let st_side = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0 })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(13.0) })
+    let st_ey = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.0) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
+    let st_row = v.style(ui.Style {
+        hover_bg: .Some(pal.c_hover()),
+        radius: 8.0,
+        pad: ui.Insets.xy(10.0, 7.0),
+    })
+    let st_seg = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
+
+    v.col("bots-insp", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BOTS_INSPECTOR_V2 }, h: .Fill, gap: 0.0, style: st_side }) { mut v =>
+        if !s.active_group_id.is_empty() {
+            match s.eng.bots.find_group(s.active_group_id) {
+                .Some(g) => {
+                    v.row("bgi-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+                        v.text("bgi-h", "About this group", st_hdr)
+                        hdr_tabler_btn(s, mut v, "bgi-x", "X", false, pal, Msg.ToggleBotsInspector)
+                    }
+                    v.rect("bgi-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border) }) })
+                    v.scroll("bgi-body", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                        v.text("bgi-name", g.name, st_hdr)
+                        v.text("bgi-pol", "Who answers: ${g.who_answers}\nBefore act: ${g.before_act}\nMax handoffs: ${g.max_handoffs}", st_mu)
+                        v.text("bgi-mh", "MEMBERS (${g.member_bot_ids.len()})", st_ey)
+                        for mi in 0..g.member_bot_ids.len() {
+                            let mid = g.member_bot_ids[mi]
+                            let is_lead = mid == g.lead_bot_id
+                            let mname = if s.eng.bots.find_bot(mid) is .Some(mb) { mb.name.clone() } else { mid.clone() }
+                            v.row("bgi-m-$mi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                v.text("bgi-mn-$mi", mname, st_tx)
+                                if is_lead {
+                                    v.text("bgi-ml-$mi", "Lead", st_mu)
+                                }
+                            }
+                        }
+                    }
+                    return
+                }
+                .None => {}
+            }
+        }
+
+        match s.eng.bots.find_bot(s.active_bot_id) {
+            .Some(b) => {
+                v.row("bi-top-x", ui.Box { w: .Fill, justify: .End, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0, specified: true } }) { mut v =>
+                    hdr_tabler_btn(s, mut v, "bi-close", "X", false, pal, Msg.ToggleBotsInspector)
+                }
+                v.col("bi-head", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 6.0), align: .Center }) { mut v =>
+                    draw_bot_avatar(s, mut v, "bi-av", b.id, b.name, 58.0, 0)
+                    v.text("bi-name", b.name, st_hdr)
+                    v.row("bi-st", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.rect("bi-dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(if b.paused { c_warn } else { c_ok }), radius: 999.0 }) })
+                        v.text("bi-conn", if b.paused { "Paused" } else { "Connected" }, st_mu)
+                    }
+                    if !b.model.is_empty() {
+                        v.text("bi-mod", model_display_name(b.model), st_mu)
+                    }
+                    v.row("bi-tabs", ui.Box { w: .Fill, gap: 2.0, style: st_seg }) { mut v =>
+                        seg_tab(mut v, "bit-tsk", "Tasks", s.bots_inspector_tab == .Tasks, pal, Msg.SetBotsInspectorTab { tab: .Tasks })
+                        seg_tab(mut v, "bit-sch", "Sched", s.bots_inspector_tab == .Sched, pal, Msg.SetBotsInspectorTab { tab: .Sched })
+                        seg_tab(mut v, "bit-prf", "Profile", s.bots_inspector_tab == .Profile, pal, Msg.SetBotsInspectorTab { tab: .Profile })
+                    }
+                }
+                v.rect("bi-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border) }) })
+                v.scroll("bi-body", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+                    if s.bots_inspector_tab == .Tasks {
+                        v.row("bi-th", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("bi-ttl", "${s.bot_inspector_tasks.len()} subagent tasks", st_mu)
+                            chip_btn(mut v, "bi-new", "+ New", "", false, pal, Msg.OpenNewBotTask)
+                        }
+                        if s.bot_inspector_tasks.is_empty() {
+                            v.text("bi-empty", "No bot task sessions yet. Click + New to start one.", st_mu)
+                        } else {
+                            v.text("bi-old-ey", "OLDER", st_ey)
+                            for ti in 0..s.bot_inspector_tasks.len() {
+                                let tk = s.bot_inspector_tasks[ti]
+                                let lbl = forge_ade_blood.core.fsutil.clip_ellipsis(tk.title, 26)
+                                let is_run = tk.status == "running" || tk.status == "working"
+                                let is_fail = tk.status == "failed" || tk.status == "error"
+                                let st_ic_col = if is_run {
+                                    c_running
+                                } else if is_fail {
+                                    forge_ade_blood.core.theme.rgb(pal.danger)
+                                } else {
+                                    c_ok
+                                }
+                                let ic_glyph = if is_run { "●" } else if is_fail { "×" } else { "✓" }
+                                let ts_short = if tk.updated_at.len() >= 16 {
+                                    tk.updated_at[11..16].clone()
+                                } else {
+                                    tk.updated_at.clone()
+                                }
+                                v.row("bi-tk-$ti", ui.Box { w: .Fill, gap: 7.0, align: .Start, style: st_row }) { mut v =>
+                                    v.on_click(Msg.OpenBotTask { session_id: tk.id.clone() })
+                                    v.text("bi-tic-$ti", ic_glyph, v.style(ui.Style { color: .Some(st_ic_col), font: forge_ade_blood.core.theme.font_bold(11.5) }))
+                                    v.col("bi-tc-$ti", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                        v.row("bi-ttr-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                            v.text("bi-tt-$ti", lbl, st_tx)
+                                            if !ts_short.is_empty() {
+                                                v.text("bi-ts-$ti", ts_short, st_mu)
+                                            }
+                                        }
+                                        if !tk.status.is_empty() {
+                                            v.text("bi-st-$ti", if is_fail { "Error in task" } else { tk.status.clone() }, st_mu)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if s.bots_inspector_tab == .Sched {
+                        v.text("bi-sch-h", "Schedules for ${b.name}", st_hdr)
+                        if s.eng.integrations.schedules.is_empty() {
+                            v.text("bi-sch-e", "No schedules configured.", st_mu)
+                        } else {
+                            for sc in s.eng.integrations.schedules {
+                                v.col("bi-sc-${sc.id}", ui.Box { w: .Fill, gap: 4.0, style: st_row }) { mut v =>
+                                    v.text("bi-scn-${sc.id}", sc.id, st_tx)
+                                    v.text("bi-scp-${sc.id}", sc.prompt, st_mu)
+                                }
+                            }
+                        }
+                    } else {
+                        let st_field = v.style(ui.Style {
+                            bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+                            border: .Some(c_border),
+                            border_w: 1.0,
+                            radius: 8.0,
+                            color: .Some(c_text),
+                            pad: ui.Insets.xy(10.0, 6.0),
+                            font: forge_ade_blood.core.theme.font_regular(12.0),
+                        })
+                        v.text("bi-pf-h", "PERSONA & INSTRUCTIONS", st_ey)
+                        v.field("bi-pf-in", "System prompt...", s.bot_profile_edit_prompt, ui.FieldSpec { style: st_field, h: .Fixed { pt: 120.0 } }, { move val => Msg.SetBotProfileEdit { value: val } })
+                        if !b.limitations.is_empty() {
+                            v.text("bi-lim-h", "LIMITATIONS", st_ey)
+                            v.text("bi-lim-t", b.limitations, st_mu)
+                        }
+                        v.text("bi-ws", if b.workspace_path.is_empty() { "Workspace: inherit active" } else { "Workspace: ${b.workspace_path}" }, st_mu)
+                        if !b.agent_id.is_empty() {
+                            v.text("bi-ag", "Harness: ${b.agent_id}", st_mu)
+                        }
+                        chip_btn(mut v, "bi-save", "Save profile", "", true, pal, Msg.SaveBotsProfile)
+                    }
+                }
+            }
+            .None => {
+                v.col("bi-idle", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                    v.text("bi-idle-t", "Select a bot", st_hdr)
+                    v.text("bi-idle-d", "Pick a bot from the sidebar to inspect tasks, schedules, and persona.", st_mu)
+                }
+            }
+        }
+    }
+}

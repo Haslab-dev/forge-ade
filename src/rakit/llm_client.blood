@@ -7,6 +7,8 @@ pub struct LLMClient {
     data_dir: str
     config: ProvidersConfig
     default_timeout_secs: u64 = 120
+    stream_key: str = "default"
+    reasoning_effort: str = ""
 }
 
 pub fn LLMClient.new(data_dir: str) -> LLMClient {
@@ -231,13 +233,20 @@ pub fn LLMClient.has_provider(c: LLMClient) -> bool needs { std.sys.Env } {
 }
 
 /// Build an OpenAI-compatible `/chat/completions` JSON request body.
-pub fn encode_openai_request(model: str, messages: [LLMMessage], max_tokens: u64 = 4096, tools_json: str = "") -> str {
+pub fn encode_openai_request(model: str, messages: [LLMMessage], max_tokens: u64 = 4096, tools_json: str = "", reasoning_effort: str = "") -> str {
     let buf = std.bytes.Bytes.new()
     buf.push_str("{\"model\":")
     push_json_string(mut buf, model)
     buf.push_str(",\"max_tokens\":")
     buf.push_u64(max_tokens)
     buf.push_str(",\"stream\":false")
+    let eff = forge_ade_blood.rakit.permission.to_lower_ascii(reasoning_effort.trim())
+    if eff == "low" || eff == "medium" || eff == "high" {
+        buf.push_str(",\"reasoning_effort\":")
+        push_json_string(mut buf, eff)
+    } else if eff == "med" {
+        buf.push_str(",\"reasoning_effort\":\"medium\"")
+    }
     if !tools_json.trim().is_empty() {
         buf.push_str(",\"tools\":")
         buf.push_str(tools_json.trim())
@@ -463,9 +472,177 @@ pub fn LLMClient.fetch_models(
     parse_models_response(out.stdout)
 }
 
-priv fn stream_out_path() -> str { "/tmp/forge-ade-blood-stream.out" }
-priv fn stream_req_path() -> str { "/tmp/forge-ade-blood-stream.req" }
-priv fn stream_done_path() -> str { "/tmp/forge-ade-blood-stream.done" }
+priv fn sanitize_stream_key(key: str) -> str {
+    let out = ""
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' {
+            out.push(key[i..(i + 1)].clone())
+        }
+    }
+    if out.is_empty() { "default" } else { out }
+}
+
+priv fn stream_out_path(key: str) -> str { "/tmp/forge-ade-blood-stream-${sanitize_stream_key(key)}.out" }
+priv fn stream_req_path(key: str) -> str { "/tmp/forge-ade-blood-stream-${sanitize_stream_key(key)}.req" }
+priv fn stream_done_path(key: str) -> str { "/tmp/forge-ade-blood-stream-${sanitize_stream_key(key)}.done" }
+priv fn stream_pid_path(key: str) -> str { "/tmp/forge-ade-blood-stream-${sanitize_stream_key(key)}.pid" }
+
+priv fn is_anthropic_proto(profile: ProviderProfile) -> bool {
+    let p = forge_ade_blood.rakit.permission.to_lower_ascii(profile.protocol.trim())
+    p == "anthropic" || forge_ade_blood.rakit.permission.to_lower_ascii(profile.id.trim()) == "anthropic"
+}
+
+/// Build an Anthropic `/v1/messages` request body from OpenAI-shaped `LLMMessage`s.
+pub fn encode_anthropic_request(model: str, messages: [LLMMessage], max_tokens: u64 = 4096, tools_json: str = "", stream: bool = false) -> str {
+    let buf = std.bytes.Bytes.new()
+    let system_text = ""
+    for m in messages {
+        if m.role == "system" && !m.content.trim().is_empty() {
+            if !system_text.is_empty() { system_text.push("\n\n") }
+            system_text.push(m.content)
+        }
+    }
+    buf.push_str("{\"model\":")
+    push_json_string(mut buf, model)
+    buf.push_str(",\"max_tokens\":")
+    buf.push_u64(max_tokens)
+    buf.push_str(if stream { ",\"stream\":true" } else { ",\"stream\":false" })
+    if !system_text.is_empty() {
+        buf.push_str(",\"system\":")
+        push_json_string(mut buf, system_text)
+    }
+    if !tools_json.trim().is_empty() && tools_json.trim().starts_with("[") {
+        let cur = std.json.Cursor.new(tools_json.trim())
+        buf.push_str(",\"tools\":[")
+        let emitted: u64 = 0
+        loop (i: u64 = 0) {
+            let item = cur.index(i) catch { _ => break }
+            if (item.opt_field("function") catch { _ => .None }) is .Some(fn_cur) {
+                let name = fn_cur.str_or("name", "") catch { _ => "" }
+                if !name.is_empty() {
+                    if emitted > 0 { buf.push_byte(',') }
+                    let desc = fn_cur.str_or("description", "") catch { _ => "" }
+                    buf.push_str("{\"name\":")
+                    push_json_string(mut buf, name)
+                    buf.push_str(",\"description\":")
+                    push_json_string(mut buf, desc)
+                    buf.push_str(",\"input_schema\":{\"type\":\"object\"}}")
+                    emitted += 1
+                }
+            }
+            continue(i + 1)
+        }
+        buf.push_byte(']')
+    }
+    buf.push_str(",\"messages\":[")
+    let wrote: u64 = 0
+    for m in messages {
+        if m.role == "system" { continue }
+        if wrote > 0 { buf.push_byte(',') }
+        if m.role == "tool" {
+            buf.push_str("{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":")
+            push_json_string(mut buf, m.tool_call_id)
+            buf.push_str(",\"content\":")
+            push_json_string(mut buf, m.content)
+            buf.push_str("}]}")
+        } else if m.role == "assistant" && !m.tool_calls.is_empty() {
+            buf.push_str("{\"role\":\"assistant\",\"content\":[")
+            let cw: u64 = 0
+            if !m.content.is_empty() {
+                buf.push_str("{\"type\":\"text\",\"text\":")
+                push_json_string(mut buf, m.content)
+                buf.push_byte('}')
+                cw += 1
+            }
+            for tc in m.tool_calls {
+                if cw > 0 { buf.push_byte(',') }
+                let args = if tc.function.arguments.trim().starts_with("{") { tc.function.arguments.trim() } else { "{}" }
+                buf.push_str("{\"type\":\"tool_use\",\"id\":")
+                push_json_string(mut buf, tc.id)
+                buf.push_str(",\"name\":")
+                push_json_string(mut buf, tc.function.name)
+                buf.push_str(",\"input\":")
+                buf.push_str(args)
+                buf.push_byte('}')
+                cw += 1
+            }
+            buf.push_str("]}")
+        } else {
+            let role = if m.role == "assistant" { "assistant" } else { "user" }
+            buf.push_str("{\"role\":\"${role}\",\"content\":")
+            push_json_string(mut buf, m.content)
+            buf.push_byte('}')
+        }
+        wrote += 1
+    }
+    buf.push_str("]}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Parse an Anthropic `/v1/messages` JSON response into `LLMResponse`.
+pub fn parse_anthropic_response(body: str) -> LLMResponse fails { LLMError } {
+    let trimmed = body.trim()
+    if trimmed.is_empty() {
+        fail LLMError { kind: .Generic { code: "", message: "empty response body" } }
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    let err_res: Result<LLMError, u64> = try {
+        let ec = cur.field("error")?
+        let emsg = ec.str_or("message", "unknown anthropic error") catch { _ => "unknown anthropic error" }
+        let ecode = ec.str_or("type", "") catch { _ => "" }
+        Result.Ok(classify_provider_error(emsg, ecode))
+    } catch { _ => Result.Err(0) }
+    if err_res is .Ok(lerr) { fail lerr }
+    let text = ""
+    let thinking = ""
+    let tcs: Vec<ToolCall> = []
+    if (cur.opt_field("content") catch { _ => .None }) is .Some(arr) {
+        loop (i: u64 = 0) {
+            let blk = arr.index(i) catch { _ => break }
+            let bt = blk.str_or("type", "") catch { _ => "" }
+            if bt == "text" {
+                text.push(blk.str_or("text", "") catch { _ => "" })
+            } else if bt == "thinking" {
+                thinking.push(blk.str_or("thinking", "") catch { _ => "" })
+            } else if bt == "tool_use" {
+                let id = blk.str_or("id", "tu-$i") catch { _ => "tu-$i" }
+                let name = blk.str_or("name", "") catch { _ => "" }
+                let input_raw = blk.str_or("input", "{}") catch { _ => "{}" }
+                if !name.is_empty() {
+                    tcs.push(ToolCall { id, call_type: "function", function: ToolFunction { name, arguments: input_raw } })
+                }
+            }
+            continue(i + 1)
+        }
+    }
+    let usage = LLMUsage {}
+    if (cur.opt_field("usage") catch { _ => .None }) is .Some(u) {
+        usage.prompt_tokens = u.u64_or("input_tokens", 0) catch { _ => 0 }
+        usage.completion_tokens = u.u64_or("output_tokens", 0) catch { _ => 0 }
+        usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
+    }
+    let model = cur.str_or("model", "") catch { _ => "" }
+    let stop = cur.str_or("stop_reason", "") catch { _ => "" }
+    LLMResponse { content: text, reasoning_content: thinking, tool_calls: tcs, usage, model, finish_reason: stop }
+}
+
+/// Kill any active background HTTP stream started by this client.
+pub fn LLMClient.stop_stream(c: LLMClient) needs { std.sys.Fs, std.sys.Process } {
+    let pid_file = stream_pid_path(c.stream_key)
+    if std.sys.Fs.exists(pid_file) ?? false {
+        let pid_txt = (std.sys.Fs.read_text(pid_file) catch { _ => "" }).trim()
+        if !pid_txt.is_empty() {
+            let cmd = std.sys.command("sh")
+            cmd.args.push("-c")
+            cmd.args.push("kill ${pid_txt} 2>/dev/null || true")
+            let res = std.sys.Process.run_status(cmd) catch { _ => return }
+            let _ = res
+        }
+        std.sys.Fs.remove(pid_file) catch { _ => {} }
+    }
+    std.sys.write_text(stream_done_path(c.stream_key), "130") catch { _ => {} }
+}
 
 /// Start a background SSE completion so the UI can paint tokens as they arrive.
 pub fn LLMClient.start_stream(
@@ -480,23 +657,48 @@ pub fn LLMClient.start_stream(
     if base.is_empty() {
         fail LLMError { kind: .Generic { code: "", message: "provider base URL is empty" } }
     }
-    let payload = encode_openai_request(model, messages, max_tokens, tools_json).replace("\"stream\":false", "\"stream\":true")
-    std.sys.write_text(stream_req_path(), payload) catch { _ => fail LLMError { kind: .Generic { code: "", message: "cannot write stream request" } } }
-    std.sys.write_text(stream_out_path(), "") catch { _ => {} }
-    std.sys.Fs.remove(stream_done_path()) catch { _ => {} }
-    let auth = if profile.api_key.is_empty() { "" } else { "-H \"Authorization: Bearer ${profile.api_key}\"" }
-    let script = "curl -sS -N --max-time ${c.default_timeout_secs} -X POST -H \"Content-Type: application/json\" $auth -d @${stream_req_path()} \"${base}/chat/completions\" > ${stream_out_path()}; echo $? > ${stream_done_path()}"
+    let anthropic = is_anthropic_proto(profile)
+    let url = if anthropic {
+        if base.ends_with("/v1") { "${base}/messages" } else { "${base}/v1/messages" }
+    } else {
+        "${base}/chat/completions"
+    }
+    let payload = if anthropic {
+        encode_anthropic_request(model, messages, max_tokens, tools_json, true)
+    } else {
+        encode_openai_request(model, messages, max_tokens, tools_json, c.reasoning_effort).replace("\"stream\":false", "\"stream\":true")
+    }
+    let req_p = stream_req_path(c.stream_key)
+    let out_p = stream_out_path(c.stream_key)
+    let done_p = stream_done_path(c.stream_key)
+    let pid_p = stream_pid_path(c.stream_key)
+    std.sys.write_text(req_p, payload) catch { _ => fail LLMError { kind: .Generic { code: "", message: "cannot write stream request" } } }
+    std.sys.write_text(out_p, "") catch { _ => {} }
+    std.sys.Fs.remove(done_p) catch { _ => {} }
+    std.sys.Fs.remove(pid_p) catch { _ => {} }
+    let auth = if profile.api_key.is_empty() {
+        ""
+    } else if anthropic {
+        "-H \"x-api-key: ${profile.api_key}\" -H \"anthropic-version: 2023-06-01\""
+    } else {
+        "-H \"Authorization: Bearer ${profile.api_key}\""
+    }
+    let script = "(curl -sS -N --max-time ${c.default_timeout_secs} -X POST -H \"Content-Type: application/json\" $auth -d @${req_p} \"${url}\" </dev/null > ${out_p} 2>/dev/null; echo $? > ${done_p}) </dev/null >/dev/null 2>&1 & echo $! > ${pid_p}"
     let cmd = std.sys.command("sh")
     cmd.args.push("-c")
-    cmd.args.push("${script} &")
+    cmd.args.push(script)
     let _ = std.sys.Process.run(cmd) catch { _ => fail LLMError { kind: .Generic { code: "", message: "cannot start stream" } } }
 }
 
-/// Read SSE chunks written so far and return the text accumulated to date.
+/// Read SSE chunks written so far (OpenAI + Anthropic formats), accumulating text,
+/// reasoning, indexed `delta.tool_calls`, and `usage`.
 pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read_text(stream_out_path()) catch { _ => "" }
+    let raw = std.sys.Fs.read_text(stream_out_path(c.stream_key)) catch { _ => "" }
     let content = ""
     let reasoning = ""
+    let tool_calls: Vec<ToolCall> = []
+    let usage = LLMUsage {}
+    let finish_reason = ""
     for line in raw.lines() {
         let tr = line.trim()
         if !tr.starts_with("data:") { continue }
@@ -504,17 +706,93 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
         if payload == "[DONE]" { continue }
         if !payload.starts_with("{") { continue }
         let cur = std.json.Cursor.new(payload)
+        // OpenAI SSE chunks
         if (cur.opt_field("choices") catch { _ => .None }) is .Some(choices) {
             let ch = choices.index(0) catch { _ => continue }
+            let fr = ch.str_or("finish_reason", "") catch { _ => "" }
+            if !fr.is_empty() { finish_reason = fr }
             if (ch.opt_field("delta") catch { _ => .None }) is .Some(delta) {
                 content.push(delta.str_or("content", "") catch { _ => "" })
                 reasoning.push(delta.str_or("reasoning_content", delta.str_or("reasoning", "") catch { _ => "" }) catch { _ => "" })
+                if (delta.opt_field("tool_calls") catch { _ => .None }) is .Some(tcs) {
+                    loop (ti: u64 = 0) {
+                        let tc = tcs.index(ti) catch { _ => break }
+                        let idx = tc.u64_or("index", ti) catch { _ => ti }
+                        while tool_calls.len() <= idx {
+                            tool_calls.push(ToolCall { id: "", call_type: "function", function: ToolFunction { name: "", arguments: "" } })
+                        }
+                        let tid = tc.str_or("id", "") catch { _ => "" }
+                        if !tid.is_empty() { tool_calls[idx].id = tid }
+                        if (tc.opt_field("function") catch { _ => .None }) is .Some(fn_cur) {
+                            let fn_name = fn_cur.str_or("name", "") catch { _ => "" }
+                            if !fn_name.is_empty() { tool_calls[idx].function.name = fn_name }
+                            let fn_args = fn_cur.str_or("arguments", "") catch { _ => "" }
+                            if !fn_args.is_empty() { tool_calls[idx].function.arguments.push(fn_args) }
+                        }
+                        continue(ti + 1)
+                    }
+                }
             }
         }
+        // Anthropic SSE chunks
+        let ev_type = cur.str_or("type", "") catch { _ => "" }
+        if ev_type == "content_block_start" {
+            let bidx = cur.u64_or("index", 0) catch { _ => 0 }
+            if (cur.opt_field("content_block") catch { _ => .None }) is .Some(cb) {
+                if (cb.str_or("type", "") catch { _ => "" }) == "tool_use" {
+                    let tid = cb.str_or("id", "tu-${bidx}") catch { _ => "tu-${bidx}" }
+                    let tname = cb.str_or("name", "") catch { _ => "" }
+                    tool_calls.push(ToolCall { id: tid, call_type: "function", function: ToolFunction { name: tname, arguments: "" } })
+                }
+            }
+        } else if ev_type == "content_block_delta" {
+            if (cur.opt_field("delta") catch { _ => .None }) is .Some(dc) {
+                let dt = dc.str_or("type", "") catch { _ => "" }
+                if dt == "text_delta" {
+                    content.push(dc.str_or("text", "") catch { _ => "" })
+                } else if dt == "thinking_delta" {
+                    reasoning.push(dc.str_or("thinking", "") catch { _ => "" })
+                } else if dt == "input_json_delta" && !tool_calls.is_empty() {
+                    let last = tool_calls.len() - 1
+                    tool_calls[last].function.arguments.push(dc.str_or("partial_json", "") catch { _ => "" })
+                }
+            }
+        } else if ev_type == "message_delta" {
+            if (cur.opt_field("delta") catch { _ => .None }) is .Some(md) {
+                let sr = md.str_or("stop_reason", "") catch { _ => "" }
+                if !sr.is_empty() { finish_reason = sr }
+            }
+            if (cur.opt_field("usage") catch { _ => .None }) is .Some(u) {
+                let ot = u.u64_or("output_tokens", 0) catch { _ => 0 }
+                if ot > 0 { usage.completion_tokens = ot }
+            }
+        } else if ev_type == "message_start" {
+            if (cur.opt_field("message") catch { _ => .None }) is .Some(msg_obj) {
+                if (msg_obj.opt_field("usage") catch { _ => .None }) is .Some(u) {
+                    usage.prompt_tokens = u.u64_or("input_tokens", usage.prompt_tokens) catch { _ => usage.prompt_tokens }
+                }
+            }
+        }
+        // Usage field (OpenAI stream_options / final chunk)
+        if (cur.opt_field("usage") catch { _ => .None }) is .Some(u) {
+            let pt = u.u64_or("prompt_tokens", u.u64_or("input_tokens", 0) catch { _ => 0 }) catch { _ => 0 }
+            let ct = u.u64_or("completion_tokens", u.u64_or("output_tokens", 0) catch { _ => 0 }) catch { _ => 0 }
+            if pt > 0 { usage.prompt_tokens = pt }
+            if ct > 0 { usage.completion_tokens = ct }
+            usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
+        }
     }
-    let done = std.sys.Fs.exists(stream_done_path()) ?? false
-    let _ = c
-    LLMResponse { content, reasoning_content: reasoning, done }
+    if usage.total_tokens == 0 {
+        usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
+    }
+    let clean_tcs: Vec<ToolCall> = []
+    for tc in tool_calls {
+        if !tc.function.name.trim().is_empty() {
+            clean_tcs.push(tc.clone())
+        }
+    }
+    let done = std.sys.Fs.exists(stream_done_path(c.stream_key)) ?? false
+    LLMResponse { content, reasoning_content: reasoning, tool_calls: clean_tcs, usage, finish_reason, done }
 }
 
 /// Execute a non-streaming chat completion request against `profile` using `curl`.
@@ -534,8 +812,17 @@ pub fn LLMClient.chat(
     if base.is_empty() {
         fail LLMError { kind: .Generic { code: "", message: "provider base URL is empty" } }
     }
-    let url = "${base}/chat/completions"
-    let payload = encode_openai_request(model, messages, max_tokens, tools_json)
+    let anthropic = is_anthropic_proto(profile)
+    let url = if anthropic {
+        if base.ends_with("/v1") { "${base}/messages" } else { "${base}/v1/messages" }
+    } else {
+        "${base}/chat/completions"
+    }
+    let payload = if anthropic {
+        encode_anthropic_request(model, messages, max_tokens, tools_json, false)
+    } else {
+        encode_openai_request(model, messages, max_tokens, tools_json, c.reasoning_effort)
+    }
 
     let cmd = std.sys.command("curl")
     cmd.args.push("-sS")
@@ -546,8 +833,15 @@ pub fn LLMClient.chat(
     cmd.args.push("-H")
     cmd.args.push("Content-Type: application/json")
     if !profile.api_key.is_empty() {
-        cmd.args.push("-H")
-        cmd.args.push("Authorization: Bearer ${profile.api_key}")
+        if anthropic {
+            cmd.args.push("-H")
+            cmd.args.push("x-api-key: ${profile.api_key}")
+            cmd.args.push("-H")
+            cmd.args.push("anthropic-version: 2023-06-01")
+        } else {
+            cmd.args.push("-H")
+            cmd.args.push("Authorization: Bearer ${profile.api_key}")
+        }
     }
     cmd.args.push("-d")
     cmd.args.push(payload)
@@ -557,5 +851,9 @@ pub fn LLMClient.chat(
         std.sys.IoError { path, .. } => fail LLMError { kind: .Generic { code: "", message: "curl failed ($path)" } },
         std.sys.Nonzero { .. } => fail LLMError { kind: .Generic { code: "", message: "curl exited nonzero" } },
     }
-    parse_openai_response(out.stdout)?
+    if anthropic {
+        parse_anthropic_response(out.stdout)?
+    } else {
+        parse_openai_response(out.stdout)?
+    }
 }

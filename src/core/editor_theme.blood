@@ -1,15 +1,19 @@
 namespace forge_ade_blood.core.editor_theme
 
 // Editor syntax highlighting & diff gutter color tokens ported 1:1 from
-// `../forge-ade/app/native/pkg/theme/editor_theme.go`.
+// `../forge-ade/app/native/pkg/theme/editor_theme.go` (One Dark Pro & GitHub Light).
 
 @derive(Copy, Eq)
 pub struct EditorSyntaxPalette {
     pub bg: u32
     pub gutter_bg: u32
     pub gutter_fg: u32
+    pub gutter_active_fg: u32
     pub line_highlight: u32
     pub selection: u32
+    pub cursor: u32
+    pub match_bg: u32
+    pub current_match_bg: u32
     pub fg: u32
     pub keyword: u32
     pub string_lit: u32
@@ -18,26 +22,41 @@ pub struct EditorSyntaxPalette {
     pub func_name: u32
     pub number_lit: u32
     pub operator: u32
+    pub variable: u32
+    pub property: u32
+    pub constant: u32
+    pub tag: u32
+    pub attribute: u32
     pub diff_add: u32
     pub diff_del: u32
     pub diff_mod: u32
 }
 
+/// Exact One Dark Pro syntax colors from `editor_theme.go:79-104`.
 pub fn syntax_dark() -> EditorSyntaxPalette {
     EditorSyntaxPalette {
         bg: 0x10131A,
         gutter_bg: 0x0C0F14,
-        gutter_fg: 0x647084,
+        gutter_fg: 0x555555,
+        gutter_active_fg: 0xFFFFFF,
         line_highlight: 0x171C26,
-        selection: 0x25324A,
-        fg: 0xE6ECF5,
-        keyword: 0xC084FC,
-        string_lit: 0x4ADE80,
-        comment: 0x64748B,
-        type_name: 0x38BDF8,
-        func_name: 0x60A5FA,
-        number_lit: 0xFBBF24,
-        operator: 0x94A3B8,
+        selection: 0x264F78,
+        cursor: 0x528BFF,
+        match_bg: 0x3D4A5D,
+        current_match_bg: 0x515C6A,
+        fg: 0xABB2BF,
+        keyword: 0xC678DD,
+        string_lit: 0x98C379,
+        comment: 0x5C6370,
+        type_name: 0xE5C07B,
+        func_name: 0x61AFEF,
+        number_lit: 0xD19A66,
+        operator: 0x56B6C2,
+        variable: 0xE06C75,
+        property: 0xE06C75,
+        constant: 0xD19A66,
+        tag: 0xE06C75,
+        attribute: 0xD19A66,
         diff_add: 0x22C55E,
         diff_del: 0xF43F5E,
         diff_mod: 0xF59E0B,
@@ -47,18 +66,27 @@ pub fn syntax_dark() -> EditorSyntaxPalette {
 pub fn syntax_light() -> EditorSyntaxPalette {
     EditorSyntaxPalette {
         bg: 0xFFFFFF,
-        gutter_bg: 0xF7F7FA,
+        gutter_bg: 0xFAFAF9,
         gutter_fg: 0x8E8E9E,
-        line_highlight: 0xF2F2F8,
-        selection: 0xDCDCF0,
-        fg: 0x18181B,
-        keyword: 0x7C3AED,
-        string_lit: 0x15803D,
-        comment: 0x71717A,
-        type_name: 0x0284C7,
-        func_name: 0x2563EB,
-        number_lit: 0xD97706,
-        operator: 0x52525B,
+        gutter_active_fg: 0x1C1917,
+        line_highlight: 0xF5F5F4,
+        selection: 0xBFDBFE,
+        cursor: 0x0284C7,
+        match_bg: 0xFEF08A,
+        current_match_bg: 0xFDE047,
+        fg: 0x24292F,
+        keyword: 0xCF222E,
+        string_lit: 0x0A3069,
+        comment: 0x6E7781,
+        type_name: 0x953800,
+        func_name: 0x8250DF,
+        number_lit: 0x0550AE,
+        operator: 0x0550AE,
+        variable: 0x953800,
+        property: 0x0550AE,
+        constant: 0x0550AE,
+        tag: 0x116329,
+        attribute: 0x0550AE,
         diff_add: 0x16A34A,
         diff_del: 0xE11D48,
         diff_mod: 0xD97706,
@@ -67,4 +95,17 @@ pub fn syntax_light() -> EditorSyntaxPalette {
 
 pub fn for_appearance(dark: bool) -> EditorSyntaxPalette {
     if dark { syntax_dark() } else { syntax_light() }
+}
+
+pub fn for_appearance_scheme(dark: bool, diff_scheme: str) -> EditorSyntaxPalette {
+    let base = for_appearance(dark)
+    if diff_scheme == "modern" {
+        EditorSyntaxPalette {
+            diff_add: if dark { 0x38BDF8 } else { 0x0284C7 },
+            diff_del: if dark { 0xFB923C } else { 0xEA580C },
+            ..base
+        }
+    } else {
+        base
+    }
 }

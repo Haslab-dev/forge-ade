@@ -28,7 +28,23 @@ priv fn settings_matches(sec: SettingsSection, query: str) -> bool {
     forge_ade_blood.rakit.permission.to_lower_ascii(sec.label()).contains(q)
 }
 
+priv fn settings_tabler_icon(sec: SettingsSection) -> str {
+    match sec {
+        .General => "Settings",
+        .Appearance => "Palette",
+        .Shortcuts => "Keyboard",
+        .Providers => "Plug",
+        .AcpAgents => "Robot",
+        .Accounts => "User",
+        .Automations => "Clock",
+        .Extensions => "Package",
+        .ToolsContext => "Brain",
+        .Studio => "Sparkles",
+    }
+}
+
 priv fn draw_settings_nav_item(
+    s: AppState,
     sec: SettingsSection,
     active: SettingsSection,
     filter: str,
@@ -46,10 +62,10 @@ priv fn draw_settings_nav_item(
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 6.5),
     })
-    let st_tx = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_tx = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_ui(12.5, if is_act { forge_ade_blood.core.theme.FACE_GEIST_MEDIUM } else { forge_ade_blood.core.theme.FACE_GEIST }) })
     v.row("sn-${sec.label()}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_item }) { mut v =>
         v.on_click(Msg.SetSettingsSection { section: sec })
-        v.icon_styled("sni-${sec.label()}", sec.icon(), ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 12.0, tint: .Color { color: fg }, overlay: false }, st_tx)
+        let _ = draw_tabler_icon(s, mut v, "sni-${sec.label()}", settings_tabler_icon(sec), if is_act { "t" } else { "m" }, 15.0)
         v.text("snt-${sec.label()}", sec.label(), st_tx)
     }
 }
@@ -71,29 +87,31 @@ pub fn draw_settings_surface(
     let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
 
+    let kt_top = s.kit_theme()
+    let st_root = v.style(ui.Style { bg: .Some(c_canvas), color: .Some(c_text) })
     let st_topbar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(14.0, 0.0) })
     let st_nav = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.all(12.0) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border) })
-    let st_grp = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(18.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(14.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.8, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_accent = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
-    let st_subcard = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(12.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_grp = v.style(ui.Style { color: .Some(c_muted), font: kt_top.font(11.0, .SemiBold) })
+    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: kt_top.font_heading(20.0, .SemiBold) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: kt_top.font_base(.SemiBold) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: kt_top.font_sm(.Regular) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: kt_top.font_xs(.Regular) })
+    let st_accent = v.style(ui.Style { color: .Some(c_accent), font: kt_top.font_xs(.Medium) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt_top.font_xs(.Medium) })
+    let st_card = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(16.0) })
+    let st_subcard = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(12.0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 6.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt_top.font(12.5, .Regular) })
 
-    v.col("prefs-root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    v.col("prefs-root", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
         // Preferences Header (`← Back  Preferences > Section  ×`)
         v.row("prefs-top", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, justify: .SpaceBetween, align: .Center, style: st_topbar }) { mut v =>
             v.row("pt-l", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
                 v.rect("pt-tl-pad", ui.Box { w: .Fixed { pt: 68.0 }, h: .Fixed { pt: 1.0 } })
-                chip_btn(mut v, "pt-back", "Back", "arrow.left", false, pal, Msg.SetPrevMode)
+                chip_tabler_btn(s, mut v, "pt-back", "Back", "ArrowLeft", false, pal, Msg.SetPrevMode)
                 v.text("pt-bc", "Preferences  ›  ${s.settings_section.label()}", st_muted)
             }
-            hdr_icon_btn(mut v, "pt-close", "xmark", false, pal, Msg.SetPrevMode)
+            hdr_tabler_btn(s, mut v, "pt-close", "X", false, pal, Msg.SetPrevMode)
         }
         v.rect("pt-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
 
@@ -103,20 +121,20 @@ pub fn draw_settings_surface(
                 v.field("pn-filter", "Filter settings...", s.settings_filter, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsFilter { value: val } })
 
                 v.text("pg-app", "App", st_grp)
-                draw_settings_nav_item(.General, s.settings_section, s.settings_filter, mut v, pal)
-                draw_settings_nav_item(.Appearance, s.settings_section, s.settings_filter, mut v, pal)
-                draw_settings_nav_item(.Shortcuts, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(s, .General, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(s, .Appearance, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(s, .Shortcuts, s.settings_section, s.settings_filter, mut v, pal)
 
                 v.text("pg-agents", "Agents", st_grp)
-                draw_settings_nav_item(.Providers, s.settings_section, s.settings_filter, mut v, pal)
-                draw_settings_nav_item(.AcpAgents, s.settings_section, s.settings_filter, mut v, pal)
-                draw_settings_nav_item(.Accounts, s.settings_section, s.settings_filter, mut v, pal)
-                draw_settings_nav_item(.Automations, s.settings_section, s.settings_filter, mut v, pal)
+                let prov_active = if s.settings_section == .AcpAgents { SettingsSection.Providers } else { s.settings_section }
+                draw_settings_nav_item(s, .Providers, prov_active, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(s, .Accounts, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(s, .Automations, s.settings_section, s.settings_filter, mut v, pal)
 
                 v.text("pg-ws", "Workspace", st_grp)
-                draw_settings_nav_item(.Extensions, s.settings_section, s.settings_filter, mut v, pal)
-                draw_settings_nav_item(.ToolsContext, s.settings_section, s.settings_filter, mut v, pal)
-                draw_settings_nav_item(.Studio, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(s, .Extensions, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(s, .ToolsContext, s.settings_section, s.settings_filter, mut v, pal)
+                draw_settings_nav_item(s, .Studio, s.settings_section, s.settings_filter, mut v, pal)
             }
             v.rect("prefs-vsep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
 
@@ -124,6 +142,7 @@ pub fn draw_settings_surface(
             v.scroll("prefs-content", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.all(24.0), max_w: 840.0 }) { mut v =>
                 match s.settings_section {
                     .General => {
+                        let kt = s.kit_theme()
                         v.text("g-h1", "General Workspace", st_h1)
                         v.text("g-sub", "Workspace directory, external tool launchers, and editor persistence.", st_muted)
                         v.col("g-dir", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
@@ -132,129 +151,360 @@ pub fn draw_settings_surface(
                                 v.text("gdp-tx", s.eng.workspace_root, st_text)
                             }
                             v.row("gd-btns", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                                chip_btn(mut v, "gd-fin", "Reveal in Finder", "folder", false, pal, Msg.RevealInFinder)
-                                chip_btn(mut v, "gd-term", "Open External Terminal", "terminal", false, pal, Msg.OpenExternalTerminal)
+                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "gd-fin", "Reveal in Finder", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Folder) }, kt, Msg.RevealInFinder)
+                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "gd-term", "Open External Terminal", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Terminal) }, kt, Msg.OpenExternalTerminal)
                             }
                         }
-                        v.row("g-auto", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
-                            v.col("ga-t", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
-                                v.text("ga-h", "Auto Save Files", st_hdr)
-                                v.text("ga-d", "Automatically persist modified buffers to disk.", st_muted)
+                        forge_ade_blood.ui.kit.switch_card(mut v, "g-auto", "Auto Save Files", "Automatically persist modified buffers to disk.", s.eng.settings.auto_save, kt, Msg.ToggleAutoSave)
+                        forge_ade_blood.ui.kit.switch_card(mut v, "g-snap", "Workspace Snapshots", "Create pre-turn checkpoints under session storage.", s.eng.settings.enable_snapshots, kt, Msg.ToggleSnapshots)
+                        v.row("g-reset-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
+                            v.col("g-rst-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                v.text("g-rst-t", "Reset General Preferences", st_hdr)
+                                v.text("g-rst-d", "Restore Auto Save, Snapshots, and Shell defaults for this workspace.", st_muted)
                             }
-                            toggle_switch(mut v, "ga-sw", s.eng.settings.auto_save, pal, Msg.ToggleAutoSave)
-                        }
-                        v.row("g-snap", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
-                            v.col("gs-t", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
-                                v.text("gs-h", "Workspace Snapshots", st_hdr)
-                                v.text("gs-d", "Create pre-turn checkpoints under session storage.", st_muted)
-                            }
-                            toggle_switch(mut v, "gs-sw", s.eng.settings.enable_snapshots, pal, Msg.ToggleSnapshots)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "g-rst-btn", "Reset General", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Refresh) }, kt, Msg.ResetGeneralSettings)
                         }
                     }
                     .Appearance => {
-                        v.text("ap-h1", "Appearance", st_h1)
-                        v.text("ap-sub", "Choose light or dark mode and accent color palette.", st_muted)
-                        v.col("ap-card", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
-                            v.row("ap-mode", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                                chip_btn(mut v, "ap-lt", "Light Mode", "sun.max", !s.eng.theme.dark, pal, Msg.ToggleTheme)
-                                chip_btn(mut v, "ap-dk", "Dark Mode", "moon", s.eng.theme.dark, pal, Msg.ToggleTheme)
+                        let kt = s.kit_theme()
+                        let atg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "ap-subtabs", kt)
+                        forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-st-th", "Theme & Typography", .Some(.Palette), s.appearance_subtab == "theme", kt, Msg.SetAppearanceSubtab { tab: "theme" })
+                        forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-st-pet", "Coding Pet", .Some(.Sparkles), s.appearance_subtab == "pet", kt, Msg.SetAppearanceSubtab { tab: "pet" })
+                        v.end(move atg)
+                        if s.appearance_subtab == "pet" {
+                            v.text("pet-h1", "Coding Pet", st_h1)
+                            v.text("pet-sub", "Interactive companion that reacts to editor typing, saves, and agent activity.", st_muted)
+                            forge_ade_blood.ui.kit.switch_card(mut v, "pet-en", "Enable Coding Pet", "Display an animated desktop companion along the editor & agent status rail.", s.settings_pet_enabled, kt, Msg.ToggleSettingsPet)
+                            v.col("pet-sz-card", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
+                                v.row("pet-sz-r", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.col("pet-sz-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                        v.text("pet-sz-t", "Companion Scale", st_hdr)
+                                        v.text("pet-sz-d", "Choose compact, normal, or large sprite dimensions.", st_muted)
+                                    }
+                                    let psg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "pet-sz-seg", kt)
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "pet-sz-c", "Compact", .None, s.settings_pet_size == "Compact", kt, Msg.SetSettingsPetSize { size: "Compact" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "pet-sz-n", "Normal", .None, s.settings_pet_size == "Normal", kt, Msg.SetSettingsPetSize { size: "Normal" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "pet-sz-l2", "Large", .None, s.settings_pet_size == "Large", kt, Msg.SetSettingsPetSize { size: "Large" })
+                                    v.end(move psg)
+                                }
                             }
-                            v.text("ap-pl", "Palette", st_muted)
-                            v.row("ap-pals", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                                chip_btn(mut v, "ap-iris", "Iris", "", s.eng.theme.palette == .Iris, pal, Msg.SetPalette { palette: .Iris })
-                                chip_btn(mut v, "ap-obs", "Obsidian", "", s.eng.theme.palette == .Obsidian, pal, Msg.SetPalette { palette: .Obsidian })
-                                chip_btn(mut v, "ap-ocn", "Ocean", "", s.eng.theme.palette == .Ocean, pal, Msg.SetPalette { palette: .Ocean })
-                                chip_btn(mut v, "ap-grv", "Grove", "", s.eng.theme.palette == .Grove, pal, Msg.SetPalette { palette: .Grove })
-                                chip_btn(mut v, "ap-emb", "Ember", "", s.eng.theme.palette == .Ember, pal, Msg.SetPalette { palette: .Ember })
-                                chip_btn(mut v, "ap-bls", "Blossom", "", s.eng.theme.palette == .Blossom, pal, Msg.SetPalette { palette: .Blossom })
+                        } else {
+                            v.text("ap-h1", "Appearance & Typography", st_h1)
+                            v.text("ap-sub", "Theme polarity, 8 OKLCH palettes, Geist typography scale, chat measure, and glass translucency.", st_muted)
+                            // Mode & Palettes Card
+                            v.col("ap-card", ui.Box { w: .Fill, gap: 12.0, style: st_card }) { mut v =>
+                                v.text("ap-ml", "Color Mode", st_hdr)
+                                v.row("ap-mode", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-lt", "Light Mode", forge_ade_blood.ui.kit.ButtonProps { variant: .Outline, size: .Sm, icon: .Some(.Sun), active: !s.eng.theme.dark }, kt, Msg.ToggleTheme)
+                                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-dk", "Dark Mode", forge_ade_blood.ui.kit.ButtonProps { variant: .Outline, size: .Sm, icon: .Some(.Moon), active: s.eng.theme.dark }, kt, Msg.ToggleTheme)
+                                }
+                                forge_ade_blood.ui.kit.separator_h(mut v, "ap-s1", kt)
+                                v.text("ap-pl", "Palette Family (8 Built-in)", st_hdr)
+                                let p_row1: [(str, forge_ade_blood.core.theme.PaletteId, u32); 4] = [
+                                    ("Obsidian", .Obsidian, 0x38BDF8),
+                                    ("ForgeADE", .ForgeDefault, 0x94A3B8),
+                                    ("Iris", .Iris, 0x8B5CF6),
+                                    ("Ocean", .Ocean, 0x0EA5E9),
+                                ]
+                                let p_row2: [(str, forge_ade_blood.core.theme.PaletteId, u32); 4] = [
+                                    ("Grove", .Grove, 0x10B981),
+                                    ("Ember", .Ember, 0xF59E0B),
+                                    ("Blossom", .Blossom, 0xF43F5E),
+                                    ("Glass", .Glass, 0x7DD3FC),
+                                ]
+                                v.row("ap-pr1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                    for p in p_row1 {
+                                        let is_sel = s.eng.theme.palette == p.1
+                                        let st_sw = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(p.2)), radius: 999.0 })
+                                        let st_pb = v.style(ui.Style {
+                                            bg: .Some(if is_sel { kt.accent_bg } else { kt.canvas }),
+                                            hover_bg: .Some(kt.hover),
+                                            border: .Some(if is_sel { kt.accent } else { kt.border }),
+                                            border_w: 1.0,
+                                            radius: 8.0,
+                                            pad: ui.Insets.xy(10.0, 8.0),
+                                        })
+                                        v.row("ap-p-${p.0}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_pb }) { mut v =>
+                                            v.on_click(Msg.SetPalette { palette: p.1 })
+                                            v.rect("ap-sw-${p.0}", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: st_sw })
+                                            v.text("ap-pt-${p.0}", p.0, st_text)
+                                        }
+                                    }
+                                }
+                                v.row("ap-pr2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                    for p in p_row2 {
+                                        let is_sel = s.eng.theme.palette == p.1
+                                        let st_sw = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(p.2)), radius: 999.0 })
+                                        let st_pb = v.style(ui.Style {
+                                            bg: .Some(if is_sel { kt.accent_bg } else { kt.canvas }),
+                                            hover_bg: .Some(kt.hover),
+                                            border: .Some(if is_sel { kt.accent } else { kt.border }),
+                                            border_w: 1.0,
+                                            radius: 8.0,
+                                            pad: ui.Insets.xy(10.0, 8.0),
+                                        })
+                                        v.row("ap-p-${p.0}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_pb }) { mut v =>
+                                            v.on_click(Msg.SetPalette { palette: p.1 })
+                                            v.rect("ap-sw-${p.0}", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: st_sw })
+                                            v.text("ap-pt-${p.0}", p.0, st_text)
+                                        }
+                                    }
+                                }
+                            }
+                            // Typography Card (Font Family + Font Size live scaling)
+                            v.col("ap-typo", ui.Box { w: .Fill, gap: 12.0, style: st_card }) { mut v =>
+                                v.text("ap-ty-h", "Typography (Font Family & Font Size)", st_hdr)
+                                v.row("ap-ff-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.col("ap-ff-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                        v.text("ap-ff-t", "Interface Font Family", st_text)
+                                        v.text("ap-ff-d", "Geist + Geist Mono (ForgeADE v2 default) or OS system font.", st_muted)
+                                    }
+                                    let ffg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "ap-ff-seg", kt)
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-ff-g", "Geist", .None, s.eng.theme.font_family != "System", kt, Msg.SetFontFamily { family: "Geist" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-ff-s", "System", .None, s.eng.theme.font_family == "System", kt, Msg.SetFontFamily { family: "System" })
+                                    v.end(move ffg)
+                                }
+                                v.row("ap-fs-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.col("ap-fs-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                        v.text("ap-fs-t", "Base UI Font Size", st_text)
+                                        v.text("ap-fs-d", "Scales headings, labels, chat prose, and code proportionally.", st_muted)
+                                    }
+                                    let fs_frac = (s.eng.theme.font_size - 11.0) / 7.0
+                                    let fs_int = s.eng.theme.font_size.to_u64()
+                                    forge_ade_blood.ui.kit.slider_control(
+                                        s.tabler_atlas,
+                                        mut v,
+                                        "ap-fs-sl",
+                                        "${fs_int}px",
+                                        fs_frac,
+                                        kt,
+                                        Msg.AdjustFontSize { delta: -1.0 },
+                                        Msg.AdjustFontSize { delta: 1.0 },
+                                    )
+                                }
+                            }
+                            // Glass & Chat Layout Card
+                            v.col("ap-lay", ui.Box { w: .Fill, gap: 12.0, style: st_card }) { mut v =>
+                                v.text("ap-lay-h", "Layout, Glass & Background", st_hdr)
+                                v.row("ap-cw-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.text("ap-cw", "Conversation Lane Width", st_text)
+                                    let cwg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "ap-cws", kt)
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-cw-c", "Comfortable (736px)", .None, s.eng.theme.chat_width == "comfortable", kt, Msg.SetChatWidth { width: "comfortable" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-cw-w", "Wide (928px)", .None, s.eng.theme.chat_width == "wide", kt, Msg.SetChatWidth { width: "wide" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-cw-f", "Full", .None, s.eng.theme.chat_width == "full" || s.eng.theme.chat_width.is_empty(), kt, Msg.SetChatWidth { width: "full" })
+                                    v.end(move cwg)
+                                }
+                                v.row("ap-gl-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.text("ap-gl-t", "Glass Chrome Opacity", st_text)
+                                    let gl_frac = (s.eng.theme.glass_opacity - 0.35) / 0.61
+                                    let gl_pct = (s.eng.theme.glass_opacity * 100.0).to_u64()
+                                    forge_ade_blood.ui.kit.slider_control(
+                                        s.tabler_atlas,
+                                        mut v,
+                                        "ap-gl-sl",
+                                        "${gl_pct}%",
+                                        gl_frac,
+                                        kt,
+                                        Msg.SetGlassOpacity { delta: -0.05 },
+                                        Msg.SetGlassOpacity { delta: 0.05 },
+                                    )
+                                }
+                                v.row("ap-bg-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                    v.text("ap-bg-l", "Ambient:", st_muted)
+                                    for bp in ["none", "aurora", "midnight", "oceanic", "sunset", "rose", "emerald"] {
+                                        let is_bp = (bp == "none" && s.eng.theme.background_kind.is_empty()) || (s.eng.theme.background_kind == "preset" && s.eng.theme.background_preset == bp)
+                                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-bg-$bp", bp, forge_ade_blood.ui.kit.ButtonProps { variant: .Outline, size: .Xs, active: is_bp }, kt, Msg.SetBackgroundPreset { preset: bp.clone() })
+                                    }
+                                }
                             }
                         }
                     }
                     .Shortcuts => {
-                        v.text("sh-h1", "Shortcuts", st_h1)
-                        v.col("sh-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
-                            let items: [(str, str); 6] = [
-                                ("Mode Agent", "⌘ 1"),
-                                ("Mode Bots", "⌘ 2"),
-                                ("Mode Board", "⌘ 3"),
-                                ("Mode Editor", "⌘ 4"),
-                                ("Mode Studio", "⌘ 5"),
-                                ("Toggle Sidebar", "⌘ B"),
+                        let kt = s.kit_theme()
+                        v.row("sh-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.col("sh-tl", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                v.text("sh-h1", "Shortcuts", st_h1)
+                                v.text("sh-sub", "Global navigation, composer, editor, and remote hotkeys.", st_muted)
+                            }
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sh-open", "Shortcuts Overlay", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Keyboard) }, kt, Msg.OpenModal { modal: .Shortcuts })
+                        }
+                            v.col("sh-shell-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                v.row("sh-shell-r", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    v.col("sh-shell-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                        v.text("sh-shell-t", "Default Integrated Terminal Shell", st_hdr)
+                                        v.text("sh-shell-d", "Shell spawned for local PTY terminals and command blocks.", st_muted)
+                                    }
+                                    let shg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "sh-shell-seg", kt)
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "sh-zsh", "/bin/zsh", .None, s.settings_shell == "/bin/zsh", kt, Msg.SetSettingsShell { shell: "/bin/zsh" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "sh-bash", "/bin/bash", .None, s.settings_shell == "/bin/bash", kt, Msg.SetSettingsShell { shell: "/bin/bash" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "sh-sh", "/bin/sh", .None, s.settings_shell == "/bin/sh", kt, Msg.SetSettingsShell { shell: "/bin/sh" })
+                                    v.end(move shg)
+                                }
+                            }
+                            v.col("sh-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                            let items: [(str, str); 16] = [
+                                ("Quick Open & Command Palette", "⌘K / ⌘P"),
+                                ("Session Finder", "⌘E"),
+                                ("Open Settings", "⌘,"),
+                                ("Keyboard Shortcuts", "⌘/"),
+                                ("Toggle Left Sidebar", "⌘B"),
+                                ("Toggle Right Drawer", "⌘J"),
+                                ("Toggle Bottom Terminal", "⌘`"),
+                                ("Mode Agent / Bots / Board / Editor / Studio", "⌘1 … ⌘5"),
+                                ("New Task Session", "⌘N"),
+                                ("Model & Provider Palette", "⌘M"),
+                                ("Find in Thread", "⌘F"),
+                                ("Project Search", "⇧⌘F"),
+                                ("Save Active File", "⌘S"),
+                                ("Inline AI Edit", "⌘I"),
+                                ("Approve Pending Tool", "⌘Y"),
+                                ("SSH Remote Hosts", "⇧⌘R"),
                             ]
                             for it in items {
-                                v.row("sc-${it.0}", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                                v.row("sc-${it.0}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                     v.text("sct-${it.0}", it.0, st_text)
-                                    v.text("sck-${it.0}", it.1, st_muted)
+                                    forge_ade_blood.ui.kit.kbd(mut v, "sck-${it.0}", it.1, kt)
                                 }
                             }
                         }
                     }
                     .Accounts => {
+                        let kt = s.kit_theme()
+                        let acc_tg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "acc-subtabs", kt)
+                        forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "acc-st-q", "Accounts & Quota", .Some(.ShieldCheck), s.accounts_subtab == "quota", kt, Msg.SetAccountsSubtab { tab: "quota" })
+                        forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "acc-st-u", "Usage Charts", .Some(.ChartBar), s.accounts_subtab == "usage", kt, Msg.SetAccountsSubtab { tab: "usage" })
+                        v.end(move acc_tg)
+                        if s.accounts_subtab == "usage" {
+                            v.row("us-hdr-r", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.col("us-hdr-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("us-h1", "Usage & Telemetry", st_h1)
+                                    v.text("us-sub", "Token totals, throughput sparkline, and estimated cost across hydrated sessions.", st_muted)
+                                }
+                                v.row("us-flt", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    let rg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "us-rng", kt)
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "us-r7", "7d", .None, s.settings_usage_range == "7d", kt, Msg.SetSettingsUsageRange { range: "7d" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "us-r30", "30d", .None, s.settings_usage_range == "30d", kt, Msg.SetSettingsUsageRange { range: "30d" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "us-rall", "All", .None, s.settings_usage_range == "All", kt, Msg.SetSettingsUsageRange { range: "All" })
+                                    v.end(move rg)
+                                    let gg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "us-grp", kt)
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "us-gm", "Model", .None, s.settings_usage_group == "Model", kt, Msg.SetSettingsUsageGroup { group: "Model" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "us-gp", "Provider", .None, s.settings_usage_group == "Provider", kt, Msg.SetSettingsUsageGroup { group: "Provider" })
+                                    forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "us-gs", "Session", .None, s.settings_usage_group == "Session", kt, Msg.SetSettingsUsageGroup { group: "Session" })
+                                    v.end(move gg)
+                                }
+                            }
+                            let tok_in: u64 = 0
+                            let tok_out: u64 = 0
+                            let cost: f64 = 0.0
+                            let spark_vals: Vec<f32> = []
+                            let bar_labels: Vec<str> = []
+                            let bar_vals: Vec<u64> = []
+                            for si in 0..s.eng.rakit.agents.sessions.len() {
+                                let sess = s.eng.rakit.agents.sessions[si]
+                                tok_in += sess.prompt_tokens
+                                tok_out += sess.completion_tokens
+                                cost += sess.estimated_cost_usd
+                                let tot = sess.prompt_tokens + sess.completion_tokens
+                                if tot > 0 {
+                                    spark_vals.push(tot.to_f32())
+                                    if bar_labels.len() < 6 {
+                                        bar_labels.push(forge_ade_blood.core.fsutil.clip_ellipsis(sess.name, 8))
+                                        bar_vals.push(tot)
+                                    }
+                                }
+                            }
+                            if spark_vals.len() < 2 {
+                                spark_vals = [12.0, 24.0, 18.0, 36.0, 28.0, 44.0]
+                            }
+                            v.row("us-kpi", ui.Box { w: .Fill, gap: 20.0, align: .Center, style: st_card }) { mut v =>
+                                v.col("us-i", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("us-il", "Input tokens", st_muted)
+                                    v.text("us-iv", "$tok_in", st_hdr)
+                                }
+                                v.col("us-o", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("us-ol", "Output tokens", st_muted)
+                                    v.text("us-ov", "$tok_out", st_hdr)
+                                }
+                                v.col("us-c", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("us-cl", "Estimated cost", st_muted)
+                                    v.text("us-cv", "$${cost}", st_accent)
+                                }
+                                forge_ade_blood.ui.kit.sparkline(mut v, "us-spark", spark_vals, 140.0, 42.0, kt.accent, kt)
+                            }
+                            if !bar_labels.is_empty() {
+                                v.col("us-bar-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                    v.text("us-bh", "Top Sessions by Token Volume", st_hdr)
+                                    forge_ade_blood.ui.kit.mini_bar_chart(mut v, "us-bars", bar_labels, bar_vals, kt.running, kt)
+                                }
+                            }
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "us-modal", "Open Usage & Quota Modal", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.ChartBar) }, kt, Msg.OpenModal { modal: .UsageQuota })
+                        } else {
                         v.row("acc-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                             v.col("acc-ht", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
                                 v.text("acc-h1", "Accounts & Quota", st_h1)
-                                v.text("acc-sub", "Connected logins, Z.AI Coding Plan API keys, and live quota limits.", st_muted)
+                                v.text("acc-sub", "Connected logins, Z.AI Coding Plan API keys, and live rolling quota limits.", st_muted)
                             }
-                            chip_btn(mut v, "acc-ref", "Refresh All", "arrow.clockwise", false, pal, Msg.ReloadAll)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "acc-ref", "Refresh All", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Refresh) }, kt, Msg.RefreshAccounts)
                         }
-                        // Summary KPI card
-                        v.row("acc-kpi", ui.Box { w: .Fill, gap: 24.0, style: st_card }) { mut v =>
+                        // Summary KPI card with PoraUI-style Quota Ring
+                        let active_rem = s.eng.accounts.active_5h_pct()
+                        let used_now: u64 = if active_rem >= 100 { 0 } else { 100 - active_rem }
+                        let ring_col = if used_now >= 90 { kt.danger } else if used_now >= 70 { kt.warn } else { kt.ok }
+                        v.row("acc-kpi", ui.Box { w: .Fill, gap: 20.0, align: .Center, style: st_card }) { mut v =>
+                            forge_ade_blood.ui.kit.progress_ring(mut v, "acc-ring", used_now, 48.0, 4.5, ring_col, kt, true)
                             v.col("k1", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                 v.text("k1-l", "Connected", st_muted)
                                 v.text("k1-v", "${s.eng.accounts.accounts.len()} accounts", st_hdr)
                             }
                             v.col("k2", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                v.text("k2-l", "Providers", st_muted)
-                                v.text("k2-v", "${s.eng.rakit.llm.config.profiles.len()} configured", st_accent)
+                                v.text("k2-l", "Providers Configured", st_muted)
+                                v.text("k2-v", "${s.eng.rakit.llm.config.profiles.len()} profiles", st_accent)
                             }
                             v.col("k3", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                v.text("k3-l", "Active 5h Quota", st_muted)
-                                v.text("k3-v", "${s.eng.accounts.active_5h_pct()}% left", st_ok)
+                                v.text("k3-l", "Quota Health", st_muted)
+                                let health = forge_ade_blood.core.accounts.AccountsManager.quota_health_label(s.eng.accounts)
+                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "k3-b", health, if health == "All Healthy" { .Ok } else { .Warn }, .Some(.ShieldCheck), kt)
                             }
                         }
-                        // Antigravity accounts list (REAL parsed quota fields)
+                        // Antigravity accounts list with PoraUI-style `quota_meter` bars
                         v.col("acc-ag", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
                             v.text("ag-t", "Antigravity (${s.eng.accounts.accounts.len()})", st_hdr)
                             for acc in s.eng.accounts.accounts {
-                                v.col("ac-${acc.id}", ui.Box { w: .Fill, gap: 8.0, style: st_subcard }) { mut v =>
+                                v.col("ac-${acc.id}", ui.Box { w: .Fill, gap: 10.0, style: st_subcard }) { mut v =>
                                     v.row("ach-${acc.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                        v.text("ace-${acc.id}", "● ${acc.email}", st_text)
-                                        let badge = if acc.is_active { "Active · ${acc.available_models_count} models" } else { "${acc.available_models_count} models" }
-                                        v.text("aca-${acc.id}", badge, if acc.is_active { st_accent } else { st_muted })
-                                    }
-                                    v.row("acq-${acc.id}", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
-                                        v.col("q5-${acc.id}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                                            let g5_col = if acc.gemini_5h_pct < 25 { pal.danger } else if acc.gemini_5h_pct < 50 { pal.warn } else { pal.ok }
-                                            v.text("q5l-${acc.id}", "Gemini 5h · ${acc.gemini_5h_pct}% left", st_muted)
-                                            progress_bar(mut v, "q5b-${acc.id}", acc.gemini_5h_pct, g5_col, pal)
-                                            if !acc.gemini_5h_reset.is_empty() {
-                                                v.text("q5r-${acc.id}", acc.gemini_5h_reset, st_muted)
-                                            }
+                                        v.row("ach-l-${acc.id}", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            forge_ade_blood.ui.kit.status_dot(mut v, "acd-${acc.id}", if acc.is_active { kt.ok } else { kt.text_muted }, 7.0)
+                                            v.text("ace-${acc.id}", acc.email, st_text)
                                         }
-                                        v.col("qw-${acc.id}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                                            let gw_col = if acc.gemini_weekly_pct < 25 { pal.danger } else if acc.gemini_weekly_pct < 50 { pal.warn } else { pal.ok }
-                                            v.text("qwl-${acc.id}", "Gemini Weekly · ${acc.gemini_weekly_pct}% left", st_muted)
-                                            progress_bar(mut v, "qwb-${acc.id}", acc.gemini_weekly_pct, gw_col, pal)
-                                            if !acc.gemini_weekly_reset.is_empty() {
-                                                v.text("qwr-${acc.id}", acc.gemini_weekly_reset, st_muted)
+                                        v.row("ach-a-${acc.id}", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            if acc.is_active {
+                                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "aca-${acc.id}", "Active", .Ok, .Some(.Check), kt)
                                             }
+                                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ac-sw-${acc.id}", "Switch", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.SwitchAntigravityAccount { account_id: acc.id.clone() })
                                         }
                                     }
-                                    v.row("acqc-${acc.id}", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
-                                        v.col("c5-${acc.id}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                                            v.text("c5l-${acc.id}", "Claude 5h · ${acc.claude_5h_pct}% left", st_muted)
-                                            progress_bar(mut v, "c5b-${acc.id}", acc.claude_5h_pct, pal.accent, pal)
-                                        }
-                                        v.col("cw-${acc.id}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                                            v.text("cwl-${acc.id}", "Claude Weekly · ${acc.claude_weekly_pct}% left", st_muted)
-                                            progress_bar(mut v, "cwb-${acc.id}", acc.claude_weekly_pct, pal.accent, pal)
-                                        }
+                                    v.row("acq-${acc.id}", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+                                        let g5_used: u64 = if acc.gemini_5h_pct >= 100 { 0 } else { 100 - acc.gemini_5h_pct }
+                                        let gw_used: u64 = if acc.gemini_weekly_pct >= 100 { 0 } else { 100 - acc.gemini_weekly_pct }
+                                        forge_ade_blood.ui.kit.quota_meter(mut v, "q5-${acc.id}", "Gemini 5h used", g5_used, acc.gemini_5h_reset, kt)
+                                        forge_ade_blood.ui.kit.quota_meter(mut v, "qw-${acc.id}", "Gemini Weekly used", gw_used, acc.gemini_weekly_reset, kt)
+                                    }
+                                    v.row("acqc-${acc.id}", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+                                        let c5_used: u64 = if acc.claude_5h_pct >= 100 { 0 } else { 100 - acc.claude_5h_pct }
+                                        let cw_used: u64 = if acc.claude_weekly_pct >= 100 { 0 } else { 100 - acc.claude_weekly_pct }
+                                        forge_ade_blood.ui.kit.quota_meter(mut v, "c5-${acc.id}", "Claude 5h used", c5_used, "", kt)
+                                        forge_ade_blood.ui.kit.quota_meter(mut v, "cw-${acc.id}", "Claude Weekly used", cw_used, "", kt)
                                     }
                                 }
                             }
                         }
+                        }
                     }
                     .AcpAgents => {
+                        v.row("pr-subtabs-acp", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            chip_btn(mut v, "pst-prov2", "Providers & Models", "cpu", false, pal, Msg.SetSettingsSection { section: .Providers })
+                            chip_btn(mut v, "pst-acp2", "ACP & CLIs", "bolt.horizontal.circle", true, pal, Msg.SetSettingsSection { section: .AcpAgents })
+                        }
                         v.row("acp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                             v.col("acp-ht", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
                                 v.text("acp-h1", "ACP Agents & CLIs", st_h1)
@@ -315,6 +565,10 @@ pub fn draw_settings_surface(
                         }
                     }
                     .Providers => {
+                        v.row("pr-subtabs", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            chip_btn(mut v, "pst-prov", "Providers & Models", "cpu", true, pal, Msg.SetSettingsSection { section: .Providers })
+                            chip_btn(mut v, "pst-acp", "ACP & CLIs", "bolt.horizontal.circle", false, pal, Msg.SetSettingsSection { section: .AcpAgents })
+                        }
                         v.text("pr-h1", "Providers & Agents", st_h1)
                         v.col("set-connected", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
                             v.row("sc-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -360,7 +614,9 @@ pub fn draw_settings_surface(
                             v.field("sp-mod", "Model ID", s.eng.settings.draft_model, ui.FieldSpec { style: st_field }, { move val => Msg.SetModelDraft { value: val } })
                             v.row("sp-save-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                                 primary_btn(mut v, "sp-save", "Save Provider", "square.and.arrow.down", pal, Msg.SaveProvider)
-                                v.text("sp-stat", s.eng.settings.status_msg, st_muted)
+                                chip_tabler_btn(s, mut v, "sp-test", "Test Connection", "Plug", false, pal, Msg.TestActiveProvider)
+                                chip_tabler_btn(s, mut v, "sp-del", "Delete", "Trash", false, pal, Msg.DeleteActiveProvider)
+                                v.text("sp-stat", if !s.provider_test_status.is_empty() { s.provider_test_status.clone() } else { s.eng.settings.status_msg.clone() }, st_muted)
                             }
                         }
                         v.text("per-hdr", "Built-in Personas (${s.eng.rakit.agents.definitions.len()})", st_hdr)
@@ -376,17 +632,37 @@ pub fn draw_settings_surface(
                     }
                     .Automations => {
                         v.text("au-h1", "Automations (${s.eng.integrations.schedules.len()})", st_h1)
+                        v.text("au-sub", "Create, pause, trigger, or delete scheduled cron agent runs.", st_muted)
+                        v.col("au-new-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                            v.text("au-nt", "New Scheduled Automation", st_hdr)
+                            v.row("au-nr1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                v.field("au-nn", "Schedule name (e.g. nightly-tests)", s.settings_sched_name, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsSchedName { value: val } })
+                                v.field("au-nc", "Cron (e.g. 0 9 * * *)", s.settings_sched_cron, ui.FieldSpec { style: st_field, w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsSchedCron { value: val } })
+                            }
+                            v.field("au-np", "Agent prompt to execute on schedule...", s.settings_sched_prompt, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetSettingsSchedPrompt { value: val } })
+                            v.row("au-na", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                                primary_btn(mut v, "au-add", "+ Create Schedule", "", pal, Msg.AddSettingsSchedule)
+                            }
+                        }
                         if s.eng.integrations.schedules.is_empty() {
                             v.col("au-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
                                 v.text("au-t", "Scheduled Workflows & Cron", st_hdr)
-                                v.text("au-d", "No active scheduled automations in ~/.forge-ade/schedules.json.", st_muted)
+                                v.text("au-d", "No active scheduled automations yet. Use the form above to add one.", st_muted)
                             }
                         } else {
                             for sc in s.eng.integrations.schedules {
-                                v.col("au-${sc.id}", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
-                                    v.row("auh-${sc.id}", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
-                                        v.text("aut-${sc.id}", sc.id, st_hdr)
-                                        v.text("aus-${sc.id}", sc.status, st_accent)
+                                let is_on = sc.status != "paused" && sc.status != "disabled"
+                                v.col("au-${sc.id}", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                                    v.row("auh-${sc.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                        v.row("auhl-${sc.id}", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            v.text("aut-${sc.id}", sc.id, st_hdr)
+                                            v.text("aus-${sc.id}", sc.status, if is_on { st_ok } else { st_muted })
+                                        }
+                                        v.row("auha-${sc.id}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                            chip_tabler_btn(s, mut v, "au-run-${sc.id}", "Run Now", "PlayerPlay", false, pal, Msg.RunSettingsScheduleNow { id: sc.id.clone() })
+                                            chip_btn(mut v, "au-tog-${sc.id}", if is_on { "Pause" } else { "Enable" }, "", is_on, pal, Msg.ToggleSettingsSchedule { id: sc.id.clone() })
+                                            chip_btn(mut v, "au-del-${sc.id}", "Delete", "", false, pal, Msg.DeleteSettingsSchedule { id: sc.id.clone() })
+                                        }
                                     }
                                     v.text("aup-${sc.id}", sc.prompt, st_text)
                                 }
@@ -395,32 +671,134 @@ pub fn draw_settings_surface(
                     }
                     .Extensions => {
                         let skills = s.eng.rakit.skills.list()
+                        v.row("ex-subtabs", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            chip_btn(mut v, "ex-mcp", "MCP", "", s.extensions_subtab == "mcp", pal, Msg.SetExtensionsSubtab { tab: "mcp" })
+                            chip_btn(mut v, "ex-sk", "Skills", "", s.extensions_subtab == "skills", pal, Msg.SetExtensionsSubtab { tab: "skills" })
+                            chip_btn(mut v, "ex-cmd", "Commands", "", s.extensions_subtab == "commands", pal, Msg.SetExtensionsSubtab { tab: "commands" })
+                            chip_btn(mut v, "ex-plg", "Plugins", "", s.extensions_subtab == "plugins", pal, Msg.SetExtensionsSubtab { tab: "plugins" })
+                            chip_btn(mut v, "ex-hk", "Hooks", "", s.extensions_subtab == "hooks", pal, Msg.SetExtensionsSubtab { tab: "hooks" })
+                        }
                         v.text("ex-h1", "Extensions — MCP (${s.eng.integrations.mcp_servers.len()}) & Skills (${skills.len()})", st_h1)
+                        if s.extensions_subtab == "commands" {
+                            v.col("ex-cmd-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                v.text("ex-cmd-t", "Slash Commands", st_hdr)
+                                v.text("ex-cmd-d", "Built-in and workspace slash commands available in Agent Mode.", st_muted)
+                                chip_btn(mut v, "ex-cmd-open", "Open Custom Commands", "", false, pal, Msg.OpenModal { modal: .CustomCommands })
+                            }
+                        } else if s.extensions_subtab == "plugins" {
+                            v.col("ex-plg-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                v.text("ex-plg-t", "Installed Plugins", st_hdr)
+                                v.text("ex-plg-d", "Native ForgeADE Blood extensions & workspace toolpacks.", st_muted)
+                                v.row("ex-plg-r1", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
+                                    v.text("ex-plg-1", "forge-acp-bridge · JSON-RPC 2.0 ACP runtime", st_text)
+                                    v.text("ex-plg-1s", "Active", st_ok)
+                                }
+                                v.row("ex-plg-r2", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
+                                    v.text("ex-plg-2", "forge-pty-ssh · Native PTY & SSH tunnel engine", st_text)
+                                    v.text("ex-plg-2s", "Active", st_ok)
+                                }
+                            }
+                        } else if s.extensions_subtab == "hooks" {
+                            v.col("ex-hk-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                v.text("ex-hk-t", "Lifecycle Hooks", st_hdr)
+                                v.text("ex-hk-d", "Pre-tool, post-edit, and pre-commit hooks from .forge/hooks and workspace rules.", st_muted)
+                                chip_btn(mut v, "ex-hk-rules", "Edit Workspace Rules", "", false, pal, Msg.OpenModal { modal: .Rules })
+                            }
+                        } else if s.extensions_subtab == "skills" {
+                            v.col("sk-add-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                v.text("sk-at", "Create Workspace Skill", st_hdr)
+                                v.field("sk-an", "Skill name (e.g. code-review)", s.settings_skill_name, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsSkillName { value: val } })
+                                v.field("sk-ab", "SKILL.md instructions...", s.settings_skill_body, ui.FieldSpec { style: st_field, h: .Fixed { pt: 48.0 } }, { move val => Msg.SetSettingsSkillBody { value: val } })
+                                v.row("sk-aa", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                                    primary_btn(mut v, "sk-save", "+ Create Skill", "", pal, Msg.AddSettingsSkill)
+                                }
+                            }
+                            v.text("sk-hdr", "Discovered Skills (${skills.len()})", st_hdr)
+                            for sk in skills {
+                                v.col("sk-${sk.name}", ui.Box { w: .Fill, gap: 3.0, style: st_card }) { mut v =>
+                                    v.row("skh-${sk.name}", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                                        v.text("skn-${sk.name}", sk.name, st_text)
+                                        v.text("sks-${sk.name}", sk.scope, st_accent)
+                                    }
+                                    v.text("skd-${sk.name}", sk.description, st_muted)
+                                }
+                            }
+                        } else {
+                        v.col("mcp-add-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                            v.text("mcp-at", "Add MCP Server", st_hdr)
+                            v.row("mcp-ar", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                v.field("mcp-an", "Server name (e.g. filesystem)", s.settings_mcp_name, ui.FieldSpec { style: st_field, w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsMcpName { value: val } })
+                                v.field("mcp-ac", "Command (e.g. npx -y @modelcontextprotocol/server-filesystem)", s.settings_mcp_cmd, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsMcpCmd { value: val } })
+                                primary_btn(mut v, "mcp-add", "+ Add", "", pal, Msg.AddSettingsMcpServer)
+                            }
+                        }
                         v.col("mcp-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
-                            v.text("mcp-t", "MCP Servers (display-only; args/env redacted)", st_hdr)
+                            v.row("mcp-hd", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("mcp-t", "MCP Servers (${s.eng.integrations.mcp_servers.len()})", st_hdr)
+                                v.row("mcp-hdb", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                                    chip_btn(mut v, "mcp-rf", "Refresh tools", "", false, pal, Msg.RefreshMcpTools)
+                                    chip_btn(mut v, "mcp-pg", "Playground", "", false, pal, Msg.OpenModal { modal: .McpPlayground })
+                                }
+                            }
                             for srv in s.eng.integrations.mcp_servers {
                                 v.row("mcp-${srv.name}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
                                     v.col("mcpl-${srv.name}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                         v.text("mcpn-${srv.name}", "${srv.name}  (${srv.server_type})", st_text)
                                         v.text("mcpc-${srv.name}", srv.command, st_muted)
                                     }
-                                    v.text("mcps-${srv.name}", if srv.enabled { "Enabled" } else { "Disabled" }, if srv.enabled { st_ok } else { st_muted })
+                                    v.row("mcpr-${srv.name}", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                        v.text("mcps-${srv.name}", if srv.enabled { "Enabled" } else { "Disabled" }, if srv.enabled { st_ok } else { st_muted })
+                                        chip_btn(mut v, "mcpd-${srv.name}", "Remove", "", false, pal, Msg.DeleteSettingsMcpServer { name: srv.name.clone() })
+                                    }
                                 }
                             }
                         }
-                        v.text("sk-hdr", "Discovered Skills (${skills.len()})", st_hdr)
-                        for sk in skills {
-                            v.col("sk-${sk.name}", ui.Box { w: .Fill, gap: 3.0, style: st_card }) { mut v =>
-                                v.row("skh-${sk.name}", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
-                                    v.text("skn-${sk.name}", sk.name, st_text)
-                                    v.text("sks-${sk.name}", sk.scope, st_accent)
-                                }
-                                v.text("skd-${sk.name}", sk.description, st_muted)
-                            }
                         }
                     }
                     .ToolsContext => {
+                        let kt = s.kit_theme()
+                        v.row("tc-subtabs", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            chip_btn(mut v, "tc-mem", "Memory", "", s.tools_subtab == "memory", pal, Msg.SetToolsSubtab { tab: "memory" })
+                            chip_btn(mut v, "tc-idx", "Indexing", "", s.tools_subtab == "indexing", pal, Msg.SetToolsSubtab { tab: "indexing" })
+                            chip_btn(mut v, "tc-web", "Web Search", "", s.tools_subtab == "search", pal, Msg.SetToolsSubtab { tab: "search" })
+                            chip_btn(mut v, "tc-br", "Browser Use", "", s.tools_subtab == "browser", pal, Msg.SetToolsSubtab { tab: "browser" })
+                            chip_btn(mut v, "tc-cu", "Computer Use", "", s.tools_subtab == "computer", pal, Msg.SetToolsSubtab { tab: "computer" })
+                        }
                         v.text("tc-h1", "Tools & Context", st_h1)
+                        if s.tools_subtab == "indexing" {
+                            v.col("tc-idx-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                                v.text("tc-idx-t", "Codebase Indexing", st_hdr)
+                                v.text("tc-idx-d", "Workspace files indexed: ${s.eng.workspace.files.len()}", st_muted)
+                                chip_btn(mut v, "tc-idx-rf", "Reindex Workspace", "", false, pal, Msg.ReloadAll)
+                            }
+                        } else if s.tools_subtab == "search" {
+                            v.col("tc-web-card", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
+                                v.text("tc-web-t", "Web Search Providers", st_hdr)
+                                v.text("tc-web-d", "Choose which search engines agents can query for live documentation and web answers.", st_muted)
+                                v.row("tc-web-provs", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                    chip_btn(mut v, "tcw-par", "Parallel", "", s.settings_web_parallel, pal, Msg.ToggleSettingsWebProvider { provider: "parallel" })
+                                    chip_btn(mut v, "tcw-exa", "Exa", "", s.settings_web_exa, pal, Msg.ToggleSettingsWebProvider { provider: "exa" })
+                                    chip_btn(mut v, "tcw-fc", "Firecrawl", "", s.settings_web_firecrawl, pal, Msg.ToggleSettingsWebProvider { provider: "firecrawl" })
+                                    chip_btn(mut v, "tcw-ddg", "DuckDuckGo (Free)", "", s.settings_web_ddg, pal, Msg.ToggleSettingsWebProvider { provider: "ddg" })
+                                }
+                                v.text("tc-web-kl", "Search Provider API Key", st_muted)
+                                v.field("tc-web-k", "Enter API key for Exa / Firecrawl / Parallel...", s.settings_web_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsWebKey { value: val } })
+                            }
+                        } else if s.tools_subtab == "browser" {
+                            forge_ade_blood.ui.kit.switch_card(mut v, "tc-br-hl", "Headless Browser Mode", "Run automated browser inspections headlessly without stealing window focus.", s.settings_browser_headless, kt, Msg.ToggleSettingsBrowserOpt { opt: "headless" })
+                            forge_ade_blood.ui.kit.switch_card(mut v, "tc-br-af", "Auto-Follow Agent Navigation", "Automatically mirror URLs visited by the agent in the Right Drawer Browser tab.", s.settings_browser_autofollow, kt, Msg.ToggleSettingsBrowserOpt { opt: "autofollow" })
+                            v.col("tc-br-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                                v.text("tc-br-t", "Browser Preview", st_hdr)
+                                v.text("tc-br-d", "Open the right-drawer Browser tab to preview localhost and remote pages.", st_muted)
+                                chip_btn(mut v, "tc-br-open", "Open Browser Tab", "", false, pal, Msg.AddDrawerTab { tab: .Browser })
+                            }
+                        } else if s.tools_subtab == "computer" {
+                            forge_ade_blood.ui.kit.switch_card(mut v, "tc-cu-en", "Enable Computer Use", "Allow authorized agents to inspect screen regions and dispatch GUI input behind approval guardrails.", s.settings_computer_use, kt, Msg.ToggleSettingsComputerUse)
+                            v.col("tc-cu-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                                v.text("tc-cu-t", "Permission Guardrail", st_hdr)
+                                v.text("tc-cu-d", "Current ACP safety policy: ${s.eng.rakit.acp.permission_mode}. Supervised mode requires explicit approval before actions.", st_muted)
+                            }
+                        } else {
                         v.col("mem-add", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                             v.text("mh-t", "Add Persistent Memory", st_hdr)
                             v.field("m-k", "Key (e.g. build-command)", s.mem_key_draft, ui.FieldSpec { style: st_field }, { move val => Msg.SetMemKeyDraft { value: val } })
@@ -437,13 +815,24 @@ pub fn draw_settings_surface(
                                 chip_btn(mut v, "med-${me.id}", "Delete", "", false, pal, Msg.DeleteMemory { id: me.id.clone() })
                             }
                         }
+                        }
                     }
                     .Studio => {
                         v.text("st-h1", "Studio Settings", st_h1)
-                        v.col("stu-set", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                        v.text("st-sub", "Generative media & TTS providers used by Studio canvas, vault, and export.", st_muted)
+                        v.col("stu-set", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
                             v.text("ss-i", "Image Provider: ${s.eng.studio.settings.image_provider} (${s.eng.studio.settings.image_model})", st_text)
                             v.text("ss-v", "Video Provider: ${s.eng.studio.settings.video_provider} (${s.eng.studio.settings.video_model})", st_text)
-                            v.text("ss-t", "TTS Provider: ${s.eng.studio.settings.tts_provider}", st_text)
+                            v.text("ss-tl", "TTS Provider", st_muted)
+                            v.field("ss-tts", "elevenlabs / openai / edge", s.settings_studio_tts_provider, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioTts { value: val } })
+                            v.text("ss-vl", "Default Voice ID", st_muted)
+                            v.field("ss-vid", "Voice ID (e.g. alloy / rachel)", s.settings_studio_voice_id, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVoice { value: val } })
+                            v.text("ss-kl", "Studio Media / TTS API Key", st_muted)
+                            v.field("ss-key", "API Key...", s.settings_studio_api_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioKey { value: val } })
+                            v.row("ss-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                chip_btn(mut v, "ss-open", "Open Studio", "", false, pal, Msg.SetMode { mode: .Studio })
+                                primary_btn(mut v, "ss-save", "Save Studio Settings", "", pal, Msg.SaveStudioSettings)
+                            }
                         }
                     }
                 }

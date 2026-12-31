@@ -1,0 +1,197 @@
+namespace forge_ade_blood.ui
+
+// Real GPU-Rendered Multi-Tab PTY + VT100/ANSI Terminal View
+// backed by Blood's `ui.terminal.view_pane` + `pty` + `vt`, ported from
+// `../forge-ade/app/native/pkg/ui/terminal_view.go` and `terminal_snippets_modal.go`.
+//
+// Preserves legacy `TerminalTab` / `TerminalPaneState` types for existing tests while providing
+// `draw_live_terminal_pane` for Bottom Dock, Right Drawer Terminal tab, and SSH interactive shells.
+
+pub struct TerminalTab {
+    id: str
+    title: str = "zsh"
+    cwd: str = ""
+    running: bool = false
+    is_ssh: bool = false
+    ssh_host: str = ""
+}
+
+pub struct TerminalPaneState {
+    tabs: Vec<TerminalTab> = []
+    active_tab: u64 = 0
+    bg_shell_count: u64 = 0
+    visible: bool = false
+}
+
+pub fn TerminalPaneState.new() -> TerminalPaneState {
+    TerminalPaneState {}
+}
+
+pub fn TerminalPaneState.open_tab(mut st: TerminalPaneState, id: str, title: str, cwd: str) {
+    st.tabs.push(TerminalTab { id: id.clone(), title: title.clone(), cwd: cwd.clone(), running: true })
+    st.active_tab = st.tabs.len() - 1
+    st.bg_shell_count += 1
+}
+
+pub fn TerminalPaneState.open_ssh_tab(mut st: TerminalPaneState, id: str, host: str) {
+    st.tabs.push(TerminalTab { id: id.clone(), title: "ssh:${host}", cwd: "", running: true, is_ssh: true, ssh_host: host.clone() })
+    st.active_tab = st.tabs.len() - 1
+    st.bg_shell_count += 1
+}
+
+/// Render the full interactive multi-tab GPU PTY terminal surface (used in Bottom Dock & Right Drawer).
+pub fn draw_live_terminal_pane(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    key_prefix: str,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_border = pal.c_border()
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+
+    let st_bar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(8.0, 0.0) })
+    let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(11.5) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(10.5) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: forge_ade_blood.core.theme.font_mono_semibold(10.5) })
+    let st_field = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 6.0,
+        color: .Some(c_text),
+        pad: ui.Insets.xy(8.0, 4.0),
+        font: forge_ade_blood.core.theme.font_mono(12.0),
+    })
+
+    v.col("${key_prefix}-root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // Multi-Tab Terminal Bar (unlimited horizontal scroll + New Tab + Snippets + Ports + AI Explain + Close)
+        v.row("${key_prefix}-bar", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_bar }) { mut v =>
+            v.row("${key_prefix}-tabs", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                for ti in 0..s.term_rt.tabs.len() {
+                    let tab = s.term_rt.tabs[ti]
+                    let is_act = ti == s.term_rt.active_tab
+                    let st_tab = v.style(ui.Style {
+                        bg: if is_act { .Some(c_canvas) } else { .None },
+                        hover_bg: .Some(pal.c_hover()),
+                        border: if is_act { .Some(c_border) } else { .None },
+                        border_w: if is_act { 1.0 } else { 0.0 },
+                        radius: 6.0,
+                        pad: ui.Insets.xy(8.0, 3.0),
+                    })
+                    v.row("${key_prefix}-t-$ti", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, gap: 5.0, align: .Center, style: st_tab }) { mut v =>
+                        v.on_click(Msg.TermSelectTab { index: ti })
+                        let st_dot = v.style(ui.Style { bg: .Some(if tab.running { c_ok } else { c_warn }), radius: 999.0 })
+                        v.rect("${key_prefix}-td-$ti", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
+                        v.text("${key_prefix}-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tab.title, 18), if is_act { st_tx } else { st_mu })
+                        v.row("${key_prefix}-tx-$ti", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                            v.on_click(Msg.TermCloseTab { index: ti })
+                            v.text("${key_prefix}-txt-$ti", "×", st_mu)
+                        }
+                    }
+                }
+                hdr_tabler_btn(s, mut v, "${key_prefix}-new", "Plus", false, pal, Msg.TermNewLocalTab)
+            }
+            v.row("${key_prefix}-acts", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                chip_btn(mut v, "${key_prefix}-sn", "Snippets", "", s.show_term_snippets, pal, Msg.ToggleTermSnippets)
+                chip_btn(mut v, "${key_prefix}-pt", "Ports (${s.term_rt.detected_ports.len()})", "", false, pal, Msg.TermScanPorts)
+                chip_btn(mut v, "${key_prefix}-ssh", "SSH", "", false, pal, Msg.OpenModal { modal: .SshHosts })
+                chip_btn(mut v, "${key_prefix}-ai", "Ask AI", "", false, pal, Msg.TermExplainWithAi)
+                chip_btn(mut v, "${key_prefix}-clr", "Clear", "", false, pal, Msg.TermSendText { text: "clear\r" })
+            }
+        }
+        v.rect("${key_prefix}-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+
+        // Detected localhost ports bar (`drawer_enhancements.go:renderDetectedPortsBar`)
+        if !s.term_rt.detected_ports.is_empty() {
+            v.row("${key_prefix}-ports", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st_bar }) { mut v =>
+                v.text("${key_prefix}-plbl", "PORTS:", st_mu)
+                for pi in 0..s.term_rt.detected_ports.len() {
+                    let dp = s.term_rt.detected_ports[pi]
+                    chip_btn(mut v, "${key_prefix}-dp-$pi", ":${dp.port} (${dp.process_name})", "", false, pal, Msg.BrowserOpenUrl { url: "http://127.0.0.1:${dp.port}" })
+                }
+            }
+            v.rect("${key_prefix}-psep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+        }
+
+        // Optional inline Snippets Drawer (`terminal_snippets_modal.go`)
+        if s.show_term_snippets {
+            v.row("${key_prefix}-sniplist", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 5.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st_bar }) { mut v =>
+                for si in 0..s.term_rt.snippets.len() {
+                    let sn = s.term_rt.snippets[si]
+                    chip_btn(mut v, "${key_prefix}-sn-$si", sn.title, "", false, pal, Msg.TermSendText { text: "${sn.command}\r" })
+                }
+            }
+            v.rect("${key_prefix}-ssep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+        }
+
+        // Main GPU VT100/ANSI Terminal Viewport (`ui.terminal.view_pane`)
+        if s.term_rt.tabs.is_empty() {
+            let st_empty = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(0x0D1017)) })
+            v.col("${key_prefix}-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0, style: st_empty }) { mut v =>
+                v.text("${key_prefix}-et", "No active terminal tab.", st_mu)
+                v.row("${key_prefix}-ea", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                    primary_btn(mut v, "${key_prefix}-open-l", "Open Local Shell (zsh)", "", pal, Msg.TermNewLocalTab)
+                    chip_btn(mut v, "${key_prefix}-open-s", "Connect SSH Host", "", false, pal, Msg.OpenModal { modal: .SshHosts })
+                }
+            }
+        } else {
+            let idx = if s.term_rt.active_tab < s.term_rt.tabs.len() { s.term_rt.active_tab } else { 0 }
+            let tab = s.term_rt.tabs[idx]
+            if tab.exited {
+                v.row("${key_prefix}-exited", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: st_bar }) { mut v =>
+                    v.text("${key_prefix}-ext", "Session exited (code ${tab.exit_code}).", st_warn)
+                    v.row("${key_prefix}-exa", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                        chip_btn(mut v, "${key_prefix}-re", "New Shell", "", true, pal, Msg.TermNewLocalTab)
+                        chip_btn(mut v, "${key_prefix}-cl", "Close Tab", "", false, pal, Msg.TermCloseTab { index: idx })
+                    }
+                }
+            }
+            v.col("${key_prefix}-vp", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.on_input { move ev =>
+                    match ev.kind {
+                        .Text { text } => .Send(Msg.TermSendText { text }),
+                        .Key { key, .. } => {
+                            match key {
+                                .Enter => .Send(Msg.TermSendText { text: "\r" }),
+                                .Backspace => .Send(Msg.TermSendText { text: "\x7f" }),
+                                .Tab => .Send(Msg.TermSendText { text: "\t" }),
+                                .Escape => .Send(Msg.TermSendText { text: "\x1b" }),
+                                .Space => .Send(Msg.TermSendText { text: " " }),
+                                .Up => .Send(Msg.TermSendText { text: "\x1b[A" }),
+                                .Down => .Send(Msg.TermSendText { text: "\x1b[B" }),
+                                .Right => .Send(Msg.TermSendText { text: "\x1b[C" }),
+                                .Left => .Send(Msg.TermSendText { text: "\x1b[D" }),
+                                .Char { ch } => {
+                                    if ev.mods.ctrl && ch >= 97u32 && ch <= 122u32 {
+                                        let ctrl_b: u8 = (ch - 96u32).to_u8()
+                                        let bs: [u8; 1] = [ctrl_b]
+                                        .Send(Msg.TermSendText { text: std.text.from_utf8_lossy(bs) })
+                                    } else {
+                                        .Pass
+                                    }
+                                }
+                                _ => .Pass,
+                            }
+                        }
+                        _ => .Pass,
+                    }
+                }
+                ui.terminal.view_pane(tab.pane, mut v)
+            }
+            // Quick Command Input Bar (supports direct typing OR paste/snippet execution into live PTY)
+            v.rect("${key_prefix}-insep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            v.row("${key_prefix}-inbar", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st_bar }) { mut v =>
+                v.text("${key_prefix}-prm", if tab.is_ssh { "ssh>" } else { "$" }, st_ok)
+                v.field("${key_prefix}-in", "Type command to send to live PTY (or click terminal viewport to type directly)...", s.term_cmd_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetTermCmdDraft { value: val } })
+                primary_btn(mut v, "${key_prefix}-send", "Send", "", pal, Msg.RunTerminalCmd)
+            }
+        }
+    }
+}

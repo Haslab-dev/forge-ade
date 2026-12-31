@@ -154,3 +154,26 @@ pub fn AccountsManager.active_5h_pct(am: AccountsManager) -> u64 {
         100
     }
 }
+
+pub fn AccountsManager.quota_health_label(am: AccountsManager) -> str {
+    if am.accounts.is_empty() {
+        return "No accounts"
+    }
+    for a in am.accounts {
+        if a.quota_known && (a.gemini_5h_pct < 15 || a.gemini_weekly_pct < 10 || a.claude_weekly_pct < 10) {
+            return "Attention needed"
+        }
+    }
+    "All Healthy"
+}
+
+/// UI-only active switch until `agy` CLI handoff is wired (reload restores disk flags).
+pub fn AccountsManager.set_active(mut am: AccountsManager, account_id: str) -> bool {
+    let found = false
+    for i in 0..am.accounts.len() {
+        let on = am.accounts[i].id == account_id
+        if on { found = true }
+        am.accounts[i].is_active = on
+    }
+    found
+}

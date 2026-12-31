@@ -1,0 +1,152 @@
+namespace forge_ade_blood.ui
+
+// Agent Inspector (`Plans & Progress`, `Job Timers`, `Terminals`, `Agents`)
+// ported from `../forge-ade/app/native/pkg/ui/agent_inspector.go` and `turn_status_card.go`.
+
+@derive(Eq, Show)
+pub struct TurnStatusModel {
+    pub active_goal: str = ""
+    pub elapsed_secs: u64 = 0
+    pub tool_calls: u64 = 0
+    pub is_running: bool = false
+    pub total_tokens: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct AgentQuestion {
+    pub id: str
+    pub prompt: str
+    pub options: Vec<str> = []
+    pub answered: bool = false
+    pub answer_text: str = ""
+}
+
+pub struct AgentInspectorState {
+    pub status: TurnStatusModel = TurnStatusModel {}
+    pub pending_questions: Vec<AgentQuestion> = []
+    pub open: bool = false
+}
+
+pub fn AgentInspectorState.new() -> AgentInspectorState {
+    AgentInspectorState {}
+}
+
+pub fn AgentInspectorState.push_question(mut st: AgentInspectorState, id: str, prompt: str, options: Vec<str>) {
+    st.pending_questions.push(AgentQuestion { id: id.clone(), prompt: prompt.clone(), options: options.clone() })
+    st.open = true
+}
+
+pub fn AgentInspectorState.answer_question(mut st: AgentInspectorState, id: str, answer: str) -> bool {
+    for i in 0..st.pending_questions.len() {
+        if st.pending_questions[i].id == id {
+            st.pending_questions[i].answered = true
+            st.pending_questions[i].answer_text = answer.clone()
+            return true
+        }
+    }
+    false
+}
+
+/// Live UI renderer for the Right Drawer `Plans & Progress` tab (`agent_inspector.go:25-272`).
+pub fn draw_agent_inspector(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_border = pal.c_border()
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_running = forge_ade_blood.core.theme.rgb(pal.running)
+
+    let st_card = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.all(10.0),
+    })
+    let st_eyebrow = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.0) })
+    let st_med = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.5) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(11.0) })
+    let st_run = v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_mono_semibold(11.0) })
+
+    v.scroll("ai-insp-scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        // 1. Active Plan / Goal
+        v.col("ai-plan-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+            v.row("ai-plan-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("ai-plan-ey", "ACTIVE PLAN", st_eyebrow)
+                chip_btn(mut v, "ai-plan-sub", "Subagents", "", false, pal, Msg.SetRightDrawerTab { tab: .Subagent })
+            }
+            let goal_txt = if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(ss) {
+                if !ss.name.trim().is_empty() { ss.name.clone() } else { "No active goal yet." }
+            } else {
+                "No active session selected."
+            }
+            v.text("ai-plan-goal", goal_txt, st_med)
+        }
+
+        // 2. Progress Checklist (`done / total`)
+        v.col("ai-prog-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+            let done_cnt: u64 = 0
+            let total_cnt: u64 = 0
+            for t in s.eng.board.tasks {
+                total_cnt += 1
+                if t.status == "done" { done_cnt += 1 }
+            }
+            v.row("ai-prog-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("ai-prog-ey", "PROGRESS", st_eyebrow)
+                v.text("ai-prog-ct", "$done_cnt / $total_cnt", if total_cnt > 0 && done_cnt == total_cnt { st_ok } else { st_run })
+            }
+            if s.eng.board.tasks.is_empty() {
+                v.text("ai-prog-e", "No checklist tasks tracked yet.", st_muted)
+            } else {
+                for ti in 0..s.eng.board.tasks.len() {
+                    let task = s.eng.board.tasks[ti]
+                    let is_done = task.status == "done"
+                    let next_status = if is_done { "todo" } else { "done" }
+                    v.row("ai-pr-$ti", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.on_click(Msg.MoveBoardTask { id: task.id.clone(), status: next_status })
+                        v.text("ai-prc-$ti", if is_done { "✓" } else { "○" }, if is_done { st_ok } else { st_muted })
+                        v.text("ai-prt-$ti", task.title, st_text)
+                    }
+                }
+            }
+        }
+
+        // 3. Job Timers & Schedules
+        v.col("ai-sched-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+            v.row("ai-sched-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("ai-sched-ey", "JOB TIMERS & SCHEDULES", st_eyebrow)
+                v.text("ai-sched-ct", "${s.eng.integrations.schedules.len()}", st_muted)
+            }
+            if s.eng.integrations.schedules.is_empty() {
+                v.text("ai-sched-e", "No scheduled jobs running.", st_muted)
+            } else {
+                for si in 0..s.eng.integrations.schedules.len() {
+                    let sc = s.eng.integrations.schedules[si]
+                    v.row("ai-sc-$si", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("ai-sct-$si", forge_ade_blood.core.fsutil.clip_ellipsis(sc.prompt, 28), st_text)
+                        v.text("ai-scs-$si", sc.status, st_muted)
+                    }
+                }
+            }
+        }
+
+        // 4. Terminals & Agents summary
+        v.col("ai-term-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+            v.row("ai-term-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("ai-term-ey", "TERMINALS & AGENTS", st_eyebrow)
+                chip_btn(mut v, "ai-term-op", "Open Terminal", "", false, pal, Msg.SetRightDrawerTab { tab: .Terminal })
+            }
+            let running_n: u64 = 0
+            for ss in s.eng.rakit.agents.sessions {
+                if ss.state == .Running { running_n += 1 }
+            }
+            v.text("ai-term-sub", "Active agents: $running_n · Mode: ${s.active_driver}", st_muted)
+        }
+    }
+}

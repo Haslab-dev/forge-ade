@@ -1,0 +1,381 @@
+namespace forge_ade_blood.tests.ui_kit
+
+/// Verify every TablerIcon enum variant has a dense unique O(1) index,
+/// valid official SVG markup, and a real downloaded SVG asset on disk.
+test "tabler_icons_complete_and_downloaded" {
+    provide { std.sys.Host } {
+    let icons = forge_ade_blood.ui.tabler.all_icons()
+    assert(icons.len() == forge_ade_blood.ui.tabler.ICON_COUNT)
+    assert(icons.len() >= 150)
+
+    for i in 0..icons.len() {
+        let ic = icons[i]
+        assert(ic.index() == i)
+        let markup = ic.svg()
+        assert(markup.contains("<svg"))
+        assert(markup.contains("</svg>"))
+        let rel = ic.asset_rel_path()
+        assert(rel.starts_with("assets/icons/tabler/"))
+        assert(rel.ends_with(".svg"))
+        assert(std.sys.Fs.exists(rel) ?? false)
+        assert(forge_ade_blood.ui.tabler.from_name(ic.name()) == .Some(ic))
+    }
+    // Check legacy alias compatibility
+    assert(forge_ade_blood.ui.tabler.from_name("sparkles") == .Some(.Sparkles))
+    assert(forge_ade_blood.ui.tabler.from_name("git") == .Some(.GitBranch))
+    assert(forge_ade_blood.ui.tabler.from_name("kanban") == .Some(.LayoutKanban))
+    }
+}
+
+/// Verify all 8 palettes (Dark & Light) map cleanly to KitTheme with Geist typography scaling.
+test "kit_theme_palettes_and_typography" {
+    let palettes: [forge_ade_blood.core.theme.PaletteId; 8] = [
+        .Obsidian, .ForgeDefault, .Blossom, .Grove, .Ocean, .Ember, .Iris, .Glass,
+    ]
+    for pid in palettes {
+        for is_dark in [true, false] {
+            let tm = forge_ade_blood.core.theme.ThemeManager {
+                dark: is_dark,
+                palette: pid,
+                font_size: 16.0,
+                font_family: "Geist",
+            }
+            let kt = forge_ade_blood.ui.kit.theme_from_manager(tm, tm.colors())
+            assert(kt.dark == is_dark)
+            assert(kt.use_geist)
+            let f_base = kt.font_base(.Medium)
+            assert(f_base.explicit_face)
+            assert(f_base.face == forge_ade_blood.core.theme.FACE_GEIST_MEDIUM)
+            assert(f_base.size_pt > 15.5 && f_base.size_pt < 16.5)
+
+            let f_mono = kt.font_mono(13.0, .SemiBold)
+            assert(f_mono.explicit_face)
+            assert(f_mono.face == forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD)
+        }
+    }
+
+    // System font family disables explicit Geist face
+    let sys_tm = forge_ade_blood.core.theme.ThemeManager { font_family: "System", font_size: 14.0 }
+    let sys_kt = forge_ade_blood.ui.kit.theme_from_manager(sys_tm, sys_tm.colors())
+    assert(!sys_kt.use_geist)
+    assert(!sys_kt.font_base(.Regular).explicit_face)
+}
+
+/// Verify responsive breakpoints and clamping across Compact (860x540), Medium (1200x800), and Wide (1440x900).
+test "responsive_breakpoints_and_clamping" {
+    assert(forge_ade_blood.ui.kit.viewport_class(860.0) == .Compact)
+    assert(forge_ade_blood.ui.kit.viewport_class(1023.0) == .Compact)
+    assert(forge_ade_blood.ui.kit.viewport_class(1024.0) == .Medium)
+    assert(forge_ade_blood.ui.kit.viewport_class(1280.0) == .Medium)
+    assert(forge_ade_blood.ui.kit.viewport_class(1360.0) == .Wide)
+    assert(forge_ade_blood.ui.kit.viewport_class(1920.0) == .Wide)
+
+    // Modal never overflows 860x540 window
+    let mw_narrow = forge_ade_blood.ui.kit.responsive_modal_w(860.0, 860.0)
+    assert(mw_narrow <= 824.0 && mw_narrow >= 300.0)
+    let mh_narrow = forge_ade_blood.ui.kit.responsive_modal_h(600.0, 540.0)
+    assert(mh_narrow <= 484.0 && mh_narrow >= 240.0)
+
+    // Drawer clamps to min(750, 60% viewport)
+    let dr_compact = forge_ade_blood.ui.kit.responsive_drawer_w(600.0, 860.0)
+    assert(dr_compact <= 516.5 && dr_compact >= 280.0)
+    let dr_wide = forge_ade_blood.ui.kit.responsive_drawer_w(420.0, 1440.0)
+    assert(dr_wide == 420.0)
+
+    // Sidebar clamps cleanly
+    let sb_compact = forge_ade_blood.ui.kit.responsive_sidebar_w(420.0, 860.0)
+    assert(sb_compact <= 327.0 && sb_compact >= 200.0)
+}
+
+/// Verify O(1) TablerAtlas allocation geometry and BoardManager edit + real-time disk watcher.
+test "atlas_geometry_and_board_watcher" {
+    provide { std.sys.Host } {
+    let atlas = forge_ade_blood.ui.kit.TablerAtlas.new()
+    assert(atlas.slots.len() == forge_ade_blood.ui.tabler.ICON_COUNT * forge_ade_blood.ui.kit.TONE_COUNT)
+    assert(atlas.get(.Sparkles, .Accent).raw == 0u32)
+
+    let tmp_dir = "/tmp/forge-ade-blood-board-watch-test"
+    std.sys.Fs.remove_tree(tmp_dir) catch { _ => () }
+    defer { std.sys.Fs.remove_tree(tmp_dir) catch { _ => () } }
+
+    let bm = forge_ade_blood.core.board.BoardManager.new("")
+    bm.bind_workspace(tmp_dir, "")
+    let t1 = bm.add_task("Port Kanban UI", "todo", "high", tmp_dir)
+    assert(bm.update_task(t1.id, "Port Kanban UI v2", "Use Tabler SVGs & Kit cards", "urgent", "in_progress"))
+    bm.save() catch { _ => () }
+
+    let sig1 = bm.disk_signature()
+    assert(!sig1.is_empty())
+
+    let bm2 = forge_ade_blood.core.board.BoardManager.new("")
+    bm2.bind_workspace(tmp_dir, "")
+    let (changed1, next1) = bm2.reload_if_changed("")
+    assert(changed1)
+    assert(next1 == sig1)
+    assert(bm2.tasks.len() == 1)
+    assert(bm2.tasks[0].title == "Port Kanban UI v2")
+    assert(bm2.tasks[0].priority == "urgent")
+    assert(bm2.tasks[0].status == "in_progress")
+
+    let (changed2, _) = bm2.reload_if_changed(next1)
+    assert(!changed2)
+    }
+}
+
+/// Verify Chat (`msgs-scroll`), Sidebar (`ag-sb-scroll`), Model Picker (`mp-left` / `mp-list`)
+/// actually scroll on real wheel events, AND hovering onto the Rail Project Recent Popover keeps it open.
+test "scroll_and_rail_popover_hover_interaction" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("/tmp/forge-ade-scroll-test", "/tmp/project-0")
+        // Populate 20 projects so sidebar & rail have plenty of overflow
+        for pi in 0..20 {
+            let pname = "project-${pi}"
+            eng.project_order.push(pname.clone())
+            eng.recent_workspaces.push("/tmp/${pname}")
+        }
+        // Populate 15 disk sessions for General & project-0
+        for si in 0..15 {
+            eng.all_sessions.push(forge_ade_blood.core.session_loader.DiskSessionSummary {
+                id: "disk-sess-${si}",
+                title: "Session number ${si} with enough title text",
+                workspace_path: if si < 8 { "" } else { "/tmp/project-0" },
+                agent_id: "builtin",
+                model: "gpt-5.4",
+                updated_at: "2026-12-29T12:00:00Z",
+            })
+        }
+        // Populate 14 providers & 18 models so Model Picker mp-left and mp-list overflow
+        eng.rakit.llm.config.profiles = []
+        let models: Vec<str> = []
+        for mi in 0..18 {
+            models.push("model-candidate-${mi}")
+        }
+        for pri in 0..14 {
+            eng.rakit.llm.config.profiles.push(forge_ade_blood.rakit.llm.ProviderProfile {
+                id: "prov-${pri}",
+                name: "Provider ${pri}",
+                selected_models: models.clone(),
+                available_models: models.clone(),
+            })
+        }
+        eng.rakit.llm.config.active_provider_id = "prov-0"
+
+        // Create an active chat session with 24 long messages so `msgs-scroll` overflows
+        let sess = eng.rakit.agents.create_session("orchestrator", "/tmp/project-0", "Long Chat")
+        let sid = sess.id.clone()
+        for mi in 0..24 {
+            let body = "Message ${mi}: line 1\nline 2\nline 3\nline 4 with lots of details to verify scrolling."
+            if mi % 2 == 0 {
+                eng.rakit.agents.append_user_message(sid, body)
+            } else {
+                eng.rakit.agents.append_assistant_message(sid, body)
+            }
+        }
+
+        let state = forge_ade_blood.ui.AppState.new(move eng)
+        state.active_session_id = sid
+        state.show_sidebar = true
+        state.expanded_projects.push("General")
+
+        let w = ui.Scene.open<forge_ade_blood.ui.Msg>(2048, 1280.0, 760.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let tx = ui.OutlineText {}
+
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+
+        // 1. Verify Chat (`msgs-scroll`) scrolls on Wheel ANYWHERE in the pane (including outer margin x=340!)
+        //    AND verify `msgs-lane` is pixel-aligned horizontally with `composer-card` (no left-shift!).
+        let ag_surf_id = ui.Id.root().child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface")
+        let lane_rect = w.rect_of(ag_surf_id.child("msgs-scroll").child("msgs-center").child("msgs-lane"))
+        let comp_rect = w.rect_of(ag_surf_id.child("composer-card"))
+        assert(lane_rect is .Some(_) && comp_rect is .Some(_))
+        if lane_rect is .Some(lr) && comp_rect is .Some(cr) {
+            let dx_align = (lr.x - cr.x).abs()
+            let dw_align = (lr.w - cr.w).abs()
+            assert(dx_align <= 2.0)
+            assert(dw_align <= 2.0)
+        }
+        let chat_sr = w.scroll_range(340.0, 340.0)
+        assert(chat_sr is .Some(_))
+        if chat_sr is .Some(sr) {
+            assert(sr.most > 50.0)
+            let before_y = w.scroll_of(ui.Id { bits: sr.key })
+            w.input_with(mut state, ui.Input.Wheel { x: 340.0, y: 340.0, dy: 160.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            w.input_with(mut state, ui.Input.Tick { now_ns: 200_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+            let after_y = w.scroll_of(ui.Id { bits: sr.key })
+            assert(after_y > before_y + 10.0)
+        }
+        // Horizontal wheel swipe in Agent pane shifts `pane_hscroll_cols` without breaking vertical scroll!
+        w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dx: 96.0, dy: 0.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.pane_hscroll_cols > 0)
+        // Right-click target exists in Agent pane (masked `.Down`)
+        let rc_agent = w.pick_input_below(760.0, 340.0, 999999, ui.InputMask.of(.Down))
+        assert(rc_agent is .Some(_))
+
+        // 1b. Verify Editor Mode (`ed-code-scroll`) scrolls BOTH vertically AND horizontally + has right-click handler
+        state.mode = .Editor
+        state.editor_path = "README.md"
+        state.editor_open_tabs = ["README.md"]
+        let ed_buf = ""
+        for li in 0..180 {
+            ed_buf.push("let line_${li} = \"Editor scroll verification line ${li} with extra long horizontal tail to verify horizontal trackpad scrolling works cleanly\"\n")
+        }
+        state.editor_draft = ed_buf
+        w.invalidate()
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let ed_sr = w.scroll_range(640.0, 360.0)
+        assert(ed_sr is .Some(_))
+        if ed_sr is .Some(sr) {
+            assert(sr.most > 100.0)
+            let before_y = w.scroll_of(ui.Id { bits: sr.key })
+            w.input_with(mut state, ui.Input.Wheel { x: 640.0, y: 360.0, dy: 200.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            w.input_with(mut state, ui.Input.Tick { now_ns: 300_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+            let after_y = w.scroll_of(ui.Id { bits: sr.key })
+            assert(after_y > before_y + 10.0)
+        }
+        // Horizontal swipe in Editor pane scrolls columns cleanly
+        w.input_with(mut state, ui.Input.Wheel { x: 640.0, y: 360.0, dx: 120.0, dy: 0.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.editor_hscroll_cols > 0)
+        // Right-click target exists in Editor pane
+        let rc_ed = w.pick_input_below(640.0, 360.0, 999999, ui.InputMask.of(.Down))
+        assert(rc_ed is .Some(_))
+        // Verify UTF-8 safe horizontal span slicing
+        let sliced_str = forge_ade_blood.core.syntax.slice_from_col("abcdef", 3)
+        assert(sliced_str == "def")
+        // Switch back to Agent mode for sidebar & model picker checks
+        state.mode = .Agent
+        w.invalidate()
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+
+        // 1c. Verify SendPrompt clears prompt_draft immediately on frame 0 and queues pending_prompt_text
+        state.prompt_draft = "halo brother"
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.SendPrompt, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.prompt_draft.is_empty())
+        assert(state.pending_prompt_text == "halo brother")
+        assert(!state.streaming_msg_id.is_empty())
+        state.streaming_msg_id = ""
+        state.pending_prompt_text = ""
+
+        // 1d. Verify in-memory bot task index filter (0 disk scans)
+        let bot_tasks = forge_ade_blood.core.session_loader.list_bot_tasks_from_index(state.eng.all_sessions, "missing-bot", 8)
+        assert(bot_tasks.is_empty())
+
+        // 2. Verify Sidebar (`ag-sb-scroll`) scrolls on Wheel (not swallowed by right-click handlers!)
+        let sb_sr = w.scroll_range(160.0, 380.0)
+        assert(sb_sr is .Some(_))
+        if sb_sr is .Some(sr) {
+            assert(sr.most > 40.0)
+            let before_y = w.scroll_of(ui.Id { bits: sr.key })
+            w.input_with(mut state, ui.Input.Wheel { x: 160.0, y: 380.0, dy: 140.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            w.input_with(mut state, ui.Input.Tick { now_ns: 400_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+            let after_y = w.scroll_of(ui.Id { bits: sr.key })
+            assert(after_y > before_y + 10.0)
+        }
+
+        // 3. Verify Model Picker (`mp-left` and `mp-list`) scroll on Wheel
+        state.show_model_picker = true
+        w.invalidate()
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+
+        let mpl_sr = w.scroll_range(400.0, 380.0)
+        assert(mpl_sr is .Some(_))
+        if mpl_sr is .Some(sr) {
+            assert(sr.most > 30.0)
+            let before_y = w.scroll_of(ui.Id { bits: sr.key })
+            w.input_with(mut state, ui.Input.Wheel { x: 400.0, y: 380.0, dy: 120.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            w.input_with(mut state, ui.Input.Tick { now_ns: 600_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+            let after_y = w.scroll_of(ui.Id { bits: sr.key })
+            assert(after_y > before_y + 10.0)
+        }
+
+        let mpr_sr = w.scroll_range(720.0, 380.0)
+        assert(mpr_sr is .Some(_))
+        if mpr_sr is .Some(sr) {
+            assert(sr.most > 30.0)
+            let before_y = w.scroll_of(ui.Id { bits: sr.key })
+            w.input_with(mut state, ui.Input.Wheel { x: 720.0, y: 380.0, dy: 120.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            w.input_with(mut state, ui.Input.Tick { now_ns: 800_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+            let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+            let after_y = w.scroll_of(ui.Id { bits: sr.key })
+            assert(after_y > before_y + 10.0)
+        }
+
+        // 4. Verify Rail Project Recent Popover stays open when hovering onto it (and onto its session rows!)
+        state.show_model_picker = false
+        state.rail_popover_name = "General"
+        state.rail_project_popover_dir = ""
+        state.rail_popover_anchor_y = 260.0
+        w.invalidate()
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+
+        // Simulate a pending close scheduled when leaving the rail icon, then moving mouse onto the popover rows
+        let ov_id = ui.Id.root().child("win-stack").child("ov-rproj-wrap")
+        let br_id = ov_id.child("rproj-bridge")
+        let pop_id = br_id.child("rproj-pop")
+        let r_pop = w.rect_of(pop_id)
+        assert(r_pop is .Some(_))
+        let px: f32 = match r_pop { .Some(rc) => rc.x + rc.w * 0.5, .None => 140.0 }
+        let py: f32 = match r_pop { .Some(rc) => rc.y + rc.h * 0.5, .None => 330.0 }
+        let pick_at = w.pick_input_below(px, py, 999999, ui.InputMask.of(.Move))
+        assert(pick_at is .Some(_))
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.ScheduleRailPopoverClose, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        let gen_after_sched = state.rail_popover_close_gen
+        w.input_with(mut state, ui.Input.Move { x: px, y: py }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        let gen_after_m1 = state.rail_popover_close_gen
+        w.input_with(mut state, ui.Input.Move { x: px, y: py + 12.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        let gen_after_m2 = state.rail_popover_close_gen
+        assert(gen_after_m1 > gen_after_sched)
+        assert(gen_after_m2 >= gen_after_m1)
+        // Advance clock past the 420ms grace window — popover MUST remain open!
+        w.input_with(mut state, ui.Input.Tick { now_ns: 2_000_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.rail_popover_name == "General")
+
+        // Moving completely away from both rail and popover schedules close, and 600ms later it closes cleanly
+        w.input_with(mut state, ui.Input.Move { x: 920.0, y: 140.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        w.input_with(mut state, ui.Input.Tick { now_ns: 2_700_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.rail_popover_name.is_empty())
+
+        // 5. Verify Git Client inside Editor mode (`CloseGitToEditor`, `GitTab.PullRequests`),
+        //    Editor Follow Agent Edits, Drawer Diff/Notes/Browser, and Settings controls
+        state.mode = .Git
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.SetGitTab { tab: .PullRequests }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.git_tab == .PullRequests)
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.CloseGitToEditor, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.mode == .Editor)
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.ToggleFollowAgentEdits, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.follow_agent_edits)
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.SetBrowserViewport { vp: "mobile" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.browser_viewport == "mobile")
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.ToggleSettingsPet, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.settings_pet_enabled)
+
+        // 6. Verify smooth HScroll deadzone (micro jitter < 1.2px does NOT flicker index)
+        let hs = forge_ade_blood.ui.HScrollState {}
+        hs.apply_wheel(0.4, 0.0, 10, 120.0)
+        assert(hs.first_idx == 0)
+        hs.apply_wheel(90.0, 0.0, 10, 120.0)
+        assert(hs.first_idx == 1)
+    }
+}
+
+test "image preview decodes high-res png cleanly" {
+    provide { std.sys.Host } {
+        let res = forge_ade_blood.core.studio.decode_image_preview("evidence/blood/agent-chat.png", 1024)
+        assert(res is .Some(_))
+        if res is .Some(img) {
+            assert(img.w > 0 && img.h > 0)
+            assert(img.w <= 1024 && img.h <= 1024)
+            assert(img.rgba.len() == img.w * img.h * 4)
+        }
+    }
+}

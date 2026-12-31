@@ -1,0 +1,179 @@
+namespace forge_ade_blood.rakit.harness
+
+/// Agent execution phase modeled on RakitKode `agent/phase.go`.
+pub enum AgentPhase {
+    Explore,
+    Plan,
+    Execute,
+    Verify,
+    Complete,
+}
+
+pub fn AgentPhase.label(p: AgentPhase) -> str {
+    match p {
+        .Explore => "explore",
+        .Plan => "plan",
+        .Execute => "execute",
+        .Verify => "verify",
+        .Complete => "complete",
+    }
+}
+
+/// Extracted reasoning + visible content from `<think>...</think>` tags (`agent/thought_scanner.go`).
+pub struct ThoughtScanResult {
+    thinking: str = ""
+    visible: str = ""
+    has_thinking: bool = false
+}
+
+/// Scan a raw assistant response for `<think>...</think>` blocks and separate reasoning from visible text.
+pub fn scan_thoughts(raw: str) -> ThoughtScanResult {
+    let open_tag = "<think>"
+    let close_tag = "</think>"
+    if !raw.contains(open_tag) {
+        return ThoughtScanResult {
+            thinking: "",
+            visible: raw.clone(),
+            has_thinking: false,
+        }
+    }
+    let parts = raw.split(open_tag)
+    let visible = parts[0].clone()
+    let thinking = ""
+    let i: u64 = 1
+    while i < parts.len() {
+        let seg = parts[i]
+        if seg.contains(close_tag) {
+            let sub = seg.split(close_tag)
+            if !thinking.is_empty() {
+                thinking = "${thinking}\n"
+            }
+            thinking = "${thinking}${sub[0].trim()}"
+            if sub.len() > 1 {
+                visible = "${visible}${sub[1]}"
+            }
+        } else {
+            if !thinking.is_empty() {
+                thinking = "${thinking}\n"
+            }
+            thinking = "${thinking}${seg.trim()}"
+        }
+        i += 1
+    }
+    ThoughtScanResult {
+        thinking,
+        visible: visible.trim(),
+        has_thinking: !thinking.is_empty(),
+    }
+}
+
+/// Context compaction settings (`agent/compaction.go`).
+pub struct CompactionConfig {
+    max_context_tokens: u64 = 128000
+    trigger_ratio: f64 = 0.80
+    keep_recent_messages: u64 = 8
+}
+
+/// Rough token estimator (~4 chars per token) for fast context gauge checks.
+pub fn estimate_tokens(text: str) -> u64 {
+    let n = text.len()
+    if n == 0 {
+        return 0
+    }
+    (n + 3) / 4
+}
+
+/// Check if total estimated tokens exceed compaction trigger threshold.
+pub fn should_compact(total_tokens: u64, cfg: CompactionConfig) -> bool {
+    let limit = (cfg.max_context_tokens.to_f64() * cfg.trigger_ratio).to_u64()
+    total_tokens >= limit
+}
+
+/// Compact a list of message summaries by preserving system + recent turns and summarizing older ones.
+pub fn compact_text_history(messages: Vec<str>, keep_recent: u64) -> Vec<str> {
+    if messages.len() <= keep_recent + 1 {
+        return messages.clone()
+    }
+    let out: Vec<str> = []
+    let cut = messages.len() - keep_recent
+    let dropped: u64 = cut
+    out.push("[Compacted ${dropped} earlier turns into context summary]")
+    let i: u64 = cut
+    while i < messages.len() {
+        out.push(messages[i].clone())
+        i += 1
+    }
+    out
+}
+
+/// Thrash detector (`agent/thrash.go`) — tracks repeated identical failing tool invocations.
+pub struct ThrashDetector {
+    recent_signatures: Vec<str> = []
+    window_size: u64 = 8
+    threshold: u64 = 3
+    tripped: bool = false
+}
+
+pub fn ThrashDetector.new(window_size: u64 = 8, threshold: u64 = 3) -> ThrashDetector {
+    ThrashDetector {
+        recent_signatures: [],
+        window_size,
+        threshold,
+        tripped: false,
+    }
+}
+
+/// Record a failed tool signature (e.g. `edit_file:src/main.blood`). Returns true if thrashing.
+pub fn ThrashDetector.record_failure(mut d: ThrashDetector, sig: str) -> bool {
+    d.recent_signatures.push(sig.clone())
+    if d.recent_signatures.len() > d.window_size {
+        let next: Vec<str> = []
+        let i: u64 = 1
+        while i < d.recent_signatures.len() {
+            next.push(d.recent_signatures[i].clone())
+            i += 1
+        }
+        d.recent_signatures = next
+    }
+    let count: u64 = 0
+    for s in d.recent_signatures {
+        if s == sig {
+            count += 1
+        }
+    }
+    if count >= d.threshold {
+        d.tripped = true
+    }
+    d.tripped
+}
+
+pub fn ThrashDetector.reset(mut d: ThrashDetector) {
+    d.recent_signatures = []
+    d.tripped = false
+}
+
+/// Production harness state coordinating phase, compaction, and thrash guards.
+pub struct HarnessState {
+    phase: AgentPhase = .Explore
+    turn_count: u64 = 0
+    compaction_count: u64 = 0
+    compaction: CompactionConfig = CompactionConfig {}
+    thrash: ThrashDetector = ThrashDetector {}
+    pinned_tools: Vec<str> = []
+}
+
+pub fn HarnessState.new() -> HarnessState {
+    HarnessState {
+        phase: .Explore,
+        turn_count: 0,
+        compaction_count: 0,
+        compaction: CompactionConfig {},
+        thrash: ThrashDetector.new(),
+        pinned_tools: [],
+    }
+}
+
+/// Clear all pinned tools (matches RakitKode `ClearAllPinnedTools`).
+pub fn HarnessState.clear_all_pinned_tools(mut h: HarnessState) {
+    h.pinned_tools = []
+}

@@ -85,20 +85,100 @@ pub enum BoardViewMode {
     List
 }
 
-/// Right Action Drawer tabs (matches Go ForgeADE `drawer.go`).
+/// Right Action Drawer tabs (all 18 tabs matching Go ForgeADE `app.go:68-90` & `drawer.go`).
 @derive(Copy, Eq, Hash, Show)
 pub enum RightDrawerTab {
     Changes
     Terminal
     Files
+    Notes
+    Launcher
+    Subagent
+    Browser
+    Git
+    Database
+    SideChat
+    Plans
+    Project
+    Activity
+    Outline
+    Timeline
+    Artifacts
+    Deck
+    Bot
 }
 
-/// Git Client surface tabs (matches Go ForgeADE `surfaces.go`).
+pub fn RightDrawerTab.label(t: RightDrawerTab) -> str {
+    match t {
+        .Changes => "Review",
+        .Terminal => "Terminal",
+        .Files => "Files",
+        .Notes => "Notes",
+        .Launcher => "New tab",
+        .Subagent => "Delegated",
+        .Browser => "Browser",
+        .Git => "Git",
+        .Database => "Database",
+        .SideChat => "Side Chat",
+        .Plans => "Plans",
+        .Project => "Project",
+        .Activity => "Activity",
+        .Outline => "Outline",
+        .Timeline => "Timeline",
+        .Artifacts => "Artifacts",
+        .Deck => "Deck",
+        .Bot => "Bot",
+    }
+}
+
+pub fn RightDrawerTab.icon(t: RightDrawerTab) -> str {
+    match t {
+        .Changes => "GitBranch",
+        .Terminal => "Terminal",
+        .Files => "FileText",
+        .Notes => "FilePen",
+        .Launcher => "Plus",
+        .Subagent => "Users",
+        .Browser => "Compass",
+        .Git => "GitPullRequest",
+        .Database => "Server",
+        .SideChat => "Sparkles",
+        .Plans => "CircleCheck",
+        .Project => "Folder",
+        .Activity => "Activity",
+        .Outline => "Code",
+        .Timeline => "Clock",
+        .Artifacts => "Palette",
+        .Deck => "Photo",
+        .Bot => "Users",
+    }
+}
+
+/// Keep-style workspace/thread note entry matching `drawer_context.go:renderInlineNotesPane`.
+@derive(Eq, Show)
+pub struct DrawerNote {
+    id: str
+    title: str
+    body: str
+    pinned: bool = false
+    color_hex: u32 = 0u32
+    updated_at: str = ""
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum BotsInspectorTab {
+    Tasks
+    Sched
+    Profile
+}
+
+/// Git Client surface tabs (matches Go ForgeADE `surfaces.go` & `git_pr_worktrees.go`).
 @derive(Copy, Eq, Hash, Show)
 pub enum GitTab {
     Changes
     History
     Branches
+    PullRequests
     Worktrees
 }
 
@@ -109,11 +189,40 @@ pub enum ActiveModal {
     CommandPalette
     Shortcuts
     NewTask
+    EditTask
     CreateGroup
     Handoff
     Worktrees
     Rules
     SshHosts
+    BgShells
+    SessionFinder
+    ProjectSwitcher
+    ProjectSearch
+    Music
+    UsageQuota
+    McpPlayground
+    TerminalSnippets
+    NewFile
+    NewFolder
+    RenameFile
+    Branch
+    Snapshots
+    ThreadNotes
+    CustomCommands
+    ApprovalQueue
+    NewBot
+}
+
+/// Continuous mouse-drawn stroke segment on Studio Paint canvas.
+@derive(Copy, Eq, Show)
+pub struct PaintSegment {
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+    color_hex: u32
+    radius: f32
 }
 
 /// One simple paint dot/stroke mark on the Studio Paint canvas.
@@ -133,6 +242,14 @@ pub enum PendingAction {
     LaunchModeProcess { mode: forge_ade_blood.core.process.ProcessMode }
     OpenFile { rel_path: str }
     SaveFile
+    QueuePrompt
+    SteerPrompt { text: str }
+    RemoveQueuedPrompt { index: u64 }
+    ClearQueuedPrompts
+    ToggleQueuedCollapsed
+    AttachFile { path: str }
+    RemoveAttachedFile { index: u64 }
+    StopActiveTurn
     SendPrompt
     SendBotPrompt
     LoadBotHistory { bot_id: str }
@@ -168,10 +285,53 @@ pub enum PendingAction {
     LoadRulesFile
     SaveRulesFile
     PreviewDrawerFile { rel_path: str }
+    CloseDrawerFile { rel_path: str }
+    OpenDrawerFileInEditor { rel_path: str }
     ReloadAll
     SaveBoard
     SaveBots
     ContinueTurn
+    LoadBotInspectorTasks { bot_id: str }
+    LoadBotTaskModal { session_id: str }
+    LoadToolFilePreview { key: str, path: str }
+    // Phase 2: Real PTY Terminal & SSH/SFTP
+    TermSpawnLocal
+    TermSpawnSsh { id: str }
+    TermWrite { text: str }
+    TermClose { index: u64 }
+    TermScanPorts
+    SshSaveProfiles
+    SshConnectWs { id: str }
+    RunInlineAiEdit { instruction: str }
+    RefreshMcp
+    RunProjectSearch
+    ReplaceProjectSearch
+    CreateNewFolder { rel_path: str }
+    RenameWorkspaceFile { from: str, to: str }
+    MusicRefresh
+    // Phase 5: Complete Git, SSH, Right Drawer, and Settings real actions
+    GitFetchNow
+    GitPullNow
+    GitPushNow
+    GitCreateBranch { branch: str }
+    GitLoadCommitDetail { hash: str }
+    GitLoadPrs { state: str }
+    GitWorktreeAdd { path: str, branch: str }
+    GitWorktreePrune
+    SshTestProfile
+    SshDisconnectWs
+    SshRefreshRemoteFiles
+    DrawerDiscoverDbs
+    DrawerRunSql { query: str }
+    DrawerSendSideChat { query: str }
+    TestActiveProvider
+    RunScheduleNow { id: str }
+    OpenExternalUrl { url: str }
+    MusicPlayPause
+    MusicNext
+    MusicPrev
+    RunMcpPlayground
+    PruneWorktrees
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -213,20 +373,100 @@ pub enum Msg {
     SetAcpPermMode { mode: str }
     ProbeAcpClis
     ToggleThinking { msg_id: str }
-    ToggleToolBlock { block_key: str }
+    ToggleToolBlock { block_key: str, file_path: str }
+    OpenToolFile { path: str }
     ToggleModelPicker
     SetModelSearch { value: str }
     ToggleAcpPicker
     ResumeAcpSession { acp_id: str }
     OpenDiskSession { session_id: str, title: str, workspace_path: str, agent_id: str }
+    OpenAgentDiskSession { session_id: str, title: str, workspace_path: str, agent_id: str }
     SelectBotGroup { group_id: str }
     SetSidebarSearch { value: str }
     ToggleSidebar
     ToggleHistoryFlyout
     SetHistoryFlyoutQuery { value: str }
     ToggleRailProjectPopover { dir: str }
+    SetRailPopoverHover { name: str, dir: str, anchor_y: f32 }
+    KeepRailPopoverHover
+    ClearRailPopoverHover
+    ScheduleRailPopoverClose
+    RailPopoverCloseTick { gen: u64 }
     OpenRailShortcutMenu { name: str, dir: str }
     OpenSidebarProjectMenu { name: str, dir: str }
+    OpenContextMenuAt { kind: str, name: str, dir: str, payload: str, x: f32, y: f32 }
+    EditorHScroll { dx: f32 }
+    ResetEditorHScroll
+    PaneHScroll { dx: f32 }
+    ResetPaneHScroll
+    CopyActiveThread
+    ClearActiveSession
+    ToggleFollowAgentEdits
+    SetGitNewBranchDraft { value: str }
+    GitCreateBranch
+    SetGitHistoryQuery { value: str }
+    SelectGitCommit { hash: str }
+    GitFetchAction
+    GitPullAction
+    GitPushAction
+    SetGitPrFilter { state: str }
+    SetGitNewWtPath { value: str }
+    SetGitNewWtBranch { value: str }
+    GitAddWorktree
+    GitPruneWorktrees
+    OpenGitFileInEditor { path: str }
+    CloseGitToEditor
+    ToggleDrawerFileDiff
+    ToggleDrawerNotePreview
+    CycleDrawerNoteColor { id: str }
+    CopyDrawerNote { body: str }
+    SelectDrawerDb { path: str }
+    SetBrowserViewport { vp: str }
+    BrowserReload
+    BrowserBack
+    BrowserForward
+    SetSshPasswordDraft { value: str }
+    SetSshPassphraseDraft { value: str }
+    TestSshConnection
+    DisconnectSshWorkspace
+    RequestDeleteSshProfile { id: str }
+    CancelDeleteSshProfile
+    PinEditorTab { rel_path: str }
+    CloseOtherEditorTabs { keep_path: str }
+    CloseAllEditorTabs
+    OpenInEditorSplit { rel_path: str }
+    SetSettingsShell { shell: str }
+    ToggleSettingsPet
+    SetSettingsPetSize { size: str }
+    SetSettingsUsageRange { range: str }
+    SetSettingsUsageGroup { group: str }
+    SetSettingsExtTab { tab: str }
+    ToggleSettingsWebProvider { provider: str }
+    SetSettingsWebKey { value: str }
+    ToggleSettingsBrowserOpt { opt: str }
+    ToggleSettingsComputerUse
+    SetSettingsStudioTts { value: str }
+    SetSettingsStudioVoice { value: str }
+    SetSettingsStudioKey { value: str }
+    SaveStudioSettings
+    SetSettingsSchedName { value: str }
+    SetSettingsSchedCron { value: str }
+    SetSettingsSchedPrompt { value: str }
+    AddSettingsSchedule
+    DeleteSettingsSchedule { id: str }
+    ToggleSettingsSchedule { id: str }
+    RunSettingsScheduleNow { id: str }
+    SetSettingsMcpName { value: str }
+    SetSettingsMcpCmd { value: str }
+    AddSettingsMcpServer
+    DeleteSettingsMcpServer { name: str }
+    SetSettingsSkillName { value: str }
+    SetSettingsSkillBody { value: str }
+    AddSettingsSkill
+    TestActiveProvider
+    DeleteActiveProvider
+    ResetGeneralSettings
+    OpenExternalUrl { url: str }
     AddRailShortcut { name: str }
     RemoveRailShortcut { name: str }
     ToggleWorkspacePicker
@@ -254,14 +494,32 @@ pub enum Msg {
     ToggleEditorRaw
     ToggleShowApiKey
     ToggleBotsDetail
+    SetBotsInspectorTab { tab: BotsInspectorTab }
+    OpenBotTask { session_id: str }
+    CloseBotTaskModal
+    SelectBotTaskStep { step_key: str }
+    OpenNewBotTask
+    SaveBotsProfile
+    SetBotProfileEdit { value: str }
+    SwitchAntigravityAccount { account_id: str }
+    RefreshAccounts
     SetPalette { palette: forge_ade_blood.core.theme.PaletteId }
     SwitchWorkspace { dir: str }
     SetFileFilter { value: str }
     SelectFile { rel_path: str }
     CloseEditorTab { rel_path: str }
+    SetDrawerNotesDraft { value: str }
     SetEditorDraft { value: str }
     SaveFile
     SetPromptDraft { value: str }
+    QueuePrompt
+    SteerPrompt { text: str }
+    RemoveQueuedPrompt { index: u64 }
+    ClearQueuedPrompts
+    ToggleQueuedCollapsed
+    AttachFile { path: str }
+    RemoveAttachedFile { index: u64 }
+    StopActiveTurn
     SendPrompt
     NewSession { persona_id: str }
     NewTaskInProject { name: str, dir: str }
@@ -275,6 +533,7 @@ pub enum Msg {
     StartBotChat { bot_id: str }
     SetBotMsgDraft { value: str }
     SendBotPrompt
+    RefreshMcpTools
     SetBotNameDraft { value: str }
     SetBotRoleDraft { value: str }
     SetBotPromptDraft { value: str }
@@ -316,6 +575,8 @@ pub enum Msg {
     SetRightDrawerTab { tab: RightDrawerTab }
     SetDrawerFileFilter { value: str }
     PreviewDrawerFile { rel_path: str }
+    CloseDrawerFile { rel_path: str }
+    OpenDrawerFileInEditor { rel_path: str }
     RunDrawerTermCmd { cmd: str }
     ToggleThreadFind
     SetThreadFindQuery { value: str }
@@ -326,6 +587,165 @@ pub enum Msg {
     SetInlineAiDraft { value: str }
     SubmitInlineAi
     ReloadAll
+    // Phase 0: Unlimited horizontal scroll & interactive drag-resize handles
+    HScrollWheel { strip: HScrollStripId, dx: f32, dy: f32 }
+    HScrollNudge { strip: HScrollStripId, dir: i32 }
+    DragResize { target: ResizeTarget, dx: f32, dy: f32 }
+    EndResize { target: ResizeTarget }
+    ResetResize { target: ResizeTarget }
+    // Phase 1: Floating/Pinned Right Drawer, Split Layout, SSH Popover & Notes quick toggle
+    ToggleDrawerPinned
+    ToggleDrawerMaximized
+    SetDrawerWidthPreset { width: f32 }
+    ToggleSshPopover
+    ToggleSplitMenu
+    SetSplitLayout { layout: u8 }
+    ToggleBotsSidebar
+    ToggleBotsInspector
+    SetBotsDetail { detailed: bool }
+    SetEditorLineOffset { first_line: u64 }
+    CopyText { text: str }
+    // Phase 1: Left Sidebar Filter/View/Sort & Session Actions
+    SetSidebarFilterTab { tab: str }
+    ToggleSidebarFilterMenu
+    SetSidebarSort { sort: str }
+    ToggleSidebarTimeline
+    ToggleCollapseAllProjects
+    TogglePinSession { session_id: str }
+    ArchiveSession { session_id: str }
+    DeleteSession { session_id: str }
+    OpenSessionContextMenu { session_id: str }
+    OpenRailBrandMenu
+    // Phase 1: Dynamic Multi-Tab Right Drawer, Notes, Changes, DB, Side Chat, Timeline
+    AddDrawerTab { tab: RightDrawerTab }
+    CloseDrawerTab { index: u64 }
+    AddNote
+    SelectNote { id: str }
+    DeleteNote { id: str }
+    TogglePinNote { id: str }
+    SetNoteSearch { value: str }
+    SetNoteTitleDraft { value: str }
+    UseNoteInComposer { text: str }
+    SetCommitDescDraft { value: str }
+    ToggleDiffSplit
+    ConfirmDiscardFile { path: str }
+    CancelDiscardFile
+    GitFetch
+    GitPull
+    GitPush
+    SetDbQueryDraft { value: str }
+    RunDbQuery
+    SetSideChatDraft { value: str }
+    SendSideChat
+    SetTimelineFilter { filter: str }
+    ToggleComposerPill { kind: str }
+    // Phase 2: Real PTY Terminal, Background Shells, SSH/SFTP & Browser
+    TermNewLocalTab
+    TermSelectTab { index: u64 }
+    TermCloseTab { index: u64 }
+    TermSendText { text: str }
+    ToggleTermSnippets
+    TermScanPorts
+    TermExplainWithAi
+    ToggleBgShellsModal
+    BrowserOpenUrl { url: str }
+    SshNewDraft
+    SshSetSearch { value: str }
+    SshSelectProfile { id: str }
+    SshSetDraftField { field: str, value: str }
+    SshSaveProfile
+    SshSaveAndShell
+    SshOpenShell { id: str }
+    SshConnectWorkspace { id: str }
+    SshDeleteProfile { id: str }
+    // Phase 3: Studio WKWebView HTML Player, Chat Agent, Live Inspector, Vault & Mouse Paint
+    StudioWebViewReload
+    StudioToggleInspector
+    StudioToggleFilmstrip
+    StudioToggleMat
+    StudioTogglePinMode
+    StudioTogglePresent
+    StudioCycleAspect
+    StudioSlideStep { delta: i32 }
+    StudioToggleMotionPlay
+    StudioMotionSeek { secs: f32 }
+    StudioRunMotionLint
+    StudioToggleWireframe
+    StudioEvalJs { js: str }
+    StudioSetParam { key: str, value: str }
+    StudioClearChat
+    StudioSendToAgent
+    StudioSetVaultSearch { value: str }
+    StudioToggleVaultList
+    PaintSetEraser { enabled: bool }
+    PaintToggleSymmetry
+    PaintUndo
+    PaintPointerDown { x: f32, y: f32 }
+    PaintPointerMove { x: f32, y: f32 }
+    PaintPointerUp
+    PaintAddLayer
+    PaintSelectLayer { index: u64 }
+    PaintToggleLayerVis { index: u64 }
+    // Phase 4: Editor Multi-Pane Split, Cursor/Jump, In-File Find/Replace, Diff, Preview & In-Place Inline AI
+    EditorJumpLine { line: u64 }
+    EditorCollapseAllDirs
+    EditorTogglePinTab { rel_path: str }
+    EditorToggleSplit
+    EditorSelectSplitFile { rel_path: str }
+    EditorToggleFindBar
+    EditorSetFindQuery { value: str }
+    EditorSetReplaceDraft { value: str }
+    EditorFindNext { delta: i32 }
+    EditorReplaceAll
+    EditorToggleDiffMode
+    EditorToggleMdPreview
+    EditorToggleCaseSensitive
+    InlineAiAccept
+    InlineAiDiscard
+    SetProjectSearchMode { mode: str }
+    ToggleProjectSearchCase
+    ToggleProjectSearchWholeWord
+    SetProjectSearchInclude { value: str }
+    SetProjectSearchReplace { value: str }
+    ToggleProjectSearchDetails
+    RunProjectSearch
+    ReplaceProjectSearch
+    SetShortcutsQuery { value: str }
+    SetChatWidth { width: str }
+    SetAppearanceSubtab { tab: str }
+    SetAccountsSubtab { tab: str }
+    SetToolsSubtab { tab: str }
+    SetExtensionsSubtab { tab: str }
+    MusicPlayPause
+    MusicNext
+    MusicPrev
+    MusicRefresh
+    SetMcpPlayServer { value: str }
+    SetMcpPlayTool { value: str }
+    SetMcpPlayArgs { value: str }
+    RunMcpPlayground
+    SetSnippetQuery { value: str }
+    SetNewFolderDraft { value: str }
+    CreateNewFolder
+    SetRenameFileDraft { value: str }
+    RenameWorkspaceFile
+    SetBranchQuery { value: str }
+    PruneWorktrees
+    SetCustomCmdDraft { value: str }
+    ApprovePendingTool
+    SetBrowserUrlDraft { value: str }
+    SetFontFamily { family: str }
+    AdjustFontSize { delta: f32 }
+    SetGlassOpacity { delta: f32 }
+    SetBackgroundPreset { preset: str }
+    SetBoardPriorityFilter { priority: str }
+    OpenEditTask { id: str }
+    SetBoardEditTitle { value: str }
+    SetBoardEditDesc { value: str }
+    SetBoardEditPriority { priority: str }
+    SetBoardEditStatus { status: str }
+    SaveBoardTaskEdit
+    DismissToast
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -373,8 +793,13 @@ pub struct AppState {
     reasoning_effort: str = "High"
     active_driver: str = "builtin"
     acp_remote_session_id: str = ""
+    queued_prompts: Vec<str> = []
+    queued_collapsed: bool = false
+    attached_files: Vec<str> = []
+    anim_tick: u64 = 0
     expanded_thinking: Vec<str> = []
     expanded_tools: Vec<str> = []
+    tool_file_previews: Map<str, str> = Map.new()
     sidebar_search: str = ""
     sidebar_show_all: bool = false
     active_modal: ActiveModal = .None
@@ -395,15 +820,85 @@ pub struct AppState {
     show_history_flyout: bool = false
     history_flyout_query: str = ""
     rail_project_popover_dir: str = ""
+    rail_popover_name: str = ""
+    rail_popover_anchor_y: f32 = 0.0
+    rail_popover_close_gen: u64 = 0
+    bot_hist_cache_ids: Vec<str> = []
+    bot_hist_cache_msgs: Vec<Vec<forge_ade_blood.rakit.agent.AgentMessage>> = []
+    bot_task_cache_ids: Vec<str> = []
+    bot_task_cache_items: Vec<Vec<forge_ade_blood.core.session_loader.DiskSessionSummary>> = []
     context_menu_kind: str = ""
     context_menu_name: str = ""
     context_menu_dir: str = ""
+    context_menu_payload: str = ""
+    context_menu_x: f32 = 0.0
+    context_menu_y: f32 = 0.0
+    editor_hscroll_px: f32 = 0.0
+    editor_hscroll_cols: u64 = 0
+    pane_hscroll_px: f32 = 0.0
+    pane_hscroll_cols: u64 = 0
+    preview_image_slot: u64 = 0
+    follow_agent_edits: bool = false
+    git_new_branch_draft: str = ""
+    git_history_query: str = ""
+    git_selected_commit: str = ""
+    git_commit_detail: str = ""
+    git_remote_host: str = ""
+    git_pr_filter: str = "open"
+    git_prs_lines: Vec<str> = []
+    git_new_wt_path: str = ""
+    git_new_wt_branch: str = ""
+    drawer_file_diff_mode: bool = false
+    drawer_note_preview: bool = false
+    drawer_db_files: Vec<str> = []
+    drawer_db_active: str = ""
+    drawer_db_tables: Vec<str> = []
+    drawer_db_result: str = ""
+    browser_viewport: str = "desktop"
+    browser_history: Vec<str> = []
+    ssh_password_draft: str = ""
+    ssh_passphrase_draft: str = ""
+    ssh_test_status: str = ""
+    ssh_confirm_delete_id: str = ""
+    editor_split_ratio: f32 = 0.5
+    editor_secondary_path: str = ""
+    editor_secondary_draft: str = ""
+    settings_shell: str = "/bin/zsh"
+    settings_pet_enabled: bool = false
+    settings_pet_size: str = "Normal"
+    settings_usage_range: str = "30d"
+    settings_usage_group: str = "Model"
+    settings_ext_tab: str = "mcp"
+    settings_web_parallel: bool = false
+    settings_web_exa: bool = false
+    settings_web_firecrawl: bool = false
+    settings_web_ddg: bool = true
+    settings_web_key: str = ""
+    settings_browser_headless: bool = true
+    settings_browser_autofollow: bool = true
+    settings_computer_use: bool = false
+    settings_studio_tts_provider: str = "elevenlabs"
+    settings_studio_voice_id: str = ""
+    settings_studio_api_key: str = ""
+    settings_sched_name: str = ""
+    settings_sched_cron: str = "0 9 * * *"
+    settings_sched_prompt: str = ""
+    settings_mcp_name: str = ""
+    settings_mcp_cmd: str = ""
+    settings_skill_name: str = ""
+    settings_skill_body: str = ""
+    provider_test_status: str = ""
     show_workspace_picker: bool = false
     show_right_drawer: bool = false
     right_drawer_tab: RightDrawerTab = .Changes
     drawer_file_filter: str = ""
     drawer_preview_path: str = ""
     drawer_preview_text: str = ""
+    drawer_open_files: Vec<str> = []
+    drawer_img_w: u32 = 0
+    drawer_img_h: u32 = 0
+    pending_image_decode_key: str = ""
+    pending_image_decode_path: str = ""
     show_thread_find: bool = false
     thread_find_query: str = ""
     git_tab: GitTab = .Changes
@@ -416,6 +911,17 @@ pub struct AppState {
     show_header_menu: bool = false
     show_api_key: bool = false
     bots_detailed: bool = false
+    bots_inspector_tab: BotsInspectorTab = .Tasks
+    show_bot_task_modal: bool = false
+    selected_bot_task_id: str = ""
+    selected_bot_task_step: str = ""
+    bot_profile_edit_prompt: str = ""
+    bot_inspector_tasks: Vec<forge_ade_blood.core.session_loader.DiskSessionSummary> = []
+    bot_tasks_loaded_for: str = ""
+    bot_task_modal_title: str = ""
+    bot_task_modal_status: str = ""
+    bot_task_modal_messages: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
+    force_agent_session_open: bool = false
     editor_raw_mode: bool = false
     active_session_id: str = ""
     streaming_msg_id: str = ""
@@ -428,8 +934,25 @@ pub struct AppState {
     bot_avatar_imgs: Vec<ui.ImageId> = []
     bot_avatars_ready: bool = false
     ui_icons_ready: bool = false
+    ui_icons_theme_key: str = ""
+    bundle_resource_dir: str = ""
+    tabler_atlas: forge_ade_blood.ui.kit.TablerAtlas = forge_ade_blood.ui.kit.TablerAtlas.new()
+    icon_map: Map<str, ui.ImageId> = Map.new()
     icon_keys: Vec<str> = []
     icon_imgs: Vec<ui.ImageId> = []
+    board_priority_filter: str = "all"
+    board_edit_id: str = ""
+    board_edit_title: str = ""
+    board_edit_desc: str = ""
+    board_edit_priority: str = "medium"
+    board_edit_status: str = "todo"
+    board_disk_sig: str = ""
+    board_watch_last_ns: u64 = 0
+    last_stream_poll_ns: u64 = 0
+    last_anim_ns: u64 = 0
+    pending_prompt_text: str = ""
+    toast_message: str = ""
+    toast_tone: forge_ade_blood.ui.kit.AlertTone = .Info
     expanded_projects: Vec<str> = []
     bot_name_draft: str = ""
     bot_role_draft: str = ""
@@ -438,7 +961,10 @@ pub struct AppState {
     mem_content_draft: str = ""
     prompt_draft: str = ""
     editor_path: str = ""
+    drawer_notes_draft: str = ""
     editor_draft: str = ""
+    editor_hl_lines: Vec<Vec<forge_ade_blood.core.syntax.Span>> = []
+    drawer_hl_lines: Vec<Vec<forge_ade_blood.core.syntax.Span>> = []
     editor_status: str = ""
     new_file_draft: str = ""
     git_selected_path: str = ""
@@ -450,6 +976,142 @@ pub struct AppState {
     status_banner: str = "Ready"
     pending: PendingAction = .None
     commits: Vec<forge_ade_blood.core.git.GitCommit> = []
+    // Phase 0: Horizontal scroll states (unlimited tabs/strips — zero hardcoded caps)
+    hs_agent_tabs: HScrollState = HScrollState {}
+    hs_editor_tabs: HScrollState = HScrollState {}
+    hs_drawer_tabs: HScrollState = HScrollState {}
+    hs_drawer_files: HScrollState = HScrollState {}
+    hs_studio_filmstrip: HScrollState = HScrollState {}
+    // Phase 0 & 1: Interactive resizable dimensions & shell toggles
+    sidebar_width_px: f32 = forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2
+    drawer_width_px: f32 = forge_ade_blood.core.theme.DRAWER_WIDTH_V2
+    drawer_pinned: bool = false
+    drawer_maximized: bool = false
+    terminal_height_px: f32 = forge_ade_blood.core.theme.TERMINAL_DEFAULT_H_V2
+    studio_chat_width_px: f32 = forge_ade_blood.core.theme.STUDIO_CHAT_V2
+    bots_left_sidebar_hidden: bool = false
+    bots_inspector_open: bool = true
+    show_ssh_popover: bool = false
+    show_split_menu: bool = false
+    split_layout_mode: u8 = 0u8
+    fonts_tnum_applied: bool = false
+    pending_clipboard_text: str = ""
+    // Phase 1: Left Sidebar filter/sort/pin/archive state
+    show_sidebar_filter_menu: bool = false
+    sidebar_filter_tab: str = "active"
+    sidebar_sort: str = "recent"
+    sidebar_timeline_mode: bool = false
+    pinned_session_ids: Vec<str> = []
+    archived_session_ids: Vec<str> = []
+    context_session_id: str = ""
+    // Phase 1: Dynamic multi-tab Right Drawer, Notes, Diff, DB, Side Chat, Timeline, Status Pills
+    drawer_open_tabs: Vec<RightDrawerTab> = [.Changes, .Files, .Notes, .Terminal]
+    drawer_notes: Vec<DrawerNote> = []
+    active_note_id: str = ""
+    note_search_query: str = ""
+    note_title_draft: str = ""
+    commit_desc_draft: str = ""
+    diff_split_mode: bool = false
+    confirm_discard_path: str = ""
+    db_query_draft: str = "SELECT name FROM sqlite_master WHERE type='table';"
+    db_query_output: str = ""
+    side_chat_draft: str = ""
+    side_chat_messages: Vec<(str, str)> = []
+    timeline_filter: str = "all"
+    active_composer_pill: str = ""
+    // Phase 2: Live PTY Terminal Runtime, Background Shells & SSH/SFTP
+    term_rt: forge_ade_blood.core.terminal.TerminalRuntime = forge_ade_blood.core.terminal.TerminalRuntime.new()
+    show_term_snippets: bool = false
+    ssh_profiles: Vec<forge_ade_blood.core.ssh.SshHostProfile> = []
+    ssh_search_query: str = ""
+    ssh_selected_id: str = ""
+    ssh_draft_label: str = ""
+    ssh_draft_host: str = ""
+    ssh_draft_port: str = "22"
+    ssh_draft_user: str = "root"
+    ssh_draft_auth: str = "key_file"
+    ssh_draft_key: str = "~/.ssh/id_ed25519"
+    ssh_draft_path: str = "/home"
+    ssh_status_msg: str = ""
+    browser_url: str = "http://127.0.0.1:3000"
+    // Phase 3: Real macOS WKWebView surfaces (Studio HTML Player & Browser Viewer)
+    studio_wv: forge_ade_blood.core.wkwebview.WebViewSurface = forge_ade_blood.core.wkwebview.WebViewSurface.new("studio", "", forge_ade_blood.core.wkwebview.SLOT_STUDIO)
+    browser_wv: forge_ade_blood.core.wkwebview.WebViewSurface = forge_ade_blood.core.wkwebview.WebViewSurface.new("browser", "", forge_ade_blood.core.wkwebview.SLOT_BROWSER)
+    studio_loaded_path: str = ""
+    studio_pending_js: str = ""
+    studio_pending_reload: bool = false
+    studio_chat_messages: Vec<(str, str)> = []
+    studio_generating: bool = false
+    studio_show_inspector: bool = false
+    studio_show_filmstrip: bool = true
+    studio_light_mat: bool = false
+    studio_pin_mode: bool = false
+    studio_pins: Vec<str> = []
+    studio_present_mode: bool = false
+    studio_aspect: str = "Responsive"
+    studio_slide_idx: u64 = 0
+    studio_motion_playing: bool = true
+    studio_wireframe: bool = false
+    studio_lint_summary: str = ""
+    studio_params: Vec<forge_ade_blood.core.studio.StudioParamDef> = []
+    studio_vault_search: str = ""
+    studio_vault_list: bool = false
+    paint_eraser_mode: bool = false
+    paint_symmetry_x: bool = false
+    paint_pointer_down: bool = false
+    paint_last_x: f32 = 0.0
+    paint_last_y: f32 = 0.0
+    paint_segments: Vec<PaintSegment> = []
+    paint_layers: forge_ade_blood.core.paint_layers.PaintLayerStack = forge_ade_blood.core.paint_layers.PaintLayerStack.new()
+    // Phase 4: Editor Pane Parity (unlimited lines, cursor, sticky scope, split pane, find/replace, inline AI diff)
+    editor_cursor_line: u64 = 0
+    editor_dirty: bool = false
+    editor_disk_baseline: str = ""
+    editor_doc_ready: bool = false
+    editor_pane_ready: bool = false
+    editor_doc_path: str = ""
+    editor_doc: ui.SharedDocument
+    editor_pane: ui.authority.Owner = ui.authority.Owner { key: 0, gen: 0 }
+    editor_pinned_tabs: Vec<str> = []
+    editor_split_open: bool = false
+    editor_split_path: str = ""
+    editor_split_text: str = ""
+    editor_show_find: bool = false
+    editor_find_query: str = ""
+    editor_replace_draft: str = ""
+    editor_find_match_idx: u64 = 0
+    editor_diff_mode: bool = false
+    editor_md_preview: bool = false
+    editor_search_case: bool = false
+    inline_ai_proposed: str = ""
+    inline_ai_loading: bool = false
+    project_search_mode: str = "content"
+    project_search_case: bool = false
+    project_search_whole_word: bool = false
+    project_search_include: str = ""
+    project_search_replace: str = ""
+    project_search_details: bool = false
+    project_search_symbol_hits: Vec<forge_ade_blood.core.workspace.FileSearchHit> = []
+    shortcuts_query: str = ""
+    appearance_subtab: str = "theme"
+    accounts_subtab: str = "quota"
+    tools_subtab: str = "memory"
+    extensions_subtab: str = "mcp"
+    music_playing: bool = false
+    music_title: str = ""
+    music_artist: str = ""
+    music_app: str = "Music"
+    mcp_play_server: str = ""
+    mcp_play_tool: str = ""
+    mcp_play_args: str = "{}"
+    mcp_play_output: str = ""
+    snippet_query: str = ""
+    new_folder_draft: str = ""
+    rename_file_draft: str = ""
+    rename_file_target: str = ""
+    branch_query: str = ""
+    custom_cmd_draft: str = ""
+    browser_url_draft: str = "http://127.0.0.1:3000"
 }
 
 pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppState {
@@ -480,12 +1142,56 @@ pub fn AppState.new(move eng: forge_ade_blood.core.engine.ForgeEngine) -> AppSta
         }
     }
     let show_sb = eng.show_left_sidebar
+    let sb_w = if eng.sidebar_width >= forge_ade_blood.core.theme.SIDEBAR_MIN_V2 && eng.sidebar_width <= forge_ade_blood.core.theme.SIDEBAR_MAX_V2 {
+        eng.sidebar_width
+    } else {
+        forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2
+    }
+    let .Some(doc) = ui.SharedDocument.new(ui.key("forge-editor"), "", ui.doc.HistoryLimit {}, 2) else {
+        // A document slot is required for the multiline editor; an empty fallback still constructs.
+        let .Some(fallback) = ui.SharedDocument.new(ui.key("forge-editor-fallback"), "", ui.doc.HistoryLimit {}, 1) else {
+            return AppState {
+                eng,
+                mode: .Agent,
+                prev_mode: .Agent,
+                show_sidebar: show_sb,
+                sidebar_width_px: sb_w,
+                active_session_id: active_sid,
+                active_bot_id: active_bid,
+                editor_doc: ui.SharedDocument.new(ui.key("forge-editor-last"), "", ui.doc.HistoryLimit {}, 1) ?? unreachable_editor_doc(),
+            }
+        }
+        return AppState {
+            eng,
+            mode: .Agent,
+            prev_mode: .Agent,
+            show_sidebar: show_sb,
+            sidebar_width_px: sb_w,
+            active_session_id: active_sid,
+            active_bot_id: active_bid,
+            editor_doc: fallback,
+        }
+    }
     AppState {
         eng,
         mode: .Agent,
         prev_mode: .Agent,
         show_sidebar: show_sb,
+        sidebar_width_px: sb_w,
         active_session_id: active_sid,
         active_bot_id: active_bid,
+        editor_doc: doc,
     }
+}
+
+priv fn unreachable_editor_doc() -> ui.SharedDocument {
+    let .Some(doc) = ui.SharedDocument.new(ui.key("forge-editor-unreachable"), "", ui.doc.HistoryLimit {}, 1) else {
+        return unreachable_editor_doc()
+    }
+    doc
+}
+
+/// Derive the unified `KitTheme` (tokens, Geist typography scale, glass opacity) from active state.
+pub fn AppState.kit_theme(s: AppState) -> forge_ade_blood.ui.kit.KitTheme {
+    forge_ade_blood.ui.kit.theme_from_manager(s.eng.theme, s.eng.theme.colors())
 }

@@ -1,0 +1,66 @@
+namespace forge_ade_blood.core.fsutil
+
+/// Crash-safe atomic file writer modeled on Go ForgeADE's `core/fsutil.WriteFileAtomic`.
+pub fn write_text_atomic(path: str, data: str) -> Result<bool, str> needs { std.sys.Fs } {
+    if path.trim().is_empty() {
+        return .Err("fsutil.write_text_atomic: empty path")
+    }
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() {
+        std.sys.Fs.make_dir_all(parent) catch { e => return .Err("make_dir_all failed: ${e}") }
+    }
+    let base = std.path.file_name(path) ?? "tmp"
+    let tmp_name = ".${base}.atomic.tmp"
+    let tmp_path = if parent.is_empty() { tmp_name } else { std.path.join(parent, tmp_name) }
+    std.sys.write_text(tmp_path, data) catch { e => {
+        let _ = std.sys.Fs.remove(tmp_path) catch { _ => {} }
+        return .Err("write_text temp failed: ${e}")
+    } }
+    std.sys.Fs.rename(tmp_path, path) catch { e => {
+        let _ = std.sys.Fs.remove(tmp_path) catch { _ => {} }
+        return .Err("rename temp failed: ${e}")
+    } }
+    .Ok(true)
+}
+
+/// Write bytes atomically to `path` via sibling temp file + rename.
+pub fn write_bytes_atomic(path: str, data: Vec<u8>) -> Result<bool, str> needs { std.sys.Fs } {
+    if path.trim().is_empty() {
+        return .Err("fsutil.write_bytes_atomic: empty path")
+    }
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() {
+        std.sys.Fs.make_dir_all(parent) catch { e => return .Err("make_dir_all failed: ${e}") }
+    }
+    let base = std.path.file_name(path) ?? "tmp"
+    let tmp_name = ".${base}.atomic.tmp"
+    let tmp_path = if parent.is_empty() { tmp_name } else { std.path.join(parent, tmp_name) }
+    std.sys.Fs.write(tmp_path, data) catch { e => {
+        let _ = std.sys.Fs.remove(tmp_path) catch { _ => {} }
+        return .Err("write temp failed: ${e}")
+    } }
+    std.sys.Fs.rename(tmp_path, path) catch { e => {
+        let _ = std.sys.Fs.remove(tmp_path) catch { _ => {} }
+        return .Err("rename temp failed: ${e}")
+    } }
+    .Ok(true)
+}
+
+/// UTF-8 safe prefix slice (never traps on multi-byte character boundaries).
+pub fn clip_utf8(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let idx = s.floor_char_boundary(max_bytes)
+    s[0..idx].clone()
+}
+
+/// UTF-8 safe prefix truncation appending `…` when longer than `max_bytes`.
+pub fn clip_ellipsis(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let lim = if max_bytes > 0 { max_bytes - 1 } else { 0 }
+    let idx = s.floor_char_boundary(lim)
+    "${s[0..idx]}…"
+}

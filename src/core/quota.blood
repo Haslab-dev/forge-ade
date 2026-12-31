@@ -1,0 +1,46 @@
+namespace forge_ade_blood.core.quota
+
+/// Single provider quota snapshot for the Rail Multi-Provider Quota Ring.
+pub struct ProviderQuota {
+    provider_id: str
+    label: str
+    used_pct: f32 = 0.0
+    reset_hint: str = ""
+    healthy: bool = true
+}
+
+/// Aggregated multi-provider quota state rendered in the Left Adaptive Rail & Quota Modal.
+pub struct QuotaTracker {
+    providers: Vec<ProviderQuota> = []
+    active_index: u64 = 0
+}
+
+pub fn QuotaTracker.new() -> QuotaTracker {
+    QuotaTracker {
+        providers: [],
+        active_index: 0,
+    }
+}
+
+pub fn QuotaTracker.upsert(mut q: QuotaTracker, move item: ProviderQuota) {
+    let i: u64 = 0
+    while i < q.providers.len() {
+        if q.providers[i].provider_id == item.provider_id {
+            q.providers[i] = move item
+            return
+        }
+        i += 1
+    }
+    q.providers.push(move item)
+}
+
+/// Overall highest pressure percentage (0.0..100.0) for the compact Rail Quota Ring.
+pub fn QuotaTracker.peak_pct(q: QuotaTracker) -> f32 {
+    let peak: f32 = 0.0
+    for p in q.providers {
+        if p.used_pct > peak {
+            peak = p.used_pct
+        }
+    }
+    peak
+}

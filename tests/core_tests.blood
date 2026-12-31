@@ -4,19 +4,22 @@ test "theme tokens and helpers match ForgeADE v2" {
     let dark = forge_ade_blood.core.theme.obsidian_dark()
     let light = forge_ade_blood.core.theme.obsidian_light()
     assert dark.canvas == 0x10131A
-    assert dark.accent == 0x38BDF8
-    assert light.canvas == 0xF7F7FA
-    assert light.accent == 0x5B5CE6
+    assert dark.accent == 0xE6ECF5
+    assert dark.running == 0x38BDF8
+    assert light.canvas == 0xFFFFFF
+    assert light.accent == 0x1C1917
+    assert light.running == 0x0284C7
     assert forge_ade_blood.core.theme.ocean_light().accent == 0x2672AF
     assert forge_ade_blood.core.theme.iris_light().accent == 0x7253B9
     assert forge_ade_blood.core.theme.iris_dark().canvas == 0x1D1929
+    assert forge_ade_blood.core.theme.iris_dark().pane_subtle == 0x1D1929
     assert forge_ade_blood.core.theme.iris_dark().user_bubble == 0x4B3D72
     assert forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD == 19
     assert forge_ade_blood.core.theme.DRAWER_WIDTH_V2 == 344.0
     assert forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2 == 248.0
     assert forge_ade_blood.core.theme.RAIL_WIDTH_V2 == 56.0
     assert forge_ade_blood.core.theme.glass_dark().accent == 0x7DD3FC
-    assert forge_ade_blood.core.theme.forge_default_light().accent == 0x5B5CE6
+    assert forge_ade_blood.core.theme.forge_default_light().accent == 0x1C1917
     assert forge_ade_blood.core.theme.format_line_col(11, 3) == "Ln 12, Col 4"
     assert forge_ade_blood.core.theme.shorten_path("/repo/src/main.blood", "/repo") == "src/main.blood"
     assert forge_ade_blood.core.theme.shorten_path("/repo", "/repo") == "."
@@ -166,9 +169,37 @@ test "markdown parser handles headings, lists, code fences, and masking" {
     assert blocks[2] is .Bullet { .. }
     assert blocks[3] is .CodeBlock { .. }
     assert blocks[4] is .Paragraph { .. }
-    assert forge_ade_blood.ui.markdown.strip_inline_md("**The goal** `ok`") == "The goal ok"
+    assert forge_ade_blood.ui.markdown.strip_inline_md("**The goal** `ok`") == "The goal `ok`"
+    assert forge_ade_blood.ui.markdown.strip_inline_plain("**The goal** `ok`") == "The goal ok"
     assert forge_ade_blood.ui.markdown.mask_secret("sk-1234567890abcd") == "sk-1••••••••abcd"
     assert forge_ade_blood.ui.markdown.mask_secret("short") == "••••••••"
+}
+
+test "user attachments strip from prompt and session timestamps parse" {
+    let raw = "continue, terapkan plan\n\nAttached files:\n@/tmp/shot.png\n@/tmp/notes.md"
+    assert forge_ade_blood.ui.markdown.strip_user_attachments(raw) == "continue, terapkan plan"
+    let paths = forge_ade_blood.ui.markdown.user_attachment_paths(raw)
+    assert paths.len() == 2
+    assert paths[0] == "/tmp/shot.png"
+    let sess = "{\"messages\":[{\"id\":\"u1\",\"role\":\"user\",\"content\":\"hi\",\"timestamp\":\"2026-10-12T10:58:00.833895+07:00\"},{\"id\":\"a1\",\"role\":\"assistant\",\"content\":\"ok\",\"timestamp_ns\":1760234280000000000,\"duration_ms\":124000}]}"
+    let msgs = forge_ade_blood.core.session_loader.parse_session_messages(sess, 10)
+    assert msgs.len() == 2
+    assert msgs[0].timestamp_ns > 0
+    assert forge_ade_blood.ui.markdown.clock_hhmm(msgs[0].timestamp_ns) == "10:58"
+    assert msgs[1].duration_ms == 124000
+    assert msgs[1].worked_duration_str() == "2m 04s"
+}
+
+test "session loader skips oversized files before reading them" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-sess-cap")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path = std.path.join(td.path(), "big.json")
+        std.sys.write_text(path, "{\"id\":\"big\",\"messages\":[]}")?
+        assert forge_ade_blood.core.session_loader.session_file_len(path) > 0
+        assert forge_ade_blood.core.session_loader.read_session_text_capped(path, 4) == ""
+        assert !forge_ade_blood.core.session_loader.read_session_text_capped(path, 4096).is_empty()
+    }
 }
 
 test "bots manager adds and finds bot profiles" {
@@ -295,4 +326,88 @@ test "empty workspace lists General sessions" {
         assert sess.folder == ""
         assert sess.project_name == "General"
     }
+}
+
+test "parse_tool_args_map normalizes old/new/target/replacement" {
+    let m1 = forge_ade_blood.rakit.engine.parse_tool_args_map("{\"path\":\"a.txt\",\"old\":\"foo\",\"new\":\"bar\"}")
+    assert (m1.lookup("old_str") ?? "") == "foo"
+    assert (m1.lookup("new_str") ?? "") == "bar"
+    let m2 = forge_ade_blood.rakit.engine.parse_tool_args_map("{\"filePath\":\"b.txt\",\"target\":\"x\",\"replacement\":\"y\"}")
+    assert (m2.lookup("path") ?? "") == "b.txt"
+    assert (m2.lookup("old_str") ?? "") == "x"
+    assert (m2.lookup("new_str") ?? "") == "y"
+}
+
+test "bots and bot_groups camelCase round-trip" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-bots")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+        let bm = forge_ade_blood.core.bots.BotsManager.new(dir)
+        let b = bm.add_bot("Alpha", "Lead Engineer", "You ship cleanly.")
+        bm.groups.push(forge_ade_blood.core.bots.BotGroup {
+            id: "grp-1",
+            name: "Core Team",
+            lead_bot_id: b.id.clone(),
+            member_bot_ids: [b.id.clone()],
+            who_answers: "lead",
+            before_act: "ask",
+            max_handoffs: 4,
+            messages: [forge_ade_blood.core.bots.BotGroupMessage {
+                id: "gm-1",
+                sender_id: "user",
+                sender_name: "You",
+                sender_kind: "user",
+                content: "@Alpha status?",
+            }],
+        })
+        bm.save()?
+        let bots_raw = std.sys.Fs.read_text(std.path.join(dir, "bots.json"))?
+        let groups_raw = std.sys.Fs.read_text(std.path.join(dir, "bot_groups.json"))?
+        assert bots_raw.contains("\"systemPrompt\"")
+        assert groups_raw.contains("\"leadBotId\"")
+        assert groups_raw.contains("\"memberBotIds\"")
+        let bm2 = forge_ade_blood.core.bots.BotsManager.new(dir)
+        bm2.load()
+        assert bm2.bots.len() == 1
+        assert bm2.bots[0].name == "Alpha"
+        assert bm2.groups.len() == 1
+        assert bm2.groups[0].messages.len() == 1
+    }
+}
+
+test "studio html extraction and determinism lint" {
+    let reply = "Sure!\n```html\n<!doctype html><html><body><script>const r = Math.random(); const t = Date.now();</script></body></html>\n```"
+    let .Some(html) = forge_ade_blood.core.studio.extract_html_from_reply(reply) else {
+        assert false
+        return
+    }
+    assert html.contains("<!doctype html>")
+    let warns = forge_ade_blood.core.studio.lint_motion_determinism(html)
+    assert warns.len() == 2
+}
+
+test "anthropic request encoding and response parsing" {
+    let req = forge_ade_blood.rakit.llm.encode_anthropic_request(
+        "claude-sonnet-4",
+        [
+            forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: "Be concise." },
+            forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: "Hi" },
+        ],
+        512,
+    )
+    assert req.contains("\"system\":\"Be concise.\"")
+    assert req.contains("\"max_tokens\":512")
+    let resp = forge_ade_blood.rakit.llm.parse_anthropic_response(
+        "{\"model\":\"claude-sonnet-4\",\"content\":[{\"type\":\"text\",\"text\":\"Hello!\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":4},\"stop_reason\":\"end_turn\"}",
+    )?
+    assert resp.content == "Hello!"
+    assert resp.usage.prompt_tokens == 10
+    assert resp.usage.completion_tokens == 4
+}
+
+test "markdown strip_inline_md keeps backticks for file pills" {
+    let out = forge_ade_blood.ui.markdown.strip_inline_md("See **bold** in `src/ui/app.blood`.")
+    assert out == "See bold in `src/ui/app.blood`."
+    assert forge_ade_blood.ui.markdown.strip_inline_plain(out) == "See bold in src/ui/app.blood."
 }

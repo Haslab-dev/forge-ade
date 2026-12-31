@@ -1,0 +1,88 @@
+namespace forge_ade_blood.ui
+
+// Interactive Drag-Resize Handles ported from `../forge-ade/app/native/pkg/ui/resize_handle.go`.
+// Supports Left Sidebar (200..480px), Right Drawer (280..750px), Bottom Terminal (120..600px),
+// Studio Chat Sidebar (280..460px), and Split Pane dividers, with double-click reset to default.
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ResizeTarget {
+    LeftSidebar
+    RightDrawer
+    BottomTerminal
+    StudioChat
+    EditorSplit { pane_idx: u64 }
+}
+
+/// Vertical 4px drag handle separating two horizontal panes (draws 1px hairline + hover accent).
+pub fn draw_vertical_resize_handle(
+    mut v: ui.View<Msg>,
+    key: str,
+    target: ResizeTarget,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_line = pal.c_border_subtle()
+    let c_hover = forge_ade_blood.core.theme.rgbaf(pal.running, 0.55)
+    let st_hit = v.style(ui.Style {
+        bg: .Some(c_line),
+        hover_bg: .Some(c_hover),
+        pressed_bg: .Some(forge_ade_blood.core.theme.rgb(pal.running)),
+    })
+    v.row("rz-v-${key}", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fill, align: .Center, justify: .Center, style: st_hit }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Move => .Some(Msg.DragResize { target, dx: ev.dx, dy: ev.dy }),
+                .End => .Some(Msg.EndResize { target }),
+                _ => .None,
+            }
+        }
+        v.on_input { move ev =>
+            match ev.kind {
+                .Down { button: .Left, clicks } => {
+                    if clicks >= 2 {
+                        .Send(Msg.ResetResize { target })
+                    } else {
+                        .Pass
+                    }
+                }
+                _ => .Pass,
+            }
+        }
+    }
+}
+
+/// Horizontal 4px drag handle separating a top pane and bottom terminal dock.
+pub fn draw_horizontal_resize_handle(
+    mut v: ui.View<Msg>,
+    key: str,
+    target: ResizeTarget,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_line = pal.c_border_subtle()
+    let c_hover = forge_ade_blood.core.theme.rgbaf(pal.running, 0.55)
+    let st_hit = v.style(ui.Style {
+        bg: .Some(c_line),
+        hover_bg: .Some(c_hover),
+        pressed_bg: .Some(forge_ade_blood.core.theme.rgb(pal.running)),
+    })
+    v.row("rz-h-${key}", ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, align: .Center, justify: .Center, style: st_hit }) { mut v =>
+        v.on_drag { ev =>
+            match ev.kind {
+                .Move => .Some(Msg.DragResize { target, dx: ev.dx, dy: ev.dy }),
+                .End => .Some(Msg.EndResize { target }),
+                _ => .None,
+            }
+        }
+        v.on_input { move ev =>
+            match ev.kind {
+                .Down { button: .Left, clicks } => {
+                    if clicks >= 2 {
+                        .Send(Msg.ResetResize { target })
+                    } else {
+                        .Pass
+                    }
+                }
+                _ => .Pass,
+            }
+        }
+    }
+}

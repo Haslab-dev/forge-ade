@@ -1,7 +1,8 @@
 namespace forge_ade_blood.ui
 
-// Native worked-group rows from `agent_view.go` / `chat_style.go`:
-// "Worked for 1m 44s", then "Updated plan", "Ran · 1 command, 1 edit", "Edit · 1 command, 4 edits".
+// Exact 1:1 port of native ForgeADE's Worked Group, Consecutive Summary Group,
+// and ZCode Document Read Card from `../forge-ade/app/native/pkg/ui/agent_view.go`
+// (lines 242-445, 1843-1895, 2823-2890).
 
 priv fn worked_in_list(list: Vec<str>, target: str) -> bool {
     for id in list {
@@ -67,13 +68,44 @@ pub fn tool_kind_label(name: str) -> str {
     if name.trim().is_empty() { "Tool" } else { name.clone() }
 }
 
+priv fn tool_full_path(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
+    let raw = b.arguments_json.trim()
+    if !raw.starts_with("{") { return "" }
+    let p = json_field(raw, "Path")
+    if p.is_empty() { p = json_field(raw, "path") }
+    if p.is_empty() { p = json_field(raw, "file_path") }
+    if p.is_empty() { p = json_field(raw, "TargetFile") }
+    p
+}
+
+priv fn rel_dir_hint(full_path: str, ws_root: str) -> str {
+    if full_path.is_empty() { return "" }
+    let rel = if !ws_root.is_empty() && full_path.starts_with(ws_root) {
+        let rest = full_path[ws_root.len()..full_path.len()].clone()
+        if rest.starts_with("/") { rest[1..rest.len()].clone() } else { rest }
+    } else {
+        full_path.clone()
+    }
+    let parent = std.path.parent(rel) ?? ""
+    if parent.is_empty() || parent == "." || parent == "/" { return "" }
+    if parent.starts_with("/") { "" } else { "${parent}/" }
+}
+
+priv fn file_ext_upper(path: str) -> str {
+    let parts = path.split(".")
+    if parts.len() < 2 { return "" }
+    let ext = parts[parts.len() - 1].trim()
+    if ext.is_empty() || ext.contains("/") { return "" }
+    ext.upper()
+}
+
 priv fn plan_label(raw: str) -> str {
     let tr = raw.trim()
     if !tr.starts_with("{") { return "" }
     let cur = std.json.Cursor.new(tr)
     let title = cur.str_or("title", cur.str_or("Title", cur.str_or("name", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
     if !title.trim().is_empty() {
-        return if title.len() > 64 { "${title[0..63]}…" } else { title }
+        return forge_ade_blood.core.fsutil.clip_ellipsis(title, 64)
     }
     if (cur.opt_field("steps") catch { _ => .None }) is .Some(steps) {
         let done: u64 = 0
@@ -90,7 +122,7 @@ priv fn plan_label(raw: str) -> str {
         }
         if total == 0 { return "" }
         if !active.is_empty() {
-            let short = if active.len() > 48 { "${active[0..47]}…" } else { active }
+            let short = forge_ade_blood.core.fsutil.clip_ellipsis(active, 48)
             return "${short} (${done}/${total})"
         }
         return "${done}/${total} completed"
@@ -110,12 +142,9 @@ pub fn tool_target_label(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
         if cmd.is_empty() { cmd = json_field(raw, "command") }
         if cmd.is_empty() { cmd = json_field(raw, "cmd") }
         if !cmd.is_empty() {
-            return if cmd.len() > 84 { "${cmd[0..83]}…" } else { cmd }
+            return forge_ade_blood.core.fsutil.clip_ellipsis(cmd, 84)
         }
-        let path = json_field(raw, "Path")
-        if path.is_empty() { path = json_field(raw, "path") }
-        if path.is_empty() { path = json_field(raw, "file_path") }
-        if path.is_empty() { path = json_field(raw, "TargetFile") }
+        let path = tool_full_path(b)
         if !path.is_empty() {
             let parts = path.split("/")
             let leaf = if parts.is_empty() { path.clone() } else { parts[parts.len() - 1].clone() }
@@ -126,7 +155,7 @@ pub fn tool_target_label(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
         if !q.is_empty() { return q }
         return ""
     }
-    if raw.len() > 84 { "${raw[0..83]}…" } else { raw }
+    forge_ade_blood.core.fsutil.clip_ellipsis(raw, 84)
 }
 
 priv fn group_stats(blocks: [forge_ade_blood.rakit.agent.ContentBlock], start: u64, end: u64) -> str {
@@ -180,6 +209,210 @@ priv fn group_kind(blocks: [forge_ade_blood.rakit.agent.ContentBlock], start: u6
     if best == 0 { "Worked" } else { word }
 }
 
+/// Unified Diff Viewer ported 1:1 from native `renderToolEditDiff` (`agent_view.go` / Screenshot 19.55.11):
+/// Hunk header band, red left gutter + rose tinted bg for `-`, green left gutter + emerald tinted bg for `+`.
+priv fn draw_tool_diff_card(
+    bkey: str,
+    diff_text: str,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
+    let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
+
+    let st_card = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 8.0,
+    })
+    let st_hunk_row = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(pal.elevated, 0.55)),
+        pad: ui.Insets.xy(10.0, 5.0),
+    })
+    let st_hunk_tx = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_ctx_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_lnum_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_lnum_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_add_row = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_add, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
+    let st_del_row = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_del, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
+    let st_ctx_row = v.style(ui.Style { pad: ui.Insets.xy(4.0, 1.5) })
+    let st_bar_add = v.style(ui.Style { bg: .Some(c_add) })
+    let st_bar_del = v.style(ui.Style { bg: .Some(c_del) })
+    let st_bar_ctx = v.style(ui.Style {})
+
+    v.scroll("tdc-${bkey}", ui.Box { w: .Fill, max_h: 260.0, gap: 0.0, style: st_card }) { mut v =>
+        let li: u64 = 0
+        let old_ln: u64 = 1
+        let new_ln: u64 = 1
+        for line in diff_text.lines() {
+            if li >= 300 { break }
+            if line.starts_with("diff --git") || line.starts_with("index ") || line.starts_with("---") || line.starts_with("+++") {
+                li += 1
+                continue
+            }
+            if line.starts_with("@@") {
+                v.row("tdh-${bkey}-${li}", ui.Box { w: .Fill, align: .Center, style: st_hunk_row }) { mut v =>
+                    v.text("tdht-${bkey}-${li}", line, st_hunk_tx)
+                }
+            } else if line.starts_with("+") {
+                let code_txt = if line.len() > 1 { line[1..line.len()].clone() } else { " " }
+                v.row("tda-${bkey}-${li}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_add_row }) { mut v =>
+                    v.rect("tdab-${bkey}-${li}", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_bar_add })
+                    v.row("tdan-${bkey}-${li}", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v =>
+                        v.text("tdant-${bkey}-${li}", "${new_ln}", st_lnum_add)
+                    }
+                    v.text("tdac-${bkey}-${li}", code_txt, st_ctx_tx)
+                }
+                new_ln += 1
+            } else if line.starts_with("-") {
+                let code_txt = if line.len() > 1 { line[1..line.len()].clone() } else { " " }
+                v.row("tdd-${bkey}-${li}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_del_row }) { mut v =>
+                    v.rect("tddb-${bkey}-${li}", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_bar_del })
+                    v.row("tddn-${bkey}-${li}", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v =>
+                        v.text("tddnt-${bkey}-${li}", "${old_ln}", st_lnum_del)
+                    }
+                    v.text("tddc-${bkey}-${li}", code_txt, st_ctx_tx)
+                }
+                old_ln += 1
+            } else {
+                let code_txt = if line.starts_with(" ") && line.len() > 1 { line[1..line.len()].clone() } else if line.is_empty() { " " } else { line.clone() }
+                v.row("tdx-${bkey}-${li}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_ctx_row }) { mut v =>
+                    v.rect("tdxb-${bkey}-${li}", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 16.0 }, style: st_bar_ctx })
+                    v.row("tdxn-${bkey}-${li}", ui.Box { w: .Fixed { pt: 32.0 }, justify: .End }) { mut v =>
+                        v.text("tdxnt-${bkey}-${li}", "${new_ln}", st_lnum)
+                    }
+                    v.text("tdxc-${bkey}-${li}", code_txt, st_ctx_tx)
+                }
+                old_ln += 1
+                new_ln += 1
+            }
+            li += 1
+        }
+    }
+}
+
+priv fn build_synthetic_edit_diff(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
+    if b.text.contains("@@") || b.text.contains("\n+") || b.text.contains("\n-") {
+        return b.text.clone()
+    }
+    let raw = b.arguments_json.trim()
+    if !raw.starts_with("{") { return "" }
+    let old_s = json_field(raw, "Target")
+    if old_s.is_empty() { old_s = json_field(raw, "old_string") }
+    if old_s.is_empty() { old_s = json_field(raw, "TargetContent") }
+    let new_s = json_field(raw, "Replacement")
+    if new_s.is_empty() { new_s = json_field(raw, "new_string") }
+    if new_s.is_empty() { new_s = json_field(raw, "ReplacementContent") }
+    if old_s.is_empty() && new_s.is_empty() { return "" }
+    let out = "@@ edit @@\n"
+    for ol in old_s.lines() {
+        out = "${out}-${ol}\n"
+    }
+    for nl in new_s.lines() {
+        out = "${out}+${nl}\n"
+    }
+    out
+}
+
+/// ZCode Document Read Card ported 1:1 from native `renderToolReadBlock` (`agent_view.go:2823-2890`).
+priv fn draw_tool_read_card(
+    s: AppState,
+    bkey: str,
+    full_path: str,
+    file_name: str,
+    preview_text: str,
+    is_img: bool,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let ext = file_ext_upper(file_name)
+    let sub_lbl = if ext.is_empty() { "Document" } else { "Document · ${ext}" }
+
+    let st_card = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 10.0,
+    })
+    let st_hdr = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(pal.elevated, 0.45)),
+        pad: ui.Insets.xy(12.0, 10.0),
+    })
+    let st_div = v.style(ui.Style { bg: .Some(c_border) })
+    let st_badge = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(pal.accent, 0.14)),
+        border: .Some(ui.Color.from_rgb(pal.accent, 0.30)),
+        border_w: 1.0,
+        radius: 8.0,
+    })
+    let st_title = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_open = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(10.0, 4.0),
+    })
+    let st_open_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MEDIUM) })
+    let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_cmt = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_kw = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_str = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+
+    v.col("trc-${bkey}", ui.Box { w: .Fill, style: st_card }) { mut v =>
+        v.row("trch-${bkey}", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: st_hdr }) { mut v =>
+            v.row("trcb-${bkey}", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: st_badge }) { mut v =>
+                if is_img {
+                    let _ = draw_tabler_icon(s, mut v, "trci-${bkey}", "Photo", "a", 16.0)
+                } else {
+                    draw_lang_icon(s, mut v, "trci-${bkey}", file_name, 17.0)
+                }
+            }
+            v.col("trcm-${bkey}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("trct-${bkey}", file_name, st_title)
+                v.text("trcs-${bkey}", sub_lbl, st_sub)
+            }
+            if !full_path.is_empty() {
+                v.row("trco-${bkey}", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st_open }) { mut v =>
+                    v.on_click(Msg.OpenToolFile { path: full_path.clone() })
+                    v.text("trcot-${bkey}", "Open", st_open_tx)
+                }
+            }
+        }
+        if !is_img && !preview_text.trim().is_empty() {
+            let syn_lang = forge_ade_blood.core.syntax.detect_lang(file_name)
+            let is_dark = pal.canvas < 0x808080
+            v.rect("trcd-${bkey}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_div })
+            v.scroll("trcp-${bkey}", ui.Box { w: .Fill, max_h: 280.0, gap: 2.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+                let li: u64 = 0
+                for line in preview_text.lines() {
+                    if li >= 300 { break }
+                    v.row("trcl-${bkey}-${li}", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                        v.row("trcln-${bkey}-${li}", ui.Box { w: .Fixed { pt: 30.0 }, justify: .End }) { mut v =>
+                            v.text("trclnt-${bkey}-${li}", "${li + 1}", st_lnum)
+                        }
+                        draw_syntax_line("trclt-${bkey}-${li}", line, syn_lang, is_dark, 12.2, mut v)
+                    }
+                    li += 1
+                }
+            }
+        }
+    }
+}
+
 priv fn draw_tool_row(
     s: AppState,
     b: forge_ade_blood.rakit.agent.ContentBlock,
@@ -190,14 +423,17 @@ priv fn draw_tool_row(
 ) {
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
     let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
     let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
-    let st_kind = v.style(ui.Style { color: .Some(if b.is_error { c_danger } else { c_text }), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_label = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_mono = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let is_file_op = tool_is_read(b.name) || tool_is_edit(b.name)
+    let st_kind = v.style(ui.Style { color: .Some(if b.is_error { c_danger } else if is_file_op { c_muted } else { c_text }), font: ui.Font.sized(12.6, if is_file_op { forge_ade_blood.core.theme.FACE_GEIST } else { forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD }) })
+    let st_file_target = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.8, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_label = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_mono = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.8, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_row = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
         radius: 6.0,
@@ -206,40 +442,199 @@ priv fn draw_tool_row(
     let open = worked_in_list(s.expanded_tools, bkey)
     let kind = tool_kind_label(b.name)
     let target = tool_target_label(b)
+    let full_path = tool_full_path(b)
+    let dir_hint = rel_dir_hint(full_path, s.eng.workspace_root)
     let mono = tool_is_bash(b.name)
-    v.col("tc-${bkey}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+    let tl = lower_name(target)
+    let is_img = tl.ends_with(".png") || tl.ends_with(".jpg") || tl.ends_with(".jpeg") || tl.ends_with(".webp") || tl.ends_with(".gif")
+
+    v.col("tc-${bkey}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
         v.row("tch-${bkey}", ui.Box { w: .Fill, h: .Fixed { pt: if nested { 28.0 } else { 30.0 } }, gap: 8.0, align: .Center, style: st_row }) { mut v =>
-            v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone() })
-            if !nested {
-                let icon = if tool_is_bash(b.name) { "terminal" } else if tool_is_edit(b.name) { "file" } else if tool_is_plan(b.name) { "checklist" } else { "search" }
-                svg_icon(mut v, "tci-${bkey}", icon, 14.0, c_muted)
+            v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
+            if !nested && !is_file_op {
+                let icon = if tool_is_bash(b.name) { "Terminal" } else if tool_is_plan(b.name) { "Checklist" } else { "Search" }
+                let _ = draw_tabler_icon(s, mut v, "tci-${bkey}", icon, "m", 14.0)
             }
             v.text("tck-${bkey}", kind, st_kind)
             if !target.is_empty() {
-                v.text("tct-${bkey}", target, if mono { st_mono } else { st_label })
+                if is_file_op {
+                    let open_target = if !full_path.is_empty() { full_path.clone() } else { target.clone() }
+                    let st_file_link = v.style(ui.Style {
+                        hover_bg: .Some(ui.Color.from_rgb(0x60A5FA, 0.16)),
+                        radius: 4.0,
+                        pad: ui.Insets.xy(4.0, 2.0),
+                    })
+                    v.row("tcf-${bkey}", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_file_link }) { mut v =>
+                        v.on_click(Msg.OpenToolFile { path: open_target.clone() })
+                        if is_img {
+                            let _ = draw_tabler_icon(s, mut v, "timg-${bkey}", "Photo", "a", 14.0)
+                        } else {
+                            draw_lang_icon(s, mut v, "tcin-${bkey}", target, 14.0)
+                        }
+                        v.text("tct-${bkey}", target, st_file_target)
+                        if !dir_hint.is_empty() {
+                            v.text("tcd-${bkey}", dir_hint, st_label)
+                        }
+                    }
+                } else {
+                    v.text("tct-${bkey}", target, if mono { st_mono } else { st_label })
+                }
             }
             v.rect("tcg-${bkey}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
-            v.text("tcc-${bkey}", if open { "▾" } else { "›" }, st_label)
+            let _ = draw_tabler_icon(s, mut v, "tcc-${bkey}", if open { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
         }
-        if open && !b.text.trim().is_empty() {
-            let li: u64 = 0
-            for line in b.text.lines() {
-                if li >= 24 { break }
-                let st_l = if line.starts_with("+") && !line.starts_with("+++") {
-                    st_add
-                } else if line.starts_with("-") && !line.starts_with("---") {
-                    st_del
+        if open {
+            let is_write_op = lower_name(b.name).contains("write") || lower_name(b.name).contains("create")
+            let is_edit_op = tool_is_edit(b.name) && !is_write_op
+            if (tool_is_read(b.name) || is_write_op) && !target.is_empty() {
+                let preview = try { s.tool_file_previews.get(bkey)?.clone() } catch { _ => "" }
+                let arg_content = if is_write_op {
+                    let c1 = json_field(b.arguments_json, "Content")
+                    if c1.is_empty() { json_field(b.arguments_json, "content") } else { c1 }
                 } else {
-                    st_mono
+                    ""
                 }
-                v.text("tco-${bkey}-${li}", line, st_l)
-                li += 1
+                let body = if !arg_content.is_empty() { arg_content } else if !preview.is_empty() { preview } else { b.text.clone() }
+                v.col("tcrw-${bkey}", ui.Box { w: .Fill, pad: ui.Insets { left: 10.0, top: 2.0, right: 4.0, bottom: 4.0, specified: true } }) { mut v =>
+                    draw_tool_read_card(s, bkey, full_path, target, body, is_img, mut v, pal)
+                }
+            } else if is_edit_op {
+                let syn_diff = build_synthetic_edit_diff(b)
+                let cached_diff = try { s.tool_file_previews.get("${bkey}-diff")?.clone() } catch { _ => "" }
+                let cached = try { s.tool_file_previews.get(bkey)?.clone() } catch { _ => "" }
+                let diff_body = if !syn_diff.is_empty() { syn_diff } else if !cached_diff.is_empty() { cached_diff } else if !cached.is_empty() { cached } else { b.text.clone() }
+                v.col("tcew-${bkey}", ui.Box { w: .Fill, pad: ui.Insets { left: 10.0, top: 2.0, right: 4.0, bottom: 4.0, specified: true } }) { mut v =>
+                    if diff_body.contains("@@") || diff_body.contains("\n+") || diff_body.contains("\n-") {
+                        draw_tool_diff_card(bkey, diff_body, mut v, pal)
+                    } else if !target.is_empty() && !diff_body.is_empty() {
+                        draw_tool_read_card(s, bkey, full_path, target, diff_body, is_img, mut v, pal)
+                    } else {
+                        v.text("tce-fb-${bkey}", "Edited ${target}", st_label)
+                    }
+                }
+            } else if !b.text.trim().is_empty() {
+                let st_out = v.style(ui.Style {
+                    bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)),
+                    border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+                    border_w: 1.0,
+                    radius: 8.0,
+                    pad: ui.Insets.xy(10.0, 8.0),
+                })
+                v.scroll("tcow-${bkey}", ui.Box { w: .Fill, max_h: 240.0, gap: 2.0, style: st_out }) { mut v =>
+                    let li: u64 = 0
+                    for line in b.text.lines() {
+                        if li >= 200 { break }
+                        let st_l = if line.starts_with("+") && !line.starts_with("+++") {
+                            st_add
+                        } else if line.starts_with("-") && !line.starts_with("---") {
+                            st_del
+                        } else {
+                            st_mono
+                        }
+                        v.text("tco-${bkey}-${li}", line, st_l)
+                        li += 1
+                    }
+                }
             }
         }
     }
 }
 
-/// Native tool-call list: consecutive Explore/Ran/Edit groups, then one row per tool.
+/// Chronological worked-group block renderer ported 1:1 from native `renderAssistantMessageBody`
+/// (`agent_view.go:340-434`): interleaves intermediate narration text, thinking, and unified
+/// consecutive Explore/Ran/Edit summary groups with a left vertical guide rail.
+pub fn draw_worked_blocks(
+    s: AppState,
+    msg_id: str,
+    blocks: [forge_ade_blood.rakit.agent.ContentBlock],
+    last_tool_idx: u64,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let st_kind = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.4, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_row = v.style(ui.Style {
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 6.0,
+        pad: ui.Insets.xy(6.0, 0.0),
+    })
+    let st_rail = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.border)) })
+
+    let bi: u64 = 0
+    while bi < blocks.len() {
+        let blk = blocks[bi]
+        if blk.block_type == "text" {
+            if bi <= last_tool_idx && !blk.text.trim().is_empty() {
+                draw_markdown_message(s, "${msg_id}-mid-${bi}", blk.text, mut v, pal)
+            }
+            bi += 1
+            continue
+        }
+        if blk.block_type == "thinking" {
+            if !blk.text.trim().is_empty() {
+                v.row("th-seg-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                    v.rect("th-rail-${msg_id}-${bi}", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fill, style: st_rail })
+                    v.text("th-tx-${msg_id}-${bi}", blk.text.trim(), st_muted)
+                }
+            }
+            bi += 1
+            continue
+        }
+        if blk.block_type != "tool_call" {
+            bi += 1
+            continue
+        }
+        let fam = tool_family(blk.name)
+        if fam != "explore" && fam != "run" && fam != "change" {
+            draw_tool_row(s, blk, "${msg_id}-tc-${bi}", mut v, pal, false)
+            bi += 1
+            continue
+        }
+        let start = bi
+        let j = bi + 1
+        while j < blocks.len() && blocks[j].block_type == "tool_call" {
+            let jf = tool_family(blocks[j].name)
+            if jf != "explore" && jf != "run" && jf != "change" { break }
+            j += 1
+        }
+        let count = j - start
+        if count >= 2 {
+            let gkey = "${msg_id}-grp-${start}"
+            let open = worked_in_list(s.expanded_tools, gkey)
+            let kind = group_kind(blocks, start, j)
+            let stats = group_stats(blocks, start, j)
+            v.col("tcg-${gkey}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.row("tcgh-${gkey}", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: st_row }) { mut v =>
+                    v.on_click(Msg.ToggleToolBlock { block_key: gkey.clone(), file_path: "" })
+                    let _ = draw_tabler_icon(s, mut v, "tcgi-${gkey}", if kind == "Ran" { "Terminal" } else if kind == "Edit" { "File" } else { "Search" }, "m", 14.0)
+                    v.text("tcgk-${gkey}", kind, st_kind)
+                    if !stats.is_empty() {
+                        v.text("tcgs-${gkey}", "·  ${stats}", st_muted)
+                    }
+                    v.rect("tcgg-${gkey}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
+                    let _ = draw_tabler_icon(s, mut v, "tcgc-${gkey}", if open { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
+                }
+                if open {
+                    v.row("tcgb-${gkey}", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: 10.0, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
+                        v.rect("tcgr-${gkey}", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_rail })
+                        v.col("tcgc-list-${gkey}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                            for ci in start..j {
+                                draw_tool_row(s, blocks[ci], "${msg_id}-tc-${ci}", mut v, pal, true)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            draw_tool_row(s, blocks[start], "${msg_id}-tc-${start}", mut v, pal, false)
+        }
+        bi = j
+    }
+}
+
+/// Backward-compatible alias for single-list callers.
 pub fn draw_tool_call_blocks(
     s: AppState,
     msg_id: str,
@@ -247,70 +642,5 @@ pub fn draw_tool_call_blocks(
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
-    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
-    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
-    let st_kind = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_row = v.style(ui.Style {
-        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        radius: 6.0,
-        pad: ui.Insets.xy(8.0, 0.0),
-    })
-    let tools: u64 = 0
-    for b in blocks {
-        if b.block_type == "tool_call" { tools += 1 }
-    }
-    if tools == 0 { return }
-
-    let st_card = v.style(ui.Style {
-        bg: .Some(forge_ade_blood.core.theme.rgb(pal.pane)),
-        border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
-        border_w: 1.0,
-        radius: 10.0,
-        pad: ui.Insets.xy(8.0, 6.0),
-    })
-    v.col("tc-card-${msg_id}", ui.Box { w: .Fill, gap: 2.0, style: st_card }) { mut v =>
-        let bi: u64 = 0
-        while bi < blocks.len() {
-            if blocks[bi].block_type != "tool_call" {
-                bi += 1
-                continue
-            }
-            let fam = tool_family(blocks[bi].name)
-            let start = bi
-            let j = bi + 1
-            if fam == "explore" || fam == "run" || fam == "change" {
-                while j < blocks.len() && blocks[j].block_type == "tool_call" && tool_family(blocks[j].name) == fam {
-                    j += 1
-                }
-            }
-            let count = j - start
-            if count >= 2 && (fam == "explore" || fam == "run" || fam == "change") {
-                let gkey = "${msg_id}-grp-${start}"
-                let open = worked_in_list(s.expanded_tools, gkey)
-                let kind = group_kind(blocks, start, j)
-                let stats = group_stats(blocks, start, j)
-                v.col("tcg-${gkey}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                    v.row("tcgh-${gkey}", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: st_row }) { mut v =>
-                        v.on_click(Msg.ToggleToolBlock { block_key: gkey.clone() })
-                        svg_icon(mut v, "tcgi-${gkey}", if kind == "Ran" { "terminal" } else if kind == "Edit" { "file" } else { "search" }, 14.0, c_muted)
-                        v.text("tcgk-${gkey}", kind, st_kind)
-                        if !stats.is_empty() {
-                            v.text("tcgs-${gkey}", "·  ${stats}", st_muted)
-                        }
-                        v.rect("tcgg-${gkey}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
-                        v.text("tcgc-${gkey}", if open { "▾" } else { "›" }, st_muted)
-                    }
-                    if open {
-                        for ci in start..j {
-                            draw_tool_row(s, blocks[ci], "${msg_id}-tc-${ci}", mut v, pal, true)
-                        }
-                    }
-                }
-            } else {
-                draw_tool_row(s, blocks[start], "${msg_id}-tc-${start}", mut v, pal, false)
-            }
-            bi = j
-        }
-    }
+    draw_worked_blocks(s, msg_id, blocks, blocks.len(), mut v, pal)
 }

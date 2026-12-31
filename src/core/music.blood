@@ -1,0 +1,85 @@
+namespace forge_ade_blood.core.music
+
+/// Now-playing state for the ForgeADE Music modal (`core/music/` + `music_modal.go`).
+pub struct MusicState {
+    playing: bool = false
+    title: str = ""
+    artist: str = ""
+    app_name: str = "Music"
+}
+
+pub fn MusicState.new() -> MusicState {
+    MusicState {
+        playing: false,
+        title: "",
+        artist: "",
+        app_name: "Music",
+    }
+}
+
+priv fn run_osascript(script: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("osascript")
+    cmd.args.push("-e")
+    cmd.args.push(script.clone())
+    let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
+    match out.status {
+        .Code { code } => {
+            if code != 0 { return "" }
+            out.stdout.trim()
+        }
+        _ => "",
+    }
+}
+
+/// Toggle play/pause on macOS Music/Spotify via `osascript`.
+pub fn toggle_play_pause(app_name: str = "Music") -> bool needs { std.sys.Process } {
+    let target = if app_name.trim().is_empty() { "Music" } else { app_name }
+    let cmd = std.sys.command("osascript")
+    cmd.args.push("-e")
+    cmd.args.push("tell application \"${target}\" to playpause")
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+/// Skip to next track on macOS Music/Spotify via `osascript`.
+pub fn next_track(app_name: str = "Music") -> bool needs { std.sys.Process } {
+    let target = if app_name.trim().is_empty() { "Music" } else { app_name }
+    let cmd = std.sys.command("osascript")
+    cmd.args.push("-e")
+    cmd.args.push("tell application \"${target}\" to next track")
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+/// Skip to previous track on macOS Music/Spotify via `osascript`.
+pub fn prev_track(app_name: str = "Music") -> bool needs { std.sys.Process } {
+    let target = if app_name.trim().is_empty() { "Music" } else { app_name }
+    let cmd = std.sys.command("osascript")
+    cmd.args.push("-e")
+    cmd.args.push("tell application \"${target}\" to previous track")
+    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+/// Read the current Music.app / Spotify track without blocking the UI for long.
+pub fn snapshot(app_name: str = "Music") -> MusicState needs { std.sys.Process } {
+    let target = if app_name.trim().is_empty() { "Music" } else { app_name.clone() }
+    let state = run_osascript("tell application \"${target}\" to player state as string")
+    let title = run_osascript("tell application \"${target}\" to name of current track")
+    let artist = run_osascript("tell application \"${target}\" to artist of current track")
+    MusicState {
+        playing: state == "playing",
+        title: if title.is_empty() { "No track selected" } else { title },
+        artist,
+        app_name: target,
+    }
+}

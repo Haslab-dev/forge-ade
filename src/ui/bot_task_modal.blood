@@ -1,0 +1,131 @@
+namespace forge_ade_blood.ui
+
+/// MuseAI-style 2-column bot task detail modal (native `renderBotTaskModal`).
+/// Fixed vertical `v.col("btm-card")` layout (header / divider / 2-column body stacked properly!).
+pub fn draw_bot_task_modal(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    if !s.show_bot_task_modal || s.selected_bot_task_id.is_empty() { return }
+    let sid = s.selected_bot_task_id.clone()
+    let title = if s.bot_task_modal_title.is_empty() { "Task session" } else { s.bot_task_modal_title.clone() }
+    let status = if s.bot_task_modal_status.is_empty() { "complete" } else { s.bot_task_modal_status.clone() }
+    let msgs = s.bot_task_modal_messages
+
+    let c_pane = forge_ade_blood.core.theme.rgb(pal.pane)
+    let c_border = pal.c_border()
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_running = forge_ade_blood.core.theme.rgb(pal.running)
+    let badge_col = if status == "running" || status == "working" { c_running } else if status == "failed" { forge_ade_blood.core.theme.rgb(pal.danger) } else { c_ok }
+    let st_scrim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.45)), overlay: true, blocks_input: true })
+    let st_card = v.style(ui.Style {
+        bg: .Some(c_pane),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 14.0,
+        shadow_blur: 56.0,
+        shadow_dy: 20.0,
+        shadow_alpha: 0.55,
+    })
+    let st_step = v.style(ui.Style {
+        hover_bg: .Some(pal.c_hover()),
+        radius: 7.0,
+        pad: ui.Insets.xy(8.0, 6.0),
+    })
+    let st_step_act = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.14)),
+        border: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.45)),
+        border_w: 1.0,
+        radius: 7.0,
+        pad: ui.Insets.xy(8.0, 6.0),
+    })
+    let st_body = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.5) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
+    let st_ey = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_mono(12.0) })
+
+    v.col("btm-scrim", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: st_scrim }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseBotTaskModal)
+        v.col("btm-card", ui.Box { w: .Fixed { pt: 820.0 }, h: .Fixed { pt: 560.0 }, style: st_card }) { mut v =>
+            v.row("btm-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, justify: .SpaceBetween, gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+                v.row("btm-hl", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    let st_b = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.ok, 0.16)), radius: 6.0, pad: ui.Insets.xy(8.0, 2.0) })
+                    v.row("btm-badge", ui.Box { w: .Hug, style: st_b }) { mut v =>
+                        let badge_lbl = if status == "complete" || status.is_empty() { "COMPLETE" } else { status.upper() }
+                        v.text("btm-bt", badge_lbl, v.style(ui.Style { color: .Some(badge_col), font: forge_ade_blood.core.theme.font_semibold(10.5) }))
+                    }
+                    v.text("btm-title", title, v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(14.0) }))
+                }
+                hdr_tabler_btn(s, mut v, "btm-x", "X", false, pal, Msg.CloseBotTaskModal)
+            }
+            v.rect("btm-hdiv", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border) }) })
+            v.row("btm-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.scroll("btm-steps", ui.Box { w: .Fixed { pt: 300.0 }, h: .Fill, gap: 4.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                    v.text("btm-sh", "EXECUTION STEPS", st_ey)
+                    let ov = s.selected_bot_task_step.is_empty()
+                    v.row("btm-ov", ui.Box { w: .Fill, style: if ov { st_step_act } else { st_step } }) { mut v =>
+                        v.on_click(Msg.SelectBotTaskStep { step_key: "" })
+                        v.text("btm-ov-t", "Started · overview", st_body)
+                    }
+                    for m in msgs {
+                        if m.role != "assistant" { continue }
+                        for bi in 0..m.blocks.len() {
+                            let blk = m.blocks[bi]
+                            if blk.block_type != "tool_call" { continue }
+                            let key = "s-${m.id}-${bi}"
+                            let lbl = if blk.name.is_empty() { "tool_call" } else { blk.name.clone() }
+                            let sel = s.selected_bot_task_step == key
+                            v.row("btm-$key", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: if sel { st_step_act } else { st_step } }) { mut v =>
+                                v.on_click(Msg.SelectBotTaskStep { step_key: key.clone() })
+                                v.text("btm-l-$key", lbl, st_body)
+                                v.text("btm-s-$key", if blk.is_error { "err" } else { "ok" }, st_mu)
+                            }
+                        }
+                    }
+                }
+                v.rect("btm-vdiv", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(c_border) }) })
+                v.scroll("btm-detail", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                    if s.selected_bot_task_step.is_empty() {
+                        v.text("btm-dh", "SUMMARY", st_ey)
+                        for m in msgs {
+                            let t = m.text().trim()
+                            if t.is_empty() { continue }
+                            v.text("btm-d-${m.id}", t, st_body)
+                        }
+                    } else {
+                        v.text("btm-tool-h", "STEP DETAILS & OUTPUT", st_ey)
+                        let want = s.selected_bot_task_step.clone()
+                        for m in msgs {
+                            if m.role != "assistant" { continue }
+                            for bi in 0..m.blocks.len() {
+                                let blk = m.blocks[bi]
+                                if blk.block_type != "tool_call" { continue }
+                                let key = "s-${m.id}-${bi}"
+                                if key == want {
+                                    if !blk.arguments_json.is_empty() {
+                                        v.row("btm-ah", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                            v.text("btm-al", "ARGUMENTS", st_ey)
+                                            chip_btn(mut v, "btm-acopy", "Copy", "", false, pal, Msg.CopyText { text: blk.arguments_json.clone() })
+                                        }
+                                        v.text("btm-args", blk.arguments_json, st_mono)
+                                    }
+                                    if !blk.text.is_empty() {
+                                        v.text("btm-ol", "OUTPUT", st_ey)
+                                        v.text("btm-out", blk.text, st_mono)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    v.row("btm-foot", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                        v.text("btm-sent", "Session ID: $sid", st_mu)
+                        chip_btn(mut v, "btm-agent", "Open in Agent", "", false, pal, Msg.OpenAgentDiskSession { session_id: sid.clone(), title: title.clone(), workspace_path: s.eng.workspace_root.clone(), agent_id: "" })
+                    }
+                }
+            }
+        }
+    }
+}

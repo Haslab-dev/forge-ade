@@ -1,26 +1,55 @@
 namespace forge_ade_blood.core.bots
 
-/// Bot profile loaded from `~/.forge-ade/bots.json`.
-@derive(Eq, Show, std.Json)
+// Schema-safe Bots & Bot Groups Manager matching Go ForgeADE's `~/.forge-ade/bots.json`
+// and `bot_groups.json` camelCase layout 1:1 — zero data loss when reading/writing shared files!
+
+/// Bot profile loaded/saved in exact Go camelCase schema.
+@derive(Eq, Show)
 pub struct BotProfile {
     id: str
     name: str
     role: str = ""
     system_prompt: str = ""
+    limitations: str = ""
     workspace_path: str = ""
     home_session_id: str = ""
     avatar: str = ""
+    agent_id: str = ""
+    agent_type: str = ""
+    provider: str = ""
+    model: str = ""
+    reasoning_effort: str = ""
+    paused: bool = false
+    is_orchestrator: bool = false
+    created_at: str = ""
 }
 
-/// Bot group loaded from `~/.forge-ade/bot_groups.json`.
-@derive(Eq, Show, std.Json)
+/// Group chat message (`bot_groups.go`).
+@derive(Eq, Show)
+pub struct BotGroupMessage {
+    id: str
+    sender_id: str
+    sender_name: str
+    sender_kind: str = "user" // "user" | "bot" | "system"
+    for_bot_id: str = ""
+    content: str
+    timestamp: str = ""
+}
+
+/// Bot group loaded/saved in exact Go camelCase schema.
+@derive(Eq, Show)
 pub struct BotGroup {
     id: str
     name: str
+    avatar: str = ""
     lead_bot_id: str = ""
     member_bot_ids: Vec<str> = []
-    who_answers: str = ""
+    who_answers: str = "lead"
+    before_act: str = "ask"
     max_handoffs: u64 = 4
+    messages: Vec<BotGroupMessage> = []
+    created_at: str = ""
+    updated_at: str = ""
 }
 
 /// Manages Bots & Bot Groups matching Go ForgeADE's `~/.forge-ade/bots.json` layout.
@@ -35,6 +64,19 @@ pub fn BotsManager.new(data_dir: str = "") -> BotsManager {
     BotsManager { data_dir: data_dir.clone() }
 }
 
+priv fn esc_json(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+}
+
+priv fn encode_str_array(items: [str]) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out = "${out}," }
+        out = "${out}\"${esc_json(items[i])}\""
+    }
+    "${out}]"
+}
+
 priv fn read_str_list(cur: std.json.Cursor, key: str) -> Vec<str> {
     let out: Vec<str> = []
     let res: Result<(), u64> = try {
@@ -44,6 +86,33 @@ priv fn read_str_list(cur: std.json.Cursor, key: str) -> Vec<str> {
                 let s = item.as_str() catch { _ => "" }
                 if !s.is_empty() {
                     out.push(s)
+                }
+                continue(i + 1)
+            }
+        }
+        Result.Ok(())
+    } catch {
+        _ => Result.Err(0),
+    }
+    let _ = res
+    out
+}
+
+priv fn read_group_messages(cur: std.json.Cursor) -> Vec<BotGroupMessage> {
+    let out: Vec<BotGroupMessage> = []
+    let res: Result<(), u64> = try {
+        if cur.opt_field("messages")? is .Some(arr) {
+            loop (i: u64 = 0) {
+                let item = arr.index(i) catch { _ => break }
+                let id = item.str_or("id", "gm-$i") catch { _ => "gm-$i" }
+                let sender_id = item.str_or("senderId", "") catch { _ => "" }
+                let sender_name = item.str_or("senderName", sender_id.clone()) catch { _ => "" }
+                let sender_kind = item.str_or("senderKind", "user") catch { _ => "user" }
+                let for_bot_id = item.str_or("forBotId", "") catch { _ => "" }
+                let content = item.str_or("content", "") catch { _ => "" }
+                let timestamp = item.str_or("timestamp", "") catch { _ => "" }
+                if !content.is_empty() {
+                    out.push(BotGroupMessage { id, sender_id, sender_name, sender_kind, for_bot_id, content, timestamp })
                 }
                 continue(i + 1)
             }
@@ -79,9 +148,18 @@ pub fn BotsManager.load(mut bm: BotsManager) needs { std.sys.Fs } {
                     name: item.str_or("name", id) catch { _ => "" },
                     role: item.str_or("role", "") catch { _ => "" },
                     system_prompt: item.str_or("systemPrompt", "") catch { _ => "" },
+                    limitations: item.str_or("limitations", "") catch { _ => "" },
                     workspace_path: item.str_or("workspacePath", "") catch { _ => "" },
                     home_session_id: item.str_or("homeSessionId", "") catch { _ => "" },
                     avatar: item.str_or("avatar", "") catch { _ => "" },
+                    agent_id: item.str_or("agentId", "") catch { _ => "" },
+                    agent_type: item.str_or("agentType", "") catch { _ => "" },
+                    provider: item.str_or("provider", "") catch { _ => "" },
+                    model: item.str_or("model", "") catch { _ => "" },
+                    reasoning_effort: item.str_or("reasoningEffort", "") catch { _ => "" },
+                    paused: item.bool_or("paused", false) catch { _ => false },
+                    is_orchestrator: item.bool_or("isOrchestrator", false) catch { _ => false },
+                    created_at: item.str_or("createdAt", "") catch { _ => "" },
                 })
                 continue(i + 1)
             }
@@ -104,10 +182,15 @@ pub fn BotsManager.load(mut bm: BotsManager) needs { std.sys.Fs } {
                 bm.groups.push(BotGroup {
                     id: id.clone(),
                     name: item.str_or("name", id) catch { _ => "" },
+                    avatar: item.str_or("avatar", "") catch { _ => "" },
                     lead_bot_id: item.str_or("leadBotId", "") catch { _ => "" },
                     member_bot_ids: read_str_list(item, "memberBotIds"),
-                    who_answers: item.str_or("whoAnswers", "") catch { _ => "" },
+                    who_answers: item.str_or("whoAnswers", "lead") catch { _ => "lead" },
+                    before_act: item.str_or("beforeAct", "ask") catch { _ => "ask" },
                     max_handoffs: item.u64_or("maxHandoffs", 4) catch { _ => 4 },
+                    messages: read_group_messages(item),
+                    created_at: item.str_or("createdAt", "") catch { _ => "" },
+                    updated_at: item.str_or("updatedAt", "") catch { _ => "" },
                 })
                 continue(i + 1)
             }
@@ -115,14 +198,38 @@ pub fn BotsManager.load(mut bm: BotsManager) needs { std.sys.Fs } {
     }
 }
 
+/// Write exact Go-compatible camelCase JSON (never clobbering field names with snake_case!).
 pub fn BotsManager.save(bm: BotsManager) needs { std.sys.Fs } fails { std.sys.IoError } {
     if bm.data_dir.is_empty() {
         return
     }
     std.sys.Fs.make_dir_all(bm.data_dir)?
-    let bjson = std.json.encode<Vec<BotProfile>>(bm.bots)
+    let bjson = "[\n"
+    for i in 0..bm.bots.len() {
+        let b = bm.bots[i]
+        let sep = if i + 1 < bm.bots.len() { "," } else { "" }
+        let paused_s = if b.paused { "true" } else { "false" }
+        let orch_s = if b.is_orchestrator { "true" } else { "false" }
+        bjson = "${bjson}  {\"id\":\"${esc_json(b.id)}\",\"name\":\"${esc_json(b.name)}\",\"role\":\"${esc_json(b.role)}\",\"systemPrompt\":\"${esc_json(b.system_prompt)}\",\"limitations\":\"${esc_json(b.limitations)}\",\"workspacePath\":\"${esc_json(b.workspace_path)}\",\"homeSessionId\":\"${esc_json(b.home_session_id)}\",\"avatar\":\"${esc_json(b.avatar)}\",\"agentId\":\"${esc_json(b.agent_id)}\",\"agentType\":\"${esc_json(b.agent_type)}\",\"provider\":\"${esc_json(b.provider)}\",\"model\":\"${esc_json(b.model)}\",\"reasoningEffort\":\"${esc_json(b.reasoning_effort)}\",\"paused\":${paused_s},\"isOrchestrator\":${orch_s},\"createdAt\":\"${esc_json(b.created_at)}\"}$sep\n"
+    }
+    bjson = "${bjson}]\n"
     std.sys.write_text(std.path.join(bm.data_dir, "bots.json"), bjson)?
-    let gjson = std.json.encode<Vec<BotGroup>>(bm.groups)
+
+    let gjson = "[\n"
+    for i in 0..bm.groups.len() {
+        let g = bm.groups[i]
+        let sep = if i + 1 < bm.groups.len() { "," } else { "" }
+        let mems = encode_str_array(g.member_bot_ids.view_of())
+        let mjson = "["
+        for mi in 0..g.messages.len() {
+            let m = g.messages[mi]
+            if mi > 0 { mjson = "${mjson}," }
+            mjson = "${mjson}{\"id\":\"${esc_json(m.id)}\",\"senderId\":\"${esc_json(m.sender_id)}\",\"senderName\":\"${esc_json(m.sender_name)}\",\"senderKind\":\"${esc_json(m.sender_kind)}\",\"forBotId\":\"${esc_json(m.for_bot_id)}\",\"content\":\"${esc_json(m.content)}\",\"timestamp\":\"${esc_json(m.timestamp)}\"}"
+        }
+        mjson = "${mjson}]"
+        gjson = "${gjson}  {\"id\":\"${esc_json(g.id)}\",\"name\":\"${esc_json(g.name)}\",\"avatar\":\"${esc_json(g.avatar)}\",\"leadBotId\":\"${esc_json(g.lead_bot_id)}\",\"memberBotIds\":${mems},\"whoAnswers\":\"${esc_json(g.who_answers)}\",\"beforeAct\":\"${esc_json(g.before_act)}\",\"maxHandoffs\":${g.max_handoffs},\"messages\":${mjson},\"createdAt\":\"${esc_json(g.created_at)}\",\"updatedAt\":\"${esc_json(g.updated_at)}\"}$sep\n"
+    }
+    gjson = "${gjson}]\n"
     std.sys.write_text(std.path.join(bm.data_dir, "bot_groups.json"), gjson)?
 }
 
@@ -139,10 +246,39 @@ pub fn BotsManager.add_bot(mut bm: BotsManager, name: str, role: str, system_pro
     b
 }
 
+pub fn BotsManager.update_system_prompt(mut bm: BotsManager, bot_id: str, prompt: str) -> bool {
+    for i in 0..bm.bots.len() {
+        if bm.bots[i].id == bot_id {
+            bm.bots[i].system_prompt = prompt.clone()
+            return true
+        }
+    }
+    false
+}
+
+pub fn BotsManager.toggle_paused(mut bm: BotsManager, bot_id: str) -> bool {
+    for i in 0..bm.bots.len() {
+        if bm.bots[i].id == bot_id {
+            bm.bots[i].paused = !bm.bots[i].paused
+            return bm.bots[i].paused
+        }
+    }
+    false
+}
+
 pub fn BotsManager.find_bot(bm: BotsManager, id: str) -> Option<BotProfile> {
     for b in bm.bots {
         if b.id == id {
             return .Some(b.clone())
+        }
+    }
+    .None
+}
+
+pub fn BotsManager.find_group(bm: BotsManager, id: str) -> Option<BotGroup> {
+    for g in bm.groups {
+        if g.id == id {
+            return .Some(g.clone())
         }
     }
     .None

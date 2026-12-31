@@ -152,7 +152,7 @@ pub fn check_destructive_action(
 
 /// Build a JSON-RPC 2.0 `initialize` request frame for ACP stdio servers.
 pub fn encode_initialize_request(req_id: u64) -> str {
-    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"initialize\",\"params\":{\"protocolVersion\":${PROTOCOL_VERSION},\"clientInfo\":{\"name\":\"forge-ade-blood\",\"version\":\"0.1.0\"},\"capabilities\":{\"streaming\":true,\"permissions\":true,\"tools\":true}}}"
+    "{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"initialize\",\"params\":{\"protocolVersion\":${PROTOCOL_VERSION},\"clientInfo\":{\"name\":\"forge-ade-blood\",\"version\":\"0.2.0\"},\"capabilities\":{\"streaming\":true,\"permissions\":true,\"tools\":true}}}"
 }
 
 /// Build a JSON-RPC 2.0 `session/new` request frame.
@@ -295,6 +295,7 @@ pub struct AcpManager {
     last_handshake: str = ""
     total_sessions_on_disk: u64 = 0
     stream_active: bool = false
+    stream_key: str = "default"
 }
 
 pub fn AcpManager.new(data_dir: str = "") -> AcpManager {
@@ -543,6 +544,27 @@ pub fn parse_stream_json(raw: str) -> AcpTurnResult {
             let st = cur.str_or("status", "done") catch { _ => "done" }
             res.tool_calls.push(AcpToolCall { id: tid, name: tn, title: tt, status: st })
         } else if ev == "result" || ev == "done" || ev == "assistant" {
+            // Handle Claude stream-json `assistant.message.content` arrays
+            if (cur.opt_field("message") catch { _ => .None }) is .Some(msg_obj) {
+                if (msg_obj.opt_field("content") catch { _ => .None }) is .Some(carr) {
+                    loop (ci: u64 = 0) {
+                        let cb = carr.index(ci) catch { _ => break }
+                        let ct = cb.str_or("type", "") catch { _ => "" }
+                        if ct == "text" {
+                            let tx = cb.str_or("text", "") catch { _ => "" }
+                            if !tx.is_empty() { fallback_final.push(tx) }
+                        } else if ct == "thinking" {
+                            let th = cb.str_or("thinking", "") catch { _ => "" }
+                            if !th.is_empty() { think_acc.push(th) }
+                        } else if ct == "tool_use" {
+                            let tid = cb.str_or("id", "cu-${ci}") catch { _ => "cu-${ci}" }
+                            let tname = cb.str_or("name", "tool") catch { _ => "tool" }
+                            res.tool_calls.push(AcpToolCall { id: tid, name: tname.clone(), title: tname, status: "done" })
+                        }
+                        continue(ci + 1)
+                    }
+                }
+            }
             let rt = cur.str_or("result", cur.str_or("text", cur.str_or("response", "") catch { _ => "" }) catch { _ => "" }) catch { _ => "" }
             if !rt.is_empty() { fallback_final = rt.clone() }
             if (cur.opt_field("result") catch { _ => .None }) is .Some(robj) {
@@ -667,9 +689,40 @@ pub fn AcpManager.run_prompt(
     parsed
 }
 
-priv fn acp_stream_out() -> str { "/tmp/forge-ade-blood-acp.out" }
-priv fn acp_stream_err() -> str { "/tmp/forge-ade-blood-acp.err" }
-priv fn acp_stream_done() -> str { "/tmp/forge-ade-blood-acp.done" }
+priv fn sanitize_acp_key(key: str) -> str {
+    let out = ""
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' {
+            out.push(key[i..(i + 1)].clone())
+        }
+    }
+    if out.is_empty() { "default" } else { out }
+}
+
+priv fn acp_stream_out(key: str) -> str { "/tmp/forge-ade-blood-acp-${sanitize_acp_key(key)}.out" }
+priv fn acp_stream_err(key: str) -> str { "/tmp/forge-ade-blood-acp-${sanitize_acp_key(key)}.err" }
+priv fn acp_stream_done(key: str) -> str { "/tmp/forge-ade-blood-acp-${sanitize_acp_key(key)}.done" }
+priv fn acp_stream_pid(key: str) -> str { "/tmp/forge-ade-blood-acp-${sanitize_acp_key(key)}.pid" }
+
+/// Kill any active background ACP CLI process started by this manager.
+pub fn AcpManager.stop_prompt(mut m: AcpManager) needs { std.sys.Fs, std.sys.Process } {
+    let pid_file = acp_stream_pid(m.stream_key)
+    if std.sys.Fs.exists(pid_file) ?? false {
+        let pid_txt = (std.sys.Fs.read_text(pid_file) catch { _ => "" }).trim()
+        if !pid_txt.is_empty() {
+            let cmd = std.sys.command("sh")
+            cmd.args.push("-c")
+            cmd.args.push("kill ${pid_txt} 2>/dev/null || true")
+            let res = std.sys.Process.run_status(cmd) catch { _ => return }
+            let _ = res
+        }
+        std.sys.Fs.remove(pid_file) catch { _ => {} }
+    }
+    std.sys.write_text(acp_stream_done(m.stream_key), "130") catch { _ => {} }
+    m.stream_active = false
+    m.last_status = "Stopped"
+}
 
 /// Build the same CLI invocation `run_prompt` uses, without waiting for it.
 priv fn AcpManager.prompt_command(
@@ -715,10 +768,15 @@ priv fn AcpManager.prompt_command(
         }
         cmd_str.push(" ${shell_escape_arg(prompt)}")
     } else if prof.protocol == "claude-stream" {
-        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)} --output-format stream-json"
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} -p ${shell_escape_arg(prompt)} --output-format stream-json --verbose --include-partial-messages"
+        if m.permission_mode == "full" { cmd_str.push(" --dangerously-skip-permissions") }
         if !remote_session_id.trim().is_empty() {
             cmd_str.push(" --resume ${shell_escape_arg(remote_session_id.trim())}")
         }
+    } else if prof.protocol == "codex-json" {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} exec --json ${shell_escape_arg(prompt)}"
+    } else if prof.id.contains("gemini") || prof.executable.contains("gemini") {
+        cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} --acp -p ${shell_escape_arg(prompt)}"
     } else {
         cmd_str = "cd ${shell_escape_arg(work_dir)} && ${shell_escape_arg(prof.resolved_path)} ${shell_escape_arg(prompt)}"
     }
@@ -745,13 +803,18 @@ pub fn AcpManager.start_prompt(
         m.last_status = "ACP driver '${driver_id}' is not available"
         return false
     }
-    std.sys.write_text(acp_stream_out(), "") catch { _ => {} }
-    std.sys.write_text(acp_stream_err(), "") catch { _ => {} }
-    std.sys.Fs.remove(acp_stream_done()) catch { _ => {} }
-    let script = "${cmd_str} > ${acp_stream_out()} 2> ${acp_stream_err()}; echo $? > ${acp_stream_done()}"
+    let out_p = acp_stream_out(m.stream_key)
+    let err_p = acp_stream_err(m.stream_key)
+    let done_p = acp_stream_done(m.stream_key)
+    let pid_p = acp_stream_pid(m.stream_key)
+    std.sys.write_text(out_p, "") catch { _ => {} }
+    std.sys.write_text(err_p, "") catch { _ => {} }
+    std.sys.Fs.remove(done_p) catch { _ => {} }
+    std.sys.Fs.remove(pid_p) catch { _ => {} }
+    let script = "(${cmd_str} </dev/null > ${out_p} 2> ${err_p}; echo $? > ${done_p}) </dev/null >/dev/null 2>&1 & echo $! > ${pid_p}"
     let cmd = std.sys.command("sh")
     cmd.args.push("-c")
-    cmd.args.push("${script} &")
+    cmd.args.push(script)
     let started = std.sys.Process.run(cmd) catch { _ => {
         m.last_status = "cannot start ACP stream"
         return false
@@ -764,16 +827,16 @@ pub fn AcpManager.start_prompt(
 
 /// Read ACP stream-json written so far. `done` is true once the CLI exits.
 pub fn AcpManager.poll_prompt(mut m: AcpManager) -> AcpTurnResult needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read_text(acp_stream_out()) catch { _ => "" }
+    let raw = std.sys.Fs.read_text(acp_stream_out(m.stream_key)) catch { _ => "" }
     let parsed = parse_stream_json(raw)
-    let finished = std.sys.Fs.exists(acp_stream_done()) ?? false
+    let finished = std.sys.Fs.exists(acp_stream_done(m.stream_key)) ?? false
     parsed.done = finished
     if finished {
         m.stream_active = false
         if !parsed.ok {
             m.last_status = if parsed.error_msg.is_empty() { "ACP error" } else { parsed.error_msg.clone() }
         } else if parsed.text.trim().is_empty() && parsed.tool_calls.is_empty() {
-            let err = std.sys.Fs.read_text(acp_stream_err()) catch { _ => "" }
+            let err = std.sys.Fs.read_text(acp_stream_err(m.stream_key)) catch { _ => "" }
             if !err.trim().is_empty() {
                 parsed.ok = false
                 parsed.error_msg = err.trim()

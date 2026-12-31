@@ -1,6 +1,6 @@
 namespace forge_ade_blood.core.theme
 
-// ForgeADE v2 Type Scale Tokens (from app/native/pkg/theme/theme.go).
+// ForgeADE v2 Type Scale Tokens (exact match to `../forge-ade/app/native/pkg/theme/theme.go`).
 pub const TEXT_5XS: f32 = 7.0
 pub const TEXT_4XS: f32 = 8.0
 pub const TEXT_3XS: f32 = 10.0
@@ -12,7 +12,11 @@ pub const TEXT_UI_LG: f32 = 17.0
 pub const TEXT_UI_XL: f32 = 22.0
 pub const TEXT_UI_2XL: f32 = 26.0
 
-// ForgeADE v2 Spacing & Radius Tokens.
+// ForgeADE v2 Crisp Rounded Spacing, Radius & Hit-Target Tokens (commit 1463ab7).
+pub const RADIUS_BUTTON: f32 = 6.0
+pub const RADIUS_CARD: f32 = 8.0
+pub const HIT_TARGET_MIN: f32 = 28.0
+pub const BORDER_HAIRLINE: f32 = 1.0
 pub const RADIUS_SM: f32 = 6.0
 pub const RADIUS_MD: f32 = 8.0
 pub const RADIUS_LG: f32 = 10.0
@@ -21,7 +25,7 @@ pub const RADIUS_XL: f32 = 14.0
 pub const RADIUS_DIALOG: f32 = 16.0
 pub const RADIUS_2XL: f32 = 18.0
 
-// ForgeADE v2 Geometry & Layout Constants.
+// ForgeADE v2 Geometry & Layout Constants (exact match to `theme.go` & `app.go`).
 pub const RAIL_WIDTH_V2: f32 = 56.0
 pub const TOP_CAP_HEIGHT_V2: f32 = 36.0
 pub const PANE_TAB_BAR_HEIGHT_V2: f32 = 36.0
@@ -29,10 +33,13 @@ pub const EDITOR_FOOTER_HEIGHT_V2: f32 = 24.0
 pub const GUTTER_WIDTH_V2: f32 = 6.0
 pub const SIDEBAR_WIDTH_V2: f32 = 248.0
 pub const DRAWER_WIDTH_V2: f32 = 344.0
-pub const SIDEBAR_MIN_V2: f32 = 220.0
-pub const SIDEBAR_MAX_V2: f32 = 420.0
+pub const SIDEBAR_MIN_V2: f32 = 200.0
+pub const SIDEBAR_MAX_V2: f32 = 480.0
 pub const DRAWER_MIN_V2: f32 = 280.0
 pub const DRAWER_MAX_V2: f32 = 750.0
+pub const TERMINAL_DEFAULT_H_V2: f32 = 240.0
+pub const TERMINAL_MIN_H_V2: f32 = 120.0
+pub const TERMINAL_MAX_H_V2: f32 = 600.0
 pub const CHAT_GUTTER_V2: f32 = 32.0
 pub const CHAT_LANE_COMFORT: f32 = 736.0
 pub const CHAT_LANE_WIDE: f32 = 928.0
@@ -45,15 +52,94 @@ pub const BOTS_INSPECTOR_V2: f32 = 292.0
 pub const SETTINGS_NAV_V2: f32 = 224.0
 pub const STUDIO_CHAT_V2: f32 = 300.0
 pub const STUDIO_FILMSTRIP_V2: f32 = 82.0
+pub const STUDIO_INSPECTOR_V2: f32 = 264.0
 pub const DRAWER_INSET_V2: f32 = 10.0
 pub const DRAWER_TOP_V2: f32 = 44.0
+
+// Font slots >= ui.FACE_USER (16) — macOS Metal backend rejects slots < 16.
 pub const DEFAULT_FONT_SIZE: f32 = 14.0
+pub const CHAT_FONT_SIZE: f32 = 15.0
+pub const EDITOR_CODE_FONT_SIZE: f32 = 13.0
 pub const FACE_GEIST: u8 = 16
 pub const FACE_GEIST_MONO: u8 = 17
 pub const FACE_GEIST_MEDIUM: u8 = 18
 pub const FACE_GEIST_SEMIBOLD: u8 = 19
 pub const FACE_GEIST_BOLD: u8 = 20
-pub const CHAT_FONT_SIZE: f32 = 15.0
+pub const FACE_GEIST_MONO_MEDIUM: u8 = 21
+pub const FACE_GEIST_MONO_SEMIBOLD: u8 = 22
+pub const FACE_GEIST_MONO_BOLD: u8 = 23
+
+// ForgeADE v2 Line-Height multipliers (matching `app/native/pkg/theme/theme.go` & `editor_theme.go`).
+pub const LINE_HEIGHT_TIGHT: f32 = 1.25
+pub const LINE_HEIGHT_BODY: f32 = 1.45
+pub const LINE_HEIGHT_CHAT: f32 = 1.55
+pub const LINE_HEIGHT_CODE: f32 = 1.50
+pub const LINE_HEIGHT_MD_CODE: f32 = 1.60
+
+/// Crisp UI label font with explicit Geist face binding (never falls back to SF Pro).
+pub fn font_ui(size_pt: f32, face: u8) -> ui.Font {
+    ui.Font { size_pt, face, explicit_face: true }
+}
+
+pub fn font_regular(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST, explicit_face: true }
+}
+
+pub fn font_medium(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST_MEDIUM, explicit_face: true }
+}
+
+pub fn font_semibold(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST_SEMIBOLD, explicit_face: true }
+}
+
+pub fn font_bold(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST_BOLD, explicit_face: true }
+}
+
+pub fn font_mono(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST_MONO, explicit_face: true }
+}
+
+pub fn font_mono_medium(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST_MONO_MEDIUM, explicit_face: true }
+}
+
+pub fn font_mono_semibold(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST_MONO_SEMIBOLD, explicit_face: true }
+}
+
+pub fn font_mono_bold(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST_MONO_BOLD, explicit_face: true }
+}
+
+/// Heading font with tight leading (1.25×) matching ForgeADE native headings.
+pub fn font_heading(size_pt: f32, face: u8) -> ui.Font {
+    ui.Font { size_pt, face, explicit_face: true, line_height: size_pt * LINE_HEIGHT_TIGHT, trim_line_height: true }
+}
+
+/// Reading/prose font with comfortable body leading (1.55× chat / 1.45× body).
+pub fn font_body(size_pt: f32) -> ui.Font {
+    ui.Font { size_pt, face: FACE_GEIST, explicit_face: true, line_height: size_pt * LINE_HEIGHT_CHAT, trim_line_height: true }
+}
+
+/// Monospace code font with 1.50× line height matching ForgeADE editor & code blocks.
+pub fn font_code(size_pt: f32, face: u8) -> ui.Font {
+    ui.Font { size_pt, face, explicit_face: true, line_height: size_pt * LINE_HEIGHT_CODE, trim_line_height: true }
+}
+
+/// Tabular-digits font for diff counters, quotas, timestamps, and line numbers.
+pub fn font_tabular(size_pt: f32, face: u8) -> ui.Font {
+    ui.Font { size_pt, face, explicit_face: true }
+}
+
+/// Scale a base token size relative to user configured font size (default 14.0).
+pub fn scale_pt(base_pt: f32, user_font_size: f32) -> f32 {
+    if user_font_size <= 0.0 || user_font_size == DEFAULT_FONT_SIZE {
+        return base_pt
+    }
+    base_pt * (user_font_size / DEFAULT_FONT_SIZE)
+}
 
 /// Workspace surface mode (ForgeADE Dual-Surface architecture + all modes).
 @derive(Copy, Eq, Hash, Show)
@@ -79,7 +165,7 @@ pub fn SurfaceMode.label(m: SurfaceMode) -> str {
     }
 }
 
-/// Built-in palette identifiers matching ForgeADE `themePalettes.ts`.
+/// Built-in palette identifiers matching ForgeADE `themePalettes.ts` & `tokens.go`.
 @derive(Copy, Eq, Hash, Show)
 pub enum PaletteId {
     Obsidian
@@ -140,9 +226,11 @@ pub fn shorten_path(full_path: str, root_dir: str) -> str {
     full_path.clone()
 }
 
-/// Semantic hex palette matching `app/native/pkg/theme/tokens.go` verbatim.
+/// Semantic color palette matching `../forge-ade/app/native/pkg/theme/tokens.go` verbatim,
+/// including alpha-based hairlines, hover/active tints, and tonal surfaces.
 @derive(Copy, Show)
 pub struct ColorPalette {
+    is_dark: bool
     canvas: u32
     chrome: u32
     rail: u32
@@ -163,18 +251,94 @@ pub struct ColorPalette {
     accent_bg: u32
     accent_fg: u32
     running: u32
+    running_bg: u32
     ok: u32
+    ok_bg: u32
     warn: u32
+    warn_bg: u32
     danger: u32
     danger_bg: u32
     diff_add: u32
+    diff_add_bg: u32
     diff_del: u32
+    diff_del_bg: u32
     user_bubble: u32
+    message_surface: u32
+    code_bg: u32
+    focus_pane_ring: u32
+    focus_input_ring: u32
+    studio_mat: u32
+    hud_bg: u32
+    gutter: u32
+    // Alpha-hairline overlay tint base & opacities (0..255).
+    hairline_tint: u32
+    border_alpha: u8
+    border_subtle_alpha: u8
+    border_strong_alpha: u8
+    hover_alpha: u8
+    active_alpha: u8
 }
 
-/// ForgeADE v2 Obsidian Slate dark palette (exact hex values from `tokens.go`).
+/// Convert packed 0xRRGGBB into `ui.Color` (alpha = 1.0).
+pub fn rgb(hex: u32) -> ui.Color {
+    ui.Color.from_rgb(hex, 1.0)
+}
+
+/// Convert packed 0xRRGGBB + alpha byte (0..255) into `ui.Color`.
+pub fn rgba(hex: u32, a: u8) -> ui.Color {
+    ui.Color.from_rgb(hex, a.to_f32() / 255.0)
+}
+
+/// Convert packed 0xRRGGBB + float alpha (0.0..1.0) into `ui.Color`.
+pub fn rgbaf(hex: u32, a: f32) -> ui.Color {
+    ui.Color.from_rgb(hex, a)
+}
+
+pub fn ColorPalette.c_border(p: ColorPalette) -> ui.Color {
+    if p.border_alpha > 0u8 && p.border_alpha < 255u8 {
+        rgba(p.hairline_tint, p.border_alpha)
+    } else {
+        rgb(p.border)
+    }
+}
+
+pub fn ColorPalette.c_border_subtle(p: ColorPalette) -> ui.Color {
+    if p.border_subtle_alpha > 0u8 && p.border_subtle_alpha < 255u8 {
+        rgba(p.hairline_tint, p.border_subtle_alpha)
+    } else {
+        rgb(p.border_subtle)
+    }
+}
+
+pub fn ColorPalette.c_border_strong(p: ColorPalette) -> ui.Color {
+    if p.border_strong_alpha > 0u8 && p.border_strong_alpha < 255u8 {
+        rgba(p.hairline_tint, p.border_strong_alpha)
+    } else {
+        rgb(p.border_strong)
+    }
+}
+
+pub fn ColorPalette.c_hover(p: ColorPalette) -> ui.Color {
+    if p.hover_alpha > 0u8 && p.hover_alpha < 255u8 {
+        rgba(p.hairline_tint, p.hover_alpha)
+    } else {
+        rgb(p.hover)
+    }
+}
+
+pub fn ColorPalette.c_active(p: ColorPalette) -> ui.Color {
+    if p.active_alpha > 0u8 && p.active_alpha < 255u8 {
+        rgba(p.hairline_tint, p.active_alpha)
+    } else {
+        rgb(p.active)
+    }
+}
+
+/// ForgeADE v2 Obsidian Dark palette (exact values from `tokens.go:196-247`).
+/// Monochrome Accent (#E6ECF5), cyan Running (#38BDF8), alpha hairlines (#FFFFFF @ 9%/6%/16%).
 pub fn obsidian_dark() -> ColorPalette {
     ColorPalette {
+        is_dark: true,
         canvas: 0x10131A,
         chrome: 0x080A0E,
         rail: 0x0C0F14,
@@ -183,127 +347,184 @@ pub fn obsidian_dark() -> ColorPalette {
         pane: 0x10131A,
         pane_subtle: 0x131720,
         elevated: 0x171C26,
-        hover: 0x1E2533,
-        active: 0x252E40,
-        border: 0x232A38,
-        border_subtle: 0x1B202C,
-        border_strong: 0x334155,
+        hover: 0x1B212E,
+        active: 0x222A3A,
+        border: 0x242A36,
+        border_subtle: 0x1C212B,
+        border_strong: 0x353E4F,
         text: 0xE6ECF5,
         text_muted: 0x9BA7B8,
         placeholder: 0x647084,
-        accent: 0x38BDF8,
-        accent_bg: 0x162A3A,
+        accent: 0xE6ECF5,
+        accent_bg: 0x1E2533,
         accent_fg: 0x0B0E14,
         running: 0x38BDF8,
+        running_bg: 0x162A3A,
         ok: 0x22C55E,
+        ok_bg: 0x12291E,
         warn: 0xF59E0B,
+        warn_bg: 0x2D2210,
         danger: 0xF43F5E,
         danger_bg: 0x2D161E,
         diff_add: 0x4ADE80,
+        diff_add_bg: 0x122A1E,
         diff_del: 0xFB7185,
-        user_bubble: 0x1B2230,
+        diff_del_bg: 0x2E161E,
+        user_bubble: 0x171C26,
+        message_surface: 0x171C26,
+        code_bg: 0x0C0F14,
+        focus_pane_ring: 0x38BDF8,
+        focus_input_ring: 0x38BDF8,
+        studio_mat: 0x090B0F,
+        hud_bg: 0x131720,
+        gutter: 0x080A0E,
+        hairline_tint: 0xFFFFFF,
+        border_alpha: 23u8,        // ~9%
+        border_subtle_alpha: 15u8, // ~6%
+        border_strong_alpha: 41u8, // ~16%
+        hover_alpha: 12u8,         // ~4.5%
+        active_alpha: 20u8,        // ~8%
     }
 }
 
-/// ForgeADE v2.1 Light palette (crisp cool lavender-slate matching ForgeADE native).
+/// ForgeADE v2 Obsidian Light palette (exact values from `tokens.go:142-193`).
+/// Warm Stone 900 Accent (#1C1917), sky-600 Running (#0284C7), alpha hairlines (#1C1917 @ 9%/6%/18%).
 pub fn obsidian_light() -> ColorPalette {
     ColorPalette {
-        canvas: 0xF7F7FA,
-        chrome: 0xEDEDF4,
-        rail: 0xEDEDF4,
-        sidebar: 0xEDEDF4,
-        toolbar: 0xF5F5FA,
+        is_dark: false,
+        canvas: 0xFFFFFF,
+        chrome: 0xF5F5F4,
+        rail: 0xF5F5F4,
+        sidebar: 0xF5F5F4,
+        toolbar: 0xFAFAF9,
         pane: 0xFFFFFF,
-        pane_subtle: 0xF7F7FA,
+        pane_subtle: 0xFAFAF9,
         elevated: 0xFFFFFF,
-        hover: 0xE4E4F0,
-        active: 0xDCDCF0,
-        border: 0xE2E2EC,
-        border_subtle: 0xEAEAF2,
-        border_strong: 0xD1D1E0,
-        text: 0x18181B,
-        text_muted: 0x646473,
-        placeholder: 0x8E8E9E,
-        accent: 0x5B5CE6,
-        accent_bg: 0xE8E8FC,
+        hover: 0xF2F2F0,
+        active: 0xEAE9E7,
+        border: 0xE7E5E4,
+        border_subtle: 0xF0EFED,
+        border_strong: 0xD6D3D1,
+        text: 0x1C1917,
+        text_muted: 0x57534E,
+        placeholder: 0x78716C,
+        accent: 0x1C1917,
+        accent_bg: 0xEFEFED,
         accent_fg: 0xFFFFFF,
-        running: 0x5B5CE6,
+        running: 0x0284C7,
+        running_bg: 0xE0F2FE,
         ok: 0x16A34A,
+        ok_bg: 0xDCFCE7,
         warn: 0xD97706,
+        warn_bg: 0xFEF3C7,
         danger: 0xE11D48,
         danger_bg: 0xFFF1F2,
         diff_add: 0x15803D,
+        diff_add_bg: 0xDCFCE7,
         diff_del: 0xBE123C,
-        user_bubble: 0xE3E1F8,
+        diff_del_bg: 0xFFE4E6,
+        user_bubble: 0xF4F4F5,
+        message_surface: 0xFAFAF9,
+        code_bg: 0xFAFAF9,
+        focus_pane_ring: 0x0284C7,
+        focus_input_ring: 0x0284C7,
+        studio_mat: 0xF0EFED,
+        hud_bg: 0xFFFFFF,
+        gutter: 0xF5F5F4,
+        hairline_tint: 0x1C1917,
+        border_alpha: 23u8,        // ~9%
+        border_subtle_alpha: 15u8, // ~6%
+        border_strong_alpha: 46u8, // ~18%
+        hover_alpha: 12u8,         // ~4.5%
+        active_alpha: 20u8,        // ~8%
     }
 }
 
 priv fn palette_from(
-    canvas: u32, chrome: u32, sidebar: u32, toolbar: u32, elevated: u32, hover: u32,
-    border: u32, text: u32, muted: u32, placeholder: u32, accent: u32, accent_fg: u32,
-    bubble: u32, dark: bool,
+    canvas: u32, chrome: u32, sidebar: u32, toolbar: u32, elevated: u32, hover: u32, active: u32,
+    border: u32, border_strong: u32, text: u32, muted: u32, placeholder: u32, accent: u32, accent_fg: u32,
+    bubble: u32, code_bg: u32, dark: bool,
 ) -> ColorPalette {
     ColorPalette {
+        is_dark: dark,
         canvas,
         chrome,
-        rail: chrome,
+        rail: sidebar,
         sidebar,
         toolbar,
         pane: canvas,
-        pane_subtle: elevated,
+        pane_subtle: toolbar,
         elevated,
         hover,
-        active: hover,
+        active,
         border,
         border_subtle: border,
-        border_strong: border,
+        border_strong,
         text,
         text_muted: muted,
         placeholder,
         accent,
-        accent_bg: hover,
+        accent_bg: active,
         accent_fg,
         running: accent,
+        running_bg: active,
         ok: if dark { 0x34D399 } else { 0x059669 },
+        ok_bg: if dark { 0x12291E } else { 0xDCFCE7 },
         warn: if dark { 0xFBBF24 } else { 0xD97706 },
+        warn_bg: if dark { 0x2D2210 } else { 0xFEF3C7 },
         danger: if dark { 0xFB7185 } else { 0xE11D48 },
         danger_bg: if dark { 0x3A1C28 } else { 0xFFF1F2 },
         diff_add: if dark { 0x4ADE80 } else { 0x15803D },
+        diff_add_bg: if dark { 0x122A1E } else { 0xDCFCE7 },
         diff_del: if dark { 0xFB7185 } else { 0xBE123C },
+        diff_del_bg: if dark { 0x2E161E } else { 0xFFE4E6 },
         user_bubble: bubble,
+        message_surface: bubble,
+        code_bg,
+        focus_pane_ring: accent,
+        focus_input_ring: accent,
+        studio_mat: chrome,
+        hud_bg: toolbar,
+        gutter: chrome,
+        hairline_tint: if dark { 0xFFFFFF } else { 0x1C1917 },
+        border_alpha: 0u8,
+        border_subtle_alpha: 0u8,
+        border_strong_alpha: 0u8,
+        hover_alpha: 0u8,
+        active_alpha: 0u8,
     }
 }
 
-/// Iris palettes converted from native `tokens.go` OKLCH roles.
+/// Exact OKLCH->sRGB palettes converted directly from native `app/native/pkg/theme/tokens.go`.
 pub fn iris_light() -> ColorPalette {
-    palette_from(0xF8F7F9, 0xF8F7F9, 0xEDEAF4, 0xF8F7F9, 0xF0EFF2, 0xDED8ED, 0xD5D0DB, 0x241523, 0x766C76, 0x736973, 0x7253B9, 0xFFFAFF, 0xE0D9EE, false)
+    palette_from(0xF8F7F9, 0xF8F7F9, 0xEDEAF4, 0xF8F7F9, 0xF0EFF2, 0xDED8ED, 0xD4CCE8, 0xD6D1DE, 0xCCC5D6, 0x241523, 0x766C76, 0x736973, 0x7253B9, 0xFFFAFF, 0xE0D9EE, 0xF2F1F4, false)
 }
 pub fn iris_dark() -> ColorPalette {
-    palette_from(0x1D1929, 0x1D1929, 0x272139, 0x1D1929, 0x383443, 0x352C4F, 0x4D4366, 0xFFFAFF, 0x8E8A95, 0xA29EA8, 0x9D7DF2, 0x241523, 0x4B3D72, true)
+    palette_from(0x1D1929, 0x1D1929, 0x272139, 0x1D1929, 0x383443, 0x352C4F, 0x3F345E, 0x4D4366, 0x5D527B, 0xFFFAFF, 0x8E8A95, 0xA29EA8, 0x9D7DF2, 0x241523, 0x4B3D72, 0x2A2736, true)
 }
 pub fn ocean_light() -> ColorPalette {
-    palette_from(0xF5F7F8, 0xF5F7F8, 0xE4ECF2, 0xF5F7F8, 0xEDEFF1, 0xCDDDEA, 0xCDD2D9, 0x241523, 0x746C75, 0x716972, 0x2672AF, 0xFFFAFF, 0xD0DFEB, false)
+    palette_from(0xF5F7F8, 0xF5F7F8, 0xE4ECF2, 0xF5F7F8, 0xEDEFF1, 0xCDDDEA, 0xBED4E5, 0xCDD4DC, 0xC0C9D4, 0x241523, 0x746C75, 0x716972, 0x2672AF, 0xFFFAFF, 0xD0DFEB, 0xF0F1F3, false)
 }
 pub fn ocean_dark() -> ColorPalette {
-    palette_from(0x17212B, 0x17212B, 0x1E2D3B, 0x17212B, 0x333B45, 0x283E50, 0x3A4654, 0xFFFAFF, 0x8D8F97, 0xA4A4AC, 0x70B9EE, 0x241523, 0x375871, true)
+    palette_from(0x17212B, 0x17212B, 0x1E2D3B, 0x17212B, 0x333B45, 0x283E50, 0x2F495F, 0x405567, 0x4F677B, 0xFFFAFF, 0x8D8F97, 0xA4A4AC, 0x70B9EE, 0x241523, 0x375871, 0x252E38, true)
 }
 pub fn grove_light() -> ColorPalette {
-    palette_from(0xF3F7F4, 0xF3F7F4, 0xE2EDE7, 0xF3F7F4, 0xECEFED, 0xCAE0D5, 0xCBD3D0, 0x241523, 0x746C73, 0x716971, 0x1B7D50, 0xFFFAFF, 0xCCE1D7, false)
+    palette_from(0xF3F7F4, 0xF3F7F4, 0xE2EDE7, 0xF3F7F4, 0xECEFED, 0xCAE0D5, 0xBAD7C9, 0xCBD5D1, 0xBECBC5, 0x241523, 0x746C73, 0x716971, 0x1B7D50, 0xFFFAFF, 0xCCE1D7, 0xEEF1EF, false)
 }
 pub fn grove_dark() -> ColorPalette {
-    palette_from(0x1B2821, 0x1B2821, 0x21362B, 0x1B2821, 0x36413C, 0x2A4938, 0x3A4A42, 0xFFFAFF, 0x919595, 0xA9ABAB, 0x69D69A, 0x241523, 0x37664D, true)
+    palette_from(0x1B2821, 0x1B2821, 0x21362B, 0x1B2821, 0x36413C, 0x2A4938, 0x2F5641, 0x415F4F, 0x4F725F, 0xFFFAFF, 0x919595, 0xA9ABAB, 0x69D69A, 0x241523, 0x37664D, 0x28342E, true)
 }
 pub fn ember_light() -> ColorPalette {
-    palette_from(0xF9F7F5, 0xF9F7F5, 0xF3EAE5, 0xF9F7F5, 0xF1EFEE, 0xEAD8CF, 0xDAD0CE, 0x241523, 0x766C74, 0x736971, 0xAE552A, 0xFFFAFF, 0xEBDAD1, false)
+    palette_from(0xF9F7F5, 0xF9F7F5, 0xF3EAE5, 0xF9F7F5, 0xF1EFEE, 0xEAD8CF, 0xE5CCC0, 0xDDD2CE, 0xD4C6C1, 0x241523, 0x766C74, 0x736971, 0xAE552A, 0xFFFAFF, 0xEBDAD1, 0xF3F1F0, false)
 }
 pub fn ember_dark() -> ColorPalette {
-    palette_from(0x291E1A, 0x291E1A, 0x39281F, 0x291E1A, 0x433835, 0x4F3528, 0x4A3C38, 0xFFFAFF, 0x968E8F, 0xABA3A5, 0xF09A64, 0x241523, 0x704B34, true)
+    palette_from(0x291E1A, 0x291E1A, 0x39281F, 0x291E1A, 0x433835, 0x4F3528, 0x5D3F2D, 0x664C3F, 0x7A5D4D, 0xFFFAFF, 0x968E8F, 0xABA3A5, 0xF09A64, 0x241523, 0x704B34, 0x362B27, true)
 }
 pub fn blossom_light() -> ColorPalette {
-    palette_from(0xFDF7FD, 0xFDF7FD, 0xF2E1F4, 0xFDF7FD, 0xFDFAFD, 0xF8E8F4, 0xE4D5E6, 0x501854, 0x8B5F90, 0x8B5F90, 0xDB2777, 0xFFFFFF, 0xF7DEF2, false)
+    palette_from(0xFDF7FD, 0xFDF7FD, 0xF2E1F4, 0xFDF7FD, 0xFDFAFD, 0xF8E8F4, 0xF2DDF0, 0xEEE1ED, 0xE7C1DC, 0x501854, 0xAC1668, 0x8B5F90, 0xDB2777, 0xFFFFFF, 0xF7DEF2, 0xF5ECF9, false)
 }
 pub fn blossom_dark() -> ColorPalette {
-    palette_from(0x0E080B, 0x120B0F, 0x110A0E, 0x120B0F, 0x21171C, 0x1F151A, 0x2A1D24, 0xF8F3F6, 0xA4929C, 0x6C5F66, 0xF63D6B, 0xFCFCFC, 0x170F13, true)
+    palette_from(0x0E080B, 0x120B0F, 0x110A0E, 0x120B0F, 0x21171C, 0x1F151A, 0x281B22, 0x2F2229, 0x3F2C36, 0xF8F3F6, 0xA4929C, 0x6C5F66, 0xF63D6B, 0xFCFCFC, 0x170F13, 0x090507, true)
 }
 
 pub fn forge_default_light() -> ColorPalette { obsidian_light() }
@@ -358,23 +579,20 @@ pub fn PaletteId.from_str(s: str) -> PaletteId {
     }
 }
 
-/// Convert packed 0xRRGGBB into `ui.Color` (alpha = 1.0).
-pub fn rgb(hex: u32) -> ui.Color {
-    ui.Color.from_rgb(hex, 1.0)
-}
-
-/// Convert packed 0xRRGGBB + alpha byte into `ui.Color`.
-pub fn rgba(hex: u32, a: u8) -> ui.Color {
-    ui.Color.from_rgb(hex, a.to_f32() / 255.0)
-}
-
-/// Tracks active appearance, palette, font size, and glass preferences.
+/// Tracks active appearance, palette, font size, and layout preferences.
+/// Defaults match `forge-ade/app/native/pkg/theme/theme.go:223-235` (Obsidian Dark, 14pt, full chat width).
 pub struct ThemeManager {
-    dark: bool = false
-    palette: PaletteId = .Iris
+    dark: bool = true
+    palette: PaletteId = .Obsidian
     font_size: f32 = DEFAULT_FONT_SIZE
-    chat_width: str = "wide"
+    font_family: str = "Geist"
+    chat_width: str = "full"
     diff_scheme: str = "classic"
+    glass_enabled: bool = false
+    glass_opacity: f32 = 0.72
+    background_kind: str = ""
+    background_preset: str = "aurora"
+    background_blur: f32 = 0.0
 }
 
 pub fn ThemeManager.new() -> ThemeManager {

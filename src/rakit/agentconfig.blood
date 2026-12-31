@@ -1,0 +1,168 @@
+namespace forge_ade_blood.rakit.agentconfig
+
+/// Canonical schema version matching RakitKode v0.11.0 `agentconfig.Version`.
+pub const CANONICAL_VERSION: u32 = 1
+
+/// MCP transport constants.
+pub const TRANSPORT_STDIO: str = "stdio"
+pub const TRANSPORT_HTTP: str = "http"
+pub const TRANSPORT_SSE: str = "sse"
+
+/// Provider protocol constants.
+pub const PROTOCOL_CHAT_COMPLETIONS: str = "chat-completions"
+pub const PROTOCOL_RESPONSES: str = "responses"
+pub const PROTOCOL_ANTHROPIC_MESSAGES: str = "anthropic-messages"
+
+/// One upstream API gateway in canonical `rakitkode.json`.
+@derive(std.Json)
+pub struct CanonicalProvider {
+    id: str = ""
+    name: str = ""
+    kind: str = "openai-compatible"
+    base_url: str = ""
+    api_key: str = ""
+    api_key_env: str = ""
+    protocol: str = "chat-completions"
+}
+
+/// One named model offered by a provider (`<provider>/<id>`).
+@derive(std.Json)
+pub struct CanonicalModel {
+    key: str = ""
+    provider: str = ""
+    id: str = ""
+    name: str = ""
+    context_window: u64 = 0
+    max_output_tokens: u64 = 0
+    reasoning: bool = false
+}
+
+/// One Model Context Protocol server entry.
+@derive(std.Json)
+pub struct CanonicalMCPServer {
+    name: str = ""
+    transport: str = "stdio"
+    command: str = ""
+    args: Vec<str> = []
+    env: Map<str, str> = Map.new()
+    url: str = ""
+    headers: Map<str, str> = Map.new()
+    enabled: bool = true
+}
+
+/// Cross-agent default selections.
+@derive(std.Json)
+pub struct CanonicalDefaults {
+    model: str = ""
+}
+
+/// Canonical `rakitkode.json` configuration (single source of truth).
+@derive(std.Json)
+pub struct CanonicalConfig {
+    version: u32 = 1
+    providers: Map<str, CanonicalProvider> = Map.new()
+    models: Map<str, CanonicalModel> = Map.new()
+    mcp_servers: Map<str, CanonicalMCPServer> = Map.new()
+    defaults: CanonicalDefaults = CanonicalDefaults {}
+}
+
+pub fn CanonicalConfig.new() -> CanonicalConfig {
+    CanonicalConfig {
+        version: CANONICAL_VERSION,
+        providers: Map.new(),
+        models: Map.new(),
+        mcp_servers: Map.new(),
+        defaults: CanonicalDefaults {},
+    }
+}
+
+pub fn CanonicalConfig.has_provider(c: CanonicalConfig, id: str) -> bool {
+    c.providers.contains(id)
+}
+
+/// Validate referential integrity of canonical config (matches Go `Config.Validate`).
+pub fn CanonicalConfig.validate(c: CanonicalConfig) -> Result<bool, str> {
+    for e in c.models.entries() {
+        let mkey = e.0
+        let m = e.1
+        if !c.has_provider(m.provider) {
+            return .Err("model '${mkey}' references unknown provider '${m.provider}'")
+        }
+    }
+    if !c.defaults.model.is_empty() {
+        let parts = c.defaults.model.split("/")
+        if parts.len() < 2 {
+            return .Err("defaults.model '${c.defaults.model}' must be <provider>/<id>")
+        }
+        let prov = parts[0]
+        if !c.has_provider(prov) {
+            return .Err("defaults.model references unknown provider '${prov}'")
+        }
+    }
+    for e in c.mcp_servers.entries() {
+        let sname = e.0
+        let s = e.1
+        if s.transport == TRANSPORT_STDIO {
+            if s.command.is_empty() {
+                return .Err("mcp server '${sname}': stdio transport needs command")
+            }
+        } else if s.transport == TRANSPORT_HTTP || s.transport == TRANSPORT_SSE {
+            if s.url.is_empty() {
+                return .Err("mcp server '${sname}': ${s.transport} transport needs url")
+            }
+        } else {
+            return .Err("mcp server '${sname}': unknown transport '${s.transport}'")
+        }
+    }
+    .Ok(true)
+}
+
+/// Upsert a provider (merge, don't clobber unrelated entries).
+pub fn CanonicalConfig.upsert_provider(mut c: CanonicalConfig, id: str, move p: CanonicalProvider) {
+    c.providers.insert(id.clone(), move p)
+}
+
+/// Upsert an MCP server (merge, don't clobber unrelated entries).
+pub fn CanonicalConfig.upsert_mcp_server(mut c: CanonicalConfig, name: str, move s: CanonicalMCPServer) {
+    c.mcp_servers.insert(name.clone(), move s)
+}
+
+/// Parse a canonical `rakitkode.json` string (supports both snake_case and camelCase via decode).
+pub fn parse_canonical_json(raw: str) -> CanonicalConfig {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return CanonicalConfig.new()
+    }
+    std.json.decode<CanonicalConfig>(trimmed) catch { _ => CanonicalConfig.new() }
+}
+
+/// Serialize canonical config to pretty JSON string.
+pub fn encode_canonical_json(cfg: CanonicalConfig) -> str {
+    let raw = std.json.encode<CanonicalConfig>(cfg)
+    std.json.format_pretty(raw) catch { _ => raw }
+}
+
+/// Save canonical `rakitkode.json` atomically.
+pub fn save_canonical_config(path: str, cfg: CanonicalConfig) -> Result<bool, str> needs { std.sys.Fs } {
+    let body = encode_canonical_json(cfg)
+    forge_ade_blood.core.fsutil.write_text_atomic(path, body)
+}
+
+/// Load canonical `rakitkode.json` from workspace or data dir.
+pub fn load_canonical_config(workspace_root: str, data_dir: str) -> CanonicalConfig needs { std.sys.Fs } {
+    let ws_path = std.path.join(workspace_root, "rakitkode.json")
+    if !workspace_root.is_empty() && (std.sys.Fs.exists(ws_path) ?? false) {
+        let raw = std.sys.Fs.read_text(ws_path) catch { _ => "" }
+        if !raw.is_empty() {
+            return parse_canonical_json(raw)
+        }
+    }
+    let home_path = std.path.join(data_dir, "rakitkode.json")
+    if !data_dir.is_empty() && (std.sys.Fs.exists(home_path) ?? false) {
+        let raw = std.sys.Fs.read_text(home_path) catch { _ => "" }
+        if !raw.is_empty() {
+            return parse_canonical_json(raw)
+        }
+    }
+    CanonicalConfig.new()
+}

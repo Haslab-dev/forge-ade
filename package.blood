@@ -1,10 +1,24 @@
 Package {
     name: "forge_ade_blood"
-    version: "0.1.0"
+    version: "0.2.0"
+    toolchain: "0.0.27"
     entry: "forge_ade_blood.main"
+    ffi: Ffi {
+        macos: Link {
+            c_sources: ["native/wkwebview_bridge.m"]
+            frameworks: ["Cocoa", "WebKit"]
+            c_flags: ["-fobjc-arc"]
+        }
+        symbols: ["forge_wkwebview_*"]
+    }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.doc", source: .Blood }
+        Dep { name: "ui.authority", source: .Blood }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "color", source: .Blood }
         Dep { name: "fuzzy", source: .Blood }
         Dep { name: "svg", source: .Blood }
         Dep { name: "image", source: .Blood }
@@ -15,9 +29,9 @@ Package {
         Dep { name: "ui.terminal", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
     ]
     grants: [
-        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

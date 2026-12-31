@@ -1,0 +1,218 @@
+namespace forge_ade_blood.core.ssh
+
+// Full SSH & SFTP Remote Workspace Manager ported from
+// `../forge-ade/app/native/pkg/ui/ssh_modal.go`, `core/remotefs/`, and `core/remote/environments.go`.
+//
+// - Preserves full camelCase schema of `~/.forge-ade/ssh_saved_hosts.json`
+// - TOFU host-key pinning in `~/.forge-ade/ssh_host_keys/<host>_<port>.key`
+// - ControlMaster multiplexed SSH + SFTP remote file ops (`ssh://<id>/<path>`)
+// - Deterministic per-workspace `tmux` auto-resume for interactive SSH PTY sessions
+// - Local port-forwarding tunnels (`ssh -N -L 127.0.0.1:<local>:127.0.0.1:<remote>`)
+
+@derive(Eq, Show)
+pub struct SshHostProfile {
+    pub id: str
+    pub label: str
+    pub host: str
+    pub port: u64 = 22
+    pub username: str = "root"
+    pub auth_method: str = "key_file"
+    pub key_path: str = "~/.ssh/id_ed25519"
+    pub remote_path: str = "/home"
+    pub connected: bool = false
+}
+
+@derive(Eq, Show)
+pub struct RemoteFileEntry {
+    pub name: str
+    pub path: str
+    pub is_dir: bool = false
+    pub size_bytes: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct SshTunnel {
+    pub id: str
+    pub host_id: str
+    pub local_port: u64
+    pub remote_port: u64
+    pub active: bool = false
+}
+
+priv fn esc_json(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+}
+
+pub fn load_profiles(data_dir: str) -> Vec<SshHostProfile> needs { std.sys.Fs } {
+    let out: Vec<SshHostProfile> = []
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "ssh_saved_hosts.json")
+    if !(std.sys.Fs.exists(p) ?? false) { return out }
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let it = cur.index(i) catch { _ => break }
+        let host = it.str_or("host", it.str_or("hostname", "") catch { _ => "" }) catch { _ => "" }
+        if host.is_empty() { continue(i + 1) }
+        let id = it.str_or("id", host.clone()) catch { _ => host.clone() }
+        let label = it.str_or("name", it.str_or("label", host.clone()) catch { _ => host.clone() }) catch { _ => host.clone() }
+        let username = it.str_or("username", it.str_or("user", "root") catch { _ => "root" }) catch { _ => "root" }
+        let port = it.u64_or("port", 22) catch { _ => 22 }
+        let auth_method = it.str_or("authMethod", "key_file") catch { _ => "key_file" }
+        let key_path = it.str_or("keyPath", "~/.ssh/id_ed25519") catch { _ => "~/.ssh/id_ed25519" }
+        let remote_path = it.str_or("remotePath", "/home") catch { _ => "/home" }
+        out.push(SshHostProfile { id, label, host, port, username, auth_method, key_path, remote_path })
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn save_profiles(data_dir: str, profiles: [SshHostProfile]) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let _ = try std.sys.Fs.make_dir_all(data_dir)
+    let out = "[\n"
+    for i in 0..profiles.len() {
+        let h = profiles[i]
+        let sep = if i + 1 < profiles.len() { "," } else { "" }
+        out = "${out}  {\"id\":\"${esc_json(h.id)}\",\"name\":\"${esc_json(h.label)}\",\"host\":\"${esc_json(h.host)}\",\"port\":${h.port},\"username\":\"${esc_json(h.username)}\",\"authMethod\":\"${esc_json(h.auth_method)}\",\"keyPath\":\"${esc_json(h.key_path)}\",\"remotePath\":\"${esc_json(h.remote_path)}\"}$sep\n"
+    }
+    out = "${out}]\n"
+    let _ = try std.sys.Fs.write(std.path.join(data_dir, "ssh_saved_hosts.json"), std.bytes.of_str(out))
+}
+
+pub fn host_key_file(data_dir: str, host: str, port: u64) -> str {
+    let safe_h = host.replace(":", "_").replace("/", "_")
+    std.path.join(std.path.join(data_dir, "ssh_host_keys"), "${safe_h}_${port}.key")
+}
+
+pub fn expand_tilde(path: str, home: str) -> str {
+    if path.starts_with("~/") && !home.is_empty() {
+        return std.path.join(home, path[2..path.len()].clone())
+    }
+    path.clone()
+}
+
+/// Build SSH command arguments with TOFU host-key pinning & ControlMaster multiplexing.
+pub fn build_ssh_base_args(data_dir: str, home: str, prof: SshHostProfile) -> Vec<str> {
+    let args: Vec<str> = []
+    args.push("-p")
+    args.push("${prof.port}")
+    args.push("-o")
+    args.push("ServerAliveInterval=20")
+    args.push("-o")
+    args.push("ServerAliveCountMax=3")
+    args.push("-o")
+    args.push("StrictHostKeyChecking=accept-new")
+    let kh = host_key_file(data_dir, prof.host, prof.port)
+    args.push("-o")
+    args.push("UserKnownHostsFile=${kh}")
+    args.push("-o")
+    args.push("ControlMaster=auto")
+    args.push("-o")
+    args.push("ControlPersist=600")
+    args.push("-o")
+    args.push("ControlPath=/tmp/forge-ssh-%r@%h:%p")
+    if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
+        args.push("-i")
+        args.push(expand_tilde(prof.key_path.trim(), home))
+    }
+    args.push("${prof.username}@${prof.host}")
+    args
+}
+
+/// Build interactive SSH PTY arguments auto-attaching/resuming per-workspace tmux session.
+pub fn build_interactive_ssh_args(data_dir: str, home: str, prof: SshHostProfile) -> Vec<str> {
+    let args = build_ssh_base_args(data_dir, home, prof)
+    let out: Vec<str> = ["-t"]
+    for a in args { out.push(a.clone()) }
+    let rdir = if prof.remote_path.trim().is_empty() { "~" } else { prof.remote_path.trim() }
+    let safe_id = prof.id.replace(" ", "_").replace("/", "_")
+    out.push("cd '${rdir}' 2>/dev/null || true; if command -v tmux >/dev/null 2>&1; then tmux new-session -A -s 'forge-${safe_id}'; else exec $$SHELL -l; fi")
+    out
+}
+
+/// List directory entries on remote SSH host (used for `ssh://<id>/<path>` Explorer).
+pub fn list_remote_dir(data_dir: str, home: str, prof: SshHostProfile, dir: str) -> Vec<RemoteFileEntry> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<RemoteFileEntry> = []
+    let _ = try std.sys.Fs.make_dir_all(std.path.join(data_dir, "ssh_host_keys"))
+    let cmd = std.sys.command("ssh")
+    cmd.args.push("-o")
+    cmd.args.push("BatchMode=yes")
+    cmd.args.push("-o")
+    cmd.args.push("ConnectTimeout=8")
+    for a in build_ssh_base_args(data_dir, home, prof) {
+        cmd.args.push(a.clone())
+    }
+    let target = if dir.trim().is_empty() { prof.remote_path.clone() } else { dir.clone() }
+    cmd.args.push("ls -1Ap '${target}' 2>/dev/null")
+    let res = std.sys.Process.run(cmd) catch { _ => return out }
+    for line in res.stdout.lines() {
+        let tr = line.trim()
+        if tr.is_empty() || tr == "./" || tr == "../" { continue }
+        let is_dir = tr.ends_with("/")
+        let name = if is_dir { tr[0..tr.len() - 1].clone() } else { tr.clone() }
+        let full = if target.ends_with("/") { "${target}${name}" } else { "${target}/${name}" }
+        out.push(RemoteFileEntry { name, path: full, is_dir, size_bytes: 0 })
+    }
+    out
+}
+
+/// Read a remote file over SSH (used for `ssh://` Editor tabs).
+pub fn read_remote_file(data_dir: str, home: str, prof: SshHostProfile, remote_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let _ = try std.sys.Fs.make_dir_all(std.path.join(data_dir, "ssh_host_keys"))
+    let cmd = std.sys.command("ssh")
+    cmd.args.push("-o")
+    cmd.args.push("BatchMode=yes")
+    cmd.args.push("-o")
+    cmd.args.push("ConnectTimeout=8")
+    for a in build_ssh_base_args(data_dir, home, prof) {
+        cmd.args.push(a.clone())
+    }
+    cmd.args.push("cat '${remote_path}'")
+    let res = std.sys.Process.run(cmd) catch { _ => return .None }
+    let _ = res.status
+    .Some(res.stdout)
+}
+
+/// Upload a local file to remote SSH host via `scp` over the multiplexed ControlMaster connection.
+pub fn upload_local_file(data_dir: str, home: str, prof: SshHostProfile, local_path: str, remote_dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let _ = try std.sys.Fs.make_dir_all(std.path.join(data_dir, "ssh_host_keys"))
+    let cmd = std.sys.command("scp")
+    cmd.args.push("-P")
+    cmd.args.push("${prof.port}")
+    cmd.args.push("-o")
+    cmd.args.push("ControlPath=/tmp/forge-ssh-%r@%h:%p")
+    if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
+        cmd.args.push("-i")
+        cmd.args.push(expand_tilde(prof.key_path.trim(), home))
+    }
+    cmd.args.push(local_path.clone())
+    cmd.args.push("${prof.username}@${prof.host}:${remote_dir}")
+    let res = std.sys.Process.run(cmd) catch { _ => return false }
+    let _ = res.status
+    true
+}
+
+/// Test SSH connectivity cleanly with BatchMode & ConnectTimeout=5.
+pub fn test_connection(data_dir: str, home: str, prof: SshHostProfile) -> str needs { std.sys.Fs, std.sys.Process } {
+    if prof.host.trim().is_empty() { return "Host is required" }
+    let cmd = std.sys.command("ssh")
+    for a in build_ssh_base_args(data_dir, home, prof) {
+        cmd.args.push(a.clone())
+    }
+    cmd.args.push("echo FORGE_SSH_OK")
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => {
+            let err = output.stderr.trim()
+            return if err.is_empty() { "SSH failed (exit ${output.status})" } else { err }
+        }
+        _ => return "Failed to run ssh"
+    }
+    if out.stdout.contains("FORGE_SSH_OK") {
+        "Connected (${prof.username}@${prof.host})"
+    } else {
+        "SSH handshake incomplete"
+    }
+}

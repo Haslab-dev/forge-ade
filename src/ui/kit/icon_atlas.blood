@@ -1,0 +1,278 @@
+namespace forge_ade_blood.ui.kit
+
+// O(1) GPU Texture Atlas for Official Downloaded Tabler UI SVGs (`assets/icons/tabler/`).
+// - Zero linear scans, zero HashMap lookups, zero string formatting in `draw()`.
+// - Reuses GPU image IDs in-place on theme changes (`ui.WindowHost.image(host, existing_id, ...)`).
+// - Supports both disk-loaded downloaded SVGs and instant embedded official Tabler SVG fallback.
+
+pub const TONE_COUNT: u64 = 7
+
+/// Semantic ink tone for rasterizing a Tabler SVG icon.
+@derive(Copy, Eq, Hash, Show)
+pub enum IconTone {
+    Text
+    Muted
+    Accent
+    Ok
+    Warn
+    Danger
+    Inverse
+}
+
+@inline
+pub fn IconTone.index(tone: IconTone) -> u64 {
+    match tone {
+        .Text => 0,
+        .Muted => 1,
+        .Accent => 2,
+        .Ok => 3,
+        .Warn => 4,
+        .Danger => 5,
+        .Inverse => 6,
+    }
+}
+
+@inline
+pub fn tone_from_code(code: str) -> IconTone {
+    if code == "m" {
+        .Muted
+    } else if code == "a" {
+        .Accent
+    } else if code == "ok" || code == "g" {
+        .Ok
+    } else if code == "w" {
+        .Warn
+    } else if code == "d" {
+        .Danger
+    } else if code == "i" {
+        .Inverse
+    } else {
+        .Text
+    }
+}
+
+@inline
+pub fn tone_hex(t: KitTheme, tone: IconTone) -> u32 {
+    match tone {
+        .Text => t.hex_text,
+        .Muted => t.hex_muted,
+        .Accent => t.hex_accent,
+        .Ok => t.hex_ok,
+        .Warn => t.hex_warn,
+        .Danger => t.hex_danger,
+        .Inverse => t.hex_inverse,
+    }
+}
+
+/// Dense flat O(1) GPU texture table indexed by `ic.index() * TONE_COUNT + tone.index()`.
+pub struct TablerAtlas {
+    pub slots: Vec<ui.ImageId> = []
+    pub theme_sig: str = ""
+    pub uploaded_count: u64 = 0
+}
+
+pub fn TablerAtlas.new() -> TablerAtlas {
+    let cap = forge_ade_blood.ui.tabler.ICON_COUNT * TONE_COUNT
+    let slots: Vec<ui.ImageId> = []
+    for _ in 0..cap {
+        slots.push(ui.ImageId { raw: 0u32 })
+    }
+    TablerAtlas { slots, theme_sig: "", uploaded_count: 0 }
+}
+
+@inline
+priv fn slot_idx(ic: forge_ade_blood.ui.tabler.TablerIcon, tone: IconTone) -> u64 {
+    ic.index() * TONE_COUNT + tone.index()
+}
+
+/// O(1) image lookup for `(ic, tone)` with graceful fallback to `.Text` / `.Muted` if a secondary tone wasn't pre-warmed.
+@inline
+pub fn TablerAtlas.get(a: TablerAtlas, ic: forge_ade_blood.ui.tabler.TablerIcon, tone: IconTone) -> ui.ImageId {
+    let idx = slot_idx(ic, tone)
+    if idx < a.slots.len() && a.slots[idx].raw != 0u32 {
+        return a.slots[idx]
+    }
+    let ti = slot_idx(ic, .Text)
+    if ti < a.slots.len() && a.slots[ti].raw != 0u32 {
+        return a.slots[ti]
+    }
+    let mi = slot_idx(ic, .Muted)
+    if mi < a.slots.len() && a.slots[mi].raw != 0u32 {
+        return a.slots[mi]
+    }
+    ui.ImageId { raw: 0u32 }
+}
+
+/// Read the downloaded official Tabler SVG file from disk (`assets/icons/tabler/...`),
+/// falling back to the identical generated SVG markup if run outside the repo directory.
+pub fn load_tabler_svg_markup(
+    ic: forge_ade_blood.ui.tabler.TablerIcon,
+    workspace_root: str,
+    resource_dir: str = "",
+) -> str needs { std.sys.Fs } {
+    let rel = ic.asset_rel_path()
+    if !resource_dir.is_empty() {
+        let bundled = std.path.join(resource_dir, rel)
+        if std.sys.Fs.exists(bundled) ?? false {
+            let disk = std.sys.Fs.read_text(bundled) catch { _ => "" }
+            if disk.contains("<svg") {
+                return disk
+            }
+        }
+        let parent = std.path.parent(resource_dir) ?? ""
+        if !parent.is_empty() {
+            let beside = std.path.join(parent, rel)
+            if std.sys.Fs.exists(beside) ?? false {
+                let disk = std.sys.Fs.read_text(beside) catch { _ => "" }
+                if disk.contains("<svg") {
+                    return disk
+                }
+            }
+        }
+    }
+    if std.sys.Fs.exists(rel) ?? false {
+        let disk = std.sys.Fs.read_text(rel) catch { _ => "" }
+        if disk.contains("<svg") {
+            return disk
+        }
+    }
+    if !workspace_root.is_empty() {
+        let full = std.path.join(workspace_root, rel)
+        if std.sys.Fs.exists(full) ?? false {
+            let disk = std.sys.Fs.read_text(full) catch { _ => "" }
+            if disk.contains("<svg") {
+                return disk
+            }
+        }
+    }
+    ic.svg()
+}
+
+/// Upload or update in-place a single `(TablerIcon, IconTone)` entry at 2× HiDPI (`36px`).
+pub fn TablerAtlas.upload_one(
+    mut a: TablerAtlas,
+    host: u64,
+    ic: forge_ade_blood.ui.tabler.TablerIcon,
+    tone: IconTone,
+    t: KitTheme,
+    workspace_root: str,
+    resource_dir: str = "",
+) needs { ui.WindowHost, std.sys.Fs } {
+    let idx = slot_idx(ic, tone)
+    if idx >= a.slots.len() { return }
+    let raw_svg = load_tabler_svg_markup(ic, workspace_root, resource_dir)
+    if raw_svg.is_empty() { return }
+    let css = hex_css(tone_hex(t, tone))
+    let tinted = raw_svg.replace("currentColor", css)
+    if (try svg.render(std.bytes.of_str(tinted), 36, 36)) is .Ok(surf) {
+        let existing = a.slots[idx].raw.to_u64()
+        let raw_id = ui.WindowHost.image(host, existing, surf.pixels.view_of(), surf.width, surf.height)
+        if existing == 0 && raw_id != 0 {
+            a.uploaded_count += 1
+        }
+        a.slots[idx] = ui.ImageId { raw: raw_id.to_u32() }
+    }
+}
+
+/// Pre-warm all active ForgeADE Tabler icons into the O(1) GPU atlas (updating handles in-place on theme changes).
+pub fn TablerAtlas.sync_theme(
+    mut a: TablerAtlas,
+    host: u64,
+    t: KitTheme,
+    workspace_root: str,
+    resource_dir: str = "",
+) needs { ui.WindowHost, std.sys.Fs } {
+    let sig = "${t.hex_text}-${t.hex_muted}-${t.hex_accent}-${t.hex_ok}-${t.hex_warn}-${t.hex_danger}-${t.hex_inverse}"
+    if a.theme_sig == sig && a.uploaded_count > 0 {
+        return
+    }
+    // Keep total Tabler GPU uploads cleanly under ~140 slots so combined with language/provider/bot
+    // textures (~69) the total atlas stays well below Metal's 256-slot cap with headroom for previews.
+    let muted_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
+        .Sparkles, .Bolt, .Users, .LayoutKanban, .Code, .Palette, .History,
+        .Plus, .Minus, .Terminal, .Settings, .GitBranch, .GitPullRequest,
+        .Search, .PanelLeft, .PanelRight, .X, .Check, .CircleCheck, .Circle,
+        .Bell, .Dots, .Folder, .FolderOpen, .FolderPlus,
+        .File, .FileCode, .FileText, .FilePlus, .FilePen, .FileSearch,
+        .Pencil, .DeviceFloppy, .Refresh, .Trash, .Copy,
+        .ChevronDown, .ChevronRight, .ChevronLeft, .ChevronUp, .ChevronsDownUp,
+        .ArrowLeft, .ArrowRight, .ArrowUp, .ArrowDown,
+        .LayoutGrid, .List, .Columns, .FileDiff, .Eye, .Cpu, .Server, .Plug, .Brain, .Robot,
+        .Keyboard, .Command, .Clock, .Package, .User, .Sun, .Moon,
+        .Filter, .Volume, .Music, .ShieldCheck, .ShieldAlert,
+        .Photo, .Activity, .ChartBar, .Compass, .Globe, .Book,
+        .PlayerPlay, .PlayerPause, .ArrowsExchange, .Checklist, .InfoCircle, .AlertTriangle, .AlertCircle,
+    ]
+    let text_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
+        .Sparkles, .Bolt, .Users, .LayoutKanban, .Code, .Palette, .History,
+        .Plus, .Terminal, .Settings, .GitBranch, .Search, .PanelLeft, .PanelRight,
+        .X, .Check, .CircleCheck, .Folder, .FileText, .FilePen, .Pencil,
+        .List, .LayoutGrid, .Keyboard, .Clock, .Package, .User, .Brain, .Plug, .Music, .Activity,
+    ]
+    let accent_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
+        .Sparkles, .Bolt, .LayoutKanban, .Folder, .FolderOpen, .GitBranch,
+        .ShieldCheck, .Sun, .Clock, .Activity, .Photo, .PinFilled,
+        .PlayerPlay, .Command, .Keyboard, .Pencil, .Check,
+    ]
+    let inverse_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
+        .Plus, .ArrowUp, .Bolt, .DeviceFloppy, .PlayerPlay,
+    ]
+    let ok_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.CircleCheck, .Check, .Refresh, .ShieldCheck]
+    let warn_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.ShieldCheck, .AlertTriangle]
+    let danger_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.Trash, .AlertCircle]
+
+    for ic in muted_icons {
+        a.upload_one(host, ic, .Muted, t, workspace_root, resource_dir)
+    }
+    for ic in text_icons {
+        a.upload_one(host, ic, .Text, t, workspace_root, resource_dir)
+    }
+    for ic in accent_icons {
+        a.upload_one(host, ic, .Accent, t, workspace_root, resource_dir)
+    }
+    for ic in inverse_icons {
+        a.upload_one(host, ic, .Inverse, t, workspace_root, resource_dir)
+    }
+    for ic in ok_icons {
+        a.upload_one(host, ic, .Ok, t, workspace_root, resource_dir)
+    }
+    for ic in warn_icons {
+        a.upload_one(host, ic, .Warn, t, workspace_root, resource_dir)
+    }
+    for ic in danger_icons {
+        a.upload_one(host, ic, .Danger, t, workspace_root, resource_dir)
+    }
+    a.theme_sig = sig
+}
+
+/// Emit a crisp 2× HiDPI Tabler SVG icon in O(1) time.
+pub fn icon<Msg>(
+    atlas: TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    ic: forge_ade_blood.ui.tabler.TablerIcon,
+    tone: IconTone,
+    size: f32,
+) -> bool {
+    let img = atlas.get(ic, tone)
+    if img.raw != 0u32 {
+        v.image(key, ui.Size { w: size, h: size }, img)
+        return true
+    }
+    false
+}
+
+/// Emit a Tabler SVG icon by string name (PascalCase or legacy lowercase alias) in O(1).
+pub fn icon_named<Msg>(
+    atlas: TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    tone: IconTone,
+    size: f32,
+) -> bool {
+    if forge_ade_blood.ui.tabler.from_name(name) is .Some(ic) {
+        return icon(atlas, mut v, key, ic, tone, size)
+    }
+    false
+}

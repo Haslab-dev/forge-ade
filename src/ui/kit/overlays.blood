@@ -1,0 +1,251 @@
+namespace forge_ade_blood.ui.kit
+
+// ForgeADE Blood UI Kit — Overlays, Dialogs, Popovers, Menus, Accordions & Toasts.
+// Combines BloodUI's headless `open_*` + `defer` dialog primitives with PoraUI's layered motion/frost aesthetics.
+
+@derive(Copy, Eq, Hash, Show)
+pub enum DialogSize {
+    Sm
+    Md
+    Lg
+    Xl
+}
+
+priv fn dialog_pref_w(size: DialogSize) -> f32 {
+    match size {
+        .Sm => 420.0,
+        .Md => 540.0,
+        .Lg => 680.0,
+        .Xl => 860.0,
+    }
+}
+
+/// Linear handle returned by `open_dialog`; release via `close_dialog(mut v, move h)`.
+pub struct DialogFrame {
+    pub root: ui.Group
+    pub panel: ui.Group
+}
+
+/// Open a responsive centered modal dialog with frosted scrim, backdrop click-outside dismiss,
+/// Escape key binding, elevation shadow, and a standardized header bar with Tabler `X` close button.
+pub fn open_dialog<Msg: std.Clone>(
+    atlas: TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    title: str,
+    subtitle: str,
+    header_icon: Option<forge_ade_blood.ui.tabler.TablerIcon>,
+    size: DialogSize,
+    max_h: f32,
+    t: KitTheme,
+    move on_close: Msg,
+) -> DialogFrame {
+    let w = responsive_modal_w(dialog_pref_w(size), v.width())
+    let h = if max_h > 0.0 {
+        ui.Sizing.Fixed { pt: responsive_modal_h(max_h, v.height()) }
+    } else {
+        ui.Sizing.Hug
+    }
+    let st_scrim = v.style(ui.Style {
+        bg: .Some(t.scrim),
+        overlay: true,
+        blocks_input: true,
+        frost: 0.22,
+    })
+    let st_card = v.style(ui.Style {
+        bg: .Some(t.canvas),
+        border: .Some(t.border),
+        border_w: 1.0,
+        radius: forge_ade_blood.core.theme.RADIUS_XL,
+        pad: ui.Insets.all(18.0),
+        shadow_blur: 32.0,
+        shadow_dy: 12.0,
+        shadow_alpha: 0.28,
+        overlay: true,
+        blocks_input: true,
+    })
+    let root = v.open_stack("${key}-scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_scrim })
+    v.key(ui.KeyIn.Escape, ui.Mods {}, on_close.clone())
+    // Clickable backdrop behind card
+    let st_bg = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    v.rect("${key}-backdrop", ui.Box { w: .Fill, h: .Fill, style: st_bg })
+    v.on_click(on_close.clone())
+    v.decorative()
+
+    let panel = v.open_col("${key}-panel", ui.Box { w: .Fixed { pt: w }, h, gap: 12.0, style: st_card })
+    let st_title = v.style(ui.Style { color: .Some(t.text), font: t.font_heading(15.5, .SemiBold) })
+    let st_sub = v.style(ui.Style { color: .Some(t.text_muted), font: t.font_xs(.Regular) })
+    v.row("${key}-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 10.0 }) { mut v =>
+        v.row("${key}-hl", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
+            if header_icon is .Some(ic) {
+                let st_icb = v.style(ui.Style {
+                    bg: .Some(t.toolbar),
+                    border: .Some(t.border_subtle),
+                    border_w: 1.0,
+                    radius: 8.0,
+                })
+                v.row("${key}-hicw", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: st_icb }) { mut v =>
+                    let _ = icon(atlas, mut v, "${key}-hic", ic, .Accent, 16.0)
+                }
+            }
+            v.col("${key}-htx", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                v.text("${key}-title", title, st_title)
+                if !subtitle.is_empty() {
+                    v.text("${key}-sub", subtitle, st_sub)
+                }
+            }
+        }
+        icon_button(atlas, mut v, "${key}-close", .X, .Ghost, .Sm, false, t, move on_close)
+    }
+    DialogFrame { root, panel }
+}
+
+/// Close a dialog opened with `open_dialog`.
+pub fn close_dialog<Msg>(mut v: ui.View<Msg>, move frame: DialogFrame) {
+    v.end(move frame.panel)
+    v.end(move frame.root)
+}
+
+/// Open a floating elevated popover card (pair with `defer v.end(move g)`).
+pub fn open_popover_card<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    width: f32,
+    gap: f32,
+    t: KitTheme,
+) -> ui.Group {
+    let w = responsive_modal_w(width, v.width())
+    let st = v.style(ui.Style {
+        bg: .Some(t.elevated),
+        border: .Some(t.border),
+        border_w: 1.0,
+        radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
+        pad: ui.Insets.all(8.0),
+        shadow_blur: 24.0,
+        shadow_dy: 8.0,
+        shadow_alpha: 0.28,
+        overlay: true,
+        blocks_input: true,
+    })
+    v.open_col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap, style: st })
+}
+
+/// Dropdown / Command Palette / Context menu row with Tabler icon, label, active check, and optional `Kbd`.
+pub fn menu_item<Msg>(
+    atlas: TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    ic_opt: Option<forge_ade_blood.ui.tabler.TablerIcon>,
+    shortcut: str,
+    active: bool,
+    destructive: bool,
+    t: KitTheme,
+    move msg: Msg,
+) {
+    let st_row = v.style(ui.Style {
+        bg: if active { .Some(t.active) } else { .None },
+        hover_bg: .Some(if destructive { t.danger_bg } else { t.hover }),
+        pressed_bg: .Some(t.active),
+        radius: 7.0,
+        pad: ui.Insets.xy(10.0, 6.5),
+    })
+    let fg = if destructive { t.danger } else { t.text }
+    let itone = if destructive { IconTone.Danger } else if active { IconTone.Accent } else { IconTone.Muted }
+    let st_tx = v.style(ui.Style {
+        color: .Some(fg),
+        font: t.font_xs(if active { .SemiBold } else { .Regular }),
+    })
+    v.row(key, ui.Box { w: .Fill, justify: .SpaceBetween, gap: 8.0, align: .Center, style: st_row }) { mut v =>
+        v.on_click(move msg)
+        v.row("${key}-l", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            if ic_opt is .Some(ic) {
+                let _ = icon(atlas, mut v, "${key}-ic", ic, itone, 14.5)
+            }
+            v.text("${key}-tx", label, st_tx)
+        }
+        v.row("${key}-r", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if active {
+                let _ = icon(atlas, mut v, "${key}-chk", .Check, .Accent, 13.5)
+            }
+            if !shortcut.is_empty() {
+                kbd(mut v, "${key}-k", shortcut, t)
+            }
+        }
+    }
+}
+
+/// Section eyebrow label inside popovers, menus, and sidebars.
+pub fn menu_section_label<Msg>(mut v: ui.View<Msg>, key: str, label: str, t: KitTheme) {
+    let st = v.style(ui.Style {
+        color: .Some(t.text_muted),
+        font: t.font(10.5, .Bold),
+        pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 2.0, specified: true },
+    })
+    v.text(key, label, st)
+}
+
+/// Collapsible accordion header row with ChevronDown/ChevronRight Tabler icon and optional trailing badge text.
+pub fn accordion_trigger<Msg>(
+    atlas: TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    title: str,
+    trailing_meta: str,
+    expanded: bool,
+    t: KitTheme,
+    move on_toggle: Msg,
+) {
+    let st_row = v.style(ui.Style {
+        hover_bg: .Some(t.hover),
+        radius: 7.0,
+        pad: ui.Insets.xy(8.0, 5.5),
+    })
+    let st_t = v.style(ui.Style { color: .Some(t.text), font: t.font_xs(.Medium) })
+    let st_m = v.style(ui.Style { color: .Some(t.text_muted), font: t.font_mono(11.0, .Regular) })
+    v.row(key, ui.Box { w: .Fill, justify: .SpaceBetween, gap: 8.0, align: .Center, style: st_row }) { mut v =>
+        v.on_click(move on_toggle)
+        v.row("${key}-l", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            let _ = icon(atlas, mut v, "${key}-ch", if expanded { .ChevronDown } else { .ChevronRight }, .Muted, 13.5)
+            v.text("${key}-t", title, st_t)
+        }
+        if !trailing_meta.is_empty() {
+            v.text("${key}-m", trailing_meta, st_m)
+        }
+    }
+}
+
+/// Floating toast notification capsule with Tabler icon & dismiss trigger.
+pub fn toast_card<Msg>(
+    atlas: TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    message: str,
+    tone: AlertTone,
+    t: KitTheme,
+    move on_dismiss: Msg,
+) {
+    let (ic, itone, bdr) = match tone {
+        .Info => (forge_ade_blood.ui.tabler.TablerIcon.InfoCircle, IconTone.Accent, t.border),
+        .Success => (forge_ade_blood.ui.tabler.TablerIcon.CircleCheck, IconTone.Ok, t.ok),
+        .Warning => (forge_ade_blood.ui.tabler.TablerIcon.AlertTriangle, IconTone.Warn, t.warn),
+        .Danger => (forge_ade_blood.ui.tabler.TablerIcon.AlertCircle, IconTone.Danger, t.danger),
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(t.elevated),
+        border: .Some(bdr),
+        border_w: 1.0,
+        radius: 10.0,
+        pad: ui.Insets.xy(12.0, 9.0),
+        shadow_blur: 20.0,
+        shadow_dy: 6.0,
+        shadow_alpha: 0.25,
+        overlay: true,
+    })
+    let st_tx = v.style(ui.Style { color: .Some(t.text), font: t.font_xs(.Medium) })
+    v.row(key, ui.Box { w: .Hug, max_w: 440.0, gap: 8.0, align: .Center, style: st }) { mut v =>
+        let _ = icon(atlas, mut v, "${key}-ic", ic, itone, 15.0)
+        v.text("${key}-tx", message, st_tx)
+        icon_button(atlas, mut v, "${key}-x", .X, .Ghost, .Xs, false, t, move on_dismiss)
+    }
+}

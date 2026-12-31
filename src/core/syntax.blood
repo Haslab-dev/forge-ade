@@ -1,0 +1,407 @@
+namespace forge_ade_blood.core.syntax
+
+/// Token kinds mapped to ForgeADE's native `editor_theme.go` syntax palette.
+@derive(Copy, Eq, Hash, Show)
+pub enum TokKind {
+    Plain
+    Keyword
+    TypeName
+    FuncName
+    StringLit
+    Comment
+    NumberLit
+    Operator
+    PropKey
+}
+
+/// One highlighted span on a single source line.
+pub struct Span {
+    kind: TokKind
+    text: str
+}
+
+/// Language identifier detected from file extension or markdown fence.
+pub fn detect_lang(path_or_lang: str) -> str {
+    let s = forge_ade_blood.rakit.permission.to_lower_ascii(path_or_lang.trim())
+    if s.ends_with(".blood") || s == "blood" { return "blood" }
+    if s.ends_with(".arca") || s == "arca" { return "arca" }
+    if s.ends_with(".go") || s == "go" || s == "golang" { return "go" }
+    if s.ends_with(".rs") || s == "rs" || s == "rust" { return "rust" }
+    if s.ends_with(".ts") || s.ends_with(".tsx") || s == "ts" || s == "tsx" || s == "typescript" { return "ts" }
+    if s.ends_with(".js") || s.ends_with(".jsx") || s.ends_with(".mjs") || s == "js" || s == "jsx" || s == "javascript" { return "js" }
+    if s.ends_with(".py") || s == "py" || s == "python" { return "python" }
+    if s.ends_with(".c") || s.ends_with(".h") || s.ends_with(".cpp") || s.ends_with(".cc") || s.ends_with(".hpp") || s.ends_with(".m") || s.ends_with(".mm") || s == "c" || s == "cpp" || s == "objc" { return "c" }
+    if s.ends_with(".json") || s.ends_with(".jsonc") || s == "json" { return "json" }
+    if s.ends_with(".yml") || s.ends_with(".yaml") || s == "yml" || s == "yaml" { return "yaml" }
+    if s.ends_with(".sh") || s.ends_with(".bash") || s.ends_with(".zsh") || s == "sh" || s == "bash" || s == "zsh" || s == "shell" { return "shell" }
+    if s.ends_with(".sql") || s == "sql" { return "sql" }
+    if s.ends_with(".html") || s.ends_with(".htm") || s.ends_with(".xml") || s == "html" { return "html" }
+    if s.ends_with(".css") || s.ends_with(".scss") || s == "css" { return "css" }
+    if s.ends_with(".md") || s.ends_with(".markdown") || s == "md" || s == "markdown" { return "markdown" }
+    if s.ends_with(".toml") || s == "toml" { return "toml" }
+    "plain"
+}
+
+pub fn lang_display_label(path_or_lang: str) -> str {
+    let l = detect_lang(path_or_lang)
+    if l == "blood" { "Blood" }
+    else if l == "arca" { "Arca" }
+    else if l == "go" { "Go" }
+    else if l == "rust" { "Rust" }
+    else if l == "ts" { "TypeScript" }
+    else if l == "js" { "JavaScript" }
+    else if l == "python" { "Python" }
+    else if l == "c" { "C / C++" }
+    else if l == "json" { "JSON" }
+    else if l == "yaml" { "YAML" }
+    else if l == "shell" { "Shell" }
+    else if l == "sql" { "SQL" }
+    else if l == "html" { "HTML" }
+    else if l == "css" { "CSS" }
+    else if l == "markdown" { "Markdown" }
+    else if l == "toml" { "TOML" }
+    else { "Plain Text" }
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+priv fn is_ident_cont(b: u8) -> bool {
+    is_ident_start(b) || (b >= 48 && b <= 57)
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn is_keyword(lang: str, w: str) -> bool {
+    if lang == "blood" {
+        return w == "pub" || w == "priv" || w == "fn" || w == "let" || w == "mut" || w == "move"
+            || w == "struct" || w == "enum" || w == "trait" || w == "impl" || w == "namespace"
+            || w == "if" || w == "else" || w == "match" || w == "for" || w == "in" || w == "while"
+            || w == "loop" || w == "return" || w == "break" || w == "continue" || w == "const"
+            || w == "needs" || w == "fails" || w == "provide" || w == "try" || w == "catch"
+            || w == "defer" || w == "is" || w == "true" || w == "false" || w == "test" || w == "assert"
+    }
+    if lang == "arca" {
+        return w == "fn" || w == "let" || w == "var" || w == "mut" || w == "pub" || w == "type"
+            || w == "struct" || w == "enum" || w == "actor" || w == "spawn" || w == "send"
+            || w == "import" || w == "export" || w == "module" || w == "if" || w == "else"
+            || w == "match" || w == "for" || w == "in" || w == "while" || w == "return"
+            || w == "break" || w == "continue" || w == "async" || w == "await" || w == "true"
+            || w == "false" || w == "nil" || w == "const" || w == "trait" || w == "impl"
+    }
+    if lang == "go" {
+        return w == "package" || w == "import" || w == "func" || w == "type" || w == "struct"
+            || w == "interface" || w == "map" || w == "chan" || w == "var" || w == "const"
+            || w == "if" || w == "else" || w == "switch" || w == "case" || w == "default"
+            || w == "for" || w == "range" || w == "return" || w == "defer" || w == "go"
+            || w == "select" || w == "break" || w == "continue" || w == "true" || w == "false" || w == "nil"
+    }
+    if lang == "rust" {
+        return w == "pub" || w == "fn" || w == "let" || w == "mut" || w == "struct" || w == "enum"
+            || w == "trait" || w == "impl" || w == "use" || w == "mod" || w == "crate" || w == "where"
+            || w == "if" || w == "else" || w == "match" || w == "for" || w == "in" || w == "while"
+            || w == "loop" || w == "return" || w == "async" || w == "await" || w == "move"
+            || w == "const" || w == "static" || w == "type" || w == "true" || w == "false" || w == "self" || w == "Self"
+    }
+    if lang == "js" || lang == "ts" {
+        return w == "import" || w == "export" || w == "from" || w == "default" || w == "function"
+            || w == "const" || w == "let" || w == "var" || w == "class" || w == "interface"
+            || w == "type" || w == "enum" || w == "extends" || w == "implements" || w == "new"
+            || w == "if" || w == "else" || w == "switch" || w == "case" || w == "for" || w == "of"
+            || w == "in" || w == "while" || w == "return" || w == "async" || w == "await"
+            || w == "try" || w == "catch" || w == "finally" || w == "throw" || w == "true"
+            || w == "false" || w == "null" || w == "undefined" || w == "this" || w == "readonly"
+    }
+    if lang == "python" {
+        return w == "def" || w == "class" || w == "import" || w == "from" || w == "as" || w == "if"
+            || w == "elif" || w == "else" || w == "for" || w == "in" || w == "while" || w == "return"
+            || w == "yield" || w == "with" || w == "try" || w == "except" || w == "finally"
+            || w == "raise" || w == "pass" || w == "break" || w == "continue" || w == "and"
+            || w == "or" || w == "not" || w == "is" || w == "lambda" || w == "async" || w == "await"
+            || w == "True" || w == "False" || w == "None" || w == "self"
+    }
+    if lang == "c" {
+        return w == "int" || w == "char" || w == "void" || w == "double" || w == "float" || w == "long"
+            || w == "short" || w == "unsigned" || w == "signed" || w == "const" || w == "static"
+            || w == "extern" || w == "struct" || w == "enum" || w == "union" || w == "typedef"
+            || w == "if" || w == "else" || w == "switch" || w == "case" || w == "for" || w == "while"
+            || w == "do" || w == "return" || w == "break" || w == "continue" || w == "sizeof"
+            || w == "class" || w == "namespace" || w == "template" || w == "auto" || w == "NULL" || w == "nullptr" || w == "true" || w == "false"
+    }
+    if lang == "shell" {
+        return w == "if" || w == "then" || w == "else" || w == "elif" || w == "fi" || w == "for"
+            || w == "do" || w == "done" || w == "while" || w == "case" || w == "esac" || w == "in"
+            || w == "function" || w == "export" || w == "local" || w == "return" || w == "exit" || w == "set"
+    }
+    if lang == "sql" {
+        let u = w.upper()
+        return u == "SELECT" || u == "FROM" || u == "WHERE" || u == "INSERT" || u == "INTO"
+            || u == "UPDATE" || u == "DELETE" || u == "CREATE" || u == "TABLE" || u == "INDEX"
+            || u == "JOIN" || u == "LEFT" || u == "INNER" || u == "ON" || u == "GROUP" || u == "ORDER"
+            || u == "BY" || u == "LIMIT" || u == "AS" || u == "AND" || u == "OR" || u == "NOT" || u == "NULL"
+    }
+    if lang == "json" || lang == "yaml" || lang == "toml" {
+        return w == "true" || w == "false" || w == "null"
+    }
+    false
+}
+
+priv fn is_builtin_type(w: str) -> bool {
+    w == "str" || w == "bool" || w == "u8" || w == "u16" || w == "u32" || w == "u64"
+        || w == "i8" || w == "i16" || w == "i32" || w == "i64" || w == "f32" || w == "f64"
+        || w == "usize" || w == "isize" || w == "string" || w == "error" || w == "byte"
+        || w == "rune" || w == "int32" || w == "int64" || w == "float32" || w == "float64"
+        || w == "Vec" || w == "Map" || w == "Option" || w == "Result" || w == "String"
+        || w == "Promise" || w == "Array" || w == "Record" || w == "any" || w == "number"
+}
+
+priv fn safe_slice(s: str, a: u64, b: u64) -> str {
+    let n = s.len()
+    let lo = if a > n { n } else { s.floor_char_boundary(a) }
+    let hi = if b > n { n } else { s.floor_char_boundary(b) }
+    if hi <= lo { "" } else { s[lo..hi].clone() }
+}
+
+/// Tokenize one source line into syntax-highlighted spans for JS/TS/Go/Rust/Python/C/Arca/Blood/etc.
+/// 100% UTF-8 safe and bounded against giant minified lines so Editor Mode never traps or stalls.
+pub fn highlight_line(line: str, lang: str) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let bytes = std.bytes.of_str(line)
+    let n = bytes.len()
+    if n == 0 { return out }
+    if n > 1024 {
+        out.push(Span { kind: .Plain, text: forge_ade_blood.core.fsutil.clip_utf8(line, 1024) })
+        return out
+    }
+    let i: u64 = 0
+    let hash_comment = lang == "python" || lang == "shell" || lang == "yaml" || lang == "toml"
+    let dash_comment = lang == "sql"
+
+    // Markdown & Plain text: keep prose intact as a single span per line (never shatter words).
+    if lang == "markdown" {
+        let tr = line.trim()
+        if tr.starts_with("#") {
+            out.push(Span { kind: .Keyword, text: line.clone() })
+            return out
+        }
+        if tr.starts_with("```") {
+            out.push(Span { kind: .Comment, text: line.clone() })
+            return out
+        }
+        if tr.starts_with(">") {
+            out.push(Span { kind: .Comment, text: line.clone() })
+            return out
+        }
+        out.push(Span { kind: .Plain, text: line.clone() })
+        return out
+    }
+    if lang == "plain" {
+        out.push(Span { kind: .Plain, text: line.clone() })
+        return out
+    }
+
+    while i < n {
+        let b = bytes[i]
+        // Non-ASCII UTF-8 bytes: advance cleanly over full multi-byte run.
+        if b >= 128 {
+            let start = i
+            i += 1
+            while i < n && bytes[i] >= 128 {
+                i += 1
+            }
+            out.push(Span { kind: .Plain, text: safe_slice(line, start, i) })
+            continue
+        }
+        // Line comments: //, #, --
+        if b == 47 && i + 1 < n && bytes[i + 1] == 47 && !hash_comment {
+            out.push(Span { kind: .Comment, text: safe_slice(line, i, n) })
+            break
+        }
+        if hash_comment && b == 35 {
+            out.push(Span { kind: .Comment, text: safe_slice(line, i, n) })
+            break
+        }
+        if dash_comment && b == 45 && i + 1 < n && bytes[i + 1] == 45 {
+            out.push(Span { kind: .Comment, text: safe_slice(line, i, n) })
+            break
+        }
+        // C/ObjC preprocessor (#import, #include, #define)
+        if lang == "c" && b == 35 {
+            out.push(Span { kind: .Keyword, text: safe_slice(line, i, n) })
+            break
+        }
+        // String literals ("...", '...', `...`)
+        if b == 34 || b == 39 || b == 96 {
+            let q = b
+            let start = i
+            i += 1
+            while i < n {
+                if bytes[i] == 92 && i + 1 < n {
+                    i += 2
+                    while i < n && (bytes[i] & 0xC0u8) == 0x80u8 {
+                        i += 1
+                    }
+                    continue
+                }
+                if bytes[i] == q {
+                    i += 1
+                    break
+                }
+                i += 1
+            }
+            let txt = safe_slice(line, start, i)
+            let k = if lang == "json" && i < n && safe_slice(line, i, n).trim().starts_with(":") {
+                TokKind.PropKey
+            } else {
+                TokKind.StringLit
+            }
+            out.push(Span { kind: k, text: txt })
+            continue
+        }
+        // Numbers (decimal & hex 0x...)
+        if is_digit(b) {
+            let start = i
+            i += 1
+            while i < n && (is_ident_cont(bytes[i]) || bytes[i] == 46) {
+                i += 1
+            }
+            out.push(Span { kind: .NumberLit, text: safe_slice(line, start, i) })
+            continue
+        }
+        // Identifiers / Keywords / Types / Function calls
+        if is_ident_start(b) {
+            let start = i
+            i += 1
+            while i < n && is_ident_cont(bytes[i]) {
+                i += 1
+            }
+            let word = safe_slice(line, start, i)
+            let kind = if is_keyword(lang, word) {
+                TokKind.Keyword
+            } else if is_builtin_type(word) || (bytes[start] >= 65 && bytes[start] <= 90) {
+                TokKind.TypeName
+            } else if i < n && bytes[i] == 40 {
+                TokKind.FuncName
+            } else if (lang == "yaml" || lang == "toml") && i < n && bytes[i] == 58 {
+                TokKind.PropKey
+            } else {
+                TokKind.Plain
+            }
+            out.push(Span { kind, text: word })
+            continue
+        }
+        // Plain / ASCII punctuation run
+        let start = i
+        i += 1
+        while i < n && bytes[i] < 128 && !is_ident_start(bytes[i]) && !is_digit(bytes[i]) && bytes[i] != 34 && bytes[i] != 39 && bytes[i] != 96 && bytes[i] != 47 && bytes[i] != 35 {
+            i += 1
+        }
+        out.push(Span { kind: .Plain, text: safe_slice(line, start, i) })
+    }
+    // Coalesce adjacent spans of identical kind for compact, jitter-free rendering.
+    let merged: Vec<Span> = []
+    for sp in out {
+        if !merged.is_empty() && merged[merged.len() - 1].kind == sp.kind {
+            let last_idx = merged.len() - 1
+            merged[last_idx].text = "${merged[last_idx].text}${sp.text}"
+        } else {
+            merged.push(Span { kind: sp.kind, text: sp.text.clone() })
+        }
+    }
+    merged
+}
+
+/// Resolve syntax color hex for a token kind in dark or light appearance (matching `editor_theme.go`).
+pub fn token_hex(kind: TokKind, dark: bool) -> u32 {
+    if dark {
+        match kind {
+            .Keyword => 0xC084FC,    // violet/purple keyword
+            .TypeName => 0x38BDF8,   // sky/cyan type
+            .FuncName => 0x93C5FD,   // blue function
+            .StringLit => 0x4ADE80,  // emerald string
+            .Comment => 0x7E7A8A,    // muted comment
+            .NumberLit => 0xFBBF24,  // amber number
+            .PropKey => 0xF472B6,    // pink/rose json/yaml key
+            .Operator => 0xCBD5E1,
+            .Plain => 0xF1EEF8,
+        }
+    } else {
+        match kind {
+            .Keyword => 0x7C3AED,
+            .TypeName => 0x0284C7,
+            .FuncName => 0x2563EB,
+            .StringLit => 0x15803D,
+            .Comment => 0x6B7280,
+            .NumberLit => 0xB45309,
+            .PropKey => 0xBE185D,
+            .Operator => 0x475569,
+            .Plain => 0x1F1824,
+        }
+    }
+}
+
+/// UTF-8 safe byte offset corresponding to skipping `cols` characters (ASCII fast-path).
+priv fn utf8_col_byte_offset(s: str, cols: u64) -> u64 {
+    if cols == 0 || s.is_empty() { return 0 }
+    let n = s.len()
+    let i: u64 = 0
+    let seen: u64 = 0
+    while i < n && seen < cols {
+        let b = s.byte(i)
+        let step: u64 = if b < 0x80u8 { 1 } else if b < 0xE0u8 { 2 } else if b < 0xF0u8 { 3 } else { 4 }
+        i = if i + step <= n { i + step } else { n }
+        seen += 1
+    }
+    i
+}
+
+/// Count UTF-8 characters in `s`.
+priv fn utf8_char_count(s: str) -> u64 {
+    let n = s.len()
+    let i: u64 = 0
+    let count: u64 = 0
+    while i < n {
+        let b = s.byte(i)
+        let step: u64 = if b < 0x80u8 { 1 } else if b < 0xE0u8 { 2 } else if b < 0xF0u8 { 3 } else { 4 }
+        i = if i + step <= n { i + step } else { n }
+        count += 1
+    }
+    count
+}
+
+/// Slice a single line starting at column `col` (used for horizontal scrolling in Editor & Code Blocks).
+pub fn slice_from_col(s: str, col: u64) -> str {
+    if col == 0 { return s.clone() }
+    let off = utf8_col_byte_offset(s, col)
+    if off >= s.len() { "" } else { s[off..s.len()].clone() }
+}
+
+/// Slice syntax-highlighted spans starting at column `col`, preserving exact token colors.
+pub fn slice_spans_from_col(spans: [Span], col: u64) -> Vec<Span> {
+    let out: Vec<Span> = []
+    if col == 0 {
+        for sp in spans { out.push(Span { kind: sp.kind, text: sp.text.clone() }) }
+        return out
+    }
+    let rem = col
+    for sp in spans {
+        if rem == 0 {
+            out.push(Span { kind: sp.kind, text: sp.text.clone() })
+            continue
+        }
+        let cc = utf8_char_count(sp.text)
+        if cc <= rem {
+            rem -= cc
+        } else {
+            let sliced = slice_from_col(sp.text, rem)
+            rem = 0
+            if !sliced.is_empty() {
+                out.push(Span { kind: sp.kind, text: sliced })
+            }
+        }
+    }
+    out
+}

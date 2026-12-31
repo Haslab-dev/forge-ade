@@ -1,0 +1,96 @@
+namespace forge_ade_blood.ui
+
+// Agent Automations Subview — scheduled workflows, trigger rules, approval gates, and secrets vault.
+// Built cleanly on `src/ui/kit/` components and official downloaded Tabler UI SVGs.
+
+pub fn draw_automations_surface(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let kt = s.kit_theme()
+    let st_h1 = v.style(ui.Style { color: .Some(kt.text), font: kt.font_heading(16.0, .SemiBold) })
+    let st_hdr = v.style(ui.Style { color: .Some(kt.text), font: kt.font_sm(.SemiBold) })
+    let st_tx = v.style(ui.Style { color: .Some(kt.text), font: kt.font_xs(.Medium) })
+    let st_mu = v.style(ui.Style { color: .Some(kt.text_muted), font: kt.font_xs(.Regular) })
+    let st_mono = v.style(ui.Style { color: .Some(kt.accent), font: kt.font_mono(11.5, .Medium) })
+
+    v.col("auto-surface", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("auto-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            v.row("auto-hl", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "auto-ic", .Clock, .Accent, 18.0)
+                v.text("auto-t", "Automations", st_h1)
+                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "auto-cnt", "${s.eng.integrations.schedules.len()} schedules", .Muted, .None, kt)
+            }
+            v.row("auto-hr", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                forge_ade_blood.ui.kit.button(
+                    s.tabler_atlas,
+                    mut v,
+                    "auto-cfg",
+                    "Configure in Settings",
+                    forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Settings) },
+                    kt,
+                    Msg.SetSettingsSection { section: .Automations },
+                )
+            }
+        }
+        forge_ade_blood.ui.kit.separator_h(mut v, "auto-sep", kt)
+
+        v.scroll("auto-body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            if s.eng.integrations.schedules.is_empty() {
+                forge_ade_blood.ui.kit.empty_state(
+                    s.tabler_atlas,
+                    mut v,
+                    "auto-empty",
+                    .Clock,
+                    "No scheduled automations yet",
+                    "Create cron triggers, bot review schedules, or approval-gated CI workflows in Settings → Automations.",
+                    "Open Automations Settings",
+                    kt,
+                    .Some(Msg.SetSettingsSection { section: .Automations }),
+                )
+            } else {
+                for i in 0..s.eng.integrations.schedules.len() {
+                    let sch = s.eng.integrations.schedules[i]
+                    let is_act = sch.status == "active" || sch.status == "scheduled"
+                    let cg = forge_ade_blood.ui.kit.open_card(mut v, "auto-card-$i", 14.0, 8.0, kt)
+                    defer v.end(move cg)
+                    v.row("auto-ct-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("auto-cl-$i", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "auto-cic-$i", .Bolt, if is_act { .Accent } else { .Muted }, 15.0)
+                            v.text("auto-cn-$i", sch.id, st_hdr)
+                            if !sch.next_run.is_empty() {
+                                v.text("auto-cr-$i", sch.next_run, st_mono)
+                            }
+                        }
+                        forge_ade_blood.ui.kit.badge(
+                            s.tabler_atlas,
+                            mut v,
+                            "auto-cb-$i",
+                            sch.status,
+                            if is_act { .Ok } else { .Muted },
+                            .Some(if is_act { .CircleCheck } else { .PlayerPause }),
+                            kt,
+                        )
+                    }
+                    if !sch.prompt.is_empty() {
+                        v.text("auto-cp-$i", sch.prompt, st_mu)
+                    }
+                    v.row("auto-cf-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("auto-cbot-$i", if sch.session_id.is_empty() { "Agent: Internal" } else { "Session: ${sch.session_id}" }, st_tx)
+                        forge_ade_blood.ui.kit.button(
+                            s.tabler_atlas,
+                            mut v,
+                            "auto-run-$i",
+                            "Run Now",
+                            forge_ade_blood.ui.kit.ButtonProps { variant: .AccentSoft, size: .Xs, icon: .Some(.PlayerPlay) },
+                            kt,
+                            Msg.InsertComposerText { text: sch.prompt.clone() },
+                        )
+                    }
+                }
+            }
+            let _ = pal
+        }
+    }
+}

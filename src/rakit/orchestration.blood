@@ -1,0 +1,121 @@
+namespace forge_ade_blood.rakit.orchestration
+
+/// Brain working memory (`agent/brain.go`): active goal, hypotheses, verified facts.
+pub struct BrainState {
+    goal: str = ""
+    hypotheses: Vec<str> = []
+    verified_facts: Vec<str> = []
+    open_questions: Vec<str> = []
+}
+
+pub fn BrainState.new(goal: str = "") -> BrainState {
+    BrainState {
+        goal: goal.clone(),
+        hypotheses: [],
+        verified_facts: [],
+        open_questions: [],
+    }
+}
+
+/// Single turn entry in the execution ledger (`agent/ledger.go` + `agent/telemetry.go`).
+pub struct LedgerEntry {
+    turn_index: u64 = 0
+    model: str = ""
+    input_tokens: u64 = 0
+    output_tokens: u64 = 0
+    cost_usd: f64 = 0.0
+    duration_ms: u64 = 0
+    tps: f64 = 0.0
+    tool_calls: u64 = 0
+}
+
+/// Session ledger tracking cumulative tokens, cost, and TPS across full LLM streams.
+pub struct SessionLedger {
+    entries: Vec<LedgerEntry> = []
+    total_input_tokens: u64 = 0
+    total_output_tokens: u64 = 0
+    total_cost_usd: f64 = 0.0
+}
+
+pub fn SessionLedger.new() -> SessionLedger {
+    SessionLedger {
+        entries: [],
+        total_input_tokens: 0,
+        total_output_tokens: 0,
+        total_cost_usd: 0.0,
+    }
+}
+
+pub fn SessionLedger.record(mut l: SessionLedger, move entry: LedgerEntry) {
+    l.total_input_tokens += entry.input_tokens
+    l.total_output_tokens += entry.output_tokens
+    l.total_cost_usd += entry.cost_usd
+    l.entries.push(move entry)
+}
+
+/// Compute tokens-per-second from full LLM stream (including tool-call deltas).
+pub fn compute_tps(output_tokens: u64, duration_ms: u64) -> f64 {
+    if duration_ms == 0 {
+        return 0.0
+    }
+    (output_tokens.to_f64() * 1000.0) / duration_ms.to_f64()
+}
+
+/// Verification gate (`agent/verification.go`) for post-edit checks.
+pub struct VerificationCheck {
+    name: str
+    command: str
+    passed: bool = false
+    output: str = ""
+}
+
+pub struct VerificationGate {
+    checks: Vec<VerificationCheck> = []
+}
+
+pub fn VerificationGate.new() -> VerificationGate {
+    VerificationGate { checks: [] }
+}
+
+pub fn VerificationGate.all_passed(g: VerificationGate) -> bool {
+    if g.checks.is_empty() {
+        return true
+    }
+    for c in g.checks {
+        if !c.passed {
+            return false
+        }
+    }
+    true
+}
+
+/// Swarm member descriptor (`agent/definitions.go` + swarm tools allowed across all personas).
+pub struct SwarmMember {
+    id: str
+    role: str
+    persona: str = "coder"
+    status: str = "idle"
+    model: str = ""
+}
+
+pub struct SwarmCoordinator {
+    members: Vec<SwarmMember> = []
+}
+
+pub fn SwarmCoordinator.new() -> SwarmCoordinator {
+    SwarmCoordinator { members: [] }
+}
+
+pub fn SwarmCoordinator.register(mut s: SwarmCoordinator, move m: SwarmMember) {
+    s.members.push(move m)
+}
+
+/// Check if a tool is always allowed across all personas (matches RakitKode v0.10+ rules).
+pub fn is_universal_tool(tool_name: str) -> bool {
+    tool_name == "load_mcp_tools"
+        || tool_name == "swarm_spawn"
+        || tool_name == "swarm_status"
+        || tool_name == "swarm_message"
+        || tool_name == "swarm_wait"
+        || tool_name == "tool_search"
+}

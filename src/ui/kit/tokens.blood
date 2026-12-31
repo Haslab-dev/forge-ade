@@ -1,0 +1,411 @@
+namespace forge_ade_blood.ui.kit
+
+// Unified ForgeADE Blood UI Kit — Design Tokens, Geist Typography Engine, and Responsive Layout Helpers.
+// Synthesizes BloodUI's pure semantic token architecture with PoraUI's typed specs and ForgeADE v2 Obsidian/Stone palettes.
+
+@derive(Copy, Eq, Hash, Show)
+pub enum FontWeight {
+    Regular
+    Medium
+    SemiBold
+    Bold
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ViewportClass {
+    /// `< 1024pt`: auto-overlay sidebar & drawer, compact headers, horizontal-scroll columns.
+    Compact
+    /// `1024..1359pt`: collapsible docked sidebar, clamped drawer.
+    Medium
+    /// `>= 1360pt`: full multi-pane IDE tiling (Rail + Sidebar + Main/Split + Drawer/Inspector).
+    Wide
+}
+
+/// Complete semantic UI theme derived cleanly from `ThemeManager` & `ColorPalette`.
+/// Pure Copy value — zero handles, zero heap allocation per frame.
+@derive(Copy)
+pub struct KitTheme {
+    pub dark: bool
+    pub font_size: f32
+    pub use_geist: bool
+    pub glass_enabled: bool
+    pub glass_opacity: f32
+
+    // Surfaces
+    pub canvas: ui.Color
+    pub chrome: ui.Color
+    pub rail: ui.Color
+    pub pane: ui.Color
+    pub pane_subtle: ui.Color
+    pub elevated: ui.Color
+    pub sidebar: ui.Color
+    pub toolbar: ui.Color
+    pub hover: ui.Color
+    pub active: ui.Color
+    pub scrim: ui.Color
+    pub studio_mat: ui.Color
+    pub hud_bg: ui.Color
+
+    // Borders & rings
+    pub border: ui.Color
+    pub border_subtle: ui.Color
+    pub border_strong: ui.Color
+    pub focus_ring: ui.Color
+
+    // Ink & semantic roles
+    pub text: ui.Color
+    pub text_muted: ui.Color
+    pub text_placeholder: ui.Color
+    pub text_inverse: ui.Color
+    pub accent: ui.Color
+    pub accent_fg: ui.Color
+    pub accent_bg: ui.Color
+    pub running: ui.Color
+    pub running_bg: ui.Color
+    pub ok: ui.Color
+    pub ok_bg: ui.Color
+    pub warn: ui.Color
+    pub warn_bg: ui.Color
+    pub danger: ui.Color
+    pub danger_bg: ui.Color
+    pub diff_add: ui.Color
+    pub diff_del: ui.Color
+
+    // Raw hex tokens for SVG tinting
+    pub hex_text: u32
+    pub hex_muted: u32
+    pub hex_accent: u32
+    pub hex_ok: u32
+    pub hex_warn: u32
+    pub hex_danger: u32
+    pub hex_inverse: u32
+}
+
+/// Construct a `KitTheme` from `ThemeManager` and its resolved `ColorPalette`.
+pub fn theme_from_manager(
+    tm: forge_ade_blood.core.theme.ThemeManager,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) -> KitTheme {
+    let fsize = if tm.font_size >= 10.0 && tm.font_size <= 22.0 {
+        tm.font_size
+    } else {
+        forge_ade_blood.core.theme.DEFAULT_FONT_SIZE
+    }
+    let use_geist = tm.font_family != "System"
+    let glass = tm.glass_enabled || tm.palette == .Glass
+    let g_alpha = if glass {
+        let clamped = if tm.glass_opacity < 0.35 { 0.35 } else if tm.glass_opacity > 0.96 { 0.96 } else { tm.glass_opacity }
+        clamped
+    } else {
+        1.0
+    }
+    let c_canvas = ui.Color.from_rgb(pal.canvas, g_alpha)
+    let c_sidebar = ui.Color.from_rgb(pal.sidebar, if glass { g_alpha * 0.94 } else { 1.0 })
+    let c_rail = ui.Color.from_rgb(pal.rail, if glass { g_alpha * 0.92 } else { 1.0 })
+    let c_toolbar = ui.Color.from_rgb(pal.toolbar, if glass { g_alpha * 0.96 } else { 1.0 })
+    let c_elev = ui.Color.from_rgb(pal.elevated, 1.0)
+    let c_ok = ui.Color.from_rgb(pal.ok, 1.0)
+    let c_warn = ui.Color.from_rgb(pal.warn, 1.0)
+    let c_danger = ui.Color.from_rgb(pal.danger, 1.0)
+    let c_run = ui.Color.from_rgb(pal.running, 1.0)
+    let c_acc = ui.Color.from_rgb(pal.accent, 1.0)
+
+    KitTheme {
+        dark: tm.dark,
+        font_size: fsize,
+        use_geist,
+        glass_enabled: glass,
+        glass_opacity: tm.glass_opacity,
+
+        canvas: c_canvas,
+        chrome: ui.Color.from_rgb(pal.chrome, 1.0),
+        rail: c_rail,
+        pane: ui.Color.from_rgb(pal.pane, g_alpha),
+        pane_subtle: ui.Color.from_rgb(pal.pane_subtle, g_alpha),
+        elevated: c_elev,
+        sidebar: c_sidebar,
+        toolbar: c_toolbar,
+        hover: pal.c_hover(),
+        active: pal.c_active(),
+        scrim: ui.Color.from_rgb(if tm.dark { 0x04060A } else { 0x1C1917 }, if tm.dark { 0.56 } else { 0.32 }),
+        studio_mat: ui.Color.from_rgb(pal.studio_mat, 1.0),
+        hud_bg: ui.Color.from_rgb(pal.hud_bg, 0.92),
+
+        border: pal.c_border(),
+        border_subtle: pal.c_border_subtle(),
+        border_strong: pal.c_border_strong(),
+        focus_ring: ui.Color.from_rgb(pal.running, 0.45),
+
+        text: ui.Color.from_rgb(pal.text, 1.0),
+        text_muted: ui.Color.from_rgb(pal.text_muted, 1.0),
+        text_placeholder: ui.Color.from_rgb(pal.placeholder, 1.0),
+        text_inverse: ui.Color.from_rgb(pal.accent_fg, 1.0),
+        accent: c_acc,
+        accent_fg: ui.Color.from_rgb(pal.accent_fg, 1.0),
+        accent_bg: ui.Color.from_rgb(pal.accent_bg, 1.0),
+        running: c_run,
+        running_bg: ui.Color.from_rgb(pal.running, 0.14),
+        ok: c_ok,
+        ok_bg: ui.Color.from_rgb(pal.ok, 0.14),
+        warn: c_warn,
+        warn_bg: ui.Color.from_rgb(pal.warn, 0.14),
+        danger: c_danger,
+        danger_bg: ui.Color.from_rgb(pal.danger, 0.14),
+        diff_add: ui.Color.from_rgb(pal.diff_add, 1.0),
+        diff_del: ui.Color.from_rgb(pal.diff_del, 1.0),
+
+        hex_text: pal.text,
+        hex_muted: pal.text_muted,
+        hex_accent: pal.accent,
+        hex_ok: pal.ok,
+        hex_warn: pal.warn,
+        hex_danger: pal.danger,
+        hex_inverse: pal.accent_fg,
+    }
+}
+
+/// Construct a `KitTheme` directly from a `ColorPalette` using default font size (14pt Geist).
+pub fn theme_from_palette(pal: forge_ade_blood.core.theme.ColorPalette, dark: bool) -> KitTheme {
+    let tm = forge_ade_blood.core.theme.ThemeManager { dark }
+    theme_from_manager(tm, pal)
+}
+
+/// Scale a point size proportionally to the user's configured interface font size (base 14pt).
+@inline
+pub fn KitTheme.pt(t: KitTheme, base_pt: f32) -> f32 {
+    forge_ade_blood.core.theme.scale_pt(base_pt, t.font_size)
+}
+
+@inline
+priv fn sans_face(use_geist: bool, w: FontWeight) -> u8 {
+    if use_geist {
+        match w {
+            .Regular => forge_ade_blood.core.theme.FACE_GEIST,
+            .Medium => forge_ade_blood.core.theme.FACE_GEIST_MEDIUM,
+            .SemiBold => forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD,
+            .Bold => forge_ade_blood.core.theme.FACE_GEIST_BOLD,
+        }
+    } else {
+        match w {
+            .Regular => ui.FACE_REGULAR,
+            .Medium => ui.FACE_MEDIUM,
+            .SemiBold => ui.FACE_SEMIBOLD,
+            .Bold => ui.FACE_BOLD,
+        }
+    }
+}
+
+@inline
+priv fn mono_face(use_geist: bool, w: FontWeight) -> u8 {
+    if use_geist {
+        match w {
+            .Regular => forge_ade_blood.core.theme.FACE_GEIST_MONO,
+            .Medium => forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM,
+            .SemiBold => forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD,
+            .Bold => forge_ade_blood.core.theme.FACE_GEIST_MONO_BOLD,
+        }
+    } else {
+        ui.FACE_MONO
+    }
+}
+
+/// Scaled UI sans font with strict Geist face binding (`explicit_face: true`).
+@inline
+pub fn KitTheme.font(t: KitTheme, base_pt: f32, weight: FontWeight) -> ui.Font {
+    ui.Font {
+        size_pt: t.pt(base_pt),
+        face: sans_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+    }
+}
+
+/// Scaled UI sans font with explicit alignment.
+@inline
+pub fn KitTheme.font_aligned(t: KitTheme, base_pt: f32, weight: FontWeight, align: ui.TextAlign) -> ui.Font {
+    ui.Font {
+        size_pt: t.pt(base_pt),
+        face: sans_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+        align,
+    }
+}
+
+/// Scaled heading font with tight 1.25× line height.
+@inline
+pub fn KitTheme.font_heading(t: KitTheme, base_pt: f32, weight: FontWeight) -> ui.Font {
+    let sz = t.pt(base_pt)
+    ui.Font {
+        size_pt: sz,
+        face: sans_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+        line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_TIGHT,
+        trim_line_height: true,
+    }
+}
+
+/// Scaled body/prose font with comfortable 1.45× line height.
+@inline
+pub fn KitTheme.font_body(t: KitTheme, base_pt: f32) -> ui.Font {
+    let sz = t.pt(base_pt)
+    ui.Font {
+        size_pt: sz,
+        face: sans_face(t.use_geist, .Regular),
+        explicit_face: t.use_geist,
+        line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_BODY,
+        trim_line_height: true,
+    }
+}
+
+/// Scaled chat prose font with 1.55× line height.
+@inline
+pub fn KitTheme.font_chat(t: KitTheme, base_pt: f32) -> ui.Font {
+    let sz = t.pt(base_pt)
+    ui.Font {
+        size_pt: sz,
+        face: sans_face(t.use_geist, .Regular),
+        explicit_face: t.use_geist,
+        line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_CHAT,
+        trim_line_height: true,
+    }
+}
+
+/// Scaled monospace font (`Geist Mono`) for code, tabular counters, shortcuts, and line numbers.
+@inline
+pub fn KitTheme.font_mono(t: KitTheme, base_pt: f32, weight: FontWeight) -> ui.Font {
+    ui.Font {
+        size_pt: t.pt(base_pt),
+        face: mono_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+    }
+}
+
+/// Scaled monospace code font with 1.50× line height.
+@inline
+pub fn KitTheme.font_code(t: KitTheme, base_pt: f32, weight: FontWeight) -> ui.Font {
+    let sz = t.pt(base_pt)
+    ui.Font {
+        size_pt: sz,
+        face: mono_face(t.use_geist, weight),
+        explicit_face: t.use_geist,
+        line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_CODE,
+        trim_line_height: true,
+    }
+}
+
+/// Standard ForgeADE v2 type scale shortcuts.
+@inline pub fn KitTheme.font_2xs(t: KitTheme, w: FontWeight) -> ui.Font { t.font(forge_ade_blood.core.theme.TEXT_2XS, w) }
+@inline pub fn KitTheme.font_xs(t: KitTheme, w: FontWeight) -> ui.Font { t.font(forge_ade_blood.core.theme.TEXT_UI_XS, w) }
+@inline pub fn KitTheme.font_sm(t: KitTheme, w: FontWeight) -> ui.Font { t.font(forge_ade_blood.core.theme.TEXT_UI_SM, w) }
+@inline pub fn KitTheme.font_base(t: KitTheme, w: FontWeight) -> ui.Font { t.font(forge_ade_blood.core.theme.TEXT_UI_BASE, w) }
+@inline pub fn KitTheme.font_lg(t: KitTheme, w: FontWeight) -> ui.Font { t.font(forge_ade_blood.core.theme.TEXT_UI_LG, w) }
+@inline pub fn KitTheme.font_xl(t: KitTheme, w: FontWeight) -> ui.Font { t.font(forge_ade_blood.core.theme.TEXT_UI_XL, w) }
+
+/// sRGB-blended hover fill (inspired by BloodUI `hover_fill`).
+@inline
+pub fn hover_fill(bg: ui.Color, fg: ui.Color) -> ui.Color {
+    ui.Color.over_srgb(bg, fg, 0.10)
+}
+
+/// sRGB-blended pressed fill (inspired by BloodUI `pressed_fill`).
+@inline
+pub fn pressed_fill(bg: ui.Color, fg: ui.Color) -> ui.Color {
+    ui.Color.over_srgb(bg, fg, 0.18)
+}
+
+/// Determine responsive viewport breakpoint class from live window width.
+@inline
+pub fn viewport_class(vw: f32) -> ViewportClass {
+    if vw > 0.0 && vw < 1024.0 {
+        .Compact
+    } else if vw > 0.0 && vw < 1360.0 {
+        .Medium
+    } else {
+        .Wide
+    }
+}
+
+/// Clamp modal width cleanly so dialogs never overflow narrow `860×540` viewports.
+pub fn responsive_modal_w(preferred: f32, vw: f32) -> f32 {
+    if vw <= 0.0 { return preferred }
+    let max_w = vw - 36.0
+    if max_w < 300.0 {
+        300.0
+    } else if preferred > max_w {
+        max_w
+    } else {
+        preferred
+    }
+}
+
+/// Clamp modal height cleanly so dialogs stay comfortably inside the viewport.
+pub fn responsive_modal_h(preferred: f32, vh: f32) -> f32 {
+    if vh <= 0.0 { return preferred }
+    let max_h = vh - 56.0
+    if max_h < 240.0 {
+        240.0
+    } else if preferred > max_h {
+        max_h
+    } else {
+        preferred
+    }
+}
+
+/// Responsive sidebar width clamped to `200..min(480, 38% vw)`.
+pub fn responsive_sidebar_w(preferred: f32, vw: f32) -> f32 {
+    let base = if preferred >= forge_ade_blood.core.theme.SIDEBAR_MIN_V2 {
+        preferred
+    } else {
+        forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2
+    }
+    let hi = if vw > 0.0 {
+        let frac = vw * 0.38
+        if frac < forge_ade_blood.core.theme.SIDEBAR_MAX_V2 { frac } else { forge_ade_blood.core.theme.SIDEBAR_MAX_V2 }
+    } else {
+        forge_ade_blood.core.theme.SIDEBAR_MAX_V2
+    }
+    if base > hi {
+        if hi < forge_ade_blood.core.theme.SIDEBAR_MIN_V2 { forge_ade_blood.core.theme.SIDEBAR_MIN_V2 } else { hi }
+    } else {
+        base
+    }
+}
+
+/// Responsive right drawer width clamped to `280..min(750, 60% vw)`.
+pub fn responsive_drawer_w(preferred: f32, vw: f32) -> f32 {
+    let base = if preferred >= forge_ade_blood.core.theme.DRAWER_MIN_V2 {
+        preferred
+    } else {
+        forge_ade_blood.core.theme.DRAWER_WIDTH_V2
+    }
+    let hi = if vw > 0.0 {
+        let frac = vw * 0.60
+        if frac < forge_ade_blood.core.theme.DRAWER_MAX_V2 { frac } else { forge_ade_blood.core.theme.DRAWER_MAX_V2 }
+    } else {
+        forge_ade_blood.core.theme.DRAWER_MAX_V2
+    }
+    if base > hi {
+        if hi < forge_ade_blood.core.theme.DRAWER_MIN_V2 { forge_ade_blood.core.theme.DRAWER_MIN_V2 } else { hi }
+    } else {
+        base
+    }
+}
+
+priv fn nibble_char(v: u32) -> str {
+    match v & 0xFu32 {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3",
+        4 => "4", 5 => "5", 6 => "6", 7 => "7",
+        8 => "8", 9 => "9", 10 => "A", 11 => "B",
+        12 => "C", 13 => "D", 14 => "E", _ => "F",
+    }
+}
+
+/// Format a 24-bit RGB hex (`0xRRGGBB`) as `#RRGGBB` for SVG `currentColor` substitution.
+pub fn hex_css(hex: u32) -> str {
+    let h0 = nibble_char((hex >> 20) & 0xFu32)
+    let h1 = nibble_char((hex >> 16) & 0xFu32)
+    let h2 = nibble_char((hex >> 12) & 0xFu32)
+    let h3 = nibble_char((hex >> 8) & 0xFu32)
+    let h4 = nibble_char((hex >> 4) & 0xFu32)
+    let h5 = nibble_char(hex & 0xFu32)
+    "#${h0}${h1}${h2}${h3}${h4}${h5}"
+}

@@ -76,12 +76,69 @@ priv fn draw_starter_card(
         v.on_click(Msg.InsertComposerText { text: prompt.clone() })
         v.row("${key}-icw", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: st_ic }) { mut v =>
             if !draw_cached_icon(s, mut v, "${key}-ic", icon, 15.0) {
-                v.icon_styled("${key}-fb", "sparkles", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 13.0, tint: .Color { color: c_accent }, overlay: false }, st_lbl)
+                let _ = draw_tabler_icon(s, mut v, "${key}-fb", "Sparkles", "a", 15.0)
             }
         }
         v.col("${key}-tx", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             v.text("${key}-lb", label, st_lbl)
             v.text("${key}-ds", desc, st_desc)
+        }
+    }
+}
+
+/// Fused landing tray: project chip + optional git branch (native `renderLandingTray`).
+priv fn draw_landing_tray(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    project_name: str,
+) {
+    let c_surface = forge_ade_blood.core.theme.rgb(pal.pane)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+    let st_tray = v.style(ui.Style {
+        bg: .Some(c_surface),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
+        pad: ui.Insets.xy(16.0, 7.0),
+    })
+    let st_chip = v.style(ui.Style {
+        hover_bg: .Some(ui.Color.from_rgb(pal.text, 0.06)),
+        radius: 6.0,
+        pad: ui.Insets.xy(7.0, 0.0),
+    })
+    let st_chip_tx = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    v.row("landing-tray", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_tray }) { mut v =>
+        v.row("tray-project", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_chip }) { mut v =>
+            v.on_click(Msg.ToggleWorkspacePicker)
+            let _ = draw_tabler_icon(s, mut v, "tray-proj-ic", "Folder", "m", 13.0)
+            v.text("tray-proj-tx", project_name, st_chip_tx)
+            let _ = draw_tabler_icon(s, mut v, "tray-proj-ch", "ChevronDown", "m", 11.0)
+        }
+        let root = s.eng.workspace_root.trim()
+        let br = if s.eng.git_status.branch.is_empty() { "" } else { s.eng.git_status.branch.clone() }
+        if !root.is_empty() && !br.is_empty() {
+            let dirty = s.eng.git_status.files.len()
+            v.row("tray-branch", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_chip }) { mut v =>
+                v.on_click(Msg.SetMode { mode: .Git })
+                let _ = draw_tabler_icon(s, mut v, "tray-br-ic", "GitBranch", "m", 13.0)
+                v.text("tray-br-tx", br, st_chip_tx)
+                if dirty > 0 {
+                    let st_d = v.style(ui.Style {
+                        bg: .Some(ui.Color.from_rgb(pal.warn, 0.14)),
+                        radius: 4.0,
+                        pad: ui.Insets.xy(5.0, 0.0),
+                    })
+                    let st_dw = v.style(ui.Style { color: .Some(c_warn), font: ui.Font.sized(10.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+                    v.row("tray-dirty", ui.Box { w: .Hug, h: .Fixed { pt: 16.0 }, align: .Center, style: st_d }) {
+                        mut v => v.text("tray-dirty-tx", "${dirty} uncommitted", st_dw)
+                    }
+                }
+                let _ = draw_tabler_icon(s, mut v, "tray-br-ch", "ChevronDown", "m", 11.0)
+            }
         }
     }
 }
@@ -109,16 +166,17 @@ pub fn draw_agent_home(
         v.col("ae-head", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
             v.row("ae-icon", ui.Box { w: .Fixed { pt: 54.0 }, h: .Fixed { pt: 54.0 }, align: .Center, justify: .Center, style: st_spark }) { mut v =>
                 if !draw_cached_icon(s, mut v, "ae-spark", "agent-spark", 30.0) {
-                    v.icon_styled("ae-ic", "sparkles", ui.Size { w: 26.0, h: 26.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 22.0, tint: .Color { color: c_accent }, overlay: false }, st_title)
+                    let _ = draw_tabler_icon(s, mut v, "ae-ic", "Sparkles", "a", 24.0)
                 }
             }
-            v.row("ae-title-row", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.row("ae-title-row", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 v.text("ae-title", "What should we do in", st_title)
                 let st_ws = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 6.0, pad: ui.Insets.xy(2.0, 0.0) })
                 v.row("ae-ws", ui.Box { w: .Hug, align: .Center, style: st_ws }) { mut v =>
                     v.on_click(Msg.ToggleWorkspacePicker)
-                    v.text("ae-proj", "${project}?", st_proj)
+                    v.text("ae-proj", project, st_proj)
                 }
+                v.text("ae-q", "?", st_title)
             }
             v.text("ae-sub", "Explore code, edit files, run tools, or plan multi-step tasks.", st_sub)
         }
@@ -150,7 +208,7 @@ pub fn draw_agent_surface(
     let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
     let c_accent_fg = forge_ade_blood.core.theme.rgb(pal.accent_fg)
-    let c_bubble = forge_ade_blood.core.theme.rgb(pal.user_bubble)
+    let c_bubble = forge_ade_blood.core.theme.rgb(pal.message_surface)
     let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
     let c_danger_bg = forge_ade_blood.core.theme.rgb(pal.danger_bg)
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
@@ -215,9 +273,9 @@ pub fn draw_agent_surface(
         pad: ui.Insets.xy(7.0, 2.0),
     })
 
-    v.col("agent-surface", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(24.0, 8.0), gap: 10.0 }) { mut v =>
+    v.col("agent-surface", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, top: 6.0, right: 24.0, bottom: 14.0, specified: true }, gap: 8.0 }) { mut v =>
         v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendPrompt)
-        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.StopActiveTurn)
 
         // Thread Find Bar (⌘F, matches Go `thread_find.go`)
         if s.show_thread_find {
@@ -246,34 +304,200 @@ pub fn draw_agent_surface(
                 }
             }
             v.row("tf-bar", ui.Box { w: .Fill, max_w: 800.0, gap: 8.0, align: .Center, style: st_tf_bar }) { mut v =>
-                v.icon_styled("tf-ic", "magnifyingglass", ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 12.0, tint: .Color { color: c_muted }, overlay: false }, st_muted)
+                let _ = draw_tabler_icon(s, mut v, "tf-ic", "Search", "m", 13.5)
                 v.field("tf-in", "Find in thread...", s.thread_find_query, ui.FieldSpec { style: st_tf_in, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetThreadFindQuery { value: val } })
                 if !s.thread_find_query.trim().is_empty() {
                     v.text("tf-cnt", "${match_cnt} matches", st_muted)
                 }
-                hdr_icon_btn(mut v, "tf-x", "xmark", false, pal, Msg.ToggleThreadFind)
+                hdr_tabler_btn(s, mut v, "tf-x", "X", false, pal, Msg.ToggleThreadFind)
             }
         }
 
         let lane = if s.eng.theme.chat_width == "comfortable" { forge_ade_blood.core.theme.CHAT_LANE_COMFORT } else if s.eng.theme.chat_width == "full" { 1400.0 } else { forge_ade_blood.core.theme.CHAT_LANE_WIDE }
-        v.scroll("msgs-scroll", ui.Box { w: .Fill, h: .Fill, max_w: lane, gap: 14.0, pad: ui.Insets.xy(forge_ade_blood.core.theme.CHAT_GUTTER_V2, 8.0) }) { mut v =>
+        let home_empty = match s.eng.rakit.agents.get_session(s.active_session_id) {
+            .Some(hs) => hs.messages.is_empty(),
+            .None => true,
+        }
+        let split_extra = s.split_layout_mode > 0 && s.eng.agent_open_tabs.len() > 1
+        if home_empty && !split_extra {
+            v.col("agent-home-shell", ui.Box { w: .Fill, h: .Fill, max_w: lane, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
+                draw_agent_home(s, mut v, pal)
+            }
+        } else if split_extra {
+            // Live Multi-Split Pane View (1×2 / 3-Pane / 2×2) wired to `s.split_layout_mode`
+            let max_panes: u64 = if s.split_layout_mode == 1 { 2 } else if s.split_layout_mode == 2 { 3 } else { 4 }
+            let pane_ids: Vec<str> = []
+            if !s.active_session_id.is_empty() { pane_ids.push(s.active_session_id.clone()) }
+            for tid in s.eng.agent_open_tabs {
+                if pane_ids.len() >= max_panes { break }
+                if tid != s.active_session_id { pane_ids.push(tid.clone()) }
+            }
+            let st_pane_card = v.style(ui.Style {
+                bg: .Some(c_canvas),
+                border: .Some(c_border),
+                border_w: 1.0,
+                radius: 10.0,
+                pad: ui.Insets.all(10.0),
+            })
+            let st_pane_hdr = v.style(ui.Style {
+                bg: .Some(c_toolbar),
+                border: .Some(c_border_sub),
+                border_w: 1.0,
+                radius: 6.0,
+                pad: ui.Insets.xy(8.0, 4.0),
+            })
+            v.col("agent-split-root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                v.row("agent-split-top", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    let top_n: u64 = if pane_ids.len() >= 2 { 2 } else { pane_ids.len() }
+                    for pi in 0..top_n {
+                        let pid = pane_ids[pi]
+                        let is_act = pid == s.active_session_id
+                        let st_p = if is_act {
+                            v.style(ui.Style { bg: .Some(c_canvas), border: .Some(forge_ade_blood.core.theme.rgb(pal.focus_pane_ring)), border_w: 1.5, radius: 10.0, pad: ui.Insets.all(10.0) })
+                        } else { st_pane_card }
+                        v.col("sp-t-$pi", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_p }) { mut v =>
+                            v.row("sp-th-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pane_hdr }) { mut v =>
+                                v.on_click(Msg.SelectSession { session_id: pid.clone() })
+                                let pt = match s.eng.rakit.agents.get_session(pid) { .Some(ps) => ps.name.clone(), .None => pid.clone() }
+                                v.text("sp-tt-$pi", pt, st_user)
+                                v.text("sp-tm-$pi", if is_act { "Focused" } else { "Focus" }, st_muted)
+                            }
+                            v.scroll("sp-ts-$pi", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                                if s.eng.rakit.agents.get_session(pid) is .Some(ps) {
+                                    for pm in ps.messages {
+                                        let ptxt = pm.text()
+                                        if pm.role == "user" {
+                                            v.row("spm-u-$pi-${pm.id}", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                                                v.col("spm-ub-$pi-${pm.id}", ui.Box { w: .Hug, max_w: 380.0, style: st_user_bubble }) { mut v =>
+                                                    v.text("spm-ut-$pi-${pm.id}", ptxt, st_user)
+                                                }
+                                            }
+                                        } else if !ptxt.trim().is_empty() {
+                                            draw_markdown_message(s, "sp-$pi-${pm.id}", ptxt, mut v, pal)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if pane_ids.len() > 2 {
+                    v.row("agent-split-bot", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                        for pi in 2..pane_ids.len() {
+                            let pid = pane_ids[pi]
+                            let is_act = pid == s.active_session_id
+                            let st_p = if is_act {
+                                v.style(ui.Style { bg: .Some(c_canvas), border: .Some(forge_ade_blood.core.theme.rgb(pal.focus_pane_ring)), border_w: 1.5, radius: 10.0, pad: ui.Insets.all(10.0) })
+                            } else { st_pane_card }
+                            v.col("sp-b-$pi", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_p }) { mut v =>
+                                v.row("sp-bh-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pane_hdr }) { mut v =>
+                                    v.on_click(Msg.SelectSession { session_id: pid.clone() })
+                                    let pt = match s.eng.rakit.agents.get_session(pid) { .Some(ps) => ps.name.clone(), .None => pid.clone() }
+                                    v.text("sp-bt-$pi", pt, st_user)
+                                    v.text("sp-bm-$pi", if is_act { "Focused" } else { "Focus" }, st_muted)
+                                }
+                                v.scroll("sp-bs-$pi", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                                    if s.eng.rakit.agents.get_session(pid) is .Some(ps) {
+                                        for pm in ps.messages {
+                                            let ptxt = pm.text()
+                                            if pm.role == "user" {
+                                                v.row("spbm-u-$pi-${pm.id}", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                                                    v.col("spbm-ub-$pi-${pm.id}", ui.Box { w: .Hug, max_w: 380.0, style: st_user_bubble }) { mut v =>
+                                                        v.text("spbm-ut-$pi-${pm.id}", ptxt, st_user)
+                                                    }
+                                                }
+                                            } else if !ptxt.trim().is_empty() {
+                                                draw_markdown_message(s, "spb-$pi-${pm.id}", ptxt, mut v, pal)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+        let st_chat_scroll = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+        v.scroll("msgs-scroll", ui.Box { w: .Fill, h: .Fill, style: st_chat_scroll }) { mut v =>
+        v.on_right_click(Msg.OpenContextMenuAt {
+            kind: "agent-pane",
+            name: "Agent Pane",
+            dir: "",
+            payload: "",
+            x: 520.0,
+            y: 220.0,
+        })
+        v.row("msgs-center", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+        v.on_right_click(Msg.OpenContextMenuAt {
+            kind: "agent-pane",
+            name: "Agent Pane",
+            dir: "",
+            payload: "",
+            x: 520.0,
+            y: 220.0,
+        })
+        v.col("msgs-lane", ui.Box { w: .Fill, h: .Hug, max_w: lane, gap: 10.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 24.0, specified: true } }) { mut v =>
             match s.eng.rakit.agents.get_session(s.active_session_id) {
                 .Some(sess) => {
-                    if sess.messages.is_empty() {
-                        draw_agent_home(s, mut v, pal)
-                    } else {
                         for m in sess.messages {
                             let txt = m.text()
                             if s.show_thread_find && !s.thread_find_query.trim().is_empty() && !str_matches_filter(txt, s.thread_find_query) {
                                 continue
                             }
                             if m.role == "user" {
+                                let prompt_tx = forge_ade_blood.ui.markdown.strip_user_attachments(txt)
+                                let att_paths = forge_ade_blood.ui.markdown.user_attachment_paths(txt)
                                 v.col("um-wrap-${m.id}", ui.Box { w: .Fill, gap: 4.0, align: .End }) { mut v =>
-                                    v.col("um-bub-${m.id}", ui.Box { w: .Hug, max_w: 580.0, style: st_user_bubble }) { mut v =>
-                                        v.text("um-tx-${m.id}", txt, st_user)
+                                    v.col("um-bub-${m.id}", ui.Box { w: .Hug, max_w: 580.0, gap: 8.0, style: st_user_bubble }) { mut v =>
+                                        v.on_right_click(Msg.OpenContextMenuAt {
+                                            kind: "agent-msg",
+                                            name: "User Message",
+                                            dir: "",
+                                            payload: txt.clone(),
+                                            x: 540.0,
+                                            y: 220.0,
+                                        })
+                                        if !prompt_tx.is_empty() {
+                                            v.text("um-tx-${m.id}", prompt_tx, st_user)
+                                        }
+                                        if !att_paths.is_empty() {
+                                            v.col("um-att-${m.id}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                                for ai in 0..att_paths.len() {
+                                                    let ap = att_paths[ai]
+                                                    let leaf = workspace_leaf(ap)
+                                                    let st_chip = v.style(ui.Style {
+                                                        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                                                        border: .Some(c_border),
+                                                        border_w: 1.0,
+                                                        radius: 6.0,
+                                                        pad: ui.Insets.xy(8.0, 3.0),
+                                                    })
+                                                    v.row("um-atch-${m.id}-$ai", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_chip }) { mut v =>
+                                                        v.on_click(Msg.CopyText { text: ap.clone() })
+                                                        v.text("um-atct-${m.id}-$ai", leaf, st_muted)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                    v.row("um-act-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                                        v.icon_styled("um-cp-${m.id}", "doc.on.doc", ui.Size { w: 11.5, h: 11.5 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 10.5, tint: .Color { color: c_muted }, overlay: false }, st_muted)
+                                    let um_ctx_txt = txt.clone()
+                                    v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
+                                        match ev.kind {
+                                            .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt {
+                                                kind: "agent-msg",
+                                                name: "User Message",
+                                                dir: "",
+                                                payload: um_ctx_txt.clone(),
+                                                x: ev.rect.x + ev.x,
+                                                y: ev.rect.y + ev.y,
+                                            }),
+                                            _ => .Pass,
+                                        }
+                                    })
+                                    v.row("um-act-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                                        v.on_click(Msg.CopyText { text: txt.clone() })
+                                        let _ = draw_tabler_icon(s, mut v, "um-cp-${m.id}", "Copy", "m", 12.5)
                                     }
                                 }
                             } else if txt.starts_with("Error:") {
@@ -287,93 +511,244 @@ pub fn draw_agent_surface(
                             } else {
                                 let th = m.thinking()
                                 let tc_count: u64 = 0
-                                for blk in m.blocks {
-                                    if blk.block_type == "tool_call" { tc_count += 1 }
+                                let last_tool_idx: u64 = 0
+                                for bi in 0..m.blocks.len() {
+                                    if m.blocks[bi].block_type == "tool_call" {
+                                        tc_count += 1
+                                        last_tool_idx = bi
+                                    }
                                 }
                                 let running = sess.state == .Running && m.id == s.streaming_msg_id
                                 let expanded = running || is_in_list(s.expanded_thinking, m.id)
+                                let has_work = !th.is_empty() || tc_count > 0 || running
+                                let st_resp_card = v.style(ui.Style {
+                                    bg: .Some(forge_ade_blood.core.theme.rgb(pal.pane_subtle)),
+                                    border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+                                    border_w: 1.0,
+                                    radius: 12.0,
+                                    pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0, specified: true },
+                                })
+                                let st_work_div = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.border)) })
                                 v.col("am-wrap-${m.id}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                                    if !th.is_empty() || tc_count > 0 || running {
-                                        let dur_str = m.worked_duration_str()
-                                        let w_lbl = if running {
-                                            "Working"
-                                        } else {
-                                            "Worked for ${dur_str}"
-                                        }
-                                        let st_worked = v.style(ui.Style {
-                                            hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-                                            radius: 6.0,
-                                            pad: ui.Insets.xy(4.0, 3.0),
+                                    // Unified Assistant Card wrapping Worked Group + Final Response (matches Screenshot 19.55.38)
+                                    v.col("am-card-${m.id}", ui.Box { w: .Fill, gap: 10.0, style: st_resp_card }) { mut v =>
+                                        v.on_right_click(Msg.OpenContextMenuAt {
+                                            kind: "agent-msg",
+                                            name: "Assistant Message",
+                                            dir: "",
+                                            payload: txt.clone(),
+                                            x: 520.0,
+                                            y: 260.0,
                                         })
-                                        let st_work_lbl = v.style(ui.Style {
-                                            color: .Some(if running { c_accent } else { c_muted }),
-                                            font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST),
-                                        })
-                                        v.row("am-wrk-${m.id}", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: st_worked }) { mut v =>
-                                            v.on_click(Msg.ToggleThinking { msg_id: m.id.clone() })
-                                            v.text("am-wrk-h-${m.id}", w_lbl, st_work_lbl)
-                                            v.text("am-wrk-c-${m.id}", if expanded { "▾" } else { "›" }, st_muted)
-                                        }
-                                        if expanded {
-                                            if !th.is_empty() {
-                                                v.col("am-th-${m.id}", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
-                                                    v.text("am-th-h-${m.id}", if running { "Thinking" } else { "Thought" }, st_muted)
-                                                    v.text("am-th-b-${m.id}", th, st_muted)
+                                        if has_work {
+                                            let dur_str = m.worked_duration_str()
+                                            let w_lbl = if running {
+                                                if m.duration_ms > 0 { "Working for ${dur_str}" } else { "Working" }
+                                            } else {
+                                                "Worked for ${dur_str}"
+                                            }
+                                            let st_worked_hdr = v.style(ui.Style {
+                                                hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                                radius: 6.0,
+                                                pad: ui.Insets.xy(4.0, 3.0),
+                                            })
+                                            let st_work_lbl = v.style(ui.Style {
+                                                color: .Some(if running { c_accent } else { c_muted }),
+                                                font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MEDIUM),
+                                            })
+                                            v.row("am-wrk-${m.id}", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: st_worked_hdr }) { mut v =>
+                                                v.on_click(Msg.ToggleThinking { msg_id: m.id.clone() })
+                                                v.text("am-wrk-h-${m.id}", w_lbl, st_work_lbl)
+                                                let _ = draw_tabler_icon(s, mut v, "am-wrk-c-${m.id}", if expanded { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
+                                            }
+                                            v.rect("am-wdiv-${m.id}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_work_div })
+                                            if expanded {
+                                                if tc_count > 0 {
+                                                    draw_worked_blocks(s, m.id, m.blocks, last_tool_idx, mut v, pal)
+                                                } else if !th.is_empty() {
+                                                    v.col("am-th-${m.id}", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
+                                                        v.text("am-th-b-${m.id}", th, st_muted)
+                                                    }
                                                 }
                                             }
-                                            if tc_count > 0 {
-                                                draw_tool_call_blocks(s, m.id, m.blocks, mut v, pal)
+                                        }
+                                        if tc_count > 0 {
+                                            for bi in (last_tool_idx + 1)..m.blocks.len() {
+                                                if m.blocks[bi].block_type == "text" && !m.blocks[bi].text.trim().is_empty() {
+                                                    draw_markdown_message(s, "${m.id}-fin-${bi}", m.blocks[bi].text, mut v, pal)
+                                                }
                                             }
+                                        } else if !txt.trim().is_empty() {
+                                            draw_markdown_message(s, m.id, txt, mut v, pal)
                                         }
                                     }
-                                    if !txt.trim().is_empty() {
-                                        draw_markdown_message(m.id, txt, mut v, pal)
+                                    let am_ctx_txt = txt.clone()
+                                    v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
+                                        match ev.kind {
+                                            .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt {
+                                                kind: "agent-msg",
+                                                name: "Assistant Message",
+                                                dir: "",
+                                                payload: am_ctx_txt.clone(),
+                                                x: ev.rect.x + ev.x,
+                                                y: ev.rect.y + ev.y,
+                                            }),
+                                            _ => .Pass,
+                                        }
+                                    })
+                                    if !running && (!txt.trim().is_empty() || has_work) {
+                                        let clock = forge_ade_blood.ui.markdown.clock_hhmm(m.timestamp_ns)
+                                        v.row("am-foot-${m.id}", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                                            v.row("am-fcp-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
+                                                v.on_click(Msg.CopyText { text: txt.clone() })
+                                                let _ = draw_tabler_icon(s, mut v, "am-fcp-${m.id}", "Copy", "m", 12.5)
+                                            }
+                                            if !clock.is_empty() {
+                                                v.text("am-clk-${m.id}", clock, st_muted)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
                 }
                 .None => v.text("no-sess", "Click + in the top bar to start a session.", st_muted),
             }
         }
+        }
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Wheel), { move ev =>
+            match ev.kind {
+                .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt {
+                    kind: "agent-pane",
+                    name: "Agent Pane",
+                    dir: "",
+                    payload: "",
+                    x: ev.rect.x + ev.x,
+                    y: ev.rect.y + ev.y,
+                }),
+                .Wheel { dx, dy, .. } => {
+                    if dx.abs() > 1.5 && dx.abs() > dy.abs() * 1.8 {
+                        .Send(Msg.PaneHScroll { dx })
+                    } else {
+                        .Pass
+                    }
+                }
+                _ => .Pass,
+            }
+        })
+        }
+        v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
+            match ev.kind {
+                .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt {
+                    kind: "agent-pane",
+                    name: "Agent Pane",
+                    dir: "",
+                    payload: "",
+                    x: ev.rect.x + ev.x,
+                    y: ev.rect.y + ev.y,
+                }),
+                _ => .Pass,
+            }
+        })
+        }
+
+        // Queued Prompts Tray above Review Bar (matches native `renderSteerQueueTray`, Screenshot 19.57.31)
+        if !s.queued_prompts.is_empty() {
+            let st_qcard = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                border: .Some(c_border),
+                border_w: 1.0,
+                radius: 10.0,
+                pad: ui.Insets.xy(12.0, 8.0),
+            })
+            let st_qrow = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+                border: .Some(c_border),
+                border_w: 1.0,
+                radius: 8.0,
+                pad: ui.Insets.xy(10.0, 6.0),
+            })
+            let st_qhdr = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+            v.col("steer-queue-tray", ui.Box { w: .Fill, max_w: lane, gap: 6.0, style: st_qcard }) { mut v =>
+                v.row("sq-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("sq-hl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.on_click(Msg.ToggleQueuedCollapsed)
+                        let _ = draw_tabler_icon(s, mut v, "sq-hc", if s.queued_collapsed { "ChevronRight" } else { "ChevronDown" }, "m", 12.0)
+                        v.text("sq-ht", "Queued Prompts (${s.queued_prompts.len()})", st_qhdr)
+                    }
+                    v.row("sq-clr", ui.Box { w: .Hug }) { mut v =>
+                        v.on_click(Msg.ClearQueuedPrompts)
+                        v.text("sq-clrt", "Clear", st_muted)
+                    }
+                }
+                if !s.queued_collapsed {
+                    for qi in 0..s.queued_prompts.len() {
+                        let qp = s.queued_prompts[qi]
+                        let qshort = forge_ade_blood.core.fsutil.clip_ellipsis(qp, 72)
+                        v.row("sq-item-$qi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_qrow }) { mut v =>
+                            v.text("sq-tx-$qi", "⋮⋮  ${qshort}", st_body)
+                            v.row("sq-acts-$qi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                if qi == 0 {
+                                    chip_btn(mut v, "sq-st-$qi", "↑ Steer", "", true, pal, Msg.SteerPrompt { text: qp.clone() })
+                                }
+                                hdr_tabler_btn(s, mut v, "sq-rm-$qi", "Trash", false, pal, Msg.RemoveQueuedPrompt { index: qi })
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // Multi-File Review Bar above Composer (matches Go `review_bar.go` 1:1)
-        let home_empty = match s.eng.rakit.agents.get_session(s.active_session_id) {
-            .Some(hs) => hs.messages.is_empty(),
-            .None => false,
-        }
         if !home_empty && !s.eng.git_status.files.is_empty() {
             let st_chg = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
                 border: .Some(c_border),
                 border_w: 1.0,
                 radius: 8.0,
-                pad: ui.Insets.xy(10.0, 6.0),
+                pad: ui.Insets.xy(12.0, 6.0),
             })
             let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
-            let st_chg_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
+            let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
+            let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
+            let st_chg_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+            let st_add_tx = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+            let st_del_tx = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+            let st_ghost = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+            let st_ghost_tx = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MEDIUM) })
             let st_accept = v.style(ui.Style {
                 bg: .Some(c_ok),
                 radius: 6.0,
-                pad: ui.Insets.xy(11.0, 5.0),
+                pad: ui.Insets.xy(12.0, 5.0),
             })
-            let st_accept_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
+            let st_accept_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x0B1A12)), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
             let first_file = workspace_leaf(s.eng.git_status.files[0].path)
             let fc = s.eng.git_status.files.len()
             let fc_lbl = if fc == 1 { "1 file changed" } else { "$fc files changed" }
-            v.row("comp-chg-bar", ui.Box { w: .Fill, max_w: 800.0, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_chg }) { mut v =>
-                v.row("comp-chg-l", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    svg_icon(mut v, "comp-chg-ic", "git", 13.0, c_accent)
+            v.row("comp-chg-bar", ui.Box { w: .Fill, max_w: lane, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_chg }) { mut v =>
+                v.row("comp-chg-l", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                    let _ = draw_tabler_icon(s, mut v, "comp-chg-ic", "GitBranch", "a", 13.5)
                     v.text("comp-chg-t", fc_lbl, st_chg_tx)
+                    if s.eng.git_status.insertions > 0 {
+                        v.text("comp-chg-add", "+${s.eng.git_status.insertions}", st_add_tx)
+                    }
+                    if s.eng.git_status.deletions > 0 {
+                        v.text("comp-chg-del", "-${s.eng.git_status.deletions}", st_del_tx)
+                    }
                     v.text("comp-chg-f", first_file, st_muted)
                 }
                 v.row("comp-chg-r", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    chip_btn(mut v, "comp-chg-show", "Show ${fc}", "", false, pal, Msg.SetMode { mode: .Git })
-                    if s.eng.rakit.checkpoint_turn > 0 {
-                        chip_btn(mut v, "comp-chg-undo", "Revert", "arrow.uturn.backward", false, pal, Msg.UndoCheckpoint)
+                    v.row("comp-chg-show", ui.Box { w: .Hug, align: .Center, style: st_ghost }) { mut v =>
+                        v.on_click(Msg.SetMode { mode: .Git })
+                        v.text("comp-chg-showt", "Show ${fc}", st_ghost_tx)
                     }
-                    chip_btn(mut v, "comp-chg-diff", "Review Diff", "doc.text.magnifyingglass", false, pal, Msg.SetRightDrawerTab { tab: .Changes })
+                    v.row("comp-chg-diff", ui.Box { w: .Hug, align: .Center, style: st_ghost }) { mut v =>
+                        v.on_click(Msg.SetRightDrawerTab { tab: .Changes })
+                        v.text("comp-chg-difft", "Review Diff", st_ghost_tx)
+                    }
+                    if s.eng.rakit.checkpoint_turn > 0 {
+                        chip_btn(mut v, "comp-chg-undo", "Revert", "", false, pal, Msg.UndoCheckpoint)
+                    }
                     v.row("comp-chg-acc", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: st_accept }) { mut v =>
                         v.on_click(Msg.StageAll)
                         v.text("comp-chg-acct", "✓ Accept All", st_accept_tx)
@@ -441,7 +816,7 @@ pub fn draw_agent_surface(
                         if shown >= 6 { break }
                         v.row("cam-$fi", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
                             v.on_click(Msg.InsertComposerText { text: "@$rel " })
-                            v.icon_styled("cami-$fi", "doc.text", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 10.5, tint: .Color { color: c_muted }, overlay: false }, st_muted)
+                            draw_lang_icon(s, mut v, "cami-$fi", workspace_leaf(rel), 13.0)
                             v.text("camt-$fi", rel, st_body)
                         }
                         shown += 1
@@ -450,40 +825,112 @@ pub fn draw_agent_surface(
             }
         }
 
+        let sess_running = match s.eng.rakit.agents.get_session(s.active_session_id) {
+            .Some(ss) => ss.state == .Running,
+            .None => false,
+        }
+        // Animated Working Indicator Strip ported 1:1 from native `chat_style.go` (Braille spinner + rotating wait verbs)
+        if sess_running {
+            let glyphs: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+            let words: [str; 10] = [
+                "Forging…",
+                "Pondering…",
+                "Synthesizing…",
+                "Brewing code…",
+                "Untangling logic…",
+                "Connecting the dots…",
+                "Orchestrating…",
+                "Crafting changes…",
+                "Channeling bits…",
+                "Weaving context…",
+            ]
+            let g_lbl = glyphs[s.anim_tick % 10]
+            let w_lbl = words[(s.anim_tick / 6) % 10]
+            let phase_lbl = "${g_lbl}  ${w_lbl}"
+            let st_wstrip = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+                border: .Some(c_border),
+                border_w: 1.0,
+                radius: 10.0,
+                pad: ui.Insets.xy(12.0, 6.0),
+            })
+            let st_wtx = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MEDIUM) })
+            v.row("working-strip", ui.Box { w: .Fill, max_w: lane, h: .Fixed { pt: 32.0 }, align: .Center, style: st_wstrip }) { mut v =>
+                v.text("working-strip-tx", phase_lbl, st_wtx)
+            }
+        }
+
         // Floating Rounded Composer Card (with integrated workspace/branch footer matching Go ForgeADE)
+        let project_leaf = workspace_leaf(s.eng.workspace_root)
+        if home_empty {
+            v.col("home-fuse", ui.Box { w: .Fill, max_w: lane, gap: 0.0, align: .Center }) { mut v =>
+                draw_landing_tray(s, mut v, pal, project_leaf)
+            }
+        }
         let st_comp_white = v.style(ui.Style {
-            bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-            border: .Some(c_border),
+            bg: .Some(forge_ade_blood.core.theme.rgb(if home_empty { pal.pane } else { pal.elevated })),
+            border: .Some(forge_ade_blood.core.theme.rgb(pal.border_strong)),
             border_w: 1.0,
             radius: 14.0,
-            pad: ui.Insets.xy(14.0, 10.0),
-            shadow_blur: 14.0,
-            shadow_dy: 3.0,
-            shadow_alpha: 0.08,
+            pad: ui.Insets.xy(14.0, 11.0),
+            shadow_blur: if home_empty { 0.0 } else { 14.0 },
+            shadow_dy: if home_empty { 0.0 } else { 3.0 },
+            shadow_alpha: if home_empty { 0.0 } else { 0.14 },
         })
         let st_comp_in_clean = v.style(ui.Style {
-            bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+            bg: .Some(forge_ade_blood.core.theme.rgb(if home_empty { pal.pane } else { pal.elevated })),
             color: .Some(c_text),
             pad: ui.Insets.xy(2.0, 4.0),
-            font: ui.Font.sized(13.2, forge_ade_blood.core.theme.FACE_GEIST),
+            font: ui.Font.sized(13.5, forge_ade_blood.core.theme.FACE_GEIST),
         })
         let br = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
         let lane_c = if s.eng.theme.chat_width == "comfortable" { forge_ade_blood.core.theme.CHAT_LANE_COMFORT } else if s.eng.theme.chat_width == "full" { 1400.0 } else { forge_ade_blood.core.theme.CHAT_LANE_WIDE }
+        let has_draft = !s.prompt_draft.trim().is_empty()
+        let st_send_dyn = v.style(ui.Style {
+            bg: .Some(if sess_running || has_draft { c_text } else { forge_ade_blood.core.theme.rgb(pal.canvas) }),
+            border: .Some(if sess_running || has_draft { c_text } else { c_border }),
+            border_w: 1.0,
+            radius: 999.0,
+        })
+        let placeholder_tx = if sess_running { "Keep typing to queue follow-up changes..." } else { "Ask anything, @ threads or files, $ skills, or / commands" }
         v.col("composer-card", ui.Box { w: .Fill, max_w: lane_c, gap: 8.0, style: st_comp_white }) { mut v =>
-            v.field("prompt-in", "Ask anything, @ threads or files, $ skills, or / commands", s.prompt_draft, ui.FieldSpec { style: st_comp_in_clean, h: .Fixed { pt: 36.0 } }, { move val =>
+            // Attached files chips (matches Screenshot 19.55.38)
+            if !s.attached_files.is_empty() {
+                v.row("comp-att-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    for ai in 0..s.attached_files.len() {
+                        let af = s.attached_files[ai]
+                        let st_af = v.style(ui.Style {
+                            bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+                            border: .Some(c_border),
+                            border_w: 1.0,
+                            radius: 6.0,
+                            pad: ui.Insets.xy(8.0, 4.0),
+                        })
+                        v.row("comp-af-$ai", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_af }) { mut v =>
+                            draw_lang_icon(s, mut v, "comp-afi-$ai", workspace_leaf(af), 13.0)
+                            v.text("comp-aft-$ai", workspace_leaf(af), st_muted)
+                            v.row("comp-afx-$ai", ui.Box { w: .Hug }) { mut v =>
+                                v.on_click(Msg.RemoveAttachedFile { index: ai })
+                                v.text("comp-afxt-$ai", "×", st_muted)
+                            }
+                        }
+                    }
+                }
+            }
+            v.field("prompt-in", placeholder_tx, s.prompt_draft, ui.FieldSpec { style: st_comp_in_clean, h: .Fixed { pt: 36.0 } }, { move val =>
                 Msg.SetPromptDraft { value: val }
             })
             v.row("comp-mid", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
                 v.row("comp-left", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     let st_plus = v.style(ui.Style {
-                        border: .Some(c_border),
-                        border_w: 1.0,
                         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                        pressed_bg: .Some(pal.c_active()),
                         radius: 6.0,
+                        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
                     })
                     v.row("cp-plus", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st_plus }) { mut v =>
                         v.on_click(Msg.SetRightDrawerTab { tab: .Files })
-                        v.icon_styled("cp-plus-ic", "plus", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 11.5, tint: .Color { color: c_muted }, overlay: false }, st_muted)
+                        let _ = draw_tabler_icon(s, mut v, "cp-plus-ic", "Plus", "m", 14.0)
                     }
                     let cur_perm = match s.eng.rakit.agents.get_session(s.active_session_id) {
                         .Some(sess) => sess.permission_mode,
@@ -493,8 +940,9 @@ pub fn draw_agent_surface(
                     let perm_lbl = if is_yolo { "Full access" } else { cur_perm.label() }
                     v.row("cp-perm", ui.Box { w: .Hug, gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }) { mut v =>
                         v.on_click(Msg.CyclePermMode)
-                        v.icon_styled("cp-pi", "shield", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.0, tint: .Color { color: if is_yolo { c_warn } else { c_muted } }, overlay: false }, if is_yolo { st_warn_tx } else { st_muted })
+                        let _ = draw_tabler_icon(s, mut v, "cp-pi", "ShieldCheck", if is_yolo { "a" } else { "m" }, 13.0)
                         v.text("cp-pt", perm_lbl, if is_yolo { st_warn_tx } else { st_muted })
+                        let _ = draw_tabler_icon(s, mut v, "cp-pc", "ChevronDown", "m", 11.0)
                     }
                 }
                 v.row("comp-right", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -527,38 +975,77 @@ pub fn draw_agent_surface(
                         radius: 7.0,
                         pad: ui.Insets.xy(7.0, 4.0),
                     })
-                    let st_mtx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
+                    let st_mtx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
                     v.row("cp-model", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_mbtn }) { mut v =>
                         v.on_click(Msg.ToggleModelPicker)
-                        v.icon_styled("cp-mi", "sparkles", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 1u8, pt_size: 11.5, tint: .Color { color: c_accent }, overlay: false }, st_mtx)
+                        let _ = draw_tabler_icon(s, mut v, "cp-mi", "Sparkles", "a", 13.0)
                         v.text("cp-mt", mdisp, st_mtx)
+                        let _ = draw_tabler_icon(s, mut v, "cp-mc", "ChevronDown", "m", 11.5)
                     }
                     let effort_lbl = match s.eng.rakit.agents.get_session(s.active_session_id) {
                         .Some(ss) => effort_display_name(if ss.reasoning_effort.is_empty() { s.reasoning_effort.clone() } else { ss.reasoning_effort.clone() }),
                         .None => effort_display_name(s.reasoning_effort),
                     }
-                    chip_btn(mut v, "cp-effort", effort_lbl, "", false, pal, Msg.CycleEffort)
-                    hdr_icon_btn(mut v, "cp-mic", "mic", false, pal, Msg.Noop)
-                    v.row("comp-send", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_send }) { mut v =>
-                        v.on_click(Msg.SendPrompt)
-                        let st_up = v.style(ui.Style { color: .Some(c_canvas) })
-                        v.icon_styled("comp-send-ic", "arrow.up", ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec { kind: .Symbol, weight: 2u8, pt_size: 12.0, tint: .Color { color: c_canvas }, overlay: false }, st_up)
+                    chip_tabler_trailing_btn(s, mut v, "cp-effort", effort_lbl, "ChevronDown", false, pal, Msg.CycleEffort)
+                    if sess_running && has_draft {
+                        chip_btn(mut v, "cp-queue", "+ Queue", "", false, pal, Msg.QueuePrompt)
+                        let st_steer = v.style(ui.Style {
+                            bg: .Some(forge_ade_blood.core.theme.rgb(0xF4A6D7)),
+                            radius: 999.0,
+                            pad: ui.Insets.xy(12.0, 5.0),
+                        })
+                        let st_steer_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x1D1929)), font: ui.Font.sized(11.8, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
+                        v.row("cp-steer", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: st_steer }) { mut v =>
+                            v.on_click(Msg.SteerPrompt { text: s.prompt_draft.clone() })
+                            v.text("cp-steert", "Steer", st_steer_tx)
+                        }
+                    } else if !sess_running {
+                        hdr_tabler_btn(s, mut v, "cp-mic", "Volume", false, pal, Msg.Noop)
+                    }
+                    v.row("comp-send", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_send_dyn }) { mut v =>
+                        if sess_running {
+                            v.on_click(Msg.StopActiveTurn)
+                            let st_stop = v.style(ui.Style { bg: .Some(c_canvas), radius: 2.0 })
+                            v.rect("comp-stop-sq", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: st_stop })
+                        } else {
+                            v.on_click(Msg.SendPrompt)
+                            let _ = draw_tabler_icon(s, mut v, "comp-send-ic", "ArrowUp", if has_draft { "i" } else { "m" }, 14.0)
+                        }
                     }
                 }
             }
-            v.row("comp-bot", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
-                v.row("cb-l", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
-                    v.text("cb-loc", "Local", st_muted)
-                    v.row("cb-br", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                        v.on_click(Msg.SetMode { mode: .Git })
-                        v.icon_styled("cb-bi", "arrow.triangle.branch", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 10.5, tint: .Color { color: c_muted }, overlay: false }, st_muted)
-                        v.text("cb-bt", br, st_muted)
+            if !home_empty {
+                let st_add_f = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.diff_add)), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+                let st_del_f = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.diff_del)), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+                let loc_lbl = if s.eng.workspace_root.starts_with("ssh://") { "Remote" } else { "Local" }
+                v.row("comp-bot", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets { left: 2.0, top: 2.0, right: 2.0, bottom: 0.0, specified: true } }) { mut v =>
+                    v.row("cb-l", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                        v.row("cb-loc-w", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                            v.on_click(Msg.ToggleWorkspacePicker)
+                            let _ = draw_tabler_icon(s, mut v, "cb-loc-ic", "Globe", "m", 12.0)
+                            v.text("cb-loc", loc_lbl, st_muted)
+                        }
+                        v.row("cb-br", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                            v.on_click(Msg.SetMode { mode: .Git })
+                            let _ = draw_tabler_icon(s, mut v, "cb-bi", "GitBranch", "m", 12.0)
+                            v.text("cb-bt", br, st_muted)
+                        }
+                        if !s.eng.git_status.files.is_empty() {
+                            v.row("cb-fc", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                                v.text("cb-fcn", "${s.eng.git_status.files.len()} files", st_muted)
+                                if s.eng.git_status.insertions > 0 {
+                                    v.text("cb-fca", "+${s.eng.git_status.insertions}", st_add_f)
+                                }
+                                if s.eng.git_status.deletions > 0 {
+                                    v.text("cb-fcd", "-${s.eng.git_status.deletions}", st_del_f)
+                                }
+                            }
+                        }
                     }
-                    if !s.eng.git_status.files.is_empty() {
-                        v.text("cb-fc", "${s.eng.git_status.files.len()} files", st_muted)
+                    if sess_running {
+                        v.text("cb-wrk", "Working · esc to stop", st_muted)
                     }
                 }
-                v.text("cb-st", s.status_banner, st_muted)
             }
         }
     }
@@ -588,6 +1075,7 @@ pub fn draw_model_picker_popover(
         shadow_blur: 30.0,
         shadow_dy: 10.0,
         shadow_alpha: 0.22,
+        clip_children: true,
         overlay: true,
         blocks_input: true,
     })
@@ -605,13 +1093,15 @@ pub fn draw_model_picker_popover(
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
     let cur_model = s.eng.rakit.llm.active_model()
 
-    v.col("model-pop", ui.Box { w: .Fixed { pt: 640.0 }, h: .Fixed { pt: 500.0 }, style: st_modal }) { mut v =>
+    let mw = forge_ade_blood.ui.kit.responsive_modal_w(v.width(), 640.0)
+    let mh = forge_ade_blood.ui.kit.responsive_modal_h(v.height(), 500.0)
+    v.col("model-pop", ui.Box { w: .Fixed { pt: mw }, h: .Fixed { pt: mh }, style: st_modal }) { mut v =>
         // Top Search Bar + Providers button
         v.row("mp-top", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-            v.icon_styled("mp-si", "magnifyingglass", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 13.0, tint: .Color { color: c_muted }, overlay: false }, st_mu)
+            let _ = draw_tabler_icon(s, mut v, "mp-si", "Search", "m", 14.0)
             v.field("mp-q", "Search models, providers, or harnesses...", s.model_search_query, ui.FieldSpec { style: st_in, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetModelSearch { value: val } })
-            chip_btn(mut v, "mp-cfg", "Providers", "gearshape", false, pal, Msg.SetSettingsSection { section: .Providers })
-            hdr_icon_btn(mut v, "mp-x", "xmark", false, pal, Msg.CloseOverlays)
+            chip_tabler_btn(s, mut v, "mp-cfg", "Providers", "Settings", false, pal, Msg.SetSettingsSection { section: .Providers })
+            hdr_tabler_btn(s, mut v, "mp-x", "X", false, pal, Msg.CloseOverlays)
         }
         v.rect("mp-sep-t", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
 
@@ -692,7 +1182,7 @@ pub fn draw_model_picker_popover(
                         v.row("mpm-$mi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
                             v.on_click(Msg.SelectModel { model_id: mid.clone() })
                             v.row("mpml-$mi", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
-                                v.icon_styled("mpmi-$mi", "sparkles", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 11.5, tint: .Color { color: c_accent }, overlay: false }, st_m)
+                                let _ = draw_tabler_icon(s, mut v, "mpmi-$mi", "Sparkles", "a", 13.0)
                                 v.text("mpmt-$mi", mid, st_m)
                             }
                             if is_act {
@@ -767,7 +1257,7 @@ pub fn draw_acp_picker_popover(
     v.col("acp-pop", ui.Box { w: .Fixed { pt: 320.0 }, h: .Hug, gap: 6.0, style: st_card }) { mut v =>
         v.row("ap-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
             v.text("ap-t", "Execution Engine & ACP Driver", st_hdr)
-            hdr_icon_btn(mut v, "ap-x", "xmark", false, pal, Msg.CloseOverlays)
+            hdr_tabler_btn(s, mut v, "ap-x", "X", false, pal, Msg.CloseOverlays)
         }
         let is_bi = s.active_driver == "builtin"
         v.row("ap-bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { bg: if is_bi { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) }) }) { mut v =>
@@ -815,14 +1305,14 @@ pub fn draw_quota_popover(
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
     let st_card = v.style(ui.Style {
-        bg: .Some(c_canvas),
-        border: .Some(c_border),
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        border: .Some(pal.c_border_strong()),
         border_w: 1.0,
         radius: 12.0,
         pad: ui.Insets.all(14.0),
-        shadow_blur: 20.0,
-        shadow_dy: 6.0,
-        shadow_alpha: 0.16,
+        shadow_blur: 24.0,
+        shadow_dy: 8.0,
+        shadow_alpha: 0.34,
         overlay: true,
         blocks_input: true,
     })
@@ -834,7 +1324,7 @@ pub fn draw_quota_popover(
     v.col("quota-pop", ui.Box { w: .Fixed { pt: 280.0 }, h: .Hug, gap: 7.0, style: st_card }) { mut v =>
         v.row("qp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
             v.text("qp-t", "Quota & Accounts", st_hdr)
-            hdr_icon_btn(mut v, "qp-x", "xmark", false, pal, Msg.ToggleQuotaPopover)
+            hdr_tabler_btn(s, mut v, "qp-x", "X", false, pal, Msg.ToggleQuotaPopover)
         }
         match s.eng.accounts.active_account() {
             .Some(acc) => {
@@ -902,6 +1392,18 @@ pub fn draw_header_menu(
             v.on_click(Msg.OpenModal { modal: .CommandPalette })
             v.text("hm-ct", "Command Palette (⌘K)", st_tx)
         }
+        v.row("hm-sf", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .SessionFinder })
+            v.text("hm-sft", "Session Finder (⌘E)", st_tx)
+        }
+        v.row("hm-ps", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .ProjectSearch })
+            v.text("hm-pst", "Search in Project (⇧⌘F)", st_tx)
+        }
+        v.row("hm-pw", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .ProjectSwitcher })
+            v.text("hm-pwt", "Switch Project...", st_tx)
+        }
         v.row("hm-new", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
             v.on_click(Msg.NewSession { persona_id: "orchestrator" })
             v.text("hm-nt", "New Agent Session", st_tx)
@@ -925,6 +1427,30 @@ pub fn draw_header_menu(
         v.row("hm-sc", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
             v.on_click(Msg.OpenModal { modal: .Shortcuts })
             v.text("hm-sct", "Keyboard Shortcuts (⌘/)", st_tx)
+        }
+        v.row("hm-uq", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .UsageQuota })
+            v.text("hm-uqt", "Usage & Quota...", st_tx)
+        }
+        v.row("hm-mu", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .Music })
+            v.text("hm-mut", "Music Player...", st_tx)
+        }
+        v.row("hm-mcp", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .McpPlayground })
+            v.text("hm-mcpt", "MCP Playground...", st_tx)
+        }
+        v.row("hm-sn", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .TerminalSnippets })
+            v.text("hm-snt", "Terminal Snippets...", st_tx)
+        }
+        v.row("hm-tn", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .ThreadNotes })
+            v.text("hm-tnt", "Thread Notes...", st_tx)
+        }
+        v.row("hm-aq", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
+            v.on_click(Msg.OpenModal { modal: .ApprovalQueue })
+            v.text("hm-aqt", "Approval Queue...", st_tx)
         }
         v.rect("hm-d1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_div })
         v.row("hm-fin", ui.Box { w: .Fill, gap: 8.0, style: st_item }) { mut v =>
@@ -985,9 +1511,9 @@ pub fn draw_history_flyout(
 
     v.col("hist-flyout", ui.Box { w: .Fixed { pt: 292.0 }, h: .Fill, gap: 0.0, style: st_card }) { mut v =>
         v.row("hf-top", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-            svg_icon(mut v, "hf-si", "search", 13.0, c_muted)
+            let _ = draw_tabler_icon(s, mut v, "hf-si", "Search", "m", 13.5)
             v.field("hf-q", "Search sessions or projects...", s.history_flyout_query, ui.FieldSpec { style: st_in, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetHistoryFlyoutQuery { value: val } })
-            hdr_icon_btn(mut v, "hf-x", "xmark", false, pal, Msg.CloseOverlays)
+            hdr_tabler_btn(s, mut v, "hf-x", "X", false, pal, Msg.CloseOverlays)
         }
         v.rect("hf-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_rule })
         v.scroll("hf-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
@@ -1074,10 +1600,10 @@ priv fn draw_history_row(
     let st_r = v.style(ui.Style {
         bg: if is_act { .Some(forge_ade_blood.core.theme.rgb(pal.accent_bg)) } else { .None },
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        radius: 999.0,
+        radius: 7.0,
         pad: ui.Insets.xy(10.0, 7.0),
     })
-    let title = if ds.title.len() > 34 { "${ds.title[0..33]}…" } else { ds.title.clone() }
+    let title = forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 34)
     let kind = history_agent_tag(ds)
     let leaf = workspace_leaf(ds.workspace_path)
     let meta = if leaf.is_empty() { kind.clone() } else { "${leaf} · ${kind}" }
@@ -1090,7 +1616,7 @@ priv fn draw_history_row(
     v.row("hfd-${ds.id}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_r }) { mut v =>
         v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
         v.rect("hfdd-${ds.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
-        svg_icon(mut v, "hfdi-${ds.id}", icon, 13.0, forge_ade_blood.core.theme.rgb(pal.text_muted))
+        let _ = draw_tabler_icon(s, mut v, "hfdi-${ds.id}", if kind == "Internal" { "Sparkles" } else { "Bolt" }, "m", 13.5)
         v.col("hfdc-${ds.id}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
             v.text("hfdt-${ds.id}", title, st_tx)
             v.text("hfds-${ds.id}", meta, st_sub)
@@ -1105,163 +1631,379 @@ pub fn draw_rail_project_popover(
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
     let dir = s.rail_project_popover_dir.clone()
-    let leaf = workspace_leaf(dir)
-    let c_canvas = forge_ade_blood.core.theme.rgb(pal.pane)
-    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let leaf = if !s.rail_popover_name.is_empty() { s.rail_popover_name.clone() } else { workspace_leaf(dir) }
+    let c_elev = forge_ade_blood.core.theme.rgb(pal.elevated)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border_strong)
+    let c_border_sub = forge_ade_blood.core.theme.rgb(pal.border_subtle)
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_active = forge_ade_blood.core.theme.rgb(pal.hover)
 
     let st_card = v.style(ui.Style {
-        bg: .Some(c_canvas),
+        bg: .Some(c_elev),
         border: .Some(c_border),
         border_w: 1.0,
-        radius: 12.0,
-        pad: ui.Insets.all(10.0),
-        shadow_blur: 24.0,
-        shadow_dy: 8.0,
-        shadow_alpha: 0.18,
+        radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
+        shadow_blur: 32.0,
+        shadow_dy: 12.0,
+        shadow_alpha: 0.42,
+        clip_children: true,
         overlay: true,
         blocks_input: true,
     })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.8, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_row = v.style(ui.Style {
-        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        radius: 7.0,
-        pad: ui.Insets.xy(8.0, 6.0),
-    })
-
-    v.col("rproj-pop", ui.Box { w: .Fixed { pt: 268.0 }, h: .Fixed { pt: 340.0 }, gap: 8.0, style: st_card }) { mut v =>
-        v.row("rp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-            v.row("rp-hl", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
-                v.on_click(Msg.SwitchWorkspace { dir: dir.clone() })
-                avatar_squircle(mut v, "rp-av", leaf, 20.0, 0)
+    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(9.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_div = v.style(ui.Style { bg: .Some(c_border_sub) })
+    let hover_leave_mask = ui.InputMask.of(.Move).with(.Leave)
+    let hover_keep_mask = ui.InputMask.of(.Move)
+    v.row("rproj-bridge", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        v.col("rproj-pop", ui.Box { w: .Fixed { pt: 268.0 }, max_h: 360.0, style: st_card }) { mut v =>
+            v.row("rp-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                avatar_squircle(mut v, "rp-av", leaf, 22.0, 0)
                 v.text("rp-name", leaf, st_hdr)
-            }
-            v.row("rp-hr", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
-                hdr_icon_btn(mut v, "rp-new", "plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
-                hdr_icon_btn(mut v, "rp-x", "xmark", false, pal, Msg.CloseOverlays)
-            }
-        }
-        v.scroll("rp-list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
-            let found: u64 = 0
-            for di in 0..s.eng.all_sessions.len() {
-                let ds = s.eng.all_sessions[di]
-                if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
-                if ds.workspace_path != dir && workspace_leaf(ds.workspace_path) != leaf { continue }
-                if found >= 12 { break }
-                let title = if ds.title.len() > 28 { "${ds.title[0..27]}..." } else { ds.title.clone() }
-                let kind = if ds.agent_id.is_empty() { "Internal" } else { "ACP" }
-                v.col("rpd-$di", ui.Box { w: .Fill, gap: 2.0, style: st_row }) { mut v =>
-                    v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
-                    v.text("rpdt-$di", title, st_tx)
-                    v.text("rpds-$di", kind, st_sub)
+                let st_new = v.style(ui.Style {
+                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                    radius: 6.0,
+                })
+                v.row("rp-new", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: st_new }) { mut v =>
+                    v.on_click(Msg.NewTaskInProject { name: leaf.clone(), dir: dir.clone() })
+                    let _ = draw_tabler_icon(s, mut v, "rp-new-ic", "Plus", "t", 13.0)
                 }
-                found += 1
+                v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
             }
-            if found == 0 {
-                v.text("rp-empty", "No recent sessions for $leaf.", st_sub)
+            v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
+            v.rect("rp-hdiv", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_div })
+            v.scroll("rp-list", ui.Box { w: .Fill, max_h: 280.0, gap: 2.0, pad: ui.Insets.all(4.0) }) { mut v =>
+                let found: u64 = 0
+                for di in 0..s.eng.all_sessions.len() {
+                    let ds = s.eng.all_sessions[di]
+                    if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+                    let ds_leaf = workspace_leaf(ds.workspace_path)
+                    let match_proj = if leaf == "General" {
+                        ds.workspace_path.trim().is_empty() || ds_leaf == "General"
+                    } else {
+                        ds.workspace_path == dir || ds_leaf == leaf
+                    }
+                    if !match_proj { continue }
+                    if found >= 10 { break }
+                    let title = forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 32)
+                    let meta = history_agent_tag(ds)
+                    let is_act = ds.id == s.active_session_id
+                    let st_row = v.style(ui.Style {
+                        bg: if is_act { .Some(c_active) } else { .None },
+                        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                        radius: 7.0,
+                        pad: ui.Insets.xy(9.0, 7.0),
+                    })
+                    let st_dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.text_muted, 0.55)), radius: 999.0 })
+                    v.row("rpd-$di", ui.Box { w: .Fill, gap: 7.0, align: .Center, style: st_row }) { mut v =>
+                        v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
+                        v.rect("rpdot-$di", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
+                        let _ = draw_tabler_icon(s, mut v, "rpdi-$di", if meta == "Internal" { "Sparkles" } else { "Bolt" }, "m", 13.5)
+                        v.col("rpdc-$di", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                            v.text("rpdt-$di", title, st_tx)
+                            v.text("rpds-$di", meta, st_sub)
+                        }
+                    }
+                    v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
+                    found += 1
+                }
+                if found == 0 {
+                    v.row("rp-empty-w", ui.Box { w: .Fill, pad: ui.Insets.xy(9.0, 10.0) }) { mut v =>
+                        v.text("rp-empty", "No recent sessions", st_sub)
+                    }
+                    v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
+                }
             }
+            v.on_input_masked(hover_keep_mask, { move _ => ui.Reply.Send(Msg.KeepRailPopoverHover) })
         }
+        v.on_input_masked(hover_leave_mask, { move e =>
+            match e.kind {
+                ui.InputKind.Move => ui.Reply.Send(Msg.KeepRailPopoverHover)
+                ui.InputKind.Leave => ui.Reply.Send(Msg.ScheduleRailPopoverClose)
+                _ => ui.Reply.Pass
+            }
+        })
     }
+    v.on_input_masked(hover_leave_mask, { move e =>
+        match e.kind {
+            ui.InputKind.Move => ui.Reply.Send(Msg.KeepRailPopoverHover)
+            ui.InputKind.Leave => ui.Reply.Send(Msg.ScheduleRailPopoverClose)
+            _ => ui.Reply.Pass
+        }
+    })
 }
 
-priv fn context_menu_row(mut v: ui.View<Msg>, key: str, label: str, danger: bool, pal: forge_ade_blood.core.theme.ColorPalette, move msg: Msg) {
+priv fn context_menu_item(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    icon_name: str,
+    shortcut: str,
+    danger: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
     let c_text = if danger { forge_ade_blood.core.theme.rgb(pal.danger) } else { forge_ade_blood.core.theme.rgb(pal.text) }
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
     let st_row = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        radius: 7.0,
-        pad: ui.Insets.xy(10.0, 7.0),
+        pressed_bg: .Some(pal.c_active()),
+        radius: 6.0,
+        pad: ui.Insets.xy(9.0, 6.5),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
-    v.row(key, ui.Box { w: .Fill, align: .Center, style: st_row }) { mut v =>
+    let st_sc = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    v.row(key, ui.Box { w: .Fill, justify: .SpaceBetween, gap: 10.0, align: .Center, style: st_row }) { mut v =>
         v.on_click(move msg)
-        v.text("${key}-t", label, st_tx)
+        v.row("${key}-l", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            if !icon_name.is_empty() {
+                let _ = draw_tabler_icon(s, mut v, "${key}-ic", icon_name, if danger { "d" } else { "m" }, 13.5)
+            }
+            v.text("${key}-t", label, st_tx)
+        }
+        if !shortcut.is_empty() {
+            v.text("${key}-k", shortcut, st_sc)
+        }
     }
 }
 
-/// Right-click menu for rail shortcuts and sidebar projects.
+/// Cursor-anchored right-click context menu for ALL panes, messages, sessions, rail, and sidebar.
 pub fn draw_project_context_menu(
     s: AppState,
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
+    let kind = s.context_menu_kind.clone()
     let name = s.context_menu_name.clone()
     let dir = s.context_menu_dir.clone()
+    let payload = s.context_menu_payload.clone()
     let in_rail = s.eng.is_project_in_rail_shortcuts(name)
     let st_card = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
         border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
         border_w: 1.0,
         radius: 10.0,
-        pad: ui.Insets.all(6.0),
-        shadow_blur: 24.0,
-        shadow_dy: 8.0,
-        shadow_alpha: 0.28,
+        pad: ui.Insets.all(5.0),
+        shadow_blur: 26.0,
+        shadow_dy: 10.0,
+        shadow_alpha: 0.34,
         overlay: true,
         blocks_input: true,
     })
-    v.col("ctx-menu", ui.Box { w: .Fixed { pt: 228.0 }, gap: 2.0, style: st_card }) { mut v =>
-        context_menu_row(mut v, "ctx-new", "New task in ${name}", false, pal, Msg.NewTaskInProject { name: name.clone(), dir: dir.clone() })
-        if s.context_menu_kind == "rail" {
-            context_menu_row(mut v, "ctx-rm", "Remove from Shortcuts", true, pal, Msg.RemoveRailShortcut { name: name.clone() })
-        } else if name != "General" {
-            if in_rail {
-                context_menu_row(mut v, "ctx-rm", "Remove from Rail Shortcuts", true, pal, Msg.RemoveRailShortcut { name: name.clone() })
-            } else {
-                context_menu_row(mut v, "ctx-add", "Add to Rail Shortcuts", false, pal, Msg.AddRailShortcut { name: name.clone() })
+    let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+    v.col("ctx-menu", ui.Box { w: .Fixed { pt: 232.0 }, gap: 2.0, style: st_card }) { mut v =>
+        if kind == "agent-pane" {
+            context_menu_item(s, mut v, "ctx-new", "New Task", "Plus", "⌘N", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+            context_menu_item(s, mut v, "ctx-find", "Find in Thread", "Search", "⌘F", false, pal, Msg.ToggleThreadFind)
+            context_menu_item(s, mut v, "ctx-mod", "Switch Model", "Sparkles", "⌘M", false, pal, Msg.ToggleModelPicker)
+            v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-sb", if s.show_sidebar { "Hide Sidebar" } else { "Show Sidebar" }, "PanelLeft", "⌘B", false, pal, Msg.ToggleSidebar)
+            context_menu_item(s, mut v, "ctx-dr", if s.show_right_drawer { "Hide Right Drawer" } else { "Show Right Drawer" }, "PanelRight", "⌘J", false, pal, Msg.ToggleRightDrawer)
+            if s.pane_hscroll_cols > 0 {
+                context_menu_item(s, mut v, "ctx-hrst", "Reset Horizontal Scroll", "ArrowLeft", "", false, pal, Msg.ResetPaneHScroll)
+            }
+            v.rect("ctx-sep-2", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-cp", "Copy Full Thread", "Copy", "", false, pal, Msg.CopyActiveThread)
+            context_menu_item(s, mut v, "ctx-clr", "Clear Session", "Trash", "", true, pal, Msg.ClearActiveSession)
+        } else if kind == "agent-msg" {
+            context_menu_item(s, mut v, "ctx-cp", "Copy Message", "Copy", "", false, pal, Msg.CopyText { text: payload.clone() })
+            let quote = "> ${forge_ade_blood.core.fsutil.clip_ellipsis(payload, 140)}\n\n"
+            context_menu_item(s, mut v, "ctx-qt", "Quote in Composer", "Pencil", "", false, pal, Msg.InsertComposerText { text: quote })
+            v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-find", "Find in Thread", "Search", "⌘F", false, pal, Msg.ToggleThreadFind)
+            context_menu_item(s, mut v, "ctx-new", "New Task", "Plus", "⌘N", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+        } else if kind == "editor-pane" {
+            context_menu_item(s, mut v, "ctx-ai", "AI Edit in Place", "Sparkles", "⌘I", false, pal, Msg.ToggleInlineAi)
+            context_menu_item(s, mut v, "ctx-find", "Find & Replace", "Search", "⌘F", false, pal, Msg.EditorToggleFindBar)
+            v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-cpp", "Copy File Path", "Copy", "", false, pal, Msg.CopyText { text: s.editor_path.clone() })
+            context_menu_item(s, mut v, "ctx-cpc", "Copy File Contents", "FileText", "", false, pal, Msg.CopyText { text: s.editor_draft.clone() })
+            v.rect("ctx-sep-2", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-sp", if s.editor_split_open { "Unsplit Editor" } else { "Split Right" }, "Columns", "", false, pal, Msg.EditorToggleSplit)
+            context_menu_item(s, mut v, "ctx-df", if s.editor_diff_mode { "Exit Diff View" } else { "Toggle Diff View" }, "FileDiff", "", false, pal, Msg.EditorToggleDiffMode)
+            context_menu_item(s, mut v, "ctx-tm", if s.show_terminal { "Hide Terminal" } else { "Show Terminal" }, "Terminal", "⌘`", false, pal, Msg.ToggleTerminal)
+            context_menu_item(s, mut v, "ctx-ed", if s.editor_raw_mode { "Switch to Code View" } else { "Edit Raw Source" }, "Pencil", "", false, pal, Msg.ToggleEditorRaw)
+            if s.editor_hscroll_cols > 0 {
+                context_menu_item(s, mut v, "ctx-hrst", "Reset Horizontal Scroll", "ArrowLeft", "", false, pal, Msg.ResetEditorHScroll)
+            }
+            context_menu_item(s, mut v, "ctx-rev", "Reveal in Finder", "FolderOpen", "", false, pal, Msg.RevealInFinder)
+        } else if kind == "editor-file" {
+            context_menu_item(s, mut v, "ctx-ef-op", "Open File", "FileText", "", false, pal, Msg.SelectFile { rel_path: payload.clone() })
+            context_menu_item(s, mut v, "ctx-ef-sp", "Open in Split Right", "Columns", "", false, pal, Msg.OpenInEditorSplit { rel_path: payload.clone() })
+            context_menu_item(s, mut v, "ctx-ef-att", "Ask Agent About File", "Sparkles", "", false, pal, Msg.AttachFile { path: payload.clone() })
+            v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-ef-cp", "Copy Relative Path", "Copy", "", false, pal, Msg.CopyText { text: payload.clone() })
+            context_menu_item(s, mut v, "ctx-ef-rn", "Rename File...", "Pencil", "", false, pal, Msg.OpenModal { modal: .RenameFile })
+            context_menu_item(s, mut v, "ctx-ef-rev", "Reveal in Finder", "FolderOpen", "", false, pal, Msg.RevealInFinder)
+        } else if kind == "editor-tab" {
+            let is_pinned = false
+            for pp in s.editor_pinned_tabs {
+                if pp == payload { is_pinned = true }
+            }
+            context_menu_item(s, mut v, "ctx-et-pin", if is_pinned { "Unpin Tab" } else { "Pin Tab" }, "PinFilled", "", false, pal, Msg.PinEditorTab { rel_path: payload.clone() })
+            context_menu_item(s, mut v, "ctx-et-sp", "Split Right", "Columns", "", false, pal, Msg.OpenInEditorSplit { rel_path: payload.clone() })
+            context_menu_item(s, mut v, "ctx-et-cp", "Copy Path", "Copy", "", false, pal, Msg.CopyText { text: payload.clone() })
+            v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-et-co", "Close Other Tabs", "X", "", false, pal, Msg.CloseOtherEditorTabs { keep_path: payload.clone() })
+            context_menu_item(s, mut v, "ctx-et-ca", "Close All Tabs", "Trash", "", true, pal, Msg.CloseAllEditorTabs)
+            context_menu_item(s, mut v, "ctx-et-cl", "Close Tab", "X", "", false, pal, Msg.CloseEditorTab { rel_path: payload.clone() })
+        } else if kind == "bots-pane" {
+            context_menu_item(s, mut v, "ctx-det", if s.bots_detailed { "Switch to Simple" } else { "Switch to Detailed" }, "List", "", false, pal, Msg.SetBotsDetail { detailed: !s.bots_detailed })
+            context_menu_item(s, mut v, "ctx-ins", if s.bots_inspector_open { "Hide Profile Inspector" } else { "Show Profile Inspector" }, "User", "", false, pal, Msg.ToggleBotsInspector)
+            context_menu_item(s, mut v, "ctx-mod", "Switch Model", "Sparkles", "⌘M", false, pal, Msg.ToggleModelPicker)
+            v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            context_menu_item(s, mut v, "ctx-nb", "Create New Bot", "Plus", "", false, pal, Msg.ToggleCreateBotModal)
+        } else if kind == "session" {
+            let sid = s.context_session_id.clone()
+            context_menu_item(s, mut v, "ctx-pin", "Toggle Pin Session", "PinFilled", "", false, pal, Msg.TogglePinSession { session_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-arc", "Archive Session", "Trash", "", true, pal, Msg.ArchiveSession { session_id: sid })
+        } else if kind == "brand" {
+            context_menu_item(s, mut v, "ctx-cmd", "Command Palette", "Command", "⌘K", false, pal, Msg.OpenModal { modal: .CommandPalette })
+            context_menu_item(s, mut v, "ctx-set", "Settings", "Settings", "⌘,", false, pal, Msg.SetMode { mode: .Settings })
+            context_menu_item(s, mut v, "ctx-rel", "Reload Workspace", "Refresh", "", false, pal, Msg.ReloadAll)
+        } else {
+            context_menu_item(s, mut v, "ctx-new", "New task in ${name}", "Plus", "", false, pal, Msg.NewTaskInProject { name: name.clone(), dir: dir.clone() })
+            if kind == "rail" {
+                context_menu_item(s, mut v, "ctx-rm", "Remove from Shortcuts", "Trash", "", true, pal, Msg.RemoveRailShortcut { name: name.clone() })
+            } else if name != "General" && !name.is_empty() {
+                if in_rail {
+                    context_menu_item(s, mut v, "ctx-rm", "Remove from Rail Shortcuts", "Trash", "", true, pal, Msg.RemoveRailShortcut { name: name.clone() })
+                } else {
+                    context_menu_item(s, mut v, "ctx-add", "Add to Rail Shortcuts", "Plus", "", false, pal, Msg.AddRailShortcut { name: name.clone() })
+                }
             }
         }
     }
 }
 
-/// Workspace switcher opened from the empty-session project name.
+/// Zed-style Project Switcher modal ported 1:1 from native `project_switcher_modal.go`.
 pub fn draw_workspace_picker(
     s: AppState,
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_sidebar = forge_ade_blood.core.theme.rgb(pal.sidebar)
+    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+
     let st_card = v.style(ui.Style {
-        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-        border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
         border_w: 1.0,
-        radius: 12.0,
-        pad: ui.Insets.all(8.0),
-        shadow_blur: 28.0,
-        shadow_dy: 10.0,
-        shadow_alpha: 0.32,
+        radius: 14.0,
+        shadow_blur: 32.0,
+        shadow_dy: 14.0,
+        shadow_alpha: 0.38,
         overlay: true,
         blocks_input: true,
     })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.4, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_hdr = v.style(ui.Style { pad: ui.Insets.xy(14.0, 10.0) })
+    let st_sep = v.style(ui.Style { bg: .Some(c_border) })
+    let st_in = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        color: .Some(c_text),
+        pad: ui.Insets.xy(4.0, 4.0),
+        font: forge_ade_blood.core.theme.font_ui(13.0, forge_ade_blood.core.theme.FACE_GEIST),
+    })
+    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_ui(10.5, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD), pad: ui.Insets.xy(10.0, 4.0) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_ui(13.0, forge_ade_blood.core.theme.FACE_GEIST_MEDIUM) })
+    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_ui(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_ui(11.0, forge_ade_blood.core.theme.FACE_GEIST_MEDIUM) })
     let st_row = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        radius: 7.0,
+        radius: 8.0,
         pad: ui.Insets.xy(10.0, 7.0),
     })
-    v.col("ws-pick", ui.Box { w: .Fixed { pt: 280.0 }, h: .Fixed { pt: 360.0 }, gap: 4.0, style: st_card }) { mut v =>
-        v.text("ws-pick-h", "Switch workspace", st_mu)
-        v.scroll("ws-pick-sc", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-            let ge_on = s.eng.workspace_root.trim().is_empty()
-            v.row("ws-ge", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
-                v.on_click(Msg.NewTaskInProject { name: "General", dir: "" })
-                v.text("ws-ge-t", "General", st_tx)
-                if ge_on { v.text("ws-ge-c", "✓", st_tx) }
-            }
-            for i in 0..s.eng.recent_workspaces.len() {
-                let wp = s.eng.recent_workspaces[i].clone()
-                let leaf = workspace_leaf(wp)
-                let on = wp == s.eng.workspace_root
-                v.row("ws-p-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
-                    v.on_click(Msg.NewTaskInProject { name: leaf.clone(), dir: wp.clone() })
-                    v.text("ws-p-t-$i", leaf, st_tx)
-                    if on { v.text("ws-p-c-$i", "✓", st_tx) }
+    let st_row_act = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.active)),
+        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        radius: 8.0,
+        pad: ui.Insets.xy(10.0, 7.0),
+    })
+    let st_foot = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.xy(14.0, 8.0) })
+
+    let q = forge_ade_blood.rakit.permission.to_lower_ascii(s.palette_query.trim())
+    let is_editor = s.mode == .Editor
+
+    v.col("ws-pick", ui.Box { w: .Fixed { pt: 540.0 }, h: .Fixed { pt: 420.0 }, style: st_card }) { mut v =>
+        v.row("ws-pick-top", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_hdr }) { mut v =>
+            let _ = draw_tabler_icon(s, mut v, "ws-pick-sic", "Search", "m", 15.0)
+            v.field("ws-pick-q", "Search projects...", s.palette_query, ui.FieldSpec { style: st_in, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetPaletteQuery { value: val } })
+            hdr_tabler_btn(s, mut v, "ws-pick-x", "X", false, pal, Msg.CloseOverlays)
+        }
+        v.rect("ws-pick-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+        v.scroll("ws-pick-sc", ui.Box { w: .Fill, h: .Fill, gap: 3.0, pad: ui.Insets.all(8.0) }) { mut v =>
+            if !s.eng.workspace_root.trim().is_empty() {
+                let cur_leaf = workspace_leaf(s.eng.workspace_root)
+                if q.is_empty() || forge_ade_blood.rakit.permission.to_lower_ascii(cur_leaf).contains(q) {
+                    v.text("ws-sec-tw", "THIS WINDOW", st_sec)
+                    v.row("ws-cur", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row_act }) { mut v =>
+                        v.on_click(Msg.CloseOverlays)
+                        v.row("ws-cur-l", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            let _ = draw_tabler_icon(s, mut v, "ws-cur-ic", if s.eng.workspace_root.starts_with("ssh://") { "Server" } else { "FolderOpen" }, "a", 15.0)
+                            v.col("ws-cur-c", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                                v.text("ws-cur-t", cur_leaf, st_tx)
+                                v.text("ws-cur-p", forge_ade_blood.core.fsutil.clip_ellipsis(s.eng.workspace_root, 54), st_sub)
+                            }
+                        }
+                        v.row("ws-cur-r", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = draw_tabler_icon(s, mut v, "ws-cur-chk", "Check", "ok", 14.0)
+                            if s.eng.workspace_root.starts_with("ssh://") {
+                                v.row("ws-cur-dc", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                                    v.on_click(Msg.DisconnectSshWorkspace)
+                                    let _ = draw_tabler_icon(s, mut v, "ws-cur-x", "X", "m", 13.0)
+                                }
+                            }
+                        }
+                    }
                 }
             }
+            v.text("ws-sec-rec", "RECENT PROJECTS", st_sec)
+            for i in 0..s.eng.recent_workspaces.len() {
+                let wp = s.eng.recent_workspaces[i].clone()
+                if wp == s.eng.workspace_root { continue }
+                let leaf = workspace_leaf(wp)
+                if !q.is_empty() && !forge_ade_blood.rakit.permission.to_lower_ascii(leaf).contains(q) && !forge_ade_blood.rakit.permission.to_lower_ascii(wp).contains(q) {
+                    continue
+                }
+                let is_ssh_wp = wp.starts_with("ssh://")
+                v.row("ws-p-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                    if is_editor || s.mode == .Git {
+                        v.on_click(Msg.SwitchWorkspace { dir: wp.clone() })
+                    } else {
+                        v.on_click(Msg.NewTaskInProject { name: leaf.clone(), dir: wp.clone() })
+                    }
+                    v.row("ws-pl-$i", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        let _ = draw_tabler_icon(s, mut v, "ws-pic-$i", if is_ssh_wp { "Server" } else { "Folder" }, if is_ssh_wp { "ok" } else { "m" }, 15.0)
+                        v.col("ws-pc-$i", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                            v.text("ws-p-t-$i", leaf, st_tx)
+                            v.text("ws-p-p-$i", forge_ade_blood.core.fsutil.clip_ellipsis(wp, 54), st_sub)
+                        }
+                    }
+                    if is_ssh_wp {
+                        v.text("ws-pssh-$i", "SSH", st_ok)
+                    }
+                }
+            }
+        }
+        v.rect("ws-pick-fsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+        v.row("ws-pick-foot", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_foot }) { mut v =>
+            v.row("ws-pf-l", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                chip_tabler_btn(s, mut v, "ws-loc", "Open Local...", "Folder", false, pal, Msg.RevealInFinder)
+                chip_tabler_btn(s, mut v, "ws-ssh", "Open Remote SSH...", "Server", false, pal, Msg.OpenModal { modal: .SshHosts })
+                if !is_editor && s.mode != .Git {
+                    chip_tabler_btn(s, mut v, "ws-gen", "General", "Sparkles", false, pal, Msg.NewTaskInProject { name: "General", dir: "" })
+                }
+            }
+            v.text("ws-pf-r", "↑↓ navigate · ↵ switch · esc close", st_sub)
         }
     }
 }

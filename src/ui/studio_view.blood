@@ -1,80 +1,17 @@
 namespace forge_ade_blood.ui
 
-priv fn draw_studio_canvas_preview(
-    kind: str,
-    title: str,
-    mut v: ui.View<Msg>,
-    pal: forge_ade_blood.core.theme.ColorPalette,
-) {
-    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
-    let c_line = forge_ade_blood.core.theme.rgb(0x334155)
-    let c_glow = forge_ade_blood.core.theme.rgb(0x6366F1)
-    let c_cyan = forge_ade_blood.core.theme.rgb(0x38BDF8)
-    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
-    let _ = title
-    v.canvas("stu-vec-prev", ui.Size { w: 520.0, h: 280.0 }) { mut c, _t =>
-        let st_grid = ui.canvas.StrokeStyle { width: 1.0, ink: c_line }
-        let st_acc = ui.canvas.StrokeStyle { width: 2.0, ink: c_accent }
-        let st_cy = ui.canvas.StrokeStyle { width: 2.0, ink: c_cyan }
-        if kind == "3D" {
-            // Wireframe perspective grid + shaded pyramid
-            for gi in 0..7 {
-                let gx = 60.0 + gi.to_f32() * 66.0
-                c.line(ui.canvas.Pt.new(gx, 240.0), ui.canvas.Pt.new(260.0 + (gx - 260.0) * 0.38, 120.0), st_grid)
-            }
-            for gy in 0..5 {
-                let yy = 120.0 + gy.to_f32() * 30.0
-                let span = 75.0 + gy.to_f32() * 32.0
-                c.line(ui.canvas.Pt.new(260.0 - span, yy), ui.canvas.Pt.new(260.0 + span, yy), st_grid)
-            }
-            let apex = ui.canvas.Pt.new(260.0, 56.0)
-            let fl = ui.canvas.Pt.new(185.0, 198.0)
-            let fr = ui.canvas.Pt.new(335.0, 198.0)
-            let br = ui.canvas.Pt.new(305.0, 152.0)
-            c.tri(apex, fl, fr, c_cyan, c_glow, c_accent, 0u32)
-            c.tri(apex, fr, br, c_accent, c_line, c_glow, 0u32)
-            c.line(apex, fl, st_cy)
-            c.line(apex, fr, st_cy)
-            c.line(fl, fr, st_cy)
-        } else if kind == "Motion" {
-            // Motion timeline lanes + bezier easing curve
-            for li in 0..4 {
-                let ly = 56.0 + li.to_f32() * 44.0
-                c.line(ui.canvas.Pt.new(40.0, ly), ui.canvas.Pt.new(480.0, ly), st_grid)
-                let bx0 = 70.0 + li.to_f32() * 55.0
-                let bx1 = bx0 + 150.0 + li.to_f32() * 14.0
-                let col = if li == 0 { c_accent } else if li == 1 { c_cyan } else { c_ok }
-                c.line(ui.canvas.Pt.new(bx0, ly), ui.canvas.Pt.new(bx1, ly), ui.canvas.StrokeStyle { width: 14.0, ink: col })
-            }
-            c.cubic_bezier(
-                ui.canvas.Pt.new(40.0, 240.0),
-                ui.canvas.Pt.new(170.0, 235.0),
-                ui.canvas.Pt.new(320.0, 42.0),
-                ui.canvas.Pt.new(480.0, 42.0),
-                st_cy,
-            )
-        } else {
-            // Slide deck 16:9 frame + layout blocks
-            c.line(ui.canvas.Pt.new(40.0, 30.0), ui.canvas.Pt.new(480.0, 30.0), st_acc)
-            c.line(ui.canvas.Pt.new(480.0, 30.0), ui.canvas.Pt.new(480.0, 250.0), st_grid)
-            c.line(ui.canvas.Pt.new(480.0, 250.0), ui.canvas.Pt.new(40.0, 250.0), st_grid)
-            c.line(ui.canvas.Pt.new(40.0, 250.0), ui.canvas.Pt.new(40.0, 30.0), st_grid)
-            c.tri(ui.canvas.Pt.new(66.0, 86.0), ui.canvas.Pt.new(250.0, 86.0), ui.canvas.Pt.new(250.0, 198.0), c_glow, c_accent, c_line, 0u32)
-            c.tri(ui.canvas.Pt.new(66.0, 86.0), ui.canvas.Pt.new(250.0, 198.0), ui.canvas.Pt.new(66.0, 198.0), c_glow, c_line, c_cyan, 0u32)
-            for ri in 0..4 {
-                let ry = 92.0 + ri.to_f32() * 26.0
-                let rw = if ri == 0 { 170.0 } else { 150.0 }
-                c.line(ui.canvas.Pt.new(280.0, ry), ui.canvas.Pt.new(280.0 + rw, ry), if ri == 0 { st_cy } else { st_grid })
-            }
-        }
-    }
-}
+// Mode Studio v2 Surface ported 1:1 from `../forge-ade/app/native/pkg/ui/studio_*.go`:
+// - ZERO fake vector doodles! Real embedded macOS `WKWebView` HTML Player (`app_state.studio_wv`)
+//   for Slides, Motion, 3D WebGL, and HTML Art with `window.forgeStudio` bridge shim
+// - Full Embedded Studio Chat Agent (AI Co-Creator) with streaming transcript, markdown replies,
+//   Visual Snapshot Card, Creative Context + `@pin#N` spatial pins, intent routing & auto-reload
+// - Interactive 36px Stage HUD (Aspect Ratio, Pin Note, Mat toggle, Slides Prev/Next/Present,
+//   Motion Play/Pause/Scrub/Loop/Determinism Lint, 3D Camera/Wireframe)
+// - Live Parameters Inspector (264px right panel pushing live JS updates to WKWebView)
+// - Unlimited horizontal-scrolling Filmstrip (`draw_hscroll_strip`)
+// - Interactive mouse-driven multi-layer Paint surface (`v.on_input` strokes + `paint_layers.blood`)
+// - Full-width searchable Vault with count filter pills, Grid/List toggle, and Details Inspector
 
-/// Mode Studio:
-/// - Accurate asset classification (`Image`, `Video`, `Slides`, `Motion`, `3D`, `Output`)
-/// - Real image rendering on Metal GPU via `View.tris` (decoded by `/usr/bin/sips`) + `Open in Preview`
-/// - Working `Canvas`, `Paint` (color swatches, brush sizes, presets, clear), and `Vault` grid w/ filters
-/// - Working `Preview | Split | Code` source view & AI Co-Creator artifact generator
 pub fn draw_studio_surface(
     s: AppState,
     mut v: ui.View<Msg>,
@@ -83,116 +20,227 @@ pub fn draw_studio_surface(
     let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
     let c_sidebar = forge_ade_blood.core.theme.rgb(pal.sidebar)
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
-    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
+    let c_border = pal.c_border()
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
-    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_running = forge_ade_blood.core.theme.rgb(pal.running)
     let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
-    let c_mat = forge_ade_blood.core.theme.rgb(0x0D1016)
-    let c_mat_text = forge_ade_blood.core.theme.rgb(0xE6ECF5)
-    let c_mat_muted = forge_ade_blood.core.theme.rgb(0x9BA7B8)
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+    let c_mat = forge_ade_blood.core.theme.rgb(if s.studio_light_mat { 0xE5E7EB } else { pal.studio_mat })
 
     let st_bar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(12.0, 0.0) })
-    let st_seg = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
-    let st_sep = v.style(ui.Style { bg: .Some(c_border) })
+    let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
     let st_left = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.all(12.0) })
-    let st_mat = v.style(ui.Style { bg: .Some(c_mat), radius: 12.0, pad: ui.Insets.all(18.0) })
-    let st_hud = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 999.0, pad: ui.Insets.xy(12.0, 5.0) })
-    let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(12.0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.3, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(11.8, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_accent = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_mat_t = v.style(ui.Style { color: .Some(c_mat_text), font: ui.Font.sized(14.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_mat_m = v.style(ui.Style { color: .Some(c_mat_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 10.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 7.0), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_card = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.all(10.0),
+    })
+    let st_mat = v.style(ui.Style {
+        bg: .Some(c_mat),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 10.0,
+    })
+    let st_hud = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.hud_bg)),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(12.0, 4.0),
+    })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
+    let st_reg = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.0) })
+    let st_eyebrow = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
+    let st_run = v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_semibold(11.5) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(11.0) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: forge_ade_blood.core.theme.font_medium(11.0) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_code(12.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_field = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(c_border),
+        border_w: 1.0,
+        radius: 8.0,
+        color: .Some(c_text),
+        pad: ui.Insets.xy(10.0, 6.0),
+        font: forge_ade_blood.core.theme.font_regular(12.0),
+    })
 
-    let has_sel = !s.eng.studio.assets.is_empty() && s.studio_selected_idx < s.eng.studio.assets.len()
-    let selected_asset_name = if has_sel { s.eng.studio.assets[s.studio_selected_idx].name.clone() } else { "Untitled Studio Project" }
-    let selected_asset_kind = if has_sel { s.eng.studio.assets[s.studio_selected_idx].kind.clone() } else { "Canvas" }
-    let selected_asset_path = if has_sel { s.eng.studio.assets[s.studio_selected_idx].path.clone() } else { "" }
+    let selected_asset_name = if s.studio_selected_idx < s.eng.studio.assets.len() {
+        s.eng.studio.assets[s.studio_selected_idx].name.clone()
+    } else {
+        "No artifact selected"
+    }
+    let selected_asset_kind = if s.studio_selected_idx < s.eng.studio.assets.len() {
+        s.eng.studio.assets[s.studio_selected_idx].kind.clone()
+    } else {
+        "HTML"
+    }
+    let selected_asset_path = if s.studio_selected_idx < s.eng.studio.assets.len() {
+        s.eng.studio.assets[s.studio_selected_idx].path.clone()
+    } else {
+        ""
+    }
+    let selected_asset_ver: u64 = if s.studio_selected_idx < s.eng.studio.assets.len() {
+        s.eng.studio.assets[s.studio_selected_idx].version
+    } else {
+        1
+    }
 
     v.col("studio-root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        // Studio Subheader (`Canvas | Paint | Vault` + Title + `Preview | Split | Code`)
-        v.row("stu-top", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, justify: .SpaceBetween, align: .Center, style: st_bar }) { mut v =>
-            v.row("stu-seg-l", ui.Box { w: .Hug, gap: 2.0, style: st_seg }) { mut v =>
-                seg_tab(mut v, "st-c", "Canvas", s.studio_tab == .Canvas, pal, Msg.SetStudioTab { tab: .Canvas })
-                seg_tab(mut v, "st-p", "Paint", s.studio_tab == .Paint, pal, Msg.SetStudioTab { tab: .Paint })
-                seg_tab(mut v, "st-v", "Vault", s.studio_tab == .Vault, pal, Msg.SetStudioTab { tab: .Vault })
+        // Unified 36px Studio Header (`studio_header.go`)
+        v.row("stu-bar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, justify: .SpaceBetween, align: .Center, style: st_bar }) { mut v =>
+            v.row("stu-tabs", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                chip_btn(mut v, "st-canvas", "Canvas", "", s.studio_tab == .Canvas, pal, Msg.SetStudioTab { tab: .Canvas })
+                chip_btn(mut v, "st-paint", "Paint", "", s.studio_tab == .Paint, pal, Msg.SetStudioTab { tab: .Paint })
+                chip_btn(mut v, "st-vault", "Vault (${s.eng.studio.assets.len()})", "", s.studio_tab == .Vault, pal, Msg.SetStudioTab { tab: .Vault })
             }
-            v.text("stu-active", "● $selected_asset_name", st_text)
-            v.row("stu-seg-r", ui.Box { w: .Hug, gap: 2.0, style: st_seg }) { mut v =>
-                seg_tab(mut v, "svm-p", "Preview", s.studio_view_mode == .Preview, pal, Msg.SetStudioViewMode { view_mode: .Preview })
-                seg_tab(mut v, "svm-s", "Split", s.studio_view_mode == .Split, pal, Msg.SetStudioViewMode { view_mode: .Split })
-                seg_tab(mut v, "svm-c", "Code", s.studio_view_mode == .Code, pal, Msg.SetStudioViewMode { view_mode: .Code })
+            if s.studio_tab == .Vault {
+                v.field("st-vq", "Search Vault artifacts...", s.studio_vault_search, ui.FieldSpec { style: st_field, w: .Fixed { pt: 260.0 }, h: .Fixed { pt: 26.0 } }, { move val => Msg.StudioSetVaultSearch { value: val } })
+            } else {
+                v.row("stu-mid", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("stu-mid-v", "v$selected_asset_ver", st_run)
+                    v.text("stu-mid-n", selected_asset_name, st_text)
+                    v.text("stu-mid-k", "· $selected_asset_kind", st_muted)
+                }
+            }
+            v.row("stu-modes", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                if s.studio_tab == .Canvas {
+                    chip_btn(mut v, "sm-prev", "Preview", "", s.studio_view_mode == .Preview, pal, Msg.SetStudioViewMode { view_mode: .Preview })
+                    chip_btn(mut v, "sm-spl", "Split", "", s.studio_view_mode == .Split, pal, Msg.SetStudioViewMode { view_mode: .Split })
+                    chip_btn(mut v, "sm-cod", "Code", "", s.studio_view_mode == .Code, pal, Msg.SetStudioViewMode { view_mode: .Code })
+                    chip_btn(mut v, "sm-rel", "Reload", "", false, pal, Msg.StudioWebViewReload)
+                    chip_btn(mut v, "sm-ins", "Controls", "", s.studio_show_inspector, pal, Msg.StudioToggleInspector)
+                } else if s.studio_tab == .Vault {
+                    chip_btn(mut v, "sv-grid-b", if s.studio_vault_list { "Grid" } else { "List" }, "", s.studio_vault_list, pal, Msg.StudioToggleVaultList)
+                }
             }
         }
         v.rect("stu-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
 
         match s.studio_tab {
             .Vault => {
-                // Full Vault Browser Grid with Category Filters
-                v.col("stu-vault", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(18.0) }) { mut v =>
-                    v.row("sv-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("sv-h", "Studio Vault (${s.eng.studio.assets.len()} assets)", st_text)
-                        v.row("sv-filters", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-                            let filters: [str; 6] = ["All", "Image", "Slides", "Motion", "3D", "Video"]
+                // Full-Width Searchable Vault + 300px Right Artifact Details Panel (`studio_vault.go`)
+                v.row("stu-vault-row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.col("stu-vault", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                        v.row("sv-filters", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            let filters: [str; 7] = ["All", "Slides", "Motion", "3D", "HTML", "Image", "Output"]
                             for f in filters {
-                                chip_btn(mut v, "svf-$f", f, "", s.studio_vault_filter == f, pal, Msg.SetStudioVaultFilter { filter: f.clone() })
+                                let cnt: u64 = 0
+                                for a in s.eng.studio.assets {
+                                    if f == "All" || a.kind == f { cnt += 1 }
+                                }
+                                chip_btn(mut v, "svf-$f", "$f ($cnt)", "", s.studio_vault_filter == f, pal, Msg.SetStudioVaultFilter { filter: f.clone() })
                             }
                         }
-                    }
-                    v.scroll("sv-grid", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                        let row_n: u64 = 3
-                        let shown_idx: Vec<u64> = []
-                        for i in 0..s.eng.studio.assets.len() {
-                            if s.studio_vault_filter == "All" || s.eng.studio.assets[i].kind == s.studio_vault_filter {
+                        v.scroll("sv-grid", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                            let q = forge_ade_blood.rakit.permission.to_lower_ascii(s.studio_vault_search.trim())
+                            let shown_idx: Vec<u64> = []
+                            for i in 0..s.eng.studio.assets.len() {
+                                let a = s.eng.studio.assets[i]
+                                if s.studio_vault_filter != "All" && a.kind != s.studio_vault_filter { continue }
+                                if !q.is_empty() && !forge_ade_blood.rakit.permission.to_lower_ascii(a.name).contains(q) && !forge_ade_blood.rakit.permission.to_lower_ascii(a.kind).contains(q) { continue }
                                 shown_idx.push(i)
                             }
-                        }
-                        let rows = (shown_idx.len() + row_n - 1) / row_n
-                        for ri in 0..rows {
-                            let start = ri * row_n
-                            let end = if start + row_n < shown_idx.len() { start + row_n } else { shown_idx.len() }
-                            v.row("svr-$ri", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-                                for k in start..end {
+                            if shown_idx.is_empty() {
+                                v.text("sv-none", "No artifacts match the active filter.", st_muted)
+                            } else if s.studio_vault_list {
+                                for k in 0..shown_idx.len() {
                                     let idx = shown_idx[k]
                                     let a = s.eng.studio.assets[idx]
                                     let is_sel = idx == s.studio_selected_idx
                                     let st_vc = v.style(ui.Style {
-                                        bg: if is_sel { .Some(c_accent_bg) } else { .Some(c_canvas) },
-                                        border: .Some(if is_sel { c_accent } else { c_border }),
+                                        bg: .Some(if is_sel { c_accent_bg } else { c_canvas }),
+                                        hover_bg: .Some(pal.c_hover()),
+                                        border: .Some(if is_sel { c_running } else { c_border }),
                                         border_w: 1.0,
-                                        radius: 10.0,
-                                        pad: ui.Insets.all(14.0),
+                                        radius: 8.0,
+                                        pad: ui.Insets.xy(12.0, 8.0),
                                     })
-                                    v.col("svc-$idx", ui.Box { w: .Fill, gap: 4.0, style: st_vc }) { mut v =>
+                                    v.row("svl-$idx", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_vc }) { mut v =>
                                         v.on_click(Msg.SelectStudioAsset { index: idx })
-                                        v.text("svk-$idx", a.kind, st_accent)
-                                        v.text("svn-$idx", a.name, st_text)
-                                        v.text("svp-$idx", workspace_leaf(a.path), st_muted)
+                                        v.row("svll-$idx", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            v.text("svlk-$idx", a.kind, st_run)
+                                            v.text("svln-$idx", a.name, st_text)
+                                        }
+                                        v.text("svlv-$idx", "v${a.version}", st_muted)
+                                    }
+                                }
+                            } else {
+                                let row_n: u64 = 3
+                                let rows = (shown_idx.len() + row_n - 1) / row_n
+                                for ri in 0..rows {
+                                    let start = ri * row_n
+                                    let end = if start + row_n < shown_idx.len() { start + row_n } else { shown_idx.len() }
+                                    v.row("svr-$ri", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                                        for k in start..end {
+                                            let idx = shown_idx[k]
+                                            let a = s.eng.studio.assets[idx]
+                                            let is_sel = idx == s.studio_selected_idx
+                                            let st_vc = v.style(ui.Style {
+                                                bg: .Some(if is_sel { c_accent_bg } else { c_canvas }),
+                                                hover_bg: .Some(pal.c_hover()),
+                                                border: .Some(if is_sel { c_running } else { c_border }),
+                                                border_w: 1.0,
+                                                radius: 10.0,
+                                                pad: ui.Insets.all(14.0),
+                                            })
+                                            v.col("svc-$idx", ui.Box { w: .Fill, gap: 5.0, style: st_vc }) { mut v =>
+                                                v.on_click(Msg.SelectStudioAsset { index: idx })
+                                                v.row("svct-$idx", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                                                    v.text("svk-$idx", a.kind, st_run)
+                                                    v.text("svv-$idx", "v${a.version}", st_muted)
+                                                }
+                                                v.text("svn-$idx", a.name, st_text)
+                                                v.text("svp-$idx", workspace_leaf(a.path), st_muted)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    // Right 300px Artifact Details Panel
+                    v.rect("sv-dsep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
+                    v.col("sv-detail", ui.Box { w: .Fixed { pt: 300.0 }, h: .Fill, gap: 10.0, style: st_left }) { mut v =>
+                        v.text("svd-ey", "ARTIFACT DETAILS", st_eyebrow)
+                        v.col("svd-meta", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
+                            v.text("svd-n", selected_asset_name, st_text)
+                            v.text("svd-k", "$selected_asset_kind · v$selected_asset_ver", st_run)
+                            v.text("svd-p", selected_asset_path, st_muted)
+                        }
+                        if !selected_asset_path.is_empty() {
+                            primary_btn(mut v, "svd-open", "Open in Canvas Player", "", pal, Msg.SetStudioTab { tab: .Canvas })
+                            chip_btn(mut v, "svd-ed", "Open Source in Editor", "", false, pal, Msg.SelectFile { rel_path: selected_asset_path.clone() })
+                            chip_btn(mut v, "svd-ag", "Send to Agent Chat", "", false, pal, Msg.StudioSendToAgent)
+                            chip_btn(mut v, "svd-ext", "Open in Browser", "", false, pal, Msg.OpenStudioExternal { path: selected_asset_path.clone() })
+                        }
+                    }
                 }
             }
             .Paint => {
-                // Interactive Paint Surface
+                // Interactive Mouse-Driven Multi-Layer Paint Surface (`studio_paint.go` + `paint_layers.blood`)
                 v.row("stu-paint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    v.col("sp-tools", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fill, gap: 12.0, style: st_left }) { mut v =>
-                        v.text("spt-h", "Paint Tools", st_text)
-                        v.text("spt-c", "Brush Color", st_muted)
-                        v.row("spt-sw", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                            let swatches: [u32; 5] = [0x5B5BD6, 0x38BDF8, 0x10B981, 0xF59E0B, 0xEF4444]
-                            for hex in swatches {
+                    // Left 48px Micro Tool Dock + Brush Swatches
+                    v.col("sp-tools", ui.Box { w: .Fixed { pt: 224.0 }, h: .Fill, gap: 10.0, style: st_left }) { mut v =>
+                        v.text("spt-h", "PAINT TOOLS", st_eyebrow)
+                        v.row("spt-modes", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            chip_btn(mut v, "sp-m-pen", "Brush", "", !s.paint_eraser_mode, pal, Msg.PaintSetEraser { enabled: false })
+                            chip_btn(mut v, "sp-m-era", "Eraser", "", s.paint_eraser_mode, pal, Msg.PaintSetEraser { enabled: true })
+                            chip_btn(mut v, "sp-m-sym", "SymX", "", s.paint_symmetry_x, pal, Msg.PaintToggleSymmetry)
+                        }
+                        v.text("spt-c", "COLOR PALETTE", st_eyebrow)
+                        v.row("spt-sw1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            let swatches1: [u32; 5] = [0xFFFFFF, 0x38BDF8, 0x6366F1, 0x22C55E, 0xF59E0B]
+                            for hex in swatches1 {
                                 let is_c = s.paint_color_hex == hex
                                 let st_sw = v.style(ui.Style {
                                     bg: .Some(forge_ade_blood.core.theme.rgb(hex)),
-                                    border: .Some(if is_c { c_text } else { c_border }),
+                                    border: .Some(if is_c { c_running } else { c_border }),
                                     border_w: if is_c { 2.0 } else { 1.0 },
                                     radius: 999.0,
                                 })
@@ -201,132 +249,363 @@ pub fn draw_studio_surface(
                                 }
                             }
                         }
-                        v.text("spt-b", "Brush Size", st_muted)
-                        v.row("spt-br", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-                            chip_btn(mut v, "br-s", "S", "", s.paint_brush_px <= 4.0, pal, Msg.SetPaintBrush { px: 4.0 })
-                            chip_btn(mut v, "br-m", "M", "", s.paint_brush_px > 4.0 && s.paint_brush_px <= 10.0, pal, Msg.SetPaintBrush { px: 8.0 })
-                            chip_btn(mut v, "br-l", "L", "", s.paint_brush_px > 10.0, pal, Msg.SetPaintBrush { px: 16.0 })
-                        }
-                        v.text("spt-p", "Quick Stamps", st_muted)
-                        chip_btn(mut v, "sp-st1", "Add Horizon", "sparkles", false, pal, Msg.AddPaintPreset { kind: 1u8 })
-                        chip_btn(mut v, "sp-st2", "Add Burst", "star", false, pal, Msg.AddPaintPreset { kind: 2u8 })
-                        chip_btn(mut v, "sp-clr", "Clear Canvas", "trash", false, pal, Msg.ClearPaint)
-                    }
-                    v.rect("sp-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
-                    v.col("sp-stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_mat }) { mut v =>
-                        v.canvas("paint-cv", ui.Size { w: 560.0, h: 360.0 }) { mut c, _t =>
-                            let bg = ui.canvas.StrokeStyle { width: 1.0, ink: forge_ade_blood.core.theme.rgb(0x27303F) }
-                            c.line(ui.canvas.Pt.new(0.0, 180.0), ui.canvas.Pt.new(560.0, 180.0), bg)
-                            c.line(ui.canvas.Pt.new(280.0, 0.0), ui.canvas.Pt.new(280.0, 360.0), bg)
-                            for i in 0..s.paint_marks.len() {
-                                let mk = s.paint_marks[i]
-                                let st = ui.canvas.StrokeStyle { width: mk.radius, ink: forge_ade_blood.core.theme.rgb(mk.color_hex) }
-                                c.line(ui.canvas.Pt.new(mk.x, mk.y), ui.canvas.Pt.new(mk.x + 28.0, mk.y - 12.0), st)
+                        v.row("spt-sw2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            let swatches2: [u32; 5] = [0xF43F5E, 0xEC4899, 0xA855F7, 0x14B8A6, 0x0F172A]
+                            for hex in swatches2 {
+                                let is_c = s.paint_color_hex == hex
+                                let st_sw = v.style(ui.Style {
+                                    bg: .Some(forge_ade_blood.core.theme.rgb(hex)),
+                                    border: .Some(if is_c { c_running } else { c_border }),
+                                    border_w: if is_c { 2.0 } else { 1.0 },
+                                    radius: 999.0,
+                                })
+                                v.row("sw2-$hex", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, style: st_sw }) { mut v =>
+                                    v.on_click(Msg.SetPaintColor { hex })
+                                }
                             }
                         }
-                        v.text("sp-hint", "${s.paint_marks.len()} strokes on canvas · Use Stamps to sketch layers", st_mat_m)
+                        v.text("spt-b", "BRUSH SIZE (${s.paint_brush_px}px)", st_eyebrow)
+                        v.row("spt-br", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            chip_btn(mut v, "br-xs", "2", "", s.paint_brush_px <= 2.5, pal, Msg.SetPaintBrush { px: 2.0 })
+                            chip_btn(mut v, "br-s", "4", "", s.paint_brush_px > 2.5 && s.paint_brush_px <= 5.0, pal, Msg.SetPaintBrush { px: 4.0 })
+                            chip_btn(mut v, "br-m", "8", "", s.paint_brush_px > 5.0 && s.paint_brush_px <= 10.0, pal, Msg.SetPaintBrush { px: 8.0 })
+                            chip_btn(mut v, "br-l", "16", "", s.paint_brush_px > 10.0 && s.paint_brush_px <= 20.0, pal, Msg.SetPaintBrush { px: 16.0 })
+                            chip_btn(mut v, "br-xl", "28", "", s.paint_brush_px > 20.0, pal, Msg.SetPaintBrush { px: 28.0 })
+                        }
+                        v.row("spt-act", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            chip_btn(mut v, "sp-undo", "Undo", "", false, pal, Msg.PaintUndo)
+                            chip_btn(mut v, "sp-clr", "Clear", "", false, pal, Msg.ClearPaint)
+                        }
+                    }
+                    v.rect("sp-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
+                    // Center Interactive Mouse Painting Canvas (drag directly on canvas!)
+                    v.col("sp-stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0, style: st_mat }) { mut v =>
+                        let st_cv_frame = v.style(ui.Style {
+                            bg: .Some(forge_ade_blood.core.theme.rgb(0x11151E)),
+                            border: .Some(c_border),
+                            border_w: 1.0,
+                            radius: 8.0,
+                            clip_children: true,
+                        })
+                        v.col("paint-hit", ui.Box { w: .Fixed { pt: 640.0 }, h: .Fixed { pt: 440.0 }, style: st_cv_frame }) { mut v =>
+                            v.on_input { move ev =>
+                                match ev.kind {
+                                    .Down { button: .Left, .. } => .Send(Msg.PaintPointerDown { x: ev.x, y: ev.y }),
+                                    .Move => {
+                                        if s.paint_pointer_down {
+                                            .Send(Msg.PaintPointerMove { x: ev.x, y: ev.y })
+                                        } else {
+                                            .Pass
+                                        }
+                                    }
+                                    .Up { button: .Left } => .Send(Msg.PaintPointerUp),
+                                    _ => .Pass,
+                                }
+                            }
+                            v.canvas_static("paint-cv", ui.Size { w: 640.0, h: 440.0 }) { mut c =>
+                                // Subtle grid guides
+                                let st_g = ui.canvas.StrokeStyle { width: 1.0, ink: forge_ade_blood.core.theme.rgbaf(0xFFFFFF, 0.05) }
+                                c.line(ui.canvas.Pt.new(0.0, 220.0), ui.canvas.Pt.new(640.0, 220.0), st_g)
+                                c.line(ui.canvas.Pt.new(320.0, 0.0), ui.canvas.Pt.new(320.0, 440.0), st_g)
+                                // Continuous mouse-drawn segments
+                                for si in 0..s.paint_segments.len() {
+                                    let seg = s.paint_segments[si]
+                                    let st = ui.canvas.StrokeStyle { width: seg.radius, ink: forge_ade_blood.core.theme.rgb(seg.color_hex) }
+                                    c.line(ui.canvas.Pt.new(seg.x0, seg.y0), ui.canvas.Pt.new(seg.x1, seg.y1), st)
+                                }
+                                // Legacy marks compatibility
+                                for i in 0..s.paint_marks.len() {
+                                    let mk = s.paint_marks[i]
+                                    let st = ui.canvas.StrokeStyle { width: mk.radius, ink: forge_ade_blood.core.theme.rgb(mk.color_hex) }
+                                    c.line(ui.canvas.Pt.new(mk.x, mk.y), ui.canvas.Pt.new(mk.x + 28.0, mk.y - 12.0), st)
+                                }
+                            }
+                        }
+                        v.row("sp-pill", ui.Box { w: .Hug, gap: 10.0, align: .Center, style: st_hud }) { mut v =>
+                            v.text("sp-dim", "640×440 · ${s.paint_segments.len()} stroke segments · Drag on canvas to paint", st_muted)
+                        }
+                    }
+                    // Right 240px Layers Panel (wired to `paint_layers.blood`)
+                    v.rect("sp-lsep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
+                    v.col("sp-layers", ui.Box { w: .Fixed { pt: 240.0 }, h: .Fill, gap: 8.0, style: st_left }) { mut v =>
+                        v.row("spl-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("spl-ey", "LAYERS (${s.paint_layers.layers.len()})", st_eyebrow)
+                            chip_btn(mut v, "spl-add", "+ Layer", "", false, pal, Msg.PaintAddLayer)
+                        }
+                        v.scroll("spl-list", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+                            for li in 0..s.paint_layers.layers.len() {
+                                let lyr = s.paint_layers.layers[li]
+                                let is_act = lyr.id == s.paint_layers.active_id
+                                let st_lr = v.style(ui.Style {
+                                    bg: .Some(if is_act { c_accent_bg } else { c_canvas }),
+                                    border: .Some(if is_act { c_running } else { c_border }),
+                                    border_w: 1.0,
+                                    radius: 7.0,
+                                    pad: ui.Insets.xy(8.0, 6.0),
+                                })
+                                v.row("spl-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_lr }) { mut v =>
+                                    v.on_click(Msg.PaintSelectLayer { index: li })
+                                    v.text("spl-n-$li", lyr.name, st_text)
+                                    v.row("spl-a-$li", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                        chip_btn(mut v, "spl-v-$li", if lyr.visible { "👁" } else { "○" }, "", lyr.visible, pal, Msg.PaintToggleLayerVis { index: li })
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
             .Canvas => {
-                // Split: AI Co-Creator (left) + Viewport Mat & Vault Strip (right)
+                // Studio Canvas: Resizable AI Co-Creator Chat (left) + Real macOS WKWebView Stage (center) + Live Inspector (right)
                 v.row("stu-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    v.col("stu-left", ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, gap: 10.0, style: st_left }) { mut v =>
-                        v.row("sl-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                            v.text("sl-t", "AI Co-Creator", st_text)
-                            if !selected_asset_path.is_empty() {
-                                chip_btn(mut v, "sl-open", "Open", "arrow.up.right.square", false, pal, Msg.OpenStudioExternal { path: selected_asset_path.clone() })
-                            }
-                        }
-                        v.col("sl-ver", ui.Box { w: .Fill, gap: 3.0, style: st_card }) { mut v =>
-                            v.text("sl-vt", "v1 · $selected_asset_name", st_text)
-                            v.text("sl-vk", "$selected_asset_kind", st_accent)
-                        }
-                        v.scroll("sl-scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                            v.col("sl-p1", ui.Box { w: .Fill, gap: 3.0, style: st_card }) { mut v =>
-                                v.text("sl-p1t", "Generation APIs", st_accent)
-                                let ip = if s.eng.studio.settings.image_provider.is_empty() { "not set" } else { s.eng.studio.settings.image_provider.clone() }
-                                let vp = if s.eng.studio.settings.video_provider.is_empty() { "not set" } else { s.eng.studio.settings.video_provider.clone() }
-                                let tp = if s.eng.studio.settings.tts_provider.is_empty() { "not set" } else { s.eng.studio.settings.tts_provider.clone() }
-                                v.text("sl-i", "Image: $ip (${s.eng.studio.settings.image_model})", if s.eng.studio.settings.has_image_key { st_ok } else { st_muted })
-                                v.text("sl-v", "Video: $vp (${s.eng.studio.settings.video_model})", if s.eng.studio.settings.has_video_key { st_ok } else { st_muted })
-                                v.text("sl-tt", "TTS: $tp", if s.eng.studio.settings.has_tts_key { st_ok } else { st_muted })
-                            }
-                        }
-                        v.field("sl-comp", "Describe a slide, scene, or motion...", s.studio_prompt_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 36.0 } }, { move val => Msg.SetStudioPromptDraft { value: val } })
-                        primary_btn(mut v, "sl-gen", "Generate Artifact", "sparkles", pal, Msg.GenerateStudioArtifact)
-                    }
-                    v.rect("stu-vsep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
-
-                    v.col("stu-right", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0), align: .Center }) { mut v =>
-                        v.row("stu-vp-row", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-                            // Preview pane (`Preview` or `Split`)
-                            if s.studio_view_mode != .Code {
-                                v.col("stu-mat", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0, style: st_mat }) { mut v =>
-                                    if forge_ade_blood.core.studio.is_image_asset(selected_asset_kind, selected_asset_name) {
-                                        if !s.studio_preview_tris.is_empty() {
-                                            v.col("stu-img-box", ui.Box { w: .Fixed { pt: 480.0 }, h: .Fixed { pt: 270.0 }, style: v.style(ui.Style { bg: .Some(c_mat), radius: 8.0, clip_children: true }) }) { mut v =>
-                                                v.tris(s.studio_preview_tris)
-                                            }
-                                            v.text("sm-img-cap", "$selected_asset_name  ·  ${s.studio_preview_w}×${s.studio_preview_h} GPU preview", st_mat_m)
-                                        } else {
-                                            v.icon_styled("sm-ic", "photo", ui.Size { w: 32.0, h: 32.0 }, ui.IconSpec { kind: .Symbol, weight: 0u8, pt_size: 28.0, tint: .Color { color: c_accent }, overlay: false }, st_mat_t)
-                                            v.text("sm-title", selected_asset_name, st_mat_t)
-                                            v.text("sm-sub", "Image asset · Click thumbnail to decode preview", st_mat_m)
-                                        }
-                                    } else {
-                                        draw_studio_canvas_preview(selected_asset_kind, selected_asset_name, mut v, pal)
-                                        v.text("sm-title", selected_asset_name, st_mat_t)
-                                        v.text("sm-sub", "$selected_asset_kind  ·  Vector Viewport Preview", st_mat_m)
-                                    }
+                    if !s.studio_present_mode {
+                        let chat_w = if s.studio_chat_width_px >= 260.0 { s.studio_chat_width_px } else { forge_ade_blood.core.theme.STUDIO_CHAT_V2 }
+                        v.col("stu-left", ui.Box { w: .Fixed { pt: chat_w }, h: .Fill, gap: 8.0, style: st_left }) { mut v =>
+                            // Co-Creator Header + New Session
+                            v.row("sl-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.row("sl-hl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    let _ = draw_tabler_icon(s, mut v, "sl-ic", "Sparkles", "a", 14.0)
+                                    v.text("sl-t", "AI Co-Creator", st_text)
+                                }
+                                v.row("sl-hr", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                    chip_btn(mut v, "sl-new", "+ New", "", false, pal, Msg.StudioClearChat)
                                     if !selected_asset_path.is_empty() {
-                                        chip_btn(mut v, "sm-open-ext", "Open Full-Res", "arrow.up.right.square", false, pal, Msg.OpenStudioExternal { path: selected_asset_path.clone() })
+                                        chip_btn(mut v, "sl-open", "Ext", "", false, pal, Msg.OpenStudioExternal { path: selected_asset_path.clone() })
                                     }
                                 }
                             }
-                            // Code pane (`Split` or `Code`)
+                            // Visual Snapshot Card (`Screenshot 22.13.10.png`)
+                            v.row("sl-ver", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
+                                v.row("sl-vl-wrap", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                                    let sk_low = forge_ade_blood.rakit.permission.to_lower_ascii(selected_asset_kind)
+                                    let thumb_hex: u32 = if sk_low == "motion" { 0xF59E0B } else if sk_low == "3d" { 0x38BDF8 } else if sk_low == "slides" { 0xA78BFA } else if sk_low == "image" { 0xEC4899 } else { 0x34D399 }
+                                    let st_thb = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(thumb_hex, 0.22)), border: .Some(forge_ade_blood.core.theme.rgbaf(thumb_hex, 0.50)), border_w: 1.0, radius: 5.0 })
+                                    v.row("sl-vth", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_thb }) { mut v =>
+                                        v.text("sl-vtht", if selected_asset_kind.is_empty() { "HTML" } else { selected_asset_kind.clone() }, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(thumb_hex)), font: forge_ade_blood.core.theme.font_bold(8.5) }))
+                                    }
+                                    v.col("sl-vl", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                        v.text("sl-vt", "v$selected_asset_ver · ${forge_ade_blood.core.fsutil.clip_ellipsis(selected_asset_name, 18)}", st_text)
+                                        v.text("sl-vk", "$selected_asset_kind · Live WKWebView", st_run)
+                                    }
+                                }
+                                v.row("sl-vr", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                    chip_btn(mut v, "sl-diff", "Diff", "", s.studio_view_mode == .Split, pal, Msg.SetStudioViewMode { view_mode: if s.studio_view_mode == .Split { .Preview } else { .Split } })
+                                }
+                            }
+                            // Creative Context Targeting Bar (`studio_chat.go:93`)
+                            v.row("sl-ctx", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("sl-ctxl", "Target: Active Canvas", st_muted)
+                                chip_btn(mut v, "sl-pin", "Pins (${s.studio_pins.len()})", "", s.studio_pin_mode, pal, Msg.StudioTogglePinMode)
+                            }
+                            // Full Streaming Studio Chat Transcript (`studio_chat.go`)
+                            v.scroll("sl-chat", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                                if s.studio_chat_messages.is_empty() {
+                                    v.col("sl-welcome", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+                                        v.text("sl-wt", "Studio Co-Creator Agent", st_text)
+                                        v.text("sl-wd", "Describe a 16:9 Swiss slide deck, GSAP motion scene, or interactive Three.js 3D viewport. Generated HTML renders live in the embedded macOS WKWebView player.", st_muted)
+                                        chip_btn(mut v, "sl-q1", "Build a 5-slide product pitch deck", "", false, pal, Msg.SetStudioPromptDraft { value: "Build a sleek 5-slide dark Swiss pitch deck for ForgeADE with window.forgeStudio.onSetSlide navigation" })
+                                        chip_btn(mut v, "sl-q2", "Create a Three.js 3D orbital shader scene", "", false, pal, Msg.SetStudioPromptDraft { value: "Create an interactive Three.js 3D futuristic neon wireframe globe with OrbitControls and registerParams for speed & wireframe" })
+                                    }
+                                } else {
+                                    for mi in 0..s.studio_chat_messages.len() {
+                                        let (role, body) = s.studio_chat_messages[mi]
+                                        let is_user = role == "user"
+                                        let st_msg = v.style(ui.Style {
+                                            bg: .Some(if is_user { forge_ade_blood.core.theme.rgb(pal.user_bubble) } else { c_canvas }),
+                                            border: .Some(c_border),
+                                            border_w: 1.0,
+                                            radius: 8.0,
+                                            pad: ui.Insets.all(8.0),
+                                        })
+                                        v.col("sl-m-$mi", ui.Box { w: .Fill, gap: 3.0, style: st_msg }) { mut v =>
+                                            v.text("sl-mr-$mi", if is_user { "YOU" } else { "STUDIO AGENT" }, st_eyebrow)
+                                            v.text("sl-mb-$mi", forge_ade_blood.core.fsutil.clip_ellipsis(body, 600), st_reg)
+                                        }
+                                    }
+                                }
+                                if s.studio_generating {
+                                    v.text("sl-gen-st", "● Generating & syncing live WKWebView...", st_run)
+                                }
+                            }
+                            // Studio Chat Composer + Target Artifact Bar (`Screenshot 22.13.10.png`)
+                            v.col("sl-comp-box", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                                v.field("sl-comp", "Ask Studio Agent to create or iterate...", s.studio_prompt_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 40.0 } }, { move val => Msg.SetStudioPromptDraft { value: val } })
+                                v.row("sl-comp-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    chip_btn(mut v, "sl-mod", model_display_name(s.eng.rakit.llm.active_model()), "", false, pal, Msg.ToggleModelPicker)
+                                    primary_btn(mut v, "sl-gen", if s.studio_generating { "Working..." } else { "Send" }, "", pal, Msg.GenerateStudioArtifact)
+                                }
+                                if !selected_asset_name.is_empty() {
+                                    v.row("sl-target-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
+                                        v.text("sl-tgt", "Target: ${forge_ade_blood.core.fsutil.clip_ellipsis(selected_asset_name, 26)}", st_muted)
+                                        chip_btn(mut v, "sl-pin-b", if s.studio_pin_mode { "Pinning" } else { "Pin" }, "", s.studio_pin_mode, pal, Msg.StudioTogglePinMode)
+                                    }
+                                }
+                            }
+                        }
+                        draw_vertical_resize_handle(mut v, "stu-chat", .StudioChat, pal)
+                    }
+
+                    // Center Stage: Real WKWebView HTML Player + Code Split + Interactive HUD + Horizontal Filmstrip
+                    v.col("stu-right", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), align: .Center }) { mut v =>
+                        v.row("stu-vp-row", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                            // Preview pane (`Preview` or `Split`) — REAL WKWebView HTML Player host!
+                            if s.studio_view_mode != .Code {
+                                v.col("stu-mat", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, style: st_mat }) { mut v =>
+                                    if forge_ade_blood.core.studio.is_image_asset(selected_asset_kind, selected_asset_name) {
+                                        if !s.studio_preview_tris.is_empty() {
+                                            v.col("stu-img-box", ui.Box { w: .Fixed { pt: 560.0 }, h: .Fixed { pt: 320.0 }, style: v.style(ui.Style { bg: .Some(c_mat), radius: 8.0, clip_children: true }) }) { mut v =>
+                                                v.tris(s.studio_preview_tris)
+                                            }
+                                            v.text("sm-img-cap", "$selected_asset_name · ${s.studio_preview_w}×${s.studio_preview_h}", st_muted)
+                                        } else {
+                                            v.text("sm-title", selected_asset_name, st_text)
+                                            v.text("sm-sub", "Decoding high-res image...", st_muted)
+                                        }
+                                    } else if !selected_asset_path.is_empty() {
+                                        // Real native macOS WKWebView overlays this exact stage rect in `run_desktop_mode`!
+                                        // Underlay caption is visible only in headless test renders or while WKWebView is loading.
+                                        v.text("sm-wv-title", "$selected_asset_name ($selected_asset_kind)", st_text)
+                                        v.text("sm-wv-sub", if s.studio_wv.attached { "● Live macOS WKWebView HTML Player Active" } else { "HTML preview ready" }, st_ok)
+                                        if !s.studio_source_text.is_empty() && !s.studio_wv.attached {
+                                            let preview = forge_ade_blood.core.fsutil.clip_utf8(s.studio_source_text, 1800)
+                                            v.scroll("sm-html-prev", ui.Box { w: .Fill, h: .Fill, max_h: 420.0, gap: 2.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                                                let li: u64 = 0
+                                                for line in preview.lines() {
+                                                    if li >= 28 { break }
+                                                    v.text("sm-hl-$li", line, st_muted)
+                                                    li += 1
+                                                }
+                                            }
+                                        }
+                                        if !s.studio_lint_summary.is_empty() {
+                                            v.text("sm-lint", s.studio_lint_summary, st_warn)
+                                        }
+                                    } else {
+                                        v.text("sm-empty-h", "Studio HTML Player Ready", st_text)
+                                        v.text("sm-empty-s", "Select an artifact from the Filmstrip below or ask the AI Co-Creator to generate Slides, Motion, or 3D.", st_muted)
+                                    }
+                                }
+                            }
+                            // Code pane (`Split` or `Code`) — UNLIMITED lines with syntax highlighting!
                             if s.studio_view_mode != .Preview {
+                                let syn_lang = forge_ade_blood.core.syntax.detect_lang(selected_asset_path)
                                 v.scroll("stu-code", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_card }) { mut v =>
                                     if s.studio_source_text.is_empty() {
                                         v.text("sc-empty", "Select an HTML/SVG/JSON artifact to inspect its source.", st_muted)
                                     } else {
-                                        let clines = s.studio_source_text.lines()
-                                        let ccap = if clines.len() > 140 { 140 } else { clines.len() }
-                                        for ci in 0..ccap {
-                                            v.text("sc-l-$ci", clines[ci], st_code)
+                                        let ci: u64 = 0
+                                        for cline in s.studio_source_text.lines() {
+                                            draw_syntax_line("sc-l-$ci", cline, syn_lang, s.eng.theme.dark, 12.5, mut v)
+                                            ci += 1
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Floating Viewport HUD Capsule
-                        v.row("stu-hud", ui.Box { w: .Hug, gap: 12.0, align: .Center, style: st_hud }) { mut v =>
-                            v.text("sh-ar", if selected_asset_kind == "Image" { "GPU" } else { "16:9" }, st_text)
-                            v.text("sh-cam", selected_asset_kind, st_muted)
-                            v.text("sh-fps", "60 FPS", st_ok)
+                        // Interactive Floating 36px Stage HUD (`Screenshot 22.13.10.png`)
+                        let hud_kind = forge_ade_blood.rakit.permission.to_lower_ascii(selected_asset_kind)
+                        v.row("stu-hud", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center, style: st_hud }) { mut v =>
+                            chip_btn(mut v, "hud-ar", s.studio_aspect, "", false, pal, Msg.StudioCycleAspect)
+                            if hud_kind == "slides" {
+                                chip_tabler_btn(s, mut v, "hud-sp", "Prev", "ChevronLeft", false, pal, Msg.StudioSlideStep { delta: -1 })
+                                v.text("hud-si", "Slide ${s.studio_slide_idx + 1}", st_text)
+                                chip_tabler_trailing_btn(s, mut v, "hud-sn", "Next", "ChevronRight", false, pal, Msg.StudioSlideStep { delta: 1 })
+                                chip_btn(mut v, "hud-prs", if s.studio_present_mode { "Exit Present" } else { "Present" }, "", s.studio_present_mode, pal, Msg.StudioTogglePresent)
+                            } else if hud_kind == "motion" {
+                                chip_tabler_btn(s, mut v, "hud-mp", if s.studio_motion_playing { "Pause" } else { "Play" }, if s.studio_motion_playing { "PlayerPause" } else { "PlayerPlay" }, s.studio_motion_playing, pal, Msg.StudioToggleMotionPlay)
+                                v.text("hud-tc", "00:00 / 00:15", st_muted)
+                                chip_btn(mut v, "hud-mr", "↺ 0s", "", false, pal, Msg.StudioMotionSeek { secs: 0.0 })
+                                chip_btn(mut v, "hud-ml", "✓ Check", "", false, pal, Msg.StudioRunMotionLint)
+                            } else if hud_kind == "3d" {
+                                chip_btn(mut v, "hud-c1", "Hero 3/4", "", false, pal, Msg.StudioEvalJs { js: "window.forgeStudio && window.forgeStudio.__applyParam('camera','hero');" })
+                                chip_btn(mut v, "hud-c2", "Top", "", false, pal, Msg.StudioEvalJs { js: "window.forgeStudio && window.forgeStudio.__applyParam('camera','top');" })
+                                chip_btn(mut v, "hud-wf", "Wireframe", "", s.studio_wireframe, pal, Msg.StudioToggleWireframe)
+                            }
+                            chip_btn(mut v, "hud-mat", if s.studio_light_mat { "Light Mat" } else { "Dark Mat" }, "", false, pal, Msg.StudioToggleMat)
+                            chip_btn(mut v, "hud-fs", if s.studio_show_filmstrip { "Hide Strip" } else { "Filmstrip" }, "", s.studio_show_filmstrip, pal, Msg.StudioToggleFilmstrip)
+                            chip_btn(mut v, "hud-ctrl", "Controls", "", s.studio_show_inspector, pal, Msg.StudioToggleInspector)
+                            v.text("hud-fps", "60 FPS", st_ok)
                         }
 
-                        // Bottom Vault Thumbnail Strip
-                        v.row("stu-strip", ui.Box { w: .Fill, h: .Fixed { pt: 64.0 }, gap: 8.0, align: .Center }) { mut v =>
-                            let cap = if s.eng.studio.assets.len() > 8 { 8 } else { s.eng.studio.assets.len() }
-                            if cap == 0 {
-                                v.text("ss-empty", "No local Studio assets found in ~/.forge-ade/{slides,motion,3d,studio_outputs}.", st_muted)
-                            } else {
-                                for i in 0..cap {
-                                    let a = s.eng.studio.assets[i]
-                                    let is_sel = i == s.studio_selected_idx
-                                    let st_th = v.style(ui.Style {
-                                        bg: if is_sel { .Some(c_accent_bg) } else { .Some(c_toolbar) },
-                                        border: .Some(if is_sel { c_accent } else { c_border }),
-                                        border_w: if is_sel { 1.5 } else { 1.0 },
-                                        radius: 8.0,
-                                        pad: ui.Insets.xy(10.0, 8.0),
-                                    })
-                                    v.col("st-th-$i", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 }, gap: 2.0, justify: .Center, style: st_th }) { mut v =>
-                                        v.on_click(Msg.SelectStudioAsset { index: i })
-                                        v.text("st-tk-$i", a.kind, st_accent)
-                                        v.text("st-tn-$i", a.name, st_muted)
+                        // Collapsible 82px Unlimited Horizontal-Scrolling Filmstrip (`Screenshot 22.13.10.png`)
+                        if s.studio_show_filmstrip {
+                            let asset_n = s.eng.studio.assets.len()
+                            v.row("stu-strip", ui.Box { w: .Fill, h: .Fixed { pt: 80.0 }, gap: 6.0, align: .Center }) { mut v =>
+                                if asset_n == 0 {
+                                    v.text("ss-empty", "No local Studio assets in ~/.forge-ade/{studio/artifacts,slides,motion,3d,studio_outputs}.", st_muted)
+                                } else {
+                                    let (hsg, start_idx) = open_hscroll_strip(
+                                        mut v,
+                                        "stu-filmstrip",
+                                        .StudioFilmstrip,
+                                        s.hs_studio_filmstrip,
+                                        asset_n,
+                                        8.0,
+                                        { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } },
+                                    )
+                                    let vis_fs: u64 = if v.width() < 1024.0 { 4 } else if v.width() < 1300.0 { 5 } else { 7 }
+                                    let end_idx = if start_idx + vis_fs < asset_n { start_idx + vis_fs } else { asset_n }
+                                    for i in start_idx..end_idx {
+                                        let a = s.eng.studio.assets[i]
+                                        let ak_low = forge_ade_blood.rakit.permission.to_lower_ascii(a.kind)
+                                        let is_sel = i == s.studio_selected_idx
+                                        let k_hex: u32 = if ak_low == "motion" { 0xF59E0B } else if ak_low == "3d" { 0x38BDF8 } else if ak_low == "slides" { 0xA78BFA } else if ak_low == "image" { 0xEC4899 } else { 0x34D399 }
+                                        let st_th = v.style(ui.Style {
+                                            bg: .Some(if is_sel { c_accent_bg } else { c_toolbar }),
+                                            hover_bg: .Some(pal.c_hover()),
+                                            border: .Some(if is_sel { c_running } else { c_border }),
+                                            border_w: if is_sel { 1.5 } else { 1.0 },
+                                            radius: 8.0,
+                                            pad: ui.Insets.all(4.0),
+                                        })
+                                        let st_prev = v.style(ui.Style {
+                                            bg: .Some(forge_ade_blood.core.theme.rgbaf(k_hex, 0.16)),
+                                            border: .Some(forge_ade_blood.core.theme.rgbaf(k_hex, 0.30)),
+                                            border_w: 1.0,
+                                            radius: 5.0,
+                                        })
+                                        v.col("st-th-$i", ui.Box { w: .Fixed { pt: 132.0 }, h: .Fixed { pt: 70.0 }, gap: 4.0, style: st_th }) { mut v =>
+                                            v.on_click(Msg.SelectStudioAsset { index: i })
+                                            v.row("st-tp-$i", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, justify: .Center, style: st_prev }) { mut v =>
+                                                if !a.cover_path.is_empty() && draw_cached_icon(s, mut v, "st-tci-$i", "img-${a.cover_path}", 38.0) {
+                                                    // Real rendered cover thumbnail!
+                                                } else {
+                                                    v.text("st-tk-$i", "${a.kind} · v${a.version}", v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(k_hex)), font: forge_ade_blood.core.theme.font_semibold(10.0) }))
+                                                }
+                                            }
+                                            v.row("st-tnw-$i", ui.Box { w: .Fill, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                                                v.text("st-tn-$i", forge_ade_blood.core.fsutil.clip_ellipsis(a.name, 16), st_text)
+                                            }
+                                        }
+                                    }
+                                    close_hscroll_strip(mut v, move hsg, .StudioFilmstrip, { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } })
+                                }
+                            }
+                        }
+                    }
+
+                    // Right 264px Live Parameters Inspector (`studio_inspector.go`)
+                    if s.studio_show_inspector {
+                        v.rect("stu-isep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
+                        v.col("stu-insp", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.STUDIO_INSPECTOR_V2 }, h: .Fill, gap: 8.0, style: st_left }) { mut v =>
+                            v.text("si-ey", "LIVE PARAMETERS", st_eyebrow)
+                            v.scroll("si-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                                if s.studio_params.is_empty() {
+                                    v.col("si-empty", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
+                                        v.text("si-et", "No live params registered yet.", st_text)
+                                        v.text("si-ed", "Artifacts calling window.forgeStudio.registerParams([...]) expose live sliders, colors & toggles here.", st_muted)
+                                    }
+                                } else {
+                                    for pi in 0..s.studio_params.len() {
+                                        let p = s.studio_params[pi]
+                                        v.col("si-p-$pi", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
+                                            v.row("si-ph-$pi", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                                                v.text("si-pl-$pi", p.label, st_text)
+                                                v.text("si-pv-$pi", p.value, st_run)
+                                            }
+                                            v.field("si-in-$pi", p.key, p.value, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.StudioSetParam { key: p.key.clone(), value: val } })
+                                        }
                                     }
                                 }
                             }

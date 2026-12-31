@@ -1,0 +1,389 @@
+namespace forge_ade_blood.core.terminal
+
+// Real Multi-Tab PTY + VT100/ANSI Terminal Runtime, Snippets, Detected Ports & Background Shells
+// backed directly by Blood's `ui.terminal` (`LocalSession`, `PaneState`, `view_pane`), `pty`, and `vt`.
+//
+// Clean linear-type separation:
+// - `TerminalRuntime` (non-linear, stored in `AppState`): holds `PtyTab` view snapshots (`ui.terminal.PaneState`),
+//   tab metadata, snippets, detected localhost ports, and queued PTY commands.
+// - `LivePtyPool` (linear, owned by `run_desktop_mode` with `defer close_all()`): holds the actual
+//   `ui.terminal.LocalSession` OS PTY handles and synchronizes I/O into `TerminalRuntime` every frame.
+
+@derive(Eq, Show)
+pub struct TerminalSnippet {
+    pub id: str
+    pub title: str
+    pub command: str
+    pub category: str
+}
+
+@derive(Eq, Show)
+pub struct DetectedPort {
+    pub port: u64
+    pub process_name: str
+    pub pid: u64
+}
+
+@derive(Eq, Show)
+pub struct BgShellEntry {
+    pub id: str
+    pub label: str
+    pub command: str
+    pub is_ssh: bool
+    pub running: bool
+    pub tail: str
+}
+
+/// Non-linear view state for one PTY tab (safe inside `AppState` for `Runner.next`).
+pub struct PtyTab {
+    pub id: str
+    pub title: str
+    pub cwd: str
+    pub is_ssh: bool = false
+    pub ssh_host: str = ""
+    pub running: bool = false
+    pub exited: bool = false
+    pub exit_code: i32 = 0
+    pub pane: ui.terminal.PaneState
+    pub recent_text: str = ""
+}
+
+pub struct TerminalRuntime {
+    pub tabs: Vec<PtyTab> = []
+    pub active_tab: u64 = 0
+    pub snippets: Vec<TerminalSnippet> = []
+    pub detected_ports: Vec<DetectedPort> = []
+    pub next_seq: u64 = 1
+}
+
+/// Linear OS PTY handle pool owned by the event loop (never stored in `AppState`).
+pub struct LivePtySlot {
+    pub tab_id: str
+    pub session: ui.terminal.LocalSession
+}
+
+pub struct LivePtyPool {
+    pub slots: Vec<LivePtySlot> = []
+}
+
+pub fn LivePtyPool.new() -> LivePtyPool {
+    LivePtyPool { slots: [] }
+}
+
+pub fn LivePtyPool.close_all(move pool: LivePtyPool) needs { pty.PtySys, std.os.Libc } {
+    for slot in move pool.slots {
+        let _ = slot.session.kill_and_close()
+    }
+}
+
+pub fn default_snippets() -> Vec<TerminalSnippet> {
+    [
+        TerminalSnippet { id: "s1", title: "Git Status", command: "git status -sb", category: "git" },
+        TerminalSnippet { id: "s2", title: "Git Log Graph", command: "git log --oneline -n 20 --graph --decorate", category: "git" },
+        TerminalSnippet { id: "s3", title: "Git Diff Stat", command: "git diff --stat", category: "git" },
+        TerminalSnippet { id: "s4", title: "Blood Check", command: "blood check", category: "dev" },
+        TerminalSnippet { id: "s5", title: "Blood Test", command: "blood test", category: "dev" },
+        TerminalSnippet { id: "s6", title: "Go Test", command: "go test ./...", category: "dev" },
+        TerminalSnippet { id: "s7", title: "Docker PS", command: "docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'", category: "docker" },
+        TerminalSnippet { id: "s8", title: "Docker Logs", command: "docker compose logs -f --tail=100", category: "docker" },
+        TerminalSnippet { id: "s9", title: "Listening Ports", command: "lsof -iTCP -sTCP:LISTEN -P -n", category: "system" },
+        TerminalSnippet { id: "s10", title: "Disk Usage", command: "df -h", category: "system" },
+        TerminalSnippet { id: "s11", title: "Top Processes", command: "ps aux | sort -rk 3 | head -n 15", category: "system" },
+        TerminalSnippet { id: "s12", title: "Tmux Sessions", command: "tmux ls", category: "remote" },
+    ]
+}
+
+pub fn TerminalRuntime.new() -> TerminalRuntime {
+    TerminalRuntime {
+        tabs: [],
+        active_tab: 0,
+        snippets: default_snippets(),
+        detected_ports: [],
+        next_seq: 1,
+    }
+}
+
+priv fn hydrated_env(home: str, cur_path: str) -> Vec<(str, str)> {
+    let extra_paths = if home.is_empty() {
+        "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    } else {
+        "${home}/.blood/bin:${home}/.local/bin:${home}/.cargo/bin:${home}/.bun/bin:${home}/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    }
+    let merged = if cur_path.is_empty() { extra_paths } else { "${extra_paths}:${cur_path}" }
+    [
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+        ("PATH", merged),
+        ("LANG", "en_US.UTF-8"),
+    ]
+}
+
+/// Spawn a real interactive local PTY tab (`$SHELL -l` or `/bin/zsh -l`).
+pub fn spawn_local_tab(
+    mut rt: TerminalRuntime,
+    mut pool: LivePtyPool,
+    cwd: str,
+    dark: bool,
+    rows: u64 = 24,
+    cols: u64 = 100,
+) -> u64 needs { std.sys.Env, pty.PtySys, std.os.Libc } {
+    let id = "term-${rt.next_seq}"
+    rt.next_seq += 1
+    let shell = std.sys.Env.var("SHELL") ?? "/bin/zsh"
+    let home = std.sys.Env.var("HOME") ?? ""
+    let cur_path = std.sys.Env.var("PATH") ?? ""
+    let work_dir = if cwd.trim().is_empty() || cwd.starts_with("ssh://") {
+        if home.is_empty() { "/" } else { home.clone() }
+    } else {
+        cwd.clone()
+    }
+    let tk: ui.terminal.ThemeKind = if dark { .Dark } else { .Light }
+    let pane = ui.terminal.PaneState.new(rows, cols, tk)
+    let env = hydrated_env(home, cur_path)
+    let size = vt.GridSize { rows, cols }
+    let running = match try ui.terminal.LocalSession.spawn_with_env(shell.clone(), ["-l"], work_dir.clone(), size, env.view_of()) {
+        .Ok(ls) => {
+            pool.slots.push(LivePtySlot { tab_id: id.clone(), session: move ls })
+            true
+        }
+        .Err(_) => false,
+    }
+    let leaf = std.path.file_name(shell) ?? "zsh"
+    rt.tabs.push(PtyTab {
+        id,
+        title: leaf,
+        cwd: work_dir,
+        is_ssh: false,
+        ssh_host: "",
+        running,
+        exited: !running,
+        exit_code: 0,
+        pane,
+        recent_text: "",
+    })
+    rt.active_tab = rt.tabs.len() - 1
+    rt.active_tab
+}
+
+/// Spawn a real interactive SSH PTY tab (with TOFU host keys + deterministic tmux auto-resume).
+pub fn spawn_ssh_tab(
+    mut rt: TerminalRuntime,
+    mut pool: LivePtyPool,
+    data_dir: str,
+    prof: forge_ade_blood.core.ssh.SshHostProfile,
+    dark: bool,
+    rows: u64 = 24,
+    cols: u64 = 100,
+) -> u64 needs { std.sys.Env, std.sys.Fs, pty.PtySys, std.os.Libc } {
+    let id = "ssh-term-${rt.next_seq}"
+    rt.next_seq += 1
+    let home = std.sys.Env.var("HOME") ?? ""
+    let cur_path = std.sys.Env.var("PATH") ?? ""
+    let _ = try std.sys.Fs.make_dir_all(std.path.join(data_dir, "ssh_host_keys"))
+    let ssh_args = forge_ade_blood.core.ssh.build_interactive_ssh_args(data_dir, home, prof)
+    let tk: ui.terminal.ThemeKind = if dark { .Dark } else { .Light }
+    let pane = ui.terminal.PaneState.new(rows, cols, tk)
+    let env = hydrated_env(home, cur_path)
+    let size = vt.GridSize { rows, cols }
+    let work_dir = if home.is_empty() { "/" } else { home.clone() }
+    let running = match try ui.terminal.LocalSession.spawn_with_env("/usr/bin/ssh", ssh_args.view_of(), work_dir.clone(), size, env.view_of()) {
+        .Ok(ls) => {
+            pool.slots.push(LivePtySlot { tab_id: id.clone(), session: move ls })
+            true
+        }
+        .Err(_) => false,
+    }
+    let lbl = if prof.label.is_empty() { prof.host.clone() } else { prof.label.clone() }
+    rt.tabs.push(PtyTab {
+        id,
+        title: "ssh:${lbl}",
+        cwd: prof.remote_path.clone(),
+        is_ssh: true,
+        ssh_host: prof.host.clone(),
+        running,
+        exited: !running,
+        exit_code: 0,
+        pane,
+        recent_text: "",
+    })
+    rt.active_tab = rt.tabs.len() - 1
+    rt.active_tab
+}
+
+/// Write UTF-8 bytes to the active PTY tab.
+pub fn write_active_pty(rt: TerminalRuntime, mut pool: LivePtyPool, data: [u8]) needs { pty.PtySys, std.os.Libc } {
+    if rt.tabs.is_empty() { return }
+    let idx = if rt.active_tab < rt.tabs.len() { rt.active_tab } else { 0 }
+    let target_id = rt.tabs[idx].id
+    for si in 0..pool.slots.len() {
+        if pool.slots[si].tab_id == target_id {
+            let _ = try pool.slots[si].session.enqueue_write(data)
+            let _ = try pool.slots[si].session.flush_tx()
+            break
+        }
+    }
+}
+
+/// Close and kill a PTY tab cleanly.
+pub fn close_pty_tab(mut rt: TerminalRuntime, mut pool: LivePtyPool, idx: u64) needs { pty.PtySys, std.os.Libc } {
+    if idx >= rt.tabs.len() { return }
+    let target_id = rt.tabs[idx].id.clone()
+    let next_tabs: Vec<PtyTab> = []
+    for i in 0..rt.tabs.len() {
+        if i != idx { next_tabs.push(rt.tabs[i].clone()) }
+    }
+    rt.tabs = next_tabs
+    if rt.tabs.is_empty() {
+        rt.active_tab = 0
+    } else if rt.active_tab >= rt.tabs.len() {
+        rt.active_tab = rt.tabs.len() - 1
+    }
+    let old_slots = std.mem.take(mut pool.slots)
+    for slot in move old_slots {
+        if slot.tab_id == target_id {
+            let _ = slot.session.kill_and_close()
+        } else {
+            pool.slots.push(move slot)
+        }
+    }
+}
+
+/// Non-blocking poll of ALL live PTYs; feeds output into matching `PaneState` and flushes snapshot.
+pub fn poll_all_ptys(mut rt: TerminalRuntime, mut pool: LivePtyPool, now_ns: u64) -> bool needs { pty.PtySys, std.os.Libc } {
+    let dirty = false
+    for si in 0..pool.slots.len() {
+        let tid = pool.slots[si].tab_id.clone()
+        let tab_idx: Option<u64> = .None
+        for ti in 0..rt.tabs.len() {
+            if rt.tabs[ti].id == tid {
+                tab_idx = .Some(ti)
+                break
+            }
+        }
+        let .Some(i) = tab_idx else { continue }
+        let _ = try pool.slots[si].session.flush_tx()
+        let buf = std.bytes.Bytes.with_capacity(8192)
+        let pr: ui.terminal.PollRead = match try pool.slots[si].session.poll_read(mut buf) {
+            .Ok(v) => v,
+            .Err(_) => ui.terminal.PollRead.Pending,
+        }
+        match pr {
+            .Ready(n) => {
+                if n > 0 {
+                    let actions: Vec<ui.terminal.PaneAction> = []
+                    rt.tabs[i].pane.feed(buf.view_of()[0..n], now_ns, mut actions)
+                    rt.tabs[i].pane.flush_snapshot()
+                    let chunk = std.text.from_utf8_lossy(buf.view_of()[0..n])
+                    let combined = "${rt.tabs[i].recent_text}${chunk}"
+                    rt.tabs[i].recent_text = if combined.len() > 4096 {
+                        combined[combined.len() - 4096..combined.len()].clone()
+                    } else {
+                        combined
+                    }
+                    let pub_title = rt.tabs[i].pane.published_title()
+                    if !pub_title.trim().is_empty() && !rt.tabs[i].is_ssh {
+                        rt.tabs[i].title = pub_title
+                    }
+                    for act in actions {
+                        match act {
+                            .SendBytes(b) => {
+                                let _ = try pool.slots[si].session.enqueue_write(b.view_of())
+                                let _ = try pool.slots[si].session.flush_tx()
+                            }
+                            _ => {}
+                        }
+                    }
+                    dirty = true
+                }
+            }
+            .Eof => {
+                rt.tabs[i].running = false
+                rt.tabs[i].exited = true
+                dirty = true
+            }
+            .Pending => {}
+        }
+        if pool.slots[si].session.try_wait() is .Some(st) {
+            rt.tabs[i].running = false
+            rt.tabs[i].exited = true
+            if st.code() is .Some(c) {
+                rt.tabs[i].exit_code = c.to_i32()
+            }
+            dirty = true
+        }
+    }
+    dirty
+}
+
+pub fn parse_u64_or(s: str, fallback: u64) -> u64 {
+    let tr = s.trim()
+    if tr.is_empty() { return fallback }
+    let acc: u64 = 0
+    for i in 0..tr.len() {
+        let b = tr.byte(i)
+        if b < 48u8 || b > 57u8 { return fallback }
+        acc = acc * 10 + (b - 48u8).to_u64()
+    }
+    acc
+}
+
+/// Detect listening localhost TCP ports via `lsof` (`core/ports/ports.go`).
+pub fn detect_listening_ports() -> Vec<DetectedPort> needs { std.sys.Process } {
+    let out: Vec<DetectedPort> = []
+    let cmd = std.sys.command("lsof")
+    cmd.args.push("-iTCP")
+    cmd.args.push("-sTCP:LISTEN")
+    cmd.args.push("-P")
+    cmd.args.push("-n")
+    let res = std.sys.Process.run(cmd) catch { _ => return out }
+    let seen_ports: Vec<u64> = []
+    for line in res.stdout.lines() {
+        let tr = line.trim()
+        if tr.is_empty() || tr.starts_with("COMMAND") { continue }
+        let parts: Vec<str> = []
+        for p in tr.split(" ") {
+            if !p.is_empty() { parts.push(p.clone()) }
+        }
+        if parts.len() < 9 { continue }
+        let proc_name = parts[0].clone()
+        let pid = parse_u64_or(parts[1], 0)
+        let addr = parts[parts.len() - 2].clone()
+        if addr.contains(":") {
+            let last_colon: u64 = 0
+            for ci in 0..addr.len() {
+                if addr.byte(ci) == 58u8 { last_colon = ci }
+            }
+            if last_colon + 1 < addr.len() {
+                let pstr = addr[last_colon + 1..addr.len()].clone()
+                let port_num = parse_u64_or(pstr, 0)
+                if port_num >= 1024 && port_num <= 65535 {
+                    let dup = false
+                    for sp in seen_ports { if sp == port_num { dup = true } }
+                    if !dup {
+                        seen_ports.push(port_num)
+                        out.push(DetectedPort { port: port_num, process_name: proc_name, pid })
+                        if out.len() >= 12 { break }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Aggregate background shell entries for the zero-I/O composer pill & modal (`bg_shells.go`).
+pub fn TerminalRuntime.list_bg_shells(rt: TerminalRuntime) -> Vec<BgShellEntry> {
+    let out: Vec<BgShellEntry> = []
+    for i in 0..rt.tabs.len() {
+        let t = rt.tabs[i]
+        out.push(BgShellEntry {
+            id: t.id.clone(),
+            label: t.title.clone(),
+            command: if t.is_ssh { "ssh ${t.ssh_host}" } else { t.cwd.clone() },
+            is_ssh: t.is_ssh,
+            running: t.running,
+            tail: t.recent_text.clone(),
+        })
+    }
+    out
+}
