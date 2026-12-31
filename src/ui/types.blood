@@ -531,6 +531,10 @@ pub enum Msg {
     CloseOverlays
     OpenModal { modal: ActiveModal }
     SetPaletteQuery { value: str }
+    SetSessionFinderQuery { value: str }
+    SetProjectSwitchQuery { value: str }
+    ModalStepSel { delta: i32 }
+    ModalConfirmSel
     SetTaskPriority { priority: str }
     SetTaskColumn { column: str }
     CreateTaskFromModal { start_now: bool }
@@ -951,6 +955,9 @@ pub struct AppState {
     sidebar_show_all: bool = false
     active_modal: ActiveModal = .None
     palette_query: str = ""
+    session_finder_query: str = ""
+    project_switch_query: str = ""
+    modal_sel_idx: u64 = 0
     task_priority_draft: str = "medium"
     mode_alive_agent: bool = false
     mode_alive_bots: bool = false

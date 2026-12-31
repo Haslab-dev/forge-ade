@@ -52,6 +52,9 @@ pub fn draw_active_modal(
 
     v.stack("modal-scrim", ui.Box { w: .Fill, h: .Fill, style: st_scrim }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+        v.key(ui.KeyIn.Up, ui.Mods {}, Msg.ModalStepSel { delta: -1 })
+        v.key(ui.KeyIn.Down, ui.Mods {}, Msg.ModalStepSel { delta: 1 })
+        v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.ModalConfirmSel)
         v.col("modal-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.on_click(Msg.CloseOverlays)
         }
@@ -405,14 +408,16 @@ pub fn draw_active_modal(
                         v.text("sf-t", "Session Finder", st_h)
                         hdr_tabler_btn(s, mut v, "sf-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("sf-q", "Search sessions or projects...", s.palette_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetPaletteQuery { value: val } })
+                    v.field("sf-q", "Search sessions or projects...", s.session_finder_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetSessionFinderQuery { value: val } })
                     v.scroll("sf-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
                         let shown: u64 = 0
                         for ds in s.eng.all_sessions {
                             if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
-                            if !modal_matches("${ds.title} ${ds.workspace_path} ${ds.model}", s.palette_query) { continue }
+                            if !modal_matches("${ds.title} ${ds.workspace_path} ${ds.model}", s.session_finder_query) { continue }
                             if shown >= 40 { break }
-                            v.row("sf-r-${ds.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                            let is_sel_sf = shown == s.modal_sel_idx
+                            let st_sf_r = if is_sel_sf { v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.active)), hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 8.0, pad: ui.Insets.xy(10.0, 6.0) }) } else { st_row }
+                            v.row("sf-r-${ds.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sf_r }) { mut v =>
                                 v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
                                 v.col("sf-c-${ds.id}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                                     v.text("sf-tt-${ds.id}", forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 42), st_tx)
@@ -433,7 +438,7 @@ pub fn draw_active_modal(
                         v.text("psw-t", "Switch Project", st_h)
                         hdr_tabler_btn(s, mut v, "psw-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("psw-q", "Search recent projects...", s.palette_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetPaletteQuery { value: val } })
+                    v.field("psw-q", "Search recent projects...", s.project_switch_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetProjectSwitchQuery { value: val } })
                     v.scroll("psw-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
                         v.text("psw-cur-h", "THIS WINDOW", st_mu)
                         v.row("psw-cur", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
@@ -449,8 +454,10 @@ pub fn draw_active_modal(
                             let wp = s.eng.recent_workspaces[wi]
                             if wp == s.eng.workspace_root { continue }
                             let leaf = workspace_leaf(wp)
-                            if !modal_matches("${leaf} ${wp}", s.palette_query) { continue }
-                            v.row("psw-r-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                            if !modal_matches("${leaf} ${wp}", s.project_switch_query) { continue }
+                            let is_sel_pw = shown == s.modal_sel_idx
+                            let st_pw_r = if is_sel_pw { v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.active)), hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 8.0, pad: ui.Insets.xy(10.0, 6.0) }) } else { st_row }
+                            v.row("psw-r-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pw_r }) { mut v =>
                                 v.on_click(Msg.SwitchWorkspace { dir: wp.clone() })
                                 v.col("psw-c-$wi", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                                     v.text("psw-n-$wi", leaf, st_tx)
@@ -813,16 +820,20 @@ pub fn draw_active_modal(
                     v.text("br-cur", "Current: ${s.eng.git_status.branch}", st_mu)
                     v.field("br-q", "Filter branches...", s.branch_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBranchQuery { value: val } })
                     v.scroll("br-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        let b_shown: u64 = 0
                         for bi in 0..s.git_branches.len() {
                             let b = s.git_branches[bi]
                             if !modal_matches(b, s.branch_query) { continue }
-                            v.row("br-r-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                            let is_sel_br = b_shown == s.modal_sel_idx
+                            let st_br_r = if is_sel_br { v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.active)), hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 8.0, pad: ui.Insets.xy(10.0, 6.0) }) } else { st_row }
+                            v.row("br-r-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_br_r }) { mut v =>
                                 v.on_click(Msg.CheckoutBranch { branch: b.clone() })
                                 v.text("br-n-$bi", b, st_tx)
                                 if b == s.eng.git_status.branch {
                                     v.text("br-a-$bi", "Active", st_acc)
                                 }
                             }
+                            b_shown += 1
                         }
                     }
                 }

@@ -306,3 +306,23 @@ test "ComposerEscape dismisses popovers and collapses composer before stopping a
         assert(st.pending is .StopActiveTurn)
     }
 }
+
+test "Modal search queries are isolated and Up/Down/Enter navigate and confirm selection" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp/cur")
+        eng.recent_workspaces = ["/tmp/cur", "/tmp/alpha", "/tmp/beta"]
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.SetPaletteQuery { value: "cmd" }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.SetSessionFinderQuery { value: "sess" }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.SetProjectSwitchQuery { value: "" }, ui.Cmds.new())
+        assert(st.palette_query == "cmd" && st.session_finder_query == "sess" && st.project_switch_query == "")
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.OpenModal { modal: .ProjectSwitcher }, ui.Cmds.new())
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ModalStepSel { delta: 1 }, ui.Cmds.new())
+        assert(st.modal_sel_idx == 1)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ModalConfirmSel, ui.Cmds.new())
+        match st.pending {
+            .SwitchWorkspace { dir } => assert(dir == "/tmp/beta"),
+            _ => assert(false),
+        }
+    }
+}

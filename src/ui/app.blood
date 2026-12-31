@@ -1410,6 +1410,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.selected_bot_task_id = ""
         }
         .OpenModal { modal } => {
+            s.modal_sel_idx = 0
             s.tooltip.active = false
             s.tooltip.label = ""
             s.hovered_cursor = 0
@@ -1470,7 +1471,60 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.mcp_play_args = "{}"
             }
         }
-        .SetPaletteQuery { value } => s.palette_query = value,
+        .SetPaletteQuery { value } => { s.palette_query = value; s.modal_sel_idx = 0 }
+        .SetSessionFinderQuery { value } => { s.session_finder_query = value; s.modal_sel_idx = 0 }
+        .SetProjectSwitchQuery { value } => { s.project_switch_query = value; s.modal_sel_idx = 0 }
+        .ModalStepSel { delta } => {
+            if delta > 0 {
+                s.modal_sel_idx += 1
+            } else if delta < 0 && s.modal_sel_idx > 0 {
+                s.modal_sel_idx -= 1
+            }
+        }
+        .ModalConfirmSel => {
+            if s.active_modal == .ProjectSwitcher {
+                let idx: u64 = 0
+                for wp in s.eng.recent_workspaces {
+                    if wp == s.eng.workspace_root { continue }
+                    let leaf = workspace_leaf(wp)
+                    if !modal_matches("${leaf} ${wp}", s.project_switch_query) { continue }
+                    if idx == s.modal_sel_idx {
+                        s.active_modal = .None
+                        s.pending = .SwitchWorkspace { dir: wp.clone() }
+                        return
+                    }
+                    idx += 1
+                }
+            } else if s.active_modal == .SessionFinder {
+                let idx: u64 = 0
+                for ds in s.eng.all_sessions {
+                    if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
+                    if !modal_matches("${ds.title} ${ds.workspace_path} ${ds.model}", s.session_finder_query) { continue }
+                    if idx == s.modal_sel_idx {
+                        s.active_modal = .None
+                        s.pending = .OpenDiskSession {
+                            session_id: ds.id.clone(),
+                            title: ds.title.clone(),
+                            workspace_path: ds.workspace_path.clone(),
+                            agent_id: ds.agent_id.clone(),
+                        }
+                        return
+                    }
+                    idx += 1
+                }
+            } else if s.active_modal == .Branch {
+                let idx: u64 = 0
+                for b in s.git_branches {
+                    if !modal_matches(b, s.branch_query) { continue }
+                    if idx == s.modal_sel_idx {
+                        s.active_modal = .None
+                        s.pending = .CheckoutBranch { branch: b.clone() }
+                        return
+                    }
+                    idx += 1
+                }
+            }
+        }
         .SetTaskPriority { priority } => s.task_priority_draft = priority,
         .SetTaskColumn { column } => s.task_column_draft = column,
         .CreateTaskFromModal { start_now } => {
