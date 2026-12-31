@@ -719,6 +719,10 @@ pub enum Msg {
     GitPull
     GitPush
     SetDbQueryDraft { value: str }
+    SetDbFilterDraft { value: str }
+    DbStepPage { delta: i32 }
+    DbSortCol { col: u64 }
+    ToggleDbRawMode
     RunDbQuery
     SetSideChatDraft { value: str }
     SendSideChat
@@ -789,9 +793,11 @@ pub enum Msg {
     EditorSetFindQuery { value: str }
     EditorSetReplaceDraft { value: str }
     EditorFindNext { delta: i32 }
+    EditorReplaceOne
     EditorReplaceAll
     EditorToggleDiffMode
     EditorToggleMdPreview
+    EditorToggleFindWholeWord
     EditorToggleCaseSensitive
     InlineAiAccept
     InlineAiDiscard
@@ -1282,6 +1288,11 @@ pub struct AppState {
     confirm_discard_path: str = ""
     db_query_draft: str = "SELECT name FROM sqlite_master WHERE type='table';"
     db_query_output: str = ""
+    db_filter_draft: str = ""
+    db_page: u64 = 0
+    db_sort_col: i64 = -1
+    db_sort_desc: bool = false
+    db_raw_mode: bool = false
     side_chat_draft: str = ""
     side_chat_messages: Vec<(str, str)> = []
     timeline_filter: str = "all"
@@ -1369,6 +1380,7 @@ pub struct AppState {
     editor_find_query: str = ""
     editor_replace_draft: str = ""
     editor_find_match_idx: u64 = 0
+    editor_find_whole_word: bool = false
     editor_diff_mode: bool = false
     editor_md_preview: bool = false
     editor_search_case: bool = false

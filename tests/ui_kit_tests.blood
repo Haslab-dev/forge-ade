@@ -534,3 +534,25 @@ test "terminal char key encoding handles ctrl and alt sequences" {
     assert(forge_ade_blood.ui.encode_terminal_char_seq(102u32, false, true) == .Some("\x1bf"))
     assert(forge_ade_blood.ui.encode_terminal_char_seq(97u32, false, false) is .None)
 }
+
+test "editor find/replace options and csv table parser work accurately" {
+    let sample = "foo bar\nFoo baz\nfoobar\n"
+    let h_ci = forge_ade_blood.core.editor_scope.find_in_file_opts(sample, "foo", false, false, false)
+    assert(h_ci.len() == 3)
+    let h_cs = forge_ade_blood.core.editor_scope.find_in_file_opts(sample, "foo", true, false, false)
+    assert(h_cs.len() == 2)
+    let h_ww = forge_ade_blood.core.editor_scope.find_in_file_opts(sample, "foo", false, true, false)
+    assert(h_ww.len() == 2)
+    let h_rx = forge_ade_blood.core.editor_scope.find_in_file_opts(sample, "ba[rz]", true, false, true)
+    assert(h_rx.len() == 3)
+
+    let (rep1, ok1) = forge_ade_blood.core.editor_scope.replace_one_in_file(sample, "foo", "qux", 3, false, false)
+    assert(ok1 && rep1.contains("quxbar") && rep1.contains("foo bar"))
+    let (rep_all, cnt) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(sample, "foo", "Z", false, true)
+    assert(cnt == 2 && rep_all.contains("foobar"))
+
+    let csv = "id,name,note\n1,\"Ada, Lovelace\",\"uses \"\"math\"\"\"\n2,Alan,Turing\n"
+    let (cols, rows) = forge_ade_blood.ui.parse_csv_table(csv)
+    assert(cols.len() == 3 && cols[1] == "name")
+    assert(rows.len() == 2 && rows[0][1] == "Ada, Lovelace" && rows[0][2] == "uses \"math\"")
+}

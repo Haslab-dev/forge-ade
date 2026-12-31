@@ -1,5 +1,56 @@
 namespace forge_ade_blood.ui
 
+/// Parse a single RFC-4180 CSV line supporting quoted cells and escaped `""`.
+pub fn parse_csv_line(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let in_q = false
+    let i: u64 = 0
+    while i < line.len() {
+        let b = line.byte(i)
+        if in_q {
+            if b == 34u8 {
+                if i + 1 < line.len() && line.byte(i + 1) == 34u8 {
+                    cur.push("\"")
+                    i += 2
+                    continue
+                }
+                in_q = false
+            } else {
+                cur.push(line[i..(i + 1)].clone())
+            }
+        } else if b == 34u8 {
+            in_q = true
+        } else if b == 44u8 {
+            out.push(cur.clone())
+            cur = ""
+        } else if b != 13u8 {
+            cur.push(line[i..(i + 1)].clone())
+        }
+        i += 1
+    }
+    out.push(cur)
+    out
+}
+
+/// Parse CSV CLI output (`sqlite3 -header -csv` / `duckdb -csv`) into `(headers, rows)`.
+pub fn parse_csv_table(raw: str) -> (Vec<str>, Vec<Vec<str>>) {
+    let headers: Vec<str> = []
+    let rows: Vec<Vec<str>> = []
+    let first = true
+    for ln in raw.lines() {
+        if ln.trim().is_empty() { continue }
+        let cells = parse_csv_line(ln)
+        if first {
+            headers = cells
+            first = false
+        } else {
+            rows.push(cells)
+        }
+    }
+    (headers, rows)
+}
+
 // Collapsible, Floating-or-Pinned, Resizable Multi-Tab Right Action Drawer
 // ported from `../forge-ade/app/native/pkg/ui/drawer.go`, `drawer_context.go`,
 // `drawer_enhancements.go`, `drawer_git_db.go`, and `side_tools_drawer.go`.
@@ -878,14 +929,112 @@ pub fn draw_right_drawer(
                             primary_btn(mut v, "rddb-run", "Run", "", pal, Msg.RunDbQuery)
                         }
                         let db_out = if !s.drawer_db_result.is_empty() { s.drawer_db_result.clone() } else { s.db_query_output.clone() }
-                        v.scroll("rddb-out", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_card }) { mut v =>
-                            if db_out.is_empty() {
-                                v.text("rddb-e", if s.drawer_db_active.is_empty() { "No .sqlite / .db files found in workspace yet. Run a query or add a database." } else { "Connected: ${workspace_leaf(s.drawer_db_active)}. Click Run to execute SQL." }, st_muted)
-                            } else {
-                                let qi: u64 = 0
-                                for line in db_out.lines() {
-                                    v.text("rddb-l-$qi", line, st_mono)
-                                    qi += 1
+                        let (db_cols, db_all_rows): (Vec<str>, Vec<Vec<str>>) = if !db_out.is_empty() && !db_out.starts_with("(") && !db_out.starts_with("Error:") {
+                            parse_csv_table(db_out)
+                        } else {
+                            let ec: Vec<str> = []
+                            let er: Vec<Vec<str>> = []
+                            (ec, er)
+                        }
+                        if !db_cols.is_empty() {
+                            v.row("rddb-tbar", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                v.field("rddb-flt", "Filter rows...", s.db_filter_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetDbFilterDraft { value: val } })
+                                chip_btn(mut v, "rddb-raw", if s.db_raw_mode { "Table" } else { "Raw" }, "", s.db_raw_mode, pal, Msg.ToggleDbRawMode)
+                            }
+                        }
+                        if !db_cols.is_empty() && !s.db_raw_mode {
+                            let flt = forge_ade_blood.rakit.permission.to_lower_ascii(s.db_filter_draft.trim())
+                            let filtered: Vec<Vec<str>> = []
+                            for row in db_all_rows {
+                                if flt.is_empty() {
+                                    filtered.push(row.clone())
+                                } else {
+                                    let hit = false
+                                    for cell in row {
+                                        if forge_ade_blood.rakit.permission.to_lower_ascii(cell).contains(flt) {
+                                            hit = true
+                                            break
+                                        }
+                                    }
+                                    if hit { filtered.push(row.clone()) }
+                                }
+                            }
+                            if s.db_sort_col >= 0 && s.db_sort_col.to_u64() < db_cols.len() && filtered.len() > 1 {
+                                let sc = s.db_sort_col.to_u64()
+                                let n = filtered.len()
+                                for si in 0..n {
+                                    for sj in (si + 1)..n {
+                                        let a = if sc < filtered[si].len() { filtered[si][sc].clone() } else { "" }
+                                        let b = if sc < filtered[sj].len() { filtered[sj][sc].clone() } else { "" }
+                                        let swap = if s.db_sort_desc { a < b } else { a > b }
+                                        if swap {
+                                            let tmp = filtered[si].clone()
+                                            filtered[si] = filtered[sj].clone()
+                                            filtered[sj] = tmp
+                                        }
+                                    }
+                                }
+                            }
+                            let page_sz: u64 = 25
+                            let tot = filtered.len()
+                            let pages = if tot == 0 { 1 } else { (tot + page_sz - 1) / page_sz }
+                            let cur_p = if s.db_page < pages { s.db_page } else { pages - 1 }
+                            let start_r = cur_p * page_sz
+                            let end_r = if start_r + page_sz < tot { start_r + page_sz } else { tot }
+                            let st_th = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(6.0, 5.0) })
+                            let st_th_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_mono(10.5, .SemiBold) })
+                            let st_td_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_mono(10.5, .Regular) })
+                            let st_zebra = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(c_canvas, c_text, 0.035)), pad: ui.Insets.xy(6.0, 4.0) })
+                            let st_plain = v.style(ui.Style { pad: ui.Insets.xy(6.0, 4.0) })
+                            let col_w: f32 = 112.0
+                            let max_cols = if db_cols.len() < 12 { db_cols.len() } else { 12 }
+                            v.scroll("rddb-grid-sc", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: st_card }) { mut v =>
+                                v.row("rddb-hdr", ui.Box { w: .Hug, gap: 8.0, style: st_th }) { mut v =>
+                                    for ci in 0..max_cols {
+                                        let sort_mark = if s.db_sort_col == ci.to_i64() { if s.db_sort_desc { " ↓" } else { " ↑" } } else { "" }
+                                        v.row("rddb-hc-$ci", ui.Box { w: .Fixed { pt: col_w } }) { mut v =>
+                                            v.on_click(Msg.DbSortCol { col: ci })
+                                            v.text("rddb-ht-$ci", "${forge_ade_blood.core.fsutil.clip_ellipsis(db_cols[ci], 14)}${sort_mark}", st_th_tx)
+                                        }
+                                    }
+                                }
+                                v.rect("rddb-hsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+                                if tot == 0 {
+                                    v.col("rddb-nof", ui.Box { w: .Fill, pad: ui.Insets.all(10.0) }) { mut v =>
+                                        v.text("rddb-noft", "No matching rows.", st_muted)
+                                    }
+                                } else {
+                                    for ri in start_r..end_r {
+                                        let row = filtered[ri]
+                                        let rst = if (ri - start_r) % 2 == 1 { st_zebra } else { st_plain }
+                                        v.row("rddb-r-$ri", ui.Box { w: .Hug, gap: 8.0, style: rst }) { mut v =>
+                                            for ci in 0..max_cols {
+                                                let cv = if ci < row.len() { row[ci].clone() } else { "" }
+                                                v.row("rddb-c-$ri-$ci", ui.Box { w: .Fixed { pt: col_w } }) { mut v =>
+                                                    v.text("rddb-ct-$ri-$ci", forge_ade_blood.core.fsutil.clip_ellipsis(cv, 16), st_td_tx)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            v.row("rddb-pg", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("rddb-pgl", "Page ${cur_p + 1}/${pages} · ${tot} rows", st_muted)
+                                v.row("rddb-pgb", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                    chip_btn(mut v, "rddb-prev", "Prev", "", false, pal, Msg.DbStepPage { delta: -1 })
+                                    chip_btn(mut v, "rddb-next", "Next", "", false, pal, Msg.DbStepPage { delta: 1 })
+                                }
+                            }
+                        } else {
+                            v.scroll("rddb-out", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_card }) { mut v =>
+                                if db_out.is_empty() {
+                                    v.text("rddb-e", if s.drawer_db_active.is_empty() { "No .sqlite / .db files found in workspace yet. Run a query or add a database." } else { "Connected: ${workspace_leaf(s.drawer_db_active)}. Click Run to execute SQL." }, st_muted)
+                                } else {
+                                    let qi: u64 = 0
+                                    for line in db_out.lines() {
+                                        v.text("rddb-l-$qi", line, st_mono)
+                                        qi += 1
+                                    }
                                 }
                             }
                         }

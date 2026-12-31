@@ -427,7 +427,7 @@ priv fn is_word_char(ch: str) -> bool {
     ch == "_" || (ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")
 }
 
-priv fn line_has_whole_word(hay: str, needle: str) -> bool {
+pub fn line_has_whole_word(hay: str, needle: str) -> bool {
     if needle.is_empty() { return false }
     loop (start: u64 = 0) {
         if start >= hay.len() { break false }

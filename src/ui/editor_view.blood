@@ -67,7 +67,13 @@ pub fn draw_editor_surface(
         lc
     }
     let find_hits = if s.editor_show_find && !s.editor_find_query.trim().is_empty() {
-        forge_ade_blood.core.editor_scope.find_in_file(s.editor_draft, s.editor_find_query)
+        forge_ade_blood.core.editor_scope.find_in_file_opts(
+            s.editor_draft,
+            s.editor_find_query,
+            s.editor_search_case,
+            s.editor_find_whole_word,
+            s.editor_search_regex,
+        )
     } else {
         []
     }
@@ -248,12 +254,16 @@ pub fn draw_editor_surface(
 
             // Optional In-File Find & Replace Bar (`⌘F` when in Editor mode)
             if s.editor_show_find {
-                v.row("ed-findbar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 6.0, align: .Center, style: st_tabbar }) { mut v =>
-                    v.field("ed-f-in", "Find in file...", s.editor_find_query, ui.FieldSpec { style: st_field, w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 26.0 } }, { move val => Msg.EditorSetFindQuery { value: val } })
-                    v.field("ed-r-in", "Replace with...", s.editor_replace_draft, ui.FieldSpec { style: st_field, w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 26.0 } }, { move val => Msg.EditorSetReplaceDraft { value: val } })
-                    v.text("ed-f-cnt", "${find_hits.len()} match(es)", st_muted)
+                v.row("ed-findbar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 5.0, align: .Center, style: st_tabbar }) { mut v =>
+                    v.field("ed-f-in", "Find in file...", s.editor_find_query, ui.FieldSpec { style: st_field, w: .Fixed { pt: 170.0 }, h: .Fixed { pt: 26.0 } }, { move val => Msg.EditorSetFindQuery { value: val } })
+                    chip_btn(mut v, "ed-f-aa", "Aa", "", s.editor_search_case, pal, Msg.EditorToggleCaseSensitive)
+                    chip_btn(mut v, "ed-f-ww", "ab", "", s.editor_find_whole_word, pal, Msg.EditorToggleFindWholeWord)
+                    chip_btn(mut v, "ed-f-re", ".*", "", s.editor_search_regex, pal, Msg.EditorToggleRegex)
+                    v.field("ed-r-in", "Replace with...", s.editor_replace_draft, ui.FieldSpec { style: st_field, w: .Fixed { pt: 150.0 }, h: .Fixed { pt: 26.0 } }, { move val => Msg.EditorSetReplaceDraft { value: val } })
+                    v.text("ed-f-cnt", "${find_hits.len()} hit(s)", st_muted)
                     hdr_tabler_btn(s, mut v, "ed-f-p", "ChevronLeft", false, pal, Msg.EditorFindNext { delta: -1 })
                     hdr_tabler_btn(s, mut v, "ed-f-n", "ChevronRight", false, pal, Msg.EditorFindNext { delta: 1 })
+                    chip_btn(mut v, "ed-r-one", "Replace", "", false, pal, Msg.EditorReplaceOne)
                     chip_btn(mut v, "ed-r-all", "Replace All", "", true, pal, Msg.EditorReplaceAll)
                     hdr_tabler_btn(s, mut v, "ed-f-x", "X", false, pal, Msg.EditorToggleFindBar)
                 }

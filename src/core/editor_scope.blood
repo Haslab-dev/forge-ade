@@ -58,6 +58,99 @@ pub fn find_in_file(content: str, query: str) -> Vec<u64> {
     hits
 }
 
+/// Return all 1-indexed line numbers matching `query` with optional case, whole-word, and regex modes.
+pub fn find_in_file_opts(
+    content: str,
+    query: str,
+    case_sens: bool,
+    whole_word: bool,
+    use_regex: bool,
+) -> Vec<u64> {
+    let hits: Vec<u64> = []
+    if query.trim().is_empty() {
+        return hits
+    }
+    let needle = if case_sens { query.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(query) }
+    let ln: u64 = 1
+    for l in content.lines() {
+        let matched = if use_regex {
+            forge_ade_blood.core.workspace.regex_match_line(query, l, case_sens)
+        } else {
+            let hay = if case_sens { l.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(l) }
+            hay.contains(needle) && (!whole_word || forge_ade_blood.core.workspace.line_has_whole_word(hay, needle))
+        }
+        if matched {
+            hits.push(ln)
+        }
+        ln += 1
+    }
+    hits
+}
+
+/// Replace the first matching occurrence of `query` on `target_line` (1-indexed; `0` means first match overall).
+pub fn replace_one_in_file(
+    content: str,
+    query: str,
+    replacement: str,
+    target_line: u64,
+    case_sens: bool,
+    whole_word: bool,
+) -> (str, bool) {
+    if query.is_empty() {
+        return (content.clone(), false)
+    }
+    let needle = if case_sens { query.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(query) }
+    let out = ""
+    let replaced = false
+    let ln: u64 = 1
+    let first = true
+    for l in content.lines() {
+        if !first { out.push("\n") }
+        first = false
+        if !replaced && (target_line == 0 || ln == target_line) {
+            let hay = if case_sens { l.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(l) }
+            let matched = hay.contains(needle) && (!whole_word || forge_ade_blood.core.workspace.line_has_whole_word(hay, needle))
+            if matched {
+                let pos = try { hay.find(needle)? } catch { _ => l.len() }
+                if pos < l.len() && pos + query.len() <= l.len() {
+                    out.push(l[0..pos].clone())
+                    out.push(replacement)
+                    out.push(l[(pos + query.len())..l.len()].clone())
+                    replaced = true
+                    ln += 1
+                    continue
+                }
+            }
+        }
+        out.push(l.clone())
+        ln += 1
+    }
+    if content.ends_with("\n") { out.push("\n") }
+    (out, replaced)
+}
+
+/// Replace all occurrences honoring `case_sens` and `whole_word`, returning `(updated_text, count)`.
+pub fn replace_all_in_file_opts(
+    content: str,
+    query: str,
+    replacement: str,
+    case_sens: bool,
+    whole_word: bool,
+) -> (str, u64) {
+    if query.is_empty() {
+        return (content.clone(), 0)
+    }
+    let cur = content.clone()
+    let count: u64 = 0
+    while count < 10000 {
+        let (next, did) = replace_one_in_file(cur, query, replacement, 0, case_sens, whole_word)
+        if !did || next == cur { break }
+        cur = next
+        count += 1
+    }
+    (cur, count)
+}
+
 /// Replace all exact occurrences of `query` with `replacement`.
 pub fn replace_all_in_file(content: str, query: str, replacement: str) -> str {
     if query.is_empty() {

@@ -2709,9 +2709,26 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .GitPull => s.pending = .GitPullNow,
         .GitPush => s.pending = .GitPushNow,
         .SetDbQueryDraft { value } => s.db_query_draft = value,
+        .SetDbFilterDraft { value } => { s.db_filter_draft = value; s.db_page = 0 }
+        .DbStepPage { delta } => {
+            if delta > 0 { s.db_page += 1 }
+            else if delta < 0 && s.db_page > 0 { s.db_page -= 1 }
+        }
+        .DbSortCol { col } => {
+            if s.db_sort_col == col.to_i64() {
+                s.db_sort_desc = !s.db_sort_desc
+            } else {
+                s.db_sort_col = col.to_i64()
+                s.db_sort_desc = false
+            }
+            s.db_page = 0
+        }
+        .ToggleDbRawMode => s.db_raw_mode = !s.db_raw_mode,
         .RunDbQuery => {
             let q = s.db_query_draft.trim()
             if !q.is_empty() {
+                s.db_page = 0
+                s.db_sort_col = -1
                 s.pending = .DrawerRunSql { query: q }
             }
         }
@@ -3127,7 +3144,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .EditorSetReplaceDraft { value } => s.editor_replace_draft = value,
         .EditorFindNext { delta } => {
-            let hits = forge_ade_blood.core.editor_scope.find_in_file(s.editor_draft, s.editor_find_query)
+            let hits = forge_ade_blood.core.editor_scope.find_in_file_opts(
+                s.editor_draft,
+                s.editor_find_query,
+                s.editor_search_case,
+                s.editor_find_whole_word,
+                s.editor_search_regex,
+            )
             if !hits.is_empty() {
                 if delta > 0 {
                     s.editor_find_match_idx = (s.editor_find_match_idx + 1) % hits.len()
@@ -3141,23 +3164,63 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.editor_find_select_pending = true
             }
         }
-        .EditorReplaceAll => {
-            if !s.editor_find_query.is_empty() {
-                if s.native_editor_was_open && s.native_editor_loaded_path == s.editor_path {
-                    s.editor_replace_pending = true
-                    s.editor_status = "Replacing in native editor..."
-                } else {
-                    s.editor_draft = forge_ade_blood.core.editor_scope.replace_all_in_file(s.editor_draft, s.editor_find_query, s.editor_replace_draft)
+        .EditorReplaceOne => {
+            if !s.editor_find_query.is_empty() && !s.editor_search_regex {
+                let hits = forge_ade_blood.core.editor_scope.find_in_file_opts(
+                    s.editor_draft,
+                    s.editor_find_query,
+                    s.editor_search_case,
+                    s.editor_find_whole_word,
+                    false,
+                )
+                let target_ln: u64 = if !hits.is_empty() && s.editor_find_match_idx < hits.len() { hits[s.editor_find_match_idx] } else { 0 }
+                let (next_txt, did) = forge_ade_blood.core.editor_scope.replace_one_in_file(
+                    s.editor_draft,
+                    s.editor_find_query,
+                    s.editor_replace_draft,
+                    target_ln,
+                    s.editor_search_case,
+                    s.editor_find_whole_word,
+                )
+                if did {
+                    s.editor_draft = next_txt
                     s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                    s.native_editor_loaded_path = ""
                     s.native_editor_spans_sig = ""
                     recompute_editor_hl(mut s)
-                    s.editor_status = "Replaced all occurrences"
+                    s.editor_status = "Replaced 1 occurrence"
+                } else {
+                    s.editor_status = "No matching occurrence"
+                }
+            }
+        }
+        .EditorReplaceAll => {
+            if !s.editor_find_query.is_empty() {
+                let use_opts = s.editor_search_case || s.editor_find_whole_word
+                if !use_opts && !s.editor_search_regex && s.native_editor_was_open && s.native_editor_loaded_path == s.editor_path {
+                    s.editor_replace_pending = true
+                    s.editor_status = "Replacing in native editor..."
+                } else if !s.editor_search_regex {
+                    let (next_txt, cnt) = forge_ade_blood.core.editor_scope.replace_all_in_file_opts(
+                        s.editor_draft,
+                        s.editor_find_query,
+                        s.editor_replace_draft,
+                        s.editor_search_case,
+                        s.editor_find_whole_word,
+                    )
+                    s.editor_draft = next_txt
+                    s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                    s.native_editor_loaded_path = ""
+                    s.native_editor_spans_sig = ""
+                    recompute_editor_hl(mut s)
+                    s.editor_status = "Replaced ${cnt} occurrence(s)"
                 }
             }
         }
         .EditorToggleDiffMode => s.editor_diff_mode = !s.editor_diff_mode,
         .EditorToggleMdPreview => s.editor_md_preview = !s.editor_md_preview,
-        .EditorToggleCaseSensitive => s.editor_search_case = !s.editor_search_case,
+        .EditorToggleFindWholeWord => { s.editor_find_whole_word = !s.editor_find_whole_word; s.editor_find_match_idx = 0 }
+        .EditorToggleCaseSensitive => { s.editor_search_case = !s.editor_search_case; s.editor_find_match_idx = 0 }
         .InlineAiAccept => {
             if !s.inline_ai_proposed.is_empty() {
                 s.editor_draft = std.mem.take(mut s.inline_ai_proposed)
@@ -5898,13 +5961,14 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 let cmd = if is_duck { std.sys.command("duckdb") } else { std.sys.command("sqlite3") }
                 if is_duck {
                     cmd.args.push("-readonly")
+                    if query != ".tables" { cmd.args.push("-csv") }
                     cmd.args.push(db_path)
                     cmd.args.push("-c")
                     cmd.args.push(if query == ".tables" { "SHOW TABLES;" } else { query.clone() })
                 } else {
                     if query != ".tables" {
                         cmd.args.push("-header")
-                        cmd.args.push("-column")
+                        cmd.args.push("-csv")
                     }
                     cmd.args.push(db_path)
                     cmd.args.push(query.clone())
