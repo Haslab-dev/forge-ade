@@ -377,14 +377,21 @@ priv fn try_slash_command(mut s: AppState, prompt: str) -> bool {
             return false
         }
         reply = "Switched to **Plan** (read-only planning) mode."
+    } else if tr == "/goal stop" || tr == "/goal cancel" {
+        s.eng.rakit.goal.cancel()
+        s.status_banner = "Goal cancelled"
+        reply = s.eng.rakit.goal.summary()
+    } else if tr == "/goal" || tr == "/goal status" {
+        reply = s.eng.rakit.goal.summary()
     } else if tr.starts_with("/goal ") {
         let g = tr[6..tr.len()].trim()
         if !g.is_empty() {
-            s.status_banner = "Autonomous goal active"
-            s.prompt_draft = "GOAL (verify every requirement with tests before finishing): ${g}"
+            s.eng.rakit.goal.start(g.clone())
+            s.status_banner = "Autonomous goal active (iter 1/${s.eng.rakit.goal.max_iterations})"
+            s.prompt_draft = "GOAL (verify every requirement with tests before emitting <!-- GOAL_COMPLETE -->): ${g}"
             return false
         }
-        reply = "Usage: `/goal <objective>`"
+        reply = "Usage: `/goal <objective>` | `/goal status` | `/goal stop`"
     } else if tr == "/diff" {
         s.mode = .Git
         s.pending = .RefreshGit
@@ -3779,6 +3786,18 @@ priv fn finish_acp_progress(mut s: AppState, turn: forge_ade_blood.rakit.acp.Acp
         return
     }
     if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+        if !reply_error && s.eng.rakit.goal.status == .Active {
+            let gst = s.eng.rakit.goal.inspect_output(turn.text)
+            if gst == .Completed {
+                s.toast_message = "Goal completed!"
+                s.toast_tone = .Success
+                s.status_banner = s.eng.rakit.goal.summary()
+            } else if gst == .Cancelled {
+                s.toast_message = "Goal cancelled"
+                s.toast_tone = .Info
+                s.status_banner = s.eng.rakit.goal.summary()
+            }
+        }
         if reply_error && !s.streaming_msg_id.is_empty() {
             for mi in 0..s.eng.rakit.agents.sessions[idx].messages.len() {
                 if s.eng.rakit.agents.sessions[idx].messages[mi].id == s.streaming_msg_id {

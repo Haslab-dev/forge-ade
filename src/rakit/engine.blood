@@ -44,6 +44,7 @@ pub struct RakitEngine {
     session_ledgers: Map<str, forge_ade_blood.rakit.orchestration.SessionLedger> = Map.new()
     verification: forge_ade_blood.rakit.orchestration.VerificationGate
     swarm: forge_ade_blood.rakit.orchestration.SwarmCoordinator
+    goal: forge_ade_blood.rakit.goal.GoalTracker = forge_ade_blood.rakit.goal.GoalTracker {}
     mcp: forge_ade_blood.rakit.mcp.MCPManager
     plan_mode: forge_ade_blood.rakit.tools_ext.PlanModeState
     file_state: forge_ade_blood.rakit.tools_ext.FileStateTracker

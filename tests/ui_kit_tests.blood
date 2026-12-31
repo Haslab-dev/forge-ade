@@ -706,3 +706,19 @@ test "safety whitelist prefix matching and legacy json decode work reliably" {
     let ctx_wl = forge_ade_blood.rakit.permission.PermContext { mode: .Yolo, safety_whitelist: ["rm -rf /tmp/danger"] }
     assert(forge_ade_blood.rakit.permission.check("bash", meta, m1, ctx_wl).action == .Allow)
 }
+
+test "rakit goal tracker handles start, step cap, completion marker, and cancellation" {
+    let g = forge_ade_blood.rakit.goal.GoalTracker.new(3)
+    assert(g.status == .Idle)
+    g.start("Port feature X")
+    assert(g.status == .Active && g.iteration == 1 && g.should_continue())
+    assert(g.step() && g.iteration == 2)
+    assert(g.inspect_output("working...") == .Active)
+    assert(g.inspect_output("All checks green <!-- GOAL_COMPLETE -->") == .Completed)
+    assert(!g.should_continue())
+
+    let g2 = forge_ade_blood.rakit.goal.GoalTracker.new(2)
+    g2.start("Bounded loop")
+    assert(g2.step() && g2.iteration == 2)
+    assert(!g2.step() && g2.status == .Cancelled)
+}

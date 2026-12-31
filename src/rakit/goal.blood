@@ -1,0 +1,76 @@
+namespace forge_ade_blood.rakit.goal
+
+/// Lifecycle state for an autonomous `/goal` loop.
+@derive(Copy, Eq, Hash, Show)
+pub enum GoalStatus {
+    Idle
+    Active
+    Completed
+    Cancelled
+}
+
+/// Tracks an active autonomous `/goal` objective, iteration cap, and completion markers.
+pub struct GoalTracker {
+    objective: str = ""
+    status: GoalStatus = .Idle
+    iteration: u64 = 0
+    max_iterations: u64 = 12
+}
+
+pub fn GoalTracker.new(max_iterations: u64 = 12) -> GoalTracker {
+    GoalTracker {
+        max_iterations: if max_iterations == 0 { 12 } else { max_iterations },
+    }
+}
+
+pub fn GoalTracker.start(mut g: GoalTracker, objective: str) {
+    let clean = objective.trim()
+    if clean.is_empty() { return }
+    g.objective = clean
+    g.status = .Active
+    g.iteration = 1
+}
+
+pub fn GoalTracker.cancel(mut g: GoalTracker) {
+    g.status = .Cancelled
+}
+
+pub fn GoalTracker.should_continue(g: GoalTracker) -> bool {
+    g.status == .Active && g.iteration < g.max_iterations
+}
+
+/// Advance the iteration counter; transitions to `Completed`? No — stops at `Cancelled` if cap exceeded.
+pub fn GoalTracker.step(mut g: GoalTracker) -> bool {
+    if g.status != .Active { return false }
+    if g.iteration >= g.max_iterations {
+        g.status = .Cancelled
+        return false
+    }
+    g.iteration += 1
+    true
+}
+
+/// Inspect assistant output for explicit `<!-- GOAL_COMPLETE -->` or `<!-- GOAL_CANCELLED -->` markers.
+pub fn GoalTracker.inspect_output(mut g: GoalTracker, text: str) -> GoalStatus {
+    if g.status != .Active { return g.status }
+    if text.contains("<!-- GOAL_CANCELLED -->") {
+        g.status = .Cancelled
+    } else if text.contains("<!-- GOAL_COMPLETE -->") {
+        g.status = .Completed
+    }
+    g.status
+}
+
+pub fn GoalTracker.summary(g: GoalTracker) -> str {
+    let lbl = match g.status {
+        .Idle => "idle",
+        .Active => "active",
+        .Completed => "completed",
+        .Cancelled => "cancelled",
+    }
+    if g.objective.is_empty() {
+        "Goal status: ${lbl}"
+    } else {
+        "Goal (${lbl}, iter ${g.iteration}/${g.max_iterations}): ${g.objective}"
+    }
+}
