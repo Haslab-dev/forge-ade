@@ -5749,13 +5749,16 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
             let st_pop = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-                border: .Some(pal.c_border()),
+                border: .Some(pal.c_border_subtle()),
                 border_w: 1.0,
                 radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
                 pad: ui.Insets.all(12.0),
-                shadow_blur: 20.0,
-                shadow_dy: 6.0,
+                shadow_blur: 24.0,
+                shadow_dy: 8.0,
                 shadow_alpha: 0.30,
+                fade_enter: true,
+                enter_dy: 6.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
             })
             let st_pt = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.5, .SemiBold) })
             let st_pm = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
@@ -5781,7 +5784,13 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                     for spi in 0..s.ssh_profiles.len() {
                         if spi >= 4 { break }
                         let sp = s.ssh_profiles[spi]
-                        let st_hrow = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+                        let st_hrow = v.style(ui.Style {
+                            hover_bg: .Some(pal.c_hover()),
+                            pressed_bg: .Some(pal.c_active()),
+                            radius: 6.0,
+                            pad: ui.Insets.xy(8.0, 5.0),
+                            transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+                        })
                         v.row("ov-ssh-p-$spi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_hrow }) { mut v =>
                             v.on_click(Msg.SshConnectWorkspace { id: sp.id.clone() })
                             v.text("ov-ssh-pn-$spi", if sp.label.is_empty() { "${sp.username}@${sp.host}" } else { sp.label.clone() }, st_pm)
@@ -5804,13 +5813,16 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
             let st_pop = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-                border: .Some(pal.c_border()),
+                border: .Some(pal.c_border_subtle()),
                 border_w: 1.0,
                 radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
                 pad: ui.Insets.all(8.0),
-                shadow_blur: 20.0,
-                shadow_dy: 6.0,
+                shadow_blur: 24.0,
+                shadow_dy: 8.0,
                 shadow_alpha: 0.30,
+                fade_enter: true,
+                enter_dy: 6.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
             })
             v.stack("ov-split-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
@@ -5850,7 +5862,13 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if s.show_quota_popover {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.24)) })
+            let st_ov = v.style(ui.Style {
+                overlay: true,
+                blocks_input: true,
+                bg: .Some(ui.Color.from_rgb(0x000000, 0.24)),
+                fade_enter: true,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
             v.stack("ov-quota-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
                 v.col("ov-quota-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -5897,7 +5915,14 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if s.show_workspace_picker {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.kit_theme().scrim), frost: 0.18 })
+            let st_ov = v.style(ui.Style {
+                overlay: true,
+                blocks_input: true,
+                bg: .Some(s.kit_theme().scrim),
+                frost: 0.18,
+                fade_enter: true,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
             v.stack("ov-ws-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
                 v.col("ov-ws-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -5913,6 +5938,8 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                 bg: .Some(ui.Color.from_rgb(0x000000, 0.24)),
                 overlay: true,
                 blocks_input: true,
+                fade_enter: true,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
             })
             v.stack("ov-model-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
@@ -6026,12 +6053,47 @@ priv fn upload_tabler_theme_atlas(host: u64, mut s: AppState, _pal: forge_ade_bl
     s.tabler_atlas.sync_theme(host, kt, s.eng.workspace_root, s.bundle_resource_dir)
 }
 
+priv fn resolve_ui_font_paths(
+    workspace_root: str,
+    resource_dir: str,
+    family: str,
+) -> (str, str, str, str) needs { std.sys.Env, std.sys.Fs } {
+    if family == "Inter" {
+        return (
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Regular.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Medium.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-SemiBold.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Inter-Bold.ttf"),
+        )
+    }
+    if family == "Geist" {
+        return (
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Regular.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Medium.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-SemiBold.ttf"),
+            resolve_asset_path(workspace_root, resource_dir, "assets/fonts/Geist-Bold.ttf"),
+        )
+    }
+    (
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf"),
+        resolve_asset_path(workspace_root, resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf"),
+    )
+}
+
 /// Launch the native ForgeADE Blood desktop window in a specific independent process mode.
 pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
     let data_dir = forge_ade_blood.core.engine.resolve_data_dir("")
     let eng = forge_ade_blood.core.engine.ForgeEngine.new(data_dir, cfg.workspace_root)
     eng.bootstrap()
     let app_state = AppState.new(move eng)
+    if std.sys.Env.var("FORGE_FONT_FAMILY") is .Some(env_ff) {
+        let trimmed_ff = env_ff.trim()
+        if !trimmed_ff.is_empty() {
+            app_state.eng.theme.font_family = trimmed_ff.clone()
+        }
+    }
     app_state.bundle_resource_dir = forge_ade_blood.core.wkwebview.bundle_resource_path()
     app_state.ssh_profiles = forge_ade_blood.core.ssh.load_profiles(app_state.eng.data_dir)
     app_state.mode = match cfg.mode {
@@ -6154,49 +6216,28 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     if app_state.mode == .Bots && !app_state.active_bot_id.is_empty() {
         app_state.pending = .LoadBotHistory { bot_id: app_state.active_bot_id.clone() }
     }
-    let pid = forge_ade_blood.core.process.current_pid()
-    forge_ade_blood.core.process.write_mode_state(data_dir, cfg.mode, pid, app_state.eng.workspace_root, "idle")
-    refresh_mode_process_dots(mut app_state)
-    defer forge_ade_blood.core.process.clear_mode_state(data_dir, cfg.mode)
+    let shot_path = match std.sys.Env.var("FORGE_BLOOD_SHOT") { .Some(v) => v.trim(), .None => "" }
+    let shot_mode = !shot_path.is_empty()
+    let shot_frames: u64 = 0
+    if !shot_mode {
+        let pid = forge_ade_blood.core.process.current_pid()
+        forge_ade_blood.core.process.write_mode_state(data_dir, cfg.mode, pid, app_state.eng.workspace_root, "idle")
+        refresh_mode_process_dots(mut app_state)
+    }
+    defer if !shot_mode { forge_ade_blood.core.process.clear_mode_state(data_dir, cfg.mode) }
 
-    let r: ui.app.Runner<ui.app.Main, Msg> = ui.app.Runner.open()
+    let r: ui.app.Runner<ui.app.Main, Msg> = if shot_mode { ui.app.Runner.open_headless() } else { ui.app.Runner.open() }
     defer r.close()
     // Register static TTF font families (never variable `SFNS.ttf`, which Metal renders at Ultralight wght=100!).
     // Slots 16..23 (macOS Metal rejects face < FACE_USER). Default: Plus Jakarta Sans (static 400/500/600/700).
-    let ff = app_state.eng.theme.font_family
-    let ui_reg = if ff == "Inter" {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Regular.ttf")
-    } else if ff == "Geist" {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Regular.ttf")
-    } else {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf")
-    }
-    let ui_med = if ff == "Inter" {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Medium.ttf")
-    } else if ff == "Geist" {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Medium.ttf")
-    } else {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf")
-    }
-    let ui_semi = if ff == "Inter" {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-SemiBold.ttf")
-    } else if ff == "Geist" {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-SemiBold.ttf")
-    } else {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf")
-    }
-    let ui_bold = if ff == "Inter" {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Bold.ttf")
-    } else if ff == "Geist" {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Bold.ttf")
-    } else {
-        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf")
-    }
+    let (ui_reg, ui_med, ui_semi, ui_bold) = resolve_ui_font_paths(app_state.eng.workspace_root, app_state.bundle_resource_dir, app_state.eng.theme.font_family)
     let geist_mono_reg = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Regular.ttf")
     let geist_mono_med = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Medium.ttf")
     let geist_mono_semi = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-SemiBold.ttf")
     let geist_mono_bold_cand = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Bold.ttf")
     let geist_mono_bold = if std.sys.Fs.exists(geist_mono_bold_cand) ?? false { geist_mono_bold_cand } else { geist_mono_semi.clone() }
+    let font_debug = match std.sys.Env.var("FORGE_FONT_DEBUG") { .Some(v) => v.trim() == "1", .None => false }
+    // Pre-register on Runner so font descriptors are queued if Runner retains a FontSet.
     r.font(forge_ade_blood.core.theme.FACE_GEIST, ui_reg, 0u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, ui_med, 1u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, ui_semi, 2u8)
@@ -6205,31 +6246,70 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM, geist_mono_med, 1u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD, geist_mono_semi, 2u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_BOLD, geist_mono_bold, 3u8)
-    app_state.applied_font_family = app_state.eng.theme.font_family.clone()
+    // Leave `applied_font_family` empty until the live window handle accepts `win.font(...)`!
+    app_state.applied_font_family = ""
     let live_ptys = forge_ade_blood.core.terminal.LivePtyPool.new()
     defer live_ptys.close_all()
     while r.next(mut app_state, shell_decl, draw_app, update_state) {
-        if app_state.applied_font_family != app_state.eng.theme.font_family && r.window_handle(ui.app.MAIN) != 0 {
+        if r.window_handle(ui.app.MAIN) != 0 && (!app_state.fonts_tnum_applied || app_state.applied_font_family != app_state.eng.theme.font_family) {
             let nff = app_state.eng.theme.font_family
-            let nr = if nff == "Inter" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Regular.ttf") } else if nff == "Geist" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Regular.ttf") } else { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf") }
-            let nm = if nff == "Inter" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Medium.ttf") } else if nff == "Geist" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Medium.ttf") } else { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf") }
-            let ns = if nff == "Inter" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-SemiBold.ttf") } else if nff == "Geist" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-SemiBold.ttf") } else { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf") }
-            let nb = if nff == "Inter" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Bold.ttf") } else if nff == "Geist" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Bold.ttf") } else { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf") }
-            r.font(forge_ade_blood.core.theme.FACE_GEIST, nr, 0u8)
-            r.font(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, nm, 1u8)
-            r.font(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, ns, 2u8)
-            r.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD, nb, 3u8)
+            let (nr, nm, ns, nb) = resolve_ui_font_paths(app_state.eng.workspace_root, app_state.bundle_resource_dir, nff)
+            let mr = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Regular.ttf")
+            let mm = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Medium.ttf")
+            let ms = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-SemiBold.ttf")
+            let mb_cand = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Bold.ttf")
+            let mb = if std.sys.Fs.exists(mb_cand) ?? false { mb_cand } else { ms.clone() }
+            let ok_r: bool = false
+            let ok_m: bool = false
+            let ok_s: bool = false
+            let ok_b: bool = false
+            let ok_mr: bool = false
+            let ok_mm: bool = false
+            let ok_ms: bool = false
+            let ok_mb: bool = false
+            let need_mono = !app_state.fonts_tnum_applied
+            let _ = r.with_window(ui.app.MAIN) { mut win =>
+                if nff != "System" {
+                    ok_r = win.font(forge_ade_blood.core.theme.FACE_GEIST, nr, 0u8)
+                    ok_m = win.font(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, nm, 1u8)
+                    ok_s = win.font(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, ns, 2u8)
+                    ok_b = win.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD, nb, 3u8)
+                }
+                if need_mono {
+                    ok_mr = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO, mr, 0u8)
+                    ok_mm = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM, mm, 1u8)
+                    ok_ms = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD, ms, 2u8)
+                    ok_mb = win.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_BOLD, mb, 3u8)
+                    let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO, "tnum")
+                    let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM, "tnum")
+                    let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD, "tnum")
+                    let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO_BOLD, "tnum")
+                }
+            }
+            if font_debug {
+                let fm_info = ""
+                let _ = r.with_window(ui.app.MAIN) { mut win =>
+                    if win.font_metrics(14.0, forge_ade_blood.core.theme.FACE_GEIST) is .Some(fm) {
+                        fm_info = "asc=${fm.ascent} desc=${fm.descent} lead=${fm.leading} cap=${fm.cap_height}"
+                    }
+                }
+                let _ = try std.os.eprint("[font] family=${nff} reg=${ok_r}(${nr}) med=${ok_m}(${nm}) semi=${ok_s}(${ns}) bold=${ok_b}(${nb}) mono=${ok_mr}/${ok_mm}/${ok_ms}/${ok_mb} metrics={${fm_info}}\n")
+            }
             app_state.applied_font_family = app_state.eng.theme.font_family.clone()
+            app_state.fonts_tnum_applied = true
             r.invalidate_all()
         }
-        if !app_state.fonts_tnum_applied && r.window_handle(ui.app.MAIN) != 0 {
-            let _ = r.with_window(ui.app.MAIN) { mut win =>
-                let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO, "tnum")
-                let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM, "tnum")
-                let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD, "tnum")
-                let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO_BOLD, "tnum")
+        if shot_mode && r.window_handle(ui.app.MAIN) != 0 && app_state.ui_icons_ready && app_state.fonts_tnum_applied {
+            shot_frames += 1
+            r.invalidate_all()
+            if shot_frames >= 6 {
+                let saved: bool = false
+                let _ = r.with_window(ui.app.MAIN) { mut win =>
+                    saved = win.screenshot(shot_path)
+                }
+                let _ = try std.os.eprint("[shot] ok=${saved} path=${shot_path}\n")
+                r.request_quit()
             }
-            app_state.fonts_tnum_applied = true
         }
         if !app_state.bot_avatars_ready && r.window_handle(ui.app.MAIN) != 0 {
             let host = r.window_handle(ui.app.MAIN)

@@ -467,7 +467,7 @@ priv fn draw_tool_read_card(
 
     let st_card = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 10.0,
     })
@@ -475,7 +475,7 @@ priv fn draw_tool_read_card(
         bg: .Some(ui.Color.from_rgb(pal.elevated, 0.45)),
         pad: ui.Insets.xy(12.0, 10.0),
     })
-    let st_div = v.style(ui.Style { bg: .Some(c_border) })
+    let st_div = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
     let st_badge = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(pal.accent, 0.14)),
         border: .Some(ui.Color.from_rgb(pal.accent, 0.30)),
@@ -487,10 +487,12 @@ priv fn draw_tool_read_card(
     let st_open = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        border: .Some(c_border),
+        pressed_bg: .Some(pal.c_active()),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 6.0,
         pad: ui.Insets.xy(10.0, 4.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_open_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
     let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.5, .Regular) })
@@ -555,7 +557,7 @@ priv fn draw_tool_row(
     let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
     let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
     let is_file_op = tool_is_read(b.name) || tool_is_edit(b.name)
-    let st_kind = v.style(ui.Style { color: .Some(if b.is_error { c_danger } else if is_file_op { c_muted } else { c_text }), font: ui.Font.sized(12.6, if is_file_op { forge_ade_blood.core.theme.FACE_GEIST } else { forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD }) })
+    let st_kind = v.style(ui.Style { color: .Some(if b.is_error { c_danger } else if is_file_op { c_muted } else { c_text }), font: if is_file_op { forge_ade_blood.core.theme.font_regular(12.6) } else { forge_ade_blood.core.theme.font_semibold(12.6) } })
     let st_file_target = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.8, .SemiBold) })
     let st_label = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.2, .Regular) })
     let st_mono = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.8, .Regular) })

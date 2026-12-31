@@ -43,13 +43,16 @@ pub fn draw_right_drawer(
     } else {
         v.style(ui.Style {
             bg: .Some(dr_bg),
-            border: .Some(c_border),
+            border: .Some(pal.c_border_subtle()),
             border_w: 1.0,
             radius: forge_ade_blood.core.theme.RADIUS_XL,
             shadow_blur: 28.0,
             shadow_dy: 8.0,
             shadow_alpha: kt_dr.shadow_lg_alpha,
             clip_children: true,
+            fade_enter: true,
+            enter_dy: 6.0,
+            transition: ui.Transition.Curve(motion.Spring { duration: 0.18, bounce: 0.0 }),
         })
     }
     let st_hdr = v.style(ui.Style { bg: .Some(dr_hdr_bg), pad: ui.Insets.xy(8.0, 0.0) })
@@ -67,7 +70,7 @@ pub fn draw_right_drawer(
     let st_danger = v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(11.0, .SemiBold) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 7.0,
         color: .Some(c_text),
@@ -76,7 +79,7 @@ pub fn draw_right_drawer(
     })
     let st_card = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.all(8.0),
@@ -102,15 +105,18 @@ pub fn draw_right_drawer(
             let show_all_labels = s.drawer_maximized || s.drawer_width_px >= 480.0
             let st_t_act = v.style(ui.Style {
                 bg: .Some(c_canvas),
-                border: .Some(c_border),
+                border: .Some(pal.c_border_subtle()),
                 border_w: 1.0,
                 radius: 7.0,
                 pad: ui.Insets.xy(8.0, 4.0),
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
             })
             let st_t_idle = v.style(ui.Style {
                 hover_bg: .Some(pal.c_hover()),
+                pressed_bg: .Some(pal.c_active()),
                 radius: 7.0,
                 pad: ui.Insets.xy(6.0, 4.0),
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
             })
             let (dt_g, dt_start) = open_hscroll_strip(mut v, "rd-tabs", .DrawerToolTabs, s.hs_drawer_tabs, tab_n, 3.0, { st, dx, dy => Msg.HScrollWheel { strip: st, dx, dy } })
             for ti in dt_start..tab_n {

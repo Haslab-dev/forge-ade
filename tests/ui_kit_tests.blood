@@ -296,6 +296,7 @@ test "scroll_and_rail_popover_hover_interaction" {
         state.show_model_picker = true
         w.invalidate()
         let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        w.input_with(mut state, ui.Input.Tick { now_ns: 500_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
         let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
 
         let mpl_sr = w.scroll_range(400.0, 380.0)

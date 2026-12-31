@@ -152,11 +152,11 @@ pub fn chip_btn(
         bg: if active { .Some(bg) } else { .None },
         hover_bg: .Some(pal.c_hover()),
         pressed_bg: .Some(pal.c_active()),
-        border: if active { .Some(border) } else { .None },
+        border: if active { .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.45)) } else { .None },
         border_w: if active { 1.0 } else { 0.0 },
         radius: forge_ade_blood.core.theme.RADIUS_BUTTON,
         pad: ui.Insets.xy(9.0, 5.0),
-        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_lbl = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_medium(12.0) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: st_row }) { mut v =>
@@ -183,6 +183,7 @@ pub fn primary_btn(
         pressed_bg: .Some(forge_ade_blood.ui.kit.pressed_fill(bg, fg)),
         radius: forge_ade_blood.core.theme.RADIUS_BUTTON,
         pad: ui.Insets.xy(12.0, 6.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_lbl = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_semibold(12.0) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_row }) { mut v =>
@@ -203,14 +204,16 @@ pub fn seg_tab(
 ) {
     let st = v.style(ui.Style {
         bg: if active { .Some(forge_ade_blood.core.theme.rgb(pal.canvas)) } else { .None },
-        hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        border: if active { .Some(forge_ade_blood.core.theme.rgb(pal.border)) } else { .None },
+        hover_bg: .Some(pal.c_hover()),
+        pressed_bg: .Some(pal.c_active()),
+        border: if active { .Some(pal.c_border_subtle()) } else { .None },
         border_w: if active { 1.0 } else { 0.0 },
         radius: 6.0,
         pad: ui.Insets.xy(10.0, 4.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let fg = if active { forge_ade_blood.core.theme.rgb(pal.text) } else { forge_ade_blood.core.theme.rgb(pal.text_muted) }
-    let st_tx = v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(11.8, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_tx = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_regular(11.8) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)
         v.text("${key}-tx", label, st_tx)
@@ -235,6 +238,7 @@ pub fn toggle_switch(
         bg: .Some(track_bg),
         radius: 999.0,
         pad: ui.Insets.all(2.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.18, bounce: 0.0 }),
     })
     let st_knob = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)),
@@ -372,7 +376,9 @@ pub fn rail_tabler_btn(
     let st_id = v.style(ui.Style {
         bg: if active { .Some(pal.c_active()) } else { .None },
         hover_bg: .Some(pal.c_hover()),
+        pressed_bg: .Some(pal.c_active()),
         radius: forge_ade_blood.core.theme.RADIUS_CARD,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_bar = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.running)), radius: 2.0 })
     let st_bar_empty = v.style(ui.Style {})
@@ -458,11 +464,11 @@ pub fn chip_tabler_btn(
         bg: if active { .Some(bg) } else { .None },
         hover_bg: .Some(pal.c_hover()),
         pressed_bg: .Some(pal.c_active()),
-        border: if active { .Some(border) } else { .None },
+        border: if active { .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.45)) } else { .None },
         border_w: if active { 1.0 } else { 0.0 },
         radius: forge_ade_blood.core.theme.RADIUS_BUTTON,
         pad: ui.Insets.xy(9.0, 5.0),
-        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_lbl = v.style(ui.Style { color: .Some(fg), font: s.kit_theme().font(12.0, .Medium) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_row }) { mut v =>
@@ -798,14 +804,14 @@ priv fn draw_rich_inline_text(
         font: forge_ade_blood.core.theme.font_code(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO),
     })
     let st_link = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.running)), font: forge_ade_blood.core.theme.font_medium(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
-    v.row(key, ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, gap: 0.0, align: .Start }) { mut v =>
         for si in 0..spans.len() {
             let sp = spans[si]
             match sp.kind {
                 .Plain => v.text("${key}-s$si", sp.text, st_plain),
-                .Bold => v.text("${key}-s$si", sp.text, st_bold),
-                .Italic => v.text("${key}-s$si", sp.text, st_italic),
-                .Strike => v.text("${key}-s$si", sp.text, st_strike),
+                .Bold => v.text("${key}-s$si", forge_ade_blood.ui.markdown.strip_inline_plain(sp.text), st_bold),
+                .Italic => v.text("${key}-s$si", forge_ade_blood.ui.markdown.strip_inline_plain(sp.text), st_italic),
+                .Strike => v.text("${key}-s$si", forge_ade_blood.ui.markdown.strip_inline_plain(sp.text), st_strike),
                 .Code => v.text("${key}-s$si", sp.text, st_code),
                 .Link => {
                     let tgt = sp.url.clone()
@@ -843,17 +849,17 @@ pub fn draw_markdown_message(
     let st_code = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_code(13.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_code_card = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)),
-        border: .Some(pal.c_border()),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.xy(12.0, 8.0),
     })
-    let st_hr = v.style(ui.Style { bg: .Some(pal.c_border()) })
+    let st_hr = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
 
     let blocks = forge_ade_blood.ui.markdown.parse_blocks_rich(raw)
     let st_tbl_wrap = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
-        border: .Some(pal.c_border()),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 8.0,
         clip_children: true,
@@ -917,7 +923,7 @@ pub fn draw_markdown_message(
             }
             .Quote { text } => {
                 let st_qbar = v.style(ui.Style { bg: .Some(c_accent), radius: 2.0 })
-                let st_qtx = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
+                let st_qtx = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(13.0) })
                 v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                     v.rect("md-qb-$msg_id-$bi", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: st_qbar })
                     v.text("md-qt-$msg_id-$bi", text, st_qtx)
@@ -933,7 +939,7 @@ pub fn draw_markdown_message(
             }
             .Bullet { text } => {
                 v.col("md-bw-$msg_id-$bi", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                    v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, align: .Start }) { mut v =>
                         v.text("md-b-$msg_id-$bi", "•", st_num)
                         draw_rich_inline_text("md-t-$msg_id-$bi", text, mut v, pal)
                     }
@@ -942,7 +948,7 @@ pub fn draw_markdown_message(
             }
             .Numbered { prefix, text } => {
                 v.col("md-nw-$msg_id-$bi", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                    v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, align: .Start }) { mut v =>
                         v.text("md-n-$msg_id-$bi", prefix, st_num)
                         draw_rich_inline_text("md-t-$msg_id-$bi", text, mut v, pal)
                     }
@@ -973,7 +979,7 @@ pub fn draw_markdown_message(
                     radius: 5.0,
                     pad: ui.Insets.xy(7.0, 2.0),
                 })
-                let st_run_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: ui.Font.sized(10.5, forge_ade_blood.core.theme.FACE_GEIST) })
+                let st_run_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)), font: forge_ade_blood.core.theme.font_medium(10.5) })
                 let blk_id = "${msg_id}-${bi}"
                 let blk_px = s.code_block_hscroll.get_cloned(blk_id) ?? 0.0
                 let blk_cols = (blk_px / 8.0).to_u64()

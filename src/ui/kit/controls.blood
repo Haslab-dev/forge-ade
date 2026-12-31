@@ -81,16 +81,16 @@ priv fn resolve_btn_colors(t: KitTheme, variant: ButtonVariant, active: bool) ->
             bg: .Some(if active { t.active } else { t.elevated }),
             hover_bg: t.hover,
             pressed_bg: t.active,
-            border: .Some(if active { t.border_strong } else { t.border }),
+            border: .Some(if active { t.border } else { t.border_subtle }),
             border_w: 1.0,
             fg: t.text,
             icon_tone: if active { .Text } else { .Muted },
         },
         .Outline => BtnColors {
-            bg: if active { .Some(t.accent_bg) } else { .Some(t.canvas) },
+            bg: if active { .Some(t.accent_bg) } else { .None },
             hover_bg: t.hover,
             pressed_bg: t.active,
-            border: .Some(if active { t.accent } else { t.border }),
+            border: .Some(if active { t.accent } else { t.border_subtle }),
             border_w: 1.0,
             fg: if active { t.accent } else { t.text },
             icon_tone: if active { .Accent } else { .Muted },
@@ -187,6 +187,7 @@ pub fn button<Msg>(
         radius: props.radius,
         pad: ui.Insets.xy(m.px, 0.0),
         opacity: if props.disabled { 0.45 } else { 1.0 },
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_tx = v.style(ui.Style {
         color: .Some(c.fg),
@@ -237,6 +238,7 @@ pub fn icon_button<Msg>(
         border: c.border,
         border_w: c.border_w,
         radius: forge_ade_blood.core.theme.RADIUS_BUTTON,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     v.row(key, ui.Box { w: .Fixed { pt: m.h }, h: .Fixed { pt: m.h }, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)

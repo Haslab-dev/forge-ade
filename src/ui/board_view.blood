@@ -76,7 +76,7 @@ pub fn draw_board_surface(
     let st_key = v.style(ui.Style { color: .Some(kt.text_muted), font: kt.font_mono(11.0, .Medium) })
     let st_col = v.style(ui.Style {
         bg: .Some(kt.sidebar),
-        border: .Some(kt.border),
+        border: .Some(kt.border_subtle),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_LG,
         pad: ui.Insets.all(10.0),
@@ -84,10 +84,12 @@ pub fn draw_board_surface(
     let st_task = v.style(ui.Style {
         bg: .Some(kt.canvas),
         hover_bg: .Some(kt.elevated),
-        border: .Some(kt.border),
+        pressed_bg: .Some(kt.active),
+        border: .Some(kt.border_subtle),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_MD,
         pad: ui.Insets.all(12.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
 
     v.col("board-surface", ui.Box { w: .Fill, h: .Fill }) { mut v =>

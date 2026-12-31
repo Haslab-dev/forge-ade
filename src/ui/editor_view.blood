@@ -53,7 +53,7 @@ pub fn draw_editor_surface(
     let st_warn = v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font(11.5, .Medium) })
     let st_add = v.style(ui.Style { color: .Some(c_add), font: s.kit_theme().font_mono(12.5, .Regular) })
     let st_del = v.style(ui.Style { color: .Some(c_del), font: s.kit_theme().font_mono(12.5, .Regular) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 6.0, color: .Some(c_text), pad: ui.Insets.xy(8.0, 4.0), font: s.kit_theme().font(12.0, .Regular) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 6.0, color: .Some(c_text), pad: ui.Insets.xy(8.0, 4.0), font: s.kit_theme().font(12.0, .Regular) })
     let st_ed_raw = v.style(ui.Style { bg: .Some(c_canvas), color: .Some(c_text), pad: ui.Insets.all(10.0), font: forge_ade_blood.core.theme.font_code(forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), radius: 7.0, pad: ui.Insets.all(2.0) })
 
@@ -92,7 +92,7 @@ pub fn draw_editor_surface(
                         v.row("ed-flt-row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
                             let st_flt_box = v.style(ui.Style {
                                 bg: .Some(c_canvas),
-                                border: .Some(c_border),
+                                border: .Some(pal.c_border_subtle()),
                                 border_w: 1.0,
                                 radius: 6.0,
                                 pad: ui.Insets.xy(7.0, 2.0),

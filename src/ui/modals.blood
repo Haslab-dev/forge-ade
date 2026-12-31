@@ -27,28 +27,39 @@ pub fn draw_active_modal(
         bg: .Some(kt_m.scrim),
         overlay: true,
         blocks_input: true,
-        frost: 0.2,
+        frost: 0.22,
+        fade_enter: true,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let c_elev = forge_ade_blood.core.theme.rgb(pal.elevated)
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         pad: ui.Insets.all(18.0),
-        shadow_blur: 28.0,
-        shadow_dy: 10.0,
+        shadow_blur: 32.0,
+        shadow_dy: 12.0,
         shadow_alpha: kt_m.shadow_lg_alpha,
         clip_children: true,
+        fade_enter: true,
+        enter_dy: 10.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.20, bounce: 0.0 }),
     })
-    let st_sub = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 7.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt_m.font(12.5, .Regular) })
+    let st_sub = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt_m.font(12.5, .Regular) })
     let st_h = v.style(ui.Style { color: .Some(c_text), font: kt_m.font_heading(15.0, .SemiBold) })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: kt_m.font(12.5, .Regular) })
     let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt_m.font(11.2, .Regular) })
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt_m.font(11.2, .Regular) })
     let st_acc = v.style(ui.Style { color: .Some(c_accent), font: kt_m.font(11.5, .Regular) })
-    let st_row = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(10.0, 6.5) })
+    let st_row = v.style(ui.Style {
+        hover_bg: .Some(pal.c_hover()),
+        pressed_bg: .Some(pal.c_active()),
+        radius: 7.0,
+        pad: ui.Insets.xy(10.0, 6.5),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+    })
 
     v.stack("modal-scrim", ui.Box { w: .Fill, h: .Fill, style: st_scrim }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)

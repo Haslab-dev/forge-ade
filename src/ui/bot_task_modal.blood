@@ -21,27 +21,41 @@ pub fn draw_bot_task_modal(
     let c_running = forge_ade_blood.core.theme.rgb(pal.running)
     let badge_col = if status == "running" || status == "working" { c_running } else if status == "failed" { forge_ade_blood.core.theme.rgb(pal.danger) } else { c_ok }
     let kt_b = s.kit_theme()
-    let st_scrim = v.style(ui.Style { bg: .Some(kt_b.scrim), overlay: true, blocks_input: true, frost: 0.18 })
+    let st_scrim = v.style(ui.Style {
+        bg: .Some(kt_b.scrim),
+        overlay: true,
+        blocks_input: true,
+        frost: 0.18,
+        fade_enter: true,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+    })
     let st_card = v.style(ui.Style {
         bg: .Some(c_pane),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         shadow_blur: 56.0,
         shadow_dy: 20.0,
         shadow_alpha: kt_b.shadow_lg_alpha,
+        fade_enter: true,
+        enter_dy: 10.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.20, bounce: 0.0 }),
     })
     let st_step = v.style(ui.Style {
         hover_bg: .Some(pal.c_hover()),
+        pressed_bg: .Some(pal.c_active()),
         radius: 7.0,
         pad: ui.Insets.xy(8.0, 6.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_step_act = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.14)),
+        pressed_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.22)),
         border: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.45)),
         border_w: 1.0,
         radius: 7.0,
         pad: ui.Insets.xy(8.0, 6.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_body = v.style(ui.Style { color: .Some(c_text), font: kt_b.font(12.5, .Regular) })
     let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt_b.font(11.0, .Regular) })

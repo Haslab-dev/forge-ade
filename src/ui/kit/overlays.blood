@@ -51,6 +51,8 @@ pub fn open_dialog<Msg: std.Clone>(
         overlay: true,
         blocks_input: true,
         frost: 0.22,
+        fade_enter: true,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let card_radius = match size {
         .Lg | .Xl => forge_ade_blood.core.theme.RADIUS_DIALOG,
@@ -58,7 +60,7 @@ pub fn open_dialog<Msg: std.Clone>(
     }
     let st_card = v.style(ui.Style {
         bg: .Some(t.canvas),
-        border: .Some(t.border),
+        border: .Some(t.border_subtle),
         border_w: 1.0,
         radius: card_radius,
         pad: ui.Insets.all(18.0),
@@ -67,6 +69,9 @@ pub fn open_dialog<Msg: std.Clone>(
         shadow_alpha: t.shadow_lg_alpha,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 10.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.20, bounce: 0.0 }),
     })
     let root = v.open_stack("${key}-scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_scrim })
     v.key(ui.KeyIn.Escape, ui.Mods {}, on_close.clone())
@@ -121,7 +126,7 @@ pub fn open_popover_card<Msg>(
     let w = responsive_modal_w(width, v.width())
     let st = v.style(ui.Style {
         bg: .Some(t.elevated),
-        border: .Some(t.border),
+        border: .Some(t.border_subtle),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
         pad: ui.Insets.all(8.0),
@@ -130,6 +135,9 @@ pub fn open_popover_card<Msg>(
         shadow_alpha: 0.28,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 6.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     v.open_col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap, style: st })
 }
@@ -153,6 +161,7 @@ pub fn menu_item<Msg>(
         pressed_bg: .Some(t.active),
         radius: 7.0,
         pad: ui.Insets.xy(10.0, 6.5),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let fg = if destructive { t.danger } else { t.text }
     let itone = if destructive { IconTone.Danger } else if active { IconTone.Accent } else { IconTone.Muted }
@@ -202,8 +211,10 @@ pub fn accordion_trigger<Msg>(
 ) {
     let st_row = v.style(ui.Style {
         hover_bg: .Some(t.hover),
+        pressed_bg: .Some(t.active),
         radius: 7.0,
         pad: ui.Insets.xy(8.0, 5.5),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_t = v.style(ui.Style { color: .Some(t.text), font: t.font_xs(.Medium) })
     let st_m = v.style(ui.Style { color: .Some(t.text_muted), font: t.font_mono(11.0, .Regular) })

@@ -145,7 +145,9 @@ pub fn draw_nav_rail(
             let st_hist = v.style(ui.Style {
                 bg: if s.show_history_flyout { .Some(pal.c_active()) } else { .None },
                 hover_bg: .Some(pal.c_hover()),
+                pressed_bg: .Some(pal.c_active()),
                 radius: 8.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
             })
             v.row("r-auto", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_hist }) { mut v =>
                 v.on_click(Msg.ToggleHistoryFlyout)
@@ -162,7 +164,9 @@ pub fn draw_nav_rail(
                 let st_bp = v.style(ui.Style {
                     bg: if sb_vis { .Some(pal.c_active()) } else { .None },
                     hover_bg: .Some(pal.c_hover()),
+                    pressed_bg: .Some(pal.c_active()),
                     radius: 8.0,
+                    transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
                 })
                 v.row("r-bots-panel", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_bp }) { mut v =>
                     v.on_click(Msg.ToggleSidebar)
@@ -177,7 +181,9 @@ pub fn draw_nav_rail(
                 let st_git_btn = v.style(ui.Style {
                     bg: if is_git_active { .Some(pal.c_active()) } else { .None },
                     hover_bg: .Some(pal.c_hover()),
+                    pressed_bg: .Some(pal.c_active()),
                     radius: 8.0,
+                    transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
                 })
                 let st_badge = v.style(ui.Style {
                     bg: .Some(forge_ade_blood.core.theme.rgb(pal.warn)),
@@ -219,9 +225,11 @@ pub fn draw_nav_rail(
                     let st_ws_wrap = v.style(ui.Style {
                         bg: .Some(if is_cur { forge_ade_blood.core.theme.rgb(pal.elevated) } else { c_canvas }),
                         hover_bg: .Some(pal.c_hover()),
-                        border: .Some(if is_cur { c_running } else { c_border }),
+                        pressed_bg: .Some(pal.c_active()),
+                        border: .Some(if is_cur { c_running } else { pal.c_border_subtle() }),
                         border_w: if is_cur { 1.5 } else { 1.0 },
                         radius: 9.0,
+                        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
                     })
                     let st_ws_tx = v.style(ui.Style {
                         color: .Some(forge_ade_blood.core.theme.rgb(pal.text)),
@@ -294,9 +302,11 @@ pub fn draw_nav_rail(
             let st_plus_box = v.style(ui.Style {
                 bg: .Some(c_canvas),
                 hover_bg: .Some(pal.c_hover()),
-                border: .Some(c_border),
+                pressed_bg: .Some(pal.c_active()),
+                border: .Some(pal.c_border_subtle()),
                 border_w: 1.0,
                 radius: 9.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
             })
             v.row("r-new", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_plus_box }) { mut v =>
                 v.on_click(Msg.NewSession { persona_id: "orchestrator" })
@@ -317,7 +327,9 @@ pub fn draw_nav_rail(
         let st_ssh_btn = v.style(ui.Style {
             bg: if s.show_ssh_popover { .Some(pal.c_active()) } else { .None },
             hover_bg: .Some(pal.c_hover()),
+            pressed_bg: .Some(pal.c_active()),
             radius: 8.0,
+            transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
         })
         let st_ssh_dot = v.style(ui.Style {
             bg: .Some(forge_ade_blood.core.theme.rgb(if ssh_connected { pal.ok } else { pal.placeholder })),

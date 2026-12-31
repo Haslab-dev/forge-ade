@@ -62,7 +62,7 @@ pub fn draw_agent_inspector(
 
     let st_card = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.all(10.0),

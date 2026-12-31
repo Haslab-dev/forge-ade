@@ -59,20 +59,20 @@ pub fn draw_studio_surface(
     let st_left = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.all(12.0) })
     let st_card = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.all(10.0),
     })
     let st_mat = v.style(ui.Style {
         bg: .Some(c_mat),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 10.0,
     })
     let st_hud = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.hud_bg)),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 999.0,
         pad: ui.Insets.xy(12.0, 4.0),
@@ -87,7 +87,7 @@ pub fn draw_studio_surface(
     let st_code = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_code(12.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 8.0,
         color: .Some(c_text),
@@ -190,10 +190,12 @@ pub fn draw_studio_surface(
                                     let st_vc = v.style(ui.Style {
                                         bg: .Some(if is_sel { c_accent_bg } else { c_canvas }),
                                         hover_bg: .Some(pal.c_hover()),
-                                        border: .Some(if is_sel { c_running } else { c_border }),
+                                        pressed_bg: .Some(pal.c_active()),
+                                        border: .Some(if is_sel { c_running } else { pal.c_border_subtle() }),
                                         border_w: 1.0,
                                         radius: 8.0,
                                         pad: ui.Insets.xy(12.0, 8.0),
+                                        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
                                     })
                                     v.row("svl-$idx", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_vc }) { mut v =>
                                         v.on_click(Msg.SelectStudioAsset { index: idx })
@@ -218,10 +220,12 @@ pub fn draw_studio_surface(
                                             let st_vc = v.style(ui.Style {
                                                 bg: .Some(if is_sel { c_accent_bg } else { c_canvas }),
                                                 hover_bg: .Some(pal.c_hover()),
-                                                border: .Some(if is_sel { c_running } else { c_border }),
+                                                pressed_bg: .Some(pal.c_active()),
+                                                border: .Some(if is_sel { c_running } else { pal.c_border_subtle() }),
                                                 border_w: 1.0,
                                                 radius: 10.0,
                                                 pad: ui.Insets.all(14.0),
+                                                transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
                                             })
                                             v.col("svc-$idx", ui.Box { w: .Fill, gap: 5.0, style: st_vc }) { mut v =>
                                                 v.on_click(Msg.SelectStudioAsset { index: idx })

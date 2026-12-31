@@ -12,6 +12,7 @@
 //   horizontal/vertical scrolling, selection, undo/redo, caret Ln/Col, and lossless Save!
 
 #import <Cocoa/Cocoa.h>
+#import <CoreText/CoreText.h>
 #import <WebKit/WebKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <AVFoundation/AVFoundation.h>
@@ -999,6 +1000,43 @@ void forge_editor_set_frame(double x, double y, double w, double h, int32_t visi
     });
 }
 
+static NSFont *forge_ed_load_geist_mono(CGFloat size) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+        NSString *resPath = [[NSBundle mainBundle] resourcePath];
+        if (resPath.length > 0) {
+            [candidates addObject:[resPath stringByAppendingPathComponent:@"assets/fonts/GeistMono-Regular.ttf"]];
+        }
+        const char *envDir = getenv("FORGE_ASSET_DIR");
+        if (envDir && envDir[0]) {
+            NSString *ed = [NSString stringWithUTF8String:envDir];
+            if (ed.length > 0) {
+                [candidates addObject:[ed stringByAppendingPathComponent:@"assets/fonts/GeistMono-Regular.ttf"]];
+            }
+        }
+        NSString *cwd = [fm currentDirectoryPath];
+        if (cwd.length > 0) {
+            [candidates addObject:[cwd stringByAppendingPathComponent:@"assets/fonts/GeistMono-Regular.ttf"]];
+        }
+        for (NSString *path in candidates) {
+            if ([fm fileExistsAtPath:path]) {
+                NSURL *url = [NSURL fileURLWithPath:path];
+                CFErrorRef err = NULL;
+                CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, &err);
+                if (err) CFRelease(err);
+                break;
+            }
+        }
+    });
+    NSFont *f = [NSFont fontWithName:@"GeistMono-Regular" size:size];
+    if (!f) {
+        f = [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
+    }
+    return f;
+}
+
 void forge_editor_set_text(const uint8_t *ptr, size_t len, int32_t dark, double font_size, uint32_t bg_rgb, uint32_t fg_rgb) {
     NSString *text = forge_wv_nsstring(ptr, len);
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1013,7 +1051,7 @@ void forge_editor_set_text(const uint8_t *ptr, size_t len, int32_t dark, double 
         NSColor *bgCol = [NSColor colorWithSRGBRed:br green:bg blue:bb alpha:1.0];
         NSColor *fgCol = [NSColor colorWithSRGBRed:fr green:fg blue:fb alpha:1.0];
         CGFloat fsz = font_size < 10.0 ? 13.0 : (font_size > 28.0 ? 28.0 : (CGFloat)font_size);
-        NSFont *font = [NSFont monospacedSystemFontOfSize:fsz weight:NSFontWeightRegular];
+        NSFont *font = forge_ed_load_geist_mono(fsz);
         g_ed_scroll.backgroundColor = bgCol;
         g_ed_text.backgroundColor = bgCol;
         g_ed_text.textColor = fgCol;
@@ -1030,7 +1068,7 @@ void forge_editor_set_text(const uint8_t *ptr, size_t len, int32_t dark, double 
             g_ed_ruler.sepColor = dark
                 ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.08]
                 : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.08];
-            g_ed_ruler.rulerFont = [NSFont monospacedDigitSystemFontOfSize:(fsz - 1.5 > 9.5 ? fsz - 1.5 : 9.5) weight:NSFontWeightRegular];
+            g_ed_ruler.rulerFont = forge_ed_load_geist_mono(fsz - 1.5 > 9.5 ? fsz - 1.5 : 9.5);
         }
         if (@available(macOS 10.14, *)) {
             g_ed_scroll.appearance = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];

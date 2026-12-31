@@ -42,7 +42,7 @@ pub fn draw_git_surface(
     let st_hunk_row = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.10)), pad: ui.Insets.xy(8.0, 3.0) })
     let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: kt_g.font_mono(11.5, .Regular) })
     let st_mono = v.style(ui.Style { color: .Some(c_text), font: kt_g.font_mono(12.0, .Regular) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 7.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt_g.font(12.0, .Regular) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 7.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt_g.font(12.0, .Regular) })
     let st_scroll = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
     let st_remote_pill = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.ok, 0.12)),
@@ -66,18 +66,25 @@ pub fn draw_git_surface(
             v.row("git-tb-l", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 v.rect("git-tl-pad", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 1.0 } })
                 // Project Switcher Trigger (fixed width prevents Blood hug-row text overlap with branch pill)
-                let st_pick = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 6.0, pad: ui.Insets.xy(7.0, 4.0), clip_children: true })
-                v.row("git-proj-pick", ui.Box { w: .Fixed { pt: 162.0 }, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
+                let st_pick = v.style(ui.Style {
+                    hover_bg: .Some(pal.c_hover()),
+                    pressed_bg: .Some(pal.c_active()),
+                    radius: 6.0,
+                    pad: ui.Insets.xy(7.0, 0.0),
+                    clip_children: true,
+                    transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+                })
+                v.row("git-proj-pick", ui.Box { w: .Fixed { pt: 152.0 }, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
                     v.on_click(Msg.ToggleWorkspacePicker)
                     let _ = draw_tabler_icon(s, mut v, "git-pp-ic", "Folder", "m", 13.5)
-                    v.text("git-pp-t", forge_ade_blood.core.fsutil.clip_ellipsis(workspace_leaf(s.eng.workspace_root), 15), st_med)
+                    v.text("git-pp-t", forge_ade_blood.core.fsutil.clip_ellipsis(workspace_leaf(s.eng.workspace_root), 14), st_med)
                     let _ = draw_tabler_icon(s, mut v, "git-pp-ch", "ChevronDown", "m", 11.0)
                 }
-                // Branch Trigger (fixed width guarantees crisp gap before separator & Changes pill)
-                v.row("git-br-pick", ui.Box { w: .Fixed { pt: 102.0 }, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
+                // Branch Trigger (wide single-line pill prevents wrapping/clipping `chore/...`)
+                v.row("git-br-pick", ui.Box { w: .Fixed { pt: 158.0 }, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
                     v.on_click(Msg.SetGitTab { tab: .Branches })
                     let _ = draw_tabler_icon(s, mut v, "git-bp-ic", "GitBranch", "a", 13.0)
-                    v.text("git-bp-t", forge_ade_blood.core.fsutil.clip_ellipsis(br_name, 10), st_med)
+                    v.text("git-bp-t", forge_ade_blood.core.fsutil.clip_ellipsis(br_name, 14), st_med)
                     let _ = draw_tabler_icon(s, mut v, "git-bp-ch", "ChevronDown", "m", 11.0)
                 }
                 v.rect("git-tb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: st_sep })

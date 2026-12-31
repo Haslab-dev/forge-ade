@@ -32,19 +32,29 @@ pub fn draw_bots_surface(
     let st_hdr = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(13.5, .SemiBold) })
     let st_text = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.5, .Medium) })
     let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.5, .Regular) })
-    let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
-    let st_user_bub = v.style(ui.Style { bg: .Some(c_bubble), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(14.0, 10.0) })
-    let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
+    let st_card = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
+    let st_user_bub = v.style(ui.Style { bg: .Some(c_bubble), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(14.0, 10.0) })
+    let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
     let st_composer = v.style(ui.Style {
         bg: .Some(c_toolbar),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 14.0,
         pad: ui.Insets.xy(12.0, 10.0),
+        shadow_blur: 14.0,
+        shadow_dy: 4.0,
+        shadow_alpha: 0.10,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let st_cfield = v.style(ui.Style { bg: .Some(c_toolbar), color: .Some(c_text), pad: ui.Insets.xy(4.0, 4.0), font: s.kit_theme().font(13.5, .Regular) })
-    let st_send = v.style(ui.Style { bg: .Some(c_accent), radius: 999.0 })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 5.0), font: s.kit_theme().font(12.0, .Regular) })
+    let st_send = v.style(ui.Style {
+        bg: .Some(c_accent),
+        hover_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.88)),
+        pressed_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.72)),
+        radius: 999.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
+    })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 5.0), font: s.kit_theme().font(12.0, .Regular) })
 
     v.stack("bots-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("bots-root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -58,7 +68,7 @@ pub fn draw_bots_surface(
                     let t_act = s.bots_nav_tab == .Today
                     let s_act = s.bots_nav_tab == .Schedule
                     let a_act = s.bots_nav_tab == .Activity
-                    v.row("bq-today", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: if t_act { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(pal.c_hover()), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0) }) }) { mut v =>
+                    v.row("bq-today", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: if t_act { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 7.0, pad: ui.Insets.xy(8.0, 6.0), transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }) }) }) { mut v =>
                         v.on_click(Msg.SetBotsNavTab { tab: .Today })
                         let _ = draw_tabler_icon(s, mut v, "bqi-today", "Sun", if t_act { "a" } else { "m" }, 14.0)
                         v.text("bqt-today", "Today", st_text)

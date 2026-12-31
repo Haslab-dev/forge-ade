@@ -17,10 +17,12 @@ pub fn draw_bg_shell_pill(
     let st_pill = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
         hover_bg: .Some(pal.c_hover()),
-        border: .Some(pal.c_border()),
+        pressed_bg: .Some(pal.c_active()),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 999.0,
         pad: ui.Insets.xy(10.0, 4.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_dot = v.style(ui.Style { bg: .Some(c_ok), radius: 999.0 })
     let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: s.kit_theme().font(11.0, .Medium) })
@@ -45,17 +47,20 @@ pub fn draw_bg_shells_modal(
 
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         pad: ui.Insets.all(14.0),
         shadow_blur: 28.0,
         shadow_dy: 8.0,
         shadow_alpha: 0.36,
+        fade_enter: true,
+        enter_dy: 10.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.20, bounce: 0.0 }),
     })
     let st_sub = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.all(10.0),

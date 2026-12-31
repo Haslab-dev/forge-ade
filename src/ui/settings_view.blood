@@ -95,10 +95,12 @@ priv fn draw_settings_nav_item(
     let st_item = v.style(ui.Style {
         bg: if is_act { .Some(forge_ade_blood.core.theme.rgb(pal.elevated)) } else { .None },
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        border: if is_act { .Some(pal.c_border()) } else { .None },
+        pressed_bg: .Some(pal.c_active()),
+        border: if is_act { .Some(pal.c_border_subtle()) } else { .None },
         border_w: if is_act { 1.0 } else { 0.0 },
         radius: 7.0,
         pad: ui.Insets.xy(10.0, 0.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_tx = v.style(ui.Style { color: .Some(fg), font: s.kit_theme().font(12.2, if is_act { .Medium } else { .Regular }) })
     v.row("sn-${sec.label()}", ui.Box { w: .Fill, h: .Fixed { pt: 29.0 }, gap: 8.0, align: .Center, style: st_item }) { mut v =>
@@ -117,7 +119,7 @@ priv fn draw_full_subtab_bar(
 ) -> ui.Group {
     let st = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.sidebar)),
-        border: .Some(pal.c_border()),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.all(3.0),
@@ -138,8 +140,10 @@ priv fn draw_subtab_item(
     let st = v.style(ui.Style {
         bg: if active { .Some(forge_ade_blood.core.theme.rgb(pal.elevated)) } else { .None },
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         radius: 6.0,
         pad: ui.Insets.xy(12.0, 5.5),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_tx = v.style(ui.Style {
         color: .Some(if active { forge_ade_blood.core.theme.rgb(pal.text) } else { forge_ade_blood.core.theme.rgb(pal.text_muted) }),
@@ -471,9 +475,9 @@ pub fn draw_settings_surface(
     let st_muted = v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.2, .Regular) })
     let st_accent = v.style(ui.Style { color: .Some(c_accent), font: kt.font(11.2, .Medium) })
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt.font(11.2, .Medium) })
-    let st_card = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
-    let st_subcard = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(12.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt.font(12.0, .Regular) })
+    let st_card = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
+    let st_subcard = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(12.0) })
+    let st_field = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt.font(12.0, .Regular) })
     let st_icon_box = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.12)),
         radius: 8.0,
@@ -482,25 +486,31 @@ pub fn draw_settings_surface(
     let st_pill = v.style(ui.Style {
         bg: .Some(c_elev),
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 999.0,
         pad: ui.Insets.xy(11.0, 0.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_pill_adv = v.style(ui.Style {
         bg: .Some(if s.settings_advanced_mode { kt.accent_bg } else { c_elev }),
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         border: .Some(if s.settings_advanced_mode { c_accent } else { pal.c_border_subtle() }),
         border_w: 1.0,
         radius: 999.0,
         pad: ui.Insets.xy(11.0, 0.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_close_pill = v.style(ui.Style {
         bg: .Some(c_elev),
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 999.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_bc_dim = v.style(ui.Style { color: .Some(c_muted), font: kt.font(12.0, .Regular) })
     let st_bc_act = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.0, .SemiBold) })
@@ -549,7 +559,7 @@ pub fn draw_settings_surface(
             v.col("prefs-nav", ui.Box { w: .Fixed { pt: 224.0 }, h: .Fill, gap: 4.0, style: st_nav }) { mut v =>
                 let st_srch = v.style(ui.Style {
                     bg: .Some(c_sidebar),
-                    border: .Some(c_border),
+                    border: .Some(pal.c_border_subtle()),
                     border_w: 1.0,
                     radius: 8.0,
                     pad: ui.Insets.xy(8.0, 0.0),

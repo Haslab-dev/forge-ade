@@ -189,6 +189,10 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
     if (cur.opt_field("background_image_path") catch { _ => .None }) is .Some(bi_v) {
         eng.theme.background_image_path = bi_v.as_str() catch { _ => "" }
     }
+    if eng.theme.background_image_path.is_empty() {
+        let go_bi = cur.str_or("background_image", "") catch { _ => "" }
+        if !go_bi.is_empty() { eng.theme.background_image_path = go_bi }
+    }
     let bg_b = cur.f64_or("background_blur", 0.0) catch { _ => 0.0 }
     if bg_b >= 0.0 && bg_b <= 36.0 { eng.theme.background_blur = bg_b.to_f32() }
     let bg_o = cur.f64_or("background_opacity", 0.45) catch { _ => 0.45 }

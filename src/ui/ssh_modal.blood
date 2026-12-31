@@ -21,12 +21,15 @@ pub fn draw_ssh_connections_modal(
     let kt = s.kit_theme()
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         shadow_blur: 32.0,
         shadow_dy: 10.0,
         shadow_alpha: kt.shadow_lg_alpha,
+        fade_enter: true,
+        enter_dy: 10.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.20, bounce: 0.0 }),
     })
     let st_left = v.style(ui.Style {
         bg: .Some(c_sidebar),
@@ -39,7 +42,7 @@ pub fn draw_ssh_connections_modal(
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt.font_mono(10.5, .SemiBold) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 7.0,
         color: .Some(c_text),

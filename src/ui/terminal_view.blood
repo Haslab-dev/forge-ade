@@ -66,7 +66,7 @@ pub fn draw_live_terminal_pane(
     let st_warn = v.style(ui.Style { color: .Some(c_warn), font: kt_tm.font_mono(10.5, .SemiBold) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 6.0,
         color: .Some(c_text),
@@ -85,10 +85,12 @@ pub fn draw_live_terminal_pane(
                     let st_tab = v.style(ui.Style {
                         bg: if is_act { .Some(c_canvas) } else { .None },
                         hover_bg: .Some(pal.c_hover()),
-                        border: if is_act { .Some(c_border) } else { .None },
+                        pressed_bg: .Some(pal.c_active()),
+                        border: if is_act { .Some(pal.c_border_subtle()) } else { .None },
                         border_w: if is_act { 1.0 } else { 0.0 },
                         radius: 6.0,
                         pad: ui.Insets.xy(8.0, 3.0),
+                        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
                     })
                     let osc_busy = tab.agent_status.contains("working") || tab.agent_status.contains("running")
                     let dot_col = if !tab.running { c_warn } else if osc_busy { forge_ade_blood.core.theme.rgb(pal.running) } else { c_ok }

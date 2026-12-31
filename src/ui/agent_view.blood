@@ -71,12 +71,14 @@ priv fn draw_starter_card(
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
     let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let st_card = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(pal.pane, 0.75)),
+        bg: .Some(ui.Color.from_rgb(pal.pane, 0.78)),
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
-        border: .Some(ui.Color.from_rgb(pal.border, 0.75)),
+        pressed_bg: .Some(pal.c_active()),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 12.0,
         pad: ui.Insets.xy(13.0, 11.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_ic = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)),
@@ -112,15 +114,17 @@ priv fn draw_landing_tray(
     let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
     let st_tray = v.style(ui.Style {
         bg: .Some(c_surface),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         pad: ui.Insets.xy(16.0, 7.0),
     })
     let st_chip = v.style(ui.Style {
         hover_bg: .Some(ui.Color.from_rgb(pal.text, 0.06)),
+        pressed_bg: .Some(pal.c_active()),
         radius: 6.0,
         pad: ui.Insets.xy(7.0, 0.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_chip_tx = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.0, .Regular) })
     v.row("landing-tray", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_tray }) { mut v =>
@@ -183,7 +187,13 @@ pub fn draw_agent_home(
             }
             v.row("ae-title-row", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 v.text("ae-title", "What should we do in", st_title)
-                let st_ws = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 6.0, pad: ui.Insets.xy(2.0, 0.0) })
+                let st_ws = v.style(ui.Style {
+                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                    pressed_bg: .Some(pal.c_active()),
+                    radius: 6.0,
+                    pad: ui.Insets.xy(2.0, 0.0),
+                    transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+                })
                 v.row("ae-ws", ui.Box { w: .Hug, align: .Center, style: st_ws }) { mut v =>
                     v.on_click(Msg.ToggleWorkspacePicker)
                     v.text("ae-proj", project, st_proj)
@@ -231,10 +241,10 @@ pub fn draw_agent_surface(
     let st_user = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(13.0, .Regular) })
     let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.3, .Regular) })
     let st_warn_tx = v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font(11.3, .Regular) })
-    let st_user_bubble = v.style(ui.Style { bg: .Some(c_bubble), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 10.0) })
+    let st_user_bubble = v.style(ui.Style { bg: .Some(c_bubble), border: .Some(c_border_sub), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 10.0) })
     let st_asst_card = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(c_border_sub),
         border_w: 1.0,
         radius: 12.0,
         pad: ui.Insets.xy(16.0, 13.0),
@@ -242,7 +252,7 @@ pub fn draw_agent_surface(
     let st_asst_div = v.style(ui.Style { bg: .Some(c_border_sub) })
     let st_err_card = v.style(ui.Style {
         bg: .Some(c_danger_bg),
-        border: .Some(c_danger),
+        border: .Some(ui.Color.from_rgb(pal.danger, 0.45)),
         border_w: 1.0,
         radius: 10.0,
         pad: ui.Insets.xy(14.0, 10.0),
@@ -250,13 +260,14 @@ pub fn draw_agent_surface(
     let st_err_tx = v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(12.2, .Regular) })
     let st_composer = v.style(ui.Style {
         bg: .Some(c_toolbar),
-        border: .Some(c_border),
+        border: .Some(c_border_sub),
         border_w: 1.0,
         radius: 14.0,
         pad: ui.Insets.xy(12.0, 10.0),
-        shadow_blur: 8.0,
-        shadow_dy: 2.0,
-        shadow_alpha: 0.05,
+        shadow_blur: 14.0,
+        shadow_dy: 4.0,
+        shadow_alpha: 0.12,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let st_comp_field = v.style(ui.Style {
         bg: .Some(c_toolbar),
@@ -267,15 +278,19 @@ pub fn draw_agent_surface(
     let st_send = v.style(ui.Style {
         bg: .Some(c_text),
         hover_bg: .Some(c_accent),
+        pressed_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.80)),
         radius: 999.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_thinking = v.style(ui.Style {
         bg: .Some(c_toolbar),
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         border: .Some(c_border_sub),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 6.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_meta_pill = v.style(ui.Style {
         bg: .Some(c_toolbar),
@@ -292,14 +307,17 @@ pub fn draw_agent_surface(
         if s.show_thread_find {
             let st_tf_bar = v.style(ui.Style {
                 bg: .Some(c_toolbar),
-                border: .Some(c_border),
+                border: .Some(c_border_sub),
                 border_w: 1.0,
                 radius: 10.0,
                 pad: ui.Insets.xy(10.0, 6.0),
+                fade_enter: true,
+                enter_dy: -4.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
             })
             let st_tf_in = v.style(ui.Style {
                 bg: .Some(c_canvas),
-                border: .Some(c_border),
+                border: .Some(c_border_sub),
                 border_w: 1.0,
                 radius: 7.0,
                 color: .Some(c_text),
@@ -345,7 +363,7 @@ pub fn draw_agent_surface(
             }
             let st_pane_card = v.style(ui.Style {
                 bg: .Some(c_canvas),
-                border: .Some(c_border),
+                border: .Some(c_border_sub),
                 border_w: 1.0,
                 radius: 10.0,
                 pad: ui.Insets.all(10.0),
@@ -1457,15 +1475,18 @@ pub fn draw_model_picker_popover(
 
     let st_modal = v.style(ui.Style {
         bg: .Some(c_pane),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 14.0,
-        shadow_blur: 30.0,
-        shadow_dy: 10.0,
-        shadow_alpha: 0.22,
+        shadow_blur: 32.0,
+        shadow_dy: 12.0,
+        shadow_alpha: 0.34,
         clip_children: true,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 10.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.18, bounce: 0.0 }),
     })
     let st_left = v.style(ui.Style { bg: .Some(c_rail), pad: ui.Insets.all(10.0) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border) })
@@ -1627,20 +1648,24 @@ pub fn draw_acp_picker_popover(
 
     let st_card = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 12.0,
         pad: ui.Insets.all(12.0),
-        shadow_blur: 20.0,
-        shadow_dy: 6.0,
-        shadow_alpha: 0.16,
+        shadow_blur: 24.0,
+        shadow_dy: 8.0,
+        shadow_alpha: 0.30,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 6.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
-    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(13.0, .Regular) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(13.0, .SemiBold) })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
     let st_mu = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(10.8, .Regular) })
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font(10.8, .Regular) })
+    let st_chk = v.style(ui.Style { color: .Some(c_accent), font: s.kit_theme().font(12.0, .SemiBold) })
 
     v.col("acp-pop", ui.Box { w: .Fixed { pt: 320.0 }, h: .Hug, gap: 6.0, style: st_card }) { mut v =>
         v.row("ap-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -1648,21 +1673,23 @@ pub fn draw_acp_picker_popover(
             hdr_tabler_btn(s, mut v, "ap-x", "X", false, pal, Msg.CloseOverlays)
         }
         let is_bi = s.active_driver == "builtin"
-        v.row("ap-bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { bg: if is_bi { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) }) }) { mut v =>
+        v.row("ap-bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: v.style(ui.Style { bg: if is_bi { .Some(c_accent_bg) } else { .None }, hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), pressed_bg: .Some(pal.c_active()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0), transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }) }) }) { mut v =>
             v.on_click(Msg.SetActiveDriver { driver_id: "builtin" })
             v.col("ap-bil", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                 v.text("ap-bit", "Built-in RakitKode Engine", st_tx)
                 v.text("ap-bis", "Multi-provider LLM + 9 local tools", st_mu)
             }
-            if is_bi { v.text("ap-bic", "✓", v.style(ui.Style { color: .Some(c_accent) })) }
+            if is_bi { v.text("ap-bic", "✓", st_chk) }
         }
         for prof in s.eng.rakit.acp.profiles {
             let is_sel = s.active_driver == prof.id
             let st_row = v.style(ui.Style {
                 bg: if is_sel { .Some(c_accent_bg) } else { .None },
                 hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                pressed_bg: .Some(pal.c_active()),
                 radius: 7.0,
                 pad: ui.Insets.xy(10.0, 6.0),
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
             })
             v.row("ap-${prof.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
                 if prof.installed {
@@ -1694,7 +1721,7 @@ pub fn draw_quota_popover(
     let c_div = pal.c_border_subtle()
     let st_card = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-        border: .Some(pal.c_border_strong()),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 12.0,
         pad: ui.Insets.all(12.0),
@@ -1703,6 +1730,9 @@ pub fn draw_quota_popover(
         shadow_alpha: 0.36,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 6.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let st_hdr = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.5, .SemiBold) })
     let st_prov = v.style(ui.Style { color: .Some(c_muted), font: kt.font(9.5, .SemiBold) })
@@ -1789,9 +1819,11 @@ pub fn draw_quota_popover(
         let st_open = v.style(ui.Style {
             bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)),
             hover_bg: .Some(pal.c_hover()),
-            border: .Some(pal.c_border()),
+            pressed_bg: .Some(pal.c_active()),
+            border: .Some(pal.c_border_subtle()),
             border_w: 1.0,
             radius: 999.0,
+            transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
         })
         let st_open_tx = v.style(ui.Style { color: .Some(c_text), font: kt.font(11.0, .Medium) })
         v.row("qp-open", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st_open }) { mut v =>
@@ -1812,20 +1844,25 @@ pub fn draw_header_menu(
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let st_menu = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 10.0,
         pad: ui.Insets.all(6.0),
-        shadow_blur: 18.0,
-        shadow_dy: 6.0,
-        shadow_alpha: 0.16,
+        shadow_blur: 24.0,
+        shadow_dy: 8.0,
+        shadow_alpha: 0.30,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 6.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_item = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         radius: 6.0,
         pad: ui.Insets.xy(10.0, 6.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.2, .Regular) })
     let st_div = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.border_subtle)) })
@@ -1932,15 +1969,18 @@ pub fn draw_history_flyout(
 
     let st_card = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-        border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 12.0,
         pad: ui.Insets.xy(0.0, 0.0),
         shadow_blur: 32.0,
         shadow_dy: 12.0,
-        shadow_alpha: 0.48,
+        shadow_alpha: 0.42,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 6.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let st_in = v.style(ui.Style {
         color: .Some(c_text),
@@ -2043,8 +2083,10 @@ priv fn draw_history_row(
     let st_r = v.style(ui.Style {
         bg: if is_act { .Some(forge_ade_blood.core.theme.rgb(pal.accent_bg)) } else { .None },
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         radius: 7.0,
         pad: ui.Insets.xy(10.0, 7.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let title = forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 34)
     let kind = history_agent_tag(ds)
@@ -2084,7 +2126,7 @@ pub fn draw_rail_project_popover(
 
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_POPOVER,
         shadow_blur: 32.0,
@@ -2093,6 +2135,9 @@ pub fn draw_rail_project_popover(
         clip_children: true,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 4.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let st_hdr = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.5, .SemiBold) })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
@@ -2223,7 +2268,7 @@ pub fn draw_project_context_menu(
     let in_rail = s.eng.is_project_in_rail_shortcuts(name)
     let st_card = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-        border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 10.0,
         pad: ui.Insets.all(5.0),
@@ -2232,6 +2277,9 @@ pub fn draw_project_context_menu(
         shadow_alpha: 0.34,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 4.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
     v.col("ctx-menu", ui.Box { w: .Fixed { pt: 232.0 }, gap: 2.0, style: st_card }) { mut v =>
@@ -2357,7 +2405,7 @@ pub fn draw_workspace_picker(
 
     let st_card = v.style(ui.Style {
         bg: .Some(c_canvas),
-        border: .Some(c_border),
+        border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 14.0,
         shadow_blur: 32.0,
@@ -2365,6 +2413,9 @@ pub fn draw_workspace_picker(
         shadow_alpha: 0.38,
         overlay: true,
         blocks_input: true,
+        fade_enter: true,
+        enter_dy: 10.0,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.18, bounce: 0.0 }),
     })
     let st_hdr = v.style(ui.Style { pad: ui.Insets.xy(14.0, 10.0) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border) })
@@ -2380,14 +2431,18 @@ pub fn draw_workspace_picker(
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font(11.0, .Medium) })
     let st_row = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 7.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_row_act = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.active)),
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+        pressed_bg: .Some(pal.c_active()),
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 7.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_foot = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.xy(14.0, 8.0) })
 

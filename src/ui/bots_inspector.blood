@@ -14,17 +14,19 @@ pub fn draw_bots_right_inspector(
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
     let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
 
-    let st_side = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0 })
+    let st_side = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(pal.c_border_subtle()), border_w: 1.0 })
     let st_hdr = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(13.0, .SemiBold) })
     let st_ey = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(10.0, .Bold) })
     let st_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
     let st_mu = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
     let st_row = v.style(ui.Style {
         hover_bg: .Some(pal.c_hover()),
+        pressed_bg: .Some(pal.c_active()),
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 7.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
-    let st_seg = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
+    let st_seg = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
 
     v.col("bots-insp", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BOTS_INSPECTOR_V2 }, h: .Fill, gap: 0.0, style: st_side }) { mut v =>
         if !s.active_group_id.is_empty() {
