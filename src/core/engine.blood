@@ -183,6 +183,8 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
     if !bg_k.is_empty() { eng.theme.background_kind = bg_k }
     let bg_p = cur.str_or("background_preset", "") catch { _ => "" }
     if !bg_p.is_empty() { eng.theme.background_preset = bg_p }
+    let bg_img = cur.str_or("background_image_path", "") catch { _ => "" }
+    if !bg_img.is_empty() { eng.theme.background_image_path = bg_img }
     let bg_b = cur.f64_or("background_blur", 0.0) catch { _ => 0.0 }
     if bg_b >= 0.0 && bg_b <= 36.0 { eng.theme.background_blur = bg_b.to_f32() }
     let show_sb = cur.bool_or("show_left_sidebar", true) catch { _ => true }
@@ -445,6 +447,7 @@ pub fn ForgeEngine.save_ui_prefs(eng: ForgeEngine) needs { std.sys.Fs } {
     doc = upsert_json_f32(doc, "glass_opacity", eng.theme.glass_opacity)
     doc = upsert_json_str(doc, "background_kind", eng.theme.background_kind)
     doc = upsert_json_str(doc, "background_preset", eng.theme.background_preset)
+    doc = upsert_json_str(doc, "background_image_path", eng.theme.background_image_path)
     doc = upsert_json_f32(doc, "background_blur", eng.theme.background_blur)
     doc = upsert_json_bool(doc, "show_left_sidebar", eng.show_left_sidebar)
     doc = upsert_json_f32(doc, "left_sidebar_width", eng.sidebar_width)

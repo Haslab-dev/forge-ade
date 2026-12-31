@@ -91,3 +91,44 @@ pub fn IntegrationsManager.load(mut m: IntegrationsManager) needs { std.sys.Fs }
         }
     }
 }
+
+/// Convert natural-language schedule expressions (English + Indonesian) into standard 5-field cron.
+/// Passes existing 5-field cron expressions through unchanged.
+pub fn parse_natural_cron(raw: str) -> str {
+    let s = forge_ade_blood.rakit.permission.to_lower_ascii(raw.trim())
+    if s.is_empty() { return "0 9 * * *" }
+    // Already a 5-field cron expression
+    let parts = s.split(" ")
+    if parts.len() == 5 { return raw.trim() }
+    if s.contains("hourly") || s == "every hour" || s == "tiap jam" || s == "setiap jam" {
+        return "0 * * * *"
+    }
+    if s.contains("15m") || s.contains("15 min") || s.contains("15 menit") {
+        return "*/15 * * * *"
+    }
+    if s.contains("30m") || s.contains("30 min") || s.contains("30 menit") || s.contains("half hour") {
+        return "*/30 * * * *"
+    }
+    if s.contains("5m") || s.contains("5 min") || s.contains("5 menit") {
+        return "*/5 * * * *"
+    }
+    if s.contains("midnight") || s.contains("tengah malam") {
+        return "0 0 * * *"
+    }
+    if s.contains("weekly") || s.contains("mingguan") || s == "every monday" || s == "tiap senin" {
+        return "0 9 * * 1"
+    }
+    if s.contains("weekday") || s.contains("hari kerja") {
+        return "0 9 * * 1-5"
+    }
+    if s.contains("noon") || s.contains("siang") {
+        return "0 12 * * *"
+    }
+    if s.contains("morning") || s.contains("daily") || s.contains("harian") || s.contains("pagi") {
+        return "0 9 * * *"
+    }
+    if s.contains("evening") || s.contains("night") || s.contains("malam") {
+        return "0 20 * * *"
+    }
+    raw.trim()
+}

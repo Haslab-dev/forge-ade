@@ -1090,6 +1090,17 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetSshTunnelRemoteDraft { value } => s.ssh_tunnel_remote_draft = value,
         .SshStartTunnel => s.pending = .SshStartTunnel,
         .SshStopTunnel { local_port } => s.pending = .SshStopTunnel { local_port },
+        .PickBackgroundImage => s.pending = .PickBackgroundImage,
+        .ClearBackgroundImage => {
+            s.eng.theme.background_image_path = ""
+            s.eng.theme.background_kind = ""
+            s.pending = .SaveUiPrefs
+        }
+        .AdjustBackgroundBlur { delta } => {
+            let nb = s.eng.theme.background_blur + delta
+            s.eng.theme.background_blur = if nb < 0.0 { 0.0 } else if nb > 36.0 { 36.0 } else { nb }
+            s.pending = .SaveUiPrefs
+        }
         .SaveStudioSettings => {
             s.pending = .SaveStudioSettings
         }
@@ -1103,7 +1114,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     id: nm,
                     prompt: s.settings_sched_prompt.trim(),
                     status: "active",
-                    next_run: if s.settings_sched_cron.trim().is_empty() { "0 9 * * *" } else { s.settings_sched_cron.trim() },
+                    next_run: forge_ade_blood.core.integrations.parse_natural_cron(s.settings_sched_cron),
                 })
                 s.settings_sched_name = ""
                 s.settings_sched_prompt = ""
@@ -3367,6 +3378,16 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.ssh_status_msg = "Stopped tunnel on port ${local_port}"
             s.toast_message = s.ssh_status_msg.clone()
             s.toast_tone = .Info
+        }
+        .PickBackgroundImage => {
+            let paths = forge_ade_blood.core.wkwebview.pick_files("Choose Wallpaper Image")
+            if !paths.is_empty() {
+                s.eng.theme.background_image_path = paths[0].clone()
+                s.eng.theme.background_kind = "image"
+                s.eng.save_ui_prefs()
+                s.toast_message = "Wallpaper updated"
+                s.toast_tone = .Success
+            }
         }
         .SaveIntegrations => {
             s.eng.settings.integrations.search_parallel_enabled = s.settings_web_parallel

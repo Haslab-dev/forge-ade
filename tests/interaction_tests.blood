@@ -291,3 +291,28 @@ test "RakitEngine enforces PlanMode read-only guard and SessionLedger budget cap
         assert(py is .Ok(res) && res.trim() == "42")
     }
 }
+
+test "parse_natural_cron handles English/Indonesian schedules and preserves 5-field cron" {
+    assert(forge_ade_blood.core.integrations.parse_natural_cron("every hour") == "0 * * * *")
+    assert(forge_ade_blood.core.integrations.parse_natural_cron("tiap jam") == "0 * * * *")
+    assert(forge_ade_blood.core.integrations.parse_natural_cron("every 15 min") == "*/15 * * * *")
+    assert(forge_ade_blood.core.integrations.parse_natural_cron("hari kerja") == "0 9 * * 1-5")
+    assert(forge_ade_blood.core.integrations.parse_natural_cron("daily") == "0 9 * * *")
+    assert(forge_ade_blood.core.integrations.parse_natural_cron("15 14 * * 1-5") == "15 14 * * 1-5")
+}
+
+test "AdjustBackgroundBlur clamps 0..36 and ClearBackgroundImage resets kind" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.eng.theme.background_kind = "image"
+        st.eng.theme.background_image_path = "/tmp/bg.png"
+        st.eng.theme.background_blur = 34.0
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.AdjustBackgroundBlur { delta: 10.0 }, ui.Cmds.new())
+        assert(st.eng.theme.background_blur == 36.0)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.AdjustBackgroundBlur { delta: -50.0 }, ui.Cmds.new())
+        assert(st.eng.theme.background_blur == 0.0)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ClearBackgroundImage, ui.Cmds.new())
+        assert(st.eng.theme.background_image_path.is_empty() && st.eng.theme.background_kind.is_empty())
+    }
+}

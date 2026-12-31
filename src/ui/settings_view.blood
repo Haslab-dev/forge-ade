@@ -824,6 +824,24 @@ pub fn draw_settings_surface(
                                                         forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-bg-$bp", bp, forge_ade_blood.ui.kit.ButtonProps { variant: if is_bp { .AccentSoft } else { .Outline }, size: .Xs, radius: 6.0 }, kt, Msg.SetBackgroundPreset { preset: bp.clone() })
                                                     }
                                                 }
+                                            } else if s.eng.theme.background_kind == "image" {
+                                                v.row("ap-bg-img-row", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 8.0, align: .Center }) { mut v =>
+                                                    let lbl = if s.eng.theme.background_image_path.is_empty() { "No wallpaper image selected" } else { forge_ade_blood.core.fsutil.clip_ellipsis(s.eng.theme.background_image_path, 48) }
+                                                    v.text("ap-bgi-lbl", lbl, st_muted)
+                                                    v.row("ap-bgi-acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-bgi-pick", "Choose Image…", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.Photo) }, kt, Msg.PickBackgroundImage)
+                                                        if !s.eng.theme.background_image_path.is_empty() {
+                                                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-bgi-clr", "Clear", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Xs }, kt, Msg.ClearBackgroundImage)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if !s.eng.theme.background_kind.is_empty() && s.eng.theme.background_kind != "none" {
+                                                v.row("ap-bg-blur", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                                    v.text("ap-bl-lbl", "Backdrop Blur: ${s.eng.theme.background_blur.to_u64()}px", st_muted)
+                                                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-bl-m", "-", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.AdjustBackgroundBlur { delta: -4.0 })
+                                                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-bl-p", "+", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.AdjustBackgroundBlur { delta: 4.0 })
+                                                }
                                             }
                                         }
 

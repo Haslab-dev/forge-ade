@@ -364,6 +364,7 @@ pub enum PendingAction {
     StudioDeleteAsset { index: u64 }
     SshStartTunnel
     SshStopTunnel { local_port: u64 }
+    PickBackgroundImage
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -851,6 +852,9 @@ pub enum Msg {
     SetSshTunnelRemoteDraft { value: str }
     SshStartTunnel
     SshStopTunnel { local_port: u64 }
+    PickBackgroundImage
+    ClearBackgroundImage
+    AdjustBackgroundBlur { delta: f32 }
 }
 
 /// Complete desktop application state (holds engine + view drafts).

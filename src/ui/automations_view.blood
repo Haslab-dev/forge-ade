@@ -85,7 +85,7 @@ pub fn draw_automations_surface(
                             "Run Now",
                             forge_ade_blood.ui.kit.ButtonProps { variant: .AccentSoft, size: .Xs, icon: .Some(.PlayerPlay) },
                             kt,
-                            Msg.InsertComposerText { text: sch.prompt.clone() },
+                            Msg.RunSettingsScheduleNow { id: sch.id.clone() },
                         )
                     }
                 }

@@ -625,6 +625,7 @@ pub struct ThemeManager {
     glass_opacity: f32 = 0.42
     background_kind: str = ""
     background_preset: str = "aurora"
+    background_image_path: str = ""
     background_blur: f32 = 0.0
 }
 
