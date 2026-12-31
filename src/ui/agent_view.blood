@@ -2271,6 +2271,10 @@ pub fn draw_project_context_menu(
             if s.editor_hscroll_cols > 0 {
                 context_menu_item(s, mut v, "ctx-hrst", "Reset Horizontal Scroll", "ArrowLeft", "", false, pal, Msg.ResetEditorHScroll)
             }
+            if !s.editor_path.is_empty() {
+                context_menu_item(s, mut v, "ctx-blm", "Git Blame", "GitBranch", "", false, pal, Msg.ShowGitBlame { rel_path: s.editor_path.clone() })
+                context_menu_item(s, mut v, "ctx-fhs", "File Git History", "History", "", false, pal, Msg.ShowFileHistory { rel_path: s.editor_path.clone() })
+            }
             context_menu_item(s, mut v, "ctx-rev", "Reveal in Finder", "FolderOpen", "", false, pal, Msg.RevealInFinder)
         } else if kind == "editor-file" {
             context_menu_item(s, mut v, "ctx-ef-op", "Open File", "FileText", "", false, pal, Msg.SelectFile { rel_path: payload.clone() })
@@ -2278,6 +2282,8 @@ pub fn draw_project_context_menu(
             context_menu_item(s, mut v, "ctx-ef-att", "Ask Agent About File", "Sparkles", "", false, pal, Msg.AttachFile { path: payload.clone() })
             v.rect("ctx-sep-1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
             context_menu_item(s, mut v, "ctx-ef-cp", "Copy Relative Path", "Copy", "", false, pal, Msg.CopyText { text: payload.clone() })
+            context_menu_item(s, mut v, "ctx-ef-blm", "Git Blame", "GitBranch", "", false, pal, Msg.ShowGitBlame { rel_path: payload.clone() })
+            context_menu_item(s, mut v, "ctx-ef-fhs", "File Git History", "History", "", false, pal, Msg.ShowFileHistory { rel_path: payload.clone() })
             context_menu_item(s, mut v, "ctx-ef-rn", "Rename File...", "Pencil", "", false, pal, Msg.OpenModal { modal: .RenameFile })
             context_menu_item(s, mut v, "ctx-ef-rev", "Reveal in Finder", "FolderOpen", "", false, pal, Msg.RevealInFinder)
         } else if kind == "editor-tab" {

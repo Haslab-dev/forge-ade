@@ -420,6 +420,15 @@ pub fn draw_right_drawer(
                 }
                 .Files => {
                     v.col("rd-files", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                        if s.eng.workspace_root.starts_with("ssh://") {
+                            v.row("rdf-ssh-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
+                                v.row("rdf-sshl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    let _ = draw_tabler_icon(s, mut v, "rdf-sshi", "Server", "ok", 13.0)
+                                    v.text("rdf-ssht", "Remote SFTP Workspace", st_med)
+                                }
+                                chip_tabler_btn(s, mut v, "rdf-sshr", "Refresh", "Refresh", false, pal, Msg.SshRefreshRemoteFiles)
+                            }
+                        }
                         v.field("rdf-q", "Filter workspace files...", s.drawer_file_filter, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetDrawerFileFilter { value: val } })
                         if !s.drawer_open_files.is_empty() {
                             let df_n = s.drawer_open_files.len()
@@ -495,11 +504,25 @@ pub fn draw_right_drawer(
                                             v.text("rdflt-$fi", row.label, st_med)
                                         }
                                     } else {
+                                        let df_rc = row.rel_path.clone()
                                         v.row("rdfl-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_r }) { mut v =>
                                             v.on_click(Msg.PreviewDrawerFile { rel_path: row.rel_path.clone() })
                                             draw_lang_icon(s, mut v, "rdfli-$fi", row.label, 13.5)
                                             v.text("rdflt-$fi", row.label, st_text)
                                         }
+                                        v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
+                                            match ev.kind {
+                                                .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt {
+                                                    kind: "editor-file",
+                                                    name: "",
+                                                    dir: "",
+                                                    payload: df_rc.clone(),
+                                                    x: ev.rect.x + ev.x,
+                                                    y: ev.rect.y + ev.y,
+                                                }),
+                                                _ => .Pass,
+                                            }
+                                        })
                                     }
                                 }
                             }

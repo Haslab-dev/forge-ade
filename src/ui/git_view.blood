@@ -432,6 +432,20 @@ pub fn draw_git_surface(
                                     }
                                 }
                             }
+                            if !s.git_tags.is_empty() {
+                                v.text("gtag-hdr", "TAGS (${s.git_tags.len()})", st_sec)
+                                for ti in 0..s.git_tags.len() {
+                                    let tg = s.git_tags[ti]
+                                    let st_tr = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 7.0, pad: ui.Insets.xy(10.0, 5.0) })
+                                    v.row("gtag-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_tr }) { mut v =>
+                                        v.row("gtagl-$ti", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                            let _ = draw_tabler_icon(s, mut v, "gtagi-$ti", "GitBranch", "a", 12.5)
+                                            v.text("gtagt-$ti", tg, st_text)
+                                        }
+                                        chip_btn(mut v, "gtag-co-$ti", "Checkout", "", false, pal, Msg.CheckoutBranch { branch: tg.clone() })
+                                    }
+                                }
+                            }
                         }
                     }
                 }

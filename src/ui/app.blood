@@ -1101,6 +1101,15 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.eng.theme.background_blur = if nb < 0.0 { 0.0 } else if nb > 36.0 { 36.0 } else { nb }
             s.pending = .SaveUiPrefs
         }
+        .ShowGitBlame { rel_path } => {
+            s.context_menu_kind = ""
+            s.pending = .ShowGitBlame { rel_path }
+        }
+        .ShowFileHistory { rel_path } => {
+            s.context_menu_kind = ""
+            s.pending = .ShowFileHistory { rel_path }
+        }
+        .SshRefreshRemoteFiles => s.pending = .SshRefreshRemoteFiles,
         .SaveStudioSettings => {
             s.pending = .SaveStudioSettings
         }
@@ -3434,6 +3443,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             if s.mode == .Git || (s.mode == .Agent && s.agent_pane == .Git) {
                 s.commits = if s.eng.workspace_root.trim().is_empty() { [] } else { s.eng.git.recent_commits(s.eng.workspace_root, 15) }
                 s.git_branches = if s.eng.workspace_root.trim().is_empty() { [] } else { s.eng.git.branches(s.eng.workspace_root) }
+                s.git_tags = if s.eng.workspace_root.trim().is_empty() { [] } else { s.eng.git.tags(s.eng.workspace_root) }
                 if !s.eng.git_status.files.is_empty() {
                     let first_f = s.eng.git_status.files[0]
                     s.git_selected_path = first_f.path.clone()
@@ -4803,8 +4813,26 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.git_status_msg = s.eng.git.create_branch(s.eng.workspace_root, branch)
             s.eng.refresh_git()
             s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
             s.toast_message = s.git_status_msg.clone()
             s.toast_tone = .Success
+        }
+        .ShowGitBlame { rel_path } => {
+            let out = s.eng.git.blame_file(s.eng.workspace_root, rel_path)
+            s.git_commit_detail = if out.trim().is_empty() { "No blame output for ${rel_path}." } else { out }
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.mode = .Git
+            s.git_tab = .History
+            s.toast_message = "Blame loaded: ${rel_path}"
+            s.toast_tone = .Info
+        }
+        .ShowFileHistory { rel_path } => {
+            s.commits = s.eng.git.file_history(s.eng.workspace_root, rel_path, 30)
+            s.git_tags = s.eng.git.tags(s.eng.workspace_root)
+            s.mode = .Git
+            s.git_tab = .History
+            s.toast_message = "History for ${rel_path} (${s.commits.len()} commits)"
+            s.toast_tone = .Info
         }
         .GitLoadCommitDetail { hash } => {
             s.git_commit_detail = s.eng.git.commit_show(s.eng.workspace_root, hash)

@@ -365,6 +365,8 @@ pub enum PendingAction {
     SshStartTunnel
     SshStopTunnel { local_port: u64 }
     PickBackgroundImage
+    ShowGitBlame { rel_path: str }
+    ShowFileHistory { rel_path: str }
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -855,6 +857,9 @@ pub enum Msg {
     PickBackgroundImage
     ClearBackgroundImage
     AdjustBackgroundBlur { delta: f32 }
+    ShowGitBlame { rel_path: str }
+    ShowFileHistory { rel_path: str }
+    SshRefreshRemoteFiles
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -1116,6 +1121,7 @@ pub struct AppState {
     commit_draft: str = ""
     git_status_msg: str = ""
     git_branches: Vec<str> = []
+    git_tags: Vec<str> = []
     board_draft: str = ""
     status_banner: str = "Ready"
     pending: PendingAction = .None
