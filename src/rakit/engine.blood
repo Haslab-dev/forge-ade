@@ -142,6 +142,15 @@ pub fn RakitEngine.execute_tool_checked(
         }
     }
 
+    // 0. Plan-mode read-only guard (`tools/plan_mode.go`)
+    if e.plan_mode.active && (canon == "write" || canon == "edit" || canon == "bash") {
+        return forge_ade_blood.rakit.tools.ToolOutput {
+            tool: canon,
+            output: "blocked by plan mode (read-only): exit plan mode before mutating files or running commands",
+            is_error: true,
+        }
+    }
+
     // 1. Permission pipeline check (honors session_allow list + emits AGENT_PERMISSION on Ask)
     let allowed_in_session = false
     for sa in e.session_allow {
@@ -222,6 +231,11 @@ pub fn RakitEngine.execute_tool_checked(
     e.bus.publish(move ev_start)
 
     let out = e.tools.execute(canon, args, e.workspace)
+    if !out.is_error && (canon == "read" || canon == "read_file") {
+        if args.lookup("path") is .Some(rp) {
+            e.file_state.mark_read(rp, out.output.len())
+        }
+    }
     let _ = e.loop_detector.record(canon, raw_args, out.output)
     let warn = e.thrash.record(canon, raw_args, out.is_error)
     if !warn.is_empty() {
@@ -872,7 +886,32 @@ pub fn RakitEngine.finish_turn(mut e: RakitEngine) needs { std.sys.Process, std.
     if e.assistant_msg_index(idx) is .Some(mi) && !waiting_approval {
         let finished = now_epoch_ms()
         let elapsed = if finished >= e.turn_started_ms && e.turn_started_ms > 0 { finished - e.turn_started_ms } else { 1000 }
-        e.agents.sessions[idx].messages[mi].duration_ms = if elapsed < 1000 { 1000 } else { elapsed }
+        let dur_ms = if elapsed < 1000 { 1000 } else { elapsed }
+        e.agents.sessions[idx].messages[mi].duration_ms = dur_ms
+        let tc_n: u64 = 0
+        for blk in e.agents.sessions[idx].messages[mi].blocks {
+            if blk.block_type == "tool_call" { tc_n += 1 }
+        }
+        let ss_in = e.agents.sessions[idx].prompt_tokens
+        let ss_out = e.agents.sessions[idx].completion_tokens
+        let ss_cost = e.agents.sessions[idx].estimated_cost_usd
+        let entry_in = if ss_in >= e.ledger.total_input_tokens { ss_in - e.ledger.total_input_tokens } else { 0 }
+        let entry_out = if ss_out >= e.ledger.total_output_tokens { ss_out - e.ledger.total_output_tokens } else { 0 }
+        let entry_cost = if ss_cost >= e.ledger.total_cost_usd { ss_cost - e.ledger.total_cost_usd } else { 0.0 }
+        e.ledger.record(forge_ade_blood.rakit.orchestration.LedgerEntry {
+            turn_index: e.ledger.entries.len() + 1,
+            model: e.agents.sessions[idx].model.clone(),
+            input_tokens: entry_in,
+            output_tokens: entry_out,
+            cost_usd: entry_cost,
+            duration_ms: dur_ms,
+            tps: forge_ade_blood.rakit.orchestration.compute_tps(entry_out, dur_ms),
+            tool_calls: tc_n,
+        })
+    }
+    if e.ledger.exceeds_budget() {
+        e.finish_turn_error("Session budget limit reached ($${e.ledger.total_cost_usd} / $${e.ledger.max_budget_usd}).")
+        return
     }
     e.agents.save() catch { _ => {} }
     if !waiting_approval {

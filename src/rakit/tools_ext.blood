@@ -84,13 +84,15 @@ pub fn web_fetch(url: str, max_bytes: u64 = 32768) -> Result<str, str> needs { s
     }
 }
 
-/// Sandboxed Python evaluation tool (`tools/python_eval.go`) with timeout.
+/// Sandboxed Python evaluation tool (`tools/python_eval.go`) with POSIX 30s timeout.
 pub fn python_eval(code: str, cwd: str) -> Result<str, str> needs { std.sys.Process } {
     if code.trim().is_empty() {
         return .Err("python_eval: empty code")
     }
-    let cmd = std.sys.command("python3")
+    let cmd = std.sys.command("sh")
     cmd.args.push("-c")
+    cmd.args.push("if command -v timeout >/dev/null 2>&1; then timeout 30 python3 -c \"$1\"; elif command -v perl >/dev/null 2>&1; then perl -e 'alarm 30; exec @ARGV' -- python3 -c \"$1\"; else python3 -c \"$1\"; fi")
+    cmd.args.push("sh")
     cmd.args.push(code.clone())
     if !cwd.is_empty() {
         cmd.cwd = cwd.clone()

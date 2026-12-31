@@ -367,13 +367,27 @@ pub fn draw_agent_surface(
                             v.style(ui.Style { bg: .Some(c_canvas), border: .Some(forge_ade_blood.core.theme.rgb(pal.focus_pane_ring)), border_w: 1.5, radius: 10.0, pad: ui.Insets.all(10.0) })
                         } else { st_pane_card }
                         v.col("sp-t-$pi", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_p }) { mut v =>
-                            v.row("sp-th-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pane_hdr }) { mut v =>
-                                v.on_click(Msg.SelectSession { session_id: pid.clone() })
-                                let pt = match s.eng.rakit.agents.get_session(pid) { .Some(ps) => ps.name.clone(), .None => pid.clone() }
-                                v.text("sp-tt-$pi", pt, st_user)
-                                v.text("sp-tm-$pi", if is_act { "Focused" } else { "Focus" }, st_muted)
+                            v.row("sp-th-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_pane_hdr }) { mut v =>
+                                v.row("sp-thl-$pi", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                    v.on_click(Msg.SelectSession { session_id: pid.clone() })
+                                    let pt = match s.eng.rakit.agents.get_session(pid) { .Some(ps) => ps.name.clone(), .None => pid.clone() }
+                                    v.text("sp-tt-$pi", forge_ade_blood.core.fsutil.clip_ellipsis(pt, 28), st_user)
+                                }
+                                v.row("sp-thr-$pi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    if s.eng.rakit.agents.get_session(pid) is .Some(ps_st) {
+                                        if ps_st.state == .Running {
+                                            v.text("sp-tst-$pi", "Working", st_muted)
+                                        } else if ps_st.state == .WaitingApproval {
+                                            v.text("sp-tst-$pi", "Needs you", st_warn_tx)
+                                        } else {
+                                            v.text("sp-tm-$pi", if is_act { "Focused" } else { "Focus" }, st_muted)
+                                        }
+                                    }
+                                    hdr_tabler_btn(s, mut v, "sp-max-$pi", "X", false, pal, Msg.SetSplitLayout { layout: 0u8 })
+                                }
                             }
-                            v.scroll("sp-ts-$pi", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                            let st_sp_sc = v.style(ui.Style { clip_children: true })
+                            v.scroll("sp-ts-$pi", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: st_sp_sc }) { mut v =>
                                 if s.eng.rakit.agents.get_session(pid) is .Some(ps) {
                                     for pm in ps.messages {
                                         let ptxt = pm.text()
@@ -383,8 +397,17 @@ pub fn draw_agent_surface(
                                                     v.text("spm-ut-$pi-${pm.id}", ptxt, st_user)
                                                 }
                                             }
-                                        } else if !ptxt.trim().is_empty() {
-                                            draw_markdown_message(s, "sp-$pi-${pm.id}", ptxt, mut v, pal)
+                                        } else {
+                                            let ptc: u64 = 0
+                                            for blk in pm.blocks {
+                                                if blk.block_type == "tool_call" { ptc += 1 }
+                                            }
+                                            if ptc > 0 {
+                                                v.text("spm-wk-$pi-${pm.id}", "Worked · $ptc tool call(s)", st_muted)
+                                            }
+                                            if !ptxt.trim().is_empty() {
+                                                draw_markdown_message(s, "sp-$pi-${pm.id}", ptxt, mut v, pal)
+                                            }
                                         }
                                     }
                                 }

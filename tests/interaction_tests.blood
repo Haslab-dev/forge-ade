@@ -262,3 +262,32 @@ test "SSH start_tunnel validates port range and rejects empty host" {
         assert(forge_ade_blood.core.ssh.start_tunnel("/tmp", "/tmp", bad_prof, 5432, 5432) is .Err(_))
     }
 }
+
+test "RakitEngine enforces PlanMode read-only guard and SessionLedger budget cap" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.rakit.engine.RakitEngine.new("/tmp/forge-ade-plan-test", "/tmp")
+        eng.plan_mode.enter("plan.md")
+        let args: Map<str, str> = Map.new()
+        args.insert("path", "/tmp/should-not-write.txt")
+        args.insert("content", "nope")
+        let out = eng.execute_tool_checked("s-plan", "write", args, .Yolo)
+        assert(out.is_error && out.output.contains("plan mode"))
+        eng.plan_mode.exit(true)
+        assert(!eng.plan_mode.active)
+        eng.ledger.max_budget_usd = 1.0
+        assert(!eng.ledger.exceeds_budget())
+        eng.ledger.record(forge_ade_blood.rakit.orchestration.LedgerEntry {
+            turn_index: 1,
+            model: "test-model",
+            input_tokens: 1000,
+            output_tokens: 500,
+            cost_usd: 1.25,
+            duration_ms: 1000,
+            tps: 500.0,
+            tool_calls: 2,
+        })
+        assert(eng.ledger.exceeds_budget())
+        let py = forge_ade_blood.rakit.tools_ext.python_eval("print(6*7)", "/tmp")
+        assert(py is .Ok(res) && res.trim() == "42")
+    }
+}

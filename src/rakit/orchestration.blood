@@ -35,6 +35,7 @@ pub struct SessionLedger {
     total_input_tokens: u64 = 0
     total_output_tokens: u64 = 0
     total_cost_usd: f64 = 0.0
+    max_budget_usd: f64 = 0.0
 }
 
 pub fn SessionLedger.new() -> SessionLedger {
@@ -43,6 +44,7 @@ pub fn SessionLedger.new() -> SessionLedger {
         total_input_tokens: 0,
         total_output_tokens: 0,
         total_cost_usd: 0.0,
+        max_budget_usd: 0.0,
     }
 }
 
@@ -51,6 +53,11 @@ pub fn SessionLedger.record(mut l: SessionLedger, move entry: LedgerEntry) {
     l.total_output_tokens += entry.output_tokens
     l.total_cost_usd += entry.cost_usd
     l.entries.push(move entry)
+}
+
+/// True when a positive `max_budget_usd` cap is configured and cumulative spend has reached it.
+pub fn SessionLedger.exceeds_budget(l: SessionLedger) -> bool {
+    l.max_budget_usd > 0.0 && l.total_cost_usd >= l.max_budget_usd
 }
 
 /// Compute tokens-per-second from full LLM stream (including tool-call deltas).
