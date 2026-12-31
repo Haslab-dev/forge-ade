@@ -397,6 +397,7 @@ pub enum PendingAction {
     ShowFileHistory { rel_path: str }
     GitApplyHunk { hunk_idx: u64, reverse: bool }
     SshForgetHostKey
+    SshCheckKeyPath
     StudioExportAssetHtml { index: u64 }
     SaveSchedulesDisk
     SaveMcpServersDisk
@@ -767,6 +768,7 @@ pub enum Msg {
     TermCommitRenameTab
     TermCancelRenameTab
     TermSelectTab { index: u64 }
+    TermSelectMainTab { index: u64 }
     TermCloseTab { index: u64 }
     TermSendText { text: str }
     ToggleTermSnippets
@@ -782,6 +784,7 @@ pub enum Msg {
     SshSaveAndShell
     SshOpenShell { id: str }
     SshConnectWorkspace { id: str }
+    SshOpenSftpDrawer { profile_id: str }
     SshDeleteProfile { id: str }
     // Phase 3: Studio WKWebView HTML Player, Chat Agent, Live Inspector, Vault & Mouse Paint
     StudioWebViewReload
@@ -986,6 +989,7 @@ pub enum AgentPane {
     Board
     Git
     Automations
+    SshShell
 }
 
 /// One slot inside the 16-slot LRU GPU preview texture cache.
@@ -1135,6 +1139,7 @@ pub struct AppState {
     ssh_passphrase_draft: str = ""
     ssh_test_status: str = ""
     ssh_confirm_delete_id: str = ""
+    ssh_key_missing: bool = false
     bot_confirm_delete_id: str = ""
     editor_split_ratio: f32 = 0.5
     editor_secondary_path: str = ""

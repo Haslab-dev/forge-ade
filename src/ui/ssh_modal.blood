@@ -1,8 +1,9 @@
 namespace forge_ade_blood.ui
 
-// Termius-style SSH Connections & SFTP Modal ported from `../forge-ade/app/native/pkg/ui/ssh_modal.go`.
-// Left searchable `SAVED HOSTS` sidebar (Connect / Shell / Delete) + Right config form
-// (Host, Port, Username, Label, Auth key_file/password/agent + key chips, Remote Path + quick chips).
+// Termius-style Remote Server Connections Modal matched to Go `../forge-ade/app/native/pkg/ui/ssh_modal.go` (`01.14.58.png`).
+// Left searchable `SAVED HOSTS` sidebar (Connect -> Main Pane SSH Shell / Shell / SFTP / 2-step Trash)
+// Right config form (Host + Port, Username + Label, Auth segmented tabs, Key + Browse + warning / Password / Agent,
+// Remote Workspace Path + chips, ProxyJump, Local Port Forwarding, pinned Cancel / Save / Connect & Open Shell footer).
 
 pub fn draw_ssh_connections_modal(
     s: AppState,
@@ -12,16 +13,18 @@ pub fn draw_ssh_connections_modal(
     let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
     let c_sidebar = forge_ade_blood.core.theme.rgb(pal.sidebar)
     let c_elev = forge_ade_blood.core.theme.rgb(pal.elevated)
-    let c_border = pal.c_border()
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_border = pal.c_border_subtle()
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
     let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
 
     let kt = s.kit_theme()
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
-        border: .Some(pal.c_border_subtle()),
+        border: .Some(c_border),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         shadow_blur: 32.0,
@@ -35,44 +38,102 @@ pub fn draw_ssh_connections_modal(
         bg: .Some(c_sidebar),
         pad: ui.Insets.all(12.0),
     })
-    let st_h = v.style(ui.Style { color: .Some(c_text), font: kt.font(14.0, .SemiBold) })
-    let st_ey = v.style(ui.Style { color: .Some(c_muted), font: kt.font(10.0, .Bold) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.0, .Medium) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .Regular) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt.font_mono(10.5, .SemiBold) })
-    let st_field = v.style(ui.Style {
-        bg: .Some(c_canvas),
-        border: .Some(pal.c_border_subtle()),
+    let st_ic_box = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.14)),
+        border: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.28)),
         border_w: 1.0,
-        radius: 7.0,
-        color: .Some(c_text),
-        pad: ui.Insets.xy(10.0, 6.0),
-        font: kt.font(12.0, .Regular),
+        radius: 9.0,
     })
-    let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+    let st_badge = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.14)),
+        border: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.26)),
+        border_w: 1.0,
+        radius: 5.0,
+        pad: ui.Insets.xy(6.0, 2.0),
+    })
+    let st_badge_tx = v.style(ui.Style { color: .Some(c_accent), font: kt.font(9.5, .Bold) })
+    let st_cnt_pill = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.text, 0.08)),
+        radius: 5.0,
+        pad: ui.Insets.xy(5.0, 1.5),
+    })
+    let st_h = v.style(ui.Style { color: .Some(c_text), font: kt.font(14.5, .SemiBold) })
+    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .Regular) })
+    let st_ey = v.style(ui.Style { color: .Some(c_muted), font: kt.font(10.0, .Bold) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.5, .SemiBold) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .Regular) })
+    let st_mono_mu = v.style(ui.Style { color: .Some(c_muted), font: kt.font_mono(10.5, .Regular) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt.font_mono(10.5, .SemiBold) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: kt.font(10.5, .Medium) })
+    let st_sep = v.style(ui.Style { bg: .Some(c_border) })
+    let st_cfg_hdr = v.style(ui.Style {
+        bg: .Some(c_elev),
+        pad: ui.Insets.xy(16.0, 0.0),
+    })
+    let st_foot = v.style(ui.Style {
+        bg: .Some(c_sidebar),
+        pad: ui.Insets.xy(16.0, 0.0),
+    })
 
-    let mw = forge_ade_blood.ui.kit.responsive_modal_w(760.0, v.width())
-    let mh = forge_ade_blood.ui.kit.responsive_modal_h(520.0, v.height())
+    let mw = forge_ade_blood.ui.kit.responsive_modal_w(820.0, v.width())
+    let mh = forge_ade_blood.ui.kit.responsive_modal_h(616.0, v.height())
+    let cfg_title = if !s.ssh_draft_label.trim().is_empty() {
+        s.ssh_draft_label.trim()
+    } else if !s.ssh_draft_host.trim().is_empty() {
+        s.ssh_draft_host.trim()
+    } else {
+        "New Host"
+    }
+    let ssh_has_host = !s.ssh_draft_host.trim().is_empty()
+    let ssh_can_fwd = !s.ssh_tunnel_local_draft.trim().is_empty() && !s.ssh_tunnel_remote_draft.trim().is_empty() && ssh_has_host
+
     v.col("ssh-modal-root", ui.Box { w: .Fixed { pt: mw }, h: .Fixed { pt: mh }, style: st_card }) { mut v =>
-        // Modal Header
-        v.row("ssh-m-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-            v.row("ssh-m-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                let _ = draw_tabler_icon(s, mut v, "ssh-m-ic", "Server", "a", 16.0)
-                v.text("ssh-m-t", "SSH Connections & Remote Workspaces", st_h)
+        // Modal Header matching Go `01.14.58.png`
+        v.row("ssh-m-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 58.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            v.row("ssh-m-hl", ui.Box { w: .Hug, gap: 11.0, align: .Center }) { mut v =>
+                v.row("ssh-m-icbox", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_ic_box }) { mut v =>
+                    let _ = draw_tabler_icon(s, mut v, "ssh-m-ic", "Server", "a", forge_ade_blood.core.theme.ICON_MD)
+                }
+                v.col("ssh-m-titles", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    v.row("ssh-m-trow", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("ssh-m-t", "Remote Server Connections", st_h)
+                        v.row("ssh-m-badge", ui.Box { w: .Hug, align: .Center, style: st_badge }) { mut v =>
+                            v.text("ssh-m-bt", "SSH / SFTP", st_badge_tx)
+                        }
+                    }
+                    v.text("ssh-m-sub", "Browse, edit, sync remote files and manage shells natively", st_sub)
+                }
             }
             hdr_tabler_btn(s, mut v, "ssh-m-x", "X", false, pal, Msg.CloseOverlays)
         }
         v.rect("ssh-m-hsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
 
-        // Split Body: Left Saved Hosts (250px) | Right Config Form
+        // Split Body: Left Saved Hosts (264px) | Right Config Form
         v.row("ssh-m-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.col("ssh-m-left", ui.Box { w: .Fixed { pt: 260.0 }, h: .Fill, gap: 8.0, style: st_left }) { mut v =>
+            v.col("ssh-m-left", ui.Box { w: .Fixed { pt: 264.0 }, h: .Fill, gap: 8.0, style: st_left }) { mut v =>
                 v.row("ssh-l-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("ssh-l-ey", "SAVED HOSTS (${s.ssh_profiles.len()})", st_ey)
-                    chip_btn(mut v, "ssh-l-new", "+ New", "", false, pal, Msg.SshNewDraft)
+                    v.row("ssh-l-tl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("ssh-l-ey", "SAVED HOSTS", st_ey)
+                        v.row("ssh-l-cnt", ui.Box { w: .Hug, style: st_cnt_pill }) { mut v =>
+                            v.text("ssh-l-ct", "${s.ssh_profiles.len()}", st_mono_mu)
+                        }
+                    }
+                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-l-new", "New", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.Plus) }, kt, Msg.SshNewDraft)
                 }
-                forge_ade_blood.ui.kit.field_input(mut v, "ssh-l-q", "Filter hosts...", s.ssh_search_query, 28.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SshSetSearch { value: val } })
-                v.scroll("ssh-l-list", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+                forge_ade_blood.ui.kit.search_input(
+                    s.tabler_atlas,
+                    mut v,
+                    "ssh-l-q",
+                    "Search hosts...",
+                    s.ssh_search_query,
+                    "",
+                    .Fill,
+                    30.0,
+                    kt,
+                    { move val => Msg.SshSetSearch { value: val } },
+                    .Some(Msg.SshSetSearch { value: "" }),
+                )
+                v.scroll("ssh-l-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
                     let q = forge_ade_blood.rakit.permission.to_lower_ascii(s.ssh_search_query.trim())
                     if s.ssh_profiles.is_empty() {
                         v.text("ssh-l-empty", "No saved SSH hosts yet. Fill the form to add one.", st_mu)
@@ -84,36 +145,49 @@ pub fn draw_ssh_connections_modal(
                             }
                             let is_sel = s.ssh_selected_id == h.id
                             let st_row = v.style(ui.Style {
-                                bg: .Some(if is_sel { pal.c_active() } else { c_canvas }),
+                                bg: .Some(if is_sel { forge_ade_blood.core.theme.rgbaf(pal.accent, 0.11) } else { c_canvas }),
                                 hover_bg: .Some(pal.c_hover()),
-                                border: .Some(c_border),
+                                border: .Some(if is_sel { forge_ade_blood.core.theme.rgbaf(pal.accent, 0.45) } else { c_border }),
                                 border_w: 1.0,
-                                radius: 8.0,
-                                pad: ui.Insets.all(8.0),
+                                radius: 9.0,
+                                pad: ui.Insets.all(10.0),
                             })
+                            let st_ok_dot = v.style(ui.Style { bg: .Some(c_ok), radius: 999.0 })
                             v.col("ssh-h-$hi", ui.Box { w: .Fill, gap: 5.0, style: st_row }) { mut v =>
                                 v.on_click(Msg.SshSelectProfile { id: h.id.clone() })
                                 v.row("ssh-ht-$hi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                    v.text("ssh-hn-$hi", if h.label.is_empty() { h.host.clone() } else { h.label.clone() }, st_tx)
+                                    v.row("ssh-htl-$hi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                        let _ = draw_tabler_icon(s, mut v, "ssh-hic-$hi", "Server", if is_sel || h.connected { "a" } else { "m" }, forge_ade_blood.core.theme.ICON_SM)
+                                        v.text("ssh-hn-$hi", if h.label.is_empty() { h.host.clone() } else { h.label.clone() }, st_tx)
+                                    }
                                     if h.connected {
-                                        v.text("ssh-hon-$hi", "● Online", st_ok)
+                                        v.rect("ssh-hon-$hi", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_ok_dot })
                                     }
                                 }
-                                v.text("ssh-hd-$hi", "${h.username}@${h.host}:${h.port} · ${h.remote_path}", st_mu)
-                                v.row("ssh-ha-$hi", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                                    chip_btn(mut v, "ssh-hsh-$hi", "Shell", "", true, pal, Msg.SshOpenShell { id: h.id.clone() })
-                                    chip_btn(mut v, "ssh-hcn-$hi", "Workspace", "", false, pal, Msg.SshConnectWorkspace { id: h.id.clone() })
+                                v.text("ssh-hd-$hi", "${h.username}@${h.host}:${h.port}", st_mono_mu)
+                                v.row("ssh-hp-$hi", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                                    let _ = draw_tabler_icon(s, mut v, "ssh-hfi-$hi", "Folder", "m", forge_ade_blood.core.theme.ICON_XS)
+                                    v.text("ssh-hpt-$hi", if h.remote_path.is_empty() { "~" } else { h.remote_path.clone() }, st_mono_mu)
+                                }
+                                v.row("ssh-ha-$hi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                                    v.row("ssh-hal-$hi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-hcn-$hi", "Connect", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Xs, icon: .Some(.Plug) }, kt, Msg.SshOpenShell { id: h.id.clone() })
+                                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "ssh-hsh-$hi", .Terminal, .Secondary, .Xs, false, kt, Msg.SshOpenShell { id: h.id.clone() })
+                                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "ssh-hsf-$hi", .Upload, .Secondary, .Xs, false, kt, Msg.SshConnectWorkspace { id: h.id.clone() })
+                                    }
                                     if s.ssh_confirm_delete_id == h.id {
-                                        v.row("ssh-hdl-ok-$hi", ui.Box { w: .Hug, pad: ui.Insets.xy(5.0, 2.0) }) { mut v =>
-                                            v.on_click(Msg.SshDeleteProfile { id: h.id.clone() })
-                                            v.text("ssh-hdl-okt-$hi", "Sure?", v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(11.0, .SemiBold) }))
-                                        }
-                                        v.row("ssh-hdl-no-$hi", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
-                                            v.on_click(Msg.CancelDeleteSshProfile)
-                                            v.text("ssh-hdl-not-$hi", "✕", st_mu)
+                                        v.row("ssh-hdl-cf-$hi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                            v.row("ssh-hdl-ok-$hi", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                                                v.on_click(Msg.SshDeleteProfile { id: h.id.clone() })
+                                                v.text("ssh-hdl-okt-$hi", "Sure?", v.style(ui.Style { color: .Some(c_danger), font: kt.font(10.5, .SemiBold) }))
+                                            }
+                                            v.row("ssh-hdl-no-$hi", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
+                                                v.on_click(Msg.CancelDeleteSshProfile)
+                                                v.text("ssh-hdl-not-$hi", "×", st_mu)
+                                            }
                                         }
                                     } else {
-                                        chip_btn(mut v, "ssh-hdl-$hi", "×", "", false, pal, Msg.RequestDeleteSshProfile { id: h.id.clone() })
+                                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "ssh-hdl-$hi", .Trash, .Ghost, .Xs, false, kt, Msg.RequestDeleteSshProfile { id: h.id.clone() })
                                     }
                                 }
                             }
@@ -123,131 +197,161 @@ pub fn draw_ssh_connections_modal(
             }
             v.rect("ssh-m-vsep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
 
-            // Right Config Form + Pinned Action Footer
+            // Right Config Header + Scrollable Form + Pinned Footer
             v.col("ssh-m-right", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.scroll("ssh-m-form", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
-                v.text("ssh-f-ey", "HOST CONFIGURATION", st_ey)
-                let ssh_has_host = !s.ssh_draft_host.trim().is_empty()
-                let ssh_can_fwd = !s.ssh_tunnel_local_draft.trim().is_empty() && !s.ssh_tunnel_remote_draft.trim().is_empty() && ssh_has_host
-                v.row("ssh-f-r1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.col("ssh-f-lblc", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                        v.text("ssh-f-lbll", "Label", st_mu)
-                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-lbl", "Production Server", s.ssh_draft_label, 32.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "label", value: val } })
-                    }
-                    v.col("ssh-f-portc", ui.Box { w: .Fixed { pt: 88.0 }, gap: 3.0 }) { mut v =>
-                        v.text("ssh-f-portl", "Port", st_mu)
-                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-port", "22", s.ssh_draft_port, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "port", value: val } })
+                v.row("ssh-cfg-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, justify: .SpaceBetween, align: .Center, style: st_cfg_hdr }) { mut v =>
+                    v.text("ssh-cfg-t", "Config: ${cfg_title}", st_tx)
+                    if !s.ssh_selected_id.is_empty() {
+                        v.row("ssh-cfg-acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-cfg-sh", "Shell", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.Terminal) }, kt, Msg.SshOpenShell { id: s.ssh_selected_id.clone() })
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-cfg-sf", "SFTP Upload", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.Upload) }, kt, Msg.SshConnectWorkspace { id: s.ssh_selected_id.clone() })
+                        }
                     }
                 }
-                v.row("ssh-f-r2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.col("ssh-f-hostc", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                        v.text("ssh-f-hostl", "Host / IP", st_mu)
-                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-host", "192.168.1.10 or prod.example.com", s.ssh_draft_host, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "host", value: val } })
+                v.rect("ssh-cfg-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+
+                v.scroll("ssh-m-form", ui.Box { w: .Fill, h: .Fill, gap: 9.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                    // Row 1: Host / IP Address * | Port
+                    v.row("ssh-f-r1", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                        v.col("ssh-f-hostc", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            v.text("ssh-f-hostl", "Host / IP Address *", st_mu)
+                            forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-host", "172.28.21.25 or prod.example.com", s.ssh_draft_host, 34.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "host", value: val } })
+                        }
+                        v.col("ssh-f-portc", ui.Box { w: .Fixed { pt: 92.0 }, gap: 4.0 }) { mut v =>
+                            v.text("ssh-f-portl", "Port", st_mu)
+                            forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-port", "22", s.ssh_draft_port, 34.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "port", value: val } })
+                        }
                     }
-                    v.col("ssh-f-userc", ui.Box { w: .Fixed { pt: 140.0 }, gap: 3.0 }) { mut v =>
-                        v.text("ssh-f-userl", "Username", st_mu)
-                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-user", "root", s.ssh_draft_user, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "user", value: val } })
+                    // Row 2: Username * | Display Label (Optional)
+                    v.row("ssh-f-r2", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                        v.col("ssh-f-userc", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            v.text("ssh-f-userl", "Username *", st_mu)
+                            forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-user", "ubuntu or root", s.ssh_draft_user, 34.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "user", value: val } })
+                        }
+                        v.col("ssh-f-lblc", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            v.text("ssh-f-lbll", "Display Label (Optional)", st_mu)
+                            forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-lbl", "e.g. Production API", s.ssh_draft_label, 34.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "label", value: val } })
+                        }
                     }
-                }
-                v.col("ssh-f-authc", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
-                    v.text("ssh-f-authl", "Authentication Method", st_mu)
-                    v.row("ssh-f-auths", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                        chip_btn(mut v, "ssh-am-k", "SSH Key", "", s.ssh_draft_auth == "key_file", pal, Msg.SshSetDraftField { field: "auth", value: "key_file" })
-                        chip_btn(mut v, "ssh-am-a", "SSH Agent", "", s.ssh_draft_auth == "agent", pal, Msg.SshSetDraftField { field: "auth", value: "agent" })
-                        chip_btn(mut v, "ssh-am-p", "Password (PTY)", "", s.ssh_draft_auth == "password", pal, Msg.SshSetDraftField { field: "auth", value: "password" })
+                    // Row 3: Authentication Method segmented buttons
+                    v.col("ssh-f-authc", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        v.text("ssh-f-authl", "Authentication Method", st_mu)
+                        v.row("ssh-f-auths", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                            let is_k = s.ssh_draft_auth == "key_file"
+                            let is_p = s.ssh_draft_auth == "password"
+                            let is_a = s.ssh_draft_auth == "agent"
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-am-k", "Private Key", forge_ade_blood.ui.kit.ButtonProps { variant: if is_k { .Outline } else { .Secondary }, size: .Sm, active: is_k, full_width: true, icon: .Some(.Key) }, kt, Msg.SshSetDraftField { field: "auth", value: "key_file" })
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-am-p", "Password", forge_ade_blood.ui.kit.ButtonProps { variant: if is_p { .Outline } else { .Secondary }, size: .Sm, active: is_p, full_width: true, icon: .Some(.Lock) }, kt, Msg.SshSetDraftField { field: "auth", value: "password" })
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-am-a", "SSH Agent", forge_ade_blood.ui.kit.ButtonProps { variant: if is_a { .Outline } else { .Secondary }, size: .Sm, active: is_a, full_width: true, icon: .Some(.Server) }, kt, Msg.SshSetDraftField { field: "auth", value: "agent" })
+                        }
                     }
-                }
-                if s.ssh_draft_auth == "key_file" {
-                    v.col("ssh-f-keyc", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                        v.text("ssh-f-keyl", "Private Key Path", st_mu)
-                        v.row("ssh-f-keyrow", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    // Auth-specific details
+                    if s.ssh_draft_auth == "key_file" {
+                        let st_kcard = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(11.0) })
+                        v.col("ssh-f-keyc", ui.Box { w: .Fill, gap: 6.0, style: st_kcard }) { mut v =>
+                            v.row("ssh-f-keyhdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("ssh-f-keyl", "Private Key Path", st_mu)
+                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-browse", "Browse...", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.FolderOpen) }, kt, Msg.PickSshKeyFile)
+                            }
                             forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-key", "~/.ssh/id_ed25519", s.ssh_draft_key, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "key", value: val } })
-                            chip_tabler_btn(s, mut v, "ssh-f-browse", "Browse", "FolderOpen", false, pal, Msg.PickSshKeyFile)
+                            if s.ssh_key_missing && !s.ssh_draft_key.trim().is_empty() {
+                                v.text("ssh-f-kwarn", "Key file not found on disk. Connect will fall back to default SSH auth.", st_warn)
+                            }
+                            v.row("ssh-f-kchips", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                chip_btn(mut v, "ssh-kc-1", "~/.ssh/id_ed25519", "", s.ssh_draft_key == "~/.ssh/id_ed25519", pal, Msg.SshSetDraftField { field: "key", value: "~/.ssh/id_ed25519" })
+                                chip_btn(mut v, "ssh-kc-2", "~/.ssh/id_rsa", "", s.ssh_draft_key == "~/.ssh/id_rsa", pal, Msg.SshSetDraftField { field: "key", value: "~/.ssh/id_rsa" })
+                            }
+                            v.text("ssh-f-ppl", "Passphrase (Leave empty if unencrypted)", st_mu)
+                            forge_ade_blood.ui.kit.secret_field_input(mut v, "ssh-f-pp", "Optional passphrase", s.ssh_passphrase_draft, 32.0, kt.font(12.0, .Regular), kt, { move val => Msg.SetSshPassphraseDraft { value: val } })
                         }
-                        v.row("ssh-f-kchips", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
-                            chip_btn(mut v, "ssh-kc-1", "~/.ssh/id_ed25519", "", false, pal, Msg.SshSetDraftField { field: "key", value: "~/.ssh/id_ed25519" })
-                            chip_btn(mut v, "ssh-kc-2", "~/.ssh/id_rsa", "", false, pal, Msg.SshSetDraftField { field: "key", value: "~/.ssh/id_rsa" })
+                    } else if s.ssh_draft_auth == "password" {
+                        let st_pcard = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(11.0) })
+                        v.col("ssh-f-pwc", ui.Box { w: .Fill, gap: 6.0, style: st_pcard }) { mut v =>
+                            v.text("ssh-f-pwl", "Password (saved owner-only 0600, used via temporary SSH_ASKPASS)", st_mu)
+                            forge_ade_blood.ui.kit.secret_field_input(mut v, "ssh-f-pw", "Enter SSH password...", s.ssh_password_draft, 32.0, kt.font(12.0, .Regular), kt, { move val => Msg.SetSshPasswordDraft { value: val } })
                         }
-                        v.text("ssh-f-ppl", "Key Passphrase (optional)", st_mu)
-                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-pp", "Passphrase if key is encrypted...", s.ssh_passphrase_draft, 30.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetSshPassphraseDraft { value: val } })
-                    }
-                } else if s.ssh_draft_auth == "password" {
-                    v.col("ssh-f-pwc", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                        v.text("ssh-f-pwl", "SSH Password (session-only)", st_mu)
-                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-pw", "Enter password...", s.ssh_password_draft, 32.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetSshPasswordDraft { value: val } })
-                    }
-                }
-                v.col("ssh-f-pathc", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                    v.text("ssh-f-pathl", "Remote Workspace Folder", st_mu)
-                    forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-path", "/var/www", s.ssh_draft_path, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "path", value: val } })
-                    v.row("ssh-f-pchips", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                        chip_btn(mut v, "ssh-pc-1", "/var/www", "", false, pal, Msg.SshSetDraftField { field: "path", value: "/var/www" })
-                        chip_btn(mut v, "ssh-pc-2", "/home", "", false, pal, Msg.SshSetDraftField { field: "path", value: "/home" })
-                        chip_btn(mut v, "ssh-pc-3", "/opt", "", false, pal, Msg.SshSetDraftField { field: "path", value: "/opt" })
-                        chip_btn(mut v, "ssh-pc-4", "/etc", "", false, pal, Msg.SshSetDraftField { field: "path", value: "/etc" })
-                        chip_btn(mut v, "ssh-pc-5", "/root", "", false, pal, Msg.SshSetDraftField { field: "path", value: "/root" })
-                        chip_btn(mut v, "ssh-pc-6", "/", "", false, pal, Msg.SshSetDraftField { field: "path", value: "/" })
-                    }
-                    v.text("ssh-f-jumpl", "ProxyJump / Bastion (optional)", st_mu)
-                    forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-jump", "user@bastion.example.com", s.ssh_draft_jump, 30.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "jump", value: val } })
-                }
-                if !s.ssh_test_status.is_empty() {
-                    let is_testing = s.ssh_test_status.starts_with("Testing")
-                    let is_err = !is_testing && !s.ssh_test_status.starts_with("Connected")
-                    let tone_hex = if is_testing { pal.warn } else if is_err { pal.danger } else { pal.ok }
-                    let tone_col = forge_ade_blood.core.theme.rgb(tone_hex)
-                    let st_test = v.style(ui.Style {
-                        bg: .Some(forge_ade_blood.core.theme.rgbaf(tone_hex, 0.14)),
-                        border: .Some(tone_col),
-                        border_w: 1.0,
-                        radius: 6.0,
-                        pad: ui.Insets.xy(10.0, 6.0),
-                    })
-                    v.row("ssh-f-testb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_test }) { mut v =>
-                        v.text("ssh-f-testt", s.ssh_test_status, v.style(ui.Style { color: .Some(tone_col), font: s.kit_theme().font_mono(11.0, .Regular) }))
-                        if s.ssh_test_status.contains("mismatch") || s.ssh_test_status.contains("REMOTE HOST IDENTIFICATION") {
-                            chip_btn(mut v, "ssh-retrust", "Re-Trust Key", "", false, pal, Msg.SshForgetHostKey)
+                    } else {
+                        let st_acard = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(11.0) })
+                        v.row("ssh-f-agc", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_acard }) { mut v =>
+                            let _ = draw_tabler_icon(s, mut v, "ssh-f-agic", "Shield", "m", forge_ade_blood.core.theme.ICON_SM)
+                            v.text("ssh-f-agt", "Uses identities loaded in your running SSH agent (SSH_AUTH_SOCK).", st_mu)
                         }
                     }
-                }
-                if !s.ssh_status_msg.is_empty() {
-                    v.text("ssh-f-st", s.ssh_status_msg, st_ok)
-                }
-                let st_tun_box = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(10.0) })
-                v.col("ssh-tun-box", ui.Box { w: .Fill, gap: 6.0, style: st_tun_box }) { mut v =>
-                    v.row("ssh-tun-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    // Remote Workspace Folder Path
+                    v.col("ssh-f-pathc", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        v.row("ssh-f-pathhdr", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                            let _ = draw_tabler_icon(s, mut v, "ssh-f-pic", "Folder", "m", forge_ade_blood.core.theme.ICON_XS)
+                            v.text("ssh-f-pathl", "Remote Workspace Folder Path", st_mu)
+                        }
+                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-path", "/root/bmks or /var/www", s.ssh_draft_path, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "path", value: val } })
+                        v.row("ssh-f-pchips", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            chip_btn(mut v, "ssh-pc-1", "/var/www", "", s.ssh_draft_path == "/var/www", pal, Msg.SshSetDraftField { field: "path", value: "/var/www" })
+                            chip_btn(mut v, "ssh-pc-2", "/home", "", s.ssh_draft_path == "/home", pal, Msg.SshSetDraftField { field: "path", value: "/home" })
+                            chip_btn(mut v, "ssh-pc-3", "/opt", "", s.ssh_draft_path == "/opt", pal, Msg.SshSetDraftField { field: "path", value: "/opt" })
+                            chip_btn(mut v, "ssh-pc-4", "/etc", "", s.ssh_draft_path == "/etc", pal, Msg.SshSetDraftField { field: "path", value: "/etc" })
+                            chip_btn(mut v, "ssh-pc-5", "/root", "", s.ssh_draft_path == "/root", pal, Msg.SshSetDraftField { field: "path", value: "/root" })
+                            chip_btn(mut v, "ssh-pc-6", "/", "", s.ssh_draft_path == "/", pal, Msg.SshSetDraftField { field: "path", value: "/" })
+                        }
+                    }
+                    // ProxyJump / Bastion
+                    v.col("ssh-f-jumpc", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                        v.text("ssh-f-jumpl", "ProxyJump / Bastion (Optional)", st_mu)
+                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-f-jump", "user@bastion.example.com", s.ssh_draft_jump, 30.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SshSetDraftField { field: "jump", value: val } })
+                    }
+                    if !s.ssh_test_status.is_empty() {
+                        let is_testing = s.ssh_test_status.starts_with("Testing")
+                        let is_err = !is_testing && !s.ssh_test_status.starts_with("Connected")
+                        let tone_hex = if is_testing { pal.warn } else if is_err { pal.danger } else { pal.ok }
+                        let tone_col = forge_ade_blood.core.theme.rgb(tone_hex)
+                        let st_test = v.style(ui.Style {
+                            bg: .Some(forge_ade_blood.core.theme.rgbaf(tone_hex, 0.14)),
+                            border: .Some(tone_col),
+                            border_w: 1.0,
+                            radius: 7.0,
+                            pad: ui.Insets.xy(10.0, 7.0),
+                        })
+                        v.row("ssh-f-testb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_test }) { mut v =>
+                            v.text("ssh-f-testt", s.ssh_test_status, v.style(ui.Style { color: .Some(tone_col), font: kt.font_mono(11.0, .Regular) }))
+                            if s.ssh_test_status.contains("mismatch") || s.ssh_test_status.contains("REMOTE HOST IDENTIFICATION") {
+                                chip_btn(mut v, "ssh-retrust", "Re-Trust Key", "", false, pal, Msg.SshForgetHostKey)
+                            }
+                        }
+                    }
+                    if !s.ssh_status_msg.is_empty() {
+                        v.text("ssh-f-st", s.ssh_status_msg, st_ok)
+                    }
+                    let st_tun_box = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(10.0) })
+                    v.col("ssh-tun-box", ui.Box { w: .Fill, gap: 6.0, style: st_tun_box }) { mut v =>
                         v.text("ssh-tun-t", "LOCAL PORT FORWARDING (${s.ssh_tunnels.len()} active)", st_ey)
-                    }
-                    v.row("ssh-tun-form", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-tlp", "Local port (e.g. 5432)", s.ssh_tunnel_local_draft, 28.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSshTunnelLocalDraft { value: val } })
-                        forge_ade_blood.ui.kit.field_input(mut v, "ssh-trp", "Remote port (e.g. 5432)", s.ssh_tunnel_remote_draft, 28.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSshTunnelRemoteDraft { value: val } })
-                        primary_btn_state(mut v, "ssh-tgo", "Forward", "", ssh_can_fwd, pal, Msg.SshStartTunnel)
-                    }
-                    for ti in 0..s.ssh_tunnels.len() {
-                        let tun = s.ssh_tunnels[ti]
-                        v.row("ssh-trow-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                            v.text("ssh-trtxt-$ti", "127.0.0.1:${tun.local_port}  →  remote:${tun.remote_port}", st_ok)
-                            chip_btn(mut v, "ssh-tstp-$ti", "Stop", "", false, pal, Msg.SshStopTunnel { local_port: tun.local_port })
+                        v.row("ssh-tun-form", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            forge_ade_blood.ui.kit.field_input(mut v, "ssh-tlp", "Local port (e.g. 5432)", s.ssh_tunnel_local_draft, 28.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSshTunnelLocalDraft { value: val } })
+                            forge_ade_blood.ui.kit.field_input(mut v, "ssh-trp", "Remote port (e.g. 5432)", s.ssh_tunnel_remote_draft, 28.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSshTunnelRemoteDraft { value: val } })
+                            primary_btn_state(mut v, "ssh-tgo", "Forward", "", ssh_can_fwd, pal, Msg.SshStartTunnel)
+                        }
+                        for ti in 0..s.ssh_tunnels.len() {
+                            let tun = s.ssh_tunnels[ti]
+                            v.row("ssh-trow-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("ssh-trtxt-$ti", "127.0.0.1:${tun.local_port}  →  remote:${tun.remote_port}", st_ok)
+                                chip_btn(mut v, "ssh-tstp-$ti", "Stop", "", false, pal, Msg.SshStopTunnel { local_port: tun.local_port })
+                            }
                         }
                     }
                 }
-            }
+
+                // Pinned Footer matching Go `01.14.58.png`
                 v.rect("ssh-m-fsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
-                let ssh_f_has_host = !s.ssh_draft_host.trim().is_empty()
-                v.row("ssh-f-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 10.0) }) { mut v =>
-                    v.row("ssh-f-al", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-test", "Test Connection", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Plug), disabled: !ssh_f_has_host }, kt, Msg.TestSshConnection)
-                        chip_tabler_btn(s, mut v, "ssh-f-imp", "Import Config", "Download", false, pal, Msg.ImportSshConfig)
+                v.row("ssh-f-acts", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 }, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_foot }) { mut v =>
+                    v.row("ssh-f-al", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-test", "Test", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm, icon: .Some(.Plug), disabled: !ssh_has_host }, kt, Msg.TestSshConnection)
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-imp", "Import Config", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm, icon: .Some(.Download) }, kt, Msg.ImportSshConfig)
                         if s.eng.workspace_root.starts_with("ssh://") {
-                            chip_btn(mut v, "ssh-f-dc", "Disconnect", "", false, pal, Msg.DisconnectSshWorkspace)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-dc", "Disconnect", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm, icon: .Some(.Unplug) }, kt, Msg.DisconnectSshWorkspace)
                         }
                     }
-                    v.row("ssh-f-ar", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-save", "Save Host", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, disabled: !ssh_f_has_host }, kt, Msg.SshSaveProfile)
-                        if !s.ssh_selected_id.is_empty() {
-                            chip_btn(mut v, "ssh-f-ws", "Open Workspace", "", false, pal, Msg.SshConnectWorkspace { id: s.ssh_selected_id.clone() })
-                        }
-                        primary_btn_state(mut v, "ssh-f-go", "Save & Shell", "", ssh_f_has_host, pal, Msg.SshSaveAndShell)
+                    v.row("ssh-f-ar", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-cancel", "Cancel", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.CloseOverlays)
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-save", "Save", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, disabled: !ssh_has_host }, kt, Msg.SshSaveProfile)
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-f-go", "Connect & Open Shell", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.ArrowRight), trailing: true, disabled: !ssh_has_host }, kt, Msg.SshSaveAndShell)
                     }
                 }
             }

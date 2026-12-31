@@ -519,7 +519,7 @@ pub fn load_ssh_hosts(data_dir: str) -> Vec<SshHostSummary> needs { std.sys.Fs }
         let host = it.str_or("host", it.str_or("hostname", "") catch { _ => "" }) catch { _ => "" }
         if host.is_empty() { continue(i + 1) }
         let id = it.str_or("id", host.clone()) catch { _ => host.clone() }
-        let label = it.str_or("name", it.str_or("label", host.clone()) catch { _ => host.clone() }) catch { _ => host.clone() }
+        let label = it.str_or("label", it.str_or("name", host.clone()) catch { _ => host.clone() }) catch { _ => host.clone() }
         let user = it.str_or("user", it.str_or("username", "") catch { _ => "" }) catch { _ => "" }
         let port = it.u64_or("port", 22) catch { _ => 22 }
         out.push(SshHostSummary { id, label, host, user, port })

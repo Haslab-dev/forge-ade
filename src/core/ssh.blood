@@ -17,7 +17,9 @@ pub struct SshHostProfile {
     pub port: u64 = 22
     pub username: str = "root"
     pub auth_method: str = "key_file"
+    pub password: str = ""
     pub key_path: str = "~/.ssh/id_ed25519"
+    pub key_passphrase: str = ""
     pub remote_path: str = "/home"
     pub proxy_jump: str = ""
     pub connected: bool = false
@@ -144,30 +146,47 @@ pub fn load_profiles(data_dir: str) -> Vec<SshHostProfile> needs { std.sys.Fs } 
         let host = it.str_or("host", it.str_or("hostname", "") catch { _ => "" }) catch { _ => "" }
         if host.is_empty() { continue(i + 1) }
         let id = it.str_or("id", host.clone()) catch { _ => host.clone() }
-        let label = it.str_or("name", it.str_or("label", host.clone()) catch { _ => host.clone() }) catch { _ => host.clone() }
-        let username = it.str_or("username", it.str_or("user", "root") catch { _ => "root" }) catch { _ => "root" }
+        let label = it.str_or("label", it.str_or("name", host.clone()) catch { _ => host.clone() }) catch { _ => host.clone() }
+        let username = it.str_or("user", it.str_or("username", "root") catch { _ => "root" }) catch { _ => "root" }
         let port = it.u64_or("port", 22) catch { _ => 22 }
-        let auth_method = it.str_or("authMethod", it.str_or("authType", "key_file") catch { _ => "key_file" }) catch { _ => "key_file" }
+        let auth_method = it.str_or("authType", it.str_or("authMethod", "key_file") catch { _ => "key_file" }) catch { _ => "key_file" }
+        let password = it.str_or("password", "") catch { _ => "" }
         let key_path = it.str_or("keyPath", "~/.ssh/id_ed25519") catch { _ => "~/.ssh/id_ed25519" }
+        let key_passphrase = it.str_or("keyPassphrase", "") catch { _ => "" }
         let remote_path = it.str_or("remotePath", "/home") catch { _ => "/home" }
         let proxy_jump = it.str_or("proxyJump", "") catch { _ => "" }
-        out.push(SshHostProfile { id, label, host, port, username, auth_method, key_path, remote_path, proxy_jump })
+        out.push(SshHostProfile { id, label, host, port, username, auth_method, password, key_path, key_passphrase, remote_path, proxy_jump })
         continue(i + 1)
     }
     out
 }
 
-pub fn save_profiles(data_dir: str, profiles: [SshHostProfile]) needs { std.sys.Fs } {
+pub fn save_profiles(data_dir: str, profiles: [SshHostProfile]) needs { std.sys.Fs, std.sys.Process } {
     if data_dir.is_empty() { return }
     let _ = try std.sys.Fs.make_dir_all(data_dir)
     let out = "[\n"
     for i in 0..profiles.len() {
         let h = profiles[i]
         let sep = if i + 1 < profiles.len() { "," } else { "" }
-        out = "${out}  {\"id\":\"${esc_json(h.id)}\",\"name\":\"${esc_json(h.label)}\",\"host\":\"${esc_json(h.host)}\",\"port\":${h.port},\"username\":\"${esc_json(h.username)}\",\"authMethod\":\"${esc_json(h.auth_method)}\",\"keyPath\":\"${esc_json(h.key_path)}\",\"remotePath\":\"${esc_json(h.remote_path)}\",\"proxyJump\":\"${esc_json(h.proxy_jump)}\"}$sep\n"
+        let id_j = std.json.encode<str>(h.id)
+        let lbl_j = std.json.encode<str>(h.label)
+        let host_j = std.json.encode<str>(h.host)
+        let user_j = std.json.encode<str>(h.username)
+        let auth_j = std.json.encode<str>(h.auth_method)
+        let pw_j = std.json.encode<str>(h.password)
+        let kp_j = std.json.encode<str>(h.key_path)
+        let pp_j = std.json.encode<str>(h.key_passphrase)
+        let rp_j = std.json.encode<str>(h.remote_path)
+        let pj_j = std.json.encode<str>(h.proxy_jump)
+        out = "${out}  {\"id\":${id_j},\"label\":${lbl_j},\"host\":${host_j},\"port\":${h.port},\"user\":${user_j},\"authType\":${auth_j},\"password\":${pw_j},\"keyPath\":${kp_j},\"keyPassphrase\":${pp_j},\"remotePath\":${rp_j},\"proxyJump\":${pj_j}}$sep\n"
     }
     out = "${out}]\n"
-    let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(data_dir, "ssh_saved_hosts.json"), out)
+    let target = std.path.join(data_dir, "ssh_saved_hosts.json")
+    let _ = forge_ade_blood.core.fsutil.write_text_atomic(target.clone(), out)
+    let chmod = std.sys.command("chmod")
+    chmod.args.push("0600")
+    chmod.args.push(target)
+    let _ = std.sys.Process.run(chmod) catch { _ => return }
 }
 
 pub fn host_key_file(data_dir: str, host: str, port: u64) -> str {
@@ -343,20 +362,29 @@ pub fn ensure_private_ssh_dirs(data_dir: str) needs { std.sys.Fs, std.sys.Proces
     let _ = std.sys.Process.run(c1) catch { _ => return }
 }
 
+/// Check whether a configured SSH key path exists on disk (after expanding `~/`).
+pub fn key_file_exists(key_path: str, home: str) -> bool needs { std.sys.Fs } {
+    let tr = key_path.trim()
+    if tr.is_empty() { return false }
+    std.sys.Fs.exists(expand_tilde(tr, home)) ?? false
+}
+
 /// Build SSH command arguments with TOFU host-key pinning & private ControlMaster multiplexing.
 pub fn build_ssh_base_args(data_dir: str, home: str, prof: SshHostProfile) -> Vec<str> {
     let args: Vec<str> = []
+    let port_n = if prof.port == 0 { 22 } else { prof.port }
+    let user = if prof.username.trim().is_empty() { "root" } else { prof.username.trim() }
     args.push("-p")
-    args.push("${prof.port}")
+    args.push("${port_n}")
     args.push("-o")
     args.push("ServerAliveInterval=20")
     args.push("-o")
     args.push("ServerAliveCountMax=3")
     args.push("-o")
     args.push("StrictHostKeyChecking=accept-new")
-    let kh = host_key_file(data_dir, prof.host, prof.port)
+    let hk = host_key_file(data_dir, prof.host, port_n)
     args.push("-o")
-    args.push("UserKnownHostsFile=${kh}")
+    args.push("UserKnownHostsFile=${hk}")
     args.push("-o")
     args.push("ControlMaster=auto")
     args.push("-o")
@@ -367,11 +395,16 @@ pub fn build_ssh_base_args(data_dir: str, home: str, prof: SshHostProfile) -> Ve
         args.push("-J")
         args.push(prof.proxy_jump.trim())
     }
-    if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
+    if prof.auth_method == "password" {
+        args.push("-o")
+        args.push("PreferredAuthentications=password,keyboard-interactive")
+        args.push("-o")
+        args.push("PubkeyAuthentication=no")
+    } else if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
         args.push("-i")
         args.push(expand_tilde(prof.key_path.trim(), home))
     }
-    args.push("${prof.username}@${prof.host}")
+    args.push("${user}@${prof.host.trim()}")
     args
 }
 
@@ -412,12 +445,52 @@ pub fn build_interactive_ssh_args(data_dir: str, home: str, prof: SshHostProfile
 /// Wrap `/usr/bin/ssh` in a `/bin/sh -c` launcher that prints immediate connection status & exit hint so the user never stares at a blank screen.
 pub fn build_interactive_ssh_shell_cmd(data_dir: str, home: str, prof: SshHostProfile) -> str {
     let ssh_args = build_interactive_ssh_args(data_dir, home, prof)
-    let target = "${prof.username}@${prof.host}:${prof.port}"
+    let port_n = if prof.port == 0 { 22 } else { prof.port }
+    let user = if prof.username.trim().is_empty() { "root" } else { prof.username.trim() }
+    let target = "${user}@${prof.host.trim()}:${port_n}"
     let cmd = "printf '\\033[90mConnecting to %s...\\033[0m\\r\\n' ${shell_quote(target)}; /usr/bin/ssh"
     for a in ssh_args {
         cmd = "${cmd} ${shell_quote(a)}"
     }
     "${cmd}; rc=$$?; if [ $$rc -ne 0 ]; then printf '\\r\\n\\033[31mSSH exited (code %s). Check host reachability, port, or SSH key, then click Reconnect.\\033[0m\\r\\n' \"$$rc\"; fi; exit $$rc"
+}
+
+/// Safe interactive SSH launcher with optional temporary `0700` `SSH_ASKPASS` cleanup & missing-key warning.
+pub fn build_interactive_ssh_shell_cmd_with_askpass(
+    data_dir: str,
+    home: str,
+    prof: SshHostProfile,
+    askpass_path: str,
+    missing_key_warn: str,
+) -> str {
+    let clean_prof = if !missing_key_warn.is_empty() {
+        SshHostProfile {
+            id: prof.id.clone(),
+            label: prof.label.clone(),
+            host: prof.host.clone(),
+            port: prof.port,
+            username: prof.username.clone(),
+            auth_method: "agent",
+            password: "",
+            key_path: "",
+            key_passphrase: "",
+            remote_path: prof.remote_path.clone(),
+            proxy_jump: prof.proxy_jump.clone(),
+            connected: prof.connected,
+        }
+    } else {
+        prof.clone()
+    }
+    let body = build_interactive_ssh_shell_cmd(data_dir, home, clean_prof)
+    let prefix = ""
+    if !askpass_path.is_empty() {
+        let qap = shell_quote(askpass_path)
+        prefix = "trap 'rm -f ${qap}' EXIT INT TERM; "
+    }
+    if !missing_key_warn.is_empty() {
+        prefix = "${prefix}printf '\\033[33mWarning: %s\\033[0m\\r\\n' ${shell_quote(missing_key_warn)}; "
+    }
+    "${prefix}${body}"
 }
 
 /// Import host definitions from `~/.ssh/config` (parses `Host`, `HostName`, `User`, `Port`, `IdentityFile`, `ProxyJump`).

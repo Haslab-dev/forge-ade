@@ -41,6 +41,7 @@ pub struct PtyTab {
     pub cwd: str
     pub is_ssh: bool = false
     pub ssh_host: str = ""
+    pub ssh_user: str = ""
     pub ssh_profile_id: str = ""
     pub running: bool = false
     pub exited: bool = false
@@ -221,7 +222,7 @@ pub fn spawn_local_tab(
     rt.active_tab
 }
 
-/// Spawn a real interactive SSH PTY tab (with TOFU host keys, private `ssh_sockets`, connection banner & tmux auto-resume).
+/// Spawn a real interactive SSH PTY tab (with TOFU host keys, private `ssh_sockets`, optional `SSH_ASKPASS`, missing-key check & tmux auto-resume).
 pub fn spawn_ssh_tab(
     mut rt: TerminalRuntime,
     mut pool: LivePtyPool,
@@ -236,32 +237,65 @@ pub fn spawn_ssh_tab(
     let home = std.sys.Env.var("HOME") ?? ""
     let cur_path = std.sys.Env.var("PATH") ?? ""
     forge_ade_blood.core.ssh.ensure_private_ssh_dirs(data_dir)
-    let wrapper = forge_ade_blood.core.ssh.build_interactive_ssh_shell_cmd(data_dir, home, prof)
+    let missing_key_warn = ""
+    if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
+        if !forge_ade_blood.core.ssh.key_file_exists(prof.key_path, home) {
+            missing_key_warn = "Identity file ${prof.key_path.trim()} not found; falling back to default SSH auth."
+        }
+    }
+    let secret = if prof.auth_method == "password" {
+        prof.password.clone()
+    } else if prof.auth_method == "key_file" && missing_key_warn.is_empty() {
+        prof.key_passphrase.clone()
+    } else {
+        ""
+    }
+    let askpass_path = if !secret.is_empty() {
+        match forge_ade_blood.core.ssh.write_askpass_helper(data_dir, id.clone(), secret) {
+            .Some(ap) => ap,
+            .None => "",
+        }
+    } else {
+        ""
+    }
+    let wrapper = forge_ade_blood.core.ssh.build_interactive_ssh_shell_cmd_with_askpass(data_dir, home, prof, askpass_path.clone(), missing_key_warn)
     let tk: ui.terminal.ThemeKind = if dark { .Dark } else { .Light }
     let pane = ui.terminal.PaneState.new(rows, cols, tk)
     let env = hydrated_env(home, cur_path)
+    if !askpass_path.is_empty() {
+        env.push(("SSH_ASKPASS", askpass_path.clone()))
+        env.push(("SSH_ASKPASS_REQUIRE", "force"))
+        env.push(("DISPLAY", "forge:0"))
+    }
     let size = vt.GridSize { rows, cols }
     let work_dir = if home.is_empty() { "/" } else { home.clone() }
+    let spawn_err = ""
     let running = match try ui.terminal.LocalSession.spawn_with_env("/bin/sh", ["-c", wrapper], work_dir.clone(), size, env.view_of()) {
         .Ok(ls) => {
             pool.slots.push(LivePtySlot { tab_id: id.clone(), session: move ls })
             true
         }
-        .Err(_) => false,
+        .Err(e) => {
+            forge_ade_blood.core.ssh.remove_askpass_helper(askpass_path)
+            spawn_err = "Failed to spawn SSH PTY: $e"
+            false
+        }
     }
     let lbl = if prof.label.is_empty() { prof.host.clone() } else { prof.label.clone() }
+    let user = if prof.username.trim().is_empty() { "root" } else { prof.username.trim() }
     rt.tabs.push(PtyTab {
         id,
-        title: "ssh:${lbl}",
-        cwd: prof.remote_path.clone(),
+        title: lbl,
+        cwd: if prof.remote_path.trim().is_empty() { "~" } else { prof.remote_path.trim() },
         is_ssh: true,
         ssh_host: prof.host.clone(),
+        ssh_user: user,
         ssh_profile_id: prof.id.clone(),
         running,
         exited: !running,
-        exit_code: 0,
+        exit_code: if running { 0 } else { 1 },
         pane,
-        recent_text: "",
+        recent_text: spawn_err,
     })
     rt.active_tab = rt.tabs.len() - 1
     rt.active_tab

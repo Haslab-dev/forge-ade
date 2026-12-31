@@ -197,8 +197,9 @@ pub fn TablerAtlas.sync_theme(
         .Pencil, .DeviceFloppy, .Refresh, .Trash, .Copy,
         .ChevronDown, .ChevronRight, .ChevronLeft, .ChevronUp, .ChevronsDownUp,
         .ArrowLeft, .ArrowRight, .ArrowUp, .ArrowDown,
-        .LayoutGrid, .List, .Columns, .FileDiff, .Eye, .Cpu, .Server, .Plug, .Brain, .Robot,
-        .Keyboard, .Command, .Clock, .Package, .User, .Sun, .Moon,
+        .LayoutGrid, .List, .Columns, .FileDiff, .Eye, .Cpu, .Server, .Plug, .Unplug, .Brain, .Robot,
+        .Keyboard, .Command, .Clock, .Package, .User, .Sun, .Moon, .Key, .Lock, .Shield,
+        .Upload, .Download, .ExternalLink, .ArrowRight, .Refresh,
         .Filter, .Volume, .Music, .ShieldCheck, .ShieldAlert,
         .Photo, .Activity, .ChartBar, .Compass, .Globe, .Book,
         .PlayerPlay, .PlayerPause, .ArrowsExchange, .Checklist, .InfoCircle, .AlertTriangle, .AlertCircle,
@@ -208,15 +209,16 @@ pub fn TablerAtlas.sync_theme(
         .Plus, .Terminal, .Settings, .GitBranch, .Search, .PanelLeft, .PanelRight,
         .X, .Check, .CircleCheck, .Folder, .FileText, .FilePen, .Pencil,
         .List, .LayoutGrid, .Keyboard, .Clock, .Package, .User, .Brain, .Plug, .Music, .Activity,
+        .Key, .Lock, .Upload, .Download, .ExternalLink, .Unplug, .ArrowRight, .Refresh, .Shield,
     ]
     let accent_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
         .Sparkles, .Bolt, .LayoutKanban, .Folder, .FolderOpen, .GitBranch,
         .ShieldCheck, .Sun, .Clock, .Activity, .Photo, .PinFilled,
-        .PlayerPlay, .Command, .Keyboard, .Pencil, .Check,
+        .PlayerPlay, .Command, .Keyboard, .Pencil, .Check, .Key, .Lock, .Server,
     ]
     let inverse_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
-        .Plus, .ArrowUp, .Bolt, .DeviceFloppy, .PlayerPlay,
-        .Moon, .Sun, .Check, .Settings,
+        .Plus, .ArrowUp, .ArrowRight, .Bolt, .DeviceFloppy, .PlayerPlay,
+        .Moon, .Sun, .Check, .Settings, .Plug, .Refresh, .Terminal, .Upload,
     ]
     let ok_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.CircleCheck, .Check, .Refresh, .ShieldCheck]
     let warn_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.ShieldCheck, .AlertTriangle]

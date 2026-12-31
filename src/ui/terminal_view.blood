@@ -296,3 +296,185 @@ pub fn draw_live_terminal_pane(
         }
     }
 }
+
+/// Full-bleed Main-Pane SSH Terminal matching Go `ssh_modal.go:renderRemoteMainPane` (`01.18.05.png`).
+/// Lives directly inside `.Agent` mode at the exact same level as Agent chat sessions with its tab in the unified header.
+pub fn draw_ssh_main_pane(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let kt = s.kit_theme()
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_term_root = forge_ade_blood.core.theme.rgb(if pal.canvas < 0x808080 { 0x0D1017 } else { pal.canvas })
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
+
+    let st_root = v.style(ui.Style { bg: .Some(c_term_root) })
+    let st_tb = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(10.0, 0.0) })
+    let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+    let st_title = v.style(ui.Style { color: .Some(c_text), font: kt.font(11.5, .SemiBold) })
+    let st_path = v.style(ui.Style { color: .Some(c_muted), font: kt.font_mono(10.5, .Regular) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.5, .Regular) })
+    let st_tb_btn = v.style(ui.Style {
+        hover_bg: .Some(pal.c_hover()),
+        pressed_bg: .Some(pal.c_active()),
+        radius: 5.0,
+        pad: ui.Insets.xy(7.0, 0.0),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+    })
+    let st_tb_tx = v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .Medium) })
+
+    // Resolve active SSH tab (prefer currently selected tab if it's SSH, otherwise last SSH tab).
+    let active_idx_opt: Option<u64> = .None
+    if !s.term_rt.tabs.is_empty() {
+        let cur = if s.term_rt.active_tab < s.term_rt.tabs.len() { s.term_rt.active_tab } else { 0 }
+        if s.term_rt.tabs[cur].is_ssh {
+            active_idx_opt = .Some(cur)
+        } else {
+            let ti = s.term_rt.tabs.len()
+            while ti > 0 {
+                ti -= 1
+                if s.term_rt.tabs[ti].is_ssh {
+                    active_idx_opt = .Some(ti)
+                    break
+                }
+            }
+        }
+    }
+
+    let .Some(idx) = active_idx_opt else {
+        v.col("ssh-main-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0, style: st_root }) { mut v =>
+            let _ = draw_tabler_icon(s, mut v, "ssh-me-ic", "Terminal", "m", forge_ade_blood.core.theme.ICON_HERO)
+            v.text("ssh-me-t", "No active SSH shell session.", st_mu)
+            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-me-btn", "Open SSH Connections", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Server) }, kt, Msg.OpenModal { modal: .SshHosts })
+        }
+        return
+    }
+
+    let tab = s.term_rt.tabs[idx]
+    let dot_col = if tab.exited { c_danger } else { c_ok }
+    let display_host = if !tab.title.is_empty() { tab.title.clone() } else { tab.ssh_host.clone() }
+    let st_dot = v.style(ui.Style { bg: .Some(dot_col), radius: 999.0 })
+
+    v.col("ssh-main-${tab.id}", ui.Box { w: .Fill, h: .Fill, style: st_root }) { mut v =>
+        // Slim 30px contextual toolbar matching Go `remote-main-toolbar` (`01.18.05.png`)
+        v.row("ssh-main-toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_tb }) { mut v =>
+            v.row("ssh-mt-left", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                v.rect("ssh-mt-dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: st_dot })
+                v.text("ssh-mt-host", display_host, st_title)
+                if !tab.cwd.trim().is_empty() {
+                    v.text("ssh-mt-path", tab.cwd, st_path)
+                }
+            }
+            v.row("ssh-mt-right", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+                if !tab.ssh_profile_id.is_empty() {
+                    v.row("ssh-mt-new", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center, style: st_tb_btn }) { mut v =>
+                        v.on_click(Msg.SshOpenShell { id: tab.ssh_profile_id.clone() })
+                        let _ = draw_tabler_icon(s, mut v, "ssh-mt-new-ic", "Plus", "m", forge_ade_blood.core.theme.ICON_XS)
+                        v.text("ssh-mt-new-tx", "New Tab", st_tb_tx)
+                    }
+                }
+                v.row("ssh-mt-sn", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center, style: st_tb_btn }) { mut v =>
+                    v.on_click(Msg.OpenModal { modal: .TerminalSnippets })
+                    let _ = draw_tabler_icon(s, mut v, "ssh-mt-sn-ic", "Code", "m", forge_ade_blood.core.theme.ICON_XS)
+                    v.text("ssh-mt-sn-tx", "Snippets", st_tb_tx)
+                }
+                v.row("ssh-mt-url", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center, style: st_tb_btn }) { mut v =>
+                    v.on_click(Msg.OpenModal { modal: .TerminalURLs })
+                    let _ = draw_tabler_icon(s, mut v, "ssh-mt-url-ic", "ExternalLink", "m", forge_ade_blood.core.theme.ICON_XS)
+                    v.text("ssh-mt-url-tx", "URLs", st_tb_tx)
+                }
+                if !tab.ssh_profile_id.is_empty() {
+                    v.row("ssh-mt-sftp", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center, style: st_tb_btn }) { mut v =>
+                        v.on_click(Msg.SshOpenSftpDrawer { profile_id: tab.ssh_profile_id.clone() })
+                        let _ = draw_tabler_icon(s, mut v, "ssh-mt-sftp-ic", "Upload", "m", forge_ade_blood.core.theme.ICON_XS)
+                        v.text("ssh-mt-sftp-tx", "SFTP", st_tb_tx)
+                    }
+                }
+                v.row("ssh-mt-dc", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center, style: st_tb_btn }) { mut v =>
+                    v.on_click(Msg.DisconnectSshWorkspace)
+                    let _ = draw_tabler_icon(s, mut v, "ssh-mt-dc-ic", "Unplug", "m", forge_ade_blood.core.theme.ICON_XS)
+                    v.text("ssh-mt-dc-tx", "Disconnect", st_tb_tx)
+                }
+            }
+        }
+        v.rect("ssh-mt-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+
+        // Disconnected banner matching Go `remote-term-disconnected-bar`
+        if tab.exited {
+            let st_ex = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.danger, 0.12)),
+                pad: ui.Insets.xy(12.0, 0.0),
+            })
+            let st_ex_t = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.0, .Medium) })
+            v.row("ssh-main-exited", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_ex }) { mut v =>
+                v.row("ssh-mex-l", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    let _ = draw_tabler_icon(s, mut v, "ssh-mex-ic", "AlertTriangle", "d", forge_ade_blood.core.theme.ICON_SM)
+                    v.text("ssh-mex-t", "SSH session exited (code ${tab.exit_code})", st_ex_t)
+                }
+                v.row("ssh-mex-r", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-mex-cl", "Close Tab", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.TermCloseTab { index: idx })
+                    if !tab.ssh_profile_id.is_empty() {
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ssh-mex-rc", "Reconnect", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Xs, icon: .Some(.Refresh) }, kt, Msg.TermReconnectSsh { profile_id: tab.ssh_profile_id.clone() })
+                    }
+                }
+            }
+            v.rect("ssh-mex-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+        }
+
+        // Full-bleed interactive GPU VT100/ANSI PTY viewport
+        let st_vp = v.style(ui.Style { bg: .Some(c_term_root), pad: ui.Insets.xy(6.0, 4.0) })
+        v.col("ssh-main-vp", ui.Box { w: .Fill, h: .Fill, style: st_vp }) { mut v =>
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt {
+                        kind: "terminal",
+                        name: "",
+                        dir: "",
+                        payload: "",
+                        x: ev.rect.x + ev.x,
+                        y: ev.rect.y + ev.y,
+                    }),
+                    .Text { text } => .Send(Msg.TermSendText { text: text.clone() }),
+                    .Key { key, .. } => {
+                        match key {
+                            .Enter => .Send(Msg.TermSendText { text: "\r" }),
+                            .Backspace => .Send(Msg.TermSendText { text: "\x7f" }),
+                            .Tab => .Send(Msg.TermSendText { text: if ev.mods.shift { "\x1b[Z" } else { "\t" } }),
+                            .Escape => .Send(Msg.TermSendText { text: "\x1b" }),
+                            .Space => .Send(Msg.TermSendText { text: " " }),
+                            .Up => .Send(Msg.TermSendText { text: "\x1b[A" }),
+                            .Down => .Send(Msg.TermSendText { text: "\x1b[B" }),
+                            .Right => .Send(Msg.TermSendText { text: "\x1b[C" }),
+                            .Left => .Send(Msg.TermSendText { text: "\x1b[D" }),
+                            .Home => .Send(Msg.TermSendText { text: "\x1b[H" }),
+                            .End => .Send(Msg.TermSendText { text: "\x1b[F" }),
+                            .PageUp => .Send(Msg.TermSendText { text: "\x1b[5~" }),
+                            .PageDown => .Send(Msg.TermSendText { text: "\x1b[6~" }),
+                            .Delete => .Send(Msg.TermSendText { text: "\x1b[3~" }),
+                            .Char { ch } => {
+                                if ev.mods.cmd && ch == 99u32 {
+                                    .Send(Msg.TermCopyOutput)
+                                } else if ev.mods.cmd && ch == 118u32 {
+                                    .Send(Msg.TermPasteClipboard)
+                                } else if encode_terminal_char_seq(ch, ev.mods.ctrl, ev.mods.opt) is .Some(seq) {
+                                    .Send(Msg.TermSendText { text: seq })
+                                } else {
+                                    .Pass
+                                }
+                            }
+                            _ => .Pass,
+                        }
+                    }
+                    _ => .Pass,
+                }
+            }
+            ui.terminal.view_pane(tab.pane, mut v)
+        }
+        let _ = c_canvas
+    }
+}

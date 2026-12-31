@@ -436,7 +436,7 @@ pub fn open_card<Msg>(mut v: ui.View<Msg>, key: str, pad_pt: f32, gap_pt: f32, t
 
 /// Unified inline text input with passive muted placeholder behind a transparent-bg `v.field`.
 /// Uses `ui.Color.clear()` (not `.None`) so Blood UI never fills an opaque black backdrop over the placeholder.
-pub fn inline_field<Msg>(
+priv fn inline_field_impl<Msg>(
     mut v: ui.View<Msg>,
     key: str,
     placeholder: str,
@@ -445,6 +445,7 @@ pub fn inline_field<Msg>(
     pad_xy: (f32, f32),
     font: ui.Font,
     align_top: bool,
+    secret: bool,
     t: KitTheme,
     on_change: (move str) -> Msg,
 ) {
@@ -453,11 +454,15 @@ pub fn inline_field<Msg>(
         color: .Some(t.text_placeholder),
         font,
     })
+    let st_mask = v.style(ui.Style {
+        color: .Some(t.text),
+        font,
+    })
     let st_in = v.style(ui.Style {
         bg: .Some(ui.Color.clear()),
         border: .Some(ui.Color.clear()),
         border_w: 0.0,
-        color: .Some(t.text),
+        color: .Some(if secret { ui.Color.clear() } else { t.text }),
         pad: ui.Insets.xy(px, py),
         font,
     })
@@ -474,8 +479,62 @@ pub fn inline_field<Msg>(
                 v.decorative()
                 v.text("${key}-ph", placeholder, st_ph)
             }
+        } else if secret && !value.is_empty() {
+            let masked = ""
+            for _ in 0..value.len() {
+                masked = "${masked}•"
+            }
+            v.row("${key}-mk-r", ui.Box {
+                w: .Fill,
+                h: .Fill,
+                align: .Center,
+                justify: .Start,
+                pad: ui.Insets.xy(px, 0.0),
+            }) { mut v =>
+                v.decorative()
+                v.text("${key}-mk", masked, st_mask)
+            }
         }
         v.field(key, "", value, ui.FieldSpec { w: .Fill, h: .Fixed { pt: h_pt }, style: st_in }, on_change)
+    }
+}
+
+pub fn inline_field<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    placeholder: str,
+    value: str,
+    h_pt: f32,
+    pad_xy: (f32, f32),
+    font: ui.Font,
+    align_top: bool,
+    t: KitTheme,
+    on_change: (move str) -> Msg,
+) {
+    inline_field_impl(mut v, key, placeholder, value, h_pt, pad_xy, font, align_top, false, t, on_change)
+}
+
+/// Boxed masked password/passphrase input (keeps `v.field` single-call-site invariant).
+pub fn secret_field_input<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    placeholder: str,
+    value: str,
+    h_pt: f32,
+    font: ui.Font,
+    t: KitTheme,
+    on_change: (move str) -> Msg,
+) {
+    let has_val = !value.is_empty()
+    let st_box = v.style(ui.Style {
+        bg: .Some(t.canvas),
+        border: .Some(if has_val { t.border_strong } else { t.border }),
+        border_w: 1.0,
+        radius: 7.0,
+        clip_children: true,
+    })
+    v.row("${key}-box", ui.Box { w: .Fill, h: .Fixed { pt: h_pt }, align: .Center, style: st_box }) { mut v =>
+        inline_field_impl(mut v, key, placeholder, value, h_pt, (10.0, 0.0), font, false, true, t, on_change)
     }
 }
 

@@ -797,3 +797,135 @@ test "ui modal and git field inputs update draft state via dispatch" {
     ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SshSetDraftField { field: "host", value: "prod.example.com" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
     assert(st.ssh_draft_host == "prod.example.com")
 }
+
+test "ssh connect opens main pane alongside agent tabs and preserves Go schema fields" {
+    provide { std.sys.Host } {
+        let tmp = forge_ade_blood.core.fsutil.temp_path("blood-ssh-schema", "dir")
+        std.sys.Fs.make_dir_all(tmp) catch { _ => assert(false) }
+        let profs: Vec<forge_ade_blood.core.ssh.SshHostProfile> = [
+            forge_ade_blood.core.ssh.SshHostProfile {
+                id: "ssh-1",
+                label: "Prod",
+                host: "172.28.21.25",
+                port: 2222,
+                username: "deploy",
+                auth_method: "password",
+                password: "secret\"val",
+                key_path: "~/.ssh/id_ed25519",
+                key_passphrase: "pp",
+                remote_path: "/root/bmks",
+                proxy_jump: "ops@bastion",
+            },
+        ]
+        forge_ade_blood.core.ssh.save_profiles(tmp, profs.view_of())
+        let raw = std.sys.Fs.read_text(std.path.join(tmp, "ssh_saved_hosts.json")) catch { _ => "" }
+        assert(raw.contains("\"user\":\"deploy\""))
+        assert(raw.contains("\"authType\":\"password\""))
+        assert(raw.contains("\"label\":\"Prod\""))
+        assert(raw.contains("\"keyPassphrase\":\"pp\""))
+        let loaded = forge_ade_blood.core.ssh.load_profiles(tmp)
+        assert(loaded.len() == 1)
+        assert(loaded[0].username == "deploy")
+        assert(loaded[0].auth_method == "password")
+        assert(loaded[0].password == "secret\"val")
+        assert(loaded[0].key_passphrase == "pp")
+        assert(loaded[0].proxy_jump == "ops@bastion")
+
+        let pw_args = forge_ade_blood.core.ssh.build_ssh_base_args(tmp, "/Users/demo", loaded[0])
+        let joined_pw = ""
+        for a in pw_args {
+            joined_pw = "${joined_pw} ${a}"
+        }
+        assert(joined_pw.contains("PreferredAuthentications=password,keyboard-interactive"))
+        assert(joined_pw.contains("PubkeyAuthentication=no"))
+        assert(!joined_pw.contains(" -i "))
+
+        let wrapped = forge_ade_blood.core.ssh.build_interactive_ssh_shell_cmd_with_askpass(
+            tmp,
+            "/Users/demo",
+            loaded[0],
+            "/tmp/askpass-demo.sh",
+            "Identity file missing",
+        )
+        assert(wrapped.contains("trap 'rm -f '/tmp/askpass-demo.sh'' EXIT INT TERM"))
+        assert(wrapped.contains("Identity file missing"))
+        std.sys.Fs.remove_tree(tmp) catch { _ => {} }
+    }
+
+    let eng = forge_ade_blood.core.engine.ForgeEngine.new("/tmp/forge-ssh-main-test", "/tmp/forge-ssh-main-test")
+    let st = forge_ade_blood.ui.AppState.new(move eng)
+    st.ssh_profiles.push(forge_ade_blood.core.ssh.SshHostProfile {
+        id: "ssh-1",
+        label: "172.28.21.25",
+        host: "172.28.21.25",
+        port: 22,
+        username: "root",
+        auth_method: "password",
+        remote_path: "/root/bmks",
+    })
+    let w = ui.Scene.open<forge_ade_blood.ui.Msg>(2048, 1280.0, 800.0)
+    defer w.close()
+    let sh = ui.FakeShell {}
+    let tx = ui.OutlineText {}
+
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.OpenModal { modal: .SshHosts }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.ssh_selected_id == "ssh-1")
+    assert(st.ssh_draft_host == "172.28.21.25")
+    assert(st.ssh_draft_auth == "password")
+
+    // Invalid port rejected before saving/connecting.
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SshSetDraftField { field: "port", value: "99999" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SshSaveProfile, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.ssh_test_status == "Port must be 1–65535")
+
+    // SshOpenShell switches straight to main-pane SshShell WITHOUT forcing the right drawer open.
+    st.show_right_drawer = false
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SshOpenShell { id: "ssh-1" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.mode == .Agent)
+    assert(st.agent_pane == .SshShell)
+    assert(st.active_modal == .None)
+    assert(!st.show_right_drawer)
+
+    let eng2 = forge_ade_blood.core.engine.ForgeEngine.new("/tmp/forge-ssh-main-test-2", "/tmp/forge-ssh-main-test-2")
+    let st2 = forge_ade_blood.ui.AppState.new(move eng2)
+    st2.mode = .Agent
+    st2.agent_pane = .SshShell
+    st2.show_sidebar = false
+    st2.ssh_profiles.push(forge_ade_blood.core.ssh.SshHostProfile {
+        id: "ssh-1",
+        label: "172.28.21.25",
+        host: "172.28.21.25",
+        port: 22,
+        username: "root",
+        auth_method: "password",
+        remote_path: "/root/bmks",
+    })
+    let tk: ui.terminal.ThemeKind = .Dark
+    st2.term_rt.tabs.push(forge_ade_blood.core.terminal.PtyTab {
+        id: "ssh-t1",
+        title: "172.28.21.25",
+        cwd: "/root/bmks",
+        is_ssh: true,
+        ssh_host: "172.28.21.25",
+        ssh_user: "root",
+        ssh_profile_id: "ssh-1",
+        running: true,
+        pane: ui.terminal.PaneState.new(24, 80, tk),
+    })
+    let w2 = ui.Scene.open<forge_ade_blood.ui.Msg>(2048, 1280.0, 800.0)
+    defer w2.close()
+    let _ = w2.step_outline_with(st2, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+    let ws_id = ui.Id.root().child("win-stack").child("root").child("workspace-col")
+    let ssh_tab_id = ws_id.child("header").child("hdr-tabs").child("ssh-tab-ssh-t1")
+    let ssh_tb_id = ws_id.child("content-row").child("ssh-main-ssh-t1").child("ssh-main-toolbar")
+    assert(w2.rect_of(ssh_tab_id) is .Some(_))
+    assert(w2.rect_of(ssh_tb_id) is .Some(_))
+    if w2.rect_of(ssh_tb_id) is .Some(rtb) {
+        assert(rtb.h == 30.0)
+        assert(rtb.w > 900.0)
+    }
+    ui.dispatch_with(mut w2, mut st2, forge_ade_blood.ui.Msg.TermSelectMainTab { index: 0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st2.agent_pane == .SshShell)
+    ui.dispatch_with(mut w2, mut st2, forge_ade_blood.ui.Msg.SelectSession { session_id: "s-none" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st2.agent_pane == .Chat)
+}

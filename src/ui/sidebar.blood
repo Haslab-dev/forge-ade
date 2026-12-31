@@ -485,7 +485,7 @@ pub fn draw_agent_sidebar(
                         })
                         let st_dot_ok = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.ok)), radius: 999.0 })
                         v.row("ag-sh-$hi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sh }) { mut v =>
-                            v.on_click(Msg.SshConnectWorkspace { id: sh.id.clone() })
+                            v.on_click(Msg.SshOpenShell { id: sh.id.clone() })
                             v.row("ag-shl-$hi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                 if is_ssh_cur {
                                     v.rect("ag-shd-$hi", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot_ok })
