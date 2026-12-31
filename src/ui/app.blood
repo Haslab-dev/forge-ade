@@ -5452,7 +5452,8 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 key_path: s.ssh_draft_key.trim(),
                 remote_path: if s.ssh_draft_path.trim().is_empty() { "~" } else { s.ssh_draft_path.trim() },
             }
-            s.ssh_test_status = forge_ade_blood.core.ssh.test_connection(s.eng.data_dir, home, prof)
+            let secret = if s.ssh_draft_auth == "password" { s.ssh_password_draft.clone() } else if s.ssh_draft_auth == "key_file" { s.ssh_passphrase_draft.clone() } else { "" }
+            s.ssh_test_status = forge_ade_blood.core.ssh.test_connection_with_secret(s.eng.data_dir, home, prof, secret)
         }
         .SshDisconnectWs => {
             let home = std.sys.Env.var("HOME") ?? ""

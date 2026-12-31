@@ -451,6 +451,9 @@ pub struct AcpManager {
     total_sessions_on_disk: u64 = 0
     stream_active: bool = false
     stream_key: str = "default"
+    last_poll_len: u64 = 0
+    last_poll_buf: str = ""
+    last_poll_result: AcpTurnResult = AcpTurnResult {}
 }
 
 pub fn AcpManager.new(data_dir: str = "") -> AcpManager {
@@ -976,22 +979,38 @@ pub fn AcpManager.start_prompt(
     } }
     let _ = started
     m.stream_active = true
+    m.last_poll_len = 0
+    m.last_poll_buf = ""
+    m.last_poll_result = AcpTurnResult {}
     m.last_status = "Working"
     true
 }
 
-/// Read ACP stream-json written so far. `done` is true once the CLI exits.
+/// Read ACP stream-json written so far, skipping full re-parses when no new bytes arrived.
+/// Cleans up temporary `.out`/`.err`/`.done`/`.pid` files once the CLI exits.
 pub fn AcpManager.poll_prompt(mut m: AcpManager) -> AcpTurnResult needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read_text(acp_stream_out(m.stream_key)) catch { _ => "" }
-    let parsed = parse_stream_json(raw)
-    let finished = std.sys.Fs.exists(acp_stream_done(m.stream_key)) ?? false
+    let out_p = acp_stream_out(m.stream_key)
+    let err_p = acp_stream_err(m.stream_key)
+    let done_p = acp_stream_done(m.stream_key)
+    let pid_p = acp_stream_pid(m.stream_key)
+    let finished = std.sys.Fs.exists(done_p) ?? false
+    let raw = std.sys.Fs.read_text(out_p) catch { _ => "" }
+    let parsed = if !finished && raw.len() == m.last_poll_len && m.last_poll_len > 0 {
+        m.last_poll_result.clone()
+    } else {
+        let p = parse_stream_json(raw)
+        m.last_poll_len = raw.len()
+        m.last_poll_buf = raw.clone()
+        m.last_poll_result = p.clone()
+        p
+    }
     parsed.done = finished
     if finished {
         m.stream_active = false
         if !parsed.ok {
             m.last_status = if parsed.error_msg.is_empty() { "ACP error" } else { parsed.error_msg.clone() }
         } else if parsed.text.trim().is_empty() && parsed.tool_calls.is_empty() {
-            let err = std.sys.Fs.read_text(acp_stream_err(m.stream_key)) catch { _ => "" }
+            let err = std.sys.Fs.read_text(err_p) catch { _ => "" }
             if !err.trim().is_empty() {
                 parsed.ok = false
                 parsed.error_msg = err.trim()
@@ -1002,6 +1021,10 @@ pub fn AcpManager.poll_prompt(mut m: AcpManager) -> AcpTurnResult needs { std.sy
         } else {
             m.last_status = "Ready"
         }
+        std.sys.Fs.remove(out_p) catch { _ => {} }
+        std.sys.Fs.remove(err_p) catch { _ => {} }
+        std.sys.Fs.remove(done_p) catch { _ => {} }
+        std.sys.Fs.remove(pid_p) catch { _ => {} }
     } else {
         m.last_status = "Working"
     }

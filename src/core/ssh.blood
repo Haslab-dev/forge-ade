@@ -612,14 +612,29 @@ pub fn upload_local_file(data_dir: str, home: str, prof: SshHostProfile, local_p
     match res.status { .Code { code } => code == 0, _ => false }
 }
 
-/// Test SSH connectivity cleanly with BatchMode=yes, ConnectTimeout=5, ConnectionAttempts=1.
-pub fn test_connection(data_dir: str, home: str, prof: SshHostProfile) -> str needs { std.sys.Fs, std.sys.Process } {
+/// Test SSH connectivity cleanly (`BatchMode=yes` when no secret; temporary `0700` `SSH_ASKPASS` helper when a password/passphrase is provided).
+pub fn test_connection_with_secret(data_dir: str, home: str, prof: SshHostProfile, secret: str) -> str needs { std.sys.Fs, std.sys.Process } {
     if prof.host.trim().is_empty() { return "Host is required" }
     if prof.port < 1 || prof.port > 65535 { return "Port must be 1–65535" }
     ensure_private_ssh_dirs(data_dir)
-    let cmd = std.sys.command("ssh")
-    cmd.args.push("-o")
-    cmd.args.push("BatchMode=yes")
+    let askpass: Option<str> = if !secret.is_empty() { write_askpass_helper(data_dir, "test-${prof.port}", secret) } else { .None }
+    defer if askpass is .Some(ap) { remove_askpass_helper(ap) }
+    let cmd = match askpass {
+        .Some(ap) => {
+            let ec = std.sys.command("env")
+            ec.args.push("SSH_ASKPASS=${ap}")
+            ec.args.push("SSH_ASKPASS_REQUIRE=force")
+            ec.args.push("DISPLAY=forge:0")
+            ec.args.push("ssh")
+            ec
+        }
+        .None => {
+            let sc = std.sys.command("ssh")
+            sc.args.push("-o")
+            sc.args.push("BatchMode=yes")
+            sc
+        }
+    }
     cmd.args.push("-o")
     cmd.args.push("ConnectTimeout=5")
     cmd.args.push("-o")
@@ -648,4 +663,9 @@ pub fn test_connection(data_dir: str, home: str, prof: SshHostProfile) -> str ne
         }
         _ => "SSH connection interrupted",
     }
+}
+
+/// Test SSH connectivity cleanly with BatchMode=yes, ConnectTimeout=5, ConnectionAttempts=1.
+pub fn test_connection(data_dir: str, home: str, prof: SshHostProfile) -> str needs { std.sys.Fs, std.sys.Process } {
+    test_connection_with_secret(data_dir, home, prof, "")
 }
