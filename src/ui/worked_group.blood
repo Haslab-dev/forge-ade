@@ -339,6 +339,9 @@ priv fn draw_tool_diff_card(
                 continue
             }
             if line.starts_with("@@") {
+                let (os, ns) = parse_hunk_starts(line)
+                if os > 0 { old_ln = os }
+                if ns > 0 { new_ln = ns }
                 v.row("tdh-${bkey}-${li}", ui.Box { w: .Fill, align: .Center, style: st_hunk_row }) { mut v =>
                     v.text("tdht-${bkey}-${li}", line, st_hunk_tx)
                 }
@@ -379,8 +382,45 @@ priv fn draw_tool_diff_card(
     }
 }
 
+priv fn is_unified_diff_text(text: str) -> bool {
+    text.contains("@@") || (text.starts_with("--- ") && text.contains("\n+++ "))
+}
+
+priv fn find_str_opt(s: str, needle: str) -> Option<u64> {
+    let idx = s.find(needle) catch { _ => return .None }
+    .Some(idx)
+}
+
+priv fn parse_hunk_starts(hunk: str) -> (u64, u64) {
+    let old_s: u64 = 1
+    let new_s: u64 = 1
+    if find_str_opt(hunk, "-") is .Some(m_idx) {
+        let acc: u64 = 0
+        let i = m_idx + 1
+        let got = false
+        while i < hunk.len() {
+            let b = hunk.byte(i)
+            if b >= 48u8 && b <= 57u8 { acc = acc * 10 + (b - 48u8).to_u64(); got = true; i += 1 }
+            else { break }
+        }
+        if got { old_s = acc }
+    }
+    if find_str_opt(hunk, "+") is .Some(p_idx) {
+        let acc: u64 = 0
+        let i = p_idx + 1
+        let got = false
+        while i < hunk.len() {
+            let b = hunk.byte(i)
+            if b >= 48u8 && b <= 57u8 { acc = acc * 10 + (b - 48u8).to_u64(); got = true; i += 1 }
+            else { break }
+        }
+        if got { new_s = acc }
+    }
+    (old_s, new_s)
+}
+
 priv fn build_synthetic_edit_diff(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
-    if b.text.contains("@@") || b.text.contains("\n+") || b.text.contains("\n-") {
+    if is_unified_diff_text(b.text) {
         return b.text.clone()
     }
     let raw = b.arguments_json.trim()
@@ -537,12 +577,14 @@ priv fn draw_tool_row(
 
     v.col("tc-${bkey}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
         v.row("tch-${bkey}", ui.Box { w: .Fill, h: .Fixed { pt: if nested { 28.0 } else { 30.0 } }, gap: 8.0, align: .Center, style: st_row }) { mut v =>
-            v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
-            if !nested && !is_file_op {
-                let icon = if tool_is_bash(b.name) { "Terminal" } else if tool_is_plan(b.name) { "Checklist" } else if tool_is_mcp(b.name) { "Plug" } else { "Search" }
-                let _ = draw_tabler_icon(s, mut v, "tci-${bkey}", icon, if b.is_error { "d" } else { "m" }, 14.0)
+            v.row("tchl-${bkey}", ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
+                if !nested && !is_file_op {
+                    let icon = if tool_is_bash(b.name) { "Terminal" } else if tool_is_plan(b.name) { "Checklist" } else if tool_is_mcp(b.name) { "Plug" } else { "Search" }
+                    let _ = draw_tabler_icon(s, mut v, "tci-${bkey}", icon, if b.is_error { "d" } else { "m" }, 14.0)
+                }
+                v.text("tck-${bkey}", kind, st_kind)
             }
-            v.text("tck-${bkey}", kind, st_kind)
             if !target.is_empty() {
                 if is_file_op {
                     let open_target = if !full_path.is_empty() { full_path.clone() } else { target.clone() }
@@ -564,25 +606,30 @@ priv fn draw_tool_row(
                         }
                     }
                 } else {
-                    v.text("tct-${bkey}", target, if mono { st_mono } else { st_label })
-                }
-            }
-            if b.is_error && !open {
-                let err_snip = forge_ade_blood.core.fsutil.clip_ellipsis(b.text.trim().replace("\n", " "), 42)
-                if !err_snip.is_empty() {
-                    let st_epill = v.style(ui.Style {
-                        bg: .Some(ui.Color.from_rgb(pal.danger, 0.14)),
-                        radius: 4.0,
-                        pad: ui.Insets.xy(6.0, 2.0),
-                    })
-                    let st_etx = v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(10.5, .Medium) })
-                    v.row("tce-${bkey}", ui.Box { w: .Hug, style: st_epill }) { mut v =>
-                        v.text("tcet-${bkey}", "Error", st_etx)
+                    v.row("tctw-${bkey}", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+                        v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
+                        v.text("tct-${bkey}", target, if mono { st_mono } else { st_label })
                     }
                 }
             }
-            v.rect("tcg-${bkey}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
-            let _ = draw_tabler_icon(s, mut v, "tcc-${bkey}", if open { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
+            v.row("tchr-${bkey}", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, gap: 6.0 }) { mut v =>
+                v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
+                if b.is_error && !open {
+                    let err_snip = forge_ade_blood.core.fsutil.clip_ellipsis(b.text.trim().replace("\n", " "), 42)
+                    if !err_snip.is_empty() {
+                        let st_epill = v.style(ui.Style {
+                            bg: .Some(ui.Color.from_rgb(pal.danger, 0.14)),
+                            radius: 4.0,
+                            pad: ui.Insets.xy(6.0, 2.0),
+                        })
+                        let st_etx = v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(10.5, .Medium) })
+                        v.row("tce-${bkey}", ui.Box { w: .Hug, style: st_epill }) { mut v =>
+                            v.text("tcet-${bkey}", "Error", st_etx)
+                        }
+                    }
+                }
+                let _ = draw_tabler_icon(s, mut v, "tcc-${bkey}", if open { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
+            }
         }
         if open {
             let is_write_op = lower_name(b.name).contains("write") || lower_name(b.name).contains("create")
@@ -605,7 +652,7 @@ priv fn draw_tool_row(
                 let cached = try { s.tool_file_previews.get(bkey)?.clone() } catch { _ => "" }
                 let diff_body = if !syn_diff.is_empty() { syn_diff } else if !cached_diff.is_empty() { cached_diff } else if !cached.is_empty() { cached } else { b.text.clone() }
                 v.col("tcew-${bkey}", ui.Box { w: .Fill, pad: ui.Insets { left: 10.0, top: 2.0, right: 4.0, bottom: 4.0, specified: true } }) { mut v =>
-                    if diff_body.contains("@@") || diff_body.contains("\n+") || diff_body.contains("\n-") {
+                    if is_unified_diff_text(diff_body) {
                         draw_tool_diff_card(s, bkey, diff_body, mut v, pal)
                     } else if !target.is_empty() && !diff_body.is_empty() {
                         draw_tool_read_card(s, bkey, full_path, target, diff_body, is_img, mut v, pal)
@@ -665,7 +712,6 @@ pub fn draw_worked_blocks(
 
     let bi: u64 = 0
     let last_th = ""
-    let last_tc_sig = ""
     while bi < blocks.len() {
         let blk = blocks[bi]
         if blk.block_type == "text" {
@@ -679,9 +725,20 @@ pub fn draw_worked_blocks(
             let tt = blk.text.trim()
             if !tt.is_empty() && tt != last_th {
                 last_th = tt.clone()
-                v.row("th-seg-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
-                    v.rect("th-rail-${msg_id}-${bi}", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fill, style: st_rail })
-                    v.text("th-tx-${msg_id}-${bi}", tt, st_muted)
+                let th_key = "th-${msg_id}-${bi}"
+                let th_open = worked_in_list(s.expanded_tools, th_key)
+                v.col("th-w-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.row("th-hd-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_row }) { mut v =>
+                        v.on_click(Msg.ToggleToolBlock { block_key: th_key.clone(), file_path: "" })
+                        let _ = draw_tabler_icon(s, mut v, "th-ic-${msg_id}-${bi}", if th_open { "ChevronDown" } else { "ChevronRight" }, "m", 11.5)
+                        v.text("th-lb-${msg_id}-${bi}", "Thought", st_muted)
+                    }
+                    if th_open {
+                        v.row("th-seg-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(10.0, 2.0) }) { mut v =>
+                            v.rect("th-rail-${msg_id}-${bi}", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fill, style: st_rail })
+                            v.text("th-tx-${msg_id}-${bi}", tt, st_muted)
+                        }
+                    }
                 }
             }
             bi += 1
@@ -691,12 +748,6 @@ pub fn draw_worked_blocks(
             bi += 1
             continue
         }
-        let tc_sig = "${blk.name}|${blk.arguments_json}|${blk.text}"
-        if tc_sig == last_tc_sig {
-            bi += 1
-            continue
-        }
-        last_tc_sig = tc_sig
         let fam = tool_family(blk.name)
         if fam != "explore" && fam != "run" && fam != "change" {
             draw_tool_row(s, blk, "${msg_id}-tc-${bi}", mut v, pal, false)

@@ -2287,8 +2287,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                         }
                     }
                     if !prev_prompt.trim().is_empty() {
-                        if pos + 1 == s.eng.rakit.agents.sessions[idx].messages.len() {
-                            try { let _ = s.eng.rakit.agents.sessions[idx].messages.pop()? } catch { _ => {} }
+                        // Truncate at target index so mid-thread retries replace in place instead of appending duplicates.
+                        while s.eng.rakit.agents.sessions[idx].messages.len() > pos {
+                            try { let _ = s.eng.rakit.agents.sessions[idx].messages.pop()? } catch { _ => break }
                         }
                         let n = s.eng.rakit.agents.sessions[idx].messages.len()
                         let mid = "stream-${n + 1}"
@@ -2309,9 +2310,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 for m in ss.messages {
                     if m.id == msg_id {
                         s.prompt_draft = m.text()
+                        s.edit_rewind_msg_id = msg_id.clone()
                         s.composer_expanded = true
                         cmds.focus(ui.key("prompt-in"))
-                        s.toast_message = "Loaded prompt into composer"
+                        s.toast_message = "Editing message — send to rewind & re-run"
                         s.toast_tone = .Info
                         break
                     }
@@ -4115,12 +4117,16 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .SteerPrompt { text } => {
             let t = text.trim()
             if !t.is_empty() {
+                // Preserve whatever user is actively drafting when steering a queued prompt chip.
+                if s.prompt_draft.trim() == t {
+                    s.prompt_draft = ""
+                }
                 s.eng.rakit.cancel_turn(s.active_session_id)
                 s.eng.rakit.acp.stop_prompt()
                 if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
                     s.eng.rakit.agents.sessions[idx].state = .Idle
                 }
-                s.prompt_draft = t
+                s.pending_prompt_text = t
                 s.pending = .SendPrompt
             }
         }
@@ -4177,6 +4183,23 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             if s.active_session_id.is_empty() {
                 let ns = s.eng.rakit.agents.create_session("orchestrator", s.eng.workspace_root, "New task")
                 s.active_session_id = ns.id.clone()
+            }
+            if !s.edit_rewind_msg_id.is_empty() {
+                let rew_id = std.mem.take(mut s.edit_rewind_msg_id)
+                if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(ridx) {
+                    let cut: Option<u64> = .None
+                    for rmi in 0..s.eng.rakit.agents.sessions[ridx].messages.len() {
+                        if s.eng.rakit.agents.sessions[ridx].messages[rmi].id == rew_id {
+                            cut = .Some(rmi)
+                            break
+                        }
+                    }
+                    if cut is .Some(pos) {
+                        while s.eng.rakit.agents.sessions[ridx].messages.len() > pos {
+                            try { let _ = s.eng.rakit.agents.sessions[ridx].messages.pop()? } catch { _ => break }
+                        }
+                    }
+                }
             }
             if try_slash_command(mut s, prompt) {
                 return true
@@ -4395,30 +4418,12 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             } else {
                 std.path.join(s.eng.workspace_root, path)
             }
-            let rel = if !s.eng.workspace_root.is_empty() && full.starts_with(s.eng.workspace_root) {
-                let rest = full[s.eng.workspace_root.len()..full.len()].clone()
-                if rest.starts_with("/") { rest[1..rest.len()].clone() } else { rest }
-            } else {
-                path.clone()
-            }
-            let diff1 = if !s.eng.workspace_root.is_empty() && !rel.is_empty() {
-                s.eng.git.diff_file(s.eng.workspace_root, rel, false)
-            } else {
-                ""
-            }
-            if !diff1.trim().is_empty() && key.contains("-tc-") {
-                let content = std.sys.Fs.read_text(full) catch { _ => "" }
-                if !content.is_empty() {
-                    let capped = forge_ade_blood.core.fsutil.clip_utf8(content, 65536)
-                    s.tool_file_previews.insert(key.clone(), capped)
-                }
-                s.tool_file_previews.insert("${key}-diff", diff1)
-            } else {
-                let content = std.sys.Fs.read_text(full) catch { _ => "" }
-                if !content.is_empty() {
-                    let capped = forge_ade_blood.core.fsutil.clip_utf8(content, 65536)
-                    s.tool_file_previews.insert(key, capped)
-                }
+            // Only cache the actual file contents for Read/Write cards; never substitute
+            // unrelated live git working-tree diffs for historical edit tool blocks.
+            let content = std.sys.Fs.read_text(full) catch { _ => "" }
+            if !content.is_empty() {
+                let capped = forge_ade_blood.core.fsutil.clip_utf8(content, 65536)
+                s.tool_file_previews.insert(key, capped)
             }
         }
         .LoadBotTaskModal { session_id } => {

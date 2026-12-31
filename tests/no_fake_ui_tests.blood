@@ -183,3 +183,58 @@ test "SetMode and OpenModal clear active tooltip and hover cursor cleanly" {
         assert(!st.tooltip.active && st.hovered_cursor == 0)
     }
 }
+
+test "markdown parse_inline_spans preserves bold, italic, strike, code, and links" {
+    let spans = forge_ade_blood.ui.markdown.parse_inline_spans("Use **bold**, *em*, ~~old~~, `fn`, and [docs](https://x.io).")
+    let saw_b = false
+    let saw_i = false
+    let saw_s = false
+    let saw_c = false
+    let saw_l = false
+    for sp in spans {
+        match sp.kind {
+            .Bold => if sp.text == "bold" { saw_b = true },
+            .Italic => if sp.text == "em" { saw_i = true },
+            .Strike => if sp.text == "old" { saw_s = true },
+            .Code => if sp.text == "fn" { saw_c = true },
+            .Link => if sp.text == "docs" && sp.url == "https://x.io" { saw_l = true },
+            .Plain => {},
+        }
+    }
+    assert(saw_b && saw_i && saw_s && saw_c && saw_l)
+    assert(forge_ade_blood.ui.markdown.parse_tz_offset_secs("+0700") == 25200)
+    assert(forge_ade_blood.ui.markdown.parse_tz_offset_secs("-0530") == -19800)
+}
+
+test "SteerPrompt preserves active user draft when steering a queued prompt chip" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.active_session_id = "s-steer"
+        st.prompt_draft = "keep my current typing"
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.SteerPrompt { text: "urgent steer" }, ui.Cmds.new())
+        assert(st.prompt_draft == "keep my current typing")
+        match st.pending {
+            .SteerPrompt { text } => assert(text == "urgent steer"),
+            _ => assert(false),
+        }
+    }
+}
+
+test "RetryAssistantMsg truncates mid-thread at target index instead of appending duplicates" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let ss = st.eng.rakit.agents.create_session("orchestrator", "/tmp", "Retry Test")
+        st.active_session_id = ss.id.clone()
+        st.eng.rakit.agents.sessions[0].messages = [
+            forge_ade_blood.rakit.agent.AgentMessage.user_text("u1", "First Q"),
+            forge_ade_blood.rakit.agent.AgentMessage.assistant_text("a1", "First A"),
+            forge_ade_blood.rakit.agent.AgentMessage.user_text("u2", "Second Q"),
+            forge_ade_blood.rakit.agent.AgentMessage.assistant_text("a2", "Second A"),
+        ]
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.RetryAssistantMsg { msg_id: "a1" }, ui.Cmds.new())
+        assert(st.eng.rakit.agents.sessions[0].messages.len() == 2)
+        assert(st.pending_prompt_text == "First Q")
+    }
+}

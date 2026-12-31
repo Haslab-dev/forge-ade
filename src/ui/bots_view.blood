@@ -328,7 +328,7 @@ pub fn draw_bots_surface(
                                                             }
                                                         }
                                                     } else {
-                                                        let clock = forge_ade_blood.ui.markdown.clock_hhmm(m.timestamp_ns)
+                                                        let clock = forge_ade_blood.ui.markdown.clock_hhmm(m.timestamp_ns, s.eng.tz_offset_secs)
                                                         let name_lbl = if clock.is_empty() { b.name.clone() } else { "${b.name}  ${clock}" }
                                                         v.col("bm-a-${m.id}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                                                             v.row("bm-ah-${m.id}", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>

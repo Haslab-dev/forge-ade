@@ -227,11 +227,180 @@ pub fn strip_user_attachments(text: str) -> str {
     if before.is_empty() { tail } else if tail.is_empty() { before } else { "${before}\n${tail}" }
 }
 
-/// Wall-clock `HH:MM` for chat timestamps. Offset matches this host (UTC+7).
-pub fn clock_hhmm(timestamp_ns: u64) -> str {
+/// Inline Markdown span kinds for rich assistant prose rendering.
+@derive(Copy, Eq, Hash, Show)
+pub enum InlineKind {
+    Plain
+    Bold
+    Italic
+    Strike
+    Code
+    Link
+}
+
+@derive(Eq, Show)
+pub struct InlineSpan {
+    pub kind: InlineKind
+    pub text: str
+    pub url: str = ""
+}
+
+priv fn find_from_opt(s: str, needle: str, from: u64) -> Option<u64> {
+    let idx = s.find_from(needle, from) catch { _ => return .None }
+    .Some(idx)
+}
+
+priv fn utf8_char_step(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    let step: u64 = if b < 128u8 { 1 }
+        else if (b & 224u8) == 192u8 { 2 }
+        else if (b & 240u8) == 224u8 { 3 }
+        else if (b & 248u8) == 240u8 { 4 }
+        else { 1 }
+    if i + step <= s.len() { i + step } else { s.len() }
+}
+
+/// Tokenize inline `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, and `[label](url)` runs.
+pub fn parse_inline_spans(raw: str) -> Vec<InlineSpan> {
+    let out: Vec<InlineSpan> = []
+    let n = raw.len()
+    let i: u64 = 0
+    let buf = ""
+    while i < n {
+        // Inline code: `...`
+        if raw.byte(i) == 96u8 {
+            if find_from_opt(raw, "`", i + 1) is .Some(close) {
+                if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
+                out.push(InlineSpan { kind: .Code, text: raw[(i + 1)..close].clone() })
+                i = close + 1
+                continue
+            }
+        }
+        // Bold: **...**
+        if i + 1 < n && raw.byte(i) == 42u8 && raw.byte(i + 1) == 42u8 {
+            if find_from_opt(raw, "**", i + 2) is .Some(close) {
+                if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
+                out.push(InlineSpan { kind: .Bold, text: raw[(i + 2)..close].clone() })
+                i = close + 2
+                continue
+            }
+        }
+        // Strikethrough: ~~...~~
+        if i + 1 < n && raw.byte(i) == 126u8 && raw.byte(i + 1) == 126u8 {
+            if find_from_opt(raw, "~~", i + 2) is .Some(close) {
+                if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
+                out.push(InlineSpan { kind: .Strike, text: raw[(i + 2)..close].clone() })
+                i = close + 2
+                continue
+            }
+        }
+        // Italic: *...* (skip literal " * ")
+        if raw.byte(i) == 42u8 && (i + 1 < n && raw.byte(i + 1) != 32u8) {
+            if find_from_opt(raw, "*", i + 1) is .Some(close) {
+                if close > i + 1 {
+                    if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
+                    out.push(InlineSpan { kind: .Italic, text: raw[(i + 1)..close].clone() })
+                    i = close + 1
+                    continue
+                }
+            }
+        }
+        // Markdown link: [label](url)
+        if raw.byte(i) == 91u8 {
+            if find_from_opt(raw, "](", i + 1) is .Some(mid) {
+                if find_from_opt(raw, ")", mid + 2) is .Some(close) {
+                    if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
+                    out.push(InlineSpan { kind: .Link, text: raw[(i + 1)..mid].clone(), url: raw[(mid + 2)..close].clone() })
+                    i = close + 1
+                    continue
+                }
+            }
+        }
+        let next_i = utf8_char_step(raw, i)
+        buf.push(raw[i..next_i].clone())
+        i = next_i
+    }
+    if !buf.is_empty() {
+        out.push(InlineSpan { kind: .Plain, text: buf })
+    }
+    out
+}
+
+/// Parse Markdown preserving inline `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, and `[label](url)`.
+pub fn parse_blocks_rich(raw: str) -> Vec<MdBlock> {
+    let blocks: Vec<MdBlock> = []
+    let in_code = false
+    let code_lang = ""
+    let code_lines: Vec<str> = []
+    for line in raw.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("```") {
+            if in_code {
+                blocks.push(MdBlock.CodeBlock { lang: code_lang.clone(), code: std.text.join(code_lines, "\n") })
+                code_lines.clear()
+                code_lang = ""
+                in_code = false
+            } else {
+                code_lang = trimmed[3..trimmed.len()].trim()
+                in_code = true
+            }
+            continue
+        }
+        if in_code { code_lines.push(line.clone()); continue }
+        if trimmed.is_empty() { continue }
+        if trimmed == "---" || trimmed == "***" { blocks.push(MdBlock.Rule); continue }
+        if trimmed.starts_with("> ") { blocks.push(MdBlock.Quote { text: trimmed[2..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("|") && trimmed.ends_with("|") {
+            let inner = trimmed[1..(trimmed.len() - 1)].trim()
+            if inner.replace("-", "").replace("|", "").replace(":", "").trim().is_empty() { continue }
+            let safe = inner.replace("\\|", "__ESC_PIPE__")
+            let cells: Vec<str> = []
+            for part in safe.split("|") { cells.push(part.trim().replace("__ESC_PIPE__", "|")) }
+            blocks.push(MdBlock.TableRow { cells })
+            continue
+        }
+        if trimmed.starts_with("###### ") || trimmed.starts_with("##### ") || trimmed.starts_with("#### ") {
+            let off = if trimmed.starts_with("###### ") { 7 } else if trimmed.starts_with("##### ") { 6 } else { 5 }
+            blocks.push(MdBlock.Heading { level: 3, text: strip_inline_plain(trimmed[off..trimmed.len()].trim()) })
+            continue
+        }
+        if trimmed.starts_with("### ") { blocks.push(MdBlock.Heading { level: 3, text: strip_inline_plain(trimmed[4..trimmed.len()].trim()) }); continue }
+        if trimmed.starts_with("## ") { blocks.push(MdBlock.Heading { level: 2, text: strip_inline_plain(trimmed[3..trimmed.len()].trim()) }); continue }
+        if trimmed.starts_with("# ") { blocks.push(MdBlock.Heading { level: 1, text: strip_inline_plain(trimmed[2..trimmed.len()].trim()) }); continue }
+        if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") { blocks.push(MdBlock.Bullet { text: "☑ ${trimmed[6..trimmed.len()].trim()}" }); continue }
+        if trimmed.starts_with("- [ ] ") { blocks.push(MdBlock.Bullet { text: "☐ ${trimmed[6..trimmed.len()].trim()}" }); continue }
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") { blocks.push(MdBlock.Bullet { text: trimmed[2..trimmed.len()].trim() }); continue }
+        if parse_numbered(trimmed) is .Some((prefix, body)) { blocks.push(MdBlock.Numbered { prefix, text: body }); continue }
+        blocks.push(MdBlock.Paragraph { text: trimmed })
+    }
+    if in_code && !code_lines.is_empty() {
+        blocks.push(MdBlock.CodeBlock { lang: code_lang, code: std.text.join(code_lines, "\n") })
+    }
+    blocks
+}
+
+/// Parse RFC-2822 numeric timezone offset (`+0700`, `-0530`, `+0000`) into seconds.
+pub fn parse_tz_offset_secs(z: str) -> i64 {
+    let tr = z.trim()
+    if tr.len() < 5 { return 0 }
+    let sign: i64 = if tr.byte(0) == 45u8 { -1 } else if tr.byte(0) == 43u8 { 1 } else { return 0 }
+    let d1 = tr.byte(1)
+    let d2 = tr.byte(2)
+    let d3 = tr.byte(3)
+    let d4 = tr.byte(4)
+    if d1 < 48u8 || d1 > 57u8 || d2 < 48u8 || d2 > 57u8 || d3 < 48u8 || d3 > 57u8 || d4 < 48u8 || d4 > 57u8 {
+        return 0
+    }
+    let hrs = (d1 - 48u8).to_i64() * 10 + (d2 - 48u8).to_i64()
+    let mins = (d3 - 48u8).to_i64() * 10 + (d4 - 48u8).to_i64()
+    sign * (hrs * 3600 + mins * 60)
+}
+
+/// Wall-clock `HH:MM` for chat timestamps using the caller's timezone offset in seconds (defaults to UTC+7 for legacy callers).
+pub fn clock_hhmm(timestamp_ns: u64, tz_offset_secs: i64 = 25200) -> str {
     if timestamp_ns == 0 { return "" }
     let ts = std.time.Timestamp { ns: timestamp_ns.to_i64() }
-    let dt = std.time.at_offset(ts, 7 * 3600)
+    let dt = std.time.at_offset(ts, tz_offset_secs)
     std.time.format_civil(dt, "%H:%M")
 }
 

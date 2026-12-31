@@ -1120,6 +1120,7 @@ pub struct AppState {
     last_stream_poll_ns: u64 = 0
     last_anim_ns: u64 = 0
     pending_prompt_text: str = ""
+    edit_rewind_msg_id: str = ""
     toast_message: str = ""
     toast_tone: forge_ade_blood.ui.kit.AlertTone = .Info
     toast_shown_ns: u64 = 0

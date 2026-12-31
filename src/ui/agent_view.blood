@@ -731,7 +731,7 @@ pub fn draw_agent_surface(
                                         }
                                     })
                                     if !running && (has_final_prose || has_work) {
-                                        let clock = forge_ade_blood.ui.markdown.clock_hhmm(m.timestamp_ns)
+                                        let clock = forge_ade_blood.ui.markdown.clock_hhmm(m.timestamp_ns, s.eng.tz_offset_secs)
                                         let st_wpill = v.style(ui.Style {
                                             bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
                                             hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),

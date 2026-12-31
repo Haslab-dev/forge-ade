@@ -768,6 +768,57 @@ priv fn draw_clickable_file_pills(
     }
 }
 
+priv fn draw_rich_inline_text(
+    key: str,
+    raw: str,
+    mut v: ui.View<Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let cleaned = clean_file_urls_for_display(raw)
+    let spans = forge_ade_blood.ui.markdown.parse_inline_spans(cleaned)
+    let has_rich = false
+    for sp in spans {
+        if !(sp.kind is .Plain) { has_rich = true; break }
+    }
+    let st_plain = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: forge_ade_blood.core.theme.font_body(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
+    if !has_rich || cleaned.len() > 110 {
+        v.text(key, forge_ade_blood.ui.markdown.strip_inline_plain(cleaned), st_plain)
+        return
+    }
+    let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: forge_ade_blood.core.theme.font_semibold(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
+    let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: forge_ade_blood.core.theme.font_body(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
+    let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: forge_ade_blood.core.theme.font_body(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
+    let st_code = v.style(ui.Style {
+        color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)),
+        border: .Some(pal.c_border_subtle()),
+        border_w: 1.0,
+        radius: 4.0,
+        pad: ui.Insets.xy(4.0, 1.0),
+        font: forge_ade_blood.core.theme.font_code(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO),
+    })
+    let st_link = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.running)), font: forge_ade_blood.core.theme.font_medium(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
+    v.row(key, ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
+        for si in 0..spans.len() {
+            let sp = spans[si]
+            match sp.kind {
+                .Plain => v.text("${key}-s$si", sp.text, st_plain),
+                .Bold => v.text("${key}-s$si", sp.text, st_bold),
+                .Italic => v.text("${key}-s$si", sp.text, st_italic),
+                .Strike => v.text("${key}-s$si", sp.text, st_strike),
+                .Code => v.text("${key}-s$si", sp.text, st_code),
+                .Link => {
+                    let tgt = sp.url.clone()
+                    v.row("${key}-sl$si", ui.Box { w: .Hug }) { mut v =>
+                        v.on_click(Msg.OpenExternalUrl { url: tgt })
+                        v.text("${key}-s$si", sp.text, st_link)
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn draw_markdown_message(
     s: AppState,
     msg_id: str,
@@ -799,7 +850,7 @@ pub fn draw_markdown_message(
     })
     let st_hr = v.style(ui.Style { bg: .Some(pal.c_border()) })
 
-    let blocks = forge_ade_blood.ui.markdown.parse_blocks(raw)
+    let blocks = forge_ade_blood.ui.markdown.parse_blocks_rich(raw)
     let st_tbl_wrap = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
         border: .Some(pal.c_border()),
@@ -861,7 +912,7 @@ pub fn draw_markdown_message(
                 v.text("md-$msg_id-$bi", text, hs)
             }
             .Paragraph { text } => {
-                v.text("md-$msg_id-$bi", forge_ade_blood.ui.markdown.strip_inline_plain(clean_file_urls_for_display(text)), st_body)
+                draw_rich_inline_text("md-$msg_id-$bi", text, mut v, pal)
                 draw_clickable_file_pills(s, "md-p-$msg_id-$bi", text, mut v, pal)
             }
             .Quote { text } => {
@@ -882,18 +933,18 @@ pub fn draw_markdown_message(
             }
             .Bullet { text } => {
                 v.col("md-bw-$msg_id-$bi", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                    v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         v.text("md-b-$msg_id-$bi", "•", st_num)
-                        v.text("md-t-$msg_id-$bi", forge_ade_blood.ui.markdown.strip_inline_plain(clean_file_urls_for_display(text)), st_body)
+                        draw_rich_inline_text("md-t-$msg_id-$bi", text, mut v, pal)
                     }
                     draw_clickable_file_pills(s, "md-bf-$msg_id-$bi", text, mut v, pal)
                 }
             }
             .Numbered { prefix, text } => {
                 v.col("md-nw-$msg_id-$bi", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                    v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         v.text("md-n-$msg_id-$bi", prefix, st_num)
-                        v.text("md-t-$msg_id-$bi", forge_ade_blood.ui.markdown.strip_inline_plain(clean_file_urls_for_display(text)), st_body)
+                        draw_rich_inline_text("md-t-$msg_id-$bi", text, mut v, pal)
                     }
                     draw_clickable_file_pills(s, "md-nf-$msg_id-$bi", text, mut v, pal)
                 }

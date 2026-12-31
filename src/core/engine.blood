@@ -53,6 +53,7 @@ pub struct ForgeEngine {
     active_session_pref: str = ""
     active_agent_pref: str = ""
     today_stamp: str = ""
+    tz_offset_secs: i64 = 0
     rakit: forge_ade_blood.rakit.engine.RakitEngine
     workspace: forge_ade_blood.core.workspace.WorkspaceState
     git: forge_ade_blood.core.git.GitEngine
@@ -604,6 +605,11 @@ pub fn ForgeEngine.bootstrap(mut eng: ForgeEngine) needs { std.sys.Env, std.sys.
     date_cmd.args.push("+%Y-%m-%d")
     if (try std.sys.Process.run_status(date_cmd)) is .Ok(date_out) {
         eng.today_stamp = date_out.stdout.trim()
+    }
+    let tz_cmd = std.sys.command("date")
+    tz_cmd.args.push("+%z")
+    if (try std.sys.Process.run_status(tz_cmd)) is .Ok(tz_out) {
+        eng.tz_offset_secs = forge_ade_blood.ui.markdown.parse_tz_offset_secs(tz_out.stdout.trim())
     }
     // Avoid scanning `/` or `$HOME` when launched from Finder / double-click.
     if is_unsafe_auto_root(eng.workspace_root) && !eng.recent_workspaces.is_empty() {
