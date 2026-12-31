@@ -55,9 +55,38 @@ pub fn strip_inline_md(s: str) -> str {
     clean.replace(" * ", " __STAR__ ").replace("*", "").replace(" __STAR__ ", " * ")
 }
 
-/// Strip ALL inline Markdown delimiters (including backticks) for plain-text headings/labels.
+/// Strip ALL inline Markdown delimiters (including backticks and stray `[label]` brackets)
+/// for clean plain-text headings, labels, and wrapped paragraphs.
 pub fn strip_inline_plain(s: str) -> str {
-    strip_inline_md(s).replace("`", "")
+    let base = strip_md_links_plain(s)
+        .replace("**", "")
+        .replace("__", "")
+        .replace("~~", "")
+        .replace("`", "")
+    let no_star = base.replace(" * ", " __STAR__ ").replace("*", "").replace(" __STAR__ ", " * ")
+    strip_bare_file_brackets(no_star)
+}
+
+/// Remove orphaned `[filename.ext]` brackets left over after URL stripping (e.g. `[implementation_plan.md].`).
+priv fn strip_bare_file_brackets(s: str) -> str {
+    let cur = s.clone()
+    loop (guard: u64 = 0) {
+        if guard >= 24 { break }
+        let ob = cur.find("[") catch { _ => break }
+        let cb = cur.find_from("]", ob + 1) catch { _ => break }
+        let inner = cur[(ob + 1)..cb].clone()
+        // Leave checkbox markers & short array indices like `[0]` alone.
+        if inner.is_empty() || inner == "x" || inner == "X" || inner == " " || inner.contains(" ") {
+            break
+        }
+        let has_dot = inner.contains(".") || inner.contains("/") || inner.contains("_")
+        if !has_dot { break }
+        let head = cur[0..ob].clone()
+        let tail = cur[(cb + 1)..cur.len()].clone()
+        cur = "${head}${inner}${tail}"
+        continue(guard + 1)
+    }
+    cur
 }
 
 /// Split `"1. **Title** — body"` into `(prefix, body)` if line begins with digits + `. `.

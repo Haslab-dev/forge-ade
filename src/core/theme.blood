@@ -61,8 +61,8 @@ pub const DRAWER_TOP_V2: f32 = 44.0
 
 // Font slots >= ui.FACE_USER (16) — macOS Metal backend rejects slots < 16.
 pub const DEFAULT_FONT_SIZE: f32 = 14.0
-pub const CHAT_FONT_SIZE: f32 = 15.0
-pub const EDITOR_CODE_FONT_SIZE: f32 = 13.0
+pub const CHAT_FONT_SIZE: f32 = 13.5
+pub const EDITOR_CODE_FONT_SIZE: f32 = 12.5
 pub const FACE_GEIST: u8 = 16
 pub const FACE_GEIST_MONO: u8 = 17
 pub const FACE_GEIST_MEDIUM: u8 = 18
@@ -74,10 +74,10 @@ pub const FACE_GEIST_MONO_BOLD: u8 = 23
 
 // ForgeADE v2 Line-Height multipliers (matching `app/native/pkg/theme/theme.go` & `editor_theme.go`).
 pub const LINE_HEIGHT_TIGHT: f32 = 1.25
-pub const LINE_HEIGHT_BODY: f32 = 1.45
-pub const LINE_HEIGHT_CHAT: f32 = 1.55
+pub const LINE_HEIGHT_BODY: f32 = 1.48
+pub const LINE_HEIGHT_CHAT: f32 = 1.50
 pub const LINE_HEIGHT_CODE: f32 = 1.50
-pub const LINE_HEIGHT_MD_CODE: f32 = 1.60
+pub const LINE_HEIGHT_MD_CODE: f32 = 1.52
 
 /// Crisp UI label font with explicit Geist face binding (never falls back to SF Pro).
 pub fn font_ui(size_pt: f32, face: u8) -> ui.Font {

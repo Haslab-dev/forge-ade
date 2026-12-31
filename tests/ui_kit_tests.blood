@@ -396,3 +396,51 @@ test "image preview decodes high-res png cleanly" {
         }
     }
 }
+
+test "markdown bare file brackets, commit dag lanes, and blood ui prefs survive go overwrite" {
+    // 1. Bare `[implementation_plan.md]` unwraps cleanly while `[x]` and `[0]` stay intact
+    assert(forge_ade_blood.ui.markdown.strip_inline_plain("See [implementation_plan.md].") == "See implementation_plan.md.")
+    assert(forge_ade_blood.ui.markdown.strip_inline_plain("Keep [x] and [0] and **bold** `code`") == "Keep [x] and [0] and bold code")
+
+    // 2. Parent-SHA DAG graph tracks merge lanes continuously across rows
+    let cs: Vec<forge_ade_blood.core.git.GitCommit> = [
+        forge_ade_blood.core.git.GitCommit { hash: "aaa", short_hash: "aaa", parents: ["bbb", "ccc"], author: "a", date: "2026-12-31", subject: "merge" },
+        forge_ade_blood.core.git.GitCommit { hash: "bbb", short_hash: "bbb", parents: ["ddd"], author: "a", date: "2026-12-30", subject: "left" },
+        forge_ade_blood.core.git.GitCommit { hash: "ccc", short_hash: "ccc", parents: ["ddd"], author: "a", date: "2026-12-30", subject: "right" },
+        forge_ade_blood.core.git.GitCommit { hash: "ddd", short_hash: "ddd", parents: [], author: "a", date: "2026-12-29", subject: "base" },
+    ]
+    let rows = forge_ade_blood.core.git.compute_commit_graph_lanes(cs.view_of())
+    assert(rows.len() == 4)
+    assert(rows[0].col == 0 && rows[0].merge_cols.len() == 1 && rows[0].merge_cols[0] == 1)
+    assert(rows[1].col == 0 && rows[1].pass_cols.len() == 1 && rows[1].pass_cols[0] == 1)
+    assert(rows[2].col == 1 && rows[2].next_cols.len() == 1 && rows[2].next_cols[0] == 0)
+    assert(rows[3].col == 0)
+
+    // 3. `blood-ui-prefs.json` keeps Blood font_family/font_size even if shared `ui-prefs.json` omits them
+    provide { std.sys.Host } {
+        let tmp = forge_ade_blood.core.fsutil.temp_path("blood-prefs", "dir")
+        std.sys.Fs.make_dir_all(tmp) catch { _ => assert(false) }
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new(tmp.clone(), "")
+        eng.theme.font_family = "Inter"
+        eng.theme.font_size = 15.0
+        eng.save_ui_prefs()
+        // Simulate Go ForgeADE rewriting `ui-prefs.json` without `font_family` / `font_size`
+        let shared = std.path.join(tmp, "ui-prefs.json")
+        std.sys.write_text(shared, "{\"appearance\":\"dark\",\"palette_id\":\"iris\"}") catch { _ => assert(false) }
+        let eng2 = forge_ade_blood.core.engine.ForgeEngine.new(tmp.clone(), "")
+        eng2.load_ui_prefs()
+        std.sys.Fs.remove_tree(tmp) catch { _ => {} }
+        assert(eng2.theme.font_family == "Inter")
+        assert(eng2.theme.font_size == 15.0)
+    }
+
+    // 4. ChatScrollWheel clamps firmly inside content bounds (never leaps to 16000px empty void!)
+    let st = forge_ade_blood.ui.AppState.new(forge_ade_blood.core.engine.ForgeEngine.new("", ""))
+    let ns = st.eng.rakit.agents.create_session("orchestrator", "", "short")
+    st.active_session_id = ns.id.clone()
+    st.eng.rakit.agents.sessions[0].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("u1", "hi"))
+    let w = ui.Scene.open<forge_ade_blood.ui.Msg>(256, 1280.0, 760.0)
+    defer w.close()
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.ChatScrollWheel { dy: -50000.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.chat_up_offset_px == 0.0)
+}

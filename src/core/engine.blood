@@ -171,6 +171,19 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
     if !f_fam.is_empty() {
         eng.theme.font_family = f_fam
     }
+    // Load Blood-specific font/appearance overrides so a concurrently running Go ForgeADE
+    // writing shared `ui-prefs.json` never wipes Blood's `font_family` or `font_size`!
+    let bpath = std.path.join(eng.data_dir, "blood-ui-prefs.json")
+    if std.sys.Fs.exists(bpath) ?? false {
+        let braw = (std.sys.Fs.read_text(bpath) catch { _ => "" }).trim()
+        if braw.starts_with("{") {
+            let bcur = std.json.Cursor.new(braw)
+            let bfam = bcur.str_or("font_family", "") catch { _ => "" }
+            if !bfam.is_empty() { eng.theme.font_family = bfam }
+            let bsz = bcur.f64_or("font_size", 0.0) catch { _ => 0.0 }
+            if bsz >= 10.0 && bsz <= 22.0 { eng.theme.font_size = bsz.to_f32() }
+        }
+    }
     let diff_s = cur.str_or("diff_scheme", "") catch { _ => "" }
     if !diff_s.is_empty() {
         eng.theme.diff_scheme = diff_s
@@ -485,6 +498,11 @@ pub fn ForgeEngine.save_ui_prefs(eng: ForgeEngine) needs { std.sys.Fs } {
         doc = upsert_json_str(doc, "active_agent_id", eng.active_agent_pref)
     }
     write_file_atomic(path, doc) catch { _ => {} }
+    let bpath = std.path.join(eng.data_dir, "blood-ui-prefs.json")
+    let bdoc = "{}"
+    bdoc = upsert_json_str(bdoc, "font_family", eng.theme.font_family)
+    bdoc = upsert_json_f32(bdoc, "font_size", eng.theme.font_size)
+    write_file_atomic(bpath, bdoc) catch { _ => {} }
 }
 
 /// Prepend `dir` to `recent_workspaces` (deduped, max 15) and persist `~/.forge-ade/recent-workspaces.json`.

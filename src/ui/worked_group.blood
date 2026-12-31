@@ -216,7 +216,8 @@ pub fn tool_target_label(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
         if cmd.is_empty() { cmd = json_field(raw, "command") }
         if cmd.is_empty() { cmd = json_field(raw, "cmd") }
         if !cmd.is_empty() {
-            return forge_ade_blood.core.fsutil.clip_ellipsis(cmd, 84)
+            let flat_cmd = cmd.replace("\r", " ").replace("\n", " ").replace("\t", " ").trim()
+            return forge_ade_blood.core.fsutil.clip_ellipsis(flat_cmd, 84)
         }
         let path = tool_full_path(b)
         if !path.is_empty() {
@@ -321,8 +322,9 @@ priv fn draw_tool_diff_card(
     let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.2, .Regular) })
     let st_lnum_add = v.style(ui.Style { color: .Some(c_add), font: s.kit_theme().font_mono(11.2, .Regular) })
     let st_lnum_del = v.style(ui.Style { color: .Some(c_del), font: s.kit_theme().font_mono(11.2, .Regular) })
-    let st_add_row = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_add, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
-    let st_del_row = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_del, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
+    let c_dc_bg = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let st_add_row = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(c_dc_bg, c_add, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
+    let st_del_row = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(c_dc_bg, c_del, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
     let st_ctx_row = v.style(ui.Style { pad: ui.Insets.xy(4.0, 1.5) })
     let st_bar_add = v.style(ui.Style { bg: .Some(c_add) })
     let st_bar_del = v.style(ui.Style { bg: .Some(c_del) })
@@ -556,13 +558,14 @@ priv fn draw_tool_row(
     let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
     let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
     let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
+    let kt = s.kit_theme()
     let is_file_op = tool_is_read(b.name) || tool_is_edit(b.name)
-    let st_kind = v.style(ui.Style { color: .Some(if b.is_error { c_danger } else if is_file_op { c_muted } else { c_text }), font: if is_file_op { forge_ade_blood.core.theme.font_regular(12.6) } else { forge_ade_blood.core.theme.font_semibold(12.6) } })
-    let st_file_target = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.8, .SemiBold) })
-    let st_label = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.2, .Regular) })
-    let st_mono = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.8, .Regular) })
-    let st_add = v.style(ui.Style { color: .Some(c_add), font: s.kit_theme().font_mono(11.5, .Regular) })
-    let st_del = v.style(ui.Style { color: .Some(c_del), font: s.kit_theme().font_mono(11.5, .Regular) })
+    let st_kind = v.style(ui.Style { color: .Some(if b.is_error { c_danger } else if is_file_op { c_muted } else { c_text }), font: kt.font(12.5, if is_file_op { .Regular } else { .Medium }) })
+    let st_file_target = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.5, .SemiBold) })
+    let st_label = v.style(ui.Style { color: .Some(c_muted), font: kt.font(12.0, .Regular) })
+    let st_mono = v.style(ui.Style { color: .Some(c_muted), font: kt.font_mono(12.0, .Regular) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: kt.font_mono(11.5, .Regular) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: kt.font_mono(11.5, .Regular) })
     let st_row = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
         radius: 6.0,
@@ -608,7 +611,7 @@ priv fn draw_tool_row(
                         }
                     }
                 } else {
-                    v.row("tctw-${bkey}", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+                    v.row("tctw-${bkey}", ui.Box { w: .Fill, h: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
                         v.text("tct-${bkey}", target, if mono { st_mono } else { st_label })
                     }

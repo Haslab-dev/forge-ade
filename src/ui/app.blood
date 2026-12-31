@@ -1374,15 +1374,39 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.chat_follow_bottom = false
         }
         .ChatScrollWheel { dy } => {
-            // Blood wheel: dy > 0 scrolls down (toward latest); dy < 0 scrolls up (toward history).
-            let next = s.chat_up_offset_px - dy
-            if s.chat_anchor_msg_idx is .Some(_) {
-                let clamped = if next < -16000.0 { -16000.0 } else if next > 16000.0 { 16000.0 } else { next }
-                s.chat_up_offset_px = clamped
+            // Recompute real message heights & bounds using the exact same estimator as `draw_agent_surface`
+            // so scrolling can never enter empty void above message 0 or below the bottom message.
+            let lane_w: f32 = if s.eng.theme.chat_width == "comfortable" {
+                forge_ade_blood.core.theme.CHAT_LANE_COMFORT
+            } else if s.eng.theme.chat_width == "wide" {
+                forge_ade_blood.core.theme.CHAT_LANE_WIDE
             } else {
-                let clamped = if next < 0.0 { 0.0 } else if next > 16000.0 { 16000.0 } else { next }
-                s.chat_up_offset_px = clamped
-                s.chat_follow_bottom = clamped <= 2.0
+                880.0
+            }
+            let (total_h, msg_offsets) = estimate_chat_offsets(s, lane_w)
+            let vp_h_est: f32 = if s.chat_max_up_px > 120.0 { s.chat_max_up_px } else { 560.0 }
+            let max_up = if total_h > vp_h_est { total_h - vp_h_est } else { 0.0 }
+            let next = s.chat_up_offset_px - dy
+            match s.chat_anchor_msg_idx {
+                .Some(raw_a) => {
+                    let aidx = if msg_offsets.is_empty() { 0 } else if raw_a >= msg_offsets.len() { msg_offsets.len() - 1 } else { raw_a }
+                    let a_y = if aidx < msg_offsets.len() { msg_offsets[aidx] } else { 0.0 }
+                    let hi = if a_y > 0.0 { a_y } else { 0.0 }
+                    let rem_below = if total_h > a_y + vp_h_est { total_h - a_y - vp_h_est } else { 0.0 }
+                    let lo = -rem_below
+                    let clamped = if next < lo { lo } else if next > hi { hi } else { next }
+                    s.chat_up_offset_px = clamped
+                    if clamped <= lo + 4.0 && rem_below >= 0.0 {
+                        s.chat_anchor_msg_idx = .None
+                        s.chat_up_offset_px = 0.0
+                        s.chat_follow_bottom = true
+                    }
+                }
+                .None => {
+                    let clamped = if next < 0.0 { 0.0 } else if next > max_up { max_up } else { next }
+                    s.chat_up_offset_px = clamped
+                    s.chat_follow_bottom = clamped <= 2.0
+                }
             }
         }
         .CloseOverlays => {
@@ -6135,11 +6159,19 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         } else if vname == "board" {
             app_state.mode = .Agent
             app_state.agent_pane = .Board
-        } else if vname == "git" {
+        } else if vname == "git" || vname == "git-history" {
             app_state.mode = .Git
             app_state.show_sidebar = false
-            app_state.commits = app_state.eng.git.recent_commits(app_state.eng.workspace_root, 15)
+            app_state.commits = app_state.eng.git.recent_commits(app_state.eng.workspace_root, 20)
             app_state.git_branches = app_state.eng.git.branches(app_state.eng.workspace_root)
+            if vname == "git-history" {
+                app_state.git_tab = .History
+                if !app_state.commits.is_empty() {
+                    let c0 = app_state.commits[0]
+                    app_state.git_selected_commit = c0.hash.clone()
+                    app_state.git_commit_detail = app_state.eng.git.commit_show(app_state.eng.workspace_root, c0.hash)
+                }
+            }
             if !app_state.eng.git_status.files.is_empty() {
                 let first_f = app_state.eng.git_status.files[0]
                 app_state.git_selected_path = first_f.path.clone()
@@ -6152,7 +6184,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                     app_state.pending_image_decode_path = std.path.join(app_state.eng.workspace_root, first_f.path)
                 }
             }
-        } else if vname == "agent-chat" || vname == "agent" || vname == "history" || vname == "agent-new" || vname == "general" || vname == "drawer" {
+        } else if vname == "agent-chat" || vname == "agent" || vname == "agent-top" || vname == "history" || vname == "agent-new" || vname == "general" || vname == "drawer" {
             app_state.mode = .Agent
             app_state.agent_pane = .Chat
             app_state.show_sidebar = vname == "agent" || vname == "general"
@@ -6186,7 +6218,11 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     }
     if std.sys.Env.var("FORGE_BLOOD_VIEW") is .Some(view) {
         let vname = view.trim()
-        if vname == "agent-new" {
+        if vname == "agent-top" {
+            app_state.chat_follow_bottom = false
+            app_state.chat_anchor_msg_idx = .Some(0u64)
+            app_state.chat_up_offset_px = 0.0
+        } else if vname == "agent-new" {
             let ns = app_state.eng.rakit.agents.create_session("orchestrator", app_state.eng.workspace_root, "")
             app_state.active_session_id = ns.id.clone()
             app_state.prompt_draft = ""

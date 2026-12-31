@@ -38,14 +38,117 @@ pub struct DiffHunk {
     pub lines: Vec<str> = []
 }
 
-/// Recent commit entry.
+/// Recent commit entry with parent SHAs for real DAG commit-graph lane rendering.
 @derive(Eq, Show)
 pub struct GitCommit {
     hash: str
     short_hash: str
+    parents: Vec<str> = []
     author: str
     date: str
     subject: str
+}
+
+/// Precomputed parent-SHA commit graph row for continuous multi-lane DAG rendering.
+@derive(Eq, Show)
+pub struct CommitGraphRow {
+    pub col: u64 = 0
+    pub lane_count: u64 = 1
+    pub incoming_cols: Vec<u64> = []
+    pub pass_cols: Vec<u64> = []
+    pub merge_cols: Vec<u64> = []
+    pub next_cols: Vec<u64> = []
+}
+
+/// Compute continuous parent-SHA graph lanes matching standard git log `--graph` topology.
+pub fn compute_commit_graph_lanes(commits: [GitCommit]) -> Vec<CommitGraphRow> {
+    let active: Vec<str> = []
+    let out: Vec<CommitGraphRow> = []
+    for ci in 0..commits.len() {
+        let c = commits[ci]
+        let found: i64 = -1
+        for li in 0..active.len() {
+            if active[li] == c.hash {
+                found = li.to_i64()
+                break
+            }
+        }
+        let col: u64 = 0
+        if found >= 0 {
+            col = found.to_u64()
+        } else {
+            col = active.len()
+            active.push(c.hash.clone())
+        }
+        let incoming: Vec<u64> = []
+        let pass: Vec<u64> = []
+        for li in 0..active.len() {
+            if active[li] == c.hash {
+                incoming.push(li)
+            } else {
+                pass.push(li)
+            }
+        }
+        // Replace active slot(s) pointing at `c.hash` with its parents.
+        let merge_cols: Vec<u64> = []
+        let next_active: Vec<str> = []
+        let placed_first = false
+        for li in 0..active.len() {
+            let h = active[li]
+            if h == c.hash {
+                if !placed_first {
+                    if !c.parents.is_empty() {
+                        next_active.push(c.parents[0].clone())
+                    }
+                    placed_first = true
+                }
+            } else {
+                // Keep non-duplicate lanes alive.
+                let dup = false
+                for nh in next_active {
+                    if nh == h { dup = true; break }
+                }
+                if !dup { next_active.push(h.clone()) }
+            }
+        }
+        // Add extra merge parents onto free lanes.
+        for pi in 1..c.parents.len() {
+            let ph = c.parents[pi]
+            let p_col: i64 = -1
+            for nl in 0..next_active.len() {
+                if next_active[nl] == ph { p_col = nl.to_i64(); break }
+            }
+            if p_col < 0 && next_active.len() < 6 {
+                merge_cols.push(next_active.len())
+                next_active.push(ph.clone())
+            } else if p_col >= 0 {
+                merge_cols.push(p_col.to_u64())
+            }
+        }
+        let next_cols: Vec<u64> = []
+        if !c.parents.is_empty() {
+            for nl in 0..next_active.len() {
+                if next_active[nl] == c.parents[0] {
+                    next_cols.push(nl)
+                    break
+                }
+            }
+        }
+        let max_l = active.len()
+        if next_active.len() > max_l { max_l = next_active.len() }
+        if max_l == 0 { max_l = 1 }
+        if max_l > 6 { max_l = 6 }
+        out.push(CommitGraphRow {
+            col: if col >= 6 { 5 } else { col },
+            lane_count: max_l,
+            incoming_cols: incoming,
+            pass_cols: pass,
+            merge_cols,
+            next_cols,
+        })
+        active = next_active
+    }
+    out
 }
 
 /// Git operations engine delegating to system `git` via `std.sys.Process`.
@@ -258,10 +361,25 @@ pub fn parse_commit_log(output: str) -> Vec<GitCommit> {
             continue
         }
         let parts = trimmed.split("\x1f")
-        if parts.len() >= 5 {
+        if parts.len() >= 6 {
+            let parents: Vec<str> = []
+            for p in parts[2].trim().split(" ") {
+                let pt = p.trim()
+                if !pt.is_empty() { parents.push(pt) }
+            }
             commits.push(GitCommit {
                 hash: parts[0].trim(),
                 short_hash: parts[1].trim(),
+                parents,
+                author: parts[3].trim(),
+                date: parts[4].trim(),
+                subject: parts[5].replace("\r", " ").replace("\n", " ").trim(),
+            })
+        } else if parts.len() >= 5 {
+            commits.push(GitCommit {
+                hash: parts[0].trim(),
+                short_hash: parts[1].trim(),
+                parents: [],
                 author: parts[2].trim(),
                 date: parts[3].trim(),
                 subject: parts[4].replace("\r", " ").replace("\n", " ").trim(),
@@ -562,7 +680,7 @@ pub fn GitEngine.apply_patch_text(_g: GitEngine, repo_path: str, patch_text: str
 }
 
 pub fn GitEngine.recent_commits(_g: GitEngine, repo_path: str, limit: u64 = 20) -> Vec<GitCommit> needs { std.sys.Process } {
-    let raw = run_git(repo_path, ["log", "-n", "$limit", "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s", "--date=short"]) catch {
+    let raw = run_git(repo_path, ["log", "-n", "$limit", "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ad%x1f%s", "--date=short"]) catch {
         _ => return [],
     }
     parse_commit_log(raw)
@@ -631,7 +749,7 @@ pub fn GitEngine.blame_file(_g: GitEngine, repo_path: str, file_path: str) -> st
 pub fn GitEngine.file_history(_g: GitEngine, repo_path: str, file_path: str, limit: u64 = 25) -> Vec<GitCommit> needs { std.sys.Process } {
     let fp = file_path.trim()
     if fp.is_empty() { return [] }
-    let raw = run_git(repo_path, ["log", "-n", "$limit", "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s", "--date=short", "--follow", "--", fp]) catch {
+    let raw = run_git(repo_path, ["log", "-n", "$limit", "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ad%x1f%s", "--date=short", "--follow", "--", fp]) catch {
         _ => return [],
     }
     parse_commit_log(raw)

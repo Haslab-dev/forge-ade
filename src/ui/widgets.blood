@@ -718,12 +718,35 @@ priv fn extract_file_links(text: str) -> Vec<(str, str)> {
     out
 }
 
-/// Strip raw ` (file:///...)` URLs from display text so highlighted file pills replace them cleanly.
+/// Strip raw ` (file:///...)` URLs and unwrap `[label](file:///...)` so highlighted file pills replace them cleanly.
 priv fn clean_file_urls_for_display(text: str) -> str {
-    if !text.contains("(file://") {
-        return text.clone()
+    let cur = text.clone()
+    // First convert `[label](file://...)` -> `label` so no stray `[label]` brackets survive!
+    loop (guard: u64 = 0) {
+        if guard >= 24 { break }
+        let mid = cur.find("](file://") catch { _ => break }
+        let close = cur.find_from(")", mid + 9) catch { _ => break }
+        let open: u64 = 0
+        let found_open = false
+        let scan: u64 = 0
+        while scan < mid {
+            if cur.byte(scan) == 91u8 {
+                open = scan
+                found_open = true
+            }
+            scan += 1
+        }
+        if !found_open { break }
+        let head = cur[0..open].clone()
+        let label = cur[(open + 1)..mid].clone()
+        let tail = cur[(close + 1)..cur.len()].clone()
+        cur = "${head}${label}${tail}"
+        continue(guard + 1)
     }
-    let parts = text.split("(file://")
+    if !cur.contains("(file://") {
+        return cur
+    }
+    let parts = cur.split("(file://")
     let out = parts[0].trim_end()
     let i: u64 = 1
     while i < parts.len() {
@@ -751,15 +774,18 @@ priv fn draw_clickable_file_pills(
 ) {
     let links = extract_file_links(text)
     if links.is_empty() { return }
+    let kt = s.kit_theme()
     let is_dark = pal.canvas < 0x808080
     let link_hex: u32 = if is_dark { 0x60A5FA } else { 0x2563EB }
     let c_link = forge_ade_blood.core.theme.rgb(link_hex)
     let st_fp = v.style(ui.Style {
         hover_bg: .Some(ui.Color.from_rgb(link_hex, 0.16)),
+        pressed_bg: .Some(ui.Color.from_rgb(link_hex, 0.24)),
         radius: 4.0,
         pad: ui.Insets.xy(4.0, 1.5),
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
-    let st_fpt = v.style(ui.Style { color: .Some(c_link), font: forge_ade_blood.core.theme.font_medium(12.0) })
+    let st_fpt = v.style(ui.Style { color: .Some(c_link), font: kt.font(12.0, .Medium) })
     let cap = if links.len() > 6 { 6 } else { links.len() }
     v.col("${key}-fps", ui.Box { w: .Fill, gap: 3.0, align: .Start, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
         for li in 0..cap {
@@ -775,6 +801,7 @@ priv fn draw_clickable_file_pills(
 }
 
 priv fn draw_rich_inline_text(
+    kt: forge_ade_blood.ui.kit.KitTheme,
     key: str,
     raw: str,
     mut v: ui.View<Msg>,
@@ -786,29 +813,51 @@ priv fn draw_rich_inline_text(
     for sp in spans {
         if !(sp.kind is .Plain) { has_rich = true; break }
     }
-    let st_plain = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: forge_ade_blood.core.theme.font_body(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
-    if !has_rich || cleaned.len() > 110 {
-        v.text(key, forge_ade_blood.ui.markdown.strip_inline_plain(cleaned), st_plain)
-        return
-    }
-    let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: forge_ade_blood.core.theme.font_semibold(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
-    let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: forge_ade_blood.core.theme.font_body(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
-    let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: forge_ade_blood.core.theme.font_body(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
+    let body_pt = forge_ade_blood.core.theme.CHAT_FONT_SIZE
+    let st_plain = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_body(body_pt) })
+    let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font(body_pt, .SemiBold) })
+    let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font_body(body_pt) })
+    let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: kt.font_body(body_pt) })
     let st_code = v.style(ui.Style {
         color: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)),
         border: .Some(pal.c_border_subtle()),
         border_w: 1.0,
         radius: 4.0,
-        pad: ui.Insets.xy(4.0, 1.0),
-        font: forge_ade_blood.core.theme.font_code(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO),
+        pad: ui.Insets.xy(4.0, 0.5),
+        font: kt.font_mono(12.2, .Medium),
     })
-    let st_link = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.running)), font: forge_ade_blood.core.theme.font_medium(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
-    v.row(key, ui.Box { w: .Fill, gap: 0.0, align: .Start }) { mut v =>
+    let st_link = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.running)), font: kt.font(body_pt, .Medium) })
+    if !has_rich {
+        v.text(key, forge_ade_blood.ui.markdown.strip_inline_plain(cleaned), st_plain)
+        return
+    }
+    // For longer wrapped lines (`> 92` chars), keep a clean stacked bold lead-in (`**Label:**` -> wrapped body)
+    // instead of overflowing a non-wrapping `v.row` or throwing away the bold heading hierarchy!
+    if cleaned.len() > 92 {
+        if spans.len() >= 2 && (spans[0].kind is .Bold) {
+            let lead = forge_ade_blood.ui.markdown.strip_inline_plain(spans[0].text).trim()
+            let rest = ""
+            for si in 1..spans.len() {
+                rest = "${rest}${spans[si].text}"
+            }
+            let rest_clean = forge_ade_blood.ui.markdown.strip_inline_plain(rest).trim_start()
+            if !lead.is_empty() && !rest_clean.is_empty() {
+                v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.text("${key}-ld", lead, st_bold)
+                    v.text("${key}-rs", rest_clean, st_plain)
+                }
+                return
+            }
+        }
+        v.text(key, forge_ade_blood.ui.markdown.strip_inline_plain(cleaned), st_plain)
+        return
+    }
+    v.row(key, ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
         for si in 0..spans.len() {
             let sp = spans[si]
             match sp.kind {
-                .Plain => v.text("${key}-s$si", sp.text, st_plain),
+                .Plain => v.text("${key}-s$si", forge_ade_blood.ui.markdown.strip_inline_plain(sp.text), st_plain),
                 .Bold => v.text("${key}-s$si", forge_ade_blood.ui.markdown.strip_inline_plain(sp.text), st_bold),
                 .Italic => v.text("${key}-s$si", forge_ade_blood.ui.markdown.strip_inline_plain(sp.text), st_italic),
                 .Strike => v.text("${key}-s$si", forge_ade_blood.ui.markdown.strip_inline_plain(sp.text), st_strike),
@@ -832,6 +881,7 @@ pub fn draw_markdown_message(
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
 ) {
+    let kt = s.kit_theme()
     let is_dark = pal.canvas < 0x808080
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
@@ -839,14 +889,14 @@ pub fn draw_markdown_message(
     let c_border = forge_ade_blood.core.theme.rgb(pal.border)
     let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
 
-    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_heading(26.0, forge_ade_blood.core.theme.FACE_GEIST_BOLD), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } })
-    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_heading(22.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 2.0, specified: true } })
-    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_heading(17.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 1.0, specified: true } })
-    let st_h4 = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_heading(14.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD), pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 1.0, specified: true } })
-    let st_body = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_body(forge_ade_blood.core.theme.CHAT_FONT_SIZE) })
-    let st_num = v.style(ui.Style { color: .Some(c_accent), font: forge_ade_blood.core.theme.font_tabular(13.0, forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM) })
-    let st_lang = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_mono(11.0) })
-    let st_code = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_code(13.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    // Cohesive, strictly-descending typographic scale synced to user `font_size` preference!
+    let st_h1 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(19.0, .Bold), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h2 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(16.5, .SemiBold), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 2.0, specified: true } })
+    let st_h3 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(14.5, .SemiBold), pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 1.0, specified: true } })
+    let st_h4 = v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(13.5, .SemiBold), pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 1.0, specified: true } })
+    let st_num = v.style(ui.Style { color: .Some(c_accent), font: kt.font_mono(12.5, .Medium), pad: ui.Insets { left: 0.0, top: 1.5, right: 0.0, bottom: 0.0, specified: true } })
+    let st_lang = v.style(ui.Style { color: .Some(c_muted), font: kt.font_mono(10.5, .Medium) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: kt.font_code(12.5, .Regular) })
     let st_code_card = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)),
         border: .Some(pal.c_border_subtle()),
@@ -871,8 +921,8 @@ pub fn draw_markdown_message(
     let st_tbl_row = v.style(ui.Style {
         pad: ui.Insets.xy(10.0, 5.0),
     })
-    let st_tbl_htx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(12.5) })
-    let st_tbl_ctx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.5) })
+    let st_tbl_htx = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.5, .SemiBold) })
+    let st_tbl_ctx = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.5, .Regular) })
     let st_tbl_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
     let bi: u64 = 0
     while bi < blocks.len() {
@@ -918,19 +968,19 @@ pub fn draw_markdown_message(
                 v.text("md-$msg_id-$bi", text, hs)
             }
             .Paragraph { text } => {
-                draw_rich_inline_text("md-$msg_id-$bi", text, mut v, pal)
+                draw_rich_inline_text(kt, "md-$msg_id-$bi", text, mut v, pal)
                 draw_clickable_file_pills(s, "md-p-$msg_id-$bi", text, mut v, pal)
             }
             .Quote { text } => {
                 let st_qbar = v.style(ui.Style { bg: .Some(c_accent), radius: 2.0 })
-                let st_qtx = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(13.0) })
+                let st_qtx = v.style(ui.Style { color: .Some(c_muted), font: kt.font_body(13.0) })
                 v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                     v.rect("md-qb-$msg_id-$bi", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: st_qbar })
-                    v.text("md-qt-$msg_id-$bi", text, st_qtx)
+                    v.text("md-qt-$msg_id-$bi", forge_ade_blood.ui.markdown.strip_inline_plain(clean_file_urls_for_display(text)), st_qtx)
                 }
             }
             .TableRow { cells } => {
-                let st_tr = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(c_border), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(8.0, 4.0) })
+                let st_tr = v.style(ui.Style { bg: .Some(c_toolbar), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(8.0, 4.0) })
                 v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 10.0, style: st_tr }) { mut v =>
                     for ci in 0..cells.len() {
                         v.text("md-tc-$msg_id-$bi-$ci", cells[ci], st_code)
@@ -940,8 +990,10 @@ pub fn draw_markdown_message(
             .Bullet { text } => {
                 v.col("md-bw-$msg_id-$bi", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
                     v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, align: .Start }) { mut v =>
-                        v.text("md-b-$msg_id-$bi", "•", st_num)
-                        draw_rich_inline_text("md-t-$msg_id-$bi", text, mut v, pal)
+                        v.row("md-bg-$msg_id-$bi", ui.Box { w: .Fixed { pt: 12.0 }, justify: .Center }) { mut v =>
+                            v.text("md-b-$msg_id-$bi", "•", st_num)
+                        }
+                        draw_rich_inline_text(kt, "md-t-$msg_id-$bi", text, mut v, pal)
                     }
                     draw_clickable_file_pills(s, "md-bf-$msg_id-$bi", text, mut v, pal)
                 }
@@ -949,8 +1001,10 @@ pub fn draw_markdown_message(
             .Numbered { prefix, text } => {
                 v.col("md-nw-$msg_id-$bi", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
                     v.row("md-$msg_id-$bi", ui.Box { w: .Fill, gap: 8.0, align: .Start }) { mut v =>
-                        v.text("md-n-$msg_id-$bi", prefix, st_num)
-                        draw_rich_inline_text("md-t-$msg_id-$bi", text, mut v, pal)
+                        v.row("md-ng-$msg_id-$bi", ui.Box { w: .Fixed { pt: 22.0 }, justify: .End }) { mut v =>
+                            v.text("md-n-$msg_id-$bi", prefix, st_num)
+                        }
+                        draw_rich_inline_text(kt, "md-t-$msg_id-$bi", text, mut v, pal)
                     }
                     draw_clickable_file_pills(s, "md-nf-$msg_id-$bi", text, mut v, pal)
                 }
@@ -1020,7 +1074,7 @@ pub fn draw_markdown_message(
                             } else {
                                 cline
                             }
-                            draw_syntax_line("md-cc-$msg_id-$bi-$li", disp_cl, syn_lang, is_dark, 13.0, mut v)
+                            draw_syntax_line("md-cc-$msg_id-$bi-$li", disp_cl, syn_lang, is_dark, kt.pt(12.5), mut v)
                             li += 1
                         }
                     }

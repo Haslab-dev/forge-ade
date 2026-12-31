@@ -1156,6 +1156,9 @@ pub struct AppState {
     composer_expanded: bool = false
     chat_follow_bottom: bool = true
     chat_up_offset_px: f32 = 0.0
+    chat_max_up_px: f32 = 0.0
+    chat_anchor_min_up_px: f32 = 0.0
+    chat_anchor_max_up_px: f32 = 0.0
     chat_anchor_msg_idx: Option<u64> = .None
     tooltip: forge_ade_blood.ui.kit.TooltipState = forge_ade_blood.ui.kit.TooltipState.new()
     titlebar_left_inset: f32 = 78.0
