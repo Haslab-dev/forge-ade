@@ -182,7 +182,12 @@ pub fn draw_bots_right_inspector(
                         v.row("bi-pf-acts", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
                             chip_btn(mut v, "bi-save", "Save profile", "", true, pal, Msg.SaveBotsProfile)
                             chip_btn(mut v, "bi-pause", if b.paused { "Resume" } else { "Pause" }, "", b.paused, pal, Msg.ToggleBotPaused { bot_id: b.id.clone() })
-                            chip_btn(mut v, "bi-del", "Delete", "", false, pal, Msg.DeleteBot { bot_id: b.id.clone() })
+                            if s.bot_confirm_delete_id == b.id {
+                                chip_btn(mut v, "bi-del-ok", "Sure?", "", true, pal, Msg.DeleteBot { bot_id: b.id.clone() })
+                                hdr_tabler_btn(s, mut v, "bi-del-no", "X", false, pal, Msg.CancelDeleteBot)
+                            } else {
+                                chip_btn(mut v, "bi-del", "Delete", "", false, pal, Msg.RequestDeleteBot { bot_id: b.id.clone() })
+                            }
                         }
                     }
                 }

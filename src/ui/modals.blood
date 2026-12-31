@@ -420,17 +420,27 @@ pub fn draw_active_modal(
                             hdr_tabler_btn(s, mut v, "mwt-x", "X", false, pal, Msg.CloseOverlays)
                         }
                     }
+                    v.row("mwt-add", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.field("mwt-pin", "Path (../wt-feat)", s.git_new_wt_path, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetGitNewWtPath { value: val } })
+                        v.field("mwt-bin", "Branch", s.git_new_wt_branch, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetGitNewWtBranch { value: val } })
+                        primary_btn(mut v, "mwt-go", "Add", "", pal, Msg.GitAddWorktree)
+                    }
                     if s.eng.worktrees.is_empty() {
                         v.text("mwt-none", "No git worktrees detected in this workspace.", st_mu)
                     } else {
                         for wi in 0..s.eng.worktrees.len() {
                             let wt = s.eng.worktrees[wi]
-                            v.row("mwt-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_sub }) { mut v =>
+                            v.row("mwt-$wi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_sub }) { mut v =>
                                 v.col("mwtl-$wi", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                     v.text("mwtb-$wi", "${wt.branch}  (${wt.head})", st_tx)
                                     v.text("mwtp-$wi", wt.path, st_mu)
                                 }
-                                chip_btn(mut v, "mwts-$wi", "Open", "folder", false, pal, Msg.SwitchWorkspace { dir: wt.path.clone() })
+                                v.row("mwta-$wi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                    chip_btn(mut v, "mwts-$wi", "Open", "", wt.path == s.eng.workspace_root, pal, Msg.SwitchWorkspace { dir: wt.path.clone() })
+                                    if wt.path != s.eng.workspace_root {
+                                        hdr_tabler_btn(s, mut v, "mwtrm-$wi", "Trash", false, pal, Msg.GitRemoveWorktree { path: wt.path.clone() })
+                                    }
+                                }
                             }
                         }
                     }

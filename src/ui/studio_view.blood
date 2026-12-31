@@ -402,8 +402,8 @@ pub fn draw_studio_surface(
                                             v.text("spl-n-$li", lyr.name, st_text)
                                         }
                                         v.row("spl-a-$li", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
-                                            chip_btn(mut v, "spl-v-$li", if lyr.visible { "👁" } else { "○" }, "", lyr.visible, pal, Msg.PaintToggleLayerVis { index: li })
-                                            chip_btn(mut v, "spl-l-$li", if lyr.locked { "🔒" } else { "🔓" }, "", lyr.locked, pal, Msg.PaintToggleLayerLock { index: li })
+                                            hdr_tabler_btn(s, mut v, "spl-v-$li", if lyr.visible { "Eye" } else { "EyeOff" }, lyr.visible, pal, Msg.PaintToggleLayerVis { index: li })
+                                            hdr_tabler_btn(s, mut v, "spl-l-$li", if lyr.locked { "Lock" } else { "Circle" }, lyr.locked, pal, Msg.PaintToggleLayerLock { index: li })
                                         }
                                     }
                                     v.row("spl-op-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>

@@ -603,6 +603,8 @@ pub enum Msg {
     SaveBotsProfile
     ToggleBotPaused { bot_id: str }
     DeleteBot { bot_id: str }
+    RequestDeleteBot { bot_id: str }
+    CancelDeleteBot
     ApproveSessionTool { session_id: str }
     SetBotProfileEdit { value: str }
     SwitchAntigravityAccount { account_id: str }
@@ -1129,6 +1131,7 @@ pub struct AppState {
     ssh_passphrase_draft: str = ""
     ssh_test_status: str = ""
     ssh_confirm_delete_id: str = ""
+    bot_confirm_delete_id: str = ""
     editor_split_ratio: f32 = 0.5
     editor_secondary_path: str = ""
     editor_secondary_draft: str = ""

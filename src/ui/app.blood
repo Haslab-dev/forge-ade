@@ -1839,7 +1839,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.toast_tone = .Info
             s.pending = .SaveBots
         }
+        .RequestDeleteBot { bot_id } => s.bot_confirm_delete_id = bot_id,
+        .CancelDeleteBot => s.bot_confirm_delete_id = "",
         .DeleteBot { bot_id } => {
+            s.bot_confirm_delete_id = ""
             if s.eng.bots.delete_bot(bot_id) {
                 if s.active_bot_id == bot_id {
                     s.active_bot_id = if !s.eng.bots.bots.is_empty() { s.eng.bots.bots[0].id.clone() } else { "" }
