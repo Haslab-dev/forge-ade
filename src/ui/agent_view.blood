@@ -2539,6 +2539,7 @@ pub fn draw_project_context_menu(
         } else if kind == "agent-tab" {
             let sid = payload.clone()
             context_menu_item(s, mut v, "ctx-at-new", "New Task", "Plus", "⌘N", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+            context_menu_item(s, mut v, "ctx-at-rn", "Rename Session", "Pencil", "", false, pal, Msg.OpenRenameSession { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-at-fk", "Fork Session", "GitFork", "", false, pal, Msg.ForkSessionFromMsg { msg_id: "" })
             context_menu_item(s, mut v, "ctx-at-ex", "Export Markdown...", "Download", "", false, pal, Msg.ExportSessionMd { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-at-pin", "Toggle Pin Session", "PinFilled", "", false, pal, Msg.TogglePinSession { session_id: sid.clone() })
@@ -2551,6 +2552,7 @@ pub fn draw_project_context_menu(
         } else if kind == "session" {
             let sid = s.context_session_id.clone()
             context_menu_item(s, mut v, "ctx-pin", "Toggle Pin Session", "PinFilled", "", false, pal, Msg.TogglePinSession { session_id: sid.clone() })
+            context_menu_item(s, mut v, "ctx-rn", "Rename Session", "Pencil", "", false, pal, Msg.OpenRenameSession { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-fk", "Fork Session", "GitFork", "", false, pal, Msg.ForkSessionFromMsg { msg_id: "" })
             context_menu_item(s, mut v, "ctx-ex", "Export Markdown...", "Download", "", false, pal, Msg.ExportSessionMd { session_id: sid.clone() })
             context_menu_item(s, mut v, "ctx-arc", "Archive Session", "Folder", "", false, pal, Msg.ArchiveSession { session_id: sid.clone() })

@@ -213,6 +213,9 @@ pub enum ActiveModal {
     CustomCommands
     ApprovalQueue
     ProjectCustomize
+    RenameSession
+    TerminalURLs
+    ThemePicker
 }
 
 /// Continuous mouse-drawn stroke segment on Studio Paint canvas.
@@ -306,6 +309,7 @@ pub enum PendingAction {
     ReloadAll
     SaveBoard
     SaveBots
+    SaveSessions
     ContinueTurn
     LoadBotInspectorTasks { bot_id: str }
     LoadBotTaskModal { session_id: str }
@@ -700,6 +704,9 @@ pub enum Msg {
     ArchiveSession { session_id: str }
     DeleteSession { session_id: str }
     OpenSessionContextMenu { session_id: str }
+    OpenRenameSession { session_id: str }
+    SetRenameSessionDraft { value: str }
+    CommitRenameSession
     OpenRailBrandMenu
     // Phase 1: Dynamic Multi-Tab Right Drawer, Notes, Changes, DB, Side Chat, Timeline
     AddDrawerTab { tab: RightDrawerTab }
@@ -1043,6 +1050,8 @@ pub struct AppState {
     context_menu_x: f32 = 0.0
     context_menu_y: f32 = 0.0
     customize_project_name: str = ""
+    rename_session_target: str = ""
+    rename_session_draft: str = ""
     customize_project_icon: str = ""
     customize_project_color: str = ""
     editor_hscroll_px: f32 = 0.0

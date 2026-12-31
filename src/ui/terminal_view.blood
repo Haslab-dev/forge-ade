@@ -131,6 +131,7 @@ pub fn draw_live_terminal_pane(
             v.row("${key_prefix}-acts", ui.Box { w: .Hug, gap: if narrow { 2.0 } else { 4.0 }, align: .Center }) { mut v =>
                 if narrow {
                     hdr_tabler_btn(s, mut v, "${key_prefix}-sn", "Book", s.show_term_snippets, pal, Msg.ToggleTermSnippets)
+                    hdr_tabler_btn(s, mut v, "${key_prefix}-lk", "ExternalLink", false, pal, Msg.OpenModal { modal: .TerminalURLs })
                     hdr_tabler_btn(s, mut v, "${key_prefix}-pt", "Plug", false, pal, Msg.TermScanPorts)
                     hdr_tabler_btn(s, mut v, "${key_prefix}-ssh", "Server", false, pal, Msg.OpenModal { modal: .SshHosts })
                     hdr_tabler_btn(s, mut v, "${key_prefix}-ai", "Sparkles", false, pal, Msg.TermExplainWithAi)

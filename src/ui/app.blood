@@ -2629,6 +2629,39 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.context_session_id = session_id
             s.context_menu_kind = "session"
         }
+        .OpenRenameSession { session_id } => {
+            s.context_menu_kind = ""
+            s.rename_session_target = session_id.clone()
+            let cur_title = match s.eng.rakit.agents.get_session(session_id) {
+                .Some(ss) => ss.name.clone(),
+                .None => "",
+            }
+            s.rename_session_draft = cur_title
+            s.active_modal = .RenameSession
+            cmds.focus(ui.key("rn-sess-in"))
+        }
+        .SetRenameSessionDraft { value } => s.rename_session_draft = value,
+        .CommitRenameSession => {
+            let sid = s.rename_session_target.clone()
+            let nm = s.rename_session_draft.trim()
+            if !sid.is_empty() && !nm.is_empty() {
+                if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+                    s.eng.rakit.agents.sessions[idx].name = nm.clone()
+                }
+                for ai in 0..s.eng.all_sessions.len() {
+                    if s.eng.all_sessions[ai].id == sid {
+                        s.eng.all_sessions[ai].title = nm.clone()
+                        break
+                    }
+                }
+                s.pending_queue.push(.SaveSessions)
+                s.toast_message = "Renamed session"
+                s.toast_tone = .Success
+            }
+            s.active_modal = .None
+            s.rename_session_target = ""
+            s.rename_session_draft = ""
+        }
         .OpenRailBrandMenu => {
             s.context_menu_kind = "brand"
         }
@@ -5041,6 +5074,9 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .SaveBots => {
             s.eng.bots.save() catch { _ => {} }
         }
+        .SaveSessions => {
+            s.eng.rakit.agents.save() catch { _ => {} }
+        }
         .CreateNewFile { rel_path } => {
             s.eng.workspace.write_file(rel_path.clone(), "") catch {
                 _ => {
@@ -6125,6 +6161,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 105u32 }, ui.Mods { cmd: true }, Msg.ToggleInlineAi)
         v.key(ui.KeyIn.Char { ch: 104u32 }, ui.Mods { cmd: true }, Msg.ToggleHistoryFlyout)
         v.key(ui.KeyIn.Char { ch: 103u32 }, ui.Mods { cmd: true, shift: true }, Msg.SetMode { mode: .Git })
+        v.key(ui.KeyIn.Char { ch: 108u32 }, ui.Mods { cmd: true, shift: true }, Msg.OpenModal { modal: .TerminalURLs })
         let vw = v.width()
         let vp = forge_ade_blood.ui.kit.viewport_class(vw)
         let compact_vp = vp == .Compact
@@ -6445,6 +6482,38 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         draw_active_modal(s, mut v, pal)
         if s.mode == .Bots && s.show_bot_task_modal {
             draw_bot_task_modal(s, mut v, pal)
+        }
+        if s.music_playing && s.active_modal != .Music {
+            let kt_mu = s.kit_theme()
+            let st_mu_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            let st_mu_bar = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                border: .Some(pal.c_border_subtle()),
+                border_w: 1.0,
+                radius: 999.0,
+                pad: ui.Insets.xy(12.0, 6.0),
+                shadow_blur: 18.0,
+                shadow_dy: 6.0,
+                shadow_alpha: kt_mu.shadow_lg_alpha,
+                blocks_input: true,
+                fade_enter: true,
+                enter_dy: 6.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
+            })
+            let st_mu_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt_mu.font(11.5, .Medium) })
+            let tr_lbl = if s.music_title.is_empty() { "Playing" } else { forge_ade_blood.core.fsutil.clip_ellipsis(s.music_title, 24) }
+            v.col("ov-music-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 14.0, specified: true }, style: st_mu_ov }) { mut v =>
+                v.row("ov-music-bar", ui.Box { w: .Hug, gap: 8.0, align: .Center, style: st_mu_bar }) { mut v =>
+                    let _ = draw_tabler_icon(s, mut v, "omm-ic", "Music", "a", 13.5)
+                    v.row("omm-title", ui.Box { w: .Hug }) { mut v =>
+                        v.on_click(Msg.OpenModal { modal: .Music })
+                        v.text("omm-tt", tr_lbl, st_mu_tx)
+                    }
+                    hdr_tabler_btn(s, mut v, "omm-prev", "ChevronLeft", false, pal, Msg.MusicPrev)
+                    chip_btn(mut v, "omm-pp", "Pause", "", true, pal, Msg.MusicPlayPause)
+                    hdr_tabler_btn(s, mut v, "omm-next", "ChevronRight", false, pal, Msg.MusicNext)
+                }
+            }
         }
         if !s.toast_message.is_empty() {
             let kt_t = s.kit_theme()

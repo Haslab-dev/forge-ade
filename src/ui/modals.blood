@@ -91,6 +91,12 @@ pub fn build_command_palette_entries(s: AppState, q: str) -> Vec<CmdPaletteEntry
             msg: Msg.ToggleTheme,
         })
     }
+    if modal_matches("Theme Picker Palette Font Appearance", q) {
+        out.push(CmdPaletteEntry { key: "cpa-tpk", label: "Theme & Font Picker...", icon: .Palette, shortcut: "UI", msg: Msg.OpenModal { modal: .ThemePicker } })
+    }
+    if modal_matches("Terminal URLs Links Open", q) {
+        out.push(CmdPaletteEntry { key: "cpa-turl", label: "Terminal Links & URLs...", icon: .ExternalLink, shortcut: "⇧⌘L", msg: Msg.OpenModal { modal: .TerminalURLs } })
+    }
     if !q.trim().is_empty() {
         let fshown: u64 = 0
         for fi in 0..s.eng.workspace.files.len() {
@@ -1059,6 +1065,107 @@ pub fn draw_active_modal(
                         v.row("pc-ar", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
                             chip_btn(mut v, "pc-c", "Cancel", "", false, pal, Msg.CloseOverlays)
                             primary_btn(mut v, "pc-ok", "Save Style", "", pal, Msg.SaveProjectCustomize)
+                        }
+                    }
+                }
+            }
+            .RenameSession => {
+                let kt = s.kit_theme()
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(440.0, v.width())
+                v.col("m-rnsess", ui.Box { w: .Fixed { pt: mw }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                    v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.CommitRenameSession)
+                    v.row("rs-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("rs-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "rs-ic", .Pencil, .Accent, 16.0)
+                            v.text("rs-t", "Rename Session", st_h)
+                        }
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "rs-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
+                    }
+                    v.field("rn-sess-in", "Session title...", s.rename_session_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetRenameSessionDraft { value: val } })
+                    v.row("rs-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        chip_btn(mut v, "rs-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                        primary_btn(mut v, "rs-ok", "Save Name", "", pal, Msg.CommitRenameSession)
+                    }
+                }
+            }
+            .TerminalURLs => {
+                let kt = s.kit_theme()
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(560.0, v.width())
+                let mh = forge_ade_blood.ui.kit.responsive_modal_h(400.0, v.height())
+                let found_urls: Vec<str> = []
+                for tab in s.term_rt.tabs {
+                    for u in forge_ade_blood.core.terminal.extract_urls(tab.recent_text) {
+                        let dup = false
+                        for ex in found_urls { if ex == u { dup = true; break } }
+                        if !dup { found_urls.push(u.clone()) }
+                    }
+                }
+                v.col("m-turls", ui.Box { w: .Fixed { pt: mw }, h: .Fixed { pt: mh }, gap: 10.0, style: st_card }) { mut v =>
+                    v.row("tu-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("tu-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "tu-ic", .ExternalLink, .Accent, 16.0)
+                            v.text("tu-t", "Terminal URLs (${found_urls.len()})", st_h)
+                        }
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "tu-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
+                    }
+                    v.scroll("tu-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                        if found_urls.is_empty() {
+                            v.text("tu-empty", "No URLs detected in open terminal tabs yet.", st_mu)
+                        } else {
+                            for ui_i in 0..found_urls.len() {
+                                let url = found_urls[ui_i]
+                                v.row("tu-r-$ui_i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_sub }) { mut v =>
+                                    v.text("tu-u-$ui_i", forge_ade_blood.core.fsutil.clip_ellipsis(url, 52), st_tx)
+                                    v.row("tu-a-$ui_i", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                        chip_btn(mut v, "tu-cp-$ui_i", "Copy", "", false, pal, Msg.CopyText { text: url.clone() })
+                                        primary_btn(mut v, "tu-op-$ui_i", "Open", "", pal, Msg.BrowserOpenUrl { url: url.clone() })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .ThemePicker => {
+                let kt = s.kit_theme()
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(500.0, v.width())
+                let cur_ff = s.eng.theme.font_family
+                v.col("m-tpick", ui.Box { w: .Fixed { pt: mw }, h: .Hug, gap: 12.0, style: st_card }) { mut v =>
+                    v.row("tp-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("tp-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "tp-ic", .Palette, .Accent, 16.0)
+                            v.text("tp-t", "Theme & Typography Picker", st_h)
+                        }
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "tp-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
+                    }
+                    v.col("tp-app", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        v.text("tp-appl", "APPEARANCE", st_mu)
+                        v.row("tp-appr", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            chip_btn(mut v, "tp-dk", "Dark", "", s.eng.theme.dark, pal, if s.eng.theme.dark { Msg.Noop } else { Msg.ToggleTheme })
+                            chip_btn(mut v, "tp-lt", "Light", "", !s.eng.theme.dark, pal, if !s.eng.theme.dark { Msg.Noop } else { Msg.ToggleTheme })
+                        }
+                    }
+                    v.col("tp-pal", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        v.text("tp-pall", "COLOR PALETTE", st_mu)
+                        v.row("tp-pr1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            chip_btn(mut v, "tp-p-obs", "Obsidian", "", s.eng.theme.palette == .Obsidian, pal, Msg.SetPalette { palette: .Obsidian })
+                            chip_btn(mut v, "tp-p-frg", "Forge", "", s.eng.theme.palette == .ForgeDefault, pal, Msg.SetPalette { palette: .ForgeDefault })
+                            chip_btn(mut v, "tp-p-bls", "Blossom", "", s.eng.theme.palette == .Blossom, pal, Msg.SetPalette { palette: .Blossom })
+                            chip_btn(mut v, "tp-p-grv", "Grove", "", s.eng.theme.palette == .Grove, pal, Msg.SetPalette { palette: .Grove })
+                        }
+                        v.row("tp-pr2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            chip_btn(mut v, "tp-p-ocn", "Ocean", "", s.eng.theme.palette == .Ocean, pal, Msg.SetPalette { palette: .Ocean })
+                            chip_btn(mut v, "tp-p-emb", "Ember", "", s.eng.theme.palette == .Ember, pal, Msg.SetPalette { palette: .Ember })
+                            chip_btn(mut v, "tp-p-irs", "Iris", "", s.eng.theme.palette == .Iris, pal, Msg.SetPalette { palette: .Iris })
+                            chip_btn(mut v, "tp-p-gls", "Glass", "", s.eng.theme.palette == .Glass, pal, Msg.SetPalette { palette: .Glass })
+                        }
+                    }
+                    v.col("tp-fnt", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        v.text("tp-fntl", "UI FONT FAMILY", st_mu)
+                        v.row("tp-fntr", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            chip_btn(mut v, "tp-ff-pj", "Plus Jakarta Sans", "", cur_ff != "Geist" && cur_ff != "Inter", pal, Msg.SetFontFamily { family: "Plus Jakarta Sans" })
+                            chip_btn(mut v, "tp-ff-gs", "Geist", "", cur_ff == "Geist", pal, Msg.SetFontFamily { family: "Geist" })
+                            chip_btn(mut v, "tp-ff-in", "Inter", "", cur_ff == "Inter", pal, Msg.SetFontFamily { family: "Inter" })
                         }
                     }
                 }

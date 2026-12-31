@@ -556,3 +556,23 @@ test "editor find/replace options and csv table parser work accurately" {
     assert(cols.len() == 3 && cols[1] == "name")
     assert(rows.len() == 2 && rows[0][1] == "Ada, Lovelace" && rows[0][2] == "uses \"math\"")
 }
+
+test "rename session modal updates active session and command palette exposes ThemePicker and TerminalURLs" {
+    let st = forge_ade_blood.ui.AppState.new(forge_ade_blood.core.engine.ForgeEngine.new("", ""))
+    let ns = st.eng.rakit.agents.create_session("orchestrator", "", "Old Title")
+    st.active_session_id = ns.id.clone()
+    let w = ui.Scene.open<forge_ade_blood.ui.Msg>(256, 1280.0, 760.0)
+    defer w.close()
+
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.OpenRenameSession { session_id: ns.id.clone() }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.active_modal == .RenameSession)
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SetRenameSessionDraft { value: "New Title" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.CommitRenameSession, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.active_modal == .None)
+    assert(st.eng.rakit.agents.sessions[0].name == "New Title")
+
+    let tp = forge_ade_blood.ui.build_command_palette_entries(st, "Theme Picker")
+    assert(tp.len() == 1)
+    let tu = forge_ade_blood.ui.build_command_palette_entries(st, "Terminal URLs")
+    assert(tu.len() == 1)
+}
