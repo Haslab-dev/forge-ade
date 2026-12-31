@@ -722,3 +722,15 @@ test "rakit goal tracker handles start, step cap, completion marker, and cancell
     assert(g2.step() && g2.iteration == 2)
     assert(!g2.step() && g2.status == .Cancelled)
 }
+
+test "rakit telemetry store bounds ring buffer and formats real counts" {
+    let t = forge_ade_blood.rakit.telemetry.TelemetryStore.new(2)
+    t.record_tool("read", true, 12)
+    t.record_tool("bash", false, 45)
+    t.record_tool("edit", true, 8)
+    t.record_turn("builtin", true, 900)
+    assert(t.total_tool_calls == 3 && t.total_tool_errors == 1 && t.total_turns == 1)
+    assert(t.samples.len() == 2)
+    let rep = t.format_report()
+    assert(rep.contains("Tool calls: **3**") && rep.contains("1 error(s)"))
+}

@@ -629,6 +629,7 @@ pub enum Msg {
     AttachFile { path: str }
     RemoveAttachedFile { index: u64 }
     StopActiveTurn
+    CancelGoal
     SendPrompt
     NewSession { persona_id: str }
     NewTaskInProject { name: str, dir: str }

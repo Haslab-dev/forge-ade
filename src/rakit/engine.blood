@@ -45,6 +45,7 @@ pub struct RakitEngine {
     verification: forge_ade_blood.rakit.orchestration.VerificationGate
     swarm: forge_ade_blood.rakit.orchestration.SwarmCoordinator
     goal: forge_ade_blood.rakit.goal.GoalTracker = forge_ade_blood.rakit.goal.GoalTracker {}
+    telemetry: forge_ade_blood.rakit.telemetry.TelemetryStore = forge_ade_blood.rakit.telemetry.TelemetryStore {}
     mcp: forge_ade_blood.rakit.mcp.MCPManager
     plan_mode: forge_ade_blood.rakit.tools_ext.PlanModeState
     file_state: forge_ade_blood.rakit.tools_ext.FileStateTracker
@@ -283,6 +284,7 @@ pub fn RakitEngine.execute_tool_checked(
     e.bus.publish(move ev_start)
 
     let out = e.tools.execute(canon, args, e.workspace)
+    e.telemetry.record_tool(canon, !out.is_error, 0)
     if !out.is_error && (canon == "read" || canon == "read_file") {
         if args.lookup("path") is .Some(rp) {
             e.file_state.mark_read(rp, out.output.len())

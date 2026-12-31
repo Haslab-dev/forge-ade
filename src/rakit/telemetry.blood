@@ -1,0 +1,66 @@
+namespace forge_ade_blood.rakit.telemetry
+
+/// One recorded tool or turn execution metric (zero fake telemetry; recorded only from real executions).
+@derive(Eq, Show)
+pub struct ExecSample {
+    kind: str
+    name: str
+    ok: bool = true
+    duration_ms: u64 = 0
+}
+
+/// Bounded in-memory telemetry ring for the current session/process.
+pub struct TelemetryStore {
+    samples: Vec<ExecSample> = []
+    max_samples: u64 = 200
+    total_tool_calls: u64 = 0
+    total_tool_errors: u64 = 0
+    total_turns: u64 = 0
+}
+
+pub fn TelemetryStore.new(max_samples: u64 = 200) -> TelemetryStore {
+    TelemetryStore {
+        max_samples: if max_samples == 0 { 200 } else { max_samples },
+    }
+}
+
+pub fn TelemetryStore.record_tool(mut t: TelemetryStore, name: str, ok: bool, duration_ms: u64 = 0) {
+    t.total_tool_calls += 1
+    if !ok { t.total_tool_errors += 1 }
+    if t.samples.len() >= t.max_samples {
+        let next: Vec<ExecSample> = []
+        for i in 1..t.samples.len() {
+            next.push(t.samples[i].clone())
+        }
+        t.samples = next
+    }
+    t.samples.push(ExecSample { kind: "tool", name: name.clone(), ok, duration_ms })
+}
+
+pub fn TelemetryStore.record_turn(mut t: TelemetryStore, driver: str, ok: bool, duration_ms: u64 = 0) {
+    t.total_turns += 1
+    if t.samples.len() >= t.max_samples {
+        let next: Vec<ExecSample> = []
+        for i in 1..t.samples.len() {
+            next.push(t.samples[i].clone())
+        }
+        t.samples = next
+    }
+    t.samples.push(ExecSample { kind: "turn", name: driver.clone(), ok, duration_ms })
+}
+
+pub fn TelemetryStore.format_report(t: TelemetryStore) -> str {
+    let out = "### Runtime Telemetry\n"
+    out.push("- Turns recorded: **${t.total_turns}**\n")
+    out.push("- Tool calls: **${t.total_tool_calls}** (${t.total_tool_errors} error(s))\n")
+    if !t.samples.is_empty() {
+        let start = if t.samples.len() > 8 { t.samples.len() - 8 } else { 0 }
+        out.push("\n**Recent Events:**\n")
+        for i in start..t.samples.len() {
+            let s = t.samples[i]
+            let st = if s.ok { "ok" } else { "err" }
+            out.push("- `${s.kind}` **${s.name}** (${st}, ${s.duration_ms}ms)\n")
+        }
+    }
+    out
+}

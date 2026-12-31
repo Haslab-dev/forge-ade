@@ -292,7 +292,7 @@ pub fn extract_active_at_token(draft: str) -> Option<(str, str)> {
 /// Build ordered slash-command & matching skill autocomplete entries `(label, insert_text, desc)`.
 pub fn build_composer_slash_items(s: AppState, pd_trim: str) -> Vec<(str, str, str)> {
     let out: Vec<(str, str, str)> = []
-    let cmds: [(str, str); 19] = [
+    let cmds: [(str, str); 20] = [
         ("/help", "List all built-in slash commands"),
         ("/status", "Show workspace, git, provider, and ACP summary"),
         ("/acp", "List installed ACP CLI drivers"),
@@ -306,6 +306,7 @@ pub fn build_composer_slash_items(s: AppState, pd_trim: str) -> Vec<(str, str, s
         ("/handoff", "Hand off context to another persona/agent"),
         ("/plan", "Enter read-only planning mode"),
         ("/goal", "Run autonomous goal loop until verified"),
+        ("/telemetry", "Show runtime tool & turn telemetry"),
         ("/diff", "Show working tree git diff"),
         ("/usage", "Show account quota & token usage"),
         ("/settings", "Open Preferences overlay"),
@@ -1265,6 +1266,22 @@ pub fn draw_agent_surface(
                         v.text("cap-args", forge_ade_blood.core.fsutil.clip_ellipsis(pending_args, 240), st_muted)
                     }
                 }
+            }
+        }
+        if s.eng.rakit.goal.status == .Active {
+            let st_gl = v.style(ui.Style {
+                bg: .Some(ui.Color.over_srgb(c_canvas, forge_ade_blood.core.theme.rgb(pal.accent), 0.12)),
+                border: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
+                border_w: 1.0,
+                radius: 8.0,
+                pad: ui.Insets.xy(10.0, 5.0),
+            })
+            v.row("comp-goal-pill", ui.Box { w: .Fill, max_w: 800.0, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_gl }) { mut v =>
+                v.row("cgp-l", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    let _ = draw_tabler_icon(s, mut v, "cgp-ic", "Bolt", "a", 13.0)
+                    v.text("cgp-t", forge_ade_blood.core.fsutil.clip_ellipsis(s.eng.rakit.goal.summary(), 72), st_body)
+                }
+                chip_btn(mut v, "cgp-stop", "Stop Goal", "", false, pal, Msg.CancelGoal)
             }
         }
         // Composer Slash (`/`) & File Mention (`@`) Live Autocomplete Menu (matches Go `composer_menu.go`)

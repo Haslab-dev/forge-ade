@@ -392,6 +392,8 @@ priv fn try_slash_command(mut s: AppState, prompt: str) -> bool {
             return false
         }
         reply = "Usage: `/goal <objective>` | `/goal status` | `/goal stop`"
+    } else if tr == "/telemetry" {
+        reply = s.eng.rakit.telemetry.format_report()
     } else if tr == "/diff" {
         s.mode = .Git
         s.pending = .RefreshGit
@@ -2002,6 +2004,12 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if i != index { next.push(s.attached_files[i].clone()) }
             }
             s.attached_files = next
+        }
+        .CancelGoal => {
+            s.eng.rakit.goal.cancel()
+            s.status_banner = "Goal cancelled"
+            s.toast_message = "Goal cancelled"
+            s.toast_tone = .Info
         }
         .StopActiveTurn => {
             s.eng.rakit.turn_session = ""
@@ -3786,6 +3794,7 @@ priv fn finish_acp_progress(mut s: AppState, turn: forge_ade_blood.rakit.acp.Acp
         return
     }
     if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
+        s.eng.rakit.telemetry.record_turn(s.active_driver, !reply_error, 0)
         if !reply_error && s.eng.rakit.goal.status == .Active {
             let gst = s.eng.rakit.goal.inspect_output(turn.text)
             if gst == .Completed {
