@@ -406,6 +406,7 @@ pub enum PendingAction {
     SaveMsgFeedback
     SaveSteerQueues
     SaveProjectOrder
+    SaveKeybindings
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -999,6 +1000,24 @@ pub enum Msg {
     StartTabDrag { session_id: str }
     UpdateTabDrag { x: f32, y: f32 }
     EndTabDrag { zone: str }
+    SetShortcutBinding { action: str, binding: str }
+    ResetShortcutsAll
+    InstallMcpCatalog { name: str, command: str }
+    SyncForgeMcpAgents
+    OpenMacPrivacy { pane: str }
+    SetStudioVaultSort { sort: str }
+    SetPaintTool { tool: str }
+    PaintDuplicateLayer { index: u64 }
+    PaintMergeDownLayer { index: u64 }
+    PaintClearLayer { index: u64 }
+    PaintDeleteLayer { index: u64 }
+    CycleGroupPolicy { group_id: str, field: str }
+    AddBotToGroup { group_id: str, bot_id: str }
+    RemoveBotFromGroup { group_id: str, bot_id: str }
+    SetBotWorkspaceDraft { value: str }
+    SetBotModelDraft { value: str }
+    SetBotLimitationsDraft { value: str }
+    SetBotAvatarDraft { value: str }
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -1308,6 +1327,13 @@ pub struct AppState {
     bot_name_draft: str = ""
     bot_role_draft: str = ""
     bot_prompt_draft: str = ""
+    bot_workspace_draft: str = ""
+    bot_model_draft: str = ""
+    bot_limitations_draft: str = ""
+    bot_avatar_draft: str = ""
+    custom_keybindings: Map<str, str> = Map.new()
+    studio_vault_sort: str = "newest"
+    paint_tool: str = "brush"
     mem_key_draft: str = ""
     mem_content_draft: str = ""
     prompt_draft: str = ""

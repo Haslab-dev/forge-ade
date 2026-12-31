@@ -959,6 +959,12 @@ pub fn draw_settings_surface(
                                         v.end(move shg)
                                     }
                                     v.col("sh-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                        v.row("sh-hdr-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                            v.text("sh-kh", "KEYBINDINGS (${s.custom_keybindings.len()} customized)", st_sec_lbl)
+                                            if !s.custom_keybindings.is_empty() {
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sh-rst", "Reset All", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Xs, icon: .Some(.Refresh) }, kt, Msg.ResetShortcutsAll)
+                                            }
+                                        }
                                         let items: [(str, str); 16] = [
                                             ("Quick Open & Command Palette", "⌘K / ⌘P"),
                                             ("Session Finder", "⌘E"),
@@ -978,9 +984,21 @@ pub fn draw_settings_surface(
                                             ("SSH Remote Hosts", "⇧⌘R"),
                                         ]
                                         for it in items {
+                                            let cur_b = s.custom_keybindings.get_cloned(it.0) ?? it.1.clone()
+                                            let changed = cur_b != it.1
                                             v.row("sc-${it.0}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                                v.text("sct-${it.0}", it.0, st_text)
-                                                forge_ade_blood.ui.kit.kbd(mut v, "sck-${it.0}", it.1, kt)
+                                                v.row("scl-${it.0}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                                    if changed {
+                                                        v.rect("scd-${it.0}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(c_accent), radius: 999.0 }) })
+                                                    }
+                                                    v.text("sct-${it.0}", it.0, st_text)
+                                                }
+                                                v.row("scr-${it.0}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                                    forge_ade_blood.ui.kit.kbd(mut v, "sck-${it.0}", cur_b, kt)
+                                                    if changed {
+                                                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "scrs-${it.0}", .Refresh, .Ghost, .Xs, false, kt, Msg.SetShortcutBinding { action: it.0.clone(), binding: it.1.clone() })
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1472,7 +1490,23 @@ pub fn draw_settings_surface(
                                                         forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "au-del-${sc.id}", .Trash, .Ghost, .Xs, false, kt, Msg.DeleteSettingsSchedule { id: sc.id.clone() })
                                                     }
                                                 }
-                                                v.text("aup-${sc.id}", sc.prompt, st_text)
+                                            v.text("au-p", sc.prompt, st_text)
+                                            }
+                                        }
+                                    }
+                                    let personas = forge_ade_blood.rakit.agent.builtin_agent_defs()
+                                    v.col("au-personas", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                        v.row("au-ph", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                            v.text("au-pt", "Agent Personas & Subagent Orchestrator (${personas.len()})", st_hdr)
+                                            forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "au-pb", "Max Depth 3", .Accent, .None, kt)
+                                        }
+                                        for pa in personas {
+                                            v.row("au-pa-${pa.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
+                                                v.col("au-pal-${pa.id}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                                    v.text("au-pan-${pa.id}", pa.name, st_text)
+                                                    v.text("au-pad-${pa.id}", pa.description, st_muted)
+                                                }
+                                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "au-par-${pa.id}", if pa.read_only { "Read-Only" } else { "Read/Write" }, if pa.read_only { .Muted } else { .Ok }, .None, kt)
                                             }
                                         }
                                     }
@@ -1534,6 +1568,15 @@ pub fn draw_settings_surface(
                                             }
                                         }
                                     } else {
+                                        v.col("mcp-sync-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                            v.row("mcp-sy-h", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                                v.col("mcp-sy-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                                    v.text("mcp-sy-t", "Built-in forge-mcp & Agent Sync", st_hdr)
+                                                    v.text("mcp-sy-d", "${s.eng.rakit.mcp.connections.len()} active MCP connection(s) synced across internal & ACP agents.", st_muted)
+                                                }
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mcp-sy-b", "Sync to All Agents", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Refresh) }, kt, Msg.SyncForgeMcpAgents)
+                                            }
+                                        }
                                         v.col("mcp-add-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                                             v.text("mcp-at", "Add MCP Server", st_hdr)
                                             v.row("mcp-ar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -1541,6 +1584,31 @@ pub fn draw_settings_surface(
                                                 forge_ade_blood.ui.kit.field_input_w(mut v, "mcp-an", "Server name (e.g. filesystem)", s.settings_mcp_name, .Fixed { pt: 180.0 }, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsMcpName { value: val } })
                                                 forge_ade_blood.ui.kit.field_input(mut v, "mcp-ac", "Command (e.g. npx -y @modelcontextprotocol/server-filesystem)", s.settings_mcp_cmd, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsMcpCmd { value: val } })
                                                 forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mcp-add", "Add", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus), disabled: !mcp_can_add }, kt, Msg.AddSettingsMcpServer)
+                                            }
+                                        }
+                                        v.col("mcp-cat-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                            v.text("mcp-cat-t", "MCP Catalog (One-Click Install)", st_hdr)
+                                            let catalog: [(str, str, str); 5] = [
+                                                ("context7", "Live library documentation lookup", "npx -y @upstash/context7-mcp"),
+                                                ("filesystem", "Scoped local filesystem read/write", "npx -y @modelcontextprotocol/server-filesystem ."),
+                                                ("github", "Issues, PRs & repo inspection", "npx -y @modelcontextprotocol/server-github"),
+                                                ("playwright", "Headless browser automation", "npx -y @playwright/mcp@latest"),
+                                                ("fetch", "Clean HTTP/Markdown page fetcher", "uvx mcp-server-fetch"),
+                                            ]
+                                            for ct in catalog {
+                                                let installed = false
+                                                for es in s.eng.integrations.mcp_servers { if es.name == ct.0 { installed = true; break } }
+                                                v.row("mcat-${ct.0}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
+                                                    v.col("mcatl-${ct.0}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                                        v.text("mcatn-${ct.0}", ct.0, st_text)
+                                                        v.text("mcatd-${ct.0}", ct.1, st_muted)
+                                                    }
+                                                    if installed {
+                                                        forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "mcati-${ct.0}", "Added", .Ok, .None, kt)
+                                                    } else {
+                                                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mcatb-${ct.0}", "Install", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.Plus) }, kt, Msg.InstallMcpCatalog { name: ct.0.clone(), command: ct.2.clone() })
+                                                    }
+                                                }
                                             }
                                         }
                                         v.col("mcp-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
@@ -1620,9 +1688,17 @@ pub fn draw_settings_surface(
                                         }
                                     } else if s.tools_subtab == "computer" {
                                         forge_ade_blood.ui.kit.switch_card(mut v, "tc-cu-en", "Enable Computer Use", "Allow authorized agents to inspect screen regions and dispatch GUI input behind approval guardrails.", s.settings_computer_use, kt, Msg.ToggleSettingsComputerUse)
-                                        v.col("tc-cu-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
-                                            v.text("tc-cu-t", "Permission Guardrail", st_hdr)
+                                        v.col("tc-cu-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
+                                            v.text("tc-cu-t", "Permission Guardrail & macOS System Access", st_hdr)
                                             v.text("tc-cu-d", "Current ACP safety policy: ${s.eng.rakit.acp.permission_mode}. Supervised mode requires explicit approval before actions.", st_muted)
+                                            v.row("tc-cu-acc", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
+                                                v.text("tc-cu-al", "Accessibility Control (GUI input)", st_text)
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "tc-cu-ab", "Open Privacy Settings", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.ExternalLink) }, kt, Msg.OpenMacPrivacy { pane: "Privacy_Accessibility" })
+                                            }
+                                            v.row("tc-cu-scr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_subcard }) { mut v =>
+                                                v.text("tc-cu-sl", "Screen Recording (Viewport capture)", st_text)
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "tc-cu-sb", "Open Privacy Settings", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.ExternalLink) }, kt, Msg.OpenMacPrivacy { pane: "Privacy_ScreenCapture" })
+                                            }
                                         }
                                     } else {
                                         v.col("mem-add", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>

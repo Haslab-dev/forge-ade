@@ -39,7 +39,19 @@ pub fn draw_bots_right_inspector(
                     v.rect("bgi-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border) }) })
                     v.scroll("bgi-body", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
                         v.text("bgi-name", g.name, st_hdr)
-                        v.text("bgi-pol", "Who answers: ${g.who_answers}\nBefore act: ${g.before_act}\nMax handoffs: ${g.max_handoffs}", st_mu)
+                        v.text("bgi-pol-ey", "ROUTING & SAFETY POLICY", st_ey)
+                        v.row("bgi-pw", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("bgi-pwl", "Who answers", st_mu)
+                            chip_btn(mut v, "bgi-pwb", g.who_answers, "", false, pal, Msg.CycleGroupPolicy { group_id: g.id.clone(), field: "who_answers" })
+                        }
+                        v.row("bgi-pb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("bgi-pbl", "Before act", st_mu)
+                            chip_btn(mut v, "bgi-pbb", g.before_act, "", false, pal, Msg.CycleGroupPolicy { group_id: g.id.clone(), field: "before_act" })
+                        }
+                        v.row("bgi-ph", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.text("bgi-phl", "Max handoffs", st_mu)
+                            chip_btn(mut v, "bgi-phb", "${g.max_handoffs}", "", false, pal, Msg.CycleGroupPolicy { group_id: g.id.clone(), field: "max_handoffs" })
+                        }
                         v.text("bgi-mh", "MEMBERS (${g.member_bot_ids.len()})", st_ey)
                         for mi in 0..g.member_bot_ids.len() {
                             let mid = g.member_bot_ids[mi]
@@ -47,8 +59,31 @@ pub fn draw_bots_right_inspector(
                             let mname = if s.eng.bots.find_bot(mid) is .Some(mb) { mb.name.clone() } else { mid.clone() }
                             v.row("bgi-m-$mi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
                                 v.text("bgi-mn-$mi", mname, st_tx)
-                                if is_lead {
-                                    v.text("bgi-ml-$mi", "Lead", st_mu)
+                                v.row("bgi-mr-$mi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                    if is_lead {
+                                        v.text("bgi-ml-$mi", "Lead", st_mu)
+                                    } else {
+                                        hdr_tabler_btn(s, mut v, "bgi-mx-$mi", "X", false, pal, Msg.RemoveBotFromGroup { group_id: g.id.clone(), bot_id: mid.clone() })
+                                    }
+                                }
+                            }
+                        }
+                        let has_addable = false
+                        for cb in s.eng.bots.bots {
+                            let already = false
+                            for em in g.member_bot_ids { if em == cb.id { already = true; break } }
+                            if !already { has_addable = true; break }
+                        }
+                        if has_addable {
+                            v.text("bgi-add-ey", "ADD MEMBER", st_ey)
+                            for cb in s.eng.bots.bots {
+                                let already = false
+                                for em in g.member_bot_ids { if em == cb.id { already = true; break } }
+                                if already { continue }
+                                v.row("bgi-ab-${cb.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
+                                    v.on_click(Msg.AddBotToGroup { group_id: g.id.clone(), bot_id: cb.id.clone() })
+                                    v.text("bgi-abn-${cb.id}", cb.name, st_tx)
+                                    let _ = draw_tabler_icon(s, mut v, "bgi-abi-${cb.id}", "Plus", "a", 12.0)
                                 }
                             }
                         }

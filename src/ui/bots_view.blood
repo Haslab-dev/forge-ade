@@ -498,10 +498,11 @@ pub fn draw_bots_surface(
 
         // Centered Create Bot Modal on dark backdrop scrim
         if s.show_create_bot_modal {
-            let st_scrim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.42)), overlay: true, blocks_input: true })
+            let kt_bm = s.kit_theme()
+            let st_scrim = v.style(ui.Style { bg: .Some(kt_bm.scrim), overlay: true, blocks_input: true })
             let st_modal = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-                border: .Some(c_border),
+                border: .Some(pal.c_border_strong()),
                 border_w: 1.0,
                 radius: 14.0,
                 pad: ui.Insets.all(18.0),
@@ -517,10 +518,15 @@ pub fn draw_bots_surface(
                     }
                     let can_create_bot = !s.bot_name_draft.trim().is_empty()
                     v.row("bm-r1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                        forge_ade_blood.ui.kit.field_input(mut v, "bn-name", "Bot name...", s.bot_name_draft, 34.0, s.kit_theme().font(12.5, .Regular), false, s.kit_theme(), { move val => Msg.SetBotNameDraft { value: val } })
-                        forge_ade_blood.ui.kit.field_input(mut v, "bn-role", "Role...", s.bot_role_draft, 34.0, s.kit_theme().font(12.5, .Regular), false, s.kit_theme(), { move val => Msg.SetBotRoleDraft { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "bn-name", "Bot name...", s.bot_name_draft, 34.0, kt_bm.font(12.5, .Regular), false, kt_bm, { move val => Msg.SetBotNameDraft { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "bn-role", "Role...", s.bot_role_draft, 34.0, kt_bm.font(12.5, .Regular), false, kt_bm, { move val => Msg.SetBotRoleDraft { value: val } })
                     }
-                    forge_ade_blood.ui.kit.field_input(mut v, "bn-pr", "System prompt / instructions...", s.bot_prompt_draft, 84.0, s.kit_theme().font(12.5, .Regular), true, s.kit_theme(), { move val => Msg.SetBotPromptDraft { value: val } })
+                    v.row("bm-r2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        forge_ade_blood.ui.kit.field_input(mut v, "bn-ws", "Workspace path (optional)...", s.bot_workspace_draft, 32.0, kt_bm.font_mono(11.5, .Regular), false, kt_bm, { move val => Msg.SetBotWorkspaceDraft { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "bn-mod", "Model override (optional)...", s.bot_model_draft, 32.0, kt_bm.font_mono(11.5, .Regular), false, kt_bm, { move val => Msg.SetBotModelDraft { value: val } })
+                    }
+                    forge_ade_blood.ui.kit.field_input(mut v, "bn-pr", "System prompt / instructions...", s.bot_prompt_draft, 72.0, kt_bm.font(12.5, .Regular), true, kt_bm, { move val => Msg.SetBotPromptDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "bn-lim", "Limitations / guardrails (optional)...", s.bot_limitations_draft, 40.0, kt_bm.font(12.0, .Regular), false, kt_bm, { move val => Msg.SetBotLimitationsDraft { value: val } })
                     v.row("bm-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "bm-cancel", "Cancel", "", false, pal, Msg.ToggleCreateBotModal)
                         primary_btn_state(mut v, "bm-add", "Create Bot", "", can_create_bot, pal, Msg.AddBot)

@@ -166,7 +166,7 @@ pub fn draw_git_surface(
                                 for f in s.eng.git_status.files {
                                     if !f.staged || f.conflict { continue }
                                     let is_sel = f.path == s.git_selected_path
-                                    let cd_s = s.git_diff_cache.get_cloned("s:${f.path}") ?? ""
+                                    let cd_s = s.git_diff_cache.get_cloned("S:${f.path}") ?? ""
                                     let (sa_n, sd_n) = if cd_s.is_empty() { (0u64, 0u64) } else { count_diff_stats(cd_s) }
                                     let st_frow = v.style(ui.Style {
                                         bg: if is_sel { .Some(c_accent_bg) } else { .None },
@@ -205,7 +205,7 @@ pub fn draw_git_surface(
                                 for f in s.eng.git_status.files {
                                     if f.staged || f.conflict { continue }
                                     let is_sel = f.path == s.git_selected_path
-                                    let cd_u = s.git_diff_cache.get_cloned("u:${f.path}") ?? ""
+                                    let cd_u = s.git_diff_cache.get_cloned("U:${f.path}") ?? ""
                                     let (ua_n, ud_n) = if cd_u.is_empty() { (0u64, 0u64) } else { count_diff_stats(cd_u) }
                                     let st_frow = v.style(ui.Style {
                                         bg: if is_sel { .Some(c_accent_bg) } else { .None },

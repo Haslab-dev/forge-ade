@@ -164,6 +164,8 @@ pub fn draw_studio_surface(
                                 }
                                 chip_btn(mut v, "svf-$f", "$f ($cnt)", "", s.studio_vault_filter == f, pal, Msg.SetStudioVaultFilter { filter: f.clone() })
                             }
+                            chip_btn(mut v, "sv-sort", if s.studio_vault_sort == "name" { "Sort: Name" } else { "Sort: Newest" }, "", false, pal, Msg.SetStudioVaultSort { sort: if s.studio_vault_sort == "name" { "newest" } else { "name" } })
+                            primary_btn(mut v, "sv-new-art", "+ New", "", pal, Msg.SetStudioTab { tab: .Canvas })
                         }
                         v.scroll("sv-grid", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
                             let q = forge_ade_blood.rakit.permission.to_lower_ascii(s.studio_vault_search.trim())
@@ -179,6 +181,11 @@ pub fn draw_studio_surface(
                                 }
                                 if !q.is_empty() && !forge_ade_blood.rakit.permission.to_lower_ascii(a.name).contains(q) && !forge_ade_blood.rakit.permission.to_lower_ascii(a.kind).contains(q) { continue }
                                 shown_idx.push(i)
+                            }
+                            if s.studio_vault_sort == "name" {
+                                shown_idx.sort_by { ia, ib =>
+                                    forge_ade_blood.rakit.permission.to_lower_ascii(s.eng.studio.assets[ia].name).cmp(forge_ade_blood.rakit.permission.to_lower_ascii(s.eng.studio.assets[ib].name))
+                                }
                             }
                             if shown_idx.is_empty() {
                                 v.text("sv-none", "No artifacts match the active filter.", st_muted)
@@ -271,10 +278,15 @@ pub fn draw_studio_surface(
                 v.row("stu-paint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     // Left 48px Micro Tool Dock + Brush Swatches
                     v.col("sp-tools", ui.Box { w: .Fixed { pt: 224.0 }, h: .Fill, gap: 10.0, style: st_left }) { mut v =>
-                        v.text("spt-h", "PAINT TOOLS", st_eyebrow)
-                        v.row("spt-modes", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                            chip_btn(mut v, "sp-m-pen", "Brush", "", !s.paint_eraser_mode, pal, Msg.PaintSetEraser { enabled: false })
-                            chip_btn(mut v, "sp-m-era", "Eraser", "", s.paint_eraser_mode, pal, Msg.PaintSetEraser { enabled: true })
+                        v.text("spt-h", "PAINT TOOLS (6)", st_eyebrow)
+                        v.row("spt-modes1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            chip_btn(mut v, "sp-m-pen", "Brush", "", s.paint_tool == "brush" && !s.paint_eraser_mode, pal, Msg.SetPaintTool { tool: "brush" })
+                            chip_btn(mut v, "sp-m-air", "Airbrush", "", s.paint_tool == "airbrush", pal, Msg.SetPaintTool { tool: "airbrush" })
+                            chip_btn(mut v, "sp-m-era", "Eraser", "", s.paint_eraser_mode || s.paint_tool == "eraser", pal, Msg.SetPaintTool { tool: "eraser" })
+                        }
+                        v.row("spt-modes2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            chip_btn(mut v, "sp-m-fil", "Fill", "", s.paint_tool == "fill", pal, Msg.SetPaintTool { tool: "fill" })
+                            chip_btn(mut v, "sp-m-eye", "Picker", "", s.paint_tool == "eyedropper", pal, Msg.SetPaintTool { tool: "eyedropper" })
                             chip_btn(mut v, "sp-m-sym", "SymX", "", s.paint_symmetry_x, pal, Msg.PaintToggleSymmetry)
                         }
                         v.text("spt-c", "COLOR PALETTE", st_eyebrow)
@@ -412,6 +424,16 @@ pub fn draw_studio_surface(
                                         v.row("spl-opb-$li", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
                                             chip_btn(mut v, "spl-om-$li", "-", "", false, pal, Msg.PaintAdjustLayerOpacity { index: li, delta: -0.2 })
                                             chip_btn(mut v, "spl-op-$li", "+", "", false, pal, Msg.PaintAdjustLayerOpacity { index: li, delta: 0.2 })
+                                        }
+                                    }
+                                    v.row("spl-ex-$li", ui.Box { w: .Fill, gap: 3.0, align: .Center }) { mut v =>
+                                        chip_btn(mut v, "spl-dp-$li", "Dup", "", false, pal, Msg.PaintDuplicateLayer { index: li })
+                                        if li > 0 {
+                                            chip_btn(mut v, "spl-mg-$li", "Merge", "", false, pal, Msg.PaintMergeDownLayer { index: li })
+                                        }
+                                        chip_btn(mut v, "spl-cl-$li", "Clear", "", false, pal, Msg.PaintClearLayer { index: li })
+                                        if s.paint_layers.layers.len() > 1 {
+                                            hdr_tabler_btn(s, mut v, "spl-rm-$li", "Trash", false, pal, Msg.PaintDeleteLayer { index: li })
                                         }
                                     }
                                 }

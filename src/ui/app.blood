@@ -2267,15 +2267,166 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetBotNameDraft { value } => s.bot_name_draft = value,
         .SetBotRoleDraft { value } => s.bot_role_draft = value,
         .SetBotPromptDraft { value } => s.bot_prompt_draft = value,
+        .SetBotWorkspaceDraft { value } => s.bot_workspace_draft = value,
+        .SetBotModelDraft { value } => s.bot_model_draft = value,
+        .SetBotLimitationsDraft { value } => s.bot_limitations_draft = value,
+        .SetBotAvatarDraft { value } => s.bot_avatar_draft = value,
         .AddBot => {
             if !s.bot_name_draft.trim().is_empty() {
                 let b = s.eng.bots.add_bot(s.bot_name_draft, s.bot_role_draft, s.bot_prompt_draft)
+                for bi in 0..s.eng.bots.bots.len() {
+                    if s.eng.bots.bots[bi].id == b.id {
+                        if !s.bot_workspace_draft.trim().is_empty() { s.eng.bots.bots[bi].workspace_path = s.bot_workspace_draft.trim() }
+                        if !s.bot_model_draft.trim().is_empty() { s.eng.bots.bots[bi].model = s.bot_model_draft.trim() }
+                        if !s.bot_limitations_draft.trim().is_empty() { s.eng.bots.bots[bi].limitations = s.bot_limitations_draft.trim() }
+                        if !s.bot_avatar_draft.trim().is_empty() { s.eng.bots.bots[bi].avatar = s.bot_avatar_draft.trim() }
+                        break
+                    }
+                }
                 s.pending = .SaveBots
                 s.active_bot_id = b.id.clone()
                 s.bot_name_draft = ""
                 s.bot_role_draft = ""
                 s.bot_prompt_draft = ""
+                s.bot_workspace_draft = ""
+                s.bot_model_draft = ""
+                s.bot_limitations_draft = ""
+                s.bot_avatar_draft = ""
                 s.show_create_bot_modal = false
+            }
+        }
+        .SetShortcutBinding { action, binding } => {
+            s.custom_keybindings.insert(action, binding)
+            s.pending = .SaveKeybindings
+        }
+        .ResetShortcutsAll => {
+            s.custom_keybindings = Map.new()
+            s.pending = .SaveKeybindings
+        }
+        .InstallMcpCatalog { name, command } => {
+            let exists = false
+            for c in s.eng.integrations.mcp_servers { if c.name == name { exists = true; break } }
+            if !exists {
+                s.eng.integrations.mcp_servers.push(forge_ade_blood.core.integrations.McpServerSummary {
+                    name: name.clone(),
+                    command,
+                    server_type: "local",
+                    enabled: true,
+                })
+                s.toast_message = "Installed MCP server: ${name}"
+                s.toast_tone = .Success
+                s.pending = .SaveMcpServersDisk
+            }
+        }
+        .SyncForgeMcpAgents => {
+            s.toast_message = "Synced ${s.eng.integrations.mcp_servers.len()} MCP server(s) to agent configs"
+            s.toast_tone = .Success
+            s.pending = .SaveMcpServersDisk
+        }
+        .OpenMacPrivacy { pane } => {
+            s.pending = .OpenExternalUrl { url: "x-apple.systempreferences:com.apple.preference.security?${pane}" }
+        }
+        .SetStudioVaultSort { sort } => s.studio_vault_sort = sort,
+        .SetPaintTool { tool } => {
+            s.paint_tool = tool.clone()
+            s.paint_eraser_mode = tool == "eraser"
+        }
+        .PaintDuplicateLayer { index } => {
+            if index < s.paint_layers.layers.len() {
+                let src = s.paint_layers.layers[index]
+                let nid = "layer-${s.paint_layers.layers.len() + 1}"
+                s.paint_layers.layers.push(forge_ade_blood.core.paint_layers.PaintLayer {
+                    id: nid.clone(),
+                    name: "${src.name} copy",
+                    visible: src.visible,
+                    opacity: src.opacity,
+                    locked: false,
+                })
+                s.paint_layers.active_id = nid
+            }
+        }
+        .PaintMergeDownLayer { index } => {
+            if index > 0 && index < s.paint_layers.layers.len() {
+                let next_segs: Vec<PaintSegment> = []
+                for sg in s.paint_segments {
+                    let li = if sg.layer_idx == index { index - 1 } else if sg.layer_idx > index { sg.layer_idx - 1 } else { sg.layer_idx }
+                    next_segs.push(PaintSegment { x0: sg.x0, y0: sg.y0, x1: sg.x1, y1: sg.y1, color_hex: sg.color_hex, radius: sg.radius, layer_idx: li, stroke_id: sg.stroke_id, is_eraser: sg.is_eraser })
+                }
+                s.paint_segments = next_segs
+                let next_ls: Vec<forge_ade_blood.core.paint_layers.PaintLayer> = []
+                for k in 0..s.paint_layers.layers.len() {
+                    if k != index { next_ls.push(s.paint_layers.layers[k].clone()) }
+                }
+                s.paint_layers.layers = next_ls
+                s.paint_layers.active_id = s.paint_layers.layers[index - 1].id.clone()
+            }
+        }
+        .PaintClearLayer { index } => {
+            let next_segs: Vec<PaintSegment> = []
+            for sg in s.paint_segments {
+                if sg.layer_idx != index { next_segs.push(sg) }
+            }
+            s.paint_segments = next_segs
+        }
+        .PaintDeleteLayer { index } => {
+            if s.paint_layers.layers.len() > 1 && index < s.paint_layers.layers.len() {
+                let next_segs: Vec<PaintSegment> = []
+                for sg in s.paint_segments {
+                    if sg.layer_idx == index { continue }
+                    let li = if sg.layer_idx > index { sg.layer_idx - 1 } else { sg.layer_idx }
+                    next_segs.push(PaintSegment { x0: sg.x0, y0: sg.y0, x1: sg.x1, y1: sg.y1, color_hex: sg.color_hex, radius: sg.radius, layer_idx: li, stroke_id: sg.stroke_id, is_eraser: sg.is_eraser })
+                }
+                s.paint_segments = next_segs
+                let next_ls: Vec<forge_ade_blood.core.paint_layers.PaintLayer> = []
+                for k in 0..s.paint_layers.layers.len() {
+                    if k != index { next_ls.push(s.paint_layers.layers[k].clone()) }
+                }
+                s.paint_layers.layers = next_ls
+                s.paint_layers.active_id = s.paint_layers.layers[0].id.clone()
+            }
+        }
+        .CycleGroupPolicy { group_id, field } => {
+            for gi in 0..s.eng.bots.groups.len() {
+                if s.eng.bots.groups[gi].id == group_id {
+                    if field == "who_answers" {
+                        let cur = s.eng.bots.groups[gi].who_answers
+                        s.eng.bots.groups[gi].who_answers = if cur == "lead" { "mention" } else if cur == "mention" { "all" } else { "lead" }
+                    } else if field == "before_act" {
+                        let cur = s.eng.bots.groups[gi].before_act
+                        s.eng.bots.groups[gi].before_act = if cur == "ask" { "auto_read" } else if cur == "auto_read" { "auto_all" } else { "ask" }
+                    } else if field == "max_handoffs" {
+                        let cur = s.eng.bots.groups[gi].max_handoffs
+                        s.eng.bots.groups[gi].max_handoffs = if cur >= 8 { 2 } else { cur + 2 }
+                    }
+                    s.pending = .SaveBots
+                    break
+                }
+            }
+        }
+        .AddBotToGroup { group_id, bot_id } => {
+            for gi in 0..s.eng.bots.groups.len() {
+                if s.eng.bots.groups[gi].id == group_id {
+                    let exists = false
+                    for m in s.eng.bots.groups[gi].member_bot_ids { if m == bot_id { exists = true; break } }
+                    if !exists {
+                        s.eng.bots.groups[gi].member_bot_ids.push(bot_id)
+                        s.pending = .SaveBots
+                    }
+                    break
+                }
+            }
+        }
+        .RemoveBotFromGroup { group_id, bot_id } => {
+            for gi in 0..s.eng.bots.groups.len() {
+                if s.eng.bots.groups[gi].id == group_id {
+                    let next_m: Vec<str> = []
+                    for m in s.eng.bots.groups[gi].member_bot_ids {
+                        if m != bot_id { next_m.push(m.clone()) }
+                    }
+                    s.eng.bots.groups[gi].member_bot_ids = next_m
+                    s.pending = .SaveBots
+                    break
+                }
             }
         }
         .RefreshGit => s.pending = .RefreshGit,
@@ -3494,15 +3645,41 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.toast_tone = .Warning
                 return
             }
+            if s.paint_tool == "eyedropper" {
+                let best_d: f32 = 24.0 * 24.0
+                for si in 0..s.paint_segments.len() {
+                    let sg = s.paint_segments[si]
+                    if sg.is_eraser { continue }
+                    let dx = sg.x0 - x
+                    let dy = sg.y0 - y
+                    let d2 = dx * dx + dy * dy
+                    if d2 <= best_d {
+                        best_d = d2
+                        s.paint_color_hex = sg.color_hex
+                    }
+                }
+                s.paint_tool = "brush"
+                return
+            }
+            if s.paint_tool == "fill" {
+                s.paint_stroke_seq += 1
+                let fy: f32 = 16.0
+                while fy <= 440.0 {
+                    s.paint_segments.push(PaintSegment { x0: 0.0, y0: fy, x1: 640.0, y1: fy, color_hex: s.paint_color_hex, radius: 34.0, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: false })
+                    fy += 32.0
+                }
+                return
+            }
             s.paint_pointer_down = true
             s.paint_stroke_seq += 1
             s.paint_last_x = x
             s.paint_last_y = y
+            let rad = if s.paint_tool == "airbrush" { s.paint_brush_px * 2.2 } else { s.paint_brush_px }
             let col = if s.paint_eraser_mode { 0x11151E } else { s.paint_color_hex }
-            s.paint_segments.push(PaintSegment { x0: x, y0: y, x1: x + 0.8, y1: y + 0.8, color_hex: col, radius: s.paint_brush_px, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
+            s.paint_segments.push(PaintSegment { x0: x, y0: y, x1: x + 0.8, y1: y + 0.8, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
             if s.paint_symmetry_x {
                 let mx = 640.0 - x
-                s.paint_segments.push(PaintSegment { x0: mx, y0: y, x1: mx - 0.8, y1: y + 0.8, color_hex: col, radius: s.paint_brush_px, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
+                s.paint_segments.push(PaintSegment { x0: mx, y0: y, x1: mx - 0.8, y1: y + 0.8, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
             }
         }
         .PaintPointerMove { x, y } => {
@@ -3517,10 +3694,11 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     }
                 }
                 if is_locked { return }
+                let rad = if s.paint_tool == "airbrush" { s.paint_brush_px * 2.2 } else { s.paint_brush_px }
                 let col = if s.paint_eraser_mode { 0x11151E } else { s.paint_color_hex }
-                s.paint_segments.push(PaintSegment { x0: s.paint_last_x, y0: s.paint_last_y, x1: x, y1: y, color_hex: col, radius: s.paint_brush_px, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
+                s.paint_segments.push(PaintSegment { x0: s.paint_last_x, y0: s.paint_last_y, x1: x, y1: y, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
                 if s.paint_symmetry_x {
-                    s.paint_segments.push(PaintSegment { x0: 640.0 - s.paint_last_x, y0: s.paint_last_y, x1: 640.0 - x, y1: y, color_hex: col, radius: s.paint_brush_px, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
+                    s.paint_segments.push(PaintSegment { x0: 640.0 - s.paint_last_x, y0: s.paint_last_y, x1: 640.0 - x, y1: y, color_hex: col, radius: rad, layer_idx: act_idx, stroke_id: s.paint_stroke_seq, is_eraser: s.paint_eraser_mode })
                 }
                 s.paint_last_x = x
                 s.paint_last_y = y
@@ -6733,6 +6911,9 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .SaveProjectOrder => {
             save_project_order(s.eng.data_dir, s.eng.project_order)
         }
+        .SaveKeybindings => {
+            save_keybindings(s.eng.data_dir, s.custom_keybindings)
+        }
         .OpenExternalUrl { url } => {
             if !url.trim().is_empty() {
                 let cmd = std.sys.command("open")
@@ -7332,6 +7513,39 @@ priv fn save_steer_queues(data_dir: str, queue: [str]) needs { std.sys.Fs } {
     std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
 }
 
+priv fn load_keybindings(data_dir: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "blood-keybindings.json")
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let el = cur.index(i) catch { _ => break }
+        let k = el.str_or("action", "") catch { _ => "" }
+        let v = el.str_or("binding", "") catch { _ => "" }
+        if !k.is_empty() && !v.is_empty() { out.insert(k, v) }
+        continue(i + 1)
+    }
+    out
+}
+
+priv fn save_keybindings(data_dir: str, kb: Map<str, str>) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let p = std.path.join(data_dir, "blood-keybindings.json")
+    let body = "["
+    let first = true
+    for entry in kb.entries() {
+        let (k, v) = entry
+        if !first { body.push(",") }
+        first = false
+        body.push("{\"action\":${std.json.encode<str>(k)},\"binding\":${std.json.encode<str>(v)}}")
+    }
+    body.push("]")
+    std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
+}
+
 priv fn load_project_order(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     if data_dir.is_empty() { return out }
@@ -7406,6 +7620,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     let app_state = AppState.new(move eng)
     app_state.msg_feedback = load_msg_feedback(app_state.eng.data_dir)
     app_state.queued_prompts = load_steer_queues(app_state.eng.data_dir)
+    app_state.custom_keybindings = load_keybindings(app_state.eng.data_dir)
     let saved_po = load_project_order(app_state.eng.data_dir)
     if !saved_po.is_empty() {
         app_state.eng.project_order = saved_po
