@@ -361,6 +361,9 @@ pub enum PendingAction {
     MusicPlayPause
     MusicNext
     MusicPrev
+    MusicToggleShuffle
+    MusicCycleRepeat
+    MusicClearPlaylist
     RunMcpPlayground
     PruneWorktrees
     SaveProjectCustomize { name: str, icon: str, color_hex: str }
@@ -794,6 +797,9 @@ pub enum Msg {
     MusicPlayPause
     MusicNext
     MusicPrev
+    MusicToggleShuffle
+    MusicCycleRepeat
+    MusicClearPlaylist
     MusicRefresh
     MusicSelectTrack { index: u64 }
     JumpToChatOffset { up_px: f32 }
@@ -1348,6 +1354,8 @@ pub struct AppState {
     music_tracks: Vec<forge_ade_blood.core.music.MusicTrack> = []
     music_current_idx: u64 = 0
     music_volume: u64 = 35
+    music_shuffle: bool = false
+    music_repeat_mode: u8 = 0u8
     mcp_play_server: str = ""
     mcp_play_tool: str = ""
     mcp_play_args: str = "{}"

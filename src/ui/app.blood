@@ -3035,6 +3035,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .MusicPlayPause => s.pending = .MusicPlayPause,
         .MusicNext => s.pending = .MusicNext,
         .MusicPrev => s.pending = .MusicPrev,
+        .MusicToggleShuffle => s.music_shuffle = !s.music_shuffle,
+        .MusicCycleRepeat => s.music_repeat_mode = (s.music_repeat_mode + 1u8) % 3u8,
+        .MusicClearPlaylist => s.pending = .MusicClearPlaylist,
         .MusicRefresh => s.pending = .MusicRefresh,
         .MusicSelectTrack { index } => s.pending = .MusicSelectTrack { index },
         .MusicAddTracks => s.pending = .MusicAddTracks,
@@ -5107,13 +5110,25 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             }
         }
         .MusicNext => {
-            if !s.music_tracks.is_empty() {
-                let next_i = (s.music_current_idx + 1) % s.music_tracks.len()
+            if forge_ade_blood.core.music.pick_next_track_idx(s.music_current_idx, s.music_tracks.len(), s.music_shuffle, s.music_repeat_mode, s.frame_now_ns, false) is .Some(next_i) {
                 s.music_current_idx = next_i
                 let tr = s.music_tracks[next_i]
                 s.music_title = tr.title.clone()
                 s.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, s.music_volume)
             }
+        }
+        .MusicClearPlaylist => {
+            forge_ade_blood.core.wkwebview.audio_stop()
+            forge_ade_blood.core.music.stop_local_audio()
+            s.music_tracks = []
+            s.music_current_idx = 0
+            s.music_playing = false
+            s.music_title = "Playlist empty"
+            s.music_artist = ""
+            let mst = forge_ade_blood.core.music.MusicState { playing: false, title: "", artist: "", current_idx: 0, volume: s.music_volume, tracks: [] }
+            let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+            s.toast_message = "Cleared playlist"
+            s.toast_tone = .Info
         }
         .MusicPrev => {
             if !s.music_tracks.is_empty() {
@@ -6619,11 +6634,17 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 r.invalidate_all()
             }
             if forge_ade_blood.core.wkwebview.audio_poll_finished() && !app_state.music_tracks.is_empty() {
-                let next_i = (app_state.music_current_idx + 1) % app_state.music_tracks.len()
-                app_state.music_current_idx = next_i
-                let tr = app_state.music_tracks[next_i]
-                app_state.music_title = tr.title.clone()
-                app_state.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, app_state.music_volume)
+                match forge_ade_blood.core.music.pick_next_track_idx(app_state.music_current_idx, app_state.music_tracks.len(), app_state.music_shuffle, app_state.music_repeat_mode, now_watch_ns, true) {
+                    .Some(next_i) => {
+                        app_state.music_current_idx = next_i
+                        let tr = app_state.music_tracks[next_i]
+                        app_state.music_title = tr.title.clone()
+                        app_state.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, app_state.music_volume)
+                    }
+                    .None => {
+                        app_state.music_playing = false
+                    }
+                }
                 r.invalidate_all()
             }
         }

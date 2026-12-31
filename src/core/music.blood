@@ -167,6 +167,26 @@ pub fn toggle_play_pause(_app_name: str = "Local Playlist") -> bool needs { std.
     false
 }
 
+/// Pick the next playlist index respecting repeat (`0=off`, `1=all`, `2=one`) and deterministic shuffle.
+pub fn pick_next_track_idx(cur: u64, len: u64, shuffle: bool, repeat_mode: u8, salt: u64, auto_advance: bool) -> Option<u64> {
+    if len == 0 { return .None }
+    if auto_advance && repeat_mode == 2u8 {
+        return .Some(if cur < len { cur } else { 0 })
+    }
+    if shuffle && len > 1 {
+        let step = 1 + (salt % (len - 1))
+        return .Some((cur + step) % len)
+    }
+    let next_i = cur + 1
+    if next_i < len {
+        return .Some(next_i)
+    }
+    if repeat_mode == 1u8 || !auto_advance {
+        return .Some(0)
+    }
+    .None
+}
+
 pub fn next_track(_app_name: str = "Local Playlist") -> bool needs { std.sys.Fs, std.sys.Process } {
     stop_local_audio()
     true

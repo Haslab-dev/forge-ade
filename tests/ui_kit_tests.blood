@@ -478,3 +478,16 @@ test "mid-sentence @ mention token extraction and terminal snippets json round-t
         assert(loaded[1].id == "c2" && loaded[1].category == "git")
     }
 }
+
+test "music shuffle and repeat track picker handles off, all, one, and shuffle" {
+    assert(forge_ade_blood.core.music.pick_next_track_idx(0, 0, false, 0u8, 0, true) is .None)
+    assert(forge_ade_blood.core.music.pick_next_track_idx(2, 3, false, 0u8, 0, true) is .None)
+    assert(forge_ade_blood.core.music.pick_next_track_idx(2, 3, false, 1u8, 0, true) == .Some(0))
+    assert(forge_ade_blood.core.music.pick_next_track_idx(2, 3, false, 2u8, 0, true) == .Some(2))
+    assert(forge_ade_blood.core.music.pick_next_track_idx(2, 3, false, 0u8, 0, false) == .Some(0))
+    let shuf = forge_ade_blood.core.music.pick_next_track_idx(1, 5, true, 0u8, 42, false)
+    assert(shuf is .Some(_))
+    if shuf is .Some(ni) {
+        assert(ni != 1 && ni < 5)
+    }
+}

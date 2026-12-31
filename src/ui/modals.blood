@@ -571,13 +571,13 @@ pub fn draw_active_modal(
                     }
                     v.col("mus-now", ui.Box { w: .Fill, gap: 4.0, style: st_sub }) { mut v =>
                         v.text("mus-title", if s.music_title.is_empty() { "No track selected" } else { s.music_title }, st_tx)
-                        v.text("mus-art", if s.music_artist.is_empty() { "Built-in local player (afplay)" } else { "${s.music_artist} · Vol ${s.music_volume}%" }, st_mu)
-                        v.text("mus-st", if s.music_playing { "Playing" } else { "Stopped" }, if s.music_playing { st_ok } else { st_mu })
+                        v.text("mus-art", if s.music_artist.is_empty() { "Built-in AVAudioPlayer · Vol ${s.music_volume}%" } else { "${s.music_artist} · Vol ${s.music_volume}%" }, st_mu)
+                        v.text("mus-st", if s.music_playing { "Playing" } else { "Paused / Ready" }, if s.music_playing { st_ok } else { st_mu })
                     }
                     v.row("mus-tr", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center }) { mut v =>
                         v.row("mus-trl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-prev", "Prev", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.PlayerTrackPrev) }, kt, Msg.MusicPrev)
-                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-pp", if s.music_playing { "Stop" } else { "Play" }, forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(if s.music_playing { .PlayerStop } else { .PlayerPlay }) }, kt, Msg.MusicPlayPause)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-pp", if s.music_playing { "Pause" } else { "Play" }, forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(if s.music_playing { .PlayerStop } else { .PlayerPlay }) }, kt, Msg.MusicPlayPause)
                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-next", "Next", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.PlayerTrackNext) }, kt, Msg.MusicNext)
                         }
                         v.row("mus-trr", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
@@ -585,6 +585,16 @@ pub fn draw_active_modal(
                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-vd", "-", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.MusicAdjustVolume { delta: -10 })
                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-vu", "+", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.MusicAdjustVolume { delta: 10 })
                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-rf", "Reload", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm, icon: .Some(.Refresh) }, kt, Msg.MusicRefresh)
+                        }
+                    }
+                    v.row("mus-modes", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center }) { mut v =>
+                        v.row("mus-ml", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            chip_btn(mut v, "mus-shuf", if s.music_shuffle { "Shuffle: On" } else { "Shuffle" }, "", s.music_shuffle, pal, Msg.MusicToggleShuffle)
+                            let rep_lbl = if s.music_repeat_mode == 2u8 { "Repeat: 1" } else if s.music_repeat_mode == 1u8 { "Repeat: All" } else { "Repeat: Off" }
+                            chip_btn(mut v, "mus-rep", rep_lbl, "", s.music_repeat_mode > 0u8, pal, Msg.MusicCycleRepeat)
+                        }
+                        if !s.music_tracks.is_empty() {
+                            chip_btn(mut v, "mus-clr", "Clear Playlist", "", false, pal, Msg.MusicClearPlaylist)
                         }
                     }
                     if !s.music_tracks.is_empty() {
