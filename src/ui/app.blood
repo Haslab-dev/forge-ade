@@ -926,6 +926,26 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.git_pr_filter = state.clone()
             s.pending = .GitLoadPrs { state }
         }
+        .ToggleGitPrCreate => s.git_pr_create_open = !s.git_pr_create_open,
+        .SetGitPrTitleDraft { value } => s.git_pr_title_draft = value,
+        .SetGitPrBodyDraft { value } => s.git_pr_body_draft = value,
+        .ToggleGitPrDraftFlag => s.git_pr_draft_flag = !s.git_pr_draft_flag,
+        .GitPrCreate => {
+            if !s.git_pr_title_draft.trim().is_empty() {
+                s.pending = .GitPrCreate
+            }
+        }
+        .GitPrInspect { num } => {
+            s.git_pr_selected_num = num.clone()
+            s.git_pr_detail_text = "Loading PR #${num}..."
+            s.pending = .GitPrInspect { num }
+        }
+        .GitPrCheckout { num } => s.pending = .GitPrCheckout { num },
+        .GitPrMerge { num, method } => s.pending = .GitPrMerge { num, method },
+        .GitPrCloseDetail => {
+            s.git_pr_selected_num = ""
+            s.git_pr_detail_text = ""
+        }
         .SetGitNewWtPath { value } => s.git_new_wt_path = value,
         .SetGitNewWtBranch { value } => s.git_new_wt_branch = value,
         .GitAddWorktree => {
@@ -5662,6 +5682,45 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         }
         .GitLoadPrs { state } => {
             s.git_prs_lines = s.eng.git.list_prs(s.eng.workspace_root, state)
+        }
+        .GitPrCreate => {
+            match s.eng.git.pr_create(s.eng.workspace_root, s.git_pr_title_draft, s.git_pr_body_draft, s.git_pr_draft_flag) {
+                .Ok(url) => {
+                    s.git_pr_create_open = false
+                    s.git_pr_title_draft = ""
+                    s.git_pr_body_draft = ""
+                    s.git_pr_draft_flag = false
+                    s.git_prs_lines = s.eng.git.list_prs(s.eng.workspace_root, s.git_pr_filter)
+                    s.toast_message = if url.is_empty() { "Created pull request" } else { "Created PR: ${url}" }
+                    s.toast_tone = .Success
+                }
+                .Err(e) => {
+                    s.toast_message = "PR create failed: $e"
+                    s.toast_tone = .Danger
+                }
+            }
+        }
+        .GitPrInspect { num } => {
+            s.git_pr_detail_text = s.eng.git.pr_view_detail(s.eng.workspace_root, num)
+        }
+        .GitPrCheckout { num } => {
+            let msg = s.eng.git.pr_checkout(s.eng.workspace_root, num)
+            s.eng.refresh_git()
+            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+            s.git_status_msg = msg.clone()
+            s.toast_message = msg
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitPrMerge { num, method } => {
+            let msg = s.eng.git.pr_merge(s.eng.workspace_root, num, method)
+            s.git_status_msg = msg.clone()
+            s.toast_message = msg
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+            if !s.git_status_msg.contains("failed") {
+                s.git_pr_selected_num = ""
+                s.git_pr_detail_text = ""
+                s.git_prs_lines = s.eng.git.list_prs(s.eng.workspace_root, s.git_pr_filter)
+            }
         }
         .GitWorktreeAdd { path, branch } => {
             s.git_status_msg = s.eng.git.worktree_add(s.eng.workspace_root, path, branch)

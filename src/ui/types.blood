@@ -338,6 +338,10 @@ pub enum PendingAction {
     GitCreateBranch { branch: str }
     GitLoadCommitDetail { hash: str }
     GitLoadPrs { state: str }
+    GitPrCreate
+    GitPrInspect { num: str }
+    GitPrCheckout { num: str }
+    GitPrMerge { num: str, method: str }
     GitWorktreeAdd { path: str, branch: str }
     GitWorktreePrune
     GitMergeBranch { branch: str }
@@ -477,6 +481,15 @@ pub enum Msg {
     GitPullAction
     GitPushAction
     SetGitPrFilter { state: str }
+    ToggleGitPrCreate
+    SetGitPrTitleDraft { value: str }
+    SetGitPrBodyDraft { value: str }
+    ToggleGitPrDraftFlag
+    GitPrCreate
+    GitPrInspect { num: str }
+    GitPrCheckout { num: str }
+    GitPrMerge { num: str, method: str }
+    GitPrCloseDetail
     SetGitNewWtPath { value: str }
     SetGitNewWtBranch { value: str }
     GitAddWorktree
@@ -1085,6 +1098,12 @@ pub struct AppState {
     git_remote_host: str = ""
     git_pr_filter: str = "open"
     git_prs_lines: Vec<str> = []
+    git_pr_create_open: bool = false
+    git_pr_title_draft: str = ""
+    git_pr_body_draft: str = ""
+    git_pr_draft_flag: bool = false
+    git_pr_selected_num: str = ""
+    git_pr_detail_text: str = ""
     git_new_wt_path: str = ""
     git_new_wt_branch: str = ""
     drawer_file_diff_mode: bool = false

@@ -522,37 +522,85 @@ pub fn draw_git_surface(
                     }
                 }
                 .PullRequests => {
-                    v.col("git-pr-col", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
-                        v.row("gpr-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.col("git-pr-col", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                        v.row("gpr-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0 }) { mut v =>
                             v.row("gpr-flt", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                 chip_btn(mut v, "gpr-op", "Open", "", s.git_pr_filter == "open", pal, Msg.SetGitPrFilter { state: "open" })
                                 chip_btn(mut v, "gpr-cl", "Closed", "", s.git_pr_filter == "closed", pal, Msg.SetGitPrFilter { state: "closed" })
                                 chip_btn(mut v, "gpr-all", "All", "", s.git_pr_filter == "all", pal, Msg.SetGitPrFilter { state: "all" })
                             }
-                            chip_tabler_btn(s, mut v, "gpr-ref", "Load PRs (gh)", "Refresh", false, pal, Msg.SetGitPrFilter { state: s.git_pr_filter.clone() })
+                            v.row("gpr-br", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                primary_btn(mut v, "gpr-new", if s.git_pr_create_open { "Hide Form" } else { "+ New PR" }, "", pal, Msg.ToggleGitPrCreate)
+                                chip_tabler_btn(s, mut v, "gpr-ref", "Load PRs (gh)", "Refresh", false, pal, Msg.SetGitPrFilter { state: s.git_pr_filter.clone() })
+                            }
                         }
-                        v.scroll("git-pr-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_scroll }) { mut v =>
-                            if s.git_prs_lines.is_empty() {
-                                v.text("gpr-empty", "No pull requests loaded yet. Click 'Load PRs (gh)' above to query GitHub CLI.", st_muted)
-                            } else {
-                                for pi in 0..s.git_prs_lines.len() {
-                                    let parts = s.git_prs_lines[pi].split("|")
-                                    let num = if !parts.is_empty() { parts[0].clone() } else { "?" }
-                                    let st_pr = if parts.len() > 1 { parts[1].clone() } else { "OPEN" }
-                                    let title = if parts.len() > 2 { parts[2].clone() } else { s.git_prs_lines[pi].clone() }
-                                    let head = if parts.len() > 3 { parts[3].clone() } else { "" }
-                                    let url = if parts.len() > 4 { parts[4].clone() } else { "" }
-                                    let st_row = v.style(ui.Style { bg: .Some(c_elev), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 9.0) })
-                                    v.row("gpr-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
-                                        v.row("gprl-$pi", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                                            let _ = draw_tabler_icon(s, mut v, "gpri-$pi", "GitPullRequest", "ok", 15.0)
-                                            v.col("gprc-$pi", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
-                                                v.text("gprt-$pi", "#${num}  ${title}", st_med)
-                                                v.text("gprs-$pi", "${st_pr} · ${head}", st_muted)
+                        if s.git_pr_create_open {
+                            let st_prc = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(10.0) })
+                            v.col("gpr-create-card", ui.Box { w: .Fill, gap: 6.0, style: st_prc }) { mut v =>
+                                v.field("gpr-nt", "PR title...", s.git_pr_title_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetGitPrTitleDraft { value: val } })
+                                v.field("gpr-nb", "PR description / summary...", s.git_pr_body_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 52.0 } }, { move val => Msg.SetGitPrBodyDraft { value: val } })
+                                v.row("gpr-na", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                    chip_btn(mut v, "gpr-nd", if s.git_pr_draft_flag { "Draft: ON" } else { "Draft: OFF" }, "", s.git_pr_draft_flag, pal, Msg.ToggleGitPrDraftFlag)
+                                    v.row("gpr-nar", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                                        chip_btn(mut v, "gpr-nc", "Cancel", "", false, pal, Msg.ToggleGitPrCreate)
+                                        primary_btn(mut v, "gpr-ns", "Create PR", "", pal, Msg.GitPrCreate)
+                                    }
+                                }
+                            }
+                        }
+                        v.row("git-pr-split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                            v.scroll("git-pr-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_scroll }) { mut v =>
+                                if s.git_prs_lines.is_empty() {
+                                    v.text("gpr-empty", "No pull requests loaded yet. Click 'Load PRs (gh)' above to query GitHub CLI.", st_muted)
+                                } else {
+                                    for pi in 0..s.git_prs_lines.len() {
+                                        let (num, st_pr, title, head, url) = forge_ade_blood.core.git.parse_pr_row(s.git_prs_lines[pi])
+                                        let is_sel = s.git_pr_selected_num == num
+                                        let st_row = v.style(ui.Style {
+                                            bg: .Some(if is_sel { pal.c_active() } else { c_elev }),
+                                            hover_bg: .Some(pal.c_hover()),
+                                            border: .Some(pal.c_border_subtle()),
+                                            border_w: 1.0,
+                                            radius: 8.0,
+                                            pad: ui.Insets.xy(10.0, 8.0),
+                                        })
+                                        v.row("gpr-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_row }) { mut v =>
+                                            v.row("gprl-$pi", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                                                v.on_click(Msg.GitPrInspect { num: num.clone() })
+                                                let _ = draw_tabler_icon(s, mut v, "gpri-$pi", "GitPullRequest", "ok", 15.0)
+                                                v.col("gprc-$pi", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                                    v.text("gprt-$pi", "#${num}  ${title}", st_med)
+                                                    v.text("gprs-$pi", "${st_pr} · ${head}", st_muted)
+                                                }
+                                            }
+                                            v.row("gpra-$pi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                                chip_btn(mut v, "gprck-$pi", "Checkout", "", false, pal, Msg.GitPrCheckout { num: num.clone() })
+                                                if !url.is_empty() {
+                                                    hdr_tabler_btn(s, mut v, "gpro-$pi", "ExternalLink", false, pal, Msg.OpenExternalUrl { url })
+                                                }
                                             }
                                         }
-                                        if !url.is_empty() {
-                                            chip_btn(mut v, "gpro-$pi", "Open in Browser", "", false, pal, Msg.OpenExternalUrl { url })
+                                    }
+                                }
+                            }
+                            if !s.git_pr_selected_num.is_empty() {
+                                let st_det = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(12.0) })
+                                v.col("gpr-det", ui.Box { w: .Fixed { pt: 400.0 }, h: .Fill, gap: 8.0, style: st_det }) { mut v =>
+                                    v.row("gpr-dh", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                        v.text("gpr-dt", "PR #${s.git_pr_selected_num}", st_med)
+                                        hdr_tabler_btn(s, mut v, "gpr-dx", "X", false, pal, Msg.GitPrCloseDetail)
+                                    }
+                                    v.row("gpr-dacts", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                        chip_btn(mut v, "gpr-dck", "Checkout", "", false, pal, Msg.GitPrCheckout { num: s.git_pr_selected_num.clone() })
+                                        primary_btn(mut v, "gpr-msq", "Squash", "", pal, Msg.GitPrMerge { num: s.git_pr_selected_num.clone(), method: "squash" })
+                                        chip_btn(mut v, "gpr-mmg", "Merge", "", false, pal, Msg.GitPrMerge { num: s.git_pr_selected_num.clone(), method: "merge" })
+                                        chip_btn(mut v, "gpr-mrb", "Rebase", "", false, pal, Msg.GitPrMerge { num: s.git_pr_selected_num.clone(), method: "rebase" })
+                                    }
+                                    v.scroll("gpr-dbody", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                                        let di: u64 = 0
+                                        for dln in s.git_pr_detail_text.lines() {
+                                            v.text("gpr-dl-$di", dln, st_muted)
+                                            di += 1
                                         }
                                     }
                                 }

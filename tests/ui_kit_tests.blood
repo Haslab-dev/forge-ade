@@ -576,3 +576,9 @@ test "rename session modal updates active session and command palette exposes Th
     let tu = forge_ade_blood.ui.build_command_palette_entries(st, "Terminal URLs")
     assert(tu.len() == 1)
 }
+
+test "git pull request row parser extracts number, state, title, head, and url" {
+    let (num, st, title, head, url) = forge_ade_blood.core.git.parse_pr_row("42|OPEN|Fix scrolling|feat/scroll|https://github.com/org/repo/pull/42")
+    assert(num == "42" && st == "OPEN" && title == "Fix scrolling")
+    assert(head == "feat/scroll" && url == "https://github.com/org/repo/pull/42")
+}

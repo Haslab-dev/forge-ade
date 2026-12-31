@@ -830,3 +830,82 @@ pub fn GitEngine.list_prs(_g: GitEngine, repo_path: str, state: str = "open") ->
     }
     res
 }
+
+/// Parse a `number|state|title|head|url` row returned by `GitEngine.list_prs`.
+pub fn parse_pr_row(line: str) -> (str, str, str, str, str) {
+    let parts = line.split("|")
+    let num = if !parts.is_empty() { parts[0].clone() } else { "?" }
+    let st_pr = if parts.len() > 1 { parts[1].clone() } else { "OPEN" }
+    let title = if parts.len() > 2 { parts[2].clone() } else { line.clone() }
+    let head = if parts.len() > 3 { parts[3].clone() } else { "" }
+    let url = if parts.len() > 4 { parts[4].clone() } else { "" }
+    (num, st_pr, title, head, url)
+}
+
+/// Create a GitHub pull request using `gh pr create`.
+pub fn GitEngine.pr_create(
+    _g: GitEngine,
+    repo_path: str,
+    title: str,
+    body: str,
+    draft: bool,
+) -> Result<str, str> needs { std.sys.Process } {
+    if title.trim().is_empty() { return .Err("PR title is required") }
+    let cmd = std.sys.command("gh")
+    cmd.args.push("pr")
+    cmd.args.push("create")
+    cmd.args.push("--title")
+    cmd.args.push(title.trim())
+    cmd.args.push("--body")
+    cmd.args.push(body.trim())
+    if draft { cmd.args.push("--draft") }
+    if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
+    let out = std.sys.Process.run_status(cmd) catch { e => return .Err("gh pr create failed: $e") }
+    let code: u8 = match out.status { .Code { code } => code, _ => 255u8 }
+    if code == 0 {
+        .Ok(out.stdout.trim())
+    } else {
+        .Err(if out.stderr.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() })
+    }
+}
+
+/// Load pull request summary, body, and checks via `gh pr view`.
+pub fn GitEngine.pr_view_detail(_g: GitEngine, repo_path: str, num: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("gh")
+    cmd.args.push("pr")
+    cmd.args.push("view")
+    cmd.args.push(num.trim())
+    cmd.args.push("--json")
+    cmd.args.push("number,title,state,author,baseRefName,headRefName,additions,deletions,changedFiles,body,url")
+    cmd.args.push("--template")
+    cmd.args.push("#{{.number}}  {{.title}}\nState: {{.state}}  ·  Author: {{.author.login}}\nBranch: {{.headRefName}} -> {{.baseRefName}}\nDiff: +{{.additions}} -{{.deletions}} across {{.changedFiles}} file(s)\nURL: {{.url}}\n\n{{.body}}")
+    if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
+    let out = std.sys.Process.run(cmd) catch { _ => return "gh CLI error loading PR #${num}" }
+    if !out.stdout.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() }
+}
+
+/// Check out a pull request branch locally via `gh pr checkout`.
+pub fn GitEngine.pr_checkout(_g: GitEngine, repo_path: str, num: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("gh")
+    cmd.args.push("pr")
+    cmd.args.push("checkout")
+    cmd.args.push(num.trim())
+    if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
+    let out = std.sys.Process.run_status(cmd) catch { e => return "checkout failed: $e" }
+    let code: u8 = match out.status { .Code { code } => code, _ => 255u8 }
+    if code == 0 { "Checked out PR #${num}" } else { "checkout failed: ${out.stderr.trim()}" }
+}
+
+/// Merge a pull request via `gh pr merge` (`squash`, `merge`, or `rebase`).
+pub fn GitEngine.pr_merge(_g: GitEngine, repo_path: str, num: str, method: str) -> str needs { std.sys.Process } {
+    let flag = if method == "rebase" { "--rebase" } else if method == "merge" { "--merge" } else { "--squash" }
+    let cmd = std.sys.command("gh")
+    cmd.args.push("pr")
+    cmd.args.push("merge")
+    cmd.args.push(num.trim())
+    cmd.args.push(flag)
+    if !repo_path.trim().is_empty() { cmd.cwd = repo_path.trim() }
+    let out = std.sys.Process.run_status(cmd) catch { e => return "merge failed: $e" }
+    let code: u8 = match out.status { .Code { code } => code, _ => 255u8 }
+    if code == 0 { "Merged PR #${num} (${method})" } else { "merge failed: ${out.stderr.trim()}" }
+}
