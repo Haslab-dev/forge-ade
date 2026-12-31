@@ -1291,7 +1291,7 @@ pub fn draw_agent_surface(
             v.row("comp-in-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 v.on_click(Msg.ExpandComposer)
                 v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendPrompt)
-                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.StopActiveTurn)
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ComposerEscape)
                 v.field("prompt-in", placeholder_tx, s.prompt_draft, ui.FieldSpec { style: st_comp_in_clean, h: .Fixed { pt: if comp_idle { 30.0 } else { 36.0 } } }, { move val =>
                     Msg.SetPromptDraft { value: val }
                 })

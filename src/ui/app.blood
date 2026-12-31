@@ -1342,6 +1342,27 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.key("prompt-in"))
         }
         .CollapseComposer => s.composer_expanded = false,
+        .ComposerEscape => {
+            if s.active_modal != .None || s.show_model_picker || s.show_workspace_picker || s.show_acp_picker || s.show_quota_popover || s.show_header_menu || s.show_split_menu || s.show_history_flyout || s.show_ssh_popover || !s.context_menu_kind.is_empty() {
+                s.active_modal = .None
+                s.show_model_picker = false
+                s.show_workspace_picker = false
+                s.show_acp_picker = false
+                s.show_quota_popover = false
+                s.show_header_menu = false
+                s.show_split_menu = false
+                s.show_history_flyout = false
+                s.show_ssh_popover = false
+                s.context_menu_kind = ""
+                s.tooltip.active = false
+            } else if s.composer_expanded && s.streaming_msg_id.is_empty() && !s.eng.rakit.acp.stream_active {
+                s.composer_expanded = false
+            } else if !s.streaming_msg_id.is_empty() || s.eng.rakit.acp.stream_active || s.eng.rakit.stream_started {
+                s.pending = .StopActiveTurn
+            } else {
+                s.composer_expanded = false
+            }
+        }
         .JumpToChatOffset { up_px } => {
             let clamped = if up_px < 0.0 { 0.0 } else if up_px > 16000.0 { 16000.0 } else { up_px }
             s.chat_up_offset_px = clamped
@@ -6351,6 +6372,19 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             if changed {
                 r.invalidate_all()
             }
+        }
+        // Real 30s Auto-Save timer honoring Settings -> General -> Auto Save
+        if app_state.eng.settings.auto_save && app_state.editor_dirty && !app_state.editor_path.is_empty() {
+            if app_state.last_autosave_ns == 0 {
+                app_state.last_autosave_ns = now_watch_ns
+            } else if now_watch_ns >= app_state.last_autosave_ns + 30_000_000_000u64 {
+                app_state.last_autosave_ns = now_watch_ns
+                if app_state.pending is .None {
+                    app_state.pending = .SaveFile
+                }
+            }
+        } else if app_state.last_autosave_ns != 0 {
+            app_state.last_autosave_ns = 0
         }
         let any_bg_running = false
         for bg_s in app_state.eng.rakit.agents.sessions {

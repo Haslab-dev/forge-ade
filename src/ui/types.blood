@@ -829,6 +829,7 @@ pub enum Msg {
     ChatScrollWheel { dy: f32 }
     ExpandComposer
     CollapseComposer
+    ComposerEscape
     ToggleSettingsAdvanced
     SetAppearance { dark: bool }
     ToggleGlassEnabled
@@ -1131,6 +1132,7 @@ pub struct AppState {
     board_edit_branch: str = ""
     board_disk_sig: str = ""
     board_watch_last_ns: u64 = 0
+    last_autosave_ns: u64 = 0
     last_stream_poll_ns: u64 = 0
     last_anim_ns: u64 = 0
     pending_prompt_text: str = ""

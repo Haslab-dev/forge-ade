@@ -293,3 +293,16 @@ test "Bots ToggleBotPaused, DeleteBot, and ApproveSessionTool wire real state tr
         assert(st.eng.bots.bots.is_empty() && (st.pending is .SaveBots))
     }
 }
+
+test "ComposerEscape dismisses popovers and collapses composer before stopping active turn" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.streaming_msg_id = "m-live"
+        st.show_model_picker = true
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ComposerEscape, ui.Cmds.new())
+        assert(!st.show_model_picker && (st.pending is .None))
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.ComposerEscape, ui.Cmds.new())
+        assert(st.pending is .StopActiveTurn)
+    }
+}

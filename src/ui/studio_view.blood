@@ -1,5 +1,30 @@
 namespace forge_ade_blood.ui
 
+priv fn parse_param_f64(s: str) -> f64 {
+    let tr = s.trim()
+    if tr.is_empty() { return 0.0 }
+    let neg = tr.byte(0) == 45u8
+    let i: u64 = if neg || tr.byte(0) == 43u8 { 1 } else { 0 }
+    let whole: f64 = 0.0
+    let frac: f64 = 0.0
+    let div: f64 = 1.0
+    let in_frac = false
+    while i < tr.len() {
+        let b = tr.byte(i)
+        if b == 46u8 && !in_frac {
+            in_frac = true
+        } else if b >= 48u8 && b <= 57u8 {
+            let d = (b - 48u8).to_f64()
+            if in_frac { div *= 10.0; frac += d / div } else { whole = whole * 10.0 + d }
+        } else {
+            break
+        }
+        i += 1
+    }
+    let val = whole + frac
+    if neg { 0.0 - val } else { val }
+}
+
 // Mode Studio v2 Surface ported 1:1 from `../forge-ade/app/native/pkg/ui/studio_*.go`:
 // - ZERO fake vector doodles! Real embedded macOS `WKWebView` HTML Player (`app_state.studio_wv`)
 //   for Slides, Motion, 3D WebGL, and HTML Art with `window.forgeStudio` bridge shim
@@ -654,12 +679,50 @@ pub fn draw_studio_surface(
                                 } else {
                                     for pi in 0..s.studio_params.len() {
                                         let p = s.studio_params[pi]
-                                        v.col("si-p-$pi", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
-                                            v.row("si-ph-$pi", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                                        let pkind = forge_ade_blood.rakit.permission.to_lower_ascii(p.kind.trim())
+                                        v.col("si-p-$pi", ui.Box { w: .Fill, gap: 5.0, style: st_card }) { mut v =>
+                                            v.row("si-ph-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                                 v.text("si-pl-$pi", p.label, st_text)
-                                                v.text("si-pv-$pi", p.value, st_run)
+                                                if pkind == "boolean" || pkind == "bool" || pkind == "toggle" {
+                                                    let cur_on = p.value == "true" || p.value == "1"
+                                                    toggle_switch(mut v, "si-tg-$pi", cur_on, pal, Msg.StudioSetParam { key: p.key.clone(), value: if cur_on { "false" } else { "true" } })
+                                                } else {
+                                                    v.text("si-pv-$pi", p.value, st_run)
+                                                }
                                             }
-                                            v.field("si-in-$pi", p.key, p.value, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.StudioSetParam { key: p.key.clone(), value: val } })
+                                            if pkind == "select" && !p.options.is_empty() {
+                                                v.row("si-opt-$pi", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                                    for oi in 0..p.options.len() {
+                                                        let opt_v = p.options[oi]
+                                                        chip_btn(mut v, "si-o-$pi-$oi", opt_v, "", p.value == opt_v, pal, Msg.StudioSetParam { key: p.key.clone(), value: opt_v.clone() })
+                                                    }
+                                                }
+                                            } else if pkind == "color" {
+                                                v.row("si-col-$pi", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+                                                    for sw in ["#38BDF8", "#A78BFA", "#34D399", "#F59E0B", "#F43F5E"] {
+                                                        let is_sw = p.value == sw
+                                                        chip_btn(mut v, "si-sw-$pi-$sw", if is_sw { "●" } else { "○" }, "", is_sw, pal, Msg.StudioSetParam { key: p.key.clone(), value: sw.clone() })
+                                                    }
+                                                }
+                                                v.field("si-in-$pi", "#RRGGBB", p.value, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.StudioSetParam { key: p.key.clone(), value: val } })
+                                            } else if pkind == "boolean" || pkind == "bool" || pkind == "toggle" {
+                                                // Rendered via toggle_switch in header row above.
+                                            } else {
+                                                v.field("si-in-$pi", p.key, p.value, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.StudioSetParam { key: p.key.clone(), value: val } })
+                                                let pstep = if p.step > 0.0 { p.step } else { 1.0 }
+                                                let cur_n = parse_param_f64(p.value)
+                                                let lo_n = p.min_val.to_f64()
+                                                let hi_n = if p.max_val > p.min_val { p.max_val.to_f64() } else { 100.0 }
+                                                let dec_v = if cur_n - pstep.to_f64() < lo_n { lo_n } else { cur_n - pstep.to_f64() }
+                                                let inc_v = if cur_n + pstep.to_f64() > hi_n { hi_n } else { cur_n + pstep.to_f64() }
+                                                v.row("si-step-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                                    v.text("si-rng-$pi", "${p.min_val}..${p.max_val}", st_muted)
+                                                    v.row("si-sb-$pi", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                                        chip_btn(mut v, "si-m-$pi", "-", "", false, pal, Msg.StudioSetParam { key: p.key.clone(), value: "${dec_v}" })
+                                                        chip_btn(mut v, "si-p-$pi", "+", "", false, pal, Msg.StudioSetParam { key: p.key.clone(), value: "${inc_v}" })
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
