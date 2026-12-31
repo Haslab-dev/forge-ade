@@ -531,10 +531,10 @@ pub fn draw_settings_surface(
                 }
                 v.row("pt-bc", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
                     v.text("pt-bc-0", "Preferences", st_bc_dim)
-                    let _ = draw_tabler_icon(s, mut v, "pt-bc-c1", "ChevronRight", "m", 11.0)
+                    let _ = draw_tabler_icon(s, mut v, "pt-bc-c1", "ChevronRight", "m", 12.0)
                     if !sub_label.is_empty() && sub_label != parent_label {
                         v.text("pt-bc-1", parent_label, st_bc_dim)
-                        let _ = draw_tabler_icon(s, mut v, "pt-bc-c2", "ChevronRight", "m", 11.0)
+                        let _ = draw_tabler_icon(s, mut v, "pt-bc-c2", "ChevronRight", "m", 12.0)
                         v.text("pt-bc-2", sub_label, st_bc_act)
                     } else {
                         v.text("pt-bc-1", parent_label, st_bc_act)
@@ -566,7 +566,7 @@ pub fn draw_settings_surface(
                     pad: ui.Insets.xy(10.0, 0.0),
                 })
                 v.row("pn-srch-box", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 7.0, align: .Center, style: st_srch }) { mut v =>
-                    let _ = draw_tabler_icon(s, mut v, "pn-srch-ic", "Search", if sf_has { "t" } else { "m" }, 12.5)
+                    let _ = draw_tabler_icon(s, mut v, "pn-srch-ic", "Search", if sf_has { "t" } else { "m" }, 14.0)
                     forge_ade_blood.ui.kit.inline_field(
                         mut v,
                         "pn-filter",
@@ -749,7 +749,7 @@ pub fn draw_settings_surface(
                                                         v.rect("ap-sw-${p.0}", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, style: st_sw })
                                                         v.text("ap-pt-${p.0}", p.0, st_pt)
                                                         if is_sel {
-                                                            let _ = draw_tabler_icon(s, mut v, "ap-ck-${p.0}", "Check", "a", 12.5)
+                                                            let _ = draw_tabler_icon(s, mut v, "ap-ck-${p.0}", "Check", "a", 12.0)
                                                         }
                                                     }
                                                 }
@@ -771,7 +771,7 @@ pub fn draw_settings_surface(
                                                     v.rect("ap-sw-Glass", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, style: st_swg })
                                                     v.text("ap-pt-Glass", "Glass", st_ptg)
                                                     if is_g {
-                                                        let _ = draw_tabler_icon(s, mut v, "ap-ck-Glass", "Check", "a", 12.5)
+                                                        let _ = draw_tabler_icon(s, mut v, "ap-ck-Glass", "Check", "a", 12.0)
                                                     }
                                                 }
                                             }

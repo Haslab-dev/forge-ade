@@ -137,7 +137,7 @@ pub fn draw_agent_sidebar(
             pad: ui.Insets.xy(11.0, 0.0),
         })
         v.row("ag-sb-search-pill", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 7.0, align: .Center, style: st_search_dyn }) { mut v =>
-            let _ = draw_tabler_icon(s, mut v, "ag-sb-s-ic", "Search", if s_has { "t" } else { "m" }, 13.0)
+            let _ = draw_tabler_icon(s, mut v, "ag-sb-s-ic", "Search", if s_has { "t" } else { "m" }, 14.0)
             forge_ade_blood.ui.kit.inline_field(
                 mut v,
                 "ag-sb-search",
@@ -151,7 +151,8 @@ pub fn draw_agent_sidebar(
                 { move val => Msg.SetSidebarSearch { value: val } },
             )
             if s_has {
-                v.row("ag-sb-s-clr", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 1.0) }) { mut v =>
+                let st_sclr = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 5.0 })
+                v.row("ag-sb-s-clr", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: st_sclr }) { mut v =>
                     v.on_click(Msg.SetSidebarSearch { value: "" })
                     v.text("ag-sb-s-clrt", "✕", st_muted)
                 }
@@ -329,7 +330,7 @@ pub fn draw_agent_sidebar(
                 v.row("ag-pin-st", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pin }) { mut v =>
                     v.on_click(Msg.SetMode { mode: .Studio })
                     v.row("ag-pin-stl", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
-                        let _ = draw_tabler_icon(s, mut v, "ag-pst-c", "ChevronRight", "m", 11.0)
+                        let _ = draw_tabler_icon(s, mut v, "ag-pst-c", "ChevronRight", "m", 12.0)
                         v.row("ag-pst-b", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: st_sq_st }) { mut v =>
                             v.text("ag-pst-bt", "ST", st_sq_tx)
                         }
@@ -373,7 +374,7 @@ pub fn draw_agent_sidebar(
                                     let bg_rgb = if crgb != 0 { crgb } else { forge_ade_blood.ui.project_customization.default_color_for_project(leaf) }
                                     let st_cb = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(bg_rgb, 0.22)), border: .Some(forge_ade_blood.core.theme.rgbaf(bg_rgb, 0.55)), border_w: 1.0, radius: 5.0 })
                                     v.row("ag-pcst-$i", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: st_cb }) { mut v =>
-                                        let _ = draw_tabler_icon(s, mut v, "ag-pcsti-$i", if cust_ic.is_empty() { "Folder" } else { cust_ic }, "a", 11.5)
+                                        let _ = draw_tabler_icon(s, mut v, "ag-pcsti-$i", if cust_ic.is_empty() { "Folder" } else { cust_ic }, "a", 12.0)
                                     }
                                 } else {
                                     avatar_squircle(mut v, "ag-pf-$i", leaf, 18.0, i)
@@ -388,9 +389,10 @@ pub fn draw_agent_sidebar(
                             if pcnt > 0 {
                                 v.text("ag-pcnt-$i", "$pcnt", st_muted)
                             }
-                            v.row("ag-pnew-$i", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                            let st_pnew = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 5.0 })
+                            v.row("ag-pnew-$i", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: st_pnew }) { mut v =>
                                 v.on_click(Msg.NewTaskInProject { name: leaf.clone(), dir: wp.clone() })
-                                let _ = draw_tabler_icon(s, mut v, "ag-pnewt-$i", "Plus", "m", 11.5)
+                                let _ = draw_tabler_icon(s, mut v, "ag-pnewt-$i", "Plus", "m", 14.0)
                             }
                         }
                     }
@@ -425,7 +427,7 @@ pub fn draw_agent_sidebar(
                             let st_prim_t = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.ok)), font: s.kit_theme().font(9.5, .Medium) })
                             v.row("ag-pwt-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_wt }) { mut v =>
                                 v.row("ag-pwtl-$i", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                                    let _ = draw_tabler_icon(s, mut v, "ag-pwtic-$i", "GitBranch", "m", 11.0)
+                                    let _ = draw_tabler_icon(s, mut v, "ag-pwtic-$i", "GitBranch", "m", 12.0)
                                     v.text("ag-pwtb-$i", s.eng.git_status.branch, st_muted)
                                 }
                                 v.row("ag-pwtpr-$i", ui.Box { w: .Hug, style: st_prim }) { mut v =>
@@ -639,7 +641,7 @@ priv fn draw_sidebar_session(
             v.row("ag-dstw-${ds.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
                 v.row("ag-dstl-${ds.id}", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
                     if is_pin {
-                        let _ = draw_tabler_icon(s, mut v, "ag-dspin-${ds.id}", "PinFilled", "a", 11.0)
+                        let _ = draw_tabler_icon(s, mut v, "ag-dspin-${ds.id}", "PinFilled", "a", 12.0)
                     }
                     v.text("ag-dst-${ds.id}", title, st_text)
                 }

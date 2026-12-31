@@ -235,7 +235,7 @@ pub fn draw_board_surface(
                     v.scroll("bcol-${col_id}", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: st_col }) { mut v =>
                         v.row("bc-hdr-${col_id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                             v.row("bchl-${col_id}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "bci-${col_id}", col_ic, col_tone, 14.5)
+                                let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "bci-${col_id}", col_ic, col_tone, forge_ade_blood.core.theme.ICON_SM)
                                 v.text("bct-${col_id}", uppercase_label(col_id), st_col_hdr)
                             }
                             v.row("bchr-${col_id}", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>

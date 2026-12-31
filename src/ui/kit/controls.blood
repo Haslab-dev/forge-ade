@@ -153,10 +153,10 @@ pub fn button_height(compact: bool) -> f32 {
 
 priv fn btn_metrics(size: ButtonSize) -> BtnMetrics {
     match size {
-        .Xs => BtnMetrics { h: 24.0, px: 7.0, font_pt: 11.0, icon_pt: 12.5, gap: 4.0 },
-        .Sm => BtnMetrics { h: 28.0, px: 10.0, font_pt: 12.0, icon_pt: 13.5, gap: 5.0 },
-        .Md => BtnMetrics { h: 32.0, px: 12.0, font_pt: 12.5, icon_pt: 15.0, gap: 6.0 },
-        .Lg => BtnMetrics { h: 36.0, px: 16.0, font_pt: 13.5, icon_pt: 16.0, gap: 7.0 },
+        .Xs => BtnMetrics { h: 24.0, px: 7.0, font_pt: 11.0, icon_pt: 13.0, gap: 4.0 },
+        .Sm => BtnMetrics { h: 28.0, px: 10.0, font_pt: 12.0, icon_pt: 14.0, gap: 5.0 },
+        .Md => BtnMetrics { h: 32.0, px: 12.0, font_pt: 12.5, icon_pt: 16.0, gap: 6.0 },
+        .Lg => BtnMetrics { h: 36.0, px: 16.0, font_pt: 13.5, icon_pt: 18.0, gap: 7.0 },
     }
 }
 
@@ -240,9 +240,15 @@ pub fn icon_button<Msg>(
         radius: forge_ade_blood.core.theme.RADIUS_BUTTON,
         transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
+    let ic_pt: f32 = match size {
+        .Xs => forge_ade_blood.core.theme.ICON_SM,
+        .Sm => forge_ade_blood.core.theme.ICON_MD,
+        .Md => forge_ade_blood.core.theme.ICON_MD,
+        .Lg => forge_ade_blood.core.theme.ICON_RAIL,
+    }
     v.row(key, ui.Box { w: .Fixed { pt: m.h }, h: .Fixed { pt: m.h }, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)
-        let _ = icon(atlas, mut v, "${key}-ic", ic, c.icon_tone, m.icon_pt + 1.0)
+        let _ = icon(atlas, mut v, "${key}-ic", ic, c.icon_tone, ic_pt)
     }
 }
 
@@ -544,13 +550,14 @@ pub fn search_input<Msg: std.Clone>(
         focus_for: field_owner,
     })
     v.row(key, ui.Box { w, h: .Fixed { pt: h }, gap: 7.0, align: .Center, style: st_box }) { mut v =>
-        let _ = icon(atlas, mut v, "${key}-si", .Search, if has_val { .Text } else { .Muted }, 13.5)
+        let _ = icon(atlas, mut v, "${key}-si", .Search, if has_val { .Text } else { .Muted }, forge_ade_blood.core.theme.ICON_SM)
         inline_field(mut v, "${key}-f", placeholder, value.clone(), h - 2.0, (2.0, 0.0), t.font_xs(.Regular), false, t, on_change)
         if has_val {
             if on_clear is .Some(cm) {
-                v.row("${key}-clr", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                let st_clr = v.style(ui.Style { hover_bg: .Some(t.hover), pressed_bg: .Some(t.active), radius: 5.0 })
+                v.row("${key}-clr", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: st_clr }) { mut v =>
                     v.on_click(cm.clone())
-                    let _ = icon(atlas, mut v, "${key}-clri", .X, .Muted, 12.0)
+                    let _ = icon(atlas, mut v, "${key}-clri", .X, .Muted, forge_ade_blood.core.theme.ICON_XS)
                 }
             }
         } else if !shortcut_hint.is_empty() {

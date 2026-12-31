@@ -76,16 +76,16 @@ pub fn draw_git_surface(
                 })
                 v.row("git-proj-pick", ui.Box { w: .Fixed { pt: 152.0 }, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
                     v.on_click(Msg.ToggleWorkspacePicker)
-                    let _ = draw_tabler_icon(s, mut v, "git-pp-ic", "Folder", "m", 13.5)
+                    let _ = draw_tabler_icon(s, mut v, "git-pp-ic", "Folder", "m", 14.0)
                     v.text("git-pp-t", forge_ade_blood.core.fsutil.clip_ellipsis(workspace_leaf(s.eng.workspace_root), 14), st_med)
-                    let _ = draw_tabler_icon(s, mut v, "git-pp-ch", "ChevronDown", "m", 11.0)
+                    let _ = draw_tabler_icon(s, mut v, "git-pp-ch", "ChevronDown", "m", 12.0)
                 }
                 // Branch Trigger (wide single-line pill prevents wrapping/clipping `chore/sonarqube-setup`)
                 v.row("git-br-pick", ui.Box { w: .Fixed { pt: 218.0 }, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_pick }) { mut v =>
                     v.on_click(Msg.SetGitTab { tab: .Branches })
                     let _ = draw_tabler_icon(s, mut v, "git-bp-ic", "GitBranch", "a", 13.0)
                     v.text("git-bp-t", forge_ade_blood.core.fsutil.clip_ellipsis(br_name, 24), st_med)
-                    let _ = draw_tabler_icon(s, mut v, "git-bp-ch", "ChevronDown", "m", 11.0)
+                    let _ = draw_tabler_icon(s, mut v, "git-bp-ch", "ChevronDown", "m", 12.0)
                 }
                 v.rect("git-tb-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: st_sep })
                 // 5 Clean Sub-Tabs (`Changes (N) | History | Branches | Pull Requests | Worktrees`)
@@ -267,7 +267,7 @@ pub fn draw_git_surface(
                         let st_dhdr = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(12.0, 0.0) })
                         v.row("git-diff-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, justify: .SpaceBetween, align: .Center, style: st_dhdr }) { mut v =>
                             v.row("gdh-l", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                let _ = draw_tabler_icon(s, mut v, "gdh-ic", "FileDiff", "m", 13.5)
+                                let _ = draw_tabler_icon(s, mut v, "gdh-ic", "FileDiff", "m", 14.0)
                                 v.text("gdh-p", if s.git_selected_path.is_empty() { "Working Tree Diff" } else { s.git_selected_path.clone() }, st_med)
                             }
                             v.row("gdh-r", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -492,7 +492,7 @@ pub fn draw_git_surface(
                                 })
                                 v.row("gbr-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
                                     v.row("gbrl-$bi", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                                        let _ = draw_tabler_icon(s, mut v, "gbri-$bi", "GitBranch", if is_cur { "a" } else { "m" }, 13.5)
+                                        let _ = draw_tabler_icon(s, mut v, "gbri-$bi", "GitBranch", if is_cur { "a" } else { "m" }, 14.0)
                                         v.text("gbrt-$bi", b, st_text)
                                     }
                                     if is_cur {
@@ -514,7 +514,7 @@ pub fn draw_git_surface(
                                     let st_tr = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 7.0, pad: ui.Insets.xy(10.0, 5.0) })
                                     v.row("gtag-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_tr }) { mut v =>
                                         v.row("gtagl-$ti", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                                            let _ = draw_tabler_icon(s, mut v, "gtagi-$ti", "GitBranch", "a", 12.5)
+                                            let _ = draw_tabler_icon(s, mut v, "gtagi-$ti", "GitBranch", "a", 12.0)
                                             v.text("gtagt-$ti", tg, st_text)
                                         }
                                         chip_btn(mut v, "gtag-co-$ti", "Checkout", "", false, pal, Msg.CheckoutBranch { branch: tg.clone() })
@@ -968,7 +968,7 @@ priv fn draw_git_patch_cards(
         })
         v.row("gd-hsc-$blk_id", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_hchip }) { mut v =>
             v.on_click(Msg.ResetCodeBlockHScroll { block_id: blk_id.clone() })
-            let _ = draw_tabler_icon(s, mut v, "gd-hsci-$blk_id", "ArrowLeft", "m", 11.0)
+            let _ = draw_tabler_icon(s, mut v, "gd-hsci-$blk_id", "ArrowLeft", "m", 12.0)
             v.text("gd-hsct-$blk_id", "HScroll +${hcols} cols (click to reset)", st_lnum)
         }
     }

@@ -735,7 +735,7 @@ pub fn draw_worked_blocks(
                 v.col("th-w-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.row("th-hd-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_row }) { mut v =>
                         v.on_click(Msg.ToggleToolBlock { block_key: th_key.clone(), file_path: "" })
-                        let _ = draw_tabler_icon(s, mut v, "th-ic-${msg_id}-${bi}", if th_open { "ChevronDown" } else { "ChevronRight" }, "m", 11.5)
+                        let _ = draw_tabler_icon(s, mut v, "th-ic-${msg_id}-${bi}", if th_open { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
                         v.text("th-lb-${msg_id}-${bi}", "Thought", st_muted)
                     }
                     if th_open {

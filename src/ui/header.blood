@@ -57,7 +57,7 @@ pub fn draw_unified_header(
                     let _ = draw_tabler_icon(s, mut v, "hdr-ed-fic", "Folder", "m", 14.0)
                     v.text("hdr-ed-pn", forge_ade_blood.core.fsutil.clip_ellipsis(workspace_leaf(s.eng.workspace_root), 15), st_proj_tx)
                 }
-                let _ = draw_tabler_icon(s, mut v, "hdr-ed-ch", "ChevronDown", "m", 11.5)
+                let _ = draw_tabler_icon(s, mut v, "hdr-ed-ch", "ChevronDown", "m", forge_ade_blood.core.theme.ICON_XS)
             }
         } else {
             v.text("hdr-brand", if s.mode == .Agent { "ForgeADE" } else { s.mode.label() }, st_brand)
@@ -151,7 +151,8 @@ pub fn draw_unified_header(
                             v.rect("tab-dot-${sess.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
                             let _ = draw_cached_icon(s, mut v, "tab-ic-${sess.id}", drv_icon, 13.0)
                             v.text("tab-tx-${sess.id}", tlabel, if is_act { st_tx_act } else { st_tx_idle })
-                            v.row("tab-x-${sess.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                            let st_tab_x = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 4.0 })
+                            v.row("tab-x-${sess.id}", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: st_tab_x }) { mut v =>
                                 v.on_click(Msg.CloseSession { session_id: sess.id.clone() })
                                 v.text("tab-xt-${sess.id}", "×", st_muted)
                             }
@@ -225,9 +226,9 @@ pub fn draw_unified_header(
                         let tp_rc = tp.clone()
                         v.row("het-$ei", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: if is_act { st_et_act } else { st_et_idle } }) { mut v =>
                             v.on_click(Msg.SelectFile { rel_path: tp.clone() })
-                            draw_lang_icon(s, mut v, "heti-$ei", lbl, 13.5)
+                            draw_lang_icon(s, mut v, "heti-$ei", lbl, 14.0)
                             if is_pin {
-                                let _ = draw_tabler_icon(s, mut v, "hetp-$ei", "PinFilled", "a", 11.0)
+                                let _ = draw_tabler_icon(s, mut v, "hetp-$ei", "PinFilled", "a", forge_ade_blood.core.theme.ICON_XS)
                             }
                             v.text("hetl-$ei", lbl, if is_act { st_etx_act } else { st_etx_idle })
                             if is_act && s.editor_dirty {
@@ -235,7 +236,8 @@ pub fn draw_unified_header(
                                 v.rect("hetd-$ei", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_d })
                             }
                             if !is_pin {
-                                v.row("hetx-$ei", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                                let st_htx = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 4.0 })
+                                v.row("hetx-$ei", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: st_htx }) { mut v =>
                                     v.on_click(Msg.CloseEditorTab { rel_path: tp.clone() })
                                     v.text("hetxt-$ei", "×", st_muted)
                                 }

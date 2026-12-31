@@ -6750,7 +6750,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             let tr_lbl = if s.music_title.is_empty() { "Playing" } else { forge_ade_blood.core.fsutil.clip_ellipsis(s.music_title, 24) }
             v.col("ov-music-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 14.0, specified: true }, style: st_mu_ov }) { mut v =>
                 v.row("ov-music-bar", ui.Box { w: .Hug, gap: 8.0, align: .Center, style: st_mu_bar }) { mut v =>
-                    let _ = draw_tabler_icon(s, mut v, "omm-ic", "Music", "a", 13.5)
+                    let _ = draw_tabler_icon(s, mut v, "omm-ic", "Music", "a", 14.0)
                     v.row("omm-title", ui.Box { w: .Hug }) { mut v =>
                         v.on_click(Msg.OpenModal { modal: .Music })
                         v.text("omm-tt", tr_lbl, st_mu_tx)

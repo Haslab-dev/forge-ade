@@ -132,7 +132,7 @@ priv fn draw_landing_tray(
             v.on_click(Msg.ToggleWorkspacePicker)
             let _ = draw_tabler_icon(s, mut v, "tray-proj-ic", "Folder", "m", 13.0)
             v.text("tray-proj-tx", project_name, st_chip_tx)
-            let _ = draw_tabler_icon(s, mut v, "tray-proj-ch", "ChevronDown", "m", 11.0)
+            let _ = draw_tabler_icon(s, mut v, "tray-proj-ch", "ChevronDown", "m", 12.0)
         }
         let root = s.eng.workspace_root.trim()
         let br = if s.eng.git_status.branch.is_empty() { "" } else { s.eng.git_status.branch.clone() }
@@ -153,7 +153,7 @@ priv fn draw_landing_tray(
                         mut v => v.text("tray-dirty-tx", "${dirty} uncommitted", st_dw)
                     }
                 }
-                let _ = draw_tabler_icon(s, mut v, "tray-br-ch", "ChevronDown", "m", 11.0)
+                let _ = draw_tabler_icon(s, mut v, "tray-br-ch", "ChevronDown", "m", 12.0)
             }
         }
     }
@@ -575,7 +575,7 @@ pub fn draw_agent_surface(
                 }
             }
             v.row("tf-bar", ui.Box { w: .Fill, max_w: 800.0, gap: 8.0, align: .Center, style: st_tf_bar }) { mut v =>
-                let _ = draw_tabler_icon(s, mut v, "tf-ic", "Search", "m", 13.5)
+                let _ = draw_tabler_icon(s, mut v, "tf-ic", "Search", "m", 14.0)
                 forge_ade_blood.ui.kit.field_input(mut v, "tf-in", "Find in thread...", s.thread_find_query, 28.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetThreadFindQuery { value: val } })
                 if !s.thread_find_query.trim().is_empty() {
                     v.text("tf-cnt", "${match_cnt} matches", st_muted)
@@ -787,19 +787,10 @@ pub fn draw_agent_surface(
                                             _ => .Pass,
                                         }
                                     })
-                                    v.row("um-act-${m.id}", ui.Box { w: .Hug, gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
-                                        v.row("um-cp-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
-                                            v.on_click(Msg.CopyText { text: txt.clone() })
-                                            let _ = draw_tabler_icon(s, mut v, "um-cp-${m.id}", "Copy", "m", 12.5)
-                                        }
-                                        v.row("um-ed-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
-                                            v.on_click(Msg.EditUserMsg { msg_id: m.id.clone() })
-                                            let _ = draw_tabler_icon(s, mut v, "um-ed-${m.id}", "Pencil", "m", 12.0)
-                                        }
-                                        v.row("um-fk-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
-                                            v.on_click(Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
-                                            let _ = draw_tabler_icon(s, mut v, "um-fk-${m.id}", "GitFork", "m", 12.5)
-                                        }
+                                    v.row("um-act-${m.id}", ui.Box { w: .Hug, gap: 2.0, align: .Center, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
+                                        compact_tabler_btn(s, mut v, "um-cp-b-${m.id}", "Copy", false, pal, Msg.CopyText { text: txt.clone() })
+                                        compact_tabler_btn(s, mut v, "um-ed-b-${m.id}", "Pencil", false, pal, Msg.EditUserMsg { msg_id: m.id.clone() })
+                                        compact_tabler_btn(s, mut v, "um-fk-b-${m.id}", "GitFork", false, pal, Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
                                     }
                                 }
                             } else if txt.starts_with("Error:") {
@@ -932,24 +923,12 @@ pub fn draw_agent_surface(
                                             radius: 6.0,
                                             pad: ui.Insets.xy(8.0, 3.0),
                                         })
-                                        v.row("am-foot-${m.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                                            v.row("am-fcp-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
-                                                v.on_click(Msg.CopyText { text: txt.clone() })
-                                                let _ = draw_tabler_icon(s, mut v, "am-fcp-${m.id}", "Copy", "m", 12.5)
-                                            }
-                                            v.row("am-fqt-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
-                                                let qtxt = "> ${forge_ade_blood.core.fsutil.clip_ellipsis(txt, 140)}\n\n"
-                                                v.on_click(Msg.InsertComposerText { text: qtxt })
-                                                let _ = draw_tabler_icon(s, mut v, "am-fqt-${m.id}", "Pencil", "m", 12.0)
-                                            }
-                                            v.row("am-ffk-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
-                                                v.on_click(Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
-                                                let _ = draw_tabler_icon(s, mut v, "am-ffk-${m.id}", "GitFork", "m", 12.0)
-                                            }
-                                            v.row("am-frt-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
-                                                v.on_click(Msg.RetryAssistantMsg { msg_id: m.id.clone() })
-                                                let _ = draw_tabler_icon(s, mut v, "am-frt-${m.id}", "Refresh", "m", 12.0)
-                                            }
+                                        v.row("am-foot-${m.id}", ui.Box { w: .Fill, gap: 4.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                                            compact_tabler_btn(s, mut v, "am-fcp-b-${m.id}", "Copy", false, pal, Msg.CopyText { text: txt.clone() })
+                                            let qtxt = "> ${forge_ade_blood.core.fsutil.clip_ellipsis(txt, 140)}\n\n"
+                                            compact_tabler_btn(s, mut v, "am-fqt-b-${m.id}", "Pencil", false, pal, Msg.InsertComposerText { text: qtxt })
+                                            compact_tabler_btn(s, mut v, "am-ffk-b-${m.id}", "GitFork", false, pal, Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
+                                            compact_tabler_btn(s, mut v, "am-frt-b-${m.id}", "Refresh", false, pal, Msg.RetryAssistantMsg { msg_id: m.id.clone() })
                                             if !clock.is_empty() {
                                                 v.text("am-clk-${m.id}", clock, st_muted)
                                             }
@@ -1168,7 +1147,7 @@ pub fn draw_agent_surface(
             v.col("comp-chg-bar", ui.Box { w: .Fill, max_w: lane, gap: 6.0, style: st_chg }) { mut v =>
                 v.row("comp-chg-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
                     v.row("comp-chg-l", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
-                        let _ = draw_tabler_icon(s, mut v, "comp-chg-ic", "GitBranch", "a", 13.5)
+                        let _ = draw_tabler_icon(s, mut v, "comp-chg-ic", "GitBranch", "a", 14.0)
                         v.text("comp-chg-t", fc_lbl, st_chg_tx)
                         if s.eng.git_status.insertions > 0 {
                             v.text("comp-chg-add", "+${s.eng.git_status.insertions}", st_add_tx)
@@ -1215,11 +1194,11 @@ pub fn draw_agent_surface(
                                 v.row("comp-chgfa-$ci", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                                     v.row("comp-chgst-$ci", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
                                         v.on_click(Msg.StageFile { path: cf.clone() })
-                                        let _ = draw_tabler_icon(s, mut v, "comp-chgsti-$ci", "Check", "ok", 11.5)
+                                        let _ = draw_tabler_icon(s, mut v, "comp-chgsti-$ci", "Check", "ok", 12.0)
                                     }
                                     v.row("comp-chgrv-$ci", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
                                         v.on_click(Msg.ConfirmDiscardFile { path: cf.clone() })
-                                        let _ = draw_tabler_icon(s, mut v, "comp-chgrvi-$ci", "Refresh", "m", 11.0)
+                                        let _ = draw_tabler_icon(s, mut v, "comp-chgrvi-$ci", "Refresh", "m", 12.0)
                                     }
                                 }
                             }
@@ -1375,11 +1354,11 @@ pub fn draw_agent_surface(
                             v.on_click(Msg.InsertComposerText { text: ins_tx.clone() })
                             v.row("caml-$ai", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                 if kind == "file" {
-                                    draw_lang_icon(s, mut v, "cami-$ai", workspace_leaf(disp), 13.0)
+                                    draw_lang_icon(s, mut v, "cami-$ai", workspace_leaf(disp), 14.0)
                                 } else if kind == "thread" {
-                                    let _ = draw_tabler_icon(s, mut v, "cami-$ai", "History", "a", 12.5)
+                                    let _ = draw_tabler_icon(s, mut v, "cami-$ai", "History", "a", 14.0)
                                 } else {
-                                    let _ = draw_tabler_icon(s, mut v, "cami-$ai", "Book", "ok", 12.5)
+                                    let _ = draw_tabler_icon(s, mut v, "cami-$ai", "Book", "ok", 14.0)
                                 }
                                 v.text("camt-$ai", disp, st_body)
                             }
@@ -1518,7 +1497,7 @@ pub fn draw_agent_surface(
                 if comp_idle {
                     v.row("comp-send-idle", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_send_dyn }) { mut v =>
                         v.on_click(Msg.ExpandComposer)
-                        let _ = draw_tabler_icon(s, mut v, "comp-send-iic", "ArrowUp", "m", 14.0)
+                        let _ = draw_tabler_icon(s, mut v, "comp-send-iic", "ArrowUp", "m", forge_ade_blood.core.theme.ICON_MD)
                     }
                 }
             }
@@ -1531,9 +1510,9 @@ pub fn draw_agent_surface(
                         radius: 6.0,
                         transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
                     })
-                    v.row("cp-plus", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st_plus }) { mut v =>
+                    v.row("cp-plus", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_plus }) { mut v =>
                         v.on_click(Msg.PickAttachments)
-                        let _ = draw_tabler_icon(s, mut v, "cp-plus-ic", "Plus", "m", 14.0)
+                        let _ = draw_tabler_icon(s, mut v, "cp-plus-ic", "Plus", "m", forge_ade_blood.core.theme.ICON_MD)
                     }
                     let cur_perm = match s.eng.rakit.agents.get_session(s.active_session_id) {
                         .Some(sess) => sess.permission_mode,
@@ -1543,9 +1522,9 @@ pub fn draw_agent_surface(
                     let perm_lbl = if is_yolo { "Full access" } else { cur_perm.label() }
                     v.row("cp-perm", ui.Box { w: .Hug, gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }) { mut v =>
                         v.on_click(Msg.CyclePermMode)
-                        let _ = draw_tabler_icon(s, mut v, "cp-pi", "ShieldCheck", if is_yolo { "a" } else { "m" }, 13.0)
+                        let _ = draw_tabler_icon(s, mut v, "cp-pi", "ShieldCheck", if is_yolo { "a" } else { "m" }, 14.0)
                         v.text("cp-pt", perm_lbl, if is_yolo { st_warn_tx } else { st_muted })
-                        let _ = draw_tabler_icon(s, mut v, "cp-pc", "ChevronDown", "m", 11.0)
+                        let _ = draw_tabler_icon(s, mut v, "cp-pc", "ChevronDown", "m", 12.0)
                     }
                 }
                 v.row("comp-right", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -1592,9 +1571,9 @@ pub fn draw_agent_surface(
                     let st_mtx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.2, .SemiBold) })
                     v.row("cp-model", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_mbtn }) { mut v =>
                         v.on_click(Msg.ToggleModelPicker)
-                        let _ = draw_tabler_icon(s, mut v, "cp-mi", "Sparkles", "a", 13.0)
+                        let _ = draw_tabler_icon(s, mut v, "cp-mi", "Sparkles", "a", 14.0)
                         v.text("cp-mt", mdisp, st_mtx)
-                        let _ = draw_tabler_icon(s, mut v, "cp-mc", "ChevronDown", "m", 11.5)
+                        let _ = draw_tabler_icon(s, mut v, "cp-mc", "ChevronDown", "m", 12.0)
                     }
                     let effort_lbl = match s.eng.rakit.agents.get_session(s.active_session_id) {
                         .Some(ss) => effort_display_name(if ss.reasoning_effort.is_empty() { s.reasoning_effort.clone() } else { ss.reasoning_effort.clone() }),
@@ -1621,7 +1600,7 @@ pub fn draw_agent_surface(
                             v.rect("comp-stop-sq", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: st_stop })
                         } else {
                             v.on_click(Msg.SendPrompt)
-                            let _ = draw_tabler_icon(s, mut v, "comp-send-ic", "ArrowUp", if has_draft { "i" } else { "m" }, 14.0)
+                            let _ = draw_tabler_icon(s, mut v, "comp-send-ic", "ArrowUp", if has_draft { "i" } else { "m" }, forge_ade_blood.core.theme.ICON_MD)
                         }
                     }
                 }
@@ -2207,7 +2186,7 @@ pub fn draw_history_flyout(
 
     v.col("hist-flyout", ui.Box { w: .Fixed { pt: 292.0 }, h: .Fill, gap: 0.0, style: st_card }) { mut v =>
         v.row("hf-top", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-            let _ = draw_tabler_icon(s, mut v, "hf-si", "Search", if s.history_flyout_query.is_empty() { "m" } else { "t" }, 13.5)
+            let _ = draw_tabler_icon(s, mut v, "hf-si", "Search", if s.history_flyout_query.is_empty() { "m" } else { "t" }, 14.0)
             forge_ade_blood.ui.kit.inline_field(mut v, "hf-q", "Search sessions or projects...", s.history_flyout_query, 28.0, (2.0, 0.0), s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetHistoryFlyoutQuery { value: val } })
             hdr_tabler_btn(s, mut v, "hf-x", "X", false, pal, Msg.CloseOverlays)
         }
@@ -2314,7 +2293,7 @@ priv fn draw_history_row(
     v.row("hfd-${ds.id}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_r }) { mut v =>
         v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
         v.rect("hfdd-${ds.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
-        let _ = draw_tabler_icon(s, mut v, "hfdi-${ds.id}", if kind == "Internal" { "Sparkles" } else { "Bolt" }, "m", 13.5)
+        let _ = draw_tabler_icon(s, mut v, "hfdi-${ds.id}", if kind == "Internal" { "Sparkles" } else { "Bolt" }, "m", 14.0)
         v.col("hfdc-${ds.id}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
             v.text("hfdt-${ds.id}", title, st_tx)
             v.text("hfds-${ds.id}", meta, st_sub)
@@ -2399,7 +2378,7 @@ pub fn draw_rail_project_popover(
                     v.row("rpd-$di", ui.Box { w: .Fill, gap: 7.0, align: .Center, style: st_row }) { mut v =>
                         v.on_click(Msg.OpenDiskSession { session_id: ds.id.clone(), title: ds.title.clone(), workspace_path: ds.workspace_path.clone(), agent_id: ds.agent_id.clone() })
                         v.rect("rpdot-$di", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
-                        let _ = draw_tabler_icon(s, mut v, "rpdi-$di", if meta == "Internal" { "Sparkles" } else { "Bolt" }, "m", 13.5)
+                        let _ = draw_tabler_icon(s, mut v, "rpdi-$di", if meta == "Internal" { "Sparkles" } else { "Bolt" }, "m", 14.0)
                         v.col("rpdc-$di", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                             v.text("rpdt-$di", title, st_tx)
                             v.text("rpds-$di", meta, st_sub)
@@ -2458,7 +2437,7 @@ priv fn context_menu_item(
         v.on_click(move msg)
         v.row("${key}-l", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
             if !icon_name.is_empty() {
-                let _ = draw_tabler_icon(s, mut v, "${key}-ic", icon_name, if danger { "d" } else { "m" }, 13.5)
+                let _ = draw_tabler_icon(s, mut v, "${key}-ic", icon_name, if danger { "d" } else { "m" }, 14.0)
             }
             v.text("${key}-t", label, st_tx)
         }

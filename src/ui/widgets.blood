@@ -418,7 +418,7 @@ pub fn rail_tabler_btn(
         }) { mut v =>
             v.on_click(move msg)
             let tone = if active { "t" } else { "m" }
-            let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, 17.0)
+            let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_RAIL)
             if show_dot && !active {
                 v.rect("${key}-dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
             }
@@ -445,15 +445,45 @@ pub fn hdr_tabler_btn(
         transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     v.row(key, ui.Box {
-        w: .Fixed { pt: 28.0 },
-        h: .Fixed { pt: 28.0 },
+        w: .Fixed { pt: forge_ade_blood.core.theme.BTN_ICON_SM },
+        h: .Fixed { pt: forge_ade_blood.core.theme.BTN_ICON_SM },
         align: .Center,
         justify: .Center,
         style: st_id,
     }) { mut v =>
         v.on_click(move msg)
         let tone = if active { "t" } else { "m" }
-        let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, 15.0)
+        let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_MD)
+    }
+}
+
+/// Compact 24x24 inline Tabler icon action button (message actions, row controls, inline close/add).
+pub fn compact_tabler_btn(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    key: str,
+    tabler_name: str,
+    active: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let st_id = v.style(ui.Style {
+        bg: if active { .Some(pal.c_active()) } else { .None },
+        hover_bg: .Some(pal.c_hover()),
+        pressed_bg: .Some(pal.c_active()),
+        radius: forge_ade_blood.core.theme.RADIUS_BUTTON,
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: forge_ade_blood.core.theme.BTN_ICON_XS },
+        h: .Fixed { pt: forge_ade_blood.core.theme.BTN_ICON_XS },
+        align: .Center,
+        justify: .Center,
+        style: st_id,
+    }) { mut v =>
+        v.on_click(move msg)
+        let tone = if active { "t" } else { "m" }
+        let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_SM)
     }
 }
 
@@ -498,7 +528,7 @@ pub fn chip_tabler_btn(
         v.on_click(move msg)
         if !tabler_name.is_empty() {
             let tone = if active { "a" } else { "m" }
-            let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, 13.0)
+            let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_SM)
         }
         if !label.is_empty() {
             v.text("${key}-tx", label, st_lbl)
@@ -550,7 +580,7 @@ pub fn chip_tabler_trailing_btn(
         }
         if !tabler_name.is_empty() {
             let tone = if active { "a" } else { "m" }
-            let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, 11.5)
+            let _ = draw_tabler_icon(s, mut v, "${key}-ic", tabler_name, tone, forge_ade_blood.core.theme.ICON_XS)
         }
     }
 }
@@ -1069,7 +1099,7 @@ pub fn draw_markdown_message(
                             if blk_cols > 0 {
                                 v.row("md-chsc-$msg_id-$bi", ui.Box { w: .Hug, gap: 3.0, align: .Center, style: st_lang_pill }) { mut v =>
                                     v.on_click(Msg.ResetCodeBlockHScroll { block_id: blk_id.clone() })
-                                    let _ = draw_tabler_icon(s, mut v, "md-chsci-$msg_id-$bi", "ArrowLeft", "m", 10.5)
+                                    let _ = draw_tabler_icon(s, mut v, "md-chsci-$msg_id-$bi", "ArrowLeft", "m", 12.0)
                                     v.text("md-chsct-$msg_id-$bi", "+${blk_cols}", st_lang)
                                 }
                             }
@@ -1077,7 +1107,7 @@ pub fn draw_markdown_message(
                             if is_sh {
                                 v.row("md-crun-$msg_id-$bi", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: st_run_pill }) { mut v =>
                                     v.on_click(Msg.RunDrawerTermCmd { cmd: code.trim() })
-                                    let _ = draw_tabler_icon(s, mut v, "md-cruni-$msg_id-$bi", "PlayerPlay", "a", 11.0)
+                                    let _ = draw_tabler_icon(s, mut v, "md-cruni-$msg_id-$bi", "PlayerPlay", "a", 12.0)
                                     v.text("md-crunt-$msg_id-$bi", "Run in Shell", st_run_tx)
                                 }
                             }

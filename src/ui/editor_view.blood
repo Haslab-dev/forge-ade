@@ -110,7 +110,7 @@ pub fn draw_editor_surface(
                                 font: s.kit_theme().font(12.0, .Regular),
                             })
                             v.row("ed-flt-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 5.0, align: .Center, style: st_flt_box }) { mut v =>
-                                let _ = draw_tabler_icon(s, mut v, "ed-flt-ic", "Search", if s.eng.workspace.filter_query.is_empty() { "m" } else { "t" }, 12.5)
+                                let _ = draw_tabler_icon(s, mut v, "ed-flt-ic", "Search", if s.eng.workspace.filter_query.is_empty() { "m" } else { "t" }, 14.0)
                                 forge_ade_blood.ui.kit.inline_field(mut v, "ed-sb-filter", "Filter files...", s.eng.workspace.filter_query, 24.0, (2.0, 0.0), s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetFileFilter { value: val } })
                             }
                             hdr_tabler_btn(s, mut v, "ed-new-tog", "FilePlus", !s.new_file_draft.is_empty(), pal, Msg.OpenModal { modal: .NewFile })
@@ -645,7 +645,7 @@ pub fn draw_editor_surface(
                     if s.eng.workspace_root.starts_with("ssh://") {
                         v.row("ef-ssh-dc", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                             v.on_click(Msg.DisconnectSshWorkspace)
-                            let _ = draw_tabler_icon(s, mut v, "ef-ssh-ic", "Server", "ok", 11.5)
+                            let _ = draw_tabler_icon(s, mut v, "ef-ssh-ic", "Server", "ok", 12.0)
                             v.text("ef-ssh-t", "SSH · Disconnect", st_ok)
                         }
                     }
@@ -656,18 +656,18 @@ pub fn draw_editor_surface(
                 v.row("ef-r-row", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
                     v.row("ef-follow", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                         v.on_click(Msg.ToggleFollowAgentEdits)
-                        let _ = draw_tabler_icon(s, mut v, "ef-fl-ic", "Eye", if s.follow_agent_edits { "a" } else { "m" }, 11.5)
+                        let _ = draw_tabler_icon(s, mut v, "ef-fl-ic", "Eye", if s.follow_agent_edits { "a" } else { "m" }, 12.0)
                         v.text("ef-fl-t", if s.follow_agent_edits { "Follow Agent Edits: ON" } else { "Follow Agent Edits" }, if s.follow_agent_edits { st_run } else { st_muted })
                     }
                     v.row("ef-ask", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                         v.on_click(Msg.AttachFile { path: s.editor_path.clone() })
-                        let _ = draw_tabler_icon(s, mut v, "ef-ask-ic", "Sparkles", "a", 11.5)
+                        let _ = draw_tabler_icon(s, mut v, "ef-ask-ic", "Sparkles", "a", 12.0)
                         v.text("ef-ask-t", "Ask Agent", st_run)
                     }
                     if s.editor_hscroll_cols > 0 {
                         v.row("ef-hsc", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
                             v.on_click(Msg.ResetEditorHScroll)
-                            let _ = draw_tabler_icon(s, mut v, "ef-hsci", "ArrowLeft", "a", 11.0)
+                            let _ = draw_tabler_icon(s, mut v, "ef-hsci", "ArrowLeft", "a", 12.0)
                             v.text("ef-hsct", "Col +${s.editor_hscroll_cols}", st_run)
                         }
                     }
@@ -689,15 +689,15 @@ pub fn draw_editor_surface(
                     v.row("ef-tools", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
                         v.row("ef-t-term", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
                             v.on_click(Msg.ToggleTerminal)
-                            let _ = draw_tabler_icon(s, mut v, "ef-ti-term", "Terminal", if s.show_terminal { "a" } else { "m" }, 12.5)
+                            let _ = draw_tabler_icon(s, mut v, "ef-ti-term", "Terminal", if s.show_terminal { "a" } else { "m" }, 14.0)
                         }
                         v.row("ef-t-chat", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
                             v.on_click(Msg.SetRightDrawerTab { tab: .SideChat })
-                            let _ = draw_tabler_icon(s, mut v, "ef-ti-chat", "Sparkles", if s.show_right_drawer && s.right_drawer_tab == .SideChat { "a" } else { "m" }, 12.5)
+                            let _ = draw_tabler_icon(s, mut v, "ef-ti-chat", "Sparkles", if s.show_right_drawer && s.right_drawer_tab == .SideChat { "a" } else { "m" }, 14.0)
                         }
                         v.row("ef-t-brw", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
                             v.on_click(Msg.SetRightDrawerTab { tab: .Browser })
-                            let _ = draw_tabler_icon(s, mut v, "ef-ti-brw", "Compass", if s.show_right_drawer && s.right_drawer_tab == .Browser { "a" } else { "m" }, 12.5)
+                            let _ = draw_tabler_icon(s, mut v, "ef-ti-brw", "Compass", if s.show_right_drawer && s.right_drawer_tab == .Browser { "a" } else { "m" }, 14.0)
                         }
                     }
                 }

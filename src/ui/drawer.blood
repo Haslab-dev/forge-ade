@@ -180,7 +180,7 @@ pub fn draw_right_drawer(
                 }
                 v.row("rdt-$ti", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: if is_act { st_t_act } else { st_t_idle } }) { mut v =>
                     v.on_click(Msg.SetRightDrawerTab { tab })
-                    let _ = draw_tabler_icon(s, mut v, "rdti-$ti", tab.icon(), if is_act { "t" } else { "m" }, 13.5)
+                    let _ = draw_tabler_icon(s, mut v, "rdti-$ti", tab.icon(), if is_act { "t" } else { "m" }, 14.0)
                     if is_act || show_all_labels {
                         v.text("rdtl-$ti", lbl, if is_act { st_med } else { st_muted })
                     }
@@ -590,7 +590,7 @@ pub fn draw_right_drawer(
                                     if row.is_dir {
                                         v.row("rdfl-d-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_r }) { mut v =>
                                             v.on_click(Msg.ToggleEditorDir { rel_path: row.rel_path.clone() })
-                                            let _ = draw_tabler_icon(s, mut v, "rdfch-$fi", if row.expanded { "ChevronDown" } else { "ChevronRight" }, "m", 11.5)
+                                            let _ = draw_tabler_icon(s, mut v, "rdfch-$fi", if row.expanded { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
                                             let _ = draw_tabler_icon(s, mut v, "rdfdi-$fi", if row.expanded { "FolderOpen" } else { "Folder" }, "a", 13.0)
                                             v.text("rdflt-$fi", row.label, st_med)
                                         }

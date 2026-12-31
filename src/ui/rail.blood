@@ -115,7 +115,7 @@ pub fn draw_nav_rail(
         })
         v.row("rail-logo", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BRAND_SIZE_V2 }, h: .Fixed { pt: forge_ade_blood.core.theme.BRAND_SIZE_V2 }, align: .Center, justify: .Center, style: st_logo }) { mut v =>
             v.on_click(Msg.OpenModal { modal: .CommandPalette })
-            let _ = draw_tabler_icon(s, mut v, "rail-logo-ic", "Sparkles", "a", 17.0)
+            let _ = draw_tabler_icon(s, mut v, "rail-logo-ic", "Sparkles", "a", forge_ade_blood.core.theme.ICON_RAIL)
         }
         v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
             match ev.kind {
@@ -151,7 +151,7 @@ pub fn draw_nav_rail(
             })
             v.row("r-auto", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_hist }) { mut v =>
                 v.on_click(Msg.ToggleHistoryFlyout)
-                let _ = draw_tabler_icon(s, mut v, "r-auto-ic", "History", if s.show_history_flyout { "t" } else { "m" }, 16.0)
+                let _ = draw_tabler_icon(s, mut v, "r-auto-ic", "History", if s.show_history_flyout { "t" } else { "m" }, forge_ade_blood.core.theme.ICON_RAIL)
             }
             forge_ade_blood.ui.kit.attach_tooltip(mut v, "History", "⌘H", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         }
@@ -170,7 +170,7 @@ pub fn draw_nav_rail(
                 })
                 v.row("r-bots-panel", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_bp }) { mut v =>
                     v.on_click(Msg.ToggleSidebar)
-                    let _ = draw_tabler_icon(s, mut v, "r-bp-ic", "PanelLeft", if sb_vis { "t" } else { "m" }, 16.0)
+                    let _ = draw_tabler_icon(s, mut v, "r-bp-ic", "PanelLeft", if sb_vis { "t" } else { "m" }, forge_ade_blood.core.theme.ICON_RAIL)
                 }
                 forge_ade_blood.ui.kit.attach_tooltip(mut v, "Toggle Sidebar", "⌘B", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             }
@@ -197,7 +197,7 @@ pub fn draw_nav_rail(
                 v.stack("r-ed-git-s", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, style: st_git_btn }) { mut v =>
                     v.on_click(if is_git_active { Msg.CloseGitToEditor } else { Msg.SetMode { mode: .Git } })
                     v.row("r-ed-git-icw", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                        let _ = draw_tabler_icon(s, mut v, "r-ed-git-ic", "GitBranch", if is_git_active { "t" } else { "m" }, 16.5)
+                        let _ = draw_tabler_icon(s, mut v, "r-ed-git-ic", "GitBranch", if is_git_active { "t" } else { "m" }, forge_ade_blood.core.theme.ICON_RAIL)
                     }
                     if git_cnt > 0 {
                         let cnt_str = if git_cnt > 99 { "99+" } else { "${git_cnt}" }
@@ -254,7 +254,7 @@ pub fn draw_nav_rail(
                                         let bg_rgb = if crgb != 0 { crgb } else { forge_ade_blood.ui.project_customization.default_color_for_project(sc.name) }
                                         let st_rcb = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(bg_rgb, 0.24)), radius: 6.0 })
                                         v.row("r-wsc-$i", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: st_rcb }) { mut v =>
-                                            let _ = draw_tabler_icon(s, mut v, "r-wsci-$i", if cust_ic.is_empty() { "Folder" } else { cust_ic }, "a", 15.0)
+                                            let _ = draw_tabler_icon(s, mut v, "r-wsci-$i", if cust_ic.is_empty() { "Folder" } else { cust_ic }, "a", forge_ade_blood.core.theme.ICON_SM)
                                         }
                                     } else {
                                         v.text("r-wst-$i", workspace_monogram(sc.name), st_ws_tx)
@@ -310,7 +310,7 @@ pub fn draw_nav_rail(
             })
             v.row("r-new", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_plus_box }) { mut v =>
                 v.on_click(Msg.NewSession { persona_id: "orchestrator" })
-                let _ = draw_tabler_icon(s, mut v, "r-new-ic", "Plus", "m", 15.0)
+                let _ = draw_tabler_icon(s, mut v, "r-new-ic", "Plus", "m", forge_ade_blood.core.theme.ICON_RAIL)
             }
             forge_ade_blood.ui.kit.attach_tooltip(mut v, "New Session", "⌘N", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         }
@@ -340,7 +340,7 @@ pub fn draw_nav_rail(
         v.stack("r-ssh", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, style: st_ssh_btn }) { mut v =>
             v.on_click(Msg.ToggleSshPopover)
             v.row("r-ssh-icw", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                let _ = draw_tabler_icon(s, mut v, "r-ssh-ic", "Terminal", if s.show_ssh_popover { "t" } else { "m" }, 16.0)
+                let _ = draw_tabler_icon(s, mut v, "r-ssh-ic", "Terminal", if s.show_ssh_popover { "t" } else { "m" }, forge_ade_blood.core.theme.ICON_RAIL)
             }
             v.row("r-ssh-dw", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets.all(5.0) }) { mut v =>
                 v.rect("r-ssh-dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_ssh_dot })
