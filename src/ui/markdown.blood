@@ -7,6 +7,8 @@ pub enum MdBlock {
     Paragraph { text: str }
     Quote { text: str }
     Bullet { text: str }
+    IndentedBullet { depth: u64, text: str }
+    TaskItem { checked: bool, text: str }
     Numbered { prefix: str, text: str }
     CodeBlock { lang: str, code: str }
     TableRow { cells: Vec<str> }
@@ -106,6 +108,55 @@ priv fn parse_numbered(trimmed: str) -> Option<(str, str)> {
     .Some((prefix, body))
 }
 
+/// Parse a fenced code block info string into `(lang, optional_filename)`.
+pub fn parse_fence_info(raw_info: str) -> (str, str) {
+    let tr = raw_info.trim()
+    if tr.is_empty() { return ("", "") }
+    let sp = tr.find(" ") catch { _ => return (tr, "") }
+    let lang = tr[0..sp].trim()
+    let rest = tr[(sp + 1)..tr.len()].trim()
+    (lang, rest)
+}
+
+/// Count approximate JSON object keys cleanly (handles single-line & multi-line objects).
+pub fn count_json_keys(raw: str) -> u64 {
+    let cnt: u64 = 0
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        if raw.byte(i) == 34u8 {
+            let j = i + 1
+            while j < n && raw.byte(j) != 34u8 {
+                if raw.byte(j) == 92u8 { j += 1 }
+                j += 1
+            }
+            if j < n {
+                let k = j + 1
+                while k < n && (raw.byte(k) == 32u8 || raw.byte(k) == 9u8) { k += 1 }
+                if k < n && raw.byte(k) == 58u8 {
+                    cnt += 1
+                }
+                i = j + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    cnt
+}
+
+priv fn leading_indent_depth(raw_line: str) -> u64 {
+    let sp: u64 = 0
+    for i in 0..raw_line.len() {
+        let b = raw_line.byte(i)
+        if b == 32u8 { sp += 1 }
+        else if b == 9u8 { sp += 2 }
+        else { break }
+    }
+    let d = sp / 2
+    if d > 4 { 4 } else { d }
+}
+
 /// Parse Markdown text into structured blocks (headings, lists, code fences, rules, paragraphs).
 pub fn parse_blocks(raw: str) -> Vec<MdBlock> {
     let blocks: Vec<MdBlock> = []
@@ -158,9 +209,16 @@ pub fn parse_blocks(raw: str) -> Vec<MdBlock> {
             blocks.push(MdBlock.TableRow { cells })
             continue
         }
-        if trimmed.starts_with("###### ") || trimmed.starts_with("##### ") || trimmed.starts_with("#### ") {
-            let off = if trimmed.starts_with("###### ") { 7 } else if trimmed.starts_with("##### ") { 6 } else { 5 }
-            blocks.push(MdBlock.Heading { level: 3, text: strip_inline_plain(trimmed[off..trimmed.len()].trim()) })
+        if trimmed.starts_with("###### ") {
+            blocks.push(MdBlock.Heading { level: 6, text: strip_inline_plain(trimmed[7..trimmed.len()].trim()) })
+            continue
+        }
+        if trimmed.starts_with("##### ") {
+            blocks.push(MdBlock.Heading { level: 5, text: strip_inline_plain(trimmed[6..trimmed.len()].trim()) })
+            continue
+        }
+        if trimmed.starts_with("#### ") {
+            blocks.push(MdBlock.Heading { level: 4, text: strip_inline_plain(trimmed[5..trimmed.len()].trim()) })
             continue
         }
         if trimmed.starts_with("### ") {
@@ -176,15 +234,20 @@ pub fn parse_blocks(raw: str) -> Vec<MdBlock> {
             continue
         }
         if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") {
-            blocks.push(MdBlock.Bullet { text: "☑ ${strip_inline_md(trimmed[6..trimmed.len()].trim())}" })
+            blocks.push(MdBlock.TaskItem { checked: true, text: strip_inline_md(trimmed[6..trimmed.len()].trim()) })
             continue
         }
         if trimmed.starts_with("- [ ] ") {
-            blocks.push(MdBlock.Bullet { text: "☐ ${strip_inline_md(trimmed[6..trimmed.len()].trim())}" })
+            blocks.push(MdBlock.TaskItem { checked: false, text: strip_inline_md(trimmed[6..trimmed.len()].trim()) })
             continue
         }
         if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
-            blocks.push(MdBlock.Bullet { text: strip_inline_md(trimmed[2..trimmed.len()].trim()) })
+            let depth = leading_indent_depth(line)
+            if depth > 0 {
+                blocks.push(MdBlock.IndentedBullet { depth, text: strip_inline_md(trimmed[2..trimmed.len()].trim()) })
+            } else {
+                blocks.push(MdBlock.Bullet { text: strip_inline_md(trimmed[2..trimmed.len()].trim()) })
+            }
             continue
         }
         if parse_numbered(trimmed) is .Some((prefix, body)) {
@@ -219,6 +282,8 @@ pub fn user_attachment_paths(text: str) -> Vec<str> {
         if trimmed.is_empty() { break }
         if trimmed.starts_with("@") {
             out.push(trimmed[1..trimmed.len()].trim())
+        } else if trimmed.starts_with("- ") {
+            out.push(trimmed[2..trimmed.len()].trim())
         }
     }
     out
@@ -245,7 +310,7 @@ pub fn strip_user_attachments(text: str) -> str {
                 skipping = false
                 continue
             }
-            if trimmed.starts_with("@") { continue }
+            if trimmed.starts_with("@") || trimmed.starts_with("- ") { continue }
             skipping = false
             after.push(line.clone())
             continue
@@ -388,17 +453,23 @@ pub fn parse_blocks_rich(raw: str) -> Vec<MdBlock> {
             blocks.push(MdBlock.TableRow { cells })
             continue
         }
-        if trimmed.starts_with("###### ") || trimmed.starts_with("##### ") || trimmed.starts_with("#### ") {
-            let off = if trimmed.starts_with("###### ") { 7 } else if trimmed.starts_with("##### ") { 6 } else { 5 }
-            blocks.push(MdBlock.Heading { level: 3, text: strip_inline_plain(trimmed[off..trimmed.len()].trim()) })
-            continue
-        }
+        if trimmed.starts_with("###### ") { blocks.push(MdBlock.Heading { level: 6, text: strip_inline_plain(trimmed[7..trimmed.len()].trim()) }); continue }
+        if trimmed.starts_with("##### ") { blocks.push(MdBlock.Heading { level: 5, text: strip_inline_plain(trimmed[6..trimmed.len()].trim()) }); continue }
+        if trimmed.starts_with("#### ") { blocks.push(MdBlock.Heading { level: 4, text: strip_inline_plain(trimmed[5..trimmed.len()].trim()) }); continue }
         if trimmed.starts_with("### ") { blocks.push(MdBlock.Heading { level: 3, text: strip_inline_plain(trimmed[4..trimmed.len()].trim()) }); continue }
         if trimmed.starts_with("## ") { blocks.push(MdBlock.Heading { level: 2, text: strip_inline_plain(trimmed[3..trimmed.len()].trim()) }); continue }
         if trimmed.starts_with("# ") { blocks.push(MdBlock.Heading { level: 1, text: strip_inline_plain(trimmed[2..trimmed.len()].trim()) }); continue }
-        if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") { blocks.push(MdBlock.Bullet { text: "☑ ${trimmed[6..trimmed.len()].trim()}" }); continue }
-        if trimmed.starts_with("- [ ] ") { blocks.push(MdBlock.Bullet { text: "☐ ${trimmed[6..trimmed.len()].trim()}" }); continue }
-        if trimmed.starts_with("- ") || trimmed.starts_with("* ") { blocks.push(MdBlock.Bullet { text: trimmed[2..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") { blocks.push(MdBlock.TaskItem { checked: true, text: trimmed[6..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("- [ ] ") { blocks.push(MdBlock.TaskItem { checked: false, text: trimmed[6..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            let depth = leading_indent_depth(line)
+            if depth > 0 {
+                blocks.push(MdBlock.IndentedBullet { depth, text: trimmed[2..trimmed.len()].trim() })
+            } else {
+                blocks.push(MdBlock.Bullet { text: trimmed[2..trimmed.len()].trim() })
+            }
+            continue
+        }
         if parse_numbered(trimmed) is .Some((prefix, body)) { blocks.push(MdBlock.Numbered { prefix, text: body }); continue }
         blocks.push(MdBlock.Paragraph { text: trimmed })
     }

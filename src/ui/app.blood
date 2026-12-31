@@ -1724,6 +1724,29 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.pending = .SshCheckKeyPath
             }
         }
+        .ToggleOpenUiSource { block_id } => {
+            toggle_string_in_vec(mut s.openui_source_blocks, block_id)
+        }
+        .OpenUiRunAction { kind, arg } => {
+            let k = forge_ade_blood.rakit.permission.to_lower_ascii(kind.trim())
+            if k == "send_prompt" && !arg.trim().is_empty() {
+                s.pending_prompt_text = arg
+                s.pending = .SendPrompt
+            } else if k == "copy" && !arg.is_empty() {
+                s.pending_clipboard_text = arg
+                s.status_banner = "Copied to clipboard"
+                s.toast_message = "Copied"
+                s.toast_tone = .Info
+            } else if k == "open_url" && !arg.is_empty() {
+                s.browser_url = arg
+                s.right_drawer_tab = .Browser
+                s.show_right_drawer = true
+            } else if k == "run_command" && !arg.is_empty() {
+                s.show_right_drawer = true
+                s.right_drawer_tab = .Terminal
+                s.pending = .TermWrite { text: "${arg}\r" }
+            }
+        }
         .SetPaletteQuery { value } => { s.palette_query = value; s.modal_sel_idx = 0 }
         .SetSessionFinderQuery { value } => { s.session_finder_query = value; s.modal_sel_idx = 0 }
         .SetProjectSwitchQuery { value } => { s.project_switch_query = value; s.modal_sel_idx = 0 }
@@ -4995,7 +5018,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             if !s.attached_files.is_empty() {
                 let att_block = "\n\nAttached files:\n"
                 for af in s.attached_files {
-                    att_block.push("- ${af}\n")
+                    att_block.push("@${af}\n")
                 }
                 prompt.push(att_block)
                 s.attached_files = []

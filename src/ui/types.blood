@@ -575,6 +575,8 @@ pub enum Msg {
     ToggleHeaderMenu
     CloseOverlays
     OpenModal { modal: ActiveModal }
+    ToggleOpenUiSource { block_id: str }
+    OpenUiRunAction { kind: str, arg: str }
     SetPaletteQuery { value: str }
     SetSessionFinderQuery { value: str }
     SetProjectSwitchQuery { value: str }
@@ -1092,6 +1094,7 @@ pub struct AppState {
     pane_hscroll_px: f32 = 0.0
     pane_hscroll_cols: u64 = 0
     code_block_hscroll: Map<str, f32> = Map.new()
+    openui_source_blocks: Vec<str> = []
     editor_search_regex: bool = false
     preview_image_slot: u64 = 0
     gpu_image_cache: Vec<GpuImageCacheEntry> = []

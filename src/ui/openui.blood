@@ -1,0 +1,735 @@
+namespace forge_ade_blood.ui.openui
+
+// Full OpenUI DSL Parser & Native Component Renderer ported from
+// `../forge-ade/app/native/pkg/ui/openui.go`.
+//
+// Supported components:
+//   card, stack (h/v), text, heading (1-4), metric (up/down/flat), badge (6 tones),
+//   button (@send_prompt/@copy/@open_url/@run_command), table (striped), list,
+//   divider, image, progressbar/gauge, barchart, linechart, chart, graph.
+
+@derive(Eq, Show)
+pub struct OpenUIAction {
+    pub kind: str
+    pub arg: str
+}
+
+@derive(Eq, Show)
+pub struct OpenUINode {
+    pub component: str
+    pub args: Vec<OpenUIVal> = []
+}
+
+@derive(Eq, Show)
+pub enum OpenUIVal {
+    Str { val: str }
+    Num { val: f64, raw: str }
+    Bool { val: bool }
+    Arr { items: Vec<OpenUIVal> }
+    Node { node: Box<OpenUINode> }
+    Act { act: OpenUIAction }
+    Ref { key: str }
+}
+
+pub fn OpenUIVal.as_str(v: OpenUIVal) -> str {
+    match v {
+        .Str { val } => val.clone(),
+        .Num { raw, .. } => raw.clone(),
+        .Bool { val } => if val { "true" } else { "false" },
+        .Ref { key } => key.clone(),
+        _ => "",
+    }
+}
+
+pub fn OpenUIVal.as_f64(v: OpenUIVal) -> Option<f64> {
+    match v {
+        .Num { val, .. } => .Some(val),
+        .Str { val } => parse_f64_simple(val.trim()),
+        _ => .None,
+    }
+}
+
+priv fn parse_f64_simple(s: str) -> Option<f64> {
+    if s.is_empty() { return .None }
+    let i: u64 = 0
+    let neg = false
+    if s.byte(0) == 45u8 { neg = true; i = 1 }
+    if i >= s.len() { return .None }
+    let int_part: f64 = 0.0
+    let frac_part: f64 = 0.0
+    let frac_div: f64 = 1.0
+    let in_frac = false
+    let digits: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 46u8 && !in_frac {
+            in_frac = true
+            i += 1
+            continue
+        }
+        if b < 48u8 || b > 57u8 { return .None }
+        let d = (b - 48u8).to_f64()
+        if in_frac {
+            frac_div = frac_div * 10.0
+            frac_part = frac_part + d / frac_div
+        } else {
+            int_part = int_part * 10.0 + d
+        }
+        digits += 1
+        i += 1
+    }
+    if digits == 0 { return .None }
+    let out = int_part + frac_part
+    .Some(if neg { -out } else { out })
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn is_ident_char(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 45u8
+}
+
+priv struct Parser {
+    src: str
+    pos: u64 = 0
+}
+
+priv fn Parser.skip_ws(mut p: Parser) {
+    let n = p.src.len()
+    while p.pos < n {
+        let b = p.src.byte(p.pos)
+        if is_space(b) {
+            p.pos += 1
+            continue
+        }
+        if p.pos + 1 < n && b == 47u8 && p.src.byte(p.pos + 1) == 47u8 {
+            while p.pos < n && p.src.byte(p.pos) != 10u8 {
+                p.pos += 1
+            }
+            continue
+        }
+        break
+    }
+}
+
+priv fn Parser.parse_ident(mut p: Parser) -> str {
+    p.skip_ws()
+    let start = p.pos
+    let n = p.src.len()
+    while p.pos < n && is_ident_char(p.src.byte(p.pos)) {
+        p.pos += 1
+    }
+    if p.pos > start { p.src[start..p.pos].clone() } else { "" }
+}
+
+priv fn Parser.parse_string(mut p: Parser) -> str {
+    let quote = p.src.byte(p.pos)
+    p.pos += 1
+    let out = ""
+    let n = p.src.len()
+    while p.pos < n {
+        let b = p.src.byte(p.pos)
+        p.pos += 1
+        if b == 92u8 && p.pos < n {
+            let esc = p.src.byte(p.pos)
+            p.pos += 1
+            if esc == 110u8 { out.push("\n") }
+            else if esc == 116u8 { out.push("\t") }
+            else {
+                let single: [u8; 1] = [esc]
+                out.push(std.text.from_utf8_lossy(single))
+            }
+            continue
+        }
+        if b == quote { return out }
+        let single: [u8; 1] = [b]
+        out.push(std.text.from_utf8_lossy(single))
+    }
+    out
+}
+
+priv fn Parser.parse_value(mut p: Parser, depth: u64 = 0) -> Result<OpenUIVal, str> {
+    if depth > 24 { return .Err("OpenUI nesting too deep") }
+    p.skip_ws()
+    let n = p.src.len()
+    if p.pos >= n { return .Err("unexpected end of input") }
+    let c = p.src.byte(p.pos)
+    if c == 34u8 || c == 39u8 {
+        return .Ok(.Str { val: p.parse_string() })
+    }
+    if c == 91u8 {
+        p.pos += 1
+        let items: Vec<OpenUIVal> = []
+        loop (guard: u64 = 0) {
+            if guard >= 256 { break }
+            p.skip_ws()
+            if p.pos >= n { break }
+            if p.src.byte(p.pos) == 93u8 {
+                p.pos += 1
+                break
+            }
+            let item = match p.parse_value(depth + 1) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            items.push(item)
+            p.skip_ws()
+            if p.pos < n && p.src.byte(p.pos) == 44u8 {
+                p.pos += 1
+            }
+            continue(guard + 1)
+        }
+        return .Ok(.Arr { items })
+    }
+    if c == 64u8 {
+        p.pos += 1
+        let kind = p.parse_ident()
+        p.skip_ws()
+        let arg = ""
+        if p.pos < n && p.src.byte(p.pos) == 40u8 {
+            p.pos += 1
+            p.skip_ws()
+            if p.pos < n && (p.src.byte(p.pos) == 34u8 || p.src.byte(p.pos) == 39u8) {
+                arg = p.parse_string()
+            }
+            while p.pos < n && p.src.byte(p.pos) != 41u8 { p.pos += 1 }
+            if p.pos < n && p.src.byte(p.pos) == 41u8 { p.pos += 1 }
+        }
+        return .Ok(.Act { act: OpenUIAction { kind, arg } })
+    }
+    if (c >= 48u8 && c <= 57u8) || c == 45u8 {
+        let start = p.pos
+        if c == 45u8 { p.pos += 1 }
+        while p.pos < n {
+            let nb = p.src.byte(p.pos)
+            if (nb >= 48u8 && nb <= 57u8) || nb == 46u8 { p.pos += 1 } else { break }
+        }
+        let raw = p.src[start..p.pos].clone()
+        return match parse_f64_simple(raw) {
+            .Some(f) => .Ok(.Num { val: f, raw }),
+            .None => .Ok(.Str { val: raw }),
+        }
+    }
+    let ident = p.parse_ident()
+    if ident.is_empty() { return .Err("unexpected token") }
+    if ident == "true" { return .Ok(.Bool { val: true }) }
+    if ident == "false" { return .Ok(.Bool { val: false }) }
+    p.skip_ws()
+    if p.pos < n && p.src.byte(p.pos) == 40u8 {
+        p.pos += 1
+        let args: Vec<OpenUIVal> = []
+        loop (guard: u64 = 0) {
+            if guard >= 64 { break }
+            p.skip_ws()
+            if p.pos >= n { break }
+            if p.src.byte(p.pos) == 41u8 {
+                p.pos += 1
+                break
+            }
+            let arg = match p.parse_value(depth + 1) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            args.push(arg)
+            p.skip_ws()
+            if p.pos < n && p.src.byte(p.pos) == 44u8 {
+                p.pos += 1
+            }
+            continue(guard + 1)
+        }
+        return .Ok(.Node { node: Box.new(OpenUINode { component: ident, args }) })
+    }
+    .Ok(.Ref { key: ident })
+}
+
+priv fn lookup_var(keys: [str], vals: [OpenUIVal], target: str) -> Option<OpenUIVal> {
+    for i in 0..keys.len() {
+        if keys[i] == target { return .Some(vals[i].clone()) }
+    }
+    .None
+}
+
+priv fn resolve_val(v: OpenUIVal, keys: [str], vals: [OpenUIVal], depth: u64) -> OpenUIVal {
+    if depth > 16 { return v.clone() }
+    match v.clone() {
+        .Ref { key } => match lookup_var(keys, vals, key) {
+            .Some(found) => resolve_val(found, keys, vals, depth + 1),
+            .None => .Ref { key: key.clone() },
+        },
+        .Arr { items } => {
+            let out: Vec<OpenUIVal> = []
+            for it in items {
+                out.push(resolve_val(it, keys, vals, depth + 1))
+            }
+            .Arr { items: out }
+        }
+        .Node { node } => {
+            let nb = node.clone()
+            let inner = nb.take()
+            let cp_args: Vec<OpenUIVal> = []
+            for a in inner.args {
+                cp_args.push(resolve_val(a, keys, vals, depth + 1))
+            }
+            .Node { node: Box.new(OpenUINode { component: inner.component.clone(), args: cp_args }) }
+        }
+        other => other,
+    }
+}
+
+/// Parse an OpenUI DSL block into a fully-resolved root `OpenUINode` (supports forward variable references).
+pub fn parse_openui(src: str) -> Result<OpenUINode, str> {
+    let p = Parser { src: src.clone(), pos: 0 }
+    let keys: Vec<str> = []
+    let vals: Vec<OpenUIVal> = []
+    let first_key = ""
+    let n = src.len()
+    loop (guard: u64 = 0) {
+        if guard >= 256 { break }
+        p.skip_ws()
+        if p.pos >= n { break }
+        let name = p.parse_ident()
+        if name.is_empty() {
+            p.pos += 1
+            continue(guard + 1)
+        }
+        p.skip_ws()
+        if p.pos < n && p.src.byte(p.pos) == 61u8 {
+            p.pos += 1
+            let val = match p.parse_value(0) {
+                .Ok(v) => v,
+                .Err(e) => return .Err(e),
+            }
+            let replaced = false
+            for i in 0..keys.len() {
+                if keys[i] == name { vals[i] = val.clone(); replaced = true; break }
+            }
+            if !replaced {
+                keys.push(name.clone())
+                vals.push(val)
+            }
+            if first_key.is_empty() { first_key = name }
+        } else if p.pos < n && p.src.byte(p.pos) == 40u8 {
+            p.pos -= name.len()
+            if p.parse_value(0) is .Ok(v) {
+                if v is .Node { .. } {
+                    keys.push("root")
+                    vals.push(v)
+                    if first_key.is_empty() { first_key = "root" }
+                }
+            }
+        }
+        continue(guard + 1)
+    }
+    let root_opt = lookup_var(keys.view_of(), vals.view_of(), "root")
+    let root_val = match root_opt {
+        .Some(rv) => rv,
+        .None => if !first_key.is_empty() {
+            match lookup_var(keys.view_of(), vals.view_of(), first_key) {
+                .Some(fv) => fv,
+                .None => return .Err("no root component defined"),
+            }
+        } else {
+            return .Err("no root component defined")
+        },
+    }
+    match resolve_val(root_val, keys.view_of(), vals.view_of(), 0) {
+        .Node { node } => .Ok(node.take()),
+        _ => .Err("root is not a component"),
+    }
+}
+
+priv fn arg_at(args: [OpenUIVal], idx: u64) -> OpenUIVal {
+    if idx < args.len() { args[idx].clone() } else { .Str { val: "" } }
+}
+
+priv fn graph_color_hex(pal: forge_ade_blood.core.theme.ColorPalette, idx: u64) -> u32 {
+    let slot = idx % 6
+    match slot {
+        0 => pal.graph_0,
+        1 => pal.graph_1,
+        2 => pal.graph_2,
+        3 => pal.graph_3,
+        4 => pal.graph_4,
+        _ => pal.graph_5,
+    }
+}
+
+priv fn format_num_short(v: f64) -> str {
+    let iv = v.to_i64()
+    if (v - iv.to_f64()).abs() < 0.001 { "${iv}" } else { "${v}" }
+}
+
+pub fn draw_openui_block(
+    s: forge_ade_blood.ui.AppState,
+    block_id: str,
+    raw: str,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let parsed = parse_openui(raw)
+    let .Ok(root) = parsed else {
+        // Fallback to standard code block syntax when DSL fails to parse.
+        let kt = s.kit_theme()
+        let st_card = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(10.0) })
+        v.col("opui-err-${block_id}", ui.Box { w: .Fill, style: st_card }) { mut v =>
+            v.text("opui-et-${block_id}", raw, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_code(12.0, .Regular) }))
+        }
+        return
+    }
+    let show_src = false
+    for bid in s.openui_source_blocks {
+        if bid == block_id { show_src = true; break }
+    }
+    let kt = s.kit_theme()
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let st_badge = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(7.0, 2.0) })
+    let st_btx = v.style(ui.Style { color: .Some(c_muted), font: kt.font(10.0, .SemiBold) })
+
+    v.col("opui-${block_id}", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 3.0) }) { mut v =>
+        v.row("opui-hdr-${block_id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("opui-lbl-${block_id}", "OpenUI", st_btx)
+            v.row("opui-tog-${block_id}", ui.Box { w: .Hug, style: st_badge }) { mut v =>
+                v.on_click(forge_ade_blood.ui.Msg.ToggleOpenUiSource { block_id: block_id.clone() })
+                v.text("opui-togt-${block_id}", if show_src { "Preview" } else { "Source" }, st_btx)
+            }
+        }
+        if show_src {
+            let st_src = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(10.0) })
+            v.col("opui-src-${block_id}", ui.Box { w: .Fill, style: st_src }) { mut v =>
+                v.text("opui-srct-${block_id}", raw, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_code(12.0, .Regular) }))
+            }
+        } else {
+            draw_openui_node(s, root, "opui-n-${block_id}", mut v, pal, 0)
+        }
+    }
+}
+
+priv fn draw_openui_children(
+    s: forge_ade_blood.ui.AppState,
+    val: OpenUIVal,
+    key: str,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    depth: u64,
+) {
+    match val {
+        .Node { node } => {
+            let nb = node.clone()
+            draw_openui_node(s, nb.take(), "${key}-0", mut v, pal, depth + 1)
+        }
+        .Arr { items } => {
+            for i in 0..items.len() {
+                if items[i] is .Node { node } {
+                    let nb = node.clone()
+                    let inner = nb.take()
+                    draw_openui_node(s, inner, "${key}-${i}", mut v, pal, depth + 1)
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn draw_openui_node(
+    s: forge_ade_blood.ui.AppState,
+    n: OpenUINode,
+    key: str,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    depth: u64,
+) {
+    if depth > 12 { return }
+    let kt = s.kit_theme()
+    let comp = forge_ade_blood.rakit.permission.to_lower_ascii(n.component.trim())
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+    let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
+
+    if comp == "card" {
+        let title = arg_at(n.args.view_of(), 1).as_str()
+        let subtitle = arg_at(n.args.view_of(), 2).as_str()
+        let st_c = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)), border: .Some(pal.c_border()), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(14.0) })
+        v.col(key, ui.Box { w: .Fill, gap: 10.0, style: st_c }) { mut v =>
+            if !title.is_empty() || !subtitle.is_empty() {
+                v.col("${key}-hdr", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    if !title.is_empty() { v.text("${key}-t", title, v.style(ui.Style { color: .Some(c_text), font: kt.font(14.0, .SemiBold) })) }
+                    if !subtitle.is_empty() { v.text("${key}-st", subtitle, v.style(ui.Style { color: .Some(c_muted), font: kt.font(12.0, .Regular) })) }
+                }
+            }
+            draw_openui_children(s, arg_at(n.args.view_of(), 0), "${key}-c", mut v, pal, depth)
+        }
+    } else if comp == "stack" {
+        let dir = forge_ade_blood.rakit.permission.to_lower_ascii(arg_at(n.args.view_of(), 1).as_str())
+        if dir == "horizontal" || dir == "row" {
+            v.row(key, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                draw_openui_children(s, arg_at(n.args.view_of(), 0), "${key}-s", mut v, pal, depth)
+            }
+        } else {
+            v.col(key, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                draw_openui_children(s, arg_at(n.args.view_of(), 0), "${key}-s", mut v, pal, depth)
+            }
+        }
+    } else if comp == "text" {
+        v.text(key, arg_at(n.args.view_of(), 0).as_str(), v.style(ui.Style { color: .Some(c_text), font: kt.font_body(13.0) }))
+    } else if comp == "heading" {
+        let lvl = arg_at(n.args.view_of(), 1).as_f64() ?? 2.0
+        let sz: f32 = if lvl <= 1.0 { 18.0 } else if lvl == 2.0 { 15.0 } else if lvl == 3.0 { 14.0 } else { 13.0 }
+        v.text(key, arg_at(n.args.view_of(), 0).as_str(), v.style(ui.Style { color: .Some(c_text), font: kt.font_heading(sz, .SemiBold) }))
+    } else if comp == "metric" {
+        let lbl = arg_at(n.args.view_of(), 0).as_str()
+        let val = arg_at(n.args.view_of(), 1).as_str()
+        let tr = forge_ade_blood.rakit.permission.to_lower_ascii(arg_at(n.args.view_of(), 2).as_str())
+        let st_m = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)), border: .Some(pal.c_border()), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 10.0) })
+        v.col(key, ui.Box { w: .Fill, gap: 3.0, style: st_m }) { mut v =>
+            v.text("${key}-l", lbl, v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .Regular) }))
+            v.row("${key}-v", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("${key}-vt", val, v.style(ui.Style { color: .Some(c_text), font: kt.font_tabular(14.0, .Bold) }))
+                if tr == "up" { v.text("${key}-tr", "↑", v.style(ui.Style { color: .Some(c_ok), font: kt.font(11.0, .Bold) })) }
+                else if tr == "down" { v.text("${key}-tr", "↓", v.style(ui.Style { color: .Some(c_danger), font: kt.font(11.0, .Bold) })) }
+                else if tr == "flat" || tr == "neutral" { v.text("${key}-tr", "→", v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .Regular) })) }
+            }
+        }
+    } else if comp == "badge" {
+        let txt = arg_at(n.args.view_of(), 0).as_str()
+        let tone_s = forge_ade_blood.rakit.permission.to_lower_ascii(arg_at(n.args.view_of(), 1).as_str())
+        let tone: forge_ade_blood.ui.kit.BadgeTone = if tone_s == "success" { .Ok }
+            else if tone_s == "warning" { .Warn }
+            else if tone_s == "danger" || tone_s == "error" { .Danger }
+            else if tone_s == "info" || tone_s == "primary" { .Accent }
+            else { .Muted }
+        forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, key, txt, tone, .None, kt)
+    } else if comp == "button" {
+        let lbl = arg_at(n.args.view_of(), 0).as_str()
+        let act = arg_at(n.args.view_of(), 1)
+        let msg: forge_ade_blood.ui.Msg = match act {
+            .Act { act } => forge_ade_blood.ui.Msg.OpenUiRunAction { kind: act.kind.clone(), arg: act.arg.clone() },
+            _ => forge_ade_blood.ui.Msg.Noop,
+        }
+        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, key, lbl, forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm }, kt, msg)
+    } else if comp == "table" {
+        let hdrs = match arg_at(n.args.view_of(), 0) { .Arr { items } => items, _ => [] }
+        let rows = match arg_at(n.args.view_of(), 1) { .Arr { items } => items, _ => [] }
+        let st_tw = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)), border: .Some(pal.c_border()), border_w: 1.0, radius: 9.0, clip_children: true })
+        let st_th = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)), pad: ui.Insets.xy(10.0, 7.0) })
+        let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+        v.col(key, ui.Box { w: .Fill, gap: 0.0, style: st_tw }) { mut v =>
+            if !hdrs.is_empty() {
+                v.row("${key}-th", ui.Box { w: .Fill, gap: 8.0, style: st_th }) { mut v =>
+                    for hi in 0..hdrs.len() {
+                        v.text("${key}-th-${hi}", hdrs[hi].as_str(), v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .SemiBold) }))
+                    }
+                }
+            }
+            for ri in 0..rows.len() {
+                v.rect("${key}-td-${ri}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+                let cells = match rows[ri] { .Arr { items } => items, _ => [] }
+                let row_bg = if ri % 2 == 1 { ui.Color.from_rgb(pal.text, 0.03) } else { ui.Color.clear() }
+                let st_r = v.style(ui.Style { bg: .Some(row_bg), pad: ui.Insets.xy(10.0, 7.0) })
+                v.row("${key}-r-${ri}", ui.Box { w: .Fill, gap: 8.0, style: st_r }) { mut v =>
+                    for ci in 0..cells.len() {
+                        v.text("${key}-c-${ri}-${ci}", cells[ci].as_str(), v.style(ui.Style { color: .Some(c_text), font: kt.font(12.0, .Regular) }))
+                    }
+                }
+            }
+        }
+    } else if comp == "list" {
+        let items = match arg_at(n.args.view_of(), 0) { .Arr { items } => items, _ => [] }
+        v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            for i in 0..items.len() {
+                v.row("${key}-l-${i}", ui.Box { w: .Fill, gap: 6.0, align: .Start }) { mut v =>
+                    v.text("${key}-lb-${i}", "•", v.style(ui.Style { color: .Some(c_muted), font: kt.font(12.0, .Regular) }))
+                    if items[i] is .Node { node } {
+                        let nb = node.clone()
+                        let inner = nb.take()
+                        draw_openui_node(s, inner, "${key}-ln-${i}", mut v, pal, depth + 1)
+                    } else {
+                        v.text("${key}-lt-${i}", items[i].as_str(), v.style(ui.Style { color: .Some(c_text), font: kt.font(12.0, .Regular) }))
+                    }
+                }
+            }
+        }
+    } else if comp == "divider" {
+        v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(pal.c_border()) }) })
+    } else if comp == "image" {
+        let url = arg_at(n.args.view_of(), 0).as_str()
+        let alt = arg_at(n.args.view_of(), 1).as_str()
+        let lbl = if alt.is_empty() { url.clone() } else { alt }
+        let st_im = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)), border: .Some(pal.c_border()), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 8.0) })
+        v.row(key, ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_im }) { mut v =>
+            v.on_click(forge_ade_blood.ui.Msg.OpenUiRunAction { kind: "open_url", arg: url })
+            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "${key}-ic", .Photo, .Accent, 14.0)
+            v.text("${key}-tx", lbl, v.style(ui.Style { color: .Some(c_accent), font: kt.font(12.0, .Medium) }))
+        }
+    } else if comp == "progressbar" || comp == "gauge" {
+        let lbl = arg_at(n.args.view_of(), 0).as_str()
+        let val = arg_at(n.args.view_of(), 1).as_f64() ?? 0.0
+        let max_v = arg_at(n.args.view_of(), 2).as_f64() ?? 100.0
+        let denom = if max_v <= 0.0 { 100.0 } else { max_v }
+        let pct_f = if val < 0.0 { 0.0 } else if val > denom { 100.0 } else { (val / denom) * 100.0 }
+        let pct = pct_f.to_u64()
+        v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.row("${key}-pt", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("${key}-pl", lbl, v.style(ui.Style { color: .Some(c_text), font: kt.font(11.0, .Medium) }))
+                v.text("${key}-pv", "${pct}%", v.style(ui.Style { color: .Some(c_muted), font: kt.font_mono(11.0, .Regular) }))
+            }
+            forge_ade_blood.ui.kit.linear_progress(mut v, "${key}-pb", pct, c_accent, 8.0, kt)
+        }
+    } else if comp == "barchart" {
+        let labels = match arg_at(n.args.view_of(), 0) { .Arr { items } => items, _ => [] }
+        let values = match arg_at(n.args.view_of(), 1) { .Arr { items } => items, _ => [] }
+        let title = arg_at(n.args.view_of(), 2).as_str()
+        draw_openui_bar_chart(kt, labels.view_of(), values.view_of(), title, key, mut v, pal)
+    } else if comp == "linechart" {
+        let labels = match arg_at(n.args.view_of(), 0) { .Arr { items } => items, _ => [] }
+        let values = match arg_at(n.args.view_of(), 1) { .Arr { items } => items, _ => [] }
+        let title = arg_at(n.args.view_of(), 2).as_str()
+        draw_openui_line_chart(kt, labels.view_of(), values.view_of(), title, key, mut v, pal)
+    } else if comp == "chart" {
+        let ctype = forge_ade_blood.rakit.permission.to_lower_ascii(arg_at(n.args.view_of(), 0).as_str())
+        let labels = match arg_at(n.args.view_of(), 1) { .Arr { items } => items, _ => [] }
+        let values = match arg_at(n.args.view_of(), 2) { .Arr { items } => items, _ => [] }
+        let title = arg_at(n.args.view_of(), 3).as_str()
+        if ctype == "line" || ctype == "spark" {
+            draw_openui_line_chart(kt, labels.view_of(), values.view_of(), title, key, mut v, pal)
+        } else {
+            draw_openui_bar_chart(kt, labels.view_of(), values.view_of(), title, key, mut v, pal)
+        }
+    } else if comp == "graph" {
+        let nodes = match arg_at(n.args.view_of(), 0) { .Arr { items } => items, _ => [] }
+        let edges = match arg_at(n.args.view_of(), 1) { .Arr { items } => items, _ => [] }
+        let title = arg_at(n.args.view_of(), 2).as_str()
+        let st_g = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)), border: .Some(pal.c_border()), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 10.0) })
+        v.col(key, ui.Box { w: .Fill, gap: 8.0, style: st_g }) { mut v =>
+            if !title.is_empty() {
+                v.text("${key}-gt", title, v.style(ui.Style { color: .Some(c_text), font: kt.font(12.0, .SemiBold) }))
+            }
+            if !nodes.is_empty() {
+                v.row("${key}-gn", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    for i in 0..nodes.len() {
+                        let col = forge_ade_blood.core.theme.rgb(graph_color_hex(pal, i))
+                        let st_nd = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)), border: .Some(forge_ade_blood.core.theme.rgbaf(graph_color_hex(pal, i), 0.5)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(9.0, 4.0) })
+                        v.row("${key}-gn-${i}", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_nd }) { mut v =>
+                            v.rect("${key}-gd-${i}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(col), radius: 999.0 }) })
+                            v.text("${key}-gnt-${i}", nodes[i].as_str(), v.style(ui.Style { color: .Some(c_text), font: kt.font(11.0, .Medium) }))
+                        }
+                    }
+                }
+            }
+            for ei in 0..edges.len() {
+                let earr = match edges[ei] { .Arr { items } => items, _ => [] }
+                if earr.len() >= 2 {
+                    let lbl = "${earr[0].as_str()}  →  ${earr[1].as_str()}"
+                    if earr.len() >= 3 && !earr[2].as_str().is_empty() {
+                        lbl = "${lbl}  (${earr[2].as_str()})"
+                    }
+                    v.text("${key}-ge-${ei}", lbl, v.style(ui.Style { color: .Some(c_muted), font: kt.font_mono(11.0, .Regular) }))
+                }
+            }
+        }
+    }
+    let _ = c_warn
+}
+
+priv fn draw_openui_bar_chart(
+    kt: forge_ade_blood.ui.kit.KitTheme,
+    labels: [OpenUIVal],
+    values: [OpenUIVal],
+    title: str,
+    key: str,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let max_v: f64 = 1.0
+    let nums: Vec<f64> = []
+    for val in values {
+        let f = val.as_f64() ?? 0.0
+        nums.push(f)
+        if f > max_v { max_v = f }
+    }
+    let st_box = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)), border: .Some(pal.c_border()), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 10.0) })
+    let st_trk = v.style(ui.Style { bg: .Some(pal.c_border_subtle()), radius: 5.0, clip_children: true })
+    v.col(key, ui.Box { w: .Fill, gap: 6.0, style: st_box }) { mut v =>
+        if !title.is_empty() {
+            v.text("${key}-t", title, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font(12.0, .SemiBold) }))
+        }
+        for i in 0..nums.len() {
+            let lbl = if i < labels.len() { labels[i].as_str() } else { "#${i + 1}" }
+            let ratio = if max_v > 0.0 { nums[i] / max_v } else { 0.0 }
+            let rc = if ratio < 0.03 { 0.03 } else if ratio > 1.0 { 1.0 } else { ratio }
+            let bw = (rc * 240.0).to_f32()
+            let col = forge_ade_blood.core.theme.rgb(graph_color_hex(pal, i))
+            v.row("${key}-b-${i}", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.row("${key}-bl-${i}", ui.Box { w: .Fixed { pt: 90.0 } }) { mut v =>
+                    v.text("${key}-blt-${i}", lbl, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font(11.0, .Regular) }))
+                }
+                v.row("${key}-bt-${i}", ui.Box { w: .Fixed { pt: 240.0 }, h: .Fixed { pt: 10.0 }, style: st_trk }) { mut v =>
+                    v.rect("${key}-bf-${i}", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: 10.0 }, style: v.style(ui.Style { bg: .Some(col), radius: 5.0 }) })
+                }
+                v.text("${key}-bv-${i}", format_num_short(nums[i]), v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_mono(11.0, .Regular) }))
+            }
+        }
+    }
+}
+
+priv fn draw_openui_line_chart(
+    kt: forge_ade_blood.ui.kit.KitTheme,
+    labels: [OpenUIVal],
+    values: [OpenUIVal],
+    title: str,
+    key: str,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let nums: Vec<f64> = []
+    let min_v: f64 = 1e18
+    let max_v: f64 = -1e18
+    for val in values {
+        let f = val.as_f64() ?? 0.0
+        nums.push(f)
+        if f < min_v { min_v = f }
+        if f > max_v { max_v = f }
+    }
+    if nums.is_empty() { return }
+    if max_v <= min_v { max_v = min_v + 1.0 }
+    let c_acc = forge_ade_blood.core.theme.rgb(pal.accent)
+    let c_grid = pal.c_border_subtle()
+    let st_box = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)), border: .Some(pal.c_border()), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 10.0) })
+    let cw: f32 = 340.0
+    let ch: f32 = 96.0
+    v.col(key, ui.Box { w: .Fill, gap: 6.0, style: st_box }) { mut v =>
+        if !title.is_empty() {
+            v.text("${key}-t", title, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font(12.0, .SemiBold) }))
+        }
+        v.canvas_static("${key}-cv", ui.Size { w: cw, h: ch }) { mut ctx =>
+            let pad_x: f32 = 10.0
+            let pad_y: f32 = 10.0
+            let w = cw - pad_x * 2.0
+            let h = ch - pad_y * 2.0
+            ctx.line(ui.canvas.Pt.new(pad_x, ch - pad_y), ui.canvas.Pt.new(cw - pad_x, ch - pad_y), ui.canvas.StrokeStyle { width: 1.0, ink: c_grid })
+            if nums.len() >= 2 {
+                let step_x = w / (nums.len() - 1).to_f32()
+                let st_ln = ui.canvas.StrokeStyle { width: 2.0, ink: c_acc, caps: ui.CAP_ROUND }
+                for i in 0..(nums.len() - 1) {
+                    let n0 = ((nums[i] - min_v) / (max_v - min_v)).to_f32()
+                    let n1 = ((nums[i + 1] - min_v) / (max_v - min_v)).to_f32()
+                    let x0 = pad_x + i.to_f32() * step_x
+                    let y0 = pad_y + (1.0 - n0) * h
+                    let x1 = pad_x + (i + 1).to_f32() * step_x
+                    let y1 = pad_y + (1.0 - n1) * h
+                    ctx.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), st_ln)
+                }
+            }
+        }
+        if !labels.is_empty() {
+            v.row("${key}-xl", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("${key}-x0", labels[0].as_str(), v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font(10.0, .Regular) }))
+                v.text("${key}-x1", labels[labels.len() - 1].as_str(), v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font(10.0, .Regular) }))
+            }
+        }
+    }
+}

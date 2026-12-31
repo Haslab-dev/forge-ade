@@ -1,0 +1,55 @@
+namespace forge_ade_blood.tests.openui
+
+test "openui parser resolves forward refs, arrays, actions, and charts" {
+    let dsl = "root = card([hdr, m1, ch, btn], \"Metrics\", \"Live\")\nhdr = heading(\"Overview\", 1)\nm1 = metric(\"Latency\", \"12ms\", \"down\")\nch = barchart([\"A\", \"B\"], [10, 25], \"Throughput\")\nbtn = button(\"Refresh\", @send_prompt(\"refresh metrics\"))"
+    let parsed = forge_ade_blood.ui.openui.parse_openui(dsl)
+    assert(parsed is .Ok(_))
+    if parsed is .Ok(root) {
+        assert(root.component == "card")
+        assert(root.args.len() == 3)
+        assert(root.args[1].as_str() == "Metrics")
+        assert(root.args[2].as_str() == "Live")
+        if root.args[0] is .Arr { items } {
+            assert(items.len() == 4)
+            if items[0] is .Node { node } {
+                let b0 = node.clone()
+                let n0 = b0.take()
+                assert(n0.component == "heading")
+            } else { assert(false) }
+            if items[3] is .Node { node } {
+                let b3 = node.clone()
+                let n3 = b3.take()
+                assert(n3.component == "button")
+                assert(n3.args.len() == 2)
+                if n3.args[1] is .Act { act } {
+                    assert(act.kind == "send_prompt")
+                    assert(act.arg == "refresh metrics")
+                } else { assert(false) }
+            } else { assert(false) }
+        } else { assert(false) }
+    }
+}
+
+test "markdown preserves H1-H6, TaskItem, IndentedBullet, fence filename, and @/- attachments" {
+    let md = "# H1\n#### H4\n###### H6\n- [x] Done task\n- [ ] Todo task\n  - Nested child\n```ts src/app.ts\nconst x = 1\n```\n"
+    let blocks = forge_ade_blood.ui.markdown.parse_blocks_rich(md)
+    assert(blocks.len() == 7)
+    assert(blocks[0] is .Heading { level: 1, .. })
+    assert(blocks[1] is .Heading { level: 4, .. })
+    assert(blocks[2] is .Heading { level: 6, .. })
+    assert(blocks[3] is .TaskItem { checked: true, .. })
+    assert(blocks[4] is .TaskItem { checked: false, .. })
+    assert(blocks[5] is .IndentedBullet { depth: 1, .. })
+    let (flang, fname) = forge_ade_blood.ui.markdown.parse_fence_info("ts src/app.ts")
+    assert(flang == "ts")
+    assert(fname == "src/app.ts")
+    assert(forge_ade_blood.ui.markdown.count_json_keys("{\"a\": 1,\n  \"b\": 2\n}") == 2)
+
+    let att_dash = "Please review\n\nAttached files:\n- /tmp/a.png\n- /tmp/b.md\n"
+    let parsed_d = forge_ade_blood.ui.markdown.user_attachment_paths(att_dash)
+    assert(parsed_d.len() == 2 && parsed_d[0] == "/tmp/a.png")
+    let att_at = "Please review\n\nAttached files:\n@/tmp/c.png\n"
+    let parsed_a = forge_ade_blood.ui.markdown.user_attachment_paths(att_at)
+    assert(parsed_a.len() == 1 && parsed_a[0] == "/tmp/c.png")
+    assert(forge_ade_blood.ui.markdown.strip_user_attachments(att_at) == "Please review")
+}
