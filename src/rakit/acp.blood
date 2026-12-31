@@ -184,6 +184,160 @@ pub fn encode_session_cancel_notif(session_id: str) -> str {
     buf.to_str() catch { _ => "{}" }
 }
 
+/// Build a JSON-RPC 2.0 `session/new` request frame forwarding configured MCP server JSON entries.
+pub fn encode_session_new_request_with_mcp(req_id: u64, cwd: str, mcp_servers_json: str) -> str {
+    let mcp = if mcp_servers_json.trim().starts_with("[") { mcp_servers_json.trim() } else { "[]" }
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"method\":\"session/new\",\"params\":{\"cwd\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, cwd)
+    buf.push_str(",\"mcpServers\":${mcp}}}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Encode response to server-initiated `session/request_permission`.
+pub fn encode_permission_response(req_id: u64, option_id: str, cancelled: bool) -> str {
+    let buf = std.bytes.Bytes.new()
+    if cancelled {
+        buf.push_str("{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}")
+    } else {
+        buf.push_str("{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":")
+        forge_ade_blood.rakit.llm.push_json_string(mut buf, option_id)
+        buf.push_str("}}}")
+    }
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Encode response to server-initiated `elicitation/create` form request.
+pub fn encode_elicitation_response(req_id: u64, action: str, content_json: str) -> str {
+    let act = if action.trim().is_empty() { "decline" } else { action.trim() }
+    let content = if content_json.trim().starts_with("{") { content_json.trim() } else { "{}" }
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("{\"jsonrpc\":\"2.0\",\"id\":${req_id},\"result\":{\"action\":")
+    forge_ade_blood.rakit.llm.push_json_string(mut buf, act)
+    buf.push_str(",\"content\":${content}}}")
+    buf.to_str() catch { _ => "{}" }
+}
+
+/// Parsed ACP JSON-RPC 2.0 / Codex JSON stream event category.
+@derive(Copy, Eq, Hash, Show)
+pub enum AcpRpcEventKind {
+    Unknown
+    SessionCreated
+    MessageChunk
+    ThoughtChunk
+    ToolCall
+    ToolCallUpdate
+    PermissionRequest
+    ElicitationRequest
+    TurnCompleted
+    Error
+}
+
+/// Structured event decoded from one NDJSON line emitted by an ACP server.
+@derive(Eq, Show)
+pub struct AcpRpcEvent {
+    pub kind: AcpRpcEventKind = .Unknown
+    pub req_id: u64 = 0
+    pub session_id: str = ""
+    pub text: str = ""
+    pub tool_call_id: str = ""
+    pub tool_name: str = ""
+    pub status: str = ""
+    pub cost_micro_usd: u64 = 0
+    pub raw_json: str = ""
+}
+
+/// Decode one NDJSON frame from an ACP stdio transport (`session/update`, `request_permission`,
+/// `elicitation/create`, `session/new` result, or Codex `turn.completed`).
+pub fn parse_jsonrpc_line(line: str) -> AcpRpcEvent {
+    let tr = line.trim()
+    if !tr.starts_with("{") { return AcpRpcEvent {} }
+    let cur = std.json.Cursor.new(tr)
+    let ev = AcpRpcEvent { raw_json: tr.clone() }
+    ev.req_id = cur.u64_or("id", 0) catch { _ => 0 }
+    if (cur.opt_field("error") catch { _ => .None }) is .Some(ec) {
+        ev.kind = .Error
+        ev.text = ec.str_or("message", "JSON-RPC error") catch { _ => "JSON-RPC error" }
+        return ev
+    }
+    let method = cur.str_or("method", "") catch { _ => "" }
+    if method == METHOD_SESSION_UPDATE {
+        if (cur.opt_field("params") catch { _ => .None }) is .Some(p) {
+            ev.session_id = p.str_or("sessionId", "") catch { _ => "" }
+            if (p.opt_field("update") catch { _ => .None }) is .Some(u) {
+                let uk = u.str_or("sessionUpdate", "") catch { _ => "" }
+                if uk == "agent_message_chunk" {
+                    ev.kind = .MessageChunk
+                    if (u.opt_field("content") catch { _ => .None }) is .Some(c) {
+                        ev.text = c.str_or("text", "") catch { _ => "" }
+                    }
+                } else if uk == "agent_thought_chunk" {
+                    ev.kind = .ThoughtChunk
+                    if (u.opt_field("content") catch { _ => .None }) is .Some(c) {
+                        ev.text = c.str_or("text", "") catch { _ => "" }
+                    }
+                } else if uk == "tool_call" {
+                    ev.kind = .ToolCall
+                    ev.tool_call_id = u.str_or("toolCallId", "") catch { _ => "" }
+                    ev.tool_name = u.str_or("title", u.str_or("kind", "") catch { _ => "" }) catch { _ => "" }
+                    ev.status = u.str_or("status", "pending") catch { _ => "pending" }
+                } else if uk == "tool_call_update" {
+                    ev.kind = .ToolCallUpdate
+                    ev.tool_call_id = u.str_or("toolCallId", "") catch { _ => "" }
+                    ev.status = u.str_or("status", "") catch { _ => "" }
+                    ev.text = u.str_or("rawOutput", "") catch { _ => "" }
+                }
+            }
+        }
+        return ev
+    }
+    if method == METHOD_REQUEST_PERM {
+        ev.kind = .PermissionRequest
+        if (cur.opt_field("params") catch { _ => .None }) is .Some(p) {
+            ev.session_id = p.str_or("sessionId", "") catch { _ => "" }
+            if (p.opt_field("toolCall") catch { _ => .None }) is .Some(tc) {
+                ev.tool_call_id = tc.str_or("toolCallId", "") catch { _ => "" }
+                ev.tool_name = tc.str_or("title", tc.str_or("kind", "tool") catch { _ => "tool" }) catch { _ => "tool" }
+            }
+        }
+        return ev
+    }
+    if method == "elicitation/create" {
+        ev.kind = .ElicitationRequest
+        if (cur.opt_field("params") catch { _ => .None }) is .Some(p) {
+            ev.text = p.str_or("message", "") catch { _ => "" }
+        }
+        return ev
+    }
+    if (cur.opt_field("result") catch { _ => .None }) is .Some(r) {
+        let sid = r.str_or("sessionId", "") catch { _ => "" }
+        if !sid.is_empty() {
+            ev.kind = .SessionCreated
+            ev.session_id = sid
+            return ev
+        }
+        let stop = r.str_or("stopReason", "") catch { _ => "" }
+        if !stop.is_empty() {
+            ev.kind = .TurnCompleted
+            ev.status = stop
+            ev.cost_micro_usd = r.u64_or("costMicroUsd", 0) catch { _ => 0 }
+            return ev
+        }
+    }
+    let ev_type = cur.str_or("type", "") catch { _ => "" }
+    if ev_type == "turn.completed" {
+        ev.kind = .TurnCompleted
+        ev.status = "end_turn"
+        ev.cost_micro_usd = cur.u64_or("cost_micro_usd", 0) catch { _ => 0 }
+    } else if ev_type == "item.completed" {
+        if (cur.opt_field("item") catch { _ => .None }) is .Some(it) {
+            ev.kind = .MessageChunk
+            ev.text = it.str_or("text", "") catch { _ => "" }
+        }
+    }
+    ev
+}
+
 /// Infer ACP protocol string from CLI profile ID or executable name.
 pub fn infer_protocol(id: str, executable: str) -> str {
     let lid = forge_ade_blood.rakit.permission.to_lower_ascii(id)

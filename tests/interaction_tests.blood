@@ -329,3 +329,25 @@ test "GitEngine tags, blame_file, and file_history return valid data on repo" {
         assert(blame.contains("forge_ade_blood") || !blame.is_empty())
     }
 }
+
+test "ACP JSON-RPC 2.0 codec encodes MCP/permission/elicitation replies and decodes all events" {
+    let snew = forge_ade_blood.rakit.acp.encode_session_new_request_with_mcp(7, "/tmp/ws", "[{\"name\":\"fs\"}]")
+    assert(snew.contains("\"mcpServers\":[{\"name\":\"fs\"}]"))
+    let pr_ok = forge_ade_blood.rakit.acp.encode_permission_response(9, "allow_once", false)
+    assert(pr_ok.contains("\"optionId\":\"allow_once\""))
+    let pr_no = forge_ade_blood.rakit.acp.encode_permission_response(9, "", true)
+    assert(pr_no.contains("\"cancelled\""))
+    let el = forge_ade_blood.rakit.acp.encode_elicitation_response(11, "accept", "{\"env\":\"prod\"}")
+    assert(el.contains("\"action\":\"accept\"") && el.contains("\"env\":\"prod\""))
+
+    let e1 = forge_ade_blood.rakit.acp.parse_jsonrpc_line("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"sessionId\":\"sess-abc\"}}")
+    assert(e1.kind == .SessionCreated && e1.session_id == "sess-abc")
+    let e2 = forge_ade_blood.rakit.acp.parse_jsonrpc_line("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-abc\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"text\":\"hello\"}}}}")
+    assert(e2.kind == .MessageChunk && e2.text == "hello")
+    let e3 = forge_ade_blood.rakit.acp.parse_jsonrpc_line("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"sess-abc\",\"toolCall\":{\"toolCallId\":\"tc-1\",\"title\":\"Bash\"}}}")
+    assert(e3.kind == .PermissionRequest && e3.req_id == 9 && e3.tool_name == "Bash")
+    let e4 = forge_ade_blood.rakit.acp.parse_jsonrpc_line("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"elicitation/create\",\"params\":{\"message\":\"Select target\"}}")
+    assert(e4.kind == .ElicitationRequest && e4.text == "Select target")
+    let e5 = forge_ade_blood.rakit.acp.parse_jsonrpc_line("{\"type\":\"turn.completed\",\"cost_micro_usd\":4200}")
+    assert(e5.kind == .TurnCompleted && e5.cost_micro_usd == 4200)
+}
