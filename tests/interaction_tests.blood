@@ -204,3 +204,29 @@ test "EditUserMsg loads prompt into composer without deleting history" {
         }
     }
 }
+
+test "regex_match_line supports anchors, classes, quantifiers, escapes, and alternation" {
+    assert(forge_ade_blood.core.workspace.regex_match_line("^pub fn", "pub fn main()", true))
+    assert(!forge_ade_blood.core.workspace.regex_match_line("^pub fn", "  pub fn main()", true))
+    assert(forge_ade_blood.core.workspace.regex_match_line("foo\\d+$", "bar foo42", true))
+    assert(forge_ade_blood.core.workspace.regex_match_line("err|warn", "WARN: disk", false))
+    assert(!forge_ade_blood.core.workspace.regex_match_line("err|warn", "WARN: disk", true))
+    assert(forge_ade_blood.core.workspace.regex_match_line("[a-z]+_test\\.blood", "foo_test.blood", true))
+    assert(!forge_ade_blood.core.workspace.regex_match_line("a\\.b", "axb", true))
+}
+
+test "OpenNewTaskInCol sets target column and MusicAdjustVolume clamps 0..100" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.OpenNewTaskInCol { status: "in_review" }, ui.Cmds.new())
+        assert(st.task_column_draft == "in_review")
+        assert(st.active_modal == .NewTask)
+        st.music_volume = 5
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.MusicAdjustVolume { delta: -20 }, ui.Cmds.new())
+        assert(st.music_volume == 0)
+        st.music_volume = 95
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.MusicAdjustVolume { delta: 20 }, ui.Cmds.new())
+        assert(st.music_volume == 100)
+    }
+}

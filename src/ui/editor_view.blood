@@ -277,11 +277,42 @@ pub fn draw_editor_surface(
                         hdr_tabler_btn(s, mut v, "ed-ai-x", "X", false, pal, Msg.ToggleInlineAi)
                     }
                     if !s.inline_ai_proposed.is_empty() {
+                        let dsum = forge_ade_blood.core.diff.compute_lcs_diff(s.editor_draft, s.inline_ai_proposed)
+                        let st_ai_diff = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 6.0, pad: ui.Insets.all(6.0), clip_children: true })
+                        let st_ai_add = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.diff_add, 0.16)), pad: ui.Insets.xy(4.0, 1.0) })
+                        let st_ai_del = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.diff_del, 0.16)), pad: ui.Insets.xy(4.0, 1.0) })
+                        let st_ai_add_t = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.diff_add)), font: s.kit_theme().font_mono(11.0, .Regular) })
+                        let st_ai_del_t = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.diff_del)), font: s.kit_theme().font_mono(11.0, .Regular) })
+                        let st_ai_eq_t = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.0, .Regular) })
                         v.row("ed-ai-prop-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                            v.text("ed-ai-plbl", "Proposed in-place edit ready (${s.inline_ai_proposed.len()} bytes)", st_ok)
+                            v.text("ed-ai-plbl", "Proposed edit: +${dsum.additions} / -${dsum.deletions} lines (${s.inline_ai_proposed.len()} bytes)", st_ok)
                             v.row("ed-ai-pbtns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
                                 primary_btn(mut v, "ed-ai-acc", "Accept Edit", "", pal, Msg.InlineAiAccept)
                                 chip_btn(mut v, "ed-ai-dis", "Discard", "", false, pal, Msg.InlineAiDiscard)
+                            }
+                        }
+                        v.scroll("ed-ai-diff-sc", ui.Box { w: .Fill, max_h: 160.0, gap: 1.0, style: st_ai_diff }) { mut v =>
+                            let shown_d: u64 = 0
+                            for dr_i in 0..dsum.rows.len() {
+                                let dr = dsum.rows[dr_i]
+                                if dr.kind == .Equal { continue }
+                                if shown_d >= 40 { break }
+                                match dr.kind {
+                                    .Add => {
+                                        v.row("eaid-a-$dr_i", ui.Box { w: .Fill, style: st_ai_add }) { mut v =>
+                                            v.text("eaidt-a-$dr_i", "+ ${dr.text}", st_ai_add_t)
+                                        }
+                                    }
+                                    .Del => {
+                                        v.row("eaid-d-$dr_i", ui.Box { w: .Fill, style: st_ai_del }) { mut v =>
+                                            v.text("eaidt-d-$dr_i", "- ${dr.text}", st_ai_del_t)
+                                        }
+                                    }
+                                    .Equal => {
+                                        v.text("eaidt-e-$dr_i", "  ${dr.text}", st_ai_eq_t)
+                                    }
+                                }
+                                shown_d += 1
                             }
                         }
                     } else {
@@ -448,9 +479,20 @@ pub fn draw_editor_surface(
                         if avail > 520.0 { 520.0 } else if avail < 200.0 { 200.0 } else { avail }
                     } else { 240.0 }
                     let mm_draft = s.editor_draft.clone()
+                    let mm_vp_ink = forge_ade_blood.core.theme.rgbaf(pal.accent, 0.12)
+                    let mm_vp_bdr = forge_ade_blood.core.theme.rgbaf(pal.accent, 0.35)
+                    let mm_total_f = if mm_lines > 0 { mm_lines.to_f32() } else { 1.0 }
                     v.col("ed-minimap", ui.Box { w: .Fixed { pt: 68.0 }, h: .Fill, pad: ui.Insets.xy(6.0, 8.0), style: mm_bg }) { mut v =>
                         v.canvas_static("ed-mm-cv", ui.Size { w: 56.0, h: mm_h }) { mut ctx =>
                             let step: u64 = if mm_lines > 120 { mm_lines / 120 } else { 1 }
+                            let raw_content_h = ((mm_lines / step) + 1).to_f32() * 4.0
+                            let content_h = if raw_content_h < mm_h { raw_content_h } else { mm_h }
+                            let vp_top = (mm_cur.to_f32() / mm_total_f) * content_h
+                            let vp_h: f32 = if mm_lines > 36 { (36.0 / mm_total_f) * content_h } else { content_h }
+                            let vp_h_cl = if vp_h < 18.0 { 18.0 } else if vp_top + vp_h > content_h { content_h - vp_top } else { vp_h }
+                            ctx.line(ui.canvas.Pt.new(0.0, vp_top + vp_h_cl * 0.5), ui.canvas.Pt.new(56.0, vp_top + vp_h_cl * 0.5), ui.canvas.StrokeStyle { width: vp_h_cl, ink: mm_vp_ink })
+                            ctx.line(ui.canvas.Pt.new(0.0, vp_top), ui.canvas.Pt.new(56.0, vp_top), ui.canvas.StrokeStyle { width: 1.0, ink: mm_vp_bdr })
+                            ctx.line(ui.canvas.Pt.new(0.0, vp_top + vp_h_cl), ui.canvas.Pt.new(56.0, vp_top + vp_h_cl), ui.canvas.StrokeStyle { width: 1.0, ink: mm_vp_bdr })
                             let y: f32 = 0.0
                             let li: u64 = 0
                             for ln in mm_draft.lines() {
@@ -478,6 +520,17 @@ pub fn draw_editor_surface(
                             }
                         }
                     }
+                    v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
+                        match ev.kind {
+                            .Down { button: .Left, .. } => {
+                                let frac = if mm_h > 1.0 { ev.y / mm_h } else { 0.0 }
+                                let cl = if frac < 0.0 { 0.0 } else if frac > 1.0 { 1.0 } else { frac }
+                                let tgt = (cl * mm_total_f).to_u64() + 1
+                                .Send(Msg.EditorJumpToLine { line: tgt })
+                            }
+                            _ => .Pass,
+                        }
+                    })
                 }
 
                 // Optional Split Right Secondary Editor Pane (`editor_view.go:SplitRight`)

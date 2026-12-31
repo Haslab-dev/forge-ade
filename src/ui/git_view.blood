@@ -95,7 +95,7 @@ pub fn draw_git_surface(
                 }
                 chip_tabler_btn(s, mut v, "git-fetch", "Fetch Origin", "Refresh", false, pal, Msg.GitFetchAction)
                 chip_tabler_btn(s, mut v, "git-pull", "Pull", "ArrowDown", false, pal, Msg.GitPullAction)
-                chip_tabler_btn(s, mut v, "git-push", "Push", "ArrowUp", false, pal, Msg.GitPushAction)
+                chip_tabler_btn(s, mut v, "git-push", if s.eng.git_status.upstream.is_empty() { "Push -u" } else { "Push" }, "ArrowUp", false, pal, Msg.GitPushAction)
                 hdr_tabler_btn(s, mut v, "git-ref", "Refresh", false, pal, Msg.RefreshGit)
                 hdr_tabler_btn(s, mut v, "git-close", "X", false, pal, Msg.CloseGitToEditor)
             }
@@ -234,6 +234,23 @@ pub fn draw_git_surface(
                             if s.git_diff_text.trim().is_empty() {
                                 v.col("gd-empty-w", ui.Box { w: .Fill, pad: ui.Insets.all(48.0), align: .Center }) { mut v =>
                                     v.text("gd-empty", "Select a modified file on the left to inspect its diff.", st_muted)
+                                }
+                            } else if s.git_diff_text.contains("Binary files ") && (s.git_selected_path.ends_with(".png") || s.git_selected_path.ends_with(".jpg") || s.git_selected_path.ends_with(".jpeg") || s.git_selected_path.ends_with(".webp") || s.git_selected_path.ends_with(".gif")) {
+                                let st_bin = v.style(ui.Style { bg: .Some(c_elev), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(24.0) })
+                                v.row("gd-bin-wrap", ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.all(24.0) }) { mut v =>
+                                    v.col("gd-bin-card", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, gap: 10.0, align: .Center, style: st_bin }) { mut v =>
+                                        let _ = draw_tabler_icon(s, mut v, "gd-bin-ic", "Photo", "a", 24.0)
+                                        v.text("gd-bin-t", "Binary image modified: ${workspace_leaf(s.git_selected_path)}", st_med)
+                                        v.text("gd-bin-s", s.git_selected_path, st_muted)
+                                        if !draw_cached_image_fit(s, mut v, "gd-bin-img", "img-${s.git_selected_path}", 440.0, 260.0) {
+                                            v.row("gd-bin-ldw", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, justify: .Center, align: .Center }) { mut v =>
+                                                v.text("gd-bin-ld", "Open in Editor to inspect the full-resolution image preview.", st_muted)
+                                            }
+                                        }
+                                        v.row("gd-bin-opw", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, justify: .Center, align: .Center }) { mut v =>
+                                            chip_tabler_btn(s, mut v, "gd-bin-op", "Open in Editor", "Code", true, pal, Msg.OpenGitFileInEditor { path: s.git_selected_path.clone() })
+                                        }
+                                    }
                                 }
                             } else if s.diff_split_mode {
                                 // Aligned 2-column Side-by-Side Split Diff pairing contiguous `-` and `+` runs!

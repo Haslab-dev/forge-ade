@@ -24,6 +24,7 @@ pub struct FileSearchOptions {
     use_default_excludes: bool = true
     match_case: bool = false
     whole_word: bool = false
+    is_regex: bool = false
     max_hits: u64 = 200
 }
 
@@ -287,12 +288,17 @@ pub fn WorkspaceState.search_files(ws: WorkspaceState, opts: FileSearchOptions) 
         let per_file: u64 = 0
         for line in body.lines() {
             line_no += 1
-            let hay = if opts.match_case {
-                line.clone()
+            let matched = if opts.is_regex {
+                regex_match_line(q_raw, line, opts.match_case)
             } else {
-                forge_ade_blood.rakit.permission.to_lower_ascii(line)
+                let hay = if opts.match_case {
+                    line.clone()
+                } else {
+                    forge_ade_blood.rakit.permission.to_lower_ascii(line)
+                }
+                hay.contains(needle) && (!opts.whole_word || line_has_whole_word(hay, needle))
             }
-            if hay.contains(needle) && (!opts.whole_word || line_has_whole_word(hay, needle)) {
+            if matched {
                 hits.push(FileSearchHit {
                     path: f.relative_path.clone(),
                     line: line_no,
@@ -306,6 +312,114 @@ pub fn WorkspaceState.search_files(ws: WorkspaceState, opts: FileSearchOptions) 
         }
     }
     hits
+}
+
+/// Bounded alternation-aware regex matcher for workspace `.*` search.
+/// Supports `^`, `$`, `.`, `*`, `+`, `?`, `|`, `[abc]`, `[a-z]`, `[^x]`, `\d`, `\w`, `\s`, and `\` escapes.
+pub fn regex_match_line(pattern: str, text: str, match_case: bool) -> bool {
+    let p_src = if match_case { pattern.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(pattern) }
+    let t_src = if match_case { text.clone() } else { forge_ade_blood.rakit.permission.to_lower_ascii(text) }
+    for alt in p_src.split("|") {
+        if rx_search_alt(alt, t_src) { return true }
+    }
+    false
+}
+
+priv fn rx_search_alt(pat: str, text: str) -> bool {
+    if pat.is_empty() { return true }
+    if pat.starts_with("^") {
+        return rx_match_here(pat, 1, text, 0, 0)
+    }
+    for i in 0..(text.len() + 1) {
+        if rx_match_here(pat, 0, text, i, 0) { return true }
+    }
+    false
+}
+
+priv fn rx_atom_len(pat: str, pi: u64) -> u64 {
+    if pi >= pat.len() { return 0 }
+    let b = pat.byte(pi)
+    if b == '\\' && pi + 1 < pat.len() { return 2 }
+    if b == '[' {
+        let j = pi + 1
+        if j < pat.len() && pat.byte(j) == '^' { j += 1 }
+        while j < pat.len() {
+            if pat.byte(j) == ']' { return j - pi + 1 }
+            if pat.byte(j) == '\\' && j + 1 < pat.len() { j += 2 } else { j += 1 }
+        }
+    }
+    1
+}
+
+priv fn rx_match_atom(pat: str, pi: u64, alen: u64, ch: u8) -> bool {
+    if alen == 0 { return false }
+    let b = pat.byte(pi)
+    if alen == 1 && b == '.' { return ch != '\n' }
+    if alen == 2 && b == '\\' {
+        let e = pat.byte(pi + 1)
+        if e == 'd' { return ch >= '0' && ch <= '9' }
+        if e == 'w' { return ch == '_' || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') }
+        if e == 's' { return ch == ' ' || ch == '\t' || ch == '\r' }
+        return ch == e
+    }
+    if b == '[' && alen >= 2 && pat.byte(pi + alen - 1) == ']' {
+        let start = pi + 1
+        let end = pi + alen - 1
+        let neg = false
+        if start < end && pat.byte(start) == '^' { neg = true; start += 1 }
+        let hit = false
+        let k = start
+        while k < end {
+            let lo = pat.byte(k)
+            if k + 2 < end && pat.byte(k + 1) == '-' {
+                let hi = pat.byte(k + 2)
+                if ch >= lo && ch <= hi { hit = true }
+                k += 3
+            } else {
+                if ch == lo { hit = true }
+                k += 1
+            }
+        }
+        return if neg { !hit } else { hit }
+    }
+    ch == b
+}
+
+priv fn rx_match_here(pat: str, pi: u64, text: str, ti: u64, depth: u64) -> bool {
+    if depth > 256 { return false }
+    if pi >= pat.len() { return true }
+    if pat.byte(pi) == '$' && pi + 1 == pat.len() { return ti == text.len() }
+    let alen = rx_atom_len(pat, pi)
+    let next_pi = pi + alen
+    if next_pi < pat.len() {
+        let q = pat.byte(next_pi)
+        if q == '*' || q == '+' || q == '?' {
+            let after_q = next_pi + 1
+            if q == '?' {
+                if ti < text.len() && rx_match_atom(pat, pi, alen, text.byte(ti)) {
+                    if rx_match_here(pat, after_q, text, ti + 1, depth + 1) { return true }
+                }
+                return rx_match_here(pat, after_q, text, ti, depth + 1)
+            }
+            let min_n: u64 = if q == '+' { 1 } else { 0 }
+            let count: u64 = 0
+            while ti + count < text.len() && rx_match_atom(pat, pi, alen, text.byte(ti + count)) {
+                count += 1
+            }
+            if count < min_n { return false }
+            let k = count
+            while true {
+                if rx_match_here(pat, after_q, text, ti + k, depth + 1) { return true }
+                if k == min_n { break }
+                k -= 1
+            }
+            return false
+        }
+    }
+    if ti < text.len() && rx_match_atom(pat, pi, alen, text.byte(ti)) {
+        return rx_match_here(pat, next_pi, text, ti + 1, depth + 1)
+    }
+    false
 }
 
 priv fn is_word_char(ch: str) -> bool {

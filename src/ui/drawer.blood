@@ -741,7 +741,8 @@ pub fn draw_right_drawer(
                     v.col("rd-git", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
                         v.row("rdg-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_card }) { mut v =>
                             v.row("rdg-brw", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                v.text("rdg-br", "⎇ ${s.eng.git_status.branch}", st_med)
+                                let _ = draw_tabler_icon(s, mut v, "rdg-bric", "GitBranch", "a", 13.0)
+                                v.text("rdg-br", s.eng.git_status.branch, st_med)
                                 chip_btn(mut v, "rdg-sw", "Switch", "", false, pal, Msg.OpenModal { modal: .Branch })
                             }
                             v.row("rdg-ops", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>

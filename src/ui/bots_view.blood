@@ -119,8 +119,14 @@ pub fn draw_bots_surface(
                                         }
                                     }
                                 }
-                                let st_d = v.style(ui.Style { bg: .Some(if b.paused { c_warn } else { c_ok }), radius: 999.0 })
-                                v.rect("bd-${b.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_d })
+                                let needs_apr = false
+                                for bs in s.bot_sessions {
+                                    if (bs.name == b.name || (!b.home_session_id.is_empty() && bs.id == b.home_session_id)) && bs.state == .WaitingApproval {
+                                        needs_apr = true
+                                    }
+                                }
+                                let st_d = v.style(ui.Style { bg: .Some(if needs_apr || b.paused { c_warn } else { c_ok }), radius: 999.0 })
+                                v.rect("bd-${b.id}", ui.Box { w: .Fixed { pt: if needs_apr { 8.0 } else { 6.0 } }, h: .Fixed { pt: if needs_apr { 8.0 } else { 6.0 } }, style: st_d })
                             }
                         }
                     }
@@ -302,9 +308,17 @@ pub fn draw_bots_surface(
                                         for sess in s.bot_sessions {
                                             if sess.name == b.name || (!b.home_session_id.is_empty() && sess.id == b.home_session_id) {
                                                 found_msgs = !sess.messages.is_empty()
-                                                // Window to latest 40 messages for instant <3ms bot switching!
                                                 let msg_total = sess.messages.len()
-                                                let msg_start: u64 = if msg_total > 40 { msg_total - 40 } else { 0 }
+                                                let msg_start: u64 = if !s.bots_show_all_msgs && msg_total > 40 { msg_total - 40 } else { 0 }
+                                                if msg_start > 0 {
+                                                    v.row("bm-older-w-${b.id}", ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                                                        chip_btn(mut v, "bm-older-${b.id}", "Load ${msg_start} older messages", "", false, pal, Msg.ToggleBotsShowAllMsgs)
+                                                    }
+                                                } else if s.bots_show_all_msgs && msg_total > 40 {
+                                                    v.row("bm-older-w-${b.id}", ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                                                        chip_btn(mut v, "bm-older-${b.id}", "Collapse to latest 40", "", false, pal, Msg.ToggleBotsShowAllMsgs)
+                                                    }
+                                                }
                                                 for mi in msg_start..msg_total {
                                                     let m = sess.messages[mi]
                                                     if m.role == "user" {

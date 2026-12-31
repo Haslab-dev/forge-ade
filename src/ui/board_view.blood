@@ -238,7 +238,7 @@ pub fn draw_board_surface(
                             }
                             v.row("bchr-${col_id}", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                                 forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bcc-${col_id}", "${tasks.len()}", .Default, .None, kt)
-                                forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "bcadd-${col_id}", .Plus, .Ghost, .Xs, false, kt, Msg.OpenModal { modal: .NewTask })
+                                forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "bcadd-${col_id}", .Plus, .Ghost, .Xs, false, kt, Msg.OpenNewTaskInCol { status: col_id.clone() })
                             }
                         }
                         if tasks.is_empty() {
@@ -251,7 +251,7 @@ pub fn draw_board_surface(
                                 "",
                                 "Add task",
                                 kt,
-                                .Some(Msg.OpenModal { modal: .NewTask }),
+                                .Some(Msg.OpenNewTaskInCol { status: col_id.clone() }),
                             )
                         } else {
                             for t in tasks {
@@ -283,8 +283,9 @@ pub fn draw_board_surface(
                                                 if t.files_touched > 0 {
                                                     forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-fl-${t.id}", "${t.files_touched} files", .Muted, .Some(.File), kt)
                                                 }
-                                                if !t.labels.is_empty() {
-                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-lb-${t.id}", t.labels[0], .Accent, .None, kt)
+                                                let max_lb = if t.labels.len() < 3 { t.labels.len() } else { 3 }
+                                                for li in 0..max_lb {
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-lb-${t.id}-$li", t.labels[li], .Accent, .None, kt)
                                                 }
                                             }
                                         }

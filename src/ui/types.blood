@@ -357,6 +357,9 @@ pub enum PendingAction {
     RunMcpPlayground
     PruneWorktrees
     SaveProjectCustomize { name: str, icon: str, color_hex: str }
+    MusicAddTracks
+    MusicRemoveTrack { index: u64 }
+    MusicSaveVolume { volume: u64 }
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -826,6 +829,12 @@ pub enum Msg {
     SetCustomizeColor { color_hex: str }
     SaveProjectCustomize
     ResetProjectCustomize
+    ToggleBotsShowAllMsgs
+    EditorJumpToLine { line: u64 }
+    OpenNewTaskInCol { status: str }
+    MusicAddTracks
+    MusicRemoveTrack { index: u64 }
+    MusicAdjustVolume { delta: i32 }
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -845,6 +854,7 @@ pub struct AppState {
     settings_section: SettingsSection = .General
     settings_filter: str = ""
     bots_nav_tab: BotsNavTab = .Chat
+    bots_show_all_msgs: bool = false
     show_create_bot_modal: bool = false
     bot_msg_draft: str = ""
     editor_tab: EditorSidebarTab = .Files

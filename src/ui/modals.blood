@@ -550,11 +550,18 @@ pub fn draw_active_modal(
                         v.text("mus-art", if s.music_artist.is_empty() { "Built-in local player (afplay)" } else { "${s.music_artist} · Vol ${s.music_volume}%" }, st_mu)
                         v.text("mus-st", if s.music_playing { "Playing" } else { "Stopped" }, if s.music_playing { st_ok } else { st_mu })
                     }
-                    v.row("mus-tr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-prev", "Prev", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.PlayerTrackPrev) }, kt, Msg.MusicPrev)
-                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-pp", if s.music_playing { "Stop" } else { "Play" }, forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(if s.music_playing { .PlayerStop } else { .PlayerPlay }) }, kt, Msg.MusicPlayPause)
-                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-next", "Next", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.PlayerTrackNext) }, kt, Msg.MusicNext)
-                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-rf", "Reload", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm, icon: .Some(.Refresh) }, kt, Msg.MusicRefresh)
+                    v.row("mus-tr", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center }) { mut v =>
+                        v.row("mus-trl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-prev", "Prev", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.PlayerTrackPrev) }, kt, Msg.MusicPrev)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-pp", if s.music_playing { "Stop" } else { "Play" }, forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(if s.music_playing { .PlayerStop } else { .PlayerPlay }) }, kt, Msg.MusicPlayPause)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-next", "Next", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.PlayerTrackNext) }, kt, Msg.MusicNext)
+                        }
+                        v.row("mus-trr", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-add", "Add", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.MusicAddTracks)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-vd", "-", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.MusicAdjustVolume { delta: -10 })
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-vu", "+", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.MusicAdjustVolume { delta: 10 })
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-rf", "Reload", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm, icon: .Some(.Refresh) }, kt, Msg.MusicRefresh)
+                        }
                     }
                     if !s.music_tracks.is_empty() {
                         v.scroll("mus-list", ui.Box { w: .Fill, h: .Hug, max_h: 280.0, gap: 3.0 }) { mut v =>
@@ -567,17 +574,22 @@ pub fn draw_active_modal(
                                     radius: 7.0,
                                     pad: ui.Insets.xy(10.0, 6.0),
                                 })
-                                v.row("mus-ti-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_tr }) { mut v =>
-                                    v.on_click(Msg.MusicSelectTrack { index: ti })
-                                    v.text("mus-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tr.title, 48), if is_cur { st_acc } else { st_tx })
-                                    if is_cur && s.music_playing {
-                                        v.text("mus-tp-$ti", "Playing", st_ok)
+                                v.row("mus-ti-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_tr }) { mut v =>
+                                    v.row("mus-til-$ti", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                        v.on_click(Msg.MusicSelectTrack { index: ti })
+                                        v.text("mus-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tr.title, 42), if is_cur { st_acc } else { st_tx })
+                                    }
+                                    v.row("mus-tir-$ti", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                        if is_cur && s.music_playing {
+                                            v.text("mus-tp-$ti", "Playing", st_ok)
+                                        }
+                                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "mus-rm-$ti", .Trash, .Ghost, .Xs, false, kt, Msg.MusicRemoveTrack { index: ti })
                                     }
                                 }
                             }
                         }
                     } else {
-                        v.text("mus-hint", "No local tracks found in ~/.forge-ade/music_playlist.json.", st_mu)
+                        v.text("mus-hint", "No local tracks yet. Click Add to choose .mp3/.m4a/.wav files.", st_mu)
                     }
                 }
             }

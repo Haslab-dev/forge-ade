@@ -1841,10 +1841,16 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetBoardDraft { value } => s.board_draft = value,
         .AddBoardTask => {
             if !s.board_draft.trim().is_empty() {
-                let _ = s.eng.board.add_task(s.board_draft, "todo", "medium", s.eng.workspace_root)
+                let col_st = if s.task_column_draft.trim().is_empty() { "todo" } else { s.task_column_draft.clone() }
+                let _ = s.eng.board.add_task(s.board_draft, col_st, s.task_priority_draft, s.eng.workspace_root)
                 s.pending = .SaveBoard
                 s.board_draft = ""
             }
+        }
+        .OpenNewTaskInCol { status } => {
+            s.task_column_draft = status
+            s.board_draft = ""
+            s.active_modal = .NewTask
         }
         .MoveBoardTask { id, status } => {
             let _ = s.eng.board.move_task(id, status)
@@ -2100,6 +2106,14 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleBotsInspector => s.bots_inspector_open = !s.bots_inspector_open,
         .SetBotsDetail { detailed } => s.bots_detailed = detailed,
         .SetEditorLineOffset { .. } => {}
+        .EditorJumpToLine { line } => {
+            let max_ln = s.editor_hl_lines.len()
+            let clamped = if line == 0 { 1 } else if max_ln > 0 && line > max_ln { max_ln } else { line }
+            s.editor_cursor_line = clamped
+        }
+        .ToggleBotsShowAllMsgs => {
+            s.bots_show_all_msgs = !s.bots_show_all_msgs
+        }
         .CopyText { text } => {
             s.pending_clipboard_text = text
             s.status_banner = "Copied to clipboard"
@@ -2768,6 +2782,14 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .MusicPrev => s.pending = .MusicPrev,
         .MusicRefresh => s.pending = .MusicRefresh,
         .MusicSelectTrack { index } => s.pending = .MusicSelectTrack { index },
+        .MusicAddTracks => s.pending = .MusicAddTracks,
+        .MusicRemoveTrack { index } => s.pending = .MusicRemoveTrack { index },
+        .MusicAdjustVolume { delta } => {
+            let cur_i = s.music_volume.to_i64() + delta.to_i64()
+            let next_v: u64 = if cur_i < 0 { 0 } else if cur_i > 100 { 100 } else { cur_i.to_u64() }
+            s.music_volume = next_v
+            s.pending = .MusicSaveVolume { volume: next_v }
+        }
         .SetMcpPlayServer { value } => s.mcp_play_server = value,
         .SetMcpPlayTool { value } => s.mcp_play_tool = value,
         .SetMcpPlayArgs { value } => s.mcp_play_args = value,
@@ -3486,6 +3508,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.editor_search_hits = s.eng.workspace.search_files(forge_ade_blood.core.workspace.FileSearchOptions {
                 query: s.editor_search_query.clone(),
                 match_case: s.editor_search_case,
+                is_regex: s.editor_search_regex,
                 max_hits: 80,
             })
         }
@@ -4439,6 +4462,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     include_ext: s.project_search_include.clone(),
                     match_case: s.project_search_case,
                     whole_word: s.project_search_whole_word,
+                    is_regex: s.editor_search_regex,
                     max_hits: 80,
                 })
             }
@@ -4534,6 +4558,68 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.music_playing = forge_ade_blood.core.music.play_local_track(tr.path, s.music_volume)
             }
         }
+        .MusicAddTracks => {
+            let paths = forge_ade_blood.core.wkwebview.pick_files("Add Audio Tracks")
+            if !paths.is_empty() {
+                let mst = forge_ade_blood.core.music.MusicState {
+                    playing: s.music_playing,
+                    title: s.music_title.clone(),
+                    artist: s.music_artist.clone(),
+                    current_idx: s.music_current_idx,
+                    volume: s.music_volume,
+                    tracks: s.music_tracks.clone(),
+                }
+                for p in paths {
+                    forge_ade_blood.core.music.add_track(mut mst, p)
+                }
+                let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+                s.music_tracks = mst.tracks
+                if !s.music_tracks.is_empty() && s.music_current_idx < s.music_tracks.len() {
+                    s.music_title = s.music_tracks[s.music_current_idx].title.clone()
+                    s.music_artist = "${s.music_tracks.len()} tracks"
+                }
+                s.toast_message = "Added ${paths.len()} track(s) to playlist"
+                s.toast_tone = .Success
+            }
+        }
+        .MusicRemoveTrack { index } => {
+            if index < s.music_tracks.len() {
+                let next_tr: Vec<forge_ade_blood.core.music.MusicTrack> = []
+                for ti in 0..s.music_tracks.len() {
+                    if ti != index { next_tr.push(s.music_tracks[ti].clone()) }
+                }
+                s.music_tracks = next_tr
+                if s.music_current_idx >= s.music_tracks.len() && !s.music_tracks.is_empty() {
+                    s.music_current_idx = s.music_tracks.len() - 1
+                } else if s.music_tracks.is_empty() {
+                    s.music_current_idx = 0
+                    s.music_playing = false
+                    forge_ade_blood.core.music.stop_local_audio()
+                    s.music_title = "Playlist empty"
+                    s.music_artist = ""
+                }
+                let mst = forge_ade_blood.core.music.MusicState {
+                    playing: s.music_playing,
+                    title: s.music_title.clone(),
+                    artist: s.music_artist.clone(),
+                    current_idx: s.music_current_idx,
+                    volume: s.music_volume,
+                    tracks: s.music_tracks.clone(),
+                }
+                let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+            }
+        }
+        .MusicSaveVolume { volume } => {
+            let mst = forge_ade_blood.core.music.MusicState {
+                playing: s.music_playing,
+                title: s.music_title.clone(),
+                artist: s.music_artist.clone(),
+                current_idx: s.music_current_idx,
+                volume,
+                tracks: s.music_tracks.clone(),
+            }
+            let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+        }
         .RefreshQuotas => {
             s.eng.accounts.load()
             let glm_msg = ""
@@ -4598,7 +4684,11 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.toast_tone = .Success
         }
         .GitPushNow => {
-            s.git_status_msg = s.eng.git.push(s.eng.workspace_root)
+            s.git_status_msg = if s.eng.git_status.upstream.is_empty() && !s.eng.git_status.branch.is_empty() {
+                s.eng.git.push_set_upstream(s.eng.workspace_root, s.eng.git_status.branch)
+            } else {
+                s.eng.git.push(s.eng.workspace_root)
+            }
             s.eng.refresh_git()
             s.toast_message = s.git_status_msg.clone()
             s.toast_tone = .Success
