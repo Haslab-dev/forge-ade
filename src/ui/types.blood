@@ -346,6 +346,8 @@ pub enum PendingAction {
     GitCommitAmend
     GitStashPush
     GitStashPop
+    GitStashPopRef { ref_name: str }
+    GitStashDrop { ref_name: str }
     ImportSshConfig
     PickSshKeyFile
     StudioExportPaintSvg
@@ -490,6 +492,8 @@ pub enum Msg {
     GitCommitAmend
     GitStashPush
     GitStashPop
+    GitStashPopRef { ref_name: str }
+    GitStashDrop { ref_name: str }
     GitMergeBranch { branch: str }
     GitDeleteBranch { branch: str }
     GitCherryPick { hash: str }
@@ -1206,6 +1210,7 @@ pub struct AppState {
     git_status_msg: str = ""
     git_branches: Vec<str> = []
     git_tags: Vec<str> = []
+    git_stashes: Vec<str> = []
     board_draft: str = ""
     status_banner: str = "Ready"
     pending: PendingAction = .None

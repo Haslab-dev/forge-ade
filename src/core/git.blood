@@ -576,6 +576,10 @@ pub fn GitEngine.stash_pop(_g: GitEngine, repo_path: str, ref_name: str = "stash
     run_git_msg(repo_path, ["stash", "pop", ref_name.trim()], "Applied ${ref_name}", "stash pop failed")
 }
 
+pub fn GitEngine.stash_drop(_g: GitEngine, repo_path: str, ref_name: str) -> str needs { std.sys.Process } {
+    run_git_msg(repo_path, ["stash", "drop", ref_name.trim()], "Dropped ${ref_name}", "stash drop failed")
+}
+
 pub fn GitEngine.stash_list(_g: GitEngine, repo_path: str) -> Vec<str> needs { std.sys.Process } {
     let raw = run_git(repo_path, ["stash", "list"]) catch { _ => return [] }
     let out: Vec<str> = []

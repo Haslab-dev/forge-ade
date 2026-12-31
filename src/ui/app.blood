@@ -1001,6 +1001,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .GitCommitAmend => s.pending = .GitCommitAmend,
         .GitStashPush => s.pending = .GitStashPush,
         .GitStashPop => s.pending = .GitStashPop,
+        .GitStashPopRef { ref_name } => s.pending = .GitStashPopRef { ref_name },
+        .GitStashDrop { ref_name } => s.pending = .GitStashDrop { ref_name },
         .GitMergeBranch { branch } => s.pending = .GitMergeBranch { branch },
         .GitDeleteBranch { branch } => s.pending = .GitDeleteBranch { branch },
         .GitCherryPick { hash } => s.pending = .GitCherryPick { hash },
@@ -1504,14 +1506,32 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetSessionFinderQuery { value } => { s.session_finder_query = value; s.modal_sel_idx = 0 }
         .SetProjectSwitchQuery { value } => { s.project_switch_query = value; s.modal_sel_idx = 0 }
         .ModalStepSel { delta } => {
-            if delta > 0 {
+            if s.active_modal == .CommandPalette {
+                let n = build_command_palette_entries(s, s.palette_query).len()
+                if n == 0 {
+                    s.modal_sel_idx = 0
+                } else if delta > 0 {
+                    if s.modal_sel_idx + 1 < n { s.modal_sel_idx += 1 }
+                } else if delta < 0 && s.modal_sel_idx > 0 {
+                    s.modal_sel_idx -= 1
+                }
+            } else if delta > 0 {
                 s.modal_sel_idx += 1
             } else if delta < 0 && s.modal_sel_idx > 0 {
                 s.modal_sel_idx -= 1
             }
         }
         .ModalConfirmSel => {
-            if s.active_modal == .ProjectSwitcher {
+            if s.active_modal == .CommandPalette {
+                let entries = build_command_palette_entries(s, s.palette_query)
+                if !entries.is_empty() {
+                    let pick_idx = if s.modal_sel_idx < entries.len() { s.modal_sel_idx } else { entries.len() - 1 }
+                    let chosen = entries[pick_idx].msg.clone()
+                    s.active_modal = .None
+                    update_state(mut s, move chosen, mut cmds)
+                }
+                return
+            } else if s.active_modal == .ProjectSwitcher {
                 let idx: u64 = 0
                 for wp in s.eng.recent_workspaces {
                     if wp == s.eng.workspace_root { continue }
@@ -3893,6 +3913,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.editor_search_hits.clear()
                 s.commits.clear()
                 s.git_branches.clear()
+                s.git_stashes.clear()
                 s.git_diff_text = ""
                 s.pending = .RefreshGit
             }
@@ -3900,6 +3921,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.commits = if s.eng.workspace_root.trim().is_empty() { [] } else { s.eng.git.recent_commits(s.eng.workspace_root, 15) }
                 s.git_branches = if s.eng.workspace_root.trim().is_empty() { [] } else { s.eng.git.branches(s.eng.workspace_root) }
                 s.git_tags = if s.eng.workspace_root.trim().is_empty() { [] } else { s.eng.git.tags(s.eng.workspace_root) }
+                s.git_stashes = if s.eng.workspace_root.trim().is_empty() { [] } else { s.eng.git.stash_list(s.eng.workspace_root) }
                 if !s.eng.git_status.files.is_empty() {
                     let first_f = s.eng.git_status.files[0]
                     s.git_selected_path = first_f.path.clone()
@@ -4693,6 +4715,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             if s.mode == .Git || (s.mode == .Agent && s.agent_pane == .Git) {
                 s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
                 s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+                s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
                 s.git_remote_host = s.eng.git.remote_host(s.eng.workspace_root)
                 s.eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(s.eng.workspace_root)
             }
@@ -5373,14 +5396,29 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             let msg = s.commit_draft.trim()
             s.git_status_msg = s.eng.git.stash_push(s.eng.workspace_root, msg)
             s.eng.refresh_git()
+            s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
             s.toast_message = s.git_status_msg.clone()
             s.toast_tone = .Info
         }
         .GitStashPop => {
             s.git_status_msg = s.eng.git.stash_pop(s.eng.workspace_root)
             s.eng.refresh_git()
+            s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
             s.toast_message = s.git_status_msg.clone()
             s.toast_tone = .Info
+        }
+        .GitStashPopRef { ref_name } => {
+            s.git_status_msg = s.eng.git.stash_pop(s.eng.workspace_root, ref_name)
+            s.eng.refresh_git()
+            s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Success }
+        }
+        .GitStashDrop { ref_name } => {
+            s.git_status_msg = s.eng.git.stash_drop(s.eng.workspace_root, ref_name)
+            s.git_stashes = s.eng.git.stash_list(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = if s.git_status_msg.contains("failed") { .Danger } else { .Info }
         }
         .GitMergeBranch { branch } => {
             s.git_status_msg = s.eng.git.merge_branch(s.eng.workspace_root, branch)
@@ -6238,6 +6276,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             app_state.show_sidebar = false
             app_state.commits = app_state.eng.git.recent_commits(app_state.eng.workspace_root, 20)
             app_state.git_branches = app_state.eng.git.branches(app_state.eng.workspace_root)
+            app_state.git_stashes = app_state.eng.git.stash_list(app_state.eng.workspace_root)
             if vname == "git-history" {
                 app_state.git_tab = .History
                 if !app_state.commits.is_empty() {

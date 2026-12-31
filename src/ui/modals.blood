@@ -6,6 +6,112 @@ priv fn modal_matches(hay: str, q: str) -> bool {
     forge_ade_blood.rakit.permission.to_lower_ascii(hay).contains(n)
 }
 
+pub struct CmdPaletteEntry {
+    key: str
+    label: str
+    icon: forge_ade_blood.ui.tabler.TablerIcon
+    shortcut: str
+    msg: Msg
+}
+
+pub fn build_command_palette_entries(s: AppState, q: str) -> Vec<CmdPaletteEntry> {
+    let out: Vec<CmdPaletteEntry> = []
+    if modal_matches("New Agent Session", q) {
+        out.push(CmdPaletteEntry { key: "cpa-new", label: "New Agent Session", icon: .Plus, shortcut: "⌘N", msg: Msg.NewSession { persona_id: "orchestrator" } })
+    }
+    if modal_matches("Switch Model Provider", q) {
+        out.push(CmdPaletteEntry { key: "cpa-mod", label: "Select Model & Provider", icon: .Sparkles, shortcut: "⌘M", msg: Msg.ToggleModelPicker })
+    }
+    if modal_matches("ACP Driver Antigravity OpenCode", q) {
+        out.push(CmdPaletteEntry { key: "cpa-acp", label: "Switch ACP Driver (agy / opencode / claude)", icon: .Bolt, shortcut: "ACP", msg: Msg.ToggleAcpPicker })
+    }
+    if modal_matches("New Task Board", q) {
+        out.push(CmdPaletteEntry { key: "cpa-tsk", label: "Create New Board Task...", icon: .LayoutKanban, shortcut: "Board", msg: Msg.OpenModal { modal: .NewTask } })
+    }
+    if modal_matches("Session Handoff", q) {
+        out.push(CmdPaletteEntry { key: "cpa-ho", label: "Hand Off Session to Persona / ACP...", icon: .ArrowsExchange, shortcut: "Handoff", msg: Msg.OpenModal { modal: .Handoff } })
+    }
+    if modal_matches("Git Worktrees Manager", q) {
+        out.push(CmdPaletteEntry { key: "cpa-wt", label: "Git Worktree Manager (${s.eng.worktrees.len()})", icon: .GitBranch, shortcut: "Git", msg: Msg.OpenModal { modal: .Worktrees } })
+    }
+    if modal_matches("Workspace Rules AGENTS.md", q) {
+        out.push(CmdPaletteEntry { key: "cpa-rl", label: "Edit Workspace Rules (AGENTS.md)", icon: .Book, shortcut: "Rules", msg: Msg.OpenModal { modal: .Rules } })
+    }
+    if modal_matches("SSH Remote Hosts", q) {
+        out.push(CmdPaletteEntry { key: "cpa-ssh", label: "SSH Remote Hosts (${s.eng.ssh_hosts.len()})", icon: .Server, shortcut: "⇧⌘R", msg: Msg.OpenModal { modal: .SshHosts } })
+    }
+    if modal_matches("Keyboard Shortcuts", q) {
+        out.push(CmdPaletteEntry { key: "cpa-sc", label: "Keyboard Shortcuts", icon: .Keyboard, shortcut: "⌘/", msg: Msg.OpenModal { modal: .Shortcuts } })
+    }
+    if modal_matches("Project Search Find in Files", q) {
+        out.push(CmdPaletteEntry { key: "cpa-ps", label: "Search in Project", icon: .FileSearch, shortcut: "⇧⌘F", msg: Msg.OpenModal { modal: .ProjectSearch } })
+    }
+    if modal_matches("Switch Project Workspace", q) {
+        out.push(CmdPaletteEntry { key: "cpa-pw", label: "Switch Project", icon: .Folder, shortcut: "Workspace", msg: Msg.OpenModal { modal: .ProjectSwitcher } })
+    }
+    if modal_matches("Session Finder", q) {
+        out.push(CmdPaletteEntry { key: "cpa-sf", label: "Session Finder", icon: .History, shortcut: "⌘E", msg: Msg.OpenModal { modal: .SessionFinder } })
+    }
+    if modal_matches("Music Player Playlist", q) {
+        out.push(CmdPaletteEntry { key: "cpa-mu", label: "Music Player", icon: .Music, shortcut: "Media", msg: Msg.OpenModal { modal: .Music } })
+    }
+    if modal_matches("Usage Quota", q) {
+        out.push(CmdPaletteEntry { key: "cpa-uq", label: "Usage & Quota", icon: .ChartBar, shortcut: "Accounts", msg: Msg.OpenModal { modal: .UsageQuota } })
+    }
+    if modal_matches("MCP Playground", q) {
+        out.push(CmdPaletteEntry { key: "cpa-mcp", label: "MCP Tool Playground", icon: .Plug, shortcut: "MCP", msg: Msg.OpenModal { modal: .McpPlayground } })
+    }
+    if modal_matches("Terminal Snippets", q) {
+        out.push(CmdPaletteEntry { key: "cpa-sn", label: "Terminal Snippets", icon: .Terminal, shortcut: "⌥S", msg: Msg.OpenModal { modal: .TerminalSnippets } })
+    }
+    if modal_matches("New File Folder Rename", q) {
+        out.push(CmdPaletteEntry { key: "cpa-nf", label: "New File...", icon: .FilePlus, shortcut: "Editor", msg: Msg.OpenModal { modal: .NewFile } })
+    }
+    if modal_matches("Switch Branch Git", q) {
+        out.push(CmdPaletteEntry { key: "cpa-br", label: "Switch Branch", icon: .GitBranch, shortcut: "Git", msg: Msg.OpenModal { modal: .Branch } })
+    }
+    if modal_matches("Thread Notes", q) {
+        out.push(CmdPaletteEntry { key: "cpa-tn", label: "Thread Notes", icon: .FilePen, shortcut: "Notes", msg: Msg.OpenModal { modal: .ThreadNotes } })
+    }
+    if modal_matches("Approval Queue", q) {
+        out.push(CmdPaletteEntry { key: "cpa-aq", label: "Approval Queue", icon: .ShieldAlert, shortcut: "⌘Y", msg: Msg.OpenModal { modal: .ApprovalQueue } })
+    }
+    if modal_matches("Toggle Right Action Drawer Changes Terminal Files", q) {
+        out.push(CmdPaletteEntry { key: "cpa-rd", label: "Toggle Right Action Drawer", icon: .PanelRight, shortcut: "⌘J", msg: Msg.ToggleRightDrawer })
+    }
+    if modal_matches("Find in Thread Search Chat", q) {
+        out.push(CmdPaletteEntry { key: "cpa-tf", label: "Find in Thread", icon: .Search, shortcut: "⌘F", msg: Msg.ToggleThreadFind })
+    }
+    if modal_matches("Toggle Theme Light Dark", q) {
+        out.push(CmdPaletteEntry {
+            key: "cpa-th",
+            label: if s.eng.theme.dark { "Switch to Light Mode" } else { "Switch to Dark Mode" },
+            icon: if s.eng.theme.dark { .Sun } else { .Moon },
+            shortcut: "Theme",
+            msg: Msg.ToggleTheme,
+        })
+    }
+    if !q.trim().is_empty() {
+        let fshown: u64 = 0
+        for fi in 0..s.eng.workspace.files.len() {
+            let rel = s.eng.workspace.files[fi].relative_path
+            if modal_matches(rel, q) {
+                if fshown >= 12 { break }
+                out.push(CmdPaletteEntry { key: "cpf-$fi", label: rel.clone(), icon: .FileCode, shortcut: "File", msg: Msg.SelectFile { rel_path: rel.clone() } })
+                fshown += 1
+            }
+        }
+    }
+    for wi in 0..s.eng.recent_workspaces.len() {
+        let wp = s.eng.recent_workspaces[wi]
+        let leaf = workspace_leaf(wp)
+        if modal_matches("Project $leaf", q) {
+            out.push(CmdPaletteEntry { key: "cpw-$wi", label: "Switch Project: $leaf", icon: .Folder, shortcut: "Workspace", msg: Msg.SwitchWorkspace { dir: wp.clone() } })
+        }
+    }
+    out
+}
+
 /// Render the active centered ForgeADE modal dialog on a frosted backdrop.
 pub fn draw_active_modal(
     s: AppState,
@@ -99,92 +205,25 @@ pub fn draw_active_modal(
                         .Some(Msg.SetPaletteQuery { value: "" }),
                     )
                     v.scroll("cp-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-                        let q = s.palette_query
-                        if modal_matches("New Agent Session", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-new", "New Agent Session", .Some(.Plus), "⌘N", false, false, kt, Msg.NewSession { persona_id: "orchestrator" })
-                        }
-                        if modal_matches("Switch Model Provider", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-mod", "Select Model & Provider", .Some(.Sparkles), "⌘M", false, false, kt, Msg.ToggleModelPicker)
-                        }
-                        if modal_matches("ACP Driver Antigravity OpenCode", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-acp", "Switch ACP Driver (agy / opencode / claude)", .Some(.Bolt), "ACP", false, false, kt, Msg.ToggleAcpPicker)
-                        }
-                        if modal_matches("New Task Board", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-tsk", "Create New Board Task...", .Some(.LayoutKanban), "Board", false, false, kt, Msg.OpenModal { modal: .NewTask })
-                        }
-                        if modal_matches("Session Handoff", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-ho", "Hand Off Session to Persona / ACP...", .Some(.ArrowsExchange), "Handoff", false, false, kt, Msg.OpenModal { modal: .Handoff })
-                        }
-                        if modal_matches("Git Worktrees Manager", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-wt", "Git Worktree Manager (${s.eng.worktrees.len()})", .Some(.GitBranch), "Git", false, false, kt, Msg.OpenModal { modal: .Worktrees })
-                        }
-                        if modal_matches("Workspace Rules AGENTS.md", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-rl", "Edit Workspace Rules (AGENTS.md)", .Some(.Book), "Rules", false, false, kt, Msg.OpenModal { modal: .Rules })
-                        }
-                        if modal_matches("SSH Remote Hosts", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-ssh", "SSH Remote Hosts (${s.eng.ssh_hosts.len()})", .Some(.Server), "⇧⌘R", false, false, kt, Msg.OpenModal { modal: .SshHosts })
-                        }
-                        if modal_matches("Keyboard Shortcuts", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-sc", "Keyboard Shortcuts", .Some(.Keyboard), "⌘/", false, false, kt, Msg.OpenModal { modal: .Shortcuts })
-                        }
-                        if modal_matches("Project Search Find in Files", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-ps", "Search in Project", .Some(.FileSearch), "⇧⌘F", false, false, kt, Msg.OpenModal { modal: .ProjectSearch })
-                        }
-                        if modal_matches("Switch Project Workspace", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-pw", "Switch Project", .Some(.Folder), "Workspace", false, false, kt, Msg.OpenModal { modal: .ProjectSwitcher })
-                        }
-                        if modal_matches("Session Finder", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-sf", "Session Finder", .Some(.History), "⌘E", false, false, kt, Msg.OpenModal { modal: .SessionFinder })
-                        }
-                        if modal_matches("Music Player Playlist", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-mu", "Music Player", .Some(.Music), "Media", false, false, kt, Msg.OpenModal { modal: .Music })
-                        }
-                        if modal_matches("Usage Quota", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-uq", "Usage & Quota", .Some(.ChartBar), "Accounts", false, false, kt, Msg.OpenModal { modal: .UsageQuota })
-                        }
-                        if modal_matches("MCP Playground", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-mcp", "MCP Tool Playground", .Some(.Plug), "MCP", false, false, kt, Msg.OpenModal { modal: .McpPlayground })
-                        }
-                        if modal_matches("Terminal Snippets", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-sn", "Terminal Snippets", .Some(.Terminal), "⌥S", false, false, kt, Msg.OpenModal { modal: .TerminalSnippets })
-                        }
-                        if modal_matches("New File Folder Rename", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-nf", "New File...", .Some(.FilePlus), "Editor", false, false, kt, Msg.OpenModal { modal: .NewFile })
-                        }
-                        if modal_matches("Switch Branch Git", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-br", "Switch Branch", .Some(.GitBranch), "Git", false, false, kt, Msg.OpenModal { modal: .Branch })
-                        }
-                        if modal_matches("Thread Notes", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-tn", "Thread Notes", .Some(.FilePen), "Notes", false, false, kt, Msg.OpenModal { modal: .ThreadNotes })
-                        }
-                        if modal_matches("Approval Queue", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-aq", "Approval Queue", .Some(.ShieldAlert), "⌘Y", false, false, kt, Msg.OpenModal { modal: .ApprovalQueue })
-                        }
-                        if modal_matches("Toggle Right Action Drawer Changes Terminal Files", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-rd", "Toggle Right Action Drawer", .Some(.PanelRight), "⌘J", false, false, kt, Msg.ToggleRightDrawer)
-                        }
-                        if modal_matches("Find in Thread Search Chat", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-tf", "Find in Thread", .Some(.Search), "⌘F", false, false, kt, Msg.ToggleThreadFind)
-                        }
-                        if modal_matches("Toggle Theme Light Dark", q) {
-                            forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpa-th", if s.eng.theme.dark { "Switch to Light Mode" } else { "Switch to Dark Mode" }, .Some(if s.eng.theme.dark { .Sun } else { .Moon }), "Theme", false, false, kt, Msg.ToggleTheme)
-                        }
-                        if !q.trim().is_empty() {
-                            let fshown: u64 = 0
-                            for fi in 0..s.eng.workspace.files.len() {
-                                let rel = s.eng.workspace.files[fi].relative_path
-                                if modal_matches(rel, q) {
-                                    if fshown >= 12 { break }
-                                    forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpf-$fi", rel, .Some(.FileCode), "File", false, false, kt, Msg.SelectFile { rel_path: rel.clone() })
-                                    fshown += 1
-                                }
-                            }
-                        }
-                        for wi in 0..s.eng.recent_workspaces.len() {
-                            let wp = s.eng.recent_workspaces[wi]
-                            let leaf = workspace_leaf(wp)
-                            if modal_matches("Project $leaf", q) {
-                                forge_ade_blood.ui.kit.menu_item(s.tabler_atlas, mut v, "cpw-$wi", "Switch Project: $leaf", .Some(.Folder), "Workspace", false, false, kt, Msg.SwitchWorkspace { dir: wp.clone() })
+                        let entries = build_command_palette_entries(s, s.palette_query)
+                        if entries.is_empty() {
+                            v.text("cp-empty", "No matching commands", st_mu)
+                        } else {
+                            let clamped_sel = if s.modal_sel_idx < entries.len() { s.modal_sel_idx } else { entries.len() - 1 }
+                            for ei in 0..entries.len() {
+                                let ent = entries[ei].clone()
+                                forge_ade_blood.ui.kit.menu_item(
+                                    s.tabler_atlas,
+                                    mut v,
+                                    ent.key,
+                                    ent.label,
+                                    .Some(ent.icon),
+                                    ent.shortcut,
+                                    ei == clamped_sel,
+                                    false,
+                                    kt,
+                                    move ent.msg,
+                                )
                             }
                         }
                     }

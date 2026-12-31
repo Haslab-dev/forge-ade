@@ -491,3 +491,18 @@ test "music shuffle and repeat track picker handles off, all, one, and shuffle" 
         assert(ni != 1 && ni < 5)
     }
 }
+
+test "command palette keyboard navigation steps, clamps, and confirms selected entry" {
+    let st = forge_ade_blood.ui.AppState.new(forge_ade_blood.core.engine.ForgeEngine.new("", ""))
+    let w = ui.Scene.open<forge_ade_blood.ui.Msg>(256, 1280.0, 760.0)
+    defer w.close()
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.OpenModal { modal: .CommandPalette }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SetPaletteQuery { value: "Shortcuts" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    let matches = forge_ade_blood.ui.build_command_palette_entries(st, st.palette_query)
+    assert(matches.len() == 1)
+    // Stepping past end clamps to last item
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.ModalStepSel { delta: 1 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.modal_sel_idx == 0)
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.ModalConfirmSel, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.active_modal == .Shortcuts)
+}

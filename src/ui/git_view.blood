@@ -223,6 +223,38 @@ pub fn draw_git_surface(
                             if !s.git_status_msg.is_empty() {
                                 v.text("git-st-msg", forge_ade_blood.core.fsutil.clip_ellipsis(s.git_status_msg, 46), st_muted)
                             }
+                            if !s.git_stashes.is_empty() {
+                                let st_shdr = v.style(ui.Style { color: .Some(c_muted), font: kt_g.font(10.0, .Bold) })
+                                v.col("git-stashes", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    v.text("git-st-h", "STASHES (${s.git_stashes.len()})", st_shdr)
+                                    let sshow = if s.git_stashes.len() < 4 { s.git_stashes.len() } else { 4 }
+                                    for sti in 0..sshow {
+                                        let raw_st = s.git_stashes[sti]
+                                        let ref_name = "stash@{$sti}"
+                                        let st_label = raw_st.clone()
+                                        try {
+                                            let ci = raw_st.find(": ")?
+                                            ref_name = raw_st[0..ci].trim()
+                                            st_label = raw_st[ci + 2..raw_st.len()].trim()
+                                        } catch {
+                                            _ => {}
+                                        }
+                                        let st_srow = v.style(ui.Style {
+                                            hover_bg: .Some(pal.c_hover()),
+                                            radius: 5.0,
+                                            pad: ui.Insets.xy(5.0, 3.0),
+                                            transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
+                                        })
+                                        v.row("gst-$sti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 4.0, style: st_srow }) { mut v =>
+                                            v.text("gstt-$sti", forge_ade_blood.core.fsutil.clip_ellipsis("${ref_name}: ${st_label}", 26), st_muted)
+                                            v.row("gsta-$sti", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                                                chip_btn(mut v, "gstp-$sti", "Pop", "", false, pal, Msg.GitStashPopRef { ref_name: ref_name.clone() })
+                                                hdr_tabler_btn(s, mut v, "gstd-$sti", "Trash", false, pal, Msg.GitStashDrop { ref_name: ref_name.clone() })
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     v.rect("git-vsep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
