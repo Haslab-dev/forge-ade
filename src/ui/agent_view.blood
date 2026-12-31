@@ -268,6 +268,27 @@ pub fn estimate_chat_offsets(s: AppState, lane_w: f32) -> (f32, Vec<f32>) {
     (y, offsets)
 }
 
+/// Return `(prefix_before_at, query)` when the composer ends with an active `@token` (supports mid-sentence mentions!).
+pub fn extract_active_at_token(draft: str) -> Option<(str, str)> {
+    let trimmed_r = draft.trim_end()
+    if trimmed_r.is_empty() { return .None }
+    let last_at: i64 = -1
+    let i: u64 = 0
+    while i < trimmed_r.len() {
+        if trimmed_r.byte(i) == 64u8 {
+            if i == 0 || trimmed_r.byte(i - 1) == 32u8 || trimmed_r.byte(i - 1) == 10u8 {
+                last_at = i.to_i64()
+            }
+        }
+        i += 1
+    }
+    if last_at < 0 { return .None }
+    let idx = last_at.to_u64()
+    let q = trimmed_r[(idx + 1)..trimmed_r.len()].clone()
+    if q.contains(" ") || q.contains("\n") { return .None }
+    .Some((trimmed_r[0..idx].clone(), q))
+}
+
 /// Mode Agent main chat pane with Enter-to-send, structured Tool Call Cards,
 /// collapsible Thinking, and in-composer ACP & Model Selector popovers.
 pub fn draw_agent_surface(
@@ -1169,18 +1190,24 @@ pub fn draw_agent_surface(
         }
         // Composer Slash (`/`) & File Mention (`@`) Live Autocomplete Menu (matches Go `composer_menu.go`)
         let pd_trim = s.prompt_draft.trim()
+        let at_opt = extract_active_at_token(s.prompt_draft)
         if pd_trim.starts_with("/") && !pd_trim.contains(" ") {
             let st_ac = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-                border: .Some(c_border),
+                border: .Some(pal.c_border_subtle()),
                 border_w: 1.0,
                 radius: 10.0,
                 pad: ui.Insets.all(6.0),
+                fade_enter: true,
+                enter_dy: 4.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
             })
             let st_acr = v.style(ui.Style {
                 hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                pressed_bg: .Some(pal.c_active()),
                 radius: 6.0,
                 pad: ui.Insets.xy(10.0, 5.0),
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
             })
             let cmds: [(str, str); 19] = [
                 ("/help", "List all built-in slash commands"),
@@ -1232,19 +1259,23 @@ pub fn draw_agent_surface(
                     }
                 }
             }
-        } else if pd_trim.starts_with("@") && !pd_trim.contains(" ") {
-            let fq = pd_trim[1..pd_trim.len()].clone()
+        } else if at_opt is .Some((at_prefix, fq)) {
             let st_ac = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
-                border: .Some(c_border),
+                border: .Some(pal.c_border_subtle()),
                 border_w: 1.0,
                 radius: 10.0,
                 pad: ui.Insets.all(6.0),
+                fade_enter: true,
+                enter_dy: 4.0,
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
             })
             let st_acr = v.style(ui.Style {
                 hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                pressed_bg: .Some(pal.c_active()),
                 radius: 6.0,
                 pad: ui.Insets.xy(10.0, 5.0),
+                transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
             })
             v.col("comp-at-menu", ui.Box { w: .Fill, max_w: 800.0, gap: 2.0, style: st_ac }) { mut v =>
                 let shown: u64 = 0
@@ -1253,7 +1284,7 @@ pub fn draw_agent_surface(
                     if str_matches_filter(rel, fq) {
                         if shown >= 5 { break }
                         v.row("cam-$fi", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
-                            v.on_click(Msg.InsertComposerText { text: "@$rel " })
+                            v.on_click(Msg.InsertComposerText { text: "${at_prefix}@$rel " })
                             draw_lang_icon(s, mut v, "cami-$fi", workspace_leaf(rel), 13.0)
                             v.text("camt-$fi", rel, st_body)
                         }
@@ -1267,7 +1298,7 @@ pub fn draw_agent_surface(
                     if str_matches_filter(tok, fq) && !ds.title.trim().is_empty() {
                         if t_shown >= 3 { break }
                         v.row("cat-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
-                            v.on_click(Msg.InsertComposerText { text: "@thread:${ds.id} " })
+                            v.on_click(Msg.InsertComposerText { text: "${at_prefix}@thread:${ds.id} " })
                             v.row("catl-$ti", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                 let _ = draw_tabler_icon(s, mut v, "cati-$ti", "History", "a", 12.5)
                                 v.text("catt-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 44), st_body)
@@ -1284,7 +1315,7 @@ pub fn draw_agent_surface(
                     if str_matches_filter(tok, fq) || str_matches_filter(me.content, fq) {
                         if m_shown >= 3 { break }
                         v.row("can-$mi", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
-                            v.on_click(Msg.InsertComposerText { text: "@note:${me.key} " })
+                            v.on_click(Msg.InsertComposerText { text: "${at_prefix}@note:${me.key} " })
                             v.row("canl-$mi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                 let _ = draw_tabler_icon(s, mut v, "cani-$mi", "Book", "ok", 12.5)
                                 v.text("cant-$mi", me.key, st_body)

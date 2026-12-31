@@ -279,6 +279,7 @@ pub enum PendingAction {
     ExportSessionMd { session_id: str }
     RefreshGitStatusOnly
     SaveUiPrefs
+    SaveSnippets
     SaveStudioSettings
     SaveIntegrations
     PickLocalWorkspace
@@ -802,6 +803,10 @@ pub enum Msg {
     SetMcpPlayArgs { value: str }
     RunMcpPlayground
     SetSnippetQuery { value: str }
+    SetSnippetTitleDraft { value: str }
+    SetSnippetCmdDraft { value: str }
+    AddTerminalSnippet
+    DeleteTerminalSnippet { id: str }
     SetNewFolderDraft { value: str }
     CreateNewFolder
     SetRenameFileDraft { value: str }
@@ -1348,6 +1353,8 @@ pub struct AppState {
     mcp_play_args: str = "{}"
     mcp_play_output: str = ""
     snippet_query: str = ""
+    snippet_title_draft: str = ""
+    snippet_cmd_draft: str = ""
     new_folder_draft: str = ""
     rename_file_draft: str = ""
     rename_file_target: str = ""

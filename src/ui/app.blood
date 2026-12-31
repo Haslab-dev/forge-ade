@@ -3050,6 +3050,29 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetMcpPlayArgs { value } => s.mcp_play_args = value,
         .RunMcpPlayground => s.pending = .RunMcpPlayground,
         .SetSnippetQuery { value } => s.snippet_query = value,
+        .SetSnippetTitleDraft { value } => s.snippet_title_draft = value,
+        .SetSnippetCmdDraft { value } => s.snippet_cmd_draft = value,
+        .AddTerminalSnippet => {
+            let t = s.snippet_title_draft.trim()
+            let c = s.snippet_cmd_draft.trim()
+            if !t.is_empty() && !c.is_empty() {
+                let id = "custom-${s.term_rt.snippets.len() + 1}-${s.frame_now_ns}"
+                s.term_rt.snippets.push(forge_ade_blood.core.terminal.TerminalSnippet { id, title: t, command: c, category: "custom" })
+                s.snippet_title_draft = ""
+                s.snippet_cmd_draft = ""
+                s.toast_message = "Snippet saved"
+                s.toast_tone = .Success
+                s.pending = .SaveSnippets
+            }
+        }
+        .DeleteTerminalSnippet { id } => {
+            let kept: Vec<forge_ade_blood.core.terminal.TerminalSnippet> = []
+            for sn in s.term_rt.snippets {
+                if sn.id != id { kept.push(sn.clone()) }
+            }
+            s.term_rt.snippets = kept
+            s.pending = .SaveSnippets
+        }
         .SetNewFolderDraft { value } => s.new_folder_draft = value,
         .CreateNewFolder => {
             let rel = s.new_folder_draft.trim()
@@ -3688,6 +3711,9 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
     let action = take_next_pending(mut s)
     match move action {
         .None => return false,
+        .SaveSnippets => {
+            forge_ade_blood.core.terminal.save_snippets(s.eng.data_dir, s.term_rt.snippets.view_of())
+        }
         .SaveUiPrefs => {
             s.eng.show_left_sidebar = s.show_sidebar
             s.eng.sidebar_width = s.sidebar_width_px
@@ -6152,6 +6178,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     }
     app_state.bundle_resource_dir = forge_ade_blood.core.wkwebview.bundle_resource_path()
     app_state.ssh_profiles = forge_ade_blood.core.ssh.load_profiles(app_state.eng.data_dir)
+    app_state.term_rt.snippets = forge_ade_blood.core.terminal.load_snippets(app_state.eng.data_dir)
     app_state.mode = match cfg.mode {
         .Agent => .Agent,
         .Bots => .Bots,

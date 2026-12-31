@@ -760,23 +760,31 @@ pub fn draw_active_modal(
                 }
             }
             .TerminalSnippets => {
-                v.col("m-snip", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(540.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(440.0, v.height()) }, gap: 10.0, style: st_card }) { mut v =>
+                v.col("m-snip", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(580.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(480.0, v.height()) }, gap: 10.0, style: st_card }) { mut v =>
                     v.row("sn-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.text("sn-t", "Terminal Snippets", st_h)
                         hdr_tabler_btn(s, mut v, "sn-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("sn-q", "Filter snippets...", s.snippet_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetSnippetQuery { value: val } })
+                    v.field("sn-q", "Filter snippets or history...", s.snippet_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetSnippetQuery { value: val } })
+                    v.row("sn-add-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.field("sn-nt", "Title", s.snippet_title_draft, ui.FieldSpec { style: st_field, w: .Fixed { pt: 140.0 }, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSnippetTitleDraft { value: val } })
+                        v.field("sn-nc", "Command (e.g. git status -sb)", s.snippet_cmd_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSnippetCmdDraft { value: val } })
+                        primary_btn(mut v, "sn-add", "Add", "", pal, Msg.AddTerminalSnippet)
+                    }
                     v.scroll("sn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
                         for si in 0..s.term_rt.snippets.len() {
                             let sn = s.term_rt.snippets[si]
                             if !modal_matches("${sn.title} ${sn.command} ${sn.category}", s.snippet_query) { continue }
-                            v.row("sn-r-$si", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
-                                v.on_click(Msg.TermSendText { text: "${sn.command}\r" })
-                                v.col("sn-c-$si", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                                    v.text("sn-n-$si", sn.title, st_tx)
-                                    v.text("sn-cmd-$si", sn.command, st_mu)
+                            v.row("sn-r-$si", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_row }) { mut v =>
+                                v.row("sn-rl-$si", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                                    v.on_click(Msg.TermSendText { text: "${sn.command}\r" })
+                                    v.col("sn-c-$si", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                        v.text("sn-n-$si", sn.title, st_tx)
+                                        v.text("sn-cmd-$si", sn.command, st_mu)
+                                    }
+                                    v.text("sn-cat-$si", sn.category, st_acc)
                                 }
-                                v.text("sn-cat-$si", sn.category, st_acc)
+                                hdr_tabler_btn(s, mut v, "sn-del-$si", "Trash", false, pal, Msg.DeleteTerminalSnippet { id: sn.id.clone() })
                             }
                         }
                         if !s.term_shell_history.is_empty() {

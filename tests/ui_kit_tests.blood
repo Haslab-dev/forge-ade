@@ -444,3 +444,37 @@ test "markdown bare file brackets, commit dag lanes, and blood ui prefs survive 
     ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.ChatScrollWheel { dy: -50000.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
     assert(st.chat_up_offset_px == 0.0)
 }
+
+test "mid-sentence @ mention token extraction and terminal snippets json round-trip" {
+    // 1. Mid-sentence `@` trigger preserves prefix text cleanly
+    let r1 = forge_ade_blood.ui.extract_active_at_token("please check @app")
+    assert(r1 is .Some(_))
+    if r1 is .Some((p, q)) {
+        assert(p == "please check ")
+        assert(q == "app")
+    }
+    assert(forge_ade_blood.ui.extract_active_at_token("user@example.com") is .None)
+    assert(forge_ade_blood.ui.extract_active_at_token("no mention here") is .None)
+    let r2 = forge_ade_blood.ui.extract_active_at_token("@")
+    assert(r2 is .Some(_))
+    if r2 is .Some((p, q)) {
+        assert(p == "")
+        assert(q == "")
+    }
+
+    // 2. Terminal snippets persist and reload cleanly
+    provide { std.sys.Host } {
+        let tmp = forge_ade_blood.core.fsutil.temp_path("blood-snip", "dir")
+        std.sys.Fs.make_dir_all(tmp) catch { _ => assert(false) }
+        let items: Vec<forge_ade_blood.core.terminal.TerminalSnippet> = [
+            forge_ade_blood.core.terminal.TerminalSnippet { id: "c1", title: "Run Dev", command: "npm run dev", category: "custom" },
+            forge_ade_blood.core.terminal.TerminalSnippet { id: "c2", title: "Clean", command: "git clean -fd", category: "git" },
+        ]
+        forge_ade_blood.core.terminal.save_snippets(tmp.clone(), items.view_of())
+        let loaded = forge_ade_blood.core.terminal.load_snippets(tmp.clone())
+        std.sys.Fs.remove_tree(tmp) catch { _ => {} }
+        assert(loaded.len() == 2)
+        assert(loaded[0].title == "Run Dev" && loaded[0].command == "npm run dev")
+        assert(loaded[1].id == "c2" && loaded[1].category == "git")
+    }
+}
