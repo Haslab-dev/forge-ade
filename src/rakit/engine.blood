@@ -15,6 +15,7 @@ pub struct SessionTurnState {
     pub stream_failed: bool = false
     pub stream_text: str = ""
     pub cancel_requested: bool = false
+    pub pending_steer: Vec<str> = []
     pub pending_tool_name: str = ""
     pub pending_tool_args_json: str = ""
     pub pending_tool_call_id: str = ""
@@ -1056,6 +1057,24 @@ pub fn can_run_in_parallel(tool_name: str) -> bool {
         || n == "recall_memory" || n == "list_skills" || n == "load_skill"
 }
 
+/// Inject a mid-turn steering note into an active internal turn without cancelling it.
+/// Returns `true` when injected into a live turn, `false` when no internal turn is active.
+pub fn RakitEngine.steer_turn(mut e: RakitEngine, session_id: str, text: str) -> bool {
+    let note = text.trim()
+    if note.is_empty() { return false }
+    for ti in 0..e.turns.len() {
+        if e.turns[ti].session_id == session_id && !e.turns[ti].cancel_requested {
+            e.turns[ti].pending_steer.push(note.clone())
+            if e.agents.get_session_index(session_id) is .Some(sidx) {
+                let nid = "steer-${e.agents.sessions[sidx].messages.len() + 1}"
+                e.agents.sessions[sidx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text(nid, note.clone()))
+            }
+            return true
+        }
+    }
+    false
+}
+
 /// Advance every active concurrent `SessionTurnState` in `e.turns` by one non-blocking tick.
 /// Returns the number of sessions still actively streaming.
 pub fn RakitEngine.step_all_turns(mut e: RakitEngine) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -1073,6 +1092,16 @@ pub fn RakitEngine.step_all_turns(mut e: RakitEngine) -> u64 needs { std.sys.Env
             if e.turns[i].session_id == sid { ti_opt = .Some(i); break }
         }
         let .Some(ti) = ti_opt else { continue }
+        // Drain mid-turn steering notes cleanly at step boundaries (never mid-SSE stream).
+        if !e.turns[ti].stream_started && !e.turns[ti].pending_steer.is_empty() {
+            for sn in e.turns[ti].pending_steer {
+                e.turns[ti].wire.push(forge_ade_blood.rakit.llm.LLMMessage {
+                    role: "user",
+                    content: "[User Steering]\n${sn}",
+                })
+            }
+            e.turns[ti].pending_steer = []
+        }
         e.turn_session = e.turns[ti].session_id.clone()
         e.turn_msg_id = e.turns[ti].msg_id.clone()
         e.turn_step = e.turns[ti].step

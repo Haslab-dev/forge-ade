@@ -464,23 +464,53 @@ pub fn build_composer_slash_items(s: AppState, pd_trim: str) -> Vec<(str, str, s
     out
 }
 
+priv fn fuzzy_match(hay: str, needle: str) -> bool {
+    let n = forge_ade_blood.rakit.permission.to_lower_ascii(needle.trim())
+    if n.is_empty() { return true }
+    let h = forge_ade_blood.rakit.permission.to_lower_ascii(hay)
+    if h.contains(n) { return true }
+    let ni: u64 = 0
+    for hi in 0..h.len() {
+        if ni < n.len() && h.byte(hi) == n.byte(ni) {
+            ni += 1
+        }
+    }
+    ni == n.len()
+}
+
 /// Build ordered `@` mention autocomplete entries `(kind, insert_text, display_label)`.
 pub fn build_composer_at_items(s: AppState, at_prefix: str, fq: str) -> Vec<(str, str, str)> {
     let out: Vec<(str, str, str)> = []
     let shown: u64 = 0
     for fi in 0..s.eng.workspace.files.len() {
         let rel = s.eng.workspace.files[fi].relative_path
-        if str_matches_filter(rel, fq) {
-            if shown >= 5 { break }
+        if fuzzy_match(rel, fq) {
+            if shown >= 6 { break }
             out.push(("file", "${at_prefix}@$rel ", rel.clone()))
             shown += 1
+        }
+    }
+    let d_shown: u64 = 0
+    let seen_dirs: Vec<str> = []
+    for fi in 0..s.eng.workspace.files.len() {
+        let rel = s.eng.workspace.files[fi].relative_path
+        let par = std.path.parent(rel) ?? ""
+        if par.is_empty() || par == "." { continue }
+        let dup = false
+        for sd in seen_dirs { if sd == par { dup = true; break } }
+        if dup { continue }
+        if fuzzy_match(par, fq) {
+            if d_shown >= 3 { break }
+            seen_dirs.push(par.clone())
+            out.push(("folder", "${at_prefix}@${par}/ ", "${par}/"))
+            d_shown += 1
         }
     }
     let t_shown: u64 = 0
     for ti in 0..s.eng.all_sessions.len() {
         let ds = s.eng.all_sessions[ti]
         let tok = "thread:${ds.title}"
-        if str_matches_filter(tok, fq) && !ds.title.trim().is_empty() {
+        if fuzzy_match(tok, fq) && !ds.title.trim().is_empty() {
             if t_shown >= 3 { break }
             out.push(("thread", "${at_prefix}@thread:${ds.id} ", forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 44)))
             t_shown += 1
@@ -490,10 +520,19 @@ pub fn build_composer_at_items(s: AppState, at_prefix: str, fq: str) -> Vec<(str
     for mi in 0..s.eng.rakit.memory.entries.len() {
         let me = s.eng.rakit.memory.entries[mi]
         let tok = "note:${me.key}"
-        if str_matches_filter(tok, fq) || str_matches_filter(me.content, fq) {
+        if fuzzy_match(tok, fq) || fuzzy_match(me.content, fq) {
             if m_shown >= 3 { break }
             out.push(("note", "${at_prefix}@note:${me.key} ", me.key.clone()))
             m_shown += 1
+        }
+    }
+    let mcp_shown: u64 = 0
+    for srv in s.eng.rakit.mcp.connections {
+        let tok = "mcp:${srv.name}"
+        if fuzzy_match(tok, fq) {
+            if mcp_shown >= 3 { break }
+            out.push(("mcp", "${at_prefix}@mcp:${srv.name} ", srv.name.clone()))
+            mcp_shown += 1
         }
     }
     out
@@ -785,17 +824,40 @@ pub fn draw_agent_surface(
                 if pane_ids.len() >= max_panes { break }
                 if tid != s.active_session_id { pane_ids.push(tid.clone()) }
             }
-            v.col("agent-split-root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                v.row("agent-split-top", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                    let top_n: u64 = if pane_ids.len() >= 2 { 2 } else { pane_ids.len() }
-                    for pi in 0..top_n {
-                        draw_split_pane_card(s, mut v, "sp-t-$pi", pane_ids[pi], pal)
+            if s.split_grid.layout == .DualVertical && pane_ids.len() >= 3 {
+                // Exact Go 3-pane split: full-height left pane + 2 stacked right panes with live dividers!
+                v.row("agent-split-root", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    v.col("sp-3l-w", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        draw_split_pane_card(s, mut v, "sp-3l", pane_ids[0], pal)
+                    }
+                    draw_vertical_resize_handle(mut v, "sp-x", .AgentSplitX, pal)
+                    v.col("sp-3r-col", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                        v.col("sp-3rt-w", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            draw_split_pane_card(s, mut v, "sp-3rt", pane_ids[1], pal)
+                        }
+                        draw_horizontal_resize_handle(mut v, "sp-y", .AgentSplitY, pal)
+                        v.col("sp-3rb-w", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            draw_split_pane_card(s, mut v, "sp-3rb", pane_ids[2], pal)
+                        }
                     }
                 }
-                if pane_ids.len() > 2 {
-                    v.row("agent-split-bot", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                        for pi in 2..pane_ids.len() {
-                            draw_split_pane_card(s, mut v, "sp-b-$pi", pane_ids[pi], pal)
+            } else {
+                v.col("agent-split-root", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    v.row("agent-split-top", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                        draw_split_pane_card(s, mut v, "sp-t-0", pane_ids[0], pal)
+                        if pane_ids.len() >= 2 {
+                            draw_vertical_resize_handle(mut v, "sp-xt", .AgentSplitX, pal)
+                            draw_split_pane_card(s, mut v, "sp-t-1", pane_ids[1], pal)
+                        }
+                    }
+                    if pane_ids.len() > 2 {
+                        draw_horizontal_resize_handle(mut v, "sp-yb", .AgentSplitY, pal)
+                        v.row("agent-split-bot", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                            draw_split_pane_card(s, mut v, "sp-b-2", pane_ids[2], pal)
+                            if pane_ids.len() >= 4 {
+                                draw_vertical_resize_handle(mut v, "sp-xb", .AgentSplitX, pal)
+                                draw_split_pane_card(s, mut v, "sp-b-3", pane_ids[3], pal)
+                            }
                         }
                     }
                 }
@@ -1286,15 +1348,15 @@ pub fn draw_agent_surface(
                         let qshort = forge_ade_blood.core.fsutil.clip_ellipsis(qp, 72)
                         v.row("sq-item-$qi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_qrow }) { mut v =>
                             v.row("sq-l-$qi", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                                let _ = draw_tabler_icon(s, mut v, "sq-gi-$qi", "List", "m", 12.0)
+                                let _ = draw_tabler_icon(s, mut v, "sq-gi-$qi", "GripVertical", "m", 12.0)
                                 v.text("sq-tx-$qi", qshort, st_body)
                             }
                             v.row("sq-acts-$qi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                                 if qi == 0 {
                                     forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sq-st-$qi", "Steer", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.ArrowUp), radius: 999.0 }, s.kit_theme(), Msg.SteerPrompt { text: qp.clone() })
                                 }
-                                compact_tabler_btn(s, mut v, "sq-ed-$qi", "Pencil", false, pal, Msg.InsertComposerText { text: qp.clone() })
-                                compact_tabler_btn(s, mut v, "sq-rm-$qi", "Trash", false, pal, Msg.RemoveQueuedPrompt { index: qi })
+                                compact_tabler_btn(s, mut v, "sq-ed-$qi", "Pencil", false, pal, Msg.EditQueuedPrompt { text: qp.clone() })
+                                compact_tabler_btn(s, mut v, "sq-rm-$qi", "Trash", false, pal, Msg.RemoveQueuedByText { text: qp.clone() })
                             }
                         }
                     }
@@ -1562,6 +1624,10 @@ pub fn draw_agent_surface(
                                 v.row("caml-$ai", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                     if kind == "file" {
                                         draw_lang_icon(s, mut v, "cami-$ai", workspace_leaf(disp), 14.0)
+                                    } else if kind == "folder" {
+                                        let _ = draw_tabler_icon(s, mut v, "cami-$ai", "Folder", "a", 14.0)
+                                    } else if kind == "mcp" {
+                                        let _ = draw_tabler_icon(s, mut v, "cami-$ai", "Plug", "a", 14.0)
                                     } else if kind == "thread" {
                                         let _ = draw_tabler_icon(s, mut v, "cami-$ai", "History", "a", 14.0)
                                     } else {
@@ -1682,7 +1748,28 @@ pub fn draw_agent_surface(
             .None => false,
         })
         let comp_side_pad: f32 = if has_nav_gutter && lane == 0.0 { 22.0 } else { 0.0 }
-        let comp_idle = !home_empty && !sess_running && !has_draft && s.attached_files.is_empty() && !s.composer_expanded
+        let comp_idle = !home_empty && !sess_running && !has_draft && s.composer_lines.is_empty() && s.attached_files.is_empty() && !s.composer_expanded
+        // Composer `+` Context Menu floating popover (matches Go full attach/context menu)
+        if s.show_composer_plus_menu {
+            let st_pm = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                border: .Some(pal.c_border_strong()),
+                border_w: 1.0,
+                radius: 10.0,
+                pad: ui.Insets.all(6.0),
+                shadow_blur: 18.0,
+                shadow_dy: 6.0,
+                shadow_alpha: 0.28,
+            })
+            v.col("comp-plus-menu", ui.Box { w: .Fill, max_w: 280.0, gap: 2.0, style: st_pm }) { mut v =>
+                context_menu_item(s, mut v, "cpm-att", "Attach Files / Images", "Plus", "", false, pal, Msg.PickAttachments)
+                context_menu_item(s, mut v, "cpm-sk", "Insert @skills Menu", "Sparkles", "/", false, pal, Msg.InsertComposerText { text: "/skills" })
+                context_menu_item(s, mut v, "cpm-nt", "Mention @note Memory", "Book", "@note:", false, pal, Msg.InsertComposerText { text: "@note:" })
+                context_menu_item(s, mut v, "cpm-git", "Review Git Diff", "GitBranch", "/diff", false, pal, Msg.InsertComposerText { text: "/diff" })
+                context_menu_item(s, mut v, "cpm-trm", if s.show_terminal { "Hide Terminal Dock" } else { "Show Terminal Dock" }, "Terminal", "⌘`", false, pal, Msg.ToggleTerminal)
+                context_menu_item(s, mut v, "cpm-st", if s.composer_stashed.is_empty() { "Stash Current Draft" } else { "Restore Stashed Draft" }, "DeviceFloppy", "⌥S", false, pal, Msg.StashComposerDraft)
+            }
+        }
         v.col("comp-lane-pad", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.xy(comp_side_pad, 0.0) }) { mut v =>
         v.col("composer-card", ui.Box { w: .Fill, max_w: card_max_w, gap: 0.0, style: st_comp_white }) { mut v =>
             if home_empty {
@@ -1719,15 +1806,36 @@ pub fn draw_agent_surface(
                     }
                 }
             }
+            // Multiline draft lines pushed via Shift+Enter (`1..8` visible rows, click to edit/remove)
+            if !s.composer_lines.is_empty() {
+                v.scroll("comp-ml-lines", ui.Box { w: .Fill, max_h: 160.0, gap: 2.0 }) { mut v =>
+                    for li in 0..s.composer_lines.len() {
+                        let ln = s.composer_lines[li]
+                        let st_ml = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 4.0, pad: ui.Insets.xy(4.0, 2.0) })
+                        v.row("comp-ml-$li", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_ml }) { mut v =>
+                            v.on_click(Msg.ComposerRemoveLine { index: li })
+                            v.text("comp-mlt-$li", if ln.is_empty() { " " } else { ln }, st_body)
+                            let _ = draw_tabler_icon(s, mut v, "comp-mlx-$li", "X", "m", 10.0)
+                        }
+                    }
+                }
+            }
             // Persistent `prompt-in` slot — NEVER changes parent path across collapsed <-> expanded so focus & keystrokes stay rock-solid!
             v.row("comp-in-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 v.on_click(Msg.ExpandComposer)
+                v.key(ui.KeyIn.Enter, ui.Mods { shift: true }, Msg.ComposerNewline)
+                v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { opt: true }, Msg.StashComposerDraft)
+                v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods { opt: true }, Msg.CycleEffort)
                 if ac_menu_open {
                     v.key(ui.KeyIn.Up, ui.Mods {}, Msg.ComposerMenuStep { delta: -1 })
                     v.key(ui.KeyIn.Down, ui.Mods {}, Msg.ComposerMenuStep { delta: 1 })
                     v.key(ui.KeyIn.Tab, ui.Mods {}, Msg.ComposerMenuAccept)
                     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.ComposerMenuAcceptOrSend)
                 } else {
+                    if !s.prompt_history.is_empty() && s.composer_lines.is_empty() {
+                        v.key(ui.KeyIn.Up, ui.Mods {}, Msg.ComposerHistoryStep { delta: -1 })
+                        v.key(ui.KeyIn.Down, ui.Mods {}, Msg.ComposerHistoryStep { delta: 1 })
+                    }
                     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendPrompt)
                 }
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ComposerEscape)
@@ -1760,8 +1868,8 @@ pub fn draw_agent_surface(
                         transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
                     })
                     v.row("cp-plus", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_plus }) { mut v =>
-                        v.on_click(Msg.PickAttachments)
-                        let _ = draw_tabler_icon(s, mut v, "cp-plus-ic", "Plus", "m", forge_ade_blood.core.theme.ICON_MD)
+                        v.on_click(Msg.ToggleComposerPlusMenu)
+                        let _ = draw_tabler_icon(s, mut v, "cp-plus-ic", "Plus", if s.show_composer_plus_menu { "a" } else { "m" }, forge_ade_blood.core.theme.ICON_MD)
                     }
                     let cur_perm = match s.eng.rakit.agents.get_session(s.active_session_id) {
                         .Some(sess) => sess.permission_mode,
@@ -1862,6 +1970,9 @@ pub fn draw_agent_surface(
                             let _ = draw_tabler_icon(s, mut v, "cb-bi", "GitBranch", "m", 12.0)
                             v.text("cb-bt", br, st_muted)
                         }
+                        if !s.composer_stashed.is_empty() {
+                            chip_btn(mut v, "cb-stash", "Restore Stash", "", false, pal, Msg.RestoreComposerStash)
+                        }
                         if !s.eng.git_status.files.is_empty() {
                             let st_fc_btn = v.style(ui.Style {
                                 hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
@@ -1898,6 +2009,19 @@ pub fn draw_agent_surface(
                 v.text("hfs-br", "Branch: ${br}", st_muted)
             }
         }
+        }
+        // 5-zone translucent Drag-to-Split overlay shown while dragging an Agent tab
+        if !s.dragging_tab_session_id.is_empty() {
+            let st_dz = v.style(ui.Style {
+                bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.14)),
+                border: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.72)),
+                border_w: 1.5,
+                radius: 10.0,
+            })
+            let st_dz_lbl = v.style(ui.Style { color: .Some(c_accent), font: s.kit_theme().font(12.0, .SemiBold) })
+            v.row("tab-dz-ov", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, justify: .Center, align: .Center, style: st_dz }) { mut v =>
+                v.text("tab-dz-tx", "Drop to split pane (${s.tab_drop_zone})", st_dz_lbl)
+            }
         }
         // Agent Mode Bottom Terminal Dock (`⌘\``, resizable via TopResizeHandle, matches Go `agent_view.go:81-83`)
         if s.show_terminal && !center_home {

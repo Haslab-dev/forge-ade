@@ -11,6 +11,8 @@ pub enum ResizeTarget {
     BottomTerminal
     StudioChat
     EditorSplit { pane_idx: u64 }
+    AgentSplitX
+    AgentSplitY
 }
 
 /// Vertical 4px drag handle separating two horizontal panes (draws 1px hairline + hover accent).

@@ -404,6 +404,8 @@ pub enum PendingAction {
     SaveSkillsDisk { name: str, body: str }
     SaveMemoryScope { scope: str }
     SaveMsgFeedback
+    SaveSteerQueues
+    SaveProjectOrder
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -985,6 +987,18 @@ pub enum Msg {
     StudioExportAssetHtml { index: u64 }
     StepThreadFind { delta: i32 }
     SetMsgFeedback { msg_id: str, vote: i8 }
+    EditQueuedPrompt { text: str }
+    RemoveQueuedByText { text: str }
+    ComposerNewline
+    ComposerRemoveLine { index: u64 }
+    ComposerHistoryStep { delta: i32 }
+    StashComposerDraft
+    RestoreComposerStash
+    ToggleComposerPlusMenu
+    MoveProjectOrder { name: str, delta: i32 }
+    StartTabDrag { session_id: str }
+    UpdateTabDrag { x: f32, y: f32 }
+    EndTabDrag { zone: str }
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -1046,6 +1060,15 @@ pub struct AppState {
     acp_remote_session_id: str = ""
     queued_prompts: Vec<str> = []
     queued_collapsed: bool = false
+    composer_lines: Vec<str> = []
+    prompt_history: Vec<str> = []
+    prompt_history_idx: i64 = -1
+    composer_stashed: str = ""
+    show_composer_plus_menu: bool = false
+    agent_split_ratio: f32 = 0.5
+    agent_split_y_ratio: f32 = 0.5
+    dragging_tab_session_id: str = ""
+    tab_drop_zone: str = ""
     attached_files: Vec<str> = []
     anim_tick: u64 = 0
     expanded_thinking: Vec<str> = []

@@ -367,12 +367,23 @@ pub fn draw_agent_sidebar(
                             }
                             v.text("ag-pn-$i", leaf, if is_cur { st_text_med } else { st_text })
                         }
-                        v.row("ag-pr-$i", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                            if is_cur && !s.eng.git_status.branch.is_empty() {
-                                v.text("ag-pbr-$i", forge_ade_blood.core.fsutil.clip_ellipsis(s.eng.git_status.branch, 8), st_muted)
-                            }
+                        v.row("ag-pr-$i", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                             if pcnt > 0 {
                                 v.text("ag-pcnt-$i", "$pcnt", st_muted)
+                            }
+                            if s.sidebar_sort != "title" {
+                                if i > 0 {
+                                    v.row("ag-pup-$i", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                                        v.on_click(Msg.MoveProjectOrder { name: leaf.clone(), delta: -1 })
+                                        let _ = draw_tabler_icon(s, mut v, "ag-pupi-$i", "ChevronUp", "m", 10.0)
+                                    }
+                                }
+                                if i + 1 < projects.len() {
+                                    v.row("ag-pdn-$i", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                                        v.on_click(Msg.MoveProjectOrder { name: leaf.clone(), delta: 1 })
+                                        let _ = draw_tabler_icon(s, mut v, "ag-pdni-$i", "ChevronDown", "m", 10.0)
+                                    }
+                                }
                             }
                             let st_pnew = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), pressed_bg: .Some(pal.c_active()), radius: 5.0 })
                             v.row("ag-pnew-$i", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: st_pnew }) { mut v =>

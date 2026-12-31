@@ -2480,6 +2480,147 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.msg_feedback.insert(msg_id, vote)
             s.pending = .SaveMsgFeedback
         }
+        .EditQueuedPrompt { text } => {
+            let next: Vec<str> = []
+            let removed = false
+            for qp in s.queued_prompts {
+                if !removed && qp == text { removed = true; continue }
+                next.push(qp.clone())
+            }
+            s.queued_prompts = next
+            s.prompt_draft = text
+            s.composer_expanded = true
+            cmds.focus(ui.key("prompt-in"))
+            s.pending = .SaveSteerQueues
+        }
+        .RemoveQueuedByText { text } => {
+            let next: Vec<str> = []
+            let removed = false
+            for qp in s.queued_prompts {
+                if !removed && qp == text { removed = true; continue }
+                next.push(qp.clone())
+            }
+            s.queued_prompts = next
+            s.pending = .SaveSteerQueues
+        }
+        .ComposerNewline => {
+            s.composer_lines.push(s.prompt_draft.clone())
+            s.prompt_draft = ""
+            s.composer_expanded = true
+            cmds.focus(ui.key("prompt-in"))
+        }
+        .ComposerRemoveLine { index } => {
+            let next: Vec<str> = []
+            let pulled = ""
+            for li in 0..s.composer_lines.len() {
+                if li == index { pulled = s.composer_lines[li].clone() }
+                else { next.push(s.composer_lines[li].clone()) }
+            }
+            s.composer_lines = next
+            if s.prompt_draft.is_empty() && !pulled.is_empty() {
+                s.prompt_draft = pulled
+                cmds.focus(ui.key("prompt-in"))
+            }
+        }
+        .ComposerHistoryStep { delta } => {
+            if s.prompt_history.is_empty() { return }
+            let n = s.prompt_history.len().to_i64()
+            let next_i = if s.prompt_history_idx < 0 {
+                if delta < 0 { n - 1 } else { -1 }
+            } else {
+                let c = s.prompt_history_idx + delta.to_i64()
+                if c < 0 { 0 } else if c >= n { -1 } else { c }
+            }
+            s.prompt_history_idx = next_i
+            if next_i < 0 {
+                s.prompt_draft = ""
+            } else {
+                s.prompt_draft = s.prompt_history[next_i.to_u64()].clone()
+                s.composer_expanded = true
+            }
+        }
+        .StashComposerDraft => {
+            let full = join_composer_draft(s)
+            if !full.trim().is_empty() {
+                s.composer_stashed = full
+                s.prompt_draft = ""
+                s.composer_lines = []
+                s.show_composer_plus_menu = false
+                s.toast_message = "Draft stashed"
+                s.toast_tone = .Info
+            } else if !s.composer_stashed.is_empty() {
+                s.prompt_draft = s.composer_stashed.clone()
+                s.composer_stashed = ""
+                s.composer_expanded = true
+                cmds.focus(ui.key("prompt-in"))
+            }
+        }
+        .RestoreComposerStash => {
+            if !s.composer_stashed.is_empty() {
+                s.prompt_draft = s.composer_stashed.clone()
+                s.composer_stashed = ""
+                s.composer_expanded = true
+                s.show_composer_plus_menu = false
+                cmds.focus(ui.key("prompt-in"))
+            }
+        }
+        .ToggleComposerPlusMenu => {
+            s.show_composer_plus_menu = !s.show_composer_plus_menu
+            s.show_model_picker = false
+            s.show_acp_picker = false
+        }
+        .MoveProjectOrder { name, delta } => {
+            // Ensure current `project_order` holds all visible local projects before swapping.
+            let order: Vec<str> = []
+            for n in s.eng.project_order {
+                if n != "General" && n != "Studio" { order.push(n.clone()) }
+            }
+            for wp in s.eng.recent_workspaces {
+                let lf = workspace_leaf(wp)
+                let seen = false
+                for e in order { if e == lf { seen = true } }
+                if !seen && !lf.is_empty() { order.push(lf) }
+            }
+            let pos: i64 = -1
+            for oi in 0..order.len() {
+                if order[oi] == name { pos = oi.to_i64(); break }
+            }
+            if pos >= 0 {
+                let target = pos + delta.to_i64()
+                if target >= 0 && target < order.len().to_i64() {
+                    let tmp = order[pos.to_u64()].clone()
+                    order[pos.to_u64()] = order[target.to_u64()].clone()
+                    order[target.to_u64()] = tmp
+                    s.eng.project_order = order
+                    s.pending = .SaveProjectOrder
+                }
+            }
+        }
+        .StartTabDrag { session_id } => {
+            s.dragging_tab_session_id = session_id
+            s.tab_drop_zone = "center"
+        }
+        .UpdateTabDrag { x, y } => {
+            if !s.dragging_tab_session_id.is_empty() {
+                let nx = if x < 0.25 { "left" } else if x > 0.75 { "right" } else if y < 0.28 { "top" } else if y > 0.72 { "bottom" } else { "center" }
+                s.tab_drop_zone = nx
+            }
+        }
+        .EndTabDrag { zone } => {
+            let sid = s.dragging_tab_session_id.clone()
+            s.dragging_tab_session_id = ""
+            s.tab_drop_zone = ""
+            if !sid.is_empty() && zone != "center" {
+                s.active_session_id = sid
+                if zone == "left" || zone == "right" {
+                    s.split_layout_mode = 1u8
+                    s.split_grid.set_layout(.DualHorizontal)
+                } else {
+                    s.split_layout_mode = 2u8
+                    s.split_grid.set_layout(.DualVertical)
+                }
+            }
+        }
         .InsertComposerText { text } => {
             s.prompt_draft = text
             s.composer_menu_sel = 0
@@ -2564,6 +2705,14 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     let nr = s.editor_split_ratio + (dx / 900.0)
                     s.editor_split_ratio = if nr < 0.25 { 0.25 } else if nr > 0.75 { 0.75 } else { nr }
                 }
+                .AgentSplitX => {
+                    let nr = s.agent_split_ratio + (dx / 960.0)
+                    s.agent_split_ratio = if nr < 0.28 { 0.28 } else if nr > 0.72 { 0.72 } else { nr }
+                }
+                .AgentSplitY => {
+                    let nr = s.agent_split_y_ratio + (dy / 640.0)
+                    s.agent_split_y_ratio = if nr < 0.28 { 0.28 } else if nr > 0.72 { 0.72 } else { nr }
+                }
             }
         }
         .EndResize { target } => {
@@ -2581,6 +2730,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 .BottomTerminal => s.terminal_height_px = forge_ade_blood.core.theme.TERMINAL_DEFAULT_H_V2,
                 .StudioChat => s.studio_chat_width_px = forge_ade_blood.core.theme.STUDIO_CHAT_V2,
                 .EditorSplit { .. } => s.editor_split_ratio = 0.5,
+                .AgentSplitX => s.agent_split_ratio = 0.5,
+                .AgentSplitY => s.agent_split_y_ratio = 0.5,
             }
             s.pending = .SaveUiPrefs
         }
@@ -2618,8 +2769,16 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .CloseSplitPane { session_id } => {
             let _ = session_id
-            s.split_layout_mode = 0u8
-            s.split_grid.set_layout(.Single)
+            if s.split_layout_mode == 3u8 {
+                s.split_layout_mode = 2u8
+                s.split_grid.set_layout(.DualVertical)
+            } else if s.split_layout_mode == 2u8 {
+                s.split_layout_mode = 1u8
+                s.split_grid.set_layout(.DualHorizontal)
+            } else {
+                s.split_layout_mode = 0u8
+                s.split_grid.set_layout(.Single)
+            }
         }
         .ToggleBotsSidebar => s.bots_left_sidebar_hidden = !s.bots_left_sidebar_hidden,
         .ToggleBotsInspector => s.bots_inspector_open = !s.bots_inspector_open,
@@ -4971,32 +5130,52 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     let rest: Vec<str> = []
                     for qi in 1..s.queued_prompts.len() { rest.push(s.queued_prompts[qi].clone()) }
                     s.queued_prompts = rest
+                    save_steer_queues(s.eng.data_dir, s.queued_prompts)
                     s.prompt_draft = next_q
                     s.pending = .SendPrompt
                 }
             }
         }
         .QueuePrompt => {
-            let p = s.prompt_draft.trim()
+            let p = join_composer_draft(s).trim()
             if !p.is_empty() {
                 s.queued_prompts.push(p)
                 s.prompt_draft = ""
+                s.composer_lines = []
+                save_steer_queues(s.eng.data_dir, s.queued_prompts)
             }
         }
         .SteerPrompt { text } => {
             let t = text.trim()
             if !t.is_empty() {
-                // Preserve whatever user is actively drafting when steering a queued prompt chip.
+                // Remove by item identity so concurrent queue changes never drop the wrong prompt.
+                let rest: Vec<str> = []
+                let removed = false
+                for qp in s.queued_prompts {
+                    if !removed && qp == t { removed = true; continue }
+                    rest.push(qp.clone())
+                }
+                s.queued_prompts = rest
+                save_steer_queues(s.eng.data_dir, s.queued_prompts)
                 if s.prompt_draft.trim() == t {
                     s.prompt_draft = ""
+                    s.composer_lines = []
                 }
-                s.eng.rakit.cancel_turn(s.active_session_id)
-                s.eng.rakit.acp.stop_prompt()
-                if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
-                    s.eng.rakit.agents.sessions[idx].state = .Idle
+                if s.active_driver == "builtin" && s.eng.rakit.steer_turn(s.active_session_id, t) {
+                    // True mid-turn steer: injected into running internal turn without cancelling it!
+                    s.toast_message = "Steering active turn"
+                    s.toast_tone = .Info
+                    s.status_banner = "Steered"
+                } else if s.eng.rakit.acp.stream_active {
+                    // ACP external CLI doesn't support mid-turn steer: preserve cleanly in queue.
+                    s.queued_prompts.push(t)
+                    save_steer_queues(s.eng.data_dir, s.queued_prompts)
+                    s.toast_message = "Queued for Next Turn"
+                    s.toast_tone = .Info
+                } else {
+                    s.pending_prompt_text = t
+                    s.pending = .SendPrompt
                 }
-                s.pending_prompt_text = t
-                s.pending = .SendPrompt
             }
         }
         .RemoveQueuedPrompt { index } => {
@@ -5005,8 +5184,12 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 if i != index { next.push(s.queued_prompts[i].clone()) }
             }
             s.queued_prompts = next
+            save_steer_queues(s.eng.data_dir, s.queued_prompts)
         }
-        .ClearQueuedPrompts => s.queued_prompts = [],
+        .ClearQueuedPrompts => {
+            s.queued_prompts = []
+            save_steer_queues(s.eng.data_dir, s.queued_prompts)
+        }
         .ToggleQueuedCollapsed => s.queued_collapsed = !s.queued_collapsed,
         .AttachFile { path } => {
             if !path.trim().is_empty() {
@@ -5039,7 +5222,14 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             let prompt = if !s.pending_prompt_text.trim().is_empty() {
                 std.mem.take(mut s.pending_prompt_text)
             } else {
-                std.mem.take(mut s.prompt_draft)
+                let joined = join_composer_draft(s)
+                s.prompt_draft = ""
+                s.composer_lines = []
+                joined
+            }
+            if !prompt.trim().is_empty() {
+                s.prompt_history.push(prompt.clone())
+                s.prompt_history_idx = -1
             }
             if !s.attached_files.is_empty() {
                 let att_block = "\n\nAttached files:\n"
@@ -6537,6 +6727,12 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .SaveMsgFeedback => {
             save_msg_feedback(s.eng.data_dir, s.msg_feedback)
         }
+        .SaveSteerQueues => {
+            save_steer_queues(s.eng.data_dir, s.queued_prompts)
+        }
+        .SaveProjectOrder => {
+            save_project_order(s.eng.data_dir, s.eng.project_order)
+        }
         .OpenExternalUrl { url } => {
             if !url.trim().is_empty() {
                 let cmd = std.sys.command("open")
@@ -7095,6 +7291,76 @@ priv fn resolve_ui_font_paths(
     )
 }
 
+priv fn join_composer_draft(s: AppState) -> str {
+    if s.composer_lines.is_empty() {
+        return s.prompt_draft.clone()
+    }
+    let out = ""
+    for i in 0..s.composer_lines.len() {
+        out.push("${s.composer_lines[i]}\n")
+    }
+    out.push(s.prompt_draft)
+    out
+}
+
+priv fn load_steer_queues(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "steer_queues.json")
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let el = cur.index(i) catch { _ => break }
+        let s = el.as_str() catch { _ => "" }
+        if !s.trim().is_empty() { out.push(s) }
+        continue(i + 1)
+    }
+    out
+}
+
+priv fn save_steer_queues(data_dir: str, queue: [str]) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let p = std.path.join(data_dir, "steer_queues.json")
+    let body = "["
+    for i in 0..queue.len() {
+        if i > 0 { body.push(",") }
+        body.push(std.json.encode<str>(queue[i]))
+    }
+    body.push("]")
+    std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
+}
+
+priv fn load_project_order(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if data_dir.is_empty() { return out }
+    let p = std.path.join(data_dir, "blood-project-order.json")
+    let raw = std.sys.Fs.read_text(p) catch { _ => return out }
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return out }
+    let cur = std.json.Cursor.new(tr)
+    loop (i: u64 = 0) {
+        let el = cur.index(i) catch { _ => break }
+        let s = el.as_str() catch { _ => "" }
+        if !s.trim().is_empty() { out.push(s) }
+        continue(i + 1)
+    }
+    out
+}
+
+priv fn save_project_order(data_dir: str, order: [str]) needs { std.sys.Fs } {
+    if data_dir.is_empty() { return }
+    let p = std.path.join(data_dir, "blood-project-order.json")
+    let body = "["
+    for i in 0..order.len() {
+        if i > 0 { body.push(",") }
+        body.push(std.json.encode<str>(order[i]))
+    }
+    body.push("]")
+    std.sys.Fs.write(p, std.bytes.of_str(body)) catch { _ => {} }
+}
+
 priv fn load_msg_feedback(data_dir: str) -> Map<str, i8> needs { std.sys.Fs } {
     let out: Map<str, i8> = Map.new()
     if data_dir.is_empty() { return out }
@@ -7139,6 +7405,11 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     eng.bootstrap()
     let app_state = AppState.new(move eng)
     app_state.msg_feedback = load_msg_feedback(app_state.eng.data_dir)
+    app_state.queued_prompts = load_steer_queues(app_state.eng.data_dir)
+    let saved_po = load_project_order(app_state.eng.data_dir)
+    if !saved_po.is_empty() {
+        app_state.eng.project_order = saved_po
+    }
     if std.sys.Env.var("FORGE_FONT_FAMILY") is .Some(env_ff) {
         let trimmed_ff = env_ff.trim()
         if !trimmed_ff.is_empty() {

@@ -45,7 +45,7 @@ pub fn SplitGridState.set_layout(mut g: SplitGridState, layout: SplitLayout) {
     let target: u64 = match layout {
         .Single => 1,
         .DualHorizontal => 2,
-        .DualVertical => 2,
+        .DualVertical => 3,
         .QuadGrid => 4,
     }
     while g.panes.len() < target {

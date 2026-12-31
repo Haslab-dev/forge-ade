@@ -199,7 +199,7 @@ pub fn TablerAtlas.sync_theme(
         .ArrowLeft, .ArrowRight, .ArrowUp, .ArrowDown,
         .LayoutGrid, .List, .Columns, .FileDiff, .Eye, .Cpu, .Server, .Plug, .Unplug, .Brain, .Robot,
         .Keyboard, .Command, .Clock, .Package, .User, .Sun, .Moon, .Key, .Lock, .Shield,
-        .Upload, .ExternalLink, .Rotate, .ThumbUp, .ThumbDown,
+        .Upload, .ExternalLink, .Rotate, .ThumbUp, .ThumbDown, .GripVertical,
         .Filter, .Volume, .Music, .ShieldCheck, .ShieldAlert,
         .Photo, .Activity, .ChartBar, .Compass, .Globe, .Book,
         .PlayerPlay, .PlayerPause, .ArrowsExchange, .Checklist, .InfoCircle, .AlertTriangle, .AlertCircle,

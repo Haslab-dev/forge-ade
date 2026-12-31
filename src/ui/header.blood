@@ -157,6 +157,14 @@ pub fn draw_unified_header(
                             let tab_sid = sess.id.clone()
                             v.row("tab-${sess.id}", ui.Box { w: .Hug, max_w: tab_max_w, h: .Fixed { pt: forge_ade_blood.core.theme.SESSION_TAB_H_V2 }, gap: 6.0, align: .Center, style: if is_act { st_tab_act } else { st_tab_idle } }) { mut v =>
                                 v.on_click(Msg.SelectSession { session_id: sess.id.clone() })
+                                v.on_drag { ev =>
+                                    match ev.kind {
+                                        .Start => .Some(Msg.StartTabDrag { session_id: tab_sid.clone() }),
+                                        .Move => .Some(Msg.UpdateTabDrag { x: if ev.x < 120.0 { 0.1 } else if ev.x > 600.0 { 0.9 } else { 0.5 }, y: if ev.y > 120.0 { 0.85 } else { 0.5 } }),
+                                        .End => .Some(Msg.EndTabDrag { zone: s.tab_drop_zone.clone() }),
+                                        _ => .None,
+                                    }
+                                }
                                 v.rect("tab-dot-${sess.id}", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
                                 let _ = draw_cached_icon(s, mut v, "tab-ic-${sess.id}", drv_icon, 13.0)
                                 v.text("tab-tx-${sess.id}", tlabel, if is_act { st_tx_act } else { st_tx_idle })
