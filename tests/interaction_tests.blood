@@ -230,3 +230,25 @@ test "OpenNewTaskInCol sets target column and MusicAdjustVolume clamps 0..100" {
         assert(st.music_volume == 100)
     }
 }
+
+test "StudioManager persists vault stars and preserves media API keys across partial saves" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge-ade-studio-star-test"
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+        std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+        let sm = forge_ade_blood.core.studio.StudioManager.new(dir)
+        sm.save_media_settings("openai", "gpt-image-1", "sk-img-1", "fal", "veo-2", "sk-vid-1", "elevenlabs", "alloy", "sk-tts-1") catch { _ => assert(false) }
+        // Saving again with blank keys must preserve all three keys!
+        sm.save_media_settings("openai", "gpt-image-1", "", "fal", "veo-2", "", "elevenlabs", "rachel", "") catch { _ => assert(false) }
+        let sm2 = forge_ade_blood.core.studio.StudioManager.new(dir)
+        sm2.load()
+        assert(sm2.settings.has_image_key && sm2.settings.has_video_key && sm2.settings.has_tts_key)
+        assert(sm2.settings.tts_voice_id == "rachel")
+        sm2.assets.push(forge_ade_blood.core.studio.StudioAsset { name: "deck", kind: "slides", path: "${dir}/deck.html" })
+        sm2.toggle_star_asset(0)
+        assert(sm2.assets[0].starred)
+        let raw_stars = std.sys.Fs.read_text(std.path.join(dir, "studio_vault_stars.json")) catch { _ => "" }
+        assert(raw_stars.contains("deck.html"))
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+    }
+}

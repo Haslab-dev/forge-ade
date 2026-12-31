@@ -1078,6 +1078,14 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetSettingsStudioTts { value } => s.settings_studio_tts_provider = value,
         .SetSettingsStudioVoice { value } => s.settings_studio_voice_id = value,
         .SetSettingsStudioKey { value } => s.settings_studio_api_key = value,
+        .SetSettingsStudioImgProvider { value } => s.settings_studio_img_provider = value,
+        .SetSettingsStudioImgModel { value } => s.settings_studio_img_model = value,
+        .SetSettingsStudioImgKey { value } => s.settings_studio_img_key = value,
+        .SetSettingsStudioVidProvider { value } => s.settings_studio_vid_provider = value,
+        .SetSettingsStudioVidModel { value } => s.settings_studio_vid_model = value,
+        .SetSettingsStudioVidKey { value } => s.settings_studio_vid_key = value,
+        .StudioToggleStar { index } => s.pending = .StudioToggleStar { index },
+        .StudioDeleteAsset { index } => s.pending = .StudioDeleteAsset { index },
         .SaveStudioSettings => {
             s.pending = .SaveStudioSettings
         }
@@ -3267,10 +3275,14 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.eng.save_ui_prefs()
         }
         .SaveStudioSettings => {
-            let ep = s.eng.studio.settings.tts_endpoint.clone()
-            s.eng.studio.save_settings(
+            s.eng.studio.save_media_settings(
+                s.settings_studio_img_provider,
+                s.settings_studio_img_model,
+                s.settings_studio_img_key,
+                s.settings_studio_vid_provider,
+                s.settings_studio_vid_model,
+                s.settings_studio_vid_key,
                 s.settings_studio_tts_provider,
-                ep,
                 s.settings_studio_voice_id,
                 s.settings_studio_api_key,
             ) catch {
@@ -3280,8 +3292,27 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     return true
                 }
             }
-            s.toast_message = "Studio settings saved"
+            s.toast_message = "Studio media settings saved"
             s.toast_tone = .Success
+        }
+        .StudioToggleStar { index } => {
+            s.eng.studio.toggle_star_asset(index)
+            if index < s.eng.studio.assets.len() {
+                let lbl = if s.eng.studio.assets[index].starred { "Starred" } else { "Unstarred" }
+                s.toast_message = "${lbl}: ${s.eng.studio.assets[index].name}"
+                s.toast_tone = .Info
+            }
+        }
+        .StudioDeleteAsset { index } => {
+            if s.eng.studio.delete_asset(index) {
+                if s.studio_selected_idx >= s.eng.studio.assets.len() && !s.eng.studio.assets.is_empty() {
+                    s.studio_selected_idx = s.eng.studio.assets.len() - 1
+                } else if s.eng.studio.assets.is_empty() {
+                    s.studio_selected_idx = 0
+                }
+                s.toast_message = "Deleted Studio artifact"
+                s.toast_tone = .Success
+            }
         }
         .SaveIntegrations => {
             s.eng.settings.integrations.search_parallel_enabled = s.settings_web_parallel

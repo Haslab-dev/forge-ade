@@ -317,6 +317,96 @@ pub fn StudioManager.save_settings(
     std.sys.Fs.rename(tmp, sp)?
 }
 
+/// Persist full Image/Video/TTS Studio media settings (preserving any blank API key from disk).
+pub fn StudioManager.save_media_settings(
+    mut sm: StudioManager,
+    img_provider: str,
+    img_model: str,
+    img_api_key: str,
+    vid_provider: str,
+    vid_model: str,
+    vid_api_key: str,
+    tts_provider: str,
+    tts_voice_id: str,
+    tts_api_key: str,
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if sm.data_dir.is_empty() { return }
+    std.sys.Fs.make_dir_all(sm.data_dir)?
+    let sp = std.path.join(sm.data_dir, "studio_settings.json")
+    let prev_raw = if std.sys.Fs.exists(sp) ?? false {
+        let ptxt = std.sys.Fs.read_text(sp) catch { _ => "" }
+        if ptxt.trim().starts_with("{") { ptxt.trim() } else { "{}" }
+    } else {
+        "{}"
+    }
+    let prev_cur = std.json.Cursor.new(prev_raw)
+    if !img_provider.trim().is_empty() { sm.settings.image_provider = img_provider.trim() }
+    if !img_model.trim().is_empty() { sm.settings.image_model = img_model.trim() }
+    if !vid_provider.trim().is_empty() { sm.settings.video_provider = vid_provider.trim() }
+    if !vid_model.trim().is_empty() { sm.settings.video_model = vid_model.trim() }
+    if !tts_provider.trim().is_empty() { sm.settings.tts_provider = tts_provider.trim() }
+    if !tts_voice_id.trim().is_empty() { sm.settings.tts_voice_id = tts_voice_id.trim() }
+    let ik_val = if !img_api_key.trim().is_empty() { img_api_key.trim() } else { prev_cur.str_or("imageApiKey", "") catch { _ => "" } }
+    let vk_val = if !vid_api_key.trim().is_empty() { vid_api_key.trim() } else { prev_cur.str_or("videoApiKey", "") catch { _ => "" } }
+    let tk_val = if !tts_api_key.trim().is_empty() { tts_api_key.trim() } else { prev_cur.str_or("ttsApiKey", "") catch { _ => "" } }
+    sm.settings.has_image_key = !ik_val.trim().is_empty()
+    sm.settings.has_video_key = !vk_val.trim().is_empty()
+    sm.settings.has_tts_key = !tk_val.trim().is_empty()
+    let json = "{\n  \"imageProvider\": ${std.json.encode<str>(sm.settings.image_provider)},\n  \"imageEndpoint\": ${std.json.encode<str>(sm.settings.image_endpoint)},\n  \"imageModel\": ${std.json.encode<str>(sm.settings.image_model)},\n  \"imageApiKey\": ${std.json.encode<str>(ik_val)},\n  \"videoProvider\": ${std.json.encode<str>(sm.settings.video_provider)},\n  \"videoEndpoint\": ${std.json.encode<str>(sm.settings.video_endpoint)},\n  \"videoModel\": ${std.json.encode<str>(sm.settings.video_model)},\n  \"videoApiKey\": ${std.json.encode<str>(vk_val)},\n  \"ttsProvider\": ${std.json.encode<str>(sm.settings.tts_provider)},\n  \"ttsEndpoint\": ${std.json.encode<str>(sm.settings.tts_endpoint)},\n  \"ttsVoiceId\": ${std.json.encode<str>(sm.settings.tts_voice_id)},\n  \"ttsApiKey\": ${std.json.encode<str>(tk_val)}\n}\n"
+    let tmp = "${sp}.tmp"
+    std.sys.write_text(tmp, json)?
+    std.sys.Fs.rename(tmp, sp)?
+}
+
+priv fn stars_path(data_dir: str) -> str {
+    std.path.join(data_dir, "studio_vault_stars.json")
+}
+
+/// Toggle starred flag on a Vault artifact and persist atomically.
+pub fn StudioManager.toggle_star_asset(mut sm: StudioManager, index: u64) needs { std.sys.Fs } {
+    if index >= sm.assets.len() { return }
+    sm.assets[index].starred = !sm.assets[index].starred
+    sm.save_vault_stars()
+}
+
+pub fn StudioManager.save_vault_stars(sm: StudioManager) needs { std.sys.Fs } {
+    if sm.data_dir.is_empty() { return }
+    let starred: Vec<str> = []
+    for a in sm.assets {
+        if a.starred { starred.push(a.path.clone()) }
+    }
+    let _ = forge_ade_blood.core.fsutil.write_text_atomic(stars_path(sm.data_dir), std.json.encode<Vec<str>>(starred))
+}
+
+priv fn load_vault_stars(data_dir: str, mut assets: Vec<StudioAsset>) needs { std.sys.Fs } {
+    let sp = stars_path(data_dir)
+    if !(std.sys.Fs.exists(sp) ?? false) { return }
+    let raw = std.sys.Fs.read_text(sp) catch { _ => return }
+    let list = std.json.decode<Vec<str>>(raw) catch { _ => return }
+    for ai in 0..assets.len() {
+        for p in list {
+            if assets[ai].path == p { assets[ai].starred = true }
+        }
+    }
+}
+
+/// Safely delete a Vault artifact (only removes files/bundles located under `sm.data_dir`).
+pub fn StudioManager.delete_asset(mut sm: StudioManager, index: u64) -> bool needs { std.sys.Fs } {
+    if index >= sm.assets.len() || sm.data_dir.is_empty() { return false }
+    let a = sm.assets[index].clone()
+    let target = if !a.bundle_dir.is_empty() { a.bundle_dir.clone() } else { a.path.clone() }
+    if target.starts_with(sm.data_dir) {
+        let _ = std.sys.Fs.remove_tree(target) catch { _ => {} }
+    }
+    let next: Vec<StudioAsset> = []
+    for i in 0..sm.assets.len() {
+        if i != index { next.push(sm.assets[i].clone()) }
+    }
+    sm.assets = next
+    sm.save_vault_stars()
+    true
+}
+
 /// Read little-endian u32 from byte slice.
 priv fn read_le_u32(bytes: [u8], off: u64) -> u64 {
     if off + 4 > bytes.len() { return 0 }
@@ -524,4 +614,5 @@ pub fn StudioManager.load(mut sm: StudioManager) needs { std.sys.Fs } {
     scan_kind_dir(sm.data_dir, "motion", "Motion", mut sm.assets)
     scan_kind_dir(sm.data_dir, "3d", "3D", mut sm.assets)
     scan_kind_dir(sm.data_dir, "studio_outputs", "Output", mut sm.assets)
+    load_vault_stars(sm.data_dir, mut sm.assets)
 }

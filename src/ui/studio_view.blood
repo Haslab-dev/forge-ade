@@ -223,7 +223,12 @@ pub fn draw_studio_surface(
                             v.text("svd-p", selected_asset_path, st_muted)
                         }
                         if !selected_asset_path.is_empty() {
+                            let is_sel_starred = s.studio_selected_idx < s.eng.studio.assets.len() && s.eng.studio.assets[s.studio_selected_idx].starred
                             primary_btn(mut v, "svd-open", "Open in Canvas Player", "", pal, Msg.SetStudioTab { tab: .Canvas })
+                            v.row("svd-acts1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                chip_btn(mut v, "svd-star", if is_sel_starred { "Unstar" } else { "Star" }, "", is_sel_starred, pal, Msg.StudioToggleStar { index: s.studio_selected_idx })
+                                chip_btn(mut v, "svd-del", "Delete", "", false, pal, Msg.StudioDeleteAsset { index: s.studio_selected_idx })
+                            }
                             chip_btn(mut v, "svd-ed", "Open Source in Editor", "", false, pal, Msg.SelectFile { rel_path: selected_asset_path.clone() })
                             chip_btn(mut v, "svd-ag", "Send to Agent Chat", "", false, pal, Msg.StudioSendToAgent)
                             chip_btn(mut v, "svd-ext", "Open in Browser", "", false, pal, Msg.OpenStudioExternal { path: selected_asset_path.clone() })

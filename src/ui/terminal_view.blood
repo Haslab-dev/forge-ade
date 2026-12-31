@@ -138,6 +138,23 @@ pub fn draw_live_terminal_pane(
             v.rect("${key_prefix}-psep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
         }
 
+        // Clickable Detected URLs Strip extracted from active PTY output (`terminal.extract_urls`)
+        if !s.term_rt.tabs.is_empty() && s.term_rt.active_tab < s.term_rt.tabs.len() {
+            let urls = forge_ade_blood.core.terminal.extract_urls(s.term_rt.tabs[s.term_rt.active_tab].recent_text)
+            if !urls.is_empty() {
+                let st_url_bar = v.style(ui.Style { bg: .Some(c_toolbar), clip_children: true })
+                v.row("${key_prefix}-urls", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st_url_bar }) { mut v =>
+                    v.text("${key_prefix}-ulbl", "LINKS:", st_mu)
+                    let u_cap = if urls.len() < 4 { urls.len() } else { 4 }
+                    for ui_i in 0..u_cap {
+                        let u = urls[ui_i]
+                        chip_btn(mut v, "${key_prefix}-u-$ui_i", forge_ade_blood.core.fsutil.clip_ellipsis(u, 32), "", false, pal, Msg.BrowserOpenUrl { url: u.clone() })
+                    }
+                }
+                v.rect("${key_prefix}-usep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+            }
+        }
+
         // Clean Scrollable Vertical Snippets List (zero truncated "Git... Blo... Doc..." overflow!)
         if s.show_term_snippets {
             let st_sn_row = v.style(ui.Style {

@@ -1558,21 +1558,31 @@ pub fn draw_settings_surface(
                                     }
                                     v.col("stu-set", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
                                         v.row("ss-ir", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                            v.text("ss-i", "Image Provider: ${if s.eng.studio.settings.image_provider.is_empty() { "Not set" } else { s.eng.studio.settings.image_provider }} (${s.eng.studio.settings.image_model})", st_text)
+                                            v.text("ss-i", "Image Generation (${if s.eng.studio.settings.image_provider.is_empty() { "Not set" } else { s.eng.studio.settings.image_provider }})", st_text)
                                             forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ss-ib", if s.eng.studio.settings.has_image_key { "Key Configured" } else { "No Key" }, if s.eng.studio.settings.has_image_key { .Ok } else { .Muted }, .None, kt)
                                         }
+                                        v.row("ss-irow", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                            v.field("ss-ip", "openai / fal / replicate", s.settings_studio_img_provider, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioImgProvider { value: val } })
+                                            v.field("ss-im", "Model (e.g. gpt-image-1)", s.settings_studio_img_model, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioImgModel { value: val } })
+                                        }
+                                        v.field("ss-ik", "Image API Key (leave blank to keep existing)", s.settings_studio_img_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioImgKey { value: val } })
                                         v.row("ss-vr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                            v.text("ss-v", "Video Provider: ${if s.eng.studio.settings.video_provider.is_empty() { "Not set" } else { s.eng.studio.settings.video_provider }} (${s.eng.studio.settings.video_model})", st_text)
+                                            v.text("ss-v", "Video Generation (${if s.eng.studio.settings.video_provider.is_empty() { "Not set" } else { s.eng.studio.settings.video_provider }})", st_text)
                                             forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ss-vb", if s.eng.studio.settings.has_video_key { "Key Configured" } else { "No Key" }, if s.eng.studio.settings.has_video_key { .Ok } else { .Muted }, .None, kt)
                                         }
+                                        v.row("ss-vrow", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                            v.field("ss-vp", "fal / runway / veo", s.settings_studio_vid_provider, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVidProvider { value: val } })
+                                            v.field("ss-vm", "Model (e.g. kling / veo)", s.settings_studio_vid_model, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVidModel { value: val } })
+                                        }
+                                        v.field("ss-vk", "Video API Key (leave blank to keep existing)", s.settings_studio_vid_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVidKey { value: val } })
                                         v.row("ss-tr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                                            v.text("ss-tl", "TTS Provider (Image/Video keys are preserved on save)", st_muted)
+                                            v.text("ss-tl", "TTS / Voice Narration (blank keys stay preserved)", st_text)
                                             forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ss-tb", if s.eng.studio.settings.has_tts_key { "TTS Key Set" } else { "No TTS Key" }, if s.eng.studio.settings.has_tts_key { .Ok } else { .Muted }, .None, kt)
                                         }
                                         v.field("ss-tts", "elevenlabs / openai / edge", s.settings_studio_tts_provider, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioTts { value: val } })
                                         v.text("ss-vl", "Default Voice ID", st_muted)
                                         v.field("ss-vid", "Voice ID (e.g. alloy / rachel)", s.settings_studio_voice_id, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVoice { value: val } })
-                                        v.text("ss-kl", "Studio Media / TTS API Key", st_muted)
+                                        v.text("ss-kl", "TTS API Key (leave blank to keep existing)", st_muted)
                                         v.field("ss-key", "API Key...", s.settings_studio_api_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioKey { value: val } })
                                         v.row("ss-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ss-open", "Open Studio", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm }, kt, Msg.SetMode { mode: .Studio })

@@ -360,6 +360,8 @@ pub enum PendingAction {
     MusicAddTracks
     MusicRemoveTrack { index: u64 }
     MusicSaveVolume { volume: u64 }
+    StudioToggleStar { index: u64 }
+    StudioDeleteAsset { index: u64 }
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -835,6 +837,14 @@ pub enum Msg {
     MusicAddTracks
     MusicRemoveTrack { index: u64 }
     MusicAdjustVolume { delta: i32 }
+    StudioToggleStar { index: u64 }
+    StudioDeleteAsset { index: u64 }
+    SetSettingsStudioImgProvider { value: str }
+    SetSettingsStudioImgModel { value: str }
+    SetSettingsStudioImgKey { value: str }
+    SetSettingsStudioVidProvider { value: str }
+    SetSettingsStudioVidModel { value: str }
+    SetSettingsStudioVidKey { value: str }
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -975,6 +985,12 @@ pub struct AppState {
     settings_studio_tts_provider: str = "elevenlabs"
     settings_studio_voice_id: str = ""
     settings_studio_api_key: str = ""
+    settings_studio_img_provider: str = ""
+    settings_studio_img_model: str = ""
+    settings_studio_img_key: str = ""
+    settings_studio_vid_provider: str = ""
+    settings_studio_vid_model: str = ""
+    settings_studio_vid_key: str = ""
     settings_sched_name: str = ""
     settings_sched_cron: str = "0 9 * * *"
     settings_sched_prompt: str = ""
