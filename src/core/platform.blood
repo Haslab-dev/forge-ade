@@ -1,0 +1,104 @@
+namespace forge_ade_blood.core.platform
+
+// Cross-platform OS helpers (macOS #1 priority, clean Linux & Windows support).
+
+@derive(Copy, Eq, Hash, Show)
+pub enum OsKind {
+    MacOS
+    Linux
+    Windows
+}
+
+/// Detect active operating system from environment variables (zero C FFI required).
+pub fn current_os() -> OsKind needs { std.sys.Env } {
+    let os_env = std.sys.Env.var("OS") ?? ""
+    if os_env == "Windows_NT" || (std.sys.Env.var("WINDIR") is .Some(_)) {
+        return .Windows
+    }
+    if (std.sys.Env.var("OSTYPE") ?? "").contains("darwin")
+        || (std.sys.Env.var("__CF_USER_TEXT_ENCODING") is .Some(_))
+        || (std.sys.Env.var("HOME") ?? "").starts_with("/Users/")
+    {
+        return .MacOS
+    }
+    .Linux
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    let h = std.sys.Env.var("HOME") ?? ""
+    if !h.is_empty() { return h }
+    std.sys.Env.var("USERPROFILE") ?? ""
+}
+
+pub fn default_shell() -> str needs { std.sys.Env } {
+    let sh = std.sys.Env.var("SHELL") ?? ""
+    if !sh.trim().is_empty() { return sh.trim() }
+    match current_os() {
+        .MacOS => "/bin/zsh",
+        .Linux => "/bin/bash",
+        .Windows => "powershell.exe",
+    }
+}
+
+pub fn shortcut_mod_label() -> str needs { std.sys.Env } {
+    match current_os() {
+        .MacOS => "⌘",
+        .Linux | .Windows => "Ctrl+",
+    }
+}
+
+pub fn open_external(target: str) -> bool needs { std.sys.Env, std.sys.Process } {
+    if target.trim().is_empty() { return false }
+    let cmd = match current_os() {
+        .MacOS => {
+            let c = std.sys.command("open")
+            c.args.push(target.clone())
+            c
+        }
+        .Linux => {
+            let c = std.sys.command("xdg-open")
+            c.args.push(target.clone())
+            c
+        }
+        .Windows => {
+            let c = std.sys.command("cmd")
+            c.args.push("/C")
+            c.args.push("start")
+            c.args.push("")
+            c.args.push(target.clone())
+            c
+        }
+    }
+    let _ = std.sys.Process.run_status(cmd) catch { _ => return false }
+    true
+}
+
+pub fn open_external_terminal(dir: str) -> bool needs { std.sys.Env, std.sys.Process } {
+    let d = if dir.trim().is_empty() { home_dir() } else { dir.clone() }
+    let cmd = match current_os() {
+        .MacOS => {
+            let c = std.sys.command("open")
+            c.args.push("-a")
+            c.args.push("Terminal")
+            c.args.push(d)
+            c
+        }
+        .Linux => {
+            let c = std.sys.command("x-terminal-emulator")
+            c.args.push("--working-directory=${d}")
+            c
+        }
+        .Windows => {
+            let c = std.sys.command("cmd")
+            c.args.push("/C")
+            c.args.push("start")
+            c.args.push("powershell")
+            c.args.push("-NoExit")
+            c.args.push("-Command")
+            c.args.push("Set-Location '${d}'")
+            c
+        }
+    }
+    let _ = std.sys.Process.run_status(cmd) catch { _ => return false }
+    true
+}

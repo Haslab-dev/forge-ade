@@ -1,0 +1,80 @@
+namespace forge_ade_blood.tests.design_tokens_lint
+
+test "KitTheme applies glass alpha scaling across all shell surfaces" {
+    let tm = forge_ade_blood.core.theme.ThemeManager {
+        dark: true,
+        palette: .Obsidian,
+        glass_enabled: true,
+        glass_opacity: 0.42,
+    }
+    let pal = tm.colors()
+    let kt = forge_ade_blood.ui.kit.theme_from_manager(tm, pal)
+    assert kt.glass_enabled
+    assert kt.canvas.a < 0.99
+    assert kt.chrome.a < 0.99
+    assert kt.rail.a < 0.99
+    assert kt.sidebar.a < 0.99
+    assert kt.toolbar.a < 0.99
+    assert kt.pane.a < 0.99
+    assert kt.pane_subtle.a < 0.99
+    assert kt.elevated.a < 0.99
+    assert kt.hud_bg.a < 0.99
+}
+
+test "KitTheme scales typography proportionally with user font_size" {
+    let pal = forge_ade_blood.core.theme.obsidian_dark()
+    let tm_small = forge_ade_blood.core.theme.ThemeManager { dark: true, font_size: 12.0 }
+    let tm_base = forge_ade_blood.core.theme.ThemeManager { dark: true, font_size: 14.0 }
+    let tm_large = forge_ade_blood.core.theme.ThemeManager { dark: true, font_size: 18.0 }
+    let s1 = forge_ade_blood.ui.kit.theme_from_manager(tm_small, pal).pt(14.0)
+    let s2 = forge_ade_blood.ui.kit.theme_from_manager(tm_base, pal).pt(14.0)
+    let s3 = forge_ade_blood.ui.kit.theme_from_manager(tm_large, pal).pt(14.0)
+    assert s1 < s2
+    assert s2 < s3
+    assert s2 == 14.0
+}
+
+test "All 8 palettes expose alpha hairlines, semantic tokens, and graph lane colors" {
+    let names = ["obsidian", "forge-default", "blossom", "grove", "ocean", "ember", "iris", "glass"]
+    for name in names {
+        let pid = forge_ade_blood.core.theme.PaletteId.from_str(name)
+        let td = forge_ade_blood.core.theme.ThemeManager { dark: true, palette: pid }
+        let pd = td.colors()
+        assert pd.border_alpha > 0u8
+        assert pd.border_subtle_alpha > 0u8
+        assert pd.border_strong_alpha > 0u8
+        assert pd.studio_mat_alt != 0u32
+        assert pd.diff_add_gutter != 0u32
+        assert pd.diff_del_gutter != 0u32
+        assert pd.graph_0 != pd.graph_1
+        assert pd.graph_1 != pd.graph_2
+        let tl = forge_ade_blood.core.theme.ThemeManager { dark: false, palette: pid }
+        let pl = tl.colors()
+        assert pl.border_alpha > 0u8
+        assert pl.diff_add_gutter != 0u32
+        assert pl.diff_del_gutter != 0u32
+    }
+}
+
+test "Ambient preset labels and responsive modal bounds clamp cleanly" {
+    assert forge_ade_blood.ui.kit.ambient_preset_label("rose") == "Sakura"
+    assert forge_ade_blood.ui.kit.ambient_preset_label("emerald") == "Forest"
+    assert forge_ade_blood.ui.kit.ambient_preset_label("aurora") == "Aurora"
+    assert forge_ade_blood.ui.kit.ambient_preset_label("none") == "None"
+    assert forge_ade_blood.ui.kit.responsive_modal_w(640.0, 500.0) <= 500.0
+    assert forge_ade_blood.ui.kit.responsive_modal_h(500.0, 400.0) <= 400.0
+    assert forge_ade_blood.ui.kit.responsive_modal_w(640.0, 1360.0) == 640.0
+}
+
+test "Sizing constants match Go ForgeADE v2 layout geometry" {
+    assert forge_ade_blood.core.theme.RAIL_WIDTH_V2 == 56.0
+    assert forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 == 36.0
+    assert forge_ade_blood.core.theme.SETTINGS_HEADER_H_V2 == 36.0
+    assert forge_ade_blood.core.theme.DRAWER_HEADER_H_V2 == 38.0
+    assert forge_ade_blood.core.theme.TERMINAL_HEADER_H_V2 == 34.0
+    assert forge_ade_blood.core.theme.EDITOR_FOOTER_HEIGHT_V2 == 24.0
+    assert forge_ade_blood.core.theme.SIDEBAR_MAX_V2 == 600.0
+    assert forge_ade_blood.core.theme.STUDIO_FILMSTRIP_V2 == 82.0
+    assert forge_ade_blood.core.theme.RADIUS_POPOVER == 12.0
+    assert forge_ade_blood.core.theme.RADIUS_DIALOG == 16.0
+}

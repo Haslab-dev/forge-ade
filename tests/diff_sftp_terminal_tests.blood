@@ -1,0 +1,43 @@
+namespace forge_ade_blood.tests.diff_sftp_terminal
+
+test "compute_lcs_diff aligns insertions and deletions cleanly without cascading noise" {
+    let old_s = "a\nb\nc\nd\n"
+    let new_s = "a\nx\nb\nc\nd\n"
+    let res = forge_ade_blood.core.diff.compute_lcs_diff(old_s, new_s)
+    assert res.additions == 1
+    assert res.deletions == 0
+    let uni = forge_ade_blood.core.diff.format_unified_diff(res, 1)
+    assert uni.contains("+x")
+    assert uni.contains(" a")
+}
+
+test "parse_valid_port enforces 1..=65535 bounds" {
+    assert forge_ade_blood.core.ssh.parse_valid_port("22") == .Some(22)
+    assert forge_ade_blood.core.ssh.parse_valid_port("65535") == .Some(65535)
+    assert forge_ade_blood.core.ssh.parse_valid_port("0") == .None
+    assert forge_ade_blood.core.ssh.parse_valid_port("70000") == .None
+    assert forge_ade_blood.core.ssh.parse_valid_port("22abc") == .None
+}
+
+test "terminal strip_ansi, extract_urls, scan_osc7_cwd, scan_osc7501_status, and parse_lsof_fpcn" {
+    let ansi = "\u{001b}[31mError\u{001b}[0m see https://example.com/docs and http://127.0.0.1:8080/health"
+    assert forge_ade_blood.core.terminal.strip_ansi(ansi).starts_with("Error see")
+    let urls = forge_ade_blood.core.terminal.extract_urls(ansi)
+    assert urls.len() == 2
+    assert urls[0] == "https://example.com/docs"
+    assert urls[1] == "http://127.0.0.1:8080/health"
+
+    let osc7 = "\u{001b}]7;file://MacBook/Users/dev/my%20app\u{0007}"
+    assert forge_ade_blood.core.terminal.scan_osc7_cwd(osc7) == .Some("/Users/dev/my app")
+
+    let osc7501 = "\u{001b}]7501;state=working\u{0007}"
+    assert forge_ade_blood.core.terminal.scan_osc7501_status(osc7501) == .Some("state=working")
+
+    let lsof = "p1234\ncMy Server\nn127.0.0.1:80\np5678\ncnode\nn*:3000\n"
+    let ports = forge_ade_blood.core.terminal.parse_lsof_fpcn(lsof)
+    assert ports.len() == 2
+    assert ports[0].port == 80
+    assert ports[0].process_name == "My Server"
+    assert ports[0].pid == 1234
+    assert ports[1].port == 3000
+}

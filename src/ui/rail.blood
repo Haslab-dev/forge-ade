@@ -83,12 +83,19 @@ pub fn draw_nav_rail(
     let c_border = pal.c_border()
     let c_running = forge_ade_blood.core.theme.rgb(pal.running)
 
-    let st_rail = v.style(ui.Style { bg: .Some(c_rail) })
+    let kt_r = s.kit_theme()
+    let st_rail = v.style(ui.Style { bg: .Some(if kt_r.glass_enabled { kt_r.rail } else { c_rail }) })
     let st_divider_h = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
 
-    // Peak used % across Antigravity (100 - remaining 5h %) matching `rail_popovers.go:collectRailQuotas`.
-    let rem_pct = s.eng.accounts.active_5h_pct()
-    let used_pct: u64 = if rem_pct >= 100 { 0 } else { 100 - rem_pct }
+    // Peak used % across all connected providers matching Go `rail_popovers.go:collectRailQuotas`.
+    let has_glm = false
+    for prof in s.eng.rakit.llm.config.profiles {
+        if forge_ade_blood.core.accounts.is_glm_provider(prof.id, prof.name, prof.base_url) {
+            has_glm = true
+            break
+        }
+    }
+    let (used_pct, _q_known) = s.eng.accounts.peak_used_pct(has_glm)
     let q_hex = if used_pct >= 90 { pal.danger } else if used_pct >= 70 { pal.warn } else { pal.ok }
 
     let (ag_appr, ag_run) = any_agent_approval_or_running(s)
@@ -108,16 +115,27 @@ pub fn draw_nav_rail(
         })
         v.row("rail-logo", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.BRAND_SIZE_V2 }, h: .Fixed { pt: forge_ade_blood.core.theme.BRAND_SIZE_V2 }, align: .Center, justify: .Center, style: st_logo }) { mut v =>
             v.on_click(Msg.OpenModal { modal: .CommandPalette })
+            v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
+                match ev.kind {
+                    .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt { kind: "brand", name: "ForgeADE", dir: "", payload: "", x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }),
+                    _ => .Pass,
+                }
+            })
             v.on_right_click(Msg.OpenRailBrandMenu)
             let _ = draw_tabler_icon(s, mut v, "rail-logo-ic", "Sparkles", "a", 17.0)
         }
 
-        // Zone B: Exact 5 Mode Switcher Buttons (`nav_rail.go:114-156`)
+        // Zone B: Exact 5 Mode Switcher Buttons (`nav_rail.go:114-156`) with BloodUI tooltips
         rail_tabler_btn(s, mut v, "r-agent", "Bolt", s.mode == .Agent && s.agent_pane == .Chat, ag_dot_show, ag_dot_hex, pal, Msg.SetMode { mode: .Agent })
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "Agent", "⌘1", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         rail_tabler_btn(s, mut v, "r-bots", "Users", s.mode == .Bots, s.mode_alive_bots, pal.running, pal, Msg.SetMode { mode: .Bots })
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "Bots", "⌘2", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         rail_tabler_btn(s, mut v, "r-board", "LayoutKanban", s.mode == .Agent && s.agent_pane == .Board, false, pal.ok, pal, Msg.SetMode { mode: .Board })
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "Board", "⌘3", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         rail_tabler_btn(s, mut v, "r-editor", "Code", s.mode == .Editor || s.mode == .Git, s.mode_alive_editor, pal.running, pal, Msg.SetMode { mode: .Editor })
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "Editor & Git", "⌘4", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         rail_tabler_btn(s, mut v, "r-studio", "Palette", s.mode == .Studio, s.mode_alive_studio, pal.running, pal, Msg.SetMode { mode: .Studio })
+        forge_ade_blood.ui.kit.attach_tooltip(mut v, "Studio", "⌘5", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
 
         v.rect("rail-div-1", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 1.0 }, style: st_divider_h })
 
@@ -166,7 +184,7 @@ pub fn draw_nav_rail(
                 })
                 let st_badge_tx = v.style(ui.Style {
                     color: .Some(forge_ade_blood.core.theme.rgb(0x0B0E14)),
-                    font: forge_ade_blood.core.theme.font_mono_bold(8.0),
+                    font: s.kit_theme().font_mono(8.0, .Bold),
                 })
                 v.stack("r-ed-git-s", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, style: st_git_btn }) { mut v =>
                     v.on_click(if is_git_active { Msg.CloseGitToEditor } else { Msg.SetMode { mode: .Git } })
@@ -203,7 +221,7 @@ pub fn draw_nav_rail(
                     })
                     let st_ws_tx = v.style(ui.Style {
                         color: .Some(forge_ade_blood.core.theme.rgb(pal.text)),
-                        font: forge_ade_blood.core.theme.font_mono_bold(10.5),
+                        font: s.kit_theme().font_mono(10.5, .Bold),
                     })
                     let hover_name = sc.name.clone()
                     let hover_dir = sc.path.clone()

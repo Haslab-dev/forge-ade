@@ -25,7 +25,7 @@ pub struct StudioSettings {
     has_tts_key: bool = false
 }
 
-/// Discovered Studio artifact entry (`Image`, `Video`, `Slides`, `Motion`, `3D`, `HTML`, `Output`).
+/// Discovered Studio artifact entry matching Go `core/studio/types.go` (`3d`, `motion`, `slides`, `html_art`, `paint`).
 @derive(Eq, Show)
 pub struct StudioAsset {
     name: str
@@ -34,6 +34,12 @@ pub struct StudioAsset {
     version: u64 = 1
     bundle_dir: str = ""
     cover_path: str = ""
+    tags: Vec<str> = []
+    starred: bool = false
+    aspect_ratio: str = "responsive"
+    fps: u64 = 60
+    duration_sec: f32 = 15.0
+    slide_count: u64 = 0
 }
 
 /// Live parameter registered by an HTML artifact via `window.forgeStudio.registerParams`.
@@ -41,11 +47,83 @@ pub struct StudioAsset {
 pub struct StudioParamDef {
     pub key: str
     pub label: str
+    pub group: str = ""
     pub kind: str = "number"
     pub value: str = "0"
     pub min_val: f32 = 0.0
     pub max_val: f32 = 100.0
     pub step: f32 = 1.0
+    pub options: Vec<str> = []
+}
+
+/// Normalize Studio kind across Go v2 lowercase (`3d`, `motion`, `slides`, `html_art`, `paint`) and legacy display labels.
+pub fn normalize_studio_kind(kind: str) -> str {
+    let k = forge_ade_blood.rakit.permission.to_lower_ascii(kind.trim())
+    if k == "3d" { "3d" }
+    else if k == "motion" { "motion" }
+    else if k == "slides" || k == "slide" || k == "deck" { "slides" }
+    else if k == "html_art" || k == "html" { "html_art" }
+    else if k == "paint" { "paint" }
+    else if k == "image" { "image" }
+    else if k == "video" { "video" }
+    else if k == "output" { "output" }
+    else { k }
+}
+
+/// Parse `registerParams` bridge message JSON into typed `StudioParamDef` items.
+pub fn parse_register_params_json(msg_json: str) -> Vec<StudioParamDef> {
+    let out: Vec<StudioParamDef> = []
+    let tr = msg_json.trim()
+    if !tr.starts_with("{") { return out }
+    let cur = std.json.Cursor.new(tr)
+    let defs_opt = cur.opt_field("defs") catch { _ => return out }
+    let .Some(arr) = defs_opt else { return out }
+    loop (i: u64 = 0) {
+        let it = arr.index(i) catch { _ => break }
+        let key = it.str_or("key", "") catch { _ => "" }
+        if key.is_empty() { continue(i + 1) }
+        let label = it.str_or("label", key.clone()) catch { _ => key.clone() }
+        let group = it.str_or("group", "") catch { _ => "" }
+        let kind = it.str_or("type", it.str_or("kind", "number") catch { _ => "number" }) catch { _ => "number" }
+        let val = it.str_or("value", "") catch { _ => "" }
+        if val.is_empty() {
+            if kind == "boolean" {
+                let bv = it.bool_or("value", false) catch { _ => false }
+                val = if bv { "true" } else { "false" }
+            } else {
+                let fv = it.f64_or("value", 0.0) catch { _ => 0.0 }
+                val = "${fv}"
+            }
+        }
+        let min_v = (it.f64_or("min", 0.0) catch { _ => 0.0 }).to_f32()
+        let max_v = (it.f64_or("max", 100.0) catch { _ => 100.0 }).to_f32()
+        let step_v = (it.f64_or("step", 1.0) catch { _ => 1.0 }).to_f32()
+        let opts: Vec<str> = []
+        if (it.opt_field("options") catch { _ => .None }) is .Some(oarr) {
+            loop (oi: u64 = 0) {
+                let ov = oarr.index(oi) catch { _ => break }
+                let os = ov.as_str() catch { _ => "" }
+                if !os.is_empty() { opts.push(os) }
+                continue(oi + 1)
+            }
+        }
+        out.push(StudioParamDef { key, label, group, kind, value: val, min_val: min_v, max_val: max_v, step: step_v, options: opts })
+        continue(i + 1)
+    }
+    out
+}
+
+/// Build safe JSON-escaped JS call for `window.forgeStudio.__applyParam(k, v)`.
+pub fn build_param_change_js(key: str, kind: str, value: str) -> str {
+    let kj = std.json.encode<str>(key)
+    let vj = if kind == "boolean" {
+        if value == "true" || value == "1" { "true" } else { "false" }
+    } else if kind == "number" {
+        if value.trim().is_empty() { "0" } else { value.trim() }
+    } else {
+        std.json.encode<str>(value)
+    }
+    "window.forgeStudio && window.forgeStudio.__applyParam(${kj}, ${vj});"
 }
 
 /// Decoded RGBA8 preview image ready to upload to `ui.WindowHost.image`.
@@ -120,17 +198,26 @@ pub fn inject_studio_shim(html: str) -> str {
     "${shim}\n${html}"
 }
 
-/// Deterministic motion linter (`core/studio/motion_lint.go`).
+/// Deterministic 6-rule motion linter matching `core/studio/motion_lint.go`.
 pub fn lint_motion_determinism(html: str) -> Vec<str> {
     let warns: Vec<str> = []
     if html.contains("Math.random(") {
-        warns.push("Non-deterministic Math.random() detected — use seeded PRNG for reproducible MP4 capture.")
+        warns.push("W_MOTION_RANDOM: Non-deterministic Math.random() — use seeded PRNG for reproducible MP4 capture.")
     }
-    if html.contains("Date.now(") || html.contains("new Date(") {
-        warns.push("Wall-clock Date.now() detected — drive timelines from window.forgeStudio.onSeek(t).")
+    if html.contains("Date.now(") || html.contains("new Date(") || html.contains("performance.now(") {
+        warns.push("W_MOTION_CLOCK: Wall-clock timing detected — drive timelines from window.forgeStudio.onSeek(t).")
     }
     if html.contains("repeat: -1") || html.contains("repeat:-1") {
-        warns.push("Unbounded GSAP repeat:-1 detected — specify finite duration/cycles for deterministic export.")
+        warns.push("W_MOTION_INFINITE: Unbounded GSAP repeat:-1 — specify finite duration/cycles for deterministic export.")
+    }
+    if html.contains("scale: 0") || html.contains("scale:0") || html.contains("scale(0)") {
+        warns.push("W_MOTION_SCALE_FROM_ZERO: Scale-from-zero entrance detected — prefer subtle 0.94..1.0 scale.")
+    }
+    if html.contains("ease: \"none\"") || html.contains("ease:\"none\"") || html.contains("ease:'none'") || html.contains("ease: 'none'") || html.contains("linear") {
+        warns.push("W_MOTION_LINEAR_UI: Linear easing detected on UI motion — prefer spring/power2.out easing.")
+    }
+    if !html.contains("onSeek") {
+        warns.push("W_MOTION_NO_SEEK_HOOK: Missing window.forgeStudio.onSeek(t) timeline hook for scrubber/export.")
     }
     warns
 }
@@ -153,9 +240,16 @@ pub fn extract_html_from_reply(reply: str) -> Option<str> {
     .None
 }
 
-/// Save a new versioned Studio artifact bundle under `~/.forge-ade/studio/artifacts/art_<slug>/`.
+/// Save a new versioned Studio artifact bundle matching Go `core/studio/types.go` (`active_version`, lowercase `kind`).
 pub fn save_bundle_html(data_dir: str, slug: str, kind: str, html: str) -> str needs { std.sys.Fs } {
-    let root = std.path.join(std.path.join(data_dir, "studio/artifacts"), "art_${slug}")
+    let root_dir = std.path.join(data_dir, "studio/artifacts")
+    let final_slug = slug.clone()
+    let attempt: u64 = 0
+    while (std.sys.Fs.exists(std.path.join(root_dir, "art_${final_slug}")) ?? false) && attempt < 200 {
+        attempt += 1
+        final_slug = "${slug}_${attempt}"
+    }
+    let root = std.path.join(root_dir, "art_${final_slug}")
     let cur_dir = std.path.join(root, "current")
     let ver_dir = std.path.join(root, "versions/v1")
     let _ = try std.sys.Fs.make_dir_all(cur_dir)
@@ -165,9 +259,52 @@ pub fn save_bundle_html(data_dir: str, slug: str, kind: str, html: str) -> str n
     let shimmed = inject_studio_shim(html)
     let _ = try std.sys.Fs.write(index_path.clone(), std.bytes.of_str(shimmed.clone()))
     let _ = try std.sys.Fs.write(v1_path, std.bytes.of_str(shimmed))
-    let manifest = "{\"id\":\"art_${slug}\",\"title\":\"${slug}.html\",\"kind\":\"${kind}\",\"version\":1}\n"
+    let k_norm = normalize_studio_kind(kind)
+    let title_j = std.json.encode<str>("${final_slug}.html")
+    let manifest = "{\"id\":\"art_${final_slug}\",\"title\":${title_j},\"slug\":\"${final_slug}\",\"kind\":\"${k_norm}\",\"tags\":[],\"starred\":false,\"active_version\":1,\"aspect_ratio\":\"responsive\"}\n"
     let _ = try std.sys.Fs.write(std.path.join(root, "artifact.json"), std.bytes.of_str(manifest))
     index_path
+}
+
+/// Persist TTS/Voice settings to `~/.forge-ade/studio_settings.json` (preserving image/video keys).
+pub fn StudioManager.save_settings(
+    mut sm: StudioManager,
+    tts_provider: str,
+    tts_endpoint: str,
+    tts_voice_id: str,
+    tts_api_key: str,
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if sm.data_dir.is_empty() { return }
+    std.sys.Fs.make_dir_all(sm.data_dir)?
+    let sp = std.path.join(sm.data_dir, "studio_settings.json")
+    sm.settings.tts_provider = tts_provider.trim()
+    sm.settings.tts_endpoint = tts_endpoint.trim()
+    sm.settings.tts_voice_id = tts_voice_id.trim()
+    if !tts_api_key.trim().is_empty() {
+        sm.settings.has_tts_key = true
+    }
+    let ip = std.json.encode<str>(sm.settings.image_provider)
+    let ie = std.json.encode<str>(sm.settings.image_endpoint)
+    let im = std.json.encode<str>(sm.settings.image_model)
+    let vp = std.json.encode<str>(sm.settings.video_provider)
+    let ve = std.json.encode<str>(sm.settings.video_endpoint)
+    let vm = std.json.encode<str>(sm.settings.video_model)
+    let tp = std.json.encode<str>(sm.settings.tts_provider)
+    let te = std.json.encode<str>(sm.settings.tts_endpoint)
+    let tv = std.json.encode<str>(sm.settings.tts_voice_id)
+    let tk_val = if !tts_api_key.trim().is_empty() {
+        tts_api_key.trim()
+    } else if std.sys.Fs.exists(sp) ?? false {
+        let prev = std.sys.Fs.read_text(sp) catch { _ => "" }
+        if prev.trim().starts_with("{") {
+            std.json.Cursor.new(prev.trim()).str_or("ttsApiKey", "") catch { _ => "" }
+        } else { "" }
+    } else { "" }
+    let tk = std.json.encode<str>(tk_val)
+    let json = "{\n  \"imageProvider\": ${ip},\n  \"imageEndpoint\": ${ie},\n  \"imageModel\": ${im},\n  \"videoProvider\": ${vp},\n  \"videoEndpoint\": ${ve},\n  \"videoModel\": ${vm},\n  \"ttsProvider\": ${tp},\n  \"ttsEndpoint\": ${te},\n  \"ttsVoiceId\": ${tv},\n  \"ttsApiKey\": ${tk}\n}\n"
+    let tmp = "${sp}.tmp"
+    std.sys.write_text(tmp, json)?
+    std.sys.Fs.rename(tmp, sp)?
 }
 
 /// Read little-endian u32 from byte slice.
@@ -265,16 +402,35 @@ priv fn scan_v2_bundles(data_dir: str, mut out: Vec<StudioAsset>) needs { std.sy
         let idx_html = std.path.join(bdir, "current/index.html")
         if !(std.sys.Fs.exists(idx_html) ?? false) { continue }
         let title = e.name.clone()
-        let kind = "HTML"
+        let kind = "html_art"
         let version: u64 = 1
+        let tags: Vec<str> = []
+        let starred = false
+        let aspect_ratio = "responsive"
+        let fps: u64 = 60
+        let duration_sec: f32 = 15.0
+        let slide_count: u64 = 0
         let mpath = std.path.join(bdir, "artifact.json")
         if std.sys.Fs.exists(mpath) ?? false {
             let raw = std.sys.Fs.read_text(mpath) catch { _ => "" }
             if raw.trim().starts_with("{") {
                 let cur = std.json.Cursor.new(raw.trim())
                 title = cur.str_or("title", e.name.clone()) catch { _ => e.name.clone() }
-                kind = cur.str_or("kind", "HTML") catch { _ => "HTML" }
-                version = cur.u64_or("version", 1) catch { _ => 1 }
+                kind = normalize_studio_kind(cur.str_or("kind", "html_art") catch { _ => "html_art" })
+                version = cur.u64_or("active_version", cur.u64_or("version", 1) catch { _ => 1 }) catch { _ => 1 }
+                starred = cur.bool_or("starred", false) catch { _ => false }
+                aspect_ratio = cur.str_or("aspect_ratio", "responsive") catch { _ => "responsive" }
+                fps = cur.u64_or("fps", 60) catch { _ => 60 }
+                duration_sec = (cur.f64_or("duration_sec", 15.0) catch { _ => 15.0 }).to_f32()
+                slide_count = cur.u64_or("slide_count", 0) catch { _ => 0 }
+                if (cur.opt_field("tags") catch { _ => .None }) is .Some(tarr) {
+                    loop (ti: u64 = 0) {
+                        let tv = tarr.index(ti) catch { _ => break }
+                        let ts = tv.as_str() catch { _ => "" }
+                        if !ts.is_empty() { tags.push(ts) }
+                        continue(ti + 1)
+                    }
+                }
             }
         }
         let cov = std.path.join(bdir, "cover.png")
@@ -286,6 +442,12 @@ priv fn scan_v2_bundles(data_dir: str, mut out: Vec<StudioAsset>) needs { std.sy
             version,
             bundle_dir: bdir,
             cover_path,
+            tags,
+            starred,
+            aspect_ratio,
+            fps,
+            duration_sec,
+            slide_count,
         })
     }
 }

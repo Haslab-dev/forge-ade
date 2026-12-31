@@ -1,0 +1,60 @@
+namespace forge_ade_blood.ui.kit
+
+// Native macOS Ambient Background Gradient & Blur Renderer (matches Go `theme/background.go`).
+// Presets: Aurora, Midnight, Oceanic, Sunset, Sakura, Forest + solid/none.
+
+/// Render ambient background washes behind the root workspace stack when configured.
+pub fn draw_ambient_background<Msg>(
+    mut v: ui.View<Msg>,
+    kind: str,
+    preset: str,
+    dark: bool,
+    opacity: f32,
+) {
+    if kind.trim().is_empty() || kind == "none" || preset == "none" {
+        return
+    }
+    let wash_a: f32 = if dark {
+        let base: f32 = 0.22
+        if opacity < 0.2 { base * 0.5 } else { base }
+    } else {
+        0.14
+    }
+    let (c1, c2, c3): (u32, u32, u32) = if preset == "midnight" {
+        (0x1E1B4B, 0x0F172A, 0x312E81)
+    } else if preset == "oceanic" {
+        (0x0369A1, 0x0E7490, 0x1D4ED8)
+    } else if preset == "sunset" {
+        (0xC2410C, 0xBE123C, 0x7C2D12)
+    } else if preset == "sakura" || preset == "rose" {
+        (0xBE185D, 0x9D174D, 0x7E22CE)
+    } else if preset == "forest" || preset == "emerald" {
+        (0x047857, 0x065F46, 0x0F766E)
+    } else {
+        // Default: aurora
+        (0x4F46E5, 0x0EA5E9, 0x8B5CF6)
+    }
+    let st_base = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c2, wash_a * 0.55)) })
+    let st_top_l = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c1, wash_a)), radius: 999.0 })
+    let st_bot_r = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c3, wash_a * 0.90)), radius: 999.0 })
+    v.stack("ambient-bg-layer", ui.Box { w: .Fill, h: .Fill, style: st_base }) { mut v =>
+        v.decorative()
+        v.row("amb-tl", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 40.0, top: 20.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.rect("amb-orb-1", ui.Box { w: .Fixed { pt: 460.0 }, h: .Fixed { pt: 320.0 }, style: st_top_l })
+        }
+        v.row("amb-br", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 20.0, bottom: 20.0, specified: true } }) { mut v =>
+            v.rect("amb-orb-2", ui.Box { w: .Fixed { pt: 420.0 }, h: .Fixed { pt: 300.0 }, style: st_bot_r })
+        }
+    }
+}
+
+/// Interactive ambient preset display name (`"rose"` -> `"Sakura"`, `"emerald"` -> `"Forest"`).
+pub fn ambient_preset_label(preset: str) -> str {
+    if preset == "aurora" { "Aurora" }
+    else if preset == "midnight" { "Midnight" }
+    else if preset == "oceanic" { "Oceanic" }
+    else if preset == "sunset" { "Sunset" }
+    else if preset == "sakura" || preset == "rose" { "Sakura" }
+    else if preset == "forest" || preset == "emerald" { "Forest" }
+    else { "None" }
+}

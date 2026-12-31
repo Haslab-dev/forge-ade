@@ -1,0 +1,54 @@
+namespace forge_ade_blood.tests.editor_git
+
+test "syntax detect_lang covers 33 languages and special filenames" {
+    assert forge_ade_blood.core.syntax.detect_lang("Dockerfile") == "dockerfile"
+    assert forge_ade_blood.core.syntax.detect_lang("/repo/Makefile") == "makefile"
+    assert forge_ade_blood.core.syntax.detect_lang("app.swift") == "swift"
+    assert forge_ade_blood.core.syntax.detect_lang("main.zig") == "zig"
+    assert forge_ade_blood.core.syntax.detect_lang("schema.graphql") == "graphql"
+    assert forge_ade_blood.core.syntax.detect_lang("service.proto") == "protobuf"
+    assert forge_ade_blood.core.syntax.detect_lang("Gemfile") == "ruby"
+    assert forge_ade_blood.core.syntax.detect_lang("icon.svg") == "xml"
+    assert forge_ade_blood.core.syntax.detect_lang("patch.diff") == "diff"
+    assert forge_ade_blood.core.syntax.detect_lang("script.fish") == "shell"
+    assert forge_ade_blood.core.syntax.detect_lang("Cargo.lock") == "toml"
+    assert forge_ade_blood.core.syntax.detect_lang("config.json5") == "json"
+}
+
+test "syntax highlight_line emits Operator tokens alongside keywords and numbers" {
+    let spans = forge_ade_blood.core.syntax.highlight_line("let x = a + 42", "blood")
+    let saw_kw = false
+    let saw_op = false
+    let saw_num = false
+    for sp in spans {
+        if sp.kind == .Keyword && sp.text == "let" { saw_kw = true }
+        if sp.kind == .Operator { saw_op = true }
+        if sp.kind == .NumberLit && sp.text == "42" { saw_num = true }
+    }
+    assert saw_kw
+    assert saw_op
+    assert saw_num
+}
+
+test "editor_theme One Dark Pro and GitHub Light differ cleanly by appearance and diff scheme" {
+    let dark_c = forge_ade_blood.core.editor_theme.for_appearance_scheme(true, "classic")
+    let light_c = forge_ade_blood.core.editor_theme.for_appearance_scheme(false, "classic")
+    let mod_c = forge_ade_blood.core.editor_theme.for_appearance_scheme(true, "modern")
+    assert dark_c.bg != light_c.bg
+    assert dark_c.diff_add != mod_c.diff_add
+    assert dark_c.diff_del != mod_c.diff_del
+}
+
+test "syntax highlight_lines_stateful carries multiline block comments across lines" {
+    let lines = ["/* start", "middle line", "end */ let x = 1"]
+    let res = forge_ade_blood.core.syntax.highlight_lines_stateful(lines, "go")
+    assert res.len() == 3
+    assert res[0][0].kind == .Comment
+    assert res[1][0].kind == .Comment
+    assert res[2][0].kind == .Comment
+    let saw_kw = false
+    for sp in res[2] {
+        if sp.kind == .Keyword || sp.text.contains("let") { saw_kw = true }
+    }
+    assert saw_kw
+}

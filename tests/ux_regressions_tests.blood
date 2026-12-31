@@ -1,0 +1,87 @@
+namespace forge_ade_blood.tests.ux_regressions
+
+test "worked_group formats MCP tools dynamically without repeating raw name" {
+    assert(forge_ade_blood.ui.tool_kind_label("call_mcp_tool") == "MCP")
+    let b1 = forge_ade_blood.rakit.agent.ContentBlock {
+        block_type: "tool_call",
+        name: "call_mcp_tool",
+        arguments_json: "{\"ServerName\":\"blender\",\"ToolName\":\"get_objects_summary\"}",
+    }
+    assert(forge_ade_blood.ui.tool_target_label(b1) == "blender · get_objects_summary")
+
+    let b2 = forge_ade_blood.rakit.agent.ContentBlock {
+        block_type: "tool_call",
+        name: "call_mcp_tool",
+        arguments_json: "call_mcp_tool",
+        text: "Error executing tool get_blendfile_summary_path_info: Cannot connect to Blender",
+        is_error: true,
+    }
+    assert(forge_ade_blood.ui.tool_target_label(b2) == "get_blendfile_summary_path_info")
+}
+
+test "session_loader deduplicates timeline thinking and repeated tool calls" {
+    let raw = "{\"messages\":[{\"id\":\"m1\",\"role\":\"assistant\",\"thinking\":\"dup\",\"blocks\":[{\"kind\":\"thinking\",\"text\":\"dup\"},{\"kind\":\"tool\",\"toolId\":\"t1\"},{\"kind\":\"tool\",\"toolId\":\"t1\"},{\"kind\":\"text\",\"text\":\"done\"}],\"toolExecutions\":[{\"id\":\"t1\",\"toolName\":\"bash\",\"command\":\"ls -la\",\"output\":\"ok\"}]}]}"
+    let msgs = forge_ade_blood.core.session_loader.parse_session_messages(raw, 20)
+    assert(msgs.len() == 1)
+    let th_cnt: u64 = 0
+    let tc_cnt: u64 = 0
+    for b in msgs[0].blocks {
+        if b.block_type == "thinking" { th_cnt += 1 }
+        if b.block_type == "tool_call" { tc_cnt += 1 }
+    }
+    assert(th_cnt == 1)
+    assert(tc_cnt == 1)
+}
+
+test "ssh wrapper emits connection banner, timeout, single $SHELL, and exit hint" {
+    let prof = forge_ade_blood.core.ssh.SshHostProfile {
+        id: "p1",
+        label: "prod",
+        host: "10.0.0.5",
+        port: 2222,
+        username: "admin",
+        auth_method: "key_file",
+        key_path: "~/.ssh/id_ed25519",
+        remote_path: "/srv/app",
+    }
+    let cmd = forge_ade_blood.core.ssh.build_interactive_ssh_shell_cmd("/tmp/fd", "/Users/u", prof)
+    assert(cmd.contains("Connecting to"))
+    assert(cmd.contains("ConnectTimeout=10"))
+    assert(cmd.contains("SSH exited"))
+    // Note: in Blood string literals `$$` unescapes to a single literal `$`.
+    assert(cmd.contains("$$SHELL"))
+    assert(!cmd.contains("$$$$SHELL"))
+}
+
+test "ssh ensure_private_ssh_dirs creates ssh_sockets and ssh_host_keys" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge-ade-ssh-dir-test"
+        std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+        forge_ade_blood.core.ssh.ensure_private_ssh_dirs(dir)
+        assert(std.sys.Fs.exists("${dir}/ssh_sockets") ?? false)
+        assert(std.sys.Fs.exists("${dir}/ssh_host_keys") ?? false)
+    }
+}
+
+test "accounts collect_rail_quotas parses multi-provider accounts.json honestly" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge-ade-accounts-test"
+        std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+        let agy = "[{\"id\":\"agy1\",\"email\":\"u@test\",\"isActive\":true,\"quota\":{\"quotaKnown\":true,\"gemini5hPercent\":94,\"geminiWeeklyPercent\":79,\"claude5hPercent\":88,\"claudeWeeklyPercent\":70}}]"
+        let acc = "{\"accounts\":[{\"id\":\"default-claude\",\"provider\":\"claude\",\"isDefault\":true,\"signedIn\":true,\"usageBars\":null},{\"id\":\"default-codex\",\"provider\":\"codex\",\"isDefault\":true,\"signedIn\":true,\"usageBars\":null},{\"id\":\"default-grok\",\"provider\":\"grok\",\"isDefault\":true,\"signedIn\":true,\"usageBars\":[{\"label\":\"Weekly Limit\",\"usedPct\":81.7,\"remainingPct\":18.3,\"resetText\":\"in 3h 11m\"}]}]}"
+        let _ = std.sys.Fs.write("${dir}/antigravity_accounts.json", std.bytes.of_str(agy)) catch { _ => {} }
+        let _ = std.sys.Fs.write("${dir}/accounts.json", std.bytes.of_str(acc)) catch { _ => {} }
+
+        let am = forge_ade_blood.core.accounts.AccountsManager.new(dir)
+        am.load()
+        let qs = am.collect_rail_quotas(true)
+        assert(qs.len() == 5)
+        assert(qs[0].name == "Antigravity" && qs[0].known && qs[0].peak_used_pct == 21)
+        assert(qs[1].name == "Z.AI GLM Coding Plan" && !qs[1].known && qs[1].bars.is_empty())
+        assert(qs[2].name == "Claude" && !qs[2].known && qs[2].signed_in)
+        assert(qs[3].name == "Codex" && !qs[3].known && qs[3].signed_in)
+        assert(qs[4].name == "Grok" && qs[4].known && qs[4].peak_used_pct == 82)
+        let (peak, any_k) = am.peak_used_pct(true)
+        assert(any_k && peak == 82)
+    }
+}

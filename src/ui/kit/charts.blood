@@ -18,9 +18,10 @@ pub fn quota_meter<Msg>(
     let st_lbl = v.style(ui.Style { color: .Some(t.text), font: t.font_xs(.Medium) })
     let st_meta = v.style(ui.Style { color: .Some(t.text_muted), font: t.font_mono(11.0, .Regular) })
     let st_pct = v.style(ui.Style { color: .Some(bar_col), font: t.font_mono(11.5, .SemiBold) })
-    let track_w: f32 = 220.0
+    let avail_w = if v.width() > 140.0 { v.width() - 40.0 } else { 220.0 }
+    let track_w: f32 = if avail_w > 340.0 { 280.0 } else { avail_w }
     let fill_w = frac * track_w
-    let st_trk = v.style(ui.Style { bg: .Some(t.border_subtle), radius: 999.0 })
+    let st_trk = v.style(ui.Style { bg: .Some(t.border_subtle), radius: 999.0, clip_children: true })
     let st_fl = v.style(ui.Style { bg: .Some(bar_col), radius: 999.0 })
 
     v.col(key, ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
@@ -33,7 +34,7 @@ pub fn quota_meter<Msg>(
                 v.text("${key}-pct", "${clamped}%", st_pct)
             }
         }
-        v.row("${key}-trk", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 6.0 }, style: st_trk }) { mut v =>
+        v.row("${key}-trk", ui.Box { w: .Fill, max_w: track_w, h: .Fixed { pt: 6.0 }, style: st_trk }) { mut v =>
             if fill_w > 1.0 {
                 v.rect("${key}-fl", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 6.0 }, style: st_fl })
             }

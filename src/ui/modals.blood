@@ -22,33 +22,40 @@ pub fn draw_active_modal(
     let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
 
+    let kt_m = s.kit_theme()
     let st_scrim = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x000000, 0.28)),
+        bg: .Some(kt_m.scrim),
         overlay: true,
         blocks_input: true,
         frost: 0.2,
     })
+    let c_elev = forge_ade_blood.core.theme.rgb(pal.elevated)
     let st_card = v.style(ui.Style {
-        bg: .Some(c_canvas),
+        bg: .Some(c_elev),
         border: .Some(c_border),
         border_w: 1.0,
-        radius: 14.0,
+        radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         pad: ui.Insets.all(18.0),
         shadow_blur: 28.0,
         shadow_dy: 10.0,
-        shadow_alpha: 0.22,
+        shadow_alpha: kt_m.shadow_lg_alpha,
+        clip_children: true,
     })
     let st_sub = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 7.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_h = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_heading(15.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_ui(12.5, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_ui(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_acc = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 8.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt_m.font(12.5, .Regular) })
+    let st_h = v.style(ui.Style { color: .Some(c_text), font: kt_m.font_heading(15.0, .SemiBold) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: kt_m.font(12.5, .Regular) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt_m.font(11.2, .Regular) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt_m.font(11.2, .Regular) })
+    let st_acc = v.style(ui.Style { color: .Some(c_accent), font: kt_m.font(11.5, .Regular) })
     let st_row = v.style(ui.Style { hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)), radius: 7.0, pad: ui.Insets.xy(10.0, 6.5) })
 
-    v.col("modal-scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_scrim }) { mut v =>
+    v.stack("modal-scrim", ui.Box { w: .Fill, h: .Fill, style: st_scrim }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+        v.col("modal-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.on_click(Msg.CloseOverlays)
+        }
+        v.col("modal-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
 
         match s.active_modal {
             .None => {}
@@ -525,46 +532,169 @@ pub fn draw_active_modal(
                 }
             }
             .Music => {
-                v.col("m-music", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(500.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
+                let kt = kt_m
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(500.0, v.width())
+                v.col("m-music", ui.Box { w: .Fixed { pt: mw }, h: .Hug, max_h: forge_ade_blood.ui.kit.responsive_modal_h(540.0, v.height()), gap: 10.0, style: st_card }) { mut v =>
                     v.row("mus-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("mus-t", "Local Music Playlist", st_h)
-                        hdr_tabler_btn(s, mut v, "mus-x", "X", false, pal, Msg.CloseOverlays)
+                        v.row("mus-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let _ = draw_tabler_icon(s, mut v, "mus-ic", "Music", "a", 15.0)
+                            v.text("mus-t", "Local Music Playlist", st_h)
+                        }
+                        v.row("mus-hr", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            v.text("mus-cnt", "${s.music_tracks.len()} tracks", st_mu)
+                            forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "mus-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
+                        }
                     }
                     v.col("mus-now", ui.Box { w: .Fill, gap: 4.0, style: st_sub }) { mut v =>
                         v.text("mus-title", if s.music_title.is_empty() { "No track selected" } else { s.music_title }, st_tx)
-                        v.text("mus-art", if s.music_artist.is_empty() { s.music_app } else { "${s.music_artist} · ${s.music_app}" }, st_mu)
-                        v.text("mus-st", if s.music_playing { "Playing" } else { "Paused" }, if s.music_playing { st_ok } else { st_mu })
+                        v.text("mus-art", if s.music_artist.is_empty() { "Built-in local player (afplay)" } else { "${s.music_artist} · Vol ${s.music_volume}%" }, st_mu)
+                        v.text("mus-st", if s.music_playing { "Playing" } else { "Stopped" }, if s.music_playing { st_ok } else { st_mu })
                     }
                     v.row("mus-tr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        chip_btn(mut v, "mus-prev", "Prev", "", false, pal, Msg.MusicPrev)
-                        primary_btn(mut v, "mus-pp", if s.music_playing { "Pause" } else { "Play" }, "", pal, Msg.MusicPlayPause)
-                        chip_btn(mut v, "mus-next", "Next", "", false, pal, Msg.MusicNext)
-                        chip_btn(mut v, "mus-rf", "Refresh", "", false, pal, Msg.MusicRefresh)
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-prev", "Prev", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.PlayerTrackPrev) }, kt, Msg.MusicPrev)
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-pp", if s.music_playing { "Stop" } else { "Play" }, forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(if s.music_playing { .PlayerStop } else { .PlayerPlay }) }, kt, Msg.MusicPlayPause)
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-next", "Next", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.PlayerTrackNext) }, kt, Msg.MusicNext)
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mus-rf", "Reload", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm, icon: .Some(.Refresh) }, kt, Msg.MusicRefresh)
                     }
-                    v.text("mus-hint", "Controls macOS Music or Spotify through the system player.", st_mu)
+                    if !s.music_tracks.is_empty() {
+                        v.scroll("mus-list", ui.Box { w: .Fill, h: .Hug, max_h: 280.0, gap: 3.0 }) { mut v =>
+                            for ti in 0..s.music_tracks.len() {
+                                let tr = s.music_tracks[ti]
+                                let is_cur = ti == s.music_current_idx
+                                let st_tr = v.style(ui.Style {
+                                    bg: if is_cur { .Some(kt.accent_bg) } else { .None },
+                                    hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
+                                    radius: 7.0,
+                                    pad: ui.Insets.xy(10.0, 6.0),
+                                })
+                                v.row("mus-ti-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_tr }) { mut v =>
+                                    v.on_click(Msg.MusicSelectTrack { index: ti })
+                                    v.text("mus-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tr.title, 48), if is_cur { st_acc } else { st_tx })
+                                    if is_cur && s.music_playing {
+                                        v.text("mus-tp-$ti", "Playing", st_ok)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        v.text("mus-hint", "No local tracks found in ~/.forge-ade/music_playlist.json.", st_mu)
+                    }
                 }
             }
             .UsageQuota => {
-                v.col("m-usage", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(520.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
-                    v.row("uq-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("uq-t", "Usage & Quota", st_h)
-                        hdr_tabler_btn(s, mut v, "uq-x", "X", false, pal, Msg.CloseOverlays)
+                let kt = kt_m
+                let mw = forge_ade_blood.ui.kit.responsive_modal_w(520.0, v.width())
+                let bar_w = mw - 64.0
+                let st_ic_box = v.style(ui.Style {
+                    bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.12)),
+                    border: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.28)),
+                    border_w: 1.0,
+                    radius: 10.0,
+                })
+                let st_hdr_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
+                let st_trk = v.style(ui.Style { bg: .Some(pal.c_border()), radius: 999.0, clip_children: true })
+                let st_q_lbl = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font(12.0, .SemiBold) })
+                let st_q_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font(10.5, .Regular) })
+                let has_glm = false
+                for prof in s.eng.rakit.llm.config.profiles {
+                    if forge_ade_blood.core.accounts.is_glm_provider(prof.id, prof.name, prof.base_url) {
+                        has_glm = true
+                        break
                     }
-                    let health = forge_ade_blood.core.accounts.AccountsManager.quota_health_label(s.eng.accounts)
-                    v.text("uq-h", health, if health == "All Healthy" { st_ok } else { st_acc })
-                    for acc in s.eng.accounts.accounts {
-                        v.col("uq-a-${acc.id}", ui.Box { w: .Fill, gap: 4.0, style: st_sub }) { mut v =>
-                            v.text("uq-e-${acc.id}", acc.email, st_tx)
-                            v.text("uq-g-${acc.id}", "Gemini 5h ${acc.gemini_5h_pct}% · Weekly ${acc.gemini_weekly_pct}%", st_mu)
-                            v.text("uq-c-${acc.id}", "Claude 5h ${acc.claude_5h_pct}% · Weekly ${acc.claude_weekly_pct}%", st_mu)
+                }
+                let q_provs = s.eng.accounts.collect_rail_quotas(has_glm)
+                v.col("m-usage", ui.Box { w: .Fixed { pt: mw }, h: .Hug, max_h: forge_ade_blood.ui.kit.responsive_modal_h(620.0, v.height()), gap: 0.0, style: st_card }) { mut v =>
+                    v.row("uq-hdr", ui.Box { w: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                        v.row("uq-icb", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center, style: st_ic_box }) { mut v =>
+                            let _ = draw_tabler_icon(s, mut v, "uq-ic", "ChartBar", "a", 18.0)
+                        }
+                        v.col("uq-ht", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                            v.row("uq-htr", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                v.text("uq-t", "Agent Usage & Quota", st_h)
+                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "uq-bdg", "QUOTA", .Accent, .None, kt)
+                            }
+                            v.text("uq-d", "Antigravity quota, connected providers, and session context usage", st_mu)
+                        }
+                        v.row("uq-acts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "uq-ref", .Refresh, .Secondary, .Sm, false, kt, Msg.RefreshAccounts)
+                            forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "uq-x", .X, .Secondary, .Sm, false, kt, Msg.CloseOverlays)
                         }
                     }
-                    let tok: u64 = 0
-                    for sess in s.eng.rakit.agents.sessions {
-                        tok += sess.prompt_tokens + sess.completion_tokens
+                    v.rect("uq-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_hdr_sep })
+                    v.scroll("uq-body", ui.Box { w: .Fill, h: .Hug, max_h: 440.0, gap: 10.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+                        if q_provs.is_empty() {
+                            v.col("uq-none", ui.Box { w: .Fill, gap: 4.0, style: st_sub }) { mut v =>
+                                v.text("uq-nt", "Unavailable", st_q_lbl)
+                                v.text("uq-nd", "No quota data for this agent — connect an account to see live limits.", st_q_mu)
+                            }
+                        } else {
+                            for pi in 0..q_provs.len() {
+                                let pq = q_provs[pi]
+                                v.col("uq-p-$pi", ui.Box { w: .Fill, gap: 8.0, style: st_sub }) { mut v =>
+                                    v.row("uq-ph-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                        v.text("uq-pn-$pi", pq.name, st_q_lbl)
+                                        if pq.known {
+                                            let p_tone: forge_ade_blood.ui.kit.BadgeTone = if pq.peak_used_pct >= 90 { .Danger } else if pq.peak_used_pct >= 70 { .Warn } else { .Ok }
+                                            forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "uq-pk-$pi", "${pq.peak_used_pct}% peak used", p_tone, .None, kt)
+                                        } else {
+                                            forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "uq-ps-$pi", if pq.signed_in { "Signed in" } else { "Unavailable" }, .Muted, .None, kt)
+                                        }
+                                    }
+                                    if pq.bars.is_empty() {
+                                        v.text("uq-nb-$pi", "No live quota windows reported yet.", st_q_mu)
+                                    } else {
+                                        for bi in 0..pq.bars.len() {
+                                            let b = pq.bars[bi]
+                                            let col_hex = if !b.known { pal.text_muted } else if b.rem_pct <= 15 { pal.danger } else if b.rem_pct <= 30 { pal.warn } else { pal.ok }
+                                            let st_bcol = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(col_hex)), font: kt.font(11.0, .SemiBold) })
+                                            let st_bfl = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(col_hex)), radius: 999.0 })
+                                            let fw = (b.rem_pct.to_f32() / 100.0) * bar_w
+                                            v.col("uq-b-$pi-$bi", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                                v.row("uq-bt-$pi-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                                    v.text("uq-bl-$pi-$bi", b.label, st_bcol)
+                                                    v.text("uq-bp-$pi-$bi", if b.known { "${b.rem_pct}% left" } else { "Unavailable" }, st_bcol)
+                                                }
+                                                v.row("uq-brk-$pi-$bi", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 6.0 }, style: st_trk }) { mut v =>
+                                                    if b.known && fw > 1.0 {
+                                                        v.rect("uq-bf-$pi-$bi", ui.Box { w: .Fixed { pt: fw }, h: .Fixed { pt: 6.0 }, style: st_bfl })
+                                                    }
+                                                }
+                                                let hint = if !b.known {
+                                                    "No quota data for this window yet"
+                                                } else if b.rem_pct == 0 {
+                                                    "Quota exhausted"
+                                                } else if !b.reset_text.is_empty() && !b.reset_text.starts_with("Quota") {
+                                                    "Quota available · Resets ${b.reset_text}"
+                                                } else {
+                                                    "Quota available"
+                                                }
+                                                v.text("uq-bh-$pi-$bi", hint, st_q_mu)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let tok_in: u64 = 0
+                        let tok_out: u64 = 0
+                        for sess in s.eng.rakit.agents.sessions {
+                            tok_in += sess.prompt_tokens
+                            tok_out += sess.completion_tokens
+                        }
+                        let tok_total = tok_in + tok_out
+                        v.col("uq-ctx", ui.Box { w: .Fill, gap: 4.0, style: st_sub }) { mut v =>
+                            v.row("uq-ctx-r", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.text("uq-ctx-t", "Session Context Usage", st_q_lbl)
+                                v.text("uq-ctx-v", "$tok_total tokens", st_acc)
+                            }
+                            v.text("uq-ctx-d", "Input: $tok_in · Output: $tok_out across ${s.eng.rakit.agents.sessions.len()} loaded sessions", st_q_mu)
+                        }
                     }
-                    v.text("uq-tok", "Session tokens this window: $tok", st_mu)
-                    chip_btn(mut v, "uq-set", "Open Accounts & Usage", "", false, pal, Msg.SetMode { mode: .Settings })
+                    v.row("uq-foot", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                        let health = forge_ade_blood.core.accounts.AccountsManager.quota_health_label(s.eng.accounts)
+                        v.text("uq-hl", health, if health == "All Healthy" { st_ok } else { st_mu })
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "uq-set", "Open Accounts & Usage", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.User) }, kt, Msg.SetSettingsSection { section: .Accounts })
+                    }
                 }
             }
             .McpPlayground => {
@@ -768,6 +898,7 @@ pub fn draw_active_modal(
                     }
                 }
             }
+        }
         }
     }
 }

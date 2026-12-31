@@ -34,7 +34,12 @@ pub struct IntegrationLists {
     last_settings_tab: u64 = 0
     search_parallel_enabled: bool = false
     search_exa_enabled: bool = false
+    search_firecrawl_enabled: bool = false
     search_ddg_enabled: bool = true
+    search_api_key: str = ""
+    browser_headless: bool = true
+    browser_autofollow: bool = true
+    computer_use_enabled: bool = false
 }
 
 /// Manages ForgeADE settings, custom commands, hooks, and provider form drafts.
@@ -92,9 +97,21 @@ pub fn SettingsManager.save(sm: SettingsManager) needs { std.sys.Fs } fails { st
         last_settings_tab: sm.active_tab,
         search_parallel_enabled: sm.integrations.search_parallel_enabled,
         search_exa_enabled: sm.integrations.search_exa_enabled,
+        search_firecrawl_enabled: sm.integrations.search_firecrawl_enabled,
         search_ddg_enabled: sm.integrations.search_ddg_enabled,
+        search_api_key: sm.integrations.search_api_key.clone(),
+        browser_headless: sm.integrations.browser_headless,
+        browser_autofollow: sm.integrations.browser_autofollow,
+        computer_use_enabled: sm.integrations.computer_use_enabled,
     }
-    std.sys.write_text(sm.integrations_path(), std.json.encode<IntegrationLists>(payload))?
+    let path = sm.integrations_path()
+    let tmp = "${path}.tmp"
+    std.sys.write_text(tmp, std.json.encode<IntegrationLists>(payload))?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+pub fn SettingsManager.save_best_effort(sm: SettingsManager) needs { std.sys.Fs } {
+    sm.save() catch { _ => {} }
 }
 
 pub fn SettingsManager.add_command(mut sm: SettingsManager, name: str, description: str, prompt: str) {
@@ -105,6 +122,14 @@ pub fn SettingsManager.add_command(mut sm: SettingsManager, name: str, descripti
     })
 }
 
+pub fn SettingsManager.remove_command(mut sm: SettingsManager, name: str) {
+    let next: Vec<CustomSlashCommand> = []
+    for c in sm.integrations.custom_commands {
+        if c.name != name { next.push(c.clone()) }
+    }
+    sm.integrations.custom_commands = next
+}
+
 pub fn SettingsManager.add_hook(mut sm: SettingsManager, event: str, matcher: str, command: str) {
     let id = "hook-${sm.integrations.hooks.len() + 1}"
     sm.integrations.hooks.push(HookConfigItem {
@@ -113,4 +138,12 @@ pub fn SettingsManager.add_hook(mut sm: SettingsManager, event: str, matcher: st
         matcher: matcher.trim(),
         command: command.trim(),
     })
+}
+
+pub fn SettingsManager.remove_hook(mut sm: SettingsManager, id: str) {
+    let next: Vec<HookConfigItem> = []
+    for h in sm.integrations.hooks {
+        if h.id != id { next.push(h.clone()) }
+    }
+    sm.integrations.hooks = next
 }

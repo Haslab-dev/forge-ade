@@ -20,6 +20,88 @@ pub extern service WkWebViewSys {
     fn poll_message(slot: i32, mut out_buf: [u8]) -> i32 = "forge_wkwebview_poll_message"
     fn destroy(slot: i32) = "forge_wkwebview_destroy"
     fn bundle_resource_path(mut out_buf: [u8]) -> i32 = "forge_wkwebview_bundle_resource_path"
+    fn set_cursor(kind: i32) = "forge_macos_set_cursor"
+    fn titlebar_left_inset() -> f64 = "forge_macos_titlebar_left_inset"
+    fn set_vibrancy(enabled: i32, opacity: f64, dark: i32) = "forge_macos_set_vibrancy"
+    fn toggle_fullscreen() = "forge_macos_toggle_fullscreen"
+    fn pick_folder(title: [u8], mut out_buf: [u8]) -> i32 = "forge_macos_pick_folder"
+    fn pick_file(title: [u8], exts: [u8], mut out_buf: [u8]) -> i32 = "forge_macos_pick_file"
+    fn pick_files(title: [u8], mut out_buf: [u8]) -> i32 = "forge_macos_pick_files"
+    fn save_panel(title: [u8], default_name: [u8], mut out_buf: [u8]) -> i32 = "forge_macos_save_panel"
+    fn enable_file_drop() = "forge_macos_enable_file_drop"
+    fn poll_dropped_file(mut out_buf: [u8]) -> i32 = "forge_macos_poll_dropped_file"
+}
+
+pub const CURSOR_ARROW: i32 = 0
+pub const CURSOR_POINTER: i32 = 1
+pub const CURSOR_TEXT: i32 = 2
+pub const CURSOR_COL_RESIZE: i32 = 3
+pub const CURSOR_ROW_RESIZE: i32 = 4
+pub const CURSOR_CROSSHAIR: i32 = 5
+pub const CURSOR_GRAB: i32 = 6
+pub const CURSOR_GRABBING: i32 = 7
+pub const CURSOR_NOT_ALLOWED: i32 = 8
+
+pub fn set_cursor(kind: i32) needs { WkWebViewSys } {
+    WkWebViewSys.set_cursor(kind)
+}
+
+pub fn titlebar_left_inset() -> f32 needs { WkWebViewSys } {
+    WkWebViewSys.titlebar_left_inset().to_f32()
+}
+
+pub fn set_vibrancy(enabled: bool, opacity: f32, dark: bool) needs { WkWebViewSys } {
+    WkWebViewSys.set_vibrancy(if enabled { 1 } else { 0 }, opacity.to_f64(), if dark { 1 } else { 0 })
+}
+
+pub fn toggle_fullscreen() needs { WkWebViewSys } {
+    WkWebViewSys.toggle_fullscreen()
+}
+
+pub fn pick_folder(title: str) -> str needs { WkWebViewSys } {
+    let buf = std.bytes.Bytes.zeroed(4096)
+    let n = WkWebViewSys.pick_folder(std.bytes.of_str(title), mut buf)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+}
+
+pub fn pick_file(title: str, exts_csv: str = "") -> str needs { WkWebViewSys } {
+    let buf = std.bytes.Bytes.zeroed(4096)
+    let n = WkWebViewSys.pick_file(std.bytes.of_str(title), std.bytes.of_str(exts_csv), mut buf)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+}
+
+pub fn pick_files(title: str) -> Vec<str> needs { WkWebViewSys } {
+    let buf = std.bytes.Bytes.zeroed(16384)
+    let n = WkWebViewSys.pick_files(std.bytes.of_str(title), mut buf)
+    let out: Vec<str> = []
+    if n <= 0 { return out }
+    let raw = std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+    for ln in raw.lines() {
+        let p = ln.trim()
+        if !p.is_empty() { out.push(p) }
+    }
+    out
+}
+
+pub fn enable_file_drop() needs { WkWebViewSys } {
+    WkWebViewSys.enable_file_drop()
+}
+
+pub fn poll_dropped_file() -> Option<str> needs { WkWebViewSys } {
+    let buf = std.bytes.Bytes.zeroed(2048)
+    let n = WkWebViewSys.poll_dropped_file(mut buf)
+    if n <= 0 { return .None }
+    let p = std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()]).trim()
+    if p.is_empty() { .None } else { .Some(p) }
+}
+
+pub fn save_panel(title: str, default_name: str) -> str needs { WkWebViewSys } {
+    let buf = std.bytes.Bytes.zeroed(4096)
+    let n = WkWebViewSys.save_panel(std.bytes.of_str(title), std.bytes.of_str(default_name), mut buf)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
 }
 
 /// Return the macOS `NSBundle.mainBundle.resourcePath` (e.g. `.../ForgeADE-Blood.app/Contents/Resources`),

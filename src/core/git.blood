@@ -1,22 +1,41 @@
 namespace forge_ade_blood.core.git
 
-/// Single changed file entry from `git status --porcelain=v1`.
+/// Single changed file entry from `git status --porcelain=v2` (with v1 fallback).
 @derive(Eq, Show)
 pub struct GitFileEntry {
     path: str
+    orig_path: str = ""
     index_status: str
     worktree_status: str
     staged: bool
+    untracked: bool = false
+    conflict: bool = false
+    insertions: u64 = 0
+    deletions: u64 = 0
 }
 
 /// Summary of repository status.
 @derive(Show)
 pub struct GitStatus {
     branch: str = ""
+    upstream: str = ""
+    ahead: u64 = 0
+    behind: u64 = 0
     dirty: bool = false
     files: Vec<GitFileEntry> = []
     insertions: u64 = 0
     deletions: u64 = 0
+}
+
+/// Parsed unified diff hunk for hunk-level stage/unstage/revert.
+@derive(Eq, Show)
+pub struct DiffHunk {
+    pub header: str
+    pub old_start: u64 = 0
+    pub old_count: u64 = 0
+    pub new_start: u64 = 0
+    pub new_count: u64 = 0
+    pub lines: Vec<str> = []
 }
 
 /// Recent commit entry.
@@ -37,7 +56,7 @@ pub fn GitEngine.new() -> GitEngine {
     GitEngine {}
 }
 
-priv fn run_git(repo_path: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn run_git_capture(repo_path: str, args: [str]) -> (bool, str, str) needs { std.sys.Process } {
     let cmd = std.sys.command("git")
     for a in args {
         cmd.args.push(a.clone())
@@ -45,36 +64,149 @@ priv fn run_git(repo_path: str, args: [str]) -> str needs { std.sys.Process } fa
     if !repo_path.is_empty() {
         cmd.cwd = repo_path.clone()
     }
-    let out = std.sys.Process.run_status(cmd)?
+    let out = std.sys.Process.run_status(cmd) catch {
+        _ => return (false, "", "failed to execute git"),
+    }
     match out.status {
-        .Code { code } => {
-            if code == 0 {
-                out.stdout
-            } else {
-                let _msg = if !out.stderr.trim().is_empty() {
-                    out.stderr.trim()
-                } else {
-                    out.stdout.trim()
-                }
-                fail std.sys.IoError { path: "git", kind: .Other { code: code.to_i32() } }
-            }
-        }
-        _ => fail std.sys.IoError { path: "git", kind: .Other { code: 1 } },
+        .Code { code } => (code == 0, out.stdout, out.stderr),
+        _ => (false, out.stdout, if out.stderr.trim().is_empty() { "git terminated by signal" } else { out.stderr }),
     }
 }
 
-/// Parse `git status --porcelain=v1 -b` output into a structured `GitStatus`.
+priv fn run_git(repo_path: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let (ok, stdout, stderr) = run_git_capture(repo_path, args)
+    if ok {
+        stdout
+    } else {
+        let _ = stderr
+        fail std.sys.IoError { path: "git", kind: .Other { code: 1 } }
+    }
+}
+
+priv fn run_git_msg(repo_path: str, args: [str], ok_fallback: str, err_prefix: str) -> str needs { std.sys.Process } {
+    let (ok, stdout, stderr) = run_git_capture(repo_path, args)
+    if ok {
+        let s = stdout.trim()
+        if s.is_empty() { ok_fallback.clone() } else { s }
+    } else {
+        let em = if !stderr.trim().is_empty() { stderr.trim() } else { stdout.trim() }
+        if em.is_empty() { "${err_prefix}: unknown error" } else { "${err_prefix}: ${em}" }
+    }
+}
+
+priv fn parse_u64_simple(s: str) -> u64 {
+    let t = s.trim()
+    let acc: u64 = 0
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b >= '0' && b <= '9' {
+            acc = acc * 10 + (b - '0').to_u64()
+        } else {
+            break
+        }
+    }
+    acc
+}
+
+/// Parse `git status --porcelain=v2 -b` OR `--porcelain=v1 -b` output into a structured `GitStatus`.
+/// Handles renames, `MM` (both staged & unstaged entries), untracked (`?`), and merge conflicts (`u`/`UU`/`AA`/`DD`).
 pub fn parse_status_porcelain(output: str) -> GitStatus {
     let branch = ""
+    let upstream = ""
+    let ahead: u64 = 0
+    let behind: u64 = 0
     let files: Vec<GitFileEntry> = []
     for line in output.lines() {
         if line.is_empty() {
             continue
         }
+        // Porcelain v2 headers
+        if line.starts_with("# branch.head ") {
+            branch = line[14..line.len()].trim()
+            continue
+        }
+        if line.starts_with("# branch.upstream ") {
+            upstream = line[18..line.len()].trim()
+            continue
+        }
+        if line.starts_with("# branch.ab ") {
+            let parts = line[12..line.len()].trim().split(" ")
+            for p in parts {
+                if p.starts_with("+") { ahead = parse_u64_simple(p[1..p.len()].clone()) }
+                else if p.starts_with("-") { behind = parse_u64_simple(p[1..p.len()].clone()) }
+            }
+            continue
+        }
+        if line.starts_with("# ") { continue }
+        // Porcelain v2 ordinary changed entry: `1 XY sub mH mI mW hH hI path`
+        if line.starts_with("1 ") {
+            let xy = if line.len() >= 4 { line[2..4].clone() } else { "  " }
+            let x = xy[0..1].clone()
+            let y = xy[1..2].clone()
+            let toks = line.split(" ")
+            if toks.len() >= 9 {
+                let p = toks[8].clone()
+                for ti in 9..toks.len() { p = "${p} ${toks[ti]}" }
+                if x != "." && x != " " {
+                    files.push(GitFileEntry { path: p.clone(), index_status: x.clone(), worktree_status: " ", staged: true })
+                }
+                if y != "." && y != " " {
+                    files.push(GitFileEntry { path: p, index_status: " ", worktree_status: y, staged: false })
+                }
+            }
+            continue
+        }
+        // Porcelain v2 rename/copy: `2 XY sub mH mI mW hH hI Xscore path\torigPath`
+        if line.starts_with("2 ") {
+            let xy = if line.len() >= 4 { line[2..4].clone() } else { "  " }
+            let x = xy[0..1].clone()
+            let y = xy[1..2].clone()
+            let tab_parts = line.split("\t")
+            let orig = if tab_parts.len() >= 2 { tab_parts[1].trim() } else { "" }
+            let head_toks = tab_parts[0].split(" ")
+            if head_toks.len() >= 10 {
+                let p = head_toks[9].clone()
+                for ti in 10..head_toks.len() { p = "${p} ${head_toks[ti]}" }
+                if x != "." && x != " " {
+                    files.push(GitFileEntry { path: p.clone(), orig_path: orig.clone(), index_status: x, worktree_status: " ", staged: true })
+                }
+                if y != "." && y != " " {
+                    files.push(GitFileEntry { path: p, orig_path: orig, index_status: " ", worktree_status: y, staged: false })
+                }
+            }
+            continue
+        }
+        // Porcelain v2 unmerged conflict: `u XY sub ... path`
+        if line.starts_with("u ") {
+            let xy = if line.len() >= 4 { line[2..4].clone() } else { "UU" }
+            let toks = line.split(" ")
+            if toks.len() >= 11 {
+                let p = toks[10].clone()
+                for ti in 11..toks.len() { p = "${p} ${toks[ti]}" }
+                files.push(GitFileEntry { path: p, index_status: xy[0..1].clone(), worktree_status: xy[1..2].clone(), staged: false, conflict: true })
+            }
+            continue
+        }
+        // Porcelain v2 untracked: `? path`
+        if line.starts_with("? ") {
+            files.push(GitFileEntry { path: line[2..line.len()].trim(), index_status: "?", worktree_status: "?", staged: false, untracked: true })
+            continue
+        }
+        // Porcelain v1 fallback
         if line.starts_with("## ") {
             let head = line[3..line.len()].trim()
             let dot_idx = head.find("...") catch { _ => head.len() }
             branch = head[0..dot_idx].trim()
+            if head.contains("[ahead ") {
+                if (head.find("[ahead ") catch { _ => 0 }) > 0 {
+                    let ai = head.find("[ahead ") catch { _ => 0 }
+                    ahead = parse_u64_simple(head[ai + 7..head.len()].clone())
+                }
+            }
+            if head.contains("behind ") {
+                let bi = head.find("behind ") catch { _ => 0 }
+                behind = parse_u64_simple(head[bi + 7..head.len()].clone())
+            }
             continue
         }
         if line.len() < 4 {
@@ -82,17 +214,30 @@ pub fn parse_status_porcelain(output: str) -> GitStatus {
         }
         let x = line[0..1].clone()
         let y = line[1..2].clone()
-        let path = line[3..line.len()].trim()
-        let staged = x != " " && x != "?"
-        files.push(GitFileEntry {
-            path,
-            index_status: x,
-            worktree_status: y,
-            staged,
-        })
+        let raw_path = line[3..line.len()].trim()
+        let path = raw_path.clone()
+        let orig = ""
+        if raw_path.contains(" -> ") {
+            let rp = raw_path.split(" -> ")
+            if rp.len() >= 2 { orig = rp[0].trim(); path = rp[1].trim() }
+        }
+        let is_untracked = x == "?" && y == "?"
+        let is_conflict = (x == "U" || y == "U") || (x == "A" && y == "A") || (x == "D" && y == "D")
+        if is_untracked {
+            files.push(GitFileEntry { path, index_status: "?", worktree_status: "?", staged: false, untracked: true })
+        } else if is_conflict {
+            files.push(GitFileEntry { path, orig_path: orig, index_status: x, worktree_status: y, staged: false, conflict: true })
+        } else {
+            if x != " " && x != "?" {
+                files.push(GitFileEntry { path: path.clone(), orig_path: orig.clone(), index_status: x, worktree_status: " ", staged: true })
+            }
+            if y != " " && y != "?" {
+                files.push(GitFileEntry { path, orig_path: orig, index_status: " ", worktree_status: y, staged: false })
+            }
+        }
     }
     let dirty = !files.is_empty()
-    GitStatus { branch, dirty, files }
+    GitStatus { branch, upstream, ahead, behind, dirty, files }
 }
 
 /// Parse `git log --format=%H%x1f%h%x1f%an%x1f%ad%x1f%s --date=short` lines.
@@ -142,22 +287,36 @@ priv fn parse_shortstat_line(line: str) -> (u64, u64) {
 }
 
 pub fn GitEngine.status(_g: GitEngine, repo_path: str) -> GitStatus needs { std.sys.Process } {
-    let raw = run_git(repo_path, ["status", "--porcelain=v1", "-b"]) catch {
+    let raw = run_git(repo_path, ["--no-optional-locks", "status", "--porcelain=v1", "-b"]) catch {
         _ => return GitStatus {},
     }
     let st = parse_status_porcelain(raw)
     let dirty = !st.files.is_empty()
     let ins: u64 = 0
     let dels: u64 = 0
-    let short = run_git(repo_path, ["diff", "HEAD", "--shortstat"]) catch {
-        _ => run_git(repo_path, ["diff", "--shortstat"]) catch { _ => "" },
+    let files = st.files
+    if dirty {
+        let num_raw = run_git(repo_path, ["--no-optional-locks", "diff", "HEAD", "--numstat"]) catch {
+            _ => run_git(repo_path, ["--no-optional-locks", "diff", "--numstat"]) catch { _ => "" },
+        }
+        for line in num_raw.lines() {
+            let parts = line.split("\t")
+            if parts.len() >= 3 {
+                let fa = parse_u64_simple(parts[0])
+                let fd = parse_u64_simple(parts[1])
+                let fpath = parts[2].trim()
+                ins += fa
+                dels += fd
+                for fi in 0..files.len() {
+                    if files[fi].path == fpath {
+                        files[fi].insertions = fa
+                        files[fi].deletions = fd
+                    }
+                }
+            }
+        }
     }
-    for line in short.lines() {
-        let (a, d) = parse_shortstat_line(line)
-        ins = a
-        dels = d
-    }
-    GitStatus { branch: st.branch, dirty: dirty, files: st.files, insertions: ins, deletions: dels }
+    GitStatus { branch: st.branch, dirty: dirty, files: files, insertions: ins, deletions: dels }
 }
 
 pub fn GitEngine.staged_diff(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
@@ -209,30 +368,141 @@ pub fn GitEngine.unstage_all(_g: GitEngine, repo_path: str) -> bool needs { std.
 }
 
 pub fn GitEngine.discard_file(_g: GitEngine, repo_path: str, file_path: str) -> bool needs { std.sys.Process } {
-    let res = try { let _ = run_git(repo_path, ["checkout", "--", file_path.clone()])?; true } catch { _ => false }
-    res
+    let (ok, _, _) = run_git_capture(repo_path, ["checkout", "--", file_path.clone()])
+    if ok { return true }
+    let (ok2, _, _) = run_git_capture(repo_path, ["clean", "-fd", "--", file_path.clone()])
+    ok2
 }
 
 pub fn GitEngine.checkout_branch(_g: GitEngine, repo_path: str, branch: str) -> str needs { std.sys.Process } {
     let b = branch.trim()
-    if b.is_empty() {
-        return "branch name is empty"
-    }
-    let out = run_git(repo_path, ["checkout", b.clone()]) catch {
-        e => return "checkout failed: $e",
-    }
-    if out.trim().is_empty() { "Switched to branch '$b'" } else { out.trim() }
+    if b.is_empty() { return "branch name is empty" }
+    run_git_msg(repo_path, ["checkout", b.clone()], "Switched to branch '$b'", "checkout failed")
 }
 
 pub fn GitEngine.commit(_g: GitEngine, repo_path: str, message: str) -> str needs { std.sys.Process } {
     let msg = message.trim()
+    if msg.is_empty() { return "commit message is empty" }
+    run_git_msg(repo_path, ["commit", "-m", msg], "Committed", "commit failed")
+}
+
+pub fn GitEngine.commit_amend(_g: GitEngine, repo_path: str, message: str) -> str needs { std.sys.Process } {
+    let msg = message.trim()
     if msg.is_empty() {
-        return "commit message is empty"
+        run_git_msg(repo_path, ["commit", "--amend", "--no-edit"], "Amended commit", "amend failed")
+    } else {
+        run_git_msg(repo_path, ["commit", "--amend", "-m", msg], "Amended commit", "amend failed")
     }
-    let out = run_git(repo_path, ["commit", "-m", msg]) catch {
-        e => return "commit failed: $e",
+}
+
+pub fn GitEngine.delete_branch(_g: GitEngine, repo_path: str, branch: str, force: bool = false) -> str needs { std.sys.Process } {
+    let b = branch.trim()
+    if b.is_empty() { return "branch name is empty" }
+    let flag = if force { "-D" } else { "-d" }
+    run_git_msg(repo_path, ["branch", flag, b.clone()], "Deleted branch '$b'", "delete branch failed")
+}
+
+pub fn GitEngine.merge_branch(_g: GitEngine, repo_path: str, branch: str) -> str needs { std.sys.Process } {
+    let b = branch.trim()
+    if b.is_empty() { return "branch name is empty" }
+    run_git_msg(repo_path, ["merge", b.clone()], "Merged '$b'", "merge failed")
+}
+
+pub fn GitEngine.remote_branches(_g: GitEngine, repo_path: str) -> Vec<str> needs { std.sys.Process } {
+    let raw = run_git(repo_path, ["branch", "-r", "--format=%(refname:short)"]) catch { _ => return [] }
+    let out: Vec<str> = []
+    for line in raw.lines() {
+        let b = line.trim()
+        if !b.is_empty() && !b.ends_with("/HEAD") { out.push(b) }
     }
-    out.trim()
+    out
+}
+
+pub fn GitEngine.cherry_pick(_g: GitEngine, repo_path: str, hash: str) -> str needs { std.sys.Process } {
+    run_git_msg(repo_path, ["cherry-pick", hash.trim()], "Cherry-picked ${hash}", "cherry-pick failed")
+}
+
+pub fn GitEngine.revert_commit(_g: GitEngine, repo_path: str, hash: str) -> str needs { std.sys.Process } {
+    run_git_msg(repo_path, ["revert", "--no-edit", hash.trim()], "Reverted ${hash}", "revert failed")
+}
+
+pub fn GitEngine.stash_push(_g: GitEngine, repo_path: str, msg: str = "") -> str needs { std.sys.Process } {
+    if msg.trim().is_empty() {
+        run_git_msg(repo_path, ["stash", "push", "-u"], "Stashed changes", "stash failed")
+    } else {
+        run_git_msg(repo_path, ["stash", "push", "-u", "-m", msg.trim()], "Stashed changes", "stash failed")
+    }
+}
+
+pub fn GitEngine.stash_pop(_g: GitEngine, repo_path: str, ref_name: str = "stash@{0}") -> str needs { std.sys.Process } {
+    run_git_msg(repo_path, ["stash", "pop", ref_name.trim()], "Applied ${ref_name}", "stash pop failed")
+}
+
+pub fn GitEngine.stash_list(_g: GitEngine, repo_path: str) -> Vec<str> needs { std.sys.Process } {
+    let raw = run_git(repo_path, ["stash", "list"]) catch { _ => return [] }
+    let out: Vec<str> = []
+    for ln in raw.lines() {
+        let t = ln.trim()
+        if !t.is_empty() { out.push(t) }
+    }
+    out
+}
+
+pub fn GitEngine.worktree_remove(_g: GitEngine, repo_path: str, path: str, force: bool = false) -> str needs { std.sys.Process } {
+    if force {
+        run_git_msg(repo_path, ["worktree", "remove", "--force", path.trim()], "Removed worktree", "worktree remove failed")
+    } else {
+        run_git_msg(repo_path, ["worktree", "remove", path.trim()], "Removed worktree", "worktree remove failed")
+    }
+}
+
+pub fn GitEngine.resolve_conflict(_g: GitEngine, repo_path: str, file_path: str, mode: str) -> str needs { std.sys.Process } {
+    let flag = if mode == "ours" { "--ours" } else if mode == "theirs" { "--theirs" } else { "" }
+    if !flag.is_empty() {
+        let (ok, _, err) = run_git_capture(repo_path, ["checkout", flag, "--", file_path.clone()])
+        if !ok { return "resolve failed: ${err.trim()}" }
+    }
+    run_git_msg(repo_path, ["add", "--", file_path.clone()], "Resolved ${file_path} (${mode})", "stage resolved failed")
+}
+
+/// Split a unified diff into individual hunks for hunk-level Stage / Unstage / Revert.
+pub fn parse_diff_hunks(diff_text: str) -> Vec<DiffHunk> {
+    let out: Vec<DiffHunk> = []
+    let cur = DiffHunk { header: "" }
+    let in_hunk = false
+    for ln in diff_text.lines() {
+        if ln.starts_with("@@") {
+            if in_hunk && !cur.header.is_empty() {
+                out.push(cur.clone())
+            }
+            cur = DiffHunk { header: ln.clone(), lines: [] }
+            in_hunk = true
+        } else if in_hunk {
+            if ln.starts_with("diff --git ") || ln.starts_with("--- ") || ln.starts_with("+++ ") {
+                if !cur.header.is_empty() { out.push(cur.clone()) }
+                cur = DiffHunk { header: "" }
+                in_hunk = false
+            } else {
+                cur.lines.push(ln.clone())
+            }
+        }
+    }
+    if in_hunk && !cur.header.is_empty() {
+        out.push(cur)
+    }
+    out
+}
+
+pub fn GitEngine.apply_patch_text(_g: GitEngine, repo_path: str, patch_text: str, cached: bool, reverse: bool) -> str needs { std.sys.Fs, std.sys.Process } {
+    let tmp = "/tmp/forge_ade_blood_hunk.patch"
+    std.sys.write_text(tmp, patch_text) catch { _ => return "failed to write patch" }
+    let args: Vec<str> = ["apply", "--unidiff-zero"]
+    if cached { args.push("--cached") }
+    if reverse { args.push("--reverse") }
+    args.push(tmp.clone())
+    let msg = run_git_msg(repo_path, args.view_of(), "Applied hunk", "hunk apply failed")
+    std.sys.Fs.remove(tmp) catch { _ => {} }
+    msg
 }
 
 pub fn GitEngine.recent_commits(_g: GitEngine, repo_path: str, limit: u64 = 20) -> Vec<GitCommit> needs { std.sys.Process } {
@@ -259,31 +529,19 @@ pub fn GitEngine.branches(_g: GitEngine, repo_path: str) -> Vec<str> needs { std
 pub fn GitEngine.create_branch(_g: GitEngine, repo_path: str, branch: str) -> str needs { std.sys.Process } {
     let b = branch.trim()
     if b.is_empty() { return "branch name is empty" }
-    let out = run_git(repo_path, ["checkout", "-b", b.clone()]) catch {
-        e => return "create branch failed: $e",
-    }
-    if out.trim().is_empty() { "Created & switched to '$b'" } else { out.trim() }
+    run_git_msg(repo_path, ["checkout", "-b", b.clone()], "Created & switched to '$b'", "create branch failed")
 }
 
 pub fn GitEngine.fetch(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
-    let out = run_git(repo_path, ["fetch", "--all", "--prune"]) catch {
-        e => return "fetch failed: $e",
-    }
-    if out.trim().is_empty() { "Fetched origin" } else { out.trim() }
+    run_git_msg(repo_path, ["fetch", "--all", "--prune"], "Fetched origin", "fetch failed")
 }
 
 pub fn GitEngine.pull(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
-    let out = run_git(repo_path, ["pull", "--ff-only"]) catch {
-        e => return "pull failed: $e",
-    }
-    if out.trim().is_empty() { "Already up to date" } else { out.trim() }
+    run_git_msg(repo_path, ["pull", "--ff-only"], "Already up to date", "pull failed")
 }
 
 pub fn GitEngine.push(_g: GitEngine, repo_path: str) -> str needs { std.sys.Process } {
-    let out = run_git(repo_path, ["push"]) catch {
-        e => return "push failed: $e",
-    }
-    if out.trim().is_empty() { "Pushed to origin" } else { out.trim() }
+    run_git_msg(repo_path, ["push"], "Pushed to origin", "push failed")
 }
 
 pub fn GitEngine.commit_show(_g: GitEngine, repo_path: str, hash: str) -> str needs { std.sys.Process } {

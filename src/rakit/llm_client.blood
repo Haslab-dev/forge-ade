@@ -233,15 +233,19 @@ pub fn LLMClient.has_provider(c: LLMClient) -> bool needs { std.sys.Env } {
 }
 
 /// Build an OpenAI-compatible `/chat/completions` JSON request body.
-pub fn encode_openai_request(model: str, messages: [LLMMessage], max_tokens: u64 = 4096, tools_json: str = "", reasoning_effort: str = "") -> str {
+pub fn encode_openai_request(model: str, messages: [LLMMessage], max_tokens: u64 = 4096, tools_json: str = "", reasoning_effort: str = "", stream: bool = false) -> str {
     let buf = std.bytes.Bytes.new()
     buf.push_str("{\"model\":")
     push_json_string(mut buf, model)
     buf.push_str(",\"max_tokens\":")
     buf.push_u64(max_tokens)
-    buf.push_str(",\"stream\":false")
+    if stream {
+        buf.push_str(",\"stream\":true,\"stream_options\":{\"include_usage\":true}")
+    } else {
+        buf.push_str(",\"stream\":false")
+    }
     let eff = forge_ade_blood.rakit.permission.to_lower_ascii(reasoning_effort.trim())
-    if eff == "low" || eff == "medium" || eff == "high" {
+    if eff == "low" || eff == "medium" || eff == "high" || eff == "xhigh" {
         buf.push_str(",\"reasoning_effort\":")
         push_json_string(mut buf, eff)
     } else if eff == "med" {
@@ -261,6 +265,10 @@ pub fn encode_openai_request(model: str, messages: [LLMMessage], max_tokens: u64
         push_json_string(mut buf, m.role)
         buf.push_str(",\"content\":")
         push_json_string(mut buf, m.content)
+        if !m.reasoning_content.is_empty() && m.role == "assistant" {
+            buf.push_str(",\"reasoning_content\":")
+            push_json_string(mut buf, m.reasoning_content)
+        }
         if !m.tool_call_id.is_empty() {
             buf.push_str(",\"tool_call_id\":")
             push_json_string(mut buf, m.tool_call_id)
@@ -386,7 +394,13 @@ priv fn parse_usage(body: str) -> LLMUsage {
         let pt = u.field("prompt_tokens")?.as_u64() catch { _ => 0 }
         let ct = u.field("completion_tokens")?.as_u64() catch { _ => 0 }
         let tt = u.field("total_tokens")?.as_u64() catch { _ => pt + ct }
-        Result.Ok(LLMUsage { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt, cached_tokens: 0 })
+        let cached = u.u64_or("cached_tokens", 0) catch { _ => 0 }
+        if cached == 0 {
+            if (u.opt_field("prompt_tokens_details") catch { _ => .None }) is .Some(ptd) {
+                cached = ptd.u64_or("cached_tokens", 0) catch { _ => 0 }
+            }
+        }
+        Result.Ok(LLMUsage { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt, cached_tokens: cached })
     } catch {
         _ => Result.Err(0)
     }
@@ -394,6 +408,43 @@ priv fn parse_usage(body: str) -> LLMUsage {
         .Ok(u) => u,
         .Err(_) => LLMUsage {},
     }
+}
+
+/// Extract raw JSON object text for a key (e.g. tool `parameters`) without losing nested properties.
+priv fn extract_raw_json_obj_after(raw: str, key: str, from: u64) -> str {
+    let needle = "\"${key}\""
+    let at = raw.find_from(needle, from) catch { _ => return "{\"type\":\"object\"}" }
+    let colon = raw.find_from(":", at + needle.len()) catch { _ => return "{\"type\":\"object\"}" }
+    let i = colon + 1
+    while i < raw.len() && (raw.byte(i) == ' ' || raw.byte(i) == '\t' || raw.byte(i) == '\n' || raw.byte(i) == '\r') {
+        i += 1
+    }
+    if i >= raw.len() || raw.byte(i) != '{' { return "{\"type\":\"object\"}" }
+    let start = i
+    let depth: u64 = 1
+    i += 1
+    while i < raw.len() && depth > 0 {
+        let c = raw.byte(i)
+        if c == '"' {
+            i += 1
+            while i < raw.len() {
+                let s = raw.byte(i)
+                if s == '\\' && i + 1 < raw.len() { i += 2; continue }
+                if s == '"' { i += 1; break }
+                i += 1
+            }
+            continue
+        }
+        if c == '{' { depth += 1 }
+        else if c == '}' { depth -= 1 }
+        i += 1
+    }
+    if depth == 0 { raw[start..i].clone() } else { "{\"type\":\"object\"}" }
+}
+
+/// Retry backoff delay in milliseconds for HTTP 429 / 5xx transient failures (`rakitkode/llm/retry.go`).
+pub fn retry_backoff_ms(attempt: u64) -> u64 {
+    if attempt == 0 { 400 } else if attempt == 1 { 1200 } else if attempt == 2 { 2800 } else { 5000 }
 }
 
 /// Extract model IDs from an OpenAI-compatible `/models` response body.
@@ -513,9 +564,11 @@ pub fn encode_anthropic_request(model: str, messages: [LLMMessage], max_tokens: 
         push_json_string(mut buf, system_text)
     }
     if !tools_json.trim().is_empty() && tools_json.trim().starts_with("[") {
-        let cur = std.json.Cursor.new(tools_json.trim())
+        let tj = tools_json.trim()
+        let cur = std.json.Cursor.new(tj)
         buf.push_str(",\"tools\":[")
         let emitted: u64 = 0
+        let scan_pos: u64 = 0
         loop (i: u64 = 0) {
             let item = cur.index(i) catch { _ => break }
             if (item.opt_field("function") catch { _ => .None }) is .Some(fn_cur) {
@@ -523,11 +576,16 @@ pub fn encode_anthropic_request(model: str, messages: [LLMMessage], max_tokens: 
                 if !name.is_empty() {
                     if emitted > 0 { buf.push_byte(',') }
                     let desc = fn_cur.str_or("description", "") catch { _ => "" }
+                    let fn_at = tj.find_from("\"name\"", scan_pos) catch { _ => scan_pos }
+                    let schema = extract_raw_json_obj_after(tj, "parameters", fn_at)
+                    scan_pos = fn_at + 6
                     buf.push_str("{\"name\":")
                     push_json_string(mut buf, name)
                     buf.push_str(",\"description\":")
                     push_json_string(mut buf, desc)
-                    buf.push_str(",\"input_schema\":{\"type\":\"object\"}}")
+                    buf.push_str(",\"input_schema\":")
+                    buf.push_str(schema)
+                    buf.push_byte('}')
                     emitted += 1
                 }
             }
@@ -537,15 +595,29 @@ pub fn encode_anthropic_request(model: str, messages: [LLMMessage], max_tokens: 
     }
     buf.push_str(",\"messages\":[")
     let wrote: u64 = 0
-    for m in messages {
-        if m.role == "system" { continue }
+    let mi: u64 = 0
+    while mi < messages.len() {
+        let m = messages[mi]
+        if m.role == "system" { mi += 1; continue }
         if wrote > 0 { buf.push_byte(',') }
         if m.role == "tool" {
-            buf.push_str("{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":")
-            push_json_string(mut buf, m.tool_call_id)
-            buf.push_str(",\"content\":")
-            push_json_string(mut buf, m.content)
-            buf.push_str("}]}")
+            // Merge consecutive `tool` results into a single Anthropic `role:"user"` turn!
+            buf.push_str("{\"role\":\"user\",\"content\":[")
+            let tw: u64 = 0
+            while mi < messages.len() && messages[mi].role == "tool" {
+                let tm = messages[mi]
+                if tw > 0 { buf.push_byte(',') }
+                buf.push_str("{\"type\":\"tool_result\",\"tool_use_id\":")
+                push_json_string(mut buf, tm.tool_call_id)
+                buf.push_str(",\"content\":")
+                push_json_string(mut buf, tm.content)
+                buf.push_byte('}')
+                tw += 1
+                mi += 1
+            }
+            buf.push_str("]}")
+            wrote += 1
+            continue
         } else if m.role == "assistant" && !m.tool_calls.is_empty() {
             buf.push_str("{\"role\":\"assistant\",\"content\":[")
             let cw: u64 = 0
@@ -575,6 +647,7 @@ pub fn encode_anthropic_request(model: str, messages: [LLMMessage], max_tokens: 
             buf.push_byte('}')
         }
         wrote += 1
+        mi += 1
     }
     buf.push_str("]}")
     buf.to_str() catch { _ => "{}" }
@@ -633,11 +706,17 @@ pub fn LLMClient.stop_stream(c: LLMClient) needs { std.sys.Fs, std.sys.Process }
     if std.sys.Fs.exists(pid_file) ?? false {
         let pid_txt = (std.sys.Fs.read_text(pid_file) catch { _ => "" }).trim()
         if !pid_txt.is_empty() {
-            let cmd = std.sys.command("sh")
-            cmd.args.push("-c")
-            cmd.args.push("kill ${pid_txt} 2>/dev/null || true")
-            let res = std.sys.Process.run_status(cmd) catch { _ => return }
-            let _ = res
+            let digits_only = true
+            for i in 0..pid_txt.len() {
+                let b = pid_txt.byte(i)
+                if b < '0' || b > '9' { digits_only = false }
+            }
+            if digits_only {
+                let cmd = std.sys.command("kill")
+                cmd.args.push(pid_txt)
+                let res = std.sys.Process.run_status(cmd) catch { _ => return }
+                let _ = res
+            }
         }
         std.sys.Fs.remove(pid_file) catch { _ => {} }
     }
@@ -666,24 +745,33 @@ pub fn LLMClient.start_stream(
     let payload = if anthropic {
         encode_anthropic_request(model, messages, max_tokens, tools_json, true)
     } else {
-        encode_openai_request(model, messages, max_tokens, tools_json, c.reasoning_effort).replace("\"stream\":false", "\"stream\":true")
+        encode_openai_request(model, messages, max_tokens, tools_json, c.reasoning_effort, true)
     }
     let req_p = stream_req_path(c.stream_key)
     let out_p = stream_out_path(c.stream_key)
     let done_p = stream_done_path(c.stream_key)
     let pid_p = stream_pid_path(c.stream_key)
+    let cfg_p = "${req_p}.curlcfg"
     std.sys.write_text(req_p, payload) catch { _ => fail LLMError { kind: .Generic { code: "", message: "cannot write stream request" } } }
     std.sys.write_text(out_p, "") catch { _ => {} }
     std.sys.Fs.remove(done_p) catch { _ => {} }
     std.sys.Fs.remove(pid_p) catch { _ => {} }
-    let auth = if profile.api_key.is_empty() {
-        ""
-    } else if anthropic {
-        "-H \"x-api-key: ${profile.api_key}\" -H \"anthropic-version: 2023-06-01\""
-    } else {
-        "-H \"Authorization: Bearer ${profile.api_key}\""
+    // Pass API key & URL via curl `--config` file (never interpolated into `sh -c` — eliminates shell injection!).
+    let cfg = "url = ${std.json.encode<str>(url)}\nheader = \"Content-Type: application/json\"\n"
+    if !profile.api_key.is_empty() {
+        if anthropic {
+            cfg = "${cfg}header = ${std.json.encode<str>("x-api-key: ${profile.api_key}")}\nheader = \"anthropic-version: 2023-06-01\"\n"
+        } else {
+            cfg = "${cfg}header = ${std.json.encode<str>("Authorization: Bearer ${profile.api_key}")}\n"
+        }
     }
-    let script = "(curl -sS -N --max-time ${c.default_timeout_secs} -X POST -H \"Content-Type: application/json\" $auth -d @${req_p} \"${url}\" </dev/null > ${out_p} 2>/dev/null; echo $? > ${done_p}) </dev/null >/dev/null 2>&1 & echo $! > ${pid_p}"
+    std.sys.write_text(cfg_p, cfg) catch { _ => fail LLMError { kind: .Generic { code: "", message: "cannot write curl config" } } }
+    let q_cfg = forge_ade_blood.core.ssh.shell_quote(cfg_p)
+    let q_req = forge_ade_blood.core.ssh.shell_quote(req_p)
+    let q_out = forge_ade_blood.core.ssh.shell_quote(out_p)
+    let q_done = forge_ade_blood.core.ssh.shell_quote(done_p)
+    let q_pid = forge_ade_blood.core.ssh.shell_quote(pid_p)
+    let script = "chmod 0600 ${q_cfg} ${q_req} 2>/dev/null || true; (curl -sS -N --max-time ${c.default_timeout_secs} -X POST -K ${q_cfg} -d @${q_req} </dev/null > ${q_out} 2>/dev/null; ec=$$?; rm -f ${q_cfg}; echo $$ec > ${q_done}) </dev/null >/dev/null 2>&1 & echo $$! > ${q_pid}"
     let cmd = std.sys.command("sh")
     cmd.args.push("-c")
     cmd.args.push(script)
@@ -697,6 +785,7 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
     let content = ""
     let reasoning = ""
     let tool_calls: Vec<ToolCall> = []
+    let anthropic_block_to_tc: Vec<i64> = []
     let usage = LLMUsage {}
     let finish_reason = ""
     for line in raw.lines() {
@@ -734,18 +823,23 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
                 }
             }
         }
-        // Anthropic SSE chunks
+        // Anthropic SSE chunks (tracks block index `bidx` accurately for parallel tool_use!)
         let ev_type = cur.str_or("type", "") catch { _ => "" }
         if ev_type == "content_block_start" {
             let bidx = cur.u64_or("index", 0) catch { _ => 0 }
+            while anthropic_block_to_tc.len() <= bidx {
+                anthropic_block_to_tc.push(-1i64)
+            }
             if (cur.opt_field("content_block") catch { _ => .None }) is .Some(cb) {
                 if (cb.str_or("type", "") catch { _ => "" }) == "tool_use" {
                     let tid = cb.str_or("id", "tu-${bidx}") catch { _ => "tu-${bidx}" }
                     let tname = cb.str_or("name", "") catch { _ => "" }
+                    anthropic_block_to_tc[bidx] = tool_calls.len().to_i64()
                     tool_calls.push(ToolCall { id: tid, call_type: "function", function: ToolFunction { name: tname, arguments: "" } })
                 }
             }
         } else if ev_type == "content_block_delta" {
+            let bidx = cur.u64_or("index", 0) catch { _ => 0 }
             if (cur.opt_field("delta") catch { _ => .None }) is .Some(dc) {
                 let dt = dc.str_or("type", "") catch { _ => "" }
                 if dt == "text_delta" {
@@ -753,8 +847,14 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
                 } else if dt == "thinking_delta" {
                     reasoning.push(dc.str_or("thinking", "") catch { _ => "" })
                 } else if dt == "input_json_delta" && !tool_calls.is_empty() {
-                    let last = tool_calls.len() - 1
-                    tool_calls[last].function.arguments.push(dc.str_or("partial_json", "") catch { _ => "" })
+                    let tc_idx = if bidx < anthropic_block_to_tc.len() && anthropic_block_to_tc[bidx] >= 0 {
+                        anthropic_block_to_tc[bidx].to_u64()
+                    } else {
+                        tool_calls.len() - 1
+                    }
+                    if tc_idx < tool_calls.len() {
+                        tool_calls[tc_idx].function.arguments.push(dc.str_or("partial_json", "") catch { _ => "" })
+                    }
                 }
             }
         } else if ev_type == "message_delta" {
@@ -770,6 +870,8 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
             if (cur.opt_field("message") catch { _ => .None }) is .Some(msg_obj) {
                 if (msg_obj.opt_field("usage") catch { _ => .None }) is .Some(u) {
                     usage.prompt_tokens = u.u64_or("input_tokens", usage.prompt_tokens) catch { _ => usage.prompt_tokens }
+                    let cr = u.u64_or("cache_read_input_tokens", 0) catch { _ => 0 }
+                    if cr > 0 { usage.cached_tokens = cr }
                 }
             }
         }
@@ -777,8 +879,15 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
         if (cur.opt_field("usage") catch { _ => .None }) is .Some(u) {
             let pt = u.u64_or("prompt_tokens", u.u64_or("input_tokens", 0) catch { _ => 0 }) catch { _ => 0 }
             let ct = u.u64_or("completion_tokens", u.u64_or("output_tokens", 0) catch { _ => 0 }) catch { _ => 0 }
+            let cached = u.u64_or("cached_tokens", 0) catch { _ => 0 }
+            if cached == 0 {
+                if (u.opt_field("prompt_tokens_details") catch { _ => .None }) is .Some(ptd) {
+                    cached = ptd.u64_or("cached_tokens", 0) catch { _ => 0 }
+                }
+            }
             if pt > 0 { usage.prompt_tokens = pt }
             if ct > 0 { usage.completion_tokens = ct }
+            if cached > 0 { usage.cached_tokens = cached }
             usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
         }
     }

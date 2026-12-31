@@ -52,13 +52,13 @@ pub fn draw_studio_surface(
         radius: 999.0,
         pad: ui.Insets.xy(12.0, 4.0),
     })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
-    let st_reg = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.0) })
-    let st_eyebrow = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
-    let st_run = v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_semibold(11.5) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(11.0) })
-    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: forge_ade_blood.core.theme.font_medium(11.0) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
+    let st_reg = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
+    let st_eyebrow = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(10.0, .Bold) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
+    let st_run = v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font(11.5, .SemiBold) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(11.0, .SemiBold) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font(11.0, .Medium) })
     let st_code = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_code(12.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
@@ -67,7 +67,7 @@ pub fn draw_studio_surface(
         radius: 8.0,
         color: .Some(c_text),
         pad: ui.Insets.xy(10.0, 6.0),
-        font: forge_ade_blood.core.theme.font_regular(12.0),
+        font: s.kit_theme().font(12.0, .Regular),
     })
 
     let selected_asset_name = if s.studio_selected_idx < s.eng.studio.assets.len() {
@@ -128,11 +128,14 @@ pub fn draw_studio_surface(
                 v.row("stu-vault-row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.col("stu-vault", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
                         v.row("sv-filters", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                            let filters: [str; 7] = ["All", "Slides", "Motion", "3D", "HTML", "Image", "Output"]
+                            let filters: [str; 8] = ["All", "Slides", "Motion", "3D", "HTML", "Paint", "Image", "Starred"]
                             for f in filters {
                                 let cnt: u64 = 0
+                                let nf = forge_ade_blood.core.studio.normalize_studio_kind(f)
                                 for a in s.eng.studio.assets {
-                                    if f == "All" || a.kind == f { cnt += 1 }
+                                    if f == "All" { cnt += 1 }
+                                    else if f == "Starred" { if a.starred { cnt += 1 } }
+                                    else if forge_ade_blood.core.studio.normalize_studio_kind(a.kind) == nf { cnt += 1 }
                                 }
                                 chip_btn(mut v, "svf-$f", "$f ($cnt)", "", s.studio_vault_filter == f, pal, Msg.SetStudioVaultFilter { filter: f.clone() })
                             }
@@ -142,7 +145,13 @@ pub fn draw_studio_surface(
                             let shown_idx: Vec<u64> = []
                             for i in 0..s.eng.studio.assets.len() {
                                 let a = s.eng.studio.assets[i]
-                                if s.studio_vault_filter != "All" && a.kind != s.studio_vault_filter { continue }
+                                let norm_f = forge_ade_blood.core.studio.normalize_studio_kind(s.studio_vault_filter)
+                                let norm_k = forge_ade_blood.core.studio.normalize_studio_kind(a.kind)
+                                if s.studio_vault_filter == "Starred" {
+                                    if !a.starred { continue }
+                                } else if s.studio_vault_filter != "All" && norm_k != norm_f {
+                                    continue
+                                }
                                 if !q.is_empty() && !forge_ade_blood.rakit.permission.to_lower_ascii(a.name).contains(q) && !forge_ade_blood.rakit.permission.to_lower_ascii(a.kind).contains(q) { continue }
                                 shown_idx.push(i)
                             }
@@ -276,6 +285,7 @@ pub fn draw_studio_surface(
                             chip_btn(mut v, "sp-undo", "Undo", "", false, pal, Msg.PaintUndo)
                             chip_btn(mut v, "sp-clr", "Clear", "", false, pal, Msg.ClearPaint)
                         }
+                        chip_tabler_btn(s, mut v, "sp-ex-svg", "Export SVG", "Download", false, pal, Msg.StudioExportPaintSvg)
                     }
                     v.rect("sp-sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
                     // Center Interactive Mouse Painting Canvas (drag directly on canvas!)
@@ -295,9 +305,10 @@ pub fn draw_studio_surface(
                                         if s.paint_pointer_down {
                                             .Send(Msg.PaintPointerMove { x: ev.x, y: ev.y })
                                         } else {
-                                            .Pass
+                                            .Send(Msg.SetCursor { kind: forge_ade_blood.core.wkwebview.CURSOR_CROSSHAIR })
                                         }
                                     }
+                                    .Leave => .Send(Msg.SetCursor { kind: forge_ade_blood.core.wkwebview.CURSOR_ARROW }),
                                     .Up { button: .Left } => .Send(Msg.PaintPointerUp),
                                     _ => .Pass,
                                 }
@@ -381,7 +392,7 @@ pub fn draw_studio_surface(
                                     let thumb_hex: u32 = if sk_low == "motion" { 0xF59E0B } else if sk_low == "3d" { 0x38BDF8 } else if sk_low == "slides" { 0xA78BFA } else if sk_low == "image" { 0xEC4899 } else { 0x34D399 }
                                     let st_thb = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(thumb_hex, 0.22)), border: .Some(forge_ade_blood.core.theme.rgbaf(thumb_hex, 0.50)), border_w: 1.0, radius: 5.0 })
                                     v.row("sl-vth", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_thb }) { mut v =>
-                                        v.text("sl-vtht", if selected_asset_kind.is_empty() { "HTML" } else { selected_asset_kind.clone() }, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(thumb_hex)), font: forge_ade_blood.core.theme.font_bold(8.5) }))
+                                        v.text("sl-vtht", if selected_asset_kind.is_empty() { "HTML" } else { selected_asset_kind.clone() }, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(thumb_hex)), font: s.kit_theme().font(8.5, .Bold) }))
                                     }
                                     v.col("sl-vl", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                         v.text("sl-vt", "v$selected_asset_ver · ${forge_ade_blood.core.fsutil.clip_ellipsis(selected_asset_name, 18)}", st_text)
@@ -505,25 +516,28 @@ pub fn draw_studio_surface(
 
                         // Interactive Floating 36px Stage HUD (`Screenshot 22.13.10.png`)
                         let hud_kind = forge_ade_blood.rakit.permission.to_lower_ascii(selected_asset_kind)
+                        let hud_ar_lbl = if s.studio_aspect == "Responsive" { "Fit" } else { s.studio_aspect.clone() }
                         v.row("stu-hud", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center, style: st_hud }) { mut v =>
-                            chip_btn(mut v, "hud-ar", s.studio_aspect, "", false, pal, Msg.StudioCycleAspect)
+                            chip_btn(mut v, "hud-ar", hud_ar_lbl, "", false, pal, Msg.StudioCycleAspect)
                             if hud_kind == "slides" {
                                 chip_tabler_btn(s, mut v, "hud-sp", "Prev", "ChevronLeft", false, pal, Msg.StudioSlideStep { delta: -1 })
                                 v.text("hud-si", "Slide ${s.studio_slide_idx + 1}", st_text)
                                 chip_tabler_trailing_btn(s, mut v, "hud-sn", "Next", "ChevronRight", false, pal, Msg.StudioSlideStep { delta: 1 })
-                                chip_btn(mut v, "hud-prs", if s.studio_present_mode { "Exit Present" } else { "Present" }, "", s.studio_present_mode, pal, Msg.StudioTogglePresent)
+                                chip_btn(mut v, "hud-prs", if s.studio_present_mode { "Exit" } else { "Present" }, "", s.studio_present_mode, pal, Msg.StudioTogglePresent)
                             } else if hud_kind == "motion" {
                                 chip_tabler_btn(s, mut v, "hud-mp", if s.studio_motion_playing { "Pause" } else { "Play" }, if s.studio_motion_playing { "PlayerPause" } else { "PlayerPlay" }, s.studio_motion_playing, pal, Msg.StudioToggleMotionPlay)
-                                v.text("hud-tc", "00:00 / 00:15", st_muted)
-                                chip_btn(mut v, "hud-mr", "↺ 0s", "", false, pal, Msg.StudioMotionSeek { secs: 0.0 })
-                                chip_btn(mut v, "hud-ml", "✓ Check", "", false, pal, Msg.StudioRunMotionLint)
+                                v.row("hud-tcw", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                                    v.text("hud-tc", "00:00/00:15", st_muted)
+                                }
+                                chip_tabler_btn(s, mut v, "hud-mr", "Reset", "Refresh", false, pal, Msg.StudioMotionSeek { secs: 0.0 })
+                                chip_tabler_btn(s, mut v, "hud-ml", "Check", "CircleCheck", false, pal, Msg.StudioRunMotionLint)
                             } else if hud_kind == "3d" {
-                                chip_btn(mut v, "hud-c1", "Hero 3/4", "", false, pal, Msg.StudioEvalJs { js: "window.forgeStudio && window.forgeStudio.__applyParam('camera','hero');" })
+                                chip_btn(mut v, "hud-c1", "Hero", "", false, pal, Msg.StudioEvalJs { js: "window.forgeStudio && window.forgeStudio.__applyParam('camera','hero');" })
                                 chip_btn(mut v, "hud-c2", "Top", "", false, pal, Msg.StudioEvalJs { js: "window.forgeStudio && window.forgeStudio.__applyParam('camera','top');" })
-                                chip_btn(mut v, "hud-wf", "Wireframe", "", s.studio_wireframe, pal, Msg.StudioToggleWireframe)
+                                chip_btn(mut v, "hud-wf", "Wire", "", s.studio_wireframe, pal, Msg.StudioToggleWireframe)
                             }
-                            chip_btn(mut v, "hud-mat", if s.studio_light_mat { "Light Mat" } else { "Dark Mat" }, "", false, pal, Msg.StudioToggleMat)
-                            chip_btn(mut v, "hud-fs", if s.studio_show_filmstrip { "Hide Strip" } else { "Filmstrip" }, "", s.studio_show_filmstrip, pal, Msg.StudioToggleFilmstrip)
+                            chip_btn(mut v, "hud-mat", if s.studio_light_mat { "Light" } else { "Dark" }, "", false, pal, Msg.StudioToggleMat)
+                            chip_btn(mut v, "hud-fs", if s.studio_show_filmstrip { "Strip" } else { "Show Strip" }, "", s.studio_show_filmstrip, pal, Msg.StudioToggleFilmstrip)
                             chip_btn(mut v, "hud-ctrl", "Controls", "", s.studio_show_inspector, pal, Msg.StudioToggleInspector)
                             v.text("hud-fps", "60 FPS", st_ok)
                         }
@@ -535,6 +549,9 @@ pub fn draw_studio_surface(
                                 if asset_n == 0 {
                                     v.text("ss-empty", "No local Studio assets in ~/.forge-ade/{studio/artifacts,slides,motion,3d,studio_outputs}.", st_muted)
                                 } else {
+                                    if asset_n > 6 && s.hs_studio_filmstrip.first_idx > 0 {
+                                        hdr_tabler_btn(s, mut v, "stu-fsl", "ChevronLeft", false, pal, Msg.HScrollNudge { strip: .StudioFilmstrip, dir: -1 })
+                                    }
                                     let (hsg, start_idx) = open_hscroll_strip(
                                         mut v,
                                         "stu-filmstrip",
@@ -544,7 +561,7 @@ pub fn draw_studio_surface(
                                         8.0,
                                         { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } },
                                     )
-                                    let vis_fs: u64 = if v.width() < 1024.0 { 4 } else if v.width() < 1300.0 { 5 } else { 7 }
+                                    let vis_fs: u64 = if v.width() < 1024.0 { 6 } else if v.width() < 1300.0 { 9 } else { 14 }
                                     let end_idx = if start_idx + vis_fs < asset_n { start_idx + vis_fs } else { asset_n }
                                     for i in start_idx..end_idx {
                                         let a = s.eng.studio.assets[i]
@@ -571,7 +588,7 @@ pub fn draw_studio_surface(
                                                 if !a.cover_path.is_empty() && draw_cached_icon(s, mut v, "st-tci-$i", "img-${a.cover_path}", 38.0) {
                                                     // Real rendered cover thumbnail!
                                                 } else {
-                                                    v.text("st-tk-$i", "${a.kind} · v${a.version}", v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(k_hex)), font: forge_ade_blood.core.theme.font_semibold(10.0) }))
+                                                    v.text("st-tk-$i", "${a.kind} · v${a.version}", v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(k_hex)), font: s.kit_theme().font(10.0, .SemiBold) }))
                                                 }
                                             }
                                             v.row("st-tnw-$i", ui.Box { w: .Fill, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
@@ -580,6 +597,9 @@ pub fn draw_studio_surface(
                                         }
                                     }
                                     close_hscroll_strip(mut v, move hsg, .StudioFilmstrip, { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } })
+                                    if asset_n > 6 && start_idx + vis_fs < asset_n {
+                                        hdr_tabler_btn(s, mut v, "stu-fsr", "ChevronRight", false, pal, Msg.HScrollNudge { strip: .StudioFilmstrip, dir: 1 })
+                                    }
                                 }
                             }
                         }

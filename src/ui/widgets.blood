@@ -63,6 +63,14 @@ priv fn ascii_upper_byte(b: u8) -> u8 {
     if b >= 'a' && b <= 'z' { b - 32 } else { b }
 }
 
+pub fn to_upper_ascii(s: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        buf.push_byte(ascii_upper_byte(s.byte(i)))
+    }
+    buf.to_str() catch { _ => s.clone() }
+}
+
 priv fn is_alnum(b: u8) -> bool {
     (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
@@ -259,7 +267,7 @@ pub fn progress_bar(
         bg: .Some(forge_ade_blood.core.theme.rgb(bar_hex)),
         radius: 999.0,
     })
-    v.row(key, ui.Box { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 5.0 }, style: st_track }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, max_w: 220.0, h: .Fixed { pt: 5.0 }, style: st_track }) { mut v =>
         if filled_pt > 0.5 {
             v.rect("${key}-fill", ui.Box { w: .Fixed { pt: filled_pt }, h: .Fixed { pt: 5.0 }, style: st_fill })
         }
@@ -452,7 +460,7 @@ pub fn chip_tabler_btn(
         pad: ui.Insets.xy(9.0, 5.0),
         transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
-    let st_lbl = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_medium(12.0) })
+    let st_lbl = v.style(ui.Style { color: .Some(fg), font: s.kit_theme().font(12.0, .Medium) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_row }) { mut v =>
         v.on_click(move msg)
         if !tabler_name.is_empty() {
@@ -501,7 +509,7 @@ pub fn chip_tabler_trailing_btn(
         pad: ui.Insets.xy(8.0, 4.5),
         transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
-    let st_lbl = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_medium(12.0) })
+    let st_lbl = v.style(ui.Style { color: .Some(fg), font: s.kit_theme().font(12.0, .Medium) })
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center, style: st_row }) { mut v =>
         v.on_click(move msg)
         if !label.is_empty() {
@@ -602,9 +610,10 @@ pub fn draw_cached_syntax_line(
     font_size: f32,
     mut v: ui.View<Msg>,
 ) {
+    let ep = forge_ade_blood.core.editor_theme.for_appearance(dark)
     if spans.is_empty() {
         let st_sp = v.style(ui.Style {
-            color: .Some(forge_ade_blood.core.theme.rgb(forge_ade_blood.core.syntax.token_hex(.Plain, dark))),
+            color: .Some(forge_ade_blood.core.theme.rgb(ep.fg)),
             font: forge_ade_blood.core.theme.font_code(font_size, forge_ade_blood.core.theme.FACE_GEIST_MONO),
         })
         v.text("${key}-e", " ", st_sp)
@@ -613,7 +622,17 @@ pub fn draw_cached_syntax_line(
     v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
         for si in 0..spans.len() {
             let sp = spans[si]
-            let hex = forge_ade_blood.core.syntax.token_hex(sp.kind, dark)
+            let hex = match sp.kind {
+                .Keyword => ep.keyword,
+                .TypeName => ep.type_name,
+                .FuncName => ep.func_name,
+                .StringLit => ep.string_lit,
+                .Comment => ep.comment,
+                .NumberLit => ep.number_lit,
+                .PropKey => ep.property,
+                .Operator => ep.operator,
+                .Plain => ep.fg,
+            }
             let face = if sp.kind == .Keyword || sp.kind == .TypeName {
                 forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM
             } else {
@@ -732,13 +751,14 @@ priv fn draw_clickable_file_pills(
     })
     let st_fpt = v.style(ui.Style { color: .Some(c_link), font: forge_ade_blood.core.theme.font_medium(12.0) })
     let cap = if links.len() > 6 { 6 } else { links.len() }
-    v.row("${key}-fps", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
+    v.col("${key}-fps", ui.Box { w: .Fill, gap: 3.0, align: .Start, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }) { mut v =>
         for li in 0..cap {
             let (lbl, fpath) = links[li]
+            let disp_lbl = forge_ade_blood.core.fsutil.clip_ellipsis(lbl, 28)
             v.row("${key}-fp-${li}", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: st_fp }) { mut v =>
                 v.on_click(Msg.OpenToolFile { path: fpath.clone() })
                 draw_lang_icon(s, mut v, "${key}-fpi-${li}", lbl, 11.5)
-                v.text("${key}-fpt-${li}", "${lbl} ↗", st_fpt)
+                v.text("${key}-fpt-${li}", "${disp_lbl} ↗", st_fpt)
             }
         }
     }
@@ -813,11 +833,15 @@ pub fn draw_markdown_message(
                         if !is_hdr {
                             v.rect("md-tdv-$msg_id-$ri", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_tbl_sep })
                         }
-                        v.row("md-tr-$msg_id-$ri", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: if is_hdr { st_tbl_hdr } else { st_tbl_row } }) { mut v =>
+                        v.row("md-tr-$msg_id-$ri", ui.Box { w: .Fill, gap: 10.0, align: .Start, style: if is_hdr { st_tbl_hdr } else { st_tbl_row } }) { mut v =>
                             for ci in 0..cells.len() {
-                                v.col("md-tcol-$msg_id-$ri-$ci", ui.Box { w: .Fill }) { mut v =>
-                                    let ctxt = forge_ade_blood.ui.markdown.strip_inline_plain(cells[ci])
+                                v.col("md-tcol-$msg_id-$ri-$ci", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                                    let cleaned = clean_file_urls_for_display(cells[ci])
+                                    let ctxt = forge_ade_blood.ui.markdown.strip_inline_plain(cleaned)
                                     v.text("md-tc-$msg_id-$ri-$ci", ctxt, if is_hdr { st_tbl_htx } else { st_tbl_ctx })
+                                    if !is_hdr {
+                                        draw_clickable_file_pills(s, "md-tcf-$msg_id-$ri-$ci", cells[ci], mut v, pal)
+                                    }
                                 }
                             }
                         }
@@ -939,7 +963,7 @@ pub fn draw_markdown_message(
                     v.on_input_masked(ui.InputMask.of(.Wheel), { move ev =>
                         match ev.kind {
                             .Wheel { dx, dy, .. } => {
-                                if dx.abs() > 1.5 && dx.abs() > dy.abs() * 1.8 {
+                                if dx.abs() > 2.5 && dx.abs() > dy.abs() * 2.2 {
                                     .Send(Msg.PaneHScroll { dx })
                                 } else {
                                     .Pass

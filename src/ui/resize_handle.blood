@@ -35,8 +35,10 @@ pub fn draw_vertical_resize_handle(
                 _ => .None,
             }
         }
-        v.on_input { move ev =>
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Leave), { move ev =>
             match ev.kind {
+                .Move => .Send(Msg.SetCursor { kind: forge_ade_blood.core.wkwebview.CURSOR_COL_RESIZE }),
+                .Leave => .Send(Msg.SetCursor { kind: forge_ade_blood.core.wkwebview.CURSOR_ARROW }),
                 .Down { button: .Left, clicks } => {
                     if clicks >= 2 {
                         .Send(Msg.ResetResize { target })
@@ -46,7 +48,7 @@ pub fn draw_vertical_resize_handle(
                 }
                 _ => .Pass,
             }
-        }
+        })
     }
 }
 
@@ -72,8 +74,10 @@ pub fn draw_horizontal_resize_handle(
                 _ => .None,
             }
         }
-        v.on_input { move ev =>
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Leave), { move ev =>
             match ev.kind {
+                .Move => .Send(Msg.SetCursor { kind: forge_ade_blood.core.wkwebview.CURSOR_ROW_RESIZE }),
+                .Leave => .Send(Msg.SetCursor { kind: forge_ade_blood.core.wkwebview.CURSOR_ARROW }),
                 .Down { button: .Left, clicks } => {
                     if clicks >= 2 {
                         .Send(Msg.ResetResize { target })
@@ -83,6 +87,6 @@ pub fn draw_horizontal_resize_handle(
                 }
                 _ => .Pass,
             }
-        }
+        })
     }
 }

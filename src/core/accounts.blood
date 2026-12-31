@@ -23,9 +23,47 @@ pub struct AccountSummary {
     available_models_count: u64 = 0
 }
 
+/// Display-only quota bar (used by Quota & Accounts popover and Usage modal).
+@derive(Eq, Show)
+pub struct QuotaBar {
+    label: str
+    used_pct: u64 = 0
+    rem_pct: u64 = 0
+    reset_text: str = ""
+    known: bool = false
+}
+
+/// Safe display-only multi-provider account record loaded from `~/.forge-ade/accounts.json`
+/// (intentionally omits `homeDir`, emails/tokens, or any secrets).
+@derive(Eq, Show)
+pub struct ExternalAccount {
+    id: str
+    provider: str
+    is_default: bool = false
+    signed_in: bool = false
+    bars: Vec<QuotaBar> = []
+    usage_message: str = ""
+}
+
+/// Grouped provider quota entry matching Go `rail_popovers.go:railProviderQuota`.
+@derive(Eq, Show)
+pub struct RailProviderQuota {
+    id: str
+    name: str
+    provider: str
+    signed_in: bool = false
+    known: bool = false
+    peak_used_pct: u64 = 0
+    bars: Vec<QuotaBar> = []
+    message: str = ""
+}
+
 pub struct AccountsManager {
     data_dir: str = ""
     accounts: Vec<AccountSummary> = []
+    external_accounts: Vec<ExternalAccount> = []
+    live_glm_bars: Vec<QuotaBar> = []
+    live_glm_status: str = ""
 }
 
 pub fn AccountsManager.new(data_dir: str = "") -> AccountsManager {
@@ -60,6 +98,7 @@ priv fn count_arr(cur: std.json.Cursor, key: str) -> u64 {
 
 pub fn AccountsManager.load(mut am: AccountsManager) needs { std.sys.Fs } {
     am.accounts.clear()
+    am.external_accounts.clear()
     if am.data_dir.is_empty() {
         return
     }
@@ -127,6 +166,257 @@ pub fn AccountsManager.load(mut am: AccountsManager) needs { std.sys.Fs } {
             }
         }
     }
+    let ext_path = std.path.join(am.data_dir, "accounts.json")
+    if std.sys.Fs.exists(ext_path) ?? false {
+        let raw = std.sys.Fs.read_text(ext_path) catch { _ => "" }
+        let trimmed = raw.trim()
+        if trimmed.starts_with("{") {
+            let cur = std.json.Cursor.new(trimmed)
+            if (cur.opt_field("accounts") catch { _ => .None }) is .Some(arr) {
+                loop (i: u64 = 0) {
+                    let item = arr.index(i) catch { _ => break }
+                    let id = item.str_or("id", "") catch { _ => "" }
+                    let provider = item.str_or("provider", "") catch { _ => "" }
+                    if id.is_empty() || provider.is_empty() {
+                        continue(i + 1)
+                    }
+                    let is_def = item.bool_or("isDefault", false) catch { _ => false }
+                    let signed_in = item.bool_or("signedIn", false) catch { _ => false }
+                    let msg = item.str_or("usageMessage", "") catch { _ => "" }
+                    let bars: Vec<QuotaBar> = []
+                    if (item.opt_field("usageBars") catch { _ => .None }) is .Some(barr) {
+                        loop (bi: u64 = 0) {
+                            let b = barr.index(bi) catch { _ => break }
+                            let lbl = b.str_or("label", "") catch { _ => "" }
+                            let rst = b.str_or("resetText", "") catch { _ => "" }
+                            let has_used = (b.opt_field("usedPct") catch { _ => .None }) is .Some(_)
+                            let has_rem = (b.opt_field("remainingPct") catch { _ => .None }) is .Some(_)
+                            let used_p = if has_used { read_pct_u64(b, "usedPct") } else { 0 }
+                            let rem_p = if has_rem { read_pct_u64(b, "remainingPct") } else { 0 }
+                            if has_rem && !has_used {
+                                used_p = if rem_p >= 100 { 0 } else { 100 - rem_p }
+                            } else if has_used && !has_rem {
+                                rem_p = if used_p >= 100 { 0 } else { 100 - used_p }
+                            }
+                            if !lbl.is_empty() {
+                                bars.push(QuotaBar {
+                                    label: lbl,
+                                    used_pct: used_p,
+                                    rem_pct: rem_p,
+                                    reset_text: rst,
+                                    known: has_used || has_rem,
+                                })
+                            }
+                            continue(bi + 1)
+                        }
+                    }
+                    am.external_accounts.push(ExternalAccount {
+                        id,
+                        provider,
+                        is_default: is_def,
+                        signed_in,
+                        bars,
+                        usage_message: msg,
+                    })
+                    continue(i + 1)
+                }
+            }
+        }
+    }
+}
+
+pub fn is_glm_provider(id: str, name: str, base_url: str) -> bool {
+    let hay = forge_ade_blood.rakit.permission.to_lower_ascii("$id $name $base_url")
+    hay.contains("z.ai") || hay.contains("bigmodel") || hay.contains("zhipu") || hay.contains("glm")
+}
+
+priv fn provider_display_name(provider: str) -> str {
+    let p = forge_ade_blood.rakit.permission.to_lower_ascii(provider)
+    if p == "antigravity" { "Antigravity" }
+    else if p == "zai" || p == "glm" { "Z.AI GLM Coding Plan" }
+    else if p == "claude" { "Claude" }
+    else if p == "codex" { "Codex" }
+    else if p == "grok" { "Grok" }
+    else { provider.clone() }
+}
+
+priv fn find_external_account(am: AccountsManager, provider: str) -> Option<ExternalAccount> {
+    let p_low = forge_ade_blood.rakit.permission.to_lower_ascii(provider)
+    let fallback: Option<ExternalAccount> = .None
+    for a in am.external_accounts {
+        if forge_ade_blood.rakit.permission.to_lower_ascii(a.provider) == p_low {
+            if a.is_default { return .Some(a.clone()) }
+            if fallback is .None { fallback = .Some(a.clone()) }
+        }
+    }
+    fallback
+}
+
+/// Collect multi-provider quota rows matching Go `rail_popovers.go:collectRailQuotas`.
+/// Never fabricates percentages: unknown windows stay `known: false`.
+pub fn AccountsManager.collect_rail_quotas(am: AccountsManager, has_glm_profile: bool) -> Vec<RailProviderQuota> {
+    let out: Vec<RailProviderQuota> = []
+    // 1. Antigravity (prefer active antigravity_accounts.json with quotaKnown, else accounts.json bars)
+    if am.active_account() is .Some(acc) {
+        if acc.quota_known {
+            let g5_used: u64 = if acc.gemini_5h_pct >= 100 { 0 } else { 100 - acc.gemini_5h_pct }
+            let gw_used: u64 = if acc.gemini_weekly_pct >= 100 { 0 } else { 100 - acc.gemini_weekly_pct }
+            let peak: u64 = if g5_used > gw_used { g5_used } else { gw_used }
+            out.push(RailProviderQuota {
+                id: "antigravity",
+                name: "Antigravity",
+                provider: "antigravity",
+                signed_in: true,
+                known: true,
+                peak_used_pct: peak,
+                bars: [
+                    QuotaBar { label: "5h Window", used_pct: g5_used, rem_pct: acc.gemini_5h_pct, reset_text: acc.gemini_5h_reset.clone(), known: true },
+                    QuotaBar { label: "Weekly", used_pct: gw_used, rem_pct: acc.gemini_weekly_pct, reset_text: acc.gemini_weekly_reset.clone(), known: true },
+                ],
+                message: acc.email.clone(),
+            })
+        } else if find_external_account(am, "antigravity") is .Some(ea) {
+            let peak: u64 = 0
+            let any_known = false
+            for b in ea.bars {
+                if b.known {
+                    any_known = true
+                    if b.used_pct > peak { peak = b.used_pct }
+                }
+            }
+            out.push(RailProviderQuota {
+                id: "antigravity",
+                name: "Antigravity",
+                provider: "antigravity",
+                signed_in: ea.signed_in,
+                known: any_known,
+                peak_used_pct: peak,
+                bars: ea.bars.clone(),
+                message: ea.usage_message.clone(),
+            })
+        } else {
+            out.push(RailProviderQuota {
+                id: "antigravity",
+                name: "Antigravity",
+                provider: "antigravity",
+                signed_in: true,
+                known: false,
+                peak_used_pct: 0,
+                bars: [],
+                message: acc.email.clone(),
+            })
+        }
+    } else if find_external_account(am, "antigravity") is .Some(ea) {
+        let peak: u64 = 0
+        let any_known = false
+        for b in ea.bars {
+            if b.known {
+                any_known = true
+                if b.used_pct > peak { peak = b.used_pct }
+            }
+        }
+        out.push(RailProviderQuota {
+            id: "antigravity",
+            name: "Antigravity",
+            provider: "antigravity",
+            signed_in: ea.signed_in,
+            known: any_known,
+            peak_used_pct: peak,
+            bars: ea.bars.clone(),
+            message: ea.usage_message.clone(),
+        })
+    }
+
+    // 2. Z.AI GLM Coding Plan (prefer live fetched bars, then accounts.json, then honest empty)
+    if !am.live_glm_bars.is_empty() {
+        let peak: u64 = 0
+        let any_known = false
+        for b in am.live_glm_bars {
+            if b.known {
+                any_known = true
+                if b.used_pct > peak { peak = b.used_pct }
+            }
+        }
+        out.push(RailProviderQuota {
+            id: "zai",
+            name: "Z.AI GLM Coding Plan",
+            provider: "zai",
+            signed_in: true,
+            known: any_known,
+            peak_used_pct: peak,
+            bars: am.live_glm_bars.clone(),
+            message: am.live_glm_status.clone(),
+        })
+    } else if find_external_account(am, "zai") is .Some(ea) {
+        let peak: u64 = 0
+        let any_known = false
+        for b in ea.bars {
+            if b.known {
+                any_known = true
+                if b.used_pct > peak { peak = b.used_pct }
+            }
+        }
+        out.push(RailProviderQuota {
+            id: "zai",
+            name: "Z.AI GLM Coding Plan",
+            provider: "zai",
+            signed_in: ea.signed_in,
+            known: any_known,
+            peak_used_pct: peak,
+            bars: ea.bars.clone(),
+            message: ea.usage_message.clone(),
+        })
+    } else if has_glm_profile {
+        out.push(RailProviderQuota {
+            id: "zai",
+            name: "Z.AI GLM Coding Plan",
+            provider: "zai",
+            signed_in: true,
+            known: false,
+            peak_used_pct: 0,
+            bars: [],
+            message: "",
+        })
+    }
+
+    // 3. Claude, Codex, Grok (matching Go rail_popovers.go order & screenshot 16.48.32)
+    for prov in ["claude", "codex", "grok"] {
+        if find_external_account(am, prov) is .Some(ea) {
+            if !ea.signed_in && ea.bars.is_empty() { continue }
+            let peak: u64 = 0
+            let any_known = false
+            for b in ea.bars {
+                if b.known {
+                    any_known = true
+                    if b.used_pct > peak { peak = b.used_pct }
+                }
+            }
+            out.push(RailProviderQuota {
+                id: prov.clone(),
+                name: provider_display_name(prov),
+                provider: prov.clone(),
+                signed_in: ea.signed_in,
+                known: any_known,
+                peak_used_pct: peak,
+                bars: ea.bars.clone(),
+                message: ea.usage_message.clone(),
+            })
+        }
+    }
+    out
+}
+
+pub fn AccountsManager.peak_used_pct(am: AccountsManager, has_glm_profile: bool) -> (u64, bool) {
+    let qs = am.collect_rail_quotas(has_glm_profile)
+    let peak: u64 = 0
+    let any_known = false
+    for q in qs {
+        if q.known {
+            any_known = true
+            if q.peak_used_pct > peak { peak = q.peak_used_pct }
+        }
+    }
+    (peak, any_known)
 }
 
 pub fn AccountsManager.active_count(am: AccountsManager) -> u64 {
@@ -165,6 +455,133 @@ pub fn AccountsManager.quota_health_label(am: AccountsManager) -> str {
         }
     }
     "All Healthy"
+}
+
+/// Resolve `https://<host>/api/monitor/usage/quota/limit` matching Go `core/quota/glm.go`.
+pub fn resolve_glm_quota_url(base_url: str) -> str {
+    let trimmed = base_url.trim()
+    if trimmed.contains("://") {
+        let sp = trimmed.split("://")
+        if sp.len() >= 2 {
+            let rest = sp[1]
+            let hp = rest.split("/")
+            if !hp.is_empty() && !hp[0].trim().is_empty() {
+                return "${sp[0]}://${hp[0]}/api/monitor/usage/quota/limit"
+            }
+        }
+    }
+    "https://api.z.ai/api/monitor/usage/quota/limit"
+}
+
+priv fn glm_limit_label(item_type: str, unit: u64, number: u64) -> str {
+    let t = forge_ade_blood.rakit.permission.to_lower_ascii(item_type)
+    if t.contains("time") || t.contains("mcp") {
+        "MCP / Web Tools"
+    } else if t.contains("token") {
+        if unit == 3 && number > 0 {
+            "${number}-Hour Token Quota"
+        } else if unit == 5 && number > 0 {
+            "${number}-Day Token Quota"
+        } else {
+            "Token Quota"
+        }
+    } else if !item_type.trim().is_empty() {
+        item_type.clone()
+    } else {
+        "Quota Window"
+    }
+}
+
+priv fn parse_glm_limits_json(body: str) -> Vec<QuotaBar> {
+    let out: Vec<QuotaBar> = []
+    let trimmed = body.trim()
+    if !trimmed.starts_with("{") { return out }
+    let cur = std.json.Cursor.new(trimmed)
+    let limits_opt: Option<std.json.Cursor> = .None
+    if (cur.opt_field("data") catch { _ => .None }) is .Some(data) {
+        limits_opt = data.opt_field("limits") catch { _ => .None }
+    }
+    if limits_opt is .None {
+        limits_opt = cur.opt_field("limits") catch { _ => .None }
+    }
+    if limits_opt is .Some(arr) {
+        loop (i: u64 = 0) {
+            let item = arr.index(i) catch { _ => break }
+            let itype = item.str_or("type", "") catch { _ => "" }
+            let unit = item.u64_or("unit", 0) catch { _ => 0 }
+            let num = item.u64_or("number", 0) catch { _ => 0 }
+            let has_pct = (item.opt_field("percentage") catch { _ => .None }) is .Some(_)
+            let used_p = if has_pct { read_pct_u64(item, "percentage") } else { 0 }
+            let rem_p = if used_p >= 100 { 0 } else { 100 - used_p }
+            if has_pct {
+                out.push(QuotaBar {
+                    label: glm_limit_label(itype, unit, num),
+                    used_pct: used_p,
+                    rem_pct: rem_p,
+                    reset_text: "",
+                    known: true,
+                })
+            }
+            continue(i + 1)
+        }
+    }
+    out
+}
+
+/// Live fetch Z.AI / BigModel Coding Plan quota via curl (10s timeout, Bearer then raw token).
+pub fn AccountsManager.refresh_glm_quota(mut am: AccountsManager, base_url: str, api_key: str) -> str needs { std.sys.Process } {
+    let key = api_key.trim()
+    if key.is_empty() {
+        am.live_glm_status = "API key missing"
+        return am.live_glm_status.clone()
+    }
+    let endpoint = resolve_glm_quota_url(base_url)
+    for try_idx in 0..2 {
+        let auth = if try_idx == 0 { "Authorization: Bearer $key" } else { "Authorization: $key" }
+        let cmd = std.sys.command("curl")
+        cmd.args.push("-sS")
+        cmd.args.push("--max-time")
+        cmd.args.push("10")
+        cmd.args.push("-w")
+        cmd.args.push("\n%{http_code}")
+        cmd.args.push("-H")
+        cmd.args.push(auth)
+        cmd.args.push("-H")
+        cmd.args.push("Accept: application/json")
+        cmd.args.push(endpoint.clone())
+        let out = std.sys.Process.run_status(cmd) catch { _ => {
+            am.live_glm_status = "Network error"
+            return am.live_glm_status.clone()
+        } }
+        let full = out.stdout.trim()
+        let lines = full.split("\n")
+        if lines.is_empty() { continue }
+        let code_str = lines[lines.len() - 1].trim()
+        if code_str == "401" || code_str == "403" {
+            if try_idx == 0 { continue }
+            am.live_glm_status = "HTTP $code_str"
+            return am.live_glm_status.clone()
+        }
+        if code_str != "200" {
+            am.live_glm_status = "HTTP $code_str"
+            return am.live_glm_status.clone()
+        }
+        let body = ""
+        for li in 0..(lines.len() - 1) {
+            if li > 0 { body.push("\n") }
+            body.push(lines[li])
+        }
+        let bars = parse_glm_limits_json(body)
+        if !bars.is_empty() {
+            am.live_glm_bars = bars
+            am.live_glm_status = "Live · ${am.live_glm_bars.len()} windows"
+            return am.live_glm_status.clone()
+        }
+        am.live_glm_status = "No quota windows returned"
+        return am.live_glm_status.clone()
+    }
+    am.live_glm_status = "Refresh failed"
+    am.live_glm_status.clone()
 }
 
 /// UI-only active switch until `agy` CLI handoff is wired (reload restores disk flags).

@@ -67,12 +67,12 @@ pub fn draw_agent_inspector(
         radius: 8.0,
         pad: ui.Insets.all(10.0),
     })
-    let st_eyebrow = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.0) })
-    let st_med = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.5) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(11.0) })
-    let st_run = v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_mono_semibold(11.0) })
+    let st_eyebrow = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(10.0, .Bold) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
+    let st_med = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.5, .Medium) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(11.0, .SemiBold) })
+    let st_run = v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font_mono(11.0, .SemiBold) })
 
     v.scroll("ai-insp-scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
         // 1. Active Plan / Goal

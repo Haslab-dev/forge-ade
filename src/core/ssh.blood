@@ -94,7 +94,157 @@ pub fn expand_tilde(path: str, home: str) -> str {
     path.clone()
 }
 
-/// Build SSH command arguments with TOFU host-key pinning & ControlMaster multiplexing.
+/// Safe POSIX single-quote escaper (`'` -> `'\''`) — prevents all shell injection in remote commands.
+pub fn shell_quote(s: str) -> str {
+    let escaped = s.replace("'", "'\\''")
+    "'${escaped}'"
+}
+
+/// FNV-1a 32-bit hash for deterministic tmux session naming (`forge-<id>-<hash>`).
+priv fn fnv32_hex(s: str) -> str {
+    let h: u64 = 2166136261u64
+    for i in 0..s.len() {
+        h = h ^ s.byte(i).to_u64()
+        h = (h * 16777619u64) & 0xFFFFFFFFu64
+    }
+    "${h}"
+}
+
+pub fn control_socket_dir(data_dir: str) -> str {
+    std.path.join(data_dir, "ssh_sockets")
+}
+
+pub fn control_socket_path(data_dir: str) -> str {
+    std.path.join(control_socket_dir(data_dir), "cm-%r@%h-%p")
+}
+
+/// Validate an SSH port number strictly within `1..=65535`.
+pub fn parse_valid_port(raw: str) -> Option<u64> {
+    let tr = raw.trim()
+    if tr.is_empty() { return .None }
+    let val: u64 = 0
+    for i in 0..tr.len() {
+        let b = tr.byte(i)
+        if b < '0' || b > '9' { return .None }
+        val = val * 10 + (b - '0').to_u64()
+        if val > 65535 { return .None }
+    }
+    if val >= 1 && val <= 65535 { .Some(val) } else { .None }
+}
+
+/// Run an SFTP batch script over the private `ControlMaster` socket (`sftp -b -`).
+pub fn run_sftp_batch(
+    data_dir: str,
+    home: str,
+    prof: SshHostProfile,
+    batch_cmds: str,
+) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    ensure_private_ssh_dirs(data_dir)
+    let tmp_batch = std.path.join(control_socket_dir(data_dir), "sftp-batch-${prof.id}.tmp")
+    std.sys.write_text(tmp_batch, batch_cmds) catch { e => return .Err("batch write failed: $e") }
+    let target = "${prof.username}@${prof.host}"
+    let hk = host_key_file(data_dir, prof.host, prof.port)
+    let cmd = std.sys.command("sftp")
+    cmd.args.push("-q")
+    cmd.args.push("-b")
+    cmd.args.push(tmp_batch.clone())
+    cmd.args.push("-P")
+    cmd.args.push("${prof.port}")
+    cmd.args.push("-o")
+    cmd.args.push("BatchMode=yes")
+    cmd.args.push("-o")
+    cmd.args.push("ControlMaster=auto")
+    cmd.args.push("-o")
+    cmd.args.push("ControlPersist=60")
+    cmd.args.push("-o")
+    cmd.args.push("ControlPath=${control_socket_path(data_dir)}")
+    cmd.args.push("-o")
+    cmd.args.push("UserKnownHostsFile=${hk}")
+    cmd.args.push("-o")
+    cmd.args.push("StrictHostKeyChecking=accept-new")
+    if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
+        let kp = expand_tilde(prof.key_path.trim(), home)
+        if std.sys.Fs.exists(kp) ?? false {
+            cmd.args.push("-i")
+            cmd.args.push(kp)
+        }
+    }
+    cmd.args.push(target)
+    let res = try std.sys.Process.run_status(cmd)
+    std.sys.Fs.remove(tmp_batch) catch { _ => {} }
+    match res {
+        .Ok(out) => {
+            match out.status {
+                .Code { code } => {
+                    if code == 0 { .Ok(out.stdout) } else { .Err(out.stderr.trim()) }
+                }
+                _ => .Err("sftp terminated abnormally"),
+            }
+        }
+        .Err(e) => .Err("sftp exec failed: $e"),
+    }
+}
+
+/// Create a remote directory via `sftp -b -` batch mode.
+pub fn sftp_mkdir(data_dir: str, home: str, prof: SshHostProfile, remote_dir: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    run_sftp_batch(data_dir, home, prof, "mkdir ${shell_quote(remote_dir)}\n")
+}
+
+/// Rename a remote file or directory via `sftp -b -` batch mode.
+pub fn sftp_rename(data_dir: str, home: str, prof: SshHostProfile, old_path: str, new_path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    run_sftp_batch(data_dir, home, prof, "rename ${shell_quote(old_path)} ${shell_quote(new_path)}\n")
+}
+
+/// Upload a local file to a remote destination via `sftp -b -` batch mode.
+pub fn sftp_upload(data_dir: str, home: str, prof: SshHostProfile, local_path: str, remote_path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    run_sftp_batch(data_dir, home, prof, "put ${shell_quote(local_path)} ${shell_quote(remote_path)}\n")
+}
+
+/// Download a remote file to a local path via `sftp -b -` batch mode.
+pub fn sftp_download(data_dir: str, home: str, prof: SshHostProfile, remote_path: str, local_path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    run_sftp_batch(data_dir, home, prof, "get ${shell_quote(remote_path)} ${shell_quote(local_path)}\n")
+}
+
+/// Delete a remote file via `sftp -b -` batch mode.
+pub fn sftp_rm(data_dir: str, home: str, prof: SshHostProfile, remote_path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    run_sftp_batch(data_dir, home, prof, "rm ${shell_quote(remote_path)}\n")
+}
+
+/// Write a temporary `0700` `SSH_ASKPASS` helper script delivering `secret` safely (caller must remove after use).
+pub fn write_askpass_helper(data_dir: str, tag: str, secret: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if secret.is_empty() { return .None }
+    ensure_private_ssh_dirs(data_dir)
+    let path = std.path.join(control_socket_dir(data_dir), "askpass-${tag}.sh")
+    let body = "#!/bin/sh\nprintf '%s\\n' ${shell_quote(secret)}\n"
+    std.sys.write_text(path, body) catch { _ => return .None }
+    let chmod = std.sys.command("chmod")
+    chmod.args.push("0700")
+    chmod.args.push(path.clone())
+    let _ = try std.sys.Process.run_status(chmod)
+    .Some(path)
+}
+
+/// Remove a temporary `SSH_ASKPASS` helper script securely.
+pub fn remove_askpass_helper(path: str) needs { std.sys.Fs } {
+    if !path.is_empty() {
+        std.sys.Fs.remove(path) catch { _ => {} }
+    }
+}
+
+pub fn ensure_private_ssh_dirs(data_dir: str) needs { std.sys.Fs, std.sys.Process } {
+    if data_dir.is_empty() { return }
+    let kd = std.path.join(data_dir, "ssh_host_keys")
+    let sd = control_socket_dir(data_dir)
+    let _ = try std.sys.Fs.make_dir_all(kd.clone())
+    let _ = try std.sys.Fs.make_dir_all(sd.clone())
+    let c1 = std.sys.command("chmod")
+    c1.args.push("0700")
+    c1.args.push(kd)
+    c1.args.push(sd)
+    let _ = std.sys.Process.run(c1) catch { _ => return }
+}
+
+/// Build SSH command arguments with TOFU host-key pinning & private ControlMaster multiplexing.
 pub fn build_ssh_base_args(data_dir: str, home: str, prof: SshHostProfile) -> Vec<str> {
     let args: Vec<str> = []
     args.push("-p")
@@ -113,7 +263,7 @@ pub fn build_ssh_base_args(data_dir: str, home: str, prof: SshHostProfile) -> Ve
     args.push("-o")
     args.push("ControlPersist=600")
     args.push("-o")
-    args.push("ControlPath=/tmp/forge-ssh-%r@%h:%p")
+    args.push("ControlPath=${control_socket_path(data_dir)}")
     if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
         args.push("-i")
         args.push(expand_tilde(prof.key_path.trim(), home))
@@ -122,21 +272,118 @@ pub fn build_ssh_base_args(data_dir: str, home: str, prof: SshHostProfile) -> Ve
     args
 }
 
-/// Build interactive SSH PTY arguments auto-attaching/resuming per-workspace tmux session.
+/// Gracefully close the multiplexed ControlMaster socket for a host.
+pub fn close_control_master(data_dir: str, home: str, prof: SshHostProfile) needs { std.sys.Process } {
+    let cmd = std.sys.command("ssh")
+    cmd.args.push("-O")
+    cmd.args.push("exit")
+    for a in build_ssh_base_args(data_dir, home, prof) {
+        cmd.args.push(a.clone())
+    }
+    let _ = std.sys.Process.run(cmd) catch { _ => return }
+}
+
+/// Build deterministic tmux session name matching Go `remotefs`: `forge-<id>-<hash>`.
+pub fn tmux_session_name(prof: SshHostProfile, suffix: str = "") -> str {
+    let safe_id = prof.id.replace(" ", "_").replace("/", "_").replace("'", "")
+    let h = fnv32_hex("${prof.id}:${prof.remote_path}")
+    if suffix.trim().is_empty() {
+        "forge-${safe_id}-${h}"
+    } else {
+        "forge-${safe_id}-${h}-${suffix.trim()}"
+    }
+}
+
+/// Build interactive SSH PTY arguments auto-attaching/resuming per-workspace tmux session with mouse & 50k history.
 pub fn build_interactive_ssh_args(data_dir: str, home: str, prof: SshHostProfile) -> Vec<str> {
     let args = build_ssh_base_args(data_dir, home, prof)
-    let out: Vec<str> = ["-t"]
+    let out: Vec<str> = ["-t", "-o", "ConnectTimeout=10", "-o", "ConnectionAttempts=1"]
     for a in args { out.push(a.clone()) }
     let rdir = if prof.remote_path.trim().is_empty() { "~" } else { prof.remote_path.trim() }
-    let safe_id = prof.id.replace(" ", "_").replace("/", "_")
-    out.push("cd '${rdir}' 2>/dev/null || true; if command -v tmux >/dev/null 2>&1; then tmux new-session -A -s 'forge-${safe_id}'; else exec $$SHELL -l; fi")
+    let tname = shell_quote(tmux_session_name(prof))
+    let qdir = shell_quote(rdir)
+    out.push("cd ${qdir} 2>/dev/null || true; if command -v tmux >/dev/null 2>&1; then tmux set-option -g mouse on 2>/dev/null || true; tmux set-option -g history-limit 50000 2>/dev/null || true; tmux new-session -A -s ${tname}; else exec \"$$SHELL\" -l; fi")
     out
 }
 
-/// List directory entries on remote SSH host (used for `ssh://<id>/<path>` Explorer).
+/// Wrap `/usr/bin/ssh` in a `/bin/sh -c` launcher that prints immediate connection status & exit hint so the user never stares at a blank screen.
+pub fn build_interactive_ssh_shell_cmd(data_dir: str, home: str, prof: SshHostProfile) -> str {
+    let ssh_args = build_interactive_ssh_args(data_dir, home, prof)
+    let target = "${prof.username}@${prof.host}:${prof.port}"
+    let cmd = "printf '\\033[90mConnecting to %s...\\033[0m\\r\\n' ${shell_quote(target)}; /usr/bin/ssh"
+    for a in ssh_args {
+        cmd = "${cmd} ${shell_quote(a)}"
+    }
+    "${cmd}; rc=$$?; if [ $$rc -ne 0 ]; then printf '\\r\\n\\033[31mSSH exited (code %s). Check host reachability, port, or SSH key, then click Reconnect.\\033[0m\\r\\n' \"$$rc\"; fi; exit $$rc"
+}
+
+/// Import host definitions from `~/.ssh/config`.
+pub fn parse_ssh_config(raw: str) -> Vec<SshHostProfile> {
+    let out: Vec<SshHostProfile> = []
+    let cur_alias = ""
+    let cur_host = ""
+    let cur_user = "root"
+    let cur_port: u64 = 22
+    let cur_key = ""
+    for line in raw.lines() {
+        let tr = line.trim()
+        if tr.is_empty() || tr.starts_with("#") { continue }
+        let low = forge_ade_blood.rakit.permission.to_lower_ascii(tr)
+        if low.starts_with("host ") {
+            if !cur_alias.is_empty() && !cur_alias.contains("*") && !cur_alias.contains("?") {
+                let h = if cur_host.is_empty() { cur_alias.clone() } else { cur_host.clone() }
+                out.push(SshHostProfile {
+                    id: "sshcfg-${cur_alias}",
+                    label: cur_alias.clone(),
+                    host: h,
+                    port: cur_port,
+                    username: cur_user.clone(),
+                    auth_method: if cur_key.is_empty() { "agent" } else { "key_file" },
+                    key_path: if cur_key.is_empty() { "~/.ssh/id_ed25519" } else { cur_key.clone() },
+                    remote_path: "~",
+                })
+            }
+            cur_alias = tr[5..tr.len()].trim()
+            cur_host = ""
+            cur_user = "root"
+            cur_port = 22
+            cur_key = ""
+        } else if low.starts_with("hostname ") {
+            cur_host = tr[9..tr.len()].trim()
+        } else if low.starts_with("user ") {
+            cur_user = tr[5..tr.len()].trim()
+        } else if low.starts_with("port ") {
+            let p_str = tr[5..tr.len()].trim()
+            let pv: u64 = 0
+            for pi in 0..p_str.len() {
+                let b = p_str.byte(pi)
+                if b >= '0' && b <= '9' { pv = pv * 10 + (b - '0').to_u64() }
+            }
+            if pv >= 1 && pv <= 65535 { cur_port = pv }
+        } else if low.starts_with("identityfile ") {
+            cur_key = tr[13..tr.len()].trim()
+        }
+    }
+    if !cur_alias.is_empty() && !cur_alias.contains("*") && !cur_alias.contains("?") {
+        let h = if cur_host.is_empty() { cur_alias.clone() } else { cur_host.clone() }
+        out.push(SshHostProfile {
+            id: "sshcfg-${cur_alias}",
+            label: cur_alias.clone(),
+            host: h,
+            port: cur_port,
+            username: cur_user,
+            auth_method: if cur_key.is_empty() { "agent" } else { "key_file" },
+            key_path: if cur_key.is_empty() { "~/.ssh/id_ed25519" } else { cur_key },
+            remote_path: "~",
+        })
+    }
+    out
+}
+
+/// List directory entries on remote SSH host with real size, dir flag, and POSIX quoting.
 pub fn list_remote_dir(data_dir: str, home: str, prof: SshHostProfile, dir: str) -> Vec<RemoteFileEntry> needs { std.sys.Fs, std.sys.Process } {
     let out: Vec<RemoteFileEntry> = []
-    let _ = try std.sys.Fs.make_dir_all(std.path.join(data_dir, "ssh_host_keys"))
+    ensure_private_ssh_dirs(data_dir)
     let cmd = std.sys.command("ssh")
     cmd.args.push("-o")
     cmd.args.push("BatchMode=yes")
@@ -146,7 +393,7 @@ pub fn list_remote_dir(data_dir: str, home: str, prof: SshHostProfile, dir: str)
         cmd.args.push(a.clone())
     }
     let target = if dir.trim().is_empty() { prof.remote_path.clone() } else { dir.clone() }
-    cmd.args.push("ls -1Ap '${target}' 2>/dev/null")
+    cmd.args.push("ls -1Ap -- ${shell_quote(target)} 2>/dev/null")
     let res = std.sys.Process.run(cmd) catch { _ => return out }
     for line in res.stdout.lines() {
         let tr = line.trim()
@@ -159,9 +406,9 @@ pub fn list_remote_dir(data_dir: str, home: str, prof: SshHostProfile, dir: str)
     out
 }
 
-/// Read a remote file over SSH (used for `ssh://` Editor tabs).
+/// Read a remote file over SSH with strict POSIX quoting.
 pub fn read_remote_file(data_dir: str, home: str, prof: SshHostProfile, remote_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
-    let _ = try std.sys.Fs.make_dir_all(std.path.join(data_dir, "ssh_host_keys"))
+    ensure_private_ssh_dirs(data_dir)
     let cmd = std.sys.command("ssh")
     cmd.args.push("-o")
     cmd.args.push("BatchMode=yes")
@@ -170,49 +417,89 @@ pub fn read_remote_file(data_dir: str, home: str, prof: SshHostProfile, remote_p
     for a in build_ssh_base_args(data_dir, home, prof) {
         cmd.args.push(a.clone())
     }
-    cmd.args.push("cat '${remote_path}'")
+    cmd.args.push("cat -- ${shell_quote(remote_path)}")
     let res = std.sys.Process.run(cmd) catch { _ => return .None }
     let _ = res.status
     .Some(res.stdout)
 }
 
-/// Upload a local file to remote SSH host via `scp` over the multiplexed ControlMaster connection.
+/// Write a remote file atomically via temp file + `mv` over SSH ControlMaster.
+pub fn write_remote_file(data_dir: str, home: str, prof: SshHostProfile, remote_path: str, content: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    ensure_private_ssh_dirs(data_dir)
+    let tmp_local = "/tmp/forge_ssh_put.tmp"
+    std.sys.write_text(tmp_local, content) catch { _ => return false }
+    let ok = upload_local_file(data_dir, home, prof, tmp_local, "${remote_path}.tmp")
+    std.sys.Fs.remove(tmp_local) catch { _ => {} }
+    if !ok { return false }
+    let cmd = std.sys.command("ssh")
+    cmd.args.push("-o")
+    cmd.args.push("BatchMode=yes")
+    cmd.args.push("-o")
+    cmd.args.push("ConnectTimeout=8")
+    for a in build_ssh_base_args(data_dir, home, prof) {
+        cmd.args.push(a.clone())
+    }
+    cmd.args.push("mv -- ${shell_quote(remote_path)}.tmp ${shell_quote(remote_path)}")
+    let res = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match res.status { .Code { code } => code == 0, _ => false }
+}
+
+/// Upload a local file to remote SSH host via `scp` with strict TOFU host-key pinning & private ControlPath.
 pub fn upload_local_file(data_dir: str, home: str, prof: SshHostProfile, local_path: str, remote_dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
-    let _ = try std.sys.Fs.make_dir_all(std.path.join(data_dir, "ssh_host_keys"))
+    ensure_private_ssh_dirs(data_dir)
     let cmd = std.sys.command("scp")
     cmd.args.push("-P")
     cmd.args.push("${prof.port}")
     cmd.args.push("-o")
-    cmd.args.push("ControlPath=/tmp/forge-ssh-%r@%h:%p")
+    cmd.args.push("StrictHostKeyChecking=accept-new")
+    cmd.args.push("-o")
+    cmd.args.push("UserKnownHostsFile=${host_key_file(data_dir, prof.host, prof.port)}")
+    cmd.args.push("-o")
+    cmd.args.push("ControlPath=${control_socket_path(data_dir)}")
     if prof.auth_method == "key_file" && !prof.key_path.trim().is_empty() {
         cmd.args.push("-i")
         cmd.args.push(expand_tilde(prof.key_path.trim(), home))
     }
     cmd.args.push(local_path.clone())
     cmd.args.push("${prof.username}@${prof.host}:${remote_dir}")
-    let res = std.sys.Process.run(cmd) catch { _ => return false }
-    let _ = res.status
-    true
+    let res = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match res.status { .Code { code } => code == 0, _ => false }
 }
 
-/// Test SSH connectivity cleanly with BatchMode & ConnectTimeout=5.
+/// Test SSH connectivity cleanly with BatchMode=yes, ConnectTimeout=5, ConnectionAttempts=1.
 pub fn test_connection(data_dir: str, home: str, prof: SshHostProfile) -> str needs { std.sys.Fs, std.sys.Process } {
     if prof.host.trim().is_empty() { return "Host is required" }
+    if prof.port < 1 || prof.port > 65535 { return "Port must be 1–65535" }
+    ensure_private_ssh_dirs(data_dir)
     let cmd = std.sys.command("ssh")
+    cmd.args.push("-o")
+    cmd.args.push("BatchMode=yes")
+    cmd.args.push("-o")
+    cmd.args.push("ConnectTimeout=5")
+    cmd.args.push("-o")
+    cmd.args.push("ConnectionAttempts=1")
     for a in build_ssh_base_args(data_dir, home, prof) {
         cmd.args.push(a.clone())
     }
     cmd.args.push("echo FORGE_SSH_OK")
-    let out = std.sys.Process.run(cmd) catch {
-        std.sys.Nonzero { output } => {
-            let err = output.stderr.trim()
-            return if err.is_empty() { "SSH failed (exit ${output.status})" } else { err }
-        }
+    let out = std.sys.Process.run_status(cmd) catch {
         _ => return "Failed to run ssh"
     }
-    if out.stdout.contains("FORGE_SSH_OK") {
-        "Connected (${prof.username}@${prof.host})"
-    } else {
-        "SSH handshake incomplete"
+    match out.status {
+        .Code { code } => {
+            if code == 0 && out.stdout.contains("FORGE_SSH_OK") {
+                "Connected (${prof.username}@${prof.host})"
+            } else {
+                let err = out.stderr.trim()
+                if err.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+                    "Host key mismatch! Delete ${host_key_file(data_dir, prof.host, prof.port)} to re-trust."
+                } else if !err.is_empty() {
+                    err
+                } else {
+                    "SSH failed (exit ${code})"
+                }
+            }
+        }
+        _ => "SSH connection interrupted",
     }
 }

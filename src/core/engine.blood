@@ -39,6 +39,15 @@ pub struct ForgeEngine {
     cached_rail_shortcuts: Vec<RailShortcut> = []
     workspace_files_loaded: bool = false
     sidebar_width: f32 = 248.0
+    right_drawer_width: f32 = 344.0
+    bottom_terminal_height: f32 = 240.0
+    studio_chat_width: f32 = 300.0
+    drawer_pinned: bool = false
+    show_right_drawer: bool = false
+    coding_pet_enabled: bool = false
+    coding_pet_size: str = "Normal"
+    pinned_session_ids: Vec<str> = []
+    archived_session_ids: Vec<str> = []
     active_session_pref: str = ""
     active_agent_pref: str = ""
     today_stamp: str = ""
@@ -164,20 +173,45 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
         eng.theme.diff_scheme = diff_s
     }
     eng.theme.glass_enabled = cur.bool_or("glass_enabled", false) catch { _ => false }
-    let g_op = cur.f64_or("glass_opacity", 0.72) catch { _ => 0.72 }
-    if g_op >= 0.35 && g_op <= 0.96 {
+    let g_op = cur.f64_or("glass_opacity", 0.42) catch { _ => 0.42 }
+    if g_op >= 0.0 && g_op <= 0.95 {
         eng.theme.glass_opacity = g_op.to_f32()
     }
     let bg_k = cur.str_or("background_kind", "") catch { _ => "" }
     if !bg_k.is_empty() { eng.theme.background_kind = bg_k }
     let bg_p = cur.str_or("background_preset", "") catch { _ => "" }
     if !bg_p.is_empty() { eng.theme.background_preset = bg_p }
+    let bg_b = cur.f64_or("background_blur", 0.0) catch { _ => 0.0 }
+    if bg_b >= 0.0 && bg_b <= 36.0 { eng.theme.background_blur = bg_b.to_f32() }
     let show_sb = cur.bool_or("show_left_sidebar", true) catch { _ => true }
     eng.show_left_sidebar = show_sb
     let sb_w = cur.f64_or("left_sidebar_width", 248.0) catch { _ => 248.0 }
-    if sb_w >= 220.0 && sb_w <= 420.0 {
+    if sb_w >= 200.0 && sb_w <= 600.0 {
         eng.sidebar_width = sb_w.to_f32()
     }
+    let dr_w = cur.f64_or("right_drawer_width", 344.0) catch { _ => 344.0 }
+    if dr_w >= 280.0 && dr_w <= 750.0 {
+        eng.right_drawer_width = dr_w.to_f32()
+    }
+    let tm_h = cur.f64_or("bottom_terminal_height", 240.0) catch { _ => 240.0 }
+    if tm_h >= 120.0 && tm_h <= 600.0 {
+        eng.bottom_terminal_height = tm_h.to_f32()
+    }
+    let st_w = cur.f64_or("studio_chat_width", 300.0) catch { _ => 300.0 }
+    if st_w >= 240.0 && st_w <= 560.0 {
+        eng.studio_chat_width = st_w.to_f32()
+    }
+    eng.drawer_pinned = cur.bool_or("drawer_pinned", false) catch { _ => false }
+    eng.show_right_drawer = cur.bool_or("show_right_drawer", false) catch { _ => false }
+    eng.settings.auto_save = cur.bool_or("auto_save", eng.settings.auto_save) catch { _ => eng.settings.auto_save }
+    eng.settings.enable_snapshots = cur.bool_or("enable_snapshots", eng.settings.enable_snapshots) catch { _ => eng.settings.enable_snapshots }
+    let sh_pref = cur.str_or("settings_shell", "") catch { _ => "" }
+    if !sh_pref.is_empty() { eng.settings.default_shell = sh_pref }
+    eng.coding_pet_enabled = cur.bool_or("coding_pet_enabled", false) catch { _ => false }
+    let pet_sz = cur.str_or("coding_pet_size", "") catch { _ => "" }
+    if !pet_sz.is_empty() { eng.coding_pet_size = pet_sz }
+    eng.pinned_session_ids = load_str_array(cur, "pinned_session_ids")
+    eng.archived_session_ids = load_str_array(cur, "archived_session_ids")
     eng.project_order = []
     if (cur.opt_field("project_order") catch { _ => .None }) is .Some(order) {
         loop (i: u64 = 0) {
@@ -230,43 +264,82 @@ priv fn load_str_array(cur: std.json.Cursor, key: str) -> Vec<str> {
     out
 }
 
-priv fn replace_json_string_field(raw: str, key: str, value: str) -> str {
-    let needle = "\"${key}\""
-    let at = raw.find(needle) catch { _ => return raw.clone() }
-    let after = at + needle.len()
-    let colon = raw.find_from(":", after) catch { _ => return raw.clone() }
-    let q1 = raw.find_from("\"", colon) catch { _ => return raw.clone() }
-    let q2 = raw.find_from("\"", q1 + 1) catch { _ => return raw.clone() }
-    let head = raw[0..q1 + 1].clone()
-    let tail = raw[q2..raw.len()].clone()
-    "${head}${value}${tail}"
+priv fn json_val_end(raw: str, start: u64) -> u64 {
+    let n = raw.len()
+    let i = start
+    while i < n && (raw.byte(i) == ' ' || raw.byte(i) == '\t' || raw.byte(i) == '\r' || raw.byte(i) == '\n') {
+        i += 1
+    }
+    if i >= n { return n }
+    let b = raw.byte(i)
+    if b == '"' {
+        i += 1
+        while i < n {
+            let c = raw.byte(i)
+            if c == '\\' && i + 1 < n { i += 2; continue }
+            if c == '"' { return i + 1 }
+            i += 1
+        }
+        return n
+    }
+    if b == '[' || b == '{' {
+        let open_ch = b
+        let close_ch = if b == '[' { ']' } else { '}' }
+        let depth: u64 = 1
+        i += 1
+        while i < n && depth > 0 {
+            let c = raw.byte(i)
+            if c == '"' {
+                i += 1
+                while i < n {
+                    let s = raw.byte(i)
+                    if s == '\\' && i + 1 < n { i += 2; continue }
+                    if s == '"' { i += 1; break }
+                    i += 1
+                }
+                continue
+            }
+            if c == open_ch { depth += 1 }
+            else if c == close_ch { depth -= 1 }
+            i += 1
+        }
+        return i
+    }
+    while i < n {
+        let c = raw.byte(i)
+        if c == ',' || c == '}' || c == ']' || c == '\n' || c == '\r' || c == ' ' || c == '\t' {
+            return i
+        }
+        i += 1
+    }
+    n
 }
 
-priv fn replace_json_bool_field(raw: str, key: str, value: bool) -> str {
+priv fn upsert_json_raw(raw: str, key: str, raw_val: str) -> str {
     let needle = "\"${key}\""
-    let at = raw.find(needle) catch { _ => return raw.clone() }
+    let at = raw.find(needle) catch { _ => return insert_json_field(raw, "${needle}: ${raw_val}") }
     let after = at + needle.len()
-    let colon = raw.find_from(":", after) catch { _ => return raw.clone() }
-    let rest = raw[colon + 1..raw.len()].trim()
-    let lit = if value { "true" } else { "false" }
-    let skip = if rest.starts_with("true") { 4 } else if rest.starts_with("false") { 5 } else { return raw.clone() }
-    // Find the literal start in the original string.
-    let lit_at = raw.find_from(if rest.starts_with("true") { "true" } else { "false" }, colon) catch { _ => return raw.clone() }
-    let head = raw[0..lit_at].clone()
-    let tail = raw[lit_at + skip..raw.len()].clone()
-    "${head}${lit}${tail}"
+    let colon = raw.find_from(":", after) catch { _ => return insert_json_field(raw, "${needle}: ${raw_val}") }
+    let vs = colon + 1
+    while vs < raw.len() && (raw.byte(vs) == ' ' || raw.byte(vs) == '\t') { vs += 1 }
+    let ve = json_val_end(raw, vs)
+    "${raw[0..vs]}${raw_val}${raw[ve..raw.len()]}"
 }
 
-priv fn replace_json_array_field(raw: str, key: str, array_json: str) -> str {
-    let needle = "\"${key}\""
-    let at = raw.find(needle) catch { _ => return raw.clone() }
-    let after = at + needle.len()
-    let colon = raw.find_from(":", after) catch { _ => return raw.clone() }
-    let lb = raw.find_from("[", colon) catch { _ => return raw.clone() }
-    let rb = raw.find_from("]", lb) catch { _ => return raw.clone() }
-    let head = raw[0..lb].clone()
-    let tail = raw[rb + 1..raw.len()].clone()
-    "${head}${array_json}${tail}"
+priv fn upsert_json_str(raw: str, key: str, value: str) -> str {
+    upsert_json_raw(raw, key, std.json.encode<str>(value))
+}
+
+priv fn upsert_json_bool(raw: str, key: str, value: bool) -> str {
+    upsert_json_raw(raw, key, if value { "true" } else { "false" })
+}
+
+priv fn upsert_json_f32(raw: str, key: str, value: f32) -> str {
+    let scaled = (value * 100.0 + 0.5).to_i64()
+    let whole = scaled / 100
+    let frac = if scaled < 0 { 0 - (scaled % 100) } else { scaled % 100 }
+    let frac_s = if frac < 10 { "0${frac}" } else { "${frac}" }
+    upsert_json_raw(raw, key, "${whole}.${frac_s}")
 }
 
 priv fn insert_json_field(raw: str, field: str) -> str {
@@ -282,7 +355,14 @@ priv fn insert_json_field(raw: str, field: str) -> str {
     "{\n  ${field},\n${body}\n}\n"
 }
 
-/// Persist appearance, palette, and sidebar visibility without dropping native keys.
+/// Write text atomically (temp file + rename) to prevent truncated/corrupt JSON on crash.
+pub fn write_file_atomic(path: str, contents: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "${path}.tmp"
+    std.sys.write_text(tmp, contents)?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+/// Persist ALL appearance, layout, resize, editor, pet, and session prefs without dropping native keys.
 pub fn ForgeEngine.save_ui_prefs(eng: ForgeEngine) needs { std.sys.Fs } {
     if eng.data_dir.is_empty() {
         return
@@ -291,70 +371,40 @@ pub fn ForgeEngine.save_ui_prefs(eng: ForgeEngine) needs { std.sys.Fs } {
     let path = std.path.join(eng.data_dir, "ui-prefs.json")
     let app = if eng.theme.dark { "dark" } else { "light" }
     let pal = eng.theme.palette.as_str()
-    let existing = if std.sys.Fs.exists(path) ?? false {
-        std.sys.Fs.read_text(path) catch { _ => "" }
+    let doc = if std.sys.Fs.exists(path) ?? false {
+        let prev = std.sys.Fs.read_text(path) catch { _ => "{}" }
+        if prev.trim().starts_with("{") { prev } else { "{}" }
     } else {
-        ""
+        "{}"
     }
-    let json = if existing.trim().starts_with("{") {
-        let with_app = if existing.contains("\"appearance\"") {
-            replace_json_string_field(existing, "appearance", app)
-        } else {
-            insert_json_field(existing, "\"appearance\": \"${app}\"")
-        }
-        let with_pal = if with_app.contains("\"palette_id\"") {
-            replace_json_string_field(with_app, "palette_id", pal)
-        } else {
-            insert_json_field(with_app, "\"palette_id\": \"${pal}\"")
-        }
-        let chat_w = eng.theme.chat_width.clone()
-        let with_chat = if with_pal.contains("\"chat_width\"") {
-            replace_json_string_field(with_pal, "chat_width", chat_w)
-        } else {
-            insert_json_field(with_pal, "\"chat_width\": \"${chat_w}\"")
-        }
-        let with_pal = with_chat
-        let with_fam = if with_pal.contains("\"font_family\"") {
-            replace_json_string_field(with_pal, "font_family", eng.theme.font_family)
-        } else {
-            insert_json_field(with_pal, "\"font_family\": \"${eng.theme.font_family}\"")
-        }
-        let with_diff = if with_fam.contains("\"diff_scheme\"") {
-            replace_json_string_field(with_fam, "diff_scheme", eng.theme.diff_scheme)
-        } else {
-            insert_json_field(with_fam, "\"diff_scheme\": \"${eng.theme.diff_scheme}\"")
-        }
-        let with_glass = if with_diff.contains("\"glass_enabled\"") {
-            replace_json_bool_field(with_diff, "glass_enabled", eng.theme.glass_enabled)
-        } else {
-            let glit = if eng.theme.glass_enabled { "true" } else { "false" }
-            insert_json_field(with_diff, "\"glass_enabled\": ${glit}")
-        }
-        let with_sb = if with_glass.contains("\"show_left_sidebar\"") {
-            replace_json_bool_field(with_glass, "show_left_sidebar", eng.show_left_sidebar)
-        } else {
-            let lit = if eng.show_left_sidebar { "true" } else { "false" }
-            insert_json_field(with_glass, "\"show_left_sidebar\": ${lit}")
-        }
-        let pinned_json = std.json.encode<Vec<str>>(eng.rail_pinned_projects)
-        let hidden_json = std.json.encode<Vec<str>>(eng.rail_hidden_projects)
-        let with_pin = if with_sb.contains("\"rail_pinned_projects\"") {
-            replace_json_array_field(with_sb, "rail_pinned_projects", pinned_json)
-        } else {
-            insert_json_field(with_sb, "\"rail_pinned_projects\": ${pinned_json}")
-        }
-        if with_pin.contains("\"rail_hidden_projects\"") {
-            replace_json_array_field(with_pin, "rail_hidden_projects", hidden_json)
-        } else {
-            insert_json_field(with_pin, "\"rail_hidden_projects\": ${hidden_json}")
-        }
-    } else {
-        let sb = if eng.show_left_sidebar { "true" } else { "false" }
-        let pinned_json = std.json.encode<Vec<str>>(eng.rail_pinned_projects)
-        let hidden_json = std.json.encode<Vec<str>>(eng.rail_hidden_projects)
-        "{\n  \"appearance\": \"${app}\",\n  \"palette_id\": \"${pal}\",\n  \"show_left_sidebar\": ${sb},\n  \"rail_pinned_projects\": ${pinned_json},\n  \"rail_hidden_projects\": ${hidden_json}\n}\n"
-    }
-    std.sys.write_text(path, json) catch { _ => {} }
+    doc = upsert_json_str(doc, "appearance", app)
+    doc = upsert_json_str(doc, "palette_id", pal)
+    doc = upsert_json_str(doc, "chat_width", eng.theme.chat_width)
+    doc = upsert_json_f32(doc, "font_size", eng.theme.font_size)
+    doc = upsert_json_str(doc, "font_family", eng.theme.font_family)
+    doc = upsert_json_str(doc, "diff_scheme", eng.theme.diff_scheme)
+    doc = upsert_json_bool(doc, "glass_enabled", eng.theme.glass_enabled)
+    doc = upsert_json_f32(doc, "glass_opacity", eng.theme.glass_opacity)
+    doc = upsert_json_str(doc, "background_kind", eng.theme.background_kind)
+    doc = upsert_json_str(doc, "background_preset", eng.theme.background_preset)
+    doc = upsert_json_f32(doc, "background_blur", eng.theme.background_blur)
+    doc = upsert_json_bool(doc, "show_left_sidebar", eng.show_left_sidebar)
+    doc = upsert_json_f32(doc, "left_sidebar_width", eng.sidebar_width)
+    doc = upsert_json_f32(doc, "right_drawer_width", eng.right_drawer_width)
+    doc = upsert_json_f32(doc, "bottom_terminal_height", eng.bottom_terminal_height)
+    doc = upsert_json_f32(doc, "studio_chat_width", eng.studio_chat_width)
+    doc = upsert_json_bool(doc, "drawer_pinned", eng.drawer_pinned)
+    doc = upsert_json_bool(doc, "show_right_drawer", eng.show_right_drawer)
+    doc = upsert_json_bool(doc, "auto_save", eng.settings.auto_save)
+    doc = upsert_json_bool(doc, "enable_snapshots", eng.settings.enable_snapshots)
+    doc = upsert_json_str(doc, "settings_shell", eng.settings.default_shell)
+    doc = upsert_json_bool(doc, "coding_pet_enabled", eng.coding_pet_enabled)
+    doc = upsert_json_str(doc, "coding_pet_size", eng.coding_pet_size)
+    doc = upsert_json_raw(doc, "rail_pinned_projects", std.json.encode<Vec<str>>(eng.rail_pinned_projects))
+    doc = upsert_json_raw(doc, "rail_hidden_projects", std.json.encode<Vec<str>>(eng.rail_hidden_projects))
+    doc = upsert_json_raw(doc, "pinned_session_ids", std.json.encode<Vec<str>>(eng.pinned_session_ids))
+    doc = upsert_json_raw(doc, "archived_session_ids", std.json.encode<Vec<str>>(eng.archived_session_ids))
+    write_file_atomic(path, doc) catch { _ => {} }
 }
 
 /// Prepend `dir` to `recent_workspaces` (deduped, max 15) and persist `~/.forge-ade/recent-workspaces.json`.

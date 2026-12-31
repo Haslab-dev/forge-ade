@@ -70,6 +70,15 @@ pub struct KitTheme {
     pub danger_bg: ui.Color
     pub diff_add: ui.Color
     pub diff_del: ui.Color
+    pub graph_0: ui.Color = ui.Color.from_rgb(0x38BDF8, 1.0)
+    pub graph_1: ui.Color = ui.Color.from_rgb(0xA78BFA, 1.0)
+    pub graph_2: ui.Color = ui.Color.from_rgb(0x22C55E, 1.0)
+    pub graph_3: ui.Color = ui.Color.from_rgb(0xF59E0B, 1.0)
+    pub graph_4: ui.Color = ui.Color.from_rgb(0xF43F5E, 1.0)
+    pub shadow_sm_alpha: f32 = 0.14
+    pub shadow_md_alpha: f32 = 0.24
+    pub shadow_lg_alpha: f32 = 0.36
+    pub drawer_scrim: ui.Color = ui.Color.from_rgb(0x04060A, 0.24)
 
     // Raw hex tokens for SVG tinting
     pub hex_text: u32
@@ -94,16 +103,18 @@ pub fn theme_from_manager(
     let use_geist = tm.font_family != "System"
     let glass = tm.glass_enabled || tm.palette == .Glass
     let g_alpha = if glass {
-        let clamped = if tm.glass_opacity < 0.35 { 0.35 } else if tm.glass_opacity > 0.96 { 0.96 } else { tm.glass_opacity }
-        clamped
+        let clamped = if tm.glass_opacity < 0.0 { 0.0 } else if tm.glass_opacity > 0.95 { 0.95 } else { tm.glass_opacity }
+        // Blend surface alpha across Go ForgeADE's 0.00..0.95 glass chrome range (floor 0.18 for readability).
+        if clamped < 0.18 { 0.18 } else { clamped }
     } else {
         1.0
     }
     let c_canvas = ui.Color.from_rgb(pal.canvas, g_alpha)
-    let c_sidebar = ui.Color.from_rgb(pal.sidebar, if glass { g_alpha * 0.94 } else { 1.0 })
-    let c_rail = ui.Color.from_rgb(pal.rail, if glass { g_alpha * 0.92 } else { 1.0 })
-    let c_toolbar = ui.Color.from_rgb(pal.toolbar, if glass { g_alpha * 0.96 } else { 1.0 })
-    let c_elev = ui.Color.from_rgb(pal.elevated, 1.0)
+    let c_chrome = ui.Color.from_rgb(pal.chrome, if glass { g_alpha * 0.94 } else { 1.0 })
+    let c_sidebar = ui.Color.from_rgb(pal.sidebar, if glass { g_alpha * 0.90 } else { 1.0 })
+    let c_rail = ui.Color.from_rgb(pal.rail, if glass { g_alpha * 0.88 } else { 1.0 })
+    let c_toolbar = ui.Color.from_rgb(pal.toolbar, if glass { g_alpha * 0.92 } else { 1.0 })
+    let c_elev = ui.Color.from_rgb(pal.elevated, if glass { if g_alpha + 0.12 > 0.98 { 0.98 } else { g_alpha + 0.12 } } else { 1.0 })
     let c_ok = ui.Color.from_rgb(pal.ok, 1.0)
     let c_warn = ui.Color.from_rgb(pal.warn, 1.0)
     let c_danger = ui.Color.from_rgb(pal.danger, 1.0)
@@ -118,7 +129,7 @@ pub fn theme_from_manager(
         glass_opacity: tm.glass_opacity,
 
         canvas: c_canvas,
-        chrome: ui.Color.from_rgb(pal.chrome, 1.0),
+        chrome: c_chrome,
         rail: c_rail,
         pane: ui.Color.from_rgb(pal.pane, g_alpha),
         pane_subtle: ui.Color.from_rgb(pal.pane_subtle, g_alpha),
@@ -127,9 +138,13 @@ pub fn theme_from_manager(
         toolbar: c_toolbar,
         hover: pal.c_hover(),
         active: pal.c_active(),
-        scrim: ui.Color.from_rgb(if tm.dark { 0x04060A } else { 0x1C1917 }, if tm.dark { 0.56 } else { 0.32 }),
+        scrim: ui.Color.from_rgb(if tm.dark { 0x04060A } else { 0x1C1917 }, if tm.dark { 0.62 } else { 0.42 }),
         studio_mat: ui.Color.from_rgb(pal.studio_mat, 1.0),
-        hud_bg: ui.Color.from_rgb(pal.hud_bg, 0.92),
+        hud_bg: ui.Color.from_rgb(pal.hud_bg, if glass { 0.86 } else { 0.92 }),
+        shadow_sm_alpha: if tm.dark { 0.22 } else { 0.08 },
+        shadow_md_alpha: if tm.dark { 0.34 } else { 0.14 },
+        shadow_lg_alpha: if tm.dark { 0.48 } else { 0.22 },
+        drawer_scrim: ui.Color.from_rgb(if tm.dark { 0x04060A } else { 0x1C1917 }, if tm.dark { 0.24 } else { 0.12 }),
 
         border: pal.c_border(),
         border_subtle: pal.c_border_subtle(),
@@ -153,6 +168,11 @@ pub fn theme_from_manager(
         danger_bg: ui.Color.from_rgb(pal.danger, 0.14),
         diff_add: ui.Color.from_rgb(pal.diff_add, 1.0),
         diff_del: ui.Color.from_rgb(pal.diff_del, 1.0),
+        graph_0: ui.Color.from_rgb(pal.graph_0, 1.0),
+        graph_1: ui.Color.from_rgb(pal.graph_1, 1.0),
+        graph_2: ui.Color.from_rgb(pal.graph_2, 1.0),
+        graph_3: ui.Color.from_rgb(pal.graph_3, 1.0),
+        graph_4: ui.Color.from_rgb(pal.graph_4, 1.0),
 
         hex_text: pal.text,
         hex_muted: pal.text_muted,

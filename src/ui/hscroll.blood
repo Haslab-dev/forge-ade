@@ -16,7 +16,8 @@ pub fn HScrollState.new() -> HScrollState {
 }
 
 /// Apply wheel/trackpad horizontal or vertical scroll delta onto `HScrollState`.
-/// Advances/retreats smoothly through items by step with zero hard cap.
+/// Uses step-buffered hysteresis (deadzone 2.5px, max 1 item step per threshold crossing)
+/// so trackpad gestures never bounce/flicker items back and forth in Blood v0.0.27.
 pub fn HScrollState.apply_wheel(
     mut hs: HScrollState,
     dx: f32,
@@ -29,22 +30,23 @@ pub fn HScrollState.apply_wheel(
         hs.first_idx = 0
         return
     }
-    let step = if item_step_px > 48.0 { item_step_px * 0.55 } else { 56.0 }
-    // Prefer clearly horizontal swipe dx; fall back to vertical wheel dy when hovering over a horizontal bar.
-    let raw = if dx.abs() > 1.2 { dx } else if dy.abs() > 1.2 { dy } else { 0.0 }
+    let step = if item_step_px > 64.0 { item_step_px } else { 96.0 }
+    let raw = if dx.abs() > 2.5 { dx } else if dy.abs() > 2.5 { dy } else { 0.0 }
     if raw == 0.0 { return }
-    // Smooth 1:1 accumulation (no jittery 6x multiplier that flickers tabs back and forth).
-    let max_px = (total_items - 1).to_f32() * step
-    let next = hs.offset_px + raw
-    if next < 0.0 {
+    let next = hs.offset_px + raw * 0.50
+    if next >= step {
         hs.offset_px = 0.0
-    } else if next > max_px {
-        hs.offset_px = max_px
+        if hs.first_idx + 1 < total_items {
+            hs.first_idx += 1
+        }
+    } else if next <= 0.0 - step {
+        hs.offset_px = 0.0
+        if hs.first_idx > 0 {
+            hs.first_idx -= 1
+        }
     } else {
         hs.offset_px = next
     }
-    let idx = (hs.offset_px / step).to_u64()
-    hs.first_idx = if idx < total_items { idx } else { total_items - 1 }
 }
 
 /// Nudge left (-1) or right (+1) by one item step (used by overflow `<` / `>` buttons).
@@ -124,6 +126,24 @@ pub fn open_hscroll_strip<Msg>(
         clip_children: true,
     })
     let g = v.open_row("hs-clip-${key}", ui.Box { w: .Fill, h: .Fill, gap, align: .Center, style: st_clip })
+    let start = if hs.first_idx < total_items { hs.first_idx } else { 0 }
+    (g, start)
+}
+
+/// Same as `open_hscroll_strip` but hugs its visible items so inline `+` stays right next to the last tab.
+pub fn open_hscroll_strip_hug<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    _strip_id: HScrollStripId,
+    hs: HScrollState,
+    total_items: u64,
+    gap: f32,
+    _on_wheel: (HScrollStripId, f32, f32) -> Msg,
+) -> (ui.Group, u64) {
+    let st_clip = v.style(ui.Style {
+        clip_children: true,
+    })
+    let g = v.open_row("hs-clip-${key}", ui.Box { w: .Hug, h: .Fill, gap, align: .Center, style: st_clip })
     let start = if hs.first_idx < total_items { hs.first_idx } else { 0 }
     (g, start)
 }

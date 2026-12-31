@@ -20,15 +20,16 @@ pub fn draw_bot_task_modal(
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
     let c_running = forge_ade_blood.core.theme.rgb(pal.running)
     let badge_col = if status == "running" || status == "working" { c_running } else if status == "failed" { forge_ade_blood.core.theme.rgb(pal.danger) } else { c_ok }
-    let st_scrim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.45)), overlay: true, blocks_input: true })
+    let kt_b = s.kit_theme()
+    let st_scrim = v.style(ui.Style { bg: .Some(kt_b.scrim), overlay: true, blocks_input: true, frost: 0.18 })
     let st_card = v.style(ui.Style {
         bg: .Some(c_pane),
         border: .Some(c_border),
         border_w: 1.0,
-        radius: 14.0,
+        radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         shadow_blur: 56.0,
         shadow_dy: 20.0,
-        shadow_alpha: 0.55,
+        shadow_alpha: kt_b.shadow_lg_alpha,
     })
     let st_step = v.style(ui.Style {
         hover_bg: .Some(pal.c_hover()),
@@ -42,22 +43,28 @@ pub fn draw_bot_task_modal(
         radius: 7.0,
         pad: ui.Insets.xy(8.0, 6.0),
     })
-    let st_body = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.5) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
-    let st_ey = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
-    let st_mono = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_mono(12.0) })
+    let st_body = v.style(ui.Style { color: .Some(c_text), font: kt_b.font(12.5, .Regular) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt_b.font(11.0, .Regular) })
+    let st_ey = v.style(ui.Style { color: .Some(c_muted), font: kt_b.font(10.0, .Bold) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: kt_b.font_mono(12.0, .Regular) })
 
-    v.col("btm-scrim", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: st_scrim }) { mut v =>
+    let bw = forge_ade_blood.ui.kit.responsive_modal_w(820.0, v.width())
+    let bh = forge_ade_blood.ui.kit.responsive_modal_h(560.0, v.height())
+    v.stack("btm-scrim", ui.Box { w: .Fill, h: .Fill, style: st_scrim }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseBotTaskModal)
-        v.col("btm-card", ui.Box { w: .Fixed { pt: 820.0 }, h: .Fixed { pt: 560.0 }, style: st_card }) { mut v =>
+        v.col("btm-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.on_click(Msg.CloseBotTaskModal)
+        }
+        v.col("btm-center", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+        v.col("btm-card", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: bh }, style: st_card }) { mut v =>
             v.row("btm-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, justify: .SpaceBetween, gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
                 v.row("btm-hl", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
                     let st_b = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.ok, 0.16)), radius: 6.0, pad: ui.Insets.xy(8.0, 2.0) })
                     v.row("btm-badge", ui.Box { w: .Hug, style: st_b }) { mut v =>
                         let badge_lbl = if status == "complete" || status.is_empty() { "COMPLETE" } else { status.upper() }
-                        v.text("btm-bt", badge_lbl, v.style(ui.Style { color: .Some(badge_col), font: forge_ade_blood.core.theme.font_semibold(10.5) }))
+                        v.text("btm-bt", badge_lbl, v.style(ui.Style { color: .Some(badge_col), font: s.kit_theme().font(10.5, .SemiBold) }))
                     }
-                    v.text("btm-title", title, v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(14.0) }))
+                    v.text("btm-title", title, v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(14.0, .SemiBold) }))
                 }
                 hdr_tabler_btn(s, mut v, "btm-x", "X", false, pal, Msg.CloseBotTaskModal)
             }
@@ -126,6 +133,7 @@ pub fn draw_bot_task_modal(
                     }
                 }
             }
+        }
         }
     }
 }

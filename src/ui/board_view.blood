@@ -48,9 +48,16 @@ priv fn task_matches_filters(t: forge_ade_blood.core.board.Task, q: str, pri_fil
     }
     let n = forge_ade_blood.rakit.permission.to_lower_ascii(q.trim())
     if n.is_empty() { return true }
-    forge_ade_blood.rakit.permission.to_lower_ascii(t.title).contains(n)
+    let label_hit = false
+    for lb in t.labels {
+        if forge_ade_blood.rakit.permission.to_lower_ascii(lb).contains(n) { label_hit = true }
+    }
+    label_hit
+        || forge_ade_blood.rakit.permission.to_lower_ascii(t.title).contains(n)
         || forge_ade_blood.rakit.permission.to_lower_ascii(t.key).contains(n)
         || forge_ade_blood.rakit.permission.to_lower_ascii(t.description).contains(n)
+        || forge_ade_blood.rakit.permission.to_lower_ascii(t.assignee).contains(n)
+        || forge_ade_blood.rakit.permission.to_lower_ascii(t.branch).contains(n)
 }
 
 pub fn draw_board_surface(
@@ -89,11 +96,22 @@ pub fn draw_board_surface(
             v.row("bds-l", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "bds-ic", .LayoutKanban, .Accent, 17.0)
                 v.text("bds-t", "Board", st_hdr)
+                let active_n: u64 = 0
+                let review_n: u64 = 0
+                for bt in s.eng.board.tasks {
+                    if bt.status == "in_progress" { active_n += 1 }
+                    else if bt.status == "in_review" { review_n += 1 }
+                }
+                let sum_lbl = if active_n > 0 || review_n > 0 {
+                    "${s.eng.board.tasks.len()} tasks · ${active_n} active · ${review_n} review"
+                } else {
+                    "${s.eng.board.tasks.len()} tasks"
+                }
                 forge_ade_blood.ui.kit.badge(
                     s.tabler_atlas,
                     mut v,
                     "bds-cnt",
-                    "${s.eng.board.tasks.len()} tasks",
+                    sum_lbl,
                     .Muted,
                     .None,
                     kt,
@@ -248,43 +266,75 @@ pub fn draw_board_surface(
                                             forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "bt-rm-${t.id}", .X, .Ghost, .Xs, false, kt, Msg.DeleteBoardTask { id: t.id.clone() })
                                         }
                                     }
-                                    v.col("bt-body-${t.id}", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                                    v.col("bt-body-${t.id}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                                         v.on_click(Msg.OpenEditTask { id: t.id.clone() })
                                         v.text("bt-t-${t.id}", t.title, st_title)
                                         if !t.description.trim().is_empty() {
                                             v.text("bt-d-${t.id}", forge_ade_blood.core.fsutil.clip_ellipsis(t.description, 84), st_desc)
                                         }
-                                    }
-                                    v.row("bt-bot-${t.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0 }) { mut v =>
-                                        let next_st = if col_id == "todo" {
-                                            "in_progress"
-                                        } else if col_id == "in_progress" {
-                                            "in_review"
-                                        } else {
-                                            "done"
+                                        if !t.assignee.is_empty() || !t.branch.is_empty() || t.files_touched > 0 || !t.labels.is_empty() {
+                                            v.row("bt-meta-${t.id}", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                                                if !t.assignee.is_empty() {
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-as-${t.id}", t.assignee, .Muted, .Some(.User), kt)
+                                                }
+                                                if !t.branch.is_empty() {
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-br-${t.id}", t.branch, .Muted, .Some(.GitBranch), kt)
+                                                }
+                                                if t.files_touched > 0 {
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-fl-${t.id}", "${t.files_touched} files", .Muted, .Some(.File), kt)
+                                                }
+                                                if !t.labels.is_empty() {
+                                                    forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-lb-${t.id}", t.labels[0], .Accent, .None, kt)
+                                                }
+                                            }
                                         }
-                                        if col_id != "done" {
+                                    }
+                                    v.row("bt-bot-${t.id}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
+                                        v.row("bt-mvs-${t.id}", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                                            let prev_st = if col_id == "done" {
+                                                "in_review"
+                                            } else if col_id == "in_review" {
+                                                "in_progress"
+                                            } else {
+                                                "todo"
+                                            }
+                                            if col_id != "todo" {
+                                                forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "bt-bck-${t.id}", .ChevronLeft, .Ghost, .Xs, false, kt, Msg.MoveBoardTask { id: t.id.clone(), status: prev_st })
+                                            }
+                                            let next_st = if col_id == "todo" {
+                                                "in_progress"
+                                            } else if col_id == "in_progress" {
+                                                "in_review"
+                                            } else {
+                                                "done"
+                                            }
+                                            if col_id != "done" {
+                                                forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "bt-mv-${t.id}", .ChevronRight, .Ghost, .Xs, false, kt, Msg.MoveBoardTask { id: t.id.clone(), status: next_st })
+                                            } else {
+                                                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-done-${t.id}", "Done", .Ok, .Some(.Check), kt)
+                                            }
+                                        }
+                                        if !t.session_id.is_empty() {
                                             forge_ade_blood.ui.kit.button(
                                                 s.tabler_atlas,
                                                 mut v,
-                                                "bt-mv-${t.id}",
-                                                "Advance",
-                                                forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Xs, icon: .Some(.ArrowRight), trailing: true },
+                                                "bt-op-${t.id}",
+                                                "Open",
+                                                forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.Bolt) },
                                                 kt,
-                                                Msg.MoveBoardTask { id: t.id.clone(), status: next_st },
+                                                Msg.SelectSession { session_id: t.session_id.clone() },
                                             )
                                         } else {
-                                            forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "bt-done-${t.id}", "Done", .Ok, .Some(.Check), kt)
+                                            forge_ade_blood.ui.kit.button(
+                                                s.tabler_atlas,
+                                                mut v,
+                                                "bt-st-${t.id}",
+                                                "Start",
+                                                forge_ade_blood.ui.kit.ButtonProps { variant: .AccentSoft, size: .Xs, icon: .Some(.PlayerPlay) },
+                                                kt,
+                                                Msg.StartBoardTask { id: t.id.clone() },
+                                            )
                                         }
-                                        forge_ade_blood.ui.kit.button(
-                                            s.tabler_atlas,
-                                            mut v,
-                                            "bt-st-${t.id}",
-                                            "Start",
-                                            forge_ade_blood.ui.kit.ButtonProps { variant: .AccentSoft, size: .Xs, icon: .Some(.PlayerPlay) },
-                                            kt,
-                                            Msg.StartBoardTask { id: t.id.clone() },
-                                        )
                                     }
                                 }
                             }

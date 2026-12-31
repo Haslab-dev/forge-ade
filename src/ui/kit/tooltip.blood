@@ -1,0 +1,100 @@
+namespace forge_ade_blood.ui.kit
+
+// BloodUI-inspired non-blocking Tooltip overlay + hover trigger system.
+// Renders inline triggers with zero layout shift and a single root-level floating bubble
+// clamped safely to viewport bounds, with optional keyboard shortcut `<kbd>` pill.
+
+@derive(Eq, Show)
+pub struct TooltipState {
+    pub active: bool = false
+    pub label: str = ""
+    pub shortcut: str = ""
+    pub anchor_x: f32 = 0.0
+    pub anchor_y: f32 = 0.0
+    pub anchor_w: f32 = 0.0
+    pub anchor_h: f32 = 0.0
+    pub show_at_ns: u64 = 0
+}
+
+pub fn TooltipState.new() -> TooltipState {
+    TooltipState {}
+}
+
+/// Attach a hover tooltip trigger to the immediately preceding sibling view (`mark_input_last`).
+pub fn attach_tooltip<Msg>(
+    mut v: ui.View<Msg>,
+    label: str,
+    shortcut: str,
+    on_enter: (str, str, f32, f32, f32, f32) -> Msg,
+    on_leave: () -> Msg,
+) {
+    let lb = label.clone()
+    let sc = shortcut.clone()
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
+        match ev.kind {
+            .Move => .Send(on_enter(lb.clone(), sc.clone(), ev.rect.x, ev.rect.y, ev.rect.w, ev.rect.h)),
+            .Leave => .Send(on_leave()),
+            _ => .Pass,
+        }
+    })
+}
+
+/// Render the root-level floating tooltip bubble with automatic viewport edge flipping.
+pub fn draw_tooltip_overlay<Msg>(
+    mut v: ui.View<Msg>,
+    ts: TooltipState,
+    t: KitTheme,
+) {
+    if !ts.active || ts.label.trim().is_empty() { return }
+    let vw = v.width()
+    let vh = v.height()
+    let est_w = (ts.label.len() + ts.shortcut.len() + 4).to_f32() * 6.8 + 16.0
+    let est_h: f32 = 26.0
+    let raw_x = ts.anchor_x + (ts.anchor_w - est_w) * 0.5
+    let px = if raw_x < 8.0 {
+        8.0
+    } else if vw > est_w + 12.0 && raw_x > vw - est_w - 8.0 {
+        vw - est_w - 8.0
+    } else {
+        raw_x
+    }
+    // Prefer below target; flip above if near bottom edge.
+    let raw_y = ts.anchor_y + ts.anchor_h + 6.0
+    let py = if vh > est_h + 12.0 && raw_y > vh - est_h - 8.0 {
+        if ts.anchor_y > est_h + 10.0 { ts.anchor_y - est_h - 6.0 } else { 8.0 }
+    } else {
+        raw_y
+    }
+    let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+    let st_bub = v.style(ui.Style {
+        bg: .Some(t.elevated),
+        border: .Some(t.border_strong),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(8.0, 4.0),
+        shadow_blur: 14.0,
+        shadow_dy: 4.0,
+        shadow_alpha: t.shadow_md_alpha,
+    })
+    let st_lbl = v.style(ui.Style { color: .Some(t.text), font: t.font_xs(.Medium) })
+    let st_kbd = v.style(ui.Style {
+        color: .Some(t.text_muted),
+        bg: .Some(t.toolbar),
+        border: .Some(t.border_subtle),
+        border_w: 1.0,
+        radius: 4.0,
+        pad: ui.Insets.xy(4.0, 1.0),
+        font: t.font_mono(10.0, .Medium),
+    })
+    v.stack("ov-tooltip-root", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+        v.col("ov-tooltip-pos", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: px, top: py, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.row("ov-tooltip-bub", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: st_bub }) { mut v =>
+                v.decorative()
+                v.text("ov-tooltip-tx", ts.label, st_lbl)
+                if !ts.shortcut.is_empty() {
+                    v.text("ov-tooltip-kb", ts.shortcut, st_kbd)
+                }
+            }
+        }
+    }
+}

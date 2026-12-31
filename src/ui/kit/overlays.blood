@@ -52,15 +52,19 @@ pub fn open_dialog<Msg: std.Clone>(
         blocks_input: true,
         frost: 0.22,
     })
+    let card_radius = match size {
+        .Lg | .Xl => forge_ade_blood.core.theme.RADIUS_DIALOG,
+        _ => forge_ade_blood.core.theme.RADIUS_POPOVER,
+    }
     let st_card = v.style(ui.Style {
         bg: .Some(t.canvas),
         border: .Some(t.border),
         border_w: 1.0,
-        radius: forge_ade_blood.core.theme.RADIUS_XL,
+        radius: card_radius,
         pad: ui.Insets.all(18.0),
         shadow_blur: 32.0,
         shadow_dy: 12.0,
-        shadow_alpha: 0.28,
+        shadow_alpha: t.shadow_lg_alpha,
         overlay: true,
         blocks_input: true,
     })

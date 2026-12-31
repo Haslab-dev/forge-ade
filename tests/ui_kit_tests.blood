@@ -185,10 +185,17 @@ test "scroll_and_rail_popover_hover_interaction" {
         let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
         let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
 
-        // 1. Verify Chat (`msgs-scroll`) scrolls on Wheel ANYWHERE in the pane (including outer margin x=340!)
-        //    AND verify `msgs-lane` is pixel-aligned horizontally with `composer-card` (no left-shift!).
+        // 1. Verify Chat (`msgs-stack` -> `msgs-scroll` Kind.List bottom-anchor) aligns pixel-for-pixel
+        //    with `composer-card` AND smoothly scrolls up/down on Wheel with zero jump!
         let ag_surf_id = ui.Id.root().child("win-stack").child("root").child("workspace-col").child("content-row").child("agent-surface")
-        let lane_rect = w.rect_of(ag_surf_id.child("msgs-scroll").child("msgs-center").child("msgs-lane"))
+        let list_id = ag_surf_id.child("msgs-stack").child("msgs-scroll")
+        let mid0 = ""
+        let mid4 = ""
+        if state.eng.rakit.agents.get_session(state.active_session_id) is .Some(cs0) {
+            mid0 = cs0.messages[0].id.clone()
+            mid4 = cs0.messages[4].id.clone()
+        }
+        let lane_rect = w.rect_of(list_id.child("mc-${mid0}").child("ml-${mid0}"))
         let comp_rect = w.rect_of(ag_surf_id.child("composer-card"))
         assert(lane_rect is .Some(_) && comp_rect is .Some(_))
         if lane_rect is .Some(lr) && comp_rect is .Some(cr) {
@@ -197,17 +204,23 @@ test "scroll_and_rail_popover_hover_interaction" {
             assert(dx_align <= 2.0)
             assert(dw_align <= 2.0)
         }
-        let chat_sr = w.scroll_range(340.0, 340.0)
-        assert(chat_sr is .Some(_))
-        if chat_sr is .Some(sr) {
-            assert(sr.most > 50.0)
-            let before_y = w.scroll_of(ui.Id { bits: sr.key })
-            w.input_with(mut state, ui.Input.Wheel { x: 340.0, y: 340.0, dy: 160.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
-            w.input_with(mut state, ui.Input.Tick { now_ns: 200_000_000u64 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
-            let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
-            let after_y = w.scroll_of(ui.Id { bits: sr.key })
-            assert(after_y > before_y + 10.0)
+        assert(state.chat_follow_bottom)
+        assert(state.chat_up_offset_px == 0.0)
+        w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dy: -160.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.chat_up_offset_px > 100.0)
+        assert(!state.chat_follow_bottom)
+        w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dy: 240.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.chat_up_offset_px == 0.0)
+        assert(state.chat_follow_bottom)
+        // JumpToChatMsg anchors the exact message cleanly inside the viewport (never blank!)
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.JumpToChatMsg { msg_idx: 4 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        let m4_rect = w.rect_of(list_id.child("mc-${mid4}"))
+        assert(m4_rect is .Some(_))
+        if m4_rect is .Some(r4) && w.rect_of(list_id) is .Some(lr_vp) {
+            assert(r4.y >= lr_vp.y && r4.y < lr_vp.y + 80.0)
         }
+        ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.SetChatFollowBottom { follow: true }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
         // Horizontal wheel swipe in Agent pane shifts `pane_hscroll_cols` without breaking vertical scroll!
         w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dx: 96.0, dy: 0.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
         assert(state.pane_hscroll_cols > 0)
@@ -359,12 +372,15 @@ test "scroll_and_rail_popover_hover_interaction" {
         ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.ToggleSettingsPet, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
         assert(state.settings_pet_enabled)
 
-        // 6. Verify smooth HScroll deadzone (micro jitter < 1.2px does NOT flicker index)
+        // 6. Verify smooth HScroll hysteresis (micro jitter < 2.5px ignored; advances 1 clean step per threshold)
         let hs = forge_ade_blood.ui.HScrollState {}
-        hs.apply_wheel(0.4, 0.0, 10, 120.0)
-        assert(hs.first_idx == 0)
+        hs.apply_wheel(1.5, 0.0, 10, 120.0)
+        assert(hs.first_idx == 0 && hs.offset_px == 0.0)
         hs.apply_wheel(90.0, 0.0, 10, 120.0)
-        assert(hs.first_idx == 1)
+        assert(hs.offset_px > 0.0 && hs.first_idx == 0)
+        hs.apply_wheel(90.0, 0.0, 10, 120.0)
+        hs.apply_wheel(90.0, 0.0, 10, 120.0)
+        assert(hs.first_idx == 1 && hs.offset_px == 0.0)
     }
 }
 

@@ -1,0 +1,69 @@
+namespace forge_ade_blood.tests.rakit_parity
+
+test "parse_tool_args_map parses nested objects, arrays, numbers, bools, and aliases" {
+    let raw = "{\"file_path\":\"src/main.blood\",\"offset\":10,\"recursive\":true,\"targets\":[\"a\",\"b\"],\"old\":\"foo\",\"new\":\"bar\",\"meta\":{\"nested\":1}}"
+    let m = forge_ade_blood.rakit.engine.parse_tool_args_map(raw)
+    assert (m.lookup("path") ?? "") == "src/main.blood"
+    assert (m.lookup("offset") ?? "") == "10"
+    assert (m.lookup("recursive") ?? "") == "true"
+    assert (m.lookup("targets") ?? "") == "[\"a\",\"b\"]"
+    assert (m.lookup("old_str") ?? "") == "foo"
+    assert (m.lookup("new_str") ?? "") == "bar"
+    assert (m.lookup("meta") ?? "") == "{\"nested\":1}"
+}
+
+test "parse_tools_list_response parses real MCP JSON-RPC and SSE tools payloads" {
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"read_file\",\"description\":\"Reads a file\"},{\"name\":\"grep\",\"description\":\"Searches text\"}]}}"
+    let tools = forge_ade_blood.rakit.mcp.parse_tools_list_response("fs", body)
+    assert tools.len() == 2
+    assert tools[0].name == "read_file"
+    assert tools[1].name == "grep"
+
+    let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"ping\",\"description\":\"Ping\"}]}}\n"
+    let st = forge_ade_blood.rakit.mcp.parse_tools_list_response("srv", sse)
+    assert st.len() == 1
+    assert st[0].name == "ping"
+}
+
+test "fork_session_from_message and build_handoff_prompt preserve full context" {
+    let mgr = forge_ade_blood.rakit.agent.Manager.new("", "/tmp/ws")
+    let s1 = mgr.create_session("orchestrator", "/tmp/ws", "Primary Task")
+    mgr.append_user_message(s1.id, "Investigate auth bug")
+    mgr.append_assistant_message(s1.id, "Found race condition in token refresh.")
+    mgr.append_user_message(s1.id, "Write a patch")
+    let mid = if mgr.get_session(s1.id) is .Some(ss) { ss.messages[1].id.clone() } else { "" }
+    let forked = mgr.fork_session_from_message(s1.id, mid)
+    assert forked is .Some(_)
+    if forked is .Some(f) {
+        assert f.id != s1.id
+        assert f.messages.len() == 2
+        assert f.messages[1].text().contains("race condition")
+    }
+    let ho = mgr.build_handoff_prompt(s1.id, "reviewer", "Double check locks", "feat/auth")
+    assert ho.contains("feat/auth")
+    assert ho.contains("race condition")
+    assert ho.contains("Double check locks")
+}
+
+test "RakitEngine tracks independent concurrent SessionTurnState entries" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.rakit.engine.RakitEngine.new("", "/tmp/ws")
+        let s1 = eng.agents.create_session("orchestrator", "/tmp/ws", "Tab 1")
+        let s2 = eng.agents.create_session("coding", "/tmp/ws", "Tab 2")
+        eng.begin_turn(s1.id, "First prompt", "")
+        eng.begin_turn(s2.id, "Second prompt", "")
+        assert eng.turns.len() == 2
+        eng.cancel_turn(s1.id)
+        assert eng.turns.len() == 1
+        assert eng.turns[0].session_id == s2.id
+    }
+}
+
+test "can_run_in_parallel classifies read-only vs mutating tools accurately" {
+    assert forge_ade_blood.rakit.engine.can_run_in_parallel("read")
+    assert forge_ade_blood.rakit.engine.can_run_in_parallel("grep")
+    assert forge_ade_blood.rakit.engine.can_run_in_parallel("git_status")
+    assert !forge_ade_blood.rakit.engine.can_run_in_parallel("write")
+    assert !forge_ade_blood.rakit.engine.can_run_in_parallel("edit")
+    assert !forge_ade_blood.rakit.engine.can_run_in_parallel("bash")
+}

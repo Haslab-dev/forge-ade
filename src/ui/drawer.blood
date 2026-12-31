@@ -33,32 +33,38 @@ pub fn draw_right_drawer(
     let c_add = forge_ade_blood.core.theme.rgb(pal.diff_add)
     let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
 
+    let kt_dr = s.kit_theme()
+    // Keep floating/overlay drawer & code/terminal/changes tabs 100% opaque so underlying chat text never bleeds through.
+    let opaque_dr = !s.drawer_pinned || s.right_drawer_tab == .Terminal || s.right_drawer_tab == .Changes || s.right_drawer_tab == .Files
+    let dr_bg = if kt_dr.glass_enabled && !opaque_dr { kt_dr.sidebar } else { c_sidebar }
+    let dr_hdr_bg = if kt_dr.glass_enabled && !opaque_dr { kt_dr.toolbar } else { c_toolbar }
     let st_drawer = if s.drawer_pinned {
-        v.style(ui.Style { bg: .Some(c_sidebar) })
+        v.style(ui.Style { bg: .Some(dr_bg), clip_children: true })
     } else {
         v.style(ui.Style {
-            bg: .Some(c_sidebar),
+            bg: .Some(dr_bg),
             border: .Some(c_border),
             border_w: 1.0,
             radius: forge_ade_blood.core.theme.RADIUS_XL,
             shadow_blur: 28.0,
             shadow_dy: 8.0,
-            shadow_alpha: 0.32,
+            shadow_alpha: kt_dr.shadow_lg_alpha,
+            clip_children: true,
         })
     }
-    let st_hdr = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(8.0, 0.0) })
+    let st_hdr = v.style(ui.Style { bg: .Some(dr_hdr_bg), pad: ui.Insets.xy(8.0, 0.0) })
     let st_sep = v.style(ui.Style { bg: .Some(c_border_sub) })
-    let st_eyebrow = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.0) })
-    let st_med = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
-    let st_mono = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_mono(12.0) })
-    let st_add = v.style(ui.Style { color: .Some(c_add), font: forge_ade_blood.core.theme.font_mono(12.0) })
-    let st_del = v.style(ui.Style { color: .Some(c_del), font: forge_ade_blood.core.theme.font_mono(12.0) })
-    let st_hunk = v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_mono_medium(12.0) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(11.0) })
-    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: forge_ade_blood.core.theme.font_mono_semibold(11.0) })
-    let st_danger = v.style(ui.Style { color: .Some(c_danger), font: forge_ade_blood.core.theme.font_semibold(11.0) })
+    let st_eyebrow = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(10.0, .Bold) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
+    let st_med = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_mono(12.0, .Regular) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: s.kit_theme().font_mono(12.0, .Regular) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: s.kit_theme().font_mono(12.0, .Regular) })
+    let st_hunk = v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font_mono(12.0, .Medium) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(11.0, .SemiBold) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font_mono(11.0, .SemiBold) })
+    let st_danger = v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(11.0, .SemiBold) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
         border: .Some(c_border),
@@ -66,7 +72,7 @@ pub fn draw_right_drawer(
         radius: 7.0,
         color: .Some(c_text),
         pad: ui.Insets.xy(8.0, 5.0),
-        font: forge_ade_blood.core.theme.font_regular(12.0),
+        font: s.kit_theme().font(12.0, .Regular),
     })
     let st_card = v.style(ui.Style {
         bg: .Some(c_canvas),
@@ -80,8 +86,8 @@ pub fn draw_right_drawer(
         radius: 8.0,
         pad: ui.Insets.all(10.0),
     })
-    let st_term_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xDCE4F0)), font: forge_ade_blood.core.theme.font_mono(12.0) })
-    let st_term_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x8B95A7)), font: forge_ade_blood.core.theme.font_mono(11.0) })
+    let st_term_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xDCE4F0)), font: s.kit_theme().font_mono(12.0, .Regular) })
+    let st_term_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x8B95A7)), font: s.kit_theme().font_mono(11.0, .Regular) })
 
     let dr_w: ui.Sizing = if s.drawer_maximized {
         .Fill
@@ -90,8 +96,8 @@ pub fn draw_right_drawer(
     }
 
     v.col("right-drawer", ui.Box { w: dr_w, h: .Fill, style: st_drawer }) { mut v =>
-        // Dynamic Multi-Tab Strip — compact active-label pills so nothing ever crushes inside 344px!
-        v.row("rd-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, justify: .SpaceBetween, gap: 4.0, align: .Center, style: st_hdr }) { mut v =>
+        // Dynamic Multi-Tab Strip (38px matching Go `drawer.go:85`) — compact active-label pills so nothing crushes!
+        v.row("rd-hdr", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.DRAWER_HEADER_H_V2 }, justify: .SpaceBetween, gap: 4.0, align: .Center, style: st_hdr }) { mut v =>
             let tab_n = s.drawer_open_tabs.len()
             let show_all_labels = s.drawer_maximized || s.drawer_width_px >= 480.0
             let st_t_act = v.style(ui.Style {
@@ -106,34 +112,38 @@ pub fn draw_right_drawer(
                 radius: 7.0,
                 pad: ui.Insets.xy(6.0, 4.0),
             })
-            v.row("rd-tabs-row", ui.Box { w: .Fill, gap: 3.0, align: .Center }) { mut v =>
-                for ti in 0..tab_n {
-                    let tab = s.drawer_open_tabs[ti]
-                    let is_act = s.right_drawer_tab == tab
-                    let lbl = if tab == .Changes && !s.eng.git_status.files.is_empty() {
-                        "Changes (${s.eng.git_status.files.len()})"
-                    } else {
-                        tab.label()
+            let (dt_g, dt_start) = open_hscroll_strip(mut v, "rd-tabs", .DrawerToolTabs, s.hs_drawer_tabs, tab_n, 3.0, { st, dx, dy => Msg.HScrollWheel { strip: st, dx, dy } })
+            for ti in dt_start..tab_n {
+                let tab = s.drawer_open_tabs[ti]
+                let is_act = s.right_drawer_tab == tab
+                let lbl = if tab == .Changes && !s.eng.git_status.files.is_empty() {
+                    "Review (${s.eng.git_status.files.len()})"
+                } else {
+                    tab.label()
+                }
+                v.row("rdt-$ti", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: if is_act { st_t_act } else { st_t_idle } }) { mut v =>
+                    v.on_click(Msg.SetRightDrawerTab { tab })
+                    let _ = draw_tabler_icon(s, mut v, "rdti-$ti", tab.icon(), if is_act { "t" } else { "m" }, 13.5)
+                    if is_act || show_all_labels {
+                        v.text("rdtl-$ti", lbl, if is_act { st_med } else { st_muted })
                     }
-                    v.row("rdt-$ti", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: if is_act { st_t_act } else { st_t_idle } }) { mut v =>
-                        v.on_click(Msg.SetRightDrawerTab { tab })
-                        let _ = draw_tabler_icon(s, mut v, "rdti-$ti", tab.icon(), if is_act { "t" } else { "m" }, 13.5)
-                        if is_act || show_all_labels {
-                            v.text("rdtl-$ti", lbl, if is_act { st_med } else { st_muted })
-                        }
-                        if tab_n > 1 && is_act {
-                            v.row("rdtx-$ti", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                                v.on_click(Msg.CloseDrawerTab { index: ti })
-                                v.text("rdtxt-$ti", "×", st_muted)
-                            }
+                    if tab_n > 1 && is_act {
+                        v.row("rdtx-$ti", ui.Box { w: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                            v.on_click(Msg.CloseDrawerTab { index: ti })
+                            v.text("rdtxt-$ti", "×", st_muted)
                         }
                     }
                 }
             }
+            close_hscroll_strip(mut v, move dt_g, .DrawerToolTabs, { st, dx, dy => Msg.HScrollWheel { strip: st, dx, dy } })
             v.row("rd-hacts", ui.Box { w: .Hug, gap: 1.0, align: .Center }) { mut v =>
+                if tab_n > 4 {
+                    hdr_tabler_btn(s, mut v, "rd-tnl", "ChevronLeft", false, pal, Msg.HScrollNudge { strip: .DrawerToolTabs, dir: -1 })
+                    hdr_tabler_btn(s, mut v, "rd-tnr", "ChevronRight", false, pal, Msg.HScrollNudge { strip: .DrawerToolTabs, dir: 1 })
+                }
                 hdr_tabler_btn(s, mut v, "rd-add", "Plus", s.right_drawer_tab == .Launcher, pal, Msg.SetRightDrawerTab { tab: .Launcher })
-                hdr_tabler_btn(s, mut v, "rd-pin", "PanelRight", s.drawer_pinned, pal, Msg.ToggleDrawerPinned)
-                hdr_tabler_btn(s, mut v, "rd-max", "LayoutGrid", s.drawer_maximized, pal, Msg.ToggleDrawerMaximized)
+                hdr_tabler_btn(s, mut v, "rd-pin", if s.drawer_pinned { "PinFilled" } else { "Pin" }, s.drawer_pinned, pal, Msg.ToggleDrawerPinned)
+                hdr_tabler_btn(s, mut v, "rd-max", if s.drawer_maximized { "Minimize2" } else { "Maximize2" }, s.drawer_maximized, pal, Msg.ToggleDrawerMaximized)
                 hdr_tabler_btn(s, mut v, "rd-close", "X", false, pal, Msg.ToggleRightDrawer)
             }
         }
@@ -143,23 +153,48 @@ pub fn draw_right_drawer(
         v.col("rd-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             match s.right_drawer_tab {
                 .Changes => {
-                    v.col("rd-chg", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
-                        v.row("rdc-act", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                            chip_btn(mut v, "rdc-ref", "Refresh", "", false, pal, Msg.RefreshGit)
-                            chip_btn(mut v, "rdc-sa", "Stage All", "", false, pal, Msg.StageAll)
-                            chip_btn(mut v, "rdc-ua", "Unstage All", "", false, pal, Msg.UnstageAll)
-                            chip_btn(mut v, "rdc-ai", "AI Msg", "", true, pal, Msg.GenerateCommitMsg)
-                        }
-                        v.col("rdc-cm-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                            v.field("rdc-in", "Commit summary...", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetCommitDraft { value: val } })
-                            v.row("rdc-desc-row", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                                v.field("rdc-desc", "Description (optional)...", s.commit_desc_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetCommitDescDraft { value: val } })
-                                let br_lbl = if s.eng.git_status.branch.is_empty() { "Commit" } else { "Commit (${forge_ade_blood.core.fsutil.clip_ellipsis(s.eng.git_status.branch, 12)})" }
-                                primary_btn(mut v, "rdc-go", br_lbl, "", pal, Msg.Commit)
+                    let st_add_bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_add, 0.11)), pad: ui.Insets.xy(4.0, 1.5), clip_children: true })
+                    let st_del_bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_del, 0.13)), pad: ui.Insets.xy(4.0, 1.5), clip_children: true })
+                    let st_ctx_bg = v.style(ui.Style { pad: ui.Insets.xy(4.0, 1.5), clip_children: true })
+                    let st_clip_box = v.style(ui.Style { clip_children: true })
+                    let st_bar_add = v.style(ui.Style { bg: .Some(c_add) })
+                    let st_bar_del = v.style(ui.Style { bg: .Some(c_del) })
+                    let st_bar_nil = v.style(ui.Style {})
+                    let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.0, .Regular) })
+                    let st_lnum_add = v.style(ui.Style { color: .Some(c_add), font: s.kit_theme().font_mono(11.0, .Regular) })
+                    let st_lnum_del = v.style(ui.Style { color: .Some(c_del), font: s.kit_theme().font_mono(11.0, .Regular) })
+                    let st_badge_m = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.running, 0.18)), radius: 4.0, pad: ui.Insets.xy(5.0, 1.0) })
+                    let st_badge_m_tx = v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font_mono(10.0, .SemiBold) })
+                    let st_badge_s = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.ok, 0.18)), radius: 4.0, pad: ui.Insets.xy(5.0, 1.0) })
+                    let st_badge_s_tx = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(10.0, .SemiBold) })
+                    let st_hpill = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(6.0, 2.0) })
+                    let st_hpill_act = v.style(ui.Style { bg: .Some(c_accent_bg), border: .Some(c_running), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(6.0, 2.0) })
+                    let st_hpill_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_mono(10.5, .SemiBold) })
+                    let st_wt_hdr = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0) })
+                    let st_commit_full = v.style(ui.Style {
+                        bg: .Some(forge_ade_blood.core.theme.rgb(pal.accent)),
+                        hover_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.88)),
+                        radius: 999.0,
+                        pad: ui.Insets.xy(12.0, 0.0),
+                    })
+                    let st_commit_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x10131C)), font: s.kit_theme().font(11.8, .SemiBold) })
+                    let total_chg = s.eng.git_status.files.len()
+
+                    v.col("rd-chg", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: st_clip_box }) { mut v =>
+                        // Working Tree header (matches Go `12.39.03.png`)
+                        v.row("rdc-wt-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, justify: .SpaceBetween, align: .Center, style: st_wt_hdr }) { mut v =>
+                            v.text("rdc-wt-t", "Working Tree", st_med)
+                            v.row("rdc-wt-r", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                hdr_tabler_btn(s, mut v, "rdc-ref-ic", "Refresh", false, pal, Msg.RefreshGit)
+                                v.text("rdc-wt-n", "${total_chg} changes", st_muted)
                             }
                         }
-                        // Separate Staged vs Unstaged sections with 2-step Discard confirmation
-                        v.scroll("rdc-list", ui.Box { w: .Fill, h: .Fixed { pt: 185.0 }, gap: 4.0, style: st_card }) { mut v =>
+                        v.rect("rdc-wt-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+
+                        // File list with per-file +X -Y numstat & M/S badges (clipped so rows never bleed into commit form!)
+                        let list_h_f = (total_chg.to_f32() * 30.0) + 36.0
+                        let list_h = if list_h_f < 100.0 { 100.0 } else if list_h_f > 184.0 { 184.0 } else { list_h_f }
+                        v.scroll("rdc-list", ui.Box { w: .Fill, h: .Fixed { pt: list_h }, gap: 2.0, pad: ui.Insets.xy(6.0, 4.0), style: st_clip_box }) { mut v =>
                             if s.eng.git_status.files.is_empty() {
                                 v.text("rdc-clean", "Working tree is clean.", st_muted)
                             } else {
@@ -168,29 +203,40 @@ pub fn draw_right_drawer(
                                     if f.staged { staged_n += 1 }
                                 }
                                 if staged_n > 0 {
-                                    v.text("rdc-sh", "STAGED ($staged_n)", st_eyebrow)
+                                    v.row("rdc-sh-r", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                                        v.text("rdc-sh", "STAGED ($staged_n)", st_eyebrow)
+                                        chip_btn(mut v, "rdc-ua", "Unstage All", "", false, pal, Msg.UnstageAll)
+                                    }
                                     for f in s.eng.git_status.files {
                                         if !f.staged { continue }
                                         let is_sel = f.path == s.git_selected_path
                                         let st_fr = v.style(ui.Style {
                                             bg: if is_sel { .Some(c_accent_bg) } else { .None },
                                             hover_bg: .Some(pal.c_hover()),
-                                            radius: 5.0,
-                                            pad: ui.Insets.xy(6.0, 3.0),
+                                            radius: 6.0,
+                                            pad: ui.Insets.xy(6.0, 4.0),
                                         })
-                                        v.row("rdfs-${f.path}", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_fr }) { mut v =>
-                                            v.text("rdfss-${f.path}", "${f.index_status}", st_ok)
+                                        v.row("rdfs-${f.path}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_fr }) { mut v =>
+                                            draw_lang_icon(s, mut v, "rdfsi-${f.path}", workspace_leaf(f.path), 13.0)
                                             v.row("rdfsn-${f.path}", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                                                 v.on_click(Msg.SelectGitFile { path: f.path.clone(), staged: true })
-                                                v.text("rdfsnt-${f.path}", f.path, st_text)
+                                                v.text("rdfsnt-${f.path}", workspace_leaf(f.path), st_text)
                                             }
-                                            chip_btn(mut v, "rdfsu-${f.path}", "-", "", false, pal, Msg.UnstageFile { path: f.path.clone() })
+                                            if f.insertions > 0 { v.text("rdfsa-${f.path}", "+${f.insertions}", st_lnum_add) }
+                                            if f.deletions > 0 { v.text("rdfsd-${f.path}", "-${f.deletions}", st_lnum_del) }
+                                            v.row("rdfsb-${f.path}", ui.Box { w: .Hug, style: st_badge_s }) { mut v =>
+                                                v.text("rdfsbt-${f.path}", "S", st_badge_s_tx)
+                                            }
+                                            chip_btn(mut v, "rdfsu-${f.path}", "−", "", false, pal, Msg.UnstageFile { path: f.path.clone() })
                                         }
                                     }
                                 }
-                                let unstaged_n = s.eng.git_status.files.len() - staged_n
+                                let unstaged_n = total_chg - staged_n
                                 if unstaged_n > 0 {
-                                    v.text("rdc-uh", "CHANGES ($unstaged_n)", st_eyebrow)
+                                    v.row("rdc-uh-r", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                                        v.text("rdc-uh", "CHANGES ($unstaged_n)", st_eyebrow)
+                                        chip_btn(mut v, "rdc-sa", "Stage All", "", false, pal, Msg.StageAll)
+                                    }
                                     for f in s.eng.git_status.files {
                                         if f.staged { continue }
                                         let is_sel = f.path == s.git_selected_path
@@ -198,14 +244,20 @@ pub fn draw_right_drawer(
                                         let st_fr = v.style(ui.Style {
                                             bg: if is_sel { .Some(c_accent_bg) } else { .None },
                                             hover_bg: .Some(pal.c_hover()),
-                                            radius: 5.0,
-                                            pad: ui.Insets.xy(6.0, 3.0),
+                                            radius: 6.0,
+                                            pad: ui.Insets.xy(6.0, 4.0),
                                         })
-                                        v.row("rdfu-${f.path}", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: st_fr }) { mut v =>
-                                            v.text("rdfus-${f.path}", "${f.worktree_status}", st_warn)
+                                        v.row("rdfu-${f.path}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_fr }) { mut v =>
+                                            draw_lang_icon(s, mut v, "rdfui-${f.path}", workspace_leaf(f.path), 13.0)
                                             v.row("rdfun-${f.path}", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                                                 v.on_click(Msg.SelectGitFile { path: f.path.clone(), staged: false })
-                                                v.text("rdfunt-${f.path}", f.path, st_text)
+                                                v.text("rdfunt-${f.path}", workspace_leaf(f.path), st_text)
+                                            }
+                                            if f.insertions > 0 { v.text("rdfua-${f.path}", "+${f.insertions}", st_lnum_add) }
+                                            if f.deletions > 0 { v.text("rdfud-${f.path}", "-${f.deletions}", st_lnum_del) }
+                                            let badge_lbl = if f.untracked { "?" } else { f.worktree_status.trim() }
+                                            v.row("rdfub-${f.path}", ui.Box { w: .Hug, style: st_badge_m }) { mut v =>
+                                                v.text("rdfubt-${f.path}", if badge_lbl.is_empty() { "M" } else { badge_lbl }, st_badge_m_tx)
                                             }
                                             if is_conf {
                                                 v.row("rdfd-ok-${f.path}", ui.Box { w: .Hug, pad: ui.Insets.xy(5.0, 2.0) }) { mut v =>
@@ -225,17 +277,50 @@ pub fn draw_right_drawer(
                                 }
                             }
                         }
-                        v.row("rdc-dh", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                            v.text("rdc-dht", if s.git_selected_path.is_empty() { "DIFF PREVIEW" } else { forge_ade_blood.core.fsutil.clip_ellipsis(s.git_selected_path, 28) }, st_eyebrow)
+
+                        // Quiet Commit Form matching Go `12.39.03.png`
+                        v.col("rdc-cm-col", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+                            v.field("rdc-in", "Message (⌘↵ to commit)", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetCommitDraft { value: val } })
+                            v.field("rdc-desc", "Description (optional)", s.commit_desc_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetCommitDescDraft { value: val } })
+                            v.row("rdc-desc-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                chip_btn(mut v, "rdc-ai", "AI", "", false, pal, Msg.GenerateCommitMsg)
+                                let br_lbl = if s.eng.git_status.branch.is_empty() { "Commit" } else { "Commit to ${forge_ade_blood.core.fsutil.clip_ellipsis(s.eng.git_status.branch, 16)}" }
+                                v.row("rdc-go", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .Center, align: .Center, gap: 5.0, style: st_commit_full }) { mut v =>
+                                    v.on_click(Msg.Commit)
+                                    let _ = draw_tabler_icon(s, mut v, "rdc-go-ic", "Check", "i", 13.0)
+                                    v.text("rdc-go-t", br_lbl, st_commit_tx)
+                                }
+                            }
+                        }
+
+                        v.rect("rdc-dh-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+                        v.row("rdc-dh", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: st_hdr }) { mut v =>
+                            v.text("rdc-dht", if s.git_selected_path.is_empty() { "DIFF PREVIEW" } else { workspace_leaf(s.git_selected_path) }, st_med)
                             v.row("rdc-dha", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                                chip_btn(mut v, "rdc-spl", if s.diff_split_mode { "Unified" } else { "Split" }, "", s.diff_split_mode, pal, Msg.ToggleDiffSplit)
+                                chip_btn(mut v, "rdc-spl", if s.diff_split_mode { "Split" } else { "Unified" }, "", s.diff_split_mode, pal, Msg.ToggleDiffSplit)
                                 if !s.git_selected_path.is_empty() {
                                     chip_btn(mut v, "rdc-op", "Open", "", false, pal, Msg.SelectFile { rel_path: s.git_selected_path.clone() })
                                 }
                             }
                         }
-                        // Unlimited diff view (Unified OR real 2-column Split Diff!)
-                        v.scroll("rdc-diff", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: st_card }) { mut v =>
+                        let hunks = forge_ade_blood.core.git.parse_diff_hunks(s.git_diff_text)
+                        if !hunks.is_empty() {
+                            v.rect("rdc-hk-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+                            v.row("rdc-hunks", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 5.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: st_hdr }) { mut v =>
+                                v.text("rdc-hk-lbl", "${hunks.len()} hunks:", st_muted)
+                                let max_h = if hunks.len() < 10 { hunks.len() } else { 10 }
+                                for hi in 0..max_h {
+                                    let is_ha = hi == s.git_selected_hunk
+                                    v.row("rdc-hp-$hi", ui.Box { w: .Hug, style: if is_ha { st_hpill_act } else { st_hpill } }) { mut v =>
+                                        v.on_click(Msg.SelectDiffHunk { index: hi })
+                                        v.text("rdc-hpt-$hi", "+ H${hi + 1}", st_hpill_tx)
+                                    }
+                                }
+                            }
+                        }
+                        v.rect("rdc-df-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
+                        // Syntax-colored unified diff with line numbers & left green/red gutter bars (matches Go `12.39.03.png`)
+                        v.scroll("rdc-diff", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: st_clip_box }) { mut v =>
                             if s.git_diff_text.trim().is_empty() {
                                 v.text("rdcd-e", "Select a changed file to inspect diff.", st_muted)
                             } else if s.diff_split_mode {
@@ -245,13 +330,13 @@ pub fn draw_right_drawer(
                                         v.text("rdcd-h-$li", line, st_hunk)
                                     } else if line.starts_with("-") && !line.starts_with("---") {
                                         v.row("rdcd-sp-$li", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                                            v.col("rdcd-sl-$li", ui.Box { w: .Fill }) { mut v => v.text("rdcd-slt-$li", line, st_del) }
+                                            v.col("rdcd-sl-$li", ui.Box { w: .Fill, style: st_del_bg }) { mut v => v.text("rdcd-slt-$li", line, st_del) }
                                             v.col("rdcd-sr-$li", ui.Box { w: .Fill }) { mut v => v.text("rdcd-srt-$li", " ", st_mono) }
                                         }
                                     } else if line.starts_with("+") && !line.starts_with("+++") {
                                         v.row("rdcd-sp-$li", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                                             v.col("rdcd-sl-$li", ui.Box { w: .Fill }) { mut v => v.text("rdcd-slt-$li", " ", st_mono) }
-                                            v.col("rdcd-sr-$li", ui.Box { w: .Fill }) { mut v => v.text("rdcd-srt-$li", line, st_add) }
+                                            v.col("rdcd-sr-$li", ui.Box { w: .Fill, style: st_add_bg }) { mut v => v.text("rdcd-srt-$li", line, st_add) }
                                         }
                                     } else {
                                         v.row("rdcd-sp-$li", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
@@ -263,17 +348,67 @@ pub fn draw_right_drawer(
                                 }
                             } else {
                                 let li: u64 = 0
+                                let cur_hunk: u64 = 0
+                                let old_ln: u64 = 1
+                                let new_ln: u64 = 1
+                                let saw_hunk = false
+                                let syn_lang = forge_ade_blood.core.syntax.detect_lang(s.git_selected_path)
+                                let is_dark = pal.canvas < 0x808080
                                 for line in s.git_diff_text.lines() {
-                                    let st_l = if line.starts_with("+") && !line.starts_with("+++") {
-                                        st_add
-                                    } else if line.starts_with("-") && !line.starts_with("---") {
-                                        st_del
-                                    } else if line.starts_with("@@") {
-                                        st_hunk
-                                    } else {
-                                        st_mono
+                                    if line.starts_with("diff --git") || line.starts_with("index ") || line.starts_with("---") || line.starts_with("+++") {
+                                        li += 1
+                                        continue
                                     }
-                                    v.text("rdcd-$li", line, st_l)
+                                    if line.starts_with("@@") {
+                                        if saw_hunk { cur_hunk += 1 }
+                                        saw_hunk = true
+                                        if cur_hunk < hunks.len() {
+                                            old_ln = hunks[cur_hunk].old_start
+                                            new_ln = hunks[cur_hunk].new_start
+                                        }
+                                        if s.git_selected_hunk == 0 || cur_hunk >= s.git_selected_hunk {
+                                            v.row("rdcd-hr-$li", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+                                                v.text("rdcd-h-$li", line, st_hunk)
+                                            }
+                                        }
+                                    } else if s.git_selected_hunk == 0 || cur_hunk >= s.git_selected_hunk {
+                                        if line.starts_with("+") {
+                                            let code_txt = if line.len() > 1 { line[1..line.len()].clone() } else { " " }
+                                            v.row("rdcd-ar-$li", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_add_bg }) { mut v =>
+                                                v.rect("rdcd-ab-$li", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 17.0 }, style: st_bar_add })
+                                                v.row("rdcd-an-$li", ui.Box { w: .Fixed { pt: 30.0 }, justify: .End }) { mut v =>
+                                                    v.text("rdcd-ant-$li", "${new_ln}", st_lnum_add)
+                                                }
+                                                draw_syntax_line("rdcd-ac-$li", code_txt, syn_lang, is_dark, 11.8, mut v)
+                                            }
+                                            new_ln += 1
+                                        } else if line.starts_with("-") {
+                                            let code_txt = if line.len() > 1 { line[1..line.len()].clone() } else { " " }
+                                            v.row("rdcd-dr-$li", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_del_bg }) { mut v =>
+                                                v.rect("rdcd-db-$li", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 17.0 }, style: st_bar_del })
+                                                v.row("rdcd-dn-$li", ui.Box { w: .Fixed { pt: 30.0 }, justify: .End }) { mut v =>
+                                                    v.text("rdcd-dnt-$li", "${old_ln}", st_lnum_del)
+                                                }
+                                                draw_syntax_line("rdcd-dc-$li", code_txt, syn_lang, is_dark, 11.8, mut v)
+                                            }
+                                            old_ln += 1
+                                        } else {
+                                            let code_txt = if line.starts_with(" ") && line.len() > 1 { line[1..line.len()].clone() } else if line.is_empty() { " " } else { line.clone() }
+                                            v.row("rdcd-xr-$li", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_ctx_bg }) { mut v =>
+                                                v.rect("rdcd-xb-$li", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 17.0 }, style: st_bar_nil })
+                                                v.row("rdcd-xn-$li", ui.Box { w: .Fixed { pt: 30.0 }, justify: .End }) { mut v =>
+                                                    v.text("rdcd-xnt-$li", "${new_ln}", st_lnum)
+                                                }
+                                                draw_syntax_line("rdcd-xc-$li", code_txt, syn_lang, is_dark, 11.8, mut v)
+                                            }
+                                            old_ln += 1
+                                            new_ln += 1
+                                        }
+                                    } else {
+                                        if line.starts_with("+") { new_ln += 1 }
+                                        else if line.starts_with("-") { old_ln += 1 }
+                                        else { old_ln += 1; new_ln += 1 }
+                                    }
                                     li += 1
                                 }
                             }
@@ -384,12 +519,12 @@ pub fn draw_right_drawer(
                                 }
                             } else {
                                 // Clean single-run monospace code preview with semantic line coloring (zero mid-word collision!)
-                                let st_pv_ln = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_mono(11.0) })
-                                let st_pv_code = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_mono(11.5) })
-                                let st_pv_cmt = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x7F848E)), font: forge_ade_blood.core.theme.font_mono(11.5) })
-                                let st_pv_kw = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xC678DD)), font: forge_ade_blood.core.theme.font_mono(11.5) })
-                                let st_pv_str = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x98C379)), font: forge_ade_blood.core.theme.font_mono(11.5) })
-                                let st_pv_fn = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x61AFEF)), font: forge_ade_blood.core.theme.font_mono(11.5) })
+                                let st_pv_ln = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.0, .Regular) })
+                                let st_pv_code = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_mono(11.5, .Regular) })
+                                let st_pv_cmt = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x7F848E)), font: s.kit_theme().font_mono(11.5, .Regular) })
+                                let st_pv_kw = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xC678DD)), font: s.kit_theme().font_mono(11.5, .Regular) })
+                                let st_pv_str = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x98C379)), font: s.kit_theme().font_mono(11.5, .Regular) })
+                                let st_pv_fn = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x61AFEF)), font: s.kit_theme().font_mono(11.5, .Regular) })
                                 v.scroll("rdf-prev", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_card }) { mut v =>
                                     if s.drawer_preview_text.is_empty() {
                                         v.text("rdfp-e", "Empty file or unable to read.", st_muted)
@@ -611,8 +746,7 @@ pub fn draw_right_drawer(
                         v.text("rddb-h", "SQLITE / DUCKDB INSPECTOR", st_eyebrow)
                         if !s.drawer_db_files.is_empty() {
                             v.row("rddb-files", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                                let cap = if s.drawer_db_files.len() > 4 { 4 } else { s.drawer_db_files.len() }
-                                for di in 0..cap {
+                                for di in 0..s.drawer_db_files.len() {
                                     let dbf = s.drawer_db_files[di]
                                     chip_btn(mut v, "rddb-f-$di", workspace_leaf(dbf), "", dbf == s.drawer_db_active, pal, Msg.SelectDrawerDb { path: dbf.clone() })
                                 }
@@ -620,8 +754,7 @@ pub fn draw_right_drawer(
                         }
                         if !s.drawer_db_tables.is_empty() {
                             v.row("rddb-tbls", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                                let tcap = if s.drawer_db_tables.len() > 5 { 5 } else { s.drawer_db_tables.len() }
-                                for ti in 0..tcap {
+                                for ti in 0..s.drawer_db_tables.len() {
                                     let tbl = s.drawer_db_tables[ti]
                                     chip_btn(mut v, "rddb-t-$ti", tbl, "", false, pal, Msg.SetDbQueryDraft { value: "SELECT * FROM ${tbl} LIMIT 50;" })
                                 }

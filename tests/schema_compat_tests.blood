@@ -1,0 +1,136 @@
+namespace forge_ade_blood.tests.schema_compat
+
+test "bot_groups Go camelCase schema round-trip preserves text/botId/mentions/tasks/approval" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge_blood_test_botgroups"
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let go_json = "[{\"id\":\"grp-1\",\"name\":\"Squad\",\"leadBotId\":\"bot-a\",\"memberBotIds\":[\"bot-a\",\"bot-b\"],\"whoAnswers\":\"mention_only\",\"beforeAct\":\"ask\",\"maxHandoffs\":3,\"linkedAutomationIds\":[\"auto-1\"],\"messages\":[{\"id\":\"m1\",\"senderKind\":\"bot\",\"botId\":\"bot-a\",\"forBotId\":\"bot-b\",\"text\":\"Check tests @bot-b\",\"mentions\":[\"bot-b\"],\"tasks\":[{\"sessionId\":\"s-9\",\"botId\":\"bot-b\",\"title\":\"Run suite\",\"status\":\"running\"}],\"approval\":{\"id\":\"ap-1\",\"title\":\"Deploy\",\"summary\":\"Ship v2\",\"taskPrompt\":\"deploy\",\"botId\":\"bot-a\",\"resolved\":false,\"decision\":\"\"},\"timestamp\":\"2026-12-31T00:00:00Z\"}]}]"
+        let _ = try std.sys.write_text(std.path.join(dir, "bot_groups.json"), go_json)
+        let bm = forge_ade_blood.core.bots.BotsManager.new(dir)
+        bm.load()
+        assert(bm.groups.len() == 1)
+        assert(bm.groups[0].who_answers == "mention_only")
+        assert(bm.groups[0].linked_automation_ids.len() == 1)
+        assert(bm.groups[0].messages.len() == 1)
+        let m = bm.groups[0].messages[0]
+        assert(m.content == "Check tests @bot-b")
+        assert(m.sender_id == "bot-a")
+        assert(m.mentions.len() == 1)
+        assert(m.tasks.len() == 1 && m.tasks[0].session_id == "s-9")
+        assert(m.approval is .Some(_))
+        bm.save() catch { _ => assert(false) }
+        let saved = std.sys.Fs.read_text(std.path.join(dir, "bot_groups.json")) catch { _ => "" }
+        assert(saved.contains("\"text\":\"Check tests @bot-b\""))
+        assert(saved.contains("\"botId\":\"bot-a\""))
+        assert(saved.contains("\"linkedAutomationIds\""))
+        assert(saved.contains("\"approval\""))
+    }
+}
+
+test "board_tasks Go camelCase schema & status normalization keep review/testing/needs_approval visible" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge_blood_test_board"
+        let _ = try std.sys.Fs.make_dir_all(std.path.join(dir, ".forge"))
+        let go_json = "[{\"id\":\"t1\",\"key\":\"ADE-1\",\"title\":\"Review me\",\"status\":\"review\",\"priority\":\"high\",\"assignee\":\"bima\",\"labels\":[\"ui\",\"p0\"],\"sessionId\":\"sess-1\",\"taskKind\":\"code\",\"branch\":\"feat/x\",\"filesTouched\":4,\"createdAt\":10,\"updatedAt\":20}]"
+        let _ = try std.sys.write_text(std.path.join(dir, ".forge/board_tasks.json"), go_json)
+        let bm = forge_ade_blood.core.board.BoardManager.new(dir)
+        bm.bind_workspace(dir, dir)
+        bm.load()
+        assert(bm.tasks.len() == 1)
+        assert(bm.tasks[0].session_id == "sess-1")
+        assert(bm.tasks[0].assignee == "bima")
+        assert(bm.tasks[0].labels.len() == 2)
+        assert(bm.tasks_in_status("in_review").len() == 1)
+        assert(forge_ade_blood.core.board.normalize_status("needs_approval") == "in_review")
+        assert(forge_ade_blood.core.board.normalize_status("in_testing") == "in_review")
+        bm.save() catch { _ => assert(false) }
+        let saved = std.sys.Fs.read_text(std.path.join(dir, ".forge/board_tasks.json")) catch { _ => "" }
+        assert(saved.contains("\"sessionId\":\"sess-1\""))
+        assert(saved.contains("\"filesTouched\":4"))
+    }
+}
+
+test "studio v2 params parser, JS escaping, and 6-rule motion lint" {
+    let msg = "{\"type\":\"registerParams\",\"defs\":[{\"key\":\"speed\",\"label\":\"Speed\",\"group\":\"Motion\",\"type\":\"number\",\"value\":2.5,\"min\":0,\"max\":10,\"step\":0.5},{\"key\":\"wire\",\"label\":\"Wireframe\",\"type\":\"boolean\",\"value\":true}]}"
+    let defs = forge_ade_blood.core.studio.parse_register_params_json(msg)
+    assert(defs.len() == 2)
+    assert(defs[0].key == "speed" && defs[0].group == "Motion")
+    assert(defs[1].kind == "boolean" && defs[1].value == "true")
+    let js_num = forge_ade_blood.core.studio.build_param_change_js("speed", "number", "2.5")
+    assert(js_num.contains("__applyParam(\"speed\", 2.5)"))
+    let js_str = forge_ade_blood.core.studio.build_param_change_js("label", "string", "a'b\"c")
+    assert(!js_str.contains("'a'b"))
+    let warns = forge_ade_blood.core.studio.lint_motion_determinism("Math.random(); Date.now(); repeat:-1; scale(0); ease:\"none\";")
+    assert(warns.len() == 6)
+}
+
+test "git porcelain v2 handles MM, rename, conflict, untracked, and ahead/behind" {
+    let out = "# branch.head feat/parity\n# branch.upstream origin/feat/parity\n# branch.ab +3 -1\n1 MM N... 100644 100644 100644 a b main.blood\n2 R. N... 100644 100644 100644 a b R100 new.blood\told.blood\nu UU N... 100644 100644 100644 100644 a b c conflict.blood\n? untracked.txt\n"
+    let st = forge_ade_blood.core.git.parse_status_porcelain(out)
+    assert(st.branch == "feat/parity")
+    assert(st.ahead == 3 && st.behind == 1)
+    assert(st.files.len() == 5)
+    assert(st.files[0].staged && !st.files[1].staged)
+    assert(st.files[2].orig_path == "old.blood")
+    assert(st.files[3].conflict)
+    assert(st.files[4].untracked)
+}
+
+test "ssh shell_quote neutralizes single quotes and ssh_config parses hosts" {
+    let q = forge_ade_blood.core.ssh.shell_quote("/tmp/it's safe")
+    assert(q == "'/tmp/it'\\''s safe'")
+    let cfg = "Host prod\n  HostName 10.0.0.5\n  User deploy\n  Port 2222\n  IdentityFile ~/.ssh/prod\nHost *\n  ServerAliveInterval 60\n"
+    let parsed = forge_ade_blood.core.ssh.parse_ssh_config(cfg)
+    assert(parsed.len() == 1)
+    assert(parsed[0].label == "prod" && parsed[0].port == 2222 && parsed[0].username == "deploy")
+}
+
+test "anthropic request preserves real input_schema and merges consecutive tool_results" {
+    let tools = "[{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"Read file\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}}]"
+    let msgs: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
+        forge_ade_blood.rakit.llm.LLMMessage { role: "assistant", content: "reading", tool_calls: [
+            forge_ade_blood.rakit.llm.ToolCall { id: "t1", function: forge_ade_blood.rakit.llm.ToolFunction { name: "read", arguments: "{\"path\":\"a\"}" } },
+            forge_ade_blood.rakit.llm.ToolCall { id: "t2", function: forge_ade_blood.rakit.llm.ToolFunction { name: "read", arguments: "{\"path\":\"b\"}" } },
+        ] },
+        forge_ade_blood.rakit.llm.LLMMessage { role: "tool", content: "A", tool_call_id: "t1" },
+        forge_ade_blood.rakit.llm.LLMMessage { role: "tool", content: "B", tool_call_id: "t2" },
+    ]
+    let body = forge_ade_blood.rakit.llm.encode_anthropic_request("claude-sonnet-4", msgs.view_of(), 1024, tools, true)
+    assert(body.contains("\"properties\":{\"path\":{\"type\":\"string\"}}"))
+    assert(body.contains("\"required\":[\"path\"]"))
+    assert(body.contains("\"tool_use_id\":\"t1\"") && body.contains("\"tool_use_id\":\"t2\""))
+    // Ensure both tool_results share ONE user message (not two separate role:"user" turns!)
+    let parts = body.split("\"role\":\"user\"")
+    assert(parts.len() == 2)
+}
+
+test "ui-prefs persists all resize widths, glass_opacity, font_size, and shell atomically" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge_blood_test_uiprefs"
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new(dir, "")
+        eng.theme.font_size = 16.0
+        eng.theme.glass_enabled = true
+        eng.theme.glass_opacity = 0.42
+        eng.theme.background_kind = "preset"
+        eng.theme.background_preset = "aurora"
+        eng.sidebar_width = 310.0
+        eng.right_drawer_width = 480.0
+        eng.bottom_terminal_height = 320.0
+        eng.studio_chat_width = 350.0
+        eng.drawer_pinned = true
+        eng.settings.default_shell = "/bin/bash"
+        eng.coding_pet_enabled = true
+        eng.save_ui_prefs()
+        let eng2 = forge_ade_blood.core.engine.ForgeEngine.new(dir, "")
+        eng2.load_ui_prefs()
+        assert(eng2.theme.font_size >= 15.9 && eng2.theme.font_size <= 16.1)
+        assert(eng2.theme.glass_opacity >= 0.41 && eng2.theme.glass_opacity <= 0.43)
+        assert(eng2.sidebar_width >= 309.0 && eng2.sidebar_width <= 311.0)
+        assert(eng2.right_drawer_width >= 479.0 && eng2.right_drawer_width <= 481.0)
+        assert(eng2.bottom_terminal_height >= 319.0 && eng2.bottom_terminal_height <= 321.0)
+        assert(eng2.drawer_pinned)
+        assert(eng2.settings.default_shell == "/bin/bash")
+        assert(eng2.coding_pet_enabled)
+    }
+}

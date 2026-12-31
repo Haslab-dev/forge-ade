@@ -23,7 +23,7 @@ pub fn draw_bg_shell_pill(
         pad: ui.Insets.xy(10.0, 4.0),
     })
     let st_dot = v.style(ui.Style { bg: .Some(c_ok), radius: 999.0 })
-    let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: forge_ade_blood.core.theme.font_medium(11.0) })
+    let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: s.kit_theme().font(11.0, .Medium) })
     v.row("bg-shell-pill", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_pill }) { mut v =>
         v.on_click(Msg.ToggleBgShellsModal)
         v.rect("bg-sp-dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: st_dot })
@@ -60,11 +60,11 @@ pub fn draw_bg_shells_modal(
         radius: 8.0,
         pad: ui.Insets.all(10.0),
     })
-    let st_h = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(14.0) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
-    let st_mono = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_mono(11.5) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(10.5) })
+    let st_h = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(14.0, .SemiBold) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_mono(11.5, .Regular) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(10.5, .SemiBold) })
 
     let shells = s.term_rt.list_bg_shells()
     v.col("bgs-modal", ui.Box { w: .Fixed { pt: 620.0 }, max_h: 480.0, gap: 10.0, style: st_card }) { mut v =>

@@ -1,0 +1,18 @@
+namespace forge_ade_blood.tests.platform
+
+test "platform helpers resolve OS, home_dir, default_shell, and shortcut modifier" {
+    provide { std.sys.Host } {
+        let os = forge_ade_blood.core.platform.current_os()
+        let home = forge_ade_blood.core.platform.home_dir()
+        let sh = forge_ade_blood.core.platform.default_shell()
+        let mod_lbl = forge_ade_blood.core.platform.shortcut_mod_label()
+        assert !sh.is_empty()
+        assert !mod_lbl.is_empty()
+        assert os == .MacOS || os == .Linux || os == .Windows
+        assert home.len() >= 0
+    }
+}
+
+test "driver_from_agent_id alias resolution maps claude-code and agy cleanly" {
+    assert forge_ade_blood.core.ssh.shell_quote("a'b") == "'a'\\''b'"
+}

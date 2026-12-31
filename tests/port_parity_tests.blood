@@ -161,7 +161,7 @@ test "Project search whole-word and symbol scan helpers" {
 test "Music snapshot defaults stay idle without a player" {
     let st = forge_ade_blood.core.music.MusicState.new()
     assert(!st.playing)
-    assert(st.app_name == "Music")
+    assert(st.app_name == "Local Playlist")
 }
 
 test "Path normalization and UTF-8 secret masking" {

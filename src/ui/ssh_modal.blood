@@ -18,6 +18,7 @@ pub fn draw_ssh_connections_modal(
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
     let c_danger = forge_ade_blood.core.theme.rgb(pal.danger)
 
+    let kt = s.kit_theme()
     let st_card = v.style(ui.Style {
         bg: .Some(c_elev),
         border: .Some(c_border),
@@ -25,17 +26,17 @@ pub fn draw_ssh_connections_modal(
         radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
         shadow_blur: 32.0,
         shadow_dy: 10.0,
-        shadow_alpha: 0.42,
+        shadow_alpha: kt.shadow_lg_alpha,
     })
     let st_left = v.style(ui.Style {
         bg: .Some(c_sidebar),
         pad: ui.Insets.all(12.0),
     })
-    let st_h = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(14.0) })
-    let st_ey = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
-    let st_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
-    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono_semibold(10.5) })
+    let st_h = v.style(ui.Style { color: .Some(c_text), font: kt.font(14.0, .SemiBold) })
+    let st_ey = v.style(ui.Style { color: .Some(c_muted), font: kt.font(10.0, .Bold) })
+    let st_tx = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.0, .Medium) })
+    let st_mu = v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .Regular) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt.font_mono(10.5, .SemiBold) })
     let st_field = v.style(ui.Style {
         bg: .Some(c_canvas),
         border: .Some(c_border),
@@ -43,11 +44,13 @@ pub fn draw_ssh_connections_modal(
         radius: 7.0,
         color: .Some(c_text),
         pad: ui.Insets.xy(10.0, 6.0),
-        font: forge_ade_blood.core.theme.font_regular(12.0),
+        font: kt.font(12.0, .Regular),
     })
     let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
 
-    v.col("ssh-modal-root", ui.Box { w: .Fixed { pt: 760.0 }, h: .Fixed { pt: 520.0 }, style: st_card }) { mut v =>
+    let mw = forge_ade_blood.ui.kit.responsive_modal_w(760.0, v.width())
+    let mh = forge_ade_blood.ui.kit.responsive_modal_h(520.0, v.height())
+    v.col("ssh-modal-root", ui.Box { w: .Fixed { pt: mw }, h: .Fixed { pt: mh }, style: st_card }) { mut v =>
         // Modal Header
         v.row("ssh-m-hdr", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             v.row("ssh-m-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -100,7 +103,7 @@ pub fn draw_ssh_connections_modal(
                                     if s.ssh_confirm_delete_id == h.id {
                                         v.row("ssh-hdl-ok-$hi", ui.Box { w: .Hug, pad: ui.Insets.xy(5.0, 2.0) }) { mut v =>
                                             v.on_click(Msg.SshDeleteProfile { id: h.id.clone() })
-                                            v.text("ssh-hdl-okt-$hi", "Sure?", v.style(ui.Style { color: .Some(c_danger), font: forge_ade_blood.core.theme.font_semibold(11.0) }))
+                                            v.text("ssh-hdl-okt-$hi", "Sure?", v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(11.0, .SemiBold) }))
                                         }
                                         v.row("ssh-hdl-no-$hi", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
                                             v.on_click(Msg.CancelDeleteSshProfile)
@@ -151,7 +154,10 @@ pub fn draw_ssh_connections_modal(
                 if s.ssh_draft_auth == "key_file" {
                     v.col("ssh-f-keyc", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                         v.text("ssh-f-keyl", "Private Key Path", st_mu)
-                        v.field("ssh-f-key", "~/.ssh/id_ed25519", s.ssh_draft_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SshSetDraftField { field: "key", value: val } })
+                        v.row("ssh-f-keyrow", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            v.field("ssh-f-key", "~/.ssh/id_ed25519", s.ssh_draft_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SshSetDraftField { field: "key", value: val } })
+                            chip_tabler_btn(s, mut v, "ssh-f-browse", "Browse", "FolderOpen", false, pal, Msg.PickSshKeyFile)
+                        }
                         v.row("ssh-f-kchips", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
                             chip_btn(mut v, "ssh-kc-1", "~/.ssh/id_ed25519", "", false, pal, Msg.SshSetDraftField { field: "key", value: "~/.ssh/id_ed25519" })
                             chip_btn(mut v, "ssh-kc-2", "~/.ssh/id_rsa", "", false, pal, Msg.SshSetDraftField { field: "key", value: "~/.ssh/id_rsa" })
@@ -178,16 +184,19 @@ pub fn draw_ssh_connections_modal(
                     }
                 }
                 if !s.ssh_test_status.is_empty() {
-                    let is_err = s.ssh_test_status.contains("Error") || s.ssh_test_status.contains("failed") || s.ssh_test_status.contains("Failed")
+                    let is_testing = s.ssh_test_status.starts_with("Testing")
+                    let is_err = !is_testing && !s.ssh_test_status.starts_with("Connected")
+                    let tone_hex = if is_testing { pal.warn } else if is_err { pal.danger } else { pal.ok }
+                    let tone_col = forge_ade_blood.core.theme.rgb(tone_hex)
                     let st_test = v.style(ui.Style {
-                        bg: .Some(forge_ade_blood.core.theme.rgbaf(if is_err { pal.danger } else { pal.ok }, 0.14)),
-                        border: .Some(if is_err { c_danger } else { c_ok }),
+                        bg: .Some(forge_ade_blood.core.theme.rgbaf(tone_hex, 0.14)),
+                        border: .Some(tone_col),
                         border_w: 1.0,
                         radius: 6.0,
                         pad: ui.Insets.xy(10.0, 6.0),
                     })
                     v.row("ssh-f-testb", ui.Box { w: .Fill, style: st_test }) { mut v =>
-                        v.text("ssh-f-testt", s.ssh_test_status, if is_err { v.style(ui.Style { color: .Some(c_danger), font: forge_ade_blood.core.theme.font_mono(11.0) }) } else { st_ok })
+                        v.text("ssh-f-testt", s.ssh_test_status, v.style(ui.Style { color: .Some(tone_col), font: s.kit_theme().font_mono(11.0, .Regular) }))
                     }
                 }
                 if !s.ssh_status_msg.is_empty() {
@@ -196,6 +205,7 @@ pub fn draw_ssh_connections_modal(
                 v.row("ssh-f-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
                     v.row("ssh-f-al", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
                         chip_tabler_btn(s, mut v, "ssh-f-test", "Test Connection", "Plug", false, pal, Msg.TestSshConnection)
+                        chip_tabler_btn(s, mut v, "ssh-f-imp", "Import Config", "Download", false, pal, Msg.ImportSshConfig)
                         if s.eng.workspace_root.starts_with("ssh://") {
                             chip_btn(mut v, "ssh-f-dc", "Disconnect", "", false, pal, Msg.DisconnectSshWorkspace)
                         }

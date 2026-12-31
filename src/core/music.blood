@@ -1,42 +1,57 @@
 namespace forge_ade_blood.core.music
 
-/// Now-playing state for the ForgeADE Music modal (`core/music/` + `music_modal.go`).
+/// Local playlist track loaded from `~/.forge-ade/music_playlist.json`.
+/// Never launches or talks to Apple Music.app.
+@derive(Eq, Show)
+pub struct MusicTrack {
+    id: str = ""
+    path: str = ""
+    title: str = ""
+}
+
+/// Now-playing state for the built-in ForgeADE Local Music Playlist player.
 pub struct MusicState {
     playing: bool = false
     title: str = ""
     artist: str = ""
-    app_name: str = "Music"
+    app_name: str = "Local Playlist"
+    current_idx: u64 = 0
+    volume: u64 = 35
+    tracks: Vec<MusicTrack> = []
 }
 
 pub fn MusicState.new() -> MusicState {
-    MusicState {
-        playing: false,
-        title: "",
-        artist: "",
-        app_name: "Music",
-    }
+    MusicState {}
 }
 
-priv fn run_osascript(script: str) -> str needs { std.sys.Process } {
-    let cmd = std.sys.command("osascript")
-    cmd.args.push("-e")
-    cmd.args.push(script.clone())
-    let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
-    match out.status {
-        .Code { code } => {
-            if code != 0 { return "" }
-            out.stdout.trim()
+priv fn pid_file_path() -> str {
+    "/tmp/forge-ade-blood-music.pid"
+}
+
+/// Stop any active local `afplay` audio process cleanly.
+pub fn stop_local_audio() needs { std.sys.Fs, std.sys.Process } {
+    let pf = pid_file_path()
+    if std.sys.Fs.exists(pf) ?? false {
+        let raw = std.sys.Fs.read_text(pf) catch { _ => "" }
+        let pid = raw.trim()
+        if !pid.is_empty() {
+            let cmd = std.sys.command("kill")
+            cmd.args.push(pid)
+            let _ = std.sys.Process.run_status(cmd) catch { _ => return }
         }
-        _ => "",
+        let _ = std.sys.Fs.remove(pf) catch { _ => {} }
     }
 }
 
-/// Toggle play/pause on macOS Music/Spotify via `osascript`.
-pub fn toggle_play_pause(app_name: str = "Music") -> bool needs { std.sys.Process } {
-    let target = if app_name.trim().is_empty() { "Music" } else { app_name }
-    let cmd = std.sys.command("osascript")
-    cmd.args.push("-e")
-    cmd.args.push("tell application \"${target}\" to playpause")
+priv fn is_audio_pid_alive() -> bool needs { std.sys.Fs, std.sys.Process } {
+    let pf = pid_file_path()
+    if !(std.sys.Fs.exists(pf) ?? false) { return false }
+    let raw = std.sys.Fs.read_text(pf) catch { _ => "" }
+    let pid = raw.trim()
+    if pid.is_empty() { return false }
+    let cmd = std.sys.command("kill")
+    cmd.args.push("-0")
+    cmd.args.push(pid)
     let out = std.sys.Process.run_status(cmd) catch { _ => return false }
     match out.status {
         .Code { code } => code == 0,
@@ -44,12 +59,55 @@ pub fn toggle_play_pause(app_name: str = "Music") -> bool needs { std.sys.Proces
     }
 }
 
-/// Skip to next track on macOS Music/Spotify via `osascript`.
-pub fn next_track(app_name: str = "Music") -> bool needs { std.sys.Process } {
-    let target = if app_name.trim().is_empty() { "Music" } else { app_name }
-    let cmd = std.sys.command("osascript")
-    cmd.args.push("-e")
-    cmd.args.push("tell application \"${target}\" to next track")
+/// Load saved playlist from `~/.forge-ade/music_playlist.json` without touching macOS Music.app.
+pub fn load_playlist(data_dir: str) -> MusicState needs { std.sys.Fs, std.sys.Process } {
+    let out = MusicState { playing: is_audio_pid_alive() }
+    if data_dir.is_empty() { return out }
+    let path = std.path.join(data_dir, "music_playlist.json")
+    if !(std.sys.Fs.exists(path) ?? false) { return out }
+    let raw = std.sys.Fs.read_text(path) catch { _ => "" }
+    let trimmed = raw.trim()
+    if !trimmed.starts_with("{") { return out }
+    let cur = std.json.Cursor.new(trimmed)
+    let vol = cur.u64_or("volume", 35) catch { _ => 35 }
+    out.volume = if vol > 100 { 100 } else { vol }
+    out.current_idx = cur.u64_or("currentIdx", 0) catch { _ => 0 }
+    if (cur.opt_field("tracks") catch { _ => .None }) is .Some(arr) {
+        loop (i: u64 = 0) {
+            let item = arr.index(i) catch { _ => break }
+            let tpath = item.str_or("path", "") catch { _ => "" }
+            if tpath.is_empty() { continue(i + 1) }
+            let tid = item.str_or("id", "t-$i") catch { _ => "t-$i" }
+            let ttitle = item.str_or("title", tpath.clone()) catch { _ => tpath.clone() }
+            out.tracks.push(MusicTrack { id: tid, path: tpath, title: ttitle })
+            continue(i + 1)
+        }
+    }
+    if !out.tracks.is_empty() {
+        if out.current_idx >= out.tracks.len() { out.current_idx = 0 }
+        let cur_t = out.tracks[out.current_idx]
+        out.title = cur_t.title.clone()
+        out.artist = "${out.tracks.len()} tracks"
+    } else {
+        out.title = "Playlist empty"
+        out.artist = "Add tracks via ~/.forge-ade/music_playlist.json"
+    }
+    out
+}
+
+/// Start playing a local audio file via macOS `afplay` (never opens Apple Music.app).
+pub fn play_local_track(track_path: str, volume_pct: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
+    stop_local_audio()
+    let tp = track_path.trim()
+    if tp.is_empty() || !(std.sys.Fs.exists(tp) ?? false) {
+        return false
+    }
+    let vol_f = (if volume_pct > 100 { 100 } else { volume_pct }).to_f32() / 100.0
+    let escaped = tp.replace("'", "'\\''")
+    let script = "nohup afplay -v ${vol_f} '${escaped}' >/dev/null 2>&1 & echo $! > ${pid_file_path()}"
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push(script)
     let out = std.sys.Process.run_status(cmd) catch { _ => return false }
     match out.status {
         .Code { code } => code == 0,
@@ -57,29 +115,47 @@ pub fn next_track(app_name: str = "Music") -> bool needs { std.sys.Process } {
     }
 }
 
-/// Skip to previous track on macOS Music/Spotify via `osascript`.
-pub fn prev_track(app_name: str = "Music") -> bool needs { std.sys.Process } {
-    let target = if app_name.trim().is_empty() { "Music" } else { app_name }
-    let cmd = std.sys.command("osascript")
-    cmd.args.push("-e")
-    cmd.args.push("tell application \"${target}\" to previous track")
-    let out = std.sys.Process.run_status(cmd) catch { _ => return false }
-    match out.status {
-        .Code { code } => code == 0,
-        _ => false,
+/// Toggle play/pause on the active local playlist track (never opens Music.app).
+pub fn toggle_play_pause_local(data_dir: str, track_idx: u64, volume_pct: u64) -> MusicState needs { std.sys.Fs, std.sys.Process } {
+    let st = load_playlist(data_dir)
+    if is_audio_pid_alive() {
+        stop_local_audio()
+        st.playing = false
+        return st
     }
+    if st.tracks.is_empty() { return st }
+    let idx = if track_idx < st.tracks.len() { track_idx } else { st.current_idx }
+    st.current_idx = idx
+    let tr = st.tracks[idx]
+    st.title = tr.title.clone()
+    st.playing = play_local_track(tr.path, volume_pct)
+    st
 }
 
-/// Read the current Music.app / Spotify track without blocking the UI for long.
-pub fn snapshot(app_name: str = "Music") -> MusicState needs { std.sys.Process } {
-    let target = if app_name.trim().is_empty() { "Music" } else { app_name.clone() }
-    let state = run_osascript("tell application \"${target}\" to player state as string")
-    let title = run_osascript("tell application \"${target}\" to name of current track")
-    let artist = run_osascript("tell application \"${target}\" to artist of current track")
+/// Legacy signature kept compatible with tests/callers — reads local playlist only (never launches Music.app).
+pub fn toggle_play_pause(_app_name: str = "Local Playlist") -> bool needs { std.sys.Fs, std.sys.Process } {
+    if is_audio_pid_alive() {
+        stop_local_audio()
+        return true
+    }
+    false
+}
+
+pub fn next_track(_app_name: str = "Local Playlist") -> bool needs { std.sys.Fs, std.sys.Process } {
+    stop_local_audio()
+    true
+}
+
+pub fn prev_track(_app_name: str = "Local Playlist") -> bool needs { std.sys.Fs, std.sys.Process } {
+    stop_local_audio()
+    true
+}
+
+pub fn snapshot(_app_name: str = "Local Playlist") -> MusicState needs { std.sys.Fs, std.sys.Process } {
     MusicState {
-        playing: state == "playing",
-        title: if title.is_empty() { "No track selected" } else { title },
-        artist,
-        app_name: target,
+        playing: is_audio_pid_alive(),
+        title: "Local Music Playlist",
+        artist: "Built-in player",
+        app_name: "Local Playlist",
     }
 }

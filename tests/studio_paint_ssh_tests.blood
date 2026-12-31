@@ -1,0 +1,41 @@
+namespace forge_ade_blood.tests.studio_paint_ssh
+
+test "SSH askpass helper creates 0700 script with shell-quoted secret and removes cleanly" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/forge_blood_test_askpass"
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let opt = forge_ade_blood.core.ssh.write_askpass_helper(dir, "unit", "p'w\"$$1")
+        assert opt is .Some(_)
+        if opt is .Some(p) {
+            let body = std.sys.Fs.read_text(p) catch { _ => "" }
+            assert body.starts_with("#!/bin/sh\n")
+            assert body.contains("printf")
+            forge_ade_blood.core.ssh.remove_askpass_helper(p)
+            assert !(std.sys.Fs.exists(p) ?? true)
+        }
+    }
+}
+
+test "PaintLayerStack supports add, opacity clamp, lock, duplicate, and remove" {
+    let st = forge_ade_blood.core.paint_layers.PaintLayerStack.new()
+    assert st.layers.len() == 1
+    let l2 = st.add_layer("Ink")
+    assert st.layers.len() == 2
+    st.set_opacity(l2, 1.5)
+    assert st.layers[1].opacity == 1.0
+    st.set_opacity(l2, -0.5)
+    assert st.layers[1].opacity == 0.0
+    st.toggle_locked(l2)
+    assert st.layers[1].locked
+    let l3 = st.duplicate_layer(l2)
+    assert st.layers.len() == 3
+    assert !st.layers[2].locked
+    st.remove_layer(l3)
+    assert st.layers.len() == 2
+}
+
+test "hex_css formats RGB packed colors for SVG export" {
+    assert forge_ade_blood.ui.kit.hex_css(0x38BDF8) == "#38BDF8"
+    assert forge_ade_blood.ui.kit.hex_css(0x000000) == "#000000"
+    assert forge_ade_blood.ui.kit.hex_css(0xFFFFFF) == "#FFFFFF"
+}

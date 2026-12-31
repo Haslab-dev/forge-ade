@@ -1,0 +1,194 @@
+namespace forge_ade_blood.ui.kit
+
+// ForgeADE Blood UI Kit — Missing Standard Components (BloodUI & PoraUI parity):
+// - Draggable Slider (`draggable_slider`)
+// - Checkbox (`checkbox`)
+// - Radio option (`radio_option`)
+// - Linear Progress Bar (`linear_progress`)
+// - Skeleton loading shimmer (`skeleton_bar`)
+// - Circular Avatar with clip (`avatar_badge`)
+// - Select/Dropdown trigger button (`select_trigger`)
+// - Cursor hover binder (`attach_cursor`)
+
+/// Attach a native OS cursor kind on hover (`CURSOR_POINTER=1`, `CURSOR_TEXT=2`, `CURSOR_COL_RESIZE=3`, etc.).
+pub fn attach_cursor<Msg>(
+    mut v: ui.View<Msg>,
+    cursor_kind: i32,
+    on_set_cursor: (i32) -> Msg,
+) {
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
+        match ev.kind {
+            .Move => .Send(on_set_cursor(cursor_kind)),
+            .Leave => .Send(on_set_cursor(0)),
+            _ => .Pass,
+        }
+    })
+}
+
+/// True click/drag horizontal slider (replaces stepper-only slider for fluid Settings/Studio scrubbing).
+pub fn draggable_slider<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    fraction: f32,
+    track_w: f32,
+    t: KitTheme,
+    on_change: (f32) -> Msg,
+) {
+    let clamped = if fraction < 0.0 { 0.0 } else if fraction > 1.0 { 1.0 } else { fraction }
+    let w = if track_w > 60.0 { track_w } else { 140.0 }
+    let fill_w = clamped * w
+    let knob_left = if fill_w > 6.0 { fill_w - 6.0 } else { 0.0 }
+    let st_track = v.style(ui.Style { bg: .Some(t.border_subtle), radius: 999.0 })
+    let st_fill = v.style(ui.Style { bg: .Some(t.accent), radius: 999.0 })
+    let st_knob = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)),
+        border: .Some(t.accent),
+        border_w: 1.5,
+        radius: 999.0,
+        shadow_blur: 6.0,
+        shadow_dy: 1.0,
+        shadow_alpha: 0.25,
+    })
+    let st_val = v.style(ui.Style { color: .Some(t.text), font: t.font_mono(11.5, .SemiBold) })
+    v.row(key, ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.stack("${key}-hit", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Start }) { mut v =>
+            v.row("${key}-tw", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                v.row("${key}-trk", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 5.0 }, style: st_track }) { mut v =>
+                    if fill_w > 1.0 {
+                        v.rect("${key}-fl", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 5.0 }, style: st_fill })
+                    }
+                }
+            }
+            v.row("${key}-kw", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: knob_left, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                v.rect("${key}-kn", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: st_knob })
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Move), { move ev =>
+            match ev.kind {
+                .Down { button: .Left, .. } => {
+                    let next = if w > 0.0 { ev.x / w } else { 0.0 }
+                    let nc = if next < 0.0 { 0.0 } else if next > 1.0 { 1.0 } else { next }
+                    .Send(on_change(nc))
+                }
+                _ => .Pass,
+            }
+        })
+        if !label.is_empty() {
+            v.text("${key}-val", label, st_val)
+        }
+    }
+}
+
+/// Accessible Checkbox control with Tabler Check mark.
+pub fn checkbox<Msg>(
+    atlas: TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    checked: bool,
+    t: KitTheme,
+    move on_toggle: Msg,
+) {
+    let st_box = v.style(ui.Style {
+        bg: .Some(if checked { t.accent } else { t.canvas }),
+        hover_bg: .Some(if checked { hover_fill(t.accent, t.accent_fg) } else { t.hover }),
+        border: .Some(if checked { t.accent } else { t.border_strong }),
+        border_w: 1.0,
+        radius: 4.0,
+    })
+    let st_lbl = v.style(ui.Style { color: .Some(t.text), font: t.font_sm(.Regular) })
+    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(move on_toggle)
+        v.row("${key}-bx", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: st_box }) { mut v =>
+            if checked {
+                let _ = icon(atlas, mut v, "${key}-ck", .Check, .Inverse, 11.5)
+            }
+        }
+        if !label.is_empty() {
+            v.text("${key}-lb", label, st_lbl)
+        }
+    }
+}
+
+/// Accessible Radio option item.
+pub fn radio_option<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    selected: bool,
+    t: KitTheme,
+    move on_select: Msg,
+) {
+    let st_outer = v.style(ui.Style {
+        bg: .Some(t.canvas),
+        border: .Some(if selected { t.accent } else { t.border_strong }),
+        border_w: 1.5,
+        radius: 999.0,
+    })
+    let st_inner = v.style(ui.Style { bg: .Some(t.accent), radius: 999.0 })
+    let st_lbl = v.style(ui.Style { color: .Some(t.text), font: t.font_sm(.Regular) })
+    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(move on_select)
+        v.row("${key}-o", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, style: st_outer }) { mut v =>
+            if selected {
+                v.rect("${key}-i", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: st_inner })
+            }
+        }
+        v.text("${key}-lb", label, st_lbl)
+    }
+}
+
+/// Flexible-width linear progress bar (fills parent width cleanly without overflowing).
+pub fn linear_progress<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    pct: u64,
+    bar_col: ui.Color,
+    height_pt: f32,
+    t: KitTheme,
+) {
+    let clamped = if pct > 100 { 100 } else { pct }
+    let st_track = v.style(ui.Style { bg: .Some(t.border_subtle), radius: 999.0, clip_children: true })
+    let st_fill = v.style(ui.Style { bg: .Some(bar_col), radius: 999.0 })
+    let h = if height_pt > 2.0 { height_pt } else { 5.0 }
+    let w = if v.width() > 60.0 { v.width() } else { 180.0 }
+    let fw = (clamped.to_f32() / 100.0) * w
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: h }, style: st_track }) { mut v =>
+        if fw > 0.5 {
+            v.rect("${key}-fl", ui.Box { w: .Fixed { pt: fw }, h: .Fixed { pt: h }, style: st_fill })
+        }
+    }
+}
+
+/// Loading skeleton bar placeholder.
+pub fn skeleton_bar<Msg>(mut v: ui.View<Msg>, key: str, width: ui.Sizing, height_pt: f32, t: KitTheme) {
+    let st = v.style(ui.Style { bg: .Some(t.hover), radius: 6.0 })
+    v.rect(key, ui.Box { w: width, h: .Fixed { pt: height_pt }, style: st })
+}
+
+/// Styled Select/Dropdown trigger chip with trailing chevron.
+pub fn select_trigger<Msg>(
+    atlas: TablerAtlas,
+    mut v: ui.View<Msg>,
+    key: str,
+    value_label: str,
+    open: bool,
+    t: KitTheme,
+    move on_toggle: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(if open { t.active } else { t.canvas }),
+        hover_bg: .Some(t.hover),
+        border: .Some(if open { t.focus_ring } else { t.border }),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(10.0, 5.0),
+    })
+    let st_tx = v.style(ui.Style { color: .Some(t.text), font: t.font_xs(.Medium) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center, justify: .SpaceBetween, style: st }) { mut v =>
+        v.on_click(move on_toggle)
+        v.text("${key}-tx", value_label, st_tx)
+        let _ = icon(atlas, mut v, "${key}-ch", if open { .ChevronUp } else { .ChevronDown }, .Muted, 12.0)
+    }
+}

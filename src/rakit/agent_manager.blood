@@ -99,17 +99,20 @@ pub fn Manager.save_native_session_files(m: Manager) needs { std.sys.Fs } fails 
         if sess.messages.is_empty() && (std.sys.Fs.exists(path) ?? false) {
             continue
         }
-        // Native Go sessions keep `toolExecutions`. Never replace those files
-        // with the Blood in-memory shape, or worked groups disappear on reload.
-        // Blood-created sessions save follow-up turns normally!
+        // Preserve Go sessions' `toolExecutions` in a `.blood.json` sidecar instead of dropping follow-up turns!
         if std.sys.Fs.exists(path) ?? false {
             let existing = std.sys.Fs.read_text(path) catch { _ => "" }
             if existing.contains("\"toolExecutions\"") {
+                let sidecar = std.path.join(dir, "${sess.id}.blood.json")
+                let json = std.json.encode<Session>(sess)
+                std.sys.write_text("${sidecar}.tmp", json)?
+                std.sys.Fs.rename("${sidecar}.tmp", sidecar)?
                 continue
             }
         }
         let json = std.json.encode<Session>(sess)
-        std.sys.write_text(path, json)?
+        std.sys.write_text("${path}.tmp", json)?
+        std.sys.Fs.rename("${path}.tmp", path)?
         let info = "{\n  \"workspaceName\": \"${bucket}\",\n  \"projectPath\": \"${sess.folder}\",\n  \"projectName\": \"${bucket}\",\n  \"sessionCount\": ${m.sessions.len()}\n}\n"
         std.sys.write_text(std.path.join(dir, "info.json"), info)?
     }
@@ -350,4 +353,75 @@ pub fn Manager.send_message(
     let ev_end = forge_ade_blood.rakit.events.Event.new(forge_ade_blood.rakit.events.AGENT_TURN_END, session_id).with_data("error", "")
     bus.publish(move ev_end)
     resp.content
+}
+
+/// Fork an existing session (optionally truncating at `up_to_len` messages) preserving model, persona, effort, and workspace.
+pub fn Manager.fork_session(
+    mut m: Manager,
+    src_session_id: str,
+    up_to_len: u64 = 0,
+    custom_title: str = "",
+) -> Option<Session> {
+    let .Some(si) = m.get_session_index(src_session_id) else { return .None }
+    let src = m.sessions[si].clone()
+    let title = if !custom_title.trim().is_empty() { custom_title.trim() } else { "Fork · ${src.name}" }
+    let forked = m.create_session(src.agent_id, src.folder, title)
+    let .Some(fi) = m.get_session_index(forked.id) else { return .Some(forked) }
+    m.sessions[fi].model = src.model.clone()
+    m.sessions[fi].reasoning_effort = src.reasoning_effort.clone()
+    m.sessions[fi].permission_mode = src.permission_mode
+    m.sessions[fi].system_prompt = src.system_prompt.clone()
+    m.sessions[fi].bot_id = src.bot_id.clone()
+    let limit = if up_to_len > 0 && up_to_len < src.messages.len() { up_to_len } else { src.messages.len() }
+    for mi in 0..limit {
+        m.sessions[fi].messages.push(src.messages[mi].clone())
+    }
+    .Some(m.sessions[fi].clone())
+}
+
+/// Fork a session up to and including `target_msg_id` (wired to message context menus & `/fork`).
+pub fn Manager.fork_session_from_message(
+    mut m: Manager,
+    src_session_id: str,
+    target_msg_id: str,
+) -> Option<Session> {
+    let .Some(si) = m.get_session_index(src_session_id) else { return .None }
+    let cut: u64 = 0
+    for mi in 0..m.sessions[si].messages.len() {
+        if m.sessions[si].messages[mi].id == target_msg_id {
+            cut = mi + 1
+            break
+        }
+    }
+    m.fork_session(src_session_id, cut, "")
+}
+
+/// Build a structured HandoffPacket prompt carrying transcript summary, branch, and user note.
+pub fn Manager.build_handoff_prompt(
+    m: Manager,
+    src_session_id: str,
+    target_persona: str,
+    note: str,
+    branch: str = "",
+) -> str {
+    let ctx = "# Session Handoff -> ${target_persona}\n"
+    if !branch.trim().is_empty() {
+        ctx = "${ctx}Branch: `${branch.trim()}`\n"
+    }
+    if m.get_session(src_session_id) is .Some(src) {
+        ctx = "${ctx}Source session: ${src.name} (${src.messages.len()} messages)\n\n"
+        let start = if src.messages.len() > 8 { src.messages.len() - 8 } else { 0 }
+        ctx = "${ctx}## Recent Context\n"
+        for mi in start..src.messages.len() {
+            let msg = src.messages[mi]
+            let txt = forge_ade_blood.core.fsutil.clip_utf8(msg.text(), 480)
+            if !txt.trim().is_empty() {
+                ctx = "${ctx}- **${msg.role}**: ${txt}\n"
+            }
+        }
+    }
+    if !note.trim().is_empty() {
+        ctx = "${ctx}\n## Handoff Goal\n${note.trim()}\n"
+    }
+    ctx
 }

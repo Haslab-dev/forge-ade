@@ -41,6 +41,7 @@ pub struct PtyTab {
     pub cwd: str
     pub is_ssh: bool = false
     pub ssh_host: str = ""
+    pub ssh_profile_id: str = ""
     pub running: bool = false
     pub exited: bool = false
     pub exit_code: i32 = 0
@@ -54,6 +55,8 @@ pub struct TerminalRuntime {
     pub snippets: Vec<TerminalSnippet> = []
     pub detected_ports: Vec<DetectedPort> = []
     pub next_seq: u64 = 1
+    pub last_rows: u64 = 24
+    pub last_cols: u64 = 100
 }
 
 /// Linear OS PTY handle pool owned by the event loop (never stored in `AppState`).
@@ -115,6 +118,7 @@ priv fn hydrated_env(home: str, cur_path: str) -> Vec<(str, str)> {
         ("COLORTERM", "truecolor"),
         ("PATH", merged),
         ("LANG", "en_US.UTF-8"),
+        ("PROMPT_EOL_MARK", ""),
     ]
 }
 
@@ -126,10 +130,15 @@ pub fn spawn_local_tab(
     dark: bool,
     rows: u64 = 24,
     cols: u64 = 100,
+    shell_override: str = "",
 ) -> u64 needs { std.sys.Env, pty.PtySys, std.os.Libc } {
     let id = "term-${rt.next_seq}"
     rt.next_seq += 1
-    let shell = std.sys.Env.var("SHELL") ?? "/bin/zsh"
+    let shell = if !shell_override.trim().is_empty() {
+        shell_override.trim()
+    } else {
+        std.sys.Env.var("SHELL") ?? "/bin/zsh"
+    }
     let home = std.sys.Env.var("HOME") ?? ""
     let cur_path = std.sys.Env.var("PATH") ?? ""
     let work_dir = if cwd.trim().is_empty() || cwd.starts_with("ssh://") {
@@ -165,7 +174,7 @@ pub fn spawn_local_tab(
     rt.active_tab
 }
 
-/// Spawn a real interactive SSH PTY tab (with TOFU host keys + deterministic tmux auto-resume).
+/// Spawn a real interactive SSH PTY tab (with TOFU host keys, private `ssh_sockets`, connection banner & tmux auto-resume).
 pub fn spawn_ssh_tab(
     mut rt: TerminalRuntime,
     mut pool: LivePtyPool,
@@ -174,19 +183,19 @@ pub fn spawn_ssh_tab(
     dark: bool,
     rows: u64 = 24,
     cols: u64 = 100,
-) -> u64 needs { std.sys.Env, std.sys.Fs, pty.PtySys, std.os.Libc } {
+) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc } {
     let id = "ssh-term-${rt.next_seq}"
     rt.next_seq += 1
     let home = std.sys.Env.var("HOME") ?? ""
     let cur_path = std.sys.Env.var("PATH") ?? ""
-    let _ = try std.sys.Fs.make_dir_all(std.path.join(data_dir, "ssh_host_keys"))
-    let ssh_args = forge_ade_blood.core.ssh.build_interactive_ssh_args(data_dir, home, prof)
+    forge_ade_blood.core.ssh.ensure_private_ssh_dirs(data_dir)
+    let wrapper = forge_ade_blood.core.ssh.build_interactive_ssh_shell_cmd(data_dir, home, prof)
     let tk: ui.terminal.ThemeKind = if dark { .Dark } else { .Light }
     let pane = ui.terminal.PaneState.new(rows, cols, tk)
     let env = hydrated_env(home, cur_path)
     let size = vt.GridSize { rows, cols }
     let work_dir = if home.is_empty() { "/" } else { home.clone() }
-    let running = match try ui.terminal.LocalSession.spawn_with_env("/usr/bin/ssh", ssh_args.view_of(), work_dir.clone(), size, env.view_of()) {
+    let running = match try ui.terminal.LocalSession.spawn_with_env("/bin/sh", ["-c", wrapper], work_dir.clone(), size, env.view_of()) {
         .Ok(ls) => {
             pool.slots.push(LivePtySlot { tab_id: id.clone(), session: move ls })
             true
@@ -200,6 +209,7 @@ pub fn spawn_ssh_tab(
         cwd: prof.remote_path.clone(),
         is_ssh: true,
         ssh_host: prof.host.clone(),
+        ssh_profile_id: prof.id.clone(),
         running,
         exited: !running,
         exit_code: 0,
@@ -219,6 +229,212 @@ pub fn write_active_pty(rt: TerminalRuntime, mut pool: LivePtyPool, data: [u8]) 
         if pool.slots[si].tab_id == target_id {
             let _ = try pool.slots[si].session.enqueue_write(data)
             let _ = try pool.slots[si].session.flush_tx()
+            break
+        }
+    }
+}
+
+/// Read recent deduplicated shell commands from `~/.zsh_history` and `~/.bash_history` (for `^R` picker).
+pub fn read_shell_history(home: str, max_items: u64 = 120) -> Vec<str> needs { std.sys.Fs } {
+    let raw_lines: Vec<str> = []
+    if home.is_empty() { return raw_lines }
+    let files: [str; 2] = [".zsh_history", ".bash_history"]
+    for f in files {
+        let p = std.path.join(home, f)
+        if !(std.sys.Fs.exists(p) ?? false) { continue }
+        let text = std.sys.Fs.read_text(p) catch { _ => "" }
+        for ln in text.lines() {
+            let tr = ln.trim()
+            if tr.is_empty() { continue }
+            // Strip zsh extended history prefix `: 1700000000:0;cmd`.
+            let cmd = if tr.starts_with(": ") && tr.contains(";") {
+                let semi = tr.find(";") catch { _ => 0 }
+                if semi > 0 && semi + 1 < tr.len() { tr[semi + 1..tr.len()].trim() } else { tr.clone() }
+            } else {
+                tr.clone()
+            }
+            if !cmd.is_empty() {
+                raw_lines.push(cmd)
+            }
+        }
+    }
+    let out: Vec<str> = []
+    let i = raw_lines.len()
+    while i > 0 && out.len() < max_items {
+        i -= 1
+        let cand = raw_lines[i].clone()
+        let dup = false
+        for prev in out {
+            if prev == cand { dup = true; break }
+        }
+        if !dup { out.push(cand) }
+    }
+    out
+}
+
+/// Strip ANSI CSI (`\x1b[...m`) and OSC (`\x1b]...(\x07|\x1b\\)`) escape sequences cleanly for AI Explain/Fix prompts.
+pub fn strip_ansi(text: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        let b = text.byte(i)
+        if b == 0x1Bu8 && i + 1 < n {
+            let nxt = text.byte(i + 1)
+            if nxt == '[' {
+                i += 2
+                while i < n {
+                    let cb = text.byte(i)
+                    i += 1
+                    if cb >= 0x40u8 && cb <= 0x7Eu8 { break }
+                }
+                continue
+            } else if nxt == ']' {
+                i += 2
+                while i < n {
+                    let cb = text.byte(i)
+                    if cb == 0x07u8 { i += 1; break }
+                    if cb == 0x1Bu8 && i + 1 < n && text.byte(i + 1) == '\\' { i += 2; break }
+                    i += 1
+                }
+                continue
+            }
+        }
+        buf.push_byte(b)
+        i += 1
+    }
+    buf.to_str() catch { _ => text.clone() }
+}
+
+/// Extract unique `http://` and `https://` URLs from terminal scrollback text (for `⇧⌘L` URL modal).
+pub fn extract_urls(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let clean = strip_ansi(text)
+    for tok in clean.split(" ") {
+        for sub in tok.split("\n") {
+            let s = sub.trim()
+            let start: i64 = -1
+            if s.contains("https://") {
+                start = (s.find("https://") catch { _ => 0 }).to_i64()
+            } else if s.contains("http://") {
+                start = (s.find("http://") catch { _ => 0 }).to_i64()
+            }
+            if start < 0 { continue }
+            let u = s[start.to_u64()..s.len()].clone()
+            let end = u.len()
+            for k in 0..u.len() {
+                let c = u.byte(k)
+                if c == '"' || c == '\'' || c == '>' || c == ')' || c == ']' || c == '\t' || c == '\r' || c == ',' || c == ';' {
+                    end = k
+                    break
+                }
+            }
+            let cand = u[0..end].trim()
+            if cand.len() > 10 {
+                let dup = false
+                for prev in out { if prev == cand { dup = true; break } }
+                if !dup { out.push(cand) }
+            }
+        }
+    }
+    out
+}
+
+/// Scan an OSC-7 sequence (`\x1b]7;file://host/path\x07`) to track live terminal CWD.
+pub fn scan_osc7_cwd(chunk: str) -> Option<str> {
+    let needle = "\u{001b}]7;file://"
+    if !chunk.contains(needle) { return .None }
+    let at = (chunk.find(needle) catch { _ => return .None }) + needle.len()
+    let tail = chunk[at..chunk.len()].clone()
+    let slash = tail.find("/") catch { _ => return .None }
+    let path_start = tail[slash..tail.len()].clone()
+    let end = path_start.len()
+    for i in 0..path_start.len() {
+        let b = path_start.byte(i)
+        if b == 0x07u8 || b == 0x1Bu8 || b == '\n' || b == '\r' {
+            end = i
+            break
+        }
+    }
+    let decoded = path_start[0..end].clone().replace("%20", " ")
+    if decoded.is_empty() { .None } else { .Some(decoded) }
+}
+
+/// Scan an OSC 7501 status sequence (`\x1b]7501;state=working\x07`) emitted by agent CLIs.
+pub fn scan_osc7501_status(chunk: str) -> Option<str> {
+    let needle = "\u{001b}]7501;"
+    if !chunk.contains(needle) { return .None }
+    let at = (chunk.find(needle) catch { _ => return .None }) + needle.len()
+    let tail = chunk[at..chunk.len()].clone()
+    let end = tail.len()
+    for i in 0..tail.len() {
+        let b = tail.byte(i)
+        if b == 0x07u8 || b == 0x1Bu8 { end = i; break }
+    }
+    let body = tail[0..end].trim()
+    if body.is_empty() { .None } else { .Some(body) }
+}
+
+/// Parse `lsof -nP -iTCP -sTCP:LISTEN -F pcn` output cleanly (handles process names with spaces & ports `< 1024`).
+pub fn parse_lsof_fpcn(output: str) -> Vec<DetectedPort> {
+    let out: Vec<DetectedPort> = []
+    let cur_pid: u64 = 0
+    let cur_cmd = ""
+    for ln in output.lines() {
+        if ln.is_empty() { continue }
+        let tag = ln.byte(0)
+        let val = ln[1..ln.len()].trim()
+        if tag == 'p' {
+            cur_pid = 0
+            for i in 0..val.len() {
+                let b = val.byte(i)
+                if b >= '0' && b <= '9' { cur_pid = cur_pid * 10 + (b - '0').to_u64() }
+            }
+            cur_cmd = ""
+        } else if tag == 'c' {
+            cur_cmd = val.clone()
+        } else if tag == 'n' {
+            let last_colon = -1i64
+            for i in 0..val.len() {
+                if val.byte(i) == ':' { last_colon = i.to_i64() }
+            }
+            if last_colon >= 0 && (last_colon.to_u64() + 1) < val.len() {
+                let pstr = val[last_colon.to_u64() + 1..val.len()].trim()
+                let port: u64 = 0
+                let ok = !pstr.is_empty()
+                for k in 0..pstr.len() {
+                    let b = pstr.byte(k)
+                    if b >= '0' && b <= '9' { port = port * 10 + (b - '0').to_u64() } else { ok = false }
+                }
+                if ok && port >= 1 && port <= 65535 {
+                    let dup = false
+                    for prev in out { if prev.port == port { dup = true; break } }
+                    if !dup {
+                        out.push(DetectedPort {
+                            port,
+                            process_name: if cur_cmd.is_empty() { "proc" } else { cur_cmd.clone() },
+                            pid: cur_pid,
+                        })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Resize the active PTY grid cleanly when dimensions change so `SIGWINCH` tracks live dock bounds without spamming.
+pub fn resize_active_pty(mut rt: TerminalRuntime, mut pool: LivePtyPool, rows: u64, cols: u64) needs { pty.PtySys, std.os.Libc } {
+    if rt.tabs.is_empty() || rows < 4 || cols < 16 { return }
+    if rt.last_rows == rows && rt.last_cols == cols { return }
+    rt.last_rows = rows
+    rt.last_cols = cols
+    let idx = if rt.active_tab < rt.tabs.len() { rt.active_tab } else { 0 }
+    let target_id = rt.tabs[idx].id.clone()
+    let sz = vt.GridSize { rows, cols }
+    for si in 0..pool.slots.len() {
+        if pool.slots[si].tab_id == target_id {
+            let _ = try pool.slots[si].session.resize(sz, .None)
             break
         }
     }
@@ -274,6 +490,9 @@ pub fn poll_all_ptys(mut rt: TerminalRuntime, mut pool: LivePtyPool, now_ns: u64
                     rt.tabs[i].pane.feed(buf.view_of()[0..n], now_ns, mut actions)
                     rt.tabs[i].pane.flush_snapshot()
                     let chunk = std.text.from_utf8_lossy(buf.view_of()[0..n])
+                    if scan_osc7_cwd(chunk) is .Some(new_cwd) {
+                        rt.tabs[i].cwd = new_cwd
+                    }
                     let combined = "${rt.tabs[i].recent_text}${chunk}"
                     rt.tabs[i].recent_text = if combined.len() > 4096 {
                         combined[combined.len() - 4096..combined.len()].clone()
@@ -327,48 +546,16 @@ pub fn parse_u64_or(s: str, fallback: u64) -> u64 {
     acc
 }
 
-/// Detect listening localhost TCP ports via `lsof` (`core/ports/ports.go`).
+/// Detect listening localhost TCP ports via `lsof -nP -iTCP -sTCP:LISTEN -F pcn` (handles spaces & ports `< 1024`).
 pub fn detect_listening_ports() -> Vec<DetectedPort> needs { std.sys.Process } {
-    let out: Vec<DetectedPort> = []
     let cmd = std.sys.command("lsof")
+    cmd.args.push("-nP")
     cmd.args.push("-iTCP")
     cmd.args.push("-sTCP:LISTEN")
-    cmd.args.push("-P")
-    cmd.args.push("-n")
-    let res = std.sys.Process.run(cmd) catch { _ => return out }
-    let seen_ports: Vec<u64> = []
-    for line in res.stdout.lines() {
-        let tr = line.trim()
-        if tr.is_empty() || tr.starts_with("COMMAND") { continue }
-        let parts: Vec<str> = []
-        for p in tr.split(" ") {
-            if !p.is_empty() { parts.push(p.clone()) }
-        }
-        if parts.len() < 9 { continue }
-        let proc_name = parts[0].clone()
-        let pid = parse_u64_or(parts[1], 0)
-        let addr = parts[parts.len() - 2].clone()
-        if addr.contains(":") {
-            let last_colon: u64 = 0
-            for ci in 0..addr.len() {
-                if addr.byte(ci) == 58u8 { last_colon = ci }
-            }
-            if last_colon + 1 < addr.len() {
-                let pstr = addr[last_colon + 1..addr.len()].clone()
-                let port_num = parse_u64_or(pstr, 0)
-                if port_num >= 1024 && port_num <= 65535 {
-                    let dup = false
-                    for sp in seen_ports { if sp == port_num { dup = true } }
-                    if !dup {
-                        seen_ports.push(port_num)
-                        out.push(DetectedPort { port: port_num, process_name: proc_name, pid })
-                        if out.len() >= 12 { break }
-                    }
-                }
-            }
-        }
-    }
-    out
+    cmd.args.push("-F")
+    cmd.args.push("pcn")
+    let res = std.sys.Process.run(cmd) catch { _ => return [] }
+    parse_lsof_fpcn(res.stdout)
 }
 
 /// Aggregate background shell entries for the zero-I/O composer pill & modal (`bg_shells.go`).

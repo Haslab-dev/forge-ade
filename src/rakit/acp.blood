@@ -900,7 +900,17 @@ priv fn replace_object_string_field(obj: str, key: str, value: str) -> str {
     }
     let colon = obj.find_from(":", at + needle.len()) catch { _ => return obj.clone() }
     let q1 = obj.find_from("\"", colon) catch { _ => return obj.clone() }
-    let q2 = obj.find_from("\"", q1 + 1) catch { _ => return obj.clone() }
+    // Escape-aware closing quote scan so `\"` inside titles never corrupts JSON!
+    let q2 = q1 + 1
+    let esc = false
+    while q2 < obj.len() {
+        let cb = obj.byte(q2)
+        if esc { esc = false }
+        else if cb == 92 { esc = true }
+        else if cb == 34 { break }
+        q2 += 1
+    }
+    if q2 >= obj.len() { return obj.clone() }
     let head = obj[0..q1 + 1].clone()
     let tail = obj[q2..obj.len()].clone()
     let buf = std.bytes.Bytes.new()
@@ -937,6 +947,12 @@ pub fn merge_acp_sessions_json(existing: str, sessions: [AcpSession]) -> str {
                 updated = replace_object_string_field(updated, "title", s.title)
                 updated = replace_object_string_field(updated, "status", s.status)
                 updated = replace_object_string_field(updated, "agentId", s.agent_id)
+                if !s.remote_session_id.is_empty() {
+                    updated = replace_object_string_field(updated, "remoteSessionId", s.remote_session_id)
+                }
+                if !s.cwd.is_empty() {
+                    updated = replace_object_string_field(updated, "cwd", s.cwd)
+                }
                 seen.push(id.clone())
                 break
             }

@@ -1,7 +1,8 @@
 namespace forge_ade_blood.core.board
 
-/// Workflow board task item (matches `core/board/task.go`).
-@derive(Eq, Show, std.Json)
+/// Workflow board task item matching Go `core/board/task.go` camelCase schema 1:1
+/// (plus read-compatibility for legacy snake_case keys).
+@derive(Eq, Show)
 pub struct Task {
     id: str
     key: str
@@ -12,9 +13,44 @@ pub struct Task {
     assignee: str = ""
     labels: Vec<str> = []
     session_id: str = ""
+    task_kind: str = ""
     workspace_path: str = ""
     branch: str = ""
     files_touched: u64 = 0
+    created_at: i64 = 0
+    updated_at: i64 = 0
+    completed_at: i64 = 0
+}
+
+priv fn esc_json(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+}
+
+priv fn encode_labels(labels: [str]) -> str {
+    let out = "["
+    for i in 0..labels.len() {
+        if i > 0 { out = "${out}," }
+        out = "${out}\"${esc_json(labels[i])}\""
+    }
+    "${out}]"
+}
+
+/// Normalize external statuses (`"review"`, `"needs_approval"`, `"testing"`) onto canonical column IDs.
+pub fn normalize_status(status: str) -> str {
+    let s = forge_ade_blood.rakit.permission.to_lower_ascii(status.trim())
+    if s == "todo" || s == "backlog" || s == "open" {
+        "todo"
+    } else if s == "in_progress" || s == "inprogress" || s == "running" || s == "active" || s == "doing" {
+        "in_progress"
+    } else if s == "in_review" || s == "review" || s == "needs_approval" || s == "in_testing" || s == "testing" || s == "blocked" {
+        "in_review"
+    } else if s == "done" || s == "completed" || s == "closed" {
+        "done"
+    } else if s.is_empty() {
+        "todo"
+    } else {
+        s
+    }
 }
 
 /// Manages kanban tasks for the ForgeADE Board surface.
@@ -63,19 +99,80 @@ pub fn BoardManager.load(mut bm: BoardManager) needs { std.sys.Fs } {
         return
     }
     let raw = std.sys.Fs.read_text(path) catch { _ => return }
-    if (try std.json.decode<Vec<Task>>(raw)) is .Ok(list) {
-        bm.tasks = list
-        bm.next_seq = bm.tasks.len() + 1
+    let tr = raw.trim()
+    if !tr.starts_with("[") { return }
+    let cur = std.json.Cursor.new(tr)
+    let loaded: Vec<Task> = []
+    loop (i: u64 = 0) {
+        let it = cur.index(i) catch { _ => break }
+        let id = it.str_or("id", "") catch { _ => "" }
+        let title = it.str_or("title", "") catch { _ => "" }
+        if id.is_empty() && title.is_empty() { continue(i + 1) }
+        let key = it.str_or("key", "ADE-${i + 1}") catch { _ => "ADE-${i + 1}" }
+        let labels: Vec<str> = []
+        if (it.opt_field("labels") catch { _ => .None }) is .Some(larr) {
+            loop (li: u64 = 0) {
+                let lv = larr.index(li) catch { _ => break }
+                let ls = lv.as_str() catch { _ => "" }
+                if !ls.trim().is_empty() { labels.push(ls.trim()) }
+                continue(li + 1)
+            }
+        }
+        let sid = it.str_or("sessionId", it.str_or("session_id", "") catch { _ => "" }) catch { _ => "" }
+        let wp = it.str_or("workspacePath", it.str_or("workspace_path", "") catch { _ => "" }) catch { _ => "" }
+        let ft = it.u64_or("filesTouched", it.u64_or("files_touched", 0) catch { _ => 0 }) catch { _ => 0 }
+        let ca = it.i64_or("createdAt", 0) catch { _ => 0 }
+        let ua = it.i64_or("updatedAt", 0) catch { _ => 0 }
+        let coa = it.i64_or("completedAt", 0) catch { _ => 0 }
+        loaded.push(Task {
+            id: if id.is_empty() { "task-${i + 1}" } else { id },
+            key,
+            title,
+            description: it.str_or("description", "") catch { _ => "" },
+            status: it.str_or("status", "todo") catch { _ => "todo" },
+            priority: it.str_or("priority", "medium") catch { _ => "medium" },
+            assignee: it.str_or("assignee", "") catch { _ => "" },
+            labels,
+            session_id: sid,
+            task_kind: it.str_or("taskKind", "") catch { _ => "" },
+            workspace_path: wp,
+            branch: it.str_or("branch", "") catch { _ => "" },
+            files_touched: ft,
+            created_at: ca,
+            updated_at: ua,
+            completed_at: coa,
+        })
+        continue(i + 1)
     }
+    bm.tasks = loaded
+    bm.next_seq = bm.tasks.len() + 1
 }
 
+/// Write exact Go camelCase `board_tasks.json` atomically.
 pub fn BoardManager.save(bm: BoardManager) needs { std.sys.Fs } fails { std.sys.IoError } {
     if bm.store_dir().is_empty() {
         return
     }
     std.sys.Fs.make_dir_all(bm.store_dir())?
-    let json = std.json.encode<Vec<Task>>(bm.tasks)
-    std.sys.write_text(bm.store_path(), json)?
+    let out = "[\n"
+    for i in 0..bm.tasks.len() {
+        let t = bm.tasks[i]
+        let sep = if i + 1 < bm.tasks.len() { "," } else { "" }
+        let labels_j = if !t.labels.is_empty() { ",\"labels\":${encode_labels(t.labels.view_of())}" } else { "" }
+        let desc_j = if !t.description.is_empty() { ",\"description\":\"${esc_json(t.description)}\"" } else { "" }
+        let asgn_j = if !t.assignee.is_empty() { ",\"assignee\":\"${esc_json(t.assignee)}\"" } else { "" }
+        let sid_j = if !t.session_id.is_empty() { ",\"sessionId\":\"${esc_json(t.session_id)}\"" } else { "" }
+        let tk_j = if !t.task_kind.is_empty() { ",\"taskKind\":\"${esc_json(t.task_kind)}\"" } else { "" }
+        let wp_j = if !t.workspace_path.is_empty() { ",\"workspacePath\":\"${esc_json(t.workspace_path)}\"" } else { "" }
+        let br_j = if !t.branch.is_empty() { ",\"branch\":\"${esc_json(t.branch)}\"" } else { "" }
+        let ft_j = if t.files_touched > 0 { ",\"filesTouched\":${t.files_touched}" } else { "" }
+        let coa_j = if t.completed_at > 0 { ",\"completedAt\":${t.completed_at}" } else { "" }
+        out = "${out}  {\"id\":\"${esc_json(t.id)}\",\"key\":\"${esc_json(t.key)}\",\"title\":\"${esc_json(t.title)}\"${desc_j},\"status\":\"${esc_json(t.status)}\",\"priority\":\"${esc_json(t.priority)}\"${asgn_j}${labels_j}${sid_j}${tk_j}${wp_j}${br_j}${ft_j},\"createdAt\":${t.created_at},\"updatedAt\":${t.updated_at}${coa_j}}$sep\n"
+    }
+    out = "${out}]\n"
+    let p = bm.store_path()
+    std.sys.write_text("${p}.tmp", out)?
+    std.sys.Fs.rename("${p}.tmp", p)?
 }
 
 pub fn BoardManager.add_task(mut bm: BoardManager, title: str, status: str = "todo", priority: str = "medium", workspace_path: str = "") -> Task {
@@ -91,6 +188,48 @@ pub fn BoardManager.add_task(mut bm: BoardManager, title: str, status: str = "to
     }
     bm.tasks.push(t.clone())
     t
+}
+
+pub fn BoardManager.add_task_full(
+    mut bm: BoardManager,
+    title: str,
+    description: str,
+    status: str,
+    priority: str,
+    assignee: str,
+    labels: [str],
+    workspace_path: str,
+    branch: str,
+) -> Task {
+    let seq = bm.next_seq
+    bm.next_seq += 1
+    let lbls: Vec<str> = []
+    for l in labels { if !l.trim().is_empty() { lbls.push(l.trim()) } }
+    let t = Task {
+        id: "task-${seq}",
+        key: "ADE-${seq}",
+        title: title.trim(),
+        description: description.trim(),
+        status: if status.trim().is_empty() { "todo" } else { status.trim() },
+        priority: if priority.trim().is_empty() { "medium" } else { priority.trim() },
+        assignee: assignee.trim(),
+        labels: lbls,
+        workspace_path: workspace_path.clone(),
+        branch: branch.trim(),
+    }
+    bm.tasks.push(t.clone())
+    t
+}
+
+pub fn BoardManager.link_session(mut bm: BoardManager, task_id: str, session_id: str, branch: str = "") -> bool {
+    for i in 0..bm.tasks.len() {
+        if bm.tasks[i].id == task_id || bm.tasks[i].key == task_id {
+            bm.tasks[i].session_id = session_id.clone()
+            if !branch.trim().is_empty() { bm.tasks[i].branch = branch.trim() }
+            return true
+        }
+    }
+    false
 }
 
 pub fn BoardManager.move_task(mut bm: BoardManager, task_id: str, new_status: str) -> bool {
@@ -170,9 +309,10 @@ pub fn BoardManager.delete_task(mut bm: BoardManager, task_id: str) -> bool {
 }
 
 pub fn BoardManager.tasks_in_status(bm: BoardManager, status: str) -> Vec<Task> {
+    let target = normalize_status(status)
     let out: Vec<Task> = []
     for t in bm.tasks {
-        if t.status == status {
+        if normalize_status(t.status) == target {
             out.push(t.clone())
         }
     }

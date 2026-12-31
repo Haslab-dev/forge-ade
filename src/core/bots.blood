@@ -24,7 +24,28 @@ pub struct BotProfile {
     created_at: str = ""
 }
 
-/// Group chat message (`bot_groups.go`).
+/// Task reference linked from a group/DM message to an AgentSession (`bot_groups.go`).
+@derive(Eq, Show)
+pub struct BotGroupTaskRef {
+    pub session_id: str
+    pub bot_id: str
+    pub title: str
+    pub status: str = "running" // "running" | "needs_approval" | "done" | "failed"
+}
+
+/// Inline confirmation card when `beforeAct == "ask"` (`bot_groups.go`).
+@derive(Eq, Show)
+pub struct BotGroupApproval {
+    pub id: str
+    pub title: str
+    pub summary: str
+    pub task_prompt: str = ""
+    pub bot_id: str = ""
+    pub resolved: bool = false
+    pub decision: str = "" // "approved" | "skipped"
+}
+
+/// Group chat message matching exact Go `bot_groups.go` schema (with legacy `senderId`/`content` read compat).
 @derive(Eq, Show)
 pub struct BotGroupMessage {
     id: str
@@ -33,6 +54,9 @@ pub struct BotGroupMessage {
     sender_kind: str = "user" // "user" | "bot" | "system"
     for_bot_id: str = ""
     content: str
+    mentions: Vec<str> = []
+    tasks: Vec<BotGroupTaskRef> = []
+    approval: Option<BotGroupApproval> = .None
     timestamp: str = ""
 }
 
@@ -47,6 +71,7 @@ pub struct BotGroup {
     who_answers: str = "lead"
     before_act: str = "ask"
     max_handoffs: u64 = 4
+    linked_automation_ids: Vec<str> = []
     messages: Vec<BotGroupMessage> = []
     created_at: str = ""
     updated_at: str = ""
@@ -98,6 +123,47 @@ priv fn read_str_list(cur: std.json.Cursor, key: str) -> Vec<str> {
     out
 }
 
+priv fn read_group_tasks(cur: std.json.Cursor) -> Vec<BotGroupTaskRef> {
+    let out: Vec<BotGroupTaskRef> = []
+    let res: Result<(), u64> = try {
+        if cur.opt_field("tasks")? is .Some(arr) {
+            loop (i: u64 = 0) {
+                let item = arr.index(i) catch { _ => break }
+                let sid = item.str_or("sessionId", "") catch { _ => "" }
+                if sid.is_empty() { continue(i + 1) }
+                out.push(BotGroupTaskRef {
+                    session_id: sid,
+                    bot_id: item.str_or("botId", "") catch { _ => "" },
+                    title: item.str_or("title", "") catch { _ => "" },
+                    status: item.str_or("status", "running") catch { _ => "running" },
+                })
+                continue(i + 1)
+            }
+        }
+        Result.Ok(())
+    } catch {
+        _ => Result.Err(0),
+    }
+    let _ = res
+    out
+}
+
+priv fn read_group_approval(cur: std.json.Cursor) -> Option<BotGroupApproval> {
+    let ap_opt = cur.opt_field("approval") catch { _ => return .None }
+    let .Some(ap) = ap_opt else { return .None }
+    let id = ap.str_or("id", "") catch { _ => "" }
+    if id.is_empty() { return .None }
+    .Some(BotGroupApproval {
+        id,
+        title: ap.str_or("title", "") catch { _ => "" },
+        summary: ap.str_or("summary", "") catch { _ => "" },
+        task_prompt: ap.str_or("taskPrompt", "") catch { _ => "" },
+        bot_id: ap.str_or("botId", "") catch { _ => "" },
+        resolved: ap.bool_or("resolved", false) catch { _ => false },
+        decision: ap.str_or("decision", "") catch { _ => "" },
+    })
+}
+
 priv fn read_group_messages(cur: std.json.Cursor) -> Vec<BotGroupMessage> {
     let out: Vec<BotGroupMessage> = []
     let res: Result<(), u64> = try {
@@ -105,14 +171,19 @@ priv fn read_group_messages(cur: std.json.Cursor) -> Vec<BotGroupMessage> {
             loop (i: u64 = 0) {
                 let item = arr.index(i) catch { _ => break }
                 let id = item.str_or("id", "gm-$i") catch { _ => "gm-$i" }
-                let sender_id = item.str_or("senderId", "") catch { _ => "" }
+                // Accept both Go `botId` and legacy `senderId`
+                let sender_id = item.str_or("botId", item.str_or("senderId", "") catch { _ => "" }) catch { _ => "" }
                 let sender_name = item.str_or("senderName", sender_id.clone()) catch { _ => "" }
                 let sender_kind = item.str_or("senderKind", "user") catch { _ => "user" }
                 let for_bot_id = item.str_or("forBotId", "") catch { _ => "" }
-                let content = item.str_or("content", "") catch { _ => "" }
+                // Accept both Go `text` and legacy `content`
+                let content = item.str_or("text", item.str_or("content", "") catch { _ => "" }) catch { _ => "" }
+                let mentions = read_str_list(item, "mentions")
+                let tasks = read_group_tasks(item)
+                let approval = read_group_approval(item)
                 let timestamp = item.str_or("timestamp", "") catch { _ => "" }
-                if !content.is_empty() {
-                    out.push(BotGroupMessage { id, sender_id, sender_name, sender_kind, for_bot_id, content, timestamp })
+                if !content.is_empty() || !tasks.is_empty() || approval is .Some(_) {
+                    out.push(BotGroupMessage { id, sender_id, sender_name, sender_kind, for_bot_id, content, mentions, tasks, approval, timestamp })
                 }
                 continue(i + 1)
             }
@@ -188,6 +259,7 @@ pub fn BotsManager.load(mut bm: BotsManager) needs { std.sys.Fs } {
                     who_answers: item.str_or("whoAnswers", "lead") catch { _ => "lead" },
                     before_act: item.str_or("beforeAct", "ask") catch { _ => "ask" },
                     max_handoffs: item.u64_or("maxHandoffs", 4) catch { _ => 4 },
+                    linked_automation_ids: read_str_list(item, "linkedAutomationIds"),
                     messages: read_group_messages(item),
                     created_at: item.str_or("createdAt", "") catch { _ => "" },
                     updated_at: item.str_or("updatedAt", "") catch { _ => "" },
@@ -198,7 +270,7 @@ pub fn BotsManager.load(mut bm: BotsManager) needs { std.sys.Fs } {
     }
 }
 
-/// Write exact Go-compatible camelCase JSON (never clobbering field names with snake_case!).
+/// Write exact Go-compatible camelCase JSON atomically (preserving ALL Go `bot_groups.go` fields!).
 pub fn BotsManager.save(bm: BotsManager) needs { std.sys.Fs } fails { std.sys.IoError } {
     if bm.data_dir.is_empty() {
         return
@@ -213,24 +285,111 @@ pub fn BotsManager.save(bm: BotsManager) needs { std.sys.Fs } fails { std.sys.Io
         bjson = "${bjson}  {\"id\":\"${esc_json(b.id)}\",\"name\":\"${esc_json(b.name)}\",\"role\":\"${esc_json(b.role)}\",\"systemPrompt\":\"${esc_json(b.system_prompt)}\",\"limitations\":\"${esc_json(b.limitations)}\",\"workspacePath\":\"${esc_json(b.workspace_path)}\",\"homeSessionId\":\"${esc_json(b.home_session_id)}\",\"avatar\":\"${esc_json(b.avatar)}\",\"agentId\":\"${esc_json(b.agent_id)}\",\"agentType\":\"${esc_json(b.agent_type)}\",\"provider\":\"${esc_json(b.provider)}\",\"model\":\"${esc_json(b.model)}\",\"reasoningEffort\":\"${esc_json(b.reasoning_effort)}\",\"paused\":${paused_s},\"isOrchestrator\":${orch_s},\"createdAt\":\"${esc_json(b.created_at)}\"}$sep\n"
     }
     bjson = "${bjson}]\n"
-    std.sys.write_text(std.path.join(bm.data_dir, "bots.json"), bjson)?
+    let bp = std.path.join(bm.data_dir, "bots.json")
+    std.sys.write_text("${bp}.tmp", bjson)?
+    std.sys.Fs.rename("${bp}.tmp", bp)?
 
     let gjson = "[\n"
     for i in 0..bm.groups.len() {
         let g = bm.groups[i]
         let sep = if i + 1 < bm.groups.len() { "," } else { "" }
         let mems = encode_str_array(g.member_bot_ids.view_of())
+        let autos = encode_str_array(g.linked_automation_ids.view_of())
         let mjson = "["
         for mi in 0..g.messages.len() {
             let m = g.messages[mi]
             if mi > 0 { mjson = "${mjson}," }
-            mjson = "${mjson}{\"id\":\"${esc_json(m.id)}\",\"senderId\":\"${esc_json(m.sender_id)}\",\"senderName\":\"${esc_json(m.sender_name)}\",\"senderKind\":\"${esc_json(m.sender_kind)}\",\"forBotId\":\"${esc_json(m.for_bot_id)}\",\"content\":\"${esc_json(m.content)}\",\"timestamp\":\"${esc_json(m.timestamp)}\"}"
+            let bot_id_j = if !m.sender_id.is_empty() { ",\"botId\":\"${esc_json(m.sender_id)}\"" } else { "" }
+            let for_j = if !m.for_bot_id.is_empty() { ",\"forBotId\":\"${esc_json(m.for_bot_id)}\"" } else { "" }
+            let ment_j = if !m.mentions.is_empty() { ",\"mentions\":${encode_str_array(m.mentions.view_of())}" } else { "" }
+            let tasks_j = if !m.tasks.is_empty() {
+                let tj = ",\"tasks\":["
+                for ti in 0..m.tasks.len() {
+                    let tr = m.tasks[ti]
+                    if ti > 0 { tj = "${tj}," }
+                    tj = "${tj}{\"sessionId\":\"${esc_json(tr.session_id)}\",\"botId\":\"${esc_json(tr.bot_id)}\",\"title\":\"${esc_json(tr.title)}\",\"status\":\"${esc_json(tr.status)}\"}"
+                }
+                "${tj}]"
+            } else { "" }
+            let ap_j = match m.approval {
+                .Some(ap) => {
+                    let res_s = if ap.resolved { "true" } else { "false" }
+                    ",\"approval\":{\"id\":\"${esc_json(ap.id)}\",\"title\":\"${esc_json(ap.title)}\",\"summary\":\"${esc_json(ap.summary)}\",\"taskPrompt\":\"${esc_json(ap.task_prompt)}\",\"botId\":\"${esc_json(ap.bot_id)}\",\"resolved\":${res_s},\"decision\":\"${esc_json(ap.decision)}\"}"
+                }
+                .None => "",
+            }
+            let ts_j = if !m.timestamp.is_empty() { ",\"timestamp\":\"${esc_json(m.timestamp)}\"" } else { "" }
+            mjson = "${mjson}{\"id\":\"${esc_json(m.id)}\",\"senderKind\":\"${esc_json(m.sender_kind)}\"${bot_id_j}${for_j},\"text\":\"${esc_json(m.content)}\"${ment_j}${tasks_j}${ap_j}${ts_j}}"
         }
         mjson = "${mjson}]"
-        gjson = "${gjson}  {\"id\":\"${esc_json(g.id)}\",\"name\":\"${esc_json(g.name)}\",\"avatar\":\"${esc_json(g.avatar)}\",\"leadBotId\":\"${esc_json(g.lead_bot_id)}\",\"memberBotIds\":${mems},\"whoAnswers\":\"${esc_json(g.who_answers)}\",\"beforeAct\":\"${esc_json(g.before_act)}\",\"maxHandoffs\":${g.max_handoffs},\"messages\":${mjson},\"createdAt\":\"${esc_json(g.created_at)}\",\"updatedAt\":\"${esc_json(g.updated_at)}\"}$sep\n"
+        gjson = "${gjson}  {\"id\":\"${esc_json(g.id)}\",\"name\":\"${esc_json(g.name)}\",\"avatar\":\"${esc_json(g.avatar)}\",\"leadBotId\":\"${esc_json(g.lead_bot_id)}\",\"memberBotIds\":${mems},\"whoAnswers\":\"${esc_json(g.who_answers)}\",\"beforeAct\":\"${esc_json(g.before_act)}\",\"maxHandoffs\":${g.max_handoffs},\"linkedAutomationIds\":${autos},\"messages\":${mjson},\"createdAt\":\"${esc_json(g.created_at)}\",\"updatedAt\":\"${esc_json(g.updated_at)}\"}$sep\n"
     }
     gjson = "${gjson}]\n"
-    std.sys.write_text(std.path.join(bm.data_dir, "bot_groups.json"), gjson)?
+    let gp = std.path.join(bm.data_dir, "bot_groups.json")
+    std.sys.write_text("${gp}.tmp", gjson)?
+    std.sys.Fs.rename("${gp}.tmp", gp)?
+}
+
+pub fn BotsManager.delete_bot(mut bm: BotsManager, bot_id: str) -> bool {
+    let next: Vec<BotProfile> = []
+    let found = false
+    for b in bm.bots {
+        if b.id == bot_id { found = true } else { next.push(b.clone()) }
+    }
+    bm.bots = next
+    found
+}
+
+pub fn BotsManager.update_bot_profile(
+    mut bm: BotsManager,
+    bot_id: str,
+    name: str,
+    role: str,
+    system_prompt: str,
+    limitations: str,
+    workspace_path: str,
+    agent_id: str,
+    provider: str,
+    model: str,
+    reasoning_effort: str,
+    avatar: str,
+) -> bool {
+    for i in 0..bm.bots.len() {
+        if bm.bots[i].id == bot_id {
+            if !name.trim().is_empty() { bm.bots[i].name = name.trim() }
+            bm.bots[i].role = role.trim()
+            bm.bots[i].system_prompt = system_prompt.clone()
+            bm.bots[i].limitations = limitations.clone()
+            bm.bots[i].workspace_path = workspace_path.trim()
+            bm.bots[i].agent_id = agent_id.trim()
+            bm.bots[i].provider = provider.trim()
+            bm.bots[i].model = model.trim()
+            bm.bots[i].reasoning_effort = reasoning_effort.trim()
+            if !avatar.trim().is_empty() { bm.bots[i].avatar = avatar.trim() }
+            return true
+        }
+    }
+    false
+}
+
+pub fn BotsManager.update_group_policy(
+    mut bm: BotsManager,
+    group_id: str,
+    lead_bot_id: str,
+    who_answers: str,
+    before_act: str,
+    max_handoffs: u64,
+) -> bool {
+    for i in 0..bm.groups.len() {
+        if bm.groups[i].id == group_id {
+            if !lead_bot_id.is_empty() { bm.groups[i].lead_bot_id = lead_bot_id.clone() }
+            if !who_answers.is_empty() { bm.groups[i].who_answers = who_answers.clone() }
+            if !before_act.is_empty() { bm.groups[i].before_act = before_act.clone() }
+            bm.groups[i].max_handoffs = max_handoffs
+            return true
+        }
+    }
+    false
 }
 
 pub fn BotsManager.add_bot(mut bm: BotsManager, name: str, role: str, system_prompt: str) -> BotProfile {

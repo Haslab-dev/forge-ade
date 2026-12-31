@@ -349,19 +349,73 @@ priv fn try_slash_command(mut s: AppState, prompt: str) -> bool {
         if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
             let n = s.eng.rakit.agents.sessions[idx].messages.len()
             if n > 4 {
+                let sum_buf = "### Compacted Summary (${n - 4} earlier messages)\n"
+                for i in 0..(n - 4) {
+                    let msg = s.eng.rakit.agents.sessions[idx].messages[i]
+                    let snip = forge_ade_blood.core.fsutil.clip_ellipsis(msg.text().replace("\n", " "), 180)
+                    if !snip.trim().is_empty() {
+                        sum_buf.push("- **${msg.role}:** ${snip}\n")
+                    }
+                }
                 let keep: Vec<forge_ade_blood.rakit.agent.AgentMessage> = []
-                keep.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("compact-0", "[Compacted ${n - 4} earlier messages]"))
+                keep.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("compact-0", sum_buf))
                 for i in (n - 4)..n {
                     keep.push(s.eng.rakit.agents.sessions[idx].messages[i].clone())
                 }
                 s.eng.rakit.agents.sessions[idx].messages = keep
-                s.status_banner = "Compacted ${n - 4} messages"
+                s.status_banner = "Compacted ${n - 4} messages (summary preserved)"
                 return true
             }
             reply = "Session has only $n messages; nothing to compact."
         } else {
             reply = "No active session."
         }
+    } else if tr == "/fork" || tr.starts_with("/fork ") {
+        let custom_t = if tr.len() > 6 { tr[6..tr.len()].trim() } else { "" }
+        if s.eng.rakit.agents.fork_session(sid, 0, custom_t) is .Some(f) {
+            s.active_session_id = f.id.clone()
+            s.eng.remember_open_tab(f.id.clone())
+            s.status_banner = "Forked session: ${f.name}"
+            return true
+        }
+        reply = "No active session to fork."
+    } else if tr == "/handoff" {
+        s.active_modal = .Handoff
+        return true
+    } else if tr == "/plan" || tr.starts_with("/plan ") {
+        s.eng.rakit.agents.set_session_mode(sid, .Plan)
+        let goal_txt = if tr.len() > 6 { tr[6..tr.len()].trim() } else { "" }
+        if !goal_txt.is_empty() {
+            s.prompt_draft = goal_txt
+            return false
+        }
+        reply = "Switched to **Plan** (read-only planning) mode."
+    } else if tr.starts_with("/goal ") {
+        let g = tr[6..tr.len()].trim()
+        if !g.is_empty() {
+            s.status_banner = "Autonomous goal active"
+            s.prompt_draft = "GOAL (verify every requirement with tests before finishing): ${g}"
+            return false
+        }
+        reply = "Usage: `/goal <objective>`"
+    } else if tr == "/diff" {
+        s.mode = .Git
+        s.pending = .RefreshGit
+        return true
+    } else if tr == "/usage" {
+        s.active_modal = .UsageQuota
+        return true
+    } else if tr == "/settings" {
+        s.prev_mode = s.mode
+        s.mode = .Settings
+        return true
+    } else if tr == "/provider" {
+        s.show_model_picker = true
+        return true
+    } else if tr == "/tasks" {
+        s.mode = .Agent
+        s.agent_pane = .Board
+        return true
     } else if tr.starts_with("/model ") {
         let mname = tr[7..tr.len()].trim()
         if !mname.is_empty() {
@@ -461,7 +515,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetSettingsSection { section } => {
             if s.mode != .Settings { s.prev_mode = s.mode }
             s.settings_section = section
+            s.settings_provider_view = ""
             s.mode = .Settings
+            s.active_modal = .None
             s.show_quota_popover = false
             s.show_header_menu = false
         }
@@ -486,8 +542,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleTerminal => {
             s.show_terminal = !s.show_terminal
-            if s.show_terminal && s.term_rt.tabs.is_empty() {
-                s.pending = .TermSpawnLocal
+            if s.show_terminal {
+                if s.show_right_drawer && s.right_drawer_tab == .Terminal {
+                    s.show_right_drawer = false
+                }
+                if s.term_rt.tabs.is_empty() {
+                    s.pending = .TermSpawnLocal
+                }
             }
         }
         .SetTermCmdDraft { value } => s.term_cmd_draft = value,
@@ -536,7 +597,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
-        .ClearPaint => s.paint_marks.clear(),
+        .ClearPaint => {
+            s.paint_marks.clear()
+            s.paint_segments.clear()
+        }
         .SetBoardViewMode { view_mode } => s.board_view_mode = view_mode,
         .SetBoardSearch { value } => s.board_search = value,
         .SetSettingsFilter { value } => s.settings_filter = value,
@@ -640,13 +704,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ResumeAcpSession { acp_id } => {
             for asess in s.eng.rakit.acp.sessions {
                 if asess.id == acp_id {
-                    let drv = if asess.agent_id.contains("opencode") {
-                        "opencode"
-                    } else if asess.agent_id.contains("claude") {
-                        "claude-code"
-                    } else {
-                        "antigravity"
-                    }
+                    let drv = driver_from_agent_id(asess.agent_id)
+                    if drv == "builtin" { drv = "antigravity" }
                     s.active_driver = drv.clone()
                     s.eng.rakit.acp.active_driver = drv.clone()
                     s.acp_remote_session_id = if !asess.remote_session_id.is_empty() { asess.remote_session_id.clone() } else { asess.id.clone() }
@@ -791,22 +850,22 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.rail_popover_name = ""
         }
         .EditorHScroll { dx } => {
-            if dx.abs() < 1.5 { return }
-            let next = s.editor_hscroll_px + dx
+            if dx.abs() < 2.0 { return }
+            let next = s.editor_hscroll_px + dx * 0.30
             let clamped = if next < 0.0 { 0.0 } else if next > 2400.0 { 2400.0 } else { next }
             s.editor_hscroll_px = clamped
-            s.editor_hscroll_cols = (clamped / 10.0).to_u64()
+            s.editor_hscroll_cols = (clamped / 8.0).to_u64()
         }
         .ResetEditorHScroll => {
             s.editor_hscroll_px = 0.0
             s.editor_hscroll_cols = 0
         }
         .PaneHScroll { dx } => {
-            if dx.abs() < 1.5 { return }
-            let next = s.pane_hscroll_px + dx
+            if dx.abs() < 2.0 { return }
+            let next = s.pane_hscroll_px + dx * 0.30
             let clamped = if next < 0.0 { 0.0 } else if next > 2000.0 { 2000.0 } else { next }
             s.pane_hscroll_px = clamped
-            s.pane_hscroll_cols = (clamped / 10.0).to_u64()
+            s.pane_hscroll_cols = (clamped / 8.0).to_u64()
         }
         .ResetPaneHScroll => {
             s.pane_hscroll_px = 0.0
@@ -928,6 +987,15 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.ssh_test_status = "Testing connection…"
             s.pending = .SshTestProfile
         }
+        .ImportSshConfig => s.pending = .ImportSshConfig,
+        .PickSshKeyFile => s.pending = .PickSshKeyFile,
+        .StudioExportPaintSvg => s.pending = .StudioExportPaintSvg,
+        .GitCommitAmend => s.pending = .GitCommitAmend,
+        .GitStashPush => s.pending = .GitStashPush,
+        .GitStashPop => s.pending = .GitStashPop,
+        .GitMergeBranch { branch } => s.pending = .GitMergeBranch { branch },
+        .GitDeleteBranch { branch } => s.pending = .GitDeleteBranch { branch },
+        .GitRemoveWorktree { path } => s.pending = .GitRemoveWorktree { path },
         .DisconnectSshWorkspace => {
             s.show_ssh_popover = false
             s.pending = .SshDisconnectWs
@@ -960,7 +1028,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.context_menu_kind = ""
             s.editor_split_open = true
             s.editor_secondary_path = rel_path.clone()
-            s.editor_secondary_draft = s.editor_draft.clone()
+            s.editor_secondary_draft = ""
+            s.pending = .OpenSplitFile { rel_path }
         }
         .SetSettingsShell { shell } => {
             s.settings_shell = shell
@@ -987,9 +1056,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetSettingsStudioVoice { value } => s.settings_studio_voice_id = value,
         .SetSettingsStudioKey { value } => s.settings_studio_api_key = value,
         .SaveStudioSettings => {
-            s.toast_message = "Studio settings saved (${s.settings_studio_tts_provider})"
-            s.toast_tone = .Success
-            s.pending = .SaveUiPrefs
+            s.pending = .SaveStudioSettings
         }
         .SetSettingsSchedName { value } => s.settings_sched_name = value,
         .SetSettingsSchedCron { value } => s.settings_sched_cron = value,
@@ -1089,8 +1156,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ResetGeneralSettings => {
             s.eng.settings.auto_save = true
             s.eng.settings.enable_snapshots = true
-            s.eng.theme.chat_width = "wide"
+            s.eng.theme.chat_width = "full"
             s.settings_shell = "/bin/zsh"
+            s.eng.settings.default_shell = "/bin/zsh"
             s.toast_message = "General settings reset"
             s.toast_tone = .Info
             s.pending = .SaveUiPrefs
@@ -1121,6 +1189,94 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.show_quota_popover = false
             s.show_model_picker = false
             s.show_acp_picker = false
+        }
+        .ShowTooltip { label, shortcut, x, y, w, h } => {
+            s.tooltip = forge_ade_blood.ui.kit.TooltipState {
+                active: !label.is_empty(),
+                label,
+                shortcut,
+                anchor_x: x,
+                anchor_y: y,
+                anchor_w: w,
+                anchor_h: h,
+            }
+        }
+        .HideTooltip => {
+            s.tooltip.active = false
+            s.tooltip.label = ""
+        }
+        .SetCursor { kind } => {
+            s.hovered_cursor = kind
+        }
+        .PickLocalWorkspace => {
+            s.show_workspace_picker = false
+            s.pending = .PickLocalWorkspace
+        }
+        .ToggleChangesBarExpanded => {
+            s.changes_bar_expanded = !s.changes_bar_expanded
+        }
+        .OpenChangesDrawer => {
+            s.show_right_drawer = true
+            s.right_drawer_tab = .Changes
+            s.git_selected_hunk = 0
+            let has_chg = false
+            for t in s.drawer_open_tabs { if t == .Changes { has_chg = true } }
+            if !has_chg { s.drawer_open_tabs.push(.Changes) }
+            s.pending = .RefreshGit
+        }
+        .OpenChangesDrawerFile { path } => {
+            s.git_selected_path = path
+            s.git_selected_staged = false
+            s.git_selected_hunk = 0
+            s.show_right_drawer = true
+            s.right_drawer_tab = .Changes
+            let has_chg = false
+            for t in s.drawer_open_tabs { if t == .Changes { has_chg = true } }
+            if !has_chg { s.drawer_open_tabs.push(.Changes) }
+            s.pending = .RefreshGit
+        }
+        .PickAttachments => {
+            s.pending = .PickAttachments
+        }
+        .TermToggleCmdBar => {
+            s.show_term_cmd_bar = !s.show_term_cmd_bar
+        }
+        .TermReconnectSsh { profile_id } => {
+            s.pending = .TermSpawnSsh { id: profile_id }
+        }
+        .SelectDiffHunk { index } => {
+            s.git_selected_hunk = index
+        }
+        .SetChatFollowBottom { follow } => {
+            s.chat_follow_bottom = follow
+            if follow {
+                s.chat_up_offset_px = 0.0
+                s.chat_anchor_msg_idx = .None
+            }
+        }
+        .ExpandComposer => s.composer_expanded = true,
+        .CollapseComposer => s.composer_expanded = false,
+        .JumpToChatOffset { up_px } => {
+            let clamped = if up_px < 0.0 { 0.0 } else if up_px > 16000.0 { 16000.0 } else { up_px }
+            s.chat_up_offset_px = clamped
+            s.chat_follow_bottom = clamped <= 2.0
+        }
+        .JumpToChatMsg { msg_idx } => {
+            s.chat_anchor_msg_idx = .Some(msg_idx)
+            s.chat_up_offset_px = 0.0
+            s.chat_follow_bottom = false
+        }
+        .ChatScrollWheel { dy } => {
+            // Blood wheel: dy > 0 scrolls down (toward latest); dy < 0 scrolls up (toward history).
+            let next = s.chat_up_offset_px - dy
+            if s.chat_anchor_msg_idx is .Some(_) {
+                let clamped = if next < -16000.0 { -16000.0 } else if next > 16000.0 { 16000.0 } else { next }
+                s.chat_up_offset_px = clamped
+            } else {
+                let clamped = if next < 0.0 { 0.0 } else if next > 16000.0 { 16000.0 } else { next }
+                s.chat_up_offset_px = clamped
+                s.chat_follow_bottom = clamped <= 2.0
+            }
         }
         .CloseOverlays => {
             s.show_quota_popover = false
@@ -1222,14 +1378,20 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetHandoffTarget { target } => s.handoff_target = target,
         .SetHandoffNote { value } => s.handoff_note = value,
         .ExecuteHandoff => {
+            let src_id = s.active_session_id.clone()
+            let note = s.handoff_note.clone()
+            let branch = s.eng.git_status.branch.clone()
+            let packet = s.eng.rakit.agents.build_handoff_prompt(src_id, s.handoff_target, note, branch)
             let ns = s.eng.rakit.agents.create_session(s.handoff_target, s.eng.workspace_root, "Handoff · ${s.handoff_target}")
             s.active_session_id = ns.id.clone()
-            if !s.handoff_note.trim().is_empty() {
-                s.prompt_draft = s.handoff_note.trim()
-                s.handoff_note = ""
-            }
+            s.eng.remember_open_tab(ns.id.clone())
+            s.prompt_draft = packet
+            s.handoff_note = ""
             s.active_modal = .None
             s.mode = .Agent
+            s.agent_pane = .Chat
+            s.toast_message = "Prepared context handoff to ${s.handoff_target}"
+            s.toast_tone = .Success
         }
         .SetRulesDraft { value } => s.rules_draft = value,
         .SaveRulesFile => s.pending = .SaveRulesFile,
@@ -1302,8 +1464,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .RefreshAccounts => {
-            s.pending = .ReloadAll
-            s.status_banner = "Refreshing accounts…"
+            s.pending = .RefreshQuotas
+            s.status_banner = "Refreshing quotas…"
+            s.toast_message = "Refreshing quotas…"
+            s.toast_tone = .Info
         }
         .SetPalette { palette } => {
             s.eng.theme.palette = palette
@@ -1377,11 +1541,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if s.prompt_draft.trim() == t {
                     s.prompt_draft = ""
                 }
-                if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
-                    s.eng.rakit.agents.sessions[idx].state = .Idle
-                }
-                s.prompt_draft = t
-                s.pending = .SendPrompt
+                s.pending = .SteerPrompt { text: t }
             }
         }
         .RemoveQueuedPrompt { index } => {
@@ -1471,6 +1631,10 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if route_bot_session(mut s, session_id, disk_session_bot_id(s, session_id)) {
                 return
             }
+            s.chat_follow_bottom = true
+            s.chat_up_offset_px = 0.0
+            s.chat_anchor_msg_idx = .None
+            s.changes_bar_expanded = false
             let hydrated = match s.eng.rakit.agents.get_session(session_id) {
                 .Some(live) => !live.messages.is_empty(),
                 .None => false,
@@ -1596,9 +1760,15 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .RefreshGit => s.pending = .RefreshGit,
         .SelectGitFile { path, staged } => {
-            let _ = staged
-            s.git_selected_path = path
-            s.pending = .RefreshGit
+            s.git_selected_path = path.clone()
+            s.git_selected_staged = staged
+            s.git_selected_hunk = 0
+            let ckey = "${if staged { "S:" } else { "U:" }}${path}"
+            if s.git_diff_cache.lookup(ckey) is .Some(cached) {
+                s.git_diff_text = cached
+            } else {
+                s.pending = .LoadSelectedGitDiff { path, staged }
+            }
         }
         .StageFile { path } => s.pending = .StageFile { path },
         .UnstageFile { path } => s.pending = .UnstageFile { path },
@@ -1636,6 +1806,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .StartBoardTask { id } => s.pending = .StartBoardTask { task_id: id },
         .DeleteBoardTask { id } => {
             let _ = s.eng.board.delete_task(id)
+            if s.active_modal == .EditTask { s.active_modal = .None }
+            s.toast_message = "Task deleted"
+            s.toast_tone = .Info
             s.pending = .SaveBoard
         }
         .SelectProfile { provider_id } => {
@@ -1717,8 +1890,14 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if tab == .Changes || tab == .Git {
                 s.pending = .RefreshGit
-            } else if tab == .Terminal && s.term_rt.tabs.is_empty() {
-                s.pending = .TermSpawnLocal
+            } else if tab == .Terminal {
+                // Never mirror the same zsh PTY simultaneously in Bottom Dock AND Right Drawer!
+                if s.mode == .Editor && s.show_terminal {
+                    s.show_terminal = false
+                }
+                if s.term_rt.tabs.is_empty() {
+                    s.pending = .TermSpawnLocal
+                }
             } else if tab == .Files && !s.eng.workspace_files_loaded && !s.eng.workspace_root.trim().is_empty() {
                 s.pending = .SwitchWorkspace { dir: s.eng.workspace_root.clone() }
             }
@@ -1772,7 +1951,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             match strip {
                 .AgentHeaderTabs => s.hs_agent_tabs.apply_wheel(dx, dy, s.eng.agent_open_tabs.len(), 132.0),
                 .EditorPaneTabs => s.hs_editor_tabs.apply_wheel(dx, dy, s.editor_open_tabs.len(), 126.0),
-                .DrawerToolTabs => s.hs_drawer_tabs.apply_wheel(dx, dy, 12, 84.0),
+                .DrawerToolTabs => s.hs_drawer_tabs.apply_wheel(dx, dy, s.drawer_open_tabs.len(), 84.0),
                 .DrawerOpenFiles => s.hs_drawer_files.apply_wheel(dx, dy, s.drawer_open_files.len(), 110.0),
                 .StudioFilmstrip => s.hs_studio_filmstrip.apply_wheel(dx, dy, s.eng.studio.assets.len(), 126.0),
             }
@@ -1781,7 +1960,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             match strip {
                 .AgentHeaderTabs => s.hs_agent_tabs.nudge(dir, s.eng.agent_open_tabs.len(), 132.0),
                 .EditorPaneTabs => s.hs_editor_tabs.nudge(dir, s.editor_open_tabs.len(), 126.0),
-                .DrawerToolTabs => s.hs_drawer_tabs.nudge(dir, 12, 84.0),
+                .DrawerToolTabs => s.hs_drawer_tabs.nudge(dir, s.drawer_open_tabs.len(), 84.0),
                 .DrawerOpenFiles => s.hs_drawer_files.nudge(dir, s.drawer_open_files.len(), 110.0),
                 .StudioFilmstrip => s.hs_studio_filmstrip.nudge(dir, s.eng.studio.assets.len(), 126.0),
             }
@@ -1830,23 +2009,21 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .EndResize { target } => {
-            match target {
-                .LeftSidebar => s.pending = .SaveUiPrefs,
-                _ => {}
-            }
+            let _ = target
+            s.pending = .SaveUiPrefs
         }
         .ResetResize { target } => {
             match target {
                 .LeftSidebar => {
                     s.sidebar_width_px = forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2
                     s.eng.sidebar_width = s.sidebar_width_px
-                    s.pending = .SaveUiPrefs
                 }
                 .RightDrawer => s.drawer_width_px = forge_ade_blood.core.theme.DRAWER_WIDTH_V2,
                 .BottomTerminal => s.terminal_height_px = forge_ade_blood.core.theme.TERMINAL_DEFAULT_H_V2,
                 .StudioChat => s.studio_chat_width_px = forge_ade_blood.core.theme.STUDIO_CHAT_V2,
-                .EditorSplit { .. } => {}
+                .EditorSplit { .. } => s.editor_split_ratio = 0.5,
             }
+            s.pending = .SaveUiPrefs
         }
         .ToggleDrawerPinned => s.drawer_pinned = !s.drawer_pinned,
         .ToggleDrawerMaximized => s.drawer_maximized = !s.drawer_maximized,
@@ -2052,7 +2229,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else {
                 s.term_output.clone()
             }
-            s.prompt_draft = "Explain or fix this terminal output:\n```\n${forge_ade_blood.core.fsutil.clip_ellipsis(tail, 1400)}\n```"
+            let clean_tail = forge_ade_blood.core.terminal.strip_ansi(tail)
+            s.prompt_draft = "Explain or fix this terminal output:\n```\n${forge_ade_blood.core.fsutil.clip_ellipsis(clean_tail, 1400)}\n```"
             s.mode = .Agent
             s.agent_pane = .Chat
         }
@@ -2250,13 +2428,15 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .StudioEvalJs { js } => s.studio_pending_js = js,
         .StudioSetParam { key, value } => {
+            let kind = "string"
             for i in 0..s.studio_params.len() {
                 if s.studio_params[i].key == key {
                     s.studio_params[i].value = value.clone()
+                    kind = s.studio_params[i].kind.clone()
                     break
                 }
             }
-            s.studio_pending_js = "window.forgeStudio && window.forgeStudio.__applyParam('${key}', '${value}');"
+            s.studio_pending_js = forge_ade_blood.core.studio.build_param_change_js(key, kind, value)
         }
         .StudioClearChat => {
             s.studio_chat_messages = []
@@ -2416,6 +2596,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .MusicNext => s.pending = .MusicNext,
         .MusicPrev => s.pending = .MusicPrev,
         .MusicRefresh => s.pending = .MusicRefresh,
+        .MusicSelectTrack { index } => s.pending = .MusicSelectTrack { index },
         .SetMcpPlayServer { value } => s.mcp_play_server = value,
         .SetMcpPlayTool { value } => s.mcp_play_tool = value,
         .SetMcpPlayArgs { value } => s.mcp_play_args = value,
@@ -2443,7 +2624,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PruneWorktrees => s.pending = .PruneWorktrees,
         .SetCustomCmdDraft { value } => s.custom_cmd_draft = value,
         .ApprovePendingTool => {
-            s.status_banner = "Approved pending tool"
+            s.pending = .ApprovePendingTool
             s.active_modal = .None
         }
         .SetBrowserUrlDraft { value } => s.browser_url_draft = value,
@@ -2463,9 +2644,128 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SetGlassOpacity { delta } => {
             let next = s.eng.theme.glass_opacity + delta
-            s.eng.theme.glass_opacity = if next < 0.35 { 0.35 } else if next > 0.96 { 0.96 } else { next }
+            s.eng.theme.glass_opacity = if next < 0.0 { 0.0 } else if next > 0.96 { 0.96 } else { next }
             s.eng.theme.glass_enabled = true
             s.pending = .SaveUiPrefs
+        }
+        .ToggleSettingsAdvanced => s.settings_advanced_mode = !s.settings_advanced_mode,
+        .SetAppearance { dark } => {
+            s.eng.theme.dark = dark
+            s.pending = .SaveUiPrefs
+        }
+        .ToggleGlassEnabled => {
+            if s.eng.theme.glass_enabled || s.eng.theme.palette == .Glass {
+                s.eng.theme.glass_enabled = false
+                if s.eng.theme.palette == .Glass {
+                    s.eng.theme.palette = .Obsidian
+                }
+            } else {
+                s.eng.theme.glass_enabled = true
+            }
+            s.pending = .SaveUiPrefs
+        }
+        .SetGlassOpacityAbs { opacity } => {
+            s.eng.theme.glass_opacity = if opacity < 0.0 { 0.0 } else if opacity > 0.96 { 0.96 } else { opacity }
+            s.eng.theme.glass_enabled = true
+            s.pending = .SaveUiPrefs
+        }
+        .SetBackgroundKind { kind } => {
+            s.eng.theme.background_kind = kind.clone()
+            if kind == "preset" {
+                if s.eng.theme.background_preset.is_empty() {
+                    s.eng.theme.background_preset = "aurora"
+                }
+                s.eng.theme.glass_enabled = true
+            } else if kind == "image" {
+                s.eng.theme.glass_enabled = true
+            }
+            s.pending = .SaveUiPrefs
+        }
+        .SetDiffScheme { scheme } => {
+            s.eng.theme.diff_scheme = scheme
+            s.pending = .SaveUiPrefs
+        }
+        .SetSettingsProviderView { view, provider_id } => {
+            s.settings_provider_view = view.clone()
+            s.provider_test_status = ""
+            if view == "add" {
+                s.eng.settings.draft_provider_id = ""
+                s.eng.settings.draft_base_url = ""
+                s.eng.settings.draft_api_key = ""
+                s.eng.settings.draft_model = ""
+                s.settings_provider_name_draft = ""
+                s.settings_provider_proto_draft = "openai"
+            } else if view == "detail" && !provider_id.is_empty() {
+                s.eng.rakit.llm.config.active_provider_id = provider_id.clone()
+                s.eng.settings.draft_provider_id = provider_id.clone()
+                for p in s.eng.rakit.llm.config.profiles {
+                    if p.id == provider_id {
+                        s.settings_provider_name_draft = p.name.clone()
+                        s.settings_provider_proto_draft = if p.protocol.is_empty() { "openai" } else { p.protocol.clone() }
+                        s.eng.settings.draft_base_url = p.base_url.clone()
+                        s.eng.settings.draft_api_key = p.api_key.clone()
+                        s.eng.settings.draft_model = if !p.selected_models.is_empty() {
+                            p.selected_models[0].clone()
+                        } else if !p.available_models.is_empty() {
+                            p.available_models[0].clone()
+                        } else {
+                            ""
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        .SetSettingsProviderFilter { filter } => s.settings_provider_filter = filter,
+        .SetSettingsProviderQuery { value } => s.settings_provider_query = value,
+        .SetProviderNameDraft { value } => s.settings_provider_name_draft = value,
+        .SetProviderProtoDraft { protocol } => s.settings_provider_proto_draft = protocol,
+        .StartPresetProvider { name, protocol, base_url, default_models } => {
+            let slug = forge_ade_blood.rakit.permission.to_lower_ascii(name).replace(" ", "-").replace(".", "").replace("(", "").replace(")", "")
+            s.settings_provider_view = "add"
+            s.settings_provider_name_draft = name
+            s.settings_provider_proto_draft = protocol
+            s.eng.settings.draft_provider_id = slug
+            s.eng.settings.draft_base_url = base_url
+            s.eng.settings.draft_api_key = ""
+            s.eng.settings.draft_model = default_models
+            s.provider_test_status = ""
+        }
+        .ToggleProviderEnabled { provider_id } => {
+            for i in 0..s.eng.rakit.llm.config.profiles.len() {
+                if s.eng.rakit.llm.config.profiles[i].id == provider_id {
+                    s.eng.rakit.llm.config.profiles[i].enabled = !s.eng.rakit.llm.config.profiles[i].enabled
+                    let state_lbl = if s.eng.rakit.llm.config.profiles[i].enabled { "Enabled" } else { "Paused" }
+                    s.toast_message = "${s.eng.rakit.llm.config.profiles[i].name}: $state_lbl"
+                    s.toast_tone = .Info
+                    break
+                }
+            }
+            s.pending = .SaveProviders
+        }
+        .DeleteProviderById { provider_id } => {
+            let next: Vec<forge_ade_blood.rakit.llm.ProviderProfile> = []
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id != provider_id { next.push(p.clone()) }
+            }
+            s.eng.rakit.llm.config.profiles = next
+            if s.eng.rakit.llm.config.active_provider_id == provider_id {
+                s.eng.rakit.llm.config.active_provider_id = if !s.eng.rakit.llm.config.profiles.is_empty() {
+                    s.eng.rakit.llm.config.profiles[0].id.clone()
+                } else {
+                    ""
+                }
+            }
+            if s.settings_provider_view == "detail" && s.eng.settings.draft_provider_id == provider_id {
+                s.settings_provider_view = ""
+            }
+            s.pending = .SaveProviders
+            s.toast_message = "Removed provider $provider_id"
+            s.toast_tone = .Info
+        }
+        .FetchProviderModelsById { provider_id } => {
+            s.eng.settings.status_msg = "Syncing models…"
+            s.pending = .FetchProviderModelsById { provider_id }
         }
         .SetBackgroundPreset { preset } => {
             if preset.is_empty() || preset == "none" {
@@ -2474,6 +2774,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else {
                 s.eng.theme.background_kind = "preset"
                 s.eng.theme.background_preset = preset
+                s.eng.theme.glass_enabled = true
             }
             s.pending = .SaveUiPrefs
         }
@@ -2523,8 +2824,22 @@ priv fn driver_from_agent_id(agent_id: str) -> str {
         "claude"
     } else if id.contains("codex") {
         "codex"
-    } else {
+    } else if id.contains("gemini") {
+        "gemini"
+    } else if id.contains("grok") {
+        "grok"
+    } else if id.contains("commandcode") || id == "cmd" {
+        "commandcode"
+    } else if id.contains("maki") {
+        "maki"
+    } else if id.contains("ohmypi") || id == "omp" {
+        "ohmypi"
+    } else if id == "pi" || id.contains("pi-agent") {
+        "pi"
+    } else if id.contains("antigravity") || id == "agy" {
         "antigravity"
+    } else {
+        "builtin"
     }
 }
 
@@ -2641,22 +2956,22 @@ priv fn start_acp_turn(mut s: AppState, prompt: str, bot: bool) needs { std.sys.
 }
 
 priv fn precompute_hl_lines(path: str, content: str, max_lines: u64) -> Vec<Vec<forge_ade_blood.core.syntax.Span>> {
-    let out: Vec<Vec<forge_ade_blood.core.syntax.Span>> = []
     if content.is_empty() {
-        return out
+        return []
     }
     let syn_lang = forge_ade_blood.core.syntax.detect_lang(path)
+    let raw_lines: Vec<str> = []
     let li: u64 = 0
     for line in content.lines() {
         if li >= max_lines { break }
-        out.push(forge_ade_blood.core.syntax.highlight_line(line, syn_lang))
+        raw_lines.push(line.clone())
         li += 1
     }
-    out
+    forge_ade_blood.core.syntax.highlight_lines_stateful(raw_lines, syn_lang)
 }
 
 priv fn recompute_editor_hl(mut s: AppState) {
-    s.editor_hl_lines = precompute_hl_lines(s.editor_path, s.editor_draft, 400)
+    s.editor_hl_lines = precompute_hl_lines(s.editor_path, s.editor_draft, 4000)
 }
 
 priv fn recompute_drawer_hl(mut s: AppState) {
@@ -2679,8 +2994,11 @@ priv fn open_disk_session_now(
     let target_ws = forge_ade_blood.core.engine.normalize_ws_path(workspace_path)
     if target_ws != forge_ade_blood.core.engine.normalize_ws_path(s.eng.workspace_root) {
         s.eng.switch_workspace(target_ws.clone())
-        s.pending = .RefreshGit
+        // Fast status-only refresh avoids blocking UI thread on log/branch/worktrees/diff when switching sessions.
+        s.pending = .RefreshGitStatusOnly
     }
+    s.chat_follow_bottom = true
+    s.chat_up_offset_px = 0.0
     // Fast path: already hydrated session in memory switches in <1ms without touching disk.
     if s.eng.rakit.agents.get_session_index(session_id) is .Some(existing_idx) {
         if s.eng.rakit.agents.sessions[existing_idx].messages.is_empty() {
@@ -2697,12 +3015,24 @@ priv fn open_disk_session_now(
         s.mode = .Agent
         return
     }
-    let msgs = forge_ade_blood.core.session_loader.load_session_messages(
-        s.eng.data_dir,
-        target_ws,
-        session_id,
-        48,
-    )
+    // Direct path lookup from cached index avoids scanning all 958+ session JSON files!
+    let known_path = ""
+    for ds in s.eng.all_sessions {
+        if ds.id == session_id && !ds.file_path.is_empty() {
+            known_path = ds.file_path.clone()
+            break
+        }
+    }
+    let msgs = if !known_path.is_empty() {
+        forge_ade_blood.core.session_loader.load_session_messages_from_file(known_path, 48)
+    } else {
+        forge_ade_blood.core.session_loader.load_session_messages(
+            s.eng.data_dir,
+            target_ws,
+            session_id,
+            48,
+        )
+    }
     let ns = s.eng.rakit.agents.create_session("orchestrator", target_ws, title.clone())
     if s.eng.rakit.agents.get_session_index(ns.id) is .Some(idx) {
         s.eng.rakit.agents.sessions[idx].id = session_id.clone()
@@ -2713,7 +3043,9 @@ priv fn open_disk_session_now(
     }
     s.active_driver = driver_from_agent_id(agent_id)
     if s.eng.rakit.agents.get_session(session_id) is .Some(live) {
-        s.acp_remote_session_id = live.remote_session_id.clone()
+        if !live.remote_session_id.is_empty() {
+            s.acp_remote_session_id = live.remote_session_id.clone()
+        }
     }
     s.active_session_id = session_id.clone()
     s.eng.remember_open_tab(session_id)
@@ -2722,12 +3054,52 @@ priv fn open_disk_session_now(
     s.status_banner = "Loaded: $title"
 }
 
-priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc } {
+priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
     let action = std.mem.replace(mut s.pending, .None)
     match move action {
         .None => return false,
         .SaveUiPrefs => {
+            s.eng.show_left_sidebar = s.show_sidebar
+            s.eng.sidebar_width = s.sidebar_width_px
+            s.eng.right_drawer_width = s.drawer_width_px
+            s.eng.bottom_terminal_height = s.terminal_height_px
+            s.eng.studio_chat_width = s.studio_chat_width_px
+            s.eng.drawer_pinned = s.drawer_pinned
+            s.eng.show_right_drawer = s.show_right_drawer
+            s.eng.settings.default_shell = s.settings_shell.clone()
+            s.eng.coding_pet_enabled = s.settings_pet_enabled
+            s.eng.coding_pet_size = s.settings_pet_size.clone()
+            s.eng.pinned_session_ids = s.pinned_session_ids.clone()
+            s.eng.archived_session_ids = s.archived_session_ids.clone()
             s.eng.save_ui_prefs()
+        }
+        .SaveStudioSettings => {
+            let ep = s.eng.studio.settings.tts_endpoint.clone()
+            s.eng.studio.save_settings(
+                s.settings_studio_tts_provider,
+                ep,
+                s.settings_studio_voice_id,
+                s.settings_studio_api_key,
+            ) catch {
+                e => {
+                    s.toast_message = "Failed to save Studio settings: $e"
+                    s.toast_tone = .Danger
+                    return true
+                }
+            }
+            s.toast_message = "Studio settings saved"
+            s.toast_tone = .Success
+        }
+        .SaveIntegrations => {
+            s.eng.settings.integrations.search_parallel_enabled = s.settings_web_parallel
+            s.eng.settings.integrations.search_exa_enabled = s.settings_web_exa
+            s.eng.settings.integrations.search_firecrawl_enabled = s.settings_web_firecrawl
+            s.eng.settings.integrations.search_ddg_enabled = s.settings_web_ddg
+            s.eng.settings.integrations.search_api_key = s.settings_web_key.clone()
+            s.eng.settings.integrations.browser_headless = s.settings_browser_headless
+            s.eng.settings.integrations.browser_autofollow = s.settings_browser_autofollow
+            s.eng.settings.integrations.computer_use_enabled = s.settings_computer_use
+            s.eng.settings.save_best_effort()
         }
         .LaunchModeProcess { mode } => {
             let ok = forge_ade_blood.core.process.launch_or_focus_mode(s.eng.data_dir, mode, s.eng.workspace_root)
@@ -2736,6 +3108,12 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.status_banner = "Opened ${mode.window_title()} in independent process"
             } else {
                 s.status_banner = "Failed to spawn ${mode.window_title()} process"
+            }
+        }
+        .PickLocalWorkspace => {
+            let picked = forge_ade_blood.core.wkwebview.pick_folder("Open Local Workspace")
+            if !picked.trim().is_empty() {
+                s.pending = .SwitchWorkspace { dir: picked }
             }
         }
         .SwitchWorkspace { dir } => {
@@ -2780,7 +3158,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.eng.workspace.selected_path = pick.clone()
                 add_open_editor_tab(mut s.editor_open_tabs, pick.clone())
                 let raw = s.eng.workspace.read_file(pick) catch { _ => "" }
-                s.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(raw, 262144)
+                s.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(raw, 2097152)
                 recompute_editor_hl(mut s)
             }
             s.show_workspace_picker = false
@@ -2829,7 +3207,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                         let base = s.eng.workspace_root[prefix.len()..s.eng.workspace_root.len()].clone()
                         let rpath = if rel_path.starts_with("/") { rel_path.clone() } else { "${base}/${rel_path}" }
                         if forge_ade_blood.core.ssh.read_remote_file(s.eng.data_dir, home, sp, rpath) is .Some(rc) {
-                            s.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(rc, 262144)
+                            s.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(rc, 2097152)
                             s.editor_disk_baseline = s.editor_draft.clone()
                             s.editor_dirty = false
                             recompute_editor_hl(mut s)
@@ -2877,14 +3255,41 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     }
                 }
             }
-            s.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(content, 262144)
+            s.editor_draft = forge_ade_blood.core.fsutil.clip_utf8(content, 2097152)
             s.editor_disk_baseline = s.editor_draft.clone()
             s.editor_dirty = false
             recompute_editor_hl(mut s)
             s.editor_status = "Opened"
         }
+        .OpenSplitFile { rel_path } => {
+            s.editor_secondary_path = rel_path.clone()
+            let content = if rel_path.starts_with("/") {
+                std.sys.Fs.read_text(rel_path) catch { _ => "" }
+            } else {
+                s.eng.workspace.read_file(rel_path) catch { _ => "" }
+            }
+            s.editor_secondary_draft = forge_ade_blood.core.fsutil.clip_utf8(content, 2097152)
+        }
         .SaveFile => {
             if s.editor_path.is_empty() { return true }
+            if s.eng.workspace_root.starts_with("ssh://") {
+                let home = std.sys.Env.var("HOME") ?? ""
+                for sp in s.ssh_profiles {
+                    let prefix = "ssh://${sp.id}"
+                    if s.eng.workspace_root.starts_with(prefix) {
+                        let base = s.eng.workspace_root[prefix.len()..s.eng.workspace_root.len()].clone()
+                        let rpath = if s.editor_path.starts_with("/") { s.editor_path.clone() } else { "${base}/${s.editor_path}" }
+                        if forge_ade_blood.core.ssh.write_remote_file(s.eng.data_dir, home, sp, rpath, s.editor_draft) {
+                            s.editor_disk_baseline = s.editor_draft.clone()
+                            s.editor_dirty = false
+                            s.editor_status = "SSH Saved"
+                        } else {
+                            s.editor_status = "SSH save failed: ${s.editor_path}"
+                        }
+                        return true
+                    }
+                }
+            }
             s.eng.workspace.write_file(s.editor_path, s.editor_draft) catch {
                 std.sys.IoError { path, .. } => {
                     s.editor_status = "Save failed: $path"
@@ -2905,14 +3310,14 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             let cmd_text = std.mem.take(mut s.term_cmd_draft)
             if !cmd_text.trim().is_empty() {
                 if s.term_rt.tabs.is_empty() {
-                    let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark)
+                    let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark, 24, 100, s.settings_shell)
                 }
                 let line = "${cmd_text}\r"
                 forge_ade_blood.core.terminal.write_active_pty(s.term_rt, mut ptys, std.bytes.of_str(line))
             }
         }
         .TermSpawnLocal => {
-            let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark)
+            let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark, 24, 100, s.settings_shell)
         }
         .TermSpawnSsh { id } => {
             forge_ade_blood.core.ssh.save_profiles(s.eng.data_dir, s.ssh_profiles.view_of())
@@ -2926,7 +3331,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         }
         .TermWrite { text } => {
             if s.term_rt.tabs.is_empty() {
-                let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark)
+                let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark, 24, 100, s.settings_shell)
             }
             forge_ade_blood.core.terminal.write_active_pty(s.term_rt, mut ptys, std.bytes.of_str(text))
         }
@@ -2990,9 +3395,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             }
         }
         .OpenStudioExternal { path } => {
-            let cmd = std.sys.command("open")
-            cmd.args.push(path)
-            let _ = std.sys.Process.run_status(cmd) catch { _ => return true }
+            let _ = forge_ade_blood.core.platform.open_external(path)
         }
         .GenerateStudioArtifact => {
             let raw_prompt = std.mem.take(mut s.studio_prompt_draft)
@@ -3085,7 +3488,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 }
                 return true
             }
-            if s.eng.rakit.turn_session.is_empty() {
+            if s.eng.rakit.turns.is_empty() && s.eng.rakit.turn_session.is_empty() {
                 let prompt = if !s.pending_prompt_text.trim().is_empty() {
                     std.mem.take(mut s.pending_prompt_text)
                 } else {
@@ -3102,17 +3505,23 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     start_acp_turn(mut s, prompt, false)
                     return true
                 }
-                let extra = s.eng.rakit.memory.format_prompt(2500)
+                let extra = s.eng.rakit.build_system_extra_context()
                 s.eng.rakit.begin_turn(s.active_session_id, prompt, extra)
                 s.streaming_msg_id = s.eng.rakit.turn_msg_id.clone()
                 s.status_banner = "Working"
                 s.pending = .ContinueTurn
                 return true
             }
-            let more = s.eng.rakit.step_turn()
-            if more {
+            let active_left = if !s.eng.rakit.turns.is_empty() {
+                s.eng.rakit.step_all_turns()
+            } else if s.eng.rakit.step_turn() {
+                1u64
+            } else {
+                0u64
+            }
+            if active_left > 0 {
                 s.pending = .ContinueTurn
-                s.status_banner = "Working"
+                s.status_banner = if active_left > 1 { "Working (${active_left} parallel)" } else { "Working" }
             } else {
                 s.eng.rakit.finish_turn()
                 s.streaming_msg_id = ""
@@ -3138,19 +3547,8 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .SteerPrompt { text } => {
             let t = text.trim()
             if !t.is_empty() {
-                let next: Vec<str> = []
-                let removed = false
-                for q in s.queued_prompts {
-                    if !removed && q == t {
-                        removed = true
-                    } else {
-                        next.push(q.clone())
-                    }
-                }
-                s.queued_prompts = next
-                if s.prompt_draft.trim() == t {
-                    s.prompt_draft = ""
-                }
+                s.eng.rakit.cancel_turn(s.active_session_id)
+                s.eng.rakit.acp.stop_prompt()
                 if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
                     s.eng.rakit.agents.sessions[idx].state = .Idle
                 }
@@ -3182,11 +3580,8 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.attached_files = next
         }
         .StopActiveTurn => {
-            s.eng.rakit.llm.stop_stream()
+            s.eng.rakit.cancel_turn(s.active_session_id)
             s.eng.rakit.acp.stop_prompt()
-            s.eng.rakit.turn_session = ""
-            s.eng.rakit.stream_started = false
-            s.eng.rakit.stream_text = ""
             if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
                 s.eng.rakit.agents.sessions[idx].state = .Idle
             }
@@ -3194,6 +3589,10 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.status_banner = "Stopped"
         }
         .SendPrompt => {
+            s.composer_expanded = false
+            s.chat_follow_bottom = true
+            s.chat_up_offset_px = 0.0
+            s.chat_anchor_msg_idx = .None
             let prompt = if !s.pending_prompt_text.trim().is_empty() {
                 std.mem.take(mut s.pending_prompt_text)
             } else {
@@ -3218,7 +3617,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 start_acp_turn(mut s, prompt, false)
                 return true
             }
-            let extra = s.eng.rakit.memory.format_prompt(2500)
+            let extra = s.eng.rakit.build_system_extra_context()
             s.eng.rakit.begin_turn(s.active_session_id, prompt, extra)
             s.streaming_msg_id = s.eng.rakit.turn_msg_id.clone()
             s.pending = .ContinueTurn
@@ -3252,10 +3651,13 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                         members,
                         prompt,
                     )
-                    // Default policy `who_answers == "lead"` replies with lead unless explicitly @mentioned.
+                    // Honor `who_answers`: `lead` | `mention_only` | `all`.
                     let chosen: Vec<str> = []
-                    if s.eng.bots.groups[gi].who_answers == "lead"
-                        && forge_ade_blood.core.bot_router.extract_mentions(prompt).is_empty()
+                    let mentions = forge_ade_blood.core.bot_router.extract_mentions(prompt)
+                    if s.eng.bots.groups[gi].who_answers == "mention_only" && mentions.is_empty() {
+                        chosen = []
+                    } else if s.eng.bots.groups[gi].who_answers == "lead"
+                        && mentions.is_empty()
                         && !s.eng.bots.groups[gi].lead_bot_id.is_empty()
                     {
                         chosen.push(s.eng.bots.groups[gi].lead_bot_id.clone())
@@ -3270,12 +3672,19 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     for ti in 0..cap {
                         let bid = chosen[ti]
                         if s.eng.bots.find_bot(bid) is .Some(b) {
+                            if b.paused { continue }
+                            let bot_model = if !b.model.trim().is_empty() { b.model.clone() } else { s.eng.rakit.llm.active_model() }
                             let reply = if s.eng.rakit.llm.active_profile() is .Some(prof) {
                                 let wire: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
                                     forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: b.system_prompt.clone() },
-                                    forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: prompt.clone() },
                                 ]
-                                let resp = s.eng.rakit.llm.chat(prof, s.eng.rakit.llm.active_model(), wire, 1024) catch {
+                                let h_start = if s.eng.bots.groups[gi].messages.len() > 10 { s.eng.bots.groups[gi].messages.len() - 10 } else { 0 }
+                                for hi in h_start..s.eng.bots.groups[gi].messages.len() {
+                                    let hm = s.eng.bots.groups[gi].messages[hi]
+                                    let role = if hm.sender_kind == "user" { "user" } else { "assistant" }
+                                    wire.push(forge_ade_blood.rakit.llm.LLMMessage { role, content: "${hm.sender_name}: ${hm.content}" })
+                                }
+                                let resp = s.eng.rakit.llm.chat(prof, bot_model, wire, 1024) catch {
                                     e => forge_ade_blood.rakit.llm.LLMResponse { content: "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}" }
                                 }
                                 resp.content
@@ -3502,49 +3911,60 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 }
             }
             if !found_title.is_empty() {
-                let _ = s.eng.board.move_task(task_id, "in_progress")
-                s.eng.board.save() catch { _ => {} }
                 let ns = s.eng.rakit.agents.create_session("coding", s.eng.workspace_root, "${found_key} ${found_title}")
+                let _ = s.eng.board.move_task(task_id, "in_progress")
+                let _ = s.eng.board.link_session(task_id, ns.id.clone())
+                s.eng.board.save() catch { _ => {} }
+                s.eng.remember_open_tab(ns.id.clone())
                 s.active_session_id = ns.id.clone()
                 s.prompt_draft = "Work on task ${found_key}: ${found_title}"
                 s.mode = .Agent
+                s.agent_pane = .Chat
             }
         }
         .RefreshGit => {
+            s.git_diff_cache.clear()
             s.eng.refresh_git()
-            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
-            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
-            s.git_remote_host = s.eng.git.remote_host(s.eng.workspace_root)
-            s.eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(s.eng.workspace_root)
+            if s.mode == .Git || (s.mode == .Agent && s.agent_pane == .Git) {
+                s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+                s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+                s.git_remote_host = s.eng.git.remote_host(s.eng.workspace_root)
+                s.eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(s.eng.workspace_root)
+            }
             if s.git_selected_path.is_empty() && !s.eng.git_status.files.is_empty() {
                 s.git_selected_path = s.eng.git_status.files[0].path.clone()
             }
             if !s.git_selected_path.is_empty() {
-                let d1 = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, false)
-                let d2 = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, true)
-                s.git_diff_text = if !d1.trim().is_empty() { d1 } else { d2 }
+                let d_pref = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, s.git_selected_staged)
+                let d_alt = s.eng.git.diff_file(s.eng.workspace_root, s.git_selected_path, !s.git_selected_staged)
+                s.git_diff_text = if !d_pref.trim().is_empty() { d_pref } else { d_alt }
             } else {
                 s.git_diff_text = s.eng.git.working_tree_diff(s.eng.workspace_root)
             }
             s.git_status_msg = "${s.eng.git_status.files.len()} changes"
         }
         .StageFile { path } => {
+            s.git_diff_cache.clear()
             let _ = s.eng.git.stage_file(s.eng.workspace_root, path)
             s.eng.refresh_git()
         }
         .UnstageFile { path } => {
+            s.git_diff_cache.clear()
             let _ = s.eng.git.unstage_file(s.eng.workspace_root, path)
             s.eng.refresh_git()
         }
         .StageAll => {
+            s.git_diff_cache.clear()
             let _ = s.eng.git.stage_all(s.eng.workspace_root)
             s.eng.refresh_git()
         }
         .UnstageAll => {
+            s.git_diff_cache.clear()
             let _ = s.eng.git.unstage_all(s.eng.workspace_root)
             s.eng.refresh_git()
         }
         .DiscardFile { path } => {
+            s.git_diff_cache.clear()
             let _ = s.eng.git.discard_file(s.eng.workspace_root, path)
             s.eng.refresh_git()
         }
@@ -3561,6 +3981,16 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text("undo-${n + 1}", res.clone()))
             }
             s.status_banner = res
+        }
+        .ApprovePendingTool => {
+            if s.eng.rakit.approve_pending_tool(s.active_session_id, false) {
+                s.status_banner = "Approved & executed pending tool"
+                s.toast_message = "Approved & executed pending tool"
+                s.toast_tone = .Success
+                s.pending = .ContinueTurn
+            } else {
+                s.status_banner = "No pending tool waiting for approval"
+            }
         }
         .SaveBoard => {
             s.eng.board.save() catch { _ => {} }
@@ -3590,7 +4020,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             let summary = std.mem.take(mut s.commit_draft).trim()
             let desc = std.mem.take(mut s.commit_desc_draft).trim()
             if !summary.is_empty() {
-                // Auto-stage unstaged changes if nothing is staged yet (matches Go ForgeADE!)
+                // Auto-stage unstaged changes if nothing is staged yet (matches Go `drawer.go:1463`).
                 let any_staged = false
                 for f in s.eng.git_status.files {
                     if f.staged { any_staged = true }
@@ -3604,6 +4034,30 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
                 s.toast_message = s.git_status_msg.clone()
                 s.toast_tone = .Success
+            }
+        }
+        .PickAttachments => {
+            let paths = forge_ade_blood.core.wkwebview.pick_files("Attach Files or Images")
+            if !paths.is_empty() {
+                for p in paths {
+                    add_open_editor_tab(mut s.attached_files, p)
+                }
+                s.toast_message = "Attached ${paths.len()} file(s)"
+                s.toast_tone = .Info
+            }
+        }
+        .RefreshGitStatusOnly => {
+            s.git_diff_cache.clear()
+            s.eng.refresh_git()
+            s.git_status_msg = "${s.eng.git_status.files.len()} changes"
+        }
+        .LoadSelectedGitDiff { path, staged } => {
+            let d_pref = s.eng.git.diff_file(s.eng.workspace_root, path.clone(), staged)
+            let d = if !d_pref.trim().is_empty() { d_pref } else { s.eng.git.diff_file(s.eng.workspace_root, path.clone(), !staged) }
+            let ckey = "${if staged { "S:" } else { "U:" }}${path}"
+            s.git_diff_cache.insert(ckey, d.clone())
+            if s.git_selected_path == path {
+                s.git_diff_text = d
             }
         }
         .FetchModels => {
@@ -3623,42 +4077,105 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.eng.settings.status_msg = "Fetched ${models.len()} models"
             }
         }
+        .FetchProviderModelsById { provider_id } => {
+            let found_opt: Option<forge_ade_blood.rakit.llm.ProviderProfile> = .None
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id == provider_id {
+                    found_opt = .Some(p.clone())
+                    break
+                }
+            }
+            if found_opt is .Some(profile) {
+                let models = s.eng.rakit.llm.fetch_models(profile) catch {
+                    err => {
+                        let emsg = forge_ade_blood.rakit.llm.format_llm_error(err)
+                        s.eng.settings.status_msg = emsg.clone()
+                        s.provider_test_status = "Failed: $emsg"
+                        s.toast_message = "Model sync failed"
+                        s.toast_tone = .Danger
+                        return true
+                    }
+                }
+                for i in 0..s.eng.rakit.llm.config.profiles.len() {
+                    if s.eng.rakit.llm.config.profiles[i].id == profile.id {
+                        s.eng.rakit.llm.config.profiles[i].available_models = models.clone()
+                        if s.eng.rakit.llm.config.profiles[i].selected_models.is_empty() && !models.is_empty() {
+                            s.eng.rakit.llm.config.profiles[i].selected_models = [models[0].clone()]
+                        }
+                        break
+                    }
+                }
+                s.eng.save_all() catch { _ => {} }
+                s.eng.settings.status_msg = "Synced ${models.len()} models for ${profile.name}"
+                s.provider_test_status = "Connected · ${models.len()} models available"
+                s.toast_message = "Synced ${models.len()} models"
+                s.toast_tone = .Success
+            }
+        }
+        .SaveProviders => {
+            s.eng.save_all() catch { _ => {} }
+        }
         .SaveProvider => {
+            let raw_name = s.settings_provider_name_draft.trim()
             let pid = s.eng.settings.draft_provider_id.trim()
+            if pid.is_empty() && !raw_name.is_empty() {
+                pid = forge_ade_blood.rakit.permission.to_lower_ascii(raw_name).replace(" ", "-")
+            }
             if pid.is_empty() { return true }
+            let disp_name = if raw_name.is_empty() { pid.clone() } else { raw_name }
+            let proto = if s.settings_provider_proto_draft == "anthropic" || forge_ade_blood.rakit.permission.to_lower_ascii(pid).contains("anthropic") || forge_ade_blood.rakit.permission.to_lower_ascii(s.eng.settings.draft_base_url).contains("anthropic") {
+                "anthropic"
+            } else {
+                "openai"
+            }
             let base = if !s.eng.settings.draft_base_url.trim().is_empty() {
                 s.eng.settings.draft_base_url.trim()
             } else {
                 forge_ade_blood.rakit.llm.default_base_url(pid)
             }
-            let model = s.eng.settings.draft_model.trim()
-            let models: Vec<str> = if model.is_empty() { [] } else { [model.clone()] }
+            let models: Vec<str> = []
+            for part in s.eng.settings.draft_model.split(",") {
+                let t = part.trim()
+                if !t.is_empty() { models.push(t) }
+            }
+            let existing_avail: Vec<str> = []
+            let existing_sel: Vec<str> = []
+            let existing_enabled = true
+            for p in s.eng.rakit.llm.config.profiles {
+                if p.id == pid {
+                    existing_avail = p.available_models.clone()
+                    existing_sel = p.selected_models.clone()
+                    existing_enabled = p.enabled
+                    break
+                }
+            }
+            let final_sel = if !models.is_empty() { models.clone() } else { existing_sel }
+            let final_avail = if !existing_avail.is_empty() { existing_avail } else { final_sel.clone() }
             s.eng.rakit.llm.upsert_profile(forge_ade_blood.rakit.llm.ProviderProfile {
                 id: pid.clone(),
-                name: pid.clone(),
-                protocol: if pid == "anthropic" { "anthropic" } else { "openai" },
+                name: disp_name.clone(),
+                protocol: proto,
                 base_url: base,
                 api_key: s.eng.settings.draft_api_key.trim(),
-                available_models: models.clone(),
-                selected_models: models,
-                enabled: true,
+                available_models: final_avail,
+                selected_models: final_sel.clone(),
+                enabled: existing_enabled,
             })
             s.eng.rakit.llm.config.active_provider_id = pid.clone()
-            s.eng.rakit.llm.config.active_model = model.clone()
+            if !final_sel.is_empty() {
+                s.eng.rakit.llm.config.active_model = final_sel[0].clone()
+            }
             s.eng.save_all() catch { _ => {} }
-            s.eng.settings.status_msg = "Saved $pid / $model"
+            s.eng.settings.status_msg = "Saved $disp_name"
+            s.toast_message = "Saved provider $disp_name"
+            s.toast_tone = .Success
+            s.settings_provider_view = ""
         }
         .RevealInFinder => {
-            let cmd = std.sys.command("open")
-            cmd.args.push(s.eng.workspace_root.clone())
-            let _ = std.sys.Process.run_status(cmd) catch { _ => return true }
+            let _ = forge_ade_blood.core.platform.open_external(s.eng.workspace_root.clone())
         }
         .OpenExternalTerminal => {
-            let cmd = std.sys.command("open")
-            cmd.args.push("-a")
-            cmd.args.push("Terminal")
-            cmd.args.push(s.eng.workspace_root.clone())
-            let _ = std.sys.Process.run_status(cmd) catch { _ => return true }
+            let _ = forge_ade_blood.core.platform.open_external_terminal(s.eng.workspace_root.clone())
         }
         .PreviewDrawerFile { rel_path } => {
             s.drawer_preview_path = rel_path.clone()
@@ -3761,40 +4278,81 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.editor_status = "Renamed to $to"
         }
         .MusicRefresh => {
-            let snap = forge_ade_blood.core.music.snapshot(s.music_app)
+            let snap = forge_ade_blood.core.music.load_playlist(s.eng.data_dir)
             s.music_playing = snap.playing
             s.music_title = snap.title
             s.music_artist = snap.artist
+            s.music_app = snap.app_name
+            s.music_tracks = snap.tracks
+            s.music_current_idx = snap.current_idx
+            s.music_volume = snap.volume
+        }
+        .MusicSelectTrack { index } => {
+            if index < s.music_tracks.len() {
+                s.music_current_idx = index
+                let tr = s.music_tracks[index]
+                s.music_title = tr.title.clone()
+                s.music_playing = forge_ade_blood.core.music.play_local_track(tr.path, s.music_volume)
+            }
         }
         .MusicPlayPause => {
-            let _ = forge_ade_blood.core.music.toggle_play_pause(s.music_app)
-            s.pending = .MusicRefresh
+            let snap = forge_ade_blood.core.music.toggle_play_pause_local(s.eng.data_dir, s.music_current_idx, s.music_volume)
+            s.music_playing = snap.playing
+            s.music_title = snap.title
+            s.music_tracks = snap.tracks
+            s.music_current_idx = snap.current_idx
         }
         .MusicNext => {
-            let _ = forge_ade_blood.core.music.next_track(s.music_app)
-            s.pending = .MusicRefresh
+            if !s.music_tracks.is_empty() {
+                let next_i = (s.music_current_idx + 1) % s.music_tracks.len()
+                s.music_current_idx = next_i
+                let tr = s.music_tracks[next_i]
+                s.music_title = tr.title.clone()
+                s.music_playing = forge_ade_blood.core.music.play_local_track(tr.path, s.music_volume)
+            }
         }
         .MusicPrev => {
-            let _ = forge_ade_blood.core.music.prev_track(s.music_app)
-            s.pending = .MusicRefresh
+            if !s.music_tracks.is_empty() {
+                let prev_i = if s.music_current_idx == 0 { s.music_tracks.len() - 1 } else { s.music_current_idx - 1 }
+                s.music_current_idx = prev_i
+                let tr = s.music_tracks[prev_i]
+                s.music_title = tr.title.clone()
+                s.music_playing = forge_ade_blood.core.music.play_local_track(tr.path, s.music_volume)
+            }
+        }
+        .RefreshQuotas => {
+            s.eng.accounts.load()
+            let glm_msg = ""
+            let glm_ok = false
+            for prof in s.eng.rakit.llm.config.profiles {
+                if forge_ade_blood.core.accounts.is_glm_provider(prof.id, prof.name, prof.base_url) && !prof.api_key.trim().is_empty() {
+                    let st = s.eng.accounts.refresh_glm_quota(prof.base_url, prof.api_key)
+                    glm_msg = st
+                    if !s.eng.accounts.live_glm_bars.is_empty() { glm_ok = true }
+                    break
+                }
+            }
+            if glm_ok {
+                s.toast_message = "Quotas refreshed · Z.AI $glm_msg"
+                s.toast_tone = .Success
+                s.status_banner = "Quotas updated ($glm_msg)"
+            } else if !glm_msg.is_empty() {
+                s.toast_message = "Quotas reloaded · Z.AI: $glm_msg"
+                s.toast_tone = .Warning
+                s.status_banner = "Z.AI quota: $glm_msg"
+            } else {
+                s.toast_message = "Quotas reloaded (${s.eng.accounts.accounts.len()} AGY · ${s.eng.accounts.external_accounts.len()} CLI)"
+                s.toast_tone = .Success
+                s.status_banner = "Quotas reloaded"
+            }
         }
         .RunMcpPlayground => {
-            let parsed = std.json.Cursor.new(s.mcp_play_args.trim())
-            let _ = parsed
             if !s.mcp_play_args.trim().starts_with("{") && !s.mcp_play_args.trim().starts_with("[") {
                 s.mcp_play_output = "Invalid JSON arguments"
             } else {
-                let payload = forge_ade_blood.rakit.mcp.build_tools_call_rpc(1, s.mcp_play_tool, s.mcp_play_args)
-                let found = false
-                for t in s.eng.rakit.mcp.all_tools() {
-                    if (s.mcp_play_server.is_empty() || t.server_name == s.mcp_play_server) && (s.mcp_play_tool.is_empty() || t.name == s.mcp_play_tool) {
-                        found = true
-                    }
-                }
-                s.mcp_play_output = if found {
-                    "Payload ready:\n$payload"
-                } else {
-                    "No matching MCP tool. Refresh tools, then retry.\n$payload"
+                match s.eng.rakit.mcp.call_tool(s.mcp_play_server, s.mcp_play_tool, s.mcp_play_args) {
+                    .Ok(resp) => s.mcp_play_output = resp,
+                    .Err(err) => s.mcp_play_output = "MCP error: ${err}",
                 }
             }
         }
@@ -3856,6 +4414,98 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.toast_message = s.git_status_msg.clone()
             s.toast_tone = .Info
         }
+        .GitCommitAmend => {
+            let msg = std.mem.take(mut s.commit_draft).trim()
+            s.git_status_msg = s.eng.git.commit_amend(s.eng.workspace_root, msg)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitStashPush => {
+            let msg = s.commit_draft.trim()
+            s.git_status_msg = s.eng.git.stash_push(s.eng.workspace_root, msg)
+            s.eng.refresh_git()
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitStashPop => {
+            s.git_status_msg = s.eng.git.stash_pop(s.eng.workspace_root)
+            s.eng.refresh_git()
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitMergeBranch { branch } => {
+            s.git_status_msg = s.eng.git.merge_branch(s.eng.workspace_root, branch)
+            s.eng.refresh_git()
+            s.commits = s.eng.git.recent_commits(s.eng.workspace_root, 20)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitDeleteBranch { branch } => {
+            s.git_status_msg = s.eng.git.delete_branch(s.eng.workspace_root, branch, false)
+            s.git_branches = s.eng.git.branches(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .GitRemoveWorktree { path } => {
+            s.git_status_msg = s.eng.git.worktree_remove(s.eng.workspace_root, path, false)
+            s.eng.worktrees = forge_ade_blood.core.session_loader.list_git_worktrees(s.eng.workspace_root)
+            s.toast_message = s.git_status_msg.clone()
+            s.toast_tone = .Info
+        }
+        .ImportSshConfig => {
+            let home = forge_ade_blood.core.platform.home_dir()
+            let cfg_path = std.path.join(home, ".ssh/config")
+            let raw = std.sys.Fs.read_text(cfg_path) catch { _ => "" }
+            if raw.trim().is_empty() {
+                s.ssh_status_msg = "No entries found in ~/.ssh/config"
+                return true
+            }
+            let parsed = forge_ade_blood.core.ssh.parse_ssh_config(raw)
+            let added: u64 = 0
+            for ph in parsed {
+                let exists = false
+                for prev in s.ssh_profiles {
+                    if prev.host == ph.host && prev.username == ph.username { exists = true; break }
+                }
+                if !exists {
+                    s.ssh_profiles.push(ph.clone())
+                    added += 1
+                }
+            }
+            forge_ade_blood.core.ssh.save_profiles(s.eng.data_dir, s.ssh_profiles)
+            s.ssh_status_msg = "Imported $added host(s) from ~/.ssh/config"
+            s.toast_message = s.ssh_status_msg.clone()
+            s.toast_tone = .Success
+        }
+        .PickSshKeyFile => {
+            let picked = forge_ade_blood.core.wkwebview.pick_file("Select Private SSH Key", "")
+            if !picked.trim().is_empty() {
+                s.ssh_draft_key = picked
+                s.ssh_draft_auth = "key_file"
+            }
+        }
+        .StudioExportPaintSvg => {
+            let out_path = forge_ade_blood.core.wkwebview.save_panel("Export Paint Canvas as SVG", "forge-paint.svg")
+            if !out_path.trim().is_empty() {
+                let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"440\" viewBox=\"0 0 640 440\">\n<rect width=\"100%\" height=\"100%\" fill=\"#11151E\"/>\n"
+                for seg in s.paint_segments {
+                    let col = forge_ade_blood.ui.kit.hex_css(seg.color_hex)
+                    svg.push("<line x1=\"${seg.x0}\" y1=\"${seg.y0}\" x2=\"${seg.x1}\" y2=\"${seg.y1}\" stroke=\"${col}\" stroke-width=\"${seg.radius}\" stroke-linecap=\"round\"/>\n")
+                }
+                svg.push("</svg>\n")
+                std.sys.write_text(out_path.trim(), svg) catch {
+                    e => {
+                        s.toast_message = "SVG export failed: $e"
+                        s.toast_tone = .Danger
+                        return true
+                    }
+                }
+                s.toast_message = "Exported SVG (${s.paint_segments.len()} segments)"
+                s.toast_tone = .Success
+            }
+        }
         .SshTestProfile => {
             let home = std.sys.Env.var("HOME") ?? ""
             let port_n = forge_ade_blood.core.terminal.parse_u64_or(s.ssh_draft_port, 22)
@@ -3872,8 +4522,20 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.ssh_test_status = forge_ade_blood.core.ssh.test_connection(s.eng.data_dir, home, prof)
         }
         .SshDisconnectWs => {
+            let home = std.sys.Env.var("HOME") ?? ""
             for i in 0..s.ssh_profiles.len() {
+                if s.ssh_profiles[i].connected {
+                    forge_ade_blood.core.ssh.close_control_master(s.eng.data_dir, home, s.ssh_profiles[i])
+                }
                 s.ssh_profiles[i].connected = false
+            }
+            // Close and kill live SSH PTY handles cleanly so no orphan SSH processes remain.
+            let ti = s.term_rt.tabs.len()
+            while ti > 0 {
+                ti -= 1
+                if s.term_rt.tabs[ti].is_ssh {
+                    forge_ade_blood.core.terminal.close_pty_tab(mut s.term_rt, mut ptys, ti)
+                }
             }
             let fallback = if !s.eng.recent_workspaces.is_empty() {
                 let pick = ""
@@ -3883,7 +4545,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 pick
             } else { "" }
             s.eng.switch_workspace(fallback)
-            s.toast_message = "Disconnected SSH workspace"
+            s.toast_message = "Disconnected SSH workspace & closed ControlMaster"
             s.toast_tone = .Info
         }
         .SshRefreshRemoteFiles => {
@@ -3895,14 +4557,12 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     let entries = forge_ade_blood.core.ssh.list_remote_dir(s.eng.data_dir, home, sp, dir)
                     s.eng.workspace.files = []
                     for re in entries {
-                        if !re.is_dir {
-                            s.eng.workspace.files.push(forge_ade_blood.core.workspace.WorkspaceFile {
-                                relative_path: re.name.clone(),
-                                full_path: re.path.clone(),
-                                is_dir: re.is_dir,
-                                size: re.size_bytes,
-                            })
-                        }
+                        s.eng.workspace.files.push(forge_ade_blood.core.workspace.WorkspaceFile {
+                            relative_path: re.name.clone(),
+                            full_path: re.path.clone(),
+                            is_dir: re.is_dir,
+                            size: re.size_bytes,
+                        })
                     }
                     break
                 }
@@ -4043,16 +4703,20 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
 
     if s.mode == .Settings {
         draw_settings_surface(s, mut v, pal)
+        if s.tooltip.active {
+            forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme())
+        }
         return
     }
 
-    let st_root = v.style(ui.Style { bg: .Some(c_canvas), color: .Some(c_text) })
-    let st_rail = v.style(ui.Style { bg: .Some(c_rail) })
+    let kt_root = s.kit_theme()
+    let st_root = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.canvas } else { c_canvas }), color: .Some(c_text) })
+    let st_rail = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.rail } else { c_rail }) })
     let st_divider_v = v.style(ui.Style { bg: .Some(c_border_sub) })
     let st_divider_h = v.style(ui.Style { bg: .Some(c_border) })
-    let st_topbar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets { left: 12.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true } })
-    let st_brand = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(10.8, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_topbar = v.style(ui.Style { bg: .Some(if kt_root.glass_enabled { kt_root.toolbar } else { c_toolbar }), pad: ui.Insets { left: 12.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true } })
+    let st_brand = v.style(ui.Style { color: .Some(c_text), font: kt_root.font(13.0, .Regular) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: kt_root.font(10.8, .Regular) })
 
     let q_pct = s.eng.accounts.active_5h_pct()
     let q_col = if q_pct < 25 { c_danger } else if q_pct < 50 { c_warn } else { c_ok }
@@ -4093,6 +4757,8 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         let drawer_allowed = (s.mode == .Agent && s.agent_pane == .Chat) || s.mode == .Editor || s.mode == .Studio
         let drawer_docked = s.show_right_drawer && s.drawer_pinned && !compact_vp && drawer_allowed
         let drawer_overlay = s.show_right_drawer && (!s.drawer_pinned || compact_vp) && drawer_allowed
+
+        forge_ade_blood.ui.kit.draw_ambient_background(mut v, s.eng.theme.background_kind, s.eng.theme.background_preset, s.eng.theme.dark, s.eng.theme.glass_opacity)
 
         v.row("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // 1. 4-Zone Branded Adaptive Left Rail (56px, topCap 40px on macOS)
@@ -4194,10 +4860,14 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                 shadow_dy: 6.0,
                 shadow_alpha: 0.30,
             })
-            let st_pt = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(12.5) })
-            let st_pm = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
-            v.col("ov-ssh-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 66.0, top: 48.0, right: 16.0, bottom: 52.0, specified: true }, style: st_ov }) { mut v =>
-                v.on_click(Msg.CloseOverlays)
+            let st_pt = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.5, .SemiBold) })
+            let st_pm = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
+            v.stack("ov-ssh-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-ssh-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-ssh-pos", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 66.0, top: 48.0, right: 16.0, bottom: 52.0, specified: true } }) { mut v =>
                 v.col("ov-ssh-card", ui.Box { w: .Fixed { pt: 286.0 }, gap: 8.0, style: st_pop }) { mut v =>
                     let is_ssh = s.eng.workspace_root.starts_with("ssh://")
                     let any_ssh_conn = is_ssh
@@ -4218,7 +4888,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                         v.row("ov-ssh-p-$spi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_hrow }) { mut v =>
                             v.on_click(Msg.SshConnectWorkspace { id: sp.id.clone() })
                             v.text("ov-ssh-pn-$spi", if sp.label.is_empty() { "${sp.username}@${sp.host}" } else { sp.label.clone() }, st_pm)
-                            v.text("ov-ssh-ps-$spi", if sp.connected { "● Open" } else { "Connect" }, v.style(ui.Style { color: .Some(if sp.connected { c_ok } else { c_accent }), font: forge_ade_blood.core.theme.font_medium(10.5) }))
+                            v.text("ov-ssh-ps-$spi", if sp.connected { "● Open" } else { "Connect" }, v.style(ui.Style { color: .Some(if sp.connected { c_ok } else { c_accent }), font: s.kit_theme().font(10.5, .Medium) }))
                         }
                     }
                     v.row("ov-ssh-acts", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
@@ -4227,6 +4897,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                             chip_btn(mut v, "ov-ssh-disc", "Disconnect", "", false, pal, Msg.DisconnectSshWorkspace)
                         }
                     }
+                }
                 }
             }
         }
@@ -4244,22 +4915,32 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                 shadow_dy: 6.0,
                 shadow_alpha: 0.30,
             })
-            v.col("ov-split-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .End, pad: ui.Insets { left: 16.0, top: 42.0, right: 48.0, bottom: 16.0, specified: true }, style: st_ov }) { mut v =>
-                v.on_click(Msg.CloseOverlays)
-                v.col("ov-split-card", ui.Box { w: .Fixed { pt: 196.0 }, gap: 4.0, style: st_pop }) { mut v =>
-                    chip_btn(mut v, "sp-1", "1×1 Single Pane", "", s.split_layout_mode == 0u8, pal, Msg.SetSplitLayout { layout: 0u8 })
-                    chip_btn(mut v, "sp-2", "1×2 Side-by-Side", "", s.split_layout_mode == 1u8, pal, Msg.SetSplitLayout { layout: 1u8 })
-                    chip_btn(mut v, "sp-3", "3-Pane Split", "", s.split_layout_mode == 2u8, pal, Msg.SetSplitLayout { layout: 2u8 })
-                    chip_btn(mut v, "sp-4", "2×2 Quad Grid", "", s.split_layout_mode == 3u8, pal, Msg.SetSplitLayout { layout: 3u8 })
+            v.stack("ov-split-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-split-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-split-pos", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .End, pad: ui.Insets { left: 16.0, top: 42.0, right: 48.0, bottom: 16.0, specified: true } }) { mut v =>
+                    v.col("ov-split-card", ui.Box { w: .Fixed { pt: 196.0 }, gap: 4.0, style: st_pop }) { mut v =>
+                        chip_btn(mut v, "sp-1", "1×1 Single Pane", "", s.split_layout_mode == 0u8, pal, Msg.SetSplitLayout { layout: 0u8 })
+                        chip_btn(mut v, "sp-2", "1×2 Side-by-Side", "", s.split_layout_mode == 1u8, pal, Msg.SetSplitLayout { layout: 1u8 })
+                        chip_btn(mut v, "sp-3", "3-Pane Split", "", s.split_layout_mode == 2u8, pal, Msg.SetSplitLayout { layout: 2u8 })
+                        chip_btn(mut v, "sp-4", "2×2 Quad Grid", "", s.split_layout_mode == 3u8, pal, Msg.SetSplitLayout { layout: 3u8 })
+                    }
                 }
             }
         }
 
         if s.show_history_flyout {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
-            v.col("ov-hist-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 62.0, top: 44.0, right: 16.0, bottom: 20.0, specified: true }, style: st_ov }) { mut v =>
-                v.on_click(Msg.CloseOverlays)
-                draw_history_flyout(s, mut v, pal)
+            v.stack("ov-hist-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-hist-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-hist-pos", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 62.0, top: 44.0, right: 16.0, bottom: 20.0, specified: true } }) { mut v =>
+                    draw_history_flyout(s, mut v, pal)
+                }
             }
         }
         if !s.rail_project_popover_dir.is_empty() || !s.rail_popover_name.is_empty() {
@@ -4273,16 +4954,26 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         }
         if s.show_quota_popover {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.24)) })
-            v.col("ov-quota-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 66.0, top: 48.0, right: 16.0, bottom: 20.0, specified: true }, style: st_ov }) { mut v =>
-                v.on_click(Msg.CloseOverlays)
-                draw_quota_popover(s, mut v, pal)
+            v.stack("ov-quota-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-quota-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-quota-pos", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 66.0, top: 48.0, right: 16.0, bottom: 20.0, specified: true } }) { mut v =>
+                    draw_quota_popover(s, mut v, pal)
+                }
             }
         }
         if s.show_header_menu {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
-            v.col("ov-menu-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .End, pad: ui.Insets { left: 16.0, top: 44.0, right: 16.0, bottom: 16.0, specified: true }, style: st_ov }) { mut v =>
-                v.on_click(Msg.CloseOverlays)
-                draw_header_menu(s, mut v, pal)
+            v.stack("ov-menu-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-menu-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-menu-pos", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .End, pad: ui.Insets { left: 16.0, top: 44.0, right: 16.0, bottom: 16.0, specified: true } }) { mut v =>
+                    draw_header_menu(s, mut v, pal)
+                }
             }
         }
         if !s.context_menu_kind.is_empty() {
@@ -4309,11 +5000,15 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if s.show_workspace_picker {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.28)), frost: 0.18 })
-            v.col("ov-ws-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: st_ov }) { mut v =>
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(s.kit_theme().scrim), frost: 0.18 })
+            v.stack("ov-ws-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
-                v.on_click(Msg.CloseOverlays)
-                draw_workspace_picker(s, mut v, pal)
+                v.col("ov-ws-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-ws-center", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                    draw_workspace_picker(s, mut v, pal)
+                }
             }
         }
         if s.show_model_picker {
@@ -4334,9 +5029,14 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         }
         if s.show_acp_picker {
             let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
-            v.col("ov-acp-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 320.0, top: 48.0, right: 16.0, bottom: 120.0, specified: true }, style: st_ov }) { mut v =>
-                v.on_click(Msg.CloseOverlays)
-                draw_acp_picker_popover(s, mut v, pal)
+            v.stack("ov-acp-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+                v.col("ov-acp-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.on_click(Msg.CloseOverlays)
+                }
+                v.col("ov-acp-pos", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 320.0, top: 48.0, right: 16.0, bottom: 120.0, specified: true } }) { mut v =>
+                    draw_acp_picker_popover(s, mut v, pal)
+                }
             }
         }
         draw_active_modal(s, mut v, pal)
@@ -4357,6 +5057,9 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
                     Msg.DismissToast,
                 )
             }
+        }
+        if s.tooltip.active {
+            forge_ade_blood.ui.kit.draw_tooltip_overlay(mut v, s.tooltip, s.kit_theme())
         }
     }
 }
@@ -4535,28 +5238,67 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
 
     let r: ui.app.Runner<ui.app.Main, Msg> = ui.app.Runner.open()
     defer r.close()
-    let geist_reg = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Regular.ttf")
-    let geist_med = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Medium.ttf")
-    let geist_semi = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-SemiBold.ttf")
-    let geist_bold = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Bold.ttf")
-    let geist_mono = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Regular.ttf")
+    // Register static TTF font families (never variable `SFNS.ttf`, which Metal renders at Ultralight wght=100!).
+    // Slots 16..23 (macOS Metal rejects face < FACE_USER). Default: Plus Jakarta Sans (static 400/500/600/700).
+    let ff = app_state.eng.theme.font_family
+    let ui_reg = if ff == "Inter" {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Regular.ttf")
+    } else if ff == "Geist" {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Regular.ttf")
+    } else {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf")
+    }
+    let ui_med = if ff == "Inter" {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Medium.ttf")
+    } else if ff == "Geist" {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Medium.ttf")
+    } else {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf")
+    }
+    let ui_semi = if ff == "Inter" {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-SemiBold.ttf")
+    } else if ff == "Geist" {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-SemiBold.ttf")
+    } else {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf")
+    }
+    let ui_bold = if ff == "Inter" {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Bold.ttf")
+    } else if ff == "Geist" {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Bold.ttf")
+    } else {
+        resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf")
+    }
+    let geist_mono_reg = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Regular.ttf")
     let geist_mono_med = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Medium.ttf")
     let geist_mono_semi = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-SemiBold.ttf")
     let geist_mono_bold_cand = resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/GeistMono-Bold.ttf")
     let geist_mono_bold = if std.sys.Fs.exists(geist_mono_bold_cand) ?? false { geist_mono_bold_cand } else { geist_mono_semi.clone() }
-    // Register Geist static weights on macOS-accepted user face slots (16..23).
-    // Note: Blood's macOS Metal backend rejects face < FACE_USER (16), so every UI style uses explicit slots 16..23.
-    r.font(forge_ade_blood.core.theme.FACE_GEIST, geist_reg, 0u8)
-    r.font(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, geist_med, 1u8)
-    r.font(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, geist_semi, 2u8)
-    r.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD, geist_bold, 3u8)
-    r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO, geist_mono, 0u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST, ui_reg, 0u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, ui_med, 1u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, ui_semi, 2u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD, ui_bold, 3u8)
+    r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO, geist_mono_reg, 0u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_MEDIUM, geist_mono_med, 1u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_SEMIBOLD, geist_mono_semi, 2u8)
     r.font(forge_ade_blood.core.theme.FACE_GEIST_MONO_BOLD, geist_mono_bold, 3u8)
+    app_state.applied_font_family = app_state.eng.theme.font_family.clone()
     let live_ptys = forge_ade_blood.core.terminal.LivePtyPool.new()
     defer live_ptys.close_all()
     while r.next(mut app_state, shell_decl, draw_app, update_state) {
+        if app_state.applied_font_family != app_state.eng.theme.font_family && r.window_handle(ui.app.MAIN) != 0 {
+            let nff = app_state.eng.theme.font_family
+            let nr = if nff == "Inter" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Regular.ttf") } else if nff == "Geist" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Regular.ttf") } else { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Regular.ttf") }
+            let nm = if nff == "Inter" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Medium.ttf") } else if nff == "Geist" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Medium.ttf") } else { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Medium.ttf") }
+            let ns = if nff == "Inter" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-SemiBold.ttf") } else if nff == "Geist" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-SemiBold.ttf") } else { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-SemiBold.ttf") }
+            let nb = if nff == "Inter" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Inter-Bold.ttf") } else if nff == "Geist" { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/Geist-Bold.ttf") } else { resolve_asset_path(app_state.eng.workspace_root, app_state.bundle_resource_dir, "assets/fonts/PlusJakartaSans-Bold.ttf") }
+            r.font(forge_ade_blood.core.theme.FACE_GEIST, nr, 0u8)
+            r.font(forge_ade_blood.core.theme.FACE_GEIST_MEDIUM, nm, 1u8)
+            r.font(forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD, ns, 2u8)
+            r.font(forge_ade_blood.core.theme.FACE_GEIST_BOLD, nb, 3u8)
+            app_state.applied_font_family = app_state.eng.theme.font_family.clone()
+            r.invalidate_all()
+        }
         if !app_state.fonts_tnum_applied && r.window_handle(ui.app.MAIN) != 0 {
             let _ = r.with_window(ui.app.MAIN) { mut win =>
                 let _ = win.font_features(forge_ade_blood.core.theme.FACE_GEIST_MONO, "tnum")
@@ -4680,8 +5422,34 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         if forge_ade_blood.core.terminal.poll_all_ptys(mut app_state.term_rt, mut live_ptys, r.now_ns()) {
             r.invalidate_all()
         }
-        // Real-time `.forge/board_tasks.json` watcher (1s cadence)
+        // Real-time `.forge/board_tasks.json` watcher (1s cadence) & Toast auto-dismiss (4s)
         let now_watch_ns = r.now_ns()
+        if !app_state.toast_message.is_empty() {
+            if app_state.toast_shown_ns == 0 {
+                app_state.toast_shown_ns = now_watch_ns
+            } else if now_watch_ns >= app_state.toast_shown_ns + 4_000_000_000u64 {
+                app_state.toast_message = ""
+                app_state.toast_shown_ns = 0
+                r.invalidate_all()
+            }
+        } else if app_state.toast_shown_ns != 0 {
+            app_state.toast_shown_ns = 0
+        }
+        // Enable native drag-and-drop file/image receiver once window exists, and drain dropped paths.
+        if r.window_handle(ui.app.MAIN) != 0 {
+            if !app_state.file_drop_enabled {
+                forge_ade_blood.core.wkwebview.enable_file_drop()
+                app_state.file_drop_enabled = true
+            }
+            loop {
+                let .Some(dropped_path) = forge_ade_blood.core.wkwebview.poll_dropped_file() else { break }
+                add_open_editor_tab(mut app_state.attached_files, dropped_path.clone())
+                app_state.toast_message = "Attached ${workspace_leaf(dropped_path)}"
+                app_state.toast_tone = .Info
+                app_state.toast_shown_ns = now_watch_ns
+                r.invalidate_all()
+            }
+        }
         if now_watch_ns > app_state.board_watch_last_ns + 1_000_000_000u64 {
             app_state.board_watch_last_ns = now_watch_ns
             let (changed, next_sig) = app_state.eng.board.reload_if_changed(app_state.board_disk_sig)
@@ -4711,27 +5479,52 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         if app_state.editor_raw_mode && !app_state.editor_path.is_empty() && r.window_handle(ui.app.MAIN) != 0 {
             ensure_editor_document(mut app_state, r.window_handle(ui.app.MAIN))
         }
-        // Sync real macOS WKWebView HTML Player frame, content & JS bridge messages
+        // Sync real macOS cursor, vibrancy, dynamic traffic-light inset, Studio WKWebView & Browser WKWebView
         if r.window_handle(ui.app.MAIN) != 0 {
+            if app_state.hovered_cursor != app_state.applied_cursor {
+                forge_ade_blood.core.wkwebview.set_cursor(app_state.hovered_cursor)
+                app_state.applied_cursor = app_state.hovered_cursor
+            }
+            let vib_sig = "${app_state.eng.theme.glass_enabled}:${app_state.eng.theme.glass_opacity}:${app_state.eng.theme.dark}"
+            if app_state.applied_vibrancy_sig != vib_sig {
+                forge_ade_blood.core.wkwebview.set_vibrancy(app_state.eng.theme.glass_enabled || app_state.eng.theme.palette == .Glass, app_state.eng.theme.glass_opacity, app_state.eng.theme.dark)
+                app_state.applied_vibrancy_sig = vib_sig
+                let tb_in = forge_ade_blood.core.wkwebview.titlebar_left_inset()
+                if tb_in > 48.0 { app_state.titlebar_left_inset = tb_in }
+            }
             let win_w: f32 = 1360.0
             let win_h: f32 = 860.0
             if r.window(ui.app.MAIN) is .Some(winfo) {
                 win_w = winfo.w
                 win_h = winfo.h
             }
-            let overlay_open = app_state.active_modal != .None || app_state.show_model_picker || app_state.show_workspace_picker || app_state.show_quota_popover || app_state.show_ssh_popover || app_state.show_header_menu || app_state.show_split_menu || app_state.show_history_flyout || !app_state.context_menu_kind.is_empty() || (app_state.show_sidebar && app_state.mode == .Studio) || (app_state.show_right_drawer && !app_state.drawer_pinned)
+            let overlay_open = app_state.active_modal != .None
+                || app_state.show_model_picker
+                || app_state.show_workspace_picker
+                || app_state.show_quota_popover
+                || app_state.show_ssh_popover
+                || app_state.show_header_menu
+                || app_state.show_split_menu
+                || app_state.show_history_flyout
+                || app_state.show_bot_task_modal
+                || app_state.show_inline_ai
+                || app_state.show_acp_picker
+                || !app_state.context_menu_kind.is_empty()
+                || (app_state.show_right_drawer && !app_state.drawer_pinned)
+            // Docked Studio sidebar shrinks stage width instead of hiding live WKWebView!
             let show_stu_wv = app_state.mode == .Studio && app_state.studio_tab == .Canvas && app_state.studio_view_mode != .Code && !overlay_open && app_state.studio_selected_idx < app_state.eng.studio.assets.len()
             if show_stu_wv {
                 let asset = app_state.eng.studio.assets[app_state.studio_selected_idx]
                 if forge_ade_blood.core.studio.is_html_playable(asset.kind, asset.path) && !forge_ade_blood.core.studio.is_image_asset(asset.kind, asset.name) {
+                    let sb_w: f32 = if app_state.show_sidebar && !app_state.studio_present_mode && win_w >= 1024.0 { app_state.sidebar_width_px + 4.0 } else { 0.0 }
                     let chat_w: f32 = if app_state.studio_present_mode { 0.0 } else if app_state.studio_chat_width_px >= 260.0 { app_state.studio_chat_width_px + 4.0 } else { forge_ade_blood.core.theme.STUDIO_CHAT_V2 + 4.0 }
-                    let insp_w: f32 = if app_state.studio_show_inspector { forge_ade_blood.core.theme.STUDIO_INSPECTOR_V2 + 1.0 } else { 0.0 }
-                    let dr_w: f32 = if app_state.show_right_drawer && app_state.drawer_pinned { app_state.drawer_width_px + 4.0 } else { 0.0 }
-                    let stage_x: f32 = forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 1.0 + chat_w + 12.0
+                    let insp_w: f32 = if app_state.studio_show_inspector && !app_state.studio_present_mode { forge_ade_blood.core.theme.STUDIO_INSPECTOR_V2 + 1.0 } else { 0.0 }
+                    let dr_w: f32 = if app_state.show_right_drawer && app_state.drawer_pinned && !app_state.studio_present_mode { app_state.drawer_width_px + 4.0 } else { 0.0 }
+                    let stage_x: f32 = forge_ade_blood.core.theme.RAIL_WIDTH_V2 + 1.0 + sb_w + chat_w + 12.0
                     let stage_y: f32 = forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 + 37.0 + 12.0
                     let avail_w: f32 = win_w - stage_x - insp_w - dr_w - 14.0
                     let stage_w: f32 = if app_state.studio_view_mode == .Split { avail_w * 0.56 } else { avail_w }
-                    let bot_h: f32 = (if app_state.studio_show_filmstrip { 76.0 } else { 0.0 }) + 56.0
+                    let bot_h: f32 = (if app_state.studio_show_filmstrip && !app_state.studio_present_mode { forge_ade_blood.core.theme.STUDIO_FILMSTRIP_V2 } else { 0.0 }) + 56.0
                     let stage_h: f32 = win_h - stage_y - bot_h
                     if stage_w > 60.0 && stage_h > 60.0 {
                         app_state.studio_wv.sync_frame(stage_x, stage_y, stage_w, stage_h, true)
@@ -4754,7 +5547,15 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                         }
                         if app_state.studio_wv.poll_message() is .Some(msg_json) {
                             if msg_json.contains("registerParams") {
+                                let parsed_params = forge_ade_blood.core.studio.parse_register_params_json(msg_json)
+                                if !parsed_params.is_empty() {
+                                    app_state.studio_params = parsed_params
+                                }
                                 app_state.studio_show_inspector = true
+                                r.invalidate_all()
+                            } else if msg_json.contains("slideChanged") {
+                                let cur_sl = std.json.Cursor.new(msg_json.trim())
+                                app_state.studio_slide_idx = cur_sl.u64_or("index", app_state.studio_slide_idx) catch { _ => app_state.studio_slide_idx }
                                 r.invalidate_all()
                             }
                         }
@@ -4767,10 +5568,46 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             } else {
                 app_state.studio_wv.hide()
             }
+            // Sync live Right Drawer Browser WKWebView (`SLOT_BROWSER`)
+            let modal_over_drawer = app_state.active_modal != .None || app_state.show_model_picker || app_state.show_workspace_picker || app_state.show_quota_popover || app_state.show_header_menu || app_state.show_split_menu || !app_state.context_menu_kind.is_empty()
+            let show_br_wv = app_state.show_right_drawer && app_state.right_drawer_tab == .Browser && !modal_over_drawer
+            if show_br_wv {
+                let dr_w: f32 = if app_state.drawer_maximized {
+                    win_w - forge_ade_blood.core.theme.RAIL_WIDTH_V2 - 20.0
+                } else {
+                    forge_ade_blood.ui.kit.responsive_drawer_w(app_state.drawer_width_px, win_w)
+                }
+                let inset_r: f32 = if app_state.drawer_pinned { 0.0 } else { forge_ade_blood.core.theme.DRAWER_INSET_V2 }
+                let top_off: f32 = (if app_state.drawer_pinned { forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 } else { forge_ade_blood.core.theme.DRAWER_TOP_V2 }) + forge_ade_blood.core.theme.DRAWER_HEADER_H_V2 + 114.0
+                let bx = win_w - dr_w - inset_r + 10.0
+                let bw_raw = dr_w - 20.0
+                let bw = if app_state.browser_viewport == "mobile" && bw_raw > 375.0 { 375.0 } else if app_state.browser_viewport == "tablet" && bw_raw > 768.0 { 768.0 } else { bw_raw }
+                let bh = win_h - top_off - (if app_state.drawer_pinned { 10.0 } else { forge_ade_blood.core.theme.DRAWER_INSET_V2 + 10.0 })
+                if bw > 80.0 && bh > 80.0 {
+                    let prev_url = app_state.browser_wv.url.clone()
+                    app_state.browser_wv.sync_frame(bx + (bw_raw - bw) * 0.5, top_off, bw, bh, true)
+                    if !app_state.browser_url.trim().is_empty() && prev_url != app_state.browser_url {
+                        app_state.browser_wv.load_url(app_state.browser_url)
+                    }
+                } else {
+                    app_state.browser_wv.hide()
+                }
+            } else {
+                app_state.browser_wv.hide()
+            }
+            if app_state.show_terminal && !app_state.term_rt.tabs.is_empty() {
+                let term_cols_f = (win_w - forge_ade_blood.core.theme.RAIL_WIDTH_V2 - 28.0) / 7.8
+                let term_rows_f = (app_state.terminal_height_px - forge_ade_blood.core.theme.TERMINAL_HEADER_H_V2 - 10.0) / 16.5
+                let tcols = if term_cols_f < 24.0 { 24u64 } else { term_cols_f.to_u64() }
+                let trows = if term_rows_f < 6.0 { 6u64 } else { term_rows_f.to_u64() }
+                forge_ade_blood.core.terminal.resize_active_pty(mut app_state.term_rt, mut live_ptys, trows, tcols)
+            }
         }
         if process_pending(mut app_state, mut live_ptys) {
             r.invalidate_all()
-            if !(app_state.pending is .None) || !app_state.pending_image_decode_path.is_empty() {
+            // Only wake immediately for one-shot actions, NOT `.ContinueTurn` (which is paced at 80ms via idle wait to prevent UI-thread starvation!).
+            let is_cont = match app_state.pending { .ContinueTurn => true, _ => false }
+            if (!(app_state.pending is .None) && !is_cont) || !app_state.pending_image_decode_path.is_empty() {
                 r.wake_now()
             }
         }

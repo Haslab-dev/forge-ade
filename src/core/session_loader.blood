@@ -279,10 +279,12 @@ pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blo
             }
         }
 
-        // Check optional top-level `thinking` string
-        let th = it.str_or("thinking", "") catch { _ => "" }
-        if !th.trim().is_empty() {
-            blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: th })
+        // Check optional top-level `thinking` string only when timeline didn't already supply it.
+        if !timeline {
+            let th = it.str_or("thinking", "") catch { _ => "" }
+            if !th.trim().is_empty() {
+                blocks.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: th })
+            }
         }
 
         // `content` can be either a plain string OR an array of typed blocks
@@ -377,7 +379,22 @@ pub fn parse_session_messages(raw: str, max_msgs: u64 = 60) -> Vec<forge_ade_blo
         }
 
         if !blocks.is_empty() {
-            all.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks(id, move blocks))
+            let deduped: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
+            for blk in blocks {
+                let is_dup = false
+                if blk.block_type == "thinking" || blk.block_type == "tool_call" {
+                    for prev in deduped {
+                        if prev.block_type == blk.block_type && prev.name == blk.name && prev.arguments_json == blk.arguments_json && prev.text == blk.text {
+                            is_dup = true
+                            break
+                        }
+                    }
+                }
+                if !is_dup {
+                    deduped.push(blk.clone())
+                }
+            }
+            all.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks(id, move deduped))
             let last_idx = all.len() - 1
             all[last_idx].role = role
             all[last_idx].duration_ms = message_duration_ms(it)

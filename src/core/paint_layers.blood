@@ -64,6 +64,44 @@ pub fn PaintLayerStack.remove_layer(mut st: PaintLayerStack, id: str) {
     }
 }
 
+pub fn PaintLayerStack.toggle_locked(mut st: PaintLayerStack, id: str) {
+    for i in 0..st.layers.len() {
+        if st.layers[i].id == id {
+            st.layers[i].locked = !st.layers[i].locked
+            return
+        }
+    }
+}
+
+pub fn PaintLayerStack.set_opacity(mut st: PaintLayerStack, id: str, opacity: f32) {
+    let clamped = if opacity < 0.0 { 0.0 } else if opacity > 1.0 { 1.0 } else { opacity }
+    for i in 0..st.layers.len() {
+        if st.layers[i].id == id {
+            st.layers[i].opacity = clamped
+            return
+        }
+    }
+}
+
+pub fn PaintLayerStack.duplicate_layer(mut st: PaintLayerStack, id: str) -> str {
+    for i in 0..st.layers.len() {
+        if st.layers[i].id == id {
+            let new_id = "layer-${st.layers.len() + 1}"
+            let src = st.layers[i]
+            st.layers.push(PaintLayer {
+                id: new_id.clone(),
+                name: "${src.name} copy",
+                visible: src.visible,
+                opacity: src.opacity,
+                locked: false,
+            })
+            st.active_id = new_id.clone()
+            return new_id
+        }
+    }
+    ""
+}
+
 /// Export a standalone SVG document for Studio canvas export.
 pub fn export_svg_document(width: u64, height: u64, bg_hex: str, title: str) -> str {
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${width}\" height=\"${height}\" viewBox=\"0 0 ${width} ${height}\"><title>${title}</title><rect width=\"100%\" height=\"100%\" fill=\"${bg_hex}\"/></svg>"

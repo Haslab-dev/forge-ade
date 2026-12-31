@@ -15,23 +15,29 @@ pub fn draw_unified_header(
     let c_ok = forge_ade_blood.core.theme.rgb(pal.ok)
     let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
 
+    let kt_h = s.kit_theme()
     let st_brand = v.style(ui.Style {
         color: .Some(c_text),
-        font: forge_ade_blood.core.theme.font_bold(12.5),
+        font: kt_h.font(12.5, .Bold),
     })
     let st_muted = v.style(ui.Style {
         color: .Some(c_muted),
-        font: forge_ade_blood.core.theme.font_regular(11.0),
+        font: kt_h.font(11.0, .Regular),
     })
 
     let is_seamless = s.mode == .Agent || s.mode == .Studio
+    let hdr_bg_col = if kt_h.glass_enabled {
+        if is_seamless { kt_h.canvas } else { kt_h.toolbar }
+    } else {
+        forge_ade_blood.core.theme.rgb(if is_seamless { pal.canvas } else { pal.toolbar })
+    }
     let st_hdr_bg = v.style(ui.Style {
-        bg: .Some(forge_ade_blood.core.theme.rgb(if is_seamless { pal.canvas } else { pal.toolbar })),
+        bg: .Some(hdr_bg_col),
         pad: ui.Insets { left: 12.0, top: 0.0, right: 14.0, bottom: 0.0, specified: true },
     })
 
-    // Dynamic macOS traffic-light clearance (`header.go:254-269`): 36pt when sidebar hidden, 12pt when open.
-    let tl_pad: f32 = if s.show_sidebar && (s.mode == .Editor || s.mode == .Bots) { 12.0 } else { 36.0 }
+    // Clear macOS green traffic-light dot cleanly while keeping header compact.
+    let tl_pad: f32 = if s.show_sidebar && (s.mode == .Editor || s.mode == .Bots) { 2.0 } else { 22.0 }
 
     v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 }, gap: 6.0, align: .Center, style: st_hdr_bg }) { mut v =>
         v.rect("hdr-tl-pad", ui.Box { w: .Fixed { pt: tl_pad }, h: .Fixed { pt: 1.0 } })
@@ -44,7 +50,7 @@ pub fn draw_unified_header(
                 clip_children: true,
                 transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
             })
-            let st_proj_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(12.0) })
+            let st_proj_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .SemiBold) })
             v.row("hdr-ed-proj", ui.Box { w: .Fixed { pt: 176.0 }, h: .Fixed { pt: 26.0 }, justify: .SpaceBetween, align: .Center, style: st_proj_pick }) { mut v =>
                 v.on_click(Msg.ToggleWorkspacePicker)
                 v.row("hdr-ed-pl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -76,7 +82,7 @@ pub fn draw_unified_header(
                         radius: 999.0,
                         pad: ui.Insets.xy(12.0, 4.0),
                     })
-                    let st_empty_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
+                    let st_empty_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
                     v.row("hdr-tab-empty", ui.Box { w: .Hug, h: .Fixed { pt: forge_ade_blood.core.theme.SESSION_TAB_H_V2 }, gap: 7.0, align: .Center, style: st_empty }) { mut v =>
                         v.text("hdr-tab-empty-tx", "New task", st_empty_tx)
                     }
@@ -93,23 +99,28 @@ pub fn draw_unified_header(
                         pad: ui.Insets.xy(10.0, 4.0),
                     })
                     let st_tab_idle = v.style(ui.Style {
-                        hover_bg: .Some(pal.c_hover()),
+                        hover_bg: .Some(ui.Color.from_rgb(pal.text, 0.06)),
                         radius: 999.0,
                         pad: ui.Insets.xy(10.0, 4.0),
                     })
-                    let st_tx_act = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
-                    let st_tx_idle = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(12.0) })
+                    let st_tx_act = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
+                    let st_tx_idle = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.0, .Regular) })
 
-                    let (hsg, start_idx) = open_hscroll_strip(
+                    if tab_n > 6 && s.hs_agent_tabs.first_idx > 0 {
+                        hdr_tabler_btn(s, mut v, "h-tl", "ChevronLeft", false, pal, Msg.HScrollNudge { strip: .AgentHeaderTabs, dir: -1 })
+                    }
+                    let (hsg, start_idx) = open_hscroll_strip_hug(
                         mut v,
                         "agent-tabs",
                         .AgentHeaderTabs,
                         s.hs_agent_tabs,
                         tab_n,
-                        5.0,
+                        4.0,
                         { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } },
                     )
-                    let vis_tabs: u64 = if v.width() < 960.0 { 3 } else if v.width() < 1200.0 { 4 } else { 6 }
+                    let avail_tw = if v.width() > 380.0 { v.width() - 340.0 } else { 420.0 }
+                    let fit_tabs = (avail_tw / (tab_max_w * 0.85)).to_u64()
+                    let vis_tabs: u64 = if fit_tabs < 3 { 3 } else if fit_tabs > 16 { 16 } else { fit_tabs }
                     let end_idx = if start_idx + vis_tabs < tab_n { start_idx + vis_tabs } else { tab_n }
                     for ti in start_idx..end_idx {
                         let .Some(sess) = s.eng.rakit.agents.get_session(agent_ids[ti]) else { continue }
@@ -146,8 +157,12 @@ pub fn draw_unified_header(
                         }
                     }
                     close_hscroll_strip(mut v, move hsg, .AgentHeaderTabs, { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } })
+                    if tab_n > 6 && start_idx + vis_tabs < tab_n {
+                        hdr_tabler_btn(s, mut v, "h-tr", "ChevronRight", false, pal, Msg.HScrollNudge { strip: .AgentHeaderTabs, dir: 1 })
+                    }
                 }
                 hdr_tabler_btn(s, mut v, "h-new-tab", "Plus", false, pal, Msg.NewSession { persona_id: "orchestrator" })
+                v.rect("hdr-tabs-flex", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
             } else if s.mode == .Editor {
                 // Clean ForgeADE/VSCode-style flush open file tabs directly in the unified header (no duplicate bar!).
                 let ed_n = s.editor_open_tabs.len()
@@ -168,9 +183,12 @@ pub fn draw_unified_header(
                         pad: ui.Insets.xy(9.0, 4.0),
                         transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
                     })
-                    let st_etx_act = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
-                    let st_etx_idle = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(12.0) })
-                    let (hsg, start_idx) = open_hscroll_strip(
+                    let st_etx_act = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
+                    let st_etx_idle = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.0, .Regular) })
+                    if ed_n > 6 && s.hs_editor_tabs.first_idx > 0 {
+                        hdr_tabler_btn(s, mut v, "h-el", "ChevronLeft", false, pal, Msg.HScrollNudge { strip: .EditorPaneTabs, dir: -1 })
+                    }
+                    let (hsg, start_idx) = open_hscroll_strip_hug(
                         mut v,
                         "hdr-ed-tabs",
                         .EditorPaneTabs,
@@ -179,7 +197,7 @@ pub fn draw_unified_header(
                         3.0,
                         { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } },
                     )
-                    let vis_ed: u64 = if v.width() < 960.0 { 3 } else if v.width() < 1240.0 { 5 } else { 7 }
+                    let vis_ed: u64 = if v.width() < 960.0 { 4 } else if v.width() < 1240.0 { 7 } else { 14 }
                     let end_idx = if start_idx + vis_ed < ed_n { start_idx + vis_ed } else { ed_n }
                     for ei in start_idx..end_idx {
                         let tp = s.editor_open_tabs[ei]
@@ -233,24 +251,38 @@ pub fn draw_unified_header(
                         })
                     }
                     close_hscroll_strip(mut v, move hsg, .EditorPaneTabs, { strip, dx, dy => Msg.HScrollWheel { strip, dx, dy } })
+                    if ed_n > 6 && start_idx + vis_ed < ed_n {
+                        hdr_tabler_btn(s, mut v, "h-er", "ChevronRight", false, pal, Msg.HScrollNudge { strip: .EditorPaneTabs, dir: 1 })
+                    }
+                    v.rect("hdr-ed-flex", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
                 }
             }
         }
 
         if s.mode == .Editor {
-            // Clean borderless ghost utility actions — zero heavy boxed button clutter!
+            draw_bg_shell_pill(s, mut v, pal)
+            // Clean borderless ghost utility actions with BloodUI tooltips
             hdr_tabler_btn(s, mut v, "h-ed-find", "Search", s.editor_show_find, pal, Msg.EditorToggleFindBar)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Find in File", "⌘F", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-ed-ai", "Sparkles", s.show_inline_ai, pal, Msg.ToggleInlineAi)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Inline AI Edit", "⌘I", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-ed-split", "Columns", s.editor_split_open, pal, Msg.EditorToggleSplit)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Split Editor", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-ed-diff", "FileDiff", s.editor_diff_mode, pal, Msg.EditorToggleDiffMode)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Toggle Diff", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             if s.editor_path.ends_with(".md") {
                 hdr_tabler_btn(s, mut v, "h-ed-md", "Eye", s.editor_md_preview, pal, Msg.EditorToggleMdPreview)
             }
             hdr_tabler_btn(s, mut v, "h-ed-term", "Terminal", s.show_terminal, pal, Msg.ToggleTerminal)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Terminal", "⌘`", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-ed-raw", "Pencil", s.editor_raw_mode, pal, Msg.ToggleEditorRaw)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Edit Mode", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-ed-save", "DeviceFloppy", s.editor_dirty, pal, Msg.SaveFile)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Save File", "⌘S", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
             hdr_tabler_btn(s, mut v, "h-ed-rdraw", "PanelRight", s.show_right_drawer, pal, Msg.ToggleRightDrawer)
+            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Right Drawer", "⌘J", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
         } else {
+            draw_bg_shell_pill(s, mut v, pal)
             hdr_tabler_btn(s, mut v, "h-more", "Dots", s.show_header_menu, pal, Msg.ToggleHeaderMenu)
             v.row("h-git-wrap", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
                 hdr_tabler_btn(s, mut v, "h-git", "GitBranch", s.show_right_drawer && s.right_drawer_tab == .Changes, pal, Msg.SetRightDrawerTab { tab: .Changes })

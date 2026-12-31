@@ -384,7 +384,7 @@ test "studio html extraction and determinism lint" {
     }
     assert html.contains("<!doctype html>")
     let warns = forge_ade_blood.core.studio.lint_motion_determinism(html)
-    assert warns.len() == 2
+    assert warns.len() == 3
 }
 
 test "anthropic request encoding and response parsing" {

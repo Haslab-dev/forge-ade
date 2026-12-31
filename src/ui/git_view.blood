@@ -25,23 +25,24 @@ pub fn draw_git_surface(
     let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
 
-    let st_topbar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(12.0, 0.0) })
-    let st_sb = v.style(ui.Style { bg: .Some(c_sidebar), pad: ui.Insets.all(10.0) })
+    let kt_g = s.kit_theme()
+    let st_topbar = v.style(ui.Style { bg: .Some(if kt_g.glass_enabled { kt_g.toolbar } else { c_toolbar }), pad: ui.Insets.xy(12.0, 0.0) })
+    let st_sb = v.style(ui.Style { bg: .Some(if kt_g.glass_enabled { kt_g.sidebar } else { c_sidebar }), pad: ui.Insets.all(10.0) })
     let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.2) })
-    let st_med = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_semibold(12.2) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.2) })
-    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_semibold(10.2) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_mono(11.2) })
-    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: forge_ade_blood.core.theme.font_mono(11.2) })
-    let st_add = v.style(ui.Style { color: .Some(c_add), font: forge_ade_blood.core.theme.font_mono(12.0) })
-    let st_del = v.style(ui.Style { color: .Some(c_del), font: forge_ade_blood.core.theme.font_mono(12.0) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: kt_g.font(12.2, .Regular) })
+    let st_med = v.style(ui.Style { color: .Some(c_text), font: kt_g.font(12.2, .SemiBold) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: kt_g.font(11.2, .Regular) })
+    let st_sec = v.style(ui.Style { color: .Some(c_muted), font: kt_g.font(10.2, .SemiBold) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: kt_g.font_mono(11.2, .Regular) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: kt_g.font_mono(11.2, .Regular) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: kt_g.font_mono(12.0, .Regular) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: kt_g.font_mono(12.0, .Regular) })
     let st_add_row = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.diff_add, 0.12)), pad: ui.Insets.xy(8.0, 1.5) })
     let st_del_row = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.diff_del, 0.14)), pad: ui.Insets.xy(8.0, 1.5) })
     let st_hunk_row = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.10)), pad: ui.Insets.xy(8.0, 3.0) })
-    let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: forge_ade_blood.core.theme.font_mono(11.5) })
-    let st_mono = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_mono(12.0) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 7.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: forge_ade_blood.core.theme.font_regular(12.0) })
+    let st_hunk = v.style(ui.Style { color: .Some(c_accent), font: kt_g.font_mono(11.5, .Regular) })
+    let st_mono = v.style(ui.Style { color: .Some(c_text), font: kt_g.font_mono(12.0, .Regular) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 7.0, color: .Some(c_text), pad: ui.Insets.xy(10.0, 6.0), font: kt_g.font(12.0, .Regular) })
     let st_scroll = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
     let st_remote_pill = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.ok, 0.12)),
@@ -53,7 +54,10 @@ pub fn draw_git_surface(
 
     let br_name = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
     let remote_lbl = if s.git_remote_host.is_empty() { "origin" } else { s.git_remote_host.clone() }
-    let graph_palette: [u32; 6] = [0x38BDF8, 0x22C55E, 0xF59E0B, 0xA855F7, 0xF43F5E, 0x14B8A6]
+    let graph_palette: [u32; 10] = [
+        pal.graph_0, pal.graph_1, pal.graph_2, pal.graph_3, pal.graph_4,
+        pal.graph_5, pal.graph_6, pal.graph_7, pal.graph_8, pal.graph_9,
+    ]
 
     v.col("git-surface", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // 1. Go ForgeADE Integrated 38px Git Top Bar (`Screenshot 13.37.28.png`)
@@ -73,6 +77,9 @@ pub fn draw_git_surface(
                     v.on_click(Msg.SetGitTab { tab: .Branches })
                     let _ = draw_tabler_icon(s, mut v, "git-bp-ic", "GitBranch", "a", 13.5)
                     v.text("git-bp-t", br_name, st_med)
+                    if s.eng.git_status.ahead > 0 || s.eng.git_status.behind > 0 {
+                        v.text("git-bp-ab", "↑${s.eng.git_status.ahead} ↓${s.eng.git_status.behind}", st_muted)
+                    }
                     let _ = draw_tabler_icon(s, mut v, "git-bp-ch", "ChevronDown", "m", 11.0)
                 }
                 // 5 Clean Sub-Tabs (`Changes (N) | History | Branches | Pull Requests | Worktrees`)
@@ -171,7 +178,12 @@ pub fn draw_git_surface(
                                         v.row("gfur-${f.path}", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
                                             v.text("gfust-${f.path}", st_code_lbl, st_warn)
                                             if st_code_lbl != "?" {
-                                                hdr_tabler_btn(s, mut v, "gfuds-${f.path}", "Refresh", false, pal, Msg.DiscardFile { path: f.path.clone() })
+                                                if s.confirm_discard_path == f.path {
+                                                    chip_btn(mut v, "gfudy-${f.path}", "Yes", "", true, pal, Msg.DiscardFile { path: f.path.clone() })
+                                                    chip_btn(mut v, "gfudn-${f.path}", "No", "", false, pal, Msg.CancelDiscardFile)
+                                                } else {
+                                                    hdr_tabler_btn(s, mut v, "gfuds-${f.path}", "Refresh", false, pal, Msg.ConfirmDiscardFile { path: f.path.clone() })
+                                                }
                                             }
                                             hdr_tabler_btn(s, mut v, "gfuad-${f.path}", "Plus", false, pal, Msg.StageFile { path: f.path.clone() })
                                         }
@@ -185,8 +197,15 @@ pub fn draw_git_surface(
                         v.col("git-commit-box", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                             v.field("git-cm-in", "Commit summary (required)", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetCommitDraft { value: val } })
                             v.field("git-cd-in", "Description (optional)", s.commit_desc_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 48.0 } }, { move val => Msg.SetCommitDescDraft { value: val } })
-                            v.row("git-cm-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.row("git-cm-util", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
                                 chip_tabler_btn(s, mut v, "git-ai-msg", "AI Message", "Sparkles", false, pal, Msg.GenerateCommitMsg)
+                                v.row("git-cm-st", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                    chip_btn(mut v, "git-st-push", "Stash", "", false, pal, Msg.GitStashPush)
+                                    chip_btn(mut v, "git-st-pop", "Pop", "", false, pal, Msg.GitStashPop)
+                                }
+                            }
+                            v.row("git-cm-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0 }) { mut v =>
+                                chip_btn(mut v, "git-amend", "Amend", "", false, pal, Msg.GitCommitAmend)
                                 primary_btn(mut v, "git-commit-btn", "Commit (${br_name})", "", pal, Msg.Commit)
                             }
                             if !s.git_status_msg.is_empty() {
@@ -218,37 +237,68 @@ pub fn draw_git_surface(
                                     v.text("gd-empty", "Select a modified file on the left to inspect its diff.", st_muted)
                                 }
                             } else if s.diff_split_mode {
-                                // Real 2-column Side-by-Side Split Diff (`Old | New`)
-                                let li: u64 = 0
-                                for line in s.git_diff_text.lines() {
-                                    if li >= 800 { break }
+                                // Aligned 2-column Side-by-Side Split Diff pairing contiguous `-` and `+` runs!
+                                let all_lines: Vec<str> = []
+                                for ln in s.git_diff_text.lines() { all_lines.push(ln.clone()) }
+                                let idx: u64 = 0
+                                let row_k: u64 = 0
+                                while idx < all_lines.len() {
+                                    let line = all_lines[idx]
                                     if line.starts_with("@@") {
-                                        v.row("gds-h-$li", ui.Box { w: .Fill, style: st_hunk_row }) { mut v =>
-                                            v.text("gds-ht-$li", line, st_hunk)
+                                        v.row("gds-h-$row_k", ui.Box { w: .Fill, style: st_hunk_row }) { mut v =>
+                                            v.text("gds-ht-$row_k", line, st_hunk)
                                         }
+                                        idx += 1
+                                        row_k += 1
                                     } else if line.starts_with("-") && !line.starts_with("---") {
-                                        v.row("gds-r-$li", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                                            v.row("gds-rl-$li", ui.Box { w: .Fill, style: st_del_row }) { mut v => v.text("gds-rlt-$li", line, st_del) }
-                                            v.row("gds-rr-$li", ui.Box { w: .Fill }) { mut v => v.text("gds-rrt-$li", "", st_mono) }
+                                        let dels: Vec<str> = []
+                                        while idx < all_lines.len() && all_lines[idx].starts_with("-") && !all_lines[idx].starts_with("---") {
+                                            dels.push(all_lines[idx].clone())
+                                            idx += 1
+                                        }
+                                        let adds: Vec<str> = []
+                                        while idx < all_lines.len() && all_lines[idx].starts_with("+") && !all_lines[idx].starts_with("+++") {
+                                            adds.push(all_lines[idx].clone())
+                                            idx += 1
+                                        }
+                                        let pair_n = if dels.len() > adds.len() { dels.len() } else { adds.len() }
+                                        for pk in 0..pair_n {
+                                            let dl = if pk < dels.len() { dels[pk].clone() } else { "" }
+                                            let al = if pk < adds.len() { adds[pk].clone() } else { "" }
+                                            v.row("gds-p-$row_k", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                                if !dl.is_empty() {
+                                                    v.row("gds-pl-$row_k", ui.Box { w: .Fill, style: st_del_row }) { mut v => v.text("gds-plt-$row_k", dl, st_del) }
+                                                } else {
+                                                    v.row("gds-pl-$row_k", ui.Box { w: .Fill }) { mut v => v.text("gds-plt-$row_k", "", st_mono) }
+                                                }
+                                                if !al.is_empty() {
+                                                    v.row("gds-pr-$row_k", ui.Box { w: .Fill, style: st_add_row }) { mut v => v.text("gds-prt-$row_k", al, st_add) }
+                                                } else {
+                                                    v.row("gds-pr-$row_k", ui.Box { w: .Fill }) { mut v => v.text("gds-prt-$row_k", "", st_mono) }
+                                                }
+                                            }
+                                            row_k += 1
                                         }
                                     } else if line.starts_with("+") && !line.starts_with("+++") {
-                                        v.row("gds-a-$li", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                                            v.row("gds-al-$li", ui.Box { w: .Fill }) { mut v => v.text("gds-alt-$li", "", st_mono) }
-                                            v.row("gds-ar-$li", ui.Box { w: .Fill, style: st_add_row }) { mut v => v.text("gds-art-$li", line, st_add) }
+                                        v.row("gds-a-$row_k", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                            v.row("gds-al-$row_k", ui.Box { w: .Fill }) { mut v => v.text("gds-alt-$row_k", "", st_mono) }
+                                            v.row("gds-ar-$row_k", ui.Box { w: .Fill, style: st_add_row }) { mut v => v.text("gds-art-$row_k", line, st_add) }
                                         }
+                                        idx += 1
+                                        row_k += 1
                                     } else {
-                                        v.row("gds-c-$li", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                                            v.row("gds-cl-$li", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 1.0) }) { mut v => v.text("gds-clt-$li", line, st_mono) }
-                                            v.row("gds-cr-$li", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 1.0) }) { mut v => v.text("gds-crt-$li", line, st_mono) }
+                                        v.row("gds-c-$row_k", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                                            v.row("gds-cl-$row_k", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 1.0) }) { mut v => v.text("gds-clt-$row_k", line, st_mono) }
+                                            v.row("gds-cr-$row_k", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 1.0) }) { mut v => v.text("gds-crt-$row_k", line, st_mono) }
                                         }
+                                        idx += 1
+                                        row_k += 1
                                     }
-                                    li += 1
                                 }
                             } else {
-                                // Unified Diff with tinted add/del/hunk bands (unlimited up to 1200 lines!)
+                                // Unified Diff with tinted add/del/hunk bands (zero silent line cap!)
                                 let li: u64 = 0
                                 for line in s.git_diff_text.lines() {
-                                    if li >= 1200 { break }
                                     if line.starts_with("+") && !line.starts_with("+++") {
                                         v.row("gdu-a-$li", ui.Box { w: .Fill, style: st_add_row }) { mut v =>
                                             v.text("gd-l-$li", line, st_add)
@@ -282,7 +332,7 @@ pub fn draw_git_surface(
                                 let c = s.commits[ci]
                                 if !qlow.is_empty() && !forge_ade_blood.rakit.permission.to_lower_ascii("${c.short_hash} ${c.subject} ${c.author}").contains(qlow) { continue }
                                 let is_sel = c.hash == s.git_selected_commit || c.short_hash == s.git_selected_commit
-                                let lane_col = forge_ade_blood.core.theme.rgb(graph_palette[ci % 6])
+                                let lane_col = forge_ade_blood.core.theme.rgb(graph_palette[ci % 10])
                                 let st_dot = v.style(ui.Style { bg: .Some(lane_col), radius: 999.0 })
                                 let st_row = v.style(ui.Style {
                                     bg: if is_sel { .Some(c_accent_bg) } else { .None },
@@ -308,7 +358,6 @@ pub fn draw_git_surface(
                         } else {
                             let li: u64 = 0
                             for line in s.git_commit_detail.lines() {
-                                if li >= 600 { break }
                                 let st_l = if line.starts_with("+") && !line.starts_with("+++") { st_add } else if line.starts_with("-") && !line.starts_with("---") { st_del } else if line.starts_with("@@") { st_hunk } else { st_mono }
                                 v.text("ghd-l-$li", line, st_l)
                                 li += 1
@@ -341,7 +390,11 @@ pub fn draw_git_surface(
                                     if is_cur {
                                         v.text("gbrc-$bi", "Current ✓", st_ok)
                                     } else {
-                                        chip_btn(mut v, "gbr-co-$bi", "Checkout", "", false, pal, Msg.CheckoutBranch { branch: b.clone() })
+                                        v.row("gbr-acts-$bi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                            chip_btn(mut v, "gbr-co-$bi", "Checkout", "", false, pal, Msg.CheckoutBranch { branch: b.clone() })
+                                            chip_btn(mut v, "gbr-mg-$bi", "Merge", "", false, pal, Msg.GitMergeBranch { branch: b.clone() })
+                                            chip_btn(mut v, "gbr-dl-$bi", "Delete", "", false, pal, Msg.GitDeleteBranch { branch: b.clone() })
+                                        }
                                     }
                                 }
                             }
@@ -408,7 +461,12 @@ pub fn draw_git_surface(
                                             v.text("gwtb-$wi", if wt.branch.is_empty() { "(detached)" } else { wt.branch.clone() }, st_med)
                                             v.text("gwtp-$wi", wt.path, st_muted)
                                         }
-                                        chip_btn(mut v, "gwtsw-$wi", "Switch", "", wt.path == s.eng.workspace_root, pal, Msg.SwitchWorkspace { dir: wt.path.clone() })
+                                        v.row("gwt-acts-$wi", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                            chip_btn(mut v, "gwtsw-$wi", "Switch", "", wt.path == s.eng.workspace_root, pal, Msg.SwitchWorkspace { dir: wt.path.clone() })
+                                            if wt.path != s.eng.workspace_root {
+                                                chip_btn(mut v, "gwtrm-$wi", "Remove", "", false, pal, Msg.GitRemoveWorktree { path: wt.path.clone() })
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -421,7 +479,7 @@ pub fn draw_git_surface(
         // 3. Persistent 26px Editor Status Bar (`Screenshot 13.37.28.png`)
         v.rect("git-ft-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
         let st_footer = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(12.0, 0.0) })
-        v.row("git-footer", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, justify: .SpaceBetween, align: .Center, style: st_footer }) { mut v =>
+        v.row("git-footer", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.EDITOR_FOOTER_HEIGHT_V2 }, justify: .SpaceBetween, align: .Center, style: st_footer }) { mut v =>
             v.row("gft-l", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 v.on_click(Msg.ToggleWorkspacePicker)
                 let _ = draw_tabler_icon(s, mut v, "gft-ic", "Folder", "m", 12.0)
@@ -430,7 +488,7 @@ pub fn draw_git_surface(
             v.row("gft-r", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
                 v.row("gft-ask", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                     v.on_click(Msg.AttachFile { path: s.git_selected_path.clone() })
-                    v.text("gft-askt", "Ask Agent", v.style(ui.Style { color: .Some(c_accent), font: forge_ade_blood.core.theme.font_medium(11.2) }))
+                    v.text("gft-askt", "Ask Agent", v.style(ui.Style { color: .Some(c_accent), font: s.kit_theme().font(11.2, .Medium) }))
                 }
                 v.row("gft-fol", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                     v.on_click(Msg.ToggleFollowAgentEdits)

@@ -9,7 +9,13 @@ Package {
             frameworks: ["Cocoa", "WebKit"]
             c_flags: ["-fobjc-arc"]
         }
-        symbols: ["forge_wkwebview_*"]
+        linux: Link {
+            c_sources: ["native/linux_bridge.c"]
+        }
+        windows: Link {
+            c_sources: ["native/windows_bridge.c"]
+        }
+        symbols: ["forge_wkwebview_*", "forge_macos_*"]
     }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

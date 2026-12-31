@@ -42,18 +42,18 @@ pub fn draw_editor_surface(
     let st_sep = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
     let st_tabbar = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(8.0, 0.0) })
     let st_footer = v.style(ui.Style { bg: .Some(c_toolbar), pad: ui.Insets.xy(12.0, 0.0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
-    let st_reg = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
-    let st_lnum = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(syn_pal.gutter_fg)), font: forge_ade_blood.core.theme.font_mono(12.0) })
-    let st_lnum_act = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(syn_pal.gutter_active_fg)), font: forge_ade_blood.core.theme.font_mono_semibold(12.0) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
+    let st_reg = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
+    let st_lnum = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(syn_pal.gutter_fg)), font: s.kit_theme().font_mono(12.0, .Regular) })
+    let st_lnum_act = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(syn_pal.gutter_active_fg)), font: s.kit_theme().font_mono(12.0, .SemiBold) })
     let st_code = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_code(forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_run = v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_medium(11.5) })
-    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: forge_ade_blood.core.theme.font_medium(11.5) })
-    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: forge_ade_blood.core.theme.font_medium(11.5) })
-    let st_add = v.style(ui.Style { color: .Some(c_add), font: forge_ade_blood.core.theme.font_mono(12.5) })
-    let st_del = v.style(ui.Style { color: .Some(c_del), font: forge_ade_blood.core.theme.font_mono(12.5) })
-    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 6.0, color: .Some(c_text), pad: ui.Insets.xy(8.0, 4.0), font: forge_ade_blood.core.theme.font_regular(12.0) })
+    let st_run = v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font(11.5, .Medium) })
+    let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font(11.5, .Medium) })
+    let st_warn = v.style(ui.Style { color: .Some(c_warn), font: s.kit_theme().font(11.5, .Medium) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: s.kit_theme().font_mono(12.5, .Regular) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: s.kit_theme().font_mono(12.5, .Regular) })
+    let st_field = v.style(ui.Style { bg: .Some(c_canvas), border: .Some(c_border), border_w: 1.0, radius: 6.0, color: .Some(c_text), pad: ui.Insets.xy(8.0, 4.0), font: s.kit_theme().font(12.0, .Regular) })
     let st_ed_raw = v.style(ui.Style { bg: .Some(c_canvas), color: .Some(c_text), pad: ui.Insets.all(10.0), font: forge_ade_blood.core.theme.font_code(forge_ade_blood.core.theme.EDITOR_CODE_FONT_SIZE, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
     let st_seg = v.style(ui.Style { bg: .Some(c_toolbar), radius: 7.0, pad: ui.Insets.all(2.0) })
 
@@ -101,7 +101,7 @@ pub fn draw_editor_surface(
                                 bg: .Some(c_canvas),
                                 color: .Some(c_text),
                                 pad: ui.Insets.xy(2.0, 3.0),
-                                font: forge_ade_blood.core.theme.font_regular(12.0),
+                                font: s.kit_theme().font(12.0, .Regular),
                             })
                             v.row("ed-flt-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 5.0, align: .Center, style: st_flt_box }) { mut v =>
                                 let _ = draw_tabler_icon(s, mut v, "ed-flt-ic", "Search", "m", 12.5)
@@ -138,7 +138,7 @@ pub fn draw_editor_surface(
                                 })
                                 let st_tx = v.style(ui.Style {
                                     color: .Some(c_text),
-                                    font: if is_sel || r.is_dir { forge_ade_blood.core.theme.font_semibold(12.0) } else { forge_ade_blood.core.theme.font_regular(12.0) },
+                                    font: if is_sel || r.is_dir { s.kit_theme().font(12.0, .SemiBold) } else { s.kit_theme().font(12.0, .Regular) },
                                 })
                                 let ef_path = r.rel_path.clone()
                                 let ef_is_dir = r.is_dir
@@ -341,25 +341,16 @@ pub fn draw_editor_surface(
                             draw_markdown_message(s, "ed-md", s.editor_draft, mut v, pal)
                         }
                     } else if s.editor_diff_mode {
-                        // Unified Diff View against disk baseline
+                        // True LCS Diff View against disk baseline
                         v.scroll("ed-diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.all(12.0), style: st_scroll }) { mut v =>
-                            let diff_lines: Vec<str> = []
-                            for dl in s.editor_draft.lines() { diff_lines.push(dl.clone()) }
-                            let base_lines: Vec<str> = []
-                            for bl in s.editor_disk_baseline.lines() { base_lines.push(bl.clone()) }
-                            let max_n = if diff_lines.len() > base_lines.len() { diff_lines.len() } else { base_lines.len() }
-                            for di in 0..max_n {
-                                let has_b = di < base_lines.len()
-                                let has_n = di < diff_lines.len()
-                                if has_b && has_n && base_lines[di] == diff_lines[di] {
-                                    v.text("edd-eq-$di", "  ${di + 1}  ${diff_lines[di]}", st_code)
-                                } else {
-                                    if has_b {
-                                        v.text("edd-rm-$di", "- ${di + 1}  ${base_lines[di]}", st_del)
-                                    }
-                                    if has_n {
-                                        v.text("edd-ad-$di", "+ ${di + 1}  ${diff_lines[di]}", st_add)
-                                    }
+                            let diff_res = forge_ade_blood.core.diff.compute_lcs_diff(s.editor_disk_baseline, s.editor_draft)
+                            v.text("edd-sum", "Diff vs disk: +${diff_res.additions}  -${diff_res.deletions} (${diff_res.rows.len()} rows)", st_muted)
+                            for di in 0..diff_res.rows.len() {
+                                let row = diff_res.rows[di]
+                                match row.kind {
+                                    .Equal => v.text("edd-eq-$di", "  ${row.new_ln}  ${row.text}", st_code),
+                                    .Del => v.text("edd-rm-$di", "- ${row.old_ln}  ${row.text}", st_del),
+                                    .Add => v.text("edd-ad-$di", "+ ${row.new_ln}  ${row.text}", st_add),
                                 }
                             }
                         }
@@ -469,7 +460,7 @@ pub fn draw_editor_surface(
                                         y: ev.rect.y + ev.y,
                                     }),
                                     .Wheel { dx, dy, .. } => {
-                                        if dx.abs() > 1.5 && dx.abs() > dy.abs() * 1.8 {
+                                        if dx.abs() > 2.5 && dx.abs() > dy.abs() * 2.2 {
                                             .Send(Msg.EditorHScroll { dx })
                                         } else {
                                             .Pass
@@ -599,13 +590,13 @@ pub fn draw_editor_surface(
                 }
             }
 
-            // Live 26px Editor Status Footer (`editor_view.go:renderStatusBar` 1:1 with Go ForgeADE)
+            // Live 24px Editor Status Footer (`theme.go:75` / `editor_view.go:renderStatusBar` 1:1 with Go ForgeADE)
             v.rect("ed-ft-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
             let br = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
             let ft_lower = forge_ade_blood.rakit.permission.to_lower_ascii(s.editor_path)
             let ft_is_img = ft_lower.ends_with(".png") || ft_lower.ends_with(".jpg") || ft_lower.ends_with(".jpeg") || ft_lower.ends_with(".webp") || ft_lower.ends_with(".gif") || ft_lower.ends_with(".svg")
             let lang_lbl = forge_ade_blood.core.syntax.lang_display_label(s.editor_path)
-            v.row("ed-footer", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, justify: .SpaceBetween, align: .Center, style: st_footer }) { mut v =>
+            v.row("ed-footer", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.EDITOR_FOOTER_HEIGHT_V2 }, justify: .SpaceBetween, align: .Center, style: st_footer }) { mut v =>
                 v.row("ef-l-row", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
                     v.row("ef-br", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                         v.on_click(Msg.SetMode { mode: .Git })

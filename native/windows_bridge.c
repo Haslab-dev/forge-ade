@@ -1,0 +1,162 @@
+/*
+ * ForgeADE Blood — Cross-Platform Windows Bridge (`native/windows_bridge.c`)
+ * Implements the exact 18 ABI symbols declared in `src/core/wkwebview_ffi.blood`
+ * using standard Win32 APIs (cursors, fullscreen toggle, executable dir, shell open).
+ */
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+
+static int32_t copy_wide_utf8(const wchar_t *ws, uint8_t *out_buf, size_t out_cap) {
+    if (!ws || !out_buf || out_cap == 0) return 0;
+    int n = WideCharToMultiByte(CP_UTF8, 0, ws, -1, (char *)out_buf, (int)out_cap, NULL, NULL);
+    return n > 1 ? (int32_t)(n - 1) : 0;
+}
+
+static void win_open_utf8(const uint8_t *ptr, size_t len) {
+    if (!ptr || len == 0) return;
+    wchar_t wbuf[2048];
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)ptr, (int)len, wbuf, 2047);
+    if (n <= 0) return;
+    wbuf[n] = L'\0';
+    ShellExecuteW(NULL, L"open", wbuf, NULL, NULL, SW_SHOWNORMAL);
+}
+#endif
+
+int32_t forge_wkwebview_create(int32_t slot, double x, double y, double w, double h) {
+    (void)slot; (void)x; (void)y; (void)w; (void)h;
+    return 0;
+}
+
+void forge_wkwebview_set_frame(int32_t slot, double x, double y, double w, double h, int32_t visible) {
+    (void)slot; (void)x; (void)y; (void)w; (void)h; (void)visible;
+}
+
+void forge_wkwebview_load_file(int32_t slot, const uint8_t *fp_ptr, size_t fp_len, const uint8_t *rd_ptr, size_t rd_len) {
+    (void)slot; (void)rd_ptr; (void)rd_len;
+#ifdef _WIN32
+    win_open_utf8(fp_ptr, fp_len);
+#else
+    (void)fp_ptr; (void)fp_len;
+#endif
+}
+
+void forge_wkwebview_load_url(int32_t slot, const uint8_t *url_ptr, size_t url_len) {
+    (void)slot;
+#ifdef _WIN32
+    win_open_utf8(url_ptr, url_len);
+#else
+    (void)url_ptr; (void)url_len;
+#endif
+}
+
+void forge_wkwebview_load_html(int32_t slot, const uint8_t *html_ptr, size_t html_len, const uint8_t *base_ptr, size_t base_len) {
+    (void)slot; (void)html_ptr; (void)html_len; (void)base_ptr; (void)base_len;
+}
+
+void forge_wkwebview_eval_js(int32_t slot, const uint8_t *js_ptr, size_t js_len) {
+    (void)slot; (void)js_ptr; (void)js_len;
+}
+
+void forge_wkwebview_nav(int32_t slot, int32_t action) {
+    (void)slot; (void)action;
+}
+
+void forge_wkwebview_set_zoom(int32_t slot, double zoom) {
+    (void)slot; (void)zoom;
+}
+
+int32_t forge_wkwebview_poll_message(int32_t slot, uint8_t *out_buf, size_t out_cap) {
+    (void)slot; (void)out_buf; (void)out_cap;
+    return 0;
+}
+
+void forge_wkwebview_destroy(int32_t slot) {
+    (void)slot;
+}
+
+int32_t forge_wkwebview_bundle_resource_path(uint8_t *out_buf, size_t out_cap) {
+#ifdef _WIN32
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return 0;
+    wchar_t *slash = wcsrchr(path, L'\\');
+    if (slash) *slash = L'\0';
+    return copy_wide_utf8(path, out_buf, out_cap);
+#else
+    (void)out_buf; (void)out_cap;
+    return 0;
+#endif
+}
+
+void forge_macos_set_cursor(int32_t kind) {
+#ifdef _WIN32
+    LPCWSTR cid = IDC_ARROW;
+    switch (kind) {
+        case 1: cid = IDC_HAND; break;
+        case 2: cid = IDC_IBEAM; break;
+        case 3: cid = IDC_SIZEWE; break;
+        case 4: cid = IDC_SIZENS; break;
+        case 5: cid = IDC_CROSS; break;
+        case 6:
+        case 7: cid = IDC_SIZEALL; break;
+        case 8: cid = IDC_NO; break;
+        default: cid = IDC_ARROW; break;
+    }
+    SetCursor(LoadCursorW(NULL, cid));
+#else
+    (void)kind;
+#endif
+}
+
+double forge_macos_titlebar_left_inset(void) {
+    return 0.0; /* No macOS traffic-light buttons on Windows. */
+}
+
+void forge_macos_set_vibrancy(int32_t enabled, double opacity, int32_t dark) {
+    (void)enabled; (void)opacity; (void)dark;
+}
+
+void forge_macos_toggle_fullscreen(void) {
+#ifdef _WIN32
+    HWND hwnd = GetActiveWindow();
+    if (!hwnd) return;
+    if (IsZoomed(hwnd)) {
+        ShowWindow(hwnd, SW_RESTORE);
+    } else {
+        ShowWindow(hwnd, SW_MAXIMIZE);
+    }
+#endif
+}
+
+int32_t forge_macos_pick_folder(const uint8_t *title_ptr, size_t title_len, uint8_t *out_buf, size_t out_cap) {
+    (void)title_ptr; (void)title_len; (void)out_buf; (void)out_cap;
+    return 0;
+}
+
+int32_t forge_macos_pick_file(const uint8_t *title_ptr, size_t title_len, const uint8_t *ext_ptr, size_t ext_len, uint8_t *out_buf, size_t out_cap) {
+    (void)title_ptr; (void)title_len; (void)ext_ptr; (void)ext_len; (void)out_buf; (void)out_cap;
+    return 0;
+}
+
+int32_t forge_macos_save_panel(const uint8_t *title_ptr, size_t title_len, const uint8_t *name_ptr, size_t name_len, uint8_t *out_buf, size_t out_cap) {
+    (void)title_ptr; (void)title_len; (void)name_ptr; (void)name_len; (void)out_buf; (void)out_cap;
+    return 0;
+}
+
+int32_t forge_macos_pick_files(const uint8_t *title_ptr, size_t title_len, uint8_t *out_buf, size_t out_cap) {
+    (void)title_ptr; (void)title_len; (void)out_buf; (void)out_cap;
+    return 0;
+}
+
+void forge_macos_enable_file_drop(void) {}
+
+int32_t forge_macos_poll_dropped_file(uint8_t *out_buf, size_t out_cap) {
+    (void)out_buf; (void)out_cap;
+    return 0;
+}

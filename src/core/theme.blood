@@ -29,12 +29,15 @@ pub const RADIUS_2XL: f32 = 18.0
 pub const RAIL_WIDTH_V2: f32 = 56.0
 pub const TOP_CAP_HEIGHT_V2: f32 = 36.0
 pub const PANE_TAB_BAR_HEIGHT_V2: f32 = 36.0
+pub const SETTINGS_HEADER_H_V2: f32 = 36.0
+pub const DRAWER_HEADER_H_V2: f32 = 38.0
+pub const TERMINAL_HEADER_H_V2: f32 = 34.0
 pub const EDITOR_FOOTER_HEIGHT_V2: f32 = 24.0
 pub const GUTTER_WIDTH_V2: f32 = 6.0
 pub const SIDEBAR_WIDTH_V2: f32 = 248.0
 pub const DRAWER_WIDTH_V2: f32 = 344.0
 pub const SIDEBAR_MIN_V2: f32 = 200.0
-pub const SIDEBAR_MAX_V2: f32 = 480.0
+pub const SIDEBAR_MAX_V2: f32 = 600.0
 pub const DRAWER_MIN_V2: f32 = 280.0
 pub const DRAWER_MAX_V2: f32 = 750.0
 pub const TERMINAL_DEFAULT_H_V2: f32 = 240.0
@@ -268,8 +271,23 @@ pub struct ColorPalette {
     focus_pane_ring: u32
     focus_input_ring: u32
     studio_mat: u32
+    studio_mat_alt: u32 = 0x0E1219
+    diff_add_gutter: u32 = 0x163826
+    diff_del_gutter: u32 = 0x3D1B26
+    success_surface: u32 = 0x12291E
+    full_access: u32 = 0x38BDF8
     hud_bg: u32
     gutter: u32
+    graph_0: u32 = 0x38BDF8
+    graph_1: u32 = 0xA78BFA
+    graph_2: u32 = 0x34D399
+    graph_3: u32 = 0xFBBF24
+    graph_4: u32 = 0xF472B6
+    graph_5: u32 = 0xFB923C
+    graph_6: u32 = 0x2DD4BF
+    graph_7: u32 = 0x818CF8
+    graph_8: u32 = 0xA3E635
+    graph_9: u32 = 0xE879F9
     // Alpha-hairline overlay tint base & opacities (0..255).
     hairline_tint: u32
     border_alpha: u8
@@ -366,9 +384,9 @@ pub fn obsidian_dark() -> ColorPalette {
         warn_bg: 0x2D2210,
         danger: 0xF43F5E,
         danger_bg: 0x2D161E,
-        diff_add: 0x4ADE80,
+        diff_add: 0x22C55E,
         diff_add_bg: 0x122A1E,
-        diff_del: 0xFB7185,
+        diff_del: 0xF43F5E,
         diff_del_bg: 0x2E161E,
         user_bubble: 0x171C26,
         message_surface: 0x171C26,
@@ -376,6 +394,11 @@ pub fn obsidian_dark() -> ColorPalette {
         focus_pane_ring: 0x38BDF8,
         focus_input_ring: 0x38BDF8,
         studio_mat: 0x090B0F,
+        studio_mat_alt: 0x10141C,
+        diff_add_gutter: 0x143322,
+        diff_del_gutter: 0x3B1823,
+        success_surface: 0x12291E,
+        full_access: 0x38BDF8,
         hud_bg: 0x131720,
         gutter: 0x080A0E,
         hairline_tint: 0xFFFFFF,
@@ -429,6 +452,11 @@ pub fn obsidian_light() -> ColorPalette {
         focus_pane_ring: 0x0284C7,
         focus_input_ring: 0x0284C7,
         studio_mat: 0xF0EFED,
+        studio_mat_alt: 0xE7E5E4,
+        diff_add_gutter: 0xBBF7D0,
+        diff_del_gutter: 0xFECDD3,
+        success_surface: 0xDCFCE7,
+        full_access: 0x0284C7,
         hud_bg: 0xFFFFFF,
         gutter: 0xF5F5F4,
         hairline_tint: 0x1C1917,
@@ -468,15 +496,15 @@ priv fn palette_from(
         accent_fg,
         running: accent,
         running_bg: active,
-        ok: if dark { 0x34D399 } else { 0x059669 },
-        ok_bg: if dark { 0x12291E } else { 0xDCFCE7 },
-        warn: if dark { 0xFBBF24 } else { 0xD97706 },
-        warn_bg: if dark { 0x2D2210 } else { 0xFEF3C7 },
-        danger: if dark { 0xFB7185 } else { 0xE11D48 },
-        danger_bg: if dark { 0x3A1C28 } else { 0xFFF1F2 },
-        diff_add: if dark { 0x4ADE80 } else { 0x15803D },
+        ok: if dark { 0x22C55E } else { 0x16A34A },
+        ok_bg: if dark { 0x132E1F } else { 0xDCFCE7 },
+        warn: if dark { 0xF59E0B } else { 0xD97706 },
+        warn_bg: if dark { 0x33240F } else { 0xFEF3C7 },
+        danger: if dark { 0xF43F5E } else { 0xE11D48 },
+        danger_bg: if dark { 0x361620 } else { 0xFFE4E6 },
+        diff_add: if dark { 0x22C55E } else { 0x15803D },
         diff_add_bg: if dark { 0x122A1E } else { 0xDCFCE7 },
-        diff_del: if dark { 0xFB7185 } else { 0xBE123C },
+        diff_del: if dark { 0xF43F5E } else { 0xBE123C },
         diff_del_bg: if dark { 0x2E161E } else { 0xFFE4E6 },
         user_bubble: bubble,
         message_surface: bubble,
@@ -484,14 +512,19 @@ priv fn palette_from(
         focus_pane_ring: accent,
         focus_input_ring: accent,
         studio_mat: chrome,
+        studio_mat_alt: elevated,
+        diff_add_gutter: if dark { 0x143322 } else { 0xBBF7D0 },
+        diff_del_gutter: if dark { 0x3B1823 } else { 0xFECDD3 },
+        success_surface: if dark { 0x12291E } else { 0xDCFCE7 },
+        full_access: accent,
         hud_bg: toolbar,
         gutter: chrome,
         hairline_tint: if dark { 0xFFFFFF } else { 0x1C1917 },
-        border_alpha: 0u8,
-        border_subtle_alpha: 0u8,
-        border_strong_alpha: 0u8,
-        hover_alpha: 0u8,
-        active_alpha: 0u8,
+        border_alpha: if dark { 23u8 } else { 22u8 },
+        border_subtle_alpha: if dark { 15u8 } else { 14u8 },
+        border_strong_alpha: if dark { 42u8 } else { 44u8 },
+        hover_alpha: 14u8,
+        active_alpha: 22u8,
     }
 }
 
@@ -585,11 +618,11 @@ pub struct ThemeManager {
     dark: bool = true
     palette: PaletteId = .Obsidian
     font_size: f32 = DEFAULT_FONT_SIZE
-    font_family: str = "Geist"
+    font_family: str = "Plus Jakarta Sans"
     chat_width: str = "full"
     diff_scheme: str = "classic"
     glass_enabled: bool = false
-    glass_opacity: f32 = 0.72
+    glass_opacity: f32 = 0.42
     background_kind: str = ""
     background_preset: str = "aurora"
     background_blur: f32 = 0.0

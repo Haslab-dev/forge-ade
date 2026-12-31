@@ -47,8 +47,13 @@ priv fn tool_is_plan(name: str) -> bool {
     l == "update_steps" || l.contains("todo") || l.contains("manage_task") || l.contains("update_task")
 }
 
+priv fn tool_is_mcp(name: str) -> bool {
+    let l = lower_name(name)
+    l.contains("mcp") || l == "list_resources" || l == "read_resource"
+}
+
 priv fn tool_family(name: str) -> str {
-    if tool_is_plan(name) || lower_name(name).contains("subagent") { return "other" }
+    if tool_is_plan(name) || lower_name(name).contains("subagent") || tool_is_mcp(name) { return "other" }
     if tool_is_bash(name) { return "run" }
     if tool_is_edit(name) { return "change" }
     if tool_is_read(name) || tool_is_search(name) { return "explore" }
@@ -59,6 +64,8 @@ pub fn tool_kind_label(name: str) -> str {
     let l = lower_name(name)
     if l == "update_steps" { return "Updated plan" }
     if tool_is_plan(name) { return "Updated tasks" }
+    if l == "call_mcp_tool" { return "MCP" }
+    if l == "list_resources" || l == "read_resource" { return "MCP Resource" }
     if l.contains("delete") || l.contains("remove") { return "Delete" }
     if l.contains("write") || l.contains("create") { return "Write" }
     if tool_is_edit(name) { return "Edit" }
@@ -70,25 +77,66 @@ pub fn tool_kind_label(name: str) -> str {
 
 priv fn tool_full_path(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
     let raw = b.arguments_json.trim()
-    if !raw.starts_with("{") { return "" }
+    if !raw.starts_with("{") {
+        // ACP stream-json sometimes stores a plain absolute/relative path directly in `arguments_json`.
+        if (raw.contains("/") || raw.contains(".")) && !raw.contains(" ") && !raw.contains("\n") && tool_is_read(b.name) {
+            return raw.clone()
+        }
+        return ""
+    }
     let p = json_field(raw, "Path")
     if p.is_empty() { p = json_field(raw, "path") }
     if p.is_empty() { p = json_field(raw, "file_path") }
+    if p.is_empty() { p = json_field(raw, "filePath") }
     if p.is_empty() { p = json_field(raw, "TargetFile") }
+    if p.is_empty() { p = json_field(raw, "target_file") }
     p
+}
+
+priv fn home_prefix_from_ws(ws_root: str) -> str {
+    if !ws_root.starts_with("/Users/") { return "" }
+    let rest = ws_root[7..ws_root.len()].clone()
+    let slash = rest.find("/") catch { _ => return ws_root.clone() }
+    ws_root[0..(7 + slash)].clone()
+}
+
+priv fn shorten_path_dynamic(full_path: str, ws_root: str) -> str {
+    if full_path.is_empty() { return "" }
+    if !ws_root.is_empty() && full_path.starts_with(ws_root) {
+        let rest = full_path[ws_root.len()..full_path.len()].clone()
+        return if rest.starts_with("/") { rest[1..rest.len()].clone() } else { rest }
+    }
+    let home = home_prefix_from_ws(ws_root)
+    if !home.is_empty() && full_path.starts_with(home) {
+        let rest = full_path[home.len()..full_path.len()].clone()
+        return "~${rest}"
+    }
+    if full_path.starts_with("/Users/") {
+        let parts = full_path.split("/")
+        if parts.len() >= 4 {
+            let tail = ""
+            let start = if parts.len() > 5 { parts.len() - 3 } else { 3 }
+            for i in start..parts.len() {
+                tail = if tail.is_empty() { parts[i].clone() } else { "${tail}/${parts[i]}" }
+            }
+            return "~/.../${tail}"
+        }
+    }
+    full_path.clone()
 }
 
 priv fn rel_dir_hint(full_path: str, ws_root: str) -> str {
     if full_path.is_empty() { return "" }
-    let rel = if !ws_root.is_empty() && full_path.starts_with(ws_root) {
-        let rest = full_path[ws_root.len()..full_path.len()].clone()
-        if rest.starts_with("/") { rest[1..rest.len()].clone() } else { rest }
-    } else {
-        full_path.clone()
-    }
+    let rel = shorten_path_dynamic(full_path, ws_root)
     let parent = std.path.parent(rel) ?? ""
-    if parent.is_empty() || parent == "." || parent == "/" { return "" }
-    if parent.starts_with("/") { "" } else { "${parent}/" }
+    if parent.is_empty() || parent == "." || parent == "/" || parent == "~" { return "" }
+    if parent.len() > 36 {
+        let parts = parent.split("/")
+        if parts.len() >= 2 {
+            return "…/${parts[parts.len() - 2]}/${parts[parts.len() - 1]}/"
+        }
+    }
+    "${parent}/"
 }
 
 priv fn file_ext_upper(path: str) -> str {
@@ -136,7 +184,33 @@ pub fn tool_target_label(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
         let plan = plan_label(raw)
         if !plan.is_empty() { return plan }
     }
-    if raw.is_empty() || raw == "{}" { return "" }
+    // Never echo raw tool name as its own target ("call_mcp_tool call_mcp_tool").
+    if raw.is_empty() || raw == "{}" || raw == b.name {
+        if tool_is_mcp(b.name) && !b.text.trim().is_empty() {
+            // Pull real MCP tool name out of error text like "Error executing tool foo_bar: ..."
+            let t0 = b.text.trim()
+            if t0.starts_with("Error executing tool ") {
+                let rest = t0[21..t0.len()].clone()
+                let colon = rest.find(":") catch { _ => rest.len() }
+                if colon > 0 { return rest[0..colon].trim() }
+            }
+        }
+        return ""
+    }
+    if tool_is_mcp(b.name) {
+        if raw.starts_with("{") {
+            let srv = json_field(raw, "ServerName")
+            if srv.is_empty() { srv = json_field(raw, "server") }
+            let tn = json_field(raw, "ToolName")
+            if tn.is_empty() { tn = json_field(raw, "tool") }
+            let uri = json_field(raw, "Uri")
+            if !srv.is_empty() && !tn.is_empty() { return "${srv} · ${tn}" }
+            if !tn.is_empty() { return tn }
+            if !srv.is_empty() && !uri.is_empty() { return "${srv} · ${uri}" }
+            if !srv.is_empty() { return srv }
+        }
+        return forge_ade_blood.core.fsutil.clip_ellipsis(raw, 72)
+    }
     if raw.starts_with("{") {
         let cmd = json_field(raw, "CommandLine")
         if cmd.is_empty() { cmd = json_field(raw, "command") }
@@ -151,11 +225,19 @@ pub fn tool_target_label(b: forge_ade_blood.rakit.agent.ContentBlock) -> str {
             return leaf
         }
         let q = json_field(raw, "query")
+        if q.is_empty() { q = json_field(raw, "Query") }
         if q.is_empty() { q = json_field(raw, "pattern") }
-        if !q.is_empty() { return q }
+        if q.is_empty() { q = json_field(raw, "Url") }
+        if q.is_empty() { q = json_field(raw, "url") }
+        if !q.is_empty() { return forge_ade_blood.core.fsutil.clip_ellipsis(q, 72) }
         return ""
     }
-    forge_ade_blood.core.fsutil.clip_ellipsis(raw, 84)
+    let clean_raw = forge_ade_blood.core.fsutil.clip_ellipsis(raw, 84)
+    if clean_raw.starts_with("/") {
+        let parts = clean_raw.split("/")
+        if !parts.is_empty() { return parts[parts.len() - 1].clone() }
+    }
+    clean_raw
 }
 
 priv fn group_stats(blocks: [forge_ade_blood.rakit.agent.ContentBlock], start: u64, end: u64) -> str {
@@ -212,6 +294,7 @@ priv fn group_kind(blocks: [forge_ade_blood.rakit.agent.ContentBlock], start: u6
 /// Unified Diff Viewer ported 1:1 from native `renderToolEditDiff` (`agent_view.go` / Screenshot 19.55.11):
 /// Hunk header band, red left gutter + rose tinted bg for `-`, green left gutter + emerald tinted bg for `+`.
 priv fn draw_tool_diff_card(
+    s: AppState,
     bkey: str,
     diff_text: str,
     mut v: ui.View<Msg>,
@@ -233,11 +316,11 @@ priv fn draw_tool_diff_card(
         bg: .Some(ui.Color.from_rgb(pal.elevated, 0.55)),
         pad: ui.Insets.xy(10.0, 5.0),
     })
-    let st_hunk_tx = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_ctx_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_lnum_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_lnum_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_hunk_tx = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.5, .Regular) })
+    let st_ctx_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_mono(12.0, .Regular) })
+    let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.2, .Regular) })
+    let st_lnum_add = v.style(ui.Style { color: .Some(c_add), font: s.kit_theme().font_mono(11.2, .Regular) })
+    let st_lnum_del = v.style(ui.Style { color: .Some(c_del), font: s.kit_theme().font_mono(11.2, .Regular) })
     let st_add_row = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_add, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
     let st_del_row = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_del, 0.14)), pad: ui.Insets.xy(4.0, 1.5) })
     let st_ctx_row = v.style(ui.Style { pad: ui.Insets.xy(4.0, 1.5) })
@@ -304,9 +387,13 @@ priv fn build_synthetic_edit_diff(b: forge_ade_blood.rakit.agent.ContentBlock) -
     if !raw.starts_with("{") { return "" }
     let old_s = json_field(raw, "Target")
     if old_s.is_empty() { old_s = json_field(raw, "old_string") }
+    if old_s.is_empty() { old_s = json_field(raw, "old_str") }
+    if old_s.is_empty() { old_s = json_field(raw, "old") }
     if old_s.is_empty() { old_s = json_field(raw, "TargetContent") }
     let new_s = json_field(raw, "Replacement")
     if new_s.is_empty() { new_s = json_field(raw, "new_string") }
+    if new_s.is_empty() { new_s = json_field(raw, "new_str") }
+    if new_s.is_empty() { new_s = json_field(raw, "new") }
     if new_s.is_empty() { new_s = json_field(raw, "ReplacementContent") }
     if old_s.is_empty() && new_s.is_empty() { return "" }
     let out = "@@ edit @@\n"
@@ -355,8 +442,8 @@ priv fn draw_tool_read_card(
         border_w: 1.0,
         radius: 8.0,
     })
-    let st_title = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
-    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.0, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_title = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(13.0, .SemiBold) })
+    let st_sub = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
     let st_open = v.style(ui.Style {
         bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
@@ -365,12 +452,12 @@ priv fn draw_tool_read_card(
         radius: 6.0,
         pad: ui.Insets.xy(10.0, 4.0),
     })
-    let st_open_tx = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.0, forge_ade_blood.core.theme.FACE_GEIST_MEDIUM) })
-    let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_code = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_cmt = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_kw = v.style(ui.Style { color: .Some(c_accent), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_str = v.style(ui.Style { color: .Some(c_ok), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_open_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
+    let st_lnum = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.5, .Regular) })
+    let st_code = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font_mono(12.2, .Regular) })
+    let st_cmt = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(12.2, .Regular) })
+    let st_kw = v.style(ui.Style { color: .Some(c_accent), font: s.kit_theme().font_mono(12.2, .Regular) })
+    let st_str = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(12.2, .Regular) })
 
     v.col("trc-${bkey}", ui.Box { w: .Fill, style: st_card }) { mut v =>
         v.row("trch-${bkey}", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: st_hdr }) { mut v =>
@@ -429,11 +516,11 @@ priv fn draw_tool_row(
     let c_del = forge_ade_blood.core.theme.rgb(pal.diff_del)
     let is_file_op = tool_is_read(b.name) || tool_is_edit(b.name)
     let st_kind = v.style(ui.Style { color: .Some(if b.is_error { c_danger } else if is_file_op { c_muted } else { c_text }), font: ui.Font.sized(12.6, if is_file_op { forge_ade_blood.core.theme.FACE_GEIST } else { forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD }) })
-    let st_file_target = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(12.8, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
-    let st_label = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.2, forge_ade_blood.core.theme.FACE_GEIST) })
-    let st_mono = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(11.8, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_add = v.style(ui.Style { color: .Some(c_add), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
-    let st_del = v.style(ui.Style { color: .Some(c_del), font: ui.Font.sized(11.5, forge_ade_blood.core.theme.FACE_GEIST_MONO) })
+    let st_file_target = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.8, .SemiBold) })
+    let st_label = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.2, .Regular) })
+    let st_mono = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.8, .Regular) })
+    let st_add = v.style(ui.Style { color: .Some(c_add), font: s.kit_theme().font_mono(11.5, .Regular) })
+    let st_del = v.style(ui.Style { color: .Some(c_del), font: s.kit_theme().font_mono(11.5, .Regular) })
     let st_row = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
         radius: 6.0,
@@ -452,8 +539,8 @@ priv fn draw_tool_row(
         v.row("tch-${bkey}", ui.Box { w: .Fill, h: .Fixed { pt: if nested { 28.0 } else { 30.0 } }, gap: 8.0, align: .Center, style: st_row }) { mut v =>
             v.on_click(Msg.ToggleToolBlock { block_key: bkey.clone(), file_path: full_path.clone() })
             if !nested && !is_file_op {
-                let icon = if tool_is_bash(b.name) { "Terminal" } else if tool_is_plan(b.name) { "Checklist" } else { "Search" }
-                let _ = draw_tabler_icon(s, mut v, "tci-${bkey}", icon, "m", 14.0)
+                let icon = if tool_is_bash(b.name) { "Terminal" } else if tool_is_plan(b.name) { "Checklist" } else if tool_is_mcp(b.name) { "Plug" } else { "Search" }
+                let _ = draw_tabler_icon(s, mut v, "tci-${bkey}", icon, if b.is_error { "d" } else { "m" }, 14.0)
             }
             v.text("tck-${bkey}", kind, st_kind)
             if !target.is_empty() {
@@ -478,6 +565,20 @@ priv fn draw_tool_row(
                     }
                 } else {
                     v.text("tct-${bkey}", target, if mono { st_mono } else { st_label })
+                }
+            }
+            if b.is_error && !open {
+                let err_snip = forge_ade_blood.core.fsutil.clip_ellipsis(b.text.trim().replace("\n", " "), 42)
+                if !err_snip.is_empty() {
+                    let st_epill = v.style(ui.Style {
+                        bg: .Some(ui.Color.from_rgb(pal.danger, 0.14)),
+                        radius: 4.0,
+                        pad: ui.Insets.xy(6.0, 2.0),
+                    })
+                    let st_etx = v.style(ui.Style { color: .Some(c_danger), font: s.kit_theme().font(10.5, .Medium) })
+                    v.row("tce-${bkey}", ui.Box { w: .Hug, style: st_epill }) { mut v =>
+                        v.text("tcet-${bkey}", "Error", st_etx)
+                    }
                 }
             }
             v.rect("tcg-${bkey}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } })
@@ -505,7 +606,7 @@ priv fn draw_tool_row(
                 let diff_body = if !syn_diff.is_empty() { syn_diff } else if !cached_diff.is_empty() { cached_diff } else if !cached.is_empty() { cached } else { b.text.clone() }
                 v.col("tcew-${bkey}", ui.Box { w: .Fill, pad: ui.Insets { left: 10.0, top: 2.0, right: 4.0, bottom: 4.0, specified: true } }) { mut v =>
                     if diff_body.contains("@@") || diff_body.contains("\n+") || diff_body.contains("\n-") {
-                        draw_tool_diff_card(bkey, diff_body, mut v, pal)
+                        draw_tool_diff_card(s, bkey, diff_body, mut v, pal)
                     } else if !target.is_empty() && !diff_body.is_empty() {
                         draw_tool_read_card(s, bkey, full_path, target, diff_body, is_img, mut v, pal)
                     } else {
@@ -553,8 +654,8 @@ pub fn draw_worked_blocks(
 ) {
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
-    let st_kind = v.style(ui.Style { color: .Some(c_text), font: ui.Font.sized(13.0, forge_ade_blood.core.theme.FACE_GEIST_SEMIBOLD) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: ui.Font.sized(12.4, forge_ade_blood.core.theme.FACE_GEIST) })
+    let st_kind = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(13.0, .SemiBold) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.4, .Regular) })
     let st_row = v.style(ui.Style {
         hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
         radius: 6.0,
@@ -563,6 +664,8 @@ pub fn draw_worked_blocks(
     let st_rail = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.border)) })
 
     let bi: u64 = 0
+    let last_th = ""
+    let last_tc_sig = ""
     while bi < blocks.len() {
         let blk = blocks[bi]
         if blk.block_type == "text" {
@@ -573,10 +676,12 @@ pub fn draw_worked_blocks(
             continue
         }
         if blk.block_type == "thinking" {
-            if !blk.text.trim().is_empty() {
+            let tt = blk.text.trim()
+            if !tt.is_empty() && tt != last_th {
+                last_th = tt.clone()
                 v.row("th-seg-${msg_id}-${bi}", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
                     v.rect("th-rail-${msg_id}-${bi}", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fill, style: st_rail })
-                    v.text("th-tx-${msg_id}-${bi}", blk.text.trim(), st_muted)
+                    v.text("th-tx-${msg_id}-${bi}", tt, st_muted)
                 }
             }
             bi += 1
@@ -586,6 +691,12 @@ pub fn draw_worked_blocks(
             bi += 1
             continue
         }
+        let tc_sig = "${blk.name}|${blk.arguments_json}|${blk.text}"
+        if tc_sig == last_tc_sig {
+            bi += 1
+            continue
+        }
+        last_tc_sig = tc_sig
         let fam = tool_family(blk.name)
         if fam != "explore" && fam != "run" && fam != "change" {
             draw_tool_row(s, blk, "${msg_id}-tc-${bi}", mut v, pal, false)

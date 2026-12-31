@@ -20,25 +20,51 @@ pub struct Span {
     text: str
 }
 
-/// Language identifier detected from file extension or markdown fence.
+/// Language identifier detected from file path, filename, extension, or markdown fence (33 languages).
 pub fn detect_lang(path_or_lang: str) -> str {
-    let s = forge_ade_blood.rakit.permission.to_lower_ascii(path_or_lang.trim())
+    let raw = path_or_lang.trim()
+    let s = forge_ade_blood.rakit.permission.to_lower_ascii(raw)
+    let slash_parts = s.split("/")
+    let base = if !slash_parts.is_empty() { slash_parts[slash_parts.len() - 1] } else { s }
+    // Exact filename detection
+    if base == "dockerfile" || base.starts_with("dockerfile.") || s == "dockerfile" { return "dockerfile" }
+    if base == "makefile" || base == "gnumakefile" || base.ends_with(".mk") || s == "makefile" { return "makefile" }
+    if base == "gemfile" || base == "rakefile" { return "ruby" }
+    if base == "cargo.lock" || base == "cargo.toml" { return "toml" }
+    if base == ".env" || base.starts_with(".env.") || base == ".envrc" || base == ".bashrc" || base == ".zshrc" || base == ".profile" { return "shell" }
+    if base == "tsconfig.json" || base == "jsconfig.json" { return "json" }
+    // Extension & fence matching
     if s.ends_with(".blood") || s == "blood" { return "blood" }
     if s.ends_with(".arca") || s == "arca" { return "arca" }
     if s.ends_with(".go") || s == "go" || s == "golang" { return "go" }
     if s.ends_with(".rs") || s == "rs" || s == "rust" { return "rust" }
-    if s.ends_with(".ts") || s.ends_with(".tsx") || s == "ts" || s == "tsx" || s == "typescript" { return "ts" }
-    if s.ends_with(".js") || s.ends_with(".jsx") || s.ends_with(".mjs") || s == "js" || s == "jsx" || s == "javascript" { return "js" }
-    if s.ends_with(".py") || s == "py" || s == "python" { return "python" }
-    if s.ends_with(".c") || s.ends_with(".h") || s.ends_with(".cpp") || s.ends_with(".cc") || s.ends_with(".hpp") || s.ends_with(".m") || s.ends_with(".mm") || s == "c" || s == "cpp" || s == "objc" { return "c" }
-    if s.ends_with(".json") || s.ends_with(".jsonc") || s == "json" { return "json" }
+    if s.ends_with(".ts") || s.ends_with(".tsx") || s.ends_with(".mts") || s.ends_with(".cts") || s == "ts" || s == "tsx" || s == "typescript" { return "ts" }
+    if s.ends_with(".js") || s.ends_with(".jsx") || s.ends_with(".mjs") || s.ends_with(".cjs") || s == "js" || s == "jsx" || s == "javascript" { return "js" }
+    if s.ends_with(".py") || s.ends_with(".pyi") || s == "py" || s == "python" { return "python" }
+    if s.ends_with(".c") || s.ends_with(".h") || s.ends_with(".cpp") || s.ends_with(".cc") || s.ends_with(".cxx") || s.ends_with(".hpp") || s.ends_with(".m") || s.ends_with(".mm") || s == "c" || s == "cpp" || s == "objc" { return "c" }
+    if s.ends_with(".java") || s == "java" { return "java" }
+    if s.ends_with(".kt") || s.ends_with(".kts") || s == "kotlin" || s == "kt" { return "kotlin" }
+    if s.ends_with(".scala") || s.ends_with(".sc") || s == "scala" { return "scala" }
+    if s.ends_with(".swift") || s == "swift" { return "swift" }
+    if s.ends_with(".dart") || s == "dart" { return "dart" }
+    if s.ends_with(".cs") || s == "csharp" || s == "cs" { return "csharp" }
+    if s.ends_with(".rb") || s == "ruby" || s == "rb" { return "ruby" }
+    if s.ends_with(".lua") || s == "lua" { return "lua" }
+    if s.ends_with(".php") || s == "php" { return "php" }
+    if s.ends_with(".r") || s.ends_with(".rmd") || s == "r" { return "r" }
+    if s.ends_with(".zig") || s == "zig" { return "zig" }
+    if s.ends_with(".proto") || s == "proto" || s == "protobuf" { return "protobuf" }
+    if s.ends_with(".graphql") || s.ends_with(".gql") || s == "graphql" { return "graphql" }
+    if s.ends_with(".diff") || s.ends_with(".patch") || s == "diff" || s == "patch" { return "diff" }
+    if s.ends_with(".json") || s.ends_with(".jsonc") || s.ends_with(".json5") || s == "json" { return "json" }
     if s.ends_with(".yml") || s.ends_with(".yaml") || s == "yml" || s == "yaml" { return "yaml" }
-    if s.ends_with(".sh") || s.ends_with(".bash") || s.ends_with(".zsh") || s == "sh" || s == "bash" || s == "zsh" || s == "shell" { return "shell" }
+    if s.ends_with(".toml") || s.ends_with(".ini") || s.ends_with(".cfg") || s.ends_with(".conf") || s == "toml" || s == "ini" { return "toml" }
+    if s.ends_with(".sh") || s.ends_with(".bash") || s.ends_with(".zsh") || s.ends_with(".fish") || s == "sh" || s == "bash" || s == "zsh" || s == "fish" || s == "shell" { return "shell" }
     if s.ends_with(".sql") || s == "sql" { return "sql" }
-    if s.ends_with(".html") || s.ends_with(".htm") || s.ends_with(".xml") || s == "html" { return "html" }
-    if s.ends_with(".css") || s.ends_with(".scss") || s == "css" { return "css" }
-    if s.ends_with(".md") || s.ends_with(".markdown") || s == "md" || s == "markdown" { return "markdown" }
-    if s.ends_with(".toml") || s == "toml" { return "toml" }
+    if s.ends_with(".svg") || s.ends_with(".xml") || s.ends_with(".plist") || s == "xml" || s == "svg" { return "xml" }
+    if s.ends_with(".html") || s.ends_with(".htm") || s == "html" { return "html" }
+    if s.ends_with(".css") || s.ends_with(".scss") || s.ends_with(".sass") || s.ends_with(".less") || s == "css" { return "css" }
+    if s.ends_with(".md") || s.ends_with(".mdx") || s.ends_with(".markdown") || s == "md" || s == "markdown" { return "markdown" }
     "plain"
 }
 
@@ -52,6 +78,23 @@ pub fn lang_display_label(path_or_lang: str) -> str {
     else if l == "js" { "JavaScript" }
     else if l == "python" { "Python" }
     else if l == "c" { "C / C++" }
+    else if l == "java" { "Java" }
+    else if l == "kotlin" { "Kotlin" }
+    else if l == "scala" { "Scala" }
+    else if l == "swift" { "Swift" }
+    else if l == "dart" { "Dart" }
+    else if l == "csharp" { "C#" }
+    else if l == "ruby" { "Ruby" }
+    else if l == "lua" { "Lua" }
+    else if l == "php" { "PHP" }
+    else if l == "r" { "R" }
+    else if l == "zig" { "Zig" }
+    else if l == "protobuf" { "Protobuf" }
+    else if l == "graphql" { "GraphQL" }
+    else if l == "diff" { "Diff" }
+    else if l == "dockerfile" { "Dockerfile" }
+    else if l == "makefile" { "Makefile" }
+    else if l == "xml" { "XML / SVG" }
     else if l == "json" { "JSON" }
     else if l == "yaml" { "YAML" }
     else if l == "shell" { "Shell" }
@@ -293,10 +336,25 @@ pub fn highlight_line(line: str, lang: str) -> Vec<Span> {
             out.push(Span { kind, text: word })
             continue
         }
-        // Plain / ASCII punctuation run
+        // Operators (+ - * / = ! < > & | ^ % ~ ? :)
+        if b == 43 || b == 45 || b == 42 || b == 47 || b == 61 || b == 33 || b == 60 || b == 62 || b == 38 || b == 124 || b == 94 || b == 37 || b == 126 || b == 63 || b == 58 {
+            let start = i
+            i += 1
+            while i < n && (bytes[i] == 43 || bytes[i] == 45 || bytes[i] == 42 || bytes[i] == 47 || bytes[i] == 61 || bytes[i] == 33 || bytes[i] == 60 || bytes[i] == 62 || bytes[i] == 38 || bytes[i] == 124 || bytes[i] == 94 || bytes[i] == 37 || bytes[i] == 126 || bytes[i] == 63 || bytes[i] == 58) {
+                i += 1
+            }
+            out.push(Span { kind: .Operator, text: safe_slice(line, start, i) })
+            continue
+        }
+        // Plain / ASCII punctuation run (stop before operators too!)
         let start = i
         i += 1
-        while i < n && bytes[i] < 128 && !is_ident_start(bytes[i]) && !is_digit(bytes[i]) && bytes[i] != 34 && bytes[i] != 39 && bytes[i] != 96 && bytes[i] != 47 && bytes[i] != 35 {
+        while i < n && bytes[i] < 128 && !is_ident_start(bytes[i]) && !is_digit(bytes[i])
+            && bytes[i] != 34 && bytes[i] != 39 && bytes[i] != 96 && bytes[i] != 47 && bytes[i] != 35
+            && bytes[i] != 43 && bytes[i] != 45 && bytes[i] != 42 && bytes[i] != 61 && bytes[i] != 33
+            && bytes[i] != 60 && bytes[i] != 62 && bytes[i] != 38 && bytes[i] != 124 && bytes[i] != 94
+            && bytes[i] != 37 && bytes[i] != 126 && bytes[i] != 63 && bytes[i] != 58
+        {
             i += 1
         }
         out.push(Span { kind: .Plain, text: safe_slice(line, start, i) })
@@ -314,6 +372,70 @@ pub fn highlight_line(line: str, lang: str) -> Vec<Span> {
     merged
 }
 
+/// Stateful multi-line highlighter carrying block-comment state (`/* ... */`, `<!-- ... -->`, `--[[ ... ]]`) across lines.
+pub fn highlight_lines_stateful(lines: [str], lang: str) -> Vec<Vec<Span>> {
+    let out: Vec<Vec<Span>> = []
+    let in_block = false
+    let close_pat = if lang == "html" || lang == "xml" {
+        "-->"
+    } else if lang == "lua" {
+        "]]"
+    } else {
+        "*/"
+    }
+    let open_pat = if lang == "html" || lang == "xml" {
+        "<!--"
+    } else if lang == "lua" {
+        "--[["
+    } else {
+        "/*"
+    }
+    let supports_block = lang == "blood" || lang == "arca" || lang == "go" || lang == "rust"
+        || lang == "js" || lang == "ts" || lang == "c" || lang == "java" || lang == "kotlin"
+        || lang == "scala" || lang == "swift" || lang == "dart" || lang == "csharp" || lang == "php"
+        || lang == "css" || lang == "html" || lang == "xml" || lang == "lua" || lang == "zig"
+    for line in lines {
+        if !supports_block {
+            out.push(highlight_line(line, lang))
+            continue
+        }
+        if in_block {
+            if line.contains(close_pat) {
+                let end_at = (line.find(close_pat) catch { _ => 0 }) + close_pat.len()
+                let head = safe_slice(line, 0, end_at)
+                let tail = safe_slice(line, end_at, line.len())
+                let spans: Vec<Span> = [Span { kind: .Comment, text: head }]
+                for sp in highlight_line(tail, lang) { spans.push(Span { kind: sp.kind, text: sp.text.clone() }) }
+                out.push(spans)
+                in_block = false
+            } else {
+                out.push([Span { kind: .Comment, text: line.clone() }])
+            }
+        } else if line.contains(open_pat) {
+            let start_at = line.find(open_pat) catch { _ => 0 }
+            let head = safe_slice(line, 0, start_at)
+            let rest = safe_slice(line, start_at, line.len())
+            if rest.contains(close_pat) {
+                let end_rel = (rest.find(close_pat) catch { _ => 0 }) + close_pat.len()
+                let cmt = safe_slice(rest, 0, end_rel)
+                let tail = safe_slice(rest, end_rel, rest.len())
+                let spans = highlight_line(head, lang)
+                spans.push(Span { kind: .Comment, text: cmt })
+                for sp in highlight_line(tail, lang) { spans.push(Span { kind: sp.kind, text: sp.text.clone() }) }
+                out.push(spans)
+            } else {
+                let spans = highlight_line(head, lang)
+                spans.push(Span { kind: .Comment, text: rest })
+                out.push(spans)
+                in_block = true
+            }
+        } else {
+            out.push(highlight_line(line, lang))
+        }
+    }
+    out
+}
+
 /// Resolve syntax color hex for a token kind in dark or light appearance (matching `editor_theme.go`).
 pub fn token_hex(kind: TokKind, dark: bool) -> u32 {
     if dark {
@@ -322,7 +444,7 @@ pub fn token_hex(kind: TokKind, dark: bool) -> u32 {
             .TypeName => 0x38BDF8,   // sky/cyan type
             .FuncName => 0x93C5FD,   // blue function
             .StringLit => 0x4ADE80,  // emerald string
-            .Comment => 0x7E7A8A,    // muted comment
+            .Comment => 0x9496A8,    // crisp readable muted comment (legible on diff tints too)
             .NumberLit => 0xFBBF24,  // amber number
             .PropKey => 0xF472B6,    // pink/rose json/yaml key
             .Operator => 0xCBD5E1,

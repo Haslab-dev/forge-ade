@@ -84,12 +84,12 @@ pub fn draw_agent_sidebar(
         bg: .Some(c_pane),
         color: .Some(c_text),
         pad: ui.Insets.xy(4.0, 4.0),
-        font: forge_ade_blood.core.theme.font_regular(12.0),
+        font: s.kit_theme().font(12.0, .Regular),
     })
-    let st_hdr = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_bold(10.0) })
-    let st_text = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_regular(12.0) })
-    let st_text_med = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(12.0) })
-    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: forge_ade_blood.core.theme.font_regular(11.0) })
+    let st_hdr = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(10.0, .Bold) })
+    let st_text = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Regular) })
+    let st_text_med = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(12.0, .Medium) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(11.0, .Regular) })
     let st_pill = v.style(ui.Style {
         bg: .Some(c_pane),
         border: .Some(c_border),
@@ -115,7 +115,7 @@ pub fn draw_agent_sidebar(
                 hdr_tabler_btn(s, mut v, "ag-sb-bell", "Bell", s.sidebar_filter_tab == "attention", pal, Msg.SetSidebarFilterTab { tab: bell_target })
                 if attn_cnt > 0 {
                     let st_ab = v.style(ui.Style { bg: .Some(c_warn), radius: 999.0, pad: ui.Insets.xy(3.5, 0.5) })
-                    let st_abt = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x0B0E14)), font: forge_ade_blood.core.theme.font_mono_bold(8.5) })
+                    let st_abt = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0x0B0E14)), font: s.kit_theme().font_mono(8.5, .Bold) })
                     let lbl = if attn_cnt > 9 { "9+" } else { "$attn_cnt" }
                     v.row("ag-sb-bell-bw", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start }) { mut v =>
                         v.row("ag-sb-bell-b", ui.Box { w: .Hug, h: .Fixed { pt: 13.0 }, align: .Center, justify: .Center, style: st_ab }) { mut v =>
@@ -158,7 +158,7 @@ pub fn draw_agent_sidebar(
                         radius: 999.0,
                         pad: ui.Insets.xy(6.0, 1.0),
                     })
-                    let st_fct = v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_medium(10.0) })
+                    let st_fct = v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font(10.0, .Medium) })
                     v.row("ag-sb-fchip", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: st_fchip }) { mut v =>
                         v.on_click(Msg.SetSidebarFilterTab { tab: "active" })
                         v.text("ag-sb-fct", "${s.sidebar_filter_tab} ✕", st_fct)
@@ -210,7 +210,7 @@ pub fn draw_agent_sidebar(
                 pad: ui.Insets.xy(10.0, 5.0),
             })
             let st_attn_dot = v.style(ui.Style { bg: .Some(c_warn), radius: 999.0 })
-            let st_attn_tx = v.style(ui.Style { color: .Some(c_text), font: forge_ade_blood.core.theme.font_medium(11.5) })
+            let st_attn_tx = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(11.5, .Medium) })
             v.row("ag-attn", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_attn }) { mut v =>
                 v.on_click(Msg.SetSidebarFilterTab { tab: if is_attn_active { "active" } else { "attention" } })
                 v.row("ag-attn-l", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -252,7 +252,7 @@ pub fn draw_agent_sidebar(
                 let st_pin = v.style(ui.Style { hover_bg: .Some(pal.c_hover()), radius: 7.0, pad: ui.Insets.xy(6.0, 4.5) })
                 let st_sq_ge = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(0xEAB308)), radius: 6.0 })
                 let st_sq_st = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(0xF97316)), radius: 6.0 })
-                let st_sq_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)), font: forge_ade_blood.core.theme.font_bold(9.5) })
+                let st_sq_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(0xFFFFFF)), font: s.kit_theme().font(9.5, .Bold) })
                 let ge_expanded = project_expanded(s, "General") || s.eng.workspace_root.trim().is_empty() || !s.sidebar_search.trim().is_empty()
                 v.row("ag-pin-ge", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pin }) { mut v =>
                     v.on_click(Msg.ToggleProject { name: "General" })
@@ -298,7 +298,7 @@ pub fn draw_agent_sidebar(
                         let rem = gtotal - gshown
                         v.row("ag-ge-more", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
                             v.on_click(Msg.ToggleSidebarMore)
-                            v.text("ag-ge-more-t", "Show $rem more", v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_medium(11.0) }))
+                            v.text("ag-ge-more-t", "Show $rem more", v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font(11.0, .Medium) }))
                         }
                     }
                 }
@@ -387,7 +387,7 @@ pub fn draw_agent_sidebar(
                                 radius: 4.0,
                                 pad: ui.Insets.xy(5.0, 1.0),
                             })
-                            let st_prim_t = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.ok)), font: forge_ade_blood.core.theme.font_medium(9.5) })
+                            let st_prim_t = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.ok)), font: s.kit_theme().font(9.5, .Medium) })
                             v.row("ag-pwt-$i", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_wt }) { mut v =>
                                 v.row("ag-pwtl-$i", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
                                     let _ = draw_tabler_icon(s, mut v, "ag-pwtic-$i", "GitBranch", "m", 11.0)
@@ -414,7 +414,7 @@ pub fn draw_agent_sidebar(
                             let rem = total - shown
                             v.row("ag-ds-more-$i", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
                                 v.on_click(Msg.ToggleSidebarMore)
-                                v.text("ag-dsm-t-$i", "Show $rem more", v.style(ui.Style { color: .Some(c_running), font: forge_ade_blood.core.theme.font_medium(11.0) }))
+                                v.text("ag-dsm-t-$i", "Show $rem more", v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font(11.0, .Medium) }))
                             }
                         }
                     }
@@ -558,7 +558,7 @@ priv fn draw_sidebar_session(
         radius: 4.0,
         pad: ui.Insets.xy(4.0, 1.0),
     })
-    let st_appr_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.warn)), font: forge_ade_blood.core.theme.font_semibold(9.5) })
+    let st_appr_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.warn)), font: s.kit_theme().font(9.5, .SemiBold) })
     let title = forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 26)
     let model = model_display_name(ds.model)
     let short_m = forge_ade_blood.core.fsutil.clip_ellipsis(model, 14)
@@ -572,6 +572,13 @@ priv fn draw_sidebar_session(
             title: ds.title.clone(),
             workspace_path: ds.workspace_path.clone(),
             agent_id: ds.agent_id.clone(),
+        })
+        let sid_rc = sid_menu.clone()
+        v.on_input_masked(ui.InputMask.of(.Down), { move ev =>
+            match ev.kind {
+                .Down { button: .Right, .. } => .Send(Msg.OpenContextMenuAt { kind: "session", name: "", dir: "", payload: sid_rc.clone(), x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }),
+                _ => .Pass,
+            }
         })
         v.on_right_click(Msg.OpenSessionContextMenu { session_id: sid_menu.clone() })
         if is_act {
