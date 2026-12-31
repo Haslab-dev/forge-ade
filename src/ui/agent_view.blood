@@ -577,6 +577,10 @@ pub fn draw_agent_surface(
                                             v.on_click(Msg.CopyText { text: txt.clone() })
                                             let _ = draw_tabler_icon(s, mut v, "um-cp-${m.id}", "Copy", "m", 12.5)
                                         }
+                                        v.row("um-ed-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
+                                            v.on_click(Msg.EditUserMsg { msg_id: m.id.clone() })
+                                            let _ = draw_tabler_icon(s, mut v, "um-ed-${m.id}", "Pencil", "m", 12.0)
+                                        }
                                         v.row("um-fk-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
                                             v.on_click(Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
                                             let _ = draw_tabler_icon(s, mut v, "um-fk-${m.id}", "GitFork", "m", 12.5)
@@ -726,6 +730,10 @@ pub fn draw_agent_surface(
                                             v.row("am-ffk-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
                                                 v.on_click(Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
                                                 let _ = draw_tabler_icon(s, mut v, "am-ffk-${m.id}", "GitFork", "m", 12.0)
+                                            }
+                                            v.row("am-frt-b-${m.id}", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v =>
+                                                v.on_click(Msg.RetryAssistantMsg { msg_id: m.id.clone() })
+                                                let _ = draw_tabler_icon(s, mut v, "am-frt-${m.id}", "Refresh", "m", 12.0)
                                             }
                                             if !clock.is_empty() {
                                                 v.text("am-clk-${m.id}", clock, st_muted)
@@ -966,9 +974,21 @@ pub fn draw_agent_surface(
                     v.col("comp-chg-list", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                         for ci in 0..vis_n {
                             let cf = s.eng.git_status.files[ci].path
-                            v.row("comp-chgf-$ci", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_list_row }) { mut v =>
-                                v.on_click(Msg.OpenChangesDrawerFile { path: cf.clone() })
-                                v.text("comp-chgft-$ci", cf, st_muted)
+                            v.row("comp-chgf-$ci", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_list_row }) { mut v =>
+                                v.row("comp-chgfl-$ci", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                                    v.on_click(Msg.OpenChangesDrawerFile { path: cf.clone() })
+                                    v.text("comp-chgft-$ci", cf, st_muted)
+                                }
+                                v.row("comp-chgfa-$ci", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                    v.row("comp-chgst-$ci", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                                        v.on_click(Msg.StageFile { path: cf.clone() })
+                                        let _ = draw_tabler_icon(s, mut v, "comp-chgsti-$ci", "Check", "ok", 11.5)
+                                    }
+                                    v.row("comp-chgrv-$ci", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                                        v.on_click(Msg.ConfirmDiscardFile { path: cf.clone() })
+                                        let _ = draw_tabler_icon(s, mut v, "comp-chgrvi-$ci", "Refresh", "m", 11.0)
+                                    }
+                                }
                             }
                         }
                         if fc > 5 {
@@ -1030,7 +1050,7 @@ pub fn draw_agent_surface(
                 radius: 6.0,
                 pad: ui.Insets.xy(10.0, 5.0),
             })
-            let cmds: [(str, str); 18] = [
+            let cmds: [(str, str); 19] = [
                 ("/help", "List all built-in slash commands"),
                 ("/status", "Show workspace, git, provider, and ACP summary"),
                 ("/acp", "List installed ACP CLI drivers"),
@@ -1040,6 +1060,7 @@ pub fn draw_agent_surface(
                 ("/undo", "Restore last file checkpoint"),
                 ("/compact", "Compact conversation history"),
                 ("/fork", "Fork active session from current state"),
+                ("/export", "Export active session to Markdown (.md)"),
                 ("/handoff", "Hand off context to another persona/agent"),
                 ("/plan", "Enter read-only planning mode"),
                 ("/goal", "Run autonomous goal loop until verified"),
@@ -1050,6 +1071,7 @@ pub fn draw_agent_surface(
                 ("/tasks", "Open Board Kanban view"),
                 ("/clear", "Clear messages in active session"),
             ]
+            let sks = s.eng.rakit.skills.list()
             v.col("comp-slash-menu", ui.Box { w: .Fill, max_w: 800.0, gap: 2.0, style: st_ac }) { mut v =>
                 for ci in 0..cmds.len() {
                     let (cmd_name, cmd_desc) = cmds[ci]
@@ -1059,6 +1081,22 @@ pub fn draw_agent_surface(
                             v.text("csmn-$ci", cmd_name, st_body)
                             v.text("csmd-$ci", cmd_desc, st_muted)
                         }
+                    }
+                }
+                let sk_shown: u64 = 0
+                for si in 0..sks.len() {
+                    let sk_cmd = "/skill:${sks[si].name}"
+                    if str_matches_filter(sk_cmd, pd_trim) || str_matches_filter(sks[si].description, pd_trim) {
+                        if sk_shown >= 6 { break }
+                        v.row("csk-$si", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_acr }) { mut v =>
+                            v.on_click(Msg.InsertComposerText { text: "${sk_cmd} " })
+                            v.row("cskl-$si", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                let _ = draw_tabler_icon(s, mut v, "cski-$si", "Sparkles", "a", 12.0)
+                                v.text("cskn-$si", sk_cmd, st_body)
+                            }
+                            v.text("cskd-$si", forge_ade_blood.core.fsutil.clip_ellipsis(sks[si].description, 52), st_muted)
+                        }
+                        sk_shown += 1
                     }
                 }
             }
@@ -1081,13 +1119,47 @@ pub fn draw_agent_surface(
                 for fi in 0..s.eng.workspace.files.len() {
                     let rel = s.eng.workspace.files[fi].relative_path
                     if str_matches_filter(rel, fq) {
-                        if shown >= 6 { break }
+                        if shown >= 5 { break }
                         v.row("cam-$fi", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
                             v.on_click(Msg.InsertComposerText { text: "@$rel " })
                             draw_lang_icon(s, mut v, "cami-$fi", workspace_leaf(rel), 13.0)
                             v.text("camt-$fi", rel, st_body)
                         }
                         shown += 1
+                    }
+                }
+                let t_shown: u64 = 0
+                for ti in 0..s.eng.all_sessions.len() {
+                    let ds = s.eng.all_sessions[ti]
+                    let tok = "thread:${ds.title}"
+                    if str_matches_filter(tok, fq) && !ds.title.trim().is_empty() {
+                        if t_shown >= 3 { break }
+                        v.row("cat-$ti", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
+                            v.on_click(Msg.InsertComposerText { text: "@thread:${ds.id} " })
+                            v.row("catl-$ti", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                let _ = draw_tabler_icon(s, mut v, "cati-$ti", "History", "a", 12.5)
+                                v.text("catt-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(ds.title, 44), st_body)
+                            }
+                            v.text("catm-$ti", "thread", st_muted)
+                        }
+                        t_shown += 1
+                    }
+                }
+                let m_shown: u64 = 0
+                for mi in 0..s.eng.rakit.memory.entries.len() {
+                    let me = s.eng.rakit.memory.entries[mi]
+                    let tok = "note:${me.key}"
+                    if str_matches_filter(tok, fq) || str_matches_filter(me.content, fq) {
+                        if m_shown >= 3 { break }
+                        v.row("can-$mi", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 6.0, align: .Center, style: st_acr }) { mut v =>
+                            v.on_click(Msg.InsertComposerText { text: "@note:${me.key} " })
+                            v.row("canl-$mi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                let _ = draw_tabler_icon(s, mut v, "cani-$mi", "Book", "ok", 12.5)
+                                v.text("cant-$mi", me.key, st_body)
+                            }
+                            v.text("canm-$mi", "note", st_muted)
+                        }
+                        m_shown += 1
                     }
                 }
             }
@@ -2226,6 +2298,9 @@ pub fn draw_project_context_menu(
             context_menu_item(s, mut v, "ctx-rel", "Reload Workspace", "Refresh", "", false, pal, Msg.ReloadAll)
         } else {
             context_menu_item(s, mut v, "ctx-new", "New task in ${name}", "Plus", "", false, pal, Msg.NewTaskInProject { name: name.clone(), dir: dir.clone() })
+            if name != "General" && !name.is_empty() {
+                context_menu_item(s, mut v, "ctx-cust", "Customize Icon & Color…", "Palette", "", false, pal, Msg.OpenProjectCustomize { name: name.clone() })
+            }
             if kind == "rail" {
                 context_menu_item(s, mut v, "ctx-rm", "Remove from Shortcuts", "Trash", "", true, pal, Msg.RemoveRailShortcut { name: name.clone() })
             } else if name != "General" && !name.is_empty() {

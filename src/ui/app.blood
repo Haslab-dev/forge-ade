@@ -379,6 +379,9 @@ priv fn try_slash_command(mut s: AppState, prompt: str) -> bool {
             return true
         }
         reply = "No active session to fork."
+    } else if tr == "/export" {
+        s.pending = .ExportSessionMd { session_id: sid }
+        return true
     } else if tr == "/handoff" {
         s.active_modal = .Handoff
         return true
@@ -2168,6 +2171,85 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .ExportSessionMd { session_id: sid }
             s.context_menu_kind = ""
             s.context_session_id = ""
+        }
+        .RetryAssistantMsg { msg_id } => {
+            let sid = s.active_session_id.clone()
+            if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+                let target_pos: Option<u64> = .None
+                for mi in 0..s.eng.rakit.agents.sessions[idx].messages.len() {
+                    if s.eng.rakit.agents.sessions[idx].messages[mi].id == msg_id {
+                        target_pos = .Some(mi)
+                        break
+                    }
+                }
+                if target_pos is .Some(pos) {
+                    let prev_prompt = ""
+                    let j = pos
+                    while j > 0 {
+                        j -= 1
+                        if s.eng.rakit.agents.sessions[idx].messages[j].role == "user" {
+                            prev_prompt = s.eng.rakit.agents.sessions[idx].messages[j].text()
+                            break
+                        }
+                    }
+                    if !prev_prompt.trim().is_empty() {
+                        if pos + 1 == s.eng.rakit.agents.sessions[idx].messages.len() {
+                            try { let _ = s.eng.rakit.agents.sessions[idx].messages.pop()? } catch { _ => {} }
+                        }
+                        let n = s.eng.rakit.agents.sessions[idx].messages.len()
+                        let mid = "stream-${n + 1}"
+                        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text(mid, ""))
+                        s.streaming_msg_id = mid
+                        s.eng.rakit.agents.sessions[idx].state = .Running
+                        s.pending_prompt_text = prev_prompt.trim()
+                        s.status_banner = "Retrying"
+                        s.chat_follow_bottom = true
+                        s.pending = .ContinueTurn
+                    }
+                }
+            }
+        }
+        .EditUserMsg { msg_id } => {
+            let sid = s.active_session_id.clone()
+            if s.eng.rakit.agents.get_session(sid) is .Some(ss) {
+                for m in ss.messages {
+                    if m.id == msg_id {
+                        s.prompt_draft = m.text()
+                        s.composer_expanded = true
+                        cmds.focus(ui.key("prompt-in"))
+                        s.toast_message = "Loaded prompt into composer"
+                        s.toast_tone = .Info
+                        break
+                    }
+                }
+            }
+        }
+        .OpenProjectCustomize { name } => {
+            s.customize_project_name = name.clone()
+            s.customize_project_icon = s.eng.project_custom_icons.lookup(name) ?? ""
+            s.customize_project_color = s.eng.project_custom_colors.lookup(name) ?? ""
+            s.context_menu_kind = ""
+            s.active_modal = .ProjectCustomize
+        }
+        .SetCustomizeIcon { icon } => s.customize_project_icon = icon,
+        .SetCustomizeColor { color_hex } => s.customize_project_color = color_hex,
+        .SaveProjectCustomize => {
+            let pname = s.customize_project_name.clone()
+            let ic = s.customize_project_icon.clone()
+            let col = s.customize_project_color.clone()
+            if !pname.is_empty() {
+                s.pending = .SaveProjectCustomize { name: pname, icon: ic, color_hex: col }
+            }
+            s.active_modal = .None
+        }
+        .ResetProjectCustomize => {
+            let pname = s.customize_project_name.clone()
+            s.customize_project_icon = ""
+            s.customize_project_color = ""
+            if !pname.is_empty() {
+                s.pending = .SaveProjectCustomize { name: pname, icon: "", color_hex: "" }
+            }
+            s.active_modal = .None
         }
         .CloseOtherSessions { keep_id } => {
             let next: Vec<str> = []
@@ -4162,6 +4244,11 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.toast_message = "No active session to export"
                 s.toast_tone = .Warning
             }
+        }
+        .SaveProjectCustomize { name, icon, color_hex } => {
+            s.eng.set_project_customization(name.clone(), icon, color_hex)
+            s.toast_message = "Updated style for ${name}"
+            s.toast_tone = .Success
         }
         .PickAttachments => {
             let paths = forge_ade_blood.core.wkwebview.pick_files("Attach Files or Images")

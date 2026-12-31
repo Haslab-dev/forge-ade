@@ -45,6 +45,7 @@ pub struct RakitEngine {
     mcp: forge_ade_blood.rakit.mcp.MCPManager
     plan_mode: forge_ade_blood.rakit.tools_ext.PlanModeState
     file_state: forge_ade_blood.rakit.tools_ext.FileStateTracker
+    perm_settings: forge_ade_blood.rakit.permission.Settings = forge_ade_blood.rakit.permission.Settings {}
     session_allow: Vec<str> = []
     turns: Vec<SessionTurnState> = []
     checkpoint_turn: u64 = 0
@@ -93,8 +94,29 @@ pub fn RakitEngine.load(mut e: RakitEngine) needs { std.sys.Env, std.sys.Fs, std
     e.memory.reload()
     e.skills.reload()
     e.hooks.load_from_disk(e.home)
+    e.load_permission_settings()
     e.canonical = forge_ade_blood.rakit.agentconfig.load_canonical_config(e.workspace, e.home)
     e.mcp.load_from_canonical(e.canonical)
+}
+
+/// Load permission rules (`allow`/`deny`/`ask`/`disallowed_tools`) from `<home>/permissions.json`
+/// and `<workspace>/.forge/permissions.json`.
+pub fn RakitEngine.load_permission_settings(mut e: RakitEngine) needs { std.sys.Fs } {
+    let merged = forge_ade_blood.rakit.permission.Settings {}
+    let paths: Vec<str> = []
+    if !e.home.is_empty() { paths.push(std.path.join(e.home, "permissions.json")) }
+    if !e.workspace.is_empty() { paths.push(std.path.join(e.workspace, ".forge/permissions.json")) }
+    for p in paths {
+        if !(std.sys.Fs.exists(p) ?? false) { continue }
+        let raw = std.sys.Fs.read_text(p) catch { _ => continue }
+        let parsed = std.json.decode<forge_ade_blood.rakit.permission.Settings>(raw) catch { _ => continue }
+        for r in parsed.permissions.allow { merged.permissions.allow.push(r.clone()) }
+        for r in parsed.permissions.deny { merged.permissions.deny.push(r.clone()) }
+        for r in parsed.permissions.ask { merged.permissions.ask.push(r.clone()) }
+        for d in parsed.disallowed_tools { merged.disallowed_tools.push(d.clone()) }
+        if !parsed.mode.trim().is_empty() { merged.mode = parsed.mode }
+    }
+    e.perm_settings = merged
 }
 
 /// Persist providers and sessions to disk.
@@ -125,7 +147,17 @@ pub fn RakitEngine.execute_tool_checked(
     for sa in e.session_allow {
         if sa == canon { allowed_in_session = true }
     }
-    let perm_ctx = forge_ade_blood.rakit.permission.PermContext { mode: perm_mode }
+    let sa_rules: Vec<forge_ade_blood.rakit.permission.Rule> = []
+    for sa in e.session_allow {
+        sa_rules.push(forge_ade_blood.rakit.permission.Rule.parse(sa))
+    }
+    let perm_ctx = forge_ade_blood.rakit.permission.PermContext {
+        mode: perm_mode,
+        plan_enabled: perm_mode == .Plan,
+        rules: e.perm_settings.permissions.clone(),
+        session_allow: sa_rules,
+        disallowed: e.perm_settings.disallowed_tools.clone(),
+    }
     let decision = forge_ade_blood.rakit.permission.check(canon, spec.to_perm_meta(), args, perm_ctx)
     if !allowed_in_session {
         match decision.action {

@@ -23,6 +23,30 @@ pub fn icon_presets() -> Vec<str> {
     ]
 }
 
+/// Curated hex swatch labels paired with RGB values for JSON persistence.
+pub fn color_swatch_hexes() -> Vec<(str, u32)> {
+    [
+        ("#818CF8", 0x818CF8),
+        ("#38BDF8", 0x38BDF8),
+        ("#22C55E", 0x22C55E),
+        ("#F59E0B", 0xF59E0B),
+        ("#F43F5E", 0xF43F5E),
+        ("#A78BFA", 0xA78BFA),
+        ("#2DD4BF", 0x2DD4BF),
+        ("#FB923C", 0xFB923C),
+    ]
+}
+
+/// Parse a `#RRGGBB` swatch hex string back to RGB `u32` (returns `0` if invalid/empty).
+pub fn parse_swatch_hex(hex: str) -> u32 {
+    let target = hex.trim()
+    if target.is_empty() { return 0 }
+    for (h, v) in color_swatch_hexes() {
+        if h == target { return v }
+    }
+    0
+}
+
 /// Deterministic project badge color from project name when no explicit override is configured.
 pub fn default_color_for_project(name: str) -> u32 {
     let swatches = color_swatches()

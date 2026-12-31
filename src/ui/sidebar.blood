@@ -342,7 +342,18 @@ pub fn draw_agent_sidebar(
                             let _ = draw_tabler_icon(s, mut v, "ag-pc-$i", if expanded { "ChevronDown" } else { "ChevronRight" }, "m", 12.0)
                             let _ = draw_cached_icon(s, mut v, "ag-pa-$i", "proj-${leaf}", 18.0)
                             if !icon_ready(s, "proj-${leaf}") {
-                                avatar_squircle(mut v, "ag-pf-$i", leaf, 18.0, i)
+                                let cust_ic = s.eng.project_custom_icons.lookup(leaf) ?? ""
+                                let cust_hex = s.eng.project_custom_colors.lookup(leaf) ?? ""
+                                if !cust_ic.is_empty() || !cust_hex.is_empty() {
+                                    let crgb = forge_ade_blood.ui.project_customization.parse_swatch_hex(cust_hex)
+                                    let bg_rgb = if crgb != 0 { crgb } else { forge_ade_blood.ui.project_customization.default_color_for_project(leaf) }
+                                    let st_cb = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(bg_rgb, 0.22)), border: .Some(forge_ade_blood.core.theme.rgbaf(bg_rgb, 0.55)), border_w: 1.0, radius: 5.0 })
+                                    v.row("ag-pcst-$i", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: st_cb }) { mut v =>
+                                        let _ = draw_tabler_icon(s, mut v, "ag-pcsti-$i", if cust_ic.is_empty() { "Folder" } else { cust_ic }, "a", 11.5)
+                                    }
+                                } else {
+                                    avatar_squircle(mut v, "ag-pf-$i", leaf, 18.0, i)
+                                }
                             }
                             v.text("ag-pn-$i", leaf, if is_cur { st_text_med } else { st_text })
                         }

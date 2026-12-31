@@ -213,6 +213,7 @@ pub enum ActiveModal {
     CustomCommands
     ApprovalQueue
     NewBot
+    ProjectCustomize
 }
 
 /// Continuous mouse-drawn stroke segment on Studio Paint canvas.
@@ -355,6 +356,7 @@ pub enum PendingAction {
     MusicPrev
     RunMcpPlayground
     PruneWorktrees
+    SaveProjectCustomize { name: str, icon: str, color_hex: str }
 }
 
 /// UI messages emitted by controls in the ForgeADE Blood desktop window.
@@ -817,6 +819,13 @@ pub enum Msg {
     ToggleProviderEnabled { provider_id: str }
     DeleteProviderById { provider_id: str }
     FetchProviderModelsById { provider_id: str }
+    RetryAssistantMsg { msg_id: str }
+    EditUserMsg { msg_id: str }
+    OpenProjectCustomize { name: str }
+    SetCustomizeIcon { icon: str }
+    SetCustomizeColor { color_hex: str }
+    SaveProjectCustomize
+    ResetProjectCustomize
 }
 
 /// Complete desktop application state (holds engine + view drafts).
@@ -904,6 +913,9 @@ pub struct AppState {
     context_menu_payload: str = ""
     context_menu_x: f32 = 0.0
     context_menu_y: f32 = 0.0
+    customize_project_name: str = ""
+    customize_project_icon: str = ""
+    customize_project_color: str = ""
     editor_hscroll_px: f32 = 0.0
     editor_hscroll_cols: u64 = 0
     pane_hscroll_px: f32 = 0.0

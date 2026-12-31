@@ -34,6 +34,8 @@ pub struct ForgeEngine {
     project_order: Vec<str> = []
     project_icon_names: Vec<str> = []
     project_icon_paths: Vec<str> = []
+    project_custom_icons: Map<str, str> = Map.new()
+    project_custom_colors: Map<str, str> = Map.new()
     rail_pinned_projects: Vec<str> = []
     rail_hidden_projects: Vec<str> = []
     cached_rail_shortcuts: Vec<RailShortcut> = []
@@ -223,6 +225,8 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
     }
     eng.project_icon_names = []
     eng.project_icon_paths = []
+    eng.project_custom_icons = Map.new()
+    eng.project_custom_colors = Map.new()
     if (cur.opt_field("project_icons") catch { _ => .None }) is .Some(icons) {
         for name in eng.project_order {
             if (icons.opt_field(name) catch { _ => .None }) is .Some(cfg) {
@@ -230,6 +234,21 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
                 if !path.is_empty() {
                     eng.project_icon_names.push(name.clone())
                     eng.project_icon_paths.push(path)
+                }
+                let ic = cfg.str_or("icon", "") catch { _ => "" }
+                if !ic.is_empty() { eng.project_custom_icons.insert(name.clone(), ic) }
+                let col = cfg.str_or("color", "") catch { _ => "" }
+                if !col.is_empty() { eng.project_custom_colors.insert(name.clone(), col) }
+            }
+        }
+        for wp in eng.recent_workspaces {
+            let leaf = project_name_for_path(wp)
+            if !leaf.is_empty() && !eng.project_custom_icons.contains(leaf) {
+                if (icons.opt_field(leaf) catch { _ => .None }) is .Some(cfg) {
+                    let ic = cfg.str_or("icon", "") catch { _ => "" }
+                    if !ic.is_empty() { eng.project_custom_icons.insert(leaf.clone(), ic) }
+                    let col = cfg.str_or("color", "") catch { _ => "" }
+                    if !col.is_empty() { eng.project_custom_colors.insert(leaf.clone(), col) }
                 }
             }
         }
@@ -941,6 +960,51 @@ pub fn ForgeEngine.latest_session_for_project(eng: ForgeEngine, name: str) -> Op
         }
     }
     found
+}
+
+/// Save a project's Tabler icon and swatch color override into `ui-prefs.json` `project_icons`
+/// while preserving any existing `kind` / `image_path` fields set by Go ForgeADE.
+pub fn ForgeEngine.set_project_customization(mut eng: ForgeEngine, name: str, icon: str, color_hex: str) needs { std.sys.Fs } {
+    let key = name.trim()
+    if key.is_empty() { return }
+    if icon.is_empty() {
+        let _ = eng.project_custom_icons.remove(key)
+    } else {
+        eng.project_custom_icons.insert(key.clone(), icon.clone())
+    }
+    if color_hex.is_empty() {
+        let _ = eng.project_custom_colors.remove(key)
+    } else {
+        eng.project_custom_colors.insert(key.clone(), color_hex.clone())
+    }
+    if eng.data_dir.is_empty() { return }
+    std.sys.Fs.make_dir_all(eng.data_dir) catch { _ => return }
+    let path = std.path.join(eng.data_dir, "ui-prefs.json")
+    let doc = if std.sys.Fs.exists(path) ?? false {
+        let prev = std.sys.Fs.read_text(path) catch { _ => "{}" }
+        if prev.trim().starts_with("{") { prev } else { "{}" }
+    } else {
+        "{}"
+    }
+    let cur = std.json.Cursor.new(doc)
+    let icons_obj = if (cur.opt_field("project_icons") catch { _ => .None }) is .Some(pi) {
+        let raw_pi = try { std.text.from_utf8_slice(pi.raw()?)? } catch { _ => "{}" }
+        if raw_pi.trim().starts_with("{") { raw_pi } else { "{}" }
+    } else {
+        "{}"
+    }
+    let pi_cur = std.json.Cursor.new(icons_obj)
+    let entry_obj = if (pi_cur.opt_field(key) catch { _ => .None }) is .Some(ex) {
+        let raw_ex = try { std.text.from_utf8_slice(ex.raw()?)? } catch { _ => "{}" }
+        if raw_ex.trim().starts_with("{") { raw_ex } else { "{}" }
+    } else {
+        "{}"
+    }
+    entry_obj = upsert_json_str(entry_obj, "icon", icon)
+    entry_obj = upsert_json_str(entry_obj, "color", color_hex)
+    icons_obj = upsert_json_raw(icons_obj, key, entry_obj)
+    doc = upsert_json_raw(doc, "project_icons", icons_obj)
+    write_file_atomic(path, doc) catch { _ => {} }
 }
 
 pub fn ForgeEngine.save_all(eng: ForgeEngine) needs { std.sys.Fs } fails { std.sys.IoError } {

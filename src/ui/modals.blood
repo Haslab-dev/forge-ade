@@ -898,6 +898,75 @@ pub fn draw_active_modal(
                     }
                 }
             }
+            .ProjectCustomize => {
+                let pname = s.customize_project_name.clone()
+                let sel_icon = s.customize_project_icon.clone()
+                let sel_hex = s.customize_project_color.clone()
+                let preview_rgb = forge_ade_blood.ui.project_customization.parse_swatch_hex(sel_hex)
+                let badge_rgb = if preview_rgb != 0 { preview_rgb } else { forge_ade_blood.ui.project_customization.default_color_for_project(pname) }
+                let kt = s.kit_theme()
+                v.col("m-pcust", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(440.0, v.width()) }, h: .Hug, gap: 12.0, style: st_card }) { mut v =>
+                    v.row("pc-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("pc-hl", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let st_pb = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(badge_rgb, 0.22)), border: .Some(forge_ade_blood.core.theme.rgb(badge_rgb)), border_w: 1.0, radius: 7.0 })
+                            v.row("pc-prev", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st_pb }) { mut v =>
+                                let _ = draw_tabler_icon(s, mut v, "pc-prev-ic", if sel_icon.is_empty() { "Folder" } else { sel_icon }, "a", 15.0)
+                            }
+                            v.text("pc-t", "Customize ${pname}", st_h)
+                        }
+                        forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "pc-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
+                    }
+                    v.text("pc-ilbl", "Tabler Icon", st_mu)
+                    let presets = forge_ade_blood.ui.project_customization.icon_presets()
+                    v.col("pc-igrid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        for row_i in 0..2 {
+                            v.row("pc-ir-$row_i", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                for col_i in 0..7 {
+                                    let idx = row_i * 7 + col_i
+                                    if idx >= presets.len() { break }
+                                    let ic_name = presets[idx]
+                                    let is_sel = sel_icon == ic_name
+                                    let st_it = v.style(ui.Style {
+                                        bg: .Some(if is_sel { forge_ade_blood.core.theme.rgbaf(pal.accent, 0.22) } else { forge_ade_blood.core.theme.rgb(pal.elevated) }),
+                                        border: .Some(if is_sel { forge_ade_blood.core.theme.rgb(pal.accent) } else { pal.c_border() }),
+                                        border_w: 1.0,
+                                        hover_bg: .Some(pal.c_hover()),
+                                        radius: 8.0,
+                                    })
+                                    v.row("pc-ib-$idx", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: st_it }) { mut v =>
+                                        v.on_click(Msg.SetCustomizeIcon { icon: ic_name.clone() })
+                                        let _ = draw_tabler_icon(s, mut v, "pc-ii-$idx", ic_name, if is_sel { "a" } else { "m" }, 16.0)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    v.text("pc-clbl", "Badge Color", st_mu)
+                    let swatches = forge_ade_blood.ui.project_customization.color_swatch_hexes()
+                    v.row("pc-swrow", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        for si in 0..swatches.len() {
+                            let (hex_s, rgb_v) = swatches[si]
+                            let is_sel = sel_hex == hex_s
+                            let st_sw = v.style(ui.Style {
+                                bg: .Some(forge_ade_blood.core.theme.rgb(rgb_v)),
+                                border: .Some(if is_sel { forge_ade_blood.core.theme.rgb(0xFFFFFF) } else { pal.c_border() }),
+                                border_w: if is_sel { 2.0 } else { 1.0 },
+                                radius: 999.0,
+                            })
+                            v.row("pc-sw-$si", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, style: st_sw }) { mut v =>
+                                v.on_click(Msg.SetCustomizeColor { color_hex: hex_s.clone() })
+                            }
+                        }
+                    }
+                    v.row("pc-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        chip_btn(mut v, "pc-rst", "Reset Default", "", false, pal, Msg.ResetProjectCustomize)
+                        v.row("pc-ar", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                            chip_btn(mut v, "pc-c", "Cancel", "", false, pal, Msg.CloseOverlays)
+                            primary_btn(mut v, "pc-ok", "Save Style", "", pal, Msg.SaveProjectCustomize)
+                        }
+                    }
+                }
+            }
         }
         }
     }

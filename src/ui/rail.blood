@@ -235,7 +235,18 @@ pub fn draw_nav_rail(
                             v.on_click(Msg.OpenRailProject { name: sc.name.clone(), dir: sc.path.clone() })
                             v.row("r-ws-icw-$i", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v =>
                                 if !draw_cached_icon(s, mut v, "r-wsi-$i", "proj-${sc.name}", 22.0) {
-                                    v.text("r-wst-$i", workspace_monogram(sc.name), st_ws_tx)
+                                    let cust_ic = s.eng.project_custom_icons.lookup(sc.name) ?? ""
+                                    let cust_hex = s.eng.project_custom_colors.lookup(sc.name) ?? ""
+                                    if !cust_ic.is_empty() || !cust_hex.is_empty() {
+                                        let crgb = forge_ade_blood.ui.project_customization.parse_swatch_hex(cust_hex)
+                                        let bg_rgb = if crgb != 0 { crgb } else { forge_ade_blood.ui.project_customization.default_color_for_project(sc.name) }
+                                        let st_rcb = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(bg_rgb, 0.24)), radius: 6.0 })
+                                        v.row("r-wsc-$i", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: st_rcb }) { mut v =>
+                                            let _ = draw_tabler_icon(s, mut v, "r-wsci-$i", if cust_ic.is_empty() { "Folder" } else { cust_ic }, "a", 15.0)
+                                        }
+                                    } else {
+                                        v.text("r-wst-$i", workspace_monogram(sc.name), st_ws_tx)
+                                    }
                                 }
                             }
                             if p_appr || p_run {

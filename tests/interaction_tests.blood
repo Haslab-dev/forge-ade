@@ -159,4 +159,48 @@ test "project_customization provides valid Tabler icon presets and deterministic
     let c1 = forge_ade_blood.ui.project_customization.default_color_for_project("forge-ade-blood")
     let c2 = forge_ade_blood.ui.project_customization.default_color_for_project("forge-ade-blood")
     assert(c1 == c2 && c1 != 0)
+    assert(forge_ade_blood.ui.project_customization.parse_swatch_hex("#818CF8") == 0x818CF8)
+    assert(forge_ade_blood.ui.project_customization.parse_swatch_hex("invalid") == 0)
+}
+
+test "RakitEngine loads permission rules and enforces disallowed_tools and deny rules" {
+    provide { std.sys.Host } {
+        let home = "/tmp/forge-ade-perm-test-home"
+        let ws = "/tmp/forge-ade-perm-test-ws"
+        std.sys.Fs.make_dir_all(home) catch { _ => {} }
+        std.sys.Fs.make_dir_all(ws) catch { _ => {} }
+        let perms_json = "{\"mode\":\"build\",\"permissions\":{\"allow\":[],\"deny\":[{\"tool\":\"Bash\",\"pattern\":\"rm -rf:*\"}],\"ask\":[]},\"disallowed_tools\":[\"delete_file\"]}"
+        let _ = forge_ade_blood.core.fsutil.write_text_atomic(std.path.join(home, "permissions.json"), perms_json)
+        let eng = forge_ade_blood.rakit.engine.RakitEngine.new(home, ws)
+        eng.load_permission_settings()
+        assert(eng.perm_settings.permissions.deny.len() == 1)
+        assert(eng.perm_settings.disallowed_tools.len() == 1)
+        let args: Map<str, str> = Map.new()
+        args.insert("command", "rm -rf /tmp/nonexistent")
+        let out = eng.execute_tool_checked("s-perm", "bash", args, .Yolo)
+        assert(out.is_error && out.output.contains("permission denied"))
+        std.sys.Fs.remove_tree(home) catch { _ => {} }
+        std.sys.Fs.remove_tree(ws) catch { _ => {} }
+    }
+}
+
+test "EditUserMsg loads prompt into composer without deleting history" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let ns = eng.rakit.agents.create_session("orchestrator", "/tmp", "Test")
+        let sid = ns.id.clone()
+        if eng.rakit.agents.get_session_index(sid) is .Some(idx) {
+            eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("u-1", "hello edit me"))
+        }
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.active_session_id = sid.clone()
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.EditUserMsg { msg_id: "u-1" }, ui.Cmds.new())
+        assert(st.prompt_draft == "hello edit me")
+        assert(st.composer_expanded)
+        if st.eng.rakit.agents.get_session(sid) is .Some(ss) {
+            assert(ss.messages.len() == 1)
+        } else {
+            assert(false)
+        }
+    }
 }
