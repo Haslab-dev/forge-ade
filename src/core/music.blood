@@ -121,6 +121,40 @@ pub fn add_track(mut st: MusicState, path: str, title: str = "") {
     st.tracks.push(MusicTrack { id, path: clean, title: lbl })
 }
 
+/// Return true if `path` has a supported audio extension.
+pub fn is_audio_file(path: str) -> bool {
+    let low = forge_ade_blood.rakit.permission.to_lower_ascii(path)
+    low.ends_with(".mp3") || low.ends_with(".m4a") || low.ends_with(".wav")
+        || low.ends_with(".flac") || low.ends_with(".aac") || low.ends_with(".ogg") || low.ends_with(".opus")
+}
+
+/// Recursively scan `root_dir` for audio tracks (capped safely at `max_tracks`).
+pub fn scan_music_dir(root_dir: str, max_tracks: u64 = 500) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let clean = root_dir.trim()
+    if clean.is_empty() || !(std.sys.Fs.exists(clean) ?? false) {
+        return found
+    }
+    let stack: Vec<str> = [clean]
+    let qi: u64 = 0
+    while qi < stack.len() && found.len() < max_tracks {
+        let dir = stack[qi].clone()
+        qi += 1
+        let entries = std.sys.Fs.list(dir) catch { _ => continue }
+        for e in entries {
+            if found.len() >= max_tracks { break }
+            if e.name.starts_with(".") { continue }
+            let full = std.path.join(dir, e.name)
+            if e.kind is .Dir {
+                stack.push(full)
+            } else if is_audio_file(e.name) {
+                found.push(full)
+            }
+        }
+    }
+    found
+}
+
 /// Start playing a local audio file via macOS `afplay` (never opens Apple Music.app, shell-safe).
 pub fn play_local_track(track_path: str, volume_pct: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
     stop_local_audio()

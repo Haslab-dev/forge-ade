@@ -592,3 +592,25 @@ test "5-field cron evaluator supports steps, ranges, lists, sunday=7, and natura
     assert(!forge_ade_blood.core.integrations.cron_matches_local("tiap jam", 5, 14, 1, 1, 1))
     assert(forge_ade_blood.core.integrations.cron_matches_local("weekday", 0, 9, 1, 1, 4))
 }
+
+test "formatter selector and recursive music folder scanner work accurately" {
+    assert(forge_ade_blood.core.editor_scope.formatter_for_path("main.go") is .Some(_))
+    assert(forge_ade_blood.core.editor_scope.formatter_for_path("config.json") is .Some(_))
+    assert(forge_ade_blood.core.editor_scope.formatter_for_path("src/app.tsx") is .Some(_))
+    assert(forge_ade_blood.core.editor_scope.formatter_for_path("photo.png") is .None)
+
+    assert(forge_ade_blood.core.music.is_audio_file("song.mp3"))
+    assert(forge_ade_blood.core.music.is_audio_file("track.FLAC"))
+    assert(!forge_ade_blood.core.music.is_audio_file("notes.md"))
+    provide { std.sys.Host } {
+        let tmp = forge_ade_blood.core.fsutil.temp_path("blood-mus", "dir")
+        let sub = std.path.join(tmp, "album")
+        std.sys.Fs.make_dir_all(sub) catch { _ => assert(false) }
+        std.sys.write_text(std.path.join(tmp, "a.mp3"), "x") catch { _ => assert(false) }
+        std.sys.write_text(std.path.join(sub, "b.m4a"), "x") catch { _ => assert(false) }
+        std.sys.write_text(std.path.join(sub, "readme.txt"), "x") catch { _ => assert(false) }
+        let found = forge_ade_blood.core.music.scan_music_dir(tmp, 100)
+        std.sys.Fs.remove_tree(tmp) catch { _ => {} }
+        assert(found.len() == 2)
+    }
+}

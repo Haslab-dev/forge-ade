@@ -240,6 +240,9 @@ pub fn draw_editor_surface(
                     }
                 }
                 v.row("ed-tab-r", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    if !s.editor_path.is_empty() && forge_ade_blood.core.editor_scope.formatter_for_path(s.editor_path) is .Some(_) {
+                        chip_btn(mut v, "ed-fmt", "Format", "", false, pal, Msg.EditorFormatDocument)
+                    }
                     if s.editor_dirty {
                         v.text("ed-bc-dirty", "Modified", st_warn)
                     } else if !s.editor_status.is_empty() {
@@ -343,18 +346,42 @@ pub fn draw_editor_surface(
                     let ed_is_img = ed_lower.ends_with(".png") || ed_lower.ends_with(".jpg") || ed_lower.ends_with(".jpeg") || ed_lower.ends_with(".webp") || ed_lower.ends_with(".gif") || ed_lower.ends_with(".svg")
                     let ed_is_pdf = ed_lower.ends_with(".pdf")
                     if ed_is_img {
-                        v.col("ed-img-view", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(24.0) }) { mut v =>
-                            v.row("ed-img-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+                        let zoom_f = s.editor_img_zoom_pct.to_f32() / 100.0
+                        let st_checker = v.style(ui.Style {
+                            bg: .Some(if s.editor_img_checker {
+                                ui.Color.over_srgb(c_canvas, c_text, if s.eng.theme.dark { 0.08 } else { 0.06 })
+                            } else {
+                                c_canvas
+                            }),
+                            border: .Some(pal.c_border_subtle()),
+                            border_w: 1.0,
+                            radius: 10.0,
+                            pad: ui.Insets.all(16.0),
+                        })
+                        v.col("ed-img-view", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                            v.row("ed-img-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
                                 let dim_lbl = if s.drawer_img_w > 0 && s.drawer_img_h > 0 {
                                     "${workspace_leaf(s.editor_path)}  ·  ${s.drawer_img_w} × ${s.drawer_img_h} px"
                                 } else {
                                     "${workspace_leaf(s.editor_path)}  ·  IMAGE"
                                 }
                                 v.text("ed-img-n", dim_lbl, st_text)
-                                chip_btn(mut v, "ed-img-rev", "Reveal in Finder", "", false, pal, Msg.RevealInFinder)
+                                v.row("ed-img-ctl", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                    hdr_tabler_btn(s, mut v, "ed-img-prev", "ChevronLeft", false, pal, Msg.EditorImgStep { delta: -1 })
+                                    hdr_tabler_btn(s, mut v, "ed-img-next", "ChevronRight", false, pal, Msg.EditorImgStep { delta: 1 })
+                                    chip_btn(mut v, "ed-img-zout", "−", "", false, pal, Msg.EditorImgZoom { delta: -25 })
+                                    chip_btn(mut v, "ed-img-zrst", "${s.editor_img_zoom_pct}%", "", s.editor_img_zoom_pct == 100, pal, Msg.EditorImgResetZoom)
+                                    chip_btn(mut v, "ed-img-zin", "+", "", false, pal, Msg.EditorImgZoom { delta: 25 })
+                                    chip_btn(mut v, "ed-img-chk", "Matte", "", s.editor_img_checker, pal, Msg.EditorImgToggleChecker)
+                                    chip_btn(mut v, "ed-img-rev", "Reveal", "", false, pal, Msg.RevealInFinder)
+                                }
                             }
-                            if !draw_cached_image_fit(s, mut v, "ed-img-bmp", "img-${s.editor_path}", 860.0, 560.0) {
-                                v.text("ed-img-ld", "Loading image preview: ${s.editor_path}...", st_muted)
+                            v.scroll("ed-img-sc", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st_scroll }) { mut v =>
+                                v.col("ed-img-stage", ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: st_checker }) { mut v =>
+                                    if !draw_cached_image_fit(s, mut v, "ed-img-bmp", "img-${s.editor_path}", 860.0 * zoom_f, 560.0 * zoom_f) {
+                                        v.text("ed-img-ld", "Loading image preview: ${s.editor_path}...", st_muted)
+                                    }
+                                }
                             }
                         }
                     } else if ed_is_pdf {

@@ -310,6 +310,8 @@ pub enum PendingAction {
     SaveBoard
     SaveBots
     SaveSessions
+    EditorFormatDocument
+    MusicImportFolder
     ContinueTurn
     LoadBotInspectorTasks { bot_id: str }
     LoadBotTaskModal { session_id: str }
@@ -819,6 +821,11 @@ pub enum Msg {
     EditorToggleMdPreview
     EditorToggleFindWholeWord
     EditorToggleCaseSensitive
+    EditorFormatDocument
+    EditorImgZoom { delta: i32 }
+    EditorImgResetZoom
+    EditorImgToggleChecker
+    EditorImgStep { delta: i32 }
     InlineAiAccept
     InlineAiDiscard
     SetProjectSearchMode { mode: str }
@@ -923,6 +930,7 @@ pub enum Msg {
     EditorJumpToLine { line: u64 }
     OpenNewTaskInCol { status: str }
     MusicAddTracks
+    MusicImportFolder
     MusicRemoveTrack { index: u64 }
     MusicAdjustVolume { delta: i32 }
     StudioToggleStar { index: u64 }
@@ -1411,6 +1419,8 @@ pub struct AppState {
     editor_replace_draft: str = ""
     editor_find_match_idx: u64 = 0
     editor_find_whole_word: bool = false
+    editor_img_zoom_pct: u64 = 100
+    editor_img_checker: bool = true
     editor_diff_mode: bool = false
     editor_md_preview: bool = false
     editor_search_case: bool = false

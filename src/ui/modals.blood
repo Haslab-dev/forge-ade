@@ -637,6 +637,7 @@ pub fn draw_active_modal(
                             chip_btn(mut v, "mus-shuf", if s.music_shuffle { "Shuffle: On" } else { "Shuffle" }, "", s.music_shuffle, pal, Msg.MusicToggleShuffle)
                             let rep_lbl = if s.music_repeat_mode == 2u8 { "Repeat: 1" } else if s.music_repeat_mode == 1u8 { "Repeat: All" } else { "Repeat: Off" }
                             chip_btn(mut v, "mus-rep", rep_lbl, "", s.music_repeat_mode > 0u8, pal, Msg.MusicCycleRepeat)
+                            chip_tabler_btn(s, mut v, "mus-fld", "Folder", "Folder", false, pal, Msg.MusicImportFolder)
                         }
                         if !s.music_tracks.is_empty() {
                             chip_btn(mut v, "mus-clr", "Clear Playlist", "", false, pal, Msg.MusicClearPlaylist)

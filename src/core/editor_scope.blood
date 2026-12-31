@@ -158,3 +158,59 @@ pub fn replace_all_in_file(content: str, query: str, replacement: str) -> str {
     }
     content.replace(query, replacement)
 }
+
+/// Choose a real local CLI formatter command for `rel_path` (returns `(bin, args)` or `.None`).
+pub fn formatter_for_path(rel_path: str) -> Option<(str, Vec<str>)> {
+    let low = forge_ade_blood.rakit.permission.to_lower_ascii(rel_path)
+    if low.ends_with(".go") {
+        return .Some(("gofmt", []))
+    }
+    if low.ends_with(".rs") {
+        return .Some(("rustfmt", ["--edition", "2021"]))
+    }
+    if low.ends_with(".json") {
+        return .Some(("python3", ["-m", "json.tool"]))
+    }
+    if low.ends_with(".py") {
+        return .Some(("ruff", ["format", "--stdin-filename", rel_path.clone(), "-"]))
+    }
+    if low.ends_with(".ts") || low.ends_with(".tsx") || low.ends_with(".js") || low.ends_with(".jsx")
+        || low.ends_with(".css") || low.ends_with(".html") || low.ends_with(".md") || low.ends_with(".yaml") || low.ends_with(".yml")
+    {
+        return .Some(("prettier", ["--stdin-filepath", rel_path.clone()]))
+    }
+    .None
+}
+
+/// Format `content` via the matching local CLI formatter (stdin -> stdout via temp file, never mutates disk directly).
+pub fn format_document_cli(rel_path: str, content: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let (bin, args) = match formatter_for_path(rel_path) {
+        .Some(pair) => pair,
+        .None => return .Err("No formatter configured for ${rel_path}"),
+    }
+    let tmp = forge_ade_blood.core.fsutil.temp_path("fmt-in", "tmp", "doc")
+    std.sys.write_text(tmp, content) catch { e => return .Err("temp write failed: $e") }
+    let arg_str = ""
+    for a in args {
+        arg_str = "${arg_str} ${forge_ade_blood.core.ssh.shell_quote(a)}"
+    }
+    let script = "${forge_ade_blood.core.ssh.shell_quote(bin)}${arg_str} < ${forge_ade_blood.core.ssh.shell_quote(tmp)}"
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push(script)
+    let res = try std.sys.Process.run_status(cmd)
+    std.sys.Fs.remove(tmp) catch { _ => {} }
+    match res {
+        .Ok(out) => {
+            let code: u8 = match out.status { .Code { code } => code, _ => 255u8 }
+            if code == 0 && !out.stdout.is_empty() {
+                .Ok(out.stdout)
+            } else if code == 127 {
+                .Err("Formatter '${bin}' is not installed")
+            } else {
+                .Err(if out.stderr.trim().is_empty() { "Formatter '${bin}' failed (exit ${code})" } else { out.stderr.trim() })
+            }
+        }
+        .Err(e) => .Err("Formatter '${bin}' exec failed: $e"),
+    }
+}

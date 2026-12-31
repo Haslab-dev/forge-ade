@@ -3274,6 +3274,41 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .EditorToggleMdPreview => s.editor_md_preview = !s.editor_md_preview,
         .EditorToggleFindWholeWord => { s.editor_find_whole_word = !s.editor_find_whole_word; s.editor_find_match_idx = 0 }
         .EditorToggleCaseSensitive => { s.editor_search_case = !s.editor_search_case; s.editor_find_match_idx = 0 }
+        .EditorFormatDocument => s.pending = .EditorFormatDocument,
+        .EditorImgZoom { delta } => {
+            let next_i = s.editor_img_zoom_pct.to_i64() + delta.to_i64()
+            let clamped = if next_i < 50 { 50 } else if next_i > 400 { 400 } else { next_i }
+            s.editor_img_zoom_pct = clamped.to_u64()
+        }
+        .EditorImgResetZoom => s.editor_img_zoom_pct = 100,
+        .EditorImgToggleChecker => s.editor_img_checker = !s.editor_img_checker,
+        .EditorImgStep { delta } => {
+            let imgs: Vec<str> = []
+            for wf in s.eng.workspace.files {
+                if wf.is_dir { continue }
+                let low = forge_ade_blood.rakit.permission.to_lower_ascii(wf.relative_path)
+                if low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".webp") || low.ends_with(".gif") || low.ends_with(".svg") {
+                    imgs.push(wf.relative_path.clone())
+                }
+            }
+            if !imgs.is_empty() {
+                let cur_i: u64 = 0
+                for ii in 0..imgs.len() {
+                    if imgs[ii] == s.editor_path { cur_i = ii; break }
+                }
+                let next_i = if delta > 0 {
+                    (cur_i + 1) % imgs.len()
+                } else if cur_i == 0 {
+                    imgs.len() - 1
+                } else {
+                    cur_i - 1
+                }
+                let pick = imgs[next_i].clone()
+                s.editor_path = pick.clone()
+                add_open_editor_tab(mut s.editor_open_tabs, pick.clone())
+                s.pending = .OpenFile { rel_path: pick }
+            }
+        }
         .InlineAiAccept => {
             if !s.inline_ai_proposed.is_empty() {
                 s.editor_draft = std.mem.take(mut s.inline_ai_proposed)
@@ -3325,6 +3360,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .MusicRefresh => s.pending = .MusicRefresh,
         .MusicSelectTrack { index } => s.pending = .MusicSelectTrack { index },
         .MusicAddTracks => s.pending = .MusicAddTracks,
+        .MusicImportFolder => s.pending = .MusicImportFolder,
         .MusicRemoveTrack { index } => s.pending = .MusicRemoveTrack { index },
         .MusicAdjustVolume { delta } => {
             let cur_i = s.music_volume.to_i64() + delta.to_i64()
@@ -5097,6 +5133,27 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .SaveSessions => {
             s.eng.rakit.agents.save() catch { _ => {} }
         }
+        .EditorFormatDocument => {
+            if !s.editor_path.is_empty() {
+                match forge_ade_blood.core.editor_scope.format_document_cli(s.editor_path, s.editor_draft) {
+                    .Ok(formatted) => {
+                        s.editor_draft = formatted
+                        s.editor_dirty = s.editor_draft != s.editor_disk_baseline
+                        s.native_editor_loaded_path = ""
+                        s.native_editor_spans_sig = ""
+                        recompute_editor_hl(mut s)
+                        s.editor_status = "Formatted"
+                        s.toast_message = "Formatted ${workspace_leaf(s.editor_path)}"
+                        s.toast_tone = .Success
+                    }
+                    .Err(e) => {
+                        s.editor_status = e.clone()
+                        s.toast_message = e
+                        s.toast_tone = .Danger
+                    }
+                }
+            }
+        }
         .CreateNewFile { rel_path } => {
             s.eng.workspace.write_file(rel_path.clone(), "") catch {
                 _ => {
@@ -5471,6 +5528,38 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 let tr = s.music_tracks[prev_i]
                 s.music_title = tr.title.clone()
                 s.music_playing = forge_ade_blood.core.wkwebview.audio_play(tr.path, s.music_volume)
+            }
+        }
+        .MusicImportFolder => {
+            let dir = forge_ade_blood.core.wkwebview.pick_folder("Import Audio Folder (Recursive)")
+            if !dir.trim().is_empty() {
+                let paths = forge_ade_blood.core.music.scan_music_dir(dir.trim(), 500)
+                if !paths.is_empty() {
+                    let mst = forge_ade_blood.core.music.MusicState {
+                        playing: s.music_playing,
+                        title: s.music_title.clone(),
+                        artist: s.music_artist.clone(),
+                        current_idx: s.music_current_idx,
+                        volume: s.music_volume,
+                        tracks: s.music_tracks.clone(),
+                    }
+                    let before = mst.tracks.len()
+                    for p in paths {
+                        forge_ade_blood.core.music.add_track(mut mst, p)
+                    }
+                    let added = mst.tracks.len() - before
+                    let _ = forge_ade_blood.core.music.save_playlist(s.eng.data_dir, mst)
+                    s.music_tracks = mst.tracks
+                    if !s.music_tracks.is_empty() && s.music_current_idx < s.music_tracks.len() {
+                        s.music_title = s.music_tracks[s.music_current_idx].title.clone()
+                        s.music_artist = "${s.music_tracks.len()} tracks"
+                    }
+                    s.toast_message = "Imported ${added} track(s) from folder"
+                    s.toast_tone = .Success
+                } else {
+                    s.toast_message = "No supported audio files found in folder"
+                    s.toast_tone = .Info
+                }
             }
         }
         .MusicAddTracks => {
