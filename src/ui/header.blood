@@ -36,8 +36,8 @@ pub fn draw_unified_header(
         pad: ui.Insets { left: 12.0, top: 0.0, right: 14.0, bottom: 0.0, specified: true },
     })
 
-    // Clear macOS green traffic-light dot cleanly while keeping header compact.
-    let tl_pad: f32 = if s.show_sidebar && (s.mode == .Editor || s.mode == .Bots) { 2.0 } else { 22.0 }
+    // Clear macOS green traffic-light dot cleanly with generous breathing room.
+    let tl_pad: f32 = if s.show_sidebar && (s.mode == .Editor || s.mode == .Bots) { 4.0 } else { 34.0 }
 
     v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: forge_ade_blood.core.theme.TOP_CAP_HEIGHT_V2 }, gap: 6.0, align: .Center, style: st_hdr_bg }) { mut v =>
         v.rect("hdr-tl-pad", ui.Box { w: .Fixed { pt: tl_pad }, h: .Fixed { pt: 1.0 } })

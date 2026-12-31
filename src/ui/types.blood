@@ -1303,8 +1303,9 @@ pub struct AppState {
     // Phase 0 & 1: Interactive resizable dimensions & shell toggles
     sidebar_width_px: f32 = forge_ade_blood.core.theme.SIDEBAR_WIDTH_V2
     drawer_width_px: f32 = forge_ade_blood.core.theme.DRAWER_WIDTH_V2
-    drawer_pinned: bool = false
+    drawer_pinned: bool = true
     drawer_maximized: bool = false
+    drawer_img_error: str = ""
     terminal_height_px: f32 = forge_ade_blood.core.theme.TERMINAL_DEFAULT_H_V2
     studio_chat_width_px: f32 = forge_ade_blood.core.theme.STUDIO_CHAT_V2
     bots_left_sidebar_hidden: bool = false

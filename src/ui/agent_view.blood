@@ -100,24 +100,18 @@ priv fn draw_starter_card(
     }
 }
 
-/// Fused landing tray: project chip + optional git branch (native `renderLandingTray`).
+/// Fused landing tray attached flush inside the top of the home composer card (1:1 Go `renderLandingTray`).
 priv fn draw_landing_tray(
     s: AppState,
     mut v: ui.View<Msg>,
     pal: forge_ade_blood.core.theme.ColorPalette,
     project_name: str,
 ) {
-    let c_surface = forge_ade_blood.core.theme.rgb(pal.pane)
-    let c_border = forge_ade_blood.core.theme.rgb(pal.border)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
-    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
     let st_tray = v.style(ui.Style {
-        bg: .Some(c_surface),
-        border: .Some(pal.c_border_subtle()),
-        border_w: 1.0,
-        radius: forge_ade_blood.core.theme.RADIUS_DIALOG,
-        pad: ui.Insets.xy(16.0, 7.0),
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.toolbar)),
+        pad: ui.Insets.xy(14.0, 6.0),
     })
     let st_chip = v.style(ui.Style {
         hover_bg: .Some(ui.Color.from_rgb(pal.text, 0.06)),
@@ -127,10 +121,10 @@ priv fn draw_landing_tray(
         transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_chip_tx = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.0, .Regular) })
-    v.row("landing-tray", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_tray }) { mut v =>
+    v.row("landing-tray", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_tray }) { mut v =>
         v.row("tray-project", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_chip }) { mut v =>
             v.on_click(Msg.ToggleWorkspacePicker)
-            let _ = draw_tabler_icon(s, mut v, "tray-proj-ic", "Folder", "m", 13.0)
+            let _ = draw_tabler_icon(s, mut v, "tray-proj-ic", "Folder", "m", 14.0)
             v.text("tray-proj-tx", project_name, st_chip_tx)
             let _ = draw_tabler_icon(s, mut v, "tray-proj-ch", "ChevronDown", "m", 12.0)
         }
@@ -140,7 +134,7 @@ priv fn draw_landing_tray(
             let dirty = s.eng.git_status.files.len()
             v.row("tray-branch", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_chip }) { mut v =>
                 v.on_click(Msg.SetMode { mode: .Git })
-                let _ = draw_tabler_icon(s, mut v, "tray-br-ic", "GitBranch", "m", 13.0)
+                let _ = draw_tabler_icon(s, mut v, "tray-br-ic", "GitBranch", "m", 14.0)
                 v.text("tray-br-tx", br, st_chip_tx)
                 if dirty > 0 {
                     let st_d = v.style(ui.Style {
@@ -159,7 +153,7 @@ priv fn draw_landing_tray(
     }
 }
 
-/// Native empty-session landing: "What should we do in <project>?" plus starter cards.
+/// Native empty-session landing: "What should we do in <project>?" plus starter cards (1:1 Go `renderAgentHome`).
 pub fn draw_agent_home(
     s: AppState,
     mut v: ui.View<Msg>,
@@ -167,10 +161,10 @@ pub fn draw_agent_home(
 ) {
     let c_text = forge_ade_blood.core.theme.rgb(pal.text)
     let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
-    let c_accent = forge_ade_blood.core.theme.rgb(pal.accent)
     let project = workspace_leaf(s.eng.workspace_root)
     let st_title = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(26.0, .SemiBold) })
     let st_proj = v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(26.0, .SemiBold) })
+    let st_ul = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.accent, 0.62)), radius: 999.0 })
     let st_sub = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.5, .Regular) })
     let st_spark = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(pal.accent, 0.12)),
@@ -178,15 +172,16 @@ pub fn draw_agent_home(
         border_w: 1.0,
         radius: 16.0,
     })
-    v.col("agent-empty", ui.Box { w: .Fill, gap: 24.0, pad: ui.Insets.xy(8.0, 48.0), align: .Center }) { mut v =>
+    v.col("agent-empty", ui.Box { w: .Fill, gap: 22.0, pad: ui.Insets.xy(8.0, 0.0), align: .Center }) { mut v =>
         v.col("ae-head", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
             v.row("ae-icon", ui.Box { w: .Fixed { pt: 54.0 }, h: .Fixed { pt: 54.0 }, align: .Center, justify: .Center, style: st_spark }) { mut v =>
                 if !s.eng.theme.dark || !draw_cached_icon(s, mut v, "ae-spark", "agent-spark", 30.0) {
                     let _ = draw_tabler_icon(s, mut v, "ae-ic", "Sparkles", "a", 26.0)
                 }
             }
-            v.row("ae-title-row", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            v.row("ae-title-row", ui.Box { w: .Hug, gap: 0.0, align: .Center }) { mut v =>
                 v.text("ae-title", "What should we do in", st_title)
+                v.rect("ae-sp", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 1.0 } })
                 let st_ws = v.style(ui.Style {
                     hover_bg: .Some(forge_ade_blood.core.theme.rgb(pal.hover)),
                     pressed_bg: .Some(pal.c_active()),
@@ -194,9 +189,10 @@ pub fn draw_agent_home(
                     pad: ui.Insets.xy(2.0, 0.0),
                     transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
                 })
-                v.row("ae-ws", ui.Box { w: .Hug, align: .Center, style: st_ws }) { mut v =>
+                v.col("ae-ws", ui.Box { w: .Hug, gap: 1.0, align: .Center, style: st_ws }) { mut v =>
                     v.on_click(Msg.ToggleWorkspacePicker)
                     v.text("ae-proj", project, st_proj)
+                    v.rect("ae-ul", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: st_ul })
                 }
                 v.text("ae-q", "?", st_title)
             }
@@ -542,7 +538,13 @@ pub fn draw_agent_surface(
         pad: ui.Insets.xy(7.0, 2.0),
     })
 
-    v.col("agent-surface", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 10.0, top: 2.0, right: 10.0, bottom: 8.0, specified: true }, gap: 6.0 }) { mut v =>
+    let home_empty_top = match s.eng.rakit.agents.get_session(s.active_session_id) {
+        .Some(hs) => hs.messages.is_empty(),
+        .None => true,
+    }
+    let split_extra_top = s.split_layout_mode > 0 && s.eng.agent_open_tabs.len() > 1
+    let center_home = home_empty_top && !split_extra_top
+    v.col("agent-surface", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: if center_home { .Center } else { .Start }, pad: ui.Insets { left: 10.0, top: 2.0, right: 10.0, bottom: if center_home { 24.0 } else { 8.0 }, specified: true }, gap: if center_home { 14.0 } else { 6.0 } }) { mut v =>
         // Root `agent-surface` no longer steals bare `Enter`/`Escape` from Thread Find, modals, or sub-forms!
 
         // Thread Find Bar (⌘F, matches Go `thread_find.go`)
@@ -591,7 +593,7 @@ pub fn draw_agent_surface(
         }
         let split_extra = s.split_layout_mode > 0 && s.eng.agent_open_tabs.len() > 1
         if home_empty && !split_extra {
-            v.col("agent-home-shell", ui.Box { w: .Fill, h: .Fill, max_w: lane, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
+            v.col("agent-home-shell", ui.Box { w: .Fill, h: .Hug, max_w: 768.0, gap: 16.0, align: .Center }) { mut v =>
                 draw_agent_home(s, mut v, pal)
             }
         } else if split_extra {
@@ -640,16 +642,18 @@ pub fn draw_agent_surface(
             + (if !s.attached_files.is_empty() { 38.0 } else { 0.0 })
             + 20.0
         let vp_h_est: f32 = if v.height() > chrome_h + 140.0 { v.height() - chrome_h } else { 360.0 }
-        // Clamp rendered offset tightly so `v.list` can NEVER reveal empty void above message 0 or below the bottom.
+        // Anchor-normalized `ListAt`: ALWAYS pin scrolled positions to a real message index `[0, msg_count-1]`
+        // with strictly bounded local offset so `v.list` can NEVER scroll into blank void even when heights differ.
         let max_up_px: f32 = if est_h > vp_h_est { est_h - vp_h_est } else { 0.0 }
         let overflows = est_h > vp_h_est + 4.0
         let eff_up: f32 = match s.chat_anchor_msg_idx {
             .Some(raw_a) => {
                 let aidx = if msg_count == 0 { 0 } else if raw_a >= msg_count { msg_count - 1 } else { raw_a }
-                let a_y = if aidx < msg_offsets.len() { msg_offsets[aidx] } else { 0.0 }
-                let rem_below = if est_h > a_y + vp_h_est { est_h - a_y - vp_h_est } else { 0.0 }
-                let lo = -rem_below
-                if s.chat_up_offset_px < lo { lo } else if s.chat_up_offset_px > a_y { a_y } else { s.chat_up_offset_px }
+                let a_start = if aidx < msg_offsets.len() { msg_offsets[aidx] } else { 0.0 }
+                let a_end = if aidx + 1 < msg_offsets.len() { msg_offsets[aidx + 1] } else { est_h }
+                let a_h = if a_end > a_start { a_end - a_start } else { 60.0 }
+                let lo = -(a_h * 0.85)
+                if s.chat_up_offset_px < lo { lo } else if s.chat_up_offset_px > 12.0 { 12.0 } else { s.chat_up_offset_px }
             }
             .None => {
                 if s.chat_up_offset_px < 0.0 { 0.0 } else if s.chat_up_offset_px > max_up_px { max_up_px } else { s.chat_up_offset_px }
@@ -658,16 +662,11 @@ pub fn draw_agent_surface(
         let list_at = match s.chat_anchor_msg_idx {
             .Some(raw_a) => {
                 let aidx = if msg_count == 0 { 0 } else if raw_a >= msg_count { msg_count - 1 } else { raw_a }
-                ui.ListAt { first: 0u64, end: msg_count, anchor: aidx, top: 12.0 + eff_up, sticky: .None, count: msg_count }
+                ui.ListAt { first: 0u64, end: msg_count, anchor: aidx, top: if eff_up > 0.0 { eff_up } else { eff_up }, sticky: .None, count: msg_count }
             }
             .None => {
                 if overflows {
-                    if eff_up >= max_up_px - 2.0 {
-                        // Firmly pin message 0 to the top edge once the user hits the top (zero empty space!).
-                        ui.ListAt { first: 0u64, end: msg_count, anchor: 0u64, top: 0.0, sticky: .None, count: msg_count }
-                    } else {
-                        ui.ListAt { first: 0u64, end: msg_count, anchor: msg_count, top: vp_h_est + eff_up, sticky: .None, count: msg_count }
-                    }
+                    ui.ListAt { first: 0u64, end: msg_count, anchor: msg_count, top: vp_h_est, sticky: .None, count: msg_count }
                 } else {
                     ui.ListAt { first: 0u64, end: msg_count, anchor: 0u64, top: 0.0, sticky: .None, count: msg_count }
                 }
@@ -1406,31 +1405,21 @@ pub fn draw_agent_surface(
             }
         }
 
-        // Floating Rounded Composer Card (with integrated workspace/branch footer matching Go ForgeADE)
+        // Floating Rounded Composer Card fused seamlessly with top context tray (Home) or review bar (Chat)!
         let project_leaf = workspace_leaf(s.eng.workspace_root)
-        if home_empty {
-            v.col("home-fuse", ui.Box { w: .Fill, max_w: lane, gap: 0.0, align: .Start }) { mut v =>
-                draw_landing_tray(s, mut v, pal, project_leaf)
-            }
-        }
+        let card_max_w: f32 = if home_empty { 768.0 } else { lane }
         let st_comp_white = v.style(ui.Style {
             bg: .Some(forge_ade_blood.core.theme.rgb(if home_empty { pal.pane } else { pal.elevated })),
-            border: .Some(forge_ade_blood.core.theme.rgb(pal.border_strong)),
+            border: .Some(forge_ade_blood.core.theme.rgb(pal.border)),
             border_w: 1.0,
             radius: 14.0,
-            pad: ui.Insets.xy(14.0, 11.0),
+            clip_children: true,
             shadow_blur: if home_empty { 0.0 } else { 14.0 },
             shadow_dy: if home_empty { 0.0 } else { 3.0 },
             shadow_alpha: if home_empty { 0.0 } else { 0.14 },
         })
-        let st_comp_in_clean = v.style(ui.Style {
-            bg: .Some(forge_ade_blood.core.theme.rgb(if home_empty { pal.pane } else { pal.elevated })),
-            color: .Some(c_text),
-            pad: ui.Insets.xy(2.0, 4.0),
-            font: s.kit_theme().font(13.5, .Regular),
-        })
+        let st_fuse_div = v.style(ui.Style { bg: .Some(pal.c_border_subtle()) })
         let br = if s.eng.git_status.branch.is_empty() { "main" } else { s.eng.git_status.branch.clone() }
-        let lane_c = if s.eng.theme.chat_width == "comfortable" { forge_ade_blood.core.theme.CHAT_LANE_COMFORT } else if s.eng.theme.chat_width == "wide" { forge_ade_blood.core.theme.CHAT_LANE_WIDE } else { 0.0 }
         let has_draft = !s.prompt_draft.trim().is_empty()
         let st_send_dyn = v.style(ui.Style {
             bg: .Some(if sess_running || has_draft { c_text } else { forge_ade_blood.core.theme.rgb(pal.canvas) }),
@@ -1440,7 +1429,12 @@ pub fn draw_agent_surface(
         })
         let placeholder_tx = if sess_running { "Keep typing to queue follow-up changes..." } else { "Ask anything, @ threads or files, @note or / commands..." }
         let comp_idle = !home_empty && !sess_running && !has_draft && s.attached_files.is_empty() && !s.composer_expanded
-        v.col("composer-card", ui.Box { w: .Fill, max_w: lane_c, gap: if comp_idle { 0.0 } else { 8.0 }, style: st_comp_white }) { mut v =>
+        v.col("composer-card", ui.Box { w: .Fill, max_w: card_max_w, gap: 0.0, style: st_comp_white }) { mut v =>
+            if home_empty {
+                draw_landing_tray(s, mut v, pal, project_leaf)
+                v.rect("home-fuse-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_fuse_div })
+            }
+            v.col("comp-inner", ui.Box { w: .Fill, gap: if comp_idle { 0.0 } else { 8.0 }, pad: ui.Insets.xy(14.0, 11.0) }) { mut v =>
             // Attached files chips (matches Screenshot 19.55.38)
             if !s.attached_files.is_empty() {
                 v.row("comp-att-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
@@ -1644,6 +1638,18 @@ pub fn draw_agent_surface(
                         v.text("cb-wrk", "Working", st_muted)
                     }
                 }
+            }
+            }
+        }
+        if home_empty && !split_extra && !s.eng.workspace_root.trim().is_empty() && !s.eng.git_status.branch.is_empty() {
+            v.row("home-foot-strip", ui.Box { w: .Fill, max_w: 768.0, gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+                v.row("hfs-co", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    v.on_click(Msg.SetMode { mode: .Git })
+                    let _ = draw_tabler_icon(s, mut v, "hfs-ic", "GitBranch", "m", 12.0)
+                    v.text("hfs-t", "Current checkout", v.style(ui.Style { color: .Some(c_text), font: s.kit_theme().font(11.5, .Medium) }))
+                    let _ = draw_tabler_icon(s, mut v, "hfs-ch", "ChevronDown", "m", 12.0)
+                }
+                v.text("hfs-br", "Branch: ${br}", st_muted)
             }
         }
     }

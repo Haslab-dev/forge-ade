@@ -600,7 +600,7 @@ pub fn draw_right_drawer(
                                         v.row("rdfl-$fi", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 4.0, align: .Center, style: st_r }) { mut v =>
                                             v.row("rdfll-$fi", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
                                                 v.on_click(Msg.PreviewDrawerFile { rel_path: row.rel_path.clone() })
-                                                draw_lang_icon(s, mut v, "rdfli-$fi", row.label, 13.5)
+                                                draw_lang_icon(s, mut v, "rdfli-$fi", row.label, 14.0)
                                                 v.text("rdflt-$fi", row.label, st_text)
                                             }
                                             if is_ssh_ws {
@@ -652,7 +652,12 @@ pub fn draw_right_drawer(
                             if p_is_img {
                                 v.col("rdf-img-body", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0, style: st_card }) { mut v =>
                                     if !draw_cached_image_fit(s, mut v, "rdf-img-bmp", "img-${s.drawer_preview_path}", 310.0, 360.0) {
-                                        v.text("rdf-img-fb", "Decoding image preview...", st_muted)
+                                        if !s.drawer_img_error.is_empty() {
+                                            let _ = draw_tabler_icon(s, mut v, "rdf-img-ei", "Photo", "m", 24.0)
+                                            v.text("rdf-img-err", s.drawer_img_error, st_muted)
+                                        } else {
+                                            v.text("rdf-img-fb", "Decoding image preview...", st_muted)
+                                        }
                                     } else if s.drawer_img_w > 0 && s.drawer_img_h > 0 {
                                         v.text("rdf-img-dim", "${s.drawer_img_w} × ${s.drawer_img_h} px · Fit", st_muted)
                                     }
@@ -728,7 +733,7 @@ pub fn draw_right_drawer(
                                     v.text("rdf-flive", "● Live", st_ok)
                                 }
                                 v.row("rdf-fr", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                                    let rdf_can_open = p_is_img || p_is_pdf || !s.drawer_preview_text.is_empty()
+                                    let rdf_can_open = (p_is_img && s.drawer_img_error.is_empty()) || p_is_pdf || !s.drawer_preview_text.is_empty()
                                     chip_btn(mut v, "rdf-diff", if s.drawer_file_diff_mode { "Source" } else { "Diff" }, "", s.drawer_file_diff_mode, pal, Msg.ToggleDrawerFileDiff)
                                     primary_btn_state(mut v, "rdf-ed", "Open in Editor", "", rdf_can_open, pal, Msg.OpenDrawerFileInEditor { rel_path: s.drawer_preview_path.clone() })
                                 }

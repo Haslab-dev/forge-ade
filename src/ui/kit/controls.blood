@@ -462,9 +462,7 @@ pub fn inline_field<Msg>(
         font,
     })
     let v_align: ui.Align = if align_top { .Start } else { .Center }
-    let field_owner = v.scope_id().child("${key}-wrap").child(key)
-    let st_wrap = v.style(ui.Style { focus_for: field_owner })
-    v.stack("${key}-wrap", ui.Box { w: .Fill, h: .Fixed { pt: h_pt }, align: v_align, justify: .Start, style: st_wrap }) { mut v =>
+    v.stack("${key}-wrap", ui.Box { w: .Fill, h: .Fixed { pt: h_pt }, align: v_align, justify: .Start }) { mut v =>
         if value.is_empty() && !placeholder.is_empty() {
             v.row("${key}-ph-r", ui.Box {
                 w: .Fill,
@@ -495,14 +493,12 @@ pub fn field_input_w<Msg>(
     on_change: (move str) -> Msg,
 ) {
     let has_val = !value.is_empty()
-    let field_owner = v.scope_id().child("${key}-box").child("${key}-wrap").child(key)
     let st_box = v.style(ui.Style {
         bg: .Some(t.canvas),
         border: .Some(if has_val { t.border_strong } else { t.border }),
         border_w: 1.0,
         radius: 7.0,
         clip_children: true,
-        focus_for: field_owner,
     })
     let py: f32 = if align_top { 7.0 } else { 0.0 }
     v.row("${key}-box", ui.Box { w, h: .Fixed { pt: h_pt }, align: if align_top { .Start } else { .Center }, style: st_box }) { mut v =>
@@ -540,14 +536,12 @@ pub fn search_input<Msg: std.Clone>(
     move on_clear: Option<Msg>,
 ) {
     let has_val = !value.is_empty()
-    let field_owner = v.scope_id().child(key).child("${key}-f-wrap").child("${key}-f")
     let st_box = v.style(ui.Style {
         bg: .Some(t.canvas),
         border: .Some(if has_val { t.border_strong } else { t.border }),
         border_w: 1.0,
         radius: forge_ade_blood.core.theme.RADIUS_MD,
         pad: ui.Insets.xy(10.0, 0.0),
-        focus_for: field_owner,
     })
     v.row(key, ui.Box { w, h: .Fixed { pt: h }, gap: 7.0, align: .Center, style: st_box }) { mut v =>
         let _ = icon(atlas, mut v, "${key}-si", .Search, if has_val { .Text } else { .Muted }, forge_ade_blood.core.theme.ICON_SM)

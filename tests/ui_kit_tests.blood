@@ -207,11 +207,22 @@ test "scroll_and_rail_popover_hover_interaction" {
         assert(state.chat_follow_bottom)
         assert(state.chat_up_offset_px == 0.0)
         w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dy: -160.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
-        assert(state.chat_up_offset_px > 100.0)
         assert(!state.chat_follow_bottom)
-        w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dy: 240.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        assert(state.chat_anchor_msg_idx is .Some(_))
+        // Repeated wheel-up to top NEVER leaves viewport blank — message 0 stays pinned!
+        for _ in 0..40 {
+            w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dy: -320.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        }
+        let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+        assert(state.chat_anchor_msg_idx == .Some(0u64))
+        assert(w.rect_of(list_id.child("mc-${mid0}")) is .Some(_))
+        // Wheel back down cleanly restores follow-bottom mode
+        for _ in 0..60 {
+            w.input_with(mut state, ui.Input.Wheel { x: 760.0, y: 340.0, dy: 320.0 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+        }
         assert(state.chat_up_offset_px == 0.0)
         assert(state.chat_follow_bottom)
+        assert(state.chat_anchor_msg_idx is .None)
         // JumpToChatMsg anchors the exact message cleanly inside the viewport (never blank!)
         ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.JumpToChatMsg { msg_idx: 4 }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
         let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)

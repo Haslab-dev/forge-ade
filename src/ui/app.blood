@@ -1550,8 +1550,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.chat_follow_bottom = false
         }
         .ChatScrollWheel { dy } => {
-            // Recompute real message heights & bounds using the exact same estimator as `draw_agent_surface`
-            // so scrolling can never enter empty void above message 0 or below the bottom message.
+            // Anchor-normalized scroll: keep `s.chat_anchor_msg_idx` on a real message index `[0, msg_count-1]`
+            // with strictly bounded local pixel offset so `v.list` can NEVER scroll into blank void.
             let lane_w: f32 = if s.eng.theme.chat_width == "comfortable" {
                 forge_ade_blood.core.theme.CHAT_LANE_COMFORT
             } else if s.eng.theme.chat_width == "wide" {
@@ -1560,29 +1560,53 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 880.0
             }
             let (total_h, msg_offsets) = estimate_chat_offsets(s, lane_w)
+            let n = msg_offsets.len()
+            if n == 0 {
+                s.chat_anchor_msg_idx = .None
+                s.chat_up_offset_px = 0.0
+                s.chat_follow_bottom = true
+                return
+            }
             let vp_h_est: f32 = if s.chat_max_up_px > 120.0 { s.chat_max_up_px } else { 560.0 }
-            let max_up = if total_h > vp_h_est { total_h - vp_h_est } else { 0.0 }
-            let next = s.chat_up_offset_px - dy
-            match s.chat_anchor_msg_idx {
+            let max_top: f32 = if total_h > vp_h_est { total_h - vp_h_est } else { 0.0 }
+            if max_top <= 2.0 {
+                s.chat_anchor_msg_idx = .None
+                s.chat_up_offset_px = 0.0
+                s.chat_follow_bottom = true
+                return
+            }
+            let cur_top: f32 = match s.chat_anchor_msg_idx {
                 .Some(raw_a) => {
-                    let aidx = if msg_offsets.is_empty() { 0 } else if raw_a >= msg_offsets.len() { msg_offsets.len() - 1 } else { raw_a }
-                    let a_y = if aidx < msg_offsets.len() { msg_offsets[aidx] } else { 0.0 }
-                    let hi = if a_y > 0.0 { a_y } else { 0.0 }
-                    let rem_below = if total_h > a_y + vp_h_est { total_h - a_y - vp_h_est } else { 0.0 }
-                    let lo = -rem_below
-                    let clamped = if next < lo { lo } else if next > hi { hi } else { next }
-                    s.chat_up_offset_px = clamped
-                    if clamped <= lo + 4.0 && rem_below >= 0.0 {
-                        s.chat_anchor_msg_idx = .None
-                        s.chat_up_offset_px = 0.0
-                        s.chat_follow_bottom = true
-                    }
+                    let ai = if raw_a >= n { n - 1 } else { raw_a }
+                    msg_offsets[ai] - s.chat_up_offset_px
                 }
-                .None => {
-                    let clamped = if next < 0.0 { 0.0 } else if next > max_up { max_up } else { next }
-                    s.chat_up_offset_px = clamped
-                    s.chat_follow_bottom = clamped <= 2.0
+                .None => max_top - s.chat_up_offset_px,
+            }
+            let next_top = cur_top + dy
+            if next_top >= max_top - 4.0 {
+                // Snapped cleanly back to live bottom edge.
+                s.chat_anchor_msg_idx = .None
+                s.chat_up_offset_px = 0.0
+                s.chat_follow_bottom = true
+            } else if next_top <= 2.0 {
+                // Pinned cleanly to message 0 top edge (zero empty void above!).
+                s.chat_anchor_msg_idx = .Some(0u64)
+                s.chat_up_offset_px = 0.0
+                s.chat_follow_bottom = false
+            } else {
+                // Convert `next_top` into `(aidx, local_off <= 0)` anchored strictly on real message `aidx`.
+                let aidx: u64 = 0
+                for k in 0..n {
+                    if msg_offsets[k] <= next_top { aidx = k }
                 }
+                let local_down = next_top - msg_offsets[aidx]
+                let a_end = if aidx + 1 < n { msg_offsets[aidx + 1] } else { total_h }
+                let a_h = if a_end > msg_offsets[aidx] { a_end - msg_offsets[aidx] } else { 60.0 }
+                let max_down = a_h * 0.85
+                let clamped_down = if local_down < 0.0 { 0.0 } else if local_down > max_down { max_down } else { local_down }
+                s.chat_anchor_msg_idx = .Some(aidx)
+                s.chat_up_offset_px = -clamped_down
+                s.chat_follow_bottom = false
             }
         }
         .CloseOverlays => {
@@ -5472,10 +5496,14 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             let pl = forge_ade_blood.rakit.permission.to_lower_ascii(full)
             if pl.ends_with(".png") || pl.ends_with(".jpg") || pl.ends_with(".jpeg") || pl.ends_with(".webp") || pl.ends_with(".gif") || pl.ends_with(".svg") {
                 s.drawer_preview_text = ""
+                s.drawer_img_error = ""
+                s.drawer_img_w = 0
+                s.drawer_img_h = 0
                 s.drawer_hl_lines.clear()
                 s.pending_image_decode_key = "img-${rel_path}"
                 s.pending_image_decode_path = full
             } else {
+                s.drawer_img_error = ""
                 let direct = std.sys.Fs.read_text(full) catch { _ => "" }
                 let raw = if !direct.is_empty() {
                     direct
@@ -6493,7 +6521,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         // Floating Right Drawer overlay (Right 10 / Top 44 / Bottom 10, radius 14) or Compact auto-overlay
         if drawer_overlay {
             let st_dr_scrim = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0x000000, 0.14)),
+                bg: .Some(ui.Color.from_rgb(0x000000, 0.34)),
                 overlay: true,
                 blocks_input: true,
             })
@@ -7270,21 +7298,32 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             let uploaded_id: u64 = 0
             let img_w: u32 = 0
             let img_h: u32 = 0
-            if p_low.ends_with(".svg") {
+            if !(std.sys.Fs.exists(p_path) ?? false) {
+                app_state.drawer_img_error = "Image not found: ${workspace_leaf(p_path)}"
+                r.invalidate_all()
+            } else if p_low.ends_with(".svg") {
                 let raw_svg = std.sys.Fs.read_text(p_path) catch { _ => "" }
                 if !raw_svg.is_empty() {
-                    if (try svg.render(std.bytes.of_str(raw_svg), 800, 600)) is .Ok(surf) {
+                    if (try svg.render(std.bytes.of_str(raw_svg), 640, 480)) is .Ok(surf) {
                         uploaded_id = ui.WindowHost.image(host, reuse_slot, surf.pixels.view_of(), surf.width, surf.height)
                         img_w = surf.width.to_u32()
                         img_h = surf.height.to_u32()
                     }
                 }
-            } else if forge_ade_blood.core.studio.decode_image_preview(p_path, 1024) is .Some(img) {
+                if uploaded_id == 0 {
+                    app_state.drawer_img_error = "Could not render SVG: ${workspace_leaf(p_path)}"
+                    r.invalidate_all()
+                }
+            } else if forge_ade_blood.core.studio.decode_image_preview(p_path, 640) is .Some(img) {
                 uploaded_id = ui.WindowHost.image(host, reuse_slot, img.rgba.view_of(), img.w, img.h)
                 img_w = img.w.to_u32()
                 img_h = img.h.to_u32()
+            } else {
+                app_state.drawer_img_error = "Could not decode image: ${workspace_leaf(p_path)}"
+                r.invalidate_all()
             }
             if uploaded_id != 0 {
+                app_state.drawer_img_error = ""
                 app_state.preview_image_slot = uploaded_id
                 let iid = ui.ImageId { raw: uploaded_id.to_u32() }
                 let entry = GpuImageCacheEntry {
