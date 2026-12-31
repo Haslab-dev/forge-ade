@@ -110,8 +110,8 @@ pub fn draw_editor_surface(
                                 font: s.kit_theme().font(12.0, .Regular),
                             })
                             v.row("ed-flt-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 5.0, align: .Center, style: st_flt_box }) { mut v =>
-                                let _ = draw_tabler_icon(s, mut v, "ed-flt-ic", "Search", "m", 12.5)
-                                v.field("ed-sb-filter", "Filter files...", s.eng.workspace.filter_query, ui.FieldSpec { style: st_flt_in, h: .Fixed { pt: 22.0 } }, { move val => Msg.SetFileFilter { value: val } })
+                                let _ = draw_tabler_icon(s, mut v, "ed-flt-ic", "Search", if s.eng.workspace.filter_query.is_empty() { "m" } else { "t" }, 12.5)
+                                forge_ade_blood.ui.kit.inline_field(mut v, "ed-sb-filter", "Filter files...", s.eng.workspace.filter_query, 24.0, (2.0, 0.0), s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetFileFilter { value: val } })
                             }
                             hdr_tabler_btn(s, mut v, "ed-new-tog", "FilePlus", !s.new_file_draft.is_empty(), pal, Msg.OpenModal { modal: .NewFile })
                             hdr_tabler_btn(s, mut v, "ed-nd-tog", "FolderPlus", false, pal, Msg.OpenModal { modal: .NewFolder })
@@ -200,10 +200,11 @@ pub fn draw_editor_surface(
                     }
                     .Search => {
                         v.row("es-bar", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                            v.field("es-in", "Search workspace...", s.editor_search_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetEditorSearchQuery { value: val } })
+                            let es_has_q = !s.editor_search_query.trim().is_empty()
+                            forge_ade_blood.ui.kit.field_input(mut v, "es-in", "Search workspace...", s.editor_search_query, 28.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetEditorSearchQuery { value: val } })
                             chip_btn(mut v, "es-case", "Aa", "", s.editor_search_case, pal, Msg.EditorToggleCaseSensitive)
                             chip_btn(mut v, "es-re", ".*", "", s.editor_search_regex, pal, Msg.EditorToggleRegex)
-                            chip_btn(mut v, "es-go", "Find", "", true, pal, Msg.RunEditorSearch)
+                            primary_btn_state(mut v, "es-go", "Find", "", es_has_q, pal, Msg.RunEditorSearch)
                         }
                         v.scroll("es-hits", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: st_scroll }) { mut v =>
                             if s.editor_search_hits.is_empty() {
@@ -258,16 +259,17 @@ pub fn draw_editor_surface(
             // Optional In-File Find & Replace Bar (`⌘F` when in Editor mode)
             if s.editor_show_find {
                 v.row("ed-findbar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 5.0, align: .Center, style: st_tabbar }) { mut v =>
-                    v.field("ed-f-in", "Find in file...", s.editor_find_query, ui.FieldSpec { style: st_field, w: .Fixed { pt: 170.0 }, h: .Fixed { pt: 26.0 } }, { move val => Msg.EditorSetFindQuery { value: val } })
+                    let f_has_q = !s.editor_find_query.is_empty() && !find_hits.is_empty()
+                    forge_ade_blood.ui.kit.field_input_w(mut v, "ed-f-in", "Find in file...", s.editor_find_query, .Fixed { pt: 170.0 }, 26.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.EditorSetFindQuery { value: val } })
                     chip_btn(mut v, "ed-f-aa", "Aa", "", s.editor_search_case, pal, Msg.EditorToggleCaseSensitive)
                     chip_btn(mut v, "ed-f-ww", "ab", "", s.editor_find_whole_word, pal, Msg.EditorToggleFindWholeWord)
                     chip_btn(mut v, "ed-f-re", ".*", "", s.editor_search_regex, pal, Msg.EditorToggleRegex)
-                    v.field("ed-r-in", "Replace with...", s.editor_replace_draft, ui.FieldSpec { style: st_field, w: .Fixed { pt: 150.0 }, h: .Fixed { pt: 26.0 } }, { move val => Msg.EditorSetReplaceDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input_w(mut v, "ed-r-in", "Replace with...", s.editor_replace_draft, .Fixed { pt: 150.0 }, 26.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.EditorSetReplaceDraft { value: val } })
                     v.text("ed-f-cnt", "${find_hits.len()} hit(s)", st_muted)
                     hdr_tabler_btn(s, mut v, "ed-f-p", "ChevronLeft", false, pal, Msg.EditorFindNext { delta: -1 })
                     hdr_tabler_btn(s, mut v, "ed-f-n", "ChevronRight", false, pal, Msg.EditorFindNext { delta: 1 })
                     chip_btn(mut v, "ed-r-one", "Replace", "", false, pal, Msg.EditorReplaceOne)
-                    chip_btn(mut v, "ed-r-all", "Replace All", "", true, pal, Msg.EditorReplaceAll)
+                    primary_btn_state(mut v, "ed-r-all", "Replace All", "", f_has_q, pal, Msg.EditorReplaceAll)
                     hdr_tabler_btn(s, mut v, "ed-f-x", "X", false, pal, Msg.EditorToggleFindBar)
                 }
                 v.rect("ed-f-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
@@ -285,8 +287,9 @@ pub fn draw_editor_surface(
                 v.col("ed-inline-ai", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
                     v.row("ed-ai-inner", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_ai_bar }) { mut v =>
                         let _ = draw_tabler_icon(s, mut v, "ed-ai-ic", "Sparkles", "a", 14.0)
-                        v.field("ed-ai-in", "Edit ${workspace_leaf(s.editor_path)} in-place with AI...", s.inline_ai_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetInlineAiDraft { value: val } })
-                        primary_btn(mut v, "ed-ai-go", if s.inline_ai_loading { "Generating..." } else { "Generate Edit" }, "", pal, Msg.SubmitInlineAi)
+                        let ai_can_go = !s.inline_ai_draft.trim().is_empty() && !s.inline_ai_loading
+                        forge_ade_blood.ui.kit.field_input(mut v, "ed-ai-in", "Edit ${workspace_leaf(s.editor_path)} in-place with AI...", s.inline_ai_draft, 28.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetInlineAiDraft { value: val } })
+                        primary_btn_state(mut v, "ed-ai-go", if s.inline_ai_loading { "Generating..." } else { "Generate Edit" }, "", ai_can_go, pal, Msg.SubmitInlineAi)
                         hdr_tabler_btn(s, mut v, "ed-ai-x", "X", false, pal, Msg.ToggleInlineAi)
                     }
                     if !s.inline_ai_proposed.is_empty() {

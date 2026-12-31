@@ -47,10 +47,13 @@ pub fn draw_bots_surface(
         transition: ui.Transition.Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let st_cfield = v.style(ui.Style { bg: .Some(c_toolbar), color: .Some(c_text), pad: ui.Insets.xy(4.0, 4.0), font: s.kit_theme().font(13.5, .Regular) })
+    let bot_has_draft = !s.bot_msg_draft.trim().is_empty()
     let st_send = v.style(ui.Style {
-        bg: .Some(c_accent),
-        hover_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.88)),
-        pressed_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.72)),
+        bg: .Some(if bot_has_draft { c_accent } else { c_canvas }),
+        hover_bg: if bot_has_draft { .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.88)) } else { .None },
+        pressed_bg: if bot_has_draft { .Some(forge_ade_blood.core.theme.rgbaf(pal.accent, 0.72)) } else { .None },
+        border: if bot_has_draft { .None } else { .Some(pal.c_border_subtle()) },
+        border_w: if bot_has_draft { 0.0 } else { 1.0 },
         radius: 999.0,
         transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
@@ -260,12 +263,12 @@ pub fn draw_bots_surface(
                                     v.col("grp-comp-wrap", ui.Box { w: .Fill, max_w: 780.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
                                         v.col("grp-comp", ui.Box { w: .Fill, gap: 8.0, style: st_composer }) { mut v =>
                                             v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendBotPrompt)
-                                            v.field("grp-in", "Message ${g.name} (@mention a bot)...", s.bot_msg_draft, ui.FieldSpec { style: st_cfield, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBotMsgDraft { value: val } })
+                                            forge_ade_blood.ui.kit.inline_field(mut v, "grp-in", "Message ${g.name} (@mention a bot)...", s.bot_msg_draft, 34.0, (4.0, 4.0), s.kit_theme().font(13.5, .Regular), false, s.kit_theme(), { move val => Msg.SetBotMsgDraft { value: val } })
                                             v.row("grp-cb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                                 v.text("grp-pol", "Routing: ${g.who_answers}", st_muted)
                                                 v.row("grp-send", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st_send }) { mut v =>
-                                                    v.on_click(Msg.SendBotPrompt)
-                                                    v.text("grp-si", "↑", v.style(ui.Style { color: .Some(c_accent_fg), font: s.kit_theme().font(13.0, .Bold) }))
+                                                    if bot_has_draft { v.on_click(Msg.SendBotPrompt) }
+                                                    v.text("grp-si", "↑", v.style(ui.Style { color: .Some(if bot_has_draft { c_accent_fg } else { c_muted }), font: s.kit_theme().font(13.0, .Bold) }))
                                                 }
                                             }
                                         }
@@ -303,7 +306,7 @@ pub fn draw_bots_surface(
                                     let st_bot_scroll = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
                                     v.scroll("bot-body", ui.Box { w: .Fill, h: .Fill, style: st_bot_scroll }) { mut v =>
                                     v.row("bot-center", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
-                                    v.col("bot-lane", ui.Box { w: .Fill, h: .Hug, max_w: 780.0, gap: 10.0, pad: ui.Insets { left: 16.0, top: if !s.bots_inspector_open { 64.0 } else { 20.0 }, right: 16.0, bottom: 20.0, specified: true } }) { mut v =>
+                                    v.col("bot-lane", ui.Box { w: .Fill, h: .Hug, max_w: 780.0, gap: 10.0, pad: ui.Insets { left: 16.0, top: if !s.bots_inspector_open { 64.0 } else { 20.0 }, right: 16.0, bottom: 28.0, specified: true } }) { mut v =>
                                         if s.bots_detailed {
                                             v.col("bot-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                                                 v.text("bc-h", "Persona & Instructions — ${b.name}", st_hdr)
@@ -427,10 +430,11 @@ pub fn draw_bots_surface(
                                     }
                                     }
 
+                                    v.rect("bot-comp-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
                                     v.col("bot-comp-wrap", ui.Box { w: .Fill, max_w: 780.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
                                         v.col("bot-comp", ui.Box { w: .Fill, gap: 8.0, style: st_composer }) { mut v =>
                                             v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendBotPrompt)
-                                            v.field("bot-in", "Message ${b.name}...", s.bot_msg_draft, ui.FieldSpec { style: st_cfield, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBotMsgDraft { value: val } })
+                                            forge_ade_blood.ui.kit.inline_field(mut v, "bot-in", "Message ${b.name}...", s.bot_msg_draft, 34.0, (4.0, 4.0), s.kit_theme().font(13.5, .Regular), false, s.kit_theme(), { move val => Msg.SetBotMsgDraft { value: val } })
                                             v.row("bot-cb", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                                 v.row("bot-cl", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                                                     hdr_tabler_btn(s, mut v, "bc-plus", "Plus", false, pal, Msg.PickAttachments)
@@ -442,8 +446,8 @@ pub fn draw_bots_surface(
                                                     let eff = if !b.reasoning_effort.is_empty() { b.reasoning_effort.clone() } else { s.reasoning_effort.clone() }
                                                     chip_tabler_trailing_btn(s, mut v, "bc-eff", eff, "ChevronDown", false, pal, Msg.CycleEffort)
                                                     v.row("bot-send", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st_send }) { mut v =>
-                                                        v.on_click(Msg.SendBotPrompt)
-                                                        v.text("bot-si", "↑", v.style(ui.Style { color: .Some(c_accent_fg), font: s.kit_theme().font(13.0, .Bold) }))
+                                                        if bot_has_draft { v.on_click(Msg.SendBotPrompt) }
+                                                        v.text("bot-si", "↑", v.style(ui.Style { color: .Some(if bot_has_draft { c_accent_fg } else { c_muted }), font: s.kit_theme().font(13.0, .Bold) }))
                                                     }
                                                 }
                                             }
@@ -480,14 +484,15 @@ pub fn draw_bots_surface(
                         v.text("bm-t", "Create New Bot", st_hdr)
                         hdr_tabler_btn(s, mut v, "bm-x", "X", false, pal, Msg.ToggleCreateBotModal)
                     }
+                    let can_create_bot = !s.bot_name_draft.trim().is_empty()
                     v.row("bm-r1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                        v.field("bn-name", "Bot name...", s.bot_name_draft, ui.FieldSpec { style: st_field }, { move val => Msg.SetBotNameDraft { value: val } })
-                        v.field("bn-role", "Role...", s.bot_role_draft, ui.FieldSpec { style: st_field }, { move val => Msg.SetBotRoleDraft { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "bn-name", "Bot name...", s.bot_name_draft, 34.0, s.kit_theme().font(12.5, .Regular), false, s.kit_theme(), { move val => Msg.SetBotNameDraft { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "bn-role", "Role...", s.bot_role_draft, 34.0, s.kit_theme().font(12.5, .Regular), false, s.kit_theme(), { move val => Msg.SetBotRoleDraft { value: val } })
                     }
-                    v.field("bn-pr", "System prompt / instructions...", s.bot_prompt_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 84.0 } }, { move val => Msg.SetBotPromptDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "bn-pr", "System prompt / instructions...", s.bot_prompt_draft, 84.0, s.kit_theme().font(12.5, .Regular), true, s.kit_theme(), { move val => Msg.SetBotPromptDraft { value: val } })
                     v.row("bm-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "bm-cancel", "Cancel", "", false, pal, Msg.ToggleCreateBotModal)
-                        primary_btn(mut v, "bm-add", "Create Bot", "", pal, Msg.AddBot)
+                        primary_btn_state(mut v, "bm-add", "Create Bot", "", can_create_bot, pal, Msg.AddBot)
                     }
                 }
             }

@@ -125,7 +125,7 @@ pub fn draw_studio_surface(
                 chip_btn(mut v, "st-vault", "Vault (${s.eng.studio.assets.len()})", "", s.studio_tab == .Vault, pal, Msg.SetStudioTab { tab: .Vault })
             }
             if s.studio_tab == .Vault {
-                v.field("st-vq", "Search Vault artifacts...", s.studio_vault_search, ui.FieldSpec { style: st_field, w: .Fixed { pt: 260.0 }, h: .Fixed { pt: 26.0 } }, { move val => Msg.StudioSetVaultSearch { value: val } })
+                forge_ade_blood.ui.kit.field_input_w(mut v, "st-vq", "Search Vault artifacts...", s.studio_vault_search, .Fixed { pt: 260.0 }, 26.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.StudioSetVaultSearch { value: val } })
             } else {
                 v.row("stu-mid", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("stu-mid-v", "v$selected_asset_ver", st_run)
@@ -493,11 +493,12 @@ pub fn draw_studio_surface(
                                 }
                             }
                             // Studio Chat Composer + Target Artifact Bar (`Screenshot 22.13.10.png`)
-                            v.col("sl-comp-box", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
-                                v.field("sl-comp", "Ask Studio Agent to create or iterate...", s.studio_prompt_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 40.0 } }, { move val => Msg.SetStudioPromptDraft { value: val } })
+                            v.col("sl-comp-box", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                let st_can_send = !s.studio_prompt_draft.trim().is_empty() && !s.studio_generating
+                                forge_ade_blood.ui.kit.field_input(mut v, "sl-comp", "Ask Studio Agent to create or iterate...", s.studio_prompt_draft, 40.0, s.kit_theme().font(12.5, .Regular), false, s.kit_theme(), { move val => Msg.SetStudioPromptDraft { value: val } })
                                 v.row("sl-comp-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                     chip_btn(mut v, "sl-mod", model_display_name(s.eng.rakit.llm.active_model()), "", false, pal, Msg.ToggleModelPicker)
-                                    primary_btn(mut v, "sl-gen", if s.studio_generating { "Working..." } else { "Send" }, "", pal, Msg.GenerateStudioArtifact)
+                                    primary_btn_state(mut v, "sl-gen", if s.studio_generating { "Working..." } else { "Send" }, "", st_can_send, pal, Msg.GenerateStudioArtifact)
                                 }
                                 if !selected_asset_name.is_empty() {
                                     v.row("sl-target-bar", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
@@ -533,12 +534,22 @@ pub fn draw_studio_surface(
                                         v.text("sm-wv-sub", if s.studio_wv.attached { "● Live macOS WKWebView HTML Player Active" } else { "HTML preview ready" }, st_ok)
                                         if !s.studio_source_text.is_empty() && !s.studio_wv.attached {
                                             let preview = forge_ade_blood.core.fsutil.clip_utf8(s.studio_source_text, 1800)
-                                            v.scroll("sm-html-prev", ui.Box { w: .Fill, h: .Fill, max_h: 420.0, gap: 2.0, pad: ui.Insets.all(12.0) }) { mut v =>
-                                                let li: u64 = 0
-                                                for line in preview.lines() {
-                                                    if li >= 28 { break }
-                                                    v.text("sm-hl-$li", line, st_muted)
-                                                    li += 1
+                                            let st_prev_card = v.style(ui.Style {
+                                                bg: .Some(c_canvas),
+                                                border: .Some(pal.c_border_subtle()),
+                                                border_w: 1.0,
+                                                radius: 10.0,
+                                                pad: ui.Insets.all(12.0),
+                                            })
+                                            v.col("sm-html-card", ui.Box { w: .Fill, max_w: 760.0, gap: 6.0, style: st_prev_card }) { mut v =>
+                                                v.text("sm-html-hdr", "SOURCE PREVIEW · LIVE WKWEBVIEW OVERLAYS THIS STAGE IN DESKTOP APP", st_eyebrow)
+                                                v.scroll("sm-html-prev", ui.Box { w: .Fill, h: .Hug, max_h: 360.0, gap: 2.0 }) { mut v =>
+                                                    let li: u64 = 0
+                                                    for line in preview.lines() {
+                                                        if li >= 24 { break }
+                                                        v.text("sm-hl-$li", line, v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font_mono(11.0, .Regular) }))
+                                                        li += 1
+                                                    }
                                                 }
                                             }
                                         }
@@ -733,11 +744,11 @@ pub fn draw_studio_surface(
                                                         chip_btn(mut v, "si-sw-$pi-$sw", if is_sw { "●" } else { "○" }, "", is_sw, pal, Msg.StudioSetParam { key: p.key.clone(), value: sw.clone() })
                                                     }
                                                 }
-                                                v.field("si-in-$pi", "#RRGGBB", p.value, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.StudioSetParam { key: p.key.clone(), value: val } })
+                                                forge_ade_blood.ui.kit.field_input(mut v, "si-in-$pi", "#RRGGBB", p.value, 26.0, s.kit_theme().font_mono(11.5, .Regular), false, s.kit_theme(), { move val => Msg.StudioSetParam { key: p.key.clone(), value: val } })
                                             } else if pkind == "boolean" || pkind == "bool" || pkind == "toggle" {
                                                 // Rendered via toggle_switch in header row above.
                                             } else {
-                                                v.field("si-in-$pi", p.key, p.value, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.StudioSetParam { key: p.key.clone(), value: val } })
+                                                forge_ade_blood.ui.kit.field_input(mut v, "si-in-$pi", p.key, p.value, 26.0, s.kit_theme().font_mono(11.5, .Regular), false, s.kit_theme(), { move val => Msg.StudioSetParam { key: p.key.clone(), value: val } })
                                                 let pstep = if p.step > 0.0 { p.step } else { 1.0 }
                                                 let cur_n = parse_param_f64(p.value)
                                                 let lo_n = p.min_val.to_f64()

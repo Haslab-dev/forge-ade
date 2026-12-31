@@ -308,7 +308,8 @@ pub fn draw_active_modal(
                         }
                         forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "mt-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
                     }
-                    v.field("mt-in", "Task title...", s.board_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBoardDraft { value: val } })
+                    let task_has_title = !s.board_draft.trim().is_empty()
+                    forge_ade_blood.ui.kit.field_input(mut v, "mt-in", "Task title...", s.board_draft, 34.0, kt.font(12.5, .Regular), false, kt, { move val => Msg.SetBoardDraft { value: val } })
                     v.row("mt-pri", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
                         v.text("mtp-l", "Priority:", st_mu)
                         for pr in [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("urgent", "Urgent")] {
@@ -323,8 +324,8 @@ pub fn draw_active_modal(
                     }
                     v.row("mt-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mt-c", "Cancel", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.CloseOverlays)
-                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mt-add", "Create Task", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.CreateTaskFromModal { start_now: false })
-                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mt-go", "Create & Start", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Bolt) }, kt, Msg.CreateTaskFromModal { start_now: true })
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mt-add", "Create Task", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Plus), disabled: !task_has_title }, kt, Msg.CreateTaskFromModal { start_now: false })
+                        forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mt-go", "Create & Start", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Bolt), disabled: !task_has_title }, kt, Msg.CreateTaskFromModal { start_now: true })
                     }
                 }
             }
@@ -339,13 +340,14 @@ pub fn draw_active_modal(
                         }
                         forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "met-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
                     }
-                    v.field("met-title", "Task title...", s.board_edit_title, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetBoardEditTitle { value: val } })
-                    v.field("met-desc", "Task description / acceptance criteria...", s.board_edit_desc, ui.FieldSpec { style: st_field, h: .Fixed { pt: 64.0 } }, { move val => Msg.SetBoardEditDesc { value: val } })
+                    let edit_has_title = !s.board_edit_title.trim().is_empty()
+                    forge_ade_blood.ui.kit.field_input(mut v, "met-title", "Task title...", s.board_edit_title, 34.0, kt.font(12.5, .Regular), false, kt, { move val => Msg.SetBoardEditTitle { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "met-desc", "Task description / acceptance criteria...", s.board_edit_desc, 64.0, kt.font(12.0, .Regular), true, kt, { move val => Msg.SetBoardEditDesc { value: val } })
                     v.row("met-meta", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                        v.field("met-lbls", "Labels (comma-separated)...", s.board_edit_labels, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetBoardEditLabels { value: val } })
-                        v.field("met-asgn", "Assignee...", s.board_edit_assignee, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetBoardEditAssignee { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "met-lbls", "Labels (comma-separated)...", s.board_edit_labels, 30.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetBoardEditLabels { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "met-asgn", "Assignee...", s.board_edit_assignee, 30.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetBoardEditAssignee { value: val } })
                     }
-                    v.field("met-br", "Git branch (optional)...", s.board_edit_branch, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetBoardEditBranch { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "met-br", "Git branch (optional)...", s.board_edit_branch, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetBoardEditBranch { value: val } })
                     v.row("met-pri", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
                         v.text("metp-l", "Priority:", st_mu)
                         for pr in ["low", "medium", "high", "urgent"] {
@@ -362,7 +364,7 @@ pub fn draw_active_modal(
                         forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "met-del", "Delete", forge_ade_blood.ui.kit.ButtonProps { variant: .DangerSoft, size: .Sm, icon: .Some(.Trash) }, kt, Msg.DeleteBoardTask { id: s.board_edit_id.clone() })
                         v.row("met-ar", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "met-cancel", "Cancel", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Sm }, kt, Msg.CloseOverlays)
-                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "met-save", "Save Task", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.DeviceFloppy) }, kt, Msg.SaveBoardTaskEdit)
+                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "met-save", "Save Task", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.DeviceFloppy), disabled: !edit_has_title }, kt, Msg.SaveBoardTaskEdit)
                         }
                     }
                 }
@@ -373,7 +375,7 @@ pub fn draw_active_modal(
                         v.text("mg-t", "Create Bot Group", st_h)
                         hdr_tabler_btn(s, mut v, "mg-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("mg-name", "Group name (e.g. Core Team)...", s.group_name_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetGroupNameDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "mg-name", "Group name (e.g. Core Team)...", s.group_name_draft, 34.0, kt_m.font(12.5, .Regular), false, kt_m, { move val => Msg.SetGroupNameDraft { value: val } })
                     v.text("mg-ll", "Lead Bot:", st_mu)
                     v.row("mg-leads", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                         let cap = if s.eng.bots.bots.len() > 4 { 4 } else { s.eng.bots.bots.len() }
@@ -384,7 +386,7 @@ pub fn draw_active_modal(
                     }
                     v.row("mg-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "mg-c", "Cancel", "", false, pal, Msg.CloseOverlays)
-                        primary_btn(mut v, "mg-ok", "Create Group", "plus", pal, Msg.AddBotGroup)
+                        primary_btn_state(mut v, "mg-ok", "Create Group", "plus", !s.group_name_draft.trim().is_empty(), pal, Msg.AddBotGroup)
                     }
                 }
             }
@@ -401,7 +403,7 @@ pub fn draw_active_modal(
                             chip_btn(mut v, "mhot-$r", r, "", s.handoff_target == r, pal, Msg.SetHandoffTarget { target: r.clone() })
                         }
                     }
-                    v.field("mho-note", "Handoff instructions...", s.handoff_note, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetHandoffNote { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "mho-note", "Handoff instructions...", s.handoff_note, 34.0, kt_m.font(12.5, .Regular), false, kt_m, { move val => Msg.SetHandoffNote { value: val } })
                     v.row("mho-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "mho-c", "Cancel", "", false, pal, Msg.CloseOverlays)
                         primary_btn(mut v, "mho-go", "Hand Off", "arrow.right.circle", pal, Msg.ExecuteHandoff)
@@ -421,9 +423,9 @@ pub fn draw_active_modal(
                         }
                     }
                     v.row("mwt-add", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                        v.field("mwt-pin", "Path (../wt-feat)", s.git_new_wt_path, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetGitNewWtPath { value: val } })
-                        v.field("mwt-bin", "Branch", s.git_new_wt_branch, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetGitNewWtBranch { value: val } })
-                        primary_btn(mut v, "mwt-go", "Add", "", pal, Msg.GitAddWorktree)
+                        forge_ade_blood.ui.kit.field_input(mut v, "mwt-pin", "Path (../wt-feat)", s.git_new_wt_path, 30.0, kt_m.font_mono(11.5, .Regular), false, kt_m, { move val => Msg.SetGitNewWtPath { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "mwt-bin", "Branch", s.git_new_wt_branch, 30.0, kt_m.font_mono(11.5, .Regular), false, kt_m, { move val => Msg.SetGitNewWtBranch { value: val } })
+                        primary_btn_state(mut v, "mwt-go", "Add", "", !s.git_new_wt_path.trim().is_empty() && !s.git_new_wt_branch.trim().is_empty(), pal, Msg.GitAddWorktree)
                     }
                     if s.eng.worktrees.is_empty() {
                         v.text("mwt-none", "No git worktrees detected in this workspace.", st_mu)
@@ -452,7 +454,8 @@ pub fn draw_active_modal(
                         v.text("mrl-t", "Workspace Rules (AGENTS.md)", st_h)
                         hdr_tabler_btn(s, mut v, "mrl-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("mrl-ed", "Workspace instructions for agents...", s.rules_draft, ui.FieldSpec { style: st_field, h: .Fill }, { move val => Msg.SetRulesDraft { value: val } })
+                    let mrl_h = forge_ade_blood.ui.kit.responsive_modal_h(380.0, v.height()) - 140.0
+                    forge_ade_blood.ui.kit.field_input(mut v, "mrl-ed", "Workspace instructions for agents...", s.rules_draft, if mrl_h > 120.0 { mrl_h } else { 120.0 }, kt_m.font_mono(12.0, .Regular), true, kt_m, { move val => Msg.SetRulesDraft { value: val } })
                     v.row("mrl-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.text("mrl-st", s.rules_status, st_ok)
                         v.row("mrl-r", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
@@ -474,7 +477,7 @@ pub fn draw_active_modal(
                         v.text("sf-t", "Session Finder", st_h)
                         hdr_tabler_btn(s, mut v, "sf-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("sf-q", "Search sessions or projects...", s.session_finder_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetSessionFinderQuery { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "sf-q", "Search sessions or projects...", s.session_finder_query, 34.0, kt_m.font(12.5, .Regular), false, kt_m, { move val => Msg.SetSessionFinderQuery { value: val } })
                     v.scroll("sf-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
                         let shown: u64 = 0
                         for ds in s.eng.all_sessions {
@@ -504,7 +507,7 @@ pub fn draw_active_modal(
                         v.text("psw-t", "Switch Project", st_h)
                         hdr_tabler_btn(s, mut v, "psw-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("psw-q", "Search recent projects...", s.project_switch_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetProjectSwitchQuery { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "psw-q", "Search recent projects...", s.project_switch_query, 34.0, kt_m.font(12.5, .Regular), false, kt_m, { move val => Msg.SetProjectSwitchQuery { value: val } })
                     v.scroll("psw-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
                         v.text("psw-cur-h", "THIS WINDOW", st_mu)
                         v.row("psw-cur", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
@@ -541,12 +544,12 @@ pub fn draw_active_modal(
             .ProjectSearch => {
                 v.col("m-psearch", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(680.0, v.width()) }, h: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_h(520.0, v.height()) }, gap: 8.0, style: st_card }) { mut v =>
                     v.row("psr-bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        v.field("psr-q", "Search in project...", s.editor_search_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 36.0 } }, { move val => Msg.SetEditorSearchQuery { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "psr-q", "Search in project...", s.editor_search_query, 36.0, kt_m.font(12.5, .Regular), false, kt_m, { move val => Msg.SetEditorSearchQuery { value: val } })
                         chip_btn(mut v, "psr-aa", "Aa", "", s.project_search_case, pal, Msg.ToggleProjectSearchCase)
                         chip_btn(mut v, "psr-ww", "ab", "", s.project_search_whole_word, pal, Msg.ToggleProjectSearchWholeWord)
                         chip_btn(mut v, "psr-re", ".*", "", s.editor_search_regex, pal, Msg.EditorToggleRegex)
                         chip_btn(mut v, "psr-dt", "···", "", s.project_search_details, pal, Msg.ToggleProjectSearchDetails)
-                        primary_btn(mut v, "psr-go", "Search", "", pal, Msg.RunProjectSearch)
+                        primary_btn_state(mut v, "psr-go", "Search", "", !s.editor_search_query.trim().is_empty(), pal, Msg.RunProjectSearch)
                         hdr_tabler_btn(s, mut v, "psr-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     v.row("psr-modes", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
@@ -556,9 +559,9 @@ pub fn draw_active_modal(
                     }
                     if s.project_search_details && s.project_search_mode == "content" {
                         v.col("psr-det", ui.Box { w: .Fill, gap: 6.0, style: st_sub }) { mut v =>
-                            v.field("psr-inc", "Include e.g. .blood", s.project_search_include, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetProjectSearchInclude { value: val } })
+                            forge_ade_blood.ui.kit.field_input(mut v, "psr-inc", "Include e.g. .blood", s.project_search_include, 28.0, kt_m.font_mono(11.5, .Regular), false, kt_m, { move val => Msg.SetProjectSearchInclude { value: val } })
                             v.row("psr-rep", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                                v.field("psr-rp", "Replace with...", s.project_search_replace, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetProjectSearchReplace { value: val } })
+                                forge_ade_blood.ui.kit.field_input(mut v, "psr-rp", "Replace with...", s.project_search_replace, 28.0, kt_m.font(12.0, .Regular), false, kt_m, { move val => Msg.SetProjectSearchReplace { value: val } })
                                 chip_btn(mut v, "psr-ra", "Replace All", "", false, pal, Msg.ReplaceProjectSearch)
                             }
                         }
@@ -809,13 +812,13 @@ pub fn draw_active_modal(
                         hdr_tabler_btn(s, mut v, "mcp-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     v.row("mcp-in", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                        v.field("mcp-srv", "Server name", s.mcp_play_server, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetMcpPlayServer { value: val } })
-                        v.field("mcp-tool", "Tool name", s.mcp_play_tool, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetMcpPlayTool { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "mcp-srv", "Server name", s.mcp_play_server, 32.0, kt_m.font_mono(12.0, .Regular), false, kt_m, { move val => Msg.SetMcpPlayServer { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "mcp-tool", "Tool name", s.mcp_play_tool, 32.0, kt_m.font_mono(12.0, .Regular), false, kt_m, { move val => Msg.SetMcpPlayTool { value: val } })
                     }
-                    v.field("mcp-args", "{\"path\": \"README.md\"}", s.mcp_play_args, ui.FieldSpec { style: st_field, h: .Fixed { pt: 72.0 } }, { move val => Msg.SetMcpPlayArgs { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "mcp-args", "{\"path\": \"README.md\"}", s.mcp_play_args, 72.0, kt_m.font_mono(11.5, .Regular), true, kt_m, { move val => Msg.SetMcpPlayArgs { value: val } })
                     v.row("mcp-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "mcp-rf", "Refresh tools", "", false, pal, Msg.RefreshMcpTools)
-                        primary_btn(mut v, "mcp-run", "Test Payload", "", pal, Msg.RunMcpPlayground)
+                        primary_btn_state(mut v, "mcp-run", "Test Payload", "", !s.mcp_play_tool.trim().is_empty(), pal, Msg.RunMcpPlayground)
                     }
                     if !s.mcp_play_output.is_empty() {
                         v.col("mcp-out", ui.Box { w: .Fill, style: st_sub }) { mut v =>
@@ -831,11 +834,11 @@ pub fn draw_active_modal(
                         v.text("sn-t", "Terminal Snippets", st_h)
                         hdr_tabler_btn(s, mut v, "sn-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("sn-q", "Filter snippets or history...", s.snippet_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetSnippetQuery { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "sn-q", "Filter snippets or history...", s.snippet_query, 32.0, kt_m.font(12.0, .Regular), false, kt_m, { move val => Msg.SetSnippetQuery { value: val } })
                     v.row("sn-add-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                        v.field("sn-nt", "Title", s.snippet_title_draft, ui.FieldSpec { style: st_field, w: .Fixed { pt: 140.0 }, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSnippetTitleDraft { value: val } })
-                        v.field("sn-nc", "Command (e.g. git status -sb)", s.snippet_cmd_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSnippetCmdDraft { value: val } })
-                        primary_btn(mut v, "sn-add", "Add", "", pal, Msg.AddTerminalSnippet)
+                        forge_ade_blood.ui.kit.field_input_w(mut v, "sn-nt", "Title", s.snippet_title_draft, .Fixed { pt: 140.0 }, 30.0, kt_m.font(12.0, .Regular), false, kt_m, { move val => Msg.SetSnippetTitleDraft { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "sn-nc", "Command (e.g. git status -sb)", s.snippet_cmd_draft, 30.0, kt_m.font_mono(11.5, .Regular), false, kt_m, { move val => Msg.SetSnippetCmdDraft { value: val } })
+                        primary_btn_state(mut v, "sn-add", "Add", "", !s.snippet_title_draft.trim().is_empty() && !s.snippet_cmd_draft.trim().is_empty(), pal, Msg.AddTerminalSnippet)
                     }
                     v.scroll("sn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
                         for si in 0..s.term_rt.snippets.len() {
@@ -876,10 +879,10 @@ pub fn draw_active_modal(
                         v.text("nf-t", "New File", st_h)
                         hdr_tabler_btn(s, mut v, "nf-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("nf-in", "relative/path.blood", s.new_file_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetNewFileDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "nf-in", "relative/path.blood", s.new_file_draft, 34.0, kt_m.font_mono(12.0, .Regular), false, kt_m, { move val => Msg.SetNewFileDraft { value: val } })
                     v.row("nf-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "nf-c", "Cancel", "", false, pal, Msg.CloseOverlays)
-                        primary_btn(mut v, "nf-ok", "Create File", "", pal, Msg.CreateNewFile)
+                        primary_btn_state(mut v, "nf-ok", "Create File", "", !s.new_file_draft.trim().is_empty(), pal, Msg.CreateNewFile)
                     }
                 }
             }
@@ -889,10 +892,10 @@ pub fn draw_active_modal(
                         v.text("nd-t", "New Folder", st_h)
                         hdr_tabler_btn(s, mut v, "nd-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("nd-in", "relative/folder", s.new_folder_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetNewFolderDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "nd-in", "relative/folder", s.new_folder_draft, 34.0, kt_m.font_mono(12.0, .Regular), false, kt_m, { move val => Msg.SetNewFolderDraft { value: val } })
                     v.row("nd-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "nd-c", "Cancel", "", false, pal, Msg.CloseOverlays)
-                        primary_btn(mut v, "nd-ok", "Create Folder", "", pal, Msg.CreateNewFolder)
+                        primary_btn_state(mut v, "nd-ok", "Create Folder", "", !s.new_folder_draft.trim().is_empty(), pal, Msg.CreateNewFolder)
                     }
                 }
             }
@@ -903,10 +906,10 @@ pub fn draw_active_modal(
                         hdr_tabler_btn(s, mut v, "rn-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     v.text("rn-from", if s.rename_file_target.is_empty() { s.editor_path } else { s.rename_file_target }, st_mu)
-                    v.field("rn-in", "New relative path", s.rename_file_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetRenameFileDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "rn-in", "New relative path", s.rename_file_draft, 34.0, kt_m.font_mono(12.0, .Regular), false, kt_m, { move val => Msg.SetRenameFileDraft { value: val } })
                     v.row("rn-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "rn-c", "Cancel", "", false, pal, Msg.CloseOverlays)
-                        primary_btn(mut v, "rn-ok", "Rename", "", pal, Msg.RenameWorkspaceFile)
+                        primary_btn_state(mut v, "rn-ok", "Rename", "", !s.rename_file_draft.trim().is_empty(), pal, Msg.RenameWorkspaceFile)
                     }
                 }
             }
@@ -917,7 +920,7 @@ pub fn draw_active_modal(
                         hdr_tabler_btn(s, mut v, "br-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     v.text("br-cur", "Current: ${s.eng.git_status.branch}", st_mu)
-                    v.field("br-q", "Filter branches...", s.branch_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBranchQuery { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "br-q", "Filter branches...", s.branch_query, 32.0, kt_m.font(12.0, .Regular), false, kt_m, { move val => Msg.SetBranchQuery { value: val } })
                     v.scroll("br-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
                         let b_shown: u64 = 0
                         for bi in 0..s.git_branches.len() {
@@ -956,9 +959,10 @@ pub fn draw_active_modal(
                         v.text("tn-t", "Thread Notes", st_h)
                         hdr_tabler_btn(s, mut v, "tn-x", "X", false, pal, Msg.CloseOverlays)
                     }
-                    v.field("tn-title", "Note title...", s.note_title_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetNoteTitleDraft { value: val } })
-                    v.field("tn-body", "Take a note...", s.drawer_notes_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 72.0 } }, { move val => Msg.SetDrawerNotesDraft { value: val } })
-                    primary_btn(mut v, "tn-add", "Save Note", "", pal, Msg.AddNote)
+                    let tn_can_save = !s.note_title_draft.trim().is_empty() || !s.drawer_notes_draft.trim().is_empty()
+                    forge_ade_blood.ui.kit.field_input(mut v, "tn-title", "Note title...", s.note_title_draft, 30.0, kt_m.font(12.0, .Regular), false, kt_m, { move val => Msg.SetNoteTitleDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "tn-body", "Take a note...", s.drawer_notes_draft, 72.0, kt_m.font(12.0, .Regular), true, kt_m, { move val => Msg.SetDrawerNotesDraft { value: val } })
+                    primary_btn_state(mut v, "tn-add", "Save Note", "", tn_can_save, pal, Msg.AddNote)
                     v.scroll("tn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
                         for ni in 0..s.drawer_notes.len() {
                             let n = s.drawer_notes[ni]
@@ -977,7 +981,7 @@ pub fn draw_active_modal(
                         hdr_tabler_btn(s, mut v, "cc-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     v.text("cc-d", "Insert a slash command into the composer.", st_mu)
-                    v.field("cc-in", "/status", s.custom_cmd_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetCustomCmdDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "cc-in", "/status", s.custom_cmd_draft, 32.0, kt_m.font_mono(12.0, .Regular), false, kt_m, { move val => Msg.SetCustomCmdDraft { value: val } })
                     let cmds: [str; 8] = ["/status", "/tools", "/skills", "/memory", "/cost", "/acp", "/compact", "/undo"]
                     for c in cmds {
                         v.row("cc-$c", ui.Box { w: .Fill, style: st_row }) { mut v =>
@@ -985,7 +989,7 @@ pub fn draw_active_modal(
                             v.text("cct-$c", c, st_tx)
                         }
                     }
-                    primary_btn(mut v, "cc-go", "Insert Command", "", pal, Msg.InsertComposerText { text: s.custom_cmd_draft.clone() })
+                    primary_btn_state(mut v, "cc-go", "Insert Command", "", !s.custom_cmd_draft.trim().is_empty(), pal, Msg.InsertComposerText { text: s.custom_cmd_draft.clone() })
                 }
             }
             .ApprovalQueue => {
@@ -1092,10 +1096,10 @@ pub fn draw_active_modal(
                         }
                         forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "rs-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
                     }
-                    v.field("rn-sess-in", "Session title...", s.rename_session_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 34.0 } }, { move val => Msg.SetRenameSessionDraft { value: val } })
+                    forge_ade_blood.ui.kit.field_input(mut v, "rn-sess-in", "Session title...", s.rename_session_draft, 34.0, kt.font(12.5, .Regular), false, kt, { move val => Msg.SetRenameSessionDraft { value: val } })
                     v.row("rs-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         chip_btn(mut v, "rs-c", "Cancel", "", false, pal, Msg.CloseOverlays)
-                        primary_btn(mut v, "rs-ok", "Save Name", "", pal, Msg.CommitRenameSession)
+                        primary_btn_state(mut v, "rs-ok", "Save Name", "", !s.rename_session_draft.trim().is_empty(), pal, Msg.CommitRenameSession)
                     }
                 }
             }

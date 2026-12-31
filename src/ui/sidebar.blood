@@ -128,12 +128,29 @@ pub fn draw_agent_sidebar(
         }
 
         // Collapsible Search Pill (`Search` + clickable `⌘E` + clear `✕`)
-        v.row("ag-sb-search-pill", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: st_search_wrap }) { mut v =>
-            let _ = draw_tabler_icon(s, mut v, "ag-sb-s-ic", "Search", "m", 13.0)
-            v.field("ag-sb-search", "Search", s.sidebar_search, ui.FieldSpec { style: st_search, h: .Fixed { pt: 24.0 } }, { move val =>
-                Msg.SetSidebarSearch { value: val }
-            })
-            if !s.sidebar_search.trim().is_empty() {
+        let s_has = !s.sidebar_search.trim().is_empty()
+        let st_search_dyn = v.style(ui.Style {
+            bg: .Some(c_pane),
+            border: .Some(if s_has { forge_ade_blood.core.theme.rgb(pal.border_strong) } else { c_border }),
+            border_w: 1.0,
+            radius: 16.0,
+            pad: ui.Insets.xy(11.0, 0.0),
+        })
+        v.row("ag-sb-search-pill", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 7.0, align: .Center, style: st_search_dyn }) { mut v =>
+            let _ = draw_tabler_icon(s, mut v, "ag-sb-s-ic", "Search", if s_has { "t" } else { "m" }, 13.0)
+            forge_ade_blood.ui.kit.inline_field(
+                mut v,
+                "ag-sb-search",
+                "Search",
+                s.sidebar_search,
+                26.0,
+                (2.0, 4.0),
+                s.kit_theme().font(12.0, .Regular),
+                false,
+                s.kit_theme(),
+                { move val => Msg.SetSidebarSearch { value: val } },
+            )
+            if s_has {
                 v.row("ag-sb-s-clr", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 1.0) }) { mut v =>
                     v.on_click(Msg.SetSidebarSearch { value: "" })
                     v.text("ag-sb-s-clrt", "✕", st_muted)

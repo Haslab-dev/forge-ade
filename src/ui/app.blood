@@ -4348,6 +4348,10 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.editor_open_tabs.clear()
                 s.editor_expanded_dirs.clear()
                 s.editor_search_hits.clear()
+                s.drawer_open_files.clear()
+                s.drawer_preview_path = ""
+                s.drawer_preview_text = ""
+                s.drawer_hl_lines.clear()
                 s.commits.clear()
                 s.git_branches.clear()
                 s.git_stashes.clear()
@@ -6893,6 +6897,11 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         .Editor => .Editor,
         .Studio => .Studio,
     }
+    if std.sys.Env.var("FORGE_BLOOD_LIGHT") is .Some(lv) {
+        if lv.trim() == "1" {
+            app_state.eng.theme.dark = false
+        }
+    }
     if std.sys.Env.var("FORGE_BLOOD_VIEW") is .Some(view) {
         let vname = view.trim()
         if vname == "bots" {
@@ -6923,6 +6932,28 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             app_state.pending = .LoadStudioPreview { index: app_state.studio_selected_idx }
         } else if vname == "settings" {
             app_state.mode = .Settings
+        } else if vname == "settings-providers" {
+            app_state.mode = .Settings
+            app_state.settings_section = .Providers
+        } else if vname == "settings-appearance" {
+            app_state.mode = .Settings
+            app_state.settings_section = .Appearance
+        } else if vname == "settings-usage" {
+            app_state.mode = .Settings
+            app_state.settings_section = .Accounts
+        } else if vname == "settings-automations" {
+            app_state.mode = .Settings
+            app_state.settings_section = .Automations
+        } else if vname == "modal-ssh" {
+            app_state.mode = .Agent
+            app_state.active_modal = .SshHosts
+        } else if vname == "modal-task" {
+            app_state.mode = .Agent
+            app_state.agent_pane = .Board
+            app_state.active_modal = .NewTask
+        } else if vname == "modal-palette" {
+            app_state.mode = .Agent
+            app_state.active_modal = .CommandPalette
         } else if vname == "board" {
             app_state.mode = .Agent
             app_state.agent_pane = .Board
@@ -6963,10 +6994,20 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 app_state.show_right_drawer = true
                 app_state.drawer_pinned = true
                 app_state.right_drawer_tab = .Files
-                app_state.drawer_preview_path = "main.blood"
-                app_state.drawer_open_files = ["main.blood", "src/ui/rail.blood"]
-                let raw_pv = app_state.eng.workspace.read_file("main.blood") catch { _ => "" }
-                app_state.drawer_preview_text = raw_pv
+                app_state.eng.ensure_workspace_files()
+                let pick = ""
+                for wf in app_state.eng.workspace.files {
+                    if !wf.is_dir && !wf.relative_path.starts_with(".") {
+                        pick = wf.relative_path.clone()
+                        break
+                    }
+                }
+                if !pick.is_empty() {
+                    app_state.drawer_preview_path = pick.clone()
+                    app_state.drawer_open_files = [pick.clone()]
+                    app_state.drawer_preview_text = app_state.eng.workspace.read_file(pick.clone()) catch { _ => "" }
+                    recompute_drawer_hl(mut app_state)
+                }
             }
         }
     }

@@ -734,3 +734,55 @@ test "rakit telemetry store bounds ring buffer and formats real counts" {
     let rep = t.format_report()
     assert(rep.contains("Tool calls: **3**") && rep.contains("1 error(s)"))
 }
+
+priv fn hex_luma(rgb: u32) -> f32 {
+    let r = ((rgb >> 16) & 0xFFu32).to_f32()
+    let g = ((rgb >> 8) & 0xFFu32).to_f32()
+    let b = (rgb & 0xFFu32).to_f32()
+    r * 0.299 + g * 0.587 + b * 0.114
+}
+
+test "all palettes enforce passive placeholder contrast dimmer than muted text" {
+    let palettes: [forge_ade_blood.core.theme.PaletteId; 8] = [
+        .Obsidian, .ForgeDefault, .Blossom, .Grove, .Ocean, .Ember, .Iris, .Glass,
+    ]
+    for pid in palettes {
+        for is_dark in [true, false] {
+            let tm = forge_ade_blood.core.theme.ThemeManager { dark: is_dark, palette: pid }
+            let pal = tm.colors()
+            let l_text = hex_luma(pal.text)
+            let l_muted = hex_luma(pal.text_muted)
+            let l_ph = hex_luma(pal.placeholder)
+            if is_dark {
+                // Dark theme: typed text > muted text > passive placeholder
+                assert(l_text > l_muted)
+                assert(l_muted > l_ph)
+            } else {
+                // Light theme: typed text < muted text < passive placeholder
+                assert(l_text < l_muted)
+                assert(l_muted < l_ph)
+            }
+        }
+    }
+}
+
+test "ui modal and git field inputs update draft state via dispatch" {
+    let eng = forge_ade_blood.core.engine.ForgeEngine.new("/tmp/forge-ui-passive-test", "/tmp/forge-ui-passive-test")
+    let st = forge_ade_blood.ui.AppState.new(move eng)
+    let w = ui.Scene.open<forge_ade_blood.ui.Msg>(2048, 1280.0, 800.0)
+    defer w.close()
+    let sh = ui.FakeShell {}
+    let tx = ui.OutlineText {}
+
+    st.active_modal = .NewTask
+    let _ = w.step_outline_with(st, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+    assert(st.board_draft.is_empty())
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SetBoardDraft { value: "Audit UI states" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.board_draft == "Audit UI states")
+
+    st.active_modal = .SshHosts
+    let _ = w.step_outline_with(st, mut sh, tx, forge_ade_blood.ui.draw_app_test)
+    assert(st.ssh_draft_host.is_empty())
+    ui.dispatch_with(mut w, mut st, forge_ade_blood.ui.Msg.SshSetDraftField { field: "host", value: "prod.example.com" }, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
+    assert(st.ssh_draft_host == "prod.example.com")
+}

@@ -78,7 +78,7 @@ pub fn draw_bots_right_inspector(
                         seg_tab(mut v, "bit-tsk", "Tasks", s.bots_inspector_tab == .Tasks, pal, Msg.SetBotsInspectorTab { tab: .Tasks })
                         seg_tab(mut v, "bit-sch", "Sched", s.bots_inspector_tab == .Sched, pal, Msg.SetBotsInspectorTab { tab: .Sched })
                         seg_tab(mut v, "bit-prf", "Profile", s.bots_inspector_tab == .Profile, pal, Msg.SetBotsInspectorTab { tab: .Profile })
-                        seg_tab(mut v, "bit-apr", "Appr", s.bots_inspector_tab == .Approvals, pal, Msg.SetBotsInspectorTab { tab: .Approvals })
+                        seg_tab(mut v, "bit-apr", "Queue", s.bots_inspector_tab == .Approvals, pal, Msg.SetBotsInspectorTab { tab: .Approvals })
                     }
                 }
                 v.rect("bi-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border) }) })
@@ -170,7 +170,7 @@ pub fn draw_bots_right_inspector(
                             font: s.kit_theme().font(12.0, .Regular),
                         })
                         v.text("bi-pf-h", "PERSONA & INSTRUCTIONS", st_ey)
-                        v.field("bi-pf-in", "System prompt...", s.bot_profile_edit_prompt, ui.FieldSpec { style: st_field, h: .Fixed { pt: 120.0 } }, { move val => Msg.SetBotProfileEdit { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "bi-pf-in", "System prompt...", s.bot_profile_edit_prompt, 120.0, s.kit_theme().font(12.0, .Regular), true, s.kit_theme(), { move val => Msg.SetBotProfileEdit { value: val } })
                         if !b.limitations.is_empty() {
                             v.text("bi-lim-h", "LIMITATIONS", st_ey)
                             v.text("bi-lim-t", b.limitations, st_mu)

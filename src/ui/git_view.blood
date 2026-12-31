@@ -207,18 +207,21 @@ pub fn draw_git_surface(
                         // Bottom Commit Composer (`Commit summary` + `Description` + `AI Message` + `Commit (<branch>)`)
                         v.rect("gl-csep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
                         v.col("git-commit-box", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                            v.field("git-cm-in", "Commit summary (required)", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetCommitDraft { value: val } })
-                            v.field("git-cd-in", "Description (optional)", s.commit_desc_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 48.0 } }, { move val => Msg.SetCommitDescDraft { value: val } })
+                            let can_commit = !s.commit_draft.trim().is_empty() && !s.eng.git_status.files.is_empty()
+                            forge_ade_blood.ui.kit.field_input(mut v, "git-cm-in", "Commit summary (required)", s.commit_draft, 32.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetCommitDraft { value: val } })
+                            forge_ade_blood.ui.kit.field_input(mut v, "git-cd-in", "Description (optional)", s.commit_desc_draft, 52.0, kt_g.font(12.0, .Regular), true, kt_g, { move val => Msg.SetCommitDescDraft { value: val } })
                             v.row("git-cm-util", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
-                                chip_tabler_btn(s, mut v, "git-ai-msg", "AI Message", "Sparkles", false, pal, Msg.GenerateCommitMsg)
+                                let has_dirty_g = !s.eng.git_status.files.is_empty()
+                                let has_stash_g = !s.git_stashes.is_empty()
+                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "git-ai-msg", "AI Message", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, icon: .Some(.Sparkles), disabled: !has_dirty_g }, kt_g, Msg.GenerateCommitMsg)
                                 v.row("git-cm-st", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                                    chip_btn(mut v, "git-st-push", "Stash", "", false, pal, Msg.GitStashPush)
-                                    chip_btn(mut v, "git-st-pop", "Pop", "", false, pal, Msg.GitStashPop)
+                                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "git-st-push", "Stash", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Xs, disabled: !has_dirty_g }, kt_g, Msg.GitStashPush)
+                                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "git-st-pop", "Pop", forge_ade_blood.ui.kit.ButtonProps { variant: .Ghost, size: .Xs, disabled: !has_stash_g }, kt_g, Msg.GitStashPop)
                                 }
                             }
                             v.row("git-cm-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0 }) { mut v =>
                                 chip_btn(mut v, "git-amend", "Amend", "", false, pal, Msg.GitCommitAmend)
-                                primary_btn(mut v, "git-commit-btn", "Commit (${br_name})", "", pal, Msg.Commit)
+                                primary_btn_state(mut v, "git-commit-btn", "Commit (${br_name})", "", can_commit, pal, Msg.Commit)
                             }
                             if !s.git_status_msg.is_empty() {
                                 v.text("git-st-msg", forge_ade_blood.core.fsutil.clip_ellipsis(s.git_status_msg, 46), st_muted)
@@ -381,7 +384,7 @@ pub fn draw_git_surface(
                     // 2-Column History: Real Parent-SHA DAG Commit List | Structured Commit & Diff Viewer
                     let graph_rows = forge_ade_blood.core.git.compute_commit_graph_lanes(s.commits.view_of())
                     v.col("git-hist-l", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fill, gap: 8.0, style: st_sb }) { mut v =>
-                        v.field("gh-q", "Filter commits...", s.git_history_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetGitHistoryQuery { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "gh-q", "Filter commits...", s.git_history_query, 30.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitHistoryQuery { value: val } })
                         v.scroll("git-history", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: st_scroll }) { mut v =>
                             let qlow = forge_ade_blood.rakit.permission.to_lower_ascii(s.git_history_query.trim())
                             for ci in 0..s.commits.len() {
@@ -473,8 +476,8 @@ pub fn draw_git_surface(
                 .Branches => {
                     v.col("git-br-col", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
                         v.row("gbr-new", ui.Box { w: .Fill, max_w: 560.0, gap: 8.0, align: .Center }) { mut v =>
-                            v.field("gbr-in", "New branch name (e.g. feat/my-feature)...", s.git_new_branch_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetGitNewBranchDraft { value: val } })
-                            primary_btn(mut v, "gbr-cr", "Create Branch", "", pal, Msg.GitCreateBranch)
+                            forge_ade_blood.ui.kit.field_input(mut v, "gbr-in", "New branch name (e.g. feat/my-feature)...", s.git_new_branch_draft, 32.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitNewBranchDraft { value: val } })
+                            primary_btn_state(mut v, "gbr-cr", "Create Branch", "", !s.git_new_branch_draft.trim().is_empty(), pal, Msg.GitCreateBranch)
                         }
                         v.scroll("git-br-list", ui.Box { w: .Fill, h: .Fill, max_w: 680.0, gap: 4.0, style: st_scroll }) { mut v =>
                             v.text("gbr-hdr", "LOCAL BRANCHES (${s.git_branches.len()})", st_sec)
@@ -537,13 +540,13 @@ pub fn draw_git_surface(
                         if s.git_pr_create_open {
                             let st_prc = v.style(ui.Style { bg: .Some(c_elev), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(10.0) })
                             v.col("gpr-create-card", ui.Box { w: .Fill, gap: 6.0, style: st_prc }) { mut v =>
-                                v.field("gpr-nt", "PR title...", s.git_pr_title_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetGitPrTitleDraft { value: val } })
-                                v.field("gpr-nb", "PR description / summary...", s.git_pr_body_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 52.0 } }, { move val => Msg.SetGitPrBodyDraft { value: val } })
+                                forge_ade_blood.ui.kit.field_input(mut v, "gpr-nt", "PR title...", s.git_pr_title_draft, 30.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitPrTitleDraft { value: val } })
+                                forge_ade_blood.ui.kit.field_input(mut v, "gpr-nb", "PR description / summary...", s.git_pr_body_draft, 52.0, kt_g.font(12.0, .Regular), true, kt_g, { move val => Msg.SetGitPrBodyDraft { value: val } })
                                 v.row("gpr-na", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                     chip_btn(mut v, "gpr-nd", if s.git_pr_draft_flag { "Draft: ON" } else { "Draft: OFF" }, "", s.git_pr_draft_flag, pal, Msg.ToggleGitPrDraftFlag)
                                     v.row("gpr-nar", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
                                         chip_btn(mut v, "gpr-nc", "Cancel", "", false, pal, Msg.ToggleGitPrCreate)
-                                        primary_btn(mut v, "gpr-ns", "Create PR", "", pal, Msg.GitPrCreate)
+                                        primary_btn_state(mut v, "gpr-ns", "Create PR", "", !s.git_pr_title_draft.trim().is_empty(), pal, Msg.GitPrCreate)
                                     }
                                 }
                             }
@@ -611,9 +614,9 @@ pub fn draw_git_surface(
                 .Worktrees => {
                     v.col("git-wt-col", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
                         v.row("gwt-add", ui.Box { w: .Fill, max_w: 760.0, gap: 8.0, align: .Center }) { mut v =>
-                            v.field("gwt-p-in", "Worktree path (e.g. ../wt-feat)", s.git_new_wt_path, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetGitNewWtPath { value: val } })
-                            v.field("gwt-b-in", "Branch name", s.git_new_wt_branch, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetGitNewWtBranch { value: val } })
-                            primary_btn(mut v, "gwt-go", "Add Worktree", "", pal, Msg.GitAddWorktree)
+                            forge_ade_blood.ui.kit.field_input(mut v, "gwt-p-in", "Worktree path (e.g. ../wt-feat)", s.git_new_wt_path, 32.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitNewWtPath { value: val } })
+                            forge_ade_blood.ui.kit.field_input(mut v, "gwt-b-in", "Branch name", s.git_new_wt_branch, 32.0, kt_g.font(12.0, .Regular), false, kt_g, { move val => Msg.SetGitNewWtBranch { value: val } })
+                            primary_btn_state(mut v, "gwt-go", "Add Worktree", "", !s.git_new_wt_path.trim().is_empty() && !s.git_new_wt_branch.trim().is_empty(), pal, Msg.GitAddWorktree)
                             chip_btn(mut v, "gwt-pr", "Prune", "", false, pal, Msg.GitPruneWorktrees)
                         }
                         v.scroll("git-wt-list", ui.Box { w: .Fill, h: .Fill, max_w: 760.0, gap: 6.0, style: st_scroll }) { mut v =>

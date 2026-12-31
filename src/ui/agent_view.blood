@@ -127,7 +127,7 @@ priv fn draw_landing_tray(
         transition: ui.Transition.Curve(motion.Spring { duration: 0.12, bounce: 0.0 }),
     })
     let st_chip_tx = v.style(ui.Style { color: .Some(c_muted), font: s.kit_theme().font(12.0, .Regular) })
-    v.row("landing-tray", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_tray }) { mut v =>
+    v.row("landing-tray", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_tray }) { mut v =>
         v.row("tray-project", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: st_chip }) { mut v =>
             v.on_click(Msg.ToggleWorkspacePicker)
             let _ = draw_tabler_icon(s, mut v, "tray-proj-ic", "Folder", "m", 13.0)
@@ -181,8 +181,8 @@ pub fn draw_agent_home(
     v.col("agent-empty", ui.Box { w: .Fill, gap: 24.0, pad: ui.Insets.xy(8.0, 48.0), align: .Center }) { mut v =>
         v.col("ae-head", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
             v.row("ae-icon", ui.Box { w: .Fixed { pt: 54.0 }, h: .Fixed { pt: 54.0 }, align: .Center, justify: .Center, style: st_spark }) { mut v =>
-                if !draw_cached_icon(s, mut v, "ae-spark", "agent-spark", 30.0) {
-                    let _ = draw_tabler_icon(s, mut v, "ae-ic", "Sparkles", "a", 24.0)
+                if !s.eng.theme.dark || !draw_cached_icon(s, mut v, "ae-spark", "agent-spark", 30.0) {
+                    let _ = draw_tabler_icon(s, mut v, "ae-ic", "Sparkles", "a", 26.0)
                 }
             }
             v.row("ae-title-row", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
@@ -576,7 +576,7 @@ pub fn draw_agent_surface(
             }
             v.row("tf-bar", ui.Box { w: .Fill, max_w: 800.0, gap: 8.0, align: .Center, style: st_tf_bar }) { mut v =>
                 let _ = draw_tabler_icon(s, mut v, "tf-ic", "Search", "m", 13.5)
-                v.field("tf-in", "Find in thread...", s.thread_find_query, ui.FieldSpec { style: st_tf_in, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetThreadFindQuery { value: val } })
+                forge_ade_blood.ui.kit.field_input(mut v, "tf-in", "Find in thread...", s.thread_find_query, 28.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetThreadFindQuery { value: val } })
                 if !s.thread_find_query.trim().is_empty() {
                     v.text("tf-cnt", "${match_cnt} matches", st_muted)
                 }
@@ -1430,7 +1430,7 @@ pub fn draw_agent_surface(
         // Floating Rounded Composer Card (with integrated workspace/branch footer matching Go ForgeADE)
         let project_leaf = workspace_leaf(s.eng.workspace_root)
         if home_empty {
-            v.col("home-fuse", ui.Box { w: .Fill, max_w: lane, gap: 0.0, align: .Center }) { mut v =>
+            v.col("home-fuse", ui.Box { w: .Fill, max_w: lane, gap: 0.0, align: .Start }) { mut v =>
                 draw_landing_tray(s, mut v, pal, project_leaf)
             }
         }
@@ -1503,9 +1503,18 @@ pub fn draw_agent_surface(
                     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.SendPrompt)
                 }
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ComposerEscape)
-                v.field("prompt-in", placeholder_tx, s.prompt_draft, ui.FieldSpec { style: st_comp_in_clean, h: .Fixed { pt: if comp_idle { 30.0 } else { 36.0 } } }, { move val =>
-                    Msg.SetPromptDraft { value: val }
-                })
+                forge_ade_blood.ui.kit.inline_field(
+                    mut v,
+                    "prompt-in",
+                    placeholder_tx,
+                    s.prompt_draft,
+                    if comp_idle { 30.0 } else { 36.0 },
+                    (2.0, 4.0),
+                    s.kit_theme().font(13.5, .Regular),
+                    false,
+                    s.kit_theme(),
+                    { move val => Msg.SetPromptDraft { value: val } },
+                )
                 if comp_idle {
                     v.row("comp-send-idle", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st_send_dyn }) { mut v =>
                         v.on_click(Msg.ExpandComposer)
@@ -1711,8 +1720,8 @@ pub fn draw_model_picker_popover(
     v.col("model-pop", ui.Box { w: .Fixed { pt: mw }, h: .Fixed { pt: mh }, style: st_modal }) { mut v =>
         // Top Search Bar + Providers button
         v.row("mp-top", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-            let _ = draw_tabler_icon(s, mut v, "mp-si", "Search", "m", 14.0)
-            v.field("mp-q", "Search models, providers, or harnesses...", s.model_search_query, ui.FieldSpec { style: st_in, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetModelSearch { value: val } })
+            let _ = draw_tabler_icon(s, mut v, "mp-si", "Search", if s.model_search_query.is_empty() { "m" } else { "t" }, 14.0)
+            forge_ade_blood.ui.kit.inline_field(mut v, "mp-q", "Search models, providers, or harnesses...", s.model_search_query, 32.0, (2.0, 0.0), s.kit_theme().font(13.0, .Regular), false, s.kit_theme(), { move val => Msg.SetModelSearch { value: val } })
             chip_tabler_btn(s, mut v, "mp-cfg", "Providers", "Settings", false, pal, Msg.SetSettingsSection { section: .Providers })
             hdr_tabler_btn(s, mut v, "mp-x", "X", false, pal, Msg.CloseOverlays)
         }
@@ -2198,8 +2207,8 @@ pub fn draw_history_flyout(
 
     v.col("hist-flyout", ui.Box { w: .Fixed { pt: 292.0 }, h: .Fill, gap: 0.0, style: st_card }) { mut v =>
         v.row("hf-top", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-            let _ = draw_tabler_icon(s, mut v, "hf-si", "Search", "m", 13.5)
-            v.field("hf-q", "Search sessions or projects...", s.history_flyout_query, ui.FieldSpec { style: st_in, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetHistoryFlyoutQuery { value: val } })
+            let _ = draw_tabler_icon(s, mut v, "hf-si", "Search", if s.history_flyout_query.is_empty() { "m" } else { "t" }, 13.5)
+            forge_ade_blood.ui.kit.inline_field(mut v, "hf-q", "Search sessions or projects...", s.history_flyout_query, 28.0, (2.0, 0.0), s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetHistoryFlyoutQuery { value: val } })
             hdr_tabler_btn(s, mut v, "hf-x", "X", false, pal, Msg.CloseOverlays)
         }
         v.rect("hf-rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_rule })
@@ -2668,8 +2677,8 @@ pub fn draw_workspace_picker(
 
     v.col("ws-pick", ui.Box { w: .Fixed { pt: 540.0 }, h: .Fixed { pt: 420.0 }, style: st_card }) { mut v =>
         v.row("ws-pick-top", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st_hdr }) { mut v =>
-            let _ = draw_tabler_icon(s, mut v, "ws-pick-sic", "Search", "m", 15.0)
-            v.field("ws-pick-q", "Search projects...", s.palette_query, ui.FieldSpec { style: st_in, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetPaletteQuery { value: val } })
+            let _ = draw_tabler_icon(s, mut v, "ws-pick-sic", "Search", if s.palette_query.is_empty() { "m" } else { "t" }, 15.0)
+            forge_ade_blood.ui.kit.inline_field(mut v, "ws-pick-q", "Search projects...", s.palette_query, 28.0, (2.0, 0.0), s.kit_theme().font(13.0, .Regular), false, s.kit_theme(), { move val => Msg.SetPaletteQuery { value: val } })
             hdr_tabler_btn(s, mut v, "ws-pick-x", "X", false, pal, Msg.CloseOverlays)
         }
         v.rect("ws-pick-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })

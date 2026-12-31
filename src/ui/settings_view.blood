@@ -557,20 +557,28 @@ pub fn draw_settings_surface(
         // 2. Main Body: Quiet Left Nav on Chrome + 12px-radius Inset Card Content
         v.row("prefs-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("prefs-nav", ui.Box { w: .Fixed { pt: 224.0 }, h: .Fill, gap: 4.0, style: st_nav }) { mut v =>
+                let sf_has = !s.settings_filter.trim().is_empty()
                 let st_srch = v.style(ui.Style {
                     bg: .Some(c_sidebar),
-                    border: .Some(pal.c_border_subtle()),
+                    border: .Some(if sf_has { pal.c_border_strong() } else { pal.c_border_subtle() }),
                     border_w: 1.0,
                     radius: 8.0,
-                    pad: ui.Insets.xy(8.0, 0.0),
+                    pad: ui.Insets.xy(10.0, 0.0),
                 })
-                let st_srch_in = v.style(ui.Style {
-                    color: .Some(c_text),
-                    font: kt.font(12.0, .Regular),
-                })
-                v.row("pn-srch-box", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 6.0, align: .Center, style: st_srch }) { mut v =>
-                    let _ = draw_tabler_icon(s, mut v, "pn-srch-ic", "Search", "m", 12.0)
-                    v.field("pn-filter", "Filter settings... (/)", s.settings_filter, ui.FieldSpec { style: st_srch_in, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetSettingsFilter { value: val } })
+                v.row("pn-srch-box", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 7.0, align: .Center, style: st_srch }) { mut v =>
+                    let _ = draw_tabler_icon(s, mut v, "pn-srch-ic", "Search", if sf_has { "t" } else { "m" }, 12.5)
+                    forge_ade_blood.ui.kit.inline_field(
+                        mut v,
+                        "pn-filter",
+                        "Filter settings... (/)",
+                        s.settings_filter,
+                        26.0,
+                        (2.0, 4.0),
+                        kt.font(12.0, .Regular),
+                        false,
+                        kt,
+                        { move val => Msg.SetSettingsFilter { value: val } },
+                    )
                 }
 
                 v.rect("pg-sp-0", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 } })
@@ -634,8 +642,8 @@ pub fn draw_settings_surface(
                                             }
                                             v.text("g-adv-d", "High-risk commands (rm -rf, git push --force, DROP TABLE) and out-of-workspace writes require approval even in Full access mode. Whitelisted command prefixes run without prompts.", st_muted)
                                             v.row("g-swl-inrow", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                                                v.field("g-swl-in", "Command prefix (e.g. git status, blood test)...", s.safety_wl_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSafetyWlDraft { value: val } })
-                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "g-swl-add", "Add", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.AddSafetyWlEntry)
+                                                forge_ade_blood.ui.kit.field_input(mut v, "g-swl-in", "Command prefix (e.g. git status, blood test)...", s.safety_wl_draft, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSafetyWlDraft { value: val } })
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "g-swl-add", "Add", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus), disabled: s.safety_wl_draft.trim().is_empty() }, kt, Msg.AddSafetyWlEntry)
                                             }
                                             if s.eng.settings.integrations.safety_whitelist.is_empty() {
                                                 v.text("g-swl-empty", "No whitelisted prefixes yet.", st_muted)
@@ -1130,8 +1138,9 @@ pub fn draw_settings_surface(
                                                         v.row("ach-a-${acc.id}", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                                                             if acc.is_active {
                                                                 forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "aca-${acc.id}", "Active", .Ok, .Some(.Check), kt)
+                                                            } else {
+                                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ac-sw-${acc.id}", "Switch", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.SwitchAntigravityAccount { account_id: acc.id.clone() })
                                                             }
-                                                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ac-sw-${acc.id}", "Switch", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.SwitchAntigravityAccount { account_id: acc.id.clone() })
                                                         }
                                                     }
                                                     if acc.quota_known {
@@ -1278,12 +1287,13 @@ pub fn draw_settings_surface(
                                             v.text("pv-sub", "Edit endpoint, protocol, API key, and active models.", st_muted)
                                         }
                                         v.col("set-edit", ui.Box { w: .Fill, gap: 10.0, style: st_card }) { mut v =>
+                                            let pv_can_save = !s.eng.settings.draft_provider_id.trim().is_empty() && !s.eng.settings.draft_base_url.trim().is_empty()
                                             v.text("sp-l-nm", "Display Name", st_muted)
-                                            v.field("sp-nm", "e.g. Z.AI GLM Coding Plan", s.settings_provider_name_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetProviderNameDraft { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "sp-nm", "e.g. Z.AI GLM Coding Plan", s.settings_provider_name_draft, 32.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetProviderNameDraft { value: val } })
                                             v.row("sp-r-idpr", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
                                                 v.col("sp-c-id", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                                                     v.text("sp-l-id", "Provider ID", st_muted)
-                                                    v.field("sp-id", "e.g. openai", s.eng.settings.draft_provider_id, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetProviderDraft { value: val } })
+                                                    forge_ade_blood.ui.kit.field_input(mut v, "sp-id", "e.g. openai", s.eng.settings.draft_provider_id, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SetProviderDraft { value: val } })
                                                 }
                                                 v.col("sp-c-pr", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
                                                     v.text("sp-l-pr", "Protocol", st_muted)
@@ -1294,7 +1304,7 @@ pub fn draw_settings_surface(
                                                 }
                                             }
                                             v.text("sp-l-url", "Base URL", st_muted)
-                                            v.field("sp-url", "https://api.openai.com/v1", s.eng.settings.draft_base_url, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBaseUrlDraft { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "sp-url", "https://api.openai.com/v1", s.eng.settings.draft_base_url, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SetBaseUrlDraft { value: val } })
                                             v.row("sp-l-key-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                                 v.text("sp-l-key", "API Key", st_muted)
                                                 forge_ade_blood.ui.kit.button(
@@ -1305,7 +1315,7 @@ pub fn draw_settings_surface(
                                                 )
                                             }
                                             if s.show_api_key {
-                                                v.field("sp-key", "sk-...", s.eng.settings.draft_api_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetApiKeyDraft { value: val } })
+                                                forge_ade_blood.ui.kit.field_input(mut v, "sp-key", "sk-...", s.eng.settings.draft_api_key, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SetApiKeyDraft { value: val } })
                                             } else {
                                                 let masked = forge_ade_blood.ui.markdown.mask_secret(s.eng.settings.draft_api_key)
                                                 v.row("sp-key-mask", ui.Box { w: .Fill, style: st_subcard }) { mut v =>
@@ -1313,9 +1323,9 @@ pub fn draw_settings_surface(
                                                 }
                                             }
                                             v.text("sp-l-mod", "Active Models (comma-separated)", st_muted)
-                                            v.field("sp-mod", "gpt-4o, gpt-4o-mini", s.eng.settings.draft_model, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetModelDraft { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "sp-mod", "gpt-4o, gpt-4o-mini", s.eng.settings.draft_model, 32.0, kt.font_mono(12.0, .Regular), false, kt, { move val => Msg.SetModelDraft { value: val } })
                                             v.row("sp-save-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sp-save", "Save Provider", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Check), radius: 7.0 }, kt, Msg.SaveProvider)
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sp-save", "Save Provider", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Check), radius: 7.0, disabled: !pv_can_save }, kt, Msg.SaveProvider)
                                                 if !is_add {
                                                     forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sp-sync", "Sync Models", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Refresh), radius: 7.0 }, kt, Msg.FetchProviderModelsById { provider_id: s.eng.settings.draft_provider_id.clone() })
                                                     forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sp-test", "Test Connection", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm, icon: .Some(.Plug), radius: 7.0 }, kt, Msg.TestActiveProvider)
@@ -1359,8 +1369,8 @@ pub fn draw_settings_surface(
                                             let st_ps = v.style(ui.Style { bg: .Some(c_sidebar), border: .Some(c_border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 0.0) })
                                             let st_psi = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.0, .Regular) })
                                             v.row("pr-srch", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: st_ps }) { mut v =>
-                                                let _ = draw_tabler_icon(s, mut v, "pr-srch-ic", "Search", "m", 13.0)
-                                                v.field("pr-srch-in", "Search providers, URLs, or presets (e.g. zhipu, z.ai, openai)...", s.settings_provider_query, ui.FieldSpec { style: st_psi, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetSettingsProviderQuery { value: val } })
+                                                let _ = draw_tabler_icon(s, mut v, "pr-srch-ic", "Search", if s.settings_provider_query.is_empty() { "m" } else { "t" }, 13.0)
+                                                forge_ade_blood.ui.kit.inline_field(mut v, "pr-srch-in", "Search providers, URLs, or presets (e.g. zhipu, z.ai, openai)...", s.settings_provider_query, 28.0, (2.0, 0.0), kt.font(12.0, .Regular), false, kt, { move val => Msg.SetSettingsProviderQuery { value: val } })
                                             }
                                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "pf-all", "All", forge_ade_blood.ui.kit.ButtonProps { variant: if flt == "all" { .AccentSoft } else { .Secondary }, size: .Md, radius: 8.0 }, kt, Msg.SetSettingsProviderFilter { filter: "all" })
                                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "pf-con", "In Use (${profs.len()})", forge_ade_blood.ui.kit.ButtonProps { variant: if flt == "connected" { .AccentSoft } else { .Secondary }, size: .Md, radius: 8.0 }, kt, Msg.SetSettingsProviderFilter { filter: "connected" })
@@ -1435,13 +1445,14 @@ pub fn draw_settings_surface(
                                     }
                                     v.col("au-new-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                                         v.text("au-nt", "New Scheduled Automation", st_hdr)
+                                        let au_can_add = !s.settings_sched_name.trim().is_empty() && !s.settings_sched_prompt.trim().is_empty()
                                         v.row("au-nr1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                                            v.field("au-nn", "Schedule name (e.g. nightly-tests)", s.settings_sched_name, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsSchedName { value: val } })
-                                            v.field("au-nc", "Cron (e.g. 0 9 * * *)", s.settings_sched_cron, ui.FieldSpec { style: st_field, w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsSchedCron { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "au-nn", "Schedule name (e.g. nightly-tests)", s.settings_sched_name, 30.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetSettingsSchedName { value: val } })
+                                            forge_ade_blood.ui.kit.field_input_w(mut v, "au-nc", "Cron (e.g. 0 9 * * *)", s.settings_sched_cron, .Fixed { pt: 160.0 }, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsSchedCron { value: val } })
                                         }
-                                        v.field("au-np", "Agent prompt to execute on schedule...", s.settings_sched_prompt, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetSettingsSchedPrompt { value: val } })
+                                        forge_ade_blood.ui.kit.field_input(mut v, "au-np", "Agent prompt to execute on schedule...", s.settings_sched_prompt, 32.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetSettingsSchedPrompt { value: val } })
                                         v.row("au-na", ui.Box { w: .Fill, justify: .End }) { mut v =>
-                                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "au-add", "Create Schedule", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.AddSettingsSchedule)
+                                            forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "au-add", "Create Schedule", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus), disabled: !au_can_add }, kt, Msg.AddSettingsSchedule)
                                         }
                                     }
                                     if s.eng.integrations.schedules.is_empty() {
@@ -1508,10 +1519,11 @@ pub fn draw_settings_surface(
                                     } else if s.extensions_subtab == "skills" {
                                         v.col("sk-add-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                                             v.text("sk-at", "Create Workspace Skill", st_hdr)
-                                            v.field("sk-an", "Skill name (e.g. code-review)", s.settings_skill_name, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsSkillName { value: val } })
-                                            v.field("sk-ab", "SKILL.md instructions...", s.settings_skill_body, ui.FieldSpec { style: st_field, h: .Fixed { pt: 48.0 } }, { move val => Msg.SetSettingsSkillBody { value: val } })
+                                            let sk_can_add = !s.settings_skill_name.trim().is_empty() && !s.settings_skill_body.trim().is_empty()
+                                            forge_ade_blood.ui.kit.field_input(mut v, "sk-an", "Skill name (e.g. code-review)", s.settings_skill_name, 30.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetSettingsSkillName { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "sk-ab", "SKILL.md instructions...", s.settings_skill_body, 56.0, kt.font_mono(11.5, .Regular), true, kt, { move val => Msg.SetSettingsSkillBody { value: val } })
                                             v.row("sk-aa", ui.Box { w: .Fill, justify: .End }) { mut v =>
-                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sk-save", "Create Skill", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.AddSettingsSkill)
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "sk-save", "Create Skill", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus), disabled: !sk_can_add }, kt, Msg.AddSettingsSkill)
                                             }
                                         }
                                         v.text("sk-hdr", "Discovered Skills (${skills.len()})", st_hdr)
@@ -1528,9 +1540,10 @@ pub fn draw_settings_surface(
                                         v.col("mcp-add-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                                             v.text("mcp-at", "Add MCP Server", st_hdr)
                                             v.row("mcp-ar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                                                v.field("mcp-an", "Server name (e.g. filesystem)", s.settings_mcp_name, ui.FieldSpec { style: st_field, w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsMcpName { value: val } })
-                                                v.field("mcp-ac", "Command (e.g. npx -y @modelcontextprotocol/server-filesystem)", s.settings_mcp_cmd, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsMcpCmd { value: val } })
-                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mcp-add", "Add", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.AddSettingsMcpServer)
+                                                let mcp_can_add = !s.settings_mcp_name.trim().is_empty() && !s.settings_mcp_cmd.trim().is_empty()
+                                                forge_ade_blood.ui.kit.field_input_w(mut v, "mcp-an", "Server name (e.g. filesystem)", s.settings_mcp_name, .Fixed { pt: 180.0 }, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsMcpName { value: val } })
+                                                forge_ade_blood.ui.kit.field_input(mut v, "mcp-ac", "Command (e.g. npx -y @modelcontextprotocol/server-filesystem)", s.settings_mcp_cmd, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsMcpCmd { value: val } })
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "mcp-add", "Add", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus), disabled: !mcp_can_add }, kt, Msg.AddSettingsMcpServer)
                                             }
                                         }
                                         v.col("mcp-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
@@ -1583,7 +1596,7 @@ pub fn draw_settings_surface(
                                                 forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "tcw-ddg", "DuckDuckGo (Free)", forge_ade_blood.ui.kit.ButtonProps { variant: if s.settings_web_ddg { .Primary } else { .Secondary }, size: .Sm }, kt, Msg.ToggleSettingsWebProvider { provider: "ddg" })
                                             }
                                             v.text("tc-web-kl", "Search Provider API Key", st_muted)
-                                            v.field("tc-web-k", "Enter API key for Exa / Firecrawl / Parallel...", s.settings_web_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsWebKey { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "tc-web-k", "Enter API key for Exa / Firecrawl / Parallel...", s.settings_web_key, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsWebKey { value: val } })
                                         }
                                     } else if s.tools_subtab == "browser" {
                                         forge_ade_blood.ui.kit.switch_card(mut v, "tc-br-hl", "Headless Browser Mode", "Run automated browser inspections headlessly without stealing window focus.", s.settings_browser_headless, kt, Msg.ToggleSettingsBrowserOpt { opt: "headless" })
@@ -1602,10 +1615,11 @@ pub fn draw_settings_surface(
                                     } else {
                                         v.col("mem-add", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                                             v.text("mh-t", "Add Persistent Memory", st_hdr)
-                                            v.field("m-k", "Key (e.g. build-command)", s.mem_key_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetMemKeyDraft { value: val } })
-                                            v.field("m-c", "Content", s.mem_content_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetMemContentDraft { value: val } })
+                                            let mem_can_save = !s.mem_key_draft.trim().is_empty() && !s.mem_content_draft.trim().is_empty()
+                                            forge_ade_blood.ui.kit.field_input(mut v, "m-k", "Key (e.g. build-command)", s.mem_key_draft, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetMemKeyDraft { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "m-c", "Content", s.mem_content_draft, 36.0, kt.font(12.0, .Regular), false, kt, { move val => Msg.SetMemContentDraft { value: val } })
                                             v.row("m-act", ui.Box { w: .Fill, justify: .End }) { mut v =>
-                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "m-btn", "Save Memory", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus) }, kt, Msg.AddMemory)
+                                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "m-btn", "Save Memory", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Plus), disabled: !mem_can_save }, kt, Msg.AddMemory)
                                             }
                                         }
                                         let mems = s.eng.rakit.memory.list()
@@ -1631,28 +1645,28 @@ pub fn draw_settings_surface(
                                             forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ss-ib", if s.eng.studio.settings.has_image_key { "Key Configured" } else { "No Key" }, if s.eng.studio.settings.has_image_key { .Ok } else { .Muted }, .None, kt)
                                         }
                                         v.row("ss-irow", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                                            v.field("ss-ip", "openai / fal / replicate", s.settings_studio_img_provider, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioImgProvider { value: val } })
-                                            v.field("ss-im", "Model (e.g. gpt-image-1)", s.settings_studio_img_model, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioImgModel { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "ss-ip", "openai / fal / replicate", s.settings_studio_img_provider, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioImgProvider { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "ss-im", "Model (e.g. gpt-image-1)", s.settings_studio_img_model, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioImgModel { value: val } })
                                         }
-                                        v.field("ss-ik", "Image API Key (leave blank to keep existing)", s.settings_studio_img_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioImgKey { value: val } })
+                                        forge_ade_blood.ui.kit.field_input(mut v, "ss-ik", "Image API Key (leave blank to keep existing)", s.settings_studio_img_key, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioImgKey { value: val } })
                                         v.row("ss-vr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                             v.text("ss-v", "Video Generation (${if s.eng.studio.settings.video_provider.is_empty() { "Not set" } else { s.eng.studio.settings.video_provider }})", st_text)
                                             forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ss-vb", if s.eng.studio.settings.has_video_key { "Key Configured" } else { "No Key" }, if s.eng.studio.settings.has_video_key { .Ok } else { .Muted }, .None, kt)
                                         }
                                         v.row("ss-vrow", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                                            v.field("ss-vp", "fal / runway / veo", s.settings_studio_vid_provider, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVidProvider { value: val } })
-                                            v.field("ss-vm", "Model (e.g. kling / veo)", s.settings_studio_vid_model, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVidModel { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "ss-vp", "fal / runway / veo", s.settings_studio_vid_provider, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioVidProvider { value: val } })
+                                            forge_ade_blood.ui.kit.field_input(mut v, "ss-vm", "Model (e.g. kling / veo)", s.settings_studio_vid_model, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioVidModel { value: val } })
                                         }
-                                        v.field("ss-vk", "Video API Key (leave blank to keep existing)", s.settings_studio_vid_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVidKey { value: val } })
+                                        forge_ade_blood.ui.kit.field_input(mut v, "ss-vk", "Video API Key (leave blank to keep existing)", s.settings_studio_vid_key, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioVidKey { value: val } })
                                         v.row("ss-tr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                             v.text("ss-tl", "TTS / Voice Narration (blank keys stay preserved)", st_text)
                                             forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "ss-tb", if s.eng.studio.settings.has_tts_key { "TTS Key Set" } else { "No TTS Key" }, if s.eng.studio.settings.has_tts_key { .Ok } else { .Muted }, .None, kt)
                                         }
-                                        v.field("ss-tts", "elevenlabs / openai / edge", s.settings_studio_tts_provider, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioTts { value: val } })
+                                        forge_ade_blood.ui.kit.field_input(mut v, "ss-tts", "elevenlabs / openai / edge", s.settings_studio_tts_provider, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioTts { value: val } })
                                         v.text("ss-vl", "Default Voice ID", st_muted)
-                                        v.field("ss-vid", "Voice ID (e.g. alloy / rachel)", s.settings_studio_voice_id, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioVoice { value: val } })
+                                        forge_ade_blood.ui.kit.field_input(mut v, "ss-vid", "Voice ID (e.g. alloy / rachel)", s.settings_studio_voice_id, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioVoice { value: val } })
                                         v.text("ss-kl", "TTS API Key (leave blank to keep existing)", st_muted)
-                                        v.field("ss-key", "API Key...", s.settings_studio_api_key, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSettingsStudioKey { value: val } })
+                                        forge_ade_blood.ui.kit.field_input(mut v, "ss-key", "API Key...", s.settings_studio_api_key, 30.0, kt.font_mono(11.5, .Regular), false, kt, { move val => Msg.SetSettingsStudioKey { value: val } })
                                         v.row("ss-acts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ss-open", "Open Studio", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Sm }, kt, Msg.SetMode { mode: .Studio })
                                             forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ss-save", "Save Studio Settings", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Check) }, kt, Msg.SaveStudioSettings)

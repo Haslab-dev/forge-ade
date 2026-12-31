@@ -166,31 +166,54 @@ pub fn chip_btn(
     forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
 }
 
+/// Primary accent button with explicit active/passive (`enabled`) state.
+pub fn primary_btn_state(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    _symbol: str,
+    enabled: bool,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    move msg: Msg,
+) {
+    let bg = if enabled { forge_ade_blood.core.theme.rgb(pal.accent) } else { forge_ade_blood.core.theme.rgb(pal.elevated) }
+    let fg = if enabled { forge_ade_blood.core.theme.rgb(pal.accent_fg) } else { forge_ade_blood.core.theme.rgb(pal.text_muted) }
+    let st_row = v.style(ui.Style {
+        bg: .Some(bg),
+        hover_bg: if enabled { .Some(forge_ade_blood.ui.kit.hover_fill(bg, fg)) } else { .None },
+        pressed_bg: if enabled { .Some(forge_ade_blood.ui.kit.pressed_fill(bg, fg)) } else { .None },
+        border: if enabled { .None } else { .Some(pal.c_border_subtle()) },
+        border_w: if enabled { 0.0 } else { 1.0 },
+        radius: forge_ade_blood.core.theme.RADIUS_BUTTON,
+        pad: ui.Insets.xy(12.0, 6.0),
+        opacity: if enabled { 1.0 } else { 0.72 },
+        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
+    })
+    let st_lbl = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_semibold(12.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_row }) { mut v =>
+        if enabled {
+            v.on_click(move msg)
+        } else {
+            let _ = move msg
+            v.describe(ui.DISABLED, label)
+        }
+        v.text("${key}-tx", label, st_lbl)
+    }
+    if enabled {
+        forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
+    }
+}
+
 /// Primary accent button (e.g., `New Task`, `Save Provider`) with Crisp Rounded tokens.
 pub fn primary_btn(
     mut v: ui.View<Msg>,
     key: str,
     label: str,
-    _symbol: str,
+    symbol: str,
     pal: forge_ade_blood.core.theme.ColorPalette,
     move msg: Msg,
 ) {
-    let bg = forge_ade_blood.core.theme.rgb(pal.accent)
-    let fg = forge_ade_blood.core.theme.rgb(pal.accent_fg)
-    let st_row = v.style(ui.Style {
-        bg: .Some(bg),
-        hover_bg: .Some(forge_ade_blood.ui.kit.hover_fill(bg, fg)),
-        pressed_bg: .Some(forge_ade_blood.ui.kit.pressed_fill(bg, fg)),
-        radius: forge_ade_blood.core.theme.RADIUS_BUTTON,
-        pad: ui.Insets.xy(12.0, 6.0),
-        transition: ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
-    })
-    let st_lbl = v.style(ui.Style { color: .Some(fg), font: forge_ade_blood.core.theme.font_semibold(12.0) })
-    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: st_row }) { mut v =>
-        v.on_click(move msg)
-        v.text("${key}-tx", label, st_lbl)
-    }
-    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => Msg.SetCursor { kind: k } })
+    primary_btn_state(mut v, key, label, symbol, true, pal, move msg)
 }
 
 /// Segmented control tab item (e.g. `Kanban | List`, `Preview | Split | Code`, `Canvas | Paint | Vault`).

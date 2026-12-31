@@ -337,16 +337,14 @@ pub fn draw_right_drawer(
 
                         // Quiet Commit Form matching Go `12.39.03.png`
                         v.col("rdc-cm-col", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
-                            v.field("rdc-in", "Message (⌘↵ to commit)", s.commit_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetCommitDraft { value: val } })
-                            v.field("rdc-desc", "Description (optional)", s.commit_desc_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetCommitDescDraft { value: val } })
+                            let rdc_dirty = !s.eng.git_status.files.is_empty()
+                            let rdc_can_commit = !s.commit_draft.trim().is_empty() && rdc_dirty
+                            forge_ade_blood.ui.kit.field_input(mut v, "rdc-in", "Message (⌘↵ to commit)", s.commit_draft, 32.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetCommitDraft { value: val } })
+                            forge_ade_blood.ui.kit.field_input(mut v, "rdc-desc", "Description (optional)", s.commit_desc_draft, 28.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetCommitDescDraft { value: val } })
                             v.row("rdc-desc-row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                                chip_btn(mut v, "rdc-ai", "AI", "", false, pal, Msg.GenerateCommitMsg)
+                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "rdc-ai", "AI", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs, disabled: !rdc_dirty }, s.kit_theme(), Msg.GenerateCommitMsg)
                                 let br_lbl = if s.eng.git_status.branch.is_empty() { "Commit" } else { "Commit to ${forge_ade_blood.core.fsutil.clip_ellipsis(s.eng.git_status.branch, 16)}" }
-                                v.row("rdc-go", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .Center, align: .Center, gap: 5.0, style: st_commit_full }) { mut v =>
-                                    v.on_click(Msg.Commit)
-                                    let _ = draw_tabler_icon(s, mut v, "rdc-go-ic", "Check", "i", 13.0)
-                                    v.text("rdc-go-t", br_lbl, st_commit_tx)
-                                }
+                                forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "rdc-go", br_lbl, forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Sm, icon: .Some(.Check), disabled: !rdc_can_commit, full_width: true }, s.kit_theme(), Msg.Commit)
                             }
                         }
 
@@ -502,14 +500,18 @@ pub fn draw_right_drawer(
                                 if s.sftp_mode == "mkdir" || s.sftp_mode == "rename" {
                                     let is_ren = s.sftp_mode == "rename"
                                     v.row("rdf-sftp-inrow", ui.Box { w: .Fill, gap: 5.0, align: .Center, style: st_card }) { mut v =>
-                                        v.field(
+                                        forge_ade_blood.ui.kit.field_input(
+                                            mut v,
                                             "sftp-name-in",
                                             if is_ren { "New name..." } else { "New folder name..." },
                                             s.sftp_name_draft,
-                                            ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } },
+                                            28.0,
+                                            s.kit_theme().font(12.0, .Regular),
+                                            false,
+                                            s.kit_theme(),
                                             { move val => Msg.SftpSetNameDraft { value: val } },
                                         )
-                                        chip_btn(mut v, "sftp-name-ok", if is_ren { "Rename" } else { "Create" }, "", true, pal, if is_ren { Msg.SftpConfirmRename } else { Msg.SftpConfirmMkdir })
+                                        primary_btn_state(mut v, "sftp-name-ok", if is_ren { "Rename" } else { "Create" }, "", !s.sftp_name_draft.trim().is_empty(), pal, if is_ren { Msg.SftpConfirmRename } else { Msg.SftpConfirmMkdir })
                                         hdr_tabler_btn(s, mut v, "sftp-name-x", "X", false, pal, Msg.SftpCancelInput)
                                     }
                                 }
@@ -518,7 +520,7 @@ pub fn draw_right_drawer(
                                 }
                             }
                         }
-                        v.field("rdf-q", "Filter workspace files...", s.drawer_file_filter, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetDrawerFileFilter { value: val } })
+                        forge_ade_blood.ui.kit.field_input(mut v, "rdf-q", "Filter workspace files...", s.drawer_file_filter, 30.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetDrawerFileFilter { value: val } })
                         if !s.drawer_open_files.is_empty() {
                             let df_n = s.drawer_open_files.len()
                             v.row("rdf-subtabs-wrap", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 2.0, align: .Center }) { mut v =>
@@ -726,8 +728,9 @@ pub fn draw_right_drawer(
                                     v.text("rdf-flive", "● Live", st_ok)
                                 }
                                 v.row("rdf-fr", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                                    let rdf_can_open = p_is_img || p_is_pdf || !s.drawer_preview_text.is_empty()
                                     chip_btn(mut v, "rdf-diff", if s.drawer_file_diff_mode { "Source" } else { "Diff" }, "", s.drawer_file_diff_mode, pal, Msg.ToggleDrawerFileDiff)
-                                    chip_btn(mut v, "rdf-ed", "Open in Editor", "", true, pal, Msg.OpenDrawerFileInEditor { rel_path: s.drawer_preview_path.clone() })
+                                    primary_btn_state(mut v, "rdf-ed", "Open in Editor", "", rdf_can_open, pal, Msg.OpenDrawerFileInEditor { rel_path: s.drawer_preview_path.clone() })
                                 }
                             }
                         }
@@ -737,21 +740,22 @@ pub fn draw_right_drawer(
                     // Keep-style Multi-Note Manager (`drawer_context.go:142-502`) with color cycling, Markdown preview & Pinned/Others
                     v.col("rd-notes", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
                         v.row("rdn-top", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
-                            v.field("rdn-q", "Search notes...", s.note_search_query, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetNoteSearch { value: val } })
+                            forge_ade_blood.ui.kit.field_input(mut v, "rdn-q", "Search notes...", s.note_search_query, 28.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetNoteSearch { value: val } })
                             chip_btn(mut v, "rdn-md", if s.drawer_note_preview { "Edit" } else { "Preview" }, "", s.drawer_note_preview, pal, Msg.ToggleDrawerNotePreview)
                         }
                         v.col("rdn-comp", ui.Box { w: .Fill, gap: 5.0, style: st_card }) { mut v =>
-                            v.field("rdn-title", "Note title...", s.note_title_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 28.0 } }, { move val => Msg.SetNoteTitleDraft { value: val } })
+                            let rdn_can_save = !s.note_title_draft.trim().is_empty() || !s.drawer_notes_draft.trim().is_empty()
+                            forge_ade_blood.ui.kit.field_input(mut v, "rdn-title", "Note title...", s.note_title_draft, 28.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetNoteTitleDraft { value: val } })
                             if s.drawer_note_preview {
                                 v.col("rdn-mdp", ui.Box { w: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
                                     draw_markdown_message(s, "rdn-draft-md", s.drawer_notes_draft, mut v, pal)
                                 }
                             } else {
-                                v.field("rdn-ed", "Take a note (Markdown supported)...", s.drawer_notes_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 64.0 } }, { move val => Msg.SetDrawerNotesDraft { value: val } })
+                                forge_ade_blood.ui.kit.field_input(mut v, "rdn-ed", "Take a note (Markdown supported)...", s.drawer_notes_draft, 64.0, s.kit_theme().font(12.0, .Regular), true, s.kit_theme(), { move val => Msg.SetDrawerNotesDraft { value: val } })
                             }
                             v.row("rdn-cacts", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                 v.text("rdn-cnt", "${s.drawer_notes.len()} notes", st_muted)
-                                primary_btn(mut v, "rdn-add", "Save Note", "", pal, Msg.AddNote)
+                                primary_btn_state(mut v, "rdn-add", "Save Note", "", rdn_can_save, pal, Msg.AddNote)
                             }
                         }
                         v.scroll("rdn-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
@@ -925,8 +929,8 @@ pub fn draw_right_drawer(
                             }
                         }
                         v.row("rddb-qrow", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                            v.field("rddb-q", "SQL query...", s.db_query_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetDbQueryDraft { value: val } })
-                            primary_btn(mut v, "rddb-run", "Run", "", pal, Msg.RunDbQuery)
+                            forge_ade_blood.ui.kit.field_input(mut v, "rddb-q", "SQL query...", s.db_query_draft, 30.0, s.kit_theme().font_mono(11.5, .Regular), false, s.kit_theme(), { move val => Msg.SetDbQueryDraft { value: val } })
+                            primary_btn_state(mut v, "rddb-run", "Run", "", !s.db_query_draft.trim().is_empty(), pal, Msg.RunDbQuery)
                         }
                         let db_out = if !s.drawer_db_result.is_empty() { s.drawer_db_result.clone() } else { s.db_query_output.clone() }
                         let (db_cols, db_all_rows): (Vec<str>, Vec<Vec<str>>) = if !db_out.is_empty() && !db_out.starts_with("(") && !db_out.starts_with("Error:") {
@@ -938,7 +942,7 @@ pub fn draw_right_drawer(
                         }
                         if !db_cols.is_empty() {
                             v.row("rddb-tbar", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                                v.field("rddb-flt", "Filter rows...", s.db_filter_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetDbFilterDraft { value: val } })
+                                forge_ade_blood.ui.kit.field_input(mut v, "rddb-flt", "Filter rows...", s.db_filter_draft, 26.0, s.kit_theme().font(11.5, .Regular), false, s.kit_theme(), { move val => Msg.SetDbFilterDraft { value: val } })
                                 chip_btn(mut v, "rddb-raw", if s.db_raw_mode { "Table" } else { "Raw" }, "", s.db_raw_mode, pal, Msg.ToggleDbRawMode)
                             }
                         }
@@ -1067,8 +1071,8 @@ pub fn draw_right_drawer(
                             }
                         }
                         v.row("rdsc-in", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                            v.field("rdsc-f", "Ask side question...", s.side_chat_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetSideChatDraft { value: val } })
-                            primary_btn(mut v, "rdsc-go", "Send", "", pal, Msg.SendSideChat)
+                            forge_ade_blood.ui.kit.field_input(mut v, "rdsc-f", "Ask side question...", s.side_chat_draft, 30.0, s.kit_theme().font(12.0, .Regular), false, s.kit_theme(), { move val => Msg.SetSideChatDraft { value: val } })
+                            primary_btn_state(mut v, "rdsc-go", "Send", "", !s.side_chat_draft.trim().is_empty(), pal, Msg.SendSideChat)
                         }
                     }
                 }
@@ -1200,8 +1204,8 @@ pub fn draw_right_drawer(
                             }
                         }
                         v.row("rdbrw-url", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                            v.field("rdbrw-in", "https://", s.browser_url_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 30.0 } }, { move val => Msg.SetBrowserUrlDraft { value: val } })
-                            primary_btn(mut v, "rdbrw-go", "Go", "", pal, Msg.BrowserOpenUrl { url: s.browser_url_draft.clone() })
+                            forge_ade_blood.ui.kit.field_input(mut v, "rdbrw-in", "https://", s.browser_url_draft, 30.0, s.kit_theme().font_mono(11.5, .Regular), false, s.kit_theme(), { move val => Msg.SetBrowserUrlDraft { value: val } })
+                            primary_btn_state(mut v, "rdbrw-go", "Go", "", !s.browser_url_draft.trim().is_empty(), pal, Msg.BrowserOpenUrl { url: s.browser_url_draft.clone() })
                         }
                         v.row("rdbrw-vp", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
                             chip_btn(mut v, "rdbrw-vd", "Desktop", "", s.browser_viewport == "desktop", pal, Msg.SetBrowserViewport { vp: "desktop" })

@@ -115,7 +115,7 @@ pub fn draw_live_terminal_pane(
                         if s.term_rename_idx == ti.to_i64() {
                             v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.TermCommitRenameTab)
                             v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.TermCancelRenameTab)
-                            v.field("term-rn-in", "Tab name...", s.term_rename_draft, ui.FieldSpec { style: st_field, w: .Fixed { pt: 108.0 }, h: .Fixed { pt: 20.0 } }, { move val => Msg.TermSetRenameDraft { value: val } })
+                            forge_ade_blood.ui.kit.field_input_w(mut v, "term-rn-in", "Tab name...", s.term_rename_draft, .Fixed { pt: 108.0 }, 20.0, s.kit_theme().font(11.5, .Regular), false, s.kit_theme(), { move val => Msg.TermSetRenameDraft { value: val } })
                         } else {
                             v.text("${key_prefix}-tn-$ti", forge_ade_blood.core.fsutil.clip_ellipsis(tab.title, 18), if is_act { st_tx } else { st_mu })
                         }
@@ -289,8 +289,8 @@ pub fn draw_live_terminal_pane(
                 v.rect("${key_prefix}-insep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_sep })
                 v.row("${key_prefix}-inbar", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st_bar }) { mut v =>
                     v.text("${key_prefix}-prm", if tab.is_ssh { "ssh>" } else { "$" }, st_ok)
-                    v.field("${key_prefix}-in", "Send command to active PTY...", s.term_cmd_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 26.0 } }, { move val => Msg.SetTermCmdDraft { value: val } })
-                    primary_btn(mut v, "${key_prefix}-send", "Send", "", pal, Msg.RunTerminalCmd)
+                    forge_ade_blood.ui.kit.field_input(mut v, "${key_prefix}-in", "Send command to active PTY...", s.term_cmd_draft, 26.0, s.kit_theme().font_mono(11.5, .Regular), false, s.kit_theme(), { move val => Msg.SetTermCmdDraft { value: val } })
+                    primary_btn_state(mut v, "${key_prefix}-send", "Send", "", !s.term_cmd_draft.trim().is_empty(), pal, Msg.RunTerminalCmd)
                 }
             }
         }

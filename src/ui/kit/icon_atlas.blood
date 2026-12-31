@@ -216,6 +216,7 @@ pub fn TablerAtlas.sync_theme(
     ]
     let inverse_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [
         .Plus, .ArrowUp, .Bolt, .DeviceFloppy, .PlayerPlay,
+        .Moon, .Sun, .Check, .Settings,
     ]
     let ok_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.CircleCheck, .Check, .Refresh, .ShieldCheck]
     let warn_icons: Vec<forge_ade_blood.ui.tabler.TablerIcon> = [.ShieldCheck, .AlertTriangle]
