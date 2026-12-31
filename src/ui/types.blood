@@ -704,6 +704,8 @@ pub enum Msg {
     ToggleSshPopover
     ToggleSplitMenu
     SetSplitLayout { layout: u8 }
+    MaximizeSplitPane { session_id: str }
+    CloseSplitPane { session_id: str }
     ToggleBotsSidebar
     ToggleBotsInspector
     SetBotsDetail { detailed: bool }
@@ -1302,6 +1304,7 @@ pub struct AppState {
     show_ssh_popover: bool = false
     show_split_menu: bool = false
     split_layout_mode: u8 = 0u8
+    split_grid: forge_ade_blood.ui.split_grid.SplitGridState = forge_ade_blood.ui.split_grid.SplitGridState.new()
     fonts_tnum_applied: bool = false
     pending_clipboard_text: str = ""
     pending_term_paste: bool = false

@@ -2451,7 +2451,29 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SetSplitLayout { layout } => {
             s.split_layout_mode = layout
+            let sl: forge_ade_blood.ui.split_grid.SplitLayout = match layout {
+                1u8 => .DualHorizontal,
+                2u8 => .DualVertical,
+                3u8 => .QuadGrid,
+                _ => .Single,
+            }
+            s.split_grid.set_layout(sl)
             s.show_split_menu = false
+        }
+        .MaximizeSplitPane { session_id } => {
+            s.active_session_id = session_id
+            s.split_layout_mode = 0u8
+            s.split_grid.set_layout(.Single)
+        }
+        .CloseSplitPane { session_id } => {
+            s.eng.forget_open_tab(session_id)
+            if s.active_session_id == session_id {
+                s.active_session_id = last_agent_session_id(s)
+            }
+            if s.eng.agent_open_tabs.len() <= 1 {
+                s.split_layout_mode = 0u8
+                s.split_grid.set_layout(.Single)
+            }
         }
         .ToggleBotsSidebar => s.bots_left_sidebar_hidden = !s.bots_left_sidebar_hidden,
         .ToggleBotsInspector => s.bots_inspector_open = !s.bots_inspector_open,

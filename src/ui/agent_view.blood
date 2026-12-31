@@ -367,6 +367,95 @@ pub fn build_composer_at_items(s: AppState, at_prefix: str, fq: str) -> Vec<(str
     out
 }
 
+priv fn draw_split_pane_card(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    key_pfx: str,
+    pid: str,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let c_canvas = forge_ade_blood.core.theme.rgb(pal.canvas)
+    let c_toolbar = forge_ade_blood.core.theme.rgb(pal.toolbar)
+    let c_border_sub = pal.c_border_subtle()
+    let c_text = forge_ade_blood.core.theme.rgb(pal.text)
+    let c_muted = forge_ade_blood.core.theme.rgb(pal.text_muted)
+    let c_warn = forge_ade_blood.core.theme.rgb(pal.warn)
+    let c_accent_bg = forge_ade_blood.core.theme.rgb(pal.accent_bg)
+    let is_act = pid == s.active_session_id
+    let kt = s.kit_theme()
+    let st_p = v.style(ui.Style {
+        bg: .Some(c_canvas),
+        border: .Some(if is_act { forge_ade_blood.core.theme.rgb(pal.focus_pane_ring) } else { c_border_sub }),
+        border_w: if is_act { 1.5 } else { 1.0 },
+        radius: 10.0,
+        pad: ui.Insets.all(10.0),
+    })
+    let st_pane_hdr = v.style(ui.Style {
+        bg: .Some(c_toolbar),
+        border: .Some(c_border_sub),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(8.0, 4.0),
+    })
+    let st_user = v.style(ui.Style { color: .Some(c_text), font: kt.font(12.5, .Medium) })
+    let st_muted = v.style(ui.Style { color: .Some(c_muted), font: kt.font(11.0, .Regular) })
+    let st_warn_tx = v.style(ui.Style { color: .Some(c_warn), font: kt.font(11.0, .SemiBold) })
+    let st_user_bubble = v.style(ui.Style {
+        bg: .Some(c_accent_bg),
+        radius: 12.0,
+        pad: ui.Insets.xy(11.0, 7.0),
+    })
+    let st_sp_sc = v.style(ui.Style { clip_children: true })
+
+    v.col(key_pfx, ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_p }) { mut v =>
+        v.row("${key_pfx}-h", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_pane_hdr }) { mut v =>
+            v.row("${key_pfx}-hl", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                v.on_click(Msg.SelectSession { session_id: pid.clone() })
+                let pt = match s.eng.rakit.agents.get_session(pid) { .Some(ps) => ps.name.clone(), .None => pid.clone() }
+                v.text("${key_pfx}-t", forge_ade_blood.core.fsutil.clip_ellipsis(pt, 28), st_user)
+            }
+            v.row("${key_pfx}-hr", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                if s.eng.rakit.agents.get_session(pid) is .Some(ps_st) {
+                    if ps_st.state == .Running {
+                        v.text("${key_pfx}-st", "Working", st_muted)
+                    } else if ps_st.state == .WaitingApproval {
+                        v.text("${key_pfx}-st", "Needs you", st_warn_tx)
+                    } else {
+                        v.text("${key_pfx}-st", if is_act { "Focused" } else { "Focus" }, st_muted)
+                    }
+                }
+                hdr_tabler_btn(s, mut v, "${key_pfx}-mx", "ArrowsMaximize", false, pal, Msg.MaximizeSplitPane { session_id: pid.clone() })
+                hdr_tabler_btn(s, mut v, "${key_pfx}-cl", "X", false, pal, Msg.CloseSplitPane { session_id: pid.clone() })
+            }
+        }
+        v.scroll("${key_pfx}-sc", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: st_sp_sc }) { mut v =>
+            if s.eng.rakit.agents.get_session(pid) is .Some(ps) {
+                for pm in ps.messages {
+                    let ptxt = pm.text()
+                    if pm.role == "user" {
+                        v.row("${key_pfx}-u-${pm.id}", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                            v.col("${key_pfx}-ub-${pm.id}", ui.Box { w: .Hug, max_w: 380.0, style: st_user_bubble }) { mut v =>
+                                v.text("${key_pfx}-ut-${pm.id}", ptxt, st_user)
+                            }
+                        }
+                    } else {
+                        let ptc: u64 = 0
+                        for blk in pm.blocks {
+                            if blk.block_type == "tool_call" { ptc += 1 }
+                        }
+                        if ptc > 0 {
+                            v.text("${key_pfx}-wk-${pm.id}", "Worked · $ptc tool call(s)", st_muted)
+                        }
+                        if !ptxt.trim().is_empty() {
+                            draw_markdown_message(s, "${key_pfx}-${pm.id}", ptxt, mut v, pal)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Mode Agent main chat pane with Enter-to-send, structured Tool Call Cards,
 /// collapsible Thinking, and in-composer ACP & Model Selector popovers.
 pub fn draw_agent_surface(
@@ -505,118 +594,30 @@ pub fn draw_agent_surface(
                 draw_agent_home(s, mut v, pal)
             }
         } else if split_extra {
-            // Live Multi-Split Pane View (1×2 / 3-Pane / 2×2) wired to `s.split_layout_mode`
-            let max_panes: u64 = if s.split_layout_mode == 1 { 2 } else if s.split_layout_mode == 2 { 3 } else { 4 }
+            // Live Multi-Split Pane View backed by `s.split_grid` (`SplitGridState`)
+            let max_panes: u64 = match s.split_grid.layout {
+                .Single => 1,
+                .DualHorizontal => 2,
+                .DualVertical => 3,
+                .QuadGrid => 4,
+            }
             let pane_ids: Vec<str> = []
             if !s.active_session_id.is_empty() { pane_ids.push(s.active_session_id.clone()) }
             for tid in s.eng.agent_open_tabs {
                 if pane_ids.len() >= max_panes { break }
                 if tid != s.active_session_id { pane_ids.push(tid.clone()) }
             }
-            let st_pane_card = v.style(ui.Style {
-                bg: .Some(c_canvas),
-                border: .Some(c_border_sub),
-                border_w: 1.0,
-                radius: 10.0,
-                pad: ui.Insets.all(10.0),
-            })
-            let st_pane_hdr = v.style(ui.Style {
-                bg: .Some(c_toolbar),
-                border: .Some(c_border_sub),
-                border_w: 1.0,
-                radius: 6.0,
-                pad: ui.Insets.xy(8.0, 4.0),
-            })
             v.col("agent-split-root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
                 v.row("agent-split-top", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
                     let top_n: u64 = if pane_ids.len() >= 2 { 2 } else { pane_ids.len() }
                     for pi in 0..top_n {
-                        let pid = pane_ids[pi]
-                        let is_act = pid == s.active_session_id
-                        let st_p = if is_act {
-                            v.style(ui.Style { bg: .Some(c_canvas), border: .Some(forge_ade_blood.core.theme.rgb(pal.focus_pane_ring)), border_w: 1.5, radius: 10.0, pad: ui.Insets.all(10.0) })
-                        } else { st_pane_card }
-                        v.col("sp-t-$pi", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_p }) { mut v =>
-                            v.row("sp-th-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_pane_hdr }) { mut v =>
-                                v.row("sp-thl-$pi", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                                    v.on_click(Msg.SelectSession { session_id: pid.clone() })
-                                    let pt = match s.eng.rakit.agents.get_session(pid) { .Some(ps) => ps.name.clone(), .None => pid.clone() }
-                                    v.text("sp-tt-$pi", forge_ade_blood.core.fsutil.clip_ellipsis(pt, 28), st_user)
-                                }
-                                v.row("sp-thr-$pi", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                                    if s.eng.rakit.agents.get_session(pid) is .Some(ps_st) {
-                                        if ps_st.state == .Running {
-                                            v.text("sp-tst-$pi", "Working", st_muted)
-                                        } else if ps_st.state == .WaitingApproval {
-                                            v.text("sp-tst-$pi", "Needs you", st_warn_tx)
-                                        } else {
-                                            v.text("sp-tm-$pi", if is_act { "Focused" } else { "Focus" }, st_muted)
-                                        }
-                                    }
-                                    hdr_tabler_btn(s, mut v, "sp-max-$pi", "X", false, pal, Msg.SetSplitLayout { layout: 0u8 })
-                                }
-                            }
-                            let st_sp_sc = v.style(ui.Style { clip_children: true })
-                            v.scroll("sp-ts-$pi", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: st_sp_sc }) { mut v =>
-                                if s.eng.rakit.agents.get_session(pid) is .Some(ps) {
-                                    for pm in ps.messages {
-                                        let ptxt = pm.text()
-                                        if pm.role == "user" {
-                                            v.row("spm-u-$pi-${pm.id}", ui.Box { w: .Fill, justify: .End }) { mut v =>
-                                                v.col("spm-ub-$pi-${pm.id}", ui.Box { w: .Hug, max_w: 380.0, style: st_user_bubble }) { mut v =>
-                                                    v.text("spm-ut-$pi-${pm.id}", ptxt, st_user)
-                                                }
-                                            }
-                                        } else {
-                                            let ptc: u64 = 0
-                                            for blk in pm.blocks {
-                                                if blk.block_type == "tool_call" { ptc += 1 }
-                                            }
-                                            if ptc > 0 {
-                                                v.text("spm-wk-$pi-${pm.id}", "Worked · $ptc tool call(s)", st_muted)
-                                            }
-                                            if !ptxt.trim().is_empty() {
-                                                draw_markdown_message(s, "sp-$pi-${pm.id}", ptxt, mut v, pal)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        draw_split_pane_card(s, mut v, "sp-t-$pi", pane_ids[pi], pal)
                     }
                 }
                 if pane_ids.len() > 2 {
                     v.row("agent-split-bot", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
                         for pi in 2..pane_ids.len() {
-                            let pid = pane_ids[pi]
-                            let is_act = pid == s.active_session_id
-                            let st_p = if is_act {
-                                v.style(ui.Style { bg: .Some(c_canvas), border: .Some(forge_ade_blood.core.theme.rgb(pal.focus_pane_ring)), border_w: 1.5, radius: 10.0, pad: ui.Insets.all(10.0) })
-                            } else { st_pane_card }
-                            v.col("sp-b-$pi", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_p }) { mut v =>
-                                v.row("sp-bh-$pi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_pane_hdr }) { mut v =>
-                                    v.on_click(Msg.SelectSession { session_id: pid.clone() })
-                                    let pt = match s.eng.rakit.agents.get_session(pid) { .Some(ps) => ps.name.clone(), .None => pid.clone() }
-                                    v.text("sp-bt-$pi", pt, st_user)
-                                    v.text("sp-bm-$pi", if is_act { "Focused" } else { "Focus" }, st_muted)
-                                }
-                                v.scroll("sp-bs-$pi", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                                    if s.eng.rakit.agents.get_session(pid) is .Some(ps) {
-                                        for pm in ps.messages {
-                                            let ptxt = pm.text()
-                                            if pm.role == "user" {
-                                                v.row("spbm-u-$pi-${pm.id}", ui.Box { w: .Fill, justify: .End }) { mut v =>
-                                                    v.col("spbm-ub-$pi-${pm.id}", ui.Box { w: .Hug, max_w: 380.0, style: st_user_bubble }) { mut v =>
-                                                        v.text("spbm-ut-$pi-${pm.id}", ptxt, st_user)
-                                                    }
-                                                }
-                                            } else if !ptxt.trim().is_empty() {
-                                                draw_markdown_message(s, "spb-$pi-${pm.id}", ptxt, mut v, pal)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            draw_split_pane_card(s, mut v, "sp-b-$pi", pane_ids[pi], pal)
                         }
                     }
                 }
