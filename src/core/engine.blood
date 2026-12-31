@@ -179,14 +179,19 @@ pub fn ForgeEngine.load_ui_prefs(mut eng: ForgeEngine) needs { std.sys.Fs } {
     if g_op >= 0.0 && g_op <= 0.95 {
         eng.theme.glass_opacity = g_op.to_f32()
     }
-    let bg_k = cur.str_or("background_kind", "") catch { _ => "" }
-    if !bg_k.is_empty() { eng.theme.background_kind = bg_k }
-    let bg_p = cur.str_or("background_preset", "") catch { _ => "" }
-    if !bg_p.is_empty() { eng.theme.background_preset = bg_p }
-    let bg_img = cur.str_or("background_image_path", "") catch { _ => "" }
-    if !bg_img.is_empty() { eng.theme.background_image_path = bg_img }
+    if (cur.opt_field("background_kind") catch { _ => .None }) is .Some(bk_v) {
+        eng.theme.background_kind = bk_v.as_str() catch { _ => "" }
+    }
+    if (cur.opt_field("background_preset") catch { _ => .None }) is .Some(bp_v) {
+        eng.theme.background_preset = bp_v.as_str() catch { _ => "" }
+    }
+    if (cur.opt_field("background_image_path") catch { _ => .None }) is .Some(bi_v) {
+        eng.theme.background_image_path = bi_v.as_str() catch { _ => "" }
+    }
     let bg_b = cur.f64_or("background_blur", 0.0) catch { _ => 0.0 }
     if bg_b >= 0.0 && bg_b <= 36.0 { eng.theme.background_blur = bg_b.to_f32() }
+    let bg_o = cur.f64_or("background_opacity", 0.45) catch { _ => 0.45 }
+    if bg_o >= 0.0 && bg_o <= 1.0 { eng.theme.background_opacity = bg_o.to_f32() }
     let show_sb = cur.bool_or("show_left_sidebar", true) catch { _ => true }
     eng.show_left_sidebar = show_sb
     let sb_w = cur.f64_or("left_sidebar_width", 248.0) catch { _ => 248.0 }
@@ -449,6 +454,7 @@ pub fn ForgeEngine.save_ui_prefs(eng: ForgeEngine) needs { std.sys.Fs } {
     doc = upsert_json_str(doc, "background_preset", eng.theme.background_preset)
     doc = upsert_json_str(doc, "background_image_path", eng.theme.background_image_path)
     doc = upsert_json_f32(doc, "background_blur", eng.theme.background_blur)
+    doc = upsert_json_f32(doc, "background_opacity", eng.theme.background_opacity)
     doc = upsert_json_bool(doc, "show_left_sidebar", eng.show_left_sidebar)
     doc = upsert_json_f32(doc, "left_sidebar_width", eng.sidebar_width)
     doc = upsert_json_f32(doc, "right_drawer_width", eng.right_drawer_width)

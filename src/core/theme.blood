@@ -627,6 +627,7 @@ pub struct ThemeManager {
     background_preset: str = "aurora"
     background_image_path: str = ""
     background_blur: f32 = 0.0
+    background_opacity: f32 = 0.45
 }
 
 pub fn ThemeManager.new() -> ThemeManager {

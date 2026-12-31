@@ -896,21 +896,6 @@ pub fn draw_active_modal(
                     }
                 }
             }
-            .NewBot => {
-                v.col("m-nb", ui.Box { w: .Fixed { pt: forge_ade_blood.ui.kit.responsive_modal_w(460.0, v.width()) }, h: .Hug, gap: 10.0, style: st_card }) { mut v =>
-                    v.row("nb-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("nb-t", "New Bot", st_h)
-                        hdr_tabler_btn(s, mut v, "nb-x", "X", false, pal, Msg.CloseOverlays)
-                    }
-                    v.field("nb-name", "Bot name", s.bot_name_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBotNameDraft { value: val } })
-                    v.field("nb-role", "Role", s.bot_role_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 32.0 } }, { move val => Msg.SetBotRoleDraft { value: val } })
-                    v.field("nb-pr", "System prompt", s.bot_prompt_draft, ui.FieldSpec { style: st_field, h: .Fixed { pt: 64.0 } }, { move val => Msg.SetBotPromptDraft { value: val } })
-                    v.row("nb-acts", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
-                        chip_btn(mut v, "nb-c", "Cancel", "", false, pal, Msg.CloseOverlays)
-                        primary_btn(mut v, "nb-ok", "Create Bot", "", pal, Msg.AddBot)
-                    }
-                }
-            }
             .ProjectCustomize => {
                 let pname = s.customize_project_name.clone()
                 let sel_icon = s.customize_project_icon.clone()

@@ -1077,3 +1077,53 @@ pub fn LLMClient.chat(
         parse_openai_response(body)?
     }
 }
+
+/// Start a non-blocking streaming request under an independent `stream_key`
+/// so Inline AI, Studio Co-Creator, and Bots never block the UI thread or collide with Agent turns.
+pub fn LLMClient.start_stream_keyed(
+    c: LLMClient,
+    stream_key: str,
+    profile: ProviderProfile,
+    model: str,
+    messages: [LLMMessage],
+    max_tokens: u64 = 4096,
+    tools_json: str = "",
+) needs { std.sys.Process, std.sys.Fs } fails { LLMError } {
+    let scoped = c.clone()
+    scoped.stream_key = stream_key.clone()
+    scoped.start_stream(profile, model, messages, max_tokens, tools_json)?
+}
+
+/// Poll an independent keyed non-blocking LLM stream.
+pub fn LLMClient.poll_stream_keyed(c: LLMClient, stream_key: str) -> LLMResponse needs { std.sys.Fs } {
+    let scoped = c.clone()
+    scoped.stream_key = stream_key.clone()
+    scoped.poll_stream()
+}
+
+/// Stop and clean up an independent keyed LLM stream.
+pub fn LLMClient.stop_stream_keyed(c: LLMClient, stream_key: str) needs { std.sys.Fs, std.sys.Process } {
+    let pid_p = stream_pid_path(stream_key)
+    let raw_pid = (std.sys.Fs.read_text(pid_p) catch { _ => "" }).trim()
+    if !raw_pid.is_empty() {
+        let kill_cmd = std.sys.command("kill")
+        kill_cmd.args.push(raw_pid)
+        let _ = try std.sys.Process.run_status(kill_cmd)
+    }
+    std.sys.Fs.remove(pid_p) catch { _ => {} }
+    std.sys.Fs.remove(stream_req_path(stream_key)) catch { _ => {} }
+    std.sys.Fs.remove("${stream_req_path(stream_key)}.curlcfg") catch { _ => {} }
+    std.sys.Fs.remove("${stream_req_path(stream_key)}.err") catch { _ => {} }
+    std.sys.Fs.remove(stream_out_path(stream_key)) catch { _ => {} }
+    std.sys.Fs.remove(stream_done_path(stream_key)) catch { _ => {} }
+}
+
+/// Remove finished temp files for a keyed stream without sending SIGTERM to any PID.
+pub fn LLMClient.clear_stream_keyed(c: LLMClient, stream_key: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(stream_pid_path(stream_key)) catch { _ => {} }
+    std.sys.Fs.remove(stream_req_path(stream_key)) catch { _ => {} }
+    std.sys.Fs.remove("${stream_req_path(stream_key)}.curlcfg") catch { _ => {} }
+    std.sys.Fs.remove("${stream_req_path(stream_key)}.err") catch { _ => {} }
+    std.sys.Fs.remove(stream_out_path(stream_key)) catch { _ => {} }
+    std.sys.Fs.remove(stream_done_path(stream_key)) catch { _ => {} }
+}

@@ -841,6 +841,10 @@ pub fn draw_settings_surface(
                                                     v.text("ap-bl-lbl", "Backdrop Blur: ${s.eng.theme.background_blur.to_u64()}px", st_muted)
                                                     forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-bl-m", "-", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.AdjustBackgroundBlur { delta: -4.0 })
                                                     forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-bl-p", "+", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.AdjustBackgroundBlur { delta: 4.0 })
+                                                    let op_pct = (s.eng.theme.background_opacity * 100.0 + 0.5).to_u64()
+                                                    v.text("ap-op-lbl", "Intensity: ${op_pct}%", st_muted)
+                                                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-op-m", "-", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.AdjustBackgroundOpacity { delta: -0.10 })
+                                                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "ap-op-p", "+", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, Msg.AdjustBackgroundOpacity { delta: 0.10 })
                                                 }
                                             }
                                         }
@@ -972,64 +976,85 @@ pub fn draw_settings_surface(
                                                 v.end(move gg)
                                             }
                                         }
-                                        let tok_in: u64 = 0
-                                        let tok_out: u64 = 0
-                                        let cost: f64 = 0.0
+                                        let usage_samples: Vec<forge_ade_blood.core.usage.UsageSample> = []
+                                        let seen_usage_ids: Vec<str> = []
+                                        for si in 0..s.eng.rakit.agents.sessions.len() {
+                                            let sess = s.eng.rakit.agents.sessions[si]
+                                            let stamp = ""
+                                            for dsi in 0..s.eng.all_sessions.len() {
+                                                if s.eng.all_sessions[dsi].id == sess.id {
+                                                    stamp = s.eng.all_sessions[dsi].updated_at.clone()
+                                                    break
+                                                }
+                                            }
+                                            if stamp.is_empty() && sess.updated_at_ns > 0 {
+                                                stamp = s.eng.today_stamp.clone()
+                                            }
+                                            seen_usage_ids.push(sess.id.clone())
+                                            usage_samples.push(forge_ade_blood.core.usage.UsageSample {
+                                                label: sess.name.clone(),
+                                                model: sess.model.clone(),
+                                                provider: sess.agent_id.clone(),
+                                                updated_at: stamp,
+                                                prompt_tokens: sess.prompt_tokens,
+                                                completion_tokens: sess.completion_tokens,
+                                                cached_tokens: 0,
+                                                cost_usd: sess.estimated_cost_usd,
+                                            })
+                                        }
+                                        let urep = forge_ade_blood.core.usage.aggregate_usage(usage_samples, s.eng.today_stamp, s.settings_usage_range, s.settings_usage_group)
                                         let spark_vals: Vec<f32> = []
                                         let grp_keys: Vec<str> = []
                                         let grp_vals: Vec<u64> = []
-                                        for si in 0..s.eng.rakit.agents.sessions.len() {
-                                            let sess = s.eng.rakit.agents.sessions[si]
-                                            tok_in += sess.prompt_tokens
-                                            tok_out += sess.completion_tokens
-                                            cost += sess.estimated_cost_usd
-                                            let tot = sess.prompt_tokens + sess.completion_tokens
-                                            if tot > 0 {
-                                                spark_vals.push(tot.to_f32())
-                                                let gkey = if s.settings_usage_group == "Model" {
-                                                    if sess.model.is_empty() { "default" } else { sess.model.clone() }
-                                                } else if s.settings_usage_group == "Provider" {
-                                                    if sess.agent_id.is_empty() { "builtin" } else { sess.agent_id.clone() }
-                                                } else {
-                                                    forge_ade_blood.core.fsutil.clip_ellipsis(sess.name, 14)
-                                                }
-                                                let found_g = false
-                                                for gi in 0..grp_keys.len() {
-                                                    if grp_keys[gi] == gkey {
-                                                        grp_vals[gi] += tot
-                                                        found_g = true
-                                                        break
-                                                    }
-                                                }
-                                                if !found_g {
-                                                    grp_keys.push(gkey)
-                                                    grp_vals.push(tot)
-                                                }
+                                        for ri in 0..urep.rows.len() {
+                                            let row_tot = urep.rows[ri].prompt_tokens + urep.rows[ri].completion_tokens
+                                            if row_tot > 0 {
+                                                spark_vals.push(row_tot.to_f32())
+                                                grp_keys.push(urep.rows[ri].key.clone())
+                                                grp_vals.push(row_tot)
                                             }
                                         }
                                         v.row("us-kpi", ui.Box { w: .Fill, gap: 20.0, align: .Center, style: st_card }) { mut v =>
                                             v.col("us-i", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                                v.text("us-il", "Input tokens (${s.settings_usage_range})", st_muted)
-                                                v.text("us-iv", "$tok_in", st_hdr)
+                                                v.text("us-il", "Input (${s.settings_usage_range})", st_muted)
+                                                v.text("us-iv", "${urep.prompt_tokens}", st_hdr)
                                             }
                                             v.col("us-o", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                                v.text("us-ol", "Output tokens", st_muted)
-                                                v.text("us-ov", "$tok_out", st_hdr)
+                                                v.text("us-ol", "Output", st_muted)
+                                                v.text("us-ov", "${urep.completion_tokens}", st_hdr)
+                                            }
+                                            v.col("us-ch", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                                v.text("us-chl", "Cache Hit", st_muted)
+                                                v.text("us-chv", "${urep.cache_hit_pct}%", st_hdr)
                                             }
                                             v.col("us-c", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                                v.text("us-cl", "Estimated cost", st_muted)
-                                                v.text("us-cv", "$${cost}", st_accent)
+                                                v.text("us-cl", "Est. Cost (${urep.session_count} sess)", st_muted)
+                                                v.text("us-cv", forge_ade_blood.core.usage.format_usd(urep.total_cost_usd), st_accent)
                                             }
                                             if spark_vals.len() >= 2 {
                                                 forge_ade_blood.ui.kit.sparkline(mut v, "us-spark", spark_vals, 140.0, 42.0, kt.accent, kt)
                                             } else {
-                                                v.text("us-sp-empty", "No trend data yet", st_muted)
+                                                v.text("us-sp-empty", "Need >=2 entries", st_muted)
                                             }
                                         }
                                         if !grp_keys.is_empty() {
                                             v.col("us-bar-card", ui.Box { w: .Fill, gap: 8.0, style: st_card }) { mut v =>
                                                 v.text("us-bh", "Token Volume by ${s.settings_usage_group} (${grp_keys.len()})", st_hdr)
                                                 forge_ade_blood.ui.kit.mini_bar_chart(mut v, "us-bars", grp_keys, grp_vals, kt.running, kt)
+                                            }
+                                            v.col("us-tbl", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
+                                                v.row("us-th", ui.Box { w: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
+                                                    v.text("uth-k", s.settings_usage_group, st_muted)
+                                                    v.text("uth-m", "Sessions · Input / Output · Cost", st_muted)
+                                                }
+                                                let max_u = if urep.rows.len() > 12 { 12 } else { urep.rows.len() }
+                                                for ri in 0..max_u {
+                                                    let ur = urep.rows[ri]
+                                                    v.row("us-tr-$ri", ui.Box { w: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+                                                        v.text("utk-$ri", ur.key, st_hdr)
+                                                        v.text("utm-$ri", "${ur.sessions} · ${ur.prompt_tokens} / ${ur.completion_tokens} · ${forge_ade_blood.core.usage.format_usd(ur.cost_usd)}", st_muted)
+                                                    }
+                                                }
                                             }
                                         } else {
                                             v.col("us-empty", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>

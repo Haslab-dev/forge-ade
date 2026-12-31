@@ -338,7 +338,8 @@ priv fn try_slash_command(mut s: AppState, prompt: str) -> bool {
     } else if tr == "/cost" {
         if s.eng.rakit.agents.get_session_index(sid) is .Some(idx) {
             let ss = s.eng.rakit.agents.sessions[idx]
-            reply = "### Session Usage\n- **Prompt tokens:** ${ss.prompt_tokens}\n- **Completion tokens:** ${ss.completion_tokens}\n- **Estimated cost:** $${ss.estimated_cost_usd}"
+            let est_s = forge_ade_blood.core.usage.format_usd(ss.estimated_cost_usd)
+            reply = "### Session Usage\n- **Prompt tokens:** ${ss.prompt_tokens}\n- **Completion tokens:** ${ss.completion_tokens}\n- **Estimated cost:** ${est_s}"
         } else {
             reply = "No active session."
         }
@@ -1116,6 +1117,11 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.eng.theme.background_blur = if nb < 0.0 { 0.0 } else if nb > 36.0 { 36.0 } else { nb }
             s.pending = .SaveUiPrefs
         }
+        .AdjustBackgroundOpacity { delta } => {
+            let no = s.eng.theme.background_opacity + delta
+            s.eng.theme.background_opacity = if no < 0.05 { 0.05 } else if no > 1.0 { 1.0 } else { no }
+            s.pending = .SaveUiPrefs
+        }
         .ShowGitBlame { rel_path } => {
             s.context_menu_kind = ""
             s.pending = .ShowGitBlame { rel_path }
@@ -1430,8 +1436,6 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.focus(ui.key("psw-q"))
             } else if modal == .TerminalSnippets {
                 cmds.focus(ui.key("tsn-q"))
-            } else if modal == .NewBot {
-                cmds.focus(ui.key("nb-name"))
             } else if modal == .CreateGroup {
                 cmds.focus(ui.key("cg-name"))
             } else if modal == .EditTask {
@@ -1459,10 +1463,9 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let t = s.eng.board.add_task(s.board_draft, s.task_column_draft, s.task_priority_draft, s.eng.workspace_root)
                 s.board_draft = ""
                 s.active_modal = .None
+                s.pending_queue.push(.SaveBoard)
                 if start_now {
-                    s.pending = .StartBoardTask { task_id: t.id.clone() }
-                } else {
-                    s.pending = .SaveBoard
+                    s.pending_queue.push(.StartBoardTask { task_id: t.id.clone() })
                 }
             }
         }
@@ -3330,8 +3333,178 @@ priv fn open_disk_session_now(
     s.status_banner = "Loaded: $title"
 }
 
+priv fn queue_pending(mut s: AppState, act: PendingAction) {
+    s.pending_queue.push(act.clone())
+}
+
+priv fn take_next_pending(mut s: AppState) -> PendingAction {
+    if !s.pending_queue.is_empty() {
+        let head = s.pending_queue[0].clone()
+        let rest: Vec<PendingAction> = []
+        for i in 1..s.pending_queue.len() {
+            rest.push(s.pending_queue[i].clone())
+        }
+        s.pending_queue = rest
+        return head
+    }
+    std.mem.replace(mut s.pending, .None)
+}
+
+priv fn start_next_group_bot_stream(mut s: AppState, gi: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if gi >= s.eng.bots.groups.len() {
+        s.bot_async_active = false
+        s.bot_async_group_idx = .None
+        s.bot_async_queue = []
+        return
+    }
+    while !s.bot_async_queue.is_empty() {
+        let bid = s.bot_async_queue[0].clone()
+        let rest: Vec<str> = []
+        for qi in 1..s.bot_async_queue.len() { rest.push(s.bot_async_queue[qi].clone()) }
+        s.bot_async_queue = rest
+        if s.eng.bots.find_bot(bid) is .Some(b) {
+            if b.paused { continue }
+            let bot_model = if !b.model.trim().is_empty() { b.model.clone() } else { s.eng.rakit.llm.active_model() }
+            if s.eng.rakit.llm.active_profile() is .Some(prof) {
+                let wire: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
+                    forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: b.system_prompt.clone() },
+                ]
+                let h_start = if s.eng.bots.groups[gi].messages.len() > 10 { s.eng.bots.groups[gi].messages.len() - 10 } else { 0 }
+                for hi in h_start..s.eng.bots.groups[gi].messages.len() {
+                    let hm = s.eng.bots.groups[gi].messages[hi]
+                    let role = if hm.sender_kind == "user" { "user" } else { "assistant" }
+                    wire.push(forge_ade_blood.rakit.llm.LLMMessage { role, content: "${hm.sender_name}: ${hm.content}" })
+                }
+                let rid = s.eng.bots.groups[gi].messages.len() + 1
+                s.eng.bots.groups[gi].messages.push(forge_ade_blood.core.bots.BotGroupMessage {
+                    id: "gm-${rid}",
+                    sender_id: b.id.clone(),
+                    sender_name: b.name.clone(),
+                    sender_kind: "bot",
+                    content: "",
+                })
+                s.eng.rakit.llm.start_stream_keyed("bot_grp", prof, bot_model, wire, 1024) catch {
+                    e => {
+                        let last_i = s.eng.bots.groups[gi].messages.len() - 1
+                        s.eng.bots.groups[gi].messages[last_i].content = "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}"
+                        s.eng.bots.save() catch { _ => {} }
+                        continue
+                    }
+                }
+                s.bot_async_active = true
+                s.bot_async_group_idx = .Some(gi)
+                s.bot_async_bot_id = b.id.clone()
+                s.bot_async_bot_name = b.name.clone()
+                s.status_banner = "${b.name} replying…"
+                return
+            } else {
+                let rid = s.eng.bots.groups[gi].messages.len() + 1
+                s.eng.bots.groups[gi].messages.push(forge_ade_blood.core.bots.BotGroupMessage {
+                    id: "gm-${rid}",
+                    sender_id: b.id.clone(),
+                    sender_name: b.name.clone(),
+                    sender_kind: "bot",
+                    content: "Configure a provider in Settings to enable live group replies.",
+                })
+            }
+        }
+    }
+    s.eng.bots.save() catch { _ => {} }
+    s.bot_async_active = false
+    s.bot_async_group_idx = .None
+    s.status_banner = "Ready"
+}
+
+priv fn poll_async_llm_jobs(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let changed = false
+    if s.inline_ai_stream_active {
+        let resp = s.eng.rakit.llm.poll_stream_keyed("inline_ai")
+        if !resp.content.trim().is_empty() {
+            s.inline_ai_proposed = resp.content.trim()
+            changed = true
+        }
+        if resp.done {
+            s.eng.rakit.llm.clear_stream_keyed("inline_ai")
+            s.inline_ai_stream_active = false
+            s.inline_ai_loading = false
+            changed = true
+        }
+    }
+    if s.studio_stream_active {
+        let resp = s.eng.rakit.llm.poll_stream_keyed("studio_gen")
+        if resp.done {
+            let reply = resp.content
+            let intent = s.studio_stream_intent.clone()
+            s.eng.rakit.llm.clear_stream_keyed("studio_gen")
+            s.studio_stream_active = false
+            s.studio_generating = false
+            s.studio_stream_intent = ""
+            if forge_ade_blood.core.studio.extract_html_from_reply(reply) is .Some(html_doc) {
+                let slug = "studio-${s.eng.studio.assets.len() + 1}"
+                let saved_path = forge_ade_blood.core.studio.save_bundle_html(s.eng.data_dir, slug, intent, html_doc)
+                s.eng.studio.load()
+                for ai in 0..s.eng.studio.assets.len() {
+                    if s.eng.studio.assets[ai].path == saved_path {
+                        s.studio_selected_idx = ai
+                        break
+                    }
+                }
+                s.studio_source_text = html_doc
+                s.studio_loaded_path = ""
+                s.studio_chat_messages.push(("assistant", "Created v1 ${intent} artifact at `${saved_path}` and loaded it into the live WKWebView player."))
+            } else {
+                s.studio_chat_messages.push(("assistant", reply))
+            }
+            changed = true
+        }
+    }
+    if s.bot_async_active {
+        if s.bot_async_group_idx is .Some(gi) {
+            let resp = s.eng.rakit.llm.poll_stream_keyed("bot_grp")
+            if gi < s.eng.bots.groups.len() && !s.eng.bots.groups[gi].messages.is_empty() {
+                let last_i = s.eng.bots.groups[gi].messages.len() - 1
+                if !resp.content.is_empty() {
+                    s.eng.bots.groups[gi].messages[last_i].content = resp.content.clone()
+                    changed = true
+                }
+            }
+            if resp.done {
+                s.eng.rakit.llm.clear_stream_keyed("bot_grp")
+                s.eng.bots.save() catch { _ => {} }
+                start_next_group_bot_stream(mut s, gi)
+                changed = true
+            }
+        } else {
+            let resp = s.eng.rakit.llm.poll_stream_keyed("bot_dm")
+            let idx = s.bot_async_dm_idx
+            if idx < s.bot_sessions.len() && !s.bot_sessions[idx].messages.is_empty() {
+                let mi = s.bot_sessions[idx].messages.len() - 1
+                if !resp.content.is_empty() {
+                    s.bot_sessions[idx].messages[mi].blocks = [
+                        forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: resp.content.clone() },
+                    ]
+                    changed = true
+                }
+                if resp.done {
+                    s.eng.rakit.llm.clear_stream_keyed("bot_dm")
+                    s.bot_sessions[idx].state = .Idle
+                    s.bot_async_active = false
+                    s.status_banner = "Ready"
+                    changed = true
+                }
+            } else if resp.done {
+                s.eng.rakit.llm.clear_stream_keyed("bot_dm")
+                s.bot_async_active = false
+                s.status_banner = "Ready"
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
 priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal.LivePtyPool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, forge_ade_blood.core.wkwebview.WkWebViewSys } {
-    let action = std.mem.replace(mut s.pending, .None)
+    let action = take_next_pending(mut s)
     match move action {
         .None => return false,
         .SaveUiPrefs => {
@@ -3753,6 +3926,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         }
         .RunInlineAiEdit { instruction } => {
             s.inline_ai_loading = true
+            s.inline_ai_proposed = ""
             if s.eng.rakit.llm.active_profile() is .Some(prof) {
                 let sys = "You are an expert inline code editor. Return ONLY the complete updated file contents with no markdown fences or explanation."
                 let user_msg = "File: ${s.editor_path}\nInstruction: ${instruction}\n\nCurrent contents:\n${s.editor_draft}"
@@ -3760,14 +3934,20 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: sys },
                     forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: user_msg },
                 ]
-                let resp = s.eng.rakit.llm.chat(prof, s.eng.rakit.llm.active_model(), msgs, 4096) catch {
-                    _ => forge_ade_blood.rakit.llm.LLMResponse {}
+                s.eng.rakit.llm.start_stream_keyed("inline_ai", prof, s.eng.rakit.llm.active_model(), msgs, 4096) catch {
+                    e => {
+                        s.inline_ai_loading = false
+                        s.toast_message = "Inline AI failed: ${forge_ade_blood.rakit.llm.format_llm_error(e)}"
+                        s.toast_tone = .Danger
+                        return true
+                    }
                 }
-                if !resp.content.trim().is_empty() {
-                    s.inline_ai_proposed = resp.content.trim()
-                }
+                s.inline_ai_stream_active = true
+            } else {
+                s.inline_ai_loading = false
+                s.toast_message = "Configure an active LLM provider in Settings first"
+                s.toast_tone = .Warning
             }
-            s.inline_ai_loading = false
         }
         .LoadStudioPreview { index } => {
             s.studio_preview_tris.clear()
@@ -3799,40 +3979,23 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 let intent = forge_ade_blood.core.studio.detect_studio_intent(raw_prompt)
                 let decorated = forge_ade_blood.core.studio.decorate_studio_prompt(raw_prompt, cur_name, cur_kind, s.studio_pins.view_of())
                 let sys = "You are ForgeADE Studio AI Co-Creator. Build crisp, self-contained HTML5 Slides, GSAP Motion scenes, or Three.js 3D experiences with window.forgeStudio bridge support."
-                let reply = ""
                 if s.eng.rakit.llm.active_profile() is .Some(prof) {
                     let msgs: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
                         forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: sys },
                         forge_ade_blood.rakit.llm.LLMMessage { role: "user", content: decorated },
                     ]
-                    let resp = s.eng.rakit.llm.chat(prof, s.eng.rakit.llm.active_model(), msgs, 4096) catch {
+                    s.eng.rakit.llm.start_stream_keyed("studio_gen", prof, s.eng.rakit.llm.active_model(), msgs, 4096) catch {
                         e => {
-                            reply = "Studio generation error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}"
-                            forge_ade_blood.rakit.llm.LLMResponse {}
+                            s.studio_generating = false
+                            s.studio_chat_messages.push(("assistant", "Studio generation error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}"))
+                            return true
                         }
                     }
-                    if !resp.content.trim().is_empty() {
-                        reply = resp.content
-                    }
+                    s.studio_stream_intent = intent
+                    s.studio_stream_active = true
                 } else {
-                    reply = "Configure an active LLM provider in Settings to generate live Studio artifacts."
-                }
-                s.studio_generating = false
-                if forge_ade_blood.core.studio.extract_html_from_reply(reply) is .Some(html_doc) {
-                    let slug = "studio-${s.eng.studio.assets.len() + 1}"
-                    let saved_path = forge_ade_blood.core.studio.save_bundle_html(s.eng.data_dir, slug, intent, html_doc)
-                    s.eng.studio.load()
-                    for ai in 0..s.eng.studio.assets.len() {
-                        if s.eng.studio.assets[ai].path == saved_path {
-                            s.studio_selected_idx = ai
-                            break
-                        }
-                    }
-                    s.studio_source_text = html_doc
-                    s.studio_loaded_path = ""
-                    s.studio_chat_messages.push(("assistant", "Created v1 ${intent} artifact at `${saved_path}` and loaded it into the live WKWebView player."))
-                } else {
-                    s.studio_chat_messages.push(("assistant", reply))
+                    s.studio_generating = false
+                    s.studio_chat_messages.push(("assistant", "Configure an active LLM provider in Settings to generate live Studio artifacts."))
                 }
             }
         }
@@ -4071,40 +4234,13 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     } else {
                         chosen.len()
                     }
+                    let queued_bots: Vec<str> = []
                     for ti in 0..cap {
-                        let bid = chosen[ti]
-                        if s.eng.bots.find_bot(bid) is .Some(b) {
-                            if b.paused { continue }
-                            let bot_model = if !b.model.trim().is_empty() { b.model.clone() } else { s.eng.rakit.llm.active_model() }
-                            let reply = if s.eng.rakit.llm.active_profile() is .Some(prof) {
-                                let wire: Vec<forge_ade_blood.rakit.llm.LLMMessage> = [
-                                    forge_ade_blood.rakit.llm.LLMMessage { role: "system", content: b.system_prompt.clone() },
-                                ]
-                                let h_start = if s.eng.bots.groups[gi].messages.len() > 10 { s.eng.bots.groups[gi].messages.len() - 10 } else { 0 }
-                                for hi in h_start..s.eng.bots.groups[gi].messages.len() {
-                                    let hm = s.eng.bots.groups[gi].messages[hi]
-                                    let role = if hm.sender_kind == "user" { "user" } else { "assistant" }
-                                    wire.push(forge_ade_blood.rakit.llm.LLMMessage { role, content: "${hm.sender_name}: ${hm.content}" })
-                                }
-                                let resp = s.eng.rakit.llm.chat(prof, bot_model, wire, 1024) catch {
-                                    e => forge_ade_blood.rakit.llm.LLMResponse { content: "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}" }
-                                }
-                                resp.content
-                            } else {
-                                "Configure a provider in Settings to enable live group replies."
-                            }
-                            let rid = s.eng.bots.groups[gi].messages.len() + 1
-                            s.eng.bots.groups[gi].messages.push(forge_ade_blood.core.bots.BotGroupMessage {
-                                id: "gm-${rid}",
-                                sender_id: b.id.clone(),
-                                sender_name: b.name.clone(),
-                                sender_kind: "bot",
-                                content: reply,
-                            })
-                        }
+                        queued_bots.push(chosen[ti].clone())
                     }
-                    s.eng.bots.save() catch { _ => {} }
-                    s.status_banner = "Ready"
+                    s.bot_async_queue = queued_bots
+                    s.bot_async_group_prompt = prompt.clone()
+                    start_next_group_bot_stream(mut s, gi)
                 }
                 return true
             }
@@ -4147,22 +4283,32 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     }
                     s.bot_stream_index = idx
                     if s.active_driver == "builtin" {
-                        let reply_text = ""
                         if s.eng.rakit.llm.active_profile() is .Some(prof) {
                             let wire = s.bot_sessions[idx].to_llm_messages("")
-                            let resp = s.eng.rakit.llm.chat(prof, s.eng.rakit.llm.active_model(), wire, 4096) catch {
-                                e => forge_ade_blood.rakit.llm.LLMResponse { content: "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}" }
+                            let bot_model = if !b.model.trim().is_empty() { b.model.clone() } else { s.eng.rakit.llm.active_model() }
+                            s.eng.rakit.llm.start_stream_keyed("bot_dm", prof, bot_model, wire, 4096) catch {
+                                e => {
+                                    let mi = s.bot_sessions[idx].messages.len() - 1
+                                    s.bot_sessions[idx].messages[mi].blocks = [
+                                        forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Error: ${forge_ade_blood.rakit.llm.format_llm_error(e)}" },
+                                    ]
+                                    s.bot_sessions[idx].state = .Idle
+                                    s.status_banner = "Ready"
+                                    return true
+                                }
                             }
-                            reply_text = resp.content
+                            s.bot_async_active = true
+                            s.bot_async_group_idx = .None
+                            s.bot_async_dm_idx = idx
+                            s.status_banner = "Streaming"
                         } else {
-                            reply_text = "Error: No active provider configured."
+                            let mi = s.bot_sessions[idx].messages.len() - 1
+                            s.bot_sessions[idx].messages[mi].blocks = [
+                                forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: "Error: No active provider configured." },
+                            ]
+                            s.bot_sessions[idx].state = .Idle
+                            s.status_banner = "Ready"
                         }
-                        let mi = s.bot_sessions[idx].messages.len() - 1
-                        s.bot_sessions[idx].messages[mi].blocks = [
-                            forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: reply_text },
-                        ]
-                        s.bot_sessions[idx].state = .Idle
-                        s.status_banner = "Ready"
                     } else {
                         start_acp_turn(mut s, prompt, true)
                     }
@@ -5317,7 +5463,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         let drawer_docked = s.show_right_drawer && s.drawer_pinned && !compact_vp && drawer_allowed
         let drawer_overlay = s.show_right_drawer && (!s.drawer_pinned || compact_vp) && drawer_allowed
 
-        forge_ade_blood.ui.kit.draw_ambient_background(mut v, s.eng.theme.background_kind, s.eng.theme.background_preset, s.eng.theme.dark, s.eng.theme.glass_opacity)
+        forge_ade_blood.ui.kit.draw_ambient_background(mut v, s.eng.theme.background_kind, s.eng.theme.background_preset, s.eng.theme.dark, s.eng.theme.glass_opacity, s.wallpaper_image_id, s.eng.theme.background_opacity)
 
         v.row("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // 1. 4-Zone Branded Adaptive Left Rail (56px, topCap 40px on macOS)
@@ -5952,12 +6098,57 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 r.invalidate_all()
             }
         }
+        if r.window_handle(ui.app.MAIN) != 0 {
+            let wp_kind = app_state.eng.theme.background_kind.trim()
+            let wp_path = app_state.eng.theme.background_image_path.trim()
+            let wp_blur = app_state.eng.theme.background_blur.to_u64()
+            if wp_kind == "image" && !wp_path.is_empty() {
+                let wp_sig = "${wp_path}|${wp_blur}"
+                if wp_sig != app_state.wallpaper_loaded_sig {
+                    app_state.wallpaper_loaded_sig = wp_sig
+                    if forge_ade_blood.core.studio.decode_image_preview(wp_path, 480) is .Some(wp_img) {
+                        let blur_r = if wp_blur == 0 { 0u64 } else { let br = wp_blur / 3u64; if br < 1u64 { 1u64 } else if br > 12u64 { 12u64 } else { br } }
+                        let final_wp = if blur_r > 0 { forge_ade_blood.core.studio.box_blur_rgba(wp_img, blur_r) } else { wp_img }
+                        let wp_id = ui.WindowHost.image(r.window_handle(ui.app.MAIN), app_state.wallpaper_image_slot, final_wp.rgba.view_of(), final_wp.w, final_wp.h)
+                        if wp_id != 0 {
+                            app_state.wallpaper_image_slot = wp_id
+                            app_state.wallpaper_image_id = .Some(ui.ImageId { raw: wp_id.to_u32() })
+                            r.invalidate_all()
+                        }
+                    }
+                }
+            } else if app_state.wallpaper_image_id is .Some(_) || !app_state.wallpaper_loaded_sig.is_empty() {
+                app_state.wallpaper_image_id = .None
+                app_state.wallpaper_loaded_sig = ""
+                r.invalidate_all()
+            }
+        }
         if !app_state.pending_image_decode_path.is_empty() && r.window_handle(ui.app.MAIN) != 0 {
             let host = r.window_handle(ui.app.MAIN)
             let p_path = app_state.pending_image_decode_path.clone()
             let p_key = app_state.pending_image_decode_key.clone()
             app_state.pending_image_decode_path = ""
             app_state.pending_image_decode_key = ""
+            app_state.gpu_image_tick += 1
+            let reuse_slot: u64 = 0
+            let cache_idx: Option<u64> = .None
+            for ci in 0..app_state.gpu_image_cache.len() {
+                if app_state.gpu_image_cache[ci].key == p_key {
+                    reuse_slot = app_state.gpu_image_cache[ci].slot
+                    cache_idx = .Some(ci)
+                    break
+                }
+            }
+            if cache_idx is .None && app_state.gpu_image_cache.len() >= 16 {
+                let oldest_i: u64 = 0
+                for ci in 1..app_state.gpu_image_cache.len() {
+                    if app_state.gpu_image_cache[ci].last_used < app_state.gpu_image_cache[oldest_i].last_used {
+                        oldest_i = ci
+                    }
+                }
+                reuse_slot = app_state.gpu_image_cache[oldest_i].slot
+                cache_idx = .Some(oldest_i)
+            }
             let p_low = forge_ade_blood.rakit.permission.to_lower_ascii(p_path)
             let uploaded_id: u64 = 0
             let img_w: u32 = 0
@@ -5966,19 +6157,32 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 let raw_svg = std.sys.Fs.read_text(p_path) catch { _ => "" }
                 if !raw_svg.is_empty() {
                     if (try svg.render(std.bytes.of_str(raw_svg), 800, 600)) is .Ok(surf) {
-                        uploaded_id = ui.WindowHost.image(host, app_state.preview_image_slot, surf.pixels.view_of(), surf.width, surf.height)
+                        uploaded_id = ui.WindowHost.image(host, reuse_slot, surf.pixels.view_of(), surf.width, surf.height)
                         img_w = surf.width.to_u32()
                         img_h = surf.height.to_u32()
                     }
                 }
             } else if forge_ade_blood.core.studio.decode_image_preview(p_path, 1024) is .Some(img) {
-                uploaded_id = ui.WindowHost.image(host, app_state.preview_image_slot, img.rgba.view_of(), img.w, img.h)
+                uploaded_id = ui.WindowHost.image(host, reuse_slot, img.rgba.view_of(), img.w, img.h)
                 img_w = img.w.to_u32()
                 img_h = img.h.to_u32()
             }
             if uploaded_id != 0 {
                 app_state.preview_image_slot = uploaded_id
                 let iid = ui.ImageId { raw: uploaded_id.to_u32() }
+                let entry = GpuImageCacheEntry {
+                    key: p_key.clone(),
+                    slot: uploaded_id,
+                    image_id: iid,
+                    w: img_w,
+                    h: img_h,
+                    last_used: app_state.gpu_image_tick,
+                }
+                if cache_idx is .Some(ci) {
+                    app_state.gpu_image_cache[ci] = entry
+                } else {
+                    app_state.gpu_image_cache.push(entry)
+                }
                 app_state.drawer_img_w = img_w
                 app_state.drawer_img_h = img_h
                 app_state.icon_map.insert(p_key.clone(), iid)
@@ -6043,16 +6247,27 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 r.invalidate_all()
             }
         }
-        let is_streaming = !app_state.streaming_msg_id.is_empty() || app_state.eng.rakit.acp.stream_active || app_state.eng.rakit.stream_started
+        let is_streaming = !app_state.streaming_msg_id.is_empty()
+            || app_state.eng.rakit.acp.stream_active
+            || app_state.eng.rakit.stream_started
+            || app_state.inline_ai_stream_active
+            || app_state.studio_stream_active
+            || app_state.bot_async_active
         let has_pty = !app_state.term_rt.tabs.is_empty()
         r.set_idle_wait_ms(if is_streaming || has_pty { 16u64 } else { 64u64 })
         if is_streaming {
             // Smooth 80ms cadence for non-blocking stream polling; gentler 120ms spinner tick.
             let due_poll = now_watch_ns >= app_state.last_stream_poll_ns + 80_000_000u64
             let needs_kick = !app_state.pending_prompt_text.is_empty()
-            if (due_poll || needs_kick) && (app_state.pending is .None) {
+            if due_poll || needs_kick {
                 app_state.last_stream_poll_ns = now_watch_ns
-                app_state.pending = .ContinueTurn
+                if poll_async_llm_jobs(mut app_state) {
+                    r.invalidate_all()
+                }
+                let main_stream = !app_state.streaming_msg_id.is_empty() || app_state.eng.rakit.acp.stream_active || app_state.eng.rakit.stream_started
+                if main_stream && (app_state.pending is .None) && app_state.pending_queue.is_empty() {
+                    app_state.pending = .ContinueTurn
+                }
             }
             if now_watch_ns >= app_state.last_anim_ns + 120_000_000u64 {
                 app_state.last_anim_ns = now_watch_ns
@@ -6265,10 +6480,16 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
             r.invalidate_all()
             // Only wake immediately for one-shot actions, NOT `.ContinueTurn` (which is paced at 80ms via idle wait to prevent UI-thread starvation!).
             let is_cont = match app_state.pending { .ContinueTurn => true, _ => false }
-            if (!(app_state.pending is .None) && !is_cont) || !app_state.pending_image_decode_path.is_empty() {
+            if !app_state.pending_queue.is_empty() || (!(app_state.pending is .None) && !is_cont) || !app_state.pending_image_decode_path.is_empty() {
                 r.wake_now()
             }
         }
+    }
+    if app_state.inline_ai_stream_active { app_state.eng.rakit.llm.stop_stream_keyed("inline_ai") }
+    if app_state.studio_stream_active { app_state.eng.rakit.llm.stop_stream_keyed("studio_gen") }
+    if app_state.bot_async_active {
+        app_state.eng.rakit.llm.stop_stream_keyed("bot_dm")
+        app_state.eng.rakit.llm.stop_stream_keyed("bot_grp")
     }
     for tun in app_state.ssh_tunnels {
         forge_ade_blood.core.ssh.stop_tunnel(tun.local_port)

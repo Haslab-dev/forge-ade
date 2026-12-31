@@ -212,7 +212,6 @@ pub enum ActiveModal {
     ThreadNotes
     CustomCommands
     ApprovalQueue
-    NewBot
     ProjectCustomize
 }
 
@@ -864,6 +863,7 @@ pub enum Msg {
     PickBackgroundImage
     ClearBackgroundImage
     AdjustBackgroundBlur { delta: f32 }
+    AdjustBackgroundOpacity { delta: f32 }
     ShowGitBlame { rel_path: str }
     ShowFileHistory { rel_path: str }
     SshRefreshRemoteFiles
@@ -879,6 +879,16 @@ pub enum AgentPane {
     Board
     Git
     Automations
+}
+
+/// One slot inside the 16-slot LRU GPU preview texture cache.
+pub struct GpuImageCacheEntry {
+    key: str = ""
+    slot: u64 = 0
+    image_id: ui.ImageId = ui.ImageId { raw: 0u32 }
+    w: u32 = 0
+    h: u32 = 0
+    last_used: u64 = 0
 }
 
 pub struct AppState {
@@ -968,6 +978,22 @@ pub struct AppState {
     code_block_hscroll: Map<str, f32> = Map.new()
     editor_search_regex: bool = false
     preview_image_slot: u64 = 0
+    gpu_image_cache: Vec<GpuImageCacheEntry> = []
+    gpu_image_tick: u64 = 0
+    wallpaper_image_slot: u64 = 0
+    wallpaper_image_id: Option<ui.ImageId> = .None
+    wallpaper_loaded_sig: str = ""
+    pending_queue: Vec<PendingAction> = []
+    inline_ai_stream_active: bool = false
+    studio_stream_active: bool = false
+    studio_stream_intent: str = ""
+    bot_async_active: bool = false
+    bot_async_group_idx: Option<u64> = .None
+    bot_async_bot_id: str = ""
+    bot_async_bot_name: str = ""
+    bot_async_dm_idx: u64 = 0
+    bot_async_queue: Vec<str> = []
+    bot_async_group_prompt: str = ""
     follow_agent_edits: bool = false
     git_new_branch_draft: str = ""
     git_history_query: str = ""

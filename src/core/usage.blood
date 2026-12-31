@@ -1,0 +1,198 @@
+namespace forge_ade_blood.core.usage
+
+// Real Usage Stats & Token Analytics aggregator matching Go `core/usage/` semantics.
+// Supports genuine date-window filtering (`7d`, `30d`, `All`), grouping (`Model`,
+// `Provider`, `Session`), cache hit rate, and clean rounded USD formatting.
+
+@derive(Eq, Show)
+pub struct UsageSample {
+    pub label: str
+    pub model: str
+    pub provider: str
+    pub updated_at: str = ""
+    pub prompt_tokens: u64 = 0
+    pub completion_tokens: u64 = 0
+    pub cached_tokens: u64 = 0
+    pub cost_usd: f64 = 0.0
+}
+
+@derive(Eq, Show)
+pub struct UsageRow {
+    pub key: str
+    pub prompt_tokens: u64 = 0
+    pub completion_tokens: u64 = 0
+    pub cached_tokens: u64 = 0
+    pub cost_usd: f64 = 0.0
+    pub sessions: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct UsageReport {
+    pub range_label: str = "30d"
+    pub group_by: str = "Model"
+    pub prompt_tokens: u64 = 0
+    pub completion_tokens: u64 = 0
+    pub cached_tokens: u64 = 0
+    pub cache_hit_pct: u64 = 0
+    pub total_cost_usd: f64 = 0.0
+    pub session_count: u64 = 0
+    pub rows: Vec<UsageRow> = []
+}
+
+priv fn parse_ascii_i64(s: str) -> Option<i64> {
+    if s.is_empty() { return .None }
+    let bs = std.bytes.of_str(s)
+    let acc: i64 = 0
+    for i in 0..bs.len() {
+        let ch = bs[i]
+        if ch < 48u8 || ch > 57u8 { return .None }
+        acc = acc * 10 + (ch - 48u8).to_i64()
+    }
+    .Some(acc)
+}
+
+/// Howard Hinnant civil date -> days since 1970-01-01 (pure integer arithmetic).
+pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = if y >= 0 { y / 400 } else { (y - 399) / 400 }
+    let yoe = y - era * 400
+    let m_adj = if month > 2 { month - 3 } else { month + 9 }
+    let doy = (153 * m_adj + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+/// Extract leading `YYYY-MM-DD` from an ISO-8601/RFC3339 or date string.
+pub fn parse_stamp_days(stamp: str) -> Option<i64> {
+    let tr = stamp.trim()
+    if tr.len() < 10 { return .None }
+    let bs = std.bytes.of_str(tr)
+    if bs[4] != 45u8 || bs[7] != 45u8 { return .None }
+    let .Some(y) = parse_ascii_i64(tr[0..4]) else { return .None }
+    let .Some(m) = parse_ascii_i64(tr[5..7]) else { return .None }
+    let .Some(d) = parse_ascii_i64(tr[8..10]) else { return .None }
+    if m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    .Some(days_from_civil(y, m, d))
+}
+
+/// Check whether `updated_at` falls inside `range_label` (`"7d"`, `"30d"`, `"All"`).
+pub fn stamp_in_range(updated_at: str, today_stamp: str, range_label: str) -> bool {
+    let r = forge_ade_blood.rakit.permission.to_lower_ascii(range_label.trim())
+    if r.is_empty() || r == "all" {
+        return true
+    }
+    let tr = forge_ade_blood.rakit.permission.to_lower_ascii(updated_at.trim())
+    if tr == "just now" || tr == "today" {
+        return true
+    }
+    let window_days: i64 = if r == "1d" {
+        1
+    } else if r == "7d" {
+        7
+    } else if r == "30d" {
+        30
+    } else {
+        return true
+    }
+    let .Some(today_d) = parse_stamp_days(today_stamp) else {
+        return true
+    }
+    let .Some(item_d) = parse_stamp_days(updated_at) else {
+        return false
+    }
+    let delta = today_d - item_d
+    delta >= -1 && delta < window_days
+}
+
+/// Clean rounded USD currency formatter (`$0.00`, `$0.0042`, `$12.35`).
+pub fn format_usd(cost: f64) -> str {
+    if cost <= 0.000001 {
+        return "$0.00"
+    }
+    if cost < 0.01 {
+        let micro = (cost * 10000.0 + 0.5).to_i64()
+        let frac = micro % 10000
+        let pad = if frac < 10 { "000" } else if frac < 100 { "00" } else if frac < 1000 { "0" } else { "" }
+        return "$0.${pad}${frac}"
+    }
+    let cents = (cost * 100.0 + 0.5).to_i64()
+    let dollars = cents / 100
+    let rem = cents % 100
+    let rpad = if rem < 10 { "0" } else { "" }
+    let sym = "$"
+    "${sym}${dollars}.${rpad}${rem}"
+}
+
+/// Aggregate filtered usage samples sorted descending by total tokens.
+pub fn aggregate_usage(
+    samples: [UsageSample],
+    today_stamp: str,
+    range_label: str,
+    group_by: str,
+) -> UsageReport {
+    let rep = UsageReport {
+        range_label: range_label.clone(),
+        group_by: group_by.clone(),
+    }
+    for s in samples {
+        if !stamp_in_range(s.updated_at, today_stamp, range_label) {
+            continue
+        }
+        rep.session_count += 1
+        rep.prompt_tokens += s.prompt_tokens
+        rep.completion_tokens += s.completion_tokens
+        rep.cached_tokens += s.cached_tokens
+        rep.total_cost_usd += s.cost_usd
+        let tot = s.prompt_tokens + s.completion_tokens
+        if tot == 0 && s.cost_usd <= 0.0 {
+            continue
+        }
+        let key = if group_by == "Provider" {
+            if s.provider.trim().is_empty() { "builtin" } else { s.provider.clone() }
+        } else if group_by == "Session" {
+            if s.label.trim().is_empty() { "Untitled" } else { forge_ade_blood.core.fsutil.clip_ellipsis(s.label, 22) }
+        } else {
+            if s.model.trim().is_empty() { "default" } else { s.model.clone() }
+        }
+        let found = false
+        for i in 0..rep.rows.len() {
+            if rep.rows[i].key == key {
+                rep.rows[i].prompt_tokens += s.prompt_tokens
+                rep.rows[i].completion_tokens += s.completion_tokens
+                rep.rows[i].cached_tokens += s.cached_tokens
+                rep.rows[i].cost_usd += s.cost_usd
+                rep.rows[i].sessions += 1
+                found = true
+                break
+            }
+        }
+        if !found {
+            rep.rows.push(UsageRow {
+                key,
+                prompt_tokens: s.prompt_tokens,
+                completion_tokens: s.completion_tokens,
+                cached_tokens: s.cached_tokens,
+                cost_usd: s.cost_usd,
+                sessions: 1,
+            })
+        }
+    }
+    if rep.prompt_tokens > 0 && rep.cached_tokens > 0 {
+        let pct = (rep.cached_tokens * 100) / rep.prompt_tokens
+        rep.cache_hit_pct = if pct > 100 { 100 } else { pct }
+    }
+    // Sort rows descending by total tokens (insertion sort for tiny bounded lists).
+    for i in 1..rep.rows.len() {
+        let j = i
+        while j > 0 {
+            let cur_tot = rep.rows[j].prompt_tokens + rep.rows[j].completion_tokens
+            let prev_tot = rep.rows[j - 1].prompt_tokens + rep.rows[j - 1].completion_tokens
+            if cur_tot <= prev_tot { break }
+            let tmp = rep.rows[j].clone()
+            rep.rows[j] = rep.rows[j - 1].clone()
+            rep.rows[j - 1] = tmp
+            j -= 1
+        }
+    }
+    rep
+}

@@ -1028,7 +1028,9 @@ pub fn RakitEngine.finish_turn(mut e: RakitEngine) needs { std.sys.Process, std.
         e.ledger.record(move entry)
     }
     if e.ledger.exceeds_budget() {
-        e.finish_turn_error("Session budget limit reached ($${e.ledger.total_cost_usd} / $${e.ledger.max_budget_usd}).")
+        let used_s = forge_ade_blood.core.usage.format_usd(e.ledger.total_cost_usd)
+        let cap_s = forge_ade_blood.core.usage.format_usd(e.ledger.max_budget_usd)
+        e.finish_turn_error("Session budget limit reached (${used_s} / ${cap_s}).")
         return
     }
     e.agents.save() catch { _ => {} }

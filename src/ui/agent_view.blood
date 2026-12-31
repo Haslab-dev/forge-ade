@@ -2464,7 +2464,7 @@ pub fn draw_workspace_picker(
                     chip_tabler_btn(s, mut v, "ws-gen", "General", "Sparkles", false, pal, Msg.NewTaskInProject { name: "General", dir: "" })
                 }
             }
-            v.text("ws-pf-r", "↑↓ navigate · ↵ switch · esc close", st_sub)
+            v.text("ws-pf-r", "click to switch · esc close", st_sub)
         }
     }
 }

@@ -1,49 +1,74 @@
 namespace forge_ade_blood.ui.kit
 
-// Native macOS Ambient Background Gradient & Blur Renderer (matches Go `theme/background.go`).
-// Presets: Aurora, Midnight, Oceanic, Sunset, Sakura, Forest + solid/none.
+// Native macOS Ambient Background Gradient, Wallpaper & Blur Renderer (matches Go `theme/background.go`).
+// Presets: Aurora, Midnight, Oceanic, Sunset, Sakura, Forest + custom blurred wallpaper image.
 
-/// Render ambient background washes behind the root workspace stack when configured.
+/// Render ambient wallpaper or layered multi-stop gradient washes behind the root workspace stack.
 pub fn draw_ambient_background<Msg>(
     mut v: ui.View<Msg>,
     kind: str,
     preset: str,
     dark: bool,
     opacity: f32,
+    wallpaper_img: Option<ui.ImageId> = .None,
+    bg_opacity: f32 = 0.45,
 ) {
-    if kind.trim().is_empty() || kind == "none" || preset == "none" {
+    let k = kind.trim()
+    if k.is_empty() || k == "none" {
         return
     }
-    let wash_a: f32 = if dark {
-        let base: f32 = 0.22
-        if opacity < 0.2 { base * 0.5 } else { base }
-    } else {
-        0.14
+    let clamped_op = if bg_opacity < 0.0 { 0.0 } else if bg_opacity > 1.0 { 1.0 } else { bg_opacity }
+    if k == "image" {
+        if wallpaper_img is .Some(iid) {
+            let scrim_hex: u32 = if dark { 0x0A0B0F } else { 0xF7F8FA }
+            let scrim_a: f32 = 1.0 - clamped_op * 0.72
+            let st_scrim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(scrim_hex, scrim_a)) })
+            v.stack("ambient-bg-layer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                v.image("ambient-wp", ui.Size { w: v.width(), h: v.height() }, iid)
+                v.rect("ambient-wp-scrim", ui.Box { w: .Fill, h: .Fill, style: st_scrim })
+            }
+        }
+        return
     }
-    let (c1, c2, c3): (u32, u32, u32) = if preset == "midnight" {
-        (0x1E1B4B, 0x0F172A, 0x312E81)
+    if preset.is_empty() || preset == "none" {
+        return
+    }
+    let base_a: f32 = if dark { 0.28 } else { 0.16 }
+    let op_scale = if opacity < 0.2 { 0.55 } else { 1.0 }
+    let wash_a = base_a * op_scale * (0.4 + clamped_op * 0.9)
+    let (c1, c2, c3, c4): (u32, u32, u32, u32) = if preset == "midnight" {
+        (0x1E1B4B, 0x0F172A, 0x312E81, 0x1D4ED8)
     } else if preset == "oceanic" {
-        (0x0369A1, 0x0E7490, 0x1D4ED8)
+        (0x0369A1, 0x0E7490, 0x1D4ED8, 0x0F766E)
     } else if preset == "sunset" {
-        (0xC2410C, 0xBE123C, 0x7C2D12)
+        (0xC2410C, 0xBE123C, 0x7C2D12, 0xD97706)
     } else if preset == "sakura" || preset == "rose" {
-        (0xBE185D, 0x9D174D, 0x7E22CE)
+        (0xBE185D, 0x9D174D, 0x7E22CE, 0xEC4899)
     } else if preset == "forest" || preset == "emerald" {
-        (0x047857, 0x065F46, 0x0F766E)
+        (0x047857, 0x065F46, 0x0F766E, 0x10B981)
     } else {
         // Default: aurora
-        (0x4F46E5, 0x0EA5E9, 0x8B5CF6)
+        (0x4F46E5, 0x0EA5E9, 0x8B5CF6, 0x06B6D4)
     }
-    let st_base = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c2, wash_a * 0.55)) })
-    let st_top_l = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c1, wash_a)), radius: 999.0 })
-    let st_bot_r = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c3, wash_a * 0.90)), radius: 999.0 })
+    let st_base = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c2, wash_a * 0.45)) })
+    let st_b1 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c1, wash_a * 0.85)), radius: 999.0 })
+    let st_b2 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c3, wash_a * 0.72)), radius: 999.0 })
+    let st_b3 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c4, wash_a * 0.48)), radius: 999.0 })
+    let st_b4 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c2, wash_a * 0.35)), radius: 999.0 })
     v.stack("ambient-bg-layer", ui.Box { w: .Fill, h: .Fill, style: st_base }) { mut v =>
         v.decorative()
-        v.row("amb-tl", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 40.0, top: 20.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
-            v.rect("amb-orb-1", ui.Box { w: .Fixed { pt: 460.0 }, h: .Fixed { pt: 320.0 }, style: st_top_l })
+        v.row("amb-tl", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.rect("amb-band-1", ui.Box { w: .Fixed { pt: 560.0 }, h: .Fixed { pt: 360.0 }, style: st_b1 })
         }
-        v.row("amb-br", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 20.0, bottom: 20.0, specified: true } }) { mut v =>
-            v.rect("amb-orb-2", ui.Box { w: .Fixed { pt: 420.0 }, h: .Fixed { pt: 300.0 }, style: st_bot_r })
+        v.row("amb-mid", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+            v.rect("amb-band-3", ui.Box { w: .Fixed { pt: 520.0 }, h: .Fixed { pt: 300.0 }, style: st_b3 })
+        }
+        v.row("amb-tr", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 0.0, top: 40.0, right: 40.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.rect("amb-band-4", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fixed { pt: 260.0 }, style: st_b4 })
+        }
+        v.row("amb-br", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0, specified: true } }) { mut v =>
+            v.rect("amb-band-2", ui.Box { w: .Fixed { pt: 500.0 }, h: .Fixed { pt: 340.0 }, style: st_b2 })
         }
     }
 }

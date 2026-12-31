@@ -485,6 +485,73 @@ pub fn decode_image_preview(path: str, max_px: u64 = 512) -> Option<DecodedImage
     .Some(DecodedImage { w, h, rgba })
 }
 
+/// Fast separable box blur (2 passes) on an RGBA8 image buffer for cross-platform wallpaper blur.
+pub fn box_blur_rgba(img: DecodedImage, radius: u64) -> DecodedImage {
+    if radius == 0 || img.w == 0 || img.h == 0 || img.rgba.len() < img.w * img.h * 4 {
+        return img.clone()
+    }
+    let rad = if radius > 16 { 16 } else { radius }
+    let w = img.w
+    let h = img.h
+    let cur = img.rgba.clone()
+    let tmp: Vec<u8> = []
+    for _ in 0..(w * h * 4) { tmp.push(0u8) }
+    for _pass in 0..2 {
+        // Horizontal pass
+        for y in 0..h {
+            let row = y * w
+            for x in 0..w {
+                let x0 = if x > rad { x - rad } else { 0 }
+                let x1 = if x + rad < w { x + rad } else { w - 1 }
+                let sr: u64 = 0
+                let sg: u64 = 0
+                let sb: u64 = 0
+                let sa: u64 = 0
+                let cnt: u64 = 0
+                for kx in x0..=x1 {
+                    let p = (row + kx) * 4
+                    sr += cur[p].to_u64()
+                    sg += cur[p + 1].to_u64()
+                    sb += cur[p + 2].to_u64()
+                    sa += cur[p + 3].to_u64()
+                    cnt += 1
+                }
+                let dst = (row + x) * 4
+                tmp[dst] = (sr / cnt).to_u8()
+                tmp[dst + 1] = (sg / cnt).to_u8()
+                tmp[dst + 2] = (sb / cnt).to_u8()
+                tmp[dst + 3] = (sa / cnt).to_u8()
+            }
+        }
+        // Vertical pass
+        for y in 0..h {
+            let y0 = if y > rad { y - rad } else { 0 }
+            let y1 = if y + rad < h { y + rad } else { h - 1 }
+            for x in 0..w {
+                let sr: u64 = 0
+                let sg: u64 = 0
+                let sb: u64 = 0
+                let sa: u64 = 0
+                let cnt: u64 = 0
+                for ky in y0..=y1 {
+                    let p = (ky * w + x) * 4
+                    sr += tmp[p].to_u64()
+                    sg += tmp[p + 1].to_u64()
+                    sb += tmp[p + 2].to_u64()
+                    sa += tmp[p + 3].to_u64()
+                    cnt += 1
+                }
+                let dst = (y * w + x) * 4
+                cur[dst] = (sr / cnt).to_u8()
+                cur[dst + 1] = (sg / cnt).to_u8()
+                cur[dst + 2] = (sb / cnt).to_u8()
+                cur[dst + 3] = (sa / cnt).to_u8()
+            }
+        }
+    }
+    DecodedImage { w, h, rgba: cur }
+}
+
 /// Manages Studio settings & local output library (v2 bundles + legacy folders).
 pub struct StudioManager {
     data_dir: str = ""

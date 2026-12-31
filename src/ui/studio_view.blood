@@ -531,9 +531,14 @@ pub fn draw_studio_surface(
                                 chip_tabler_trailing_btn(s, mut v, "hud-sn", "Next", "ChevronRight", false, pal, Msg.StudioSlideStep { delta: 1 })
                                 chip_btn(mut v, "hud-prs", if s.studio_present_mode { "Exit" } else { "Present" }, "", s.studio_present_mode, pal, Msg.StudioTogglePresent)
                             } else if hud_kind == "motion" {
+                                let dur_s = if s.studio_selected_idx < s.eng.studio.assets.len() { s.eng.studio.assets[s.studio_selected_idx].duration_sec.to_u64() } else { 15u64 }
+                                let dm = dur_s / 60u64
+                                let ds = dur_s % 60u64
+                                let dm_p = if dm < 10u64 { "0${dm}" } else { "${dm}" }
+                                let ds_p = if ds < 10u64 { "0${ds}" } else { "${ds}" }
                                 chip_tabler_btn(s, mut v, "hud-mp", if s.studio_motion_playing { "Pause" } else { "Play" }, if s.studio_motion_playing { "PlayerPause" } else { "PlayerPlay" }, s.studio_motion_playing, pal, Msg.StudioToggleMotionPlay)
                                 v.row("hud-tcw", ui.Box { w: .Hug, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                                    v.text("hud-tc", "00:00 / 00:15", st_muted)
+                                    v.text("hud-tc", "${dm_p}:${ds_p} clip", st_muted)
                                 }
                                 chip_tabler_btn(s, mut v, "hud-mr", "Reset", "Refresh", false, pal, Msg.StudioMotionSeek { secs: 0.0 })
                                 chip_tabler_btn(s, mut v, "hud-ml", "Check", "CircleCheck", false, pal, Msg.StudioRunMotionLint)
@@ -545,7 +550,12 @@ pub fn draw_studio_surface(
                             chip_btn(mut v, "hud-mat", if s.studio_light_mat { "Light" } else { "Dark" }, "", false, pal, Msg.StudioToggleMat)
                             chip_btn(mut v, "hud-fs", if s.studio_show_filmstrip { "Strip" } else { "Show Strip" }, "", s.studio_show_filmstrip, pal, Msg.StudioToggleFilmstrip)
                             chip_btn(mut v, "hud-ctrl", "Controls", "", s.studio_show_inspector, pal, Msg.StudioToggleInspector)
-                            v.text("hud-fps", "60 FPS", st_ok)
+                            if (hud_kind == "motion" || hud_kind == "3d") && s.studio_selected_idx < s.eng.studio.assets.len() {
+                                let tgt_fps = s.eng.studio.assets[s.studio_selected_idx].fps
+                                if tgt_fps > 0 {
+                                    v.text("hud-fps", "Target ${tgt_fps} FPS", st_ok)
+                                }
+                            }
                         }
 
                         // Collapsible 82px Unlimited Horizontal-Scrolling Filmstrip (`Screenshot 22.13.10.png`)
