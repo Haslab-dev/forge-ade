@@ -74,7 +74,8 @@ pub fn draw_agent_inspector(
     let st_ok = v.style(ui.Style { color: .Some(c_ok), font: s.kit_theme().font_mono(11.0, .SemiBold) })
     let st_run = v.style(ui.Style { color: .Some(c_running), font: s.kit_theme().font_mono(11.0, .SemiBold) })
 
-    v.scroll("ai-insp-scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
+    let st_ai_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+    v.scroll("ai-insp-scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0), style: st_ai_sc }) { mut v =>
         // 1. Active Plan / Goal
         v.col("ai-plan-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
             v.row("ai-plan-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>

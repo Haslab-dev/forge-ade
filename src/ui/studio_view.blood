@@ -167,7 +167,8 @@ pub fn draw_studio_surface(
                             chip_btn(mut v, "sv-sort", if s.studio_vault_sort == "name" { "Sort: Name" } else { "Sort: Newest" }, "", false, pal, Msg.SetStudioVaultSort { sort: if s.studio_vault_sort == "name" { "newest" } else { "name" } })
                             primary_btn(mut v, "sv-new-art", "+ New", "", pal, Msg.SetStudioTab { tab: .Canvas })
                         }
-                        v.scroll("sv-grid", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                        let st_sv_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                        v.scroll("sv-grid", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: st_sv_sc }) { mut v =>
                             let q = forge_ade_blood.rakit.permission.to_lower_ascii(s.studio_vault_search.trim())
                             let shown_idx: Vec<u64> = []
                             for i in 0..s.eng.studio.assets.len() {
@@ -396,7 +397,8 @@ pub fn draw_studio_surface(
                             v.text("spl-ey", "LAYERS (${s.paint_layers.layers.len()})", st_eyebrow)
                             chip_btn(mut v, "spl-add", "+ Layer", "", false, pal, Msg.PaintAddLayer)
                         }
-                        v.scroll("spl-list", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+                        let st_spl_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                        v.scroll("spl-list", ui.Box { w: .Fill, h: .Fill, gap: 5.0, style: st_spl_sc }) { mut v =>
                             for li in 0..s.paint_layers.layers.len() {
                                 let lyr = s.paint_layers.layers[li]
                                 let is_act = lyr.id == s.paint_layers.active_id
@@ -485,7 +487,8 @@ pub fn draw_studio_surface(
                                 chip_btn(mut v, "sl-pin", "Pins (${s.studio_pins.len()})", "", s.studio_pin_mode, pal, Msg.StudioTogglePinMode)
                             }
                             // Full Streaming Studio Chat Transcript (`studio_chat.go`)
-                            v.scroll("sl-chat", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                            let st_slc_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                            v.scroll("sl-chat", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: st_slc_sc }) { mut v =>
                                 if s.studio_chat_messages.is_empty() {
                                     v.col("sl-welcome", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
                                         v.text("sl-wt", "Studio Co-Creator Agent", st_text)
@@ -597,7 +600,8 @@ pub fn draw_studio_surface(
                                             chip_tabler_btn(s, mut v, "stu-code-cp", "Copy", "Copy", false, pal, Msg.CopyText { text: s.studio_source_text.clone() })
                                         }
                                     }
-                                    v.scroll("stu-code", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                                    let st_sc_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                                    v.scroll("stu-code", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_sc_sc }) { mut v =>
                                         if s.studio_source_text.is_empty() {
                                             v.text("sc-empty", "Select an HTML/SVG/JSON artifact to inspect its source.", st_muted)
                                         } else {
@@ -743,7 +747,8 @@ pub fn draw_studio_surface(
                         v.rect("stu-isep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st_sep })
                         v.col("stu-insp", ui.Box { w: .Fixed { pt: forge_ade_blood.core.theme.STUDIO_INSPECTOR_V2 }, h: .Fill, gap: 8.0, style: st_left }) { mut v =>
                             v.text("si-ey", "LIVE PARAMETERS", st_eyebrow)
-                            v.scroll("si-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                            let st_sil_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                            v.scroll("si-list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: st_sil_sc }) { mut v =>
                                 if s.studio_params.is_empty() {
                                     v.col("si-empty", ui.Box { w: .Fill, gap: 4.0, style: st_card }) { mut v =>
                                         v.text("si-et", "No live params registered yet.", st_text)

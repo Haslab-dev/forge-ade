@@ -51,24 +51,36 @@ pub fn draw_ambient_background<Msg>(
         // Default: aurora
         (0x4F46E5, 0x0EA5E9, 0x8B5CF6, 0x06B6D4)
     }
-    let st_base = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c2, wash_a * 0.45)) })
-    let st_b1 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c1, wash_a * 0.85)), radius: 999.0 })
-    let st_b2 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c3, wash_a * 0.72)), radius: 999.0 })
-    let st_b3 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c4, wash_a * 0.48)), radius: 999.0 })
-    let st_b4 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c2, wash_a * 0.35)), radius: 999.0 })
+    let st_base = v.style(ui.Style {
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(c1, wash_a * 0.62),
+            to: ui.Color.from_rgb(c2, wash_a * 0.44),
+            vertical: true,
+        }),
+    })
+    let st_cross = v.style(ui.Style {
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(c3, wash_a * 0.36),
+            to: ui.Color.from_rgb(c4, wash_a * 0.24),
+            vertical: false,
+        }),
+    })
+    let glow_sigma_a: f32 = wash_a * 0.48
+    let glow_sigma_b: f32 = wash_a * 0.38
+    let st_glow_l = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c1, glow_sigma_a)), radius: 999.0, shadow_blur: 64.0, shadow_alpha: glow_sigma_a })
+    let st_glow_r = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c3, glow_sigma_b)), radius: 999.0, shadow_blur: 72.0, shadow_alpha: glow_sigma_b })
+    let st_glow_c = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c4, wash_a * 0.22)), radius: 999.0, shadow_blur: 80.0, shadow_alpha: wash_a * 0.25 })
     v.stack("ambient-bg-layer", ui.Box { w: .Fill, h: .Fill, style: st_base }) { mut v =>
         v.decorative()
-        v.row("amb-tl", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
-            v.rect("amb-band-1", ui.Box { w: .Fixed { pt: 560.0 }, h: .Fixed { pt: 360.0 }, style: st_b1 })
+        v.rect("amb-grad-cross", ui.Box { w: .Fill, h: .Fill, style: st_cross })
+        v.row("amb-tl", ui.Box { w: .Fill, h: .Fill, justify: .Start, align: .Start, pad: ui.Insets { left: 40.0, top: 20.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.rect("amb-band-1", ui.Box { w: .Fixed { pt: 520.0 }, h: .Fixed { pt: 340.0 }, style: st_glow_l })
         }
         v.row("amb-mid", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
-            v.rect("amb-band-3", ui.Box { w: .Fixed { pt: 520.0 }, h: .Fixed { pt: 300.0 }, style: st_b3 })
+            v.rect("amb-band-3", ui.Box { w: .Fixed { pt: 480.0 }, h: .Fixed { pt: 280.0 }, style: st_glow_c })
         }
-        v.row("amb-tr", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 0.0, top: 40.0, right: 40.0, bottom: 0.0, specified: true } }) { mut v =>
-            v.rect("amb-band-4", ui.Box { w: .Fixed { pt: 360.0 }, h: .Fixed { pt: 260.0 }, style: st_b4 })
-        }
-        v.row("amb-br", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0, specified: true } }) { mut v =>
-            v.rect("amb-band-2", ui.Box { w: .Fixed { pt: 500.0 }, h: .Fixed { pt: 340.0 }, style: st_b2 })
+        v.row("amb-br", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 40.0, bottom: 20.0, specified: true } }) { mut v =>
+            v.rect("amb-band-2", ui.Box { w: .Fixed { pt: 480.0 }, h: .Fixed { pt: 320.0 }, style: st_glow_r })
         }
     }
 }

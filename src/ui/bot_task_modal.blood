@@ -91,7 +91,8 @@ pub fn draw_bot_task_modal(
             }
             v.rect("btm-hdiv", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border) }) })
             v.row("btm-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.scroll("btm-steps", ui.Box { w: .Fixed { pt: 300.0 }, h: .Fill, gap: 4.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                let st_bt_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                v.scroll("btm-steps", ui.Box { w: .Fixed { pt: 300.0 }, h: .Fill, gap: 4.0, pad: ui.Insets.all(14.0), style: st_bt_sc }) { mut v =>
                     v.text("btm-sh", "EXECUTION STEPS", st_ey)
                     let ov = s.selected_bot_task_step.is_empty()
                     v.row("btm-ov", ui.Box { w: .Fill, style: if ov { st_step_act } else { st_step } }) { mut v =>
@@ -115,7 +116,8 @@ pub fn draw_bot_task_modal(
                     }
                 }
                 v.rect("btm-vdiv", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(c_border) }) })
-                v.scroll("btm-detail", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                let st_btd_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                v.scroll("btm-detail", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0, style: st_btd_sc }) { mut v =>
                     if s.selected_bot_task_step.is_empty() {
                         v.text("btm-dh", "SUMMARY", st_ey)
                         for m in msgs {

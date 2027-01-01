@@ -212,7 +212,8 @@ pub fn draw_active_modal(
                         { move val => Msg.SetPaletteQuery { value: val } },
                         .Some(Msg.SetPaletteQuery { value: "" }),
                     )
-                    v.scroll("cp-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    let st_m_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("cp-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_m_sc }) { mut v =>
                         let entries = build_command_palette_entries(s, s.palette_query)
                         if entries.is_empty() {
                             v.text("cp-empty", "No matching commands", st_mu)
@@ -265,7 +266,8 @@ pub fn draw_active_modal(
                         { move val => Msg.SetShortcutsQuery { value: val } },
                         .Some(Msg.SetShortcutsQuery { value: "" }),
                     )
-                    v.scroll("ms-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    let st_ms_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("ms-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: st_ms_sc }) { mut v =>
                         let items: [(str, str, str); 18] = [
                             ("General", "⌘K / ⌘P", "Quick Open & Command Palette"),
                             ("General", "⇧⌘P", "Open Commands Mode"),
@@ -480,7 +482,8 @@ pub fn draw_active_modal(
                         hdr_tabler_btn(s, mut v, "sf-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     forge_ade_blood.ui.kit.field_input(mut v, "sf-q", "Search sessions or projects...", s.session_finder_query, 34.0, kt_m.font(12.5, .Regular), false, kt_m, { move val => Msg.SetSessionFinderQuery { value: val } })
-                    v.scroll("sf-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    let st_sf_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("sf-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_sf_sc }) { mut v =>
                         let shown: u64 = 0
                         for ds in s.eng.all_sessions {
                             if s.eng.bots.owns_session(ds.id, ds.bot_id) { continue }
@@ -510,7 +513,8 @@ pub fn draw_active_modal(
                         hdr_tabler_btn(s, mut v, "psw-x", "X", false, pal, Msg.CloseOverlays)
                     }
                     forge_ade_blood.ui.kit.field_input(mut v, "psw-q", "Search recent projects...", s.project_switch_query, 34.0, kt_m.font(12.5, .Regular), false, kt_m, { move val => Msg.SetProjectSwitchQuery { value: val } })
-                    v.scroll("psw-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    let st_psw_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("psw-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_psw_sc }) { mut v =>
                         v.text("psw-cur-h", "THIS WINDOW", st_mu)
                         v.row("psw-cur", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: st_row }) { mut v =>
                             v.col("psw-curc", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
@@ -568,7 +572,8 @@ pub fn draw_active_modal(
                             }
                         }
                     }
-                    v.scroll("psr-hits", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    let st_psr_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("psr-hits", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_psr_sc }) { mut v =>
                         if s.project_search_mode == "files" {
                             let shown: u64 = 0
                             for fi in 0..s.eng.workspace.files.len() {
@@ -728,7 +733,8 @@ pub fn draw_active_modal(
                         }
                     }
                     v.rect("uq-sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_hdr_sep })
-                    v.scroll("uq-body", ui.Box { w: .Fill, h: .Hug, max_h: 440.0, gap: 10.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+                    let st_uq_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("uq-body", ui.Box { w: .Fill, h: .Hug, max_h: 440.0, gap: 10.0, pad: ui.Insets.xy(0.0, 10.0), style: st_uq_sc }) { mut v =>
                         if q_provs.is_empty() {
                             v.col("uq-none", ui.Box { w: .Fill, gap: 4.0, style: st_sub }) { mut v =>
                                 v.text("uq-nt", "Unavailable", st_q_lbl)
@@ -842,7 +848,8 @@ pub fn draw_active_modal(
                         forge_ade_blood.ui.kit.field_input(mut v, "sn-nc", "Command (e.g. git status -sb)", s.snippet_cmd_draft, 30.0, kt_m.font_mono(11.5, .Regular), false, kt_m, { move val => Msg.SetSnippetCmdDraft { value: val } })
                         primary_btn_state(mut v, "sn-add", "Add", "", !s.snippet_title_draft.trim().is_empty() && !s.snippet_cmd_draft.trim().is_empty(), pal, Msg.AddTerminalSnippet)
                     }
-                    v.scroll("sn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    let st_sn_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("sn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: st_sn_sc }) { mut v =>
                         for si in 0..s.term_rt.snippets.len() {
                             let sn = s.term_rt.snippets[si]
                             if !modal_matches("${sn.title} ${sn.command} ${sn.category}", s.snippet_query) { continue }
@@ -923,7 +930,8 @@ pub fn draw_active_modal(
                     }
                     v.text("br-cur", "Current: ${s.eng.git_status.branch}", st_mu)
                     forge_ade_blood.ui.kit.field_input(mut v, "br-q", "Filter branches...", s.branch_query, 32.0, kt_m.font(12.0, .Regular), false, kt_m, { move val => Msg.SetBranchQuery { value: val } })
-                    v.scroll("br-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    let st_br_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("br-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: st_br_sc }) { mut v =>
                         let b_shown: u64 = 0
                         for bi in 0..s.git_branches.len() {
                             let b = s.git_branches[bi]
@@ -965,7 +973,8 @@ pub fn draw_active_modal(
                     forge_ade_blood.ui.kit.field_input(mut v, "tn-title", "Note title...", s.note_title_draft, 30.0, kt_m.font(12.0, .Regular), false, kt_m, { move val => Msg.SetNoteTitleDraft { value: val } })
                     forge_ade_blood.ui.kit.field_input(mut v, "tn-body", "Take a note...", s.drawer_notes_draft, 72.0, kt_m.font(12.0, .Regular), true, kt_m, { move val => Msg.SetDrawerNotesDraft { value: val } })
                     primary_btn_state(mut v, "tn-add", "Save Note", "", tn_can_save, pal, Msg.AddNote)
-                    v.scroll("tn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    let st_tn_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("tn-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: st_tn_sc }) { mut v =>
                         for ni in 0..s.drawer_notes.len() {
                             let n = s.drawer_notes[ni]
                             v.col("tn-n-$ni", ui.Box { w: .Fill, gap: 2.0, style: st_sub }) { mut v =>
@@ -1125,7 +1134,8 @@ pub fn draw_active_modal(
                         }
                         forge_ade_blood.ui.kit.icon_button(s.tabler_atlas, mut v, "tu-x", .X, .Ghost, .Sm, false, kt, Msg.CloseOverlays)
                     }
-                    v.scroll("tu-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    let st_tu_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
+                    v.scroll("tu-list", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: st_tu_sc }) { mut v =>
                         if found_urls.is_empty() {
                             v.text("tu-empty", "No URLs detected in open terminal tabs yet.", st_mu)
                         } else {

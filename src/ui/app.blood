@@ -7168,7 +7168,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
 
         // SSH Health Popover (`rail_popovers.go:renderRailSSHPopover`, 270px wide)
         if s.show_ssh_popover {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
             let st_pop = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
                 border: .Some(pal.c_border_strong()),
@@ -7232,7 +7232,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
 
         // Split Layout Preset Menu (`1×1 | 1×2 | 3-Pane | 2×2`)
         if s.show_split_menu {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
             let st_pop = v.style(ui.Style {
                 bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
                 border: .Some(pal.c_border_strong()),
@@ -7263,7 +7263,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         }
 
         if s.show_history_flyout {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
             v.stack("ov-hist-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
                 v.col("ov-hist-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -7304,7 +7304,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if s.show_header_menu {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
             v.stack("ov-menu-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
                 v.col("ov-menu-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -7319,7 +7319,18 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             let vw = v.width()
             let vh = v.height()
             let menu_w: f32 = 232.0
-            let est_h: f32 = if s.context_menu_kind == "editor-pane" { 360.0 } else { 260.0 }
+            let est_rows: f32 = if s.context_menu_kind == "editor-pane" {
+                11.0
+            } else if s.context_menu_kind == "editor-tab" || s.context_menu_kind == "agent-tab" {
+                8.0
+            } else if s.context_menu_kind == "rail" || s.context_menu_kind == "sidebar" {
+                7.0
+            } else if s.context_menu_kind == "file" {
+                8.0
+            } else {
+                6.0
+            }
+            let est_h: f32 = 24.0 + est_rows * 29.0
             let raw_x = if s.context_menu_x > 8.0 { s.context_menu_x } else if s.context_menu_kind == "rail" { 62.0 } else { 96.0 }
             let raw_y = if s.context_menu_y > 8.0 { s.context_menu_y } else { 140.0 }
             let max_x = if vw > menu_w + 16.0 { vw - menu_w - 12.0 } else { 12.0 }
@@ -7376,7 +7387,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if s.show_acp_picker {
-            let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+            let st_ov = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
             v.stack("ov-acp-wrap", ui.Box { w: .Fill, h: .Fill, style: st_ov }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
                 v.col("ov-acp-bd", ui.Box { w: .Fill, h: .Fill }) { mut v =>

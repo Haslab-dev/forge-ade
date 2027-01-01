@@ -205,7 +205,7 @@ pub fn draw_right_drawer(
                     let st_add_bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_add, 0.11)), pad: ui.Insets.xy(4.0, 1.5), clip_children: true })
                     let st_del_bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.diff_del, 0.13)), pad: ui.Insets.xy(4.0, 1.5), clip_children: true })
                     let st_ctx_bg = v.style(ui.Style { pad: ui.Insets.xy(4.0, 1.5), clip_children: true })
-                    let st_clip_box = v.style(ui.Style { clip_children: true })
+                    let st_clip_box = v.style(ui.Style { clip_children: true, overscroll: .Stretch })
                     let st_bar_add = v.style(ui.Style { bg: .Some(c_add) })
                     let st_bar_del = v.style(ui.Style { bg: .Some(c_del) })
                     let st_bar_nil = v.style(ui.Style {})

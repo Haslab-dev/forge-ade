@@ -36,23 +36,28 @@ pub fn HScrollState.apply_wheel(
         return
     }
     let step = if item_step_px > 24.0 { item_step_px } else { 110.0 }
-    let raw = if dx.abs() > 2.0 { dx } else if dy.abs() > 2.0 { dy } else { 0.0 }
-    if raw == 0.0 { return }
-    let next = hs.accum_px + raw * 0.65
-    if next >= step {
-        hs.accum_px = 0.0
-        if hs.first_idx + 1 < total_items {
-            hs.first_idx += 1
-        }
-    } else if next <= 0.0 - step {
-        hs.accum_px = 0.0
-        if hs.first_idx > 0 {
-            hs.first_idx -= 1
-        }
+    // Sub-pixel responsive delta with horizontal axis-locking so gentle trackpad swipes never stall or jitter.
+    let raw = if dx.abs() >= dy.abs() * 0.55 && dx.abs() > 0.25 {
+        dx
+    } else if dy.abs() > 0.5 {
+        dy
     } else {
-        hs.accum_px = next
+        0.0
     }
-    hs.offset_px = hs.first_idx.to_f32() * step
+    if raw == 0.0 { return }
+    let max_off = (total_items - 1).to_f32() * step
+    let next_off = hs.offset_px + raw * 1.0
+    hs.offset_px = if next_off < 0.0 {
+        0.0
+    } else if next_off > max_off {
+        max_off
+    } else {
+        next_off
+    }
+    let idx_f = hs.offset_px / step
+    let next_idx = idx_f.to_u64()
+    hs.first_idx = if next_idx >= total_items { total_items - 1 } else { next_idx }
+    hs.accum_px = hs.offset_px - hs.first_idx.to_f32() * step
 }
 
 /// Nudge left (-1) or right (+1) by one item step (used by overflow `<` / `>` buttons).

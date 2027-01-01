@@ -5,16 +5,16 @@ test "HScrollState keeps cumulative offset_px consistent across nudge, wheel, cl
     hs.nudge(1, 6, 120.0)
     assert(hs.first_idx == 1)
     assert(hs.offset_px == 120.0)
-    // Sub-step wheel delta stays inside accum_px without clobbering cumulative offset_px!
+    // Sub-step wheel delta advances offset_px smoothly with fractional remainder in accum_px!
     hs.apply_wheel(40.0, 0.0, 6, 120.0)
     assert(hs.first_idx == 1)
-    assert(hs.offset_px == 120.0)
-    assert(hs.accum_px > 0.0)
-    // Crossing step threshold advances exactly 1 item and resets accum_px.
+    assert(hs.offset_px == 160.0)
+    assert(hs.accum_px == 40.0)
+    // Crossing step threshold advances first_idx smoothly.
     hs.apply_wheel(160.0, 0.0, 6, 120.0)
     assert(hs.first_idx == 2)
-    assert(hs.offset_px == 240.0)
-    assert(hs.accum_px == 0.0)
+    assert(hs.offset_px == 320.0)
+    assert(hs.accum_px == 80.0)
     // Right-edge ensure_visible scrolls active item into view.
     hs.ensure_visible(5, 6, 120.0, 3)
     assert(hs.first_idx == 3)
