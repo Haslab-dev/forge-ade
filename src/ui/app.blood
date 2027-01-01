@@ -5139,7 +5139,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             let _ = forge_ade_blood.core.terminal.spawn_local_tab(mut s.term_rt, mut ptys, s.eng.workspace_root, s.eng.theme.dark, 24, 100, s.settings_shell)
         }
         .TermSpawnSsh { id } => {
-            forge_ade_blood.core.ssh.save_profiles(s.eng.data_dir, s.ssh_profiles.view_of())
+            forge_ade_blood.core.ssh.save_profiles_keychain(s.eng.data_dir, s.ssh_profiles.view_of())
             s.eng.ssh_hosts = forge_ade_blood.core.session_loader.load_ssh_hosts(s.eng.data_dir)
             for i in 0..s.ssh_profiles.len() {
                 if s.ssh_profiles[i].id == id {
@@ -5182,7 +5182,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.term_rt.detected_ports = forge_ade_blood.core.terminal.detect_listening_ports()
         }
         .SshSaveProfiles => {
-            forge_ade_blood.core.ssh.save_profiles(s.eng.data_dir, s.ssh_profiles.view_of())
+            forge_ade_blood.core.ssh.save_profiles_keychain(s.eng.data_dir, s.ssh_profiles.view_of())
             s.eng.ssh_hosts = forge_ade_blood.core.session_loader.load_ssh_hosts(s.eng.data_dir)
         }
         .SshConnectWs { id } => {
@@ -6028,7 +6028,8 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         }
         .LoadSelectedGitDiff { path, staged } => {
             let d_pref = s.eng.git.diff_file(s.eng.workspace_root, path.clone(), staged)
-            let d = if !d_pref.trim().is_empty() { d_pref } else { s.eng.git.diff_file(s.eng.workspace_root, path.clone(), !staged) }
+            let d_alt = if !d_pref.trim().is_empty() { d_pref } else { s.eng.git.diff_file(s.eng.workspace_root, path.clone(), !staged) }
+            let d = if !d_alt.trim().is_empty() { d_alt } else { s.eng.git.untracked_diff(s.eng.workspace_root, path.clone()) }
             let ckey = "${if staged { "S:" } else { "U:" }}${path}"
             s.git_diff_cache.insert(ckey, d.clone())
             if s.git_selected_path == path {
@@ -6734,7 +6735,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                     added += 1
                 }
             }
-            forge_ade_blood.core.ssh.save_profiles(s.eng.data_dir, s.ssh_profiles)
+            forge_ade_blood.core.ssh.save_profiles_keychain(s.eng.data_dir, s.ssh_profiles)
             s.ssh_status_msg = "Imported $added host(s) from ~/.ssh/config"
             s.toast_message = s.ssh_status_msg.clone()
             s.toast_tone = .Success
@@ -6750,12 +6751,36 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
         .StudioExportPaintSvg => {
             let out_path = forge_ade_blood.core.wkwebview.save_panel("Export Paint Canvas as SVG", "forge-paint.svg")
             if !out_path.trim().is_empty() {
-                let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"440\" viewBox=\"0 0 640 440\">\n<rect width=\"100%\" height=\"100%\" fill=\"#11151E\"/>\n"
-                for seg in s.paint_segments {
-                    let col = forge_ade_blood.ui.kit.hex_css(seg.color_hex)
-                    svg.push("<line x1=\"${seg.x0}\" y1=\"${seg.y0}\" x2=\"${seg.x1}\" y2=\"${seg.y1}\" stroke=\"${col}\" stroke-width=\"${seg.radius}\" stroke-linecap=\"round\"/>\n")
+                let defs = "<defs>\n"
+                let body = ""
+                let exported_segs: u64 = 0
+                for li in 0..s.paint_layers.layers.len() {
+                    let lyr = s.paint_layers.layers[li]
+                    if !lyr.visible || lyr.opacity <= 0.0 { continue }
+                    let has_erase = false
+                    let mask_lines = ""
+                    let draw_lines = ""
+                    for seg in s.paint_segments {
+                        if seg.layer_idx != li { continue }
+                        if seg.is_eraser {
+                            has_erase = true
+                            mask_lines.push("<line x1=\"${seg.x0}\" y1=\"${seg.y0}\" x2=\"${seg.x1}\" y2=\"${seg.y1}\" stroke=\"#000000\" stroke-width=\"${seg.radius}\" stroke-linecap=\"round\"/>\n")
+                        } else {
+                            let col = forge_ade_blood.ui.kit.hex_css(seg.color_hex)
+                            draw_lines.push("<line x1=\"${seg.x0}\" y1=\"${seg.y0}\" x2=\"${seg.x1}\" y2=\"${seg.y1}\" stroke=\"${col}\" stroke-width=\"${seg.radius}\" stroke-linecap=\"round\"/>\n")
+                            exported_segs += 1
+                        }
+                    }
+                    if draw_lines.is_empty() { continue }
+                    if has_erase {
+                        defs.push("<mask id=\"em-${li}\"><rect width=\"640\" height=\"440\" fill=\"#FFFFFF\"/>\n${mask_lines}</mask>\n")
+                        body.push("<g opacity=\"${lyr.opacity}\" mask=\"url(#em-${li})\">\n${draw_lines}</g>\n")
+                    } else {
+                        body.push("<g opacity=\"${lyr.opacity}\">\n${draw_lines}</g>\n")
+                    }
                 }
-                svg.push("</svg>\n")
+                defs.push("</defs>\n")
+                let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"440\" viewBox=\"0 0 640 440\">\n${defs}${body}</svg>\n"
                 std.sys.write_text(out_path.trim(), svg) catch {
                     e => {
                         s.toast_message = "SVG export failed: $e"
@@ -6763,7 +6788,7 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                         return true
                     }
                 }
-                s.toast_message = "Exported SVG (${s.paint_segments.len()} segments)"
+                s.toast_message = "Exported layered SVG (${exported_segs} strokes)"
                 s.toast_tone = .Success
             }
         }
@@ -7485,6 +7510,7 @@ priv fn draw_app(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
         if s.mode == .Bots && s.show_bot_task_modal {
             draw_bot_task_modal(s, mut v, pal)
         }
+        forge_ade_blood.ui.pet_widget.draw_pet_widget(s, mut v, pal)
         if s.music_playing && s.active_modal != .Music {
             let kt_mu = s.kit_theme()
             let st_mu_ov = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -7792,7 +7818,7 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
         }
     }
     app_state.bundle_resource_dir = forge_ade_blood.core.wkwebview.bundle_resource_path()
-    app_state.ssh_profiles = forge_ade_blood.core.ssh.load_profiles(app_state.eng.data_dir)
+    app_state.ssh_profiles = forge_ade_blood.core.ssh.load_profiles_keychain(app_state.eng.data_dir)
     app_state.term_rt.snippets = forge_ade_blood.core.terminal.load_snippets(app_state.eng.data_dir)
     app_state.mode = match cfg.mode {
         .Agent => .Agent,
@@ -8603,7 +8629,30 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                     let bot_h: f32 = (if app_state.studio_show_filmstrip && !app_state.studio_present_mode { forge_ade_blood.core.theme.STUDIO_FILMSTRIP_V2 } else { 0.0 }) + 56.0
                     let stage_h: f32 = win_h - stage_y - bot_h
                     if stage_w > 60.0 && stage_h > 60.0 {
-                        app_state.studio_wv.sync_frame(stage_x, stage_y, stage_w, stage_h, true)
+                        let target_ar: f32 = if app_state.studio_aspect == "16:9" {
+                            16.0 / 9.0
+                        } else if app_state.studio_aspect == "9:16" {
+                            9.0 / 16.0
+                        } else if app_state.studio_aspect == "1:1" {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                        let fit_w = stage_w
+                        let fit_h = stage_h
+                        let fit_x = stage_x
+                        let fit_y = stage_y
+                        if target_ar > 0.01 {
+                            let box_ar = stage_w / stage_h
+                            if box_ar > target_ar {
+                                fit_w = stage_h * target_ar
+                                fit_x = stage_x + (stage_w - fit_w) * 0.5
+                            } else {
+                                fit_h = stage_w / target_ar
+                                fit_y = stage_y + (stage_h - fit_h) * 0.5
+                            }
+                        }
+                        app_state.studio_wv.sync_frame(fit_x, fit_y, fit_w, fit_h, true)
                         if app_state.studio_loaded_path != asset.path || app_state.studio_pending_reload {
                             let raw_html = std.sys.Fs.read_text(asset.path) catch { _ => "" }
                             if !raw_html.is_empty() {

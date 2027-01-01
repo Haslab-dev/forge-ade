@@ -192,6 +192,44 @@ pub fn save_profiles(data_dir: str, profiles: [SshHostProfile]) needs { std.sys.
     let _ = std.sys.Process.run(chmod) catch { _ => return }
 }
 
+/// Load SSH profiles and hydrate missing passwords/passphrases from the OS Keychain.
+pub fn load_profiles_keychain(data_dir: str) -> Vec<SshHostProfile> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let list = load_profiles(data_dir)
+    for i in 0..list.len() {
+        let id = list[i].id.clone()
+        if list[i].password.is_empty() {
+            let pw = forge_ade_blood.core.secrets.load_secret("ssh-password", id)
+            if !pw.is_empty() { list[i].password = pw }
+        }
+        if list[i].key_passphrase.is_empty() {
+            let pp = forge_ade_blood.core.secrets.load_secret("ssh-passphrase", id)
+            if !pp.is_empty() { list[i].key_passphrase = pp }
+        }
+    }
+    list
+}
+
+/// Save SSH profiles moving passwords/passphrases into OS Keychain when available
+/// (zeroing plaintext fields on disk so `ssh_saved_hosts.json` never leaks credentials).
+pub fn save_profiles_keychain(data_dir: str, profiles: [SshHostProfile]) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let sanitized: Vec<SshHostProfile> = []
+    for p in profiles {
+        let cp = p.clone()
+        if !cp.password.is_empty() {
+            if forge_ade_blood.core.secrets.store_secret("ssh-password", cp.id, cp.password) {
+                cp.password = ""
+            }
+        }
+        if !cp.key_passphrase.is_empty() {
+            if forge_ade_blood.core.secrets.store_secret("ssh-passphrase", cp.id, cp.key_passphrase) {
+                cp.key_passphrase = ""
+            }
+        }
+        sanitized.push(cp)
+    }
+    save_profiles(data_dir, sanitized.view_of())
+}
+
 pub fn host_key_file(data_dir: str, host: str, port: u64) -> str {
     let safe_h = host.replace(":", "_").replace("/", "_")
     std.path.join(std.path.join(data_dir, "ssh_host_keys"), "${safe_h}_${port}.key")

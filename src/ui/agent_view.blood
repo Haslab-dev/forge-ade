@@ -824,11 +824,20 @@ pub fn draw_agent_surface(
             .Some(hs) => hs.messages.is_empty(),
             .None => true,
         }
+        let has_children = false
+        for cs in s.eng.rakit.agents.sessions {
+            if !s.active_session_id.is_empty() && cs.parent_session_id == s.active_session_id {
+                has_children = true
+                break
+            }
+        }
         let split_extra = s.split_layout_mode > 0 && s.eng.agent_open_tabs.len() > 1
-        if home_empty && !split_extra {
+        if home_empty && !split_extra && !has_children {
             v.col("agent-home-shell", ui.Box { w: .Fill, h: .Hug, max_w: 768.0, gap: 16.0, align: .Center }) { mut v =>
                 draw_agent_home(s, mut v, pal)
             }
+        } else if has_children && s.split_layout_mode == 3u8 {
+            forge_ade_blood.ui.orchestrator_view.draw_orchestrator_bsp(s, mut v, pal, s.active_session_id)
         } else if split_extra {
             // Live Multi-Split Pane View backed by `s.split_grid` (`SplitGridState`)
             let max_panes: u64 = match s.split_grid.layout {
@@ -844,7 +853,7 @@ pub fn draw_agent_surface(
                 if pane_ids.len() >= max_panes { break }
                 if tid != s.active_session_id { pane_ids.push(tid.clone()) }
             }
-            if s.split_grid.layout == .DualVertical && pane_ids.len() >= 3 {
+            if s.split_grid.layout == .ThreePane && pane_ids.len() >= 3 {
                 // Exact Go 3-pane split: full-height left pane + 2 stacked right panes with live dividers!
                 v.row("agent-split-root", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
                     v.col("sp-3l-w", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -1498,21 +1507,22 @@ pub fn draw_agent_surface(
                                     }
                                     v.row("comp-chgrv-$ci", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
                                         v.on_click(Msg.ConfirmDiscardFile { path: cf.clone() })
-                                        let _ = draw_tabler_icon(s, mut v, "comp-chgrvi-$ci", "Refresh", "m", 12.0)
+                                        let _ = draw_tabler_icon(s, mut v, "comp-chgrvi-$ci", "Trash", "m", 12.0)
                                     }
                                 }
                             }
                         }
-                        if fc > 5 {
+                        if fc > 32 {
                             v.row("comp-chg-more", ui.Box { w: .Fill, style: st_list_row }) { mut v =>
                                 v.on_click(Msg.OpenChangesDrawer)
-                                v.text("comp-chg-moret", "Open Working Tree Split (+${fc - 5} more files)…", st_link_tx)
+                                v.text("comp-chg-moret", "Open Working Tree Split (+${fc - 32} more files)…", st_link_tx)
                             }
                         }
                     }
                 }
             }
         }
+        forge_ade_blood.ui.status_panel.draw_status_panel(s, mut v, pal, lane)
 
         // Inline Tool Approval Card when active session awaits user permission
         if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(asess_ap) {
@@ -1956,6 +1966,7 @@ pub fn draw_agent_surface(
                         v.text("cp-pt", perm_lbl, if is_yolo { st_warn_tx } else { st_muted })
                         let _ = draw_tabler_icon(s, mut v, "cp-pc", "ChevronDown", "m", 12.0)
                     }
+                    forge_ade_blood.ui.worktree_strip.draw_worktree_strip(s, mut v, pal)
                 }
                 v.row("comp-right", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     let ctx_pct: u64 = match s.eng.rakit.agents.get_session(s.active_session_id) {

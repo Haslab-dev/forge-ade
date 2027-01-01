@@ -1,6 +1,6 @@
 /*
  * ForgeADE Blood — Cross-Platform Windows Bridge (`native/windows_bridge.c`)
- * Implements the exact 18 ABI symbols declared in `src/core/wkwebview_ffi.blood`
+ * Implements the exact 38 ABI symbols declared in `src/core/wkwebview_ffi.blood`
  * using standard Win32 APIs (cursors, fullscreen toggle, executable dir, shell open).
  */
 #include <stdint.h>

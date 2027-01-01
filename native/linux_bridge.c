@@ -1,6 +1,6 @@
 /*
  * ForgeADE Blood — Cross-Platform Linux Bridge (`native/linux_bridge.c`)
- * Implements the exact 18 ABI symbols declared in `src/core/wkwebview_ffi.blood`
+ * Implements the exact 38 ABI symbols declared in `src/core/wkwebview_ffi.blood`
  * with zero mandatory GTK/WebKit header dependencies so builds succeed cleanly
  * on any POSIX/Linux toolchain. Uses `zenity`/`kdialog` for native dialogs and
  * `xdg-open` for external preview/URL opening.

@@ -1,0 +1,30 @@
+namespace forge_ade_blood.ui.worktree_strip
+
+// Composer-foot Worktree Launcher Strip ported from `../forge-ade/app/native/pkg/ui/worktree_strip.go`.
+// Surfaces linked git worktrees and provides one-click jump to Worktrees manager.
+
+pub fn draw_worktree_strip(
+    s: forge_ade_blood.ui.AppState,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    let wt_cnt = s.eng.worktrees.len()
+    if wt_cnt <= 1 {
+        return
+    }
+    let kt = s.kit_theme()
+    let st_wt = v.style(ui.Style {
+        hover_bg: .Some(pal.c_hover()),
+        border: .Some(pal.c_border_subtle()),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(7.0, 2.5),
+    })
+    let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font(10.5, .Medium) })
+    v.row("comp-wt-strip", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: st_wt }) { mut v =>
+        v.on_click(forge_ade_blood.ui.Msg.SetGitTab { tab: .Worktrees })
+        let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "cwt-i", .GitFork, .Muted, 11.5)
+        v.text("cwt-t", "${wt_cnt} worktrees", st_tx)
+    }
+    forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => forge_ade_blood.ui.Msg.SetCursor { kind: k } })
+}

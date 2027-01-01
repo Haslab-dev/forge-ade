@@ -1,0 +1,102 @@
+namespace forge_ade_blood.ui.orchestrator_view
+
+// Orchestrator BSP Swarm View ported from
+// `../forge-ade/app/native/pkg/ui/orchestrator_view.go` and `orchestrator_bsp.go`.
+// Renders a clean 1x2 or 2x2 BSP tiling grid for a lead session and its child subagents.
+
+priv fn draw_worker_pane(
+    s: forge_ade_blood.ui.AppState,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    sess: forge_ade_blood.rakit.agent.Session,
+    is_lead: bool,
+    idx: u64,
+) {
+    let kt = s.kit_theme()
+    let is_act = sess.id == s.active_session_id
+    let is_run = sess.state == .Running
+    let is_wait = sess.state == .WaitingApproval
+    let st_pane = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.canvas)),
+        border: .Some(if is_act { forge_ade_blood.core.theme.rgb(pal.accent) } else { pal.c_border_subtle() }),
+        border_w: 1.0,
+        radius: 10.0,
+        clip_children: true,
+    })
+    let st_hdr = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        pad: ui.Insets.xy(10.0, 6.0),
+    })
+    let st_title = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font(12.0, .SemiBold) })
+    let st_mu = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text_muted)), font: kt.font(11.0, .Regular) })
+    let badge_tone: forge_ade_blood.ui.kit.BadgeTone = if is_wait { .Warn } else if is_run { .Accent } else if sess.state == .Error { .Danger } else { .Ok }
+    let sid = sess.id.clone()
+    v.col("orch-pane-${idx}", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: st_pane }) { mut v =>
+        v.row("orch-ph-${idx}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: st_hdr }) { mut v =>
+            v.on_click(forge_ade_blood.ui.Msg.SelectSession { session_id: sid.clone() })
+            v.row("orch-pl-${idx}", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "orch-pi-${idx}", if is_lead { .Sparkles } else { .Robot }, if is_lead { .Accent } else { .Muted }, 13.0)
+                v.text("orch-pt-${idx}", forge_ade_blood.core.fsutil.clip_ellipsis(sess.name, 26), st_title)
+            }
+            v.row("orch-pr-${idx}", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                forge_ade_blood.ui.kit.badge(s.tabler_atlas, mut v, "orch-ps-${idx}", sess.state.as_str(), badge_tone, .None, kt)
+                if is_wait {
+                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "orch-ap-${idx}", "Approve", forge_ade_blood.ui.kit.ButtonProps { variant: .Primary, size: .Xs }, kt, forge_ade_blood.ui.Msg.ApproveSessionTool { session_id: sid.clone() })
+                }
+            }
+        }
+        v.scroll("orch-pb-${idx}", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { clip_children: true, overscroll: .Stretch }) }) { mut v =>
+            if sess.messages.is_empty() {
+                v.text("orch-pe-${idx}", "Waiting for first turn...", st_mu)
+            } else {
+                let start = if sess.messages.len() > 6 { sess.messages.len() - 6 } else { 0 }
+                for mi in start..sess.messages.len() {
+                    let msg = sess.messages[mi]
+                    let txt = forge_ade_blood.core.fsutil.clip_ellipsis(msg.text(), 360)
+                    if !txt.trim().is_empty() {
+                        v.text("orch-pm-${idx}-${mi}", "${msg.role}: ${txt}", st_mu)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Render BSP 2-pane or 4-pane grid for `lead_id` and up to 3 spawned child sessions.
+pub fn draw_orchestrator_bsp(
+    s: forge_ade_blood.ui.AppState,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    lead_id: str,
+) {
+    let panes: Vec<forge_ade_blood.rakit.agent.Session> = []
+    if s.eng.rakit.agents.get_session(lead_id) is .Some(ls) {
+        panes.push(ls)
+    }
+    for ss in s.eng.rakit.agents.sessions {
+        if !lead_id.is_empty() && ss.parent_session_id == lead_id && panes.len() < 4 {
+            panes.push(ss.clone())
+        }
+    }
+    if panes.is_empty() {
+        return
+    }
+    if panes.len() == 1 {
+        draw_worker_pane(s, mut v, pal, panes[0], true, 0)
+        return
+    }
+    v.col("orch-bsp-root", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        v.row("orch-bsp-top", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            draw_worker_pane(s, mut v, pal, panes[0], true, 0)
+            draw_worker_pane(s, mut v, pal, panes[1], false, 1)
+        }
+        if panes.len() > 2 {
+            v.row("orch-bsp-bot", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                draw_worker_pane(s, mut v, pal, panes[2], false, 2)
+                if panes.len() > 3 {
+                    draw_worker_pane(s, mut v, pal, panes[3], false, 3)
+                }
+            }
+        }
+    }
+}

@@ -218,7 +218,18 @@ pub fn draw_git_surface(
                                         v.row("gful-${f.path}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
                                             v.on_click(Msg.SelectGitFile { path: f.path.clone(), staged: false })
                                             draw_lang_icon(s, mut v, "gfui-${f.path}", workspace_leaf(f.path), 13.0)
-                                            v.text("gfup-${f.path}", workspace_leaf(f.path), st_text)
+                                            let f_leaf = workspace_leaf(f.path)
+                                            let dup_cnt: u64 = 0
+                                            for df in s.eng.git_status.files {
+                                                if workspace_leaf(df.path) == f_leaf { dup_cnt += 1 }
+                                            }
+                                            v.text("gfup-${f.path}", f_leaf, st_text)
+                                            if dup_cnt > 1 {
+                                                let dir_p = std.path.parent(f.path) ?? ""
+                                                if !dir_p.is_empty() {
+                                                    v.text("gfudir-${f.path}", forge_ade_blood.core.fsutil.clip_ellipsis(dir_p, 16), st_muted)
+                                                }
+                                            }
                                         }
                                         v.row("gfur-${f.path}", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
                                             if ua_n > 0 { v.text("gfua-${f.path}", "+${ua_n}", st_ok) }
@@ -229,10 +240,12 @@ pub fn draw_git_surface(
                                                     chip_btn(mut v, "gfudy-${f.path}", "Yes", "", true, pal, Msg.DiscardFile { path: f.path.clone() })
                                                     chip_btn(mut v, "gfudn-${f.path}", "No", "", false, pal, Msg.CancelDiscardFile)
                                                 } else {
-                                                    hdr_tabler_btn(s, mut v, "gfuds-${f.path}", "Refresh", false, pal, Msg.ConfirmDiscardFile { path: f.path.clone() })
+                                                    hdr_tabler_btn(s, mut v, "gfuds-${f.path}", "Trash", false, pal, Msg.ConfirmDiscardFile { path: f.path.clone() })
+                                                    forge_ade_blood.ui.kit.attach_tooltip(mut v, "Discard changes", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
                                                 }
                                             }
                                             hdr_tabler_btn(s, mut v, "gfuad-${f.path}", "Plus", false, pal, Msg.StageFile { path: f.path.clone() })
+                                            forge_ade_blood.ui.kit.attach_tooltip(mut v, "Stage file", "", { l, sc, x, y, w, h => Msg.ShowTooltip { label: l.clone(), shortcut: sc.clone(), x, y, w, h } }, { => Msg.HideTooltip })
                                         }
                                     }
                                 }

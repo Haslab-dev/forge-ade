@@ -1,0 +1,91 @@
+namespace forge_ade_blood.ui.status_panel
+
+// Above-composer live Status Panel ported from `../forge-ade/app/native/pkg/ui/status_panel.go`:
+// Shows live pills only when non-empty:
+//   - "In progress X/Y" (active session todos)
+//   - "Active N" (running child subagent sessions)
+//   - "Timer N" (scheduled automation jobs)
+
+pub fn draw_status_panel(
+    s: forge_ade_blood.ui.AppState,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+    max_w: f32,
+) {
+    let todo_done: u64 = 0
+    let todo_tot: u64 = 0
+    if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(ss) {
+        todo_tot = ss.todos.len()
+        for td in ss.todos {
+            if td.status == "completed" || td.status == "done" {
+                todo_done += 1
+            }
+        }
+    }
+    let active_sub_cnt: u64 = 0
+    let first_sub_id = ""
+    for ss in s.eng.rakit.agents.sessions {
+        if !s.active_session_id.is_empty() && ss.parent_session_id == s.active_session_id && ss.state == .Running {
+            active_sub_cnt += 1
+            if first_sub_id.is_empty() { first_sub_id = ss.id.clone() }
+        }
+    }
+    let timer_cnt: u64 = 0
+    for sc in s.eng.integrations.schedules {
+        if sc.status == "active" || sc.status == "scheduled" {
+            timer_cnt += 1
+        }
+    }
+    if todo_tot == 0 && active_sub_cnt == 0 && timer_cnt == 0 {
+        return
+    }
+    let kt = s.kit_theme()
+    let st_pill = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        hover_bg: .Some(pal.c_hover()),
+        border: .Some(pal.c_border_subtle()),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(9.0, 3.0),
+    })
+    let st_pill_run = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.14)),
+        hover_bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.22)),
+        border: .Some(forge_ade_blood.core.theme.rgbaf(pal.running, 0.42)),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(9.0, 3.0),
+    })
+    let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font(11.0, .Medium) })
+    let st_run = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.running)), font: kt.font(11.0, .SemiBold) })
+    let st_ok = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.ok)), font: kt.font(11.0, .SemiBold) })
+
+    v.row("comp-status-panel", ui.Box { w: .Fill, max_w, gap: 6.0, align: .Center, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
+        if todo_tot > 0 {
+            let done_all = todo_done == todo_tot
+            v.row("sp-todo", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_pill }) { mut v =>
+                v.on_click(forge_ade_blood.ui.Msg.SetRightDrawerTab { tab: .Plans })
+                let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "sp-td-i", .Checklist, if done_all { .Ok } else { .Accent }, 12.0)
+                v.text("sp-td-t", if done_all { "Done ${todo_done}/${todo_tot}" } else { "In progress ${todo_done}/${todo_tot}" }, if done_all { st_ok } else { st_tx })
+            }
+            forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => forge_ade_blood.ui.Msg.SetCursor { kind: k } })
+        }
+        if active_sub_cnt > 0 {
+            let target_id = first_sub_id.clone()
+            v.row("sp-sub", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_pill_run }) { mut v =>
+                v.on_click(forge_ade_blood.ui.Msg.SelectSession { session_id: target_id })
+                v.rect("sp-sub-d", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.running)), radius: 999.0 }) })
+                v.text("sp-sub-t", "Active ${active_sub_cnt}", st_run)
+            }
+            forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => forge_ade_blood.ui.Msg.SetCursor { kind: k } })
+        }
+        if timer_cnt > 0 {
+            v.row("sp-tmr", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: st_pill }) { mut v =>
+                v.on_click(forge_ade_blood.ui.Msg.SetSettingsSection { section: .Automations })
+                let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "sp-tm-i", .Clock, .Muted, 12.0)
+                v.text("sp-tm-t", if timer_cnt == 1 { "1 Timer" } else { "${timer_cnt} Timers" }, st_tx)
+            }
+            forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => forge_ade_blood.ui.Msg.SetCursor { kind: k } })
+        }
+    }
+}

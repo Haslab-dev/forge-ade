@@ -1,0 +1,26 @@
+namespace forge_ade_blood.tests.wave9_modules
+
+test "coding pet mood derivation and bobbing animation are deterministic" {
+    assert forge_ade_blood.core.pet.derive_mood(false, false, false, false) == .Idle
+    assert forge_ade_blood.core.pet.derive_mood(true, false, false, false) == .Working
+    assert forge_ade_blood.core.pet.derive_mood(true, true, false, false) == .Waiting
+    assert forge_ade_blood.core.pet.derive_mood(false, false, true, false) == .Error
+    assert forge_ade_blood.core.pet.derive_mood(false, false, false, true) == .Celebrate
+    assert forge_ade_blood.core.pet.bob_offset_pt(.Working, 1) == -2.5
+    assert forge_ade_blood.core.pet.bob_offset_pt(.Idle, 0) == 0.0
+}
+
+test "coding pet pack scanner always exposes built-in Forge Bot and discovers .zip packs" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("forge-pets")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+        let pdir = std.path.join(dir, "pets")
+        std.sys.Fs.make_dir_all(pdir)?
+        std.sys.write_text(std.path.join(pdir, "pixel-cat.zip"), "PK")?
+        let packs = forge_ade_blood.core.pet.list_pet_packs(dir)
+        assert packs.len() == 2
+        assert packs[0].id == "builtin-bot"
+        assert packs[1].id == "pixel-cat"
+    }
+}

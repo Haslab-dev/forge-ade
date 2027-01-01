@@ -1,0 +1,75 @@
+namespace forge_ade_blood.core.pet
+
+// Coding Pet runtime ported from `../forge-ade/app/native/pkg/pet/`.
+// Scans `~/.forge-ade/pets/` for installed pet packs and drives state transitions
+// directly from active agent session states (Idle / Working / Waiting / Error / Celebrate).
+
+@derive(Copy, Eq, Hash, Show)
+pub enum PetMood {
+    Idle
+    Working
+    Waiting
+    Error
+    Celebrate
+}
+
+pub fn PetMood.label(m: PetMood) -> str {
+    match m {
+        .Idle => "Idle",
+        .Working => "Working...",
+        .Waiting => "Needs input",
+        .Error => "Error",
+        .Celebrate => "Done!",
+    }
+}
+
+@derive(Eq, Show)
+pub struct PetPack {
+    pub id: str
+    pub name: str
+    pub path: str
+}
+
+/// Derive pet mood from agent session runtime flags.
+pub fn derive_mood(any_running: bool, any_waiting: bool, any_error: bool, recent_done: bool) -> PetMood {
+    if any_waiting { .Waiting }
+    else if any_error { .Error }
+    else if any_running { .Working }
+    else if recent_done { .Celebrate }
+    else { .Idle }
+}
+
+/// Discover installed pet packs (`.zip` or directories) inside `<data_dir>/pets`.
+pub fn list_pet_packs(data_dir: str) -> Vec<PetPack> needs { std.sys.Fs } {
+    let out: Vec<PetPack> = [PetPack { id: "builtin-bot", name: "Forge Bot", path: "" }]
+    if data_dir.trim().is_empty() { return out }
+    let pdir = std.path.join(data_dir, "pets")
+    if !(std.sys.Fs.exists(pdir) ?? false) { return out }
+    let entries = std.sys.Fs.list(pdir) catch { _ => return out }
+    for e in entries {
+        if e.name.ends_with(".zip") || (e.kind is .Dir) {
+            let stem = if e.name.ends_with(".zip") { e.name[0..(e.name.len() - 4)].clone() } else { e.name.clone() }
+            if !stem.trim().is_empty() {
+                out.push(PetPack { id: stem.clone(), name: stem, path: std.path.join(pdir, e.name) })
+            }
+        }
+    }
+    out
+}
+
+/// Simple deterministic animation bob offset (`-3..+3` pt) from `anim_tick`.
+pub fn bob_offset_pt(mood: PetMood, anim_tick: u64) -> f32 {
+    let speed: u64 = match mood {
+        .Working => 1,
+        .Celebrate => 1,
+        .Waiting => 2,
+        _ => 4,
+    }
+    let phase = (anim_tick / speed) % 4
+    match phase {
+        0 => 0.0,
+        1 => -2.5,
+        2 => 0.0,
+        _ => 2.0,
+    }
+}

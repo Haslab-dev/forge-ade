@@ -1,0 +1,54 @@
+namespace forge_ade_blood.ui.pet_widget
+
+// Floating Coding Pet companion overlay ported from `../forge-ade/app/native/pkg/ui/pet_widget.go`.
+// Reacts live to active agent session state (`Idle`, `Working`, `Waiting`, `Error`).
+
+pub fn draw_pet_widget(
+    s: forge_ade_blood.ui.AppState,
+    mut v: ui.View<forge_ade_blood.ui.Msg>,
+    pal: forge_ade_blood.core.theme.ColorPalette,
+) {
+    if !s.settings_pet_enabled { return }
+    let any_run = false
+    let any_wait = false
+    let any_err = false
+    for ss in s.eng.rakit.agents.sessions {
+        if ss.state == .Running { any_run = true }
+        else if ss.state == .WaitingApproval { any_wait = true }
+        else if ss.state == .Error { any_err = true }
+    }
+    let mood = forge_ade_blood.core.pet.derive_mood(any_run, any_wait, any_err, false)
+    let bob = forge_ade_blood.core.pet.bob_offset_pt(mood, s.anim_tick)
+    let kt = s.kit_theme()
+    let accent_hex = match mood {
+        .Working => pal.running,
+        .Waiting => pal.warn,
+        .Error => pal.danger,
+        .Celebrate => pal.ok,
+        .Idle => pal.accent,
+    }
+    let c_acc = forge_ade_blood.core.theme.rgb(accent_hex)
+    let st_ov = v.style(ui.Style { overlay: true, blocks_input: false })
+    let st_pill = v.style(ui.Style {
+        bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+        border: .Some(forge_ade_blood.core.theme.rgbaf(accent_hex, 0.55)),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(10.0, 5.0),
+        shadow_blur: 14.0,
+        shadow_dy: 4.0,
+        shadow_alpha: 0.28,
+        blocks_input: true,
+    })
+    let st_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font(10.5, .SemiBold) })
+    let bot_pad = 16.0 + if bob < 0.0 { 0.0 - bob } else { 0.0 }
+    v.col("ov-pet-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets { left: 62.0, top: 0.0, right: 0.0, bottom: bot_pad, specified: true }, style: st_ov }) { mut v =>
+        v.row("ov-pet-card", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st_pill }) { mut v =>
+            v.on_click(forge_ade_blood.ui.Msg.SetSettingsSection { section: .Appearance })
+            v.rect("ov-pet-dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(c_acc), radius: 999.0 }) })
+            let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "ov-pet-ic", .Robot, .Accent, 14.0)
+            v.text("ov-pet-tx", mood.label(), st_tx)
+        }
+        forge_ade_blood.ui.kit.attach_cursor(mut v, 1, { k => forge_ade_blood.ui.Msg.SetCursor { kind: k } })
+    }
+}
