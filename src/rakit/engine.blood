@@ -905,6 +905,78 @@ pub fn RakitEngine.approve_pending_tool(mut e: RakitEngine, session_id: str, alw
     true
 }
 
+/// Reject the pending `.Ask` tool on `session_id` without killing the entire turn,
+/// feeding a clean denial result back to the model so it can adapt gracefully.
+pub fn RakitEngine.deny_pending_tool(mut e: RakitEngine, session_id: str, reason: str = "User denied tool execution.") -> bool {
+    let ti_opt: Option<u64> = .None
+    for i in 0..e.turns.len() {
+        if e.turns[i].session_id == session_id && !e.turns[i].pending_tool_name.is_empty() {
+            ti_opt = .Some(i)
+            break
+        }
+    }
+    let .Some(ti) = ti_opt else { return false }
+    let tname = e.turns[ti].pending_tool_name.clone()
+    let tcid = e.turns[ti].pending_tool_call_id.clone()
+    let targs = e.turns[ti].pending_tool_args_json.clone()
+    e.turns[ti].pending_tool_name = ""
+    e.turns[ti].pending_tool_args_json = ""
+    e.turns[ti].pending_tool_call_id = ""
+    let has_tc_in_wire = false
+    for wm in e.turns[ti].wire {
+        if wm.role == "assistant" {
+            for wtc in wm.tool_calls {
+                if !tcid.is_empty() && wtc.id == tcid { has_tc_in_wire = true }
+            }
+        }
+    }
+    if !has_tc_in_wire {
+        e.turns[ti].wire.push(forge_ade_blood.rakit.llm.LLMMessage {
+            role: "assistant",
+            content: "",
+            tool_calls: [forge_ade_blood.rakit.llm.ToolCall {
+                id: tcid.clone(),
+                call_type: "function",
+                function: forge_ade_blood.rakit.llm.ToolFunction { name: tname.clone(), arguments: targs },
+            }],
+        })
+    }
+    e.turns[ti].wire.push(forge_ade_blood.rakit.llm.LLMMessage {
+        role: "tool",
+        content: reason.clone(),
+        name: tname.clone(),
+        tool_call_id: tcid.clone(),
+    })
+    let siblings = std.mem.take(mut e.turns[ti].pending_sibling_calls)
+    for stc in siblings {
+        e.turns[ti].wire.push(forge_ade_blood.rakit.llm.LLMMessage {
+            role: "tool",
+            content: "Skipped because preceding tool '${tname}' was denied.",
+            name: stc.function.name.clone(),
+            tool_call_id: stc.id.clone(),
+        })
+    }
+    if e.agents.get_session_index(session_id) is .Some(si) {
+        let mid = e.turns[ti].msg_id.clone()
+        for mi in 0..e.agents.sessions[si].messages.len() {
+            if e.agents.sessions[si].messages[mi].id == mid || (mid.is_empty() && mi + 1 == e.agents.sessions[si].messages.len()) {
+                for bi in 0..e.agents.sessions[si].messages[mi].blocks.len() {
+                    let b = e.agents.sessions[si].messages[mi].blocks[bi]
+                    if b.block_type == "tool_call" && ((!tcid.is_empty() && b.tool_call_id == tcid) || (b.name == tname && b.text.starts_with("APPROVAL_REQUIRED:"))) {
+                        e.agents.sessions[si].messages[mi].blocks[bi].text = reason.clone()
+                        e.agents.sessions[si].messages[mi].blocks[bi].is_error = true
+                    }
+                }
+                break
+            }
+        }
+        e.agents.sessions[si].state = .Running
+    }
+    e.turns[ti].stream_started = false
+    e.turns[ti].stream_text = ""
+    true
+}
+
 /// Execute an autonomous multi-step agent turn with automatic `tool_calls` execution
 priv fn now_epoch_ms() -> u64 needs { std.sys.Process } {
     let cmd = std.sys.command("date")

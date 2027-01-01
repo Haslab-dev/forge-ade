@@ -194,6 +194,7 @@ test "markdown parse_inline_spans preserves bold, italic, strike, code, and link
     for sp in spans {
         match sp.kind {
             .Bold => if sp.text == "bold" { saw_b = true },
+            .BoldItalic => {},
             .Italic => if sp.text == "em" { saw_i = true },
             .Strike => if sp.text == "old" { saw_s = true },
             .Code => if sp.text == "fn" { saw_c = true },

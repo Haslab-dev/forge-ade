@@ -1,0 +1,66 @@
+namespace forge_ade_blood.tests.wave3_md_openui
+
+test "markdown parses bold-italic, underscore styles without mangling snake_case, escapes, images, multiline quotes, and heading code" {
+    let s1 = forge_ade_blood.ui.markdown.parse_inline_spans("Use ***urgent*** __bold__ _italic_ in my_snake_var \\*lit\\*")
+    let saw_bi = false
+    let saw_b = false
+    let saw_i = false
+    let saw_snake = false
+    let saw_lit = false
+    for sp in s1 {
+        if sp.kind == .BoldItalic && sp.text == "urgent" { saw_bi = true }
+        if sp.kind == .Bold && sp.text == "bold" { saw_b = true }
+        if sp.kind == .Italic && sp.text == "italic" { saw_i = true }
+        if sp.kind == .Plain && sp.text.contains("my_snake_var") { saw_snake = true }
+        if sp.kind == .Plain && sp.text.contains("*lit*") { saw_lit = true }
+    }
+    assert saw_bi
+    assert saw_b
+    assert saw_i
+    assert saw_snake
+    assert saw_lit
+
+    let doc = "## Fix `app.blood`\n\n> line one\n> line two\n\n![Shot](file:///tmp/a.png)\n"
+    let blocks = forge_ade_blood.ui.markdown.parse_blocks_rich(doc)
+    assert blocks.len() == 3
+    if blocks[0] is .Heading { level, text } {
+        assert level == 2
+        assert text.contains("`app.blood`")
+    } else { assert false }
+    if blocks[1] is .Quote { text } {
+        assert text == "line one\nline two"
+    } else { assert false }
+    if blocks[2] is .Image { alt, url } {
+        assert alt == "Shot"
+        assert url == "file:///tmp/a.png"
+    } else { assert false }
+}
+
+test "openui returns explicit error on invalid DSL syntax" {
+    let bad = forge_ade_blood.ui.openui.parse_openui("card(\"unterminated")
+    assert bad is .Err(_)
+}
+
+test "deny_pending_tool rejects tool cleanly without stopping the session" {
+    let eng = forge_ade_blood.rakit.engine.RakitEngine.new("/tmp/w3-home", "/tmp/w3-ws")
+    let s = eng.agents.create_session("orchestrator", "/tmp/w3-ws", "Deny Test")
+    if eng.agents.get_session_index(s.id) is .Some(si) {
+        eng.agents.sessions[si].state = .WaitingApproval
+        eng.agents.sessions[si].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_with_blocks("m1", [
+            forge_ade_blood.rakit.agent.ContentBlock { block_type: "tool_call", tool_call_id: "tc-9", name: "bash", arguments_json: "{\"command\":\"ls\"}", text: "APPROVAL_REQUIRED: bash" },
+        ]))
+    }
+    eng.turns.push(forge_ade_blood.rakit.engine.SessionTurnState {
+        session_id: s.id.clone(),
+        msg_id: "m1",
+        stream_key: s.id.clone(),
+        pending_tool_name: "bash",
+        pending_tool_call_id: "tc-9",
+        pending_tool_args_json: "{\"command\":\"ls\"}",
+    })
+    assert eng.deny_pending_tool(s.id, "User rejected bash")
+    assert eng.agents.sessions[0].state == .Running
+    assert eng.agents.sessions[0].messages[0].blocks[0].is_error
+    assert eng.agents.sessions[0].messages[0].blocks[0].text == "User rejected bash"
+    assert eng.turns[0].pending_tool_name.is_empty()
+}

@@ -90,29 +90,81 @@ pub fn draw_agent_inspector(
             v.text("ai-plan-goal", goal_txt, st_med)
         }
 
-        // 2. Progress Checklist (`done / total`)
+        // 2. Per-session Progress Checklist (`sess.todos` from Wave 2 real `todo` tool)
         v.col("ai-prog-card", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
-            let done_cnt: u64 = 0
-            let total_cnt: u64 = 0
-            for t in s.eng.board.tasks {
-                total_cnt += 1
-                if t.status == "done" { done_cnt += 1 }
+            let has_todos = false
+            let todo_done: u64 = 0
+            let todo_tot: u64 = 0
+            if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(ss) {
+                if !ss.todos.is_empty() {
+                    has_todos = true
+                    todo_tot = ss.todos.len()
+                    for td in ss.todos {
+                        if td.status == "completed" || td.status == "done" { todo_done += 1 }
+                    }
+                }
             }
             v.row("ai-prog-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                v.text("ai-prog-ey", "PROGRESS", st_eyebrow)
-                v.text("ai-prog-ct", "$done_cnt / $total_cnt", if total_cnt > 0 && done_cnt == total_cnt { st_ok } else { st_run })
+                v.text("ai-prog-ey", "TURN CHECKLIST", st_eyebrow)
+                v.text("ai-prog-ct", "$todo_done / $todo_tot", if todo_tot > 0 && todo_done == todo_tot { st_ok } else { st_run })
             }
-            if s.eng.board.tasks.is_empty() {
-                v.text("ai-prog-e", "No checklist tasks tracked yet.", st_muted)
+            if has_todos {
+                if s.eng.rakit.agents.get_session(s.active_session_id) is .Some(ss) {
+                    for ti in 0..ss.todos.len() {
+                        let td = ss.todos[ti]
+                        let is_done = td.status == "completed" || td.status == "done"
+                        let is_ip = td.status == "in_progress"
+                        v.row("ai-td-$ti", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            v.text("ai-tdc-$ti", if is_done { "✓" } else if is_ip { "◐" } else { "○" }, if is_done { st_ok } else if is_ip { st_run } else { st_muted })
+                            v.text("ai-tdt-$ti", td.title, st_text)
+                        }
+                    }
+                }
             } else {
-                for ti in 0..s.eng.board.tasks.len() {
-                    let task = s.eng.board.tasks[ti]
-                    let is_done = task.status == "done"
-                    let next_status = if is_done { "todo" } else { "done" }
-                    v.row("ai-pr-$ti", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                        v.on_click(Msg.MoveBoardTask { id: task.id.clone(), status: next_status })
-                        v.text("ai-prc-$ti", if is_done { "✓" } else { "○" }, if is_done { st_ok } else { st_muted })
-                        v.text("ai-prt-$ti", task.title, st_text)
+                v.text("ai-prog-e", "No session todos yet (updated automatically by the agent).", st_muted)
+            }
+        }
+
+        // 2b. Changed Files in active workspace (`s.eng.git_status.files`)
+        if !s.eng.git_status.files.is_empty() {
+            v.col("ai-files-card", ui.Box { w: .Fill, gap: 5.0, style: st_card }) { mut v =>
+                v.row("ai-files-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("ai-files-ey", "CHANGED FILES", st_eyebrow)
+                    v.text("ai-files-ct", "${s.eng.git_status.files.len()}", st_muted)
+                }
+                let shown: u64 = 0
+                for gf in s.eng.git_status.files {
+                    if shown >= 8 { break }
+                    let gp = gf.path.clone()
+                    v.row("ai-gf-$shown", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.on_click(Msg.OpenToolFile { path: gp.clone() })
+                        v.text("ai-gfp-$shown", forge_ade_blood.core.fsutil.clip_ellipsis(gp, 30), st_text)
+                        let gst = if gf.worktree_status != " " && !gf.worktree_status.is_empty() { gf.worktree_status.clone() } else { gf.index_status.clone() }
+                        v.text("ai-gfs-$shown", gst, st_muted)
+                    }
+                    shown += 1
+                }
+            }
+        }
+
+        // 2c. Active Child Subagents (`parent_session_id == active_session_id`)
+        let child_ids: Vec<str> = []
+        for ss in s.eng.rakit.agents.sessions {
+            if !s.active_session_id.is_empty() && ss.parent_session_id == s.active_session_id {
+                child_ids.push(ss.id.clone())
+            }
+        }
+        if !child_ids.is_empty() {
+            v.col("ai-sub-card", ui.Box { w: .Fill, gap: 5.0, style: st_card }) { mut v =>
+                v.text("ai-sub-ey", "SUBAGENTS (${child_ids.len()})", st_eyebrow)
+                for ci in 0..child_ids.len() {
+                    if s.eng.rakit.agents.get_session(child_ids[ci]) is .Some(cs) {
+                        let csid = cs.id.clone()
+                        v.row("ai-sub-$ci", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            v.on_click(Msg.SelectSession { session_id: csid })
+                            v.text("ai-subt-$ci", forge_ade_blood.core.fsutil.clip_ellipsis(cs.name, 26), st_text)
+                            v.text("ai-subs-$ci", cs.state.as_str(), if cs.state == .Running { st_run } else { st_ok })
+                        }
                     }
                 }
             }

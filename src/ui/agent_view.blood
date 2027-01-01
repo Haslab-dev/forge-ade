@@ -1112,7 +1112,7 @@ pub fn draw_agent_surface(
                                         compact_tabler_btn(s, mut v, "um-fk-b-${m.id}", "GitFork", false, pal, Msg.ForkSessionFromMsg { msg_id: m.id.clone() })
                                     }
                                 }
-                            } else if txt.starts_with("Error:") {
+                            } else if txt.starts_with("Error:") || (m.blocks.len() == 1 && m.blocks[0].is_error) {
                                 v.col("am-err-${m.id}", ui.Box { w: .Fill, gap: 8.0, style: st_err_card }) { mut v =>
                                     v.text("am-err-tx-${m.id}", txt, st_err_tx)
                                     v.row("am-err-btns-${m.id}", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
@@ -1262,8 +1262,18 @@ pub fn draw_agent_surface(
                                                 } else {
                                                     tok_lbl
                                                 }
+                                                let cost_key = "cost:${m.id}"
+                                                let cost_open = is_in_list(s.expanded_thinking, cost_key)
                                                 v.row("am-cost-${m.id}", ui.Box { w: .Hug, style: st_wpill }) { mut v =>
+                                                    v.on_click(Msg.ToggleThinking { msg_id: cost_key.clone() })
                                                     v.text("am-cost-t-${m.id}", cost_lbl, st_muted)
+                                                }
+                                                if cost_open {
+                                                    let ctx_win = forge_ade_blood.rakit.llm.context_window_for(sess.model)
+                                                    let b_txt = "in ${sess.prompt_tokens} · out ${sess.completion_tokens} · ctx ${ctx_win / 1000}k · ${forge_ade_blood.core.usage.format_usd(sess.estimated_cost_usd)}"
+                                                    v.row("am-costb-${m.id}", ui.Box { w: .Hug, style: st_wpill }) { mut v =>
+                                                        v.text("am-costbt-${m.id}", b_txt, st_muted)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1471,7 +1481,7 @@ pub fn draw_agent_surface(
                 }
                 if s.changes_bar_expanded {
                     v.rect("comp-chg-div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_chg_div })
-                    let vis_n = if fc < 5 { fc } else { 5 }
+                    let vis_n = if fc < 32 { fc } else { 32 }
                     v.col("comp-chg-list", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                         for ci in 0..vis_n {
                             let cf = s.eng.git_status.files[ci].path
@@ -1515,22 +1525,57 @@ pub fn draw_agent_surface(
                         break
                     }
                 }
+                let is_ask = pending_tool == "ask"
+                let ask_q = ""
+                let diff_old = ""
+                let diff_new = ""
+                if !pending_args.trim().is_empty() && pending_args.trim().starts_with("{") {
+                    let amap = forge_ade_blood.rakit.engine.parse_tool_args_map(pending_args)
+                    ask_q = amap.lookup("question") ?? ""
+                    diff_old = amap.lookup("old_str") ?? ""
+                    diff_new = amap.lookup("new_str") ?? ""
+                }
                 let st_ap = v.style(ui.Style {
-                    bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.warn, 0.12)),
-                    border: .Some(forge_ade_blood.core.theme.rgbaf(pal.warn, 0.45)),
+                    bg: .Some(forge_ade_blood.core.theme.rgbaf(if is_ask { pal.accent } else { pal.warn }, 0.12)),
+                    border: .Some(forge_ade_blood.core.theme.rgbaf(if is_ask { pal.accent } else { pal.warn }, 0.45)),
                     border_w: 1.0,
                     radius: 10.0,
                     pad: ui.Insets.xy(12.0, 10.0),
                 })
+                let st_del_ln = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.diff_del, 0.16)), pad: ui.Insets.xy(6.0, 1.0) })
+                let st_add_ln = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.diff_add, 0.16)), pad: ui.Insets.xy(6.0, 1.0) })
+                let st_diff_del_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.diff_del)), font: s.kit_theme().font_code(11.5, .Regular) })
+                let st_diff_add_tx = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.diff_add)), font: s.kit_theme().font_code(11.5, .Regular) })
                 v.col("comp-approval-card", ui.Box { w: .Fill, max_w: 800.0, gap: 6.0, style: st_ap }) { mut v =>
-                    v.row("cap-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-                        v.text("cap-t", "Approval required: ${pending_tool}", st_body)
+                    v.row("cap-top", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                        v.text("cap-t", if is_ask { "Agent question" } else { "Approval required: ${pending_tool}" }, st_body)
                         v.row("cap-btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-                            chip_btn(mut v, "cap-deny", "Deny", "", false, pal, Msg.StopActiveTurn)
-                            primary_btn(mut v, "cap-allow", "Allow Once (⌘Y)", "", pal, Msg.ApprovePendingTool)
+                            if is_ask {
+                                chip_btn(mut v, "cap-skip", "Skip", "", false, pal, Msg.DenyPendingTool)
+                                primary_btn(mut v, "cap-reply", "Reply in Composer", "", pal, Msg.ExpandComposer)
+                            } else {
+                                chip_btn(mut v, "cap-deny", "Deny", "", false, pal, Msg.DenyPendingTool)
+                                chip_btn(mut v, "cap-always", "Always Allow", "", false, pal, Msg.AlwaysAllowPendingTool)
+                                primary_btn(mut v, "cap-allow", "Allow Once (⌘Y)", "", pal, Msg.ApprovePendingTool)
+                            }
                         }
                     }
-                    if !pending_args.trim().is_empty() {
+                    if is_ask && !ask_q.is_empty() {
+                        v.text("cap-ask-q", ask_q, st_body)
+                    } else if !diff_old.is_empty() || !diff_new.is_empty() {
+                        v.col("cap-diff", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                            if !diff_old.is_empty() {
+                                v.row("cap-do", ui.Box { w: .Fill, style: st_del_ln }) { mut v =>
+                                    v.text("cap-dot", "- ${forge_ade_blood.core.fsutil.clip_ellipsis(diff_old, 180)}", st_diff_del_tx)
+                                }
+                            }
+                            if !diff_new.is_empty() {
+                                v.row("cap-dn", ui.Box { w: .Fill, style: st_add_ln }) { mut v =>
+                                    v.text("cap-dnt", "+ ${forge_ade_blood.core.fsutil.clip_ellipsis(diff_new, 180)}", st_diff_add_tx)
+                                }
+                            }
+                        }
+                    } else if !pending_args.trim().is_empty() {
                         v.text("cap-args", forge_ade_blood.core.fsutil.clip_ellipsis(pending_args, 240), st_muted)
                     }
                 }
@@ -1915,7 +1960,8 @@ pub fn draw_agent_surface(
                     let ctx_pct: u64 = match s.eng.rakit.agents.get_session(s.active_session_id) {
                         .Some(ss) => {
                             let tot = ss.prompt_tokens + ss.completion_tokens
-                            let p = (tot * 100) / 128000
+                            let ctx_win = forge_ade_blood.rakit.llm.context_window_for(ss.model)
+                            let p = if ctx_win > 0 { (tot * 100) / ctx_win } else { 0 }
                             if p > 100 { 100 } else if tot > 0 && p == 0 { 1 } else { p }
                         }
                         .None => 0,
@@ -2158,28 +2204,21 @@ pub fn draw_model_picker_popover(
                 }
                 v.scroll("mp-list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
                     let models: Vec<str> = []
-                    if s.active_driver == "antigravity" || s.active_driver == "agy" {
-                        models = [
-                            "gemini-4-neon",
-                            "gemini-4-carbon",
-                            "gemini-helium",
-                            "gemini-4-hydrogen",
-                            "gemini-pro-orchestrator-neon",
-                            "gemini-pro-orchestrator",
-                            "claude-opus-4-6",
-                            "claude-sonnet-4-6",
-                        ]
-                    } else if s.active_driver == "claude-code" || s.active_driver == "claude" {
-                        models = ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"]
-                    } else if s.active_driver == "codex" {
-                        models = ["gpt-5.4", "gpt-5.3-codex", "o3"]
-                    } else if s.active_driver == "opencode" {
-                        models = ["opencode/claude-sonnet-4-6", "opencode/gpt-5.4", "opencode/gemini-4-neon"]
-                    } else {
+                    for ap in s.eng.rakit.llm.config.profiles {
+                        if ap.id == s.eng.rakit.llm.config.active_provider_id {
+                            models = if !ap.selected_models.is_empty() { ap.selected_models.clone() } else { ap.available_models.clone() }
+                            break
+                        }
+                    }
+                    // When an ACP driver is selected and no provider models match, surface synced models from ALL enabled profiles.
+                    if models.is_empty() {
                         for ap in s.eng.rakit.llm.config.profiles {
-                            if ap.id == s.eng.rakit.llm.config.active_provider_id {
-                                models = if !ap.selected_models.is_empty() { ap.selected_models.clone() } else { ap.available_models.clone() }
-                                break
+                            if !ap.enabled { continue }
+                            let list = if !ap.selected_models.is_empty() { ap.selected_models.clone() } else { ap.available_models.clone() }
+                            for mname in list {
+                                let dup = false
+                                for existing in models { if existing == mname { dup = true; break } }
+                                if !dup { models.push(mname.clone()) }
                             }
                         }
                     }

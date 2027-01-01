@@ -333,6 +333,19 @@ pub fn KitTheme.font_chat_italic(t: KitTheme, base_pt: f32) -> ui.Font {
     }
 }
 
+/// Scaled chat bold-italic prose font sharing identical 1.55× line height.
+@inline
+pub fn KitTheme.font_chat_bold_italic(t: KitTheme, base_pt: f32) -> ui.Font {
+    let sz = t.pt(base_pt)
+    ui.Font {
+        size_pt: sz,
+        face: if t.use_geist { forge_ade_blood.core.theme.FACE_GEIST_BOLD_ITALIC } else { ui.FACE_BOLD },
+        explicit_face: t.use_geist,
+        line_height: sz * forge_ade_blood.core.theme.LINE_HEIGHT_CHAT,
+        trim_line_height: true,
+    }
+}
+
 /// Scaled inline code font sharing the surrounding chat 1.55× line height (matching Go `mygo/ui/markdown`).
 @inline
 pub fn KitTheme.font_chat_mono(t: KitTheme, code_pt: f32, body_pt: f32, weight: FontWeight) -> ui.Font {

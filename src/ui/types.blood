@@ -278,6 +278,8 @@ pub enum PendingAction {
     CheckoutBranch { branch: str }
     UndoCheckpoint
     ApprovePendingTool
+    AlwaysAllowPendingTool
+    DenyPendingTool
     PickAttachments
     ExportSessionMd { session_id: str }
     RefreshGitStatusOnly
@@ -886,6 +888,8 @@ pub enum Msg {
     PruneWorktrees
     SetCustomCmdDraft { value: str }
     ApprovePendingTool
+    AlwaysAllowPendingTool
+    DenyPendingTool
     SetBrowserUrlDraft { value: str }
     SetFontFamily { family: str }
     AdjustFontSize { delta: f32 }

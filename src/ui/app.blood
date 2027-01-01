@@ -4034,6 +4034,14 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .ApprovePendingTool
             s.active_modal = .None
         }
+        .AlwaysAllowPendingTool => {
+            s.pending = .AlwaysAllowPendingTool
+            s.active_modal = .None
+        }
+        .DenyPendingTool => {
+            s.pending = .DenyPendingTool
+            s.active_modal = .None
+        }
         .SetBrowserUrlDraft { value } => s.browser_url_draft = value,
         .SetFontFamily { family } => {
             s.eng.theme.font_family = family.clone()
@@ -5834,6 +5842,40 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
                 s.status_banner = "Approved & executed pending tool"
                 s.toast_message = "Approved & executed pending tool"
                 s.toast_tone = .Success
+                if target_sid == s.active_session_id {
+                    s.pending = .ContinueTurn
+                }
+            } else {
+                s.status_banner = "No pending tool waiting for approval"
+            }
+        }
+        .AlwaysAllowPendingTool => {
+            let target_sid = if !s.approve_target_session_id.is_empty() {
+                std.mem.take(mut s.approve_target_session_id)
+            } else {
+                s.active_session_id.clone()
+            }
+            if s.eng.rakit.approve_pending_tool(target_sid.clone(), true) {
+                s.status_banner = "Always allowed for session & executed"
+                s.toast_message = "Tool added to session allowlist"
+                s.toast_tone = .Success
+                if target_sid == s.active_session_id {
+                    s.pending = .ContinueTurn
+                }
+            } else {
+                s.status_banner = "No pending tool waiting for approval"
+            }
+        }
+        .DenyPendingTool => {
+            let target_sid = if !s.approve_target_session_id.is_empty() {
+                std.mem.take(mut s.approve_target_session_id)
+            } else {
+                s.active_session_id.clone()
+            }
+            if s.eng.rakit.deny_pending_tool(target_sid.clone(), "User denied tool execution.") {
+                s.status_banner = "Denied pending tool — agent will continue"
+                s.toast_message = "Denied tool call"
+                s.toast_tone = .Warning
                 if target_sid == s.active_session_id {
                     s.pending = .ContinueTurn
                 }

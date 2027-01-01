@@ -124,7 +124,7 @@ priv fn Parser.parse_ident(mut p: Parser) -> str {
     if p.pos > start { p.src[start..p.pos].clone() } else { "" }
 }
 
-priv fn Parser.parse_string(mut p: Parser) -> str {
+priv fn Parser.parse_string(mut p: Parser) -> Result<str, str> {
     let quote = p.src.byte(p.pos)
     p.pos += 1
     let out = ""
@@ -143,11 +143,11 @@ priv fn Parser.parse_string(mut p: Parser) -> str {
             }
             continue
         }
-        if b == quote { return out }
+        if b == quote { return .Ok(out) }
         let single: [u8; 1] = [b]
         out.push(std.text.from_utf8_lossy(single))
     }
-    out
+    .Err("unterminated string literal")
 }
 
 priv fn Parser.parse_value(mut p: Parser, depth: u64 = 0) -> Result<OpenUIVal, str> {
@@ -157,17 +157,22 @@ priv fn Parser.parse_value(mut p: Parser, depth: u64 = 0) -> Result<OpenUIVal, s
     if p.pos >= n { return .Err("unexpected end of input") }
     let c = p.src.byte(p.pos)
     if c == 34u8 || c == 39u8 {
-        return .Ok(.Str { val: p.parse_string() })
+        return match p.parse_string() {
+            .Ok(s) => .Ok(.Str { val: s }),
+            .Err(e) => .Err(e),
+        }
     }
     if c == 91u8 {
         p.pos += 1
         let items: Vec<OpenUIVal> = []
+        let closed_arr = false
         loop (guard: u64 = 0) {
             if guard >= 256 { break }
             p.skip_ws()
             if p.pos >= n { break }
             if p.src.byte(p.pos) == 93u8 {
                 p.pos += 1
+                closed_arr = true
                 break
             }
             let item = match p.parse_value(depth + 1) {
@@ -181,6 +186,7 @@ priv fn Parser.parse_value(mut p: Parser, depth: u64 = 0) -> Result<OpenUIVal, s
             }
             continue(guard + 1)
         }
+        if !closed_arr { return .Err("unterminated array '['") }
         return .Ok(.Arr { items })
     }
     if c == 64u8 {
@@ -192,10 +198,13 @@ priv fn Parser.parse_value(mut p: Parser, depth: u64 = 0) -> Result<OpenUIVal, s
             p.pos += 1
             p.skip_ws()
             if p.pos < n && (p.src.byte(p.pos) == 34u8 || p.src.byte(p.pos) == 39u8) {
-                arg = p.parse_string()
+                arg = match p.parse_string() {
+                    .Ok(s) => s,
+                    .Err(e) => return .Err(e),
+                }
             }
             while p.pos < n && p.src.byte(p.pos) != 41u8 { p.pos += 1 }
-            if p.pos < n && p.src.byte(p.pos) == 41u8 { p.pos += 1 }
+            if p.pos < n && p.src.byte(p.pos) == 41u8 { p.pos += 1 } else { return .Err("unterminated action '('") }
         }
         return .Ok(.Act { act: OpenUIAction { kind, arg } })
     }
@@ -220,12 +229,14 @@ priv fn Parser.parse_value(mut p: Parser, depth: u64 = 0) -> Result<OpenUIVal, s
     if p.pos < n && p.src.byte(p.pos) == 40u8 {
         p.pos += 1
         let args: Vec<OpenUIVal> = []
+        let closed_call = false
         loop (guard: u64 = 0) {
             if guard >= 64 { break }
             p.skip_ws()
             if p.pos >= n { break }
             if p.src.byte(p.pos) == 41u8 {
                 p.pos += 1
+                closed_call = true
                 break
             }
             let arg = match p.parse_value(depth + 1) {
@@ -239,6 +250,7 @@ priv fn Parser.parse_value(mut p: Parser, depth: u64 = 0) -> Result<OpenUIVal, s
             }
             continue(guard + 1)
         }
+        if !closed_call { return .Err("unterminated component call '${ident}('") }
         return .Ok(.Node { node: Box.new(OpenUINode { component: ident, args }) })
     }
     .Ok(.Ref { key: ident })
@@ -312,12 +324,14 @@ pub fn parse_openui(src: str) -> Result<OpenUINode, str> {
             if first_key.is_empty() { first_key = name }
         } else if p.pos < n && p.src.byte(p.pos) == 40u8 {
             p.pos -= name.len()
-            if p.parse_value(0) is .Ok(v) {
-                if v is .Node { .. } {
-                    keys.push("root")
-                    vals.push(v)
-                    if first_key.is_empty() { first_key = "root" }
-                }
+            let v = match p.parse_value(0) {
+                .Ok(val) => val,
+                .Err(e) => return .Err(e),
+            }
+            if v is .Node { .. } {
+                keys.push("root")
+                vals.push(v)
+                if first_key.is_empty() { first_key = "root" }
             }
         }
         continue(guard + 1)
@@ -345,14 +359,18 @@ priv fn arg_at(args: [OpenUIVal], idx: u64) -> OpenUIVal {
 }
 
 priv fn graph_color_hex(pal: forge_ade_blood.core.theme.ColorPalette, idx: u64) -> u32 {
-    let slot = idx % 6
+    let slot = idx % 10
     match slot {
         0 => pal.graph_0,
         1 => pal.graph_1,
         2 => pal.graph_2,
         3 => pal.graph_3,
         4 => pal.graph_4,
-        _ => pal.graph_5,
+        5 => pal.graph_5,
+        6 => pal.graph_6,
+        7 => pal.graph_7,
+        8 => pal.graph_8,
+        _ => pal.graph_9,
     }
 }
 
@@ -370,10 +388,12 @@ pub fn draw_openui_block(
 ) {
     let parsed = parse_openui(raw)
     let .Ok(root) = parsed else {
-        // Fallback to standard code block syntax when DSL fails to parse.
+        let err_msg = match parsed { .Err(em) => em, _ => "syntax error" }
         let kt = s.kit_theme()
-        let st_card = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)), border: .Some(pal.c_border_subtle()), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(10.0) })
-        v.col("opui-err-${block_id}", ui.Box { w: .Fill, style: st_card }) { mut v =>
+        let st_card = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.code_bg)), border: .Some(forge_ade_blood.core.theme.rgbaf(pal.danger, 0.55)), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(10.0) })
+        let st_err_lbl = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.danger)), font: kt.font(11.0, .SemiBold) })
+        v.col("opui-err-${block_id}", ui.Box { w: .Fill, gap: 6.0, style: st_card }) { mut v =>
+            v.text("opui-eh-${block_id}", "OpenUI parse error: ${err_msg}", st_err_lbl)
             v.text("opui-et-${block_id}", raw, v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_code(12.0, .Regular) }))
         }
         return

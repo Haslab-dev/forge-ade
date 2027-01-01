@@ -954,7 +954,11 @@ priv fn draw_rich_inline_text(
     let st_plain = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat(body_pt) })
     let st_bold = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_weight(body_pt, .SemiBold) })
     let st_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_italic(body_pt) })
+    let st_bold_italic = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.text)), font: kt.font_chat_bold_italic(body_pt) })
     let st_strike = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: kt.font_chat(body_pt) })
+    let st_strike_line = v.style(ui.Style { bg: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)) })
+    let f_plain = kt.font_chat(body_pt)
+    let f_code = kt.font_chat_mono(code_pt, body_pt, .Regular)
     let st_code = v.style(ui.Style {
         color: .Some(forge_ade_blood.core.theme.rgb(pal.text)),
         bg: .Some(forge_ade_blood.core.theme.rgbaf(pal.text, 0.08)),
@@ -974,15 +978,65 @@ priv fn draw_rich_inline_text(
         return
     }
     let avail = v.width()
-    let fscale = kt.font_size / 14.0
-    let max_cols: u64 = if avail > 540.0 {
+    let max_px: f32 = if avail > 540.0 {
         let lane_est = avail - 440.0
-        let raw_cols = (lane_est / (8.9 * fscale)).to_u64()
-        if raw_cols < 48 { 48 } else if raw_cols > 88 { 88 } else { raw_cols }
+        if lane_est < 320.0 { 320.0 } else if lane_est > 780.0 { 780.0 } else { lane_est }
     } else {
-        60
+        480.0
     }
-    let wrapped = wrap_inline_spans(spans.view_of(), max_cols)
+    // Measure real pixel widths via v.measure_text so proportional Geist + Geist Mono pills wrap accurately!
+    let wrapped: Vec<Vec<forge_ade_blood.ui.markdown.InlineSpan>> = []
+    let cur_row: Vec<forge_ade_blood.ui.markdown.InlineSpan> = []
+    let cur_px: f32 = 0.0
+    for sp in spans {
+        if sp.kind is .Code || sp.kind is .Link {
+            let sw = v.measure_text(sp.text, if sp.kind is .Code { f_code } else { f_plain }) + (if sp.kind is .Code { 8.0 } else { 14.0 })
+            if cur_px > 0.0 && cur_px + sw > max_px {
+                wrapped.push(cur_row.clone())
+                cur_row.clear()
+                cur_px = 0.0
+            }
+            cur_row.push(sp.clone())
+            cur_px += sw
+            continue
+        }
+        let words = sp.text.split(" ")
+        for wi in 0..words.len() {
+            if wi > 0 {
+                let sp_w = v.measure_text(" ", f_plain)
+                if cur_px + sp_w <= max_px {
+                    if !cur_row.is_empty() && cur_row[cur_row.len() - 1].kind == sp.kind && cur_row[cur_row.len() - 1].url == sp.url {
+                        cur_row[cur_row.len() - 1].text.push(" ")
+                    } else {
+                        cur_row.push(forge_ade_blood.ui.markdown.InlineSpan { kind: sp.kind, text: " ", url: sp.url.clone() })
+                    }
+                    cur_px += sp_w
+                } else {
+                    wrapped.push(cur_row.clone())
+                    cur_row.clear()
+                    cur_px = 0.0
+                }
+            }
+            if !words[wi].is_empty() {
+                let ww = v.measure_text(words[wi], f_plain)
+                let glue = is_leading_punct_tok(words[wi]) && !cur_row.is_empty()
+                if !glue && cur_px > 0.0 && cur_px + ww > max_px {
+                    wrapped.push(cur_row.clone())
+                    cur_row.clear()
+                    cur_px = 0.0
+                }
+                if !cur_row.is_empty() && cur_row[cur_row.len() - 1].kind == sp.kind && cur_row[cur_row.len() - 1].url == sp.url {
+                    cur_row[cur_row.len() - 1].text.push(words[wi])
+                } else {
+                    cur_row.push(forge_ade_blood.ui.markdown.InlineSpan { kind: sp.kind, text: words[wi].clone(), url: sp.url.clone() })
+                }
+                cur_px += ww
+            }
+        }
+    }
+    if !cur_row.is_empty() {
+        wrapped.push(cur_row)
+    }
     v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
         for ri in 0..wrapped.len() {
             let line_spans = wrapped[ri]
@@ -993,7 +1047,14 @@ priv fn draw_rich_inline_text(
                         .Plain => v.text("${key}-r${ri}s$si", sp.text, st_plain),
                         .Bold => v.text("${key}-r${ri}s$si", sp.text, st_bold),
                         .Italic => v.text("${key}-r${ri}s$si", sp.text, st_italic),
-                        .Strike => v.text("${key}-r${ri}s$si", sp.text, st_strike),
+                        .BoldItalic => v.text("${key}-r${ri}s$si", sp.text, st_bold_italic),
+                        .Strike => {
+                            let sw = v.measure_text(sp.text, f_plain)
+                            v.stack("${key}-r${ri}sk$si", ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center }) { mut v =>
+                                v.text("${key}-r${ri}s$si", sp.text, st_strike)
+                                v.rect("${key}-r${ri}slk$si", ui.Box { w: .Fixed { pt: if sw > 4.0 { sw } else { 12.0 } }, h: .Fixed { pt: 1.0 }, style: st_strike_line })
+                            }
+                        }
                         .Code => v.text("${key}-r${ri}s$si", sp.text, st_code),
                         .Link => {
                             let tgt = sp.url.clone()
@@ -1104,7 +1165,44 @@ pub fn draw_markdown_message(
         match blk {
             .Heading { level, text } => {
                 let hs = if level == 1 { st_h1 } else if level == 2 { st_h2 } else if level == 3 { st_h3 } else if level == 4 { st_h4 } else { st_h5 }
-                v.text("md-$msg_id-$bi", text, hs)
+                let h_spans = forge_ade_blood.ui.markdown.parse_inline_spans(text)
+                let h_rich = false
+                for hsp in h_spans {
+                    if !(hsp.kind is .Plain) { h_rich = true; break }
+                }
+                if !h_rich {
+                    v.text("md-$msg_id-$bi", text, hs)
+                } else {
+                    v.row("md-$msg_id-$bi", ui.Box { w: .Hug, gap: 4.0, align: .Baseline }) { mut v =>
+                        for hsi in 0..h_spans.len() {
+                            let hsp = h_spans[hsi]
+                            let h_st = if hsp.kind is .Code { st_code } else { hs }
+                            v.text("md-h-$msg_id-$bi-$hsi", hsp.text, h_st)
+                        }
+                    }
+                }
+            }
+            .Image { alt, url } => {
+                let st_img_card = v.style(ui.Style {
+                    bg: .Some(forge_ade_blood.core.theme.rgb(pal.elevated)),
+                    border: .Some(pal.c_border()),
+                    border_w: 1.0,
+                    radius: 8.0,
+                    pad: ui.Insets.xy(10.0, 8.0),
+                })
+                let img_target = url.clone()
+                v.row("md-img-$msg_id-$bi", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: st_img_card }) { mut v =>
+                    v.row("md-imgl-$msg_id-$bi", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                        let _ = forge_ade_blood.ui.kit.icon(s.tabler_atlas, mut v, "md-imgi-$msg_id-$bi", .Photo, .Muted, 15.0)
+                        v.text("md-imgt-$msg_id-$bi", if alt.is_empty() { url.clone() } else { alt.clone() }, st_meta)
+                    }
+                    let open_m: Msg = if img_target.starts_with("http://") || img_target.starts_with("https://") {
+                        Msg.OpenExternalUrl { url: img_target }
+                    } else {
+                        Msg.OpenToolFile { path: strip_file_link_path(img_target) }
+                    }
+                    forge_ade_blood.ui.kit.button(s.tabler_atlas, mut v, "md-imgo-$msg_id-$bi", "Open", forge_ade_blood.ui.kit.ButtonProps { variant: .Secondary, size: .Xs }, kt, open_m)
+                }
             }
             .Paragraph { text } => {
                 draw_rich_inline_text(kt, "md-$msg_id-$bi", text, mut v, pal)
@@ -1284,7 +1382,16 @@ pub fn draw_markdown_message(
                     }
                     v.rect("md-csep-$msg_id-$bi", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st_hr })
                     let syn_lang = forge_ade_blood.core.syntax.detect_lang(raw_l)
-                    let st_code_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch, pad: ui.Insets.xy(12.0, 8.0) })
+                    let is_diagram = raw_l == "mermaid" || raw_l == "latex" || raw_l == "math" || raw_l == "tex"
+                    if is_diagram {
+                        let st_diag_note = v.style(ui.Style { bg: .Some(pal.c_accent_bg()), pad: ui.Insets.xy(10.0, 4.0) })
+                        v.row("md-dnote-$msg_id-$bi", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st_diag_note }) { mut v =>
+                            let _ = draw_tabler_icon(s, mut v, "md-dni-$msg_id-$bi", "Sparkles", "a", 12.0)
+                            v.text("md-dnt-$msg_id-$bi", if raw_l == "mermaid" { "Mermaid diagram source" } else { "LaTeX formula source" }, st_meta)
+                        }
+                    }
+                    let st_code_sc = v.style(ui.Style { clip_children: true, overscroll: .Stretch, pad: ui.Insets.xy(10.0, 8.0) })
+                    let st_lnum = v.style(ui.Style { color: .Some(forge_ade_blood.core.theme.rgb(pal.placeholder)), font: kt.font_mono(11.5, .Regular) })
                     v.scroll("md-csc-$msg_id-$bi", ui.Box { w: .Fill, max_h: 360.0, gap: 2.0, style: st_code_sc }) { mut v =>
                         let li: u64 = 0
                         for cline in code.lines() {
@@ -1293,7 +1400,12 @@ pub fn draw_markdown_message(
                             } else {
                                 cline
                             }
-                            draw_syntax_line("md-cc-$msg_id-$bi-$li", disp_cl, syn_lang, is_dark, kt.pt(13.0), mut v)
+                            v.row("md-crw-$msg_id-$bi-$li", ui.Box { w: .Fill, gap: 10.0, align: .Baseline }) { mut v =>
+                                v.row("md-clng-$msg_id-$bi-$li", ui.Box { w: .Fixed { pt: 24.0 }, justify: .End }) { mut v =>
+                                    v.text("md-clnn-$msg_id-$bi-$li", "${li + 1}", st_lnum)
+                                }
+                                draw_syntax_line("md-cc-$msg_id-$bi-$li", disp_cl, syn_lang, is_dark, kt.pt(13.0), mut v)
+                            }
                             li += 1
                         }
                     }

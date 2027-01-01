@@ -12,6 +12,7 @@ pub enum MdBlock {
     Numbered { prefix: str, text: str }
     CodeBlock { lang: str, code: str }
     TableRow { cells: Vec<str> }
+    Image { alt: str, url: str }
     Rule
 }
 
@@ -327,6 +328,7 @@ pub enum InlineKind {
     Plain
     Bold
     Italic
+    BoldItalic
     Strike
     Code
     Link
@@ -372,12 +374,26 @@ priv fn push_nested_spans(mut out: Vec<InlineSpan>, inner: str, outer_kind: Inli
     }
 }
 
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
 priv fn parse_inline_spans_depth(raw: str, depth: u64) -> Vec<InlineSpan> {
     let out: Vec<InlineSpan> = []
     let n = raw.len()
     let i: u64 = 0
     let buf = ""
     while i < n {
+        // Backslash escape: \*, \_, \`, \~, \[
+        if raw.byte(i) == 92u8 && i + 1 < n {
+            let nb = raw.byte(i + 1)
+            if nb == 42u8 || nb == 95u8 || nb == 96u8 || nb == 126u8 || nb == 91u8 || nb == 93u8 || nb == 92u8 {
+                let next_i = utf8_char_step(raw, i + 1)
+                buf.push(raw[(i + 1)..next_i].clone())
+                i = next_i
+                continue
+            }
+        }
         // Inline code: `...`
         if raw.byte(i) == 96u8 {
             if find_from_opt(raw, "`", i + 1) is .Some(close) {
@@ -387,9 +403,19 @@ priv fn parse_inline_spans_depth(raw: str, depth: u64) -> Vec<InlineSpan> {
                 continue
             }
         }
-        // Bold: **...** (recursively parses nested `code`, [links](url), ~~strike~~)
-        if i + 1 < n && raw.byte(i) == 42u8 && raw.byte(i + 1) == 42u8 {
-            if find_from_opt(raw, "**", i + 2) is .Some(close) {
+        // Bold + Italic: ***...***
+        if i + 2 < n && raw.byte(i) == 42u8 && raw.byte(i + 1) == 42u8 && raw.byte(i + 2) == 42u8 {
+            if find_from_opt(raw, "***", i + 3) is .Some(close) {
+                if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
+                push_nested_spans(mut out, raw[(i + 3)..close].clone(), .BoldItalic, "", depth)
+                i = close + 3
+                continue
+            }
+        }
+        // Bold: **...** or __...__ (recursively parses nested `code`, [links](url), ~~strike~~)
+        if i + 1 < n && ((raw.byte(i) == 42u8 && raw.byte(i + 1) == 42u8) || (raw.byte(i) == 95u8 && raw.byte(i + 1) == 95u8)) {
+            let delim = if raw.byte(i) == 42u8 { "**" } else { "__" }
+            if find_from_opt(raw, delim, i + 2) is .Some(close) {
                 if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
                 push_nested_spans(mut out, raw[(i + 2)..close].clone(), .Bold, "", depth)
                 i = close + 2
@@ -409,6 +435,18 @@ priv fn parse_inline_spans_depth(raw: str, depth: u64) -> Vec<InlineSpan> {
         if raw.byte(i) == 42u8 && (i + 1 < n && raw.byte(i + 1) != 32u8) {
             if find_from_opt(raw, "*", i + 1) is .Some(close) {
                 if close > i + 1 {
+                    if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
+                    push_nested_spans(mut out, raw[(i + 1)..close].clone(), .Italic, "", depth)
+                    i = close + 1
+                    continue
+                }
+            }
+        }
+        // Word-boundary-safe Italic: _..._ (never mangles snake_case identifiers!)
+        if raw.byte(i) == 95u8 && (i == 0 || !is_word_byte(raw.byte(i - 1))) && (i + 1 < n && raw.byte(i + 1) != 32u8) {
+            if find_from_opt(raw, "_", i + 1) is .Some(close) {
+                let end_ok = close + 1 >= n || !is_word_byte(raw.byte(close + 1))
+                if close > i + 1 && end_ok {
                     if !buf.is_empty() { out.push(InlineSpan { kind: .Plain, text: buf.clone() }); buf = "" }
                     push_nested_spans(mut out, raw[(i + 1)..close].clone(), .Italic, "", depth)
                     i = close + 1
@@ -473,7 +511,33 @@ pub fn parse_blocks_rich(raw: str) -> Vec<MdBlock> {
         if trimmed.is_empty() { continue }
         if trimmed.starts_with("<!--") && trimmed.ends_with("-->") { continue }
         if trimmed == "---" || trimmed == "***" { blocks.push(MdBlock.Rule); continue }
-        if trimmed.starts_with("> ") { blocks.push(MdBlock.Quote { text: trimmed[2..trimmed.len()].trim() }); continue }
+        // Block image: ![alt](url)
+        if trimmed.starts_with("![") {
+            if find_from_opt(trimmed, "](", 2) is .Some(mid) {
+                if find_from_opt(trimmed, ")", mid + 2) is .Some(close) {
+                    if close + 1 == trimmed.len() {
+                        blocks.push(MdBlock.Image {
+                            alt: trimmed[2..mid].clone(),
+                            url: trimmed[(mid + 2)..close].clone(),
+                        })
+                        continue
+                    }
+                }
+            }
+        }
+        // Multi-line blockquote merging
+        if trimmed.starts_with("> ") || trimmed == ">" {
+            let qt = if trimmed.len() > 2 { trimmed[2..trimmed.len()].trim() } else { "" }
+            if !blocks.is_empty() {
+                let last_i = blocks.len() - 1
+                if blocks[last_i] is .Quote { text } {
+                    blocks[last_i] = MdBlock.Quote { text: if text.is_empty() { qt } else if qt.is_empty() { text.clone() } else { "${text}\n${qt}" } }
+                    continue
+                }
+            }
+            blocks.push(MdBlock.Quote { text: qt })
+            continue
+        }
         if trimmed.starts_with("|") && trimmed.ends_with("|") {
             let inner = trimmed[1..(trimmed.len() - 1)].trim()
             if inner.replace("-", "").replace("|", "").replace(":", "").trim().is_empty() { continue }
@@ -483,12 +547,12 @@ pub fn parse_blocks_rich(raw: str) -> Vec<MdBlock> {
             blocks.push(MdBlock.TableRow { cells })
             continue
         }
-        if trimmed.starts_with("###### ") { blocks.push(MdBlock.Heading { level: 6, text: strip_inline_plain(trimmed[7..trimmed.len()].trim()) }); continue }
-        if trimmed.starts_with("##### ") { blocks.push(MdBlock.Heading { level: 5, text: strip_inline_plain(trimmed[6..trimmed.len()].trim()) }); continue }
-        if trimmed.starts_with("#### ") { blocks.push(MdBlock.Heading { level: 4, text: strip_inline_plain(trimmed[5..trimmed.len()].trim()) }); continue }
-        if trimmed.starts_with("### ") { blocks.push(MdBlock.Heading { level: 3, text: strip_inline_plain(trimmed[4..trimmed.len()].trim()) }); continue }
-        if trimmed.starts_with("## ") { blocks.push(MdBlock.Heading { level: 2, text: strip_inline_plain(trimmed[3..trimmed.len()].trim()) }); continue }
-        if trimmed.starts_with("# ") { blocks.push(MdBlock.Heading { level: 1, text: strip_inline_plain(trimmed[2..trimmed.len()].trim()) }); continue }
+        if trimmed.starts_with("###### ") { blocks.push(MdBlock.Heading { level: 6, text: trimmed[7..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("##### ") { blocks.push(MdBlock.Heading { level: 5, text: trimmed[6..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("#### ") { blocks.push(MdBlock.Heading { level: 4, text: trimmed[5..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("### ") { blocks.push(MdBlock.Heading { level: 3, text: trimmed[4..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("## ") { blocks.push(MdBlock.Heading { level: 2, text: trimmed[3..trimmed.len()].trim() }); continue }
+        if trimmed.starts_with("# ") { blocks.push(MdBlock.Heading { level: 1, text: trimmed[2..trimmed.len()].trim() }); continue }
         if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") { blocks.push(MdBlock.TaskItem { checked: true, text: trimmed[6..trimmed.len()].trim() }); continue }
         if trimmed.starts_with("- [ ] ") { blocks.push(MdBlock.TaskItem { checked: false, text: trimmed[6..trimmed.len()].trim() }); continue }
         if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
