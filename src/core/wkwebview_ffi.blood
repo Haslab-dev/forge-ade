@@ -125,6 +125,13 @@ pub fn editor_get_text(cap: u64 = 2097152) -> str needs { WkWebViewSys } {
     std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
 }
 
+pub fn editor_get_text_into(mut buf: std.bytes.Bytes) -> str needs { WkWebViewSys } {
+    let n = WkWebViewSys.editor_get_text(mut buf)
+    if n <= 0 { return "" }
+    let capped = if n.to_u64() <= buf.len() { n.to_u64() } else { buf.len() }
+    std.text.from_utf8_lossy(buf.view_of()[0..capped])
+}
+
 pub fn editor_is_dirty() -> bool needs { WkWebViewSys } {
     WkWebViewSys.editor_is_dirty() != 0
 }

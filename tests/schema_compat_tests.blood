@@ -42,7 +42,8 @@ test "board_tasks Go camelCase schema & status normalization keep review/testing
         assert(bm.tasks[0].labels.len() == 2)
         assert(bm.tasks_in_status("in_review").len() == 1)
         assert(forge_ade_blood.core.board.normalize_status("needs_approval") == "in_review")
-        assert(forge_ade_blood.core.board.normalize_status("in_testing") == "in_review")
+        assert(forge_ade_blood.core.board.normalize_status("in_testing") == "in_testing")
+        assert(forge_ade_blood.core.board.column_bucket("in_testing") == "in_review")
         bm.save() catch { _ => assert(false) }
         let saved = std.sys.Fs.read_text(std.path.join(dir, ".forge/board_tasks.json")) catch { _ => "" }
         assert(saved.contains("\"sessionId\":\"sess-1\""))

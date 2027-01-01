@@ -913,13 +913,14 @@ pub fn draw_settings_surface(
                                             v.row("ap-ff-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                                                 v.col("ap-ff-l", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                                     v.text("ap-ff-t", "Interface Font Family", st_text)
-                                                    v.text("ap-ff-d", "Plus Jakarta Sans (default), Geist, or Inter — static cross-platform TTF.", st_muted)
+                                                    v.text("ap-ff-d", "Geist (default), Inter, Plus Jakarta Sans, or System.", st_muted)
                                                 }
                                                 let ffg = forge_ade_blood.ui.kit.open_tabs_list(mut v, "ap-ff-seg", kt)
                                                 let cur_ff = s.eng.theme.font_family
-                                                forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-ff-p", "Jakarta", .None, cur_ff != "Geist" && cur_ff != "Inter", kt, Msg.SetFontFamily { family: "Plus Jakarta Sans" })
-                                                forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-ff-g", "Geist", .None, cur_ff == "Geist", kt, Msg.SetFontFamily { family: "Geist" })
+                                                forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-ff-g", "Geist", .None, cur_ff == "Geist" || cur_ff.is_empty(), kt, Msg.SetFontFamily { family: "Geist" })
                                                 forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-ff-i", "Inter", .None, cur_ff == "Inter", kt, Msg.SetFontFamily { family: "Inter" })
+                                                forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-ff-p", "Jakarta", .None, cur_ff == "Plus Jakarta Sans", kt, Msg.SetFontFamily { family: "Plus Jakarta Sans" })
+                                                forge_ade_blood.ui.kit.tab_trigger(s.tabler_atlas, mut v, "ap-ff-s", "System", .None, cur_ff == "System", kt, Msg.SetFontFamily { family: "System" })
                                                 v.end(move ffg)
                                             }
                                             v.row("ap-fs-row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>

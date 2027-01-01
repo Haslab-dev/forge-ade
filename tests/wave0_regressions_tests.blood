@@ -1,0 +1,99 @@
+namespace forge_ade_blood.tests.wave0
+
+test "board preserves in_testing testing and blocked statuses while bucketing visually" {
+    assert(forge_ade_blood.core.board.normalize_status("in_testing") == "in_testing")
+    assert(forge_ade_blood.core.board.normalize_status("testing") == "testing")
+    assert(forge_ade_blood.core.board.normalize_status("blocked") == "blocked")
+    assert(forge_ade_blood.core.board.column_bucket("in_testing") == "in_review")
+    assert(forge_ade_blood.core.board.column_bucket("testing") == "in_review")
+    assert(forge_ade_blood.core.board.column_bucket("blocked") == "in_review")
+    assert(forge_ade_blood.core.board.column_bucket("review") == "in_review")
+    assert(forge_ade_blood.core.board.column_bucket("todo") == "todo")
+}
+
+test "permission check_compound_bash still asks on high-risk segment in Yolo mode" {
+    let ctx = forge_ade_blood.rakit.permission.PermContext {
+        mode: .Yolo,
+        plan_enabled: false,
+    }
+    let meta = forge_ade_blood.rakit.permission.ToolMeta { name: "bash" }
+    let input: Map<str, str> = Map.new()
+    input.insert("command", "echo ok && rm -rf /")
+    let dec = forge_ade_blood.rakit.permission.check("bash", meta, input, ctx)
+    assert(dec.action == .Ask)
+}
+
+test "CycleGroupPolicy matches Go schema mention_only ask/auto and 1/3/5/0" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        eng.bots.groups.push(forge_ade_blood.core.bots.BotGroup {
+            id: "g-test",
+            name: "Core",
+            lead_bot_id: "b1",
+            member_bot_ids: ["b1"],
+            who_answers: "lead",
+            before_act: "ask",
+            max_handoffs: 1,
+        })
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CycleGroupPolicy { group_id: "g-test", field: "who_answers" }, ui.Cmds.new())
+        assert(st.eng.bots.groups[0].who_answers == "mention_only")
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CycleGroupPolicy { group_id: "g-test", field: "who_answers" }, ui.Cmds.new())
+        assert(st.eng.bots.groups[0].who_answers == "all")
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CycleGroupPolicy { group_id: "g-test", field: "before_act" }, ui.Cmds.new())
+        assert(st.eng.bots.groups[0].before_act == "auto")
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CycleGroupPolicy { group_id: "g-test", field: "max_handoffs" }, ui.Cmds.new())
+        assert(st.eng.bots.groups[0].max_handoffs == 3)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CycleGroupPolicy { group_id: "g-test", field: "max_handoffs" }, ui.Cmds.new())
+        assert(st.eng.bots.groups[0].max_handoffs == 5)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CycleGroupPolicy { group_id: "g-test", field: "max_handoffs" }, ui.Cmds.new())
+        assert(st.eng.bots.groups[0].max_handoffs == 0)
+    }
+}
+
+test "SendPrompt routes multiline and attachments through canonical pending handler" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let s = eng.rakit.agents.create_session("orchestrator", "/tmp", "Demo")
+        let sid = s.id.clone()
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.active_session_id = sid
+        st.composer_lines = ["line 1"]
+        st.prompt_draft = "line 2"
+        st.attached_files = ["/tmp/foo.txt"]
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.SendPrompt, ui.Cmds.new())
+        // Must route to `.SendPrompt` (NOT `.ContinueTurn` bypass!) and preserve drafts until pending executes.
+        assert(st.composer_lines.len() == 1)
+        assert(st.attached_files.len() == 1)
+    }
+}
+
+test "format_usd formats values over 1 dollar cleanly without leading 0 bug" {
+    let s = forge_ade_blood.core.usage.format_usd(1.50)
+    assert(!s.starts_with("$0.15"))
+    assert(s.starts_with("$1.5"))
+}
+
+test "EditorJumpToLine converts 1-based line number to 0-based cursor index" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.editor_hl_lines = [[], [], []]
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.EditorJumpToLine { line: 1 }, ui.Cmds.new())
+        assert(st.editor_cursor_line == 0)
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.EditorJumpToLine { line: 3 }, ui.Cmds.new())
+        assert(st.editor_cursor_line == 2)
+    }
+}
+
+test "CloseEditorTab refuses to silently drop unsaved changes" {
+    provide { std.sys.Host } {
+        let eng = forge_ade_blood.core.engine.ForgeEngine.new("", "/tmp")
+        let st = forge_ade_blood.ui.AppState.new(move eng)
+        st.editor_open_tabs = ["a.txt"]
+        st.editor_path = "a.txt"
+        st.editor_dirty = true
+        let _ = forge_ade_blood.ui.update_app_test(mut st, forge_ade_blood.ui.Msg.CloseEditorTab { rel_path: "a.txt" }, ui.Cmds.new())
+        assert(st.editor_open_tabs.len() == 1)
+    }
+}

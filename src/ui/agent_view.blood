@@ -1257,9 +1257,8 @@ pub fn draw_agent_surface(
                                             if mi + 1 == sess.messages.len() && (sess.prompt_tokens > 0 || sess.completion_tokens > 0) {
                                                 let tok_tot = sess.prompt_tokens + sess.completion_tokens
                                                 let tok_lbl = if tok_tot >= 1000 { "${tok_tot / 1000}k tok" } else { "${tok_tot} tok" }
-                                                let cost_c = (sess.estimated_cost_usd * 1000.0).to_i64()
-                                                let cost_lbl = if sess.estimated_cost_usd >= 0.001 {
-                                                    "${tok_lbl} · $$0.${if cost_c < 10 { "00${cost_c}" } else if cost_c < 100 { "0${cost_c}" } else { "${cost_c}" }}"
+                                                let cost_lbl = if sess.estimated_cost_usd >= 0.0001 {
+                                                    "${tok_lbl} · ${forge_ade_blood.core.usage.format_usd(sess.estimated_cost_usd)}"
                                                 } else {
                                                     tok_lbl
                                                 }

@@ -845,7 +845,7 @@ pub fn LLMClient.start_stream(
     let q_err = forge_ade_blood.core.ssh.shell_quote(err_p)
     let q_done = forge_ade_blood.core.ssh.shell_quote(done_p)
     let q_pid = forge_ade_blood.core.ssh.shell_quote(pid_p)
-    let script = "chmod 0600 ${q_cfg} ${q_req} 2>/dev/null || true; (curl -sS -N --max-time ${c.default_timeout_secs} -X POST -K ${q_cfg} -d @${q_req} </dev/null > ${q_out} 2>${q_err}; ec=$$?; rm -f ${q_cfg} ${q_req}; echo $$ec > ${q_done}) </dev/null >/dev/null 2>&1 & echo $$! > ${q_pid}"
+    let script = "chmod 0600 ${q_cfg} ${q_req} 2>/dev/null || true; (curl -sS -N --max-time ${c.default_timeout_secs} -w '\\n__FORGE_HTTP__:%{http_code}' -X POST -K ${q_cfg} -d @${q_req} </dev/null > ${q_out} 2>${q_err}; ec=$$?; chmod 0600 ${q_out} ${q_err} 2>/dev/null || true; rm -f ${q_cfg} ${q_req}; echo $$ec > ${q_done}) </dev/null >/dev/null 2>&1 & echo $$! > ${q_pid}"
     let cmd = std.sys.command("sh")
     cmd.args.push("-c")
     cmd.args.push(script)
@@ -976,8 +976,20 @@ pub fn LLMClient.poll_stream(c: LLMClient) -> LLMResponse needs { std.sys.Fs } {
     }
     let done = std.sys.Fs.exists(stream_done_path(c.stream_key)) ?? false
     if done && content.is_empty() && clean_tcs.is_empty() {
+        let http_code: i64 = 0
+        for ln in raw.lines() {
+            let tr = ln.trim()
+            if tr.starts_with("__FORGE_HTTP__:") {
+                let code_s = tr[15..tr.len()].trim()
+                http_code = std.text.parse_i64(code_s) catch { _ => 0 }
+            }
+        }
         let ec_raw = (std.sys.Fs.read_text(stream_done_path(c.stream_key)) catch { _ => "0" }).trim()
-        if !ec_raw.is_empty() && ec_raw != "0" {
+        if http_code >= 400 {
+            let clean_body = raw.replace("__FORGE_HTTP__:${http_code}", "").trim()
+            let snippet = forge_ade_blood.core.fsutil.clip_utf8(clean_body, 320)
+            content = "Error: LLM HTTP ${http_code}${if snippet.is_empty() { "" } else { " — ${snippet}" }}"
+        } else if !ec_raw.is_empty() && ec_raw != "0" {
             let err_txt = (std.sys.Fs.read_text("${stream_req_path(c.stream_key)}.err") catch { _ => "" }).trim()
             content = "Error: LLM stream failed (curl exit ${ec_raw})${if err_txt.is_empty() { "" } else { ": ${err_txt}" }}"
         }

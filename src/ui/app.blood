@@ -452,6 +452,14 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.tooltip.label = ""
             s.show_quota_popover = false
             s.show_header_menu = false
+            s.show_model_picker = false
+            s.show_acp_picker = false
+            s.show_split_menu = false
+            s.show_workspace_picker = false
+            s.show_ssh_popover = false
+            s.show_history_flyout = false
+            s.show_sidebar_filter_menu = false
+            s.context_menu_kind = ""
             if mode == .Settings && s.mode != .Settings {
                 s.prev_mode = s.mode
             }
@@ -1693,12 +1701,12 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if modal == .ProjectSwitcher {
                 cmds.focus(ui.key("psw-q"))
             } else if modal == .TerminalSnippets {
-                cmds.focus(ui.key("tsn-q"))
+                cmds.focus(ui.key("sn-q"))
                 s.pending = .LoadShellHistory
             } else if modal == .CreateGroup {
-                cmds.focus(ui.key("cg-name"))
+                cmds.focus(ui.key("mg-name"))
             } else if modal == .EditTask {
-                cmds.focus(ui.key("met-t"))
+                cmds.focus(ui.key("met-title"))
             }
             if modal == .Music {
                 s.pending = .MusicRefresh
@@ -1924,7 +1932,7 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .SaveUiPrefs
         }
         .ToggleEditorRaw => {
-            // If leaving native editor, pull edited buffer back first (never drop edits!).
+            // Post-frame `WkWebViewSys` handler pulls any dirty buffer before hiding the native editor.
             s.editor_raw_mode = !s.editor_raw_mode
             if !s.editor_raw_mode {
                 recompute_editor_hl(mut s)
@@ -1953,7 +1961,21 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetBotProfileEdit { value } => s.bot_profile_edit_prompt = value,
         .SaveBotsProfile => {
             if s.eng.bots.find_bot(s.active_bot_id) is .Some(b) {
-                s.eng.bots.update_system_prompt(b.id, s.bot_profile_edit_prompt)
+                let _ = s.eng.bots.update_bot_profile(
+                    b.id,
+                    b.name,
+                    b.role,
+                    s.bot_profile_edit_prompt,
+                    b.limitations,
+                    b.workspace_path,
+                    b.agent_id,
+                    b.provider,
+                    b.model,
+                    b.reasoning_effort,
+                    b.avatar,
+                )
+                s.toast_message = "Bot profile saved"
+                s.toast_tone = .Success
                 s.pending = .SaveBots
             }
         }
@@ -1977,7 +1999,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .ApproveSessionTool { session_id } => {
-            s.active_session_id = session_id.clone()
+            // Keep `s.active_session_id` untouched; execute approval against target session in pending handler.
+            s.approve_target_session_id = session_id
             s.pending = .ApprovePendingTool
         }
         .SwitchAntigravityAccount { account_id } => {
@@ -2015,6 +2038,12 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pending = .OpenFile { rel_path }
         }
         .CloseEditorTab { rel_path } => {
+            if s.editor_path == rel_path && s.editor_dirty {
+                s.status_banner = "Unsaved changes in ${workspace_leaf(rel_path)} — save (⌘S) first or discard"
+                s.toast_message = "Unsaved changes in ${workspace_leaf(rel_path)} — press ⌘S to save"
+                s.toast_tone = .Warning
+                return
+            }
             let next: Vec<str> = []
             for t in s.editor_open_tabs {
                 if t != rel_path { next.push(t.clone()) }
@@ -2126,25 +2155,12 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .SendPrompt => {
-            if !s.prompt_draft.trim().is_empty() {
-                let prompt = std.mem.take(mut s.prompt_draft).trim()
-                s.pending_prompt_text = prompt.clone()
-                if !prompt.starts_with("/") && !s.active_session_id.is_empty() {
-                    if s.eng.rakit.agents.get_session_index(s.active_session_id) is .Some(idx) {
-                        let n = s.eng.rakit.agents.sessions[idx].messages.len()
-                        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.user_text("u-${n + 1}", prompt.clone()))
-                        let mid = "stream-${n + 2}"
-                        s.eng.rakit.agents.sessions[idx].messages.push(forge_ade_blood.rakit.agent.AgentMessage.assistant_text(mid, ""))
-                        s.streaming_msg_id = mid
-                        s.eng.rakit.agents.sessions[idx].state = .Running
-                        s.status_banner = "Working"
-                    }
-                }
-                if s.active_session_id.is_empty() || prompt.starts_with("/") {
-                    s.pending = .SendPrompt
-                } else {
-                    s.pending = .ContinueTurn
-                }
+            // Single canonical path: forward straight to the full pending `.SendPrompt` handler
+            // so `composer_lines`, `attached_files`, `prompt_history`, `edit_rewind_msg_id`,
+            // slash commands, ACP routing, and `begin_turn` are NEVER bypassed!
+            let joined = join_composer_draft(s)
+            if !joined.trim().is_empty() || !s.attached_files.is_empty() {
+                s.pending = .SendPrompt
             }
         }
         .NewSession { persona_id } => s.pending = .NewSession { persona_id },
@@ -2328,8 +2344,8 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .SyncForgeMcpAgents => {
-            s.toast_message = "Synced ${s.eng.integrations.mcp_servers.len()} MCP server(s) to agent configs"
-            s.toast_tone = .Success
+            s.toast_message = "Saved ${s.eng.integrations.mcp_servers.len()} MCP server(s) to mcp_servers.json (external CLI sync pending)"
+            s.toast_tone = .Info
             s.pending = .SaveMcpServersDisk
         }
         .OpenMacPrivacy { pane } => {
@@ -2399,13 +2415,13 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if s.eng.bots.groups[gi].id == group_id {
                     if field == "who_answers" {
                         let cur = s.eng.bots.groups[gi].who_answers
-                        s.eng.bots.groups[gi].who_answers = if cur == "lead" { "mention" } else if cur == "mention" { "all" } else { "lead" }
+                        s.eng.bots.groups[gi].who_answers = if cur == "lead" { "mention_only" } else if cur == "mention_only" || cur == "mention" { "all" } else { "lead" }
                     } else if field == "before_act" {
                         let cur = s.eng.bots.groups[gi].before_act
-                        s.eng.bots.groups[gi].before_act = if cur == "ask" { "auto_read" } else if cur == "auto_read" { "auto_all" } else { "ask" }
+                        s.eng.bots.groups[gi].before_act = if cur == "ask" { "auto" } else { "ask" }
                     } else if field == "max_handoffs" {
                         let cur = s.eng.bots.groups[gi].max_handoffs
-                        s.eng.bots.groups[gi].max_handoffs = if cur >= 8 { 2 } else { cur + 2 }
+                        s.eng.bots.groups[gi].max_handoffs = if cur == 1 { 3 } else if cur == 3 { 5 } else if cur == 5 { 0 } else { 1 }
                     }
                     s.pending = .SaveBots
                     break
@@ -2928,7 +2944,23 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.split_grid.set_layout(.Single)
         }
         .CloseSplitPane { session_id } => {
-            let _ = session_id
+            let next_panes: Vec<forge_ade_blood.ui.split_grid.SplitPane> = []
+            for p in s.split_grid.panes {
+                if p.session_id != session_id || p.session_id.is_empty() {
+                    next_panes.push(p.clone())
+                }
+            }
+            if !next_panes.is_empty() {
+                s.split_grid.panes = next_panes
+            }
+            if s.active_session_id == session_id {
+                for tid in s.eng.agent_open_tabs {
+                    if tid != session_id {
+                        s.active_session_id = tid.clone()
+                        break
+                    }
+                }
+            }
             if s.split_layout_mode == 3u8 {
                 s.split_layout_mode = 2u8
                 s.split_grid.set_layout(.DualVertical)
@@ -2943,11 +2975,15 @@ priv fn update_state(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleBotsSidebar => s.bots_left_sidebar_hidden = !s.bots_left_sidebar_hidden,
         .ToggleBotsInspector => s.bots_inspector_open = !s.bots_inspector_open,
         .SetBotsDetail { detailed } => s.bots_detailed = detailed,
-        .SetEditorLineOffset { .. } => {}
+        .SetEditorLineOffset { first_line } => {
+            s.editor_cursor_line = first_line
+        }
         .EditorJumpToLine { line } => {
             let max_ln = s.editor_hl_lines.len()
-            let clamped = if line == 0 { 1 } else if max_ln > 0 && line > max_ln { max_ln } else { line }
+            let zero_based = if line > 0 { line - 1 } else { 0 }
+            let clamped = if max_ln > 0 && zero_based >= max_ln { max_ln - 1 } else { zero_based }
             s.editor_cursor_line = clamped
+            s.editor_find_select_pending = false
         }
         .ToggleBotsShowAllMsgs => {
             s.bots_show_all_msgs = !s.bots_show_all_msgs
@@ -5789,11 +5825,18 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.status_banner = res
         }
         .ApprovePendingTool => {
-            if s.eng.rakit.approve_pending_tool(s.active_session_id, false) {
+            let target_sid = if !s.approve_target_session_id.is_empty() {
+                std.mem.take(mut s.approve_target_session_id)
+            } else {
+                s.active_session_id.clone()
+            }
+            if s.eng.rakit.approve_pending_tool(target_sid.clone(), false) {
                 s.status_banner = "Approved & executed pending tool"
                 s.toast_message = "Approved & executed pending tool"
                 s.toast_tone = .Success
-                s.pending = .ContinueTurn
+                if target_sid == s.active_session_id {
+                    s.pending = .ContinueTurn
+                }
             } else {
                 s.status_banner = "No pending tool waiting for approval"
             }
@@ -5847,17 +5890,21 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             if !msg.is_empty() { s.commit_draft = msg }
         }
         .Commit => {
-            let summary = std.mem.take(mut s.commit_draft).trim()
-            let desc = std.mem.take(mut s.commit_desc_draft).trim()
+            let summary = s.commit_draft.trim()
+            let desc = s.commit_desc_draft.trim()
             if !summary.is_empty() {
-                // Auto-stage unstaged changes if nothing is staged yet (matches Go `drawer.go:1463`).
                 let any_staged = false
                 for f in s.eng.git_status.files {
                     if f.staged { any_staged = true }
                 }
-                if !any_staged && !s.eng.git_status.files.is_empty() {
-                    let _ = s.eng.git.stage_all(s.eng.workspace_root)
+                if !any_staged {
+                    s.git_status_msg = "Stage at least one file before committing"
+                    s.toast_message = "No staged files — stage files first"
+                    s.toast_tone = .Warning
+                    return true
                 }
+                s.commit_draft = ""
+                s.commit_desc_draft = ""
                 let full_msg = if desc.is_empty() { summary } else { "${summary}\n\n${desc}" }
                 s.git_status_msg = s.eng.git.commit(s.eng.workspace_root, full_msg)
                 s.eng.refresh_git()
@@ -6028,12 +6075,19 @@ priv fn process_pending(mut s: AppState, mut ptys: forge_ade_blood.core.terminal
             s.settings_provider_view = ""
         }
         .RevealInFinder => {
-            let target = if s.mode == .Editor && !s.editor_path.trim().is_empty() && !s.eng.workspace_root.is_empty() {
-                if s.editor_path.starts_with("/") { s.editor_path.clone() } else { std.path.join(s.eng.workspace_root, s.editor_path) }
+            let raw_rel = if !s.context_menu_payload.trim().is_empty() && (s.context_menu_kind == "editor-file" || s.context_menu_kind == "editor-tab") {
+                s.context_menu_payload.trim()
+            } else if s.mode == .Editor && !s.editor_path.trim().is_empty() {
+                s.editor_path.trim()
+            } else {
+                ""
+            }
+            let target = if !raw_rel.is_empty() && !s.eng.workspace_root.is_empty() {
+                if raw_rel.starts_with("/") { raw_rel } else { std.path.join(s.eng.workspace_root, raw_rel) }
             } else {
                 s.eng.workspace_root.clone()
             }
-            let _ = forge_ade_blood.core.platform.open_external(target)
+            let _ = forge_ade_blood.core.platform.reveal_in_finder(target)
         }
         .OpenExternalTerminal => {
             let _ = forge_ade_blood.core.platform.open_external_terminal(s.eng.workspace_root.clone())
@@ -7898,6 +7952,8 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
     app_state.applied_font_family = ""
     let live_ptys = forge_ade_blood.core.terminal.LivePtyPool.new()
     defer live_ptys.close_all()
+    let ed_pull_buf = std.bytes.Bytes.zeroed(2097152)
+    let ed_pull_tick: u64 = 0
     while r.next(mut app_state, shell_decl, draw_app, update_state) {
         if r.window_handle(ui.app.MAIN) != 0 && (!app_state.fonts_tnum_applied || app_state.applied_font_family != app_state.eng.theme.font_family) {
             let nff = app_state.eng.theme.font_family
@@ -8312,7 +8368,6 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 || app_state.show_split_menu
                 || app_state.show_history_flyout
                 || app_state.show_bot_task_modal
-                || app_state.show_inline_ai
                 || app_state.show_acp_picker
                 || !app_state.context_menu_kind.is_empty()
                 || (app_state.show_right_drawer && !app_state.drawer_pinned)
@@ -8399,18 +8454,21 @@ pub fn run_desktop_mode(cfg: forge_ade_blood.core.process.LaunchConfig) -> u8 ne
                 }
                 if forge_ade_blood.core.wkwebview.editor_is_dirty() {
                     app_state.editor_dirty = true
-                    let pulled = forge_ade_blood.core.wkwebview.editor_get_text()
-                    if pulled.len() != app_state.editor_draft.len() {
-                        app_state.editor_draft = pulled
-                        recompute_editor_hl(mut app_state)
-                        app_state.native_editor_spans_sig = ""
-                        r.invalidate_all()
+                    ed_pull_tick += 1
+                    if ed_pull_tick % 6 == 0 {
+                        let pulled = forge_ade_blood.core.wkwebview.editor_get_text_into(mut ed_pull_buf)
+                        if pulled != app_state.editor_draft {
+                            app_state.editor_draft = pulled
+                            recompute_editor_hl(mut app_state)
+                            app_state.native_editor_spans_sig = ""
+                            r.invalidate_all()
+                        }
                     }
                 }
             } else {
                 if app_state.native_editor_was_open {
                     if forge_ade_blood.core.wkwebview.editor_is_dirty() && !app_state.native_editor_loaded_path.is_empty() && app_state.native_editor_loaded_path == app_state.editor_path {
-                        let pulled = forge_ade_blood.core.wkwebview.editor_get_text()
+                        let pulled = forge_ade_blood.core.wkwebview.editor_get_text_into(mut ed_pull_buf)
                         app_state.editor_draft = pulled
                         app_state.editor_dirty = app_state.editor_draft != app_state.editor_disk_baseline
                         recompute_editor_hl(mut app_state)

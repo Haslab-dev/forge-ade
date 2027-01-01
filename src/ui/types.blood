@@ -1478,6 +1478,7 @@ pub struct AppState {
     editor_replace_pending: bool = false
     frame_now_ns: u64 = 0
     native_editor_was_open: bool = false
+    approve_target_session_id: str = ""
     dragging_file: bool = false
     editor_dirty: bool = false
     editor_disk_baseline: str = ""

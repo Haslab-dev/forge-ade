@@ -35,19 +35,31 @@ priv fn encode_labels(labels: [str]) -> str {
     "${out}]"
 }
 
-/// Normalize external statuses (`"review"`, `"needs_approval"`, `"testing"`) onto canonical column IDs.
+/// Normalize external aliases onto canonical column IDs while preserving Go's `in_testing`, `testing`, and `blocked` verbatim.
 pub fn normalize_status(status: str) -> str {
     let s = forge_ade_blood.rakit.permission.to_lower_ascii(status.trim())
     if s == "todo" || s == "backlog" || s == "open" {
         "todo"
     } else if s == "in_progress" || s == "inprogress" || s == "running" || s == "active" || s == "doing" {
         "in_progress"
-    } else if s == "in_review" || s == "review" || s == "needs_approval" || s == "in_testing" || s == "testing" || s == "blocked" {
+    } else if s == "in_review" || s == "review" || s == "needs_approval" {
         "in_review"
+    } else if s == "in_testing" || s == "testing" || s == "blocked" {
+        s
     } else if s == "done" || s == "completed" || s == "closed" {
         "done"
     } else if s.is_empty() {
         "todo"
+    } else {
+        s
+    }
+}
+
+/// Map a preserved task status to the 4 visible Kanban board columns without mutating `task.status` on disk.
+pub fn column_bucket(status: str) -> str {
+    let s = normalize_status(status)
+    if s == "in_testing" || s == "testing" || s == "blocked" {
+        "in_review"
     } else {
         s
     }
@@ -361,10 +373,10 @@ pub fn BoardManager.delete_task(mut bm: BoardManager, task_id: str) -> bool {
 }
 
 pub fn BoardManager.tasks_in_status(bm: BoardManager, status: str) -> Vec<Task> {
-    let target = normalize_status(status)
+    let target = column_bucket(status)
     let out: Vec<Task> = []
     for t in bm.tasks {
-        if normalize_status(t.status) == target {
+        if column_bucket(t.status) == target {
             out.push(t.clone())
         }
     }

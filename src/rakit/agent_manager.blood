@@ -41,7 +41,17 @@ pub fn Manager.load(mut m: Manager) needs { std.sys.Fs } {
         if !raw.is_empty() {
             if (try std.json.decode<Vec<Session>>(raw)) is .Ok(list) {
                 m.sessions = list
-                m.next_id = m.sessions.len() + 1
+                let max_id: u64 = m.sessions.len()
+                for s in m.sessions {
+                    if s.id.starts_with("sess-") {
+                        let tail = s.id[5..s.id.len()].trim()
+                        let parsed = std.text.parse_i64(tail) catch { _ => 0 }
+                        if parsed > 0 && parsed.to_u64() > max_id {
+                            max_id = parsed.to_u64()
+                        }
+                    }
+                }
+                m.next_id = max_id + 1
             }
         }
     }

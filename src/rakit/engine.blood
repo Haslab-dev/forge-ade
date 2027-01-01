@@ -839,14 +839,17 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
                 if changed_txt { e.stream_text = polled.content.clone() }
                 let kept: Vec<forge_ade_blood.rakit.agent.ContentBlock> = []
                 let last_text_idx: Option<u64> = .None
+                let saw_tool_after_text = false
                 for bi in 0..e.agents.sessions[idx].messages[mi].blocks.len() {
                     let blk = e.agents.sessions[idx].messages[mi].blocks[bi]
                     if blk.block_type == "tool_call" {
+                        saw_tool_after_text = true
                         kept.push(blk.clone())
                     } else if blk.block_type == "thinking" && !changed_th {
                         kept.push(blk.clone())
                     } else if blk.block_type == "text" {
                         last_text_idx = .Some(kept.len())
+                        saw_tool_after_text = false
                         kept.push(blk.clone())
                     }
                 }
@@ -854,7 +857,8 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
                     kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "thinking", text: polled.reasoning_content.clone() })
                 }
                 if !e.stream_text.is_empty() {
-                    if last_text_idx is .Some(lti) && e.turn_step == 0 {
+                    // Replace active text block for THIS step (whether step 0 or step > 0) so polling never duplicates!
+                    if last_text_idx is .Some(lti) && !saw_tool_after_text {
                         kept[lti] = forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() }
                     } else {
                         kept.push(forge_ade_blood.rakit.agent.ContentBlock { block_type: "text", text: e.stream_text.clone() })
@@ -917,7 +921,7 @@ pub fn RakitEngine.step_turn(mut e: RakitEngine) -> bool needs { std.sys.Env, st
         let cmd_txt = amap.lookup("command") ?? ""
         let path_txt = amap.lookup("path") ?? ""
         let verdict = forge_ade_blood.rakit.acp.check_destructive_action(e.workspace, tc.function.name, cmd_txt, path_txt, e.acp.safety_whitelist)
-        let tout = if verdict.blocked && perm_mode != .Yolo {
+        let tout = if verdict.blocked {
             forge_ade_blood.rakit.tools.ToolOutput { tool: tc.function.name.clone(), output: verdict.reason, is_error: true }
         } else {
             e.execute_tool_checked(e.turn_session, tc.function.name, amap, perm_mode)

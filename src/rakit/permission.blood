@@ -355,6 +355,9 @@ priv fn check_compound_bash(sub_cmds: [str], meta: ToolMeta, ctx: PermContext) -
         if ctx.mode == .Auto {
             return Decision { action: .Deny, message: "mode.auto requires explicit approval" }
         }
+        if is_high_risk_bash(sub) {
+            return Decision { action: .Ask, message: "high-risk command segment requires approval: $sub" }
+        }
         if ctx.mode == .Yolo {
             continue
         }

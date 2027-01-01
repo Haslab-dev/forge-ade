@@ -868,10 +868,15 @@ pub fn AcpManager.stop_prompt(mut m: AcpManager) needs { std.sys.Fs, std.sys.Pro
     let pid_file = acp_stream_pid(m.stream_key)
     if std.sys.Fs.exists(pid_file) ?? false {
         let pid_txt = (std.sys.Fs.read_text(pid_file) catch { _ => "" }).trim()
-        if !pid_txt.is_empty() {
+        let digits_only = !pid_txt.is_empty()
+        for pi in 0..pid_txt.len() {
+            let b = pid_txt.byte(pi)
+            if b < '0' || b > '9' { digits_only = false }
+        }
+        if digits_only {
             let cmd = std.sys.command("sh")
             cmd.args.push("-c")
-            cmd.args.push("kill ${pid_txt} 2>/dev/null || true")
+            cmd.args.push("kill -TERM -- -${pid_txt} 2>/dev/null || kill -TERM ${pid_txt} 2>/dev/null || true")
             let res = std.sys.Process.run_status(cmd) catch { _ => return }
             let _ = res
         }
@@ -969,7 +974,11 @@ pub fn AcpManager.start_prompt(
     std.sys.write_text(err_p, "") catch { _ => {} }
     std.sys.Fs.remove(done_p) catch { _ => {} }
     std.sys.Fs.remove(pid_p) catch { _ => {} }
-    let script = "(${cmd_str} </dev/null > ${out_p} 2> ${err_p}; echo $? > ${done_p}) </dev/null >/dev/null 2>&1 & echo $! > ${pid_p}"
+    let q_out = shell_escape_arg(out_p)
+    let q_err = shell_escape_arg(err_p)
+    let q_done = shell_escape_arg(done_p)
+    let q_pid = shell_escape_arg(pid_p)
+    let script = "(${cmd_str} </dev/null > ${q_out} 2> ${q_err}; echo $$? > ${q_done}) </dev/null >/dev/null 2>&1 & echo $$! > ${q_pid}"
     let cmd = std.sys.command("sh")
     cmd.args.push("-c")
     cmd.args.push(script)

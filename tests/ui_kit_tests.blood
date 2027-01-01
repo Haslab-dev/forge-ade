@@ -277,14 +277,13 @@ test "scroll_and_rail_popover_hover_interaction" {
         let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
         let _ = w.step_outline_with(state, mut sh, tx, forge_ade_blood.ui.draw_app_test)
 
-        // 1c. Verify SendPrompt clears prompt_draft immediately on frame 0 and queues pending_prompt_text
+        // 1c. Verify SendPrompt routes straight to canonical pending `.SendPrompt` (never bypasses attachments/multiline/ACP!)
         state.prompt_draft = "halo brother"
         ui.dispatch_with(mut w, mut state, forge_ade_blood.ui.Msg.SendPrompt, forge_ade_blood.ui.draw_app_test, forge_ade_blood.ui.update_app_test)
-        assert(state.prompt_draft.is_empty())
-        assert(state.pending_prompt_text == "halo brother")
-        assert(!state.streaming_msg_id.is_empty())
-        state.streaming_msg_id = ""
-        state.pending_prompt_text = ""
+        assert(state.pending is .SendPrompt)
+        assert(state.prompt_draft == "halo brother")
+        state.prompt_draft = ""
+        state.pending = .None
 
         // 1d. Verify in-memory bot task index filter (0 disk scans)
         let bot_tasks = forge_ade_blood.core.session_loader.list_bot_tasks_from_index(state.eng.all_sessions, "missing-bot", 8)
